@@ -80,8 +80,18 @@ def _public() -> None:
         with raises(ValueError):
             infer((pair[0], view), (0, 1))
     command = commands.BY_NAME["holdfast-borrow-compare"]
-    ensure(command.guest_only(["--windows"]) and command.guest_only(["--windows-ante", "path"])
-           and not command.guest_only(["--windows-rust"]), "incorrect window dispatch")
+    options = compare._argument_parser()
+    for preferred, alias, requires_guest in (
+        (["--indexed-windows-holdfast"], ["--windows"], True),
+        (["--indexed-windows-ante", "checkout"], ["--windows-ante", "checkout"], True),
+        (["--indexed-windows-ante=checkout"], ["--windows-ante=checkout"], True),
+        (["--indexed-windows-rust"], ["--windows-rust"], False),
+        (["--loan-joins", "5"], ["--mfdd", "5"], False),
+        (["--loan-origins"], ["--research-origins"], False),
+    ):
+        ensure(options.parse_args(preferred) == options.parse_args(alias), f"option mismatch for {preferred}")
+        for invocation in (preferred, alias):
+            ensure(command.guest_only(invocation) == requires_guest, f"incorrect dispatch for {invocation}")
     rust = (TOOLS / "tests/fixtures/indexed_windows.rs").read_text(encoding="utf-8")
     for trial in compare.window_trials("default"):
         for _, marker in trial.expected:

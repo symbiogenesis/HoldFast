@@ -45,9 +45,9 @@ specific byte offset in an imported function.
 ## Replay and interpretation
 
 ```console
-python tools/run.py holdfast-borrow-compare --windows
-python tools/run.py holdfast-borrow-compare --windows-rust
-python tools/run.py holdfast-borrow-compare --windows-ante /path/to/ante
+python tools/run.py holdfast-borrow-compare --indexed-windows-holdfast
+python tools/run.py holdfast-borrow-compare --indexed-windows-rust
+python tools/run.py holdfast-borrow-compare --indexed-windows-ante /path/to/ante
 ```
 
 The [provider](../../tools/tests/fixtures/window-provider.hf) exports a

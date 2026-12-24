@@ -546,7 +546,7 @@ workloads and evidence endpoints.
 
 ### Borrow research trials
 
-`holdfast-borrow-compare --mfdd [CHOICES]` compares ordinary finite-graph
+`holdfast-borrow-compare --loan-joins [CHOICES]` compares ordinary finite-graph
 analysis with reduced decision diagrams over branch choices on a generated
 acyclic graph. Each choice swaps two exclusive field grants. The second
 workload writes to a place overlapped by a grant on one incoming route.
@@ -560,7 +560,7 @@ still enumerates paths. The trial supports one to eight choices.
 [Place Capability Graphs](https://arxiv.org/html/2503.21691v3) ·
 [Trial](../../tools/toolchain/loan_join_trial.py)
 
-`holdfast-borrow-compare --research-origins` compares derivatives of
+`holdfast-borrow-compare --loan-origins` compares derivatives of
 `tree.next*.payload` against explicit field loans for enclosing, nested,
 and sibling writes. It also compares the region solver with a forward
 analysis that reports invalidation at a later use. Both recover the invalidating

@@ -403,7 +403,7 @@ def _pinned_rustc_available() -> list[str] | None:
             text=True,
             encoding="utf-8",
             check=False,
-            timeout=holdfast_borrow_compare.TIMEOUT,
+            timeout=holdfast_borrow_compare.TIMEOUT_SECONDS,
         )
     except (OSError, subprocess.SubprocessError):
         return None
@@ -457,7 +457,7 @@ def _comparison_fixture_contracts() -> None:
                and entry.holdfast_expected in holdfast_borrow_compare.VERDICTS,
                f"invalid matrix verdicts for {entry.case}")
         for mode in holdfast_borrow_compare.MODES:
-            ensure((entry.fixture, entry.cfg) in mode_trials_by_mode[mode],
+            ensure((entry.fixture, entry.configuration) in mode_trials_by_mode[mode],
                    f"matrix case {entry.case} missing in Rust mode {mode}")
     synthetic_results: list[dict[str, object]] = [
         {

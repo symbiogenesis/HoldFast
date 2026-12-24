@@ -43,7 +43,7 @@ class AnteTrial:
     rewrite_output: str = "verified 16 cases"
 
 
-WINDOWS = AnteTrial(
+INDEXED_WINDOWS = AnteTrial(
     direct="indexed_windows.an",
     rewrite="indexed_windows_rewrite.an",
     coincident="indexed_windows_overlap.an",
@@ -232,13 +232,13 @@ def compare_ante(
     *,
     nested_rows_only: bool = False,
     rack: bool = False,
-    windows: bool = False,
+    indexed_windows: bool = False,
 ) -> dict[str, object]:
     executable, identity = _build_compiler(checkout.resolve(), work)
     env = os.environ.copy()
     env.pop("ANTE_STDLIB_DIR", None)
     env.pop("ANTE_MINICORO_PATH", None)
-    selected = (WINDOWS,) if windows else (RACK,) if rack else TRIALS[:1] if nested_rows_only else TRIALS
+    selected = (INDEXED_WINDOWS,) if indexed_windows else (RACK,) if rack else TRIALS[:1] if nested_rows_only else TRIALS
 
     def run_isolated(item: tuple[int, AnteTrial]) -> tuple[dict[str, str], list[dict[str, object]]]:
         idx, trial = item

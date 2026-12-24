@@ -9,19 +9,21 @@ class Command:
     """Identify a command's handler, help text, and execution lane."""
 
     name: str
-    module: str
+    handler_module: str
     description: str
-    lane: str = "host"
+    default_lane: str = "host"
     host_first_args: frozenset[str] = field(default_factory=frozenset)
-    bootstrap: bool = True
+    requires_bootstrap: bool = True
     guest_flags: frozenset[str] = field(default_factory=frozenset)
-    guest_first_args: frozenset[str] = field(default_factory=frozenset)
+    guest_subcommands: frozenset[str] = field(default_factory=frozenset)
 
     def guest_only(self, argv: list[str]) -> bool:
         """Return whether this invocation needs WSL when launched on Windows."""
-        if self.guest_flags.intersection(argv) or (argv and argv[0] in self.guest_first_args):
+        if argv and argv[0] in self.guest_subcommands:
             return True
-        if self.lane != "guest":
+        if any(arg.partition("=")[0] in self.guest_flags for arg in argv):
+            return True
+        if self.default_lane != "guest":
             return False
         return not argv or argv[0] not in self.host_first_args
 
@@ -44,34 +46,37 @@ COMMANDS: tuple[Command, ...] = (
     Command("prepare", "toolchain.cli.prepare",
             "format selected Python or Markdown files with locked tools, without builds"),
     Command("dependencies", "toolchain.cli.dependencies",
-            "audit repository dependencies and optionally apply validated upgrades", bootstrap=False),
+            "audit repository dependencies and optionally apply validated upgrades", requires_bootstrap=False),
     Command("test", "toolchain.cli.test",
             "the HoldFast toolchain's behavioral tests"),
     Command("holdfast", "toolchain.cli.holdfast",
             "check, format and lint pure HoldFast, emit Gallina or audit mathematical source (WSL)",
-            guest_first_args=frozenset({"audit"})),
+            guest_subcommands=frozenset({"audit"})),
     Command("holdfast-borrow-compare", "toolchain.cli.holdfast_borrow_compare",
             "replay pinned Rust and optional Ante borrow decisions and observation tests",
-            guest_flags=frozenset({"--rack-holdfast", "--rack-ante", "--windows", "--windows-ante"})),
+            guest_flags=frozenset({
+                "--rack-holdfast", "--rack-ante", "--indexed-windows-holdfast", "--indexed-windows-ante",
+                "--windows", "--windows-ante",
+            })),
     Command("holdfast-copy-trial", "toolchain.cli.holdfast_copy_trial",
-            "replay the frozen copy-service trial observations with a native C compiler", lane="guest"),
+            "replay the frozen copy-service trial observations with a native C compiler", default_lane="guest"),
     Command("arena-lifetimes", "toolchain.arena_lifetimes",
-            "export a bounded HoldFast event contract to ArenaPlan after Rocq replay", lane="guest"),
+            "export a bounded HoldFast event contract to ArenaPlan after Rocq replay", default_lane="guest"),
     Command("arena-placement", "toolchain.arena_placement",
-            "check an ArenaPlan placement and optionally emit a bounded consumer", lane="guest"),
+            "check an ArenaPlan placement and optionally emit a bounded consumer", default_lane="guest"),
     Command("holdfast-lsp", "toolchain.cli.holdfast_lsp",
             "serve HoldFast over stdio or run pinned LSP client qualification",
             guest_flags=frozenset({"--package-definition", "--proof-hover", "--clause-diagnostics", "--qualify-package-definition",
                                    "--qualify-proof-hover", "--verification-hover", "--qualify-verification-hover"})),
     Command("holdfast-highlight", "toolchain.cli.holdfast_highlight",
             "generate and qualify syntax-only Tree-sitter and TextMate editor assets",
-            lane="guest", host_first_args=frozenset({"check", "generate", "--help", "-h"})),
+            default_lane="guest", host_first_args=frozenset({"check", "generate", "--help", "-h"})),
     Command("holdfast-playground", "toolchain.cli.holdfast_playground",
-            "serve the unified HoldFast browser editor with dependent mathematics", lane="guest"),
+            "serve the unified HoldFast browser editor with dependent mathematics", default_lane="guest"),
     Command("holdfast-site", "toolchain.cli.holdfast_site",
             "build the static Playground and Markdown documentation for GitHub Pages"),
     Command("holdfast-parser", "toolchain.cli.holdfast_parser",
-            "parse HoldFast, elaborate dependent mathematics and replay proofs", lane="guest"),
+            "parse HoldFast, elaborate dependent mathematics and replay proofs", default_lane="guest"),
 )
 
 BY_NAME: dict[str, Command] = {command.name: command for command in COMMANDS}

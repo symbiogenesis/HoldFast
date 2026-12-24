@@ -23,7 +23,7 @@ NIGHTLY = "nightly-2026-11-20"
 REVISION = "6905905bb7727fd0f9223f5fdc9ad4e62236d5a2"
 EDITION = "2024"
 MODES = ("default", "off", "legacy", "next")
-TIMEOUT = 60
+TIMEOUT_SECONDS = 60
 ANALYSIS_FLAGS = ("-Zno-codegen", "-Ztime-passes", "-Ztime-passes-format=json")
 WARM_SAMPLES = 5
 TIMING_PREFIX = "time: "
@@ -54,7 +54,7 @@ class MatrixCase:
     case: str
     category: str
     fixture: str
-    cfg: str | None
+    configuration: str | None
     ante_expected: str
     holdfast_expected: str
 
@@ -92,7 +92,7 @@ def trials(mode: str) -> tuple[Trial, ...]:
     nonzero_write = ("E0506", "nonzero-write")
     second_disjoint_write = ("E0506", "second-disjoint-write")
     filtered = (("E0499", "filtered-reborrow"),) if mode == "off" else ()
-    p3_fallback = (("E0499", "fallback-push"), ("E0499", "fallback-tail")) if mode == "off" else ()
+    fallback_conflicts = (("E0499", "fallback-push"), ("E0499", "fallback-tail")) if mode == "off" else ()
     owner_conflict = (("E0503", "owner-conflict"), ("E0506", "owner-conflict"))
     escaping = (("E0521", "escaping-view"),)
     common = (
@@ -145,8 +145,8 @@ def trials(mode: str) -> tuple[Trial, ...]:
         Trial("lending_pair_cursor.rs", "retained_item", (("E0499", "next-with-live-item"),)),
         Trial("lifetime_callback.rs", None),
         Trial("lifetime_callback.rs", "escaping_view", escaping),
-        Trial("exclusive_conditional_return.rs", None, p3_fallback),
-        Trial("exclusive_conditional_return.rs", "live_conflict", (("E0499", "live-conflict"), *p3_fallback)),
+        Trial("exclusive_conditional_return.rs", None, fallback_conflicts),
+        Trial("exclusive_conditional_return.rs", "live_conflict", (("E0499", "live-conflict"), *fallback_conflicts)),
         Trial("shared_mut_stable_element.rs", "direct", (("E0506", "unguarded-element-write"),)),
         Trial("shared_mut_stable_element.rs", None),
         Trial("tag_preserving_union_mut.rs", "direct", (("E0502", "tag-preserving-write"),)),
@@ -184,8 +184,8 @@ def rack_trials(mode: str) -> tuple[Trial, ...]:
         Trial(fixture, "retained_item", (("E0499", "second-grant"),)),
         Trial(fixture, "live_owner", (("E0506", "live-owner"),)),
     )
-    additional = tuple(Trial(t.fixture, t.configuration, t.expected, next_solver=True)
-                       for t in cursor) if mode == "default" else ()
+    additional = tuple(Trial(trial.fixture, trial.configuration, trial.expected, next_solver=True)
+                       for trial in cursor) if mode == "default" else ()
     return (
         Trial(fixture, "rotate", (("E0506", "rotate"),)),
         Trial(fixture, "rotate_overlap", (("E0506", "rotate-overlap"),)),
@@ -228,7 +228,7 @@ def _marker_line(source: str, marker: str) -> int:
 def _check_compile(argv: list[str], work: Path, fixture: str, expected: list[LocatedDiagnostic]) -> tuple[str, int]:
     start = perf_counter_ns()
     compiled = subprocess.run(argv, cwd=work, capture_output=True, text=True,
-                              encoding="utf-8", check=False, timeout=TIMEOUT)
+                              encoding="utf-8", check=False, timeout=TIMEOUT_SECONDS)
     elapsed = perf_counter_ns() - start
     observed = _errors(compiled.stderr, fixture)
     expected_exit = 1 if expected else 0
@@ -281,7 +281,7 @@ def _run_trial(compiler: list[str], mode: str, trial: Trial, work: Path, *, meas
     if not expected:
         output = subprocess.run([str(binary), "--exact", "expected_observations"], cwd=work,
                                 capture_output=True, text=True, encoding="utf-8",
-                                check=True, timeout=TIMEOUT).stdout
+                                check=True, timeout=TIMEOUT_SECONDS).stdout
         if "test expected_observations ... ok" not in output.splitlines():
             raise ValueError(f"{trial.fixture} did not execute its expected observations")
     return result
@@ -295,16 +295,16 @@ def _comparison_matrix(results: list[dict[str, object]]) -> dict[str, object]:
             continue
         mode = item["mode"]
         fixture = item["fixture"]
-        cfg = item["cfg"]
+        configuration = item["cfg"]
         decision = item["decision"]
         if (
             not isinstance(mode, str)
             or not isinstance(fixture, str)
-            or (cfg is not None and not isinstance(cfg, str))
+            or (configuration is not None and not isinstance(configuration, str))
             or not isinstance(decision, str)
         ):
             raise ValueError(f"malformed borrow-compare result entry: {item!r}")
-        decisions[(mode, fixture, cfg)] = decision
+        decisions[(mode, fixture, configuration)] = decision
 
     cases: list[dict[str, object]] = []
     totals: dict[str, dict[str, int]] = {
@@ -312,7 +312,7 @@ def _comparison_matrix(results: list[dict[str, object]]) -> dict[str, object]:
         for column in MATRIX_COLUMNS
     }
     for entry in MATRIX_CASES:
-        if ("off", entry.fixture, entry.cfg) not in decisions:
+        if ("off", entry.fixture, entry.configuration) not in decisions:
             continue
         for label, verdict in (("ante_expected", entry.ante_expected), ("holdfast_expected", entry.holdfast_expected)):
             if verdict not in VERDICTS:
@@ -321,10 +321,10 @@ def _comparison_matrix(results: list[dict[str, object]]) -> dict[str, object]:
             "case": entry.case,
             "category": entry.category,
             "fixture": entry.fixture,
-            "cfg": entry.cfg,
-            "rust_nll": decisions[("off", entry.fixture, entry.cfg)],
-            "rust_polonius_legacy": decisions[("legacy", entry.fixture, entry.cfg)],
-            "rust_polonius_alpha": decisions[("next", entry.fixture, entry.cfg)],
+            "cfg": entry.configuration,
+            "rust_nll": decisions[("off", entry.fixture, entry.configuration)],
+            "rust_polonius_legacy": decisions[("legacy", entry.fixture, entry.configuration)],
+            "rust_polonius_alpha": decisions[("next", entry.fixture, entry.configuration)],
             "ante_expected": entry.ante_expected,
             "holdfast_expected": entry.holdfast_expected,
         }
@@ -342,7 +342,7 @@ def resolve_rustc_command() -> list[str]:
     try:
         located = subprocess.run(
             ["rustup", "which", "--toolchain", NIGHTLY, "rustc"],
-            capture_output=True, text=True, encoding="utf-8", check=False, timeout=TIMEOUT,
+            capture_output=True, text=True, encoding="utf-8", check=False, timeout=TIMEOUT_SECONDS,
         )
     except (OSError, subprocess.SubprocessError):
         return ["rustc", f"+{NIGHTLY}"]
@@ -354,11 +354,11 @@ def resolve_rustc_command() -> list[str]:
 
 def compare(
     root: Path, *, measure: bool = False, ante_checkout: Path | None = None, nested_rows_only: bool = False,
-    rack: bool = False, windows: bool = False,
+    rack: bool = False, indexed_windows: bool = False,
 ) -> dict[str, object]:
     compiler = resolve_rustc_command()
     version = subprocess.run([*compiler, "-vV"], cwd=root, capture_output=True, text=True,
-                             encoding="utf-8", check=True, timeout=TIMEOUT).stdout
+                             encoding="utf-8", check=True, timeout=TIMEOUT_SECONDS).stdout
     if f"commit-hash: {REVISION}" not in version.splitlines():
         raise ValueError(f"unexpected compiler revision:\n{version}")
     host = next((line.removeprefix("host: ") for line in version.splitlines()
@@ -366,7 +366,7 @@ def compare(
     if host is None:
         raise ValueError("rustc did not identify its host")
     fixtures = root / "tools" / "tests" / "fixtures"
-    cases = window_trials if windows else rack_trials if rack else trials
+    cases = window_trials if indexed_windows else rack_trials if rack else trials
     selected = [(mode, trial) for mode in MODES for trial in cases(mode)
                 if not nested_rows_only or trial.fixture == NESTED_ROWS]
     with tempfile.TemporaryDirectory(prefix="holdfast-borrow-compare-") as temporary:
@@ -397,7 +397,7 @@ def compare(
         "sources_sha256": sources,
         "results": results,
     }
-    if not rack and not windows:
+    if not rack and not indexed_windows:
         report["comparison_matrix"] = _comparison_matrix(results)
     if ante is not None:
         report["ante"] = ante
@@ -410,38 +410,48 @@ def compare(
     return report
 
 
-def main(argv: list[str]) -> int:
+def _argument_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--measure", action="store_true", help="sample check-only compiler timings for every trial")
     parser.add_argument("--ante-checkout", type=Path,
                         help="build pinned Ante from this checkout and replay the nested-row comparison")
     parser.add_argument("--nested-rows-only", action="store_true", help="select the nested-row Rust trials")
     parser.add_argument("--rack-holdfast", action="store_true", help="replay the sample rack in Rocq")
-    parser.add_argument("--windows", action="store_true", help="replay locked indexed windows in Rocq and C11")
-    parser.add_argument("--windows-rust", action="store_true", help="check the indexed windows in pinned Rust modes")
-    parser.add_argument("--windows-ante", type=Path, metavar="CHECKOUT", help="compare indexed invalidation in Ante")
+    parser.add_argument("--indexed-windows-holdfast", "--windows", action="store_true",
+                        help="replay locked indexed windows in Rocq and C11")
+    parser.add_argument("--indexed-windows-rust", "--windows-rust", action="store_true",
+                        help="check the indexed windows in pinned Rust modes")
+    parser.add_argument("--indexed-windows-ante", "--windows-ante", type=Path, metavar="CHECKOUT",
+                        help="compare indexed invalidation in Ante")
     parser.add_argument("--rack-rust", action="store_true", help="compare Rust modes on the sample rack")
     parser.add_argument("--rack-ante", type=Path, metavar="CHECKOUT", help="check sample rack invalidation in Ante")
-    parser.add_argument("--mfdd", nargs="?", const=6, type=int, metavar="CHOICES",
-                        help="compare enumerated and guarded loan joins (default 6 choices)")
-    parser.add_argument("--research-origins", action="store_true",
+    parser.add_argument("--loan-joins", "--mfdd", nargs="?", const=6, type=int, metavar="CHOICES",
+                        help="compare explicit paths with decision diagrams for loan joins (1 to 8 choices, default 6)")
+    parser.add_argument("--loan-origins", "--research-origins", action="store_true",
                         help="compare field projection derivatives and forward loan invalidation")
     parser.add_argument("--cleanup-tags", type=Path, metavar="FILE",
                         help="synthesize and replay minimum outcome tags for finite loan routes")
     parser.add_argument("--cleanup-batch", type=int, nargs="+", metavar="N",
                         help="encode independent rings from WIDTH followed by one child index per ring")
     parser.add_argument("--swiftc", metavar="PATH", help="replay only the pinned Swift 6.4.2 lending comparison")
+    return parser
+
+
+def main(argv: list[str]) -> int:
+    parser = _argument_parser()
     args = parser.parse_args(argv)
-    standalone_modes = sum((args.mfdd is not None, args.research_origins, args.swiftc is not None,
-                            args.cleanup_tags is not None, args.cleanup_batch is not None,
-                            args.windows, args.windows_rust, args.windows_ante is not None,
-                            args.rack_holdfast, args.rack_rust, args.rack_ante is not None))
-    if standalone_modes > 1 or (standalone_modes and (
-        (args.measure and not (args.rack_rust or args.windows_rust)) or args.ante_checkout or args.nested_rows_only
+    standalone_mode_count = sum((
+        args.loan_joins is not None, args.loan_origins, args.swiftc is not None,
+        args.cleanup_tags is not None, args.cleanup_batch is not None,
+        args.indexed_windows_holdfast, args.indexed_windows_rust, args.indexed_windows_ante is not None,
+        args.rack_holdfast, args.rack_rust, args.rack_ante is not None,
+    ))
+    if standalone_mode_count > 1 or (standalone_mode_count and (
+        (args.measure and not (args.rack_rust or args.indexed_windows_rust)) or args.ante_checkout or args.nested_rows_only
     )):
         parser.error("select one standalone comparison or the Rust and Ante comparison options")
     try:
-        if args.windows:
+        if args.indexed_windows_holdfast:
             from toolchain import indexed_windows
 
             report = indexed_windows.replay(corpus.find_root())
@@ -449,11 +459,12 @@ def main(argv: list[str]) -> int:
             from toolchain import sample_rack
 
             report = sample_rack.replay(corpus.find_root())
-        elif args.windows_ante is not None:
+        elif args.indexed_windows_ante is not None:
             fixtures = corpus.find_root() / "tools" / "tests" / "fixtures"
             window_sources: dict[str, str] = {}
             with tempfile.TemporaryDirectory(prefix="holdfast-window-ante-") as temporary:
-                ante = compare_ante(args.windows_ante, fixtures, Path(temporary), window_sources, windows=True)
+                ante = compare_ante(args.indexed_windows_ante, fixtures, Path(temporary), window_sources,
+                                    indexed_windows=True)
             report = {"ante": ante, "sources_sha256": window_sources, "scope": "indexed row invalidation"}
         elif args.rack_ante is not None:
             fixtures = corpus.find_root() / "tools" / "tests" / "fixtures"
@@ -466,17 +477,18 @@ def main(argv: list[str]) -> int:
             report = loan_disclosure.batch_report(args.cleanup_batch)
         elif args.cleanup_tags is not None:
             report = loan_disclosure.report(args.cleanup_tags)
-        elif args.mfdd is not None:
-            report = compare_correlated_joins(args.mfdd)
+        elif args.loan_joins is not None:
+            report = compare_correlated_joins(args.loan_joins)
         elif args.swiftc is not None:
             report = compare_swift(corpus.find_root(), args.swiftc)
-        elif args.research_origins:
+        elif args.loan_origins:
             from toolchain import loan_research_compare
 
             report = loan_research_compare.compare()
         else:
             report = compare(corpus.find_root(), measure=args.measure, ante_checkout=args.ante_checkout,
-                             nested_rows_only=args.nested_rows_only, rack=args.rack_rust, windows=args.windows_rust)
+                             nested_rows_only=args.nested_rows_only, rack=args.rack_rust,
+                             indexed_windows=args.indexed_windows_rust)
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         print(f"FAIL holdfast-borrow-compare: {error}", file=sys.stderr)
         return 1
