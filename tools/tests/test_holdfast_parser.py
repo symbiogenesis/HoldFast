@@ -234,6 +234,14 @@ def _cli_options_are_local() -> None:
     second = commands.parse_args(["check-minicic", "C.v"])
     ensure(first.no_cache and first.dual and first.dependency == [Path("B.v")], "lost replay options")
     ensure(not second.no_cache and not second.dual and second.dependency == [], "replay options leaked")
+    for command, option, alias in (
+        ("check-quotient", "--missing-respect-proof", "--bad-respectful"),
+        ("check-session", "--incomplete-trace", "--incomplete"),
+        ("check-layout", "--misaligned-capability", "--misaligned-cap"),
+    ):
+        selected = commands.parse_args([command, option])
+        ensure(selected == commands.parse_args([command, alias]) and selected != commands.parse_args([command]),
+               f"incorrect negative example for {command}")
     with redirect_stderr(StringIO()), raises(SystemExit, msg="missing proof input accepted"):
         commands.parse_args(["check-minicic"])
 
