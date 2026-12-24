@@ -453,12 +453,43 @@ A stale version returns `ContentModified`. A changed provider, another edit
 in the caller, an ambiguous overlay or an unsupported site returns
 `RequestFailed`. A probe supplies no kernel verdict.
 
+#### Completing a proof name
+
+When the locked justification is a direct call, use the hole name as a
+case-sensitive prefix to find other lemmas and theorems that prove the same
+goal. For instance, replace `P.Four(n)` with `?Fo` and request completion
+after the `o`. An alternative such as `P.FourBound(n)` keeps the original
+arguments. A quick fix on the hole also offers these alternatives after
+the action that restores the original proof.
+
+The worker searches earlier local declarations and visible imports,
+including renamed imports. It compares the prefix with the visible name
+after any module qualifier. It tries at most eight alternatives of up to
+4,096 UTF-8 bytes each. If more than eight names match, completion returns
+`RequestFailed` and the quick fix still offers restoration. Type a longer
+prefix to narrow the search.
+
+For each candidate the worker rechecks the package, including the exact
+goal and its hypotheses. It verifies the selected declaration, checks
+that the other recorded bindings survived and excludes packages with
+[solver-trusted obligations](tooling-protocols.md#mathematical-solver-assumptions).
+The worker reports elaboration only. After applying an alternative,
+save the file, [refresh the lock](elaboration-prototype.md#locked-mathematical-packages)
+and replay the proof before relying on it.
+
+#### Qualifying proof attempts
+
 Run `python tools/run.py holdfast-lsp --qualify-package-proof --output FILE`
 to exercise hover, comparison and recovery in pinned Neovim and Emacs Eglot.
 Both editors distinguish an imported lemma from a local one with the same
-name. The [qualifier](../../tools/toolchain/lsp_package_proof_clients.py)
+name. They inspect two alternative proofs, apply the second and check that
+the new buffer cannot be used for navigation with the old lock.
+The [qualifier](../../tools/toolchain/lsp_package_proof_clients.py)
 checks the UTF-16 positions, stale version and changed provider refusals,
-the restored observations and the exact edit against both transcripts.
+the restored observations and the exact edits against both transcripts.
+The native slow test applies a local and an imported proof to a
+`proof by` declaration in separate locked builds. Rocq checks the original
+claim against both builds in one batch.
 [Proof attempt controls](../../tools/tests/test_holdfast_lsp_package_proof.py)
 
 ### Locked package rename
