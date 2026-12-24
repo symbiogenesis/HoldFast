@@ -1300,10 +1300,10 @@ class PureParser {
       const openCond = this.expect("symbol", "(");
       const condition = this.parseExpression();
       this.expect("symbol", ")");
-      const yes = this.parseBlock(depth + 1);
+      const thenBranch = this.parseBlock(depth + 1);
       this.expect("word", "else");
-      const no = this.parseBlock(depth + 1);
-      terminal = { kind: "conditional", condition, yes, no, site: openCond.site };
+      const elseBranch = this.parseBlock(depth + 1);
+      terminal = { kind: "conditional", condition, thenBranch, elseBranch, site: openCond.site };
     } else {
       this.unsupported();
       throw new HoldFastError(
@@ -1516,7 +1516,7 @@ function pureComparisonPremises(op, left, right) {
 }
 
 function pureProofTerm(rendered, decided) {
-  return decided?.natural == null ? rendered : gallinaStaticValue(decided.natural);
+  return decided?.knownNat == null ? rendered : gallinaStaticValue(decided.knownNat);
 }
 
 function pureKnownComparison(op, left, right) {
@@ -1793,7 +1793,7 @@ class PureStaticEvaluator {
     }
     this.guards?.push([block.terminal.condition, condition]);
     const result = this.evalBlock(
-      condition ? block.terminal.yes : block.terminal.no, localEnv, localRuntimeNames, recordReferences
+      condition ? block.terminal.thenBranch : block.terminal.elseBranch, localEnv, localRuntimeNames, recordReferences
     );
     this.guards?.pop();
     return result;
@@ -1816,8 +1816,9 @@ class PureStaticEvaluator {
       const local = env.get(name);
       if (local !== undefined) {
         const facts = this.referenceCollector(recordReferences);
-        if (facts && local[2] >= 0) facts.reference(local[2], item.site);
-        return local[1];
+        const [, value, symbolId] = local;
+        if (facts && symbolId >= 0) facts.reference(symbolId, item.site);
+        return value;
       }
       if (runtimeNames.has(name)) {
         throw new HoldFastError(
@@ -1830,8 +1831,9 @@ class PureStaticEvaluator {
       const constant = this.constants.get(name);
       if (constant !== undefined) {
         const facts = this.referenceCollector(recordReferences);
-        if (facts && constant[2] >= 0) facts.reference(constant[2], item.site);
-        return constant[1];
+        const [, value, symbolId] = constant;
+        if (facts && symbolId >= 0) facts.reference(symbolId, item.site);
+        return value;
       }
       throw new HoldFastError("name", item.site.line, item.site.column, `unknown variable '${name}'`, name);
     }
@@ -1989,8 +1991,11 @@ function collectCandidateNaturals(body, constants) {
         if (value < MAX_NAT_VALUE) candidates.add(value + 1n);
       }
     } else if (node.terminal) {
-      const { value, condition, yes, no } = node.terminal;
-      pending.push(...node.bindings.map(binding => binding.value), ...(condition ? [no, yes, condition] : [value]));
+      const { value, condition, thenBranch, elseBranch } = node.terminal;
+      pending.push(
+        ...node.bindings.map(binding => binding.value),
+        ...(condition ? [elseBranch, thenBranch, condition] : [value])
+      );
     } else {
       pending.push(...node.children);
     }
@@ -2048,11 +2053,11 @@ function addPureCounterexample(declaration, evaluator, failure) {
 
 function inferPureExpression(item, env, constants, signatures, evaluator, runtimeNames, facts, premises = []) {
   if (item.kind === "nat") {
-    const natural = BigInt(String(item.value).replace(/_/g, ""));
-    return ["Nat", gallinaStaticValue(natural), { natural, minimum: natural }];
+    const knownNat = BigInt(String(item.value).replace(/_/g, ""));
+    return ["Nat", gallinaStaticValue(knownNat), { knownNat, natLowerBound: knownNat }];
   }
   if (item.kind === "bool") {
-    return ["bool", item.value ? GALLINA_TRUE : GALLINA_FALSE, { boolean: item.value }];
+    return ["bool", item.value ? GALLINA_TRUE : GALLINA_FALSE, { knownBool: item.value }];
   }
   if (item.kind === "group") {
     return inferPureExpression(
@@ -2070,18 +2075,20 @@ function inferPureExpression(item, env, constants, signatures, evaluator, runtim
     const name = String(item.value);
     const local = env.get(name);
     if (local !== undefined) {
-      if (facts && local[2] >= 0) facts.reference(local[2], item.site);
-      const natural = local[0] === "Nat" && typeof local[1] === "bigint" ? local[1] : null;
-      let decided = natural === null ? local[5] : { natural, minimum: natural };
-      if (local[0] === "bool" && typeof local[1] === "boolean") decided = { ...decided, boolean: local[1] };
-      return [local[0], local[4] || `v_${name}`, decided];
+      const [type, value, symbolId, , renderedName, bindingFacts] = local;
+      if (facts && symbolId >= 0) facts.reference(symbolId, item.site);
+      const knownNat = type === "Nat" && typeof value === "bigint" ? value : null;
+      let decided = knownNat === null ? bindingFacts : { knownNat, natLowerBound: knownNat };
+      if (type === "bool" && typeof value === "boolean") decided = { ...decided, knownBool: value };
+      return [type, renderedName || `v_${name}`, decided];
     }
     const constant = constants.get(name);
     if (constant !== undefined) {
-      if (facts && constant[2] >= 0) facts.reference(constant[2], item.site);
-      const decided = constant[0] === "Nat" ? { natural: constant[1], minimum: constant[1] }
-        : { boolean: constant[1] };
-      return [constant[0], `c_${name}`, decided];
+      const [type, value, symbolId] = constant;
+      if (facts && symbolId >= 0) facts.reference(symbolId, item.site);
+      const decided = type === "Nat" ? { knownNat: value, natLowerBound: value }
+        : { knownBool: value };
+      return [type, `c_${name}`, decided];
     }
     throw new HoldFastError("name", item.site.line, item.site.column, `unknown variable '${name}'`, name);
   }
@@ -2198,7 +2205,7 @@ function inferPureExpression(item, env, constants, signatures, evaluator, runtim
       );
     }
     return ["bool", `(if ${rendered} then ${GALLINA_FALSE} else ${GALLINA_TRUE})`, {
-      boolean: operand?.boolean == null ? undefined : !operand.boolean,
+      knownBool: operand?.knownBool == null ? undefined : !operand.knownBool,
       whenTrue: operand?.whenFalse, whenFalse: operand?.whenTrue,
     }];
   }
@@ -2240,39 +2247,43 @@ function inferPureExpression(item, env, constants, signatures, evaluator, runtim
     const hasPremise = (relation, x, y) => premises.includes(purePremise(relation, x, y));
     const closedValue = (child) => exprDependsOnSymbolic(child, env)
       ? null : evaluator.evalExpr(child, env, runtimeNames, false);
-    const minLeft = left?.minimum ?? 0n;
-    const minRight = right?.minimum ?? 0n;
-    if (op === "-" && !(leftTerm === rightTerm || (right?.natural != null && minLeft >= right.natural)
+    const leftLowerBound = left?.natLowerBound ?? 0n;
+    const rightLowerBound = right?.natLowerBound ?? 0n;
+    if (op === "-" && !(leftTerm === rightTerm || (right?.knownNat != null && leftLowerBound >= right.knownNat)
         || hasPremise("<=", rightTerm, leftTerm) || hasPremise("<", rightTerm, leftTerm) || hasPremise("==", leftTerm, rightTerm))) {
       const bound = closedValue(item.children[1]);
-      if (bound === null || (minLeft < bound && (closedValue(item.children[0]) ?? -1n) < bound)) {
+      if (bound === null || (leftLowerBound < bound && (closedValue(item.children[0]) ?? -1n) < bound)) {
         throw pureArithmeticError(item);
       }
     }
     if (op === "/" || op === "%") {
       const zero = gallinaStaticValue(0n);
       const one = gallinaStaticValue(1n);
-      const divisorIsNonzero = minRight > 0n || hasPremise("<", zero, rightTerm) || hasPremise("<=", one, rightTerm)
+      const divisorIsNonzero = rightLowerBound > 0n || hasPremise("<", zero, rightTerm) || hasPremise("<=", one, rightTerm)
         || hasPremise("==", one, rightTerm) || hasPremise("!=", zero, rightTerm);
       if (!divisorIsNonzero && (closedValue(item.children[1]) ?? 0n) === 0n) throw pureArithmeticError(item);
     }
-    let natural = left?.natural == null || right?.natural == null ? null
-      : natArithmeticResult(op, left.natural, right.natural);
-    if (natural > MAX_NAT_VALUE) natural = null;
-    let minimum = natural ?? 0n;
-    if (op === "+") minimum = minLeft + minRight;
-    if (op === "*") minimum = minLeft * minRight;
-    if (minimum > MAX_NAT_VALUE) minimum = MAX_NAT_VALUE;
-    return ["Nat", `(Corelib.Init.Nat.${PURE_NAT_OPERATIONS.get(op)} ${renderedLeft} ${renderedRight})`, { natural, minimum }];
+    let knownNat = left?.knownNat == null || right?.knownNat == null ? null
+      : natArithmeticResult(op, left.knownNat, right.knownNat);
+    if (knownNat > MAX_NAT_VALUE) knownNat = null;
+    let natLowerBound = knownNat ?? 0n;
+    if (op === "+") natLowerBound = leftLowerBound + rightLowerBound;
+    if (op === "*") natLowerBound = leftLowerBound * rightLowerBound;
+    if (natLowerBound > MAX_NAT_VALUE) natLowerBound = MAX_NAT_VALUE;
+    return [
+      "Nat",
+      `(Corelib.Init.Nat.${PURE_NAT_OPERATIONS.get(op)} ${renderedLeft} ${renderedRight})`,
+      { knownNat, natLowerBound },
+    ];
   }
   const decideNaturalComparison = () => {
-    let leftValue = left?.natural;
-    let rightValue = right?.natural;
+    let leftValue = left?.knownNat;
+    let rightValue = right?.knownNat;
     if (evaluator.specializationDepth) {
       leftValue ??= evaluator.tryEvaluateGuardOperand(item.children[0], env, runtimeNames);
       if (leftValue != null) rightValue ??= evaluator.tryEvaluateGuardOperand(item.children[1], env, runtimeNames);
     }
-    return { ...pureComparisonPremises(op, leftTerm, rightTerm), boolean: pureKnownComparison(op, leftValue, rightValue) };
+    return { ...pureComparisonPremises(op, leftTerm, rightTerm), knownBool: pureKnownComparison(op, leftValue, rightValue) };
   };
   if (op === "<" || op === "<=" || op === ">" || op === ">=") {
     if (leftType !== "Nat" || rightType !== "Nat") {
@@ -2310,7 +2321,7 @@ function inferPureExpression(item, env, constants, signatures, evaluator, runtim
       "bool",
       op === "==" ? equalityTest : `(if ${equalityTest} then ${GALLINA_FALSE} else ${GALLINA_TRUE})`,
       leftType === "Nat" ? decideNaturalComparison()
-        : { boolean: pureKnownComparison(op, left?.boolean, right?.boolean) },
+        : { knownBool: pureKnownComparison(op, left?.knownBool, right?.knownBool) },
     ];
   }
   if (leftType !== "bool" || rightType !== "bool") {
@@ -2321,16 +2332,16 @@ function inferPureExpression(item, env, constants, signatures, evaluator, runtim
       `operator '${op}' requires bool operands`
     );
   }
-  const truths = [left?.boolean, right?.boolean];
-  const boolean = op === "&&" ? (truths.includes(false) ? false : truths.every((value) => value === true) || undefined)
+  const truths = [left?.knownBool, right?.knownBool];
+  const knownBool = op === "&&" ? (truths.includes(false) ? false : truths.every((value) => value === true) || undefined)
     : (truths.includes(true) ? true : truths.every((value) => value === false) ? false : undefined);
   return [
     "bool",
     op === "&&"
       ? `(if ${renderedLeft} then ${renderedRight} else ${GALLINA_FALSE})`
       : `(if ${renderedLeft} then ${GALLINA_TRUE} else ${renderedRight})`,
-    op === "&&" ? { boolean, whenTrue: [...(left?.whenTrue ?? []), ...(right?.whenTrue ?? [])] }
-      : { boolean, whenFalse: [...(left?.whenFalse ?? []), ...(right?.whenFalse ?? [])] },
+    op === "&&" ? { knownBool, whenTrue: [...(left?.whenTrue ?? []), ...(right?.whenTrue ?? [])] }
+      : { knownBool, whenFalse: [...(left?.whenFalse ?? []), ...(right?.whenFalse ?? [])] },
   ];
 }
 
@@ -2496,13 +2507,13 @@ function checkPureBlock(
       facts,
       [...premises, ...(guard ?? [])]
     );
-    if (evaluator.specializationDepth && condition?.boolean != null) {
+    if (evaluator.specializationDepth && condition?.knownBool != null) {
       // The source definition has already checked both branches.
-      body = condition.boolean ? checkBranch(block.terminal.yes, condition.whenTrue)
-        : checkBranch(block.terminal.no, condition.whenFalse);
+      body = condition.knownBool ? checkBranch(block.terminal.thenBranch, condition.whenTrue)
+        : checkBranch(block.terminal.elseBranch, condition.whenFalse);
     } else {
-      const thenBody = checkBranch(block.terminal.yes, condition?.whenTrue);
-      const elseBody = checkBranch(block.terminal.no, condition?.whenFalse);
+      const thenBody = checkBranch(block.terminal.thenBranch, condition?.whenTrue);
+      const elseBody = checkBranch(block.terminal.elseBranch, condition?.whenFalse);
       body = `(if ${renderedCondition} then ${thenBody} else ${elseBody})`;
     }
   }
@@ -2843,8 +2854,8 @@ function lintPureBlock(block, findings) {
     lintPureExpression(block.terminal.value, findings);
   } else {
     lintPureExpression(block.terminal.condition, findings);
-    lintPureBlock(block.terminal.yes, findings);
-    lintPureBlock(block.terminal.no, findings);
+    lintPureBlock(block.terminal.thenBranch, findings);
+    lintPureBlock(block.terminal.elseBranch, findings);
   }
 }
 
