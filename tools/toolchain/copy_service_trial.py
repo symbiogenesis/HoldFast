@@ -1782,13 +1782,13 @@ def qualify_copy_service(
 def main(argv: list[str] | None = None) -> int:
     argp = argparse.ArgumentParser(description="Run Q25bb independent copy-service trial")
     argp.add_argument("--ccomp", type=Path, default=None, help="Optional path to FreeHold ccomp executable")
-    argp.add_argument("--skip-rocq", action="store_true", help="Skip Rocq compilation/rocqchk replay")
+    argp.add_argument("--no-rocq", "--skip-rocq", dest="replay_rocq", action="store_false", help="Skip Rocq compilation/rocqchk replay")
     parsed_args = argp.parse_args(argv)
     root = Path(__file__).resolve().parents[2]
     report = qualify_copy_service(
         root,
         ccomp_path=parsed_args.ccomp,
-        replay_rocq=not parsed_args.skip_rocq,
+        replay_rocq=parsed_args.replay_rocq,
     )
     print(json.dumps(report, indent=2, sort_keys=True))
     return 0

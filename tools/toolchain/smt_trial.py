@@ -3173,7 +3173,7 @@ def qualify_smt_trial(
 def main(argv: list[str] | None = None) -> int:
     """CLI entry point for Q25fe reflective SMT trial qualification and bundle replay."""
     ap = argparse.ArgumentParser(description="Q25fe reflective SMT certificate trial and offline replay")
-    ap.add_argument("--no-rocq", action="store_true", help="Skip live Rocq 9.3.0 / rocqchk replay")
+    ap.add_argument("--no-rocq", dest="replay_rocq", action="store_false", help="Skip live Rocq 9.3.0 / rocqchk replay")
     ap.add_argument("--output", type=Path, default=None, help="Write JSON trial report / retained bundle to PATH")
     ap.add_argument("--verify-bundle", type=Path, default=None, help="Offline-replay a retained schema-1 JSON bundle")
     ap.add_argument(
@@ -3185,12 +3185,11 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
 
     root = corpus.find_root()
-    replay_rocq = not args.no_rocq
     if args.verify_bundle is not None:
-        result: dict[str, object] = replay_retained_bundle(root, args.verify_bundle, replay_rocq=replay_rocq)
+        result: dict[str, object] = replay_retained_bundle(root, args.verify_bundle, replay_rocq=args.replay_rocq)
         exit_code = 0 if result.get("accepted") is True else 1
     else:
-        result = qualify_smt_trial(root, replay_rocq=replay_rocq, smt_bin_dir=args.smt_bin_dir)
+        result = qualify_smt_trial(root, replay_rocq=args.replay_rocq, smt_bin_dir=args.smt_bin_dir)
         exit_code = 0
 
     rendered = json.dumps(result, indent=2, sort_keys=True) + "\n"

@@ -160,7 +160,7 @@ assert pixels(height, clipped) <= Succ(height) * width;
 
 ```console
 python tools/run.py holdfast-parser lock-package examples/math-packages raster v1 --output out/raster.lock
-python tools/run.py holdfast-parser check-assurance examples/math-packages out/raster.lock --preset safe --replay --show Raster.Scan.Fits
+python tools/run.py holdfast-parser check-assurance examples/math-packages out/raster.lock --preset safe --replay-rocq --show Raster.Scan.Fits
 ```
 
 The lock lists `walk` and `raster`. The second command reports `accepted`.

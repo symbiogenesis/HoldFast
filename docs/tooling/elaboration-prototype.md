@@ -1039,7 +1039,7 @@ possible matches among changed, added and removed public theorem statements in
 the same module. The supported fragment covers closed equality statements with
 up to five independent scalar binders. The matcher canonicalizes binder
 order, equality symmetry and left-neutral natural addition. Rocq replay checks
-both implications between the exact emitted propositions. With `--no-replay`,
+both implications between the exact emitted propositions. With `--no-rocq`,
 the report identifies candidates. Package compatibility and assumption review
 still use the original locks, declarations and client evidence.
 [Package review contract](../assurance/workflow-contract.md#reviewing-a-public-contract-change)
@@ -1135,7 +1135,7 @@ proves a slot decomposition and checks register directions and a short descripto
 
 ```console
 python tools/run.py holdfast-parser lock-package out/interfaces review v1 --output out/review.lock
-python tools/run.py holdfast-parser check-assurance out/interfaces out/review.lock --preset safe --replay
+python tools/run.py holdfast-parser check-assurance out/interfaces out/review.lock --preset safe --replay-rocq
 ```
 
 FreeHold checks its declarations against their owners at export. HoldFast
@@ -1163,7 +1163,7 @@ boxes of five, adding two full boxes gives five full boxes and two loose items.
 
 ```console
 python tools/run.py holdfast-parser lock-package examples/math-packages packing v1 --output packing.lock
-python tools/run.py holdfast-parser check-assurance examples/math-packages packing.lock --preset safe --replay
+python tools/run.py holdfast-parser check-assurance examples/math-packages packing.lock --preset safe --replay-rocq
 ```
 
 The [proof checker](../../tools/toolchain/elaborate_existentials.py)
@@ -1188,7 +1188,7 @@ first to the afternoon fill and then to the morning fill.
 
 ```console
 python tools/run.py holdfast-parser lock-package examples/math-packages roster v1 --output roster.lock
-python tools/run.py holdfast-parser check-assurance examples/math-packages roster.lock --preset safe --replay
+python tools/run.py holdfast-parser check-assurance examples/math-packages roster.lock --preset safe --replay-rocq
 ```
 
 The [package tests](../../tools/tests/test_holdfast_finite_maps.py) replay
@@ -1211,7 +1211,7 @@ Lock the client to select all three, then replay its proofs.
 
 ```console
 python tools/run.py holdfast-parser lock-package examples/math-packages encoding v1 --output encoding.lock
-python tools/run.py holdfast-parser check-assurance examples/math-packages encoding.lock --preset safe --replay
+python tools/run.py holdfast-parser check-assurance examples/math-packages encoding.lock --preset safe --replay-rocq
 ```
 
 | Task | Operation and outcome |
@@ -1257,7 +1257,7 @@ against the locked [sequence library](../../examples/math-packages/sequences/v1/
 
 ```console
 python tools/run.py holdfast-parser lock-package examples/math-packages settings v1 --output settings.lock
-python tools/run.py holdfast-parser check-assurance examples/math-packages settings.lock --preset safe --replay
+python tools/run.py holdfast-parser check-assurance examples/math-packages settings.lock --preset safe --replay-rocq
 ```
 
 The [range library](../../examples/math-packages/common/v1/Common.hf) supplies

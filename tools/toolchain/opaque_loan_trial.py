@@ -1030,12 +1030,12 @@ def qualify_opaque_loan_trial(root: Path, *, replay_rocq: bool = True) -> dict[s
 def main(argv: list[str] | None = None) -> int:
     """CLI entry point for the Q25fg opaque loan interface trial."""
     argp = argparse.ArgumentParser(description="Run the Q25fg separate-package opaque loan interface trial.")
-    argp.add_argument("--no-rocq", action="store_true", help="Skip Rocq 9.3.0 + rocqchk replay.")
+    argp.add_argument("--no-rocq", dest="replay_rocq", action="store_false", help="Skip Rocq 9.3.0 + rocqchk replay.")
     argp.add_argument("--output", type=Path, help="Optional JSON output file path.")
     args = argp.parse_args(argv)
 
     root = Path(__file__).resolve().parents[2]
-    report = qualify_opaque_loan_trial(root, replay_rocq=not args.no_rocq)
+    report = qualify_opaque_loan_trial(root, replay_rocq=args.replay_rocq)
     rendered = json.dumps(report, indent=2, sort_keys=True) + "\n"
     if args.output is not None:
         args.output.write_text(rendered, encoding="utf-8", newline="\n")

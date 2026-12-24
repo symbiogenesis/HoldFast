@@ -337,7 +337,7 @@ def _run_derive_combinator(_root: Path, args: argparse.Namespace) -> dict[str, o
         grade=_parse_cli_grade(args.grade),
         inner_grade=_parse_cli_grade(args.inner_grade),
         target_grade=_parse_cli_grade(args.target_grade),
-        verify_rocq=args.verify_rocq,
+        verify_rocq=args.replay_rocq,
     )
     return {
         "status": "derived",
@@ -402,7 +402,7 @@ def _run_synthesize_graded(_root: Path, args: argparse.Namespace) -> dict[str, o
         components=components,
         budget=budget,
         examples=tuple(examples),
-        verify_rocq=args.verify_rocq,
+        verify_rocq=args.replay_rocq,
     )
     if isinstance(outcome, graded_synthesis.SynthesisSuccess):
         return {
@@ -468,7 +468,7 @@ def _run_check_assurance(root: Path, args: argparse.Namespace) -> dict[str, obje
         return report.to_dict()
     previous = _load_structured_file(args.previous_report) if args.previous_report is not None else None
     report = assurance_presets.evaluate_package_assurance(
-        root, args.workspace, args.lock, policy, replay=args.replay, previous_report=previous, show=args.show,
+        root, args.workspace, args.lock, policy, replay=args.replay_rocq, previous_report=previous, show=args.show,
     )
     return report.to_dict()
 
@@ -477,7 +477,7 @@ def _run_compare_package_evidence(root: Path, args: argparse.Namespace) -> dict[
     from toolchain import package_evidence
 
     directory = args.publish_upgrade or args.verify_upgrade
-    if directory and (args.no_replay or not (args.client_module or args.client_source)):
+    if directory and (not args.replay_rocq or not (args.client_module or args.client_source)):
         raise ValueError("upgrade publication and verification require kernel replay and a frozen caller")
     client_source = holdfast_parser.read_source(args.client_source) if args.client_source is not None else None
     client_rocq = args.client_rocq_check.read_text(encoding="utf-8") if args.client_rocq_check is not None else None
@@ -490,7 +490,7 @@ def _run_compare_package_evidence(root: Path, args: argparse.Namespace) -> dict[
         client_source=client_source,
         client_module=args.client_module,
         client_rocq_check=client_rocq,
-        replay_rocq=not args.no_replay,
+        replay_rocq=args.replay_rocq,
         match_theorems=args.match_theorems,
         review_api=directory is not None,
     )
@@ -567,7 +567,7 @@ def _run_derive_codec(root: Path, args: argparse.Namespace) -> dict[str, object]
         return meta_construction.qualify_codec_derivation(
             root,
             ccomp_path=args.ccomp,
-            replay_rocq=not args.no_rocq,
+            replay_rocq=args.replay_rocq,
         )
     if args.source is None or args.type_name is None or args.wire_format is None:
         raise ValueError("derive-codec requires source, type_name, and --wire-format unless --qualify is supplied")
@@ -725,11 +725,11 @@ def _run_diagnose_session(root: Path, args: argparse.Namespace) -> dict[str, obj
     from toolchain import diagnostic_session
 
     if args.qualify_extensions:
-        return diagnostic_session.qualify_extension_diagnostics(root, replay_rocq=not args.no_replay)
+        return diagnostic_session.qualify_extension_diagnostics(root, replay_rocq=args.replay_rocq)
     if args.qualify:
         return diagnostic_session.qualify_diagnostic_session(
             root,
-            replay_rocq=not args.no_replay,
+            replay_rocq=args.replay_rocq,
         )
     if args.source is None:
         raise ValueError("diagnose-session requires a source path unless --qualify is supplied")
@@ -741,12 +741,12 @@ def _run_diagnose_session(root: Path, args: argparse.Namespace) -> dict[str, obj
     budget = diagnostic_session.SearchBudget(max_work=args.max_work)
     session = diagnostic_session.DiagnosticSession(budget=budget, synchronous_controls=args.synchronous_controls)
     session.update_document(source, dependencies=deps or None)
-    result = session.check_current(root, replay_rocq=not args.no_replay)
+    result = session.check_current(root, replay_rocq=args.replay_rocq)
     return {
         "generation": result.generation,
         "status": result.status,
         "closure_sha256": result.closure_sha256,
-        "kernel_replayed": not args.no_replay and result.status == "discharged" and bool(result.certificates),
+        "kernel_replayed": args.replay_rocq and result.status == "discharged" and bool(result.certificates),
         "goals": [
             {
                 "goal_id": g.goal_id,
@@ -845,7 +845,7 @@ def _run_check_quotient(root: Path, args: argparse.Namespace) -> dict[str, objec
         return quotient_transfer.check_quotient_surface(
             root,
             source_bytes,
-            replay_rocq=not args.no_rocq,
+            replay_rocq=args.replay_rocq,
         )
 
     spec = _load_json_spec(getattr(args, "spec", None))
@@ -1288,7 +1288,7 @@ def _run_check_pool(_root: Path, args: argparse.Namespace) -> dict[str, object]:
     checker = bounded_pool.BoundedPoolChecker()
     if args.spec is not None:
         spec_obj = checker.load_spec(args.spec)
-        verdict = checker.run_spec(spec_obj, verify_rocq=args.rocq)
+        verdict = checker.run_spec(spec_obj, verify_rocq=args.replay_rocq)
         return {
             "name": verdict.name,
             "accepted": verdict.matches(spec_obj),
@@ -1302,9 +1302,9 @@ def _run_check_pool(_root: Path, args: argparse.Namespace) -> dict[str, object]:
             "module_name": verdict.module_name,
             "rocq_verified": verdict.rocq_verified,
         }
-    verdicts = checker.qualify_builtin(verify_rocq=args.rocq)
+    verdicts = checker.qualify_builtin(verify_rocq=args.replay_rocq)
     return {
-        "link_proofs": list(bounded_pool.verify_links()) if args.rocq else None,
+        "link_proofs": list(bounded_pool.verify_links()) if args.replay_rocq else None,
         "accepted": all(v.matches(s) for v, s in zip(verdicts, checker.builtin_qualification_specs(), strict=True)),
         "results": [
             {
@@ -1399,7 +1399,7 @@ def _publish_json_report(destination: Path, report: dict[str, object]) -> None:
 def _run_check_primitives(root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import runtime_primitives
 
-    report = runtime_primitives.qualify_primitives(root, verify_rocq=not args.no_rocq)
+    report = runtime_primitives.qualify_primitives(root, verify_rocq=args.replay_rocq)
     if args.output is not None:
         _publish_json_report(args.output, report)
     return report
@@ -1408,7 +1408,7 @@ def _run_check_primitives(root: Path, args: argparse.Namespace) -> dict[str, obj
 def _run_check_ownership(root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import runtime_ownership
 
-    report = runtime_ownership.qualify_ownership(root, verify_rocq=not args.no_rocq)
+    report = runtime_ownership.qualify_ownership(root, verify_rocq=args.replay_rocq)
     if args.output is not None:
         _publish_json_report(args.output, report)
     return report
@@ -1432,7 +1432,7 @@ def _run_qualify_copy_service(root: Path, args: argparse.Namespace) -> dict[str,
     return copy_service_trial.qualify_copy_service(
         root,
         ccomp_path=args.ccomp,
-        replay_rocq=not args.no_rocq,
+        replay_rocq=args.replay_rocq,
     )
 
 
@@ -1442,7 +1442,7 @@ def _run_check_two_phase_lowering(root: Path, args: argparse.Namespace) -> dict[
     return two_phase_lowering.qualify_two_phase_lowering(
         root,
         ccomp_path=args.ccomp,
-        replay_rocq=not args.no_rocq,
+        replay_rocq=args.replay_rocq,
     )
 
 
@@ -1451,14 +1451,14 @@ def _run_check_release_effects(root: Path, args: argparse.Namespace) -> dict[str
 
     if args.workspace is not None and args.lock is not None:
         return release_effects.check_locked_release_effects(
-            root, args.workspace, args.lock, replay_rocq=not args.no_rocq, receipt_path=args.receipt,
+            root, args.workspace, args.lock, replay_rocq=args.replay_rocq, receipt_path=args.receipt,
             bundle_path=args.bundle,
         )
     if args.workspace is not None or args.receipt is not None or args.bundle is not None:
         raise ValueError("check-release-effects requires WORKSPACE and LOCK when checking a locked package")
     return release_effects.qualify_release_effects(
         root,
-        replay_rocq=not args.no_rocq,
+        replay_rocq=args.replay_rocq,
     )
 
 
@@ -1493,7 +1493,7 @@ def _run_inspect_verification(root: Path, args: argparse.Namespace) -> dict[str,
 
     source = holdfast_parser.read_source(args.source)
     with holdfast_parser.cached_build(root) as compiled:
-        report = verification_site.inspect_site(root, compiled, source, replay=not args.no_replay)
+        report = verification_site.inspect_site(root, compiled, source, replay=args.replay_rocq)
     if holdfast_parser.read_source(args.source) != source:
         raise ValueError("source changed during verification inspection")
     return report
@@ -1534,7 +1534,7 @@ def _run_check_frontend_correspondence(root: Path, args: argparse.Namespace) -> 
 
     return frontend_correspondence.qualify_frontend_correspondence(
         root,
-        replay_rocq=not args.no_rocq,
+        replay_rocq=args.replay_rocq,
         ccomp_path=args.ccomp,
     )
 
@@ -1551,7 +1551,7 @@ def _run_check_lending_loops(root: Path, args: argparse.Namespace) -> dict[str, 
     return lending_loop_lowering.qualify_lending_loop_lowering(
         root,
         ccomp_path=args.ccomp,
-        replay_rocq=not args.no_rocq,
+        replay_rocq=args.replay_rocq,
     )
 
 
@@ -1561,7 +1561,7 @@ def _run_check_graded_erasure(root: Path, args: argparse.Namespace) -> dict[str,
     return graded_lowering_erasure.qualify_graded_lowering_erasure(
         root,
         ccomp_path=args.ccomp,
-        replay_rocq=not args.no_rocq,
+        replay_rocq=args.replay_rocq,
     )
 
 
@@ -1570,17 +1570,17 @@ def _run_check_graded_core(root: Path, args: argparse.Namespace) -> dict[str, ob
 
     if args.shadow_audit is not None:
         return graded_core_closure.qualify_graded_core_closure(
-            root, replay_rocq=not args.no_rocq, full_tree=args.full_tree, shadow_audit=args.shadow_audit,
+            root, replay_rocq=args.replay_rocq, full_tree=args.full_tree, shadow_audit=args.shadow_audit,
         )
     if args.full_tree:
         return graded_core_closure.qualify_graded_core_closure(
             root,
-            replay_rocq=not args.no_rocq,
+            replay_rocq=args.replay_rocq,
             full_tree=True,
         )
     return graded_core_closure.qualify_graded_core_closure(
         root,
-        replay_rocq=not args.no_rocq,
+        replay_rocq=args.replay_rocq,
     )
 
 
@@ -1589,7 +1589,7 @@ def _run_check_hygiene(root: Path, args: argparse.Namespace) -> dict[str, object
 
     return meta_construction.qualify_hygienic_construction(
         root,
-        replay_rocq=not args.no_rocq,
+        replay_rocq=args.replay_rocq,
     )
 
 
@@ -1598,7 +1598,7 @@ def _run_proof_transfer_trial_cli(root: Path, args: argparse.Namespace) -> dict[
 
     return proof_transfer_trial.run_proof_transfer_trial(
         root,
-        replay_rocq=not args.no_rocq,
+        replay_rocq=args.replay_rocq,
     )
 
 
@@ -1748,22 +1748,22 @@ def _run_proof_harness(root: Path, args: argparse.Namespace) -> dict[str, object
 
     return proof_harness.qualify_proof_harness(
         root,
-        replay_rocq=not args.no_rocq,
+        replay_rocq=args.replay_rocq,
     )
 
 
 def _run_smt_trial(root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import smt_trial
 
-    if args.replay is not None:
+    if args.verify_bundle is not None:
         return smt_trial.replay_retained_bundle(
             root,
-            args.replay,
-            replay_rocq=not args.no_rocq,
+            args.verify_bundle,
+            replay_rocq=args.replay_rocq,
         )
     return smt_trial.qualify_smt_trial(
         root,
-        replay_rocq=not args.no_rocq,
+        replay_rocq=args.replay_rocq,
         smt_bin_dir=args.smt_bin_dir,
     )
 
@@ -1773,7 +1773,7 @@ def _run_check_packet_source_core(root: Path, args: argparse.Namespace) -> dict[
 
     return packet_source_core.qualify_packet_source_core(
         root,
-        replay_rocq=not args.no_rocq,
+        replay_rocq=args.replay_rocq,
     )
 
 
@@ -1808,7 +1808,7 @@ def _run_audit_packet_entry(root: Path, args: argparse.Namespace) -> dict[str, o
         ccomp_path=args.ccomp,
         simulator_path=args.simulator,
         profile_path=args.profile,
-        replay_rocq=not args.no_rocq,
+        replay_rocq=args.replay_rocq,
     )
 
 
@@ -1818,7 +1818,7 @@ def _run_check_secret_tag(root: Path, args: argparse.Namespace) -> dict[str, obj
     return secret_tag_trial.qualify_secret_tag(
         root,
         ccomp_path=args.ccomp,
-        replay_rocq=not args.no_rocq,
+        replay_rocq=args.replay_rocq,
     )
 
 
@@ -1828,7 +1828,7 @@ def _run_check_arena_trial(root: Path, args: argparse.Namespace) -> dict[str, ob
     return arena_systems_trial.qualify_arena_trial(
         root,
         ccomp_path=args.ccomp,
-        replay_rocq=not args.no_rocq,
+        replay_rocq=args.replay_rocq,
     )
 
 
@@ -1837,7 +1837,7 @@ def _run_check_opaque_loans(root: Path, args: argparse.Namespace) -> dict[str, o
 
     return opaque_loan_trial.qualify_opaque_loan_trial(
         root,
-        replay_rocq=not args.no_rocq,
+        replay_rocq=args.replay_rocq,
     )
 
 
@@ -1867,7 +1867,7 @@ def _run_check_native_ir(root: Path, args: argparse.Namespace) -> dict[str, obje
 
     return native_stage0_ir.qualify_native_stage0_ir(
         root,
-        replay_rocq=not args.no_rocq,
+        replay_rocq=args.replay_rocq,
     )
 
 
@@ -1882,7 +1882,7 @@ def _run_check_native_opt(root: Path, args: argparse.Namespace) -> dict[str, obj
 
     return native_stage0_opt.qualify_native_stage0_opt(
         root,
-        replay_rocq=not args.no_rocq,
+        replay_rocq=args.replay_rocq,
     )
 
 
@@ -1892,7 +1892,7 @@ def _run_check_extension_clients(root: Path, args: argparse.Namespace) -> dict[s
     return extension_clients.qualify_extension_clients(
         root,
         ccomp_path=args.ccomp,
-        replay_rocq=not args.no_rocq,
+        replay_rocq=args.replay_rocq,
     )
 
 
@@ -1900,11 +1900,11 @@ def _run_qualify_release_closure(root: Path, args: argparse.Namespace) -> dict[s
     from toolchain import release_closure
 
     if args.verify is not None:
-        return release_closure.verify_release_closure(root, args.verify, replay_rocq=not args.no_rocq)
+        return release_closure.verify_release_closure(root, args.verify, replay_rocq=args.replay_rocq)
     return release_closure.qualify_release_closure(
         root,
         output_dir=args.output,
-        replay_rocq=not args.no_rocq,
+        replay_rocq=args.replay_rocq,
     )
 
 
@@ -1913,7 +1913,7 @@ def _run_rehearse_maintenance(root: Path, args: argparse.Namespace) -> dict[str,
 
     return maintenance_rehearsal.rehearse_maintenance_cycle(
         root,
-        replay_rocq=not args.no_rocq,
+        replay_rocq=args.replay_rocq,
     )
 
 
@@ -1955,7 +1955,7 @@ def _run_freehold_handoff(root: Path, args: argparse.Namespace) -> dict[str, obj
                 packet_receipt_path=args.packet_receipt,
                 protected_entry_path=args.protected_entry_report,
                 run_live_checks=args.live,
-                replay_rocq=not args.no_rocq,
+                replay_rocq=args.replay_rocq,
             )
         elif args.ccomp is not None and not args.verify.is_dir():
             raise ValueError("--ccomp selects the consumer compiler for a portable handoff bundle")
@@ -1973,8 +1973,16 @@ def _run_freehold_handoff(root: Path, args: argparse.Namespace) -> dict[str, obj
         packet_receipt_path=args.packet_receipt,
         protected_entry_path=args.protected_entry_report,
         run_live_checks=args.live,
-        replay_rocq=not args.no_rocq,
+        replay_rocq=args.replay_rocq,
     )
+
+
+def _add_rocq_opt_out(
+    parser: argparse.ArgumentParser,
+    *aliases: str,
+    help_text: str = "skip Rocq and rocqchk theorem replay",
+) -> None:
+    parser.add_argument("--no-rocq", *aliases, dest="replay_rocq", action="store_false", help=help_text)
 
 
 @cache
@@ -2031,7 +2039,8 @@ def _argument_parser() -> argparse.ArgumentParser:
     derive_cmd.add_argument("--grade", default="q")
     derive_cmd.add_argument("--inner-grade", default="r")
     derive_cmd.add_argument("--target-grade", default="1")
-    derive_cmd.add_argument("--verify-rocq", action="store_true")
+    derive_cmd.add_argument("--replay-rocq", "--verify-rocq", action="store_true",
+                            help="compile and check the generated proof in Rocq")
     synth_cmd = commands.add_parser("synthesize-graded", help="run bounded grade-directed program synthesis")
     synth_cmd.set_defaults(report=_run_synthesize_graded)
     synth_cmd.add_argument("--goal", default="Nat")
@@ -2043,7 +2052,8 @@ def _argument_parser() -> argparse.ArgumentParser:
                            help="input->output example spec (e.g. 0->1 or 1,2->3)")
     synth_cmd.add_argument("--max-nodes", type=int, default=500)
     synth_cmd.add_argument("--max-depth", type=int, default=4)
-    synth_cmd.add_argument("--verify-rocq", action="store_true")
+    synth_cmd.add_argument("--replay-rocq", "--verify-rocq", action="store_true",
+                            help="compile and check the generated proof in Rocq")
     mapping = commands.add_parser("source-map", help="publish mathematical Gallina, an ECMA-426 map and its bindings")
     mapping.add_argument("source", type=Path)
     mapping.add_argument("--output", type=Path, required=True, metavar="NEW_DIRECTORY")
@@ -2086,9 +2096,9 @@ def _argument_parser() -> argparse.ArgumentParser:
     assurance_policy = assurance.add_mutually_exclusive_group()
     assurance_policy.add_argument("--preset", choices=("safe", "contracted", "complete"), default="complete")
     assurance_policy.add_argument("--policy", type=Path, help="root TOML or JSON policy with preset and foreign grants")
-    assurance.add_argument("--replay", action="store_true", help="replay emitted Gallina in Rocq 9.3.0 with rocqchk")
+    assurance.add_argument("--replay-rocq", "--replay", action="store_true", help="replay emitted Gallina in Rocq 9.3.0 with rocqchk")
     assurance_reports = assurance.add_mutually_exclusive_group()
-    assurance_reports.add_argument("--show", metavar="MODULE.NAME", help="review a checked statement with --replay")
+    assurance_reports.add_argument("--show", metavar="MODULE.NAME", help="review a checked statement with --replay-rocq")
     assurance_reports.add_argument("--previous-report", type=Path, help="prior report JSON to check against flag-only downgrades")
     assurance_reports.add_argument("--verify-report", type=Path, help="cold-replay and compare a published assurance inventory")
     pkg_evidence = commands.add_parser(
@@ -2103,7 +2113,7 @@ def _argument_parser() -> argparse.ArgumentParser:
     pkg_evidence.add_argument("--client-source", type=Path, help="frozen importing HoldFast client module")
     pkg_evidence.add_argument("--client-module", help="importing client module name")
     pkg_evidence.add_argument("--client-rocq-check", type=Path, help="frozen Rocq theorem snippet for opaque replay")
-    pkg_evidence.add_argument("--no-replay", action="store_true", help="skip Rocq kernel replay")
+    _add_rocq_opt_out(pkg_evidence, "--no-replay", help_text="skip Rocq kernel replay")
     pkg_evidence.add_argument("--match-theorems", action="store_true", help="find and replay equivalent theorem statements")
     pkg_evidence.add_argument("--human", action="store_true", help="render a plain-text review summary")
     upgrade = pkg_evidence.add_mutually_exclusive_group()
@@ -2150,7 +2160,7 @@ def _argument_parser() -> argparse.ArgumentParser:
     codec.add_argument("--emit-source", action="store_true", help="include generated HoldFast source in JSON output")
     codec.add_argument("--qualify", action="store_true", help="run the Q25cx frozen description protocol and C11/CompCert codec qualification")
     codec.add_argument("--ccomp", type=Path, help="optional FreeHold ccomp executable (used with --qualify)")
-    codec.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay (used with --qualify)")
+    _add_rocq_opt_out(codec, help_text="skip Rocq 9.3.0 / rocqchk theorem replay (used with --qualify)")
     math_insp = commands.add_parser(
         "inspect-math", help="export or offline-verify versioned mathematical compiler inspection snapshots",
     )
@@ -2190,7 +2200,7 @@ def _argument_parser() -> argparse.ArgumentParser:
     diag_sess.add_argument("source", nargs="?", type=Path)
     diag_sess.add_argument("--dependency", action="append", type=Path, default=[], help="imported module path (repeatable)")
     diag_sess.add_argument("--max-work", type=int, default=_DEFAULT_DIAGNOSTIC_MAX_WORK)
-    diag_sess.add_argument("--no-replay", action="store_true", help="skip Rocq kernel audit of discharged obligations")
+    _add_rocq_opt_out(diag_sess, "--no-replay", help_text="skip Rocq kernel audit of discharged obligations")
     diag_sess.add_argument("--synchronous-controls", action="store_true", help="check the first-release synchronous control boundary")
     diag_qualify = diag_sess.add_mutually_exclusive_group()
     diag_qualify.add_argument("--qualify", action="store_true", help="run the Q25au release-fixture diagnostic qualification gate")
@@ -2215,7 +2225,7 @@ def _argument_parser() -> argparse.ArgumentParser:
     c_quot.add_argument("--bad-respectful", action="store_true")
     c_quot.add_argument("--spec", type=Path, help="optional JSON input specification")
     c_quot.add_argument("--source", type=Path, help="optional HoldFast surface .hf quotient module to lower and replay")
-    c_quot.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay (used with --source)")
+    _add_rocq_opt_out(c_quot, help_text="skip Rocq 9.3.0 / rocqchk theorem replay (used with --source)")
     c_ifc = commands.add_parser("check-ifc", help="check noninterference and constant-time leakage contracts")
     c_ifc.set_defaults(report=_run_check_ifc)
     c_ifc.add_argument("--secret-branch", action="store_true")
@@ -2355,20 +2365,20 @@ def _argument_parser() -> argparse.ArgumentParser:
     )
     c_pool.set_defaults(report=_run_check_pool)
     c_pool.add_argument("--spec", type=Path, help="optional JSON input specification")
-    c_pool.add_argument("--rocq", action="store_true", help="compile and audit trace proofs in Rocq")
+    c_pool.add_argument("--replay-rocq", "--rocq", action="store_true", help="compile and audit trace proofs in Rocq")
     c_primitives = commands.add_parser(
         "check-primitives",
         help="qualify represented scalar, UTF-8, TextBuilder, IFormat, and WordCount laws",
     )
     c_primitives.set_defaults(report=_run_check_primitives)
-    c_primitives.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
+    _add_rocq_opt_out(c_primitives)
     c_primitives.add_argument("--output", type=Path, help="atomically publish JSON report to a regular file")
     c_ownership = commands.add_parser(
         "check-ownership",
         help="qualify represented sequence, Slots, bounded iteration, and relocation laws",
     )
     c_ownership.set_defaults(report=_run_check_ownership)
-    c_ownership.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
+    _add_rocq_opt_out(c_ownership)
     c_ownership.add_argument("--output", type=Path, help="atomically publish JSON report to a regular file")
     c_lower_sync = commands.add_parser(
         "lower-sync",
@@ -2385,14 +2395,14 @@ def _argument_parser() -> argparse.ArgumentParser:
     )
     c_copy_svc.set_defaults(report=_run_qualify_copy_service)
     c_copy_svc.add_argument("--ccomp", type=Path, help="optional FreeHold ccomp executable")
-    c_copy_svc.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
+    _add_rocq_opt_out(c_copy_svc)
     c_two_phase = commands.add_parser(
         "check-two-phase-lowering",
         help="qualify Q25cd two-phase receiver lowering with Rocq proofs and C11/CompCert execution",
     )
     c_two_phase.set_defaults(report=_run_check_two_phase_lowering)
     c_two_phase.add_argument("--ccomp", type=Path, help="optional FreeHold ccomp executable")
-    c_two_phase.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
+    _add_rocq_opt_out(c_two_phase)
     c_rel_eff = commands.add_parser(
         "check-release-effects",
         help="qualify Q25em/Q25ey mandatory release effects and checked correspondence",
@@ -2402,7 +2412,7 @@ def _argument_parser() -> argparse.ArgumentParser:
     c_rel_eff.add_argument("lock", nargs="?", type=Path, metavar="LOCK", help="package lock file")
     c_rel_eff.add_argument("--receipt", type=Path, help="recheck a retained receipt against WORKSPACE and LOCK")
     c_rel_eff.add_argument("--bundle", type=Path, help="publish the replayed Gallina bundle and effect receipt")
-    c_rel_eff.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
+    _add_rocq_opt_out(c_rel_eff)
     c_emit_sync_dwarf = commands.add_parser(
         "emit-sync-dwarf",
         help="emit and verify an ELF64 RISC-V DWARF v4 sidecar for general synchronous lowering",
@@ -2420,7 +2430,7 @@ def _argument_parser() -> argparse.ArgumentParser:
     verification = commands.add_parser("inspect-verification", help="explain the copy-service SlotIndex mask and guard")
     verification.set_defaults(report=_run_inspect_verification)
     verification.add_argument("source", type=Path)
-    verification.add_argument("--no-replay", action="store_true", help="leave the bound and redundancy unresolved")
+    _add_rocq_opt_out(verification, "--no-replay", help_text="leave the bound and redundancy unresolved")
     c_insp_low = commands.add_parser(
         "inspect-lowering",
         help="export or offline-verify a lowering inspection snapshot for a synchronous module",
@@ -2437,7 +2447,7 @@ def _argument_parser() -> argparse.ArgumentParser:
     )
     c_frontend_corr.set_defaults(report=_run_check_frontend_correspondence)
     c_frontend_corr.add_argument("--ccomp", type=Path, help="optional FreeHold ccomp executable")
-    c_frontend_corr.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
+    _add_rocq_opt_out(c_frontend_corr)
     c_ownership_loops = commands.add_parser(
         "check-ownership-loops",
         help="check bounded worker and publication transfers against Rocq and C11 call traces",
@@ -2450,14 +2460,14 @@ def _argument_parser() -> argparse.ArgumentParser:
     )
     c_lending_loops.set_defaults(report=_run_check_lending_loops)
     c_lending_loops.add_argument("--ccomp", type=Path, help="optional FreeHold ccomp executable")
-    c_lending_loops.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
+    _add_rocq_opt_out(c_lending_loops)
     c_graded_erasure = commands.add_parser(
         "check-graded-erasure",
         help="qualify Q25be graded lowering and erasure with Rocq and C11/CompCert",
     )
     c_graded_erasure.set_defaults(report=_run_check_graded_erasure)
     c_graded_erasure.add_argument("--ccomp", type=Path, help="optional FreeHold ccomp executable")
-    c_graded_erasure.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
+    _add_rocq_opt_out(c_graded_erasure)
     c_graded_core = commands.add_parser(
         "check-graded-core",
         help="qualify Q25fd mechanized graded core closure, clean-tree Rocq audit, and prior-work comparison",
@@ -2469,20 +2479,20 @@ def _argument_parser() -> argparse.ArgumentParser:
         metavar="DIR",
         help="measure static Rocq audit reuse predictions against real verdicts in DIR",
     )
-    c_graded_core.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
+    _add_rocq_opt_out(c_graded_core)
     c_graded_core.add_argument("--full-tree", action="store_true", help="compile and rocqchk-audit every tracked tools/rocq/*.v unit from a clean tree")
     c_hygiene = commands.add_parser(
         "check-hygiene",
         help="qualify Q25cy hygienic typed construction, dependent telescopes, exit obligations, and receipt verification",
     )
     c_hygiene.set_defaults(report=_run_check_hygiene)
-    c_hygiene.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
+    _add_rocq_opt_out(c_hygiene)
     c_transfer = commands.add_parser(
         "run-proof-transfer-trial",
         help="run Q25cg bounded CoqEAL/Trocq vs native representation-proof transfer comparison",
     )
     c_transfer.set_defaults(report=_run_proof_transfer_trial_cli)
-    c_transfer.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
+    _add_rocq_opt_out(c_transfer)
     c_proof_harness = commands.add_parser(
         "proof-harness",
         help="run Q25fp agentic Rocq proof-engineering harness qualification or stdio MCP server",
@@ -2499,7 +2509,7 @@ def _argument_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="serve HoldFast proof-harness tools over JSON-RPC 2.0 stdio MCP",
     )
-    c_proof_harness.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
+    _add_rocq_opt_out(c_proof_harness)
     c_proof_harness.add_argument("--proof-package", nargs=3, type=Path, metavar=("WORKSPACE", "LOCK", "SOURCE"),
                                  help="bind MCP proof probes to one locked mathematical module")
     c_smt_trial = commands.add_parser(
@@ -2514,11 +2524,11 @@ def _argument_parser() -> argparse.ArgumentParser:
         help="run the Q25fe reflective SMT trial, negative controls, and Rocq replay",
     )
     smt_mode.add_argument(
-        "--replay",
-        type=Path,
+        "--verify-bundle", "--replay",
+        type=Path, metavar="FILE",
         help="replay a retained schema-1 SMT certificate bundle with search strictly off",
     )
-    c_smt_trial.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
+    _add_rocq_opt_out(c_smt_trial)
     c_smt_trial.add_argument(
         "--smt-bin-dir",
         type=Path,
@@ -2530,7 +2540,7 @@ def _argument_parser() -> argparse.ArgumentParser:
         help="qualify Q25at authored packet validator core extraction, Rocq binding, and negative controls",
     )
     c_pkt_src.set_defaults(report=_run_check_packet_source_core)
-    c_pkt_src.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
+    _add_rocq_opt_out(c_pkt_src)
     rust = commands.add_parser("check-packet-rust", help="check the safe Rust packet binding on AArch64 Linux")
     rust.add_argument("--receipt", type=Path, help="bind the trial to this local compiler-backed first-slice receipt")
     rust.set_defaults(report=_run_check_packet_rust)
@@ -2562,27 +2572,27 @@ def _argument_parser() -> argparse.ArgumentParser:
     c_pkt_audit.add_argument("--ccomp", type=Path, help="optional FreeHold ccomp executable")
     c_pkt_audit.add_argument("--simulator", type=Path, help="optional FreeHold sail_riscv_sim executable")
     c_pkt_audit.add_argument("--profile", type=Path, help="optional FreeHold profile JSON")
-    c_pkt_audit.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
+    _add_rocq_opt_out(c_pkt_audit)
     c_secret_tag = commands.add_parser(
         "check-secret-tag",
         help="qualify Q25ek constant-time authentication tag verification, trace equivalence, and zeroization",
     )
     c_secret_tag.set_defaults(report=_run_check_secret_tag)
     c_secret_tag.add_argument("--ccomp", type=Path, help="optional FreeHold ccomp executable")
-    c_secret_tag.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
+    _add_rocq_opt_out(c_secret_tag)
     c_arena_trial = commands.add_parser(
         "check-arena-trial",
         help="qualify Q25bs fixed-capacity bump arena and async device-grant lifecycle trial",
     )
     c_arena_trial.set_defaults(report=_run_check_arena_trial)
     c_arena_trial.add_argument("--ccomp", type=Path, help="optional FreeHold ccomp executable")
-    c_arena_trial.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
+    _add_rocq_opt_out(c_arena_trial)
     c_opaque_loans = commands.add_parser(
         "check-opaque-loans",
         help="compare independent and joint summaries derived from locked paired-view packages",
     )
     c_opaque_loans.set_defaults(report=_run_check_opaque_loans)
-    c_opaque_loans.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
+    _add_rocq_opt_out(c_opaque_loans)
     emit_native_ir = commands.add_parser(
         "emit-native-ir",
         help="emit Stage-0 schema 2 JSON with module constants and executable constructor arms",
@@ -2595,7 +2605,8 @@ def _argument_parser() -> argparse.ArgumentParser:
     )
     c_native_ir.set_defaults(report=_run_check_native_ir)
     native_checks = c_native_ir.add_mutually_exclusive_group()
-    native_checks.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
+    native_checks.add_argument("--no-rocq", dest="replay_rocq", action="store_false",
+                               help="skip Rocq and rocqchk theorem replay")
     native_checks.add_argument("--slots", action="store_true", help="replay schema 2 copy-service slot frames in Rocq")
     native_checks.add_argument("--packet", action="store_true", help="replay the schema 2 packet validator in Rocq")
     native_checks.add_argument("--payload", action="store_true", help="replay both schema 2 staging transfers in Rocq")
@@ -2610,14 +2621,14 @@ def _argument_parser() -> argparse.ArgumentParser:
         help="qualify verified NativeStage0Opt IR passes with Rocq 9.3.0 / rocqchk proofs and controls",
     )
     c_native_opt.set_defaults(report=_run_check_native_opt)
-    c_native_opt.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
+    _add_rocq_opt_out(c_native_opt)
     c_ext_clients = commands.add_parser(
         "check-extension-clients",
         help="qualify Q25bg handler embedding, Q25bi scalar-counter MUT-CLIENT, and Q25bl cell protocols locally",
     )
     c_ext_clients.set_defaults(report=_run_check_extension_clients)
     c_ext_clients.add_argument("--ccomp", type=Path, help="optional FreeHold ccomp executable")
-    c_ext_clients.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
+    _add_rocq_opt_out(c_ext_clients)
     c_rel_closure = commands.add_parser(
         "qualify-release-closure",
         help="qualify Q25bc deterministic offline release closure build, verification, and negative controls",
@@ -2626,13 +2637,13 @@ def _argument_parser() -> argparse.ArgumentParser:
     closure_dir = c_rel_closure.add_mutually_exclusive_group()
     closure_dir.add_argument("--output", type=Path, help="publish the verified release closure bundle")
     closure_dir.add_argument("--verify", type=Path, help="verify the bundle and cold-replay its package claims")
-    c_rel_closure.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
+    _add_rocq_opt_out(c_rel_closure)
     c_maint_reh = commands.add_parser(
         "rehearse-maintenance",
         help="rehearse Q25bd supported-release upgrade, cache invalidation, advisory triage, and rollback",
     )
     c_maint_reh.set_defaults(report=_run_rehearse_maintenance)
-    c_maint_reh.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
+    _add_rocq_opt_out(c_maint_reh)
     pilot = commands.add_parser(
         "prepare-freehold", help="replay the FreeHold pilot and publish a portable handoff with review evidence",
     )
@@ -2662,7 +2673,7 @@ def _argument_parser() -> argparse.ArgumentParser:
         help="bind a retained protected entry report to the compiler-backed packet replay",
     )
     c_handoff.add_argument("--live", action="store_true", help="run live local producer checks while building")
-    c_handoff.add_argument("--no-rocq", action="store_true", help="skip Rocq replay during --live checks")
+    _add_rocq_opt_out(c_handoff, help_text="skip Rocq replay during --live checks")
     c_emit_dwarf = commands.add_parser(
         "emit-dwarf", help="emit and verify an exact-image DWARF v4 debug sidecar for a packet control",
     )
@@ -2873,7 +2884,7 @@ def _dispatch_parsed(
             from toolchain import proof_harness
 
             selected = tuple(args.proof_package) if args.proof_package else None
-            return proof_harness.serve_mcp_stdio(root=root, replay_rocq=not args.no_rocq, proof_package=selected)
+            return proof_harness.serve_mcp_stdio(root=root, replay_rocq=args.replay_rocq, proof_package=selected)
         if args.command == "packet-example":
             print(_packet_example(root, args.source, args.packet, bridge_dir=args.compile_commands), end="")
             return 0
