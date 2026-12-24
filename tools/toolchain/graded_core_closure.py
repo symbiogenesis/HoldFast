@@ -481,7 +481,7 @@ def prior_work_comparison() -> list[dict[str, object]]:
             "fragment": "Simultaneous depth-k term substitution updating demand vectors via subst_demand",
             "hypotheses": "HasType ic (G_hi ++ (qs, qts, S) :: G_lo) u v t B and HasType ic G_lo u_s v_s s S",
             "grtt_gerty": "Re-mechanizes GrTT's paper substitution lemma for HoldFast's indexed HasType judgment",
-            "grad": "Parallels GraD's Coq substitution for selected syntax, but within Rocq 9.3.0 minimal CIC (predicative universes)",
+            "grad": "Parallels GraD's Coq substitution for selected syntax, but within Rocq minimal CIC (predicative universes)",
             "abel_danielsson_eriksson": "Parallels ADE's Agda substitution lemma inside a distinct Martin-Lof Agda formulation",
         },
         {

@@ -609,7 +609,7 @@ def qualify_lending_loop_lowering(
     ccomp_path: Path | None = None,
     replay_rocq: bool = True,
 ) -> dict[str, object]:
-    """Qualify Q25fa carried-loan and lending-loop lowering with Rocq 9.3.0/rocqchk and C11 execution."""
+    """Qualify Q25fa carried-loan and lending-loop lowering with Rocq/rocqchk and C11 execution."""
     resolved_ccomp = resolve_ccomp(ccomp_path)
     rocq_text = LENDING_LOOP_LOWERING_V.read_text(encoding="utf-8")
     solver_ledger.check_kernel_profile(rocq_text)

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Parser, protocol, elaborator, borrow, formatter, and Rocq 9.3.0 replay tests for pin patterns and match guards."""
+"""Parser, protocol, elaborator, borrow, formatter, and Rocq replay tests for pin patterns and match guards."""
 
 from functools import partial
 

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Parser, protocol, elaborator, single-evaluation, loan, formatter, and Rocq 9.3.0 replay tests for chained comparisons."""
+"""Parser, protocol, elaborator, single-evaluation, loan, formatter, and Rocq replay tests for chained comparisons."""
 
 from functools import partial
 

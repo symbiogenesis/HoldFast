@@ -1023,7 +1023,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--no-rocq",
         dest="replay_rocq", action="store_false",
-        help="Skip live Rocq 9.3.0 / rocqchk replay (still checks minimal CIC profile)",
+        help="Skip live Rocq / rocqchk replay (still checks minimal CIC profile)",
     )
     parsed = ap.parse_args(argv)
     report = qualify_arena_trial(

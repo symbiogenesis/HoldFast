@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Parser, elaborator, package policy, contract-diff, and Rocq 9.3.0 replay tests for Flow Effects."""
+"""Parser, elaborator, package policy, contract-diff, and Rocq replay tests for Flow Effects."""
 
 import json
 import re

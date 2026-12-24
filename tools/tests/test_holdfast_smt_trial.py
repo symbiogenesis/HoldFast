@@ -246,7 +246,7 @@ def cases() -> list[Case]:
             _host_smt_trial_frozen_obligations_and_controls,
         ),
         Case(
-            "Q25fe smt_reflect.v Rocq 9.3.0 + rocqchk audit and offline search-off replay",
+            "Q25fe smt_reflect.v Rocq + rocqchk audit and offline search-off replay",
             _rocq_smt_reflect_and_offline_replay,
             lane="toolchain",
         ),

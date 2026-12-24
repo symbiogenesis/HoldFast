@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Q25be graded lowering and erasure qualification against Rocq 9.3.0 and freestanding C11.
+"""Q25be graded lowering and erasure qualification against Rocq and freestanding C11.
 
 Contract owners:
 - [Q25be](../../PLAN.md#q25be)
@@ -550,7 +550,7 @@ def qualify_graded_lowering_erasure(
     ccomp_path: Path | None = None,
     replay_rocq: bool = True,
 ) -> dict[str, object]:
-    """Qualify Q25be graded lowering and erasure with Rocq 9.3.0/rocqchk and C11/CompCert."""
+    """Qualify Q25be graded lowering and erasure with Rocq/rocqchk and C11/CompCert."""
     resolved_ccomp = _resolve_optional_ccomp(ccomp_path)
     rocq_text = GRADED_LOWERING_ERASURE_V.read_text(encoding="utf-8")
     solver_ledger.check_kernel_profile(rocq_text)

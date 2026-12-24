@@ -266,7 +266,7 @@ def cases() -> list[Case]:
             _pure_comparisons_and_disclosure,
         ),
         Case(
-            "Q25fg separate locked-package opaque verification and Rocq 9.3.0 rocqchk audit",
+            "Q25fg separate locked-package opaque verification and rocqchk audit",
             _package_and_rocq_replay,
             lane="toolchain",
         ),

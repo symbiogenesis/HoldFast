@@ -1544,7 +1544,7 @@ def _exercise_negative_controls(base_ir: Mapping[str, object]) -> list[dict[str,
 
 
 def qualify_native_stage0_ir(root: Path, *, replay_rocq: bool = True) -> dict[str, object]:
-    """Qualify Q25dd Stage-0 native capability IR with Rocq 9.3.0/rocqchk and both release clients."""
+    """Qualify Q25dd Stage-0 native capability IR with Rocq/rocqchk and both release clients."""
     rocq_text = NATIVE_STAGE0_IR_V.read_text(encoding="utf-8")
     solver_ledger.check_kernel_profile(rocq_text)
     if ledger := solver_ledger.ledger(rocq_text):

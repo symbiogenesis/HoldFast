@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Behavioral and Rocq 9.3.0 kernel-replay tests for DiagnosticSession (Q25au)."""
+"""Behavioral and Rocq kernel-replay tests for DiagnosticSession (Q25au)."""
 
 from __future__ import annotations
 
@@ -212,7 +212,7 @@ public Nat BoundedChain(
         f"budget exhaustion lost residual proposition, branch facts, or hit limit: {residual}",
     )
 
-    # Supplying sufficient budget discharges and replays cleanly in Rocq 9.3.0.
+    # Supplying sufficient budget discharges and replays cleanly in Rocq.
     sufficient = SearchBudget(max_work=200_000, max_reductions=20_000, max_explain_steps=128, max_nat_bound_joins=256)
     session.update_document(chain_src, budget=sufficient)
     auto_ok = session.check_current(_ROOT, replay_rocq=True)
@@ -333,7 +333,7 @@ public Nat Joined(Nat n, Nat m, Nat k) {
     ok_mut, msg_mut = session.replay_saved_certificate(saved_cert, mutated)
     ensure(not ok_mut and "stale-withdrawn" in msg_mut, f"mutated source replayed stale cert: {ok_mut} {msg_mut}")
 
-    # Rocq 9.3.0 kernel itself must reject applying the old certificate to the mutated branch proposition.
+    # The Rocq kernel must reject applying the old certificate to the mutated branch proposition.
     mutated_prop = "forall n m k, Corelib.Init.Peano.lt n m -> ~ Corelib.Init.Peano.lt m k -> Corelib.Init.Peano.lt n k"
     raw_ok, raw_msg = session.force_replay_raw(
         saved_cert,

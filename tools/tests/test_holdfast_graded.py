@@ -1268,7 +1268,7 @@ def _q25cb_package_scale_study() -> None:
             f"expected >50% substitute reduction on {ex_name}: {el_skip.substitute_calls} vs {el_noskip.substitute_calls}",
         )
 
-    # Replay combined 3-module package in Rocq 9.3.0 and audit via rocqchk.
+    # Replay combined 3-module package in Rocq and audit via rocqchk.
     compiler = [*proofenv.rocq_command(), "-q"]
     with tempfile.TemporaryDirectory(prefix="holdfast-q25cb-pkg-") as temporary:
         directory = Path(temporary)

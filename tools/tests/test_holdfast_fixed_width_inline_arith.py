@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Rocq 9.3.0 + rocqchk replay and refusal tests for fixed-width inline integer order proofs."""
+"""Rocq + rocqchk replay and refusal tests for fixed-width inline integer order proofs."""
 
 from __future__ import annotations
 
@@ -393,10 +393,10 @@ public usize Bad(u8 b)
 
 def cases() -> list[Case]:
     return [
-        Case("unsigned literal-threshold chaining with Rocq 9.3.0 + rocqchk", _unsigned_literal_chaining, lane="toolchain"),
-        Case("signed literal-threshold chaining with Rocq 9.3.0 + rocqchk", _signed_literal_chaining, lane="toolchain"),
-        Case("universal width bounds across u8..i64 with Rocq 9.3.0 + rocqchk", _universal_width_bounds_and_unreachable, lane="toolchain"),
-        Case("unsigned widening bounds and monotonicity with Rocq 9.3.0 + rocqchk", _unsigned_widening_bounds_and_mono, lane="toolchain"),
+        Case("unsigned literal-threshold chaining with Rocq + rocqchk", _unsigned_literal_chaining, lane="toolchain"),
+        Case("signed literal-threshold chaining with Rocq + rocqchk", _signed_literal_chaining, lane="toolchain"),
+        Case("universal width bounds across u8..i64 with Rocq + rocqchk", _universal_width_bounds_and_unreachable, lane="toolchain"),
+        Case("unsigned widening bounds and monotonicity with Rocq + rocqchk", _unsigned_widening_bounds_and_mono, lane="toolchain"),
         Case("strict disequality contradictions and step budget bounds", _strict_diseq_contradictions_and_budget, lane="toolchain"),
         Case("negative refusal controls refuse unsound fixed-width assertions", _negative_refusal_controls, lane="toolchain"),
     ]

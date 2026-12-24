@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Track typed holes, inline assertions, budget residuals and copy-guard, cleanup and post-match
-loan conflicts by generation. Replay saved proofs in Rocq 9.3.0 with search disabled
+loan conflicts by generation. Replay saved proofs in Rocq with search disabled
 and evaluate refactors against opaque providers.
 """
 
@@ -672,7 +672,7 @@ def _run_rocq_audit(
     *,
     check_kernel: bool = True,
 ) -> dict[str, str]:
-    """Compile and kernel-audit ``gallina`` in Rocq 9.3.0 without proof search."""
+    """Compile and kernel-audit ``gallina`` in Rocq without proof search."""
     entries = solver_ledger.ledger(gallina)
     if entries:
         raise ValueError(
@@ -1372,7 +1372,7 @@ class DiagnosticSession:
         *,
         dependencies: Mapping[str, bytes] | None = None,
     ) -> tuple[bool, str]:
-        """Replay a saved certificate in Rocq 9.3.0 with proof search disabled."""
+        """Replay a saved certificate in Rocq with proof search disabled."""
         current_closure = _compute_closure_sha256(current_source, dependencies, synchronous_controls=self._synchronous_controls)
         if current_closure != certificate.closure_sha256:
             return (
@@ -1435,7 +1435,7 @@ class DiagnosticSession:
         *,
         target: str | None = None,
     ) -> tuple[bool, str]:
-        """Attempt raw Rocq 9.3.0 typechecking of a saved proof witness against a mutated proposition."""
+        """Attempt raw Rocq typechecking of a saved proof witness against a mutated proposition."""
         chosen = target if target is not None else certificate.checked_theorems[0]
         probe = (
             f"\nImport {certificate.module}.\n"
@@ -2062,7 +2062,7 @@ def _qualify_invalidation_and_replay(
     if not replay_rocq:
         return invalidation_report, {"rocq_replayed": False}
 
-    # Search-off Rocq 9.3.0 replay + rocqchk + raw Rocq rejection on mutated proposition + opaque provider refactor.
+    # Search-off Rocq replay + rocqchk + raw Rocq rejection on mutated proposition + opaque provider refactor.
     with patch.object(elaborate, "elaborate", side_effect=AssertionError("proof search ran during replay")):
         replayed_ok, replay_msg = session.replay_saved_certificate(saved_cert, good_src)
     _require_diag(replayed_ok, f"search-off Rocq replay failed: {replay_msg}")

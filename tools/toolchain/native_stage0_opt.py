@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Verified optimizing passes for HoldFast Stage-0 explicit-memory capability IR.
 
-Mirrors the zero-axiom Rocq 9.3.0 specification in
+Mirrors the zero-axiom Rocq specification in
 [native_stage0_opt.v](../rocq/native_stage0_opt.v) without altering the frozen
 Stage-0 exports in [native_stage0_ir.py](native_stage0_ir.py).
 
@@ -733,7 +733,7 @@ def _exercise_opt_negative_controls() -> list[dict[str, object]]:
 
 
 def qualify_native_stage0_opt(root: Path, *, replay_rocq: bool = True) -> dict[str, object]:
-    """Qualify NativeStage0Opt passes with zero-axiom Rocq 9.3.0/rocqchk replay and client controls."""
+    """Qualify NativeStage0Opt passes with zero-axiom Rocq/rocqchk replay and client controls."""
     projection, replay_refs, differential = native_stage0_opt_replay.generate(optimize_stage0_ir)
     first_slice_report, packet_units, packet = native_stage0_opt_replay.project_client(
         root, _FIRST_SLICE_PATH, optimize_stage0_ir,

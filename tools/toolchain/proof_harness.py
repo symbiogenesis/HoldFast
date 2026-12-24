@@ -1061,7 +1061,7 @@ def verify_candidate_proof(
             "error": None,
         }
 
-    # 3. Cold, scrubbed-env, search-off Rocq 9.3.0 + Print Assumptions + statement-digest + rocqchk replay.
+    # 3. Cold, scrubbed-env, search-off Rocq + Print Assumptions + statement-digest + rocqchk replay.
     compiler = [*proofenv.rocq_command(), "-q", "-disallow-sprop"]
     try:
         solver_ledger.check_prover_flags(compiler)
@@ -1721,7 +1721,7 @@ def probe_interactive_backend() -> dict[str, object]:
             "name": "coq-lsp",
             "latest_opam": "0.2.5+9.1",
             "license": "LGPL-2.1-or-later",
-            "reason": "Requires ocaml < 5.3 and rocq-core < 9.2; incompatible with Rocq 9.3.0 / OCaml 5.4.1",
+            "reason": "Requires ocaml < 5.3 and rocq-core < 9.2, which conflict with the interactive switch",
         },
         "pyrocq_server": {
             "available": pyrocq_path is not None,

@@ -677,7 +677,7 @@ class BoundedPoolChecker:
         gallina: str,
         audited_targets: Sequence[str],
     ) -> list[str]:
-        """Compile `bounded_pool.v` + emitted trace proof in Rocq 9.3.0 and audit via `rocqchk`."""
+        """Compile `bounded_pool.v` + emitted trace proof in Rocq and audit via `rocqchk`."""
         return self._verify_gallina_batch(((module_name, gallina, audited_targets),))
 
     def _verify_gallina_batch(self, traces: Sequence[tuple[str, str, Sequence[str]]]) -> list[str]:
