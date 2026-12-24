@@ -65,6 +65,14 @@ def _test_bounded_presence_and_affine() -> None:
         metas=(b1, b2),
     )
     ensure(bounded.ok and bounded.assignments == {"b1": 2, "b2": 0}, f"wrong minimal NatBound: {bounded}")
+    cancelled = gi.solve_constraints(
+        [gi.GradeConstraint(gi.GradeAdd(gi.GradeVar(b1), gi.GradeLit(1)), "le",
+                            gi.GradeAdd(gi.GradeVar(b1), gi.GradeVar(b2)), (1, 0), "shared variable")],
+        gi.InferenceDomain.NAT_BOUND,
+        metas=(b1, b2),
+    )
+    ensure(cancelled.ok and cancelled.assignments == {"b1": 0, "b2": 1} and cancelled.certificate is not None,
+           f"lost a cancelled variable during certificate checking: {cancelled}")
 
     p1 = gi.GradeMeta("p1", gi.InferenceDomain.PRESENCE, (1, 0))
     p2 = gi.GradeMeta("p2", gi.InferenceDomain.PRESENCE, (2, 0))
