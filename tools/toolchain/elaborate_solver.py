@@ -581,6 +581,7 @@ class _SolverMixin:
         zero_u = _int_term(usize_spec, 0)
         curr = self.whnf(s)
         cur_off = s_off
+        parents: list[tuple[_Term, _Term]] = []
         for _ in range(32):
             c_head, c_args = self.spine(curr)
             if c_head == _constant("Span_AllocZeroed") and len(c_args) == 3:
@@ -589,6 +590,9 @@ class _SolverMixin:
                 curr = self.whnf(c_args[1])
                 continue
             if c_head == _constant("Span_Slice") and len(c_args) == 4:
+                if parents:
+                    curr, cur_off = parents.pop()
+                    continue
                 curr = self.whnf(c_args[1])
                 curr_ro = self._span_root_and_offset_term(elem, curr)
                 if curr_ro is None or curr_ro[0] != target_root:
@@ -596,11 +600,12 @@ class _SolverMixin:
                 cur_off = curr_ro[1]
                 continue
             if c_head == _constant("Span_Restore") and len(c_args) == 3:
-                curr = self.whnf(c_args[2])
-                curr_ro = self._span_root_and_offset_term(elem, curr)
-                if curr_ro is None or curr_ro[0] != target_root:
+                offset = self._span_slice_offset(c_args[2])
+                if offset is None:
                     break
-                cur_off = curr_ro[1]
+                parents.append((self.whnf(c_args[1]), cur_off))
+                cur_off = self._add_usize_offset(cur_off, offset)
+                curr = self.whnf(c_args[2])
                 continue
             if c_head == _constant("Span_Write") and len(c_args) == 4:
                 inner, w_idx, val = c_args[1], c_args[2], c_args[3]
@@ -626,18 +631,16 @@ class _SolverMixin:
                     continue
                 break
             if c_head == _constant("Span_CopyPrefix") and len(c_args) == 4:
-                dst_s, _src_s, count = c_args[1], c_args[2], c_args[3]
+                dst_s, src_s, count = c_args[1], c_args[2], c_args[3]
                 lo = cur_off
                 hi = self._add_usize_offset(lo, count)
                 if self._prove_comparison(
                     "ge", usize_spec, read_off, lo, facts, simplify_reads=False
                 ) and self._prove_comparison("lt", usize_spec, read_off, hi, facts, simplify_reads=False):
-                    src_ro = self._span_root_and_offset_term(elem, _src_s)
-                    if src_ro is not None and read_off.kind == "int" and lo.kind == "int":
+                    if read_off.kind == "int" and lo.kind == "int":
                         delta = cast("int", read_off.value) - cast("int", lo.value)
-                        src_idx = self._add_usize_offset(src_ro[1], _int_term(usize_spec, delta))
                         return self._simplify_span_read_with_facts(
-                            _apps(_constant("Span_Read"), elem, src_ro[0], src_idx), facts
+                            _apps(_constant("Span_Read"), elem, src_s, _int_term(usize_spec, delta)), facts
                         )
                 if self._prove_comparison(
                     "lt", usize_spec, read_off, lo, facts, simplify_reads=False
@@ -646,7 +649,7 @@ class _SolverMixin:
                     continue
                 break
             break
-        if self._span_root_and_offset_term(elem, curr) == (target_root, zero_u):
+        if not parents and self._span_root_and_offset_term(elem, curr) == (target_root, zero_u):
             w = self.whnf(_apps(_constant("Span_Read"), elem, curr, read_off))
         for fact in facts:
             parsed = self._parse_cmp_fact(fact)

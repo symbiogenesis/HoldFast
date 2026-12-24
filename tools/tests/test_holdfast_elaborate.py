@@ -4649,6 +4649,66 @@ def _mandatory_result_use() -> None:
             elaborate(*pair.response())
 
 
+def _span_writeback_and_copy() -> None:
+    zero, one, two = (_int_lit(str(i), "usize") for i in range(3))
+    buf, left, right, src, count = map(_variable, ("buf", "left", "right", "src", "count"))
+    eleven = _int_lit("11", "u8")
+    nested = _Fixture("NestedSlices")
+    nested.function(
+        "Observe", _type("byte"), (),
+        _block_stmts(
+            _var_stmt("buf", _call(_member(_variable("Span"), "AllocZeroed"), _int_lit("6", "usize"))),
+            _let_stmt("left", _call(_member(buf, "Slice"), one, _int_lit("4", "usize"))),
+            _var_stmt("right", _call(_member(left, "Slice"), one, one)),
+            _assign_stmt(_index_expr(right, zero), "=", eleven),
+            _assert(_binary("==", _index_expr(buf, one), _int_lit("0", "u8"))),
+            _return_stmt(_index_expr(buf, two)),
+        ), block=True, contracts=(_contract("ensures", _binary("==", _variable("result"), eleven)),),
+    )
+    elaborate(*nested.response())
+
+    divide = _return_stmt(_binary("/", eleven, _index_expr(buf, zero)))
+    span = _modified("ref", _type("Span", _type("byte")))
+    for byte in ("0", "3"):
+        value = _int_lit(byte, "u8")
+        copy_case = _Fixture("CopyAfterWrite")
+        copy_case.function(
+            "Observe", _type("byte"), (("src", span), ("buf", span), ("count", _type("usize"))),
+            _block_stmts(
+                _expr_stmt(_call(_member(src, "Write"), zero, value)),
+                _expr_stmt(_call(_member(buf, "CopyPrefix"), src, count)),
+                divide,
+            ), block=True,
+            contracts=tuple(_contract("requires", condition) for condition in (
+                _member(src, "CanRead"), _member(src, "CanWrite"), _member(buf, "CanRead"), _member(buf, "CanWrite"),
+                _call(_member(buf, "Disjoint"), src), _binary(">", count, zero),
+                _binary("<=", count, _member(src, "Length")), _binary("<=", count, _member(buf, "Length")),
+                _binary("==", _index_expr(src, zero), eleven),
+            )),
+        )
+        fixtures = [copy_case]
+        for width in (one, count):
+            siblings = _Fixture("SiblingSlices")
+            siblings.function(
+                "Observe", _type("byte"), (("count", _type("usize")),),
+                _block_stmts(
+                    _var_stmt("buf", _call(_member(_variable("Span"), "AllocZeroed"), two)),
+                    _expr_stmt(_call(_member(buf, "Write"), zero, eleven)),
+                    _var_stmt("left", _call(_member(buf, "Slice"), zero, one)),
+                    _var_stmt("right", _call(_member(buf, "Slice"), one, one)),
+                    _expr_stmt(_call(_member(left, "Fill"), zero, width, value)),
+                    _expr_stmt(_call(_member(right, "Fill"), zero, width, eleven)),
+                    divide,
+                ), block=True, contracts=(_contract("requires", _binary("==", count, one)),),
+            )
+            fixtures.append(siblings)
+        for case in fixtures:
+            if byte == "0":
+                _refuses(case, "type", "nonzero divisor")
+            else:
+                elaborate(*case.response())
+
+
 def _slot_predicates_preserve_authority() -> None:
     slot_type = _type("Slots", _type("u32"), _natural(4))
     zero, one = _int_lit("0", "usize"), _int_lit("1", "usize")
@@ -7724,6 +7784,7 @@ def cases() -> list[Case]:
             Case("mutable-locals-assignments-and-bounded-loops", _mutable_locals_assignments_and_bounded_loops),
             Case("record-invariants-and-selective-lifting", _record_invariants_and_selective_lifting),
             Case("mandatory-result-use", _mandatory_result_use),
+            Case("span-writeback-and-copy-preserve-current-bytes", _span_writeback_and_copy),
             Case("slots-keep-read-and-write-authority-and-live-model-evidence-separate", _slot_predicates_preserve_authority),
             Case("vacant-slots-and-two-step-relocation", _vacant_slots_and_two_step_relocation),
             Case("characters-conversions-patterns-and-formatting", _characters_conversions_patterns_and_formatting),
