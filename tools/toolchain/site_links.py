@@ -16,7 +16,7 @@ REPOSITORY_URL = "https://github.com/symbiogenesis/HoldFast"
 COMMON_STYLESHEET = "docs/common.css"
 LLMS_INDEX = "llms.txt"
 _REPOSITORY_PATH = urlsplit(REPOSITORY_URL).path.casefold()
-_HOME = "docs/index.html"
+_HOMEPAGE_SOURCE = "docs/index.html"
 
 
 def _document_route(source: str) -> str | None:
@@ -46,56 +46,56 @@ class SitePaths:
         index = corpus.read_index(root)
         self.page_routes: dict[str, str] = {}
         self.asset_paths: dict[str, str] = {}
-        self._tracked = index.indexed
-        self._directories = {
+        self._tracked_paths = index.indexed
+        self._repository_directories = {
             parent.as_posix()
             for name in (*index.files, *index.gitlinks)
             for parent in PurePosixPath(name).parents
         } | index.gitlinks.keys()
-        outputs = {"sitemap.xml": "generated sitemap", LLMS_INDEX: "generated agent index"}
-        for source in sorted(self._tracked):
+        output_sources = {"sitemap.xml": "generated sitemap", LLMS_INDEX: "generated agent index"}
+        for source in sorted(self._tracked_paths):
             route = _document_route(source)
             if route is not None:
                 self.page_routes[source] = route
                 # The root already has a hand-authored HTML homepage.
                 destinations = (route + "index.html", route + "index.md") if route else ("index.md",)
             elif source.startswith("docs/") and source not in {"docs/sitemap.xml", COMMON_STYLESHEET}:
-                output = source.removeprefix("docs/")
-                self.asset_paths[source] = output
-                destinations = (output,)
+                output_path = source.removeprefix("docs/")
+                self.asset_paths[source] = output_path
+                destinations = (output_path,)
             else:
                 continue
-            for output in destinations:
-                if output in outputs:
-                    raise ValueError(f"site path {output} is shared by {outputs[output]} and {source}")
-                outputs[output] = source
+            for output_path in destinations:
+                if output_path in output_sources:
+                    raise ValueError(f"site path {output_path} is shared by {output_sources[output_path]} and {source}")
+                output_sources[output_path] = source
 
     def repository_source_url(self, source: str) -> str:
         if source == ".":
             return REPOSITORY_URL
-        view = "tree" if source in self._directories else "blob"
+        view = "tree" if source in self._repository_directories else "blob"
         return f"{REPOSITORY_URL}/{view}/main/{quote(source)}"
 
     def _published_path(self, source: str) -> str | None:
-        if source == _HOME and source in self.asset_paths:
+        if source == _HOMEPAGE_SOURCE and source in self.asset_paths:
             return ""
         if source in self.page_routes:
             return self.page_routes[source]
         if source in self.asset_paths:
             return self.asset_paths[source]
-        for index in ("index.md", "README.md", "index.html"):
-            name = f"{source}/{index}"
-            if name in self.page_routes:
-                return self.page_routes[name]
-            if name == _HOME and name in self.asset_paths:
+        for index_filename in ("index.md", "README.md", "index.html"):
+            index_path = f"{source}/{index_filename}"
+            if index_path in self.page_routes:
+                return self.page_routes[index_path]
+            if index_path == _HOMEPAGE_SOURCE and index_path in self.asset_paths:
                 return ""
         return None
 
     def rewrite_url(self, source: str, href: str) -> str:
         """Rewrite a Markdown link relative to its source file, preserving URL suffixes."""
         url = urlsplit(href)
-        external = bool(url.scheme or url.netloc)
-        if external:
+        is_external = bool(url.scheme or url.netloc)
+        if is_external:
             if url.scheme != "https" or url.netloc.casefold() != "github.com":
                 return href
             target = self._github_target(unquote(url.path))
@@ -109,14 +109,14 @@ class SitePaths:
             if path.startswith("/") or target == ".." or target.startswith("../"):
                 return href
 
-        route = self._published_path(target)
-        if route is not None:
-            base = self.page_routes.get(source, "")
-            return urlunsplit(("", "", relative_route(base, route), url.query, url.fragment))
-        if external:
+        target_route = self._published_path(target)
+        if target_route is not None:
+            source_route = self.page_routes.get(source, "")
+            return urlunsplit(("", "", relative_route(source_route, target_route), url.query, url.fragment))
+        if is_external:
             return href
-        fallback = urlsplit(self.repository_source_url(target))
-        return fallback._replace(query=url.query, fragment=url.fragment).geturl()
+        repository_url = urlsplit(self.repository_source_url(target))
+        return repository_url._replace(query=url.query, fragment=url.fragment).geturl()
 
     @staticmethod
     def _github_target(path: str) -> str | None:
@@ -129,22 +129,22 @@ class SitePaths:
 
 def add_heading_ids(tokens: list[Token]) -> None:
     """Use repository heading slugs and keep explicitly declared bookmarks addressable."""
-    html = [token.content for token in tokens if token.type == "html_block"]
-    html.extend(
+    html_fragments = [token.content for token in tokens if token.type == "html_block"]
+    html_fragments.extend(
         child.content
         for token in tokens
         for child in token.children or ()
         if child.type == "html_inline"
     )
-    used = {anchor for content in html for anchor in corpus.ANCHOR_RE.findall(content)}
+    used_ids = {anchor for content in html_fragments for anchor in corpus.ANCHOR_RE.findall(content)}
     for token, inline in pairwise(tokens):
         if token.type != "heading_open":
             continue
         slug = corpus.slug(inline.content)
-        identifier = slug
+        heading_id = slug
         suffix = 1
-        while identifier in used:
-            identifier = f"{slug}-{suffix}"
+        while heading_id in used_ids:
+            heading_id = f"{slug}-{suffix}"
             suffix += 1
-        token.attrSet("id", identifier)
-        used.add(identifier)
+        token.attrSet("id", heading_id)
+        used_ids.add(heading_id)
