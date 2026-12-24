@@ -218,63 +218,66 @@ class CreditChecker:
                 f"exact (ResourceCredits.PJ_Base {initial_credits} {initial_credits} {initial_potential} "
                 f"ResourceCredits.OpNoop (ResourceCredits.CJ_Noop {initial_credits})).",
             )
-        bal = initial_credits
-        pot = initial_potential
+        balance = initial_credits
+        potential = initial_potential
         compiled: list[tuple[str, int, int, int, int, str]] = []
-        for s in steps:
-            b0, p0 = bal, pot
-            if s.kind in ("tick", "frame_call"):
-                bal -= s.amount
-                op = f"(ResourceCredits.OpTick {s.amount})"
-                pr = (
-                    f"(ResourceCredits.PJ_Base {b0} {bal} {p0} {op} "
-                    f"(eq_rect ({s.amount} + {bal}) (fun k => ResourceCredits.CreditJudg k {op} {bal}) "
-                    f"(ResourceCredits.CJ_Tick {s.amount} {bal}) {b0} eq_refl))"
+        for step in steps:
+            prior_balance, prior_potential = balance, potential
+            if step.kind in ("tick", "frame_call"):
+                balance -= step.amount
+                operation = f"(ResourceCredits.OpTick {step.amount})"
+                proof = (
+                    f"(ResourceCredits.PJ_Base {prior_balance} {balance} {prior_potential} {operation} "
+                    f"(eq_rect ({step.amount} + {balance}) (fun k => ResourceCredits.CreditJudg k {operation} {balance}) "
+                    f"(ResourceCredits.CJ_Tick {step.amount} {balance}) {prior_balance} eq_refl))"
                 )
-            elif s.kind == "deposit_potential":
-                bal -= s.amount
-                pot += s.amount
-                op = "(ResourceCredits.OpTick 0)"
-                pr = (
-                    f"(eq_rect ({s.amount} + {bal}) "
-                    f"(fun k => ResourceCredits.PotentialJudg k {p0} {op} {bal} {pot}) "
-                    f"(eq_rect ({p0} + {s.amount}) (fun kp => ResourceCredits.PotentialJudg ({s.amount} + {bal}) {p0} {op} {bal} kp) "
-                    f"(ResourceCredits.PJ_Deposit {bal} {p0} {s.amount}) {pot} eq_refl) {b0} eq_refl)"
+            elif step.kind == "deposit_potential":
+                balance -= step.amount
+                potential += step.amount
+                operation = "(ResourceCredits.OpTick 0)"
+                proof = (
+                    f"(eq_rect ({step.amount} + {balance}) "
+                    f"(fun k => ResourceCredits.PotentialJudg k {prior_potential} {operation} {balance} {potential}) "
+                    f"(eq_rect ({prior_potential} + {step.amount}) (fun kp => "
+                    f"ResourceCredits.PotentialJudg ({step.amount} + {balance}) {prior_potential} {operation} {balance} kp) "
+                    f"(ResourceCredits.PJ_Deposit {balance} {prior_potential} {step.amount}) "
+                    f"{potential} eq_refl) {prior_balance} eq_refl)"
                 )
-            elif s.kind == "release_potential":
-                pot -= s.amount
-                bal += s.amount
-                op = "(ResourceCredits.OpTick 0)"
-                pr = (
-                    f"(eq_rect ({s.amount} + {pot}) "
-                    f"(fun kp => ResourceCredits.PotentialJudg {b0} kp {op} {bal} {pot}) "
-                    f"(eq_rect ({b0} + {s.amount}) (fun k => ResourceCredits.PotentialJudg {b0} ({s.amount} + {pot}) {op} k {pot}) "
-                    f"(ResourceCredits.PJ_Release {b0} {pot} {s.amount}) {bal} eq_refl) {p0} eq_refl)"
+            elif step.kind == "release_potential":
+                potential -= step.amount
+                balance += step.amount
+                operation = "(ResourceCredits.OpTick 0)"
+                proof = (
+                    f"(eq_rect ({step.amount} + {potential}) "
+                    f"(fun kp => ResourceCredits.PotentialJudg {prior_balance} kp {operation} {balance} {potential}) "
+                    f"(eq_rect ({prior_balance} + {step.amount}) (fun k => "
+                    f"ResourceCredits.PotentialJudg {prior_balance} ({step.amount} + {potential}) {operation} k {potential}) "
+                    f"(ResourceCredits.PJ_Release {prior_balance} {potential} {step.amount}) "
+                    f"{balance} eq_refl) {prior_potential} eq_refl)"
                 )
             else:
-                need = s.iterations * s.amount
-                bal -= need
-                body = f"(ResourceCredits.OpTick {s.amount})"
-                op = f"(ResourceCredits.OpRepeat {s.iterations} {body})"
-                inner = (
-                    f"(eq_rect ({s.amount} + 0) (fun k => ResourceCredits.CreditJudg k {body} 0) "
-                    f"(ResourceCredits.CJ_Tick {s.amount} 0) {s.amount} eq_refl)"
+                need = step.iterations * step.amount
+                balance -= need
+                loop_body = f"(ResourceCredits.OpTick {step.amount})"
+                operation = f"(ResourceCredits.OpRepeat {step.iterations} {loop_body})"
+                body_proof = (
+                    f"(eq_rect ({step.amount} + 0) (fun k => ResourceCredits.CreditJudg k {loop_body} 0) "
+                    f"(ResourceCredits.CJ_Tick {step.amount} 0) {step.amount} eq_refl)"
                 )
-                rep_cj = (
-                    f"(eq_rect ({s.iterations} * {s.amount} + {bal}) "
-                    f"(fun k => ResourceCredits.CreditJudg k {op} {bal}) "
-                    f"(ResourceCredits.CJ_Repeat {s.iterations} {bal} {body} {s.amount} {inner}) {b0} eq_refl)"
+                loop_proof = (
+                    f"(eq_rect ({step.iterations} * {step.amount} + {balance}) "
+                    f"(fun k => ResourceCredits.CreditJudg k {operation} {balance}) "
+                    f"(ResourceCredits.CJ_Repeat {step.iterations} {balance} {loop_body} "
+                    f"{step.amount} {body_proof}) {prior_balance} eq_refl)"
                 )
-                pr = f"(ResourceCredits.PJ_Base {b0} {bal} {p0} {op} {rep_cj})"
-            compiled.append((op, b0, p0, bal, pot, pr))
+                proof = f"(ResourceCredits.PJ_Base {prior_balance} {balance} {prior_potential} {operation} {loop_proof})"
+            compiled.append((operation, prior_balance, prior_potential, balance, potential, proof))
 
-        if len(compiled) == 1:
-            return compiled[0][0], f"exact {compiled[0][5]}."
-
-        acc_op, b_start, p_start, _, _, acc_pr = compiled[0]
-        for op, _, _, b_end, p_end, pr in compiled[1:]:
-            acc_op = f"(ResourceCredits.OpSeq {acc_op} {op})"
-            acc_pr = (
-                f"(ResourceCredits.PJ_Seq {b_start} {p_start} _ _ {b_end} {p_end} _ _ {acc_pr} {pr})"
+        sequence, starting_balance, starting_potential, _, _, sequence_proof = compiled[0]
+        for operation, _, _, final_balance, final_potential, proof in compiled[1:]:
+            sequence = f"(ResourceCredits.OpSeq {sequence} {operation})"
+            sequence_proof = (
+                f"(ResourceCredits.PJ_Seq {starting_balance} {starting_potential} _ _ "
+                f"{final_balance} {final_potential} _ _ {sequence_proof} {proof})"
             )
-        return acc_op, f"exact {acc_pr}."
+        return sequence, f"exact {sequence_proof}."

@@ -41,7 +41,7 @@ def _summary(record: dict[str, object]) -> dict[str, object]:
 
 def _digests(value: object) -> dict[str, str]:
     if not isinstance(value, dict) or not all(
-        isinstance(k, str) and k and isinstance(v, str) and _SHA256.fullmatch(v) for k, v in value.items()
+        isinstance(name, str) and name and isinstance(digest, str) and _SHA256.fullmatch(digest) for name, digest in value.items()
     ):
         raise ValueError("invalid dual-kernel SHA-256 inventory")
     return cast("dict[str, str]", value)
@@ -71,7 +71,7 @@ def validate(value: object) -> dict[str, object]:
     if record.get("assumptions") != []:
         raise ValueError("dual replay requires an empty assumption allowance")
     declarations = record["checked_declarations"]
-    if not isinstance(declarations, list) or not all(isinstance(d, str) and d for d in declarations):
+    if not isinstance(declarations, list) or not all(isinstance(declaration, str) and declaration for declaration in declarations):
         raise ValueError("malformed dual-kernel declaration inventory")
     error = record.get("error")
     if not isinstance(error, str) or bool(error) == flags["agreed"]:
@@ -90,7 +90,7 @@ def validate(value: object) -> dict[str, object]:
         raise ValueError("duplicate dual-kernel unit")
     if flags["minicic_ok"]:
         if (not isinstance(order, list) or len(order) != len(sources)
-                or not all(isinstance(n, str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_']*", n) for n in order)
+                or not all(isinstance(unit_name, str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_']*", unit_name) for unit_name in order)
                 or set(order) != sources.keys() or order[-1] != root):
             raise ValueError("dual-kernel closure differs from source inventory")
         if minicic_checker.package_digest(order, sources) != record.get("digest_sha256"):

@@ -28,28 +28,28 @@ _CONTRACT_DECL_KINDS = frozenset({"function", "lemma", "theorem", "definition"})
 
 def sanitize_text(text: str) -> str:
     """Escape ASCII control and Unicode bidi/invisible formatting characters."""
-    out: list[str] = []
-    for ch in text:
-        cp = ord(ch)
-        if ch == "\n":
-            out.append("\\n")
-        elif ch == "\r":
-            out.append("\\r")
-        elif ch == "\t":
-            out.append("\\t")
+    escaped: list[str] = []
+    for character in text:
+        code_point = ord(character)
+        if character == "\n":
+            escaped.append("\\n")
+        elif character == "\r":
+            escaped.append("\\r")
+        elif character == "\t":
+            escaped.append("\\t")
         elif (
-            cp < 0x20
-            or cp == 0x7F
-            or 0x200B <= cp <= 0x200F
-            or 0x202A <= cp <= 0x202E
-            or cp == 0x2060
-            or 0x2066 <= cp <= 0x2069
-            or cp == 0xFEFF
+            code_point < 0x20
+            or code_point == 0x7F
+            or 0x200B <= code_point <= 0x200F
+            or 0x202A <= code_point <= 0x202E
+            or code_point == 0x2060
+            or 0x2066 <= code_point <= 0x2069
+            or code_point == 0xFEFF
         ):
-            out.append(f"\\u{{{cp:x}}}")
+            escaped.append(f"\\u{{{code_point:x}}}")
         else:
-            out.append(ch)
-    return "".join(out)
+            escaped.append(character)
+    return "".join(escaped)
 
 
 def _ast_decl_name(node: Mapping[str, object]) -> str | None:
@@ -112,32 +112,32 @@ def _map_claim_status(raw_status: str, conditions: set[str]) -> str:
 
 
 def _extract_receipt_conditions(receipt: Mapping[str, object]) -> set[str]:
-    conds: set[str] = set()
+    conditions: set[str] = set()
     if receipt.get("tainted") is True:
         reasons = receipt.get("taint_reasons")
         if isinstance(reasons, list) and reasons:
-            for r in reasons:
-                conds.add(f"taint:{r}")
+            for reason in reasons:
+                conditions.add(f"taint:{reason}")
         else:
-            conds.add("taint:unspecified")
+            conditions.add("taint:unspecified")
     if receipt.get("elaboration_sandbox") in {"unsandboxed", "disabled"}:
-        conds.add("sandbox:unsandboxed")
+        conditions.add("sandbox:unsandboxed")
     warnings = receipt.get("spec_warnings")
     if isinstance(warnings, list):
-        for w in warnings:
-            conds.add(f"spec_warning:{w}")
+        for warning in warnings:
+            conditions.add(f"spec_warning:{warning}")
     for key in ("assumptions", "external_assumptions"):
-        vals = receipt.get(key)
-        if isinstance(vals, list):
-            for v in vals:
-                conds.add(f"assumption:{v}")
+        assumptions = receipt.get(key)
+        if isinstance(assumptions, list):
+            for assumption in assumptions:
+                conditions.add(f"assumption:{assumption}")
     open_goals = receipt.get("open_goals")
     if isinstance(open_goals, int) and open_goals > 0:
-        conds.add(f"open_goals:{open_goals}")
+        conditions.add(f"open_goals:{open_goals}")
     endpoint = receipt.get("endpoint")
     if isinstance(endpoint, str) and endpoint and endpoint not in {"production-qualified", "production-qualified-image"}:
-        conds.add(f"endpoint:{endpoint}")
-    return conds
+        conditions.add(f"endpoint:{endpoint}")
+    return conditions
 
 
 def _record_item(
@@ -195,47 +195,47 @@ def build_ledger(
         if not isinstance(ast_node, dict):
             raise TypeError(f"source {label!r} stripped AST must be a mapping")
         module = _ast_decl_name(ast_node) or "<unknown>"
-        for name, decl in declarations(ast_node):
+        for name, declaration in declarations(ast_node):
             item_id = f"{module}::{name}"
-            tier = "deferred" if _has_specification_contract(decl) else "uncontracted"
+            tier = "deferred" if _has_specification_contract(declaration) else "uncontracted"
             _record_item(items_by_id, item_id, tier, set(), source_ref=label)
 
     for label, receipt in receipts:
         source_records.append({"kind": "receipt", "label": label})
-        global_conds = _extract_receipt_conditions(receipt)
+        receipt_conditions = _extract_receipt_conditions(receipt)
         claims = receipt.get("claims")
         if isinstance(claims, list):
             # Group multiple clauses on the same declaration; weakest clause governs unless single item
-            by_decl: dict[str, list[tuple[str, set[str]]]] = {}
+            claims_by_declaration: dict[str, list[tuple[str, set[str]]]] = {}
             for claim in claims:
                 if not isinstance(claim, dict):
                     continue
-                mod = str(claim.get("module", "")).strip()
-                decl = str(claim.get("declaration", "")).strip()
-                if not mod or not decl:
+                module_name = str(claim.get("module", "")).strip()
+                declaration_name = str(claim.get("declaration", "")).strip()
+                if not module_name or not declaration_name:
                     continue
-                item_id = f"{mod}::{decl}"
-                conds = set(global_conds)
+                item_id = f"{module_name}::{declaration_name}"
+                conditions = set(receipt_conditions)
                 claim_assumptions = claim.get("assumptions")
                 if isinstance(claim_assumptions, list):
-                    for a in claim_assumptions:
-                        conds.add(f"assumption:{a}")
+                    for assumption in claim_assumptions:
+                        conditions.add(f"assumption:{assumption}")
                 endpoint = claim.get("endpoint")
                 if isinstance(endpoint, str) and endpoint and endpoint not in {
                     "production-qualified",
                     "production-qualified-image",
                 }:
-                    conds.add(f"endpoint:{endpoint}")
-                tier = _map_claim_status(str(claim.get("status", "unestablished")), conds)
-                by_decl.setdefault(item_id, []).append((tier, conds))
-            for item_id, rows in by_decl.items():
+                    conditions.add(f"endpoint:{endpoint}")
+                tier = _map_claim_status(str(claim.get("status", "unestablished")), conditions)
+                claims_by_declaration.setdefault(item_id, []).append((tier, conditions))
+            for item_id, rows in claims_by_declaration.items():
                 weakest_tier, _ = min(rows, key=lambda pair: TIER_RANK[pair[0]])
-                merged_conds: set[str] = set()
-                for _, c in rows:
-                    merged_conds.update(c)
-                if weakest_tier == "proven" and merged_conds:
+                merged_conditions: set[str] = set()
+                for _, claim_conditions in rows:
+                    merged_conditions.update(claim_conditions)
+                if weakest_tier == "proven" and merged_conditions:
                     weakest_tier = "proven_conditional"
-                _record_item(items_by_id, item_id, weakest_tier, merged_conds, evidence_ref=label)
+                _record_item(items_by_id, item_id, weakest_tier, merged_conditions, evidence_ref=label)
 
         raw_items = receipt.get("items")
         if isinstance(raw_items, list):
@@ -245,13 +245,13 @@ def build_ledger(
                 item_id = str(entry.get("id", "")).strip()
                 if not item_id:
                     continue
-                conds = set(global_conds)
-                entry_conds = entry.get("conditions")
-                if isinstance(entry_conds, list):
-                    for c in entry_conds:
-                        conds.add(str(c))
-                tier = _map_claim_status(str(entry.get("tier", entry.get("status", "deferred"))), conds)
-                _record_item(items_by_id, item_id, tier, conds, evidence_ref=label)
+                conditions = set(receipt_conditions)
+                entry_conditions = entry.get("conditions")
+                if isinstance(entry_conditions, list):
+                    for condition in entry_conditions:
+                        conditions.add(str(condition))
+                tier = _map_claim_status(str(entry.get("tier", entry.get("status", "deferred"))), conditions)
+                _record_item(items_by_id, item_id, tier, conditions, evidence_ref=label)
 
     # Apply --audit-assumptions downgrade after selecting strongest proof per item
     ordered_items: list[dict[str, object]] = []
@@ -294,8 +294,8 @@ def format_text(ledger: dict[str, object]) -> str:
     for item in items:
         tier = sanitize_text(str(item["tier"]))
         item_id = sanitize_text(str(item["id"]))
-        conds = cast("list[str]", item.get("conditions", []))
-        suffix = f" [{', '.join(sanitize_text(c) for c in conds)}]" if conds else ""
+        conditions = cast("list[str]", item.get("conditions", []))
+        suffix = f" [{', '.join(sanitize_text(condition) for condition in conditions)}]" if conditions else ""
         lines.append(f"{tier} {item_id}{suffix}")
     summary = cast("dict[str, object]", ledger.get("summary", {}))
     tiers = cast("dict[str, int]", summary.get("tiers", {}))
@@ -322,34 +322,34 @@ def compare_ratchet(baseline: dict[str, object], current: dict[str, object]) -> 
             "error": "audit_assumptions mismatch between baseline and current ledgers",
         }
 
-    base_items = {str(item["id"]): item for item in cast("list[dict[str, object]]", baseline.get("items", []))}
-    cur_items = {str(item["id"]): item for item in cast("list[dict[str, object]]", current.get("items", []))}
+    baseline_items = {str(item["id"]): item for item in cast("list[dict[str, object]]", baseline.get("items", []))}
+    current_items = {str(item["id"]): item for item in cast("list[dict[str, object]]", current.get("items", []))}
     regressions: list[dict[str, object]] = []
 
-    for item_id in sorted(base_items):
-        b = base_items[item_id]
-        if item_id not in cur_items:
-            regressions.append({"id": item_id, "kind": "missing_item", "baseline_tier": b["tier"]})
+    for item_id in sorted(baseline_items):
+        baseline_item = baseline_items[item_id]
+        if item_id not in current_items:
+            regressions.append({"id": item_id, "kind": "missing_item", "baseline_tier": baseline_item["tier"]})
             continue
-        c = cur_items[item_id]
-        b_tier = str(b["tier"])
-        c_tier = str(c["tier"])
-        if TIER_RANK[c_tier] < TIER_RANK[b_tier]:
+        current_item = current_items[item_id]
+        baseline_tier = str(baseline_item["tier"])
+        current_tier = str(current_item["tier"])
+        if TIER_RANK[current_tier] < TIER_RANK[baseline_tier]:
             regressions.append({
                 "id": item_id,
                 "kind": "tier_regression",
-                "baseline_tier": b_tier,
-                "current_tier": c_tier,
+                "baseline_tier": baseline_tier,
+                "current_tier": current_tier,
             })
-        elif c_tier in {"proven_conditional", "assumed"}:
-            b_conds = set(cast("list[str]", b.get("conditions", [])))
-            c_conds = set(cast("list[str]", c.get("conditions", [])))
-            added = sorted(c_conds - b_conds)
+        elif current_tier in {"proven_conditional", "assumed"}:
+            baseline_conditions = set(cast("list[str]", baseline_item.get("conditions", [])))
+            current_conditions = set(cast("list[str]", current_item.get("conditions", [])))
+            added = sorted(current_conditions - baseline_conditions)
             if added:
                 regressions.append({
                     "id": item_id,
                     "kind": "added_conditions",
-                    "tier": c_tier,
+                    "tier": current_tier,
                     "added_conditions": added,
                 })
 
@@ -365,11 +365,11 @@ def compare_ratchet(baseline: dict[str, object], current: dict[str, object]) -> 
             "current_unproven": c_unproven,
         })
 
-    ok = not regressions
-    return (0 if ok else 1), {
+    passed = not regressions
+    return (0 if passed else 1), {
         "schema": 1,
-        "status": "passed" if ok else "regressed",
-        "accepted": ok,
+        "status": "passed" if passed else "regressed",
+        "accepted": passed,
         "scope": current["scope"],
         "regressions": regressions,
         "ledger": current,
