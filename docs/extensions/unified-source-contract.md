@@ -226,8 +226,43 @@ proof. Projection rejects stale constants, a writable reader parameter,
 a shift of 32 and a changed ring field after the fragment.
 These results trust the projection from exported instructions. They
 cover the selected frames and client fragments under the evaluator's memory model.
-Whole-client execution, source correspondence and concrete CHERI machine
-state require separate proofs.
+The [service replay](#stage-0-service-control-flow) checks complete runs.
+Source correspondence and concrete CHERI machine state require separate proofs.
+
+### Stage 0 service control flow
+
+Run `python tools/run.py holdfast-parser check-native-ir --service` to
+replay the [copy service](../../examples/copy_service.hf) with its static
+callees. The [projection](../../tools/toolchain/native_service_replay.py)
+splits the ring into three scalar registers. It preserves short-circuit
+branches and folds local slices into indexed accesses on the parent span.
+The [separate slice proofs](#stage-0-staged-payloads) retain narrowing
+and spills. This replay trusts the Python translation and assumes cursors
+at the span bases.
+
+At depth 111, the [scan proof](../../tools/rocq/native_service.v#scan_execution)
+checks `HasLiveRequestId` on every readable tagged metadata span with at
+least 1024 bytes agreeing with the metadata model. The loop invariant
+tracks the wire counter, remaining iterations and accumulated result
+through the slot calculation, state decoder and four byte loads. The
+result is true on excessive occupancy. On a well-formed ring with
+represented rows it agrees with [logical queue membership](../../tools/rocq/copy_service_laws.v#represented_live_id_scan_membership).
+Memory, caller slots and loan flags survive all these runs.
+The [generation proof](../../tools/rocq/native_service.v#generation_execution)
+checks every result and ring field of `InitGeneration` against the queue
+model for consumed counters below 256.
+
+The [complete service cases](../../tools/rocq/native_service.v#service_round_trip)
+execute at depth 160. They follow submission through publication and
+retrieval through clearing, including the wire counter wrap at slot 63.
+They check the signal, both counters, request ID, length and selected
+bytes. Changing the original input after submission preserves the
+retrieved prefix. A duplicate ID across wrap, stale generation, full
+ring, live reader, insufficient capacity and empty ring each preserve
+all memory and the caller's outputs. [Mutation controls](../../tools/tests/test_holdfast_native_service.py)
+change the loop start, signal and returned ID. General agreement of
+both entry points with the queue laws and the mapping to machine
+resources remain open.
 
 ### Stage 0 staged payloads
 
@@ -253,9 +288,9 @@ destination on retrieval traps before any write. The
 the count, borrow mode, argument order, source slice and staging offset.
 
 This round trip runs the transfers consecutively with the same offset
-and count. It assumes the Python projection. The surrounding guards,
-live ID scan, metadata and ring updates and the relation to machine
-memory still require a composed service proof.
+and count. It assumes the Python projection. The
+[service replay](#stage-0-service-control-flow) checks the surrounding
+guards, live ID scan, metadata and ring updates on selected paths.
 
 ### Stage 0 optimizer replay
 
