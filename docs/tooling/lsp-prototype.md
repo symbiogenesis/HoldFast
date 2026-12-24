@@ -303,6 +303,34 @@ URIs with half-open UTF-16 ranges. Imported aliases and local declarations keep
 their compiler identities even when their names agree.
 [Locked package build](elaboration-prototype.md#locked-mathematical-packages)
 
+### Diagnosing a failed call across packages
+
+Add `--package-diagnostics` to `--package-definition WORKSPACE LOCK` for
+live checks of unsaved mathematical modules. In the
+[lookup lesson](../../examples/lookup.md#break-and-repair-the-caller),
+remove the sortedness requirement from `Locate`. The diagnostic points to
+the call and links to the exact requirement in the search provider.
+The message also includes both module locations for clients that do
+not display related locations.
+
+The [worker](../../tools/toolchain/package_diagnostics.py) checks the
+original lock and substitutes the open authored buffers in memory.
+It reports the first elaboration failure if the affected module is open.
+An unsaved provider change can invalidate a caller without editing that
+caller. Each update replaces the diagnostics for the whole open group.
+Locations use UTF-16 and the version of the affected document.
+The data includes the lock and open module digests.
+
+Save a changed module and the original lock becomes stale. Recreate the
+lock and restart with its path or restore the original disk bytes. A stale
+lock, ambiguous overlay, changed mapped input, failed synchronization,
+worker timeout or oversized request withdraws the findings. The usual
+one MiB frame limit applies to the combined request. An empty diagnostic
+list carries no proof verdict. Use the [case runner](tooling-protocols.md#package-owned-acceptance-cases)
+for kernel replay.
+
+### Navigating the locked sources
+
 For a [mapped input](../extensions/metaprogramming.md#locked-external-inputs-and-replay),
 go to definition on a call such as `C.Capacity()` to select the original
 JSON value. The elaborator resolves the call before the worker looks up

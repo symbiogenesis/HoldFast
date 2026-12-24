@@ -42,7 +42,7 @@ dispatches guest commands to WSL, so pass paths the guest can read.
 | `python tools/run.py holdfast audit SOURCE [--show NAME] [--freeze-contracts BASELINE] [--ratchet LEDGER] [--no-cache]` | guest | [Review a checked statement](../docs/tooling/authoring-tools.md#reviewing-a-checked-statement), replay proofs and compare retained obligations and the public interface. Use `--no-cache` for clean-room Rocq replay. |
 | `python tools/run.py holdfast-parser --no-cache ...` | guest | Bypass persistent Rocq support, prelude, compile, `rocqchk`, and graded-replay caches (also controlled by `HOLDFAST_NO_CACHE=1`, forwarded to WSL via `WSLENV`; see the [threat model](../docs/assurance/threat-model.md)) |
 | `python tools/run.py holdfast-parser optimize-native-ir SOURCE` | guest | Apply verified `NativeStage0Opt` passes to a Stage-0 schema 2 IR export |
-| `python tools/run.py holdfast-parser check-native-opt [--no-rocq]` | guest | Qualify `NativeStage0Opt` with zero-axiom Rocq and `rocqchk` proofs, differential replay of Python optimizer output, clients and negative controls |
+| `python tools/run.py holdfast-parser check-native-opt [--no-rocq]` | guest | Check [Stage 0 translations](../docs/extensions/unified-source-contract.md#stage-0-optimizer-replay) on generated pairs and both clients, including the packet and slot proofs |
 | `python tools/run.py holdfast-borrow-compare` | host / guest | Replay pinned Rust and optional Ante decisions and execute accepted observations for the [borrowing comparison](../docs/language/loan-analysis.md#conditional-borrowing-comparison) |
 | `python tools/run.py holdfast-borrow-compare --rack-holdfast`, `--rack-rust` or `--rack-ante CHECKOUT` | host / guest | Replay a [held-out sample rack](../docs/language/loan-analysis.md#held-out-sample-rack) using the checked model and emitted C11, pinned Rust modes or the pinned Ante compiler |
 | `python tools/run.py holdfast-borrow-compare --indexed-windows-holdfast`, `--indexed-windows-rust` or `--indexed-windows-ante CHECKOUT` | host / guest | Check [two indexed windows](../docs/language/indexed-windows.md) across locked packages, pinned Rust modes or the Ante indexed-row fragment |
@@ -372,10 +372,31 @@ wrapper directory `lib/rustlib/aarch64-unknown-linux-gnu/bin/gcc-ld` on PATH,
 
 ### Offline release closure
 
-Open `artifacts/reference/index.html` in the installed directory for the
+Open `artifacts/reference/index.html` in the bundle or `reference/index.html` in the installation for the
 [searchable library and proof reference](../docs/tooling/authoring-tools.md#offline-library-reference).
 Its package lock binds the catalog, library sources and importing examples.
 The verifier rebuilds the index and rechecks the documented failure.
+
+To use the [starter](starter.py), retain the producer's `installer_sha256`
+and `manifest_sha256` from the full qualification report and follow the
+[installation guide](../examples/lookup.md#install-the-starter).
+The installer copies only listed artifacts to a new directory. It refuses
+diagnostic builds. `verify` compares the installation with its saved manifest.
+Keep the installer, manifest digests, host and native caches trusted as
+described in the [threat model](../docs/assurance/threat-model.md#trusted-computing-base-tcb).
+The manifest alone cannot authenticate its own producer.
+
+With the installation as the working directory, run
+`python -I tools/starter.py packet-example "56 02 6B 01 11 22"` for the
+successful [packet walkthrough](../docs/tooling/packet-walkthrough.md).
+The starter also provides `new`, `lock-package`, `build-package`,
+`test-package` and a stdio `lsp WORKSPACE LOCK` command for the
+[locked lesson](../docs/tooling/lsp-prototype.md#diagnosing-a-failed-call-across-packages).
+Run the editor in Linux or WSL so its file URIs match the native workspace.
+The [automated rehearsal](toolchain/starter_replay.py) times the installed
+commands and compares the native observations and proof reports after
+offline recovery. The [participant trial](../PLAN.md#q25hn) measures
+developer time separately.
 
 Read `artifacts/reference/signatures.json` for the compiler-matched public
 interfaces. The [upgrade review](../docs/language/first-release.md#offline-upgrade-reviews)
@@ -1144,6 +1165,33 @@ observed compartment. The model leaves that obligation open. The command
 batches assumption queries by module, retains each theorem's digest and
 assumptions, and runs one recursive kernel check over the combined roots.
 
+#### Packet compiler instance
+
+Use the same receipt and compiler as for the [header replay](#packet-clight-header).
+
+```sh
+python3 tools/run.py holdfast-parser check-packet-instance "$review/handoff/packet" \
+    --ccomp "$ccomp" > packet-instance.json
+```
+
+This command rebuilds the proof dependencies in a
+[private evaluation copy](../THIRD-PARTY.md#freehold-clight-proof-replay).
+It instantiates Q39's abstract external functions with the typed
+dispatcher and [proves their properties](toolchain/PacketClightInstance.v#call_properties).
+The [lookup](toolchain/PacketClightRealization.v#exact_lookup) and
+[execution](toolchain/PacketClightRealization.v#exact_execution) proofs
+identify the accepted calls in both directions. The [operation proof](toolchain/PacketClightRealization.v#realized_operations)
+discharges all 314 laws for this instance, and the
+[validator proof](toolchain/PacketClightRealization.v#instance_validator)
+uses them on all five paths. The command checks the header replay in
+that context, so a second header run is unnecessary for this verdict.
+
+The audit retains the 64-bit pointer premise, classical logic,
+dependent functional extensionality and the two classical Dedekind real
+decision principles. The instance requires its own compiler semantics.
+Agreement with the installed caller, qualified compiler output and
+machine effects still needs separate evidence.
+
 ### Copy-service trial replay
 
 Run `python tools/run.py holdfast-parser qualify-copy-service` to check the
@@ -1211,7 +1259,21 @@ tagged spans and trusts the Python projection of the exported terms.
 Run `holdfast-parser check-native-ir --payload` to replay the
 [staged payload proofs](../docs/extensions/unified-source-contract.md#stage-0-staged-payloads).
 They check the two copy fragments at a common offset and count, including
-the short-buffer traps. The surrounding service control flow remains open.
+the short-buffer traps.
+
+Run `holdfast-parser check-native-ir --service` for the
+[service control flow](../docs/extensions/unified-source-contract.md#stage-0-service-control-flow).
+It checks the live ID scan against queue membership, generation initialization
+and selected full submission and retrieval paths across counter wrap.
+The projection folds local slices into parent accesses. The payload command
+keeps the slices and spills explicit.
+
+Run `holdfast-parser check-native-opt` for
+[translation validation](../docs/extensions/unified-source-contract.md#stage-0-optimizer-replay).
+It replays the packet and slot proofs on the optimizer outputs and checks
+agreement for every initial state of each projected pair. The untrusted
+optimizer may change the evaluation depth. The Python projections remain
+trusted. With `--no-rocq` the report supplies no proof verdict.
 The [native compiler contract](../docs/extensions/unified-source-contract.md#native-verified-compiler-and-self-hosting)
 governs execution and qualification.
 

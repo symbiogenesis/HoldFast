@@ -40,12 +40,16 @@ type Lookup = Callable[
     [str, SourceSnapshot, Position | None, Mapping[str, SourceSnapshot], Set[str], bool, str], Answer,
 ]
 type Symbols = Callable[[str, Mapping[str, SourceSnapshot], Set[str]], Answer]
+type Diagnostics = Callable[
+    [Mapping[str, SourceSnapshot], Set[str]], dict[str, list[dict[str, object]]],
+]
 type Probe = Callable[
     [str, dict[str, object], Mapping[str, SourceSnapshot], Set[str]], dict[str, object],
 ]
 
 SYMBOL_METHOD = "workspace/symbol"
 PROBE_METHOD = "holdfast/probeProof"
+_DIAGNOSTICS = "packageDiagnostics"
 FIX_KIND = "quickfix"
 RENAME_METHODS = frozenset({"textDocument/prepareRename", "textDocument/rename"})
 METHODS = frozenset({"textDocument/definition", "textDocument/references", "textDocument/hover",
@@ -109,6 +113,31 @@ def probe(workspace: Path, lock: Path, uri: str, proof: dict[str, object],
 def symbols(workspace: Path, lock: Path, query: str, documents: Mapping[str, SourceSnapshot],
             desynchronized: Set[str]) -> Answer:
     return _request(workspace, lock, {"query": query}, documents, desynchronized)
+
+
+def diagnostics(workspace: Path, lock: Path, documents: Mapping[str, SourceSnapshot],
+                desynchronized: Set[str]) -> dict[str, list[dict[str, object]]]:
+    """Check open sources together and withdraw all findings on an unavailable closure."""
+    if not documents or desynchronized:
+        return {}
+    sources = {uri: doc.text for uri, doc in documents.items()
+               if (path := _local_path(uri)) is not None and workspace in path.parents and path.suffix == ".hf"}
+    if not sources:
+        return {}
+    try:
+        answer = _request(workspace, lock, {"method": _DIAGNOSTICS, "sources": sources}, documents, desynchronized)
+    except ValueError:
+        return {}
+    if not isinstance(answer, dict):
+        return {}
+    uri = cast("str", answer["uri"])
+    document = documents[uri]
+    diagnostic = cast("dict[str, object]", answer["diagnostic"])
+    data = cast("dict[str, object]", diagnostic["data"])
+    if data["source_sha256"] != document.source_sha256:
+        return {}
+    data.update(snapshot=document.identity, generation=document.generation)
+    return {uri: [diagnostic]}
 
 
 def _request(workspace: Path, lock: Path, payload: Mapping[str, object], documents: Mapping[str, SourceSnapshot],
@@ -267,6 +296,10 @@ class _WorkspaceSession:
         from toolchain import packages
 
         root = Path(__file__).resolve().parents[2]
+        if request.get("method") == _DIAGNOSTICS:
+            from toolchain import package_diagnostics
+
+            return package_diagnostics.check(root, self.workspace, self.lock, request)
         snapshot = self._snapshot
         if "proof" in request:
             # Mutable elaborators stay inside this request. Only navigation facts can survive it.

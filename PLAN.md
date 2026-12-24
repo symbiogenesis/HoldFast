@@ -62,11 +62,13 @@ relates 314 distinct operation obligations to ten external premises
 across these paths. The [operation model](tools/README.md#packet-external-operations)
 satisfies all 314 laws. The [entry and program proofs](tools/README.md#packet-entry-and-complete-functions)
 derive memory from a checked write history and compare ten complete
-functions with the instrumented rebuild.
+functions with the instrumented rebuild. In a
+[private Q39 instance](docs/assurance/completion-log.md#q25mj-instantiate-the-packet-dispatcher-in-q39-clight),
+the dispatcher supplies all 314 laws for the five validator paths.
 
 **Still required for deployment.** Establish the entry memory mapping
 and call arguments, bind the observed functions to the qualified compiler
-and discharge the external operation laws. For the exact image, prove the result
+and show that the installed operations realize the dispatcher. For the exact image, prove the result
 and destination bytes on every exit, descriptor validity before the first
 metadata read, and the authority of the returned view.
 [FreeHold sequencing](https://github.com/symbiogenesis/FreeHold/blob/main/PLAN.md#sequencing) ·
@@ -85,7 +87,7 @@ The [capacity example](#elapsed-time-and-staffing) covers the full backlog.
 
 | Owner | Work that can proceed before deployment | Hand off to the next proof |
 | --- | --- | --- |
-| [Frontend](#q25at) | Bind the [ten definitions and span declaration](tools/README.md#packet-entry-and-complete-functions) to the qualified compiler. Show that Q39 external semantics admit the [dispatcher](tools/toolchain/PacketClightOperations.v#installed_operations) in compartment 48. | Supply one checked [SourcePackage](docs/assurance/verification-strategy.md#mechanically-produced-evidence) for erasure and lowering. Retain the counterexample that changes only `SpecPacketOutcome`. |
+| [Frontend](#q25at) | Bind the [ten definitions and span declaration](tools/README.md#packet-entry-and-complete-functions) to the qualified compiler. Relate the [dispatcher instance](tools/README.md#packet-compiler-instance) in compartment 48 to the deployed operations. | Supply one checked [SourcePackage](docs/assurance/verification-strategy.md#mechanically-produced-evidence) for erasure and lowering. Retain the counterexample that changes only `SpecPacketOutcome`. |
 | [Core](#q25as) and [resources](#q25an) | Establish the [guard inputs and store history](tools/rocq/packet_guarded_resources.v) from the installed caller. Relate the [result writes](tools/rocq/packet_result_storage.v) and address map to the admitted machine. | Connect owner reuse and live-write refusal to the installed caller and the returned capability. Check the independent packet and destination frames on every exit. |
 | [Compiler](#q25ao), [context](#q25ap) and [admission](#q25aq) | Review the Clight call, purecap ABI, observations and adversarial contexts together. In parallel, prove how calls and failures compose, how protected entry establishes the descriptor premises, and how TAL and image validation compose, each against explicit producer statements. | Apply the proofs to the actual compiler, installed caller and linked bytes. Check raw-entry exclusion and the untaken-branch mutation on the release image. |
 | [Receipts](#q25ar) | Replay the packet evidence and frozen copy-service baseline. Collect the independent hosted and installation inputs for both clients as they arrive. | Publish each checked packet receipt immediately. Keep both [Q25aq](#q25aq) and Q25ar open for the second client. |
@@ -340,8 +342,9 @@ its shared owner, leaving the concrete Q35 obligations open.
 
 <a id="q25ao"></a>
 
-- [ ] **Q25ao · Close the retained source-to-target compiler refinement** · 480 h, range 260–700 · X
+- [ ] **Q25ao · Close the retained source-to-target compiler refinement** · 462 h, range 250–674 · X
   - **Owner** `retained-compiler`
+  - Bind the [concrete Clight instance](docs/assurance/completion-log.md#q25mj-instantiate-the-packet-dispatcher-in-q39-clight) to the qualified compiler and show that the target instructions realize the selected calls.
   - **Start** Use the [machine interpretation](#q25am), [concrete resource laws](#q25an) and retained Q35d, M1.2g and Q35j compiler producers.
   - **Check** Prove refinement from the selected Clight representation and purecap ABI through the retained compiler to canonical Sail execution. Cover calls, loops, failure exits and composition. The budget covers residual proof and compatibility work beyond the booked compiler slices.
   - Use PLDI 2025 omnisemantics, OOPSLA 2026 spatial/temporal translation-validation slicing, [Q25fp](docs/assurance/completion-log.md#q25fp-stand-up-agentic-rocq-proof-engineering-harness), and [Q25fe](docs/assurance/completion-log.md#q25fe-trial-certificate-producing-smt-on-release-obligations) reflective replay.
@@ -557,12 +560,12 @@ its shared owner, leaving the concrete Q35 obligations open.
 
 <a id="q25bc"></a>
 
-- [ ] **Q25bc · Publish a supported and reproducible release closure** · 43 h, range 29–57 · I
+- [ ] **Q25bc · Publish a supported and reproducible release closure** · 27 h, range 19–35 · I
   - **Owner** `holdfast-release`
   - **Start** Use the [accepted validator](#q25ba), [independent package trial](#q25bb), qualified [receiver borrowing](#q25cd) and [package effect inference](docs/assurance/completion-log.md#q25em-qualify-closed-effect-inference-within-release-packages), and all required [producer receipts](#q25ar). Use the selected default grading evidence from [Q25be](#q25be), [Q25bj](docs/assurance/completion-log.md#q25bj-reconstruct-checked-graded-domain-evidence) and [Q25by](docs/assurance/completion-log.md#q25by-compare-fixed-modes-with-a-bounded-grading-increment), and default borrowing evidence from [Q25cc](docs/assurance/completion-log.md#q25cc-compare-borrow-checking-alternatives-on-held-out-clients) and [Q25cf](#q25cf).
   - **Check** Publish the versioned language and libraries, conformance and refusal corpus, compatibility policy, installation guide, tutorial, reference, dependency notices and reproducible Windows and Linux artifacts. Verify cold installation, build and proof replay, and obtain independent release review. Name each published guarantee's endpoint. Assess feasibility, recurring developer value and adoption separately, including setup, maintenance and per-case target tradeoffs within hard limits. [Adoption protocol](docs/assurance/workflow-contract.md#first-release-qualification-and-adoption).
   - Include the [public library and its checked examples](docs/tooling/authoring-tools.md#offline-library-reference) in the candidate bundle. Require the [installed developer trial](#q25hn) to pass on those exact contents before publication.
-  - Run the [packet walkthrough](docs/tooling/packet-walkthrough.md) from the release installation. Check the three published byte traces and the diagnostic for each edited program.
+  - Repeat the [installed walkthrough](docs/assurance/completion-log.md#q25mf-install-the-offline-tool-bundle-and-replay-the-packet-walkthrough) on both supported release configurations with the final dependency inventory.
   - Publish the [replayable claim inventory](docs/extensions/assurance-profiles.md#evidence-beside-the-declaration) for each locked package at its evidenced endpoint. Check coverage from the locked declarations, including exports unused by the acceptance clients.
   - The offline mathematical bundle publishes and cold-replays source claim inventories for both example packages. Apply the release coverage check to the admitted client closures when they are available. [Package claim evidence](docs/assurance/completion-log.md#q25fh-publish-and-replay-locked-release-package-claims)
   - The offline verifier checks the full artifact and conformance inventories and replays the packet walkthrough from the bundled inputs. Cold installation of the supported release remains due. [Bundle replay evidence](docs/assurance/completion-log.md#q25fl-verify-the-offline-release-artifact-inventory-and-packet-walkthrough)
@@ -612,10 +615,10 @@ for the independent caller and installed repair exercise.
 
 <a id="q25hn"></a>
 
-- [ ] **Q25hn · Qualify the first hour with the installed developer tools** · 64 h, range 40–88 · I
+- [ ] **Q25hn · Qualify the first hour with the installed developer tools** · 36 h, range 24–48 · I
   - **Owner** `holdfast-release`
-  - The [lookup rehearsal](docs/assurance/completion-log.md#explaining-a-locked-lookup-failure) shows where the caller loses sortedness and where the provider requires it. Rehearse setup and diagnosis on each host as soon as an installable starter exists. Reserve new participants and the full unpublished candidate for the timed trial.
-  - **Start** Install an unpublished candidate with the [offline reference](docs/tooling/authoring-tools.md#offline-library-reference), [locked starter](docs/assurance/completion-log.md#q25io-replay-the-locked-lookup-exercise-and-recover-after-a-breaking-change), [package case runner](docs/tooling/tooling-protocols.md#package-owned-acceptance-cases) and the qualified [editor features](docs/tooling/lsp-prototype.md#acceptance-and-remaining-qualification) advertised for this task. The development exercise currently uses the checkout's tools.
+  - The [installed rehearsal](docs/assurance/completion-log.md#q25mg-rehearse-installed-lookup-diagnosis-and-offline-recovery) checks the editor and CLI against the same requirement and compares fresh recovery. Reserve new participants and the full unpublished candidate for the timed trial.
+  - **Start** Install an unpublished candidate with the [offline reference](docs/tooling/authoring-tools.md#offline-library-reference), [locked starter](examples/lookup.md#install-the-starter), [package case runner](docs/tooling/tooling-protocols.md#package-owned-acceptance-cases) and the qualified [editor features](docs/tooling/lsp-prototype.md#acceptance-and-remaining-qualification) advertised for this task.
   - **Check** On each supported host (Windows and Linux), give a developer familiar with C# or Rust but new to HoldFast an empty directory and the candidate. Using only the shipped guide, install it, create a package, find and import the lookup operation and its law, build, run a native test and replay a caller proof. Remove the evidence that the input is sorted, locate the failing call in the editor and CLI, repair it and rerun the selected case. Exercise a [breaking dependency change](#q25eg), restore the working lock and rebuild offline in a fresh directory. Compare the recovered test and proof results.
   - Allow 60 minutes per developer from opening the guide through the first passing native test, proof and repair on a declared host configuration. Record setup time, time to each result, diagnostic locations, commands and requests for help. Require both hosts to pass without maintainer intervention or a source checkout. Feed any failure back to its owning milestone and rerun on the revised candidate. The [coordinated release upgrade](#q25bd) follows publication.
 
@@ -1066,9 +1069,9 @@ dependencies. Keep independent expected outcomes and [fault cases](docs/extensio
 
 <a id="q25dd"></a>
 
-- [ ] **Q25dd · Define and admit the native compiler interpretations** · 44 h, range 24–64 · X
-  - Use the [packet validator](docs/assurance/completion-log.md#q25kw-prove-stage-0-packet-execution-against-the-source-classifier) and [payload copy](docs/assurance/completion-log.md#q25kx-prove-the-stage-0-staged-payload-round-trip) proofs to check the independent observations. Complete the live request-ID scan and both service control flows, then connect the abstract memory and loans to the machine.
-  - [Stage 0 differential checks](docs/assurance/completion-log.md#differential-checks-of-stage-0-optimization) exercise the Python optimizer on generated inputs. General correspondence still requires a checked relation between the implementations.
+- [ ] **Q25dd · Define and admit the native compiler interpretations** · 28 h, range 16–40 · X
+  - Use the [packet validator](docs/assurance/completion-log.md#q25kw-prove-stage-0-packet-execution-against-the-source-classifier) and [payload copy](docs/assurance/completion-log.md#q25kx-prove-the-stage-0-staged-payload-round-trip) proofs to check the independent observations. Generalize the [service path checks](docs/assurance/completion-log.md#q25mh-check-the-stage-0-live-request-scan-and-service-paths) to all admitted entries, prove the projection, bind ordered traces to the frozen observations and connect the abstract memory and loans to the machine.
+  - The [translation checks](docs/assurance/completion-log.md#q25mi-validate-stage-0-optimizer-translations-against-both-client-interpretations) cover particular Python outputs. General correspondence still requires a checked relation between the implementations.
   - **Owner:** `native-ir`. **Start:** Accepted source interpretation, target contract and reviewed replacement duties. **Check:** Define the selected native IRs, source/IR meanings, pass interfaces and admission subjects under the [native compiler contract](docs/extensions/unified-source-contract.md#native-verified-compiler-and-self-hosting); independently review the complete pipeline scope before implementation.
   - Use PLDI 2025 first-class semantic IR dialects, single-copy omnisemantics, and a minimal unoptimized Stage-0 bootstrap IR.
   - FreeHold selected the direct backend for resident distribution. Independent Stage 0 review covered both client exports, static calls, borrow modes and frame slots. The abstract evaluator has eight zero-axiom theorems. [Stage 0 evidence and frozen reports](docs/assurance/completion-log.md#q25dd-define-and-admit-the-native-compiler-interpretations)
@@ -1089,7 +1092,8 @@ dependencies. Keep independent expected outcomes and [fault cases](docs/extensio
 
 <a id="q25dg"></a>
 
-- [ ] **Q25dg · Qualify the selected native optimization families** · 360 h, range 200–520 · X
+- [ ] **Q25dg · Qualify the selected native optimization families** · 344 h, range 192–496 · X
+  - Extend the [two-client replay](docs/assurance/completion-log.md#q25mi-validate-stage-0-optimizer-translations-against-both-client-interpretations) to the qualified projections and selected passes. Measure resource and target effects separately.
   - **Owner:** `native-optimization`. **Start:** native-ir, native-representation and frozen held-out workloads, retained-route baselines, thresholds and hard envelopes. **Check:** Meet the [optimization evidence contract](docs/extensions/unified-source-contract.md#optimization-stages-and-evidence) for selected specialization, inlining, redundant-check elimination and scoped loop/layout/vector families where the target supports them; freeze the chosen list before dispatch. Qualify independent behavior, relational/resource preservation and measured applied/missed cases. No LLVM parity or blanket performance saving is assumed.
   - Replace per-pass simulation proofs with a clean-room Apache-2.0 BTL block symbolic-execution validator, OOPSLA 2026 spatial/temporal TV decomposition, and reflective verified e-graphs.
   - Feed applied and missed check eliminations to [verification at a source site](docs/tooling/tooling-protocols.md#verification-at-a-source-site). Include a bound that permits removal and a reachable failure that requires preservation. Bind each observation to the actual transformed operation and track every specialized copy.
@@ -1279,7 +1283,7 @@ platform, general implementation or wider rollout separately.
 
 ### Elapsed time and staffing
 
-The 68 open leaves total **11,690 engineering hours**. This example schedules
+The 68 open leaves total **11,596 engineering hours**. This example schedules
 every leaf once, assuming all conditional work is selected. It gives three
 teams equal capacity of one
 engineering hour per working hour. It assumes independent review is available,
@@ -1288,14 +1292,14 @@ savings from automation.
 
 | Allocation | Included work | Midpoint hours |
 | --- | --- | ---: |
-| Work counted in series | Foundation, supported release, public library, ergonomics and the full estimates for Q25be, Q25fa, Q25dt and Q25dv | 3,100 |
-| Compiler team | Q25dd through Q25dk, native debugging and SMT packaging (Q25cq, Q25ff), and trials Q25hy, Q25id and Q25if | 2,912 |
+| Work counted in series | Foundation, supported release, public library, ergonomics and the full estimates for Q25be, Q25fa, Q25dt and Q25dv | 3,038 |
+| Compiler team | Q25dd through Q25dk, native debugging and SMT packaging (Q25cq, Q25ff), and trials Q25hy, Q25id and Q25if | 2,880 |
 | Migration team | Proofs and software (Q25db, Q25dc), machine and hardware (Q25dl, Q25dm), information flow and tag verification (Q25eq, Q25ek), and trials Q25hz, Q25ic and Q25ie | 3,068 |
 | Applications and extensions team | Remaining [language extensions](#language-extensions), metaprogramming (Q25cz), and trials Q25ia, Q25ib and Q25ig | 2,210 |
 | Final shared step | Model adoption and retirement (Q25dn) | 400 |
 
 Running the three teams concurrently gives
-`3,100 + max(2,912, 3,068, 2,210) + 400 = 6,568` elapsed working hours,
+`3,038 + max(2,880, 3,068, 2,210) + 400 = 6,506` elapsed working hours,
 **44% shorter than fully serial execution**. The serial allowance counts
 shared work wherever it occurs. It adds no release prerequisites. For example,
 the wider Q25be proofs still follow their clients.

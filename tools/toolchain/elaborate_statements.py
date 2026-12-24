@@ -3161,9 +3161,9 @@ class _StatementsMixin:
             range_loop(self, statement, contracts, extended, start_term, end_term, elem_spec)
             saved_uninit = set(self.uninitialized_out_params)
             sym_env = dict(extended)
-            for mname in list(self.mutable_locals):
-                if mname in sym_env and mname != var_name:
-                    m_ty = sym_env[mname].type
+            for mname, local in extended.items():
+                if mname in self.mutable_locals and mname != var_name:
+                    m_ty = local.type
                     sym_env[mname] = _Binding(self.fresh(m_ty), m_ty)
             i_var = self.fresh(elem_type)
             sym_env[var_name] = _Binding(i_var, elem_type)
@@ -3441,9 +3441,9 @@ class _StatementsMixin:
             # Symbolic range induction
             saved_uninit = set(self.uninitialized_out_params)
             sym_env = dict(extended)
-            for mname in list(self.mutable_locals):
-                if mname in sym_env and mname != var_name:
-                    m_ty = sym_env[mname].type
+            for mname, local in extended.items():
+                if mname in self.mutable_locals and mname != var_name:
+                    m_ty = local.type
                     sym_env[mname] = _Binding(self.fresh(m_ty), m_ty)
             i_var = self.fresh(elem_type)
             sym_env[var_name] = _Binding(i_var, elem_type)
@@ -3726,9 +3726,9 @@ class _StatementsMixin:
             # Symbolic collection iteration
             saved_uninit = set(self.uninitialized_out_params)
             sym_env = dict(extended)
-            for mname in list(self.mutable_locals):
-                if mname in sym_env and mname not in {var_name, coll_name}:
-                    m_ty = sym_env[mname].type
+            for mname, local in extended.items():
+                if mname in self.mutable_locals and mname not in {var_name, coll_name}:
+                    m_ty = local.type
                     sym_env[mname] = _Binding(self.fresh(m_ty), m_ty)
             owner = coll_name if mode == "ref" else None
             ordinal = self.fresh(_NAT)
@@ -3911,9 +3911,10 @@ class _StatementsMixin:
             # Check the symbolic induction step even for a concrete zero-trip loop.
             saved_uninit = set(self.uninitialized_out_params)
             sym_env = dict(extended)
-            for mname in list(self.mutable_locals):
-                if mname in sym_env:
-                    m_ty = sym_env[mname].type
+            # Fresh identifiers appear in the emitted proof. Allocate them in binding order.
+            for mname, local in extended.items():
+                if mname in self.mutable_locals:
+                    m_ty = local.type
                     sym_env[mname] = _Binding(self.fresh(m_ty), m_ty)
             sym_cond = self.check(cond_node, _BOOL, sym_env)
             saved_facts_len = len(self.active_facts)

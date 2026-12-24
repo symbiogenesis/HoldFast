@@ -8,8 +8,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
-from . import corpus
-
 TABLE_PATH = "tools/generated/dialect-table.json"
 VERSION = 1
 
@@ -138,7 +136,7 @@ def _fence() -> Row:
 
 def _load(root: Path | None = None) -> dict[str, Row]:
     """Load the generated dialect table from `TABLE_PATH` and add the authored `fence` row."""
-    here = root or corpus.find_root(Path(__file__).resolve())
+    here = root or Path(__file__).resolve().parents[2]
     raw = json.loads((here / TABLE_PATH).read_text(encoding="utf-8"))
     header = raw.get("header", {})
     if header.get("version") != VERSION:

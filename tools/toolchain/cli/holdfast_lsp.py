@@ -60,6 +60,8 @@ def main(argv: list[str] | None = None) -> int:
                             help="Check SlotIndex verification hover in Neovim and Emacs Eglot")
     qualifiers.add_argument("--package-definition", type=Path, nargs=2, metavar=("WORKSPACE", "LOCK"),
                             help="Serve locked math navigation, proof probes, hover, signature help, completion and checked rename")
+    parser.add_argument("--package-diagnostics", action="store_true",
+                        help="Check open authored modules against --package-definition and show the failing caller and requirement")
     qualifiers.add_argument(
         "--qualify-clients",
         action="store_const",
@@ -109,6 +111,8 @@ def main(argv: list[str] | None = None) -> int:
         help="Write the JSON qualification report to FILE instead of standard output",
     )
     args = parser.parse_args(argv)
+    if args.package_diagnostics and args.package_definition is None:
+        parser.error("--package-diagnostics requires --package-definition WORKSPACE LOCK")
     if args.smt and not args.clause_diagnostics:
         parser.error("--smt requires --clause-diagnostics")
     if args.qualification is not None:
@@ -161,7 +165,9 @@ def main(argv: list[str] | None = None) -> int:
             return 1
     elif args.package_definition is not None:
         workspace, lock = (path.resolve() for path in args.package_definition)
+        checker = partial(lsp_workspace.diagnostics, workspace, lock) if args.package_diagnostics else None
         exit_code = serve(sys.stdin.buffer, sys.stdout.buffer, transcript=frames,
+                          workspace_checker=checker,
                           workspace_probe=partial(lsp_workspace.probe, workspace, lock),
                           workspace_lookup=partial(lsp_workspace.lookup, workspace, lock),
                           workspace_symbols=partial(lsp_workspace.symbols, workspace, lock))
