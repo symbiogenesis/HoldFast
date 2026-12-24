@@ -239,30 +239,30 @@ def _run_cases(name: str, cases: list[Case] | str, slow: bool,
                lanes: frozenset[Lane], case_shard: Shard | None = None, *,
                emit: bool = True) -> ModuleReport:
     """Run selected cases, applying the shard stride before slow and lane filters."""
-    rep = ModuleReport()
+    reporter = ModuleReport()
     if isinstance(cases, str):
-        rep.failure_messages.append(cases)
+        reporter.failure_messages.append(cases)
         if emit:
-            rep.report(name, "module error(s):", [cases])
+            reporter.report(name, "module error(s):", [cases])
         else:
-            rep.findings += 1
-        return rep
+            reporter.findings += 1
+        return reporter
 
     listed = len(cases)
     failures: list[str] = []
     final_checks: dict[Callable[[], None], list[str]] = {}
     for case in cases if case_shard is None else case_shard.select_cases(cases):
         if case.slow and not slow:
-            rep.skipped_slow += 1
+            reporter.skipped_slow += 1
             continue
         if case.lane not in lanes:
-            rep.skipped_lane += 1
+            reporter.skipped_lane += 1
             continue
-        rep.cases += 1
+        reporter.cases += 1
         try:
             case.fn()
         except (Exception, SystemExit) as err:  # an unexpected exit is a failed case
-            rep.failed_cases.add(case.name)
+            reporter.failed_cases.add(case.name)
             failures.append(f"{case.name}: {err}")
         else:
             if case.final_check is not None:
@@ -271,19 +271,19 @@ def _run_cases(name: str, cases: list[Case] | str, slow: bool,
         try:
             check()
         except (Exception, SystemExit) as err:
-            rep.failed_cases.update(names)
+            reporter.failed_cases.update(names)
             failures.append(f"shared check for {', '.join(names)}: {err}")
-    rep.failure_messages.extend(failures)
+    reporter.failure_messages.extend(failures)
     if emit:
-        rep.report(name, "failure(s):", failures,
-                   ok=f"{rep.cases} case(s)"
-                   + ("" if case_shard is None else f", this shard's share of {listed}"))
-        if rep.skipped_slow or rep.skipped_lane:
-            rep.line(f"       skipped: {rep.skipped_slow} slow case(s), "
-                     f"{rep.skipped_lane} case(s) for unavailable lanes")
+        reporter.report(name, "failure(s):", failures,
+                        success_message=f"{reporter.cases} case(s)"
+                        + ("" if case_shard is None else f", this shard's share of {listed}"))
+        if reporter.skipped_slow or reporter.skipped_lane:
+            reporter.line(f"       skipped: {reporter.skipped_slow} slow case(s), "
+                          f"{reporter.skipped_lane} case(s) for unavailable lanes")
     else:
-        rep.findings += len(failures)
-    return rep
+        reporter.findings += len(failures)
+    return reporter
 
 
 def _run_module(name: str, slow: bool, lanes: frozenset[Lane], shard: Shard | None = None,
@@ -323,7 +323,7 @@ def _run_module(name: str, slow: bool, lanes: frozenset[Lane], shard: Shard | No
     if report.findings:
         lines = output.getvalue().splitlines()
         if worker_shard is None:
-            report.out.extend(lines)
+            report.lines.extend(lines)
         else:
             report.captured_lines.extend(lines)
     report.seconds = time.perf_counter() - started
@@ -361,7 +361,7 @@ def _run_work_item(
             else:
                 report = _run_cases(name, cases, True, lanes)
         if report.findings:
-            report.out.extend(output.getvalue().splitlines())
+            report.lines.extend(output.getvalue().splitlines())
         report.seconds = report.worker_seconds = time.perf_counter() - started
         return report
     return _run_module(
@@ -398,13 +398,13 @@ def _merge_reports(name: str, parts: list[ModuleReport]) -> ModuleReport:
         merged.worker_seconds += part.worker_seconds
     if len(provs) == len(parts):
         merged.provenance = test_cache.merge_provenance(provs)
-    merged.report(name, "failure(s):", failures, ok=f"{merged.cases} case(s)")
+    merged.report(name, "failure(s):", failures, success_message=f"{merged.cases} case(s)")
     if merged.skipped_slow or merged.skipped_lane:
         merged.line(f"       skipped: {merged.skipped_slow} slow case(s), "
                     f"{merged.skipped_lane} case(s) for unavailable lanes")
     if merged.findings:
         for part in parts:
-            merged.out.extend(part.captured_lines)
+            merged.lines.extend(part.captured_lines)
     return merged
 
 
@@ -426,8 +426,8 @@ def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
         raise ValueError("preview requires affected or canary selection")
     if use_cache and affected:
         raise ValueError("verdict cache cannot be combined with --affected")
-    rep = Reporter()
-    rep.line("=== tests ===")
+    reporter = Reporter()
+    reporter.line("=== tests ===")
 
     names = _module_names(only)
     probe_start = time.monotonic()
@@ -438,10 +438,10 @@ def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
         try:
             canaries = test_canaries.select(baseline_root, LANE, names, primary=primary_root)
         except (OSError, ValueError, RecursionError) as error:
-            rep.report("canaries", "invalid selection:", [str(error)])
-            return rep
+            reporter.report("canaries", "invalid selection:", [str(error)])
+            return reporter
         names = list(canaries)
-        rep.line(f"{LANE} canaries: {sum(map(len, canaries.values()))} required case(s), fresh execution")
+        reporter.line(f"{LANE} canaries: {sum(map(len, canaries.values()))} required case(s), fresh execution")
     splits = frozenset[str]()
     sources: dict[str, str] = {}
     if shard is not None:
@@ -449,15 +449,15 @@ def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
         try:
             selected = shard.select_modules(names)
         except ValueError as err:
-            rep.report("tests", "invalid partition:", [str(err)])
-            return rep
+            reporter.report("tests", "invalid partition:", [str(err)])
+            return reporter
         # Partition all modules first so enabling case sharding leaves other module assignments stable.
         sources = hashing.probe_many(names, _module_source)
         splits = frozenset(name for name, raw in sources.items() if _DECLARED.search(raw) is not None)
         whole = set(selected) - splits
-        rep.line(f"shard {shard}: {len(whole)} of {total - len(splits)} modules"
-                 + (f", and its share of the cases of {len(splits)} more" if splits else "")
-                 + "; every shard must pass")
+        reporter.line(f"shard {shard}: {len(whole)} of {total - len(splits)} modules"
+                      + (f", and its share of the cases of {len(splits)} more" if splits else "")
+                      + "; every shard must pass")
         names = [name for name in names if name in splits or name in whole]
     timing_entries: list[timings.TimingEntry] = []
     executed = cached_cases = cached_modules = skipped_slow = skipped_lane = 0
@@ -469,17 +469,17 @@ def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
     cache_ctx: test_cache.ContextSnapshot | None = None
     cached_hits: dict[str, test_cache.CachedVerdict] = {}
     if not names:
-        rep.report("tests", "empty suite:",
-                   ["nothing under tools/tests/ matches test_*.py"
-                    + (f" and --only '{only}'" if bool(only) else "")])
+        reporter.report("tests", "empty suite:",
+                        ["nothing under tools/tests/ matches test_*.py"
+                         + (f" and --only '{only}'" if bool(only) else "")])
     else:
         # Probe runnable lanes once before spawning workers.
         lanes = _lanes()
         if require_toolchain and "toolchain" not in lanes:
             missing = proofenv.toolchain_findings() if LANE == "guest" else ["Linux or WSL"]
-            rep.report("tests", "required lane unavailable:",
-                       [f"native toolchain requires {', '.join(missing)}"])
-            return rep
+            reporter.report("tests", "required lane unavailable:",
+                            [f"native toolchain requires {', '.join(missing)}"])
+            return reporter
         if baseline_root is not None and only is None and shard is None and not canary:
             baseline = test_selection.baseline_path(baseline_root, slow=slow, require_toolchain=require_toolchain)
             previous = test_selection.load(baseline) if affected else None
@@ -490,16 +490,16 @@ def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
                 if preview:
                     for decision in decisions:
                         action = "run" if decision.run else "skip"
-                        rep.line(f"{action} {decision.name}: {decision.reason}")
-                    return rep
+                        reporter.line(f"{action} {decision.name}: {decision.reason}")
+                    return reporter
                 names = [decision.name for decision in decisions if decision.run]
-                rep.line(f"affected: {len(names)} of {len(decisions)} modules selected")
+                reporter.line(f"affected: {len(names)} of {len(decisions)} modules selected")
                 if len(names) == len(decisions) and (previous is None or snapshot is None
                                                      or previous.context != snapshot.context):
-                    rep.line(f"       full suite: {decisions[0].reason}")
+                    reporter.line(f"       full suite: {decisions[0].reason}")
                 for decision in decisions:
                     if not decision.run:
-                        rep.line(f"       skip {decision.name}: {decision.reason}")
+                        reporter.line(f"       skip {decision.name}: {decision.reason}")
             elif use_cache:
                 cache_dir = test_cache.cache_root(primary_root or baseline_root)
                 cache_ctx = test_cache.capture_context(
@@ -545,9 +545,9 @@ def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
             sources.clear()
             scheduled_order = sorted(
                 range(len(work_entries)),
-                key=lambda idx: (-work_entries[idx][0], work_entries[idx][1]),
+                key=lambda index: (-work_entries[index][0], work_entries[index][1]),
             )
-            scheduled_items = [(work_entries[idx][2], work_entries[idx][3]) for idx in scheduled_order]
+            scheduled_items = [(work_entries[index][2], work_entries[index][3]) for index in scheduled_order]
             workers = min(worker_budget, len(scheduled_items))
             if progress is not None:
                 progress(f"Running {len(run_names)} of {len(names)} test module(s) "
@@ -598,27 +598,27 @@ def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
         to_store: dict[str, tuple[int, int, int, float, test_cache.ModuleProvenance]] = {}
         for name in names:
             if name in cached_hits:
-                hit = cached_hits[name]
-                rep.line(f"ok {name}: {hit.cases} case(s) (cached)")
-                if hit.skipped_slow or hit.skipped_lane:
-                    rep.line(f"       skipped: {hit.skipped_slow} slow case(s), "
-                             f"{hit.skipped_lane} case(s) for unavailable lanes")
-                cached_cases += hit.cases
+                cached_verdict = cached_hits[name]
+                reporter.line(f"ok {name}: {cached_verdict.cases} case(s) (cached)")
+                if cached_verdict.skipped_slow or cached_verdict.skipped_lane:
+                    reporter.line(f"       skipped: {cached_verdict.skipped_slow} slow case(s), "
+                                  f"{cached_verdict.skipped_lane} case(s) for unavailable lanes")
+                cached_cases += cached_verdict.cases
                 cached_modules += 1
-                skipped_slow += hit.skipped_slow
-                skipped_lane += hit.skipped_lane
-                measured_modules[name] = round(hit.worker_seconds, 3)
+                skipped_slow += cached_verdict.skipped_slow
+                skipped_lane += cached_verdict.skipped_lane
+                measured_modules[name] = round(cached_verdict.worker_seconds, 3)
                 timing_entries.append({
                     "kind": "module",
                     "name": name,
-                    "cases": hit.cases,
-                    "skipped_slow": hit.skipped_slow,
-                    "skipped_lane": hit.skipped_lane,
+                    "cases": cached_verdict.cases,
+                    "skipped_slow": cached_verdict.skipped_slow,
+                    "skipped_lane": cached_verdict.skipped_lane,
                     "share": str(shard) if name in splits else None,
                     "cached": True,
                     "seconds": 0.0,
                 })
-                if hit.cases and not hit.skipped_lane:
+                if cached_verdict.cases and not cached_verdict.skipped_lane:
                     passed.add(name)
                 continue
             part = _merge_reports(name, grouped[name])
@@ -637,8 +637,8 @@ def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
                     part.worker_seconds,
                     part.provenance,
                 )
-            rep.out.extend(part.out)
-            rep.findings += part.findings
+            reporter.lines.extend(part.lines)
+            reporter.findings += part.findings
             executed += part.cases
             skipped_slow += part.skipped_slow
             skipped_lane += part.skipped_lane
@@ -654,49 +654,49 @@ def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
             ) == cache_ctx:
                 test_cache.store_many(cache_dir, cache_ctx, to_store)
             else:
-                rep.line("       test-verdict cache not updated: tracked inputs changed during run")
+                reporter.line("       test-verdict cache not updated: tracked inputs changed during run")
         hashing.flush_persistent_cache()
         if canaries is not None:
             if preview:
-                return rep
+                return reporter
             required = sum(map(len, canaries.values()))
             if not required or executed != required or skipped_lane or skipped_slow:
-                rep.report("canaries", "incomplete execution:", [f"ran {executed} of {required} required cases"])
+                reporter.report("canaries", "incomplete execution:", [f"ran {executed} of {required} required cases"])
         elif not affected and only is None and shard is None and baseline_root is not None and failures:
             history = test_canaries.history(baseline_root, LANE)
             try:
                 test_canaries.remember(history, failures)
-                rep.line(f"       retained {len(failures)} failed case(s) for test --canary in {history}")
+                reporter.line(f"       retained {len(failures)} failed case(s) for test --canary in {history}")
             except (OSError, ValueError, RecursionError) as error:
-                rep.line(f"       failed cases could not be retained in {history}: {error}")
-        if not affected and not canary and not rep.findings and only is None and shard is None:
+                reporter.line(f"       failed cases could not be retained in {history}: {error}")
+        if not affected and not canary and not reporter.findings and only is None and shard is None:
             _save_timing_hints(timing_hints_path, measured_modules)
             if primary_hints_path is not None and primary_hints_path != timing_hints_path:
                 _save_timing_hints(primary_hints_path, measured_modules)
     timings.write(record, timing_entries)
-    if not affected and not rep.findings and baseline_root is not None and baseline is not None:
+    if not affected and not reporter.findings and baseline_root is not None and baseline is not None:
         # Recheck after verdict publication and timing outputs, including changes since the cache check.
         if snapshot is None or test_selection.capture(
             test_selection.observe(baseline_root), names, lanes, baseline.name,
         ) != snapshot:
-            rep.line("       affected-test baseline not saved: tracked inputs changed or could not be bound")
+            reporter.line("       affected-test baseline not saved: tracked inputs changed or could not be bound")
         else:
             try:
                 test_selection.save(baseline, snapshot, passed)
             except OSError as error:
-                rep.line(f"       affected-test baseline not saved: {error}")
+                reporter.line(f"       affected-test baseline not saved: {error}")
     if cached_modules:
-        rep.line(f"{executed} case(s) run; {cached_cases} case(s) cached across {cached_modules} module(s); "
-                 f"{skipped_slow} slow case(s) skipped; {skipped_lane} case(s) skipped for unavailable lanes.")
+        reporter.line(f"{executed} case(s) run; {cached_cases} case(s) cached across {cached_modules} module(s); "
+                      f"{skipped_slow} slow case(s) skipped; {skipped_lane} case(s) skipped for unavailable lanes.")
     else:
-        rep.line(f"{executed} case(s) run; {skipped_slow} slow case(s) skipped; "
-                 f"{skipped_lane} case(s) skipped for unavailable lanes.")
+        reporter.line(f"{executed} case(s) run; {skipped_slow} slow case(s) skipped; "
+                      f"{skipped_lane} case(s) skipped for unavailable lanes.")
 
-    if rep.findings:
-        rep.line(f"{rep.findings} finding(s).")
+    if reporter.findings:
+        reporter.line(f"{reporter.findings} finding(s).")
     else:
-        rep.line("the tools behave as their tests hold them to.")
-    return rep
+        reporter.line("the tools behave as their tests hold them to.")
+    return reporter
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -737,5 +737,5 @@ def main(argv: list[str] | None = None) -> int:
                  progress=partial(print, file=sys.stderr, flush=True) if args.only is None and args.shard is None else None,
                  use_cache=not args.no_cache and args.only is None and args.shard is None
                  and not args.affected and not args.canary)
-    print("\n".join(report.out))
+    print("\n".join(report.lines))
     return 1 if report.findings else 0

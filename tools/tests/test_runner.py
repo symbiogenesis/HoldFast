@@ -37,7 +37,7 @@ def _filter_coverage() -> None:
                and report.skipped_lane == skipped_lane,
                "each skipped case needs exactly one reason, with slow filtering first")
         ensure(any(f"{skipped_slow} slow case(s), {skipped_lane} case(s) for unavailable lanes" in line
-                   for line in report.out), "module report hid its skipped coverage")
+                   for line in report.lines), "module report hid its skipped coverage")
 
 
 def _shard_coverage() -> None:
@@ -57,8 +57,8 @@ def _failure_coverage() -> None:
     ensure(report.findings == 1 and report.cases == 2 and report.skipped_slow == 2
            and report.skipped_lane == 1,
            "failed executed cases must stay counted without absorbing skipped cases")
-    ensure(any("fixture failure" in line for line in report.out)
-           and any("skipped:" in line for line in report.out),
+    ensure(any("fixture failure" in line for line in report.lines)
+           and any("skipped:" in line for line in report.lines),
            "failure reports must retain both the finding and skipped coverage")
 
 
@@ -97,7 +97,7 @@ def _aggregate_coverage() -> None:
             report = runner.run(record=record)
         ensure(report.findings == 0 and any(
             line == "2 case(s) run; 4 slow case(s) skipped; 2 case(s) skipped for unavailable lanes."
-            for line in report.out), "suite report must aggregate worker coverage")
+            for line in report.lines), "suite report must aggregate worker coverage")
         units = json.loads(record.read_text(encoding="utf-8"))
         ensure([unit["name"] for unit in units] == ["alpha", "beta"]
                and all(unit["cases"] == 1 and unit["skipped_slow"] == 2
@@ -112,7 +112,7 @@ def _required_toolchain_lane() -> None:
         report = runner.run(require_toolchain=True)
         ensure(report.findings == 1 and not pool.called,
                "required native lane silently skipped tests or started workers without prerequisites")
-        ensure(any("required lane unavailable" in line for line in report.out),
+        ensure(any("required lane unavailable" in line for line in report.lines),
                "missing required native lane was not explained")
     calls: list[str] = []
     with patch.object(runner, "_module_names", return_value=["fixture"]), \
@@ -156,7 +156,7 @@ def _lpt_and_fanout_merging() -> None:
               patch.object(runner, "ProcessPoolExecutor") as pool):
             pool.return_value.__enter__.return_value.map.side_effect = map
             report = runner.run(jobs=4, record=record)
-        ensure(report.findings == 0, f"fan-out runner reported unexpected findings: {report.out}")
+        ensure(report.findings == 0, f"fan-out runner reported unexpected findings: {report.lines}")
         ensure(loaded == ["test_heavy_indep", "test_heavy_indep", "test_alpha_light"],
                f"LPT did not schedule both heavy slices first: {loaded}")
         ensure(sorted(calls) == [("test_alpha_light", idx) for idx in range(4)]
@@ -191,7 +191,7 @@ def _fanout_batch_and_final_check_controls() -> None:
               patch.object(runner, "ProcessPoolExecutor") as pool):
             pool.return_value.__enter__.return_value.map.side_effect = map
             report = runner.run(jobs=6)
-        ensure(report.findings == 0, f"fanout batch control failed: {report.out}")
+        ensure(report.findings == 0, f"fanout batch control failed: {report.lines}")
         ensure(loaded.count("test_local_batch") == 2 and loaded.count("test_shared_final") == 1,
                f"expected local BatchChecker to fan out and shared final_check= to stay serial: {loaded}")
 
@@ -264,7 +264,7 @@ def _affected_baseline_lifecycle() -> None:
         pool.return_value.__enter__.return_value.map.side_effect = map
         preview = runner.run(baseline_root=root, affected=True, preview=True)
         ensure(preview.findings == 0 and not pool.called and not baseline.exists()
-               and all(f"run {name}: no usable complete passing baseline" in preview.out for name in names),
+               and all(f"run {name}: no usable complete passing baseline" in preview.lines for name in names),
                "preview ran tests, wrote a baseline, or missed the complete fallback")
         ensure(runner.run(baseline_root=root, affected=True).findings == 0 and not baseline.exists(),
                "affected fallback replaced the baseline")
@@ -275,7 +275,7 @@ def _affected_baseline_lifecycle() -> None:
                "baseline credited a lane-skipped or untracked module")
         pool.reset_mock()
         preview = runner.run(baseline_root=root, affected=True, preview=True)
-        ensure(not pool.called and "skip test_estimates: tracked inputs match the passing baseline" in preview.out,
+        ensure(not pool.called and "skip test_estimates: tracked inputs match the passing baseline" in preview.lines,
                "preview started workers or failed to show the unchanged module")
         calls.clear()
         report = runner.run(baseline_root=root, affected=True)
@@ -300,7 +300,7 @@ def _affected_baseline_lifecycle() -> None:
 
         baseline.write_text('{"format": "holdfast-test-baseline-v1", "format": "broken"}', encoding="utf-8")
         preview = runner.run(baseline_root=root, affected=True, preview=True)
-        ensure(all(f"run {name}: no usable complete passing baseline" in preview.out for name in names),
+        ensure(all(f"run {name}: no usable complete passing baseline" in preview.lines for name in names),
                "invalid baseline selected a subset of modules")
 
 
@@ -354,7 +354,7 @@ def _timing_guided_lpt_and_worker_env() -> None:
             report = runner.run(jobs=6, baseline_root=root, progress=progress.append)
         ensure(progress == ["Running 3 of 3 test module(s) with 6 worker(s) (0 cached)."],
                f"progress must count modules separately from scheduled slices: {progress}")
-        ensure(report.findings == 0, f"timing-guided run failed: {report.out}")
+        ensure(report.findings == 0, f"timing-guided run failed: {report.lines}")
         ensure(os.environ.get(hashing.TEST_WORKERS_ENV) == prior,
                f"{hashing.TEST_WORKERS_ENV} leaked across runner.run()")
         # test_b_slow (20s -> 5 slices of ~4s weight) schedules first; fast-heavy (<3s) avoids fanout.

@@ -18,10 +18,10 @@ def main(argv: list[str] | None = None) -> int:
     if args not in ([], ["--portable"]):
         print(f"unsupported run.py gate arguments: {' '.join(args)}", file=sys.stderr)
         return 2
-    rep = checks.run_gate(corpus.find_root(), native_examples=not args)
-    if rep.findings:
-        rep.line(f"{rep.findings} finding(s).")
+    reporter = checks.run_gate(corpus.find_root(), native_examples=not args)
+    if reporter.findings:
+        reporter.line(f"{reporter.findings} finding(s).")
     else:
-        rep.line("the selected repository, Markdown, and Python checks passed.")
-    print("\n".join(rep.out))
-    return 1 if rep.findings else 0
+        reporter.line("the selected repository, Markdown, and Python checks passed.")
+    print("\n".join(reporter.lines))
+    return 1 if reporter.findings else 0

@@ -14,10 +14,10 @@ def main(argv: list[str] | None = None) -> int:
     if args:
         print(f"run.py markdown takes no arguments: {' '.join(args)}", file=sys.stderr)
         return 2
-    rep = markdown.run(corpus.find_root())
-    if rep.findings:
-        rep.line(f"{rep.findings} finding(s).")
+    reporter = markdown.run(corpus.find_root())
+    if reporter.findings:
+        reporter.line(f"{reporter.findings} finding(s).")
     else:
-        rep.line("the Markdown corpus holds to its contract.")
-    print("\n".join(rep.out))
-    return 1 if rep.findings else 0
+        reporter.line("the Markdown corpus holds to its contract.")
+    print("\n".join(reporter.lines))
+    return 1 if reporter.findings else 0

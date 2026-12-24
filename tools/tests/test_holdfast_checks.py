@@ -56,9 +56,9 @@ def _markdown_suppression_and_batch_controls() -> None:
     override_docs = [corpus.from_text(f"# Heading\n\n{comment}\n* Item\n", f"docs/override-{index}.md")
                      for index, comment in enumerate(list_overrides)]
     loaded = corpus.Corpus(root, override_docs, {}, [document.name for document in override_docs])
-    rep = markdown.run(root, loaded=loaded)
-    ensure(rep.findings == len(override_docs) and any(line.startswith("ok rumdl:") for line in rep.out),
-           f"the gate must catch each override that the pinned linter honors: {rep.out!r}")
+    reporter = markdown.run(root, loaded=loaded)
+    ensure(reporter.findings == len(override_docs) and any(line.startswith("ok rumdl:") for line in reporter.lines),
+           f"the gate must catch each override that the pinned linter honors: {reporter.lines!r}")
 
     clean_doc = corpus.from_text(
         "# Heading\n\nSee [tool](tools/run.py) and [self](#heading).\n",

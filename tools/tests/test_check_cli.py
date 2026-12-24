@@ -32,14 +32,14 @@ def _write_inputs(root: Path) -> Path:
 
 
 def _default_is_read_only() -> None:
-    rep = Reporter()
-    rep.report("fixture", "finding(s):", ["summary is stale"])
+    reporter = Reporter()
+    reporter.report("fixture", "finding(s):", ["summary is stale"])
     with tempfile.TemporaryDirectory(prefix="holdfast-check-cli-") as td:
         root = Path(td)
         plan = _write_inputs(root)
         output = StringIO()
         with patch.object(check.corpus, "find_root", return_value=root), \
-                patch.object(check.checks, "run", return_value=rep) as run, \
+                patch.object(check.checks, "run", return_value=reporter) as run, \
                 patch.object(estimates, "update_summary") as update, \
                 redirect_stdout(output):
             code = check.main([])
@@ -53,8 +53,8 @@ def _default_is_read_only() -> None:
 
 
 def _fix_then_check() -> None:
-    rep = Reporter()
-    rep.report("fixture", "finding(s):", ["unrelated hygiene failure"])
+    reporter = Reporter()
+    reporter.report("fixture", "finding(s):", ["unrelated hygiene failure"])
     with tempfile.TemporaryDirectory(prefix="holdfast-check-cli-") as td:
         root = Path(td)
         plan = _write_inputs(root)
@@ -63,7 +63,7 @@ def _fix_then_check() -> None:
             ensure(repaired_root == root, "checks must use the selected repository")
             ensure(plan.read_bytes() == _UPDATED.encode("utf-8"),
                    "all checks must observe the repaired summary")
-            return rep
+            return reporter
 
         output = StringIO()
         with patch.object(check.corpus, "find_root", return_value=root), \

@@ -11,25 +11,25 @@ class Reporter:
 
     def __init__(self) -> None:
         self.findings = 0
-        self.out: list[str] = []
+        self.lines: list[str] = []
 
     def line(self, text: str = "") -> None:
-        self.out.append(text)
+        self.lines.append(text)
 
     def extend(self, other: Reporter) -> None:
         self.findings += other.findings
-        self.out.extend(other.out)
+        self.lines.extend(other.lines)
 
     def report(self, rule: str, label: str, items: Iterable[object],
-               ok: str = "", pad: str = "", count: int | None = None) -> None:
-        """Record a rule verdict, skipping falsy items. Override len(found) with count for grouped
+               success_message: str = "", indent: str = "", count: int | None = None) -> None:
+        """Record a rule verdict, skipping falsy items. Override len(messages) with count for grouped
         findings such as the [type gate](cli/typecheck.py)'s capped samples.
         """
-        found = [str(i) for i in items if i]
-        if found:
-            total = len(found) if count is None else count
+        messages = [str(item) for item in items if item]
+        if messages:
+            total = len(messages) if count is None else count
             self.findings += total
-            self.out.append(f"{pad}FAIL {rule}: {total} {label}")
-            self.out.extend(f"{pad}       {f}" for f in found)
+            self.lines.append(f"{indent}FAIL {rule}: {total} {label}")
+            self.lines.extend(f"{indent}       {finding}" for finding in messages)
         else:
-            self.out.append(f"{pad}ok {rule}: {ok or label}")
+            self.lines.append(f"{indent}ok {rule}: {success_message or label}")
