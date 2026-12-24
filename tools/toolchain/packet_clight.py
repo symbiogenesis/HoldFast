@@ -539,8 +539,7 @@ def _compile(work: Path, compiler: Path, units: list[tuple[str, bytes]], proof: 
     rocq = proofenv.rocq_command()
     checker = proofenv.rocqchk_command()
     version = _run(work, [rocq[0], "-v"])
-    if ".".join(map(str, solver_ledger.check_prover_version(version))) != proofenv.ROCQ_VERSION:
-        raise ValueError("packet Clight requires the locked Rocq release")
+    solver_ledger.check_prover_version(version, locked=True)
     for filename, data in [*units, ("PacketClight.v", proof.encode())]:
         text = data.decode("utf-8")
         solver_ledger.check_kernel_profile(text)
