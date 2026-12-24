@@ -72,5 +72,27 @@ def _replay() -> None:
             ensure(reason in failure.exception.message, str(failure.exception))
 
 
+def _source_arity() -> None:
+    choice = "union Choice { First(Nat a); Second(Nat k); }\n"
+    with tempfile.TemporaryDirectory(prefix="holdfast-graded-arity-") as temporary:
+        path = Path(temporary) / "Arity.hf"
+        for source, reason in (
+            (choice.replace("Nat a", "Nat a, Nat b") +
+             "definition Choice F(Nat x @ NatExact(0, 0)) => First(1, x);", "one payload"),
+            (choice + "definition Choice F(Nat x @ NatExact(0, 0)) => First(1, x);", "one declared payload"),
+            (choice + "definition Nat F(Choice c @ NatExact(1)) => match (c) { First(a) => a, First(b) => b };",
+             "distinct constructors"),
+            ("definition Nat F(Nat x @ NatExact(1)) => x();", "empty call"),
+            ("definition Nat F(Fn() -> Nat f @ NatExact(1)) => f;", "nullary function types"),
+        ):
+            path.write_text("module Arity;\n" + source + "\n", encoding="utf-8")
+            with raises(HoldFastError, msg=f"lost arguments in {source}") as failure:
+                graded_source.check(TOOLS.parent, path, "F", domain=GradeDomain.EXACT)
+            ensure(reason in failure.exception.message, str(failure.exception))
+
+
 def cases() -> list[Case]:
-    return [Case("graded closed pattern expansion and kernel replay", _replay, lane="toolchain")]
+    return [
+        Case("graded closed pattern expansion and kernel replay", _replay, lane="toolchain"),
+        Case("graded source preserves constructor, pattern and callable arity", _source_arity, lane="toolchain"),
+    ]

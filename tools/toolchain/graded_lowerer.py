@@ -758,6 +758,10 @@ class _CoreLowerer:
         for idx, cnode in enumerate(cast("list[Node]", decl["constructors"])):
             cname = _name(cnode["name"])
             cparams = [(_name(p["name"]), cast("Node", p["type"])) for p in cast("list[Node]", cnode["parameters"])]
+            if len(cparams) > 1:
+                raise self.protocol.error("unsupported", "graded sums support at most one payload per constructor", cnode)
+            if cname in self.ctor_to_union:
+                raise self.protocol.error("grade", f"ambiguous sum constructor '{cname}'", cnode)
             ctors.append((cname, tuple(cparams)))
             self.ctor_to_union[cname] = (uname, idx)
         spec = _UnionSpec(uname, generics, tuple(ctors))
@@ -765,13 +769,29 @@ class _CoreLowerer:
         return spec
 
     def _ordered_sum_cases(self, ty: IRSum, cases: list[Node]) -> tuple[Node, Node]:
-        first, second = cases
         spec = self.union_specs.get(ty.nominal_name or "")
-        pattern = cast("Node", first["pattern"])
-        if (spec is not None and pattern["kind"] == "constructor_pattern"
-                and _name(pattern["name"]).rsplit(".", 1)[-1] == spec.ctors[1][0]):
-            return second, first
-        return first, second
+        if spec is None:
+            raise self.protocol.error("unsupported", "graded sum match requires a known union", cases[0])
+        arities = {name: len(fields) for name, fields in spec.ctors}
+        ordered: dict[str, Node] = {}
+        for case in cases:
+            pattern = cast("Node", case["pattern"])
+            while pattern["kind"] == "group_pattern":
+                pattern = cast("Node", pattern["pattern"])
+            if pattern["kind"] != "constructor_pattern":
+                raise self.protocol.error("unsupported", "graded sum match requires constructor patterns", pattern)
+            name = _name(pattern["name"])
+            if name.startswith(spec.name + "."):
+                name = name[len(spec.name) + 1:]
+            if name not in arities or name in ordered:
+                raise self.protocol.error("grade", f"expected distinct constructors of '{spec.name}'", pattern)
+            args = cast("list[Node]", pattern["arguments"])
+            if len(args) != arities[name]:
+                raise self.protocol.error("grade", f"wrong pattern arity for '{name}'", pattern)
+            if args and args[0]["kind"] not in {"binding_pattern", "wildcard_pattern"}:
+                raise self.protocol.error("unsupported", "graded sum payload requires a binder or wildcard", pattern)
+            ordered[name] = {**case, "pattern": pattern}
+        return ordered[spec.ctors[0][0]], ordered[spec.ctors[1][0]]
 
     def _closed_pattern_key(self, ty: IRTy, pattern: Node) -> bool:
         """Identify one of the two values represented by a graded Boolean or enum."""
@@ -930,12 +950,12 @@ class _CoreLowerer:
             l_pat = cast("Node", l_case["pattern"])
             r_pat = cast("Node", r_case["pattern"])
             l_args = cast("list[Node]", l_pat["arguments"]) if l_pat["kind"] == "constructor_pattern" else []
-            if l_args:
+            if l_args and l_args[0]["kind"] == "binding_pattern":
                 l_arg = l_args[0]
                 l_name = _name(l_arg["name"]) if l_arg.get("name") else "l"
                 l_env[l_name] = (l_uid, "val", scrut_ty.lhs)
             r_args = cast("list[Node]", r_pat["arguments"]) if r_pat["kind"] == "constructor_pattern" else []
-            if r_args:
+            if r_args and r_args[0]["kind"] == "binding_pattern":
                 r_arg = r_args[0]
                 r_name = _name(r_arg["name"]) if r_arg.get("name") else "r"
                 r_env[r_name] = (r_uid, "val", scrut_ty.rhs)
@@ -968,6 +988,8 @@ class _CoreLowerer:
             return cur
         if kind == "function_type":
             params = cast("list[Node]", node["parameters"])
+            if not params:
+                raise self.protocol.error("unsupported", "nullary function types are outside GradedCore", node)
             ret_node = cast("Node", node["result"])
             local_env = dict(env)
             binders: list[tuple[int, GExpr, GExpr | None, IRTy, str | None]] = []
@@ -1033,6 +1055,8 @@ class _CoreLowerer:
             uspec = self._ensure_union(tname)
             if len(uspec.ctors) != 2:
                 raise self.protocol.error("unsupported", f"union '{tname}' must have 2 constructors for Sum projection", node)
+            if len(args) != len(uspec.generics):
+                raise self.protocol.error("grade", f"wrong type argument count for '{tname}'", node)
             subst_map = {gname: _type_arg(arg) for gname, arg in zip(uspec.generics, args, strict=True)}
             c0 = uspec.ctors[0][1]
             c1 = uspec.ctors[1][1]
@@ -1141,6 +1165,8 @@ class _CoreLowerer:
                 return IRVar(uid)
             resolved = self._resolve_callable_import(vname, node)
             if resolved is not None:
+                if self._declared_nullary(vname):
+                    raise self.protocol.error("grade", "nullary declaration requires an explicit call", node)
                 return resolved[0]
             raise self.protocol.error("grade", f"unknown variable '{vname}' in graded expression", node)
         if kind == "binary":
@@ -1206,11 +1232,15 @@ class _CoreLowerer:
             return IRLet(luid, bname, tuple(_span(binding)), s_g, r_g, ann_ty, rhs_term, bod_term, explicit_r)
         if kind == "lambda":
             params = cast("list[Node]", node["parameters"])
+            if not params:
+                raise self.protocol.error("unsupported", "nullary lambdas are outside GradedCore", node)
             body_node = cast("Node", node["body"])
             return self._lower_lambda_chain(params, body_node, env, gvars, expected_ty=expected_ty)
         if kind == "typed_lambda":
             sig = cast("Node", node["signature"])
             params = cast("list[Node]", sig["parameters"])
+            if not params:
+                raise self.protocol.error("unsupported", "nullary lambdas are outside GradedCore", node)
             body_node = cast("Node", node["body"])
             return self._lower_lambda_chain(params, body_node, env, gvars, expected_ty=expected_ty)
         if kind == "member":
@@ -1256,6 +1286,8 @@ class _CoreLowerer:
         if dotted is not None and dotted.split(".", 1)[0] not in env:
             resolved = self._resolve_callable_import(dotted, node)
             if resolved is not None:
+                if self._declared_nullary(dotted):
+                    raise self.protocol.error("grade", "nullary declaration requires an explicit call", node)
                 return resolved[0]
 
         receiver = self._lower_expr(target, env, gvars)
@@ -1347,6 +1379,15 @@ class _CoreLowerer:
             next_exp = _subst_uid_ty(expected_ty.cod, expected_ty.uid, rep_idx=IRIdxVar(puid), rep_ty=IRTVar(puid))
         bod = self._lower_lambda_chain(params[1:], body_node, local_env, gvars, expected_ty=next_exp)
         return IRLam(puid, pname, tuple(_span(p)), s_g, r_g, dom_ty, bod, explicit_r)
+
+    def _declared_nullary(self, name: str) -> bool:
+        decl = self.declarations.get(name)
+        if decl is None and name in self.imports:
+            _, export = self.imports[name]
+            decl = next((item for item in cast("list[Node]", export.syntax["declarations"])
+                         if item["kind"] in {"definition", "function", "theorem", "lemma"}
+                         and _name(item["name"]) == export.name), None)
+        return decl is not None and not decl["parameters"]
 
     def _lower_call_arguments(
         self,
@@ -1465,6 +1506,10 @@ class _CoreLowerer:
                 cname_short = bname if bname in self.ctor_to_union else bname.rsplit(".", 1)[-1]
                 uname, cidx = self.ctor_to_union[cname_short]
                 uspec = self._ensure_union(uname)
+                if len(args) != 1 or not uspec.ctors[cidx][1]:
+                    raise self.protocol.error("grade", "graded sum construction requires one declared payload", node)
+                if len(targs) != len(uspec.generics):
+                    raise self.protocol.error("grade", f"wrong type argument count for '{uname}'", node)
                 subst_map = {gn: _type_arg(ta) for gn, ta in zip(uspec.generics, targs, strict=True)}
                 lhs_t = self._lower_type_subst(uspec.ctors[0][1][0][1], subst_map, env, gvars) if uspec.ctors[0][1] else IRNat()
                 rhs_t = self._lower_type_subst(uspec.ctors[1][1][0][1], subst_map, env, gvars) if uspec.ctors[1][1] else IRNat()
@@ -1486,6 +1531,8 @@ class _CoreLowerer:
                     cur_term = IRApp(cur_term, IRTypeVal(ta_ty))
                     if isinstance(cur_ty, IRPi):
                         cur_ty = _subst_uid_ty(cur_ty.cod, cur_ty.uid, rep_ty=ta_ty)
+                if not arguments and not self._declared_nullary(bname):
+                    raise self.protocol.error("grade", "empty call requires a nullary declaration", node)
                 return self._lower_call_arguments(cur_term, cur_ty, arguments, env, gvars)
         cname = self._callee_path(callee)
         if cname is not None:
@@ -1508,6 +1555,8 @@ class _CoreLowerer:
                 ukey = cname if cname in self.ctor_to_union else short_c
                 uname, cidx = self.ctor_to_union[ukey]
                 uspec = self._ensure_union(uname)
+                if len(args) != 1 or not uspec.ctors[cidx][1]:
+                    raise self.protocol.error("grade", "graded sum construction requires one declared payload", node)
                 if isinstance(expected_ty, IRSum):
                     lhs_t, rhs_t = expected_ty.lhs, expected_ty.rhs
                 else:
@@ -1517,11 +1566,17 @@ class _CoreLowerer:
                 return (IRInl(rhs_t, val, uname) if cidx == 0 else IRInr(lhs_t, val, uname)), None
             if cname in env:
                 uid, _, ty = env[cname]
+                if not arguments:
+                    raise self.protocol.error("grade", "empty call requires a nullary declaration", node)
                 return self._lower_call_arguments(IRVar(uid), ty, arguments, env, gvars)
             resolved = self._resolve_callable_import(cname, node)
             if resolved is not None:
                 fn_term, fn_ty = resolved
+                if not arguments and not self._declared_nullary(cname):
+                    raise self.protocol.error("grade", "empty call requires a nullary declaration", node)
                 return self._lower_call_arguments(fn_term, fn_ty, arguments, env, gvars)
+        if not arguments:
+            raise self.protocol.error("grade", "empty call requires a nullary declaration", node)
         if callee["kind"] == "call":
             # Keep the declared result telescope when applying a returned callable.
             fn_term, fn_ty = self._lower_call_expr(callee, env, gvars, expected_ty=None)
