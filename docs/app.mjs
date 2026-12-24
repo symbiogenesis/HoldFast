@@ -1159,11 +1159,11 @@ class PureParser {
       if (!this.match("symbol", ")")) {
         while (true) {
           const isConstParam = Boolean(this.match("word", "const"));
-          const pType = this.parseType("parameter type");
-          const pName = this.parseName("parameter name");
-          parameters.push([pName, pType]);
+          const parameterType = this.parseType("parameter type");
+          const parameterName = this.parseName("parameter name");
+          parameters.push([parameterName, parameterType]);
           if (isConstParam) {
-            constParameters.add(pName.text);
+            constParameters.add(parameterName.text);
           }
           if (this.match("symbol", ")")) break;
           this.expect("symbol", ",");
@@ -1580,41 +1580,41 @@ function checkPureSaturatingSub(item) {
   }
 }
 
-function checkPureCallArguments(item, sig, facts) {
+function checkPureCallArguments(call, signature, facts) {
   let seenNamed = false;
-  for (let i = 0; i < item.children.length; i += 1) {
-    const label = item.labels[i];
+  for (let i = 0; i < call.children.length; i += 1) {
+    const label = call.labels[i];
     if (label === null || label === undefined) {
       if (seenNamed) {
         throw new HoldFastError(
           "type",
-          item.children[i].site.line,
-          item.children[i].site.column,
-          `positional argument in call to '${item.value}' cannot follow a named argument`
+          call.children[i].site.line,
+          call.children[i].site.column,
+          `positional argument in call to '${call.value}' cannot follow a named argument`
         );
       }
       continue;
     }
     seenNamed = true;
-    if (i < sig.parameterNames.length && label.text === sig.parameterNames[i]) {
-      if (facts && sig.parameterIds[i] !== undefined) {
-        facts.reference(sig.parameterIds[i], label.site);
+    if (i < signature.parameterNames.length && label.text === signature.parameterNames[i]) {
+      if (facts && signature.parameterIds[i] !== undefined) {
+        facts.reference(signature.parameterIds[i], label.site);
       }
       continue;
     }
-    if (sig.parameterNames.includes(label.text)) {
+    if (signature.parameterNames.includes(label.text)) {
       throw new HoldFastError(
         "type",
         label.site.line,
         label.site.column,
-        `named argument '${label.text}:' in call to '${item.value}' must appear in parameter order`
+        `named argument '${label.text}:' in call to '${call.value}' must appear in parameter order`
       );
     }
     throw new HoldFastError(
       "type",
       label.site.line,
       label.site.column,
-      `unknown argument label '${label.text}' in call to '${item.value}'`
+      `unknown argument label '${label.text}' in call to '${call.value}'`
     );
   }
 }
@@ -1630,8 +1630,8 @@ class PureFacts {
   declare(name, kind, detail, { inferred = null } = {}) {
     const id = this.symbols.length;
     const siteKey = `${name.site.line}:${name.site.column}`;
-    const pubSite = this.declarationSites.get(siteKey);
-    const documentation = pubSite ? extractPureDocumentation(this.lines, pubSite) : null;
+    const declarationSite = this.declarationSites.get(siteKey);
+    const documentation = declarationSite ? extractPureDocumentation(this.lines, declarationSite) : null;
     this.symbols.push({
       name: name.text,
       kind,
@@ -1655,19 +1655,19 @@ class PureFacts {
   }
 
   result() {
-    const indexed = this.symbols.map((sym, idx) => ({ idx, sym }));
-    indexed.sort((a, b) => a.sym.line - b.sym.line || a.sym.column - b.sym.column);
-    const remap = new Map();
-    const orderedSymbols = indexed.map((entry, newIdx) => {
-      remap.set(entry.idx, newIdx);
-      return entry.sym;
+    const indexedSymbols = this.symbols.map((symbol, oldId) => ({ oldId, symbol }));
+    indexedSymbols.sort((a, b) => a.symbol.line - b.symbol.line || a.symbol.column - b.symbol.column);
+    const newSymbolIds = new Map();
+    const orderedSymbols = indexedSymbols.map((entry, newId) => {
+      newSymbolIds.set(entry.oldId, newId);
+      return entry.symbol;
     });
     const orderedOccurrences = this.occurrences
-      .map((occ) => ({
-        symbol: remap.get(occ.symbol),
-        line: occ.line,
-        column: occ.column,
-        declaration: occ.declaration,
+      .map((occurrence) => ({
+        symbol: newSymbolIds.get(occurrence.symbol),
+        line: occurrence.line,
+        column: occurrence.column,
+        declaration: occurrence.declaration,
       }))
       .sort((a, b) => a.line - b.line || a.column - b.column);
     return { status: "ok", symbols: orderedSymbols, occurrences: orderedOccurrences };
@@ -1682,10 +1682,10 @@ function boundedNatural(value, site) {
 }
 
 class PureStaticEvaluator {
-  constructor(constants, functions, constFunctions, facts = null) {
+  constructor(constants, signatures, functionDeclarations, facts = null) {
     this.constants = new Map(constants);
-    this.functions = functions;
-    this.constFunctions = constFunctions;
+    this.signatures = signatures;
+    this.functionDeclarations = functionDeclarations;
     this.facts = facts;
     this.steps = 0;
     this.freshArgument = 0;
@@ -1705,11 +1705,11 @@ class PureStaticEvaluator {
     }
   }
 
-  record(facts) {
-    return facts ? this.facts : null;
+  referenceCollector(recordReferences) {
+    return recordReferences ? this.facts : null;
   }
 
-  guardNatural(item, env, runtimeNames) {
+  tryEvaluateGuardOperand(item, env, runtimeNames) {
     if (this.guardEvaluationExhausted || exprDependsOnSymbolic(item, env)) return null;
     const steps = this.steps;
     try {
@@ -1725,8 +1725,8 @@ class PureStaticEvaluator {
     }
   }
 
-  evaluateConstant(declaration, facts = true) {
-    const value = this.evalExpr(declaration.value, new Map(), new Set(), facts);
+  evaluateConstant(declaration, recordReferences = true) {
+    const value = this.evalExpr(declaration.value, new Map(), new Set(), recordReferences);
     const actual = typeof value === "boolean" ? "bool" : "Nat";
     if (actual !== declaration.valueType) {
       throw new HoldFastError(
@@ -1752,9 +1752,9 @@ class PureStaticEvaluator {
     return value;
   }
 
-  evalBlock(block, env, runtimeNames, facts) {
+  evalBlock(block, env, runtimeNames, recordReferences) {
     const localEnv = new Map(env);
-    const localRuntime = new Set(runtimeNames);
+    const localRuntimeNames = new Set(runtimeNames);
     for (const stmt of block.bindings) {
       if (stmt.kind === "reassignment") {
         throw new HoldFastError(
@@ -1764,8 +1764,8 @@ class PureStaticEvaluator {
           "reassignment is not supported in compile-time functions"
         );
       }
-      const val = this.evalExpr(stmt.value, localEnv, localRuntime, facts);
-      const actual = typeof val === "boolean" ? "bool" : "Nat";
+      const value = this.evalExpr(stmt.value, localEnv, localRuntimeNames, recordReferences);
+      const actual = typeof value === "boolean" ? "bool" : "Nat";
       const expected = stmt.kind === "constant" ? stmt.valueType : stmt.annotation;
       if (expected !== null && expected !== undefined && actual !== expected) {
         const role = stmt.kind === "constant" ? "constant" : "local";
@@ -1776,14 +1776,14 @@ class PureStaticEvaluator {
           `${role} '${stmt.name.text}' has type ${expected}, got ${actual}`
         );
       }
-      localRuntime.delete(stmt.name.text);
-      localEnv.set(stmt.name.text, [actual, val, -1]);
+      localRuntimeNames.delete(stmt.name.text);
+      localEnv.set(stmt.name.text, [actual, value, -1]);
     }
     if (block.terminal.kind === "return") {
-      return this.evalExpr(block.terminal.value, localEnv, localRuntime, facts);
+      return this.evalExpr(block.terminal.value, localEnv, localRuntimeNames, recordReferences);
     }
-    const cond = this.evalExpr(block.terminal.condition, localEnv, localRuntime, facts);
-    if (typeof cond !== "boolean") {
+    const condition = this.evalExpr(block.terminal.condition, localEnv, localRuntimeNames, recordReferences);
+    if (typeof condition !== "boolean") {
       throw new HoldFastError(
         "type",
         block.terminal.site.line,
@@ -1791,13 +1791,15 @@ class PureStaticEvaluator {
         "if condition must have type bool"
       );
     }
-    this.guards?.push([block.terminal.condition, cond]);
-    const result = this.evalBlock(cond ? block.terminal.yes : block.terminal.no, localEnv, localRuntime, facts);
+    this.guards?.push([block.terminal.condition, condition]);
+    const result = this.evalBlock(
+      condition ? block.terminal.yes : block.terminal.no, localEnv, localRuntimeNames, recordReferences
+    );
     this.guards?.pop();
     return result;
   }
 
-  evalExpr(item, env, runtimeNames, facts) {
+  evalExpr(item, env, runtimeNames, recordReferences) {
     this.step(item.site);
     if (item.kind === "nat") {
       const value = BigInt(String(item.value).replace(/_/g, ""));
@@ -1807,14 +1809,14 @@ class PureStaticEvaluator {
       return Boolean(item.value);
     }
     if (item.kind === "group") {
-      return this.evalExpr(item.children[0], env, runtimeNames, facts);
+      return this.evalExpr(item.children[0], env, runtimeNames, recordReferences);
     }
     if (item.kind === "name") {
       const name = String(item.value);
       const local = env.get(name);
       if (local !== undefined) {
-        const rec = this.record(facts);
-        if (rec && local[2] >= 0) rec.reference(local[2], item.site);
+        const facts = this.referenceCollector(recordReferences);
+        if (facts && local[2] >= 0) facts.reference(local[2], item.site);
         return local[1];
       }
       if (runtimeNames.has(name)) {
@@ -1827,14 +1829,14 @@ class PureStaticEvaluator {
       }
       const constant = this.constants.get(name);
       if (constant !== undefined) {
-        const rec = this.record(facts);
-        if (rec && constant[2] >= 0) rec.reference(constant[2], item.site);
+        const facts = this.referenceCollector(recordReferences);
+        if (facts && constant[2] >= 0) facts.reference(constant[2], item.site);
         return constant[1];
       }
       throw new HoldFastError("name", item.site.line, item.site.column, `unknown variable '${name}'`, name);
     }
     if (item.kind === "unary") {
-      const operand = this.evalExpr(item.children[0], env, runtimeNames, facts);
+      const operand = this.evalExpr(item.children[0], env, runtimeNames, recordReferences);
       if (typeof operand !== "boolean") {
         throw new HoldFastError(
           "type",
@@ -1847,8 +1849,8 @@ class PureStaticEvaluator {
     }
     if (item.kind === "call" && item.value === PURE_SATURATING_SUB) {
       checkPureSaturatingSub(item);
-      const left = this.evalExpr(item.children[0], env, runtimeNames, facts);
-      const right = this.evalExpr(item.children[1], env, runtimeNames, facts);
+      const left = this.evalExpr(item.children[0], env, runtimeNames, recordReferences);
+      const right = this.evalExpr(item.children[1], env, runtimeNames, recordReferences);
       if (typeof left !== "bigint" || typeof right !== "bigint") {
         throw new HoldFastError("type", item.site.line, item.site.column, `'${item.value}' requires Nat operands`);
       }
@@ -1856,9 +1858,9 @@ class PureStaticEvaluator {
     }
     if (item.kind === "call") {
       const callee = String(item.value);
-      const sig = this.functions.get(callee);
-      const fnDecl = this.constFunctions.get(callee);
-      if (!sig || !fnDecl) {
+      const signature = this.signatures.get(callee);
+      const declaration = this.functionDeclarations.get(callee);
+      if (!signature || !declaration) {
         throw new HoldFastError(
           "name",
           item.site.line,
@@ -1867,46 +1869,46 @@ class PureStaticEvaluator {
           callee
         );
       }
-      const rec = this.record(facts);
-      if (rec && sig.symbol >= 0) rec.reference(sig.symbol, item.site);
-      if (item.children.length !== sig.parameters.length) {
+      const facts = this.referenceCollector(recordReferences);
+      if (facts && signature.symbol >= 0) facts.reference(signature.symbol, item.site);
+      if (item.children.length !== signature.parameterTypes.length) {
         throw new HoldFastError(
           "type",
           item.site.line,
           item.site.column,
-          `function '${callee}' expects ${sig.parameters.length} argument(s), got ${item.children.length}`
+          `function '${callee}' expects ${signature.parameterTypes.length} argument(s), got ${item.children.length}`
         );
       }
-      checkPureCallArguments(item, sig, rec);
+      checkPureCallArguments(item, signature, facts);
       const callEnv = new Map();
-      for (let i = 0; i < fnDecl.parameters.length; i += 1) {
-        const [pName, pType] = fnDecl.parameters[i];
-        const argVal = this.evalExpr(item.children[i], env, runtimeNames, facts);
-        const actual = typeof argVal === "boolean" ? "bool" : "Nat";
-        if (actual !== pType) {
+      for (let i = 0; i < declaration.parameters.length; i += 1) {
+        const [parameterName, parameterType] = declaration.parameters[i];
+        const argumentValue = this.evalExpr(item.children[i], env, runtimeNames, recordReferences);
+        const actual = typeof argumentValue === "boolean" ? "bool" : "Nat";
+        if (actual !== parameterType) {
           throw new HoldFastError(
             "type",
             item.children[i].site.line,
             item.children[i].site.column,
-            `argument ${i + 1} of '${callee}' expects ${pType}, got ${actual}`
+            `argument ${i + 1} of '${callee}' expects ${parameterType}, got ${actual}`
           );
         }
-        callEnv.set(pName.text, [pType, argVal, -1]);
+        callEnv.set(parameterName.text, [parameterType, argumentValue, -1]);
       }
-      const result = this.evalBlock(fnDecl.body, callEnv, new Set(), false);
+      const result = this.evalBlock(declaration.body, callEnv, new Set(), false);
       const actual = typeof result === "boolean" ? "bool" : "Nat";
-      if (actual !== fnDecl.result) {
+      if (actual !== declaration.result) {
         throw new HoldFastError(
           "type",
           item.site.line,
           item.site.column,
-          `return value of '${callee}' has type ${actual}, expected ${fnDecl.result}`
+          `return value of '${callee}' has type ${actual}, expected ${declaration.result}`
         );
       }
       return result;
     }
     const op = String(item.value);
-    const left = this.evalExpr(item.children[0], env, runtimeNames, facts);
+    const left = this.evalExpr(item.children[0], env, runtimeNames, recordReferences);
     if (op === "&&" || op === "||") {
       if (typeof left !== "boolean") {
         throw new HoldFastError(
@@ -1920,7 +1922,7 @@ class PureStaticEvaluator {
         return left;
       }
       this.guards?.push([item.children[0], left]);
-      const right = this.evalExpr(item.children[1], env, runtimeNames, facts);
+      const right = this.evalExpr(item.children[1], env, runtimeNames, recordReferences);
       this.guards?.pop();
       if (typeof right !== "boolean") {
         throw new HoldFastError(
@@ -1932,7 +1934,7 @@ class PureStaticEvaluator {
       }
       return right;
     }
-    const right = this.evalExpr(item.children[1], env, runtimeNames, facts);
+    const right = this.evalExpr(item.children[1], env, runtimeNames, recordReferences);
     if (op === "==" || op === "!=") {
       if (typeof left !== typeof right) {
         throw new HoldFastError(
@@ -1974,17 +1976,17 @@ function pureExpressionText(item) {
   return String(item.value);
 }
 
-function pureTrialNaturals(body, constants) {
-  const points = new Set([0n, 1n]);
+function collectCandidateNaturals(body, constants) {
+  const candidates = new Set([0n, 1n]);
   const pending = [body];
   for (let count = 0; count < 128 && pending.length; count++) {
     const node = pending.pop();
     if (node.kind === "nat" || node.kind === "name") {
-      const n = node.kind === "nat" ? BigInt(node.value.replace(/_/g, "")) : constants.get(node.value)?.[1];
-      if (typeof n === "bigint") {
-        points.add(n);
-        if (n > 0n) points.add(n - 1n);
-        if (n < MAX_NAT_VALUE) points.add(n + 1n);
+      const value = node.kind === "nat" ? BigInt(node.value.replace(/_/g, "")) : constants.get(node.value)?.[1];
+      if (typeof value === "bigint") {
+        candidates.add(value);
+        if (value > 0n) candidates.add(value - 1n);
+        if (value < MAX_NAT_VALUE) candidates.add(value + 1n);
       }
     } else if (node.terminal) {
       const { value, condition, yes, no } = node.terminal;
@@ -1993,43 +1995,47 @@ function pureTrialNaturals(body, constants) {
       pending.push(...node.children);
     }
   }
-  return [...points];
+  return [...candidates];
 }
 
-function replayPureFailure(item, evaluator, failure) {
-  if (!failure.operation || item.parameters.length > 8) return;
+function addPureCounterexample(declaration, evaluator, failure) {
+  if (!failure.operation || declaration.parameters.length > 8) return;
   // Only previously checked callees participate. One fresh step budget covers every trial.
-  const earlier = new Map();
-  for (const [name, signature] of evaluator.functions) {
-    if (signature.capturedConstants) earlier.set(name, signature.decl);
+  const checkedFunctions = new Map();
+  for (const [name, signature] of evaluator.signatures) {
+    if (signature.capturedConstants) checkedFunctions.set(name, signature.declaration);
   }
-  const probe = new PureStaticEvaluator(evaluator.constants, evaluator.functions, earlier);
-  const naturals = pureTrialNaturals(item.body, evaluator.constants);
-  const domains = item.parameters.map(([, type]) => type === "Nat" ? naturals : [false, true]);
-  const attempts = Math.min(128, domains.reduce((product, domain) => product * domain.length, 1));
-  for (let trial = 0; trial < attempts; trial++) {
+  const probe = new PureStaticEvaluator(evaluator.constants, evaluator.signatures, checkedFunctions);
+  const candidateNaturals = collectCandidateNaturals(declaration.body, evaluator.constants);
+  const parameterDomains = declaration.parameters.map(([, type]) => type === "Nat" ? candidateNaturals : [false, true]);
+  const trialCount = Math.min(128, parameterDomains.reduce((product, domain) => product * domain.length, 1));
+  for (let trial = 0; trial < trialCount; trial++) {
     const args = new Map();
-    let choice = trial;
-    item.parameters.forEach(([name, type], index) => {
-      const domain = domains[index];
-      args.set(name.text, [type, domain[choice % domain.length], -1]);
-      choice = Math.floor(choice / domain.length);
+    let combinationIndex = trial;
+    declaration.parameters.forEach(([name, type], index) => {
+      const domain = parameterDomains[index];
+      args.set(name.text, [type, domain[combinationIndex % domain.length], -1]);
+      combinationIndex = Math.floor(combinationIndex / domain.length);
     });
     probe.guards = [];
     try {
-      probe.evalBlock(item.body, args, new Set(), false);
+      probe.evalBlock(declaration.body, args, new Set(), false);
     } catch (error) {
       if (!(error instanceof HoldFastError) || error.kind === "limit") return;
       if (error.operation !== failure.operation || !error.operands) continue;
       const [left, right] = error.operands;
-      const [lhs, rhs] = error.operation.children.map(pureExpressionText);
-      const [operand, required] = error.operation.value === "-"
-        ? [`${lhs} >= ${rhs}`, `${left} >= ${right}`]
-        : [`${rhs} != 0`, `${right} != 0`];
+      const [leftText, rightText] = error.operation.children.map(pureExpressionText);
+      const [requiredCondition, evaluatedCondition] = error.operation.value === "-"
+        ? [`${leftText} >= ${rightText}`, `${left} >= ${right}`]
+        : [`${rightText} != 0`, `${right} != 0`];
       const values = [...args.values()].map(([, value]) => value);
       const guards = probe.guards.slice(-8).map(([guard, result]) => `${pureExpressionText(guard)} is ${result}`);
-      const lines = [`Counterexample ${item.name.text}(${values.join(", ")})`, ...guards,
-        `${operand} is false (${required})`, `${lhs} ${error.operation.value} ${rhs} has operands ${left} and ${right}`];
+      const lines = [
+        `Counterexample ${declaration.name.text}(${values.join(", ")})`,
+        ...guards,
+        `${requiredCondition} is false (${evaluatedCondition})`,
+        `${leftText} ${error.operation.value} ${rightText} has operands ${left} and ${right}`,
+      ];
       const message = lines.join("\n");
       if (message.length <= 4096) {
         failure.counterexample = message;
@@ -2040,7 +2046,7 @@ function replayPureFailure(item, evaluator, failure) {
   }
 }
 
-function inferPureExpression(item, env, constants, functions, evaluator, runtimeNames, facts, premises = []) {
+function inferPureExpression(item, env, constants, signatures, evaluator, runtimeNames, facts, premises = []) {
   if (item.kind === "nat") {
     const natural = BigInt(String(item.value).replace(/_/g, ""));
     return ["Nat", gallinaStaticValue(natural), { natural, minimum: natural }];
@@ -2053,7 +2059,7 @@ function inferPureExpression(item, env, constants, functions, evaluator, runtime
       item.children[0],
       env,
       constants,
-      functions,
+      signatures,
       evaluator,
       runtimeNames,
       facts,
@@ -2083,37 +2089,37 @@ function inferPureExpression(item, env, constants, functions, evaluator, runtime
     checkPureSaturatingSub(item);
   } else if (item.kind === "call") {
     const callee = String(item.value);
-    const sig = functions.get(callee);
-    if (!sig) {
+    const signature = signatures.get(callee);
+    if (!signature) {
       throw new HoldFastError("name", item.site.line, item.site.column, `unknown function '${callee}'`, callee);
     }
-    if (facts && sig.symbol >= 0) facts.reference(sig.symbol, item.site);
-    if (item.children.length !== sig.parameters.length) {
+    if (facts && signature.symbol >= 0) facts.reference(signature.symbol, item.site);
+    if (item.children.length !== signature.parameterTypes.length) {
       throw new HoldFastError(
         "type",
         item.site.line,
         item.site.column,
-        `function '${callee}' expects ${sig.parameters.length} argument(s), got ${item.children.length}`
+        `function '${callee}' expects ${signature.parameterTypes.length} argument(s), got ${item.children.length}`
       );
     }
-    checkPureCallArguments(item, sig, facts);
+    checkPureCallArguments(item, signature, facts);
     const staticEnv = new Map();
-    for (const [k, v] of env.entries()) {
-      if (v[1] !== null && v[1] !== undefined) {
-        staticEnv.set(k, [v[0], v[1], v[2]]);
+    for (const [name, [type, value, symbolId]] of env.entries()) {
+      if (value !== null && value !== undefined) {
+        staticEnv.set(name, [type, value, symbolId]);
       }
     }
     const renderedArgs = [];
     const closedStaticArgs = new Map();
-    let allConstClosed = sig.constIndices.size > 0;
+    let canSpecialize = signature.constParameterIndices.size > 0;
     for (let i = 0; i < item.children.length; i += 1) {
       const child = item.children[i];
-      const expected = sig.parameters[i];
+      const expected = signature.parameterTypes[i];
       const [actual, rendered] = inferPureExpression(
         child,
         env,
         constants,
-        functions,
+        signatures,
         evaluator,
         runtimeNames,
         facts,
@@ -2127,55 +2133,57 @@ function inferPureExpression(item, env, constants, functions, evaluator, runtime
           `argument ${i + 1} of '${callee}' expects ${expected}, got ${actual}`
         );
       }
-      if (sig.constIndices.has(i)) {
+      if (signature.constParameterIndices.has(i)) {
         requirePureStatic(child, runtimeNames);
         if (!exprDependsOnSymbolic(child, env)) {
-          const val = evaluator.evalExpr(child, staticEnv, runtimeNames, false);
-          closedStaticArgs.set(sig.parameterNames[i], val);
+          const argumentValue = evaluator.evalExpr(child, staticEnv, runtimeNames, false);
+          closedStaticArgs.set(signature.parameterNames[i], argumentValue);
         } else {
-          allConstClosed = false;
+          canSpecialize = false;
         }
       }
       renderedArgs.push(rendered);
     }
-    if (allConstClosed && sig.decl && sig.capturedConstants) {
-      const specEnv = new Map();
+    if (canSpecialize && signature.declaration && signature.capturedConstants) {
+      const specializedEnv = new Map();
       const argBindings = [];
-      for (let i = 0; i < sig.decl.parameters.length; i += 1) {
-        const [pName, pType] = sig.decl.parameters[i];
-        if (closedStaticArgs.has(pName.text)) {
-          const val = closedStaticArgs.get(pName.text);
-          specEnv.set(pName.text, [pType, val, -1, true, gallinaStaticValue(val)]);
+      for (let i = 0; i < signature.declaration.parameters.length; i += 1) {
+        const [parameterName, parameterType] = signature.declaration.parameters[i];
+        if (closedStaticArgs.has(parameterName.text)) {
+          const argumentValue = closedStaticArgs.get(parameterName.text);
+          specializedEnv.set(parameterName.text, [parameterType, argumentValue, -1, true, gallinaStaticValue(argumentValue)]);
         } else {
           const fresh = `holdfast_arg_${evaluator.freshArgument}`;
           evaluator.freshArgument += 1;
           argBindings.push([fresh, renderedArgs[i]]);
-          specEnv.set(pName.text, [pType, null, -1, false, fresh]);
+          specializedEnv.set(parameterName.text, [parameterType, null, -1, false, fresh]);
         }
       }
-      let specBody;
+      let specializedBody;
       evaluator.specializationDepth += 1;
       try {
-        specBody = checkPureBlock(sig.decl.body, specEnv, new Set(specEnv.keys()), sig.result,
-          sig.capturedConstants, functions, evaluator, null);
+        specializedBody = checkPureBlock(
+          signature.declaration.body, specializedEnv, new Set(specializedEnv.keys()), signature.result,
+          signature.capturedConstants, signatures, evaluator, null
+        );
       } finally {
         evaluator.specializationDepth -= 1;
       }
       for (let i = argBindings.length - 1; i >= 0; i -= 1) {
         const [fresh, argGallina] = argBindings[i];
-        specBody = `(let ${fresh} := ${argGallina} in ${specBody})`;
+        specializedBody = `(let ${fresh} := ${argGallina} in ${specializedBody})`;
       }
-      return [sig.result, specBody];
+      return [signature.result, specializedBody];
     }
     const target = `f_${callee}`;
-    return [sig.result, renderedArgs.length > 0 ? `(${target} ${renderedArgs.join(" ")})` : target];
+    return [signature.result, renderedArgs.length > 0 ? `(${target} ${renderedArgs.join(" ")})` : target];
   }
   if (item.kind === "unary") {
     const [operandType, rendered, operand] = inferPureExpression(
       item.children[0],
       env,
       constants,
-      functions,
+      signatures,
       evaluator,
       runtimeNames,
       facts,
@@ -2195,11 +2203,11 @@ function inferPureExpression(item, env, constants, functions, evaluator, runtime
     }];
   }
   const op = String(item.value);
-  const [lt, lr, left] = inferPureExpression(
+  const [leftType, renderedLeft, left] = inferPureExpression(
     item.children[0],
     env,
     constants,
-    functions,
+    signatures,
     evaluator,
     runtimeNames,
     facts,
@@ -2208,20 +2216,20 @@ function inferPureExpression(item, env, constants, functions, evaluator, runtime
   let rightPremises = premises;
   if (op === "&&" && left?.whenTrue) rightPremises = [...premises, ...left.whenTrue];
   if (op === "||" && left?.whenFalse) rightPremises = [...premises, ...left.whenFalse];
-  const [rt, rr, right] = inferPureExpression(
+  const [rightType, renderedRight, right] = inferPureExpression(
     item.children[1],
     env,
     constants,
-    functions,
+    signatures,
     evaluator,
     runtimeNames,
     facts,
     rightPremises
   );
-  const a = pureProofTerm(lr, left);
-  const b = pureProofTerm(rr, right);
+  const leftTerm = pureProofTerm(renderedLeft, left);
+  const rightTerm = pureProofTerm(renderedRight, right);
   if (PURE_NAT_OPERATIONS.has(op)) {
-    if (lt !== "Nat" || rt !== "Nat") {
+    if (leftType !== "Nat" || rightType !== "Nat") {
       throw new HoldFastError(
         "type",
         item.site.line,
@@ -2229,13 +2237,13 @@ function inferPureExpression(item, env, constants, functions, evaluator, runtime
         `operator '${op}' requires Nat operands`
       );
     }
-    const compare = (relation, x, y) => premises.includes(purePremise(relation, x, y));
+    const hasPremise = (relation, x, y) => premises.includes(purePremise(relation, x, y));
     const closedValue = (child) => exprDependsOnSymbolic(child, env)
       ? null : evaluator.evalExpr(child, env, runtimeNames, false);
     const minLeft = left?.minimum ?? 0n;
     const minRight = right?.minimum ?? 0n;
-    if (op === "-" && !(a === b || (right?.natural != null && minLeft >= right.natural)
-        || compare("<=", b, a) || compare("<", b, a) || compare("==", a, b))) {
+    if (op === "-" && !(leftTerm === rightTerm || (right?.natural != null && minLeft >= right.natural)
+        || hasPremise("<=", rightTerm, leftTerm) || hasPremise("<", rightTerm, leftTerm) || hasPremise("==", leftTerm, rightTerm))) {
       const bound = closedValue(item.children[1]);
       if (bound === null || (minLeft < bound && (closedValue(item.children[0]) ?? -1n) < bound)) {
         throw pureArithmeticError(item);
@@ -2244,9 +2252,9 @@ function inferPureExpression(item, env, constants, functions, evaluator, runtime
     if (op === "/" || op === "%") {
       const zero = gallinaStaticValue(0n);
       const one = gallinaStaticValue(1n);
-      const proved = minRight > 0n || compare("<", zero, b) || compare("<=", one, b)
-        || compare("==", one, b) || compare("!=", zero, b);
-      if (!proved && (closedValue(item.children[1]) ?? 0n) === 0n) throw pureArithmeticError(item);
+      const divisorIsNonzero = minRight > 0n || hasPremise("<", zero, rightTerm) || hasPremise("<=", one, rightTerm)
+        || hasPremise("==", one, rightTerm) || hasPremise("!=", zero, rightTerm);
+      if (!divisorIsNonzero && (closedValue(item.children[1]) ?? 0n) === 0n) throw pureArithmeticError(item);
     }
     let natural = left?.natural == null || right?.natural == null ? null
       : natArithmeticResult(op, left.natural, right.natural);
@@ -2255,19 +2263,19 @@ function inferPureExpression(item, env, constants, functions, evaluator, runtime
     if (op === "+") minimum = minLeft + minRight;
     if (op === "*") minimum = minLeft * minRight;
     if (minimum > MAX_NAT_VALUE) minimum = MAX_NAT_VALUE;
-    return ["Nat", `(Corelib.Init.Nat.${PURE_NAT_OPERATIONS.get(op)} ${lr} ${rr})`, { natural, minimum }];
+    return ["Nat", `(Corelib.Init.Nat.${PURE_NAT_OPERATIONS.get(op)} ${renderedLeft} ${renderedRight})`, { natural, minimum }];
   }
   const decideNaturalComparison = () => {
-    let first = left?.natural;
-    let second = right?.natural;
+    let leftValue = left?.natural;
+    let rightValue = right?.natural;
     if (evaluator.specializationDepth) {
-      first ??= evaluator.guardNatural(item.children[0], env, runtimeNames);
-      if (first != null) second ??= evaluator.guardNatural(item.children[1], env, runtimeNames);
+      leftValue ??= evaluator.tryEvaluateGuardOperand(item.children[0], env, runtimeNames);
+      if (leftValue != null) rightValue ??= evaluator.tryEvaluateGuardOperand(item.children[1], env, runtimeNames);
     }
-    return { ...pureComparisonPremises(op, a, b), boolean: pureKnownComparison(op, first, second) };
+    return { ...pureComparisonPremises(op, leftTerm, rightTerm), boolean: pureKnownComparison(op, leftValue, rightValue) };
   };
   if (op === "<" || op === "<=" || op === ">" || op === ">=") {
-    if (lt !== "Nat" || rt !== "Nat") {
+    if (leftType !== "Nat" || rightType !== "Nat") {
       throw new HoldFastError(
         "type",
         item.site.line,
@@ -2276,17 +2284,17 @@ function inferPureExpression(item, env, constants, functions, evaluator, runtime
       );
     }
     const decided = decideNaturalComparison();
-    if (op === "<") return ["bool", `(Corelib.Init.Nat.ltb ${lr} ${rr})`, decided];
-    if (op === "<=") return ["bool", `(Corelib.Init.Nat.leb ${lr} ${rr})`, decided];
-    const cmpFn = op === ">" ? "ltb" : "leb";
+    if (op === "<") return ["bool", `(Corelib.Init.Nat.ltb ${renderedLeft} ${renderedRight})`, decided];
+    if (op === "<=") return ["bool", `(Corelib.Init.Nat.leb ${renderedLeft} ${renderedRight})`, decided];
+    const comparisonFunction = op === ">" ? "ltb" : "leb";
     return [
       "bool",
-      `(let holdfast_cmp_left := ${lr} in let holdfast_cmp_right := ${rr} in Corelib.Init.Nat.${cmpFn} holdfast_cmp_right holdfast_cmp_left)`,
+      `(let holdfast_cmp_left := ${renderedLeft} in let holdfast_cmp_right := ${renderedRight} in Corelib.Init.Nat.${comparisonFunction} holdfast_cmp_right holdfast_cmp_left)`,
       decided,
     ];
   }
   if (op === "==" || op === "!=") {
-    if (lt !== rt) {
+    if (leftType !== rightType) {
       throw new HoldFastError(
         "type",
         item.site.line,
@@ -2294,18 +2302,18 @@ function inferPureExpression(item, env, constants, functions, evaluator, runtime
         `operator '${op}' requires operands of the same type`
       );
     }
-    const eqExpr =
-      lt === "Nat"
-        ? `(Corelib.Init.Nat.eqb ${lr} ${rr})`
-        : `(let holdfast_eq_left := ${lr} in let holdfast_eq_right := ${rr} in if holdfast_eq_left then holdfast_eq_right else (if holdfast_eq_right then ${GALLINA_FALSE} else ${GALLINA_TRUE}))`;
+    const equalityTest =
+      leftType === "Nat"
+        ? `(Corelib.Init.Nat.eqb ${renderedLeft} ${renderedRight})`
+        : `(let holdfast_eq_left := ${renderedLeft} in let holdfast_eq_right := ${renderedRight} in if holdfast_eq_left then holdfast_eq_right else (if holdfast_eq_right then ${GALLINA_FALSE} else ${GALLINA_TRUE}))`;
     return [
       "bool",
-      op === "==" ? eqExpr : `(if ${eqExpr} then ${GALLINA_FALSE} else ${GALLINA_TRUE})`,
-      lt === "Nat" ? decideNaturalComparison()
+      op === "==" ? equalityTest : `(if ${equalityTest} then ${GALLINA_FALSE} else ${GALLINA_TRUE})`,
+      leftType === "Nat" ? decideNaturalComparison()
         : { boolean: pureKnownComparison(op, left?.boolean, right?.boolean) },
     ];
   }
-  if (lt !== "bool" || rt !== "bool") {
+  if (leftType !== "bool" || rightType !== "bool") {
     throw new HoldFastError(
       "type",
       item.site.line,
@@ -2319,8 +2327,8 @@ function inferPureExpression(item, env, constants, functions, evaluator, runtime
   return [
     "bool",
     op === "&&"
-      ? `(if ${lr} then ${rr} else ${GALLINA_FALSE})`
-      : `(if ${lr} then ${GALLINA_TRUE} else ${rr})`,
+      ? `(if ${renderedLeft} then ${renderedRight} else ${GALLINA_FALSE})`
+      : `(if ${renderedLeft} then ${GALLINA_TRUE} else ${renderedRight})`,
     op === "&&" ? { boolean, whenTrue: [...(left?.whenTrue ?? []), ...(right?.whenTrue ?? [])] }
       : { boolean, whenFalse: [...(left?.whenFalse ?? []), ...(right?.whenFalse ?? [])] },
   ];
@@ -2332,7 +2340,7 @@ function checkPureBlock(
   immutable,
   expected,
   constants,
-  functions,
+  signatures,
   evaluator,
   facts,
   premises = []
@@ -2341,8 +2349,8 @@ function checkPureBlock(
   const localImmutable = new Set(immutable);
   const bindingPairs = [];
   const runtimeNames = new Set();
-  for (const [k, v] of localEnv.entries()) {
-    if ((v[1] === null || v[1] === undefined) && !v[3]) runtimeNames.add(k);
+  for (const [name, [, value, , isConst]] of localEnv.entries()) {
+    if ((value === null || value === undefined) && !isConst) runtimeNames.add(name);
   }
   for (const stmt of block.bindings) {
     if (stmt.kind === "reassignment") {
@@ -2366,15 +2374,15 @@ function checkPureBlock(
         `duplicate local binding '${stmt.name.text}'`);
     }
     const staticEnv = new Map();
-    for (const [k, v] of localEnv.entries()) {
-      if (v[1] !== null && v[1] !== undefined) staticEnv.set(k, [v[0], v[1], v[2]]);
+    for (const [name, [type, value, symbolId]] of localEnv.entries()) {
+      if (value !== null && value !== undefined) staticEnv.set(name, [type, value, symbolId]);
     }
     if (stmt.kind === "constant") {
       const [inferredType, renderedInit, decided] = inferPureExpression(
         stmt.value,
         localEnv,
         constants,
-        functions,
+        signatures,
         evaluator,
         runtimeNames,
         facts,
@@ -2394,11 +2402,11 @@ function checkPureBlock(
       const detail = dependsOnSymbolic
         ? `const ${stmt.valueType} ${stmt.name.text}`
         : `const ${stmt.valueType} ${stmt.name.text} = ${value}`;
-      const symId = facts ? facts.declare(stmt.name, "constant", detail) : -1;
+      const symbolId = facts ? facts.declare(stmt.name, "constant", detail) : -1;
       localEnv.set(stmt.name.text, [
         stmt.valueType,
         value,
-        symId,
+        symbolId,
         true,
         null,
         decided,
@@ -2409,67 +2417,67 @@ function checkPureBlock(
       bindingPairs.push([stmt.name.text, rhs]);
       continue;
     }
-    const [vt, rendered, decided] = inferPureExpression(
+    const [inferredType, rendered, decided] = inferPureExpression(
       stmt.value,
       localEnv,
       constants,
-      functions,
+      signatures,
       evaluator,
       runtimeNames,
       facts,
       premises
     );
-    if (stmt.annotation !== null && stmt.annotation !== undefined && vt !== stmt.annotation) {
+    if (stmt.annotation !== null && stmt.annotation !== undefined && inferredType !== stmt.annotation) {
       throw new HoldFastError(
         "type",
         stmt.site.line,
         stmt.site.column,
-        `local '${stmt.name.text}' has type ${stmt.annotation}, got ${vt}`
+        `local '${stmt.name.text}' has type ${stmt.annotation}, got ${inferredType}`
       );
     }
-    const symId = facts
-      ? facts.declare(stmt.name, "variable", `${stmt.name.text}: ${vt}`, {
+    const symbolId = facts
+      ? facts.declare(stmt.name, "variable", `${stmt.name.text}: ${inferredType}`, {
           inferred: stmt.annotation === null ? null : false,
         })
       : -1;
-    localEnv.set(stmt.name.text, [vt, null, symId, false, null, decided]);
+    localEnv.set(stmt.name.text, [inferredType, null, symbolId, false, null, decided]);
     localImmutable.add(stmt.name.text);
     runtimeNames.add(stmt.name.text);
     bindingPairs.push([stmt.name.text, rendered]);
   }
   let body;
   if (block.terminal.kind === "return") {
-    const [vt, rendered] = inferPureExpression(
+    const [inferredType, rendered] = inferPureExpression(
       block.terminal.value,
       localEnv,
       constants,
-      functions,
+      signatures,
       evaluator,
       runtimeNames,
       facts,
       premises
     );
-    if (vt !== expected) {
+    if (inferredType !== expected) {
       throw new HoldFastError(
         "type",
         block.terminal.site.line,
         block.terminal.site.column,
-        `return value has type ${vt}, expected ${expected}`
+        `return value has type ${inferredType}, expected ${expected}`
       );
     }
     body = rendered;
   } else {
-    const [condType, condRendered, condition] = inferPureExpression(
+    const [conditionType, renderedCondition, condition] = inferPureExpression(
       block.terminal.condition,
       localEnv,
       constants,
-      functions,
+      signatures,
       evaluator,
       runtimeNames,
       facts,
       premises
     );
-    if (condType !== "bool") {
+    if (conditionType !== "bool") {
       throw new HoldFastError(
         "type",
         block.terminal.site.line,
@@ -2483,7 +2491,7 @@ function checkPureBlock(
       localImmutable,
       expected,
       constants,
-      functions,
+      signatures,
       evaluator,
       facts,
       [...premises, ...(guard ?? [])]
@@ -2493,14 +2501,14 @@ function checkPureBlock(
       body = condition.boolean ? checkBranch(block.terminal.yes, condition.whenTrue)
         : checkBranch(block.terminal.no, condition.whenFalse);
     } else {
-      const yesRendered = checkBranch(block.terminal.yes, condition?.whenTrue);
-      const noRendered = checkBranch(block.terminal.no, condition?.whenFalse);
-      body = `(if ${condRendered} then ${yesRendered} else ${noRendered})`;
+      const thenBody = checkBranch(block.terminal.yes, condition?.whenTrue);
+      const elseBody = checkBranch(block.terminal.no, condition?.whenFalse);
+      body = `(if ${renderedCondition} then ${thenBody} else ${elseBody})`;
     }
   }
   for (let i = bindingPairs.length - 1; i >= 0; i -= 1) {
-    const [bName, rhs] = bindingPairs[i];
-    body = `(let v_${bName} := ${rhs} in ${body})`;
+    const [bindingName, rhs] = bindingPairs[i];
+    body = `(let v_${bindingName} := ${rhs} in ${body})`;
   }
   return body;
 }
@@ -2525,8 +2533,8 @@ function translatePureSource(sourceText, collectFacts = false, { sourceHash = ""
   const facts = collectFacts ? new PureFacts(sourceText, declarationSites) : null;
   const declarations = new Set();
   const constants = new Map();
-  const functions = new Map();
-  const constFunctions = new Map();
+  const signatures = new Map();
+  const functionDeclarations = new Map();
 
   for (const item of parsed.declarations) {
     if (declarations.has(item.name.text)) {
@@ -2541,96 +2549,96 @@ function translatePureSource(sourceText, collectFacts = false, { sourceHash = ""
     if (item.kind === "constant") {
       continue;
     }
-    const seenParams = new Set();
+    const seenParameterNames = new Set();
     const parameterIds = [];
-    for (const [pName, pType] of item.parameters) {
-      if (seenParams.has(pName.text)) {
+    for (const [parameterName, parameterType] of item.parameters) {
+      if (seenParameterNames.has(parameterName.text)) {
         throw new HoldFastError(
           "name",
-          pName.site.line,
-          pName.site.column,
-          `duplicate parameter '${pName.text}' in '${item.name.text}'`
+          parameterName.site.line,
+          parameterName.site.column,
+          `duplicate parameter '${parameterName.text}' in '${item.name.text}'`
         );
       }
-      seenParams.add(pName.text);
-      const prefix = item.constParameters.has(pName.text) ? "const " : "";
+      seenParameterNames.add(parameterName.text);
+      const prefix = item.constParameters.has(parameterName.text) ? "const " : "";
       parameterIds.push(
-        facts ? facts.declare(pName, "parameter", `${prefix}${pName.text}: ${pType}`) : -1
+        facts ? facts.declare(parameterName, "parameter", `${prefix}${parameterName.text}: ${parameterType}`) : -1
       );
     }
-    const detailParams = item.parameters
+    const parameterList = item.parameters
       .map(
-        ([pName, pType]) =>
-          `${item.constParameters.has(pName.text) ? "const " : ""}${pType} ${pName.text}`
+        ([parameterName, parameterType]) =>
+          `${item.constParameters.has(parameterName.text) ? "const " : ""}${parameterType} ${parameterName.text}`
       )
       .join(", ");
     const qualifier = item.isConst ? "const " : "";
-    const fnSymId = facts
+    const functionSymbolId = facts
       ? facts.declare(
           item.name,
           "function",
-          `public ${qualifier}${item.result} ${item.name.text}(${detailParams})`
+          `public ${qualifier}${item.result} ${item.name.text}(${parameterList})`
         )
       : -1;
-    const constIndices = new Set();
-    item.parameters.forEach(([pName], idx) => {
-      if (item.constParameters.has(pName.text)) constIndices.add(idx);
+    const constParameterIndices = new Set();
+    item.parameters.forEach(([parameterName], index) => {
+      if (item.constParameters.has(parameterName.text)) constParameterIndices.add(index);
     });
-    functions.set(item.name.text, {
-      parameters: item.parameters.map(([, pType]) => pType),
-      parameterNames: item.parameters.map(([pName]) => pName.text),
+    signatures.set(item.name.text, {
+      parameterTypes: item.parameters.map(([, parameterType]) => parameterType),
+      parameterNames: item.parameters.map(([parameterName]) => parameterName.text),
       parameterIds,
       result: item.result,
-      symbol: fnSymId,
+      symbol: functionSymbolId,
       isConst: item.isConst,
-      constIndices,
-      decl: item,
+      constParameterIndices,
+      declaration: item,
       capturedConstants: null,
     });
-    constFunctions.set(item.name.text, item);
+    functionDeclarations.set(item.name.text, item);
   }
 
-  const evaluator = new PureStaticEvaluator(constants, functions, constFunctions, facts);
+  const evaluator = new PureStaticEvaluator(constants, signatures, functionDeclarations, facts);
   const definitions = [];
 
   for (const item of parsed.declarations) {
     if (item.kind === "constant") {
-      inferPureExpression(item.value, new Map(), evaluator.constants, functions, evaluator, new Set(), null);
+      inferPureExpression(item.value, new Map(), evaluator.constants, signatures, evaluator, new Set(), null);
       const value = evaluator.evaluateConstant(item);
       definitions.push(
         `Definition c_${item.name.text} : ${gallinaType(item.valueType)} :=\n  ${gallinaStaticValue(value)}.`
       );
       continue;
     }
-    const sig = functions.get(item.name.text);
-    const paramEnv = new Map();
+    const signature = signatures.get(item.name.text);
+    const parameterEnv = new Map();
     const binders = [];
     for (let i = 0; i < item.parameters.length; i += 1) {
-      const [pName, pType] = item.parameters[i];
-      const isConstParam = item.constParameters.has(pName.text);
-      paramEnv.set(pName.text, [pType, null, sig.parameterIds[i], isConstParam]);
-      binders.push(` (v_${pName.text} : ${gallinaType(pType)})`);
+      const [parameterName, parameterType] = item.parameters[i];
+      const isConstParam = item.constParameters.has(parameterName.text);
+      parameterEnv.set(parameterName.text, [parameterType, null, signature.parameterIds[i], isConstParam]);
+      binders.push(` (v_${parameterName.text} : ${gallinaType(parameterType)})`);
     }
-    const immutableSet = new Set([
-      ...paramEnv.keys(),
+    const immutableNames = new Set([
+      ...parameterEnv.keys(),
       ...evaluator.constants.keys(),
     ]);
-    let bodyRendered;
+    let renderedBody;
     try {
-      bodyRendered = checkPureBlock(item.body, paramEnv, immutableSet, item.result,
-        evaluator.constants, functions, evaluator, facts);
+      renderedBody = checkPureBlock(item.body, parameterEnv, immutableNames, item.result,
+        evaluator.constants, signatures, evaluator, facts);
     } catch (error) {
-      if (error instanceof HoldFastError) replayPureFailure(item, evaluator, error);
+      if (error instanceof HoldFastError) addPureCounterexample(item, evaluator, error);
       throw error;
     }
     if (item.isConst) {
       const sample = new Map();
-      for (const [pName, pType] of item.parameters) {
-        sample.set(pName.text, [pType, pType === "Nat" ? 0n : false, -1]);
+      for (const [parameterName, parameterType] of item.parameters) {
+        sample.set(parameterName.text, [parameterType, parameterType === "Nat" ? 0n : false, -1]);
       }
-      const probe = new PureStaticEvaluator(evaluator.constants, functions, constFunctions);
-      const val = probe.evalBlock(item.body, sample, new Set(), false);
-      const actual = typeof val === "boolean" ? "bool" : "Nat";
+      const probe = new PureStaticEvaluator(evaluator.constants, signatures, functionDeclarations);
+      const sampleResult = probe.evalBlock(item.body, sample, new Set(), false);
+      const actual = typeof sampleResult === "boolean" ? "bool" : "Nat";
       if (actual !== item.result) {
         throw new HoldFastError(
           "type",
@@ -2640,9 +2648,9 @@ function translatePureSource(sourceText, collectFacts = false, { sourceHash = ""
         );
       }
     }
-    sig.capturedConstants = new Map(evaluator.constants);
+    signature.capturedConstants = new Map(evaluator.constants);
     definitions.push(
-      `Definition f_${item.name.text}${binders.join("")} : ${gallinaType(item.result)} :=\n  ${bodyRendered}.`
+      `Definition f_${item.name.text}${binders.join("")} : ${gallinaType(item.result)} :=\n  ${renderedBody}.`
     );
   }
   const moduleName = parsed.name.text.includes("_")
@@ -2846,8 +2854,8 @@ function lintPureSource(sourceText) {
   const lines = sourceText.split(/\r\n?|\n/);
   for (const decl of parsed.declarations) {
     const siteKey = `${decl.name.site.line}:${decl.name.site.column}`;
-    const pubSite = declarationSites.get(siteKey);
-    const doc = pubSite ? extractPureDocumentation(lines, pubSite) : null;
+    const declarationSite = declarationSites.get(siteKey);
+    const doc = declarationSite ? extractPureDocumentation(lines, declarationSite) : null;
     if (!isPascalCase(decl.name.text)) {
       findings.push({
         code: "HOLDFAST100",
@@ -2868,8 +2876,8 @@ function lintPureSource(sourceText) {
       lintPureExpression(decl.value, findings);
       continue;
     }
-    for (const [pName] of decl.parameters) {
-      lintPureBinding(pName, findings);
+    for (const [parameterName] of decl.parameters) {
+      lintPureBinding(parameterName, findings);
     }
     lintPureBlock(decl.body, findings);
   }
@@ -2903,7 +2911,7 @@ function previewPureBindings(sourceText) {
   return updated;
 }
 
-function compareLspPos(a, b) {
+function compareLspPositions(a, b) {
   if (a.line !== b.line) return a.line - b.line;
   return a.character - b.character;
 }
@@ -2921,52 +2929,52 @@ function projectPureInspection(sourceText, facts, method, position, includeDecla
     return empty;
   }
   const positionAt = lspPositionLookup(sourceText);
-  const symbols = facts.symbols.map((sym) => {
-    const start = positionAt(sym.line, sym.column);
-    const end = positionAt(sym.line, sym.column + sym.name.length);
+  const symbols = facts.symbols.map((symbol) => {
+    const start = positionAt(symbol.line, symbol.column);
+    const end = positionAt(symbol.line, symbol.column + symbol.name.length);
     let typeHint = null;
-    if (sym.kind === "variable" && sym.inferred !== false) {
-      if (sym.detail === `${sym.name}: Nat`) typeHint = ": Nat";
-      else if (sym.detail === `${sym.name}: bool`) typeHint = ": bool";
+    if (symbol.kind === "variable" && symbol.inferred !== false) {
+      if (symbol.detail === `${symbol.name}: Nat`) typeHint = ": Nat";
+      else if (symbol.detail === `${symbol.name}: bool`) typeHint = ": bool";
     }
     return {
-      ...sym,
+      ...symbol,
       start,
       end,
       typeHint,
     };
   });
-  const occurrences = facts.occurrences.map((occ) => {
-    const sym = symbols[occ.symbol];
-    const start = positionAt(occ.line, occ.column);
-    const end = positionAt(occ.line, occ.column + sym.name.length);
+  const occurrences = facts.occurrences.map((occurrence) => {
+    const symbol = symbols[occurrence.symbol];
+    const start = positionAt(occurrence.line, occurrence.column);
+    const end = positionAt(occurrence.line, occurrence.column + symbol.name.length);
     return {
-      symbol: occ.symbol,
+      symbol: occurrence.symbol,
       start,
       end,
-      declaration: occ.declaration,
+      declaration: occurrence.declaration,
     };
   });
 
   if (method === "textDocument/semanticTokens/full") {
     const data = [];
-    let prevLine = 0;
-    let prevStart = 0;
-    for (const occ of occurrences) {
-      const sym = symbols[occ.symbol];
-      const line = occ.start.line;
-      const start = occ.start.character;
-      const tokenType = sym.kind === "function" ? 0 : sym.kind === "parameter" ? 1 : 2;
-      const modifiers = (occ.declaration ? 1 : 0) | (sym.kind === "function" ? 0 : 2);
+    let previousLine = 0;
+    let previousCharacter = 0;
+    for (const occurrence of occurrences) {
+      const symbol = symbols[occurrence.symbol];
+      const line = occurrence.start.line;
+      const start = occurrence.start.character;
+      const tokenType = symbol.kind === "function" ? 0 : symbol.kind === "parameter" ? 1 : 2;
+      const modifiers = (occurrence.declaration ? 1 : 0) | (symbol.kind === "function" ? 0 : 2);
       data.push(
-        line - prevLine,
-        line === prevLine ? start - prevStart : start,
-        occ.end.character - start,
+        line - previousLine,
+        line === previousLine ? start - previousCharacter : start,
+        occurrence.end.character - start,
         tokenType,
         modifiers
       );
-      prevLine = line;
-      prevStart = start;
+      previousLine = line;
+      previousCharacter = start;
     }
     return { data };
   }
@@ -2975,46 +2983,46 @@ function projectPureInspection(sourceText, facts, method, position, includeDecla
     const [first, last] = requestedRange;
     return symbols
       .filter(
-        (sym) =>
-          sym.typeHint !== null &&
-          compareLspPos(first, sym.start) <= 0 &&
-          compareLspPos(sym.end, last) <= 0
+        (symbol) =>
+          symbol.typeHint !== null &&
+          compareLspPositions(first, symbol.start) <= 0 &&
+          compareLspPositions(symbol.end, last) <= 0
       )
-      .map((sym) => ({
-        position: { line: sym.end.line, character: sym.end.character },
-        label: sym.typeHint,
+      .map((symbol) => ({
+        position: { line: symbol.end.line, character: symbol.end.character },
+        label: symbol.typeHint,
         kind: 1,
       }));
   }
 
   if (method === "textDocument/documentSymbol") {
     const kinds = { function: 12, constant: 14, parameter: 13, variable: 13 };
-    return symbols.map((sym) => ({
-      name: sym.name,
-      kind: kinds[sym.kind] || 13,
+    return symbols.map((symbol) => ({
+      name: symbol.name,
+      kind: kinds[symbol.kind] || 13,
       location: {
         uri: DOCUMENT_URI,
-        range: { start: sym.start, end: sym.end },
+        range: { start: symbol.start, end: symbol.end },
       },
     }));
   }
 
   const selected = occurrences.find(
-    (occ) =>
+    (occurrence) =>
       position &&
-      compareLspPos(occ.start, position) <= 0 &&
-      compareLspPos(position, occ.end) < 0
+      compareLspPositions(occurrence.start, position) <= 0 &&
+      compareLspPositions(position, occurrence.end) < 0
   );
   if (!selected) {
     return empty;
   }
-  const sym = symbols[selected.symbol];
+  const symbol = symbols[selected.symbol];
   if (method === "textDocument/hover") {
-    const doc = sym.documentation ? `\n\n${sym.documentation}` : "";
+    const documentation = symbol.documentation ? `\n\n${symbol.documentation}` : "";
     return {
       contents: {
         kind: "plaintext",
-        value: `${sym.detail}${doc}\nHoldFast pure prototype (unqualified)`,
+        value: `${symbol.detail}${documentation}\nHoldFast pure prototype (unqualified)`,
       },
       range: { start: selected.start, end: selected.end },
     };
@@ -3022,14 +3030,14 @@ function projectPureInspection(sourceText, facts, method, position, includeDecla
   if (method === "textDocument/definition") {
     return {
       uri: DOCUMENT_URI,
-      range: { start: sym.start, end: sym.end },
+      range: { start: symbol.start, end: symbol.end },
     };
   }
   return occurrences
-    .filter((occ) => occ.symbol === selected.symbol && (includeDeclaration || !occ.declaration))
-    .map((occ) => ({
+    .filter((occurrence) => occurrence.symbol === selected.symbol && (includeDeclaration || !occurrence.declaration))
+    .map((occurrence) => ({
       uri: DOCUMENT_URI,
-      range: { start: occ.start, end: occ.end },
+      range: { start: occurrence.start, end: occurrence.end },
     }));
 }
 
@@ -3165,8 +3173,8 @@ class BrowserLspSession {
       };
     }
     try {
-      const res = translatePureSource(this.document.text, true);
-      this.cachedFacts = res.facts;
+      const translation = translatePureSource(this.document.text, true);
+      this.cachedFacts = translation.facts;
       return {
         jsonrpc: "2.0",
         method: "textDocument/publishDiagnostics",
@@ -3179,10 +3187,10 @@ class BrowserLspSession {
     } catch (err) {
       this.cachedFacts = null;
       const line = err instanceof HoldFastError ? err.line : 1;
-      const col = err instanceof HoldFastError ? err.column : 1;
+      const column = err instanceof HoldFastError ? err.column : 1;
       const code = err instanceof HoldFastError ? err.kind : "internal";
-      const msg = err instanceof HoldFastError ? err.message : String(err);
-      const pos = lspPositionLookup(this.document.text)(line, col);
+      const message = err instanceof HoldFastError ? err.message : String(err);
+      const position = lspPositionLookup(this.document.text)(line, column);
       return {
         jsonrpc: "2.0",
         method: "textDocument/publishDiagnostics",
@@ -3191,11 +3199,11 @@ class BrowserLspSession {
           version: this.document.version,
           diagnostics: [
             {
-              range: { start: pos, end: pos },
+              range: { start: position, end: position },
               severity: 1,
               source: "holdfast-lsp (unqualified)",
               code,
-              message: msg,
+              message,
             },
           ],
         },
@@ -7168,41 +7176,47 @@ let cachedBrowserCompilation = null;
 function compileBrowserModule(sourceText, sourceHash) {
   if (cachedBrowserCompilation?.sourceText === sourceText) return cachedBrowserCompilation;
   let elaborator;
-  let translation;
+  let mathAnalysis;
   let error;
   try {
     const syntax = parseMathSyntax(sourceText);
     if (syntax.error) throw syntax.error;
     elaborator = new MathElaborator(syntax.module);
-    translation = elaborator.elaborate();
+    mathAnalysis = elaborator.elaborate();
   } catch (err) {
     error = err;
   }
 
-  let scalar;
+  let pureTranslation;
   let editorServices = false;
   try {
-    scalar = translatePureSource(sourceText, false, { sourceHash });
+    pureTranslation = translatePureSource(sourceText, false, { sourceHash });
     editorServices = !error;
-  } catch (err) {
-    const outsideEditorScope = err instanceof HoldFastError &&
-      (err.kind === "syntax" || err.kind === "unsupported" || MATH_BUILTINS.has(err.unresolvedName));
+  } catch (pureError) {
+    const outsideEditorScope = pureError instanceof HoldFastError &&
+      (pureError.kind === "syntax" || pureError.kind === "unsupported" || MATH_BUILTINS.has(pureError.unresolvedName));
     if (!outsideEditorScope) {
-      if (!error || (err.counterexample && error.kind === err.kind && error.line === err.line
-          && error.column === err.column && error.message === NAT_PREMISES.get(err.operation.value))) {
-        error = err;
+      if (!error || (pureError.counterexample && error.kind === pureError.kind && error.line === pureError.line
+          && error.column === pureError.column && error.message === NAT_PREMISES.get(pureError.operation.value))) {
+        error = pureError;
       }
-      editorServices = err instanceof HoldFastError && ["name", "type"].includes(err.kind) && err.kind === error.kind;
+      editorServices = pureError instanceof HoldFastError && ["name", "type"].includes(pureError.kind) && pureError.kind === error.kind;
     }
   }
   const result = error
     ? formatErrorPayload(sourceHash, error)
-    : { ok: true, sourceHash, ...translation, sourceStatus: scalar ? "pure-translation" : "evaluation-preview", gallina: scalar?.gallina ?? null };
+    : {
+        ok: true,
+        sourceHash,
+        ...mathAnalysis,
+        sourceStatus: pureTranslation ? "pure-translation" : "evaluation-preview",
+        gallina: pureTranslation?.gallina ?? null,
+      };
   cachedBrowserCompilation = { sourceText, result, editorServices, elaborator };
   return cachedBrowserCompilation;
 }
 
-function evaluateMathematical({ elaborator }, expressionText, valueType) {
+function evaluateMathExpression({ elaborator }, expressionText, valueType) {
   elaborator.steps = 0;
   validateConsoleExpression(expressionText, valueType);
   try {
@@ -7220,19 +7234,19 @@ function evaluateMathematical({ elaborator }, expressionText, valueType) {
         `unexpected '${parser.current.text}' after expression`
       );
     }
-    const val = elaborator.evalExpr(expr, new Map());
-    const actual = typeof val === "boolean" ? "bool" : typeof val === "bigint" && val >= 0n ? "Nat" : "other";
-    if (actual !== valueType) {
+    const value = elaborator.evalExpr(expr, new Map());
+    const actualType = typeof value === "boolean" ? "bool" : typeof value === "bigint" && value >= 0n ? "Nat" : "other";
+    if (actualType !== valueType) {
       throw new HoldFastError(
         "type",
         1,
         1,
-        `expression reduced to ${actual}, expected ${valueType}`
+        `expression reduced to ${actualType}, expected ${valueType}`
       );
     }
     return {
       valueType,
-      value: typeof val === "boolean" ? (val ? "true" : "false") : val.toString(),
+      value: typeof value === "boolean" ? (value ? "true" : "false") : value.toString(),
     };
   } catch (err) {
     if (err instanceof HoldFastError) {
@@ -7287,8 +7301,8 @@ export async function browserApi(path, body) {
     }
     if (!compiled.result.ok) return { ...compiled.result };
     try {
-      const res = evaluateMathematical(compiled, body.expression, body.valueType);
-      return { ok: true, sourceHash, ...res };
+      const evaluation = evaluateMathExpression(compiled, body.expression, body.valueType);
+      return { ok: true, sourceHash, ...evaluation };
     } catch (err) {
       return formatErrorPayload(sourceHash, err);
     }
@@ -7304,8 +7318,8 @@ export async function browserApi(path, body) {
         findings,
         bindingPreview,
       };
-    } catch (authErr) {
-      return formatErrorPayload(sourceHash, authErr);
+    } catch (authoringError) {
+      return formatErrorPayload(sourceHash, authoringError);
     }
   }
 
