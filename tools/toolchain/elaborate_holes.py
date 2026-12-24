@@ -37,6 +37,26 @@ class FailedClause:
     arithmetic: tuple[str, _IntSpec, _Term] | None
     operation: tuple[int, int] | None
     clause_name: str | None = None
+    imported: tuple[str, int] | None = None
+
+    def provider_requirement(self) -> tuple[str, bytes, int, int] | None:
+        """Locate a resolved imported requirement without applying its span to the caller's bytes."""
+        if self.imported is None:
+            return None
+        symbol, index = self.imported
+        requirements = self.checker.callable_preconditions.get(symbol)
+        if requirements is None or not 0 <= index < len(requirements):
+            return None
+        # Each import shares the [provider's conditions](elaborate_declarations.py)
+        # with its callers. Only the defining module holds the authored sites.
+        matches = []
+        for module, provider in self.checker.available_modules.items():
+            sites = provider.precondition_sites.get(symbol)
+            if (provider.callable_preconditions.get(symbol) is requirements
+                    and sites is not None and len(sites) == len(requirements)):
+                start, end = cast("list[int]", sites[index]["span"])
+                matches.append((module, provider.protocol.source, start, end))
+        return matches[0] if len(matches) == 1 else None
 
 
 # A speculative proof can fail and be retried. Only consume the observation if
@@ -46,7 +66,8 @@ clause_observer: ContextVar[list[FailedClause] | None] = ContextVar("clause_obse
 
 def observe_clause(checker: _Elaborator, error: HoldFastError, role: ClauseRole, node: Node,
                    goal: _Term, environment: dict[str, _Binding], *, extra: tuple[_Term, ...] = (),
-                   arithmetic: tuple[str, _IntSpec, _Term] | None = None, operation: Node | None = None) -> None:
+                   arithmetic: tuple[str, _IntSpec, _Term] | None = None, operation: Node | None = None,
+                   imported: tuple[str, int] | None = None) -> None:
     observer = clause_observer.get()
     if observer is not None and error.kind in {"type", "limit"}:
         start, end = cast("list[int]", node["span"])
@@ -58,7 +79,7 @@ def observe_clause(checker: _Elaborator, error: HoldFastError, role: ClauseRole,
         clause_name = cast("str", label["text"]) if isinstance(label, dict) else None
         observer[:] = [FailedClause(error, checker, role, (start, end), goal,
                                     (*checker.active_facts, *extra), environment.copy(), arithmetic, operation_span,
-                                    clause_name)]
+                                    clause_name, imported)]
 
 
 @dataclass(frozen=True)

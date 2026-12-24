@@ -2657,7 +2657,9 @@ class _Elaborator(
                     for pid, arg_val in zip(param_ids, full_args, strict=False):
                         inst_req = self.substitute(inst_req, pid, arg_val)
                     sites = self.precondition_sites.get(callee_head.value)
-                    self._check_precondition_term(inst_req, environment, call_site, sites[index] if sites is not None else None)
+                    imported = (callee_head.value, index) if sites is None else None
+                    self._check_precondition_term(inst_req, environment, call_site, sites[index] if sites is not None else None,
+                                                  imported=imported)
         if callee_head.kind == "var" and cast("int", callee_head.value) in self.var_preconditions:
             full_args_v = callee_gen_args + val_args
             for index, (param_ids, req_term) in enumerate(self.var_preconditions[cast("int", callee_head.value)]):

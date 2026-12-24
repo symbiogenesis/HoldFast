@@ -44,6 +44,7 @@ if TYPE_CHECKING:
     from toolchain import mathematical as holdfast_mathematical  # noqa: F401
     from toolchain import migration as holdfast_migration  # noqa: F401
     from toolchain import syntax_campaigns as holdfast_syntax_campaigns  # noqa: F401
+    from toolchain.elaborate_holes import FailedClause
 
 _LAZY_MODULES: dict[str, str] = {
     "holdfast_elaboration_check": "toolchain.elaboration_check",
@@ -2727,6 +2728,8 @@ def _argument_parser() -> argparse.ArgumentParser:
     build_package.add_argument("--output", type=Path, help="atomically publish the generated module bundle")
     build_package.add_argument("--linked-proofs", action="store_true", help="emit one Gallina file per module with shared support")
     build_package.add_argument("--borrow-origins", action="store_true", help="include observed return loans by source exit")
+    build_package.add_argument("--explain", action="store_true",
+                               help="show the failing statement, clause kind and available imported requirement")
     commands.add_parser("qualify-bsp-client", help="check the locked build graph in the pinned Neovim BSP client")
     scip_reader = commands.add_parser("qualify-scip-reader", help="query two locked package revisions in the pinned offline SCIP reader")
     scip_reader.add_argument("reader", type=Path, help="upstream v0.10.0 Linux ARM64 scip executable")
@@ -2879,6 +2882,7 @@ def _dispatch_parsed(
     denied: set[str],
     annotations: bool,
 ) -> int:
+    observed: list[FailedClause] = []
     try:
         if args.command == "bsp":
             from toolchain import bsp
@@ -3064,14 +3068,16 @@ def _dispatch_parsed(
             output = scip.check(root, args.workspace, args.lock, args.directory, require_complete=args.require_complete)
         elif args.command == "build-package":
             from toolchain import packages
+            from toolchain.elaborate_holes import clause_observer
 
             def report_package_lints(path: Path, findings: tuple[Finding, ...]) -> None:
                 report_findings(path, findings, set(), set())
 
-            output = packages.build_package(
-                root, args.workspace, args.lock, args.output, report_lints=report_package_lints,
-                observe_borrow_origins=args.borrow_origins, linked_proofs=args.linked_proofs,
-            )
+            with clause_observer.set(observed) if args.explain else contextlib.nullcontext():
+                output = packages.build_package(
+                    root, args.workspace, args.lock, args.output, report_lints=report_package_lints,
+                    observe_borrow_origins=args.borrow_origins, linked_proofs=args.linked_proofs,
+                )
         elif args.command == "elaborate-qualify":
             from toolchain import elaboration_check as holdfast_elaboration_check
 
@@ -3114,6 +3120,12 @@ def _dispatch_parsed(
     except HoldFastError as error:
         site = str(args.source) if hasattr(args, "source") else args.command
         print(f"{site}:{error.line}:{error.column}: {error.kind}: {error.message}", file=sys.stderr)
+        if args.command == "build-package" and args.explain:
+            from toolchain import clause_diagnostics
+
+            explanation = clause_diagnostics.explain_package(error, observed)
+            if explanation:
+                print(explanation, file=sys.stderr)
         return 1
     except (OSError, RuntimeError, TypeError, ValueError, Timeout, subprocess.TimeoutExpired) as error:
         print(f"FAIL holdfast-parser: {error}", file=sys.stderr)

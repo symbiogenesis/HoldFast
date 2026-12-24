@@ -1307,7 +1307,8 @@ class _SolverMixin:
         return found
 
     def _check_precondition_term(
-        self: _Elaborator, req: _Term, environment: dict[str, _Binding], site: Node | None, origin: Node | None = None
+        self: _Elaborator, req: _Term, environment: dict[str, _Binding], site: Node | None,
+        origin: Node | None = None, *, imported: tuple[str, int] | None = None,
     ) -> None:
         req_type = self.whnf(self.infer(req))
         call = site if site is not None else cast("Node", self.site)
@@ -1324,5 +1325,5 @@ class _SolverMixin:
             self._prove_proposition(req, environment, self.call_guards, call)
         except HoldFastError as error:
             observe_clause(self, error, "precondition", origin or call, req, environment,
-                           operation=call if origin is not None else None)
+                           operation=call if origin is not None else None, imported=imported)
             raise
