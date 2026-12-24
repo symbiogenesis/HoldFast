@@ -170,6 +170,14 @@ before the function returns. The [combined theorem](tools/toolchain/PacketClight
 selects the result for all five exits under the memory, compiler and
 external operation assumptions above.
 
+The [entry proof](tools/README.md#packet-entry-and-complete-functions)
+constructs the initial memory from a checked write history. The checker
+compares ten complete functions from an instrumented compiler rebuild
+with the functions used in the proof. An [executable model](tools/README.md#packet-external-operations)
+satisfies the laws of all 314 typed operations. We still need to show
+that the installed caller supplies this history and that the qualified
+compiler supplies these definitions and operation behaviors.
+
 Three properties still need proof for the [deployed executable](docs/assurance/compiler-route-contract.md#evidence-for-each-deployed-claim).
 
 - Each buffer's description, including its length, is valid before the program reads it.
