@@ -6,43 +6,47 @@ import json
 import re
 import sys
 
-REQUEST_LIMIT = 1 << 20
-IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z_0-9]*")
-DIGEST = re.compile(r"[0-9a-f]{64}")
-ATOM = rf"(?:{IDENTIFIER.pattern}|[0-9]+)"
-OPERAND = rf"({ATOM})(?:\s*([+*-])\s*({ATOM}))?"
-COMPARISON = re.compile(rf"\s*{OPERAND}\s*(<=|>=|<|>)\s*{OPERAND}\s*")
-LOCAL = re.compile(rf"(?:Context:|,)\s*({IDENTIFIER.pattern}): Nat(?=,|$)")
-TOKEN = re.compile(rf"{ATOM}|<=|>=|\S")
+MAX_REQUEST_BYTES = 1 << 20
+IDENTIFIER_PATTERN = re.compile(r"[A-Za-z_][A-Za-z_0-9]*")
+SHA256_PATTERN = re.compile(r"[0-9a-f]{64}")
+ATOM_PATTERN = rf"(?:{IDENTIFIER_PATTERN.pattern}|[0-9]+)"
+OPERAND_PATTERN = rf"({ATOM_PATTERN})(?:\s*([+*-])\s*({ATOM_PATTERN}))?"
+COMPARISON_PATTERN = re.compile(rf"\s*{OPERAND_PATTERN}\s*(<=|>=|<|>)\s*{OPERAND_PATTERN}\s*")
+LOCAL_NAT_PATTERN = re.compile(rf"(?:Context:|,)\s*({IDENTIFIER_PATTERN.pattern}): Nat(?=,|$)")
+TOKEN_PATTERN = re.compile(rf"{ATOM_PATTERN}|<=|>=|\S")
 
 
-def operand(first: str, op: str | None, second: str | None) -> list[str]:
-    if op is None or second is None:
+def prefix_operand(first: str, operator: str | None, second: str | None) -> list[str]:
+    if operator is None or second is None:
         return [first]
-    return [op, "(", first, ",", second, ")"]
+    return [operator, "(", first, ",", second, ")"]
 
 
-def instantiate(
-    statement: str, parameters: list[str], goal: list[str], names: set[str]
+def match_arguments(
+    statement: str, parameters: list[str], goal_tokens: list[str], local_names: set[str]
 ) -> str | None:
     """Match one infix conclusion against the probe's prefix display."""
-    match = COMPARISON.fullmatch(statement)
+    match = COMPARISON_PATTERN.fullmatch(statement)
     if match is None:
         return None
-    a, op1, b, relation, c, op2, d = match.groups()
-    pattern = [relation, "(", *operand(a, op1, b), ",", *operand(c, op2, d), ")"]
-    if len(pattern) != len(goal):
+    left_first, left_operator, left_second, relation, right_first, right_operator, right_second = match.groups()
+    pattern = [
+        relation, "(",
+        *prefix_operand(left_first, left_operator, left_second), ",",
+        *prefix_operand(right_first, right_operator, right_second), ")",
+    ]
+    if len(pattern) != len(goal_tokens):
         return None
-    values = {}
-    for formal, actual in zip(pattern, goal, strict=True):
+    bindings = {}
+    for formal, actual in zip(pattern, goal_tokens, strict=True):
         if formal in parameters:
-            if actual not in names or values.setdefault(formal, actual) != actual:
+            if actual not in local_names or bindings.setdefault(formal, actual) != actual:
                 return None
         elif formal != actual:
             return None
-    if len(values) != len(parameters):
+    if len(bindings) != len(parameters):
         return None
-    return ", ".join(values[name] for name in parameters)
+    return ", ".join(bindings[name] for name in parameters)
 
 
 def suggest(probe: dict, laws: list[dict]) -> str | None:
@@ -50,42 +54,42 @@ def suggest(probe: dict, laws: list[dict]) -> str | None:
         probe["ok"] is not True
         or probe["status"] != "unresolved"
         or probe["kernelReplayed"] is not False
-        or not DIGEST.fullmatch(probe["sourceHash"])
-        or not DIGEST.fullmatch(probe["lockHash"])
+        or not SHA256_PATTERN.fullmatch(probe["sourceHash"])
+        or not SHA256_PATTERN.fullmatch(probe["lockHash"])
         or not probe["module"]
-        or not re.fullmatch(rf"\?{IDENTIFIER.pattern}", probe["hole"])
+        or not re.fullmatch(rf"\?{IDENTIFIER_PATTERN.pattern}", probe["hole"])
         or type(probe["offset"]) is not int
         or probe["offset"] < 0
     ):
         raise ValueError("expected a locked open goal")
-    tokens = TOKEN.findall(probe["expected"])
+    tokens = TOKEN_PATTERN.findall(probe["expected"])
     if tokens[:4] != ["Eq", "(", "bool", ","] or tokens[-3:] != [",", "true", ")"]:
         return None
-    goal = tokens[4:-3]
-    names = set(LOCAL.findall(probe["context"]))
+    goal_tokens = tokens[4:-3]
+    local_names = set(LOCAL_NAT_PATTERN.findall(probe["context"]))
     for law in laws:
-        decl = law["declaration"]
-        if decl["visibility"] != "public" or decl["kind"] not in ("lemma", "theorem"):
+        declaration = law["declaration"]
+        if declaration["visibility"] != "public" or declaration["kind"] not in ("lemma", "theorem"):
             continue
-        if not IDENTIFIER.fullmatch(law["alias"]) or not IDENTIFIER.fullmatch(decl["name"]):
+        if not IDENTIFIER_PATTERN.fullmatch(law["alias"]) or not IDENTIFIER_PATTERN.fullmatch(declaration["name"]):
             continue
         if any(
-            p["type"] != "Nat" or p["modifier"] is not None or p["const"]
-            or not p["name"] or not IDENTIFIER.fullmatch(p["name"])
-            for p in decl["parameters"]
+            parameter["type"] != "Nat" or parameter["modifier"] is not None or parameter["const"]
+            or not parameter["name"] or not IDENTIFIER_PATTERN.fullmatch(parameter["name"])
+            for parameter in declaration["parameters"]
         ):
             continue
-        parameters = [p["name"] for p in decl["parameters"]]
+        parameters = [parameter["name"] for parameter in declaration["parameters"]]
         for statement in law["ensures"]:
-            arguments = instantiate(statement, parameters, goal, names)
+            arguments = match_arguments(statement, parameters, goal_tokens, local_names)
             if arguments is not None:
-                candidate = f"{law['alias']}.{decl['name']}({arguments})"
+                candidate = f"{law['alias']}.{declaration['name']}({arguments})"
                 if len(candidate.encode()) <= 4096:
                     return candidate
     return None
 
 
-def unique_fields(pairs: list[tuple[str, object]]) -> dict:
+def reject_duplicate_fields(pairs: list[tuple[str, object]]) -> dict:
     result = dict(pairs)
     if len(result) != len(pairs):
         raise ValueError("duplicate field")
@@ -93,23 +97,23 @@ def unique_fields(pairs: list[tuple[str, object]]) -> dict:
 
 
 def main() -> None:
-    raw = sys.stdin.buffer.read(REQUEST_LIMIT + 1)
-    if len(raw) > REQUEST_LIMIT:
+    request_bytes = sys.stdin.buffer.read(MAX_REQUEST_BYTES + 1)
+    if len(request_bytes) > MAX_REQUEST_BYTES:
         raise SystemExit("request too large")
     try:
-        request = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_fields)
+        request = json.loads(request_bytes.decode("utf-8"), object_pairs_hook=reject_duplicate_fields)
         if type(request["schema"]) is not int or request["schema"] != 1:
             raise SystemExit("unsupported request schema")
         if not isinstance(request["producer"], str) or not request["producer"].strip():
             raise ValueError("missing producer")
-        if not DIGEST.fullmatch(request["snapshot"]):
+        if not SHA256_PATTERN.fullmatch(request["snapshot"]):
             raise ValueError("missing snapshot")
         candidate = suggest(request["probe"], request["laws"])
     except (KeyError, TypeError, ValueError, RecursionError) as error:
         raise SystemExit("invalid suggestion request") from error
     print(json.dumps({
         "schema": 1,
-        "requestHash": hashlib.sha256(raw).hexdigest(),
+        "requestHash": hashlib.sha256(request_bytes).hexdigest(),
         "candidate": candidate,
         "candidateHash": hashlib.sha256(candidate.encode()).hexdigest() if candidate else None,
     }))
