@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from tests.harness import Case, ensure, raises
-from toolchain import rocq_cache, solver_ledger
+from toolchain import proofenv, rocq_cache, solver_ledger
 
 INDEPENDENT_CASES = True
 
@@ -136,6 +136,8 @@ def _ledger_refuses_kernel_and_proof_bypasses() -> None:
 
 
 def _prover_version_guard() -> None:
+    pinned = f"The Rocq Prover, version {proofenv.ROCQ_VERSION}\ncompiled with OCaml {proofenv.ROCQ_OCAML_VERSION}\n"
+    solver_ledger.check_prover_version(pinned, locked=True)
     ensure(
         solver_ledger.check_prover_version("The Rocq Prover, version 9.3.1") == (9, 3, 1),
         "patched 9.3.1 prover rejected",
@@ -145,6 +147,10 @@ def _prover_version_guard() -> None:
         "newer 9.4.1 prover rejected",
     )
     for bad in (
+        "The Rocq Prover, version 9.3",
+        "The Rocq Prover, version 9.4",
+        f"The Rocq Prover, version {proofenv.ROCQ_VERSION}+dev",
+        f"The Rocq Prover, version {proofenv.ROCQ_VERSION}.0",
         "The Rocq Prover, version 9.3.0",
         "The Rocq Prover, version 9.2.0",
         "The Coq Proof Assistant, version 8.20.1",
@@ -152,6 +158,9 @@ def _prover_version_guard() -> None:
     ):
         with raises(ValueError, msg=f"unsafe or unparsed prover version accepted: {bad!r}"):
             solver_ledger.check_prover_version(bad)
+    for other in ("99.0.0", f"0{proofenv.ROCQ_VERSION}"):
+        with raises(ValueError, msg=f"unlocked prover accepted for locked replay: {other}"):
+            solver_ledger.check_prover_version(f"The Rocq Prover, version {other}", locked=True)
 
 
 def _prover_flag_guard() -> None:

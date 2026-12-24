@@ -136,8 +136,7 @@ def _ratchet(baseline: Report, current: Report) -> None:
 def _replay(module: str, gallina: str, exports: list[str]) -> None:
     version = subprocess.run([*proofenv.rocq_command(), "--version"], capture_output=True,
                              text=True, encoding="utf-8", check=True, timeout=30)
-    if ".".join(map(str, solver_ledger.check_prover_version(version.stdout))) != proofenv.ROCQ_VERSION:
-        raise ValueError("audit compiler differs from the locked Rocq version")
+    solver_ledger.check_prover_version(version.stdout, locked=True)
     rocq_module = gallina_module_name(module)
     body = "\n".join(f"Print Assumptions {rocq_module}.{name}." for name in exports)
     rocq_cache.replay_gallina("ContractAudit", gallina, body, expected_reports=len(exports),

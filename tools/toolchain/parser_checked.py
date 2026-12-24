@@ -1156,7 +1156,7 @@ def _run(arguments: list[str], directory: Path, log: Path,
 def _inputs(root: Path) -> dict[str, str]:
     return {name: file_sha256(root / name) for name in (
         "tools/opam/rocq.lock", "tools/opam/menhir.lock", "tools/toolchain/parser_checked.py", "tools/toolchain/proofenv.py",
-        "tools/toolchain/menhir_fork.py",
+        "tools/toolchain/menhir_fork.py", "tools/toolchain/solver_ledger.py",
         "tools/toolchain/_isolated_worker.py", "tools/toolchain/hashing.py", "tools/toolchain/atomic.py",
         "tools/toolchain/parser/ast.ml", "tools/toolchain/parser/parser.mly",
         "tools/toolchain/parser/lexer.mll", "examples/pure.hf",
@@ -1171,11 +1171,7 @@ def _toolchain(root: Path, directory: Path, steps: list[dict[str, object]]) -> d
         raise ValueError("; ".join(findings))
     version = _run(_opam(["rocq", "c", "--version"]), root,
                    directory / "toolchain.stdout", steps)
-    found = re.search(r"\bversion\s+([^\s]+)", version)
-    releases = {proofenv.ROCQ_VERSION, proofenv.ROCQ_VERSION.removesuffix(".0")}
-    if found is None or found[1] not in releases:
-        raise ValueError("Menhir support compiler differs from the locked prover")
-    solver_ledger.check_prover_version(version)
+    solver_ledger.check_prover_version(version, locked=True)
     compiler = _run(_opam(["ocamlc", "-version"]), root,
                     directory / "ocaml.stdout", steps).strip()
     if compiler != proofenv.ROCQ_OCAML_VERSION:

@@ -203,6 +203,12 @@ def _toolchain_controls() -> None:
         runtime_tcb = identity.get("runtime_tcb")
         ensure(isinstance(runtime_tcb, dict) and "zarith" in runtime_tcb,
                "support tools omitted locked runtime TCB metadata")
+        with (
+            patch.object(checked, "_run", return_value="The Rocq Prover, version 99.0.0") as probe,
+            raises(ValueError, msg="newer unlocked Rocq accepted for parser support"),
+        ):
+            checked._toolchain(directory, directory, [])
+        probe.assert_called_once()
         for index in range(len(expected)):
             changed = [*expected]
             changed[index] = "different identity"

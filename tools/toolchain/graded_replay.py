@@ -576,8 +576,6 @@ def _verdict(lowerer: _CoreLowerer, replay: subprocess.CompletedProcess[str]) ->
 def _rocq_top_command(compiler: list[str]) -> list[str] | None:
     if len(compiler) >= 2 and Path(compiler[-2]).name == "rocq" and compiler[-1] == "c":
         return [*compiler[:-1], "top", "-q"]
-    if compiler and Path(compiler[-1]).name == "coqc":
-        return [*compiler[:-1], "coqtop", "-q"]
     return None
 
 

@@ -39,7 +39,7 @@ _KERNEL_BYPASS = re.compile(
     r"|Unsafe)\b"
 )
 _ASSUMPTION_NAME = re.compile(r"^(?P<name>[A-Za-z_][A-Za-z0-9_'.]*) :")
-_VERSION_RE = re.compile(r"\bversion\s+(?P<major>\d+)\.(?P<minor>\d+)(?:\.(?P<patch>\d+))?\b")
+_MINIMUM_PROVER_VERSION = (9, 3, 1)
 _PROHIBITED_PROVER_FLAGS: frozenset[str] = frozenset({
     "-allow-rewrite-rules",
     "--allow-rewrite-rules",
@@ -226,24 +226,19 @@ def check_kernel_profile(gallina: str, *, allow_cofixpoint: bool = False) -> Non
     )
 
 
-def check_prover_version(
-    version_output: str, minimum: tuple[int, int, int] = (9, 3, 1),
-) -> tuple[int, int, int]:
-    """Require a kernel with the guard-checker fixes in the advisory register."""
-    match = _VERSION_RE.search(version_output)
-    if match is None:
+def check_prover_version(version_output: str, *, locked: bool = False) -> tuple[int, int, int]:
+    """Require the guard-checker fixes and, for locked replay, the exact proof switch release."""
+    match = re.search(r"\bversion\s+(\S+)", version_output)
+    if match is None or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", match[1]):
         raise ValueError(f"could not parse Rocq prover version from {version_output!r}")
-    parsed = (
-        int(match["major"]),
-        int(match["minor"]),
-        int(match["patch"]) if match["patch"] is not None else 0,
-    )
-    if parsed < minimum:
-        raise ValueError(
-            f"Rocq prover {parsed[0]}.{parsed[1]}.{parsed[2]} is below minimum sound version "
-            f"{minimum[0]}.{minimum[1]}.{minimum[2]}"
-        )
-    return parsed
+    version = match[1]
+    major, minor, patch = map(int, version.split("."))
+    if (major, minor, patch) < _MINIMUM_PROVER_VERSION:
+        minimum = ".".join(map(str, _MINIMUM_PROVER_VERSION))
+        raise ValueError(f"Rocq prover {version} is below minimum sound version {minimum}")
+    if locked and version != proofenv.ROCQ_VERSION:
+        raise ValueError(f"Rocq prover {version} differs from the locked version {proofenv.ROCQ_VERSION}")
+    return major, minor, patch
 
 
 def math_exports(gallina: str) -> list[str]:
