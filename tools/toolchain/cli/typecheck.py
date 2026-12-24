@@ -514,7 +514,8 @@ def _platform_value(test: ast.expr, platform: str) -> bool | None:
             literal = _literal(prefix)
             prefixes = [literal] if literal is not None else _literals(prefix, (ast.Tuple,))
             return None if prefixes is None else platform.startswith(tuple(prefixes))
-    return None
+        case _:
+            return None
 
 
 class ImportSite(NamedTuple):

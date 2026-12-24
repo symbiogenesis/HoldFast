@@ -111,6 +111,8 @@ def _matches(linked: _Tree, compact: _Tree, origins: dict[str, str], domains: di
             compact = compact[1:]
         case ("forall" | "fun", (str(variable), ":", domain), _, _):
             domains = {**domains, variable: domain}
+        case _:
+            pass
     return (isinstance(compact, tuple) and len(linked) == len(compact)
             and all(_matches(left, right, origins, domains) for left, right in zip(linked, compact, strict=True)))
 
@@ -133,7 +135,8 @@ def _closed(term: _Tree, scope: frozenset[str] = frozenset()) -> bool:
             return _closed(test, scope) and under(name, motive) and _closed(zero, scope) and under(pred, succ)
         case ("match" | "forall" | "fun", *_):
             return False
-    return all(_closed(child, scope) for child in term)
+        case _:
+            return all(_closed(child, scope) for child in term)
 
 
 def _identity(closure: Closure, module: str) -> ProofUnit:

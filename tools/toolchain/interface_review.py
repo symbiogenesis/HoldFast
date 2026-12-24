@@ -80,7 +80,8 @@ def _binding(parsed: dict[str, parser.Json], checked: CheckedElaboration,
                 value = int(number)
                 links[name] = {"copy_span": span, "ring_span": mapped.origins[key]}
                 return value, ring(key, value)
-        raise ValueError(f"expected a literal copy-service bound for {name}")
+            case _:
+                raise ValueError(f"expected a literal copy-service bound for {name}")
 
     equalities = []
     for name, key in _BOUNDS.items():

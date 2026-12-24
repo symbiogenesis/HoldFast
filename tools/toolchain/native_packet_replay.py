@@ -66,6 +66,8 @@ def _expr(node: Row, slots: Slots) -> str:
                 case "+" | "^" | "<" | "==":
                     op = {"+": "BAdd", "^": "BXor", "<": "BLt", "==": "BEq"}[node["operator"]]
                     return f"(EBin {op} {left} {right})"
+                case _:
+                    pass
         case "scalar_unary" if node["operator"] == "!":
             return f"(EUn UNot {_expr(node['expr'], slots)})"
         case "cap_disjoint":
@@ -78,6 +80,8 @@ def _expr(node: Row, slots: Slots) -> str:
             _require(node["target"]["op"] == "var" and node["target"]["name"] == "usize"
                      and _reg(arg, slots) == slots["rawLen"], "expected length widening")
             return _expr(arg, slots)
+        case _:
+            pass
     raise ValueError(f"unsupported packet expression at {node['site_id']}")
 
 
