@@ -3774,6 +3774,23 @@ def _invariant_contract(value: Form, clause_name: str | None = None) -> Form:
     return form
 
 
+def _signed_offset_cancellation() -> None:
+    x = _variable("x")
+    for amount in (30, 100):
+        step = _int_lit(str(amount), "i8")
+        shifted = _group(_binary("+", _binary("+", x, step), step))
+        for lhs, rhs in ((shifted, x), (x, shifted)):
+            case = _Fixture("SignedOffset")
+            case.function(
+                "Diff", _type("i8"), (("x", _type("i8")),), _binary("-", lhs, rhs),
+                contracts=(_contract("requires", _binary("<=", x, _unary_op("-", _int_lit("73", "i8")))),),
+            )
+            if amount == 100:
+                _refuses(case, "type", "subtraction on 'i8' may overflow")
+            else:
+                elaborate(*case.response())
+
+
 def _block_stmts(*statements: Form) -> Form:
     def form(fixture: _Fixture) -> Node:
         start = fixture.offset
@@ -4630,6 +4647,96 @@ def _mandatory_result_use() -> None:
             _refuses(pair, "type", "unexamined Result in wildcard binding")
         else:
             elaborate(*pair.response())
+
+
+def _span_writeback_and_copy() -> None:
+    zero, one, two = (_int_lit(str(i), "usize") for i in range(3))
+    buf, left, right, src, count = map(_variable, ("buf", "left", "right", "src", "count"))
+    eleven = _int_lit("11", "u8")
+    nested = _Fixture("NestedSlices")
+    nested.function(
+        "Observe", _type("byte"), (),
+        _block_stmts(
+            _var_stmt("buf", _call(_member(_variable("Span"), "AllocZeroed"), _int_lit("6", "usize"))),
+            _let_stmt("left", _call(_member(buf, "Slice"), one, _int_lit("4", "usize"))),
+            _var_stmt("right", _call(_member(left, "Slice"), one, one)),
+            _assign_stmt(_index_expr(right, zero), "=", eleven),
+            _assert(_binary("==", _index_expr(buf, one), _int_lit("0", "u8"))),
+            _return_stmt(_index_expr(buf, two)),
+        ), block=True, contracts=(_contract("ensures", _binary("==", _variable("result"), eleven)),),
+    )
+    elaborate(*nested.response())
+
+    divide = _return_stmt(_binary("/", eleven, _index_expr(buf, zero)))
+    span = _modified("ref", _type("Span", _type("byte")))
+    for byte in ("0", "3"):
+        value = _int_lit(byte, "u8")
+        copy_case = _Fixture("CopyAfterWrite")
+        copy_case.function(
+            "Observe", _type("byte"), (("src", span), ("buf", span), ("count", _type("usize"))),
+            _block_stmts(
+                _expr_stmt(_call(_member(src, "Write"), zero, value)),
+                _expr_stmt(_call(_member(buf, "CopyPrefix"), src, count)),
+                divide,
+            ), block=True,
+            contracts=tuple(_contract("requires", condition) for condition in (
+                _member(src, "CanRead"), _member(src, "CanWrite"), _member(buf, "CanRead"), _member(buf, "CanWrite"),
+                _call(_member(buf, "Disjoint"), src), _binary(">", count, zero),
+                _binary("<=", count, _member(src, "Length")), _binary("<=", count, _member(buf, "Length")),
+                _binary("==", _index_expr(src, zero), eleven),
+            )),
+        )
+        fixtures = [copy_case]
+        for width in (one, count):
+            siblings = _Fixture("SiblingSlices")
+            siblings.function(
+                "Observe", _type("byte"), (("count", _type("usize")),),
+                _block_stmts(
+                    _var_stmt("buf", _call(_member(_variable("Span"), "AllocZeroed"), two)),
+                    _expr_stmt(_call(_member(buf, "Write"), zero, eleven)),
+                    _var_stmt("left", _call(_member(buf, "Slice"), zero, one)),
+                    _var_stmt("right", _call(_member(buf, "Slice"), one, one)),
+                    _expr_stmt(_call(_member(left, "Fill"), zero, width, value)),
+                    _expr_stmt(_call(_member(right, "Fill"), zero, width, eleven)),
+                    divide,
+                ), block=True, contracts=(_contract("requires", _binary("==", count, one)),),
+            )
+            fixtures.append(siblings)
+        for case in fixtures:
+            if byte == "0":
+                _refuses(case, "type", "nonzero divisor")
+            else:
+                elaborate(*case.response())
+
+
+def _slot_receiver_write_and_transfer_identity() -> None:
+    zero, one, two = (_int_lit(str(i), "usize") for i in range(3))
+    src, peer, dst = map(_variable, ("src", "peer", "dst"))
+    first, second = _int_lit("11", "u8"), _int_lit("22", "u8")
+
+    def allocate(name: str, base: str) -> Form:
+        return _var_stmt(name, _call(_member(_variable("Slots"), "AllocVacant"), _int_lit(base, "usize"),
+                                     generics=(_type("byte"), _natural(4))))
+
+    for transferred, amount in ((src, two), (peer, one), (peer, two)):
+        case = _Fixture("SlotIdentity")
+        case.function(
+            "Relocate", _type("byte"), (),
+            _block_stmts(
+                allocate("src", "0"), allocate("peer", "8"), allocate("dst", "16"),
+                _expr_stmt(_call(_member(src, "Write"), zero, first)),
+                _expr_stmt(_call(_member(src, "Push"), second)),
+                _expr_stmt(_call(_member(peer, "Write"), zero, first)),
+                *([_expr_stmt(_call(_member(peer, "Push"), second))] if amount is two else []),
+                _expr_stmt(_call("CopyRepresentation", src, _ref_arg(dst), two)),
+                _expr_stmt(_call("TransferType", _ref_arg(transferred), _ref_arg(dst), amount)),
+                _return_stmt(_index_expr(dst, zero)),
+            ), block=True, contracts=(_contract("ensures", _binary("==", _variable("result"), first)),),
+        )
+        if transferred is src:
+            elaborate(*case.response())
+        else:
+            _refuses(case, "type", "CopyRepresentation from the current source")
 
 
 def _slot_predicates_preserve_authority() -> None:
@@ -7702,12 +7809,15 @@ def cases() -> list[Case]:
             Case("unbounded-mathematical-natural-parameters", _unbounded_naturals),
             Case("natural-arithmetic-safety-preconditions-and-saturation", _partial_natural_arithmetic),
             Case("represented-integers-preconditions-and-conversions", _represented_integers_and_conversions),
+            Case("signed-offset-cancellation-preserves-ordinary-overflow", _signed_offset_cancellation),
             Case("pure-sequences-and-model-reasoning", _pure_sequences_and_model_reasoning),
             Case("mutable-locals-assignments-and-bounded-loops", _mutable_locals_assignments_and_bounded_loops),
             Case("record-invariants-and-selective-lifting", _record_invariants_and_selective_lifting),
             Case("mandatory-result-use", _mandatory_result_use),
+            Case("span-writeback-and-copy-preserve-current-bytes", _span_writeback_and_copy),
             Case("slots-keep-read-and-write-authority-and-live-model-evidence-separate", _slot_predicates_preserve_authority),
             Case("vacant-slots-and-two-step-relocation", _vacant_slots_and_two_step_relocation),
+            Case("slot-receiver-write-and-transfer-identity", _slot_receiver_write_and_transfer_identity),
             Case("characters-conversions-patterns-and-formatting", _characters_conversions_patterns_and_formatting),
             Case("structural-equality-and-seq-contains", _structural_equality_and_seq_contains),
             Case("postfix-indexing-and-indexed-assignment", _postfix_indexing_and_indexed_assignment),

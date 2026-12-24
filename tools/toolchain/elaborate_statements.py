@@ -852,17 +852,15 @@ class _StatementsMixin:
             return
         p_b = updated[parent_name]
         if span_write_idx is not None and span_write_val is not None:
-            ext = self._span_extent_in_owner(new_view_term, self._root_span(p_b.term))
-            if ext is not None:
-                owner_idx = self._add_usize_offset(ext[0], span_write_idx)
-            else:
-                base_diff = _apps(
+            offset = self._span_slice_offset(new_view_term)
+            if offset is None:
+                offset = _apps(
                     _constant("int_sub_usize"),
                     _apps(_constant("Span_Base"), _U8, new_view_term),
                     _apps(_constant("Span_Base"), _U8, p_b.term),
                 )
-                owner_idx = self._add_usize_offset(base_diff, span_write_idx)
-            new_parent_term = _apps(_constant("Span_Write"), _U8, p_b.term, owner_idx, span_write_val)
+            span_write_idx = self._add_usize_offset(offset, span_write_idx)
+            new_parent_term = _apps(_constant("Span_Write"), _U8, p_b.term, span_write_idx, span_write_val)
         else:
             new_parent_term = _apps(_constant("Span_Restore"), _U8, p_b.term, new_view_term)
         updated[parent_name] = _Binding(new_parent_term, p_b.type)
@@ -1893,18 +1891,18 @@ class _StatementsMixin:
                 recv_node = self._unwrap_group(self.node(callee["value"]))
                 mname = self.name(callee["name"])
                 if mname in {"Write", "Fill", "CopyPrefix", "Restore"}:
-                    is_mutated = False
+                    receiver_type = None
                     if recv_node["kind"] == "name" and self.name(recv_node["name"]) in updated:
-                        rhead, rtargs = self.spine(self.whnf(updated[self.name(recv_node["name"])].type))
-                        is_mutated = (
-                            (rhead == _constant("Span") and len(rtargs) == 1 and self.whnf(rtargs[0]) == _U8)
-                            or (mname == "Write" and rhead == _constant("TextBuilder") and len(rtargs) == 1)
-                        )
+                        receiver_type = updated[self.name(recv_node["name"])].type
                     elif recv_node["kind"] == "member":
-                        rhead, rtargs = self.spine(self.whnf(self.expression(recv_node, updated).type))
+                        receiver_type = self.expression(recv_node, updated).type
+                    is_mutated = False
+                    if receiver_type is not None:
+                        rhead, rtargs = self.spine(self.whnf(receiver_type))
                         is_mutated = (
                             (rhead == _constant("Span") and len(rtargs) == 1 and self.whnf(rtargs[0]) == _U8)
                             or (mname == "Write" and rhead == _constant("TextBuilder") and len(rtargs) == 1)
+                            or (mname == "Write" and rhead == _constant("Slots") and len(rtargs) == 2)
                         )
                     if is_mutated:
                         self._note_runtime_write(recv_node)

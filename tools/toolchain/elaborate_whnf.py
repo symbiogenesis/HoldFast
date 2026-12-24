@@ -904,6 +904,16 @@ class _WhnfMixin:
             return self.whnf(args[1]), args[2], args[3], False
         return None
 
+    def _span_slice_offset(self: _Elaborator, view: _Term) -> _Term | None:
+        """Find the nearest slice boundary as in [the store model](elaborate_types.py)."""
+        span = self.whnf(view)
+        while (step := self._unwrap_span_step(span, include_invalidate=True, include_writes=True)) is not None:
+            self.tick()
+            span, offset, _, _ = step
+            if offset is not None:
+                return self.whnf(offset)
+        return None
+
     def _span_root_and_const_offset(self: _Elaborator, elem: _Term, span_term: _Term) -> tuple[_Term, int] | None:
         self.tick()
         s = self.whnf(span_term)
@@ -945,6 +955,7 @@ class _WhnfMixin:
             return None
         cur_off = ro[1]
         curr = span_term
+        parents: list[tuple[_Term, int]] = []
         while True:
             self.tick()
             s = self.whnf(curr)
@@ -957,6 +968,9 @@ class _WhnfMixin:
                     curr = s_args[1]
                     continue
                 if sname == "Span_Slice" and len(s_args) == 4:
+                    if parents:
+                        curr, cur_off = parents.pop()
+                        continue
                     off_w = self.whnf(s_args[2])
                     if off_w.kind != "int":
                         return None
@@ -964,7 +978,14 @@ class _WhnfMixin:
                     curr = s_args[1]
                     continue
                 if sname == "Span_Restore" and len(s_args) == 3:
-                    return self._lookup_span_at_root_offset(elem, s_args[2], target_root, target_off, orig_span)
+                    offset = self._span_slice_offset(s_args[2])
+                    if offset is None or offset.kind != "int":
+                        return None
+                    # Resume the current parent at the slice boundary, bypassing the old snapshot.
+                    parents.append((s_args[1], cur_off))
+                    cur_off = _wrap_int(_INT_SPECS["usize"], cur_off + cast("int", offset.value))
+                    curr = s_args[2]
+                    continue
                 if sname == "Span_Write" and len(s_args) == 4:
                     inner, w_idx, val = s_args[1], s_args[2], s_args[3]
                     w_idx_w = self.whnf(w_idx)
@@ -1009,7 +1030,7 @@ class _WhnfMixin:
                         curr = dst_s
                         continue
                     return None
-            if s != orig_span and target_root != _constant("__concrete_addr__") and cur_off == 0:
+            if not parents and s != orig_span and target_root != _constant("__concrete_addr__") and cur_off == 0:
                 return _apps(_constant("Span_Read"), elem, s, _int_term(_INT_SPECS["usize"], target_off))
             return None
 
