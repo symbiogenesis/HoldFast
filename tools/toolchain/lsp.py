@@ -647,7 +647,8 @@ class Server:
                     self._semantic_token_results.pop(uri, None)
                     self.desynchronized.add(uri)
                     return [self._empty_diagnostic_notification(uri), *self._package_notifications()]
-            return []
+                case _:
+                    return []
 
 
 def serve(input_stream: BinaryIO, output_stream: BinaryIO,

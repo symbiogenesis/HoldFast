@@ -42,6 +42,8 @@ def _instruction(row: Record) -> str:
         case {"name": ("load" | "store") as name, "width": int(width)} if width in (1, 4, 8):
             chunk = {1: "Mint8unsigned", 4: "Mint32", 8: "Mint64"}[width]
             return f"{'Read' if name == 'load' else 'Write'} {chunk}"
+        case _:
+            pass
     raise ValueError(f"unmodeled packet operation {row['token']}")
 
 

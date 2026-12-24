@@ -112,6 +112,10 @@ def qualify(
                 match declaration:
                     case {"name": {"text": "ReuseAccumulator"}}:
                         folds.append(declaration)
+                    case _:
+                        pass
+        case _:
+            pass
     if len(folds) != 1:
         raise ValueError("expected one ReuseAccumulator declaration")
     base, step = _project(folds[0])

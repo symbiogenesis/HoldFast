@@ -91,7 +91,8 @@ def _project(root: Path, provider: Path, checked: packages.CheckedElaboration) -
                 ],
             }}}}:
                 return Window(int(start), int(width), _index(root, provider, checked, index))
-        raise ValueError("expected a read-only literal slice")
+            case _:
+                raise ValueError("expected a read-only literal slice")
 
     return window(statements[0], "FirstIndex"), window(statements[-2], "SecondIndex")
 

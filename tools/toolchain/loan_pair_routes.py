@@ -52,7 +52,8 @@ def _argument(arg: object) -> str:
         case {"label": None, "value": {"kind": "unary", "operator": {"text": "in"},
                                        "value": {"kind": "name", "name": {"text": str(name)}}}}:
             return name
-    raise ValueError("expected an unlabelled shared view argument")
+        case _:
+            raise ValueError("expected an unlabelled shared view argument")
 
 
 def _path(statements: list[object], owners: list[str], flags: dict[str, bool]) -> RouteCase:
@@ -84,7 +85,8 @@ def _path(statements: list[object], owners: list[str], flags: dict[str, bool]) -
                 names[dependent] = parent
             roots = owners.index(names[0]), owners.index(names[1])
             return RouteCase(tuple(flags.values()), (start, end), roots, dependent, int(tag))
-    raise ValueError("expected a pair of shared views and a literal outcome")
+        case _:
+            raise ValueError("expected a pair of shared views and a literal outcome")
 
 
 def project(outputs: Modules) -> Paths:
@@ -139,8 +141,12 @@ def read_sites(observer: packages.CheckedElaboration) -> dict[str, tuple[int, in
                           "value": {"kind": "member", "name": {"text": str(field)},
                                     "value": {"kind": "name", "name": {"text": "p"}}}}:
                         sites[field] = (start, end)
+                    case _:
+                        pass
             if tuple(sites) == HANDLES:
                 return sites
+        case _:
+            pass
     raise ValueError("expected one byte read per handle on the successful Sample path")
 
 

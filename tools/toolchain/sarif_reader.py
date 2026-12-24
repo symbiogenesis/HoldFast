@@ -14,10 +14,10 @@ from toolchain.hashing import file_sha256, read_bounded, sha256_bytes
 WHEEL_PINS = {
     "sarif_tools-3.0.5-py3-none-any.whl":
         "682d22559095ca4a210a401e21f0585fdb8015e826c0d160ab3cbadee326952f",
-    "jsonpath_ng-1.17.0-py3-none-any.whl":
-        "5a44c1d0a02d3f83228256a4a87fcab017f843bf3e0c091a5bb0054fa89431db",
-    "pyyaml-6.0.4-cp315-cp315-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl":
-        "872d2a592289061c1b987e335b3568a2616b474be02bd0608d8f551a385441cd",
+    "jsonpath_ng-1.18.0-py3-none-any.whl":
+        "9ac6c390bb4119d82504c047d430fb8785cb135458e5a1c2874a4246fa900f6a",
+    "pyyaml-6.0.5-cp315-cp315-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl":
+        "0f935902142c023cf270be95ea6ef994e733d066bfc6b9f1427060bf46776a53",
 }
 BUNDLED_PYTHON = {"ply": "3.11"}
 MAX_WHEEL_BYTES = 2_000_000

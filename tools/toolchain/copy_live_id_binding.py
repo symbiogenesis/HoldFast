@@ -30,7 +30,8 @@ def _name(node: Node) -> str:
     match node:
         case {"name": {"text": str(name)}}:
             return name
-    raise ValueError("expected a named operand in the live-ID reader")
+        case _:
+            raise ValueError("expected a named operand in the live-ID reader")
 
 
 def _list(value: object) -> list[Node]:
@@ -52,7 +53,8 @@ def _type(value: object) -> str:
             return "in " + _type(inner)
         case {"kind": "type", "name": {"text": str(name)}, "arguments": list(args)}:
             return name + ("<" + ",".join(map(_type, args)) + ">" if args else "")
-    raise ValueError("unsupported type in live-ID reader")
+        case _:
+            raise ValueError("unsupported type in live-ID reader")
 
 
 @dataclass(frozen=True, slots=True)
@@ -122,6 +124,8 @@ def _expr(raw: object, env: Env) -> Value:
                 return f"(nth (N.to_nat {off}) {span.bytes_name} 0)"
         case {"kind": "call", "callee": callee, "arguments": list(args)}:
             return _call(_node(callee), [_expr(arg, env) for arg in args], env)
+        case _:
+            pass
     raise ValueError(f"unsupported live-ID reader expression {node!r}")
 
 
@@ -171,7 +175,8 @@ def _block(stmts: list[Node], env: Env, *, loop: bool = False) -> str:
             yes_term = _block(branch, env, loop=loop)
             no_term = _block(tail, env, loop=loop)
             return f"(if {_scalar(_expr(test, env))} then {yes_term} else {no_term})"
-    raise ValueError(f"unsupported live-ID reader statement {st!r}")
+        case _:
+            raise ValueError(f"unsupported live-ID reader statement {st!r}")
 
 
 def _params(decl: Node) -> tuple[str, ...]:
@@ -193,7 +198,8 @@ def _condition(node: Json) -> str:
             return f"({_condition(a)}{op}{_condition(b)})"
         case {"kind": "nat", "value": str(number), "suffix": "usize"}:
             return str(_parse_numeric_magnitude(number))
-    raise ValueError("unsupported live-ID reader precondition")
+        case _:
+            raise ValueError("unsupported live-ID reader precondition")
 
 
 def _strict_operations(stmts: list[Node]) -> list[str]:

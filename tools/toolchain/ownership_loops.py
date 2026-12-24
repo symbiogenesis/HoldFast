@@ -30,14 +30,16 @@ def _name(node: Node) -> str:
     match node:
         case {"name": {"text": str(name)}}:
             return name
-    return ""
+        case _:
+            return ""
 
 
 def _operator(node: Node) -> str:
     match node:
         case {"operator": {"text": str(op)}}:
             return op
-    return ""
+        case _:
+            return ""
 
 
 def _is(node: Node, name: str) -> bool:

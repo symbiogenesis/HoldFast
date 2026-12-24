@@ -37,13 +37,13 @@ def _entry_protocol() -> None:
                "surface request used the pure native entry")
         ensure(result == {"schema": 2, "source_sha256": hashlib.sha256(source).hexdigest(), "ast": tree},
                "surface source binding or syntax changed")
-        for surface, schema, kind in ((False, 2, "surface_file"), (True, 1, "file"),
-                                      (True, True, "surface_file"), (True, 2, "file")):
+        for use_surface, schema, kind in ((False, 2, "surface_file"), (True, 1, "file"),
+                                          (True, True, "surface_file"), (True, 2, "file")):
             payload = {"schema": schema, "ast": {**tree, "kind": kind}}
             response = subprocess.CompletedProcess([], 0, json.dumps(payload).encode(), b"")
             with patch.object(parser.subprocess, "run", return_value=response):
                 with raises(ValueError, msg="cross-entry or boolean schema accepted") as raised:
-                    parser.parse_source(compiled, source, surface=surface)
+                    parser.parse_source(compiled, source, surface=use_surface)
                 ensure("schema" in str(raised.exception), "entry mismatch has no schema refusal")
 
 

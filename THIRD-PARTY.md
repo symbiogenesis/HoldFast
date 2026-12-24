@@ -24,10 +24,10 @@ uses pinned Pygments 2.21.0 to tokenize labeled code blocks. The selected
 The wheel is a locked build dependency. The published Pages output contains
 HoldFast's authored snippets with HTML spans and HoldFast's CSS.
 
-The site renderer and repository corpus reader use `markdown-it-py` 4.3.0
+The site renderer and repository corpus reader use `markdown-it-py` 4.4.0
 with `mdurl` 0.1.2 under MIT terms. The renderer emits HoldFast's Markdown as HTML and the
 corpus reader uses parser source maps for tracked checks. The libraries stay
-in the build environment. [markdown-it-py license](https://github.com/executablebooks/markdown-it-py/blob/v4.3.0/LICENSE)
+in the build environment. [markdown-it-py license](https://github.com/executablebooks/markdown-it-py/blob/v4.4.0/LICENSE)
 · [mdurl license](https://pypi.org/project/mdurl/0.1.2/#metadata)
 
 ## Offline JSON Schema validation
@@ -89,7 +89,7 @@ authored source. [Upstream linter](https://github.com/scip-code/scip/blob/1c2b6d
 The optional [pure batch SARIF qualification](docs/tooling/tooling-protocols.md#qualified-pure-batch-sarif)
 uses the external `sarif-tools` 3.0.5 importer. Its wheel license specifies MIT,
 copyright Microsoft Corporation. Qualification imports its reader API with
-`jsonpath-ng` 1.17.0 (Apache-2.0) and PyYAML 6.0.4 (MIT, copyright
+`jsonpath-ng` 1.18.0 (Apache-2.0) and PyYAML 6.0.5 (MIT, copyright
 2017–2021 Ingy döt Net and 2006–2016 Kirill Simonov).
 The `jsonpath-ng` wheel includes PLY 3.11. Its `lex.py` and `yacc.py`
 carry the three-clause BSD license, copyright 2001–2018 David M. Beazley
@@ -98,13 +98,13 @@ The isolated process reads the pinned wheel ZIPs directly. The PyYAML
 wheel's native extension and the reader's report-export dependencies are
 outside the exercised pure-Python closure.
 
-[Reader license](https://github.com/microsoft/sarif-tools/blob/v3.0.5/LICENSE) · [jsonpath-ng release](https://pypi.org/project/jsonpath-ng/1.17.0/) · [PyYAML release](https://pypi.org/project/PyYAML/6.0.4/)
+[Reader license](https://github.com/microsoft/sarif-tools/blob/v3.0.5/LICENSE) · [jsonpath-ng release](https://pypi.org/project/jsonpath-ng/1.18.0/) · [PyYAML release](https://pypi.org/project/PyYAML/6.0.5/)
 
 | External wheel | SHA-256 |
 | --- | --- |
 | `sarif_tools-3.0.5-py3-none-any.whl` | `682d22559095ca4a210a401e21f0585fdb8015e826c0d160ab3cbadee326952f` |
-| `jsonpath_ng-1.17.0-py3-none-any.whl` | `5a44c1d0a02d3f83228256a4a87fcab017f843bf3e0c091a5bb0054fa89431db` |
-| `pyyaml-6.0.4-cp315-cp315-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl` | `872d2a592289061c1b987e335b3568a2616b474be02bd0608d8f551a385441cd` |
+| `jsonpath_ng-1.18.0-py3-none-any.whl` | `9ac6c390bb4119d82504c047d430fb8785cb135458e5a1c2874a4246fa900f6a` |
+| `pyyaml-6.0.5-cp315-cp315-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl` | `0f935902142c023cf270be95ea6ef994e733d066bfc6b9f1427060bf46776a53` |
 
 The schema input is the official
 [OASIS SARIF 2.1.0 schema](https://docs.oasis-open.org/sarif/sarif/v2.1.0/os/schemas/sarif-schema-2.1.0.json),
@@ -361,7 +361,7 @@ Exports are limited to JSON receipts.
 ### Generated development tests
 
 The [generated-test runner](tools/toolchain/generated_tests.py) pins Hypothesis
-6.170.36 (MPL-2.0) and its dependency `sortedcontainers` 2.4.0 (Apache-2.0,
+6.177.1 (MPL-2.0) and its dependency `sortedcontainers` 2.4.0 (Apache-2.0,
 copyright 2014–2019 Grant Jenks). The Hypothesis source archive includes
 `vendor/pretty.py` with Armin Ronacher's BSD notice, a public-domain leap-second
 table, and the IANA root-zone table. The wheels contain a native extension

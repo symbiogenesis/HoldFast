@@ -406,18 +406,18 @@ def _batch_worker_parity() -> None:
             variant = parser.Build(output, launcher, compiled.receipt)
             with raises(ValueError, msg="parser accepted a shell trampoline with runtime search"):
                 parser.interpreter_digest(variant)
-        for source, surface, layout in samples:
-            batched = parser.parse_source(compiled, source, surface=surface, layout=layout)
+        for source, use_surface, layout in samples:
+            batched = parser.parse_source(compiled, source, surface=use_surface, layout=layout)
             args = [str(compiled.executable)]
             if layout:
                 args.append("--surface-layout")
-            elif surface:
+            elif use_surface:
                 args.append("--surface")
             done = subprocess.run(args, input=source, capture_output=True, timeout=parser.PARSE_TIMEOUT, check=False)
             oneshot = parser.decode_response(
-                source, done.returncode, done.stdout, done.stderr, surface=surface or layout, layout=layout,
+                source, done.returncode, done.stdout, done.stderr, surface=use_surface or layout, layout=layout,
             )
-            ensure(batched == oneshot, f"batch worker diverged from single-shot parser for mode ({surface}, {layout})")
+            ensure(batched == oneshot, f"batch worker diverged from single-shot parser for mode ({use_surface}, {layout})")
         for bad, kind in (
             (b"module M; public Nat F() => ;", "syntax"),
             (b"// bad \xff\nmodule M;", "encoding"),
