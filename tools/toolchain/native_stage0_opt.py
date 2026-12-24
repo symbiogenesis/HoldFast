@@ -357,7 +357,9 @@ def _live_observations(module: Mapping[str, object]) -> list[tuple[str, str, str
     def condition(expr: object) -> bool | None:
         if not isinstance(expr, dict):
             return None
-        if expr.get("op") in {"scalar_binary", "scalar_unary"}:
+        if expr.get("op") in {"scalar_binary", "scalar_unary"} and not any(
+            child["op"] == "var" for child in native_stage0_ir._collect_ir_nodes(expr)
+        ):
             expr = _optimize_node(expr, dict.fromkeys(PASS_NAMES, 0))
         value = _parse_int_const(expr)
         return bool(value) if value is not None else _parse_bool_const(expr)
@@ -365,7 +367,7 @@ def _live_observations(module: Mapping[str, object]) -> list[tuple[str, str, str
     def visit(node: object) -> bool:
         if not isinstance(node, dict):
             return False
-        op = node.get("op")
+        op = str(node.get("op"))
         if op == "seq":
             return any(visit(child) for child in cast("list[object]", node["stmts"]))
         if op == "branch" and (guard := condition(node.get("cond"))) is not None:
@@ -373,7 +375,7 @@ def _live_observations(module: Mapping[str, object]) -> list[tuple[str, str, str
         if op == "loop_bounded" and (node.get("bound") == 0 or condition(node.get("cond")) is False):
             return False
         if op in {"var", "cap_narrow", "mem_read", "mem_write", "loan_acquire", "loan_restore", "fail_exit"}:
-            observations.append((str(op), str(node.get("site_id", "")), str(node.get("name", node.get("loan", "")))))
+            observations.append((op, str(node.get("site_id", "")), str(node.get("name", node.get("loan", "")))))
         for key in native_stage0_ir._CHILD_KEYS:
             visit(node.get(key))
         for key in native_stage0_ir._CHILD_LIST_KEYS:

@@ -1237,7 +1237,8 @@ def verify_branch_loan_restoration(ir_doc: Mapping[str, object]) -> None:
                     "match arm fails to restore borrowed capability loans",
                 )
         frame = cast("dict[str, object]", function["frame"])
-        if _loan_flow(frame, frozenset()):
+        outstanding = _loan_flow(frame, frozenset())
+        if outstanding is not None and outstanding:
             raise Stage0IRRefusalError(
                 "missing_error_exit_restoration_refused", str(frame.get("site_id")), "function leaves active loans",
             )
