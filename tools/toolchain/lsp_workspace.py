@@ -80,14 +80,14 @@ def lookup(workspace: Path, lock: Path, method: str, snapshot: SourceSnapshot, p
     if path is None or workspace not in path.parents:
         return False
     request: dict[str, object] = {"uri": snapshot.uri, "method": method, "include_declaration": include_declaration,
-                                  "offset": None if position is None else snapshot.position_byte_offset(*position)}
+                                  "offset": None if position is None else snapshot.lsp_position_to_byte(*position)}
     if method in RENAME_METHODS:
         request["versions"] = {uri: document.version for uri, document in documents.items()}
         request["new_name"] = new_name
     if method == lsp_actions.METHOD:
         request["version"] = snapshot.version
     if method in ("textDocument/hover", lsp_actions.METHOD) and position is not None:
-        offset = snapshot.position_byte_offset(*position)
+        offset = snapshot.lsp_position_to_byte(*position)
         for match in re.finditer(rb"\?[A-Za-z_][A-Za-z_0-9]*", snapshot.source):
             if match.start() <= offset < match.end():
                 request["proof"] = {"source": snapshot.text, "offset": match.start()}
@@ -288,8 +288,8 @@ def _locations(snapshot: _NavigationSnapshot, sites: Sequence[tuple[Site, str]])
         if site.module not in documents:
             documents[site.module] = SourceSnapshot(snapshot.paths[site.module].as_uri(), 0, source.decode("utf-8"), 1)
         document = documents[site.module]
-        locations.append({"uri": document.uri, "range": {"start": document.byte_position(start),
-                                                         "end": document.byte_position(end)}})
+        locations.append({"uri": document.uri, "range": {"start": document.byte_to_lsp_position(start),
+                                                         "end": document.byte_to_lsp_position(end)}})
     return locations
 
 
@@ -347,7 +347,7 @@ def _recover_call(snapshot: _NavigationSnapshot, module: str, offset: int, diges
         name = snapshot.declarations[target].name
         if source[use.start:use.end] != name.encode("utf-8"):
             raise InspectionError("Completion differs from the resolved imported name")
-        span = {"start": document.byte_position(use.start), "end": document.byte_position(offset)}
+        span = {"start": document.byte_to_lsp_position(use.start), "end": document.byte_to_lsp_position(offset)}
         return _Repair(f"Restore {name} from locked source", name, 3,
                        f"{snapshot.signatures[target].label}\nModule {target.module}", {"range": span, "newText": name})
     for call in sorted(calls, key=lambda item: item.end - item.start):
@@ -356,7 +356,7 @@ def _recover_call(snapshot: _NavigationSnapshot, module: str, offset: int, diges
             continue
         if (offset in (call.start - 1, *call.commas, call.end)
                 and sha256_bytes(source[:offset] + source[offset + 1:]) == digest):
-            point = document.byte_position(offset)
+            point = document.byte_to_lsp_position(offset)
             token = source[offset:offset + 1].decode("ascii")
             name = snapshot.declarations[target].name
             edit = {"range": {"start": point, "end": point}, "newText": token}
@@ -365,7 +365,7 @@ def _recover_call(snapshot: _NavigationSnapshot, module: str, offset: int, diges
         for index, arg in enumerate(call.arguments, 1):
             if not arg.start <= offset < arg.end or sha256_bytes(source[:offset] + source[arg.end:]) != digest:
                 continue
-            point = document.byte_position(offset)
+            point = document.byte_to_lsp_position(offset)
             expression = source[arg.start:arg.end].decode("utf-8")
             name = snapshot.declarations[target].name
             edit = {"range": {"start": point, "end": point}, "newText": source[offset:arg.end].decode("utf-8")}
@@ -478,7 +478,7 @@ def _proof_result(snapshot: _NavigationSnapshot, request: dict[str, object], ins
         return {**result, "module": module, "lockHash": sha256_bytes(snapshot.lock_bytes)}
     start = cast("int", result["offset"])
     end = start + len(cast("str", result["hole"]))
-    span = {"start": document.byte_position(start), "end": document.byte_position(end)}
+    span = {"start": document.byte_to_lsp_position(start), "end": document.byte_to_lsp_position(end)}
     if request["method"] == lsp_actions.METHOD:
         return _quickfix(request, "Restore proof from locked source", {"range": span, "newText": original})
     detail = f"Named proof hole {result['hole']} (unresolved)\nExpected {result['expected']}\n{result['context']}"

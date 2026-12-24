@@ -85,12 +85,12 @@ class SourceIndex:
             raise ValueError("producer diagnostic outside source")
         return self._starts[line - 1] + self._columns[line - 1].utf8[column - 1]
 
-    def utf16_position(self, offset: int) -> tuple[int, int]:
+    def byte_to_utf16_position(self, offset: int) -> tuple[int, int]:
         """Convert a byte boundary to a zero-based line and UTF-16 character."""
         line, column = self.line_col(offset)
         return line - 1, self._columns[line - 1].utf16[column - 1]
 
-    def utf16_offset(self, line: int, character: int, *, clamp: bool = False) -> int:
+    def utf16_position_to_byte(self, line: int, character: int, *, clamp: bool = False) -> int:
         """Convert a zero-based UTF-16 position, optionally clamping past line end."""
         if (type(line) is not int or not 0 <= line < len(self._starts)
                 or type(character) is not int or character < 0):
@@ -138,18 +138,18 @@ class SourceSnapshot:
     def index(self) -> SourceIndex:
         return SourceIndex(self.source)
 
-    def byte_position(self, offset: int) -> dict[str, int]:
+    def byte_to_lsp_position(self, offset: int) -> dict[str, int]:
         """Convert a UTF-8 boundary to LSP UTF-16, never an interior byte/CRLF."""
-        line, character = self.index.utf16_position(offset)
+        line, character = self.index.byte_to_utf16_position(offset)
         return {"line": line, "character": character}
 
-    def position_byte_offset(self, line: int, character: int) -> int:
+    def lsp_position_to_byte(self, line: int, character: int) -> int:
         """Convert an LSP UTF-16 position to UTF-8, clamping past line end."""
         if any(type(value) is not int or not 0 <= value < 2 ** 31
                for value in (line, character)):
             raise ValueError("source position requires unsigned 31-bit coordinates")
-        return self.index.utf16_offset(line, character, clamp=True)
+        return self.index.utf16_position_to_byte(line, character, clamp=True)
 
     def diagnostic_position(self, line: int, column: int) -> dict[str, int]:
         """Convert a one-based compiler site in code points to an LSP UTF-16 position."""
-        return self.byte_position(self.index.byte_offset(line, column))
+        return self.byte_to_lsp_position(self.index.byte_offset(line, column))

@@ -85,7 +85,7 @@ def _project(source: bytes) -> tuple[pure.Translation, int, tuple[_Row, ...]]:
         if (function.result != "Nat" or len(function.parameters) != len(arguments)
                 or any(kind != "Nat" for _, kind in function.parameters)):
             raise ValueError(f"{name} must take {len(arguments)} Nat arguments and return Nat")
-        bindings = {param.text: pure._Static("Nat", arg)
+        bindings = {param.text: pure._StaticValue("Nat", arg)
                     for (param, _), arg in zip(function.parameters, arguments, strict=True)}
         return compiler._evaluate_block(function.body, bindings, 0).value
 

@@ -1834,22 +1834,25 @@ class _PatternsMixin:
 
         def merge_statement_refs(
             cond: _Term,
-            yes_refs: dict[str, _Binding],
-            no_refs: dict[str, _Binding],
-            yes_guard: tuple[_Binding, ...],
-            no_guard: tuple[_Binding, ...],
+            then_refs: dict[str, _Binding],
+            else_refs: dict[str, _Binding],
+            then_guard: tuple[_Binding, ...],
+            else_guard: tuple[_Binding, ...],
         ) -> None:
             merged_refs = dict(environment)
-            for rk in set(yes_refs) & set(no_refs):
-                yb = yes_refs[rk]
-                nb = no_refs[rk]
-                if yb.term != nb.term:
-                    merged_refs[rk] = _Binding(
-                        self.whnf(self._branch_value(yb.type, cond, yb.term, nb.term, yes_guard, no_guard)),
-                        yb.type,
+            for ref_name in set(then_refs) & set(else_refs):
+                then_binding = then_refs[ref_name]
+                else_binding = else_refs[ref_name]
+                if then_binding.term != else_binding.term:
+                    merged_refs[ref_name] = _Binding(
+                        self.whnf(self._branch_value(
+                            then_binding.type, cond,
+                            then_binding.term, else_binding.term, then_guard, else_guard,
+                        )),
+                        then_binding.type,
                     )
                 else:
-                    merged_refs[rk] = yb
+                    merged_refs[ref_name] = then_binding
             self.final_ref_bindings = merged_refs
 
         def current_result_type(columns: list[tuple[_Term, _Term, _Term]], pat_term: _Term) -> _Term:
@@ -2010,13 +2013,13 @@ class _PatternsMixin:
                             self.last_call_updates = saved_updates
                         if not synthetic:
                             lint_branch(self, guard_node, guard_term, arm_env)
-                        yes_guard = self._branch_guard(guard_term, True)
-                        no_guard = self._branch_guard(guard_term, False)
+                        then_guard = self._branch_guard(guard_term, True)
+                        else_guard = self._branch_guard(guard_term, False)
                         neg_guard = self._negate_bool_term(guard_term)
                         self.active_facts.append(guard_term)
                         try:
-                            yes_term = evaluate_arm(yes_guard)
-                            yes_refs = dict(self.final_ref_bindings)
+                            then_term = evaluate_arm(then_guard)
+                            then_refs = dict(self.final_ref_bindings)
                         finally:
                             self.active_facts.pop()
                     finally:
@@ -2027,19 +2030,21 @@ class _PatternsMixin:
                         self.mutable_locals = saved_mutable
                     self.active_facts.append(neg_guard)
                     try:
-                        no_term = compile_matrix(columns, active_rows[1:], pattern_term, (*branch_facts, *no_guard))
-                        no_refs = dict(self.final_ref_bindings)
+                        else_term = compile_matrix(
+                            columns, active_rows[1:], pattern_term, (*branch_facts, *else_guard),
+                        )
+                        else_refs = dict(self.final_ref_bindings)
                     finally:
                         self.active_facts.pop()
                     if not expression_arms:
-                        merge_statement_refs(guard_term, yes_refs, no_refs, yes_guard, no_guard)
+                        merge_statement_refs(guard_term, then_refs, else_refs, then_guard, else_guard)
                     return self._branch_value(
                         current_result_type(columns, pattern_term),
                         guard_term,
-                        yes_term,
-                        no_term,
-                        yes_guard,
-                        no_guard,
+                        then_term,
+                        else_term,
+                        then_guard,
+                        else_guard,
                     )
                 try:
                     return evaluate_arm(())
@@ -2070,37 +2075,37 @@ class _PatternsMixin:
                     self.last_call_updates = saved_updates
                 eq_cond = self._structural_eq_bool(col_type, col_scrutinee, target_term, pin_node)
                 ne_cond = self._negate_bool_term(eq_cond)
-                yes_guard = self._branch_guard(eq_cond, True)
-                no_guard = self._branch_guard(eq_cond, False)
+                then_guard = self._branch_guard(eq_cond, True)
+                else_guard = self._branch_guard(eq_cond, False)
                 matched_first = _PatternRow(
                     (*first.patterns[:index], _Pattern("wild", pin_node, names=first.patterns[index].names), *first.patterns[index + 1:]),
                     first.bindings,
                     first.arm,
                     first.arm_index,
                 )
-                yes_rows = [matched_first, *active_rows[1:]]
-                no_rows = list(active_rows[1:])
+                then_rows = [matched_first, *active_rows[1:]]
+                else_rows = list(active_rows[1:])
                 self.active_facts.append(eq_cond)
                 try:
-                    yes_branch = compile_matrix(columns, yes_rows, pattern_term, (*branch_facts, *yes_guard))
-                    yes_refs = dict(self.final_ref_bindings)
+                    then_branch = compile_matrix(columns, then_rows, pattern_term, (*branch_facts, *then_guard))
+                    then_refs = dict(self.final_ref_bindings)
                 finally:
                     self.active_facts.pop()
                 self.active_facts.append(ne_cond)
                 try:
-                    no_branch = compile_matrix(columns, no_rows, pattern_term, (*branch_facts, *no_guard))
-                    no_refs = dict(self.final_ref_bindings)
+                    else_branch = compile_matrix(columns, else_rows, pattern_term, (*branch_facts, *else_guard))
+                    else_refs = dict(self.final_ref_bindings)
                 finally:
                     self.active_facts.pop()
                 if not expression_arms:
-                    merge_statement_refs(eq_cond, yes_refs, no_refs, yes_guard, no_guard)
+                    merge_statement_refs(eq_cond, then_refs, else_refs, then_guard, else_guard)
                 return self._branch_value(
                     current_result_type(columns, pattern_term),
                     eq_cond,
-                    yes_branch,
-                    no_branch,
-                    yes_guard,
-                    no_guard,
+                    then_branch,
+                    else_branch,
+                    then_guard,
+                    else_guard,
                 )
 
             def split_literal_column(
@@ -2109,8 +2114,8 @@ class _PatternsMixin:
                 ne_cond: _Term,
                 matches_literal: Callable[[_Pattern], bool],
             ) -> _Term:
-                yes_rows: list[_PatternRow] = []
-                no_rows: list[_PatternRow] = []
+                then_rows: list[_PatternRow] = []
+                else_rows: list[_PatternRow] = []
                 for row in active_rows:
                     pat = row.patterns[index]
                     updated_bindings = tuple(
@@ -2125,7 +2130,7 @@ class _PatternsMixin:
                     )
                     if pat.kind == "wild":
                         extra = tuple((name, _Binding(lit_term, col_type)) for name in pat.names)
-                        yes_rows.append(
+                        then_rows.append(
                             _PatternRow(
                                 row.patterns[:index] + row.patterns[index + 1:],
                                 updated_bindings + extra,
@@ -2133,10 +2138,10 @@ class _PatternsMixin:
                                 row.arm_index,
                             )
                         )
-                        no_rows.append(row)
+                        else_rows.append(row)
                     elif matches_literal(pat):
                         extra = tuple((name, _Binding(lit_term, col_type)) for name in pat.names)
-                        yes_rows.append(
+                        then_rows.append(
                             _PatternRow(
                                 row.patterns[:index] + row.patterns[index + 1:],
                                 (*updated_bindings, *extra),
@@ -2145,12 +2150,12 @@ class _PatternsMixin:
                             )
                         )
                     else:
-                        no_rows.append(row)
+                        else_rows.append(row)
                 self.active_facts.append(eq_cond)
                 try:
-                    yes_branch = compile_matrix(
+                    then_branch = compile_matrix(
                         subst_cols(without_index, col_var_id, lit_term),
-                        yes_rows,
+                        then_rows,
                         self.substitute(pattern_term, col_var_id, lit_term),
                         branch_facts,
                     )
@@ -2158,11 +2163,11 @@ class _PatternsMixin:
                     self.active_facts.pop()
                 self.active_facts.append(ne_cond)
                 try:
-                    no_branch = compile_matrix(columns, no_rows, pattern_term, branch_facts)
+                    else_branch = compile_matrix(columns, else_rows, pattern_term, branch_facts)
                 finally:
                     self.active_facts.pop()
                 ret_ty = column_result_type()
-                return _term("if", ret_ty, eq_cond, yes_branch, no_branch)
+                return _term("if", ret_ty, eq_cond, then_branch, else_branch)
 
             if first is not None and first.patterns[index].kind == "string":
                 target_str = cast("str", first.patterns[index].value)
@@ -2203,32 +2208,32 @@ class _PatternsMixin:
                 false_term = _term("bool", value=0)
                 self.active_facts.append(col_scrutinee)
                 try:
-                    yes = compile_matrix(
+                    true_branch = compile_matrix(
                         subst_cols(without_index, col_var_id, true_term),
                         specialize_rows(active_rows, index, "bool", true_term, col_var_id, _BOOL, 0, bool_value=True),
                         self.substitute(pattern_term, col_var_id, true_term),
                         branch_facts,
                     )
-                    yes_refs = dict(self.final_ref_bindings)
+                    then_refs = dict(self.final_ref_bindings)
                 finally:
                     self.active_facts.pop()
                 self.active_facts.append(_app(_constant("!"), col_scrutinee))
                 try:
-                    no = compile_matrix(
+                    false_branch = compile_matrix(
                         subst_cols(without_index, col_var_id, false_term),
                         specialize_rows(active_rows, index, "bool", false_term, col_var_id, _BOOL, 0, bool_value=False),
                         self.substitute(pattern_term, col_var_id, false_term),
                         branch_facts,
                     )
-                    no_refs = dict(self.final_ref_bindings)
+                    else_refs = dict(self.final_ref_bindings)
                 finally:
                     self.active_facts.pop()
                 if not expression_arms:
-                    merge_statement_refs(col_scrutinee, yes_refs, no_refs, (), ())
+                    merge_statement_refs(col_scrutinee, then_refs, else_refs, (), ())
                 if motive_body is None:
-                    return _term("if", cast("_Term", inferred_result), col_scrutinee, yes, no)
+                    return _term("if", cast("_Term", inferred_result), col_scrutinee, true_branch, false_branch)
                 motive_lam = _term("lam", _BOOL, self.substitute(motive_body, root_var_id, pattern_term), value=col_var_id)
-                return _term("bool_match", motive_lam, col_scrutinee, yes, no)
+                return _term("bool_match", motive_lam, col_scrutinee, true_branch, false_branch)
 
             col_int_spec = self._int_spec(col_type)
             if first is not None and col_int_spec is not None:

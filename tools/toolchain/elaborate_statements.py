@@ -176,24 +176,24 @@ class _StatementsMixin:
                 and name not in self.local_borrows and name not in self.indexed_local_borrows)
 
     def _branch_value(
-        self: _Elaborator, value_type: _Term, condition: _Term, yes: _Term, no: _Term,
-        yes_guard: tuple[_Binding, ...], no_guard: tuple[_Binding, ...],
+        self: _Elaborator, value_type: _Term, condition: _Term, then_branch: _Term, else_branch: _Term,
+        then_guard: tuple[_Binding, ...], else_guard: tuple[_Binding, ...],
     ) -> _Term:
-        if yes_guard and no_guard:
-            positive, negative = yes_guard[0], no_guard[0]
-            yes_id, no_id = cast("int", positive.term.value), cast("int", negative.term.value)
-            if yes_id in self.free(yes) or no_id in self.free(no):
+        if then_guard and else_guard:
+            positive, negative = then_guard[0], else_guard[0]
+            then_guard_id, else_guard_id = cast("int", positive.term.value), cast("int", negative.term.value)
+            if then_guard_id in self.free(then_branch) or else_guard_id in self.free(else_branch):
                 # Dependent elimination supplies the equality for the selected arm.
                 bit = self.fresh(_BOOL)
                 premise = _apps(_constant("Eq"), _BOOL, condition, bit)
                 motive = _term("lam", _BOOL, self.pi(premise, value_type), value=bit.value)
                 match = _term(
                     "bool_match", motive, condition,
-                    _term("lam", positive.type, yes, value=yes_id),
-                    _term("lam", negative.type, no, value=no_id),
+                    _term("lam", positive.type, then_branch, value=then_guard_id),
+                    _term("lam", negative.type, else_branch, value=else_guard_id),
                 )
                 return _app(match, _apps(_constant("Refl"), _BOOL, condition))
-        return _term("if", value_type, condition, yes, no)
+        return _term("if", value_type, condition, then_branch, else_branch)
 
     @staticmethod
     def _unwrap_group(node: Node) -> Node:
@@ -262,12 +262,14 @@ class _StatementsMixin:
         return {name: binding for name, binding in environment.items() if name in visible}
 
     def _guard_conditional(
-        self: _Elaborator, site: Node, operands: list[Node], yes: Node, no: Node,
+        self: _Elaborator, site: Node, operands: list[Node], then_branch: Node, else_branch: Node,
         environment: dict[str, _Binding],
     ) -> Node:
         # A failed test evaluates the fallback in the scope from before the guard.
-        fallback: Node = {"kind": "guard_scope", "span": no["span"], "locals": tuple(environment), "value": no}
-        result = yes
+        fallback: Node = {
+            "kind": "guard_scope", "span": else_branch["span"], "locals": tuple(environment), "value": else_branch,
+        }
+        result = then_branch
         for operand in reversed(operands):
             result = {"kind": "if_expression", "span": site["span"], "condition": operand, "then": result, "else": fallback}
         return result
@@ -789,9 +791,10 @@ class _StatementsMixin:
         self.uninitialized_out_params = branch_uninit[0] | branch_uninit[1]
         self.final_ref_bindings = dict(branch_env)
         for name in branch_refs[0].keys() & branch_refs[1].keys():
-            yes, no = branch_refs[0][name], branch_refs[1][name]
-            self.final_ref_bindings[name] = (yes if yes.term == no.term else _Binding(
-                self.whnf(_term("if", yes.type, condition, yes.term, no.term)), yes.type
+            then_binding, else_binding = branch_refs[0][name], branch_refs[1][name]
+            self.final_ref_bindings[name] = (then_binding if then_binding.term == else_binding.term else _Binding(
+                self.whnf(_term("if", then_binding.type, condition, then_binding.term, else_binding.term)),
+                then_binding.type
             ))
         return _term("if", target_return_type, condition, *branches)
 
@@ -1700,14 +1703,14 @@ class _StatementsMixin:
 
     def _join_operand_updates(
         self: _Elaborator, environment: dict[str, _Binding], site: Node, condition: _Term,
-        yes: list[tuple[Node, _Binding, _Term | None]],
-        no: list[tuple[Node, _Binding, _Term | None]],
+        then_updates: list[tuple[Node, _Binding, _Term | None]],
+        else_updates: list[tuple[Node, _Binding, _Term | None]],
     ) -> None:
         """A skipped branch retains the value from just after the condition."""
-        if not yes and not no:
+        if not then_updates and not else_updates:
             return
         targets: dict[str, Node] = {}
-        for target, _, _ in (*yes, *no):
+        for target, _, _ in (*then_updates, *else_updates):
             name, root = self._operand_root(target)
             if name not in environment:
                 raise self.fail("unsupported", "conditional write needs a named outer place", target)
@@ -1715,11 +1718,11 @@ class _StatementsMixin:
                 raise self.fail("type", f"conditional write can leave 'out' parameter '{name}' uninitialized", target)
             targets[name] = root
         with self._operand_environment(environment, site) as current:
-            taken, skipped = dict(current), dict(current)
-            self._apply_call_updates(taken, site, yes)
-            self._apply_call_updates(skipped, site, no)
+            then_env, else_env = dict(current), dict(current)
+            self._apply_call_updates(then_env, site, then_updates)
+            self._apply_call_updates(else_env, site, else_updates)
             for name, root in targets.items():
-                left, right = taken[name], skipped[name]
+                left, right = then_env[name], else_env[name]
                 self.unify(left.type, right.type)
                 term = self._branch_value(left.type, condition, left.term, right.term, (), ())
                 self.last_call_updates.append((root, _Binding(term, left.type), None))
@@ -2779,12 +2782,12 @@ class _StatementsMixin:
                     saved_indexed: dict[str, _IndexedLocalBorrow] = dict(self.indexed_local_borrows)
                     saved_peer_len = len(self.indexed_borrow_peers)
                     stable_alias = self._stable_guard_alias(cond_raw, extended)
-                    yes_guard = self._branch_guard(condition, True, stable_alias=stable_alias)
-                    no_guard = self._branch_guard(condition, False, stable_alias=stable_alias)
+                    then_guard = self._branch_guard(condition, True, stable_alias=stable_alias)
+                    else_guard = self._branch_guard(condition, False, stable_alias=stable_alias)
                     self.active_facts.append(condition)
                     try:
                         then_env, then_ctrl = self._elaborate_non_returning_block(
-                            then_block, dict(extended), (*facts, *statement_facts, *yes_guard)
+                            then_block, dict(extended), (*facts, *statement_facts, *then_guard)
                         )
                         then_uninit = set(self.uninitialized_out_params)
                         then_indexed: dict[str, _IndexedLocalBorrow] = dict(self.indexed_local_borrows)
@@ -2798,7 +2801,7 @@ class _StatementsMixin:
                         self.active_facts.append(_app(_constant("!"), condition))
                         try:
                             else_env, else_ctrl = self._elaborate_non_returning_block(
-                                else_block, dict(extended), (*facts, *statement_facts, *no_guard),
+                                else_block, dict(extended), (*facts, *statement_facts, *else_guard),
                                 lending_exit=tail_exit,
                             )
                             else_uninit = set(self.uninitialized_out_params)
@@ -2817,23 +2820,23 @@ class _StatementsMixin:
                         *(else_peers if else_ctrl is None else []),
                     ]
                     restored_indexed: dict[str, _IndexedLocalBorrow] = {}
-                    for bk, orig_info in saved_indexed.items():
-                        if bk not in extended:
+                    for borrow_name, original_info in saved_indexed.items():
+                        if borrow_name not in extended:
                             continue
-                        t_info = then_indexed.get(bk, orig_info)
-                        e_info = else_indexed.get(bk, orig_info)
-                        if t_info.owner_term != e_info.owner_term and orig_info.owner in extended:
+                        then_info = then_indexed.get(borrow_name, original_info)
+                        else_info = else_indexed.get(borrow_name, original_info)
+                        if then_info.owner_term != else_info.owner_term and original_info.owner in extended:
                             joined_owner = self.whnf(self._branch_value(
-                                extended[orig_info.owner].type,
+                                extended[original_info.owner].type,
                                 condition,
-                                self.whnf(t_info.owner_term),
-                                self.whnf(e_info.owner_term),
-                                yes_guard,
-                                no_guard,
+                                self.whnf(then_info.owner_term),
+                                self.whnf(else_info.owner_term),
+                                then_guard,
+                                else_guard,
                             ))
-                            restored_indexed[bk] = replace(orig_info, owner_term=joined_owner)
+                            restored_indexed[borrow_name] = replace(original_info, owner_term=joined_owner)
                         else:
-                            restored_indexed[bk] = orig_info
+                            restored_indexed[borrow_name] = original_info
                     self.indexed_local_borrows = restored_indexed
                     ends_iteration = {then_ctrl, else_ctrl} == {"break", "continue"}
                     if then_ctrl != else_ctrl:
@@ -2843,22 +2846,24 @@ class _StatementsMixin:
                         if tail_exit is not None and tail_exit.stop is not None:
                             then_stop = _term("bool", value=int(then_ctrl == "break"))
                             lending_exit.stop = self._branch_value(
-                                _BOOL, condition, then_stop, tail_exit.stop, yes_guard, no_guard,
+                                _BOOL, condition, then_stop, tail_exit.stop, then_guard, else_guard,
                             )
                         elif then_ctrl == "break":
                             lending_exit.stop = condition
                         elif else_ctrl == "break":
                             lending_exit.stop = self._negate_bool_term(condition)
                     self.uninitialized_out_params = then_uninit | else_uninit
-                    for k, orig_b in list(extended.items()):
-                        tb = then_env.get(k, orig_b)
-                        eb = else_env.get(k, orig_b)
-                        if tb.term != eb.term:
-                            extended[k] = _Binding(
+                    for name, original in list(extended.items()):
+                        then_binding = then_env.get(name, original)
+                        else_binding = else_env.get(name, original)
+                        if then_binding.term != else_binding.term:
+                            extended[name] = _Binding(
                                 self.whnf(self._branch_value(
-                                    orig_b.type, condition, self.whnf(tb.term), self.whnf(eb.term), yes_guard, no_guard,
+                                    original.type, condition,
+                                    self.whnf(then_binding.term), self.whnf(else_binding.term),
+                                    then_guard, else_guard,
                                 )),
-                                orig_b.type,
+                                original.type,
                             )
                     if then_ctrl is not None and then_ctrl == else_ctrl:
                         return extended, then_ctrl
@@ -4603,15 +4608,15 @@ class _StatementsMixin:
                     saved_indexed = dict(self.indexed_local_borrows)
                     saved_peer_len = len(self.indexed_borrow_peers)
                     stable_alias = self._stable_guard_alias(cond_raw, extended)
-                    yes_guard = self._branch_guard(condition, True, stable_alias=stable_alias)
-                    no_guard = self._branch_guard(condition, False, stable_alias=stable_alias)
+                    then_guard = self._branch_guard(condition, True, stable_alias=stable_alias)
+                    else_guard = self._branch_guard(condition, False, stable_alias=stable_alias)
                     self.active_facts.append(condition)
                     try:
-                        yes = self.branch(
-                            self.node(cur_stmt["then"]), extended, expected, facts=(*combined_facts, *yes_guard),
+                        then_branch = self.branch(
+                            self.node(cur_stmt["then"]), extended, expected, facts=(*combined_facts, *then_guard),
                         )
-                        yes_refs = dict(self.final_ref_bindings)
-                        yes_uninit = set(self.uninitialized_out_params)
+                        then_refs = dict(self.final_ref_bindings)
+                        then_uninit = set(self.uninitialized_out_params)
                     finally:
                         self.active_facts.pop()
                     self.uninitialized_out_params = set(saved_uninit)
@@ -4619,31 +4624,39 @@ class _StatementsMixin:
                     del self.indexed_borrow_peers[saved_peer_len:]
                     self.active_facts.append(_app(_constant("!"), condition))
                     try:
-                        no = self.branch(
-                            self.node(cur_stmt["else"]), extended, yes.type, facts=(*combined_facts, *no_guard),
+                        else_branch = self.branch(
+                            self.node(cur_stmt["else"]), extended, then_branch.type,
+                            facts=(*combined_facts, *else_guard),
                         )
-                        no_refs = dict(self.final_ref_bindings)
-                        no_uninit = set(self.uninitialized_out_params)
+                        else_refs = dict(self.final_ref_bindings)
+                        else_uninit = set(self.uninitialized_out_params)
                     finally:
                         self.active_facts.pop()
                     self.indexed_local_borrows = dict(saved_indexed)
                     del self.indexed_borrow_peers[saved_peer_len:]
-                    self.uninitialized_out_params = yes_uninit | no_uninit
+                    self.uninitialized_out_params = then_uninit | else_uninit
                     merged_refs = dict(extended)
-                    for rk in set(yes_refs) & set(no_refs):
-                        yb = yes_refs[rk]
-                        nb = no_refs[rk]
-                        if yb.term != nb.term:
-                            merged_refs[rk] = _Binding(
-                                self.whnf(self._branch_value(yb.type, condition, yb.term, nb.term, yes_guard, no_guard)),
-                                yb.type,
+                    for ref_name in set(then_refs) & set(else_refs):
+                        then_binding = then_refs[ref_name]
+                        else_binding = else_refs[ref_name]
+                        if then_binding.term != else_binding.term:
+                            merged_refs[ref_name] = _Binding(
+                                self.whnf(self._branch_value(
+                                    then_binding.type, condition,
+                                    then_binding.term, else_binding.term, then_guard, else_guard,
+                                )),
+                                then_binding.type,
                             )
                         else:
-                            merged_refs[rk] = yb
+                            merged_refs[ref_name] = then_binding
                     self.final_ref_bindings = merged_refs
                     self.final_return_facts = list(self.active_facts[saved_active_len:])
                     return finish(_Binding(
-                        self._branch_value(yes.type, condition, yes.term, no.term, yes_guard, no_guard), yes.type,
+                        self._branch_value(
+                            then_branch.type, condition,
+                            then_branch.term, else_branch.term, then_guard, else_guard,
+                        ),
+                        then_branch.type,
                     ))
                 if kind == "match":
                     lifted = lift_stmt_propagate(cur_stmt, "value", index)

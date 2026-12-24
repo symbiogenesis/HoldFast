@@ -250,8 +250,8 @@ def validate(document: Object, inputs: tuple[Input, ...], producer: str,
             if type(line) is not int or type(column) is not int or line < 1 or column < 1:
                 raise ValueError("SARIF invalid source coordinate")
             snapshot = item.snapshot()
-            offset = snapshot.position_byte_offset(line - 1, column - 1)
-            if snapshot.byte_position(offset) != {"line": line - 1, "character": column - 1}:
+            offset = snapshot.lsp_position_to_byte(line - 1, column - 1)
+            if snapshot.byte_to_lsp_position(offset) != {"line": line - 1, "character": column - 1}:
                 raise ValueError("SARIF coordinate exceeds source")
             if rule == "HOLDFAST-FORMAT":
                 fixes = result.get("fixes")

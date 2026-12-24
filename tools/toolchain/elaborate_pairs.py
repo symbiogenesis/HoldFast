@@ -100,8 +100,8 @@ def _network(
         return _term("if", ty, valid,
                      _term("if", ty, short(pair, 2), empty, _term("if", ty, mid, small, full)), failure)
 
-    yes = _term("bool", value=1)
-    if (body != project(_BOOL, yes, yes, yes, _term("bool", value=0))
+    true_term = _term("bool", value=1)
+    if (body != project(_BOOL, true_term, true_term, true_term, _term("bool", value=0))
             or post != project(span, keys, two[0], triple[0], keys)
             or data != project(span, values, two[1], triple[1], values)):
         return None

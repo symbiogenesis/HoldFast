@@ -112,19 +112,19 @@ class _Token:
 
 
 @dataclass(frozen=True)
-class _Expression:
+class _CheckedExpression:
     value_type: ValueType
     gallina: str
     depth: int = 1
-    natural: int | None = None
-    minimum: int = 0
-    boolean: bool | None = None
+    known_nat: int | None = None
+    nat_lower_bound: int = 0
+    known_bool: bool | None = None
     when_true: _Premises = frozenset()
     when_false: _Premises = frozenset()
 
     @property
     def proof_term(self) -> str:
-        return self.gallina if self.natural is None else _nat_term(self.natural)
+        return self.gallina if self.known_nat is None else _nat_term(self.known_nat)
 
 
 @dataclass(frozen=True)
@@ -138,7 +138,7 @@ class _Signature:
 
 
 @dataclass(frozen=True)
-class _Static:
+class _StaticValue:
     value_type: ValueType
     value: int | bool
 
@@ -147,10 +147,10 @@ class _Static:
 class _Local:
     value_type: ValueType
     symbol: int | None
-    static: _Static | None = None
+    static: _StaticValue | None = None
     required_static: bool = False
     gallina: str | None = None
-    initializer: _Expression | None = None
+    initializer: _CheckedExpression | None = None
 
 
 def _tokens(source: bytes) -> list[_Token]:
@@ -209,7 +209,7 @@ def _comparison_premises(op: str, left: str, right: str) -> tuple[_Premises, _Pr
     return frozenset({(op, left, right)}), frozenset({("<=" if op == "<" else "<", right, left)})
 
 
-def _natural_result(op: str, left: int, right: int) -> int | None:
+def _evaluate_nat_binary(op: str, left: int, right: int) -> int | None:
     if op == "+":
         return left + right
     if op == "*":
@@ -290,14 +290,14 @@ class _Elaborator:
             except HoldFastError as error:
                 self._lint_limit(error)
 
-    def _bounded(self, value_type: ValueType, gallina: str,
-                 children: tuple[_Expression, ...], site: syntax.Site) -> _Expression:
+    def _bounded_expression(self, value_type: ValueType, gallina: str,
+                            children: tuple[_CheckedExpression, ...], site: syntax.Site) -> _CheckedExpression:
         if len(gallina) > MAX_OUTPUT_BYTES:
             raise _error("limit", "pure translation exceeds its output byte budget", site)
         depth = max((child.depth for child in children), default=0) + 1
         if depth > MAX_EXPRESSION_DEPTH:
             raise _error("limit", f"expression exceeds depth {MAX_EXPRESSION_DEPTH}", site)
-        return _Expression(value_type, gallina, depth)
+        return _CheckedExpression(value_type, gallina, depth)
 
     def function(self, function: syntax.Function) -> str:
         name = function.name
@@ -341,7 +341,7 @@ class _Elaborator:
         if self.static_work < 0 or depth > MAX_STATIC_DEPTH:
             raise _error("limit", "constant evaluation work or nesting budget exhausted", site)
 
-    def _literal(self, value: _Static) -> str:
+    def _literal(self, value: _StaticValue) -> str:
         if value.value_type == "bool":
             return _TRUE if value.value else _FALSE
         return _nat_term(int(value.value))
@@ -361,7 +361,7 @@ class _Elaborator:
                                  "only earlier constants and static pure-call arguments are permitted", current.site)
             pending.extend(reversed(current.children))
 
-    def _static_value(self, expression: syntax.Expression, environment: dict[str, _Local]) -> _Static | None:
+    def _static_value(self, expression: syntax.Expression, environment: dict[str, _Local]) -> _StaticValue | None:
         """Evaluate closed static inputs; retain symbolic static binders until specialization."""
         pending = [expression]
         while pending:
@@ -402,13 +402,13 @@ class _Elaborator:
         return f"Definition c_{name.text} : {_TYPES[local.value_type]} :=\n  {self._literal(local.static)}."
 
     def _evaluate(self, expression: syntax.Expression,
-                  environment: Mapping[str, _Local | _Static], depth: int = 0) -> _Static:
+                  environment: Mapping[str, _Local | _StaticValue], depth: int = 0) -> _StaticValue:
         self._static_tick(expression.site, depth)
         kind, name = expression.kind, cast("str", expression.value)
         if kind == "nat":
-            return _Static("Nat", int(name.replace("_", "")))
+            return _StaticValue("Nat", int(name.replace("_", "")))
         if kind == "bool":
-            return _Static("bool", cast("bool", expression.value))
+            return _StaticValue("bool", cast("bool", expression.value))
         if kind == "name":
             binding = environment.get(name)
             if binding is None:
@@ -421,13 +421,13 @@ class _Elaborator:
             return self._evaluate(expression.children[0], environment, depth + 1)
         if kind == "unary":
             operand = self._evaluate(expression.children[0], environment, depth + 1)
-            return _Static("bool", not operand.value)
+            return _StaticValue("bool", not operand.value)
         if kind == "binary" and name in {"&&", "||"}:
             left = self._evaluate(expression.children[0], environment, depth + 1)
             if name == "&&" and not left.value:
-                return _Static("bool", False)
+                return _StaticValue("bool", False)
             if name == "||" and left.value:
-                return _Static("bool", True)
+                return _StaticValue("bool", True)
             return self._evaluate(expression.children[1], environment, depth + 1)
         depth += 1
         if kind == "call" and name != _SATURATING_SUB:
@@ -439,26 +439,26 @@ class _Elaborator:
         first = self._evaluate(left, environment, depth).value
         second = self._evaluate(right, environment, depth).value
         if name == "==":
-            return _Static("bool", first == second)
+            return _StaticValue("bool", first == second)
         if name == "!=":
-            return _Static("bool", first != second)
+            return _StaticValue("bool", first != second)
         if name == "<=":
-            return _Static("bool", first <= second)
+            return _StaticValue("bool", first <= second)
         if name == "<":
-            return _Static("bool", first < second)
+            return _StaticValue("bool", first < second)
         if name == ">=":
-            return _Static("bool", first >= second)
+            return _StaticValue("bool", first >= second)
         if name == ">":
-            return _Static("bool", first > second)
+            return _StaticValue("bool", first > second)
         if ((name == "+" and first > MAX_STATIC_NAT - second)
                 or (name == "*" and first != 0 and second > MAX_STATIC_NAT // first)):
             raise _error("limit", f"constant result exceeds {MAX_LITERAL_DIGITS} decimal digits", expression.site)
-        result = _natural_result(name, first, second)
+        result = _evaluate_nat_binary(name, first, second)
         if result is None:
             raise _error("type", _NAT_PREMISES[name], expression.site)
-        return _Static("Nat", result)
+        return _StaticValue("Nat", result)
 
-    def _evaluate_block(self, block: syntax.Block, environment: dict[str, _Static], depth: int) -> _Static:
+    def _evaluate_block(self, block: syntax.Block, environment: dict[str, _StaticValue], depth: int) -> _StaticValue:
         self._static_tick(block.site, depth)
         # This call owns the local bindings and follows only the selected exit.
         for binding in block.bindings:
@@ -469,10 +469,11 @@ class _Elaborator:
         if isinstance(terminal, syntax.Return):
             return self._evaluate(terminal.value, environment, depth + 1)
         condition = self._evaluate(terminal.condition, environment, depth + 1)
-        return self._evaluate_block(terminal.yes if condition.value else terminal.no, environment, depth + 1)
+        return self._evaluate_block(terminal.then_branch if condition.value else terminal.else_branch,
+                                    environment, depth + 1)
 
     def _block(self, block: syntax.Block, environment: dict[str, _Local], nesting: int,
-               premises: _Premises = frozenset()) -> _Expression:
+               premises: _Premises = frozenset()) -> _CheckedExpression:
         if self.facts is not None:
             self.facts.enter_scope("block", block.site)
         try:
@@ -482,11 +483,11 @@ class _Elaborator:
                 self.facts.leave_scope()
 
     def _scoped_block(self, block: syntax.Block, environment: dict[str, _Local], nesting: int,
-                      premises: _Premises) -> _Expression:
+                      premises: _Premises) -> _CheckedExpression:
         if nesting + len(block.bindings) > MAX_BLOCK_DEPTH:
             raise _error("limit", f"block or binding nesting exceeds {MAX_BLOCK_DEPTH}", block.site)
         extended = dict(environment)
-        values: list[tuple[syntax.Binding | syntax.Constant, _Expression]] = []
+        values: list[tuple[syntax.Binding | syntax.Constant, _CheckedExpression]] = []
         for binding in block.bindings:
             if isinstance(binding, syntax.Reassignment):
                 selected = extended.get(binding.name.text) or self._lookup_constant(binding.name.text)
@@ -522,27 +523,32 @@ class _Elaborator:
             if condition.value_type != "bool":
                 raise _error("type", "if condition must be bool", terminal.site)
             branch_depth = nesting + len(values) + 1
-            if self.specialization_depth and condition.boolean is not None:
+            if self.specialization_depth and condition.known_bool is not None:
                 # The source definition has already checked both branches.
-                branch, guard = ((terminal.yes, condition.when_true) if condition.boolean
-                                 else (terminal.no, condition.when_false))
+                branch, guard = ((terminal.then_branch, condition.when_true) if condition.known_bool
+                                 else (terminal.else_branch, condition.when_false))
                 body = self._block(branch, extended, branch_depth, premises | guard)
             else:
-                yes = self._block(terminal.yes, extended, branch_depth, premises | condition.when_true)
-                no = self._block(terminal.no, extended, branch_depth, premises | condition.when_false)
-                if yes.value_type != no.value_type:
+                then_branch = self._block(terminal.then_branch, extended, branch_depth,
+                                          premises | condition.when_true)
+                else_branch = self._block(terminal.else_branch, extended, branch_depth,
+                                          premises | condition.when_false)
+                if then_branch.value_type != else_branch.value_type:
                     raise _error("type", "if branches must have the same type", terminal.site)
-                body = self._bounded(yes.value_type,
-                                     f"(if {condition.gallina} then {yes.gallina} else {no.gallina})",
-                                     (condition, yes, no), terminal.site)
+                body = self._bounded_expression(
+                    then_branch.value_type,
+                    f"(if {condition.gallina} then {then_branch.gallina} else {else_branch.gallina})",
+                    (condition, then_branch, else_branch), terminal.site,
+                )
         for binding, value in reversed(values):
-            body = self._bounded(body.value_type,
-                                 f"(let v_{binding.name.text} := {value.gallina} in {body.gallina})",
-                                 (value, body), binding.site)
+            body = self._bounded_expression(
+                body.value_type, f"(let v_{binding.name.text} := {value.gallina} in {body.gallina})",
+                (value, body), binding.site,
+            )
         return body
 
     def _expression(self, expression: syntax.Expression,
-                    environment: dict[str, _Local], premises: _Premises = frozenset()) -> _Expression:
+                    environment: dict[str, _Local], premises: _Premises = frozenset()) -> _CheckedExpression:
         checked = self._checked_expression(expression, environment, premises)
         if self.facts is not None:
             self.facts.expression(expression.kind, expression.site, checked.value_type)
@@ -559,13 +565,13 @@ class _Elaborator:
         return checked
 
     def _checked_expression(self, expression: syntax.Expression,
-                            environment: dict[str, _Local], premises: _Premises) -> _Expression:
+                            environment: dict[str, _Local], premises: _Premises) -> _CheckedExpression:
         kind, value, site = expression.kind, expression.value, expression.site
         if kind == "nat":
             literal = int(cast("str", value).replace("_", ""))
-            return _Expression("Nat", _nat_term(literal), natural=literal, minimum=literal)
+            return _CheckedExpression("Nat", _nat_term(literal), known_nat=literal, nat_lower_bound=literal)
         if kind == "bool":
-            return _Expression("bool", _TRUE if value else _FALSE, boolean=bool(value))
+            return _CheckedExpression("bool", _TRUE if value else _FALSE, known_bool=bool(value))
         if kind == "group":
             return self._expression(expression.children[0], environment, premises)
         name = cast("str", value)
@@ -582,15 +588,15 @@ class _Elaborator:
                                      or candidate.required_static or candidate.static is not None))
                 self.facts.visible_values(site, choices)
             term = local.gallina if local.gallina is not None else f"v_{name}" if name in environment else f"c_{name}"
-            defined = local.initializer or _Expression(local.value_type, term)
+            defined = local.initializer or _CheckedExpression(local.value_type, term)
             if local.static is not None and local.value_type == "Nat":
                 literal = int(local.static.value)
-                return replace(defined, gallina=term, depth=1, natural=literal, minimum=literal)
+                return replace(defined, gallina=term, depth=1, known_nat=literal, nat_lower_bound=literal)
             if local.static is not None:
-                return replace(defined, gallina=term, depth=1, boolean=bool(local.static.value))
+                return replace(defined, gallina=term, depth=1, known_bool=bool(local.static.value))
             return replace(defined, gallina=term, depth=1)
         # Budget retained specialized arguments before joining them. Short source arguments can expand.
-        collected: list[_Expression] = []
+        collected: list[_CheckedExpression] = []
         argument_bytes = 0
         for child in expression.children:
             child_premises = premises
@@ -666,13 +672,15 @@ class _Elaborator:
             term = f"f_{name}"
             if arguments:
                 term = "(" + term + " " + " ".join(argument.gallina for argument in arguments) + ")"
-            return self._bounded(signature.result, term, arguments, site)
+            return self._bounded_expression(signature.result, term, arguments, site)
         if kind == "unary":
             operand, = arguments
             if operand.value_type != "bool":
                 raise _error("type", "'!' operand must be bool", site)
-            checked = self._bounded("bool", f"(if {operand.gallina} then {_FALSE} else {_TRUE})", arguments, site)
-            return replace(checked, boolean=None if operand.boolean is None else not operand.boolean,
+            checked = self._bounded_expression(
+                "bool", f"(if {operand.gallina} then {_FALSE} else {_TRUE})", arguments, site,
+            )
+            return replace(checked, known_bool=None if operand.known_bool is None else not operand.known_bool,
                            when_true=operand.when_false, when_false=operand.when_true)
         left, right = arguments
         if name in {"&&", "||"}:
@@ -680,17 +688,17 @@ class _Elaborator:
                 raise _error("type", f"'{name}' operands must be bool", site)
             term = (f"(if {left.gallina} then {right.gallina} else {_FALSE})" if name == "&&"
                     else f"(if {left.gallina} then {_TRUE} else {right.gallina})")
-            checked = self._bounded("bool", term, arguments, site)
-            truths = left.boolean, right.boolean
+            checked = self._bounded_expression("bool", term, arguments, site)
+            operand_values = left.known_bool, right.known_bool
             if name == "&&":
-                boolean = False if False in truths else True if truths == (True, True) else None
-                return replace(checked, boolean=boolean, when_true=left.when_true | right.when_true)
-            boolean = True if True in truths else False if truths == (False, False) else None
-            return replace(checked, boolean=boolean, when_false=left.when_false | right.when_false)
+                known_bool = False if False in operand_values else True if operand_values == (True, True) else None
+                return replace(checked, known_bool=known_bool, when_true=left.when_true | right.when_true)
+            known_bool = True if True in operand_values else False if operand_values == (False, False) else None
+            return replace(checked, known_bool=known_bool, when_false=left.when_false | right.when_false)
         if name in _NAT_ARITHMETIC:
             if left.value_type != "Nat" or right.value_type != "Nat":
                 raise _error("type", f"'{name}' operands must be Nat", site)
-            return self._natural_expression(name, expression, environment, premises, left, right)
+            return self._check_nat_binary(name, expression, environment, premises, left, right)
         if left.value_type != right.value_type:
             raise _error("type", f"'{name}' operands must have the same type", site)
         if name in {"<", "<=", ">", ">="}:
@@ -713,24 +721,25 @@ class _Elaborator:
                     f"(if holdfast_eq_right then {_FALSE} else {_TRUE}))")
         if name == "!=":
             term = f"(if {term} then {_FALSE} else {_TRUE})"
-        checked = self._bounded("bool", term, arguments, site)
+        checked = self._bounded_expression("bool", term, arguments, site)
         if left.value_type == "Nat":
             when_true, when_false = _comparison_premises(name, left.proof_term, right.proof_term)
-            a, b = left.natural, right.natural
+            lhs, rhs = left.known_nat, right.known_nat
             if self.specialization_depth:
-                if a is None:
-                    a = self._guard_natural(expression.children[0], environment)
-                if b is None and a is not None:
-                    b = self._guard_natural(expression.children[1], environment)
-            boolean = None if a is None or b is None else {
-                "<": a < b, "<=": a <= b, ">": a > b, ">=": a >= b, "==": a == b, "!=": a != b,
+                if lhs is None:
+                    lhs = self._try_guard_nat(expression.children[0], environment)
+                if rhs is None and lhs is not None:
+                    rhs = self._try_guard_nat(expression.children[1], environment)
+            known_bool = None if lhs is None or rhs is None else {
+                "<": lhs < rhs, "<=": lhs <= rhs, ">": lhs > rhs, ">=": lhs >= rhs,
+                "==": lhs == rhs, "!=": lhs != rhs,
             }[name]
-            return replace(checked, boolean=boolean, when_true=when_true, when_false=when_false)
-        if left.boolean is not None and right.boolean is not None:
-            return replace(checked, boolean=(left.boolean == right.boolean) == (name == "=="))
+            return replace(checked, known_bool=known_bool, when_true=when_true, when_false=when_false)
+        if left.known_bool is not None and right.known_bool is not None:
+            return replace(checked, known_bool=(left.known_bool == right.known_bool) == (name == "=="))
         return checked
 
-    def _guard_natural(self, expression: syntax.Expression, environment: dict[str, _Local]) -> int | None:
+    def _try_guard_nat(self, expression: syntax.Expression, environment: dict[str, _Local]) -> int | None:
         if self.guard_evaluation_exhausted:
             return None
         work = self.static_work
@@ -746,17 +755,19 @@ class _Elaborator:
             return None
         return None if value is None else int(value.value)
 
-    def _natural_expression(self, op: str, expression: syntax.Expression, environment: dict[str, _Local],
-                            premises: _Premises, left: _Expression, right: _Expression) -> _Expression:
+    def _check_nat_binary(
+        self, op: str, expression: syntax.Expression, environment: dict[str, _Local],
+        premises: _Premises, left: _CheckedExpression, right: _CheckedExpression,
+    ) -> _CheckedExpression:
         if op == "-":
-            a, b = left.proof_term, right.proof_term
-            proven = (a == b or (right.natural is not None and left.minimum >= right.natural)
-                      or ("<=", b, a) in premises or ("<", b, a) in premises
-                      or ("==", min(a, b), max(a, b)) in premises)
+            lhs, rhs = left.proof_term, right.proof_term
+            proven = (lhs == rhs or (right.known_nat is not None and left.nat_lower_bound >= right.known_nat)
+                      or ("<=", rhs, lhs) in premises or ("<", rhs, lhs) in premises
+                      or ("==", min(lhs, rhs), max(lhs, rhs)) in premises)
             if not proven:
                 bound = self._static_value(expression.children[1], environment)
                 if bound is not None:
-                    proven = left.minimum >= bound.value
+                    proven = left.nat_lower_bound >= bound.value
                     if not proven:
                         actual = self._static_value(expression.children[0], environment)
                         proven = actual is not None and actual.value >= bound.value
@@ -764,7 +775,7 @@ class _Elaborator:
                 raise _error("type", _NAT_PREMISES[op], expression.site)
         elif op in {"/", "%"}:
             zero, one, divisor = _nat_term(0), _nat_term(1), right.proof_term
-            proven = (right.minimum > 0 or ("<", zero, divisor) in premises
+            proven = (right.nat_lower_bound > 0 or ("<", zero, divisor) in premises
                       or ("<=", one, divisor) in premises
                       or ("==", min(one, divisor), max(one, divisor)) in premises
                       or ("!=", min(zero, divisor), max(zero, divisor)) in premises)
@@ -772,22 +783,22 @@ class _Elaborator:
                 bound = self._static_value(expression.children[1], environment)
                 if bound is None or bound.value == 0:
                     raise _error("type", _NAT_PREMISES[op], expression.site)
-        natural = (_natural_result(op, left.natural, right.natural)
-                   if left.natural is not None and right.natural is not None else None)
-        if natural is not None and natural > MAX_STATIC_NAT:
-            natural = None
-        minimum = natural or 0
+        known_nat = (_evaluate_nat_binary(op, left.known_nat, right.known_nat)
+                     if left.known_nat is not None and right.known_nat is not None else None)
+        if known_nat is not None and known_nat > MAX_STATIC_NAT:
+            known_nat = None
+        nat_lower_bound = known_nat or 0
         if op == "+":
-            minimum = min(MAX_STATIC_NAT, left.minimum + right.minimum)
+            nat_lower_bound = min(MAX_STATIC_NAT, left.nat_lower_bound + right.nat_lower_bound)
         elif op == "*":
-            minimum = min(MAX_STATIC_NAT, left.minimum * right.minimum)
+            nat_lower_bound = min(MAX_STATIC_NAT, left.nat_lower_bound * right.nat_lower_bound)
         operation = _NAT_ARITHMETIC[op]
         term = f"(Corelib.Init.Nat.{operation} {left.gallina} {right.gallina})"
-        checked = self._bounded("Nat", term, (left, right), expression.site)
-        return replace(checked, natural=natural, minimum=minimum)
+        checked = self._bounded_expression("Nat", term, (left, right), expression.site)
+        return replace(checked, known_nat=known_nat, nat_lower_bound=nat_lower_bound)
 
-    def _specialize(self, signature: _Signature, arguments: tuple[_Expression, ...],
-                    static_arguments: dict[str, _Static], site: syntax.Site) -> _Expression:
+    def _specialize(self, signature: _Signature, arguments: tuple[_CheckedExpression, ...],
+                    static_arguments: dict[str, _StaticValue], site: syntax.Site) -> _CheckedExpression:
         """Instantiate static binders while evaluating each runtime argument exactly once."""
         self.specialization_depth += 1
         if self.decisions is not None:
@@ -797,7 +808,7 @@ class _Elaborator:
         try:
             self._static_tick(site, self.specialization_depth)
             environment: dict[str, _Local] = {}
-            bindings: list[tuple[str, _Expression]] = []
+            bindings: list[tuple[str, _CheckedExpression]] = []
             for (parameter, value_type, _), argument in zip(signature.parameters, arguments, strict=True):
                 value = static_arguments.get(parameter)
                 if value is not None:
@@ -809,8 +820,10 @@ class _Elaborator:
                     environment[parameter] = _Local(value_type, None, gallina=fresh)
             body = self._block(self._function_body(signature.name).body, environment, 1)
             for fresh, argument in reversed(bindings):
-                body = self._bounded(body.value_type, f"(let {fresh} := {argument.gallina} in {body.gallina})",
-                                     (argument, body), site)
+                body = self._bounded_expression(
+                    body.value_type, f"(let {fresh} := {argument.gallina} in {body.gallina})",
+                    (argument, body), site,
+                )
             return body
         finally:
             if self.decisions is not None:

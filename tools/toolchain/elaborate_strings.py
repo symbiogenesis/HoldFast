@@ -339,12 +339,14 @@ class _StringsMixin:
                         raise self.fail(
                             "type", f"unsupported format specifier '{spec}' for bool hole", template_arg
                         )
-                    yes = self._build_seq_term(_NAT, [_term("nat", value=b) for b in b"true"])
-                    no = self._build_seq_term(_NAT, [_term("nat", value=b) for b in b"false"])
+                    true_bytes = self._build_seq_term(_NAT, [_term("nat", value=b) for b in b"true"])
+                    false_bytes = self._build_seq_term(_NAT, [_term("nat", value=b) for b in b"false"])
                     boolean = self.whnf(hole_binding.term)
                     minimum = 5 if boolean == _term("bool", value=0) else 4
                     count_bytes(minimum)
-                    chunk_terms.append(_term("if", _app(_constant("Seq"), _NAT), hole_binding.term, yes, no))
+                    chunk_terms.append(_term(
+                        "if", _app(_constant("Seq"), _NAT), hole_binding.term, true_bytes, false_bytes,
+                    ))
                 elif hole_type == _CHAR:
                     if spec != "":
                         raise self.fail(

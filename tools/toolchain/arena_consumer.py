@@ -30,7 +30,7 @@ def _body(block: ast.Block) -> str:
     exit_node = block.terminal
     if isinstance(exit_node, ast.Return):
         return _expr(exit_node.value)
-    return f"({_expr(exit_node.condition)} ? {_body(exit_node.yes)} : {_body(exit_node.no)})"
+    return f"({_expr(exit_node.condition)} ? {_body(exit_node.then_branch)} : {_body(exit_node.else_branch)})"
 
 
 def _functions(module: ast.Module) -> str:

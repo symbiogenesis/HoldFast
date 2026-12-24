@@ -35,7 +35,7 @@ def _fixture(marked: str) -> tuple[Server, SourceSnapshot, tuple[int, int]]:
     server.handle(_message("textDocument/didOpen", {"textDocument": {
         "uri": _URI, "languageId": "holdfast", "version": 1, "text": source}}, None))
     snapshot = server.documents[_URI]
-    point = snapshot.byte_position(cursor)
+    point = snapshot.byte_to_lsp_position(cursor)
     return server, snapshot, (point["line"], point["character"])
 
 
@@ -91,8 +91,8 @@ def _scope_static_and_diagnostic_preservation() -> None:
         edit = _object(item["textEdit"])
         selected = _object(edit["range"])
         first, last = _object(selected["start"]), _object(selected["end"])
-        start = snapshot.position_byte_offset(cast("int", first["line"]), cast("int", first["character"]))
-        end = snapshot.position_byte_offset(cast("int", last["line"]), cast("int", last["character"]))
+        start = snapshot.lsp_position_to_byte(cast("int", first["line"]), cast("int", first["character"]))
+        end = snapshot.lsp_position_to_byte(cast("int", last["line"]), cast("int", last["character"]))
         translate(snapshot.source[:start] + cast("str", edit["newText"]).encode() + snapshot.source[end:])
 
 
@@ -113,7 +113,7 @@ def _ambiguity_unrelated_errors_and_token_boundaries() -> None:
 def _malformed_repairs_and_late_results_refuse() -> None:
     marked = _PREFIX + "public Nat Use(Nat amount) { return am|zzz; }"
     server, snapshot, point = _fixture(marked)
-    cursor = snapshot.position_byte_offset(*point)
+    cursor = snapshot.lsp_position_to_byte(*point)
     raw = recover(snapshot.source, cursor)
     ensure(raw.get("status") == "recovered", "valid repair fixture failed")
     for mutation in ("span", "literal", "literal-object", "facts", "extra"):

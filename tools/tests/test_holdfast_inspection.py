@@ -61,13 +61,13 @@ def _semantic_byte_spans() -> None:
     document = SourceSnapshot("untitled:facts", 3, source.decode(), 9)
     response = inspect_source(source, completion_options=True)
     with (patch.object(SourceSnapshot, "diagnostic_position", side_effect=AssertionError("unexpected UTF-16 site")),
-          patch.object(SourceSnapshot, "position_byte_offset", side_effect=AssertionError("unexpected UTF-16 lookup")),
-          patch.object(SourceSnapshot, "byte_position", side_effect=AssertionError("unexpected UTF-16 projection"))):
+          patch.object(SourceSnapshot, "lsp_position_to_byte", side_effect=AssertionError("unexpected UTF-16 lookup")),
+          patch.object(SourceSnapshot, "byte_to_lsp_position", side_effect=AssertionError("unexpected UTF-16 projection"))):
         facts = validate_inspection(document, response)
         published = inspection.inspect(source).export()
     if facts is None:
         raise AssertionError("accepted source lacks semantic facts")
-    ensure(facts.snapshot == document.identity, "facts lost their originating revision")
+    ensure(facts.snapshot_id == document.identity, "facts lost their originating revision")
     ensure(published["status"] == "checked", "source inspection required editor coordinates")
     ensure([[symbol.start, symbol.end] for symbol in facts.symbols] ==
            [symbol["span"] for symbol in _symbols(published)], "shared facts and inspection spans disagree")

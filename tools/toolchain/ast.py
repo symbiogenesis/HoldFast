@@ -200,8 +200,8 @@ class Return:
 @dataclass(frozen=True)
 class Conditional:
     condition: Expression
-    yes: Block
-    no: Block
+    then_branch: Block
+    else_branch: Block
     site: Site
 
 
@@ -619,7 +619,7 @@ class _Decoder:
                 self._expression(raw_value, terminal_span, depth + 2), self._sites.at(terminal_span[0]))
         else:
             terminal, terminal_span = self._node(raw_exit, "if", {"condition", "then", "else"}, span, depth + 1)
-            condition_span, yes_span, no_span = self._ordered(
+            condition_span, then_span, else_span = self._ordered(
                 [terminal["condition"], terminal["then"], terminal["else"]], terminal_span
             )
             opening = self._keyword(terminal_span[0], b"if")
@@ -627,9 +627,9 @@ class _Decoder:
             if (self.source[opening:opening + 1] != b"("
                     or trivia_end(self.source, opening + 1) != condition_span[0]
                     or self.source[closing:closing + 1] != b")"
-                    or trivia_end(self.source, closing + 1) != yes_span[0]
-                    or self._keyword(trivia_end(self.source, yes_span[1]), b"else") != no_span[0]
-                    or no_span[1] != terminal_span[1]):
+                    or trivia_end(self.source, closing + 1) != then_span[0]
+                    or self._keyword(trivia_end(self.source, then_span[1]), b"else") != else_span[0]
+                    or else_span[1] != terminal_span[1]):
                 raise ValueError("native conditional leaves source branches uncovered")
             exit_value = Conditional(self._expression(terminal["condition"], terminal_span, depth + 2),
                                      self._block(terminal["then"], terminal_span, depth + 2),

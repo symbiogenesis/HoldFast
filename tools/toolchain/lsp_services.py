@@ -14,7 +14,7 @@ type QueryRange = tuple[Position, Position]
 
 
 def lsp_range(snapshot: SourceSnapshot, start: int, end: int) -> dict[str, object]:
-    return {"start": snapshot.byte_position(start), "end": snapshot.byte_position(end)}
+    return {"start": snapshot.byte_to_lsp_position(start), "end": snapshot.byte_to_lsp_position(end)}
 
 
 def _location(snapshot: SourceSnapshot, start: int, end: int) -> dict[str, object]:
@@ -33,7 +33,7 @@ def project_inspection(snapshot: SourceSnapshot, inspection: Inspection | None, 
                        position: Position | None, include_declaration: bool = False,
                        requested_range: QueryRange | None = None) -> object:
     """Project validated facts; the caller binds their lifetime to the exact snapshot."""
-    if inspection is not None and inspection.snapshot != snapshot.identity:
+    if inspection is not None and inspection.snapshot_id != snapshot.identity:
         raise InspectionError("Inspection facts differ from the current snapshot")
     empty: object = [] if method in {
         "textDocument/references", "textDocument/documentSymbol", "textDocument/inlayHint"} else None
@@ -46,8 +46,8 @@ def project_inspection(snapshot: SourceSnapshot, inspection: Inspection | None, 
         previous_line, previous_start = 0, 0
         for occurrence in inspection.occurrences:
             symbol = inspection.symbols[occurrence.symbol]
-            line, start = snapshot.index.utf16_position(occurrence.start)
-            _, end = snapshot.index.utf16_position(occurrence.end)
+            line, start = snapshot.index.byte_to_utf16_position(occurrence.start)
+            _, end = snapshot.index.byte_to_utf16_position(occurrence.end)
             token_type = {"function": 0, "parameter": 1, "variable": 2, "constant": 2}[symbol.kind]
             modifiers = int(occurrence.declaration) | (0 if symbol.kind == "function" else 2)
             data.extend((line - previous_line,
@@ -58,18 +58,18 @@ def project_inspection(snapshot: SourceSnapshot, inspection: Inspection | None, 
     if method == "textDocument/inlayHint":
         if requested_range is None:
             raise InspectionError("Pure prototype hints require a source range")
-        first = snapshot.position_byte_offset(*requested_range[0])
-        last = snapshot.position_byte_offset(*requested_range[1])
-        return [{"position": snapshot.byte_position(symbol.end),
+        start_byte = snapshot.lsp_position_to_byte(*requested_range[0])
+        end_byte = snapshot.lsp_position_to_byte(*requested_range[1])
+        return [{"position": snapshot.byte_to_lsp_position(symbol.end),
                  "label": f": {symbol.value_type.result}", "kind": 1}
                 for symbol in inspection.symbols
-                if symbol.inferred and first <= symbol.start and symbol.end <= last]
+                if symbol.inferred and start_byte <= symbol.start and symbol.end <= end_byte]
     if method == "textDocument/documentSymbol":
         kinds = {"function": 12, "constant": 14, "parameter": 13, "variable": 13}
         return [{"name": symbol.name, "kind": kinds[symbol.kind],
                  "location": _location(snapshot, symbol.start, symbol.end)}
                 for symbol in inspection.symbols]
-    selected = None if position is None else inspection.occurrence_at(snapshot.position_byte_offset(*position))
+    selected = None if position is None else inspection.occurrence_at(snapshot.lsp_position_to_byte(*position))
     if selected is None:
         return empty
     symbol = inspection.symbols[selected.symbol]

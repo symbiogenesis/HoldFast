@@ -94,12 +94,12 @@ class OracleTextModel:
         raw: bytes,
         text: str,
         lines: tuple[OracleLine, ...],
-        byte_to_pos: dict[int, dict[str, int]],
+        positions_by_byte: dict[int, dict[str, int]],
     ) -> None:
         self.raw = raw
         self.text = text
         self.lines = lines
-        self.byte_to_pos = byte_to_pos
+        self.positions_by_byte = positions_by_byte
 
     @classmethod
     def from_text(cls, text: str, *, max_bytes: int = MAX_SOURCE_BYTES) -> OracleTextModel:
@@ -107,71 +107,73 @@ class OracleTextModel:
         if len(raw) > max_bytes:
             raise ValueError("source exceeds byte limit")
         lines: list[OracleLine] = []
-        byte_to_pos: dict[int, dict[str, int]] = {}
-        line_start_cp = 0
+        positions_by_byte: dict[int, dict[str, int]] = {}
+        line_start_index = 0
         line_start_byte = 0
-        idx = 0
+        codepoint_index = 0
         byte_cursor = 0
         length = len(text)
-        while idx < length:
-            ch = text[idx]
-            ch_bytes = len(ch.encode("utf-8"))
-            if ch in "\r\n":
-                line_obj = cls._make_line(
-                    text, line_start_cp, idx, line_start_byte, byte_cursor, len(lines), byte_to_pos
+        while codepoint_index < length:
+            character = text[codepoint_index]
+            byte_count = len(character.encode("utf-8"))
+            if character in "\r\n":
+                line = cls._make_line(
+                    text, line_start_index, codepoint_index, line_start_byte,
+                    byte_cursor, len(lines), positions_by_byte,
                 )
-                lines.append(line_obj)
-                if ch == "\r" and idx + 1 < length and text[idx + 1] == "\n":
-                    idx += 2
+                lines.append(line)
+                if character == "\r" and codepoint_index + 1 < length and text[codepoint_index + 1] == "\n":
+                    codepoint_index += 2
                     byte_cursor += 2
                 else:
-                    idx += 1
+                    codepoint_index += 1
                     byte_cursor += 1
-                line_start_cp = idx
+                line_start_index = codepoint_index
                 line_start_byte = byte_cursor
             else:
-                idx += 1
-                byte_cursor += ch_bytes
-        line_obj = cls._make_line(
-            text, line_start_cp, length, line_start_byte, byte_cursor, len(lines), byte_to_pos
+                codepoint_index += 1
+                byte_cursor += byte_count
+        line = cls._make_line(
+            text, line_start_index, length, line_start_byte,
+            byte_cursor, len(lines), positions_by_byte,
         )
-        lines.append(line_obj)
-        return cls(raw, text, tuple(lines), byte_to_pos)
+        lines.append(line)
+        return cls(raw, text, tuple(lines), positions_by_byte)
 
     @staticmethod
     def _make_line(
         text: str,
-        start_cp: int,
-        end_cp: int,
+        start_index: int,
+        end_index: int,
         start_byte: int,
         end_byte: int,
-        line_idx: int,
-        byte_to_pos: dict[int, dict[str, int]],
+        line_index: int,
+        positions_by_byte: dict[int, dict[str, int]],
     ) -> OracleLine:
-        content = text[start_cp:end_cp]
+        content = text[start_index:end_index]
         utf16_to_byte: dict[int, int] = {}
-        utf16_pos = 0
-        b_pos = start_byte
-        for ch in content:
-            utf16_to_byte[utf16_pos] = b_pos
-            byte_to_pos[b_pos] = {"line": line_idx, "character": utf16_pos}
-            utf16_pos += 1 if ord(ch) <= 0xFFFF else 2
-            b_pos += len(ch.encode("utf-8"))
-        utf16_to_byte[utf16_pos] = end_byte
-        byte_to_pos[end_byte] = {"line": line_idx, "character": utf16_pos}
+        utf16_column = 0
+        byte_offset = start_byte
+        for character in content:
+            utf16_to_byte[utf16_column] = byte_offset
+            positions_by_byte[byte_offset] = {"line": line_index, "character": utf16_column}
+            utf16_column += 1 if ord(character) <= 0xFFFF else 2
+            byte_offset += len(character.encode("utf-8"))
+        utf16_to_byte[utf16_column] = end_byte
+        positions_by_byte[end_byte] = {"line": line_index, "character": utf16_column}
         return OracleLine(
             end_byte=end_byte,
             content=content,
             utf16_to_byte=utf16_to_byte,
-            utf16_width=utf16_pos,
+            utf16_width=utf16_column,
         )
 
-    def expected_byte_position(self, offset: object) -> dict[str, int] | None:
+    def expected_lsp_position(self, offset: object) -> dict[str, int] | None:
         if type(offset) is not int or offset < 0 or offset > len(self.raw):
             return None
-        return self.byte_to_pos.get(offset)
+        return self.positions_by_byte.get(offset)
 
-    def expected_position_byte_offset(self, line: object, character: object) -> int | None:
+    def expected_byte_offset(self, line: object, character: object) -> int | None:
         if (
             type(line) is not int
             or type(character) is not int
@@ -220,34 +222,34 @@ class OracleTextModel:
             end_pos = span.get("end")
             if not isinstance(start_pos, dict) or not isinstance(end_pos, dict):
                 return None
-            s_line, s_char = start_pos.get("line"), start_pos.get("character")
-            e_line, e_char = end_pos.get("line"), end_pos.get("character")
+            start_line, start_character = start_pos.get("line"), start_pos.get("character")
+            end_line, end_character = end_pos.get("line"), end_pos.get("character")
             if (
-                type(s_line) is not int
-                or type(s_char) is not int
-                or type(e_line) is not int
-                or type(e_char) is not int
-                or not (-2**31 <= s_line < 2**31)
-                or not (-2**31 <= s_char < 2**31)
-                or not (-2**31 <= e_line < 2**31)
-                or not (-2**31 <= e_char < 2**31)
+                type(start_line) is not int
+                or type(start_character) is not int
+                or type(end_line) is not int
+                or type(end_character) is not int
+                or not (-2**31 <= start_line < 2**31)
+                or not (-2**31 <= start_character < 2**31)
+                or not (-2**31 <= end_line < 2**31)
+                or not (-2**31 <= end_character < 2**31)
             ):
                 return None
-            if (s_line, s_char) > (e_line, e_char):
+            if (start_line, start_character) > (end_line, end_character):
                 return None
-            first = self.expected_position_byte_offset(s_line, s_char)
-            last = self.expected_position_byte_offset(e_line, e_char)
-            if first is None or last is None:
+            start_byte = self.expected_byte_offset(start_line, start_character)
+            end_byte = self.expected_byte_offset(end_line, end_character)
+            if start_byte is None or end_byte is None:
                 return None
             if "rangeLength" in change:
-                r_len = change["rangeLength"]
-                if type(r_len) is not int or r_len < 0:
+                range_length = change["rangeLength"]
+                if type(range_length) is not int or range_length < 0:
                     return None
-                removed_str = self.raw[first:last].decode("utf-8")
-                removed_units = sum(1 if ord(c) <= 0xFFFF else 2 for c in removed_str)
-                if r_len != removed_units:
+                removed_text = self.raw[start_byte:end_byte].decode("utf-8")
+                removed_utf16_units = sum(1 if ord(c) <= 0xFFFF else 2 for c in removed_text)
+                if range_length != removed_utf16_units:
                     return None
-            updated_bytes = self.raw[:first] + replacement.encode("utf-8") + self.raw[last:]
+            updated_bytes = self.raw[:start_byte] + replacement.encode("utf-8") + self.raw[end_byte:]
             try:
                 updated_text = updated_bytes.decode("utf-8")
             except UnicodeDecodeError:
@@ -281,49 +283,49 @@ def verify_coordinate_observations(
         raise ObservationMismatchError("SourceSnapshot mutated or normalized original source bytes")
 
     for line, character in queries:
-        expected_byte = oracle.expected_position_byte_offset(line, character)
+        expected_byte = oracle.expected_byte_offset(line, character)
         try:
-            actual_byte: int | None = snapshot.position_byte_offset(
+            actual_byte: int | None = snapshot.lsp_position_to_byte(
                 cast("int", line), cast("int", character)
             )
         except ValueError:
             actual_byte = None
         if actual_byte != expected_byte:
             raise ObservationMismatchError(
-                f"position_byte_offset mismatch at ({line!r}, {character!r}): "
+                f"lsp_position_to_byte mismatch at ({line!r}, {character!r}): "
                 f"actual={actual_byte!r}, expected={expected_byte!r}"
             )
         if actual_byte is not None:
-            expected_pos = oracle.expected_byte_position(actual_byte)
-            actual_pos = snapshot.byte_position(actual_byte)
-            if actual_pos != expected_pos:
+            expected_roundtrip = oracle.expected_lsp_position(actual_byte)
+            actual_roundtrip = snapshot.byte_to_lsp_position(actual_byte)
+            if actual_roundtrip != expected_roundtrip:
                 raise ObservationMismatchError(
-                    f"byte_position mismatch at byte {actual_byte}: "
-                    f"actual={actual_pos!r}, expected={expected_pos!r}"
+                    f"byte_to_lsp_position mismatch at byte {actual_byte}: "
+                    f"actual={actual_roundtrip!r}, expected={expected_roundtrip!r}"
                 )
 
-    for b_offset in byte_queries:
-        expected_bpos = oracle.expected_byte_position(b_offset)
+    for byte_offset in byte_queries:
+        expected_position = oracle.expected_lsp_position(byte_offset)
         try:
-            actual_bpos: dict[str, int] | None = snapshot.byte_position(cast("int", b_offset))
+            actual_position: dict[str, int] | None = snapshot.byte_to_lsp_position(cast("int", byte_offset))
         except ValueError:
-            actual_bpos = None
-        if actual_bpos != expected_bpos:
+            actual_position = None
+        if actual_position != expected_position:
             raise ObservationMismatchError(
-                f"byte_position mismatch at offset {b_offset!r}: "
-                f"actual={actual_bpos!r}, expected={expected_bpos!r}"
+                f"byte_to_lsp_position mismatch at offset {byte_offset!r}: "
+                f"actual={actual_position!r}, expected={expected_position!r}"
             )
 
     for line, column in diagnostic_sites:
-        expected_dpos = oracle.expected_diagnostic_position(line, column)
+        expected_diagnostic = oracle.expected_diagnostic_position(line, column)
         try:
-            actual_dpos: dict[str, int] | None = snapshot.diagnostic_position(line, column)
+            actual_diagnostic: dict[str, int] | None = snapshot.diagnostic_position(line, column)
         except ValueError:
-            actual_dpos = None
-        if actual_dpos != expected_dpos:
+            actual_diagnostic = None
+        if actual_diagnostic != expected_diagnostic:
             raise ObservationMismatchError(
                 f"diagnostic_position mismatch at ({line}, {column}): "
-                f"actual={actual_dpos!r}, expected={expected_dpos!r}"
+                f"actual={actual_diagnostic!r}, expected={expected_diagnostic!r}"
             )
 
 
@@ -814,12 +816,12 @@ class OracleOverlayModel:
             }
         elif method == "textDocument/inlayHint":
             end_line = cast("int", action.get("end_line", line))
-            end_char = cast("int", action.get("end_character", character))
+            end_character = cast("int", action.get("end_character", character))
             params = {
                 "textDocument": {"uri": uri},
                 "range": {
                     "start": {"line": line, "character": character},
-                    "end": {"line": end_line, "character": end_char},
+                    "end": {"line": end_line, "character": end_character},
                 },
             }
         elif method == "textDocument/references":
@@ -860,45 +862,45 @@ class OracleOverlayModel:
         clamped_range: tuple[tuple[int, int], tuple[int, int]] | None = None
 
         if method in {"textDocument/hover", "textDocument/definition", "textDocument/references"}:
-            b_off = doc.expected_position_byte_offset(line, character)
-            if b_off is None:
+            byte_offset = doc.expected_byte_offset(line, character)
+            if byte_offset is None:
                 err = cast("dict[str, object]", reply.get("error", {}))
                 if err.get("code") != -32602:
                     raise ObservationMismatchError(
                         f"invalid coordinate query {method} at ({line}, {character}) did not refuse: {reply!r}"
                     )
                 return
-            conv = doc.expected_byte_position(b_off)
-            if conv is None:
+            position = doc.expected_lsp_position(byte_offset)
+            if position is None:
                 raise ValueError("expected valid byte position")
-            clamped_pos = (conv["line"], conv["character"])
+            clamped_pos = (position["line"], position["character"])
 
         if method == "textDocument/inlayHint":
             end_line = cast("int", action.get("end_line", line))
-            end_char = cast("int", action.get("end_character", character))
-            if (line, character) > (end_line, end_char):
+            end_character = cast("int", action.get("end_character", character))
+            if (line, character) > (end_line, end_character):
                 err = cast("dict[str, object]", reply.get("error", {}))
                 if err.get("code") != -32602:
                     raise ObservationMismatchError(
                         f"reversed inlayHint range did not refuse with -32602: {reply!r}"
                     )
                 return
-            s_off = doc.expected_position_byte_offset(line, character)
-            e_off = doc.expected_position_byte_offset(end_line, end_char)
-            if s_off is None or e_off is None:
+            start_byte = doc.expected_byte_offset(line, character)
+            end_byte = doc.expected_byte_offset(end_line, end_character)
+            if start_byte is None or end_byte is None:
                 err = cast("dict[str, object]", reply.get("error", {}))
                 if err.get("code") != -32602:
                     raise ObservationMismatchError(
                         f"invalid inlayHint range did not refuse with -32602: {reply!r}"
                     )
                 return
-            s_conv = doc.expected_byte_position(s_off)
-            e_conv = doc.expected_byte_position(e_off)
-            if s_conv is None or e_conv is None:
+            start_position = doc.expected_lsp_position(start_byte)
+            end_position = doc.expected_lsp_position(end_byte)
+            if start_position is None or end_position is None:
                 raise ValueError("expected valid inlayHint byte positions")
             clamped_range = (
-                (s_conv["line"], s_conv["character"]),
-                (e_conv["line"], e_conv["character"]),
+                (start_position["line"], start_position["character"]),
+                (end_position["line"], end_position["character"]),
             )
 
         if "result" not in reply:
@@ -1299,21 +1301,21 @@ def seeded_fault_context(fault_name: str) -> Generator[None]:
                     end = span.get("end")
                     if not isinstance(start, dict) or not isinstance(end, dict):
                         raise ValueError("invalid positions")
-                    s_line, s_char = start.get("line"), start.get("character")
-                    e_line, e_char = end.get("line"), end.get("character")
+                    start_line, start_character = start.get("line"), start.get("character")
+                    end_line, end_character = end.get("line"), end.get("character")
                     if (
-                        type(s_line) is not int
-                        or type(s_char) is not int
-                        or type(e_line) is not int
-                        or type(e_char) is not int
-                        or (s_line, s_char) > (e_line, e_char)
+                        type(start_line) is not int
+                        or type(start_character) is not int
+                        or type(end_line) is not int
+                        or type(end_character) is not int
+                        or (start_line, start_character) > (end_line, end_character)
                     ):
                         raise ValueError("invalid or reversed range")
                     snapshot = old if use_original else candidate
-                    first = snapshot.position_byte_offset(s_line, s_char)
-                    last = snapshot.position_byte_offset(e_line, e_char)
+                    start_byte = snapshot.lsp_position_to_byte(start_line, start_character)
+                    end_byte = snapshot.lsp_position_to_byte(end_line, end_character)
                     source = snapshot.source
-                    text = (source[:first] + text.encode("utf-8") + source[last:]).decode("utf-8")
+                    text = (source[:start_byte] + text.encode("utf-8") + source[end_byte:]).decode("utf-8")
                 if use_original:
                     candidate = SourceSnapshot(old.uri, version, text, self.generation + 1)
                 else:
