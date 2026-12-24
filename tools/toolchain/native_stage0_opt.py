@@ -35,6 +35,8 @@ NATIVE_STAGE0_OPT_THEOREMS: Final[tuple[str, ...]] = (
     "opt_stmt_preserves_semantics_forward",
     "opt_stmt_preserves_semantics_backward",
     "opt_stmt_preserves_loans_and_refuses_cap_fold",
+    "validate_translation",
+    "validate_statement",
 )
 
 PASS_NAMES: Final[tuple[str, ...]] = (
@@ -732,28 +734,40 @@ def _exercise_opt_negative_controls() -> list[dict[str, object]]:
 
 def qualify_native_stage0_opt(root: Path, *, replay_rocq: bool = True) -> dict[str, object]:
     """Qualify NativeStage0Opt passes with zero-axiom Rocq 9.3.0/rocqchk replay and client controls."""
-    ir_text = native_stage0_ir.NATIVE_STAGE0_IR_V.read_text(encoding="utf-8")
-    opt_text = NATIVE_STAGE0_OPT_V.read_text(encoding="utf-8")
     projection, replay_refs, differential = native_stage0_opt_replay.generate(optimize_stage0_ir)
-    solver_ledger.check_kernel_profile(projection.decode())
-    if solver_ledger.ledger(projection.decode()):
-        raise ValueError("optimizer differential replay introduced solver assumptions")
-    solver_ledger.check_kernel_profile(ir_text)
-    solver_ledger.check_kernel_profile(opt_text)
-    if ledger := solver_ledger.ledger(ir_text) + solver_ledger.ledger(opt_text):
-        raise ValueError(f"native_stage0_opt.v closure must declare zero axioms, found {ledger}")
+    first_slice_report, packet_units, packet = native_stage0_opt_replay.project_client(
+        root, _FIRST_SLICE_PATH, optimize_stage0_ir,
+    )
+    copy_service_report, slot_units, slots = native_stage0_opt_replay.project_client(
+        root, _COPY_SERVICE_PATH, optimize_stage0_ir,
+    )
+    client_proof = NATIVE_STAGE0_OPT_V.with_name("native_stage0_opt_clients.v").read_bytes()
+    units = [
+        ("native_stage0_ir.v", native_stage0_ir.NATIVE_STAGE0_IR_V.read_bytes()),
+        ("native_stage0_opt.v", NATIVE_STAGE0_OPT_V.read_bytes()),
+        ("native_stage0_opt_cases.v", projection),
+        *packet_units, *slot_units,
+        *((name, NATIVE_STAGE0_OPT_V.with_name(name).read_bytes()) for name in (
+            "packet_span_layout.v", "packet_authored_core.v", "native_packet.v",
+            "copy_service_laws.v", "native_slot_check.v",
+        )),
+        ("native_stage0_opt_clients.v", client_proof),
+    ]
+    for name, data in units:
+        solver_ledger.check_kernel_profile(data.decode())
+        if ledger := solver_ledger.ledger(data.decode()):
+            raise ValueError(f"{name} must declare zero axioms, found {ledger}")
 
     axioms: list[str] = []
     rocq_verified = False
     if replay_rocq:
         reported_axioms, _, _ = rocq_cache.verify_gallina_units(
-            [
-                ("native_stage0_ir.v", ir_text.encode("utf-8")),
-                ("native_stage0_opt.v", opt_text.encode("utf-8")),
-                ("native_stage0_opt_cases.v", projection),
-            ],
-            audit_imports=("native_stage0_ir", "native_stage0_opt", "native_stage0_opt_cases"),
-            theorem_refs=[f"NativeStage0Opt.{name}" for name in NATIVE_STAGE0_OPT_THEOREMS] + replay_refs,
+            units,
+            audit_imports=("native_stage0_ir", "native_stage0_opt", "native_stage0_opt_cases", "native_packet",
+                           "native_slot_check", "native_stage0_opt_clients"),
+            theorem_refs=[f"NativeStage0Opt.{name}" for name in NATIVE_STAGE0_OPT_THEOREMS] + replay_refs
+            + list(native_stage0_opt_replay.REFERENCE_THEOREMS)
+            + [f"NativeOptClients.{name}" for name in native_stage0_opt_replay.CLIENT_THEOREMS],
             module_name="NativeStage0Opt",
             audit_filename="AuditNativeStage0Opt.v",
             prefix="holdfast-native-stage0-opt-",
@@ -764,8 +778,6 @@ def qualify_native_stage0_opt(root: Path, *, replay_rocq: bool = True) -> dict[s
         rocq_verified = True
 
     synthetic_report = optimize_stage0_ir(build_synthetic_fixture())
-    first_slice_report = optimize_source(root, _FIRST_SLICE_PATH, schema=2)
-    copy_service_report = optimize_source(root, _COPY_SERVICE_PATH, schema=2)
     negative_controls = _exercise_opt_negative_controls()
 
     def _summary(report: Mapping[str, object]) -> dict[str, object]:
@@ -789,6 +801,15 @@ def qualify_native_stage0_opt(root: Path, *, replay_rocq: bool = True) -> dict[s
         "theorems": list(NATIVE_STAGE0_OPT_THEOREMS),
         "passes": list(PASS_NAMES),
         "differential": {**differential, "rocq_verified": rocq_verified},
+        "translation_validation": {
+            "rocq_verified": rocq_verified, "production_admission": False,
+            "generated_cases": differential["generated_cases"],
+            "projection_sha256": differential["projection_sha256"],
+            "proof_sha256": sha256_bytes(client_proof),
+            "theorems": list(native_stage0_opt_replay.CLIENT_THEOREMS),
+            "reference_theorems": list(native_stage0_opt_replay.REFERENCE_THEOREMS),
+            "probes": {"first_slice": packet, "copy_service": slots},
+        },
         "synthetic_control": _summary(synthetic_report),
         "clients": {
             "first_slice": _summary(first_slice_report),

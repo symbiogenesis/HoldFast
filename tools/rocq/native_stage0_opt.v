@@ -12,7 +12,8 @@ Import NativeStage0IR.
    - Ghost erasure, dead-branch, nop-sequence, zero-loop, and post-fail-exit
      dead-code elimination (opt_stmt)
    - Interprocedural environment lifting (opt_env)
-   - 8 zero-axiom metatheory theorems (NATIVE_STAGE0_OPT_THEOREMS), including
+   - Translation validation of independently projected statements and callees
+   - Zero-axiom metatheory theorems (NATIVE_STAGE0_OPT_THEOREMS), including
      full forward & backward interprocedural simulation, loan preservation, and
      a counterexample proving why naive (x * 0 -> 0) is unsound on capabilities.
 
@@ -798,6 +799,62 @@ Proof.
   - exists (fun _ => VCap (mkCapVal true 0%nat 8%nat 0%nat true true)).
     exists (mkCapVal true 0%nat 8%nat 0%nat true true).
     repeat split; reflexivity.
+Qed.
+
+(* A translation can leave a rewrite unapplied, for example the final nop
+   of a projected list. Relate both sides through a common optimized term.
+   The environments need only agree pointwise after optimization. *)
+Lemma same_calls fuel (left right : FuncEnv) :
+  (forall id, left id = right id) ->
+  forall s st, eval_stage0 fuel left s st = eval_stage0 fuel right s st.
+Proof.
+  intro calls. induction fuel as [|f IH]; intros s st; [reflexivity|].
+  destruct s; cbn [eval_stage0]; try reflexivity.
+  - rewrite IH. destruct (eval_stage0 f right s1 st) as [[st'| |]|]; auto.
+  - destruct (eval_expr _ _) as [n|]; [destruct (N.eqb n 0)|]; auto.
+  - destruct bound; [reflexivity|].
+    destruct (eval_expr _ _) as [n|]; [|reflexivity].
+    destruct (N.eqb n 0); [reflexivity|].
+    rewrite IH. destruct (eval_stage0 f right s st) as [[st'| |]|]; auto.
+  - now rewrite IH.
+  - rewrite calls. destruct (right callee) as [[slots body] result]. now rewrite IH.
+Qed.
+
+Definition same_results (left : FuncEnv) (before : IRStmt) (right : FuncEnv) (after : IRStmt) :=
+  forall st r,
+    (exists fuel, eval_stage0 fuel left before st = Some r) <->
+    (exists fuel, eval_stage0 fuel right after st = Some r).
+
+Theorem validate_translation left before right after :
+  (forall id, opt_env left id = opt_env right id) ->
+  opt_stmt before = opt_stmt after ->
+  same_results left before right after.
+Proof.
+  intros calls code st r. split; intros [fuel run].
+  - apply (opt_stmt_preserves_semantics_backward fuel).
+    rewrite <- (same_calls fuel _ _ calls), <- code.
+    now apply opt_stmt_preserves_semantics_forward.
+  - apply (opt_stmt_preserves_semantics_backward fuel).
+    rewrite (same_calls fuel _ _ calls), code.
+    now apply opt_stmt_preserves_semantics_forward.
+Qed.
+
+Definition checked_translation (before after : IRStmt) :=
+  (forall env, same_results env before env after) /\
+  no_proof_ghosts after = true /\ census_closed after = true /\
+  wf_purecap_frame nil after = true /\ check_loan_exits after = true.
+
+Theorem validate_statement before after :
+  opt_stmt before = opt_stmt after ->
+  no_proof_ghosts after = true ->
+  census_closed after = true ->
+  wf_purecap_frame nil after = true ->
+  check_loan_exits after = true ->
+  checked_translation before after.
+Proof.
+  intros code ghosts census frame loans. split.
+  - intro env. apply validate_translation; auto.
+  - repeat split; assumption.
 Qed.
 
 End NativeStage0Opt.

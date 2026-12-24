@@ -314,11 +314,35 @@ Four controls distinguish a wrong value, lost trap, displaced store and
 missing restoration. A [test](../../tools/tests/test_holdfast_native_stage0_opt.py)
 also changes a Python fold and requires Rocq to reject the comparison.
 
-The report binds the generated terms by digest. With `--no-rocq` the
-generator still runs and `differential.rocq_verified` is false. These checks
-trust the projection and cover the generated programs under one initial
-state. They leave general Python-to-Rocq correspondence and machine
-refinement open.
+For each generated pair, [translation validation](../../tools/rocq/native_stage0_opt.v#validate_translation)
+also compares the two statements after applying the proved passes. A common
+term and pointwise agreement of optimized callees imply that each side can
+produce exactly the same complete results from **every** initial state.
+The proof uses forward and backward simulation. The two runs can require
+different depths. Each local statement check also requires a ghost-free
+output, a closed instruction census, valid frame slots and restored loan
+exits. Replacing `x + 1` by `x ^ 15` passes the differential run at `x = 7`
+and fails the common-term check.
+
+The [client replay](../../tools/rocq/native_stage0_opt_clients.v) exercises
+the validator, its checksum helper and the copy service's ring arithmetic.
+The frozen clients' optimized modules must match their independent
+proof-erased lowerings byte for byte. To exercise arithmetic rewrites, the
+runner also parses, elaborates and lowers temporary source variants. They
+spell the packet offsets with sums and the ring masks with bitwise OR.
+The runner records folded, simplified and retained scalar sites and
+reconstructs the entire output from the changes. It projects the variants
+before and after optimization, requiring the output projections to match
+the frozen clients. Rocq replays the [packet](#stage-0-packet-validator)
+and [slot](#stage-0-copy-service-slots) proofs on these outputs. It carries
+the authored packet outcome and byte effects, the ring validity test and
+slot index back to the inputs, including the changed static callees.
+
+The report binds the projected terms by digest. With `--no-rocq` both
+`differential.rocq_verified` and `translation_validation.rocq_verified` are
+false. The checks trust the Python projections. They cover the replayed
+translations, leaving general Python-to-Rocq correspondence, timing,
+resource costs and machine refinement open.
 
 ### Optimization stages and evidence
 
