@@ -756,6 +756,15 @@ def _packet_word_xor() -> None:
     )
 
 
+def _packet_unbraced_branches() -> None:
+    _check_packet_statements(
+        "        if (i < payloadLen) acc = acc ^ pkt[4 + i];",
+        start=b"        if (i < payloadLen)\n        {\n            acc = acc ^ pkt[4 + i];\n        }",
+        replace=True,
+    )
+    _check_packet_statements("    if (0usize >= 1usize) return 0u8; else if (2usize <= 1usize) return 0u8;\n")
+
+
 def _packet_complement_widening() -> None:
     _check_packet_statements(
         "    let inverted = usize.From(~0u8);\n"
@@ -942,6 +951,12 @@ def _packet_entry_abi() -> None:
         normalized_c = renamed_c.replace(hashlib.sha256(renamed).hexdigest(), hashlib.sha256(source).hexdigest())
         ensure((normalized_c, renamed_count) == (generated, count),
                "equivalent type syntax changed the packet ABI")
+        renamed = source.replace(b"dst", b"destination")
+        renamed_parsed = parser.parse_source(compiled, renamed, surface=True)
+        renamed_c, _ = holdfast_first_slice.lower_to_c(renamed, renamed_parsed)
+        ensure("holdfast_span_invalidate(&out->ok.PayloadView, destination);" in renamed_c
+               and "holdfast_span_invalidate(&out->ok.PayloadView, dst);" not in renamed_c,
+               "error payload invalidation lost the checked destination parameter")
 
         for before, after, diagnostic in (
             (b"ref<'dst> Span<byte> dst,\n    in Span<byte> pkt)", b"ref<'dst> Span<byte> dst,\n    in<'dst> Span<byte> pkt)",
@@ -1049,6 +1064,7 @@ def cases() -> list[Case]:
         Case("first-slice-mathematical-and-executable-recursion", _first_slice_recursion_boundary, lane="guest"),
         Case("execute-generated-packet-c-and-perturbed-scenarios", _execute_generated_packet_c, lane="guest"),
         Case("packet-word-xor-retains-high-bits", _packet_word_xor, lane="guest"),
+        Case("packet-unbraced-branches-and-inclusive-comparisons", _packet_unbraced_branches, lane="guest"),
         Case("packet-byte-complement-before-widening", _packet_complement_widening, lane="guest"),
         Case("packet-compound-updates-read-before-writing", _packet_compound_updates, lane="guest"),
         Case("packet-affine-index-and-neutral-accumulator", _packet_affine_index_and_neutral_update, lane="guest"),

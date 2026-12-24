@@ -1633,6 +1633,12 @@ def _lower_function_to_c(
         binding_names.add(name)
         return name
 
+    def branch(node: object) -> list[dict[str, object]]:
+        statement = _unwrap_arg(node)
+        if statement["kind"] == "block":
+            return cast("list[dict[str, object]]", statement["statements"])
+        return [statement]
+
     def collect_locals(stmts: list[dict[str, object]]) -> None:
         for st in stmts:
             skind = str(st.get("kind", ""))
@@ -1647,16 +1653,11 @@ def _lower_function_to_c(
                     local_scalars.append((_c_scalar_type(representation), vname))
             elif skind == "foreach":
                 local_scalars.append(("unsigned long", claim_local_name(st)))
-                fbody = st.get("body")
-                if isinstance(fbody, dict):
-                    collect_locals(cast("list[dict[str, object]]", fbody.get("statements", [])))
+                collect_locals(branch(st["body"]))
             elif skind == "if":
-                then_b = st.get("then")
-                if isinstance(then_b, dict):
-                    collect_locals(cast("list[dict[str, object]]", then_b.get("statements", [])))
-                else_b = st.get("else")
-                if isinstance(else_b, dict):
-                    collect_locals(cast("list[dict[str, object]]", else_b.get("statements", [])))
+                collect_locals(branch(st["then"]))
+                if st.get("else") is not None:
+                    collect_locals(branch(st["else"]))
 
     body_stmts = cast("list[dict[str, object]]", body.get("statements", []))
     collect_locals(body_stmts)
@@ -1929,19 +1930,16 @@ def _lower_function_to_c(
                     saved = temp("unsigned long")
                     prefix.append(f"{saved} = {end_c};")
                     end_c = saved
-                fbody = cast("dict[str, object]", st.get("body", {}))
                 out_lines.append(f"{indent}for ({iname} = {start_c}; {iname} < {end_c}; {iname}++) {{")
-                out_lines.extend(lower_stmts(cast("list[dict[str, object]]", fbody.get("statements", [])), indent + "    "))
+                out_lines.extend(lower_stmts(branch(st["body"]), indent + "    "))
                 out_lines.append(f"{indent}}}")
             elif skind == "if":
                 cond_c = lower_expr(st.get("condition"), prefix)
-                then_b = cast("dict[str, object]", st.get("then", {}))
                 out_lines.append(f"{indent}if ({cond_c}) {{")
-                out_lines.extend(lower_stmts(cast("list[dict[str, object]]", then_b.get("statements", [])), indent + "    "))
-                else_b = st.get("else")
-                if isinstance(else_b, dict):
+                out_lines.extend(lower_stmts(branch(st["then"]), indent + "    "))
+                if st.get("else") is not None:
                     out_lines.append(f"{indent}}} else {{")
-                    out_lines.extend(lower_stmts(cast("list[dict[str, object]]", else_b.get("statements", [])), indent + "    "))
+                    out_lines.extend(lower_stmts(branch(st["else"]), indent + "    "))
                 out_lines.append(f"{indent}}}")
             elif skind == "return":
                 raw_val = st.get("value")
@@ -1963,7 +1961,8 @@ def _lower_function_to_c(
                         out_lines.append(f"{indent}out->is_ok = 0;")
                         out_lines.append(f"{indent}out->err = {lower_expr(r_args[0], prefix)};")
                         out_lines.append(f"{indent}out->ok.CopiedBytes = 0UL;")
-                        out_lines.append(f"{indent}holdfast_span_invalidate(&out->ok.PayloadView, dst);")
+                        destination = signature.parameters[0][0]
+                        out_lines.append(f"{indent}holdfast_span_invalidate(&out->ok.PayloadView, {destination});")
                         out_lines.append(f"{indent}return;")
                     elif cname == "Ok" and len(r_args) == 1:
                         outcome = "Ok"
@@ -2149,7 +2148,10 @@ def _lower_c_variants(
         operator = _unwrap_arg(node["operator"])
         start = cast("list[int]", operator["span"])[0]
         fact = checked.integer_operations.get(start)
-        if fact is None or fact[0] != _node_text(operator).removesuffix("="):
+        op = _node_text(operator)
+        if node["kind"] == "assignment":
+            op = op.removesuffix("=")
+        if fact is None or fact[0] != op:
             raise ValueError("packet integer operation lacks a checked representation")
         if fact[1] not in {"u8", "usize"}:
             raise ValueError(f"unsupported packet integer representation {fact[1]!r} at byte {start}")
