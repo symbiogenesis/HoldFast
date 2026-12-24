@@ -95,6 +95,13 @@ def _release_closure_qualification() -> None:
         ensure(report["format"] == release_closure.CLOSURE_FORMAT, f"unexpected format: {report}")
         ensure(report["accepted_locally"] is True, f"release closure not locally accepted: {report}")
         ensure(report["cold_reproducible"] is True, f"release closure not cold reproducible: {report}")
+        installed = _as_dict(report["installed_lookup"], "installed_lookup")
+        ensure(report["installer_sha256"] == file_sha256(out_dir / "artifacts/tools/starter.py")
+               and installed["manifest_sha256"] == file_sha256(out_dir / "manifest.json")
+               and installed["recovered"] is True and installed["kernel_assumptions"] == []
+               and installed["participant_trial"] == "pending"
+               and _as_dict(installed["editor"], "editor")["cleared_on_repair"] is True,
+               "the published installation lacks an independent replay of the lookup exercise")
         ensure(
             report["exact_image_admitted"] == "pending-external-freehold",
             f"exact_image_admitted boundary violated: {report}",

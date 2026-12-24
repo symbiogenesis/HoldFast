@@ -104,7 +104,13 @@ a server, network connection or compiler.
 - Choose **Find a proof** to see why an in-range offset stays within a
   slice. Search for `SliceIndex` to compare the model and the caller.
 
-The [lookup exercise](../../examples/lookup.md) uses a separate
+For the [lookup exercise](../../examples/lookup.md), install the bundled
+tools into a fresh directory using the producer's installer and manifest
+digests. The [installation instructions](../../examples/lookup.md#install-the-starter)
+list the native prerequisites. The installed commands use the original
+producer's locked inputs without locating a Git checkout. The
+[editor check](lsp-prototype.md#diagnosing-a-failed-call-across-packages)
+links a failed call to its provider. The exercise uses a separate
 `settings@v1` lock for the smaller graph needed by the caller. Its
 [package cases](tooling-protocols.md#package-owned-acceptance-cases)
 run the native lookup and replay the importing proof independently.

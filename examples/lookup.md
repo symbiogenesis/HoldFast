@@ -17,19 +17,39 @@ Open the [calling package](math-packages/settings/v1/Lookup.hf)
 and look at the last guarantee of `FirstMatch`. Every key before the
 result must be strictly smaller.
 
-## Run both checks
+## Install the starter
 
-Use the HoldFast development tools that built this bundle. Run commands
-from their checkout. On Linux replace `python` with `python3`. On Windows
-the native tools run inside WSL.
+Use the proof-replayed bundle on a host provisioned like its producer.
+You need the Python and uv versions pinned in `artifacts/tools/pyproject.toml`,
+the cached wheels, a C11 compiler, the two locked opam switches and the
+pinned Menhir generator or cached source archive. The starter runs offline.
+On Linux replace `python` with `python3`. On Windows, install Python on
+the host and provision the native tools in the default WSL guest for root.
+The lock binds the guest tools, including their paths and binary digests.
 
-Copy the bundle's entire `artifacts/examples` folder to a new
-`out/lesson` directory. Check that `out/lesson/settings.lock.json`
-and [lookup.cases.toml](lookup.cases.toml) sit together.
+Start in the directory containing `manifest.json`. Compare the SHA-256 of
+`artifacts/tools/starter.py` with the trusted producer's `installer_sha256`
+before running it. Use `Get-FileHash artifacts/tools/starter.py` in PowerShell
+or `sha256sum artifacts/tools/starter.py` on Linux. Replace `DIGEST` below
+with the producer's separate `manifest_sha256`. Pick a fresh installation
+directory. The installer refuses an existing destination or changed artifact.
 
 ```console
-python tools/run.py holdfast-parser build-package out/lesson/math-packages out/lesson/settings.lock.json
-python tools/run.py holdfast-parser test-package out/lesson/lookup.cases.toml
+python -I artifacts/tools/starter.py install my-tools DIGEST
+cd my-tools
+python -I tools/starter.py verify
+python -I tools/starter.py new lesson
+```
+
+Stay in `my-tools` for the remaining commands. Open `reference/index.html`
+for the library reference. Edit only the files under `lesson`. You can
+repeat `new` with another directory for a fresh copy.
+
+## Run both checks
+
+```console
+python -I tools/starter.py build-package lesson/math-packages lesson/settings.lock.json
+python -I tools/starter.py test-package lesson/lookup.cases.toml
 ```
 
 The [native test](lookup.c) runs the search twice at different optimization
@@ -40,8 +60,16 @@ test report for comparison after recovery.
 
 ## Break and repair the caller
 
-In your copy of `math-packages/settings/v1/Lookup.hf`, go to `Locate`.
-Remove only this line and save.
+In `lesson/math-packages/settings/v1/Lookup.hf`, go to `Locate`.
+Before saving, try the change in a Linux or WSL editor with this command
+as its stdio language server, started in the installation directory.
+
+```console
+python3 -I tools/starter.py lsp lesson/math-packages lesson/settings.lock.json
+```
+
+Remove only this line. The editor should point to the call in `Locate`
+and show the sortedness requirement from `Sequences.Search`. Save the edit.
 
 ```hf
     requires (forall (usize i, usize j) when i <= j < keys.Length => keys[i] <= keys[j])
@@ -51,8 +79,8 @@ The original lock still describes the working program. Keep it and make
 a second lock for the edited program.
 
 ```console
-python tools/run.py holdfast-parser lock-package out/lesson/math-packages settings v1 --output out/lesson/edited.lock.json
-python tools/run.py holdfast-parser build-package out/lesson/math-packages out/lesson/edited.lock.json --explain
+python -I tools/starter.py lock-package lesson/math-packages settings v1 --output lesson/edited.lock.json
+python -I tools/starter.py build-package lesson/math-packages lesson/edited.lock.json --explain
 ```
 
 The build should fail. Use the two locations in the explanation to
@@ -69,7 +97,7 @@ Save the original bytes, including line endings. The case manifest uses
 `settings.lock.json`. Run just the repaired proof with that working lock.
 
 ```console
-python tools/run.py holdfast-parser test-package out/lesson/lookup.cases.toml --case lookup-proof
+python -I tools/starter.py test-package lesson/lookup.cases.toml --case lookup-proof
 ```
 
 ## Change a guarantee without changing the code
@@ -99,12 +127,12 @@ reference to `Search.LowerBound`.
 
 ## Recover offline
 
-Copy the original bundle's `artifacts/examples` folder to a fresh
-`out/recovered` directory. Keep its original lock. Run both checks there.
+Create a fresh working directory with the original lock. Run both checks there.
 
 ```console
-python tools/run.py holdfast-parser build-package out/recovered/math-packages out/recovered/settings.lock.json
-python tools/run.py holdfast-parser test-package out/recovered/lookup.cases.toml
+python -I tools/starter.py new recovered
+python -I tools/starter.py build-package recovered/math-packages recovered/settings.lock.json
+python -I tools/starter.py test-package recovered/lookup.cases.toml
 ```
 
 Compare the two test reports by case name. For `duplicate-and-miss`, check

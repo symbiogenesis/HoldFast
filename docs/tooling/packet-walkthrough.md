@@ -12,6 +12,11 @@ with local C11 `cc`. For each edit, pass a fresh validator copy with
 `--source PATH`. Source errors and unproved contracts stop execution.
 Outputs below are excerpts.
 
+With the [offline starter](../../examples/lookup.md#install-the-starter),
+run from the installation directory. Replace `python tools/run.py holdfast-parser`
+with `python -I tools/starter.py` in each example. Keep the installed
+validator intact and use `--source` for edits.
+
 ## A short header leaves the destination intact
 
 ```console
@@ -76,7 +81,7 @@ if (payloadLen > 0) { payloadView[0] = 0x00; }
 return Ok(ValidatedPacket(payloadLen, in payloadView));
 ```
 
-Replay the original proofs in Rocq and run Sail capability controls with
+From a development checkout, replay the original proofs in Rocq and run Sail capability controls with
 `python tools/run.py holdfast-parser first-slice`.
 [Native tooling setup](../../tools/README.md#native-tooling) ·
 [Check scope and remaining target evidence](../language/first-release.md#first-slice-qualification)

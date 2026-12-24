@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import posixpath
 import shutil
 import stat
 import subprocess
@@ -78,6 +79,34 @@ TOOLCHAIN_LOCK_PATHS: Final[tuple[str, ...]] = (
 CONFORMANCE_FIXTURES: Final[tuple[str, ...]] = (
     "tools/toolchain/packet_example.c",
 )
+
+# The package lock binds the frontend. The installed commands additionally
+# need the case runner, diagnostic, editor and native execution modules.
+_STARTER_MODULES = (
+    "asm", "assurance_presets", "clause_diagnostics", "clause_models", "cli/holdfast_lsp",
+    "commit_trace", "compiler_diff", "compiler_services", "compiler_worker", "completion",
+    "contract_diff", "dialect", "elaboration_check", "first_slice", "image", "inspection",
+    "inspection_facts", "inspection_reader", "inspection_scopes", "inspection_syntax",
+    "inspection_types", "lower_bound", "lsp", "lsp_action_clients", "lsp_actions", "lsp_clients",
+    "lsp_discovery", "lsp_format", "lsp_package_proof_clients", "lsp_proof_clients", "lsp_proofs",
+    "lsp_recovery", "lsp_rename", "lsp_rename_clients", "lsp_services", "lsp_tokens",
+    "lsp_verification_clients", "lsp_workspace", "lsp_workspace_clients", "migration",
+    "package_cases", "package_diagnostics", "package_evidence", "package_selection", "packet_bundle", "packet_entry",
+    "packet_runtime", "packet_trace", "parser_checked", "proof_probe", "protocol_json", "pure_session",
+    "runtime_ownership", "runtime_primitives", "sarif", "sarif_reader", "schema", "smt_trial",
+    "solver_ledger", "sync_lowering", "theorem_matching",
+)
+
+
+def _starter_paths() -> list[str]:
+    inputs = {
+        "tools/starter.py", "tools/generated/dialect-table.json",
+        "LICENSES/Apache-2.0.txt", "LICENSES/CC-BY-4.0.txt", "REUSE.toml",
+        *parser.INPUT_PATHS, *(posixpath.normpath(f"tools/{name}") for name in packages.PRODUCER_INPUTS),
+        *(f"tools/toolchain/{name}.py" for name in _STARTER_MODULES),
+    }
+    return sorted(path for path in inputs - set(TOOLCHAIN_LOCK_PATHS) if not path.startswith("tools/rocq/"))
+
 
 EXTERNAL_FREEHOLD_BLOCKERS: Final[dict[str, str]] = {
     **sync_lowering.PENDING_EXTERNAL_PRODUCERS,
@@ -190,6 +219,7 @@ def _collect_closure_paths(root: Path) -> dict[str, list[str]]:
         "conformance_fixtures": sorted(CONFORMANCE_FIXTURES),
         "notices": sorted({*REQUIRED_NOTICES, *ADDITIONAL_DOCS}),
         "toolchain_locks": sorted(TOOLCHAIN_LOCK_PATHS),
+        "starter": _starter_paths(),
     }
     first_for_parent: dict[Path, str] = {}
     for category, rel_paths in categories.items():
@@ -868,6 +898,16 @@ def qualify_release_closure(
             raise ValueError("cold release closure builds produced non-identical artifact bytes")
 
         negative_refusals = _run_negative_verifier_controls(resolved_root, cold_a, replay_rocq=replay_rocq)
+        installed = None
+        if replay_rocq:
+            from toolchain import starter_replay
+
+            installed = starter_replay.rehearse(cold_a, sha256_bytes(manifest_bytes_a))
+            walkthrough = _as_object(manifest_a["walkthrough"], "walkthrough")
+            traces = [_as_object(row, "trace")["output_sha256"]
+                      for row in cast("list[object]", walkthrough["traces"])]
+            if _as_object(installed["packets"], "installed packets")["trace_sha256"] != traces:
+                raise ValueError("installed packet bytes differ from the release walkthrough")
         if output_dir is not None:
             verified_a = _publish_verified_closure(resolved_root, cold_b, output_dir, replay_rocq=replay_rocq)
         else:
@@ -880,6 +920,8 @@ def qualify_release_closure(
         "accepted_locally": True,
         "cold_reproducible": True,
         "manifest_sha256": sha256_bytes(manifest_bytes_a),
+        "installer_sha256": _as_object(manifest_a["artifact_sha256"], "artifacts")["tools/starter.py"],
+        "installed_lookup": installed,
         "closure_sha256": built_a["closure_sha256"],
         "artifact_count": built_a["artifact_count"],
         "replay_rocq": replay_rocq,
