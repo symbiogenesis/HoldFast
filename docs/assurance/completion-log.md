@@ -251,6 +251,11 @@ carry no completed hours.
 | Q25mc | I | 24 | 12–36 | n/a | n/a |
 | Q25md | X | 24 | 12–36 | n/a | n/a |
 | Q25me | X | 32 | 16–48 | n/a | n/a |
+| Q25mf | I | 16 | 10–22 | n/a | n/a |
+| Q25mg | I | 28 | 16–40 | n/a | n/a |
+| Q25mh | X | 16 | 8–24 | n/a | n/a |
+| Q25mi | X | 16 | 8–24 | n/a | n/a |
+| Q25mj | X | 18 | 10–26 | n/a | n/a |
 
 <a id="q19-qualify-existing-proof-tooling-and-one-reusable-component"></a>
 
@@ -10905,3 +10910,82 @@ and compares fresh recovery with the baseline. The smoke run recovered
 118 source-verified claims and native results at both optimization levels.
 The [installed trial](../../PLAN.md#q25hn) still requires new participants
 on Windows and Linux and separate timing observations.
+
+<a id="q25mf-install-the-offline-tool-bundle-and-replay-the-packet-walkthrough"></a>
+
+## Q25mf · Install the offline tool bundle and replay the packet walkthrough
+
+The [installer](../../tools/starter.py) checks the producer's manifest
+digest and copies the listed artifacts to a fresh directory. The
+[controls](../../tools/tests/test_holdfast_starter.py) cover changed bytes,
+invalid paths, existing destinations and diagnostic bundles.
+`holdfast-parser qualify-release-closure` checks the [installed packet walkthrough](../tooling/packet-walkthrough.md)
+against all three trace digests and requires the framing, capacity and
+read-only edits to fail. The installation uses a bundled instruction
+table and a provisioned native toolchain without a Git checkout.
+[Release publication](../../PLAN.md#q25bc) retains both supported host
+configurations, final client evidence and independent review.
+
+<a id="q25mg-rehearse-installed-lookup-diagnosis-and-offline-recovery"></a>
+
+## Q25mg · Rehearse installed lookup diagnosis and offline recovery
+
+The [installed rehearsal](../../tools/toolchain/starter_replay.py) ran
+the [locked lesson](../../examples/lookup.md#install-the-starter) through
+the shipped CLI and stdio server. Removing sortedness exposed the call at
+`Settings.Lookup:71:12` and the requirement at `Sequences.Search:9:5`.
+Repair cleared the [editor diagnostic](../tooling/lsp-prototype.md#diagnosing-a-failed-call-across-packages)
+and replayed the selected proof. Removing a provider guarantee broke
+the caller's postcondition. Renaming the dependency broke the lock and
+then name resolution after relocking. Fresh recovery reproduced the
+build, C11 results at both optimization levels and 118 checked claims
+with no kernel assumptions. The [regression test](../../tools/tests/test_holdfast_lookup_feedback.py)
+compares generated proof bytes across hash seeds. The elapsed times
+measure commands. [First-hour qualification](../../PLAN.md#q25hn)
+requires new developers on both hosts.
+
+<a id="q25mh-check-the-stage-0-live-request-scan-and-service-paths"></a>
+
+## Q25mh · Check the Stage 0 live request scan and service paths
+
+`holdfast-parser check-native-ir --service` audits eight closed
+[theorems](../../tools/rocq/native_service.v). On represented metadata
+and a well-formed ring, the live ID scan agrees with queue membership.
+Generation initialization agrees with the model for consumed counters
+below 256. The [service cases](../extensions/unified-source-contract.md#stage-0-service-control-flow)
+check publication and retrieval through slot 63, a changed input after
+submission and six refusals with unchanged memory. The [controls](../../tools/tests/test_holdfast_native_service.py)
+reject changes to the scan start, signal and returned ID.
+[Native interpretation](../../PLAN.md#q25dd) retains general entry
+agreement, projection correctness, ordered traces and machine resources.
+
+<a id="q25mi-validate-stage-0-optimizer-translations-against-both-client-interpretations"></a>
+
+## Q25mi · Validate Stage 0 optimizer translations against both client interpretations
+
+`holdfast-parser check-native-opt` runs [translation validation](../../tools/rocq/native_stage0_opt.v#validate_translation)
+on 110 generated pairs and [both clients](../../tools/rocq/native_stage0_opt_clients.v).
+The accepted pairs have the same complete results from every initial
+state under the checked callee relation. The [client probes](../extensions/unified-source-contract.md#stage-0-optimizer-replay)
+exercise four folds and three simplifications. Rocq rechecks the packet
+and slot theorems on the outputs and transfers the outcome, byte effects
+and ring laws to the inputs. The wrong rewrite of `x + 1` to `x ^ 15`
+agrees at seven and fails validation. The proofs use the Python projections.
+[Optimization qualification](../../PLAN.md#q25dg) retains the broader pass
+families, resources and target measurements.
+
+<a id="q25mj-instantiate-the-packet-dispatcher-in-q39-clight"></a>
+
+## Q25mj · Instantiate the packet dispatcher in Q39 Clight
+
+`holdfast-parser check-packet-instance` specializes a [private compiler copy](../../THIRD-PARTY.md#freehold-clight-proof-replay).
+The [external call proofs](../../tools/toolchain/PacketClightInstance.v#call_properties)
+replace four abstract declarations. The [execution proof](../../tools/toolchain/PacketClightRealization.v#exact_execution)
+characterizes calls in compartment 48 in both directions. The
+[validator](../../tools/toolchain/PacketClightRealization.v#instance_validator)
+uses all 314 operation laws across five paths. The recursive kernel audit
+retains eleven context assumptions. Five reach the validator, including
+the pointer width and four [standard library assumptions](../../tools/README.md#packet-compiler-instance).
+[Compiler refinement](../../PLAN.md#q25ao) retains the connection to
+qualified output and target effects. Entry still requires the caller's
+write history.

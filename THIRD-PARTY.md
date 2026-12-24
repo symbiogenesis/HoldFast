@@ -441,7 +441,11 @@ non-commercial terms apply to this evaluation. The
 also builds a private research copy from the selected OCaml sources,
 including the typed driver, with a call to HoldFast's
 [observer](tools/toolchain/PacketObserver.ml) before Clight printing.
-This temporary compiler and its linked libraries stay in the private
+The [compiler instance](tools/README.md#packet-compiler-instance)
+privately instantiates the external function parameter and proves its
+properties in the selected compiler's `common/Events.v` under the
+LGPL-2.1-or-later option. The specialized source, objects, temporary
+compiler and linked libraries stay in the private
 build directory. HoldFast distributes no upstream compiler sources,
 compiled libraries or runtime code.
 [FreeHold compiler terms](https://github.com/symbiogenesis/FreeHold/blob/main/THIRD-PARTY.md#compcert-and-secomp)
