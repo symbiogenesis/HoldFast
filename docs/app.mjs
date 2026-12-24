@@ -3443,40 +3443,40 @@ const MATH_SINGLE_SYMBOLS = new Set([
   ...HOLDFAST_GRAMMAR.delimiters,
 ]);
 
-function parseRawStringLiteral(sourceText, startIndex, startLine, startCol) {
+function parseRawStringLiteral(sourceText, startIndex, startLine, startColumn) {
   let quoteCount = 0;
   while (sourceText[startIndex + quoteCount] === '"') {
     quoteCount += 1;
   }
-  let idx = startIndex + quoteCount;
-  if (sourceText[idx] === "\r" && sourceText[idx + 1] === "\n") {
-    idx += 2;
-  } else if (sourceText[idx] === "\n") {
-    idx += 1;
+  let cursor = startIndex + quoteCount;
+  if (sourceText[cursor] === "\r" && sourceText[cursor + 1] === "\n") {
+    cursor += 2;
+  } else if (sourceText[cursor] === "\n") {
+    cursor += 1;
   } else {
     throw new HoldFastError(
       "syntax",
       startLine,
-      startCol,
+      startColumn,
       "raw string opening quotes must be followed immediately by a newline"
     );
   }
   const closingQuotes = '"'.repeat(quoteCount);
   const contentLines = [];
-  let lineStart = idx;
+  let lineStart = cursor;
   let currentLine = startLine + 1;
-  while (idx <= sourceText.length) {
-    if (idx === sourceText.length) {
-      throw new HoldFastError("syntax", startLine, startCol, "unterminated raw string literal");
+  while (cursor <= sourceText.length) {
+    if (cursor === sourceText.length) {
+      throw new HoldFastError("syntax", startLine, startColumn, "unterminated raw string literal");
     }
-    if (sourceText[idx] === "\r" || sourceText[idx] === "\n") {
-      contentLines.push(sourceText.slice(lineStart, idx));
-      if (sourceText[idx] === "\r" && sourceText[idx + 1] === "\n") {
-        idx += 2;
+    if (sourceText[cursor] === "\r" || sourceText[cursor] === "\n") {
+      contentLines.push(sourceText.slice(lineStart, cursor));
+      if (sourceText[cursor] === "\r" && sourceText[cursor + 1] === "\n") {
+        cursor += 2;
       } else {
-        idx += 1;
+        cursor += 1;
       }
-      lineStart = idx;
+      lineStart = cursor;
       currentLine += 1;
       continue;
     }
@@ -3503,7 +3503,7 @@ function parseRawStringLiteral(sourceText, startIndex, startLine, startCol) {
         throw new HoldFastError(
           "limit",
           startLine,
-          startCol,
+          startColumn,
           "string literal exceeds 256 UTF-8 bytes"
         );
       }
@@ -3516,9 +3516,9 @@ function parseRawStringLiteral(sourceText, startIndex, startLine, startCol) {
         endCol,
       };
     }
-    idx += 1;
+    cursor += 1;
   }
-  throw new HoldFastError("syntax", startLine, startCol, "unterminated raw string literal");
+  throw new HoldFastError("syntax", startLine, startColumn, "unterminated raw string literal");
 }
 
 function tokenizeMathSource(sourceText, { allowSemicolon = true, hole = null } = {}) {
@@ -3621,21 +3621,21 @@ function tokenizeMathSource(sourceText, { allowSemicolon = true, hole = null } =
       const startSite = { line, column };
       index += 1;
       column += 1;
-      let val = "";
+      let stringValue = "";
       while (index < sourceText.length && sourceText[index] !== '"') {
         if (sourceText[index] === "\r" || sourceText[index] === "\n") {
           throw new HoldFastError("syntax", startSite.line, startSite.column, "unterminated string literal");
         }
         if (sourceText[index] === "\\") {
           const escape = mathEscape(sourceText, index, line, column);
-          val += escape.value;
+          stringValue += escape.value;
           column += escape.end - index;
           index = escape.end;
           continue;
         }
         const cp = sourceText.codePointAt(index);
         const step = cp > 0xffff ? 2 : 1;
-        val += sourceText.slice(index, index + step);
+        stringValue += sourceText.slice(index, index + step);
         index += step;
         column += 1;
       }
@@ -3644,7 +3644,7 @@ function tokenizeMathSource(sourceText, { allowSemicolon = true, hole = null } =
       }
       index += 1;
       column += 1;
-      if (utf8Bytes(val).length > 256) {
+      if (utf8Bytes(stringValue).length > 256) {
         throw new HoldFastError(
           "limit",
           startSite.line,
@@ -3652,7 +3652,7 @@ function tokenizeMathSource(sourceText, { allowSemicolon = true, hole = null } =
           "string literal exceeds 256 UTF-8 bytes"
         );
       }
-      tokens.push({ kind: "string", text: val, site: startSite });
+      tokens.push({ kind: "string", text: stringValue, site: startSite });
       continue;
     }
     let matchedMulti = null;
@@ -3871,15 +3871,15 @@ class MathParser {
       const params = [];
       if (!this.match("symbol", ")")) {
         while (true) {
-          const pType = this.parseType(depth + 1);
-          let pName = null;
-          let pSite = null;
+          const parameterType = this.parseType(depth + 1);
+          let parameterName = null;
+          let parameterSite = null;
           if (this.current.kind === "word") {
-            const pTok = this.advance();
-            pName = pTok.text;
-            pSite = pTok.site;
+            const parameterToken = this.advance();
+            parameterName = parameterToken.text;
+            parameterSite = parameterToken.site;
           }
-          params.push({ type: pType, name: pName, site: pSite });
+          params.push({ type: parameterType, name: parameterName, site: parameterSite });
           if (this.match("symbol", ")")) break;
           this.expect("symbol", ",");
           if (this.match("symbol", ")")) break;
@@ -3954,9 +3954,9 @@ class MathParser {
             site: thisTok.site,
           });
         } else {
-          const pType = this.parseType();
-          const pName = this.expect("word", null, "parameter name");
-          params.push({ mode, type: pType, name: pName.text, site: pName.site });
+          const parameterType = this.parseType();
+          const parameterName = this.expect("word", null, "parameter name");
+          params.push({ mode, type: parameterType, name: parameterName.text, site: parameterName.site });
         }
         if (this.match("symbol", ")")) break;
         this.expect("symbol", ",");
@@ -4632,12 +4632,12 @@ class MathParser {
   parseLambda() {
     const site = this.current.site;
     if (this.current.kind === "word") {
-      const pName = this.advance();
+      const parameterName = this.advance();
       this.expect("symbol", "=>");
       const body = this.parseExpression();
       return {
         kind: "lambda",
-        params: [{ mode: "value", type: null, name: pName.text, site: pName.site }],
+        params: [{ mode: "value", type: null, name: parameterName.text, site: parameterName.site }],
         body,
         site,
       };
@@ -5109,17 +5109,17 @@ export function projectGrammarSemanticTokens(sourceText) {
     }
   }
 
-  function walkPattern(pat, typeParams, valueParams, locals) {
-    if (!pat) return;
-    if (pat.kind === "tuple_pat") {
-      for (const item of pat.items || []) {
+  function walkPattern(pattern, typeParams, valueParams, locals) {
+    if (!pattern) return;
+    if (pattern.kind === "tuple_pat") {
+      for (const item of pattern.items || []) {
         walkPattern(item, typeParams, valueParams, locals);
       }
       return;
     }
-    if (pat.kind === "ctor_pat") {
-      recordToken(pat.site, pat.name, moduleTypes.has(pat.name) ? "type" : "function");
-      for (const arg of pat.args || []) {
+    if (pattern.kind === "ctor_pat") {
+      recordToken(pattern.site, pattern.name, moduleTypes.has(pattern.name) ? "type" : "function");
+      for (const arg of pattern.args || []) {
         if (arg.label && arg.labelSite) {
           recordToken(arg.labelSite, arg.label, "parameter", { readonly: true });
         }
@@ -5127,9 +5127,9 @@ export function projectGrammarSemanticTokens(sourceText) {
       }
       return;
     }
-    if (pat.kind === "var_pat") {
-      locals.set(pat.name, true);
-      recordToken(pat.site, pat.name, "variable", { declaration: true, readonly: true });
+    if (pattern.kind === "var_pat") {
+      locals.set(pattern.name, true);
+      recordToken(pattern.site, pattern.name, "variable", { declaration: true, readonly: true });
     }
   }
 
@@ -5247,9 +5247,9 @@ export function projectGrammarSemanticTokens(sourceText) {
     }
     if (expr.kind === "with_update") {
       walkExpr(expr.base, typeParams, valueParams, locals);
-      for (const upd of expr.updates || []) {
-        recordToken(upd.site, upd.field, "parameter", { readonly: true });
-        walkExpr(upd.value, typeParams, valueParams, locals);
+      for (const update of expr.updates || []) {
+        recordToken(update.site, update.field, "parameter", { readonly: true });
+        walkExpr(update.value, typeParams, valueParams, locals);
       }
       return;
     }
@@ -5439,14 +5439,14 @@ export function projectGrammarSemanticTokens(sourceText) {
       }
       const proofParams = new Set(valueParams);
       if (decl.contracts) {
-        for (const req of decl.contracts.requires || []) {
-          walkExpr(req.expr, typeParams, valueParams, new Map());
+        for (const precondition of decl.contracts.requires || []) {
+          walkExpr(precondition.expr, typeParams, valueParams, new Map());
         }
-        for (const ens of decl.contracts.ensures || []) {
-          walkExpr(ens.expr, typeParams, valueParams, new Map());
-          if (ens.expr && ens.expr.kind === "quantifier") {
-            for (const qp of ens.expr.params || []) {
-              proofParams.add(qp.name);
+        for (const postcondition of decl.contracts.ensures || []) {
+          walkExpr(postcondition.expr, typeParams, valueParams, new Map());
+          if (postcondition.expr && postcondition.expr.kind === "quantifier") {
+            for (const quantifiedParameter of postcondition.expr.params || []) {
+              proofParams.add(quantifiedParameter.name);
             }
           }
         }
@@ -5468,26 +5468,26 @@ export function projectGrammarSemanticTokens(sourceText) {
   );
   const tokens = [];
   const data = [];
-  let prevLine = 0;
-  let prevChar = 0;
-  for (const tok of sorted) {
+  let previousLine = 0;
+  let previousCharacter = 0;
+  for (const token of sorted) {
     if (
       tokens.length > 0 &&
-      tok.line === tokens[tokens.length - 1].line &&
-      tok.character < tokens[tokens.length - 1].character + tokens[tokens.length - 1].length
+      token.line === tokens[tokens.length - 1].line &&
+      token.character < tokens[tokens.length - 1].character + tokens[tokens.length - 1].length
     ) {
       continue;
     }
-    tokens.push(tok);
+    tokens.push(token);
     data.push(
-      tok.line - prevLine,
-      tok.line === prevLine ? tok.character - prevChar : tok.character,
-      tok.length,
-      tok.typeIndex,
-      tok.modifiers
+      token.line - previousLine,
+      token.line === previousLine ? token.character - previousCharacter : token.character,
+      token.length,
+      token.typeIndex,
+      token.modifiers
     );
-    prevLine = tok.line;
-    prevChar = tok.character;
+    previousLine = token.line;
+    previousCharacter = token.character;
   }
   return { tokens, data };
 }
@@ -5768,97 +5768,97 @@ function escapeHoldFastHtml(text) {
 export function highlightHoldFastCodeHtml(sourceText) {
   if (typeof sourceText !== "string" || !sourceText) return "";
   const semantic = projectGrammarSemanticTokens(sourceText);
-  const semanticByPos = new Map();
-  for (const tok of semantic.tokens) {
-    semanticByPos.set(`${tok.line}:${tok.character}`, tok);
+  const tokensByPosition = new Map();
+  for (const token of semantic.tokens) {
+    tokensByPosition.set(`${token.line}:${token.character}`, token);
   }
   const lines = sourceText.split("\n");
   const renderedLines = [];
-  for (let lineIdx = 0; lineIdx < lines.length; lineIdx += 1) {
-    const line = lines[lineIdx];
-    let col = 0;
+  for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
+    const line = lines[lineIndex];
+    let column = 0;
     let out = "";
     let genericDepth = 0;
-    while (col < line.length) {
-      const rest = line.slice(col);
-      const ws = /^[ \t\r]+/.exec(rest);
-      if (ws) {
-        out += ws[0];
-        col += ws[0].length;
+    while (column < line.length) {
+      const rest = line.slice(column);
+      const whitespace = /^[ \t\r]+/.exec(rest);
+      if (whitespace) {
+        out += whitespace[0];
+        column += whitespace[0].length;
         continue;
       }
       if (rest.startsWith("//")) {
         out += `<span class="tok-comment">${escapeHoldFastHtml(rest)}</span>`;
         break;
       }
-      const strMatch = /^(?:\$"(?:\\.|[^"\\])*"|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])')/.exec(rest);
-      if (strMatch) {
-        out += `<span class="tok-string">${escapeHoldFastHtml(strMatch[0])}</span>`;
-        col += strMatch[0].length;
+      const stringMatch = /^(?:\$"(?:\\.|[^"\\])*"|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])')/.exec(rest);
+      if (stringMatch) {
+        out += `<span class="tok-string">${escapeHoldFastHtml(stringMatch[0])}</span>`;
+        column += stringMatch[0].length;
         continue;
       }
       const regionOrVar = HOLDFAST_LEXICAL_PATTERNS.regionOrVarPrefix.exec(rest);
       if (regionOrVar) {
         out += `<span class="tok-typeParameter">${escapeHoldFastHtml(regionOrVar[0])}</span>`;
-        col += regionOrVar[0].length;
+        column += regionOrVar[0].length;
         continue;
       }
-      const numMatch = HOLDFAST_LEXICAL_PATTERNS.anyNumberPrefix.exec(rest);
-      if (numMatch) {
-        out += `<span class="tok-number">${escapeHoldFastHtml(numMatch[0])}</span>`;
-        col += numMatch[0].length;
+      const numberMatch = HOLDFAST_LEXICAL_PATTERNS.anyNumberPrefix.exec(rest);
+      if (numberMatch) {
+        out += `<span class="tok-number">${escapeHoldFastHtml(numberMatch[0])}</span>`;
+        column += numberMatch[0].length;
         continue;
       }
       const wordMatch = /^[A-Za-z_][A-Za-z0-9_]*/.exec(rest);
       if (wordMatch) {
         const word = wordMatch[0];
-        const sem = semanticByPos.get(`${lineIdx}:${col}`);
+        const semanticToken = tokensByPosition.get(`${lineIndex}:${column}`);
         const afterWord = rest.slice(word.length);
-        let cls = null;
+        let tokenClass = null;
         if (HOLDFAST_GRAMMAR_KEYWORD_SET.has(word) ||
             (word === "calc" && HOLDFAST_LEXICAL_PATTERNS.calculation.exec(rest)?.index === 0)) {
-          cls = "keyword";
-        } else if (sem) {
-          cls = sem.type;
+          tokenClass = "keyword";
+        } else if (semanticToken) {
+          tokenClass = semanticToken.type;
         } else if (HOLDFAST_GRAMMAR_TYPE_KEYWORD_SET.has(word)) {
-          cls = "type";
+          tokenClass = "type";
         } else if (HOLDFAST_GRAMMAR_CONSTANT_SET.has(word)) {
-          cls = "constant";
+          tokenClass = "constant";
         } else if (HOLDFAST_LEXICAL_PATTERNS.typeParamExact.test(word)) {
-          cls = "typeParameter";
+          tokenClass = "typeParameter";
         } else if (HOLDFAST_LEXICAL_PATTERNS.callableSuffixPrefix.test(afterWord)) {
-          cls = "function";
+          tokenClass = "function";
         } else if (genericDepth > 0) {
-          cls = /^[A-Z]/.test(word) ? "typeParameter" : "parameter";
+          tokenClass = /^[A-Z]/.test(word) ? "typeParameter" : "parameter";
         } else if (/^[A-Z]/.test(word)) {
-          cls = "type";
+          tokenClass = "type";
         }
-        out += cls
-          ? `<span class="tok-${cls}">${escapeHoldFastHtml(word)}</span>`
+        out += tokenClass
+          ? `<span class="tok-${tokenClass}">${escapeHoldFastHtml(word)}</span>`
           : escapeHoldFastHtml(word);
-        col += word.length;
+        column += word.length;
         continue;
       }
       if (HOLDFAST_LEXICAL_PATTERNS.genericOpenPrefix.test(rest)) {
         genericDepth += 1;
         out += `<span class="tok-angle">&lt;</span>`;
-        col += 1;
+        column += 1;
         continue;
       }
       if (genericDepth > 0 && rest[0] === ">" && !rest.startsWith(">=")) {
         genericDepth -= 1;
         out += `<span class="tok-angle">&gt;</span>`;
-        col += 1;
+        column += 1;
         continue;
       }
-      const opMatch = HOLDFAST_LEXICAL_PATTERNS.operatorPrefix.exec(rest);
-      if (opMatch) {
-        out += `<span class="tok-operator">${escapeHoldFastHtml(opMatch[0])}</span>`;
-        col += opMatch[0].length;
+      const operatorMatch = HOLDFAST_LEXICAL_PATTERNS.operatorPrefix.exec(rest);
+      if (operatorMatch) {
+        out += `<span class="tok-operator">${escapeHoldFastHtml(operatorMatch[0])}</span>`;
+        column += operatorMatch[0].length;
         continue;
       }
       out += escapeHoldFastHtml(rest[0]);
-      col += 1;
+      column += 1;
     }
     renderedLines.push(out);
   }
@@ -6000,7 +6000,7 @@ class MathElaborator {
   constructor(parsedModule) {
     this.module = parsedModule;
     this.records = new Map();
-    this.unionCtors = new Map();
+    this.unionConstructors = new Map();
     this.constants = new Map();
     this.callables = new Map();
     this.steps = 0;
@@ -6023,17 +6023,17 @@ class MathElaborator {
     if (argNode.kind === "nat_index") return argNode.value;
     if (argNode.kind === "named_type") {
       if (env.has(argNode.name)) {
-        const v = readLocal(env, argNode.name);
-        if (typeof v === "bigint") return v;
+        const indexValue = readLocal(env, argNode.name);
+        if (typeof indexValue === "bigint") return indexValue;
       }
       if (this.constants.has(argNode.name)) {
-        const v = this.constants.get(argNode.name);
-        if (typeof v === "bigint") return v;
+        const indexValue = this.constants.get(argNode.name);
+        if (typeof indexValue === "bigint") return indexValue;
       }
     }
     if (argNode.kind === "expr_index") {
-      const v = this.evalExpr(argNode.expr, env);
-      if (typeof v === "bigint") return v;
+      const indexValue = this.evalExpr(argNode.expr, env);
+      if (typeof indexValue === "bigint") return indexValue;
     }
     return null;
   }
@@ -6048,9 +6048,9 @@ class MathElaborator {
       }
       const bindings = new Map();
       for (const [i, item] of pattern.items.entries()) {
-        const sub = this.matchPattern(item, value.items[i]);
-        if (!sub.matched) return { matched: false, bindings: new Map() };
-        for (const [name, binding] of sub.bindings) {
+        const nestedMatch = this.matchPattern(item, value.items[i]);
+        if (!nestedMatch.matched) return { matched: false, bindings: new Map() };
+        for (const [name, binding] of nestedMatch.bindings) {
           if (bindings.has(name)) {
             throw new HoldFastError("name", item.site.line, item.site.column, `duplicate pattern binding '${name}'`);
           }
@@ -6089,19 +6089,19 @@ class MathElaborator {
         if (value.typeName !== pattern.name) {
           return { matched: false, bindings: new Map() };
         }
-        const rec = this.records.get(pattern.name);
-        if (!rec || pattern.args.length !== rec.fields.length) {
+        const recordType = this.records.get(pattern.name);
+        if (!recordType || pattern.args.length !== recordType.fields.length) {
           throw new HoldFastError(
             "type",
             pattern.site.line,
             pattern.site.column,
-            `pattern '${pattern.name}' expects ${rec ? rec.fields.length : 0} field(s)`
+            `pattern '${pattern.name}' expects ${recordType ? recordType.fields.length : 0} field(s)`
           );
         }
         const bindings = new Map();
         for (let i = 0; i < pattern.args.length; i += 1) {
           const arg = pattern.args[i];
-          const expectedField = rec.fields[i].name;
+          const expectedField = recordType.fields[i].name;
           if (arg.label !== null && arg.label !== expectedField) {
             throw new HoldFastError(
               "type",
@@ -6110,9 +6110,9 @@ class MathElaborator {
               `field pattern label '${arg.label}' must match '${expectedField}' in declaration order`
             );
           }
-          const sub = this.matchPattern(arg.pattern, value.fields[expectedField]);
-          if (!sub.matched) return { matched: false, bindings: new Map() };
-          for (const [k, v] of sub.bindings.entries()) bindings.set(k, v);
+          const nestedMatch = this.matchPattern(arg.pattern, value.fields[expectedField]);
+          if (!nestedMatch.matched) return { matched: false, bindings: new Map() };
+          for (const [bindingName, bindingValue] of nestedMatch.bindings.entries()) bindings.set(bindingName, bindingValue);
         }
         return { matched: true, bindings };
       }
@@ -6122,9 +6122,9 @@ class MathElaborator {
         }
         const bindings = new Map();
         for (let i = 0; i < pattern.args.length; i += 1) {
-          const sub = this.matchPattern(pattern.args[i].pattern, value.args[i]);
-          if (!sub.matched) return { matched: false, bindings: new Map() };
-          for (const [k, v] of sub.bindings.entries()) bindings.set(k, v);
+          const nestedMatch = this.matchPattern(pattern.args[i].pattern, value.args[i]);
+          if (!nestedMatch.matched) return { matched: false, bindings: new Map() };
+          for (const [bindingName, bindingValue] of nestedMatch.bindings.entries()) bindings.set(bindingName, bindingValue);
         }
         return { matched: true, bindings };
       }
@@ -6172,35 +6172,35 @@ class MathElaborator {
         return { returned: true, value: this.evalExpr(stmt.value, localEnv) };
       }
       if (stmt.kind === "local") {
-        const val = this.evalExpr(stmt.value, localEnv);
-        checkScalarValue(stmt.annotation, val, stmt.site, stmt.name);
+        const bindingValue = this.evalExpr(stmt.value, localEnv);
+        checkScalarValue(stmt.annotation, bindingValue, stmt.site, stmt.name);
         if (
-          val &&
-          val.__kind === "builder" &&
-          val.capacity === null &&
+          bindingValue &&
+          bindingValue.__kind === "builder" &&
+          bindingValue.capacity === null &&
           stmt.annotation &&
           stmt.annotation.kind === "named_type" &&
           stmt.annotation.name === "TextBuilder" &&
           stmt.annotation.args.length === 1
         ) {
-          const cap = this.evalTypeIndex(stmt.annotation.args[0], localEnv);
-          if (cap !== null) {
-            val.capacity = cap;
+          const capacity = this.evalTypeIndex(stmt.annotation.args[0], localEnv);
+          if (capacity !== null) {
+            bindingValue.capacity = capacity;
           }
         }
         if (stmt.name !== "_") {
           // A nested block copies the scope but shares the storage of an outer var.
-          localEnv.set(stmt.name, stmt.role === "var" ? { __kind: "binding", mutable: true, value: val } : val);
+          localEnv.set(stmt.name, stmt.role === "var" ? { __kind: "binding", mutable: true, value: bindingValue } : bindingValue);
         }
         continue;
       }
       if (stmt.kind === "let_pattern") {
-        const val = this.evalExpr(stmt.value, localEnv);
-        const matched = this.matchPattern(stmt.pattern, val);
-        if (!matched.matched) {
+        const targetValue = this.evalExpr(stmt.value, localEnv);
+        const patternMatch = this.matchPattern(stmt.pattern, targetValue);
+        if (!patternMatch.matched) {
           if (stmt.elseBlock) {
-            const res = this.evalBlock(stmt.elseBlock, localEnv);
-            if (res.returned) return res;
+            const blockResult = this.evalBlock(stmt.elseBlock, localEnv);
+            if (blockResult.returned) return blockResult;
           }
           throw new HoldFastError(
             "type",
@@ -6209,35 +6209,35 @@ class MathElaborator {
             "pattern binding did not match and else branch did not return"
           );
         }
-        for (const [k, v] of matched.bindings.entries()) {
-          localEnv.set(k, v);
+        for (const [bindingName, bindingValue] of patternMatch.bindings.entries()) {
+          localEnv.set(bindingName, bindingValue);
         }
         continue;
       }
       if (stmt.kind === "if_stmt") {
         const thenEnv = new Map(localEnv);
         if (this.evalCondition(stmt.condition, thenEnv)) {
-          const res = this.evalBlock(stmt.thenBranch, thenEnv);
-          if (res.returned) return res;
+          const blockResult = this.evalBlock(stmt.thenBranch, thenEnv);
+          if (blockResult.returned) return blockResult;
         } else if (stmt.elseBranch) {
-          const res = this.evalBlock(stmt.elseBranch, localEnv);
-          if (res.returned) return res;
+          const blockResult = this.evalBlock(stmt.elseBranch, localEnv);
+          if (blockResult.returned) return blockResult;
         }
         continue;
       }
       if (stmt.kind === "match_stmt") {
-        const scrut = this.evalExpr(stmt.scrutinee, localEnv);
+        const scrutinee = this.evalExpr(stmt.scrutinee, localEnv);
         let matchedArm = false;
         for (const arm of stmt.arms) {
-          const m = this.matchPattern(arm.pattern, scrut);
-          if (m.matched) {
+          const patternMatch = this.matchPattern(arm.pattern, scrutinee);
+          if (patternMatch.matched) {
             matchedArm = true;
             const armEnv = new Map(localEnv);
-            for (const [k, v] of m.bindings.entries()) armEnv.set(k, v);
-            const res = this.evalBlock(arm.body, armEnv);
-            if (res.returned) return res;
-            for (const [k, v] of armEnv.entries()) {
-              if (localEnv.has(k) && !m.bindings.has(k)) localEnv.set(k, v);
+            for (const [bindingName, bindingValue] of patternMatch.bindings.entries()) armEnv.set(bindingName, bindingValue);
+            const blockResult = this.evalBlock(arm.body, armEnv);
+            if (blockResult.returned) return blockResult;
+            for (const [bindingName, bindingValue] of armEnv.entries()) {
+              if (localEnv.has(bindingName) && !patternMatch.bindings.has(bindingName)) localEnv.set(bindingName, bindingValue);
             }
             break;
           }
@@ -6276,24 +6276,24 @@ class MathElaborator {
           const value = vector ? vector.items[Number(cur)] : cur;
           loopEnv.set(stmt.binder.text, { __kind: "binding", mutable: false, value });
           if (stmt.index) loopEnv.set(stmt.index.text, { __kind: "binding", mutable: false, value: cur });
-          const res = this.evalBlock(stmt.body, loopEnv);
-          if (res.returned) return res;
+          const blockResult = this.evalBlock(stmt.body, loopEnv);
+          if (blockResult.returned) return blockResult;
         }
         continue;
       }
       if (stmt.kind === "while_stmt") {
         while (true) {
           this.step(stmt.site);
-          const cond = this.evalExpr(stmt.condition, localEnv);
-          if (!cond) break;
-          const res = this.evalBlock(stmt.body, localEnv);
-          if (res.returned) return res;
+          const condition = this.evalExpr(stmt.condition, localEnv);
+          if (!condition) break;
+          const blockResult = this.evalBlock(stmt.body, localEnv);
+          if (blockResult.returned) return blockResult;
         }
         continue;
       }
       if (stmt.kind === "open_stmt") {
-        const res = this.evalBlock(stmt.body, localEnv);
-        if (res.returned) return res;
+        const blockResult = this.evalBlock(stmt.body, localEnv);
+        if (blockResult.returned) return blockResult;
         continue;
       }
       if (stmt.kind === "assign") {
@@ -6343,7 +6343,7 @@ class MathElaborator {
         return typeof value === "bigint" ? "Nat" : typeof value === "boolean" ? "bool" : null;
       }
       if (expr.name === "Zero") return "Nat";
-      if (this.callables.has(expr.name) || this.unionCtors.has(expr.name) || MATH_BUILTINS.has(expr.name)) {
+      if (this.callables.has(expr.name) || this.unionConstructors.has(expr.name) || MATH_BUILTINS.has(expr.name)) {
         return null;
       }
       throw new HoldFastError("name", expr.site.line, expr.site.column, `unknown identifier '${expr.name}'`);
@@ -6393,7 +6393,7 @@ class MathElaborator {
         return ["Nat", "bool"].includes(decl.returnType?.name) ? decl.returnType.name : null;
       }
       if (["Succ", "Zero"].includes(name)) return "Nat";
-      if (!env.has(name) && !MATH_BUILTINS.has(name) && !this.records.has(name) && !this.unionCtors.has(name)) {
+      if (!env.has(name) && !MATH_BUILTINS.has(name) && !this.records.has(name) && !this.unionConstructors.has(name)) {
         throw new HoldFastError("name", expr.site.line, expr.site.column, `unknown function '${name}'`);
       }
     }
@@ -6432,9 +6432,9 @@ class MathElaborator {
       if (this.constants.has(expr.name)) return this.constants.get(expr.name);
       if (expr.name === "Zero") return 0n;
       if (expr.name === "None") return { __kind: "ctor", name: "None", args: [] };
-      if (this.unionCtors.has(expr.name)) {
-        const ctorInfo = this.unionCtors.get(expr.name);
-        if (ctorInfo.fields.length === 0) {
+      if (this.unionConstructors.has(expr.name)) {
+        const constructorInfo = this.unionConstructors.get(expr.name);
+        if (constructorInfo.fields.length === 0) {
           return { __kind: "ctor", name: expr.name, args: [] };
         }
       }
@@ -6471,24 +6471,24 @@ class MathElaborator {
         : this.evalExpr(expr.elseExpr, env);
     }
     if (expr.kind === "is_expr") {
-      const targetVal = this.evalExpr(expr.target, env);
-      return this.matchPattern(expr.pattern, targetVal).matched;
+      const targetValue = this.evalExpr(expr.target, env);
+      return this.matchPattern(expr.pattern, targetValue).matched;
     }
     if (expr.kind === "match_expr") {
-      const scrut = this.evalExpr(expr.scrutinee, env);
+      const scrutinee = this.evalExpr(expr.scrutinee, env);
       for (const arm of expr.arms) {
-        const m = this.matchPattern(arm.pattern, scrut);
-        if (m.matched) {
+        const patternMatch = this.matchPattern(arm.pattern, scrutinee);
+        if (patternMatch.matched) {
           const armEnv = new Map(env);
-          for (const [k, v] of m.bindings.entries()) armEnv.set(k, v);
+          for (const [bindingName, bindingValue] of patternMatch.bindings.entries()) armEnv.set(bindingName, bindingValue);
           return this.evalExpr(arm.expr, armEnv);
         }
       }
       throw new HoldFastError("type", expr.site.line, expr.site.column, "non-exhaustive match");
     }
     if (expr.kind === "with_update") {
-      const baseVal = this.evalExpr(expr.base, env);
-      if (!baseVal || baseVal.__kind !== "record") {
+      const baseRecord = this.evalExpr(expr.base, env);
+      if (!baseRecord || baseRecord.__kind !== "record") {
         throw new HoldFastError(
           "type",
           expr.site.line,
@@ -6496,40 +6496,40 @@ class MathElaborator {
           "'with' update requires a record value"
         );
       }
-      const rec = this.records.get(baseVal.typeName);
-      const newFields = { ...baseVal.fields };
-      let lastFieldIdx = -1;
-      for (const upd of expr.updates) {
-        const fIdx = rec.fields.findIndex((f) => f.name === upd.field);
-        if (fIdx < 0) {
+      const recordType = this.records.get(baseRecord.typeName);
+      const newFields = { ...baseRecord.fields };
+      let lastFieldIndex = -1;
+      for (const update of expr.updates) {
+        const fieldIndex = recordType.fields.findIndex((field) => field.name === update.field);
+        if (fieldIndex < 0) {
           throw new HoldFastError(
             "type",
-            upd.site.line,
-            upd.site.column,
-            `unknown field '${upd.field}' on record '${baseVal.typeName}'`
+            update.site.line,
+            update.site.column,
+            `unknown field '${update.field}' on record '${baseRecord.typeName}'`
           );
         }
-        if (fIdx <= lastFieldIdx) {
+        if (fieldIndex <= lastFieldIndex) {
           throw new HoldFastError(
             "type",
-            upd.site.line,
-            upd.site.column,
+            update.site.line,
+            update.site.column,
             `record update fields must appear in declaration order`
           );
         }
-        lastFieldIdx = fIdx;
-        newFields[upd.field] = this.evalExpr(upd.value, env);
+        lastFieldIndex = fieldIndex;
+        newFields[update.field] = this.evalExpr(update.value, env);
       }
-      return { __kind: "record", typeName: baseVal.typeName, fields: newFields };
+      return { __kind: "record", typeName: baseRecord.typeName, fields: newFields };
     }
     if (expr.kind === "member") {
-      const objVal = this.evalExpr(expr.object, env);
-      if (expr.member === "ByteLength" && (typeof objVal === "string" || objVal?.__kind === "vec")) {
-        return typeof objVal === "string" ? BigInt(utf8Bytes(objVal).length) : objVal.length;
+      const receiver = this.evalExpr(expr.object, env);
+      if (expr.member === "ByteLength" && (typeof receiver === "string" || receiver?.__kind === "vec")) {
+        return typeof receiver === "string" ? BigInt(utf8Bytes(receiver).length) : receiver.length;
       }
-      if (objVal && objVal.__kind === "builder") {
-        if (expr.member === "Written") return objVal.written;
-        if (expr.member === "Fits") return Boolean(objVal.ok && objVal.written <= objVal.capacity);
+      if (receiver && receiver.__kind === "builder") {
+        if (expr.member === "Written") return receiver.written;
+        if (expr.member === "Fits") return Boolean(receiver.ok && receiver.written <= receiver.capacity);
         throw new HoldFastError(
           "name",
           expr.site.line,
@@ -6537,12 +6537,12 @@ class MathElaborator {
           `unknown member '${expr.member}'`
         );
       }
-      if (objVal && objVal.__kind === "tuple") {
+      if (receiver && receiver.__kind === "tuple") {
         const itemMatch = /^Item([1-9][0-9]*)$/.exec(expr.member);
         if (itemMatch) {
-          const idx = Number(itemMatch[1]) - 1;
-          if (idx < objVal.items.length) {
-            return objVal.items[idx];
+          const itemIndex = Number(itemMatch[1]) - 1;
+          if (itemIndex < receiver.items.length) {
+            return receiver.items[itemIndex];
           }
         }
         throw new HoldFastError(
@@ -6552,20 +6552,20 @@ class MathElaborator {
           `tuple has no property '${expr.member}'`
         );
       }
-      if (objVal && objVal.__kind === "record") {
-        if (Object.prototype.hasOwnProperty.call(objVal.fields, expr.member)) {
-          return objVal.fields[expr.member];
+      if (receiver && receiver.__kind === "record") {
+        if (Object.prototype.hasOwnProperty.call(receiver.fields, expr.member)) {
+          return receiver.fields[expr.member];
         }
-        const rec = this.records.get(objVal.typeName);
-        if (rec) {
-          const prop = rec.properties.find((p) => p.name === expr.member);
-          if (prop) {
-            const propEnv = new Map(env);
-            propEnv.set("this", objVal);
-            for (const [fk, fv] of Object.entries(objVal.fields)) {
-              propEnv.set(fk, fv);
+        const recordType = this.records.get(receiver.typeName);
+        if (recordType) {
+          const property = recordType.properties.find((candidate) => candidate.name === expr.member);
+          if (property) {
+            const propertyEnv = new Map(env);
+            propertyEnv.set("this", receiver);
+            for (const [fieldName, fieldValue] of Object.entries(receiver.fields)) {
+              propertyEnv.set(fieldName, fieldValue);
             }
-            return this.evalExpr(prop.expr, propEnv);
+            return this.evalExpr(property.expr, propertyEnv);
           }
         }
       }
@@ -6580,18 +6580,18 @@ class MathElaborator {
       return this.evalExpr(expr.operand, env);
     }
     if (expr.kind === "unary") {
-      const val = this.evalExpr(expr.operand, env);
+      const operand = this.evalExpr(expr.operand, env);
       if (expr.op === "!") {
-        if (typeof val !== "boolean") {
+        if (typeof operand !== "boolean") {
           throw new HoldFastError("type", expr.site.line, expr.site.column, "operator '!' requires bool");
         }
-        return !val;
+        return !operand;
       }
       if (expr.op === "-") {
-        if (typeof val !== "bigint") {
+        if (typeof operand !== "bigint") {
           throw new HoldFastError("type", expr.site.line, expr.site.column, "operator '-' requires integer");
         }
-        return -val;
+        return -operand;
       }
     }
     if (expr.kind === "binary") {
@@ -6684,20 +6684,20 @@ class MathElaborator {
       if (expr.args.length !== 0) {
         throw new HoldFastError("type", expr.site.line, expr.site.column, "TextBuilder.Empty expects 0 arguments");
       }
-      const capArgs = expr.callee.object.kind === "generic_application"
+      const capacityArguments = expr.callee.object.kind === "generic_application"
         ? expr.callee.object.typeArgs
         : expr.typeArgs;
-      if (capArgs.length === 0) {
+      if (capacityArguments.length === 0) {
         return { __kind: "builder", capacity: null, written: 0n, ok: true };
       }
-      if (capArgs.length !== 1) {
+      if (capacityArguments.length !== 1) {
         throw new HoldFastError("type", expr.site.line, expr.site.column, "TextBuilder.Empty expects 1 capacity argument");
       }
-      const cap = this.evalTypeIndex(capArgs[0], env);
-      if (cap === null) {
+      const capacity = this.evalTypeIndex(capacityArguments[0], env);
+      if (capacity === null) {
         throw new HoldFastError("type", expr.site.line, expr.site.column, "TextBuilder capacity must be a Nat");
       }
-      return { __kind: "builder", capacity: cap, written: 0n, ok: true };
+      return { __kind: "builder", capacity, written: 0n, ok: true };
     }
     if (expr.callee.kind === "member" && expr.callee.member === "Write") {
       const builder = this.evalExpr(expr.callee.object, env);
@@ -6739,12 +6739,12 @@ class MathElaborator {
             addedBytes += byteCount;
           }
         }
-        const cap = builder.capacity ?? 36n;
+        const capacity = builder.capacity ?? 36n;
         const totalWritten = builder.written + addedBytes;
-        const fits = builder.ok && totalWritten <= cap;
+        const fits = builder.ok && totalWritten <= capacity;
         const updatedBuilder = {
           __kind: "builder",
-          capacity: cap,
+          capacity,
           written: fits ? totalWritten : builder.written,
           ok: fits,
         };
@@ -6833,20 +6833,20 @@ class MathElaborator {
         return vec.items[Number(fin.index)];
       }
       if (this.records.has(name)) {
-        const rec = this.records.get(name);
-        if (expr.args.length !== rec.fields.length) {
+        const recordType = this.records.get(name);
+        if (expr.args.length !== recordType.fields.length) {
           throw new HoldFastError(
             "type",
             expr.site.line,
             expr.site.column,
-            `record '${name}' expects ${rec.fields.length} argument(s)`
+            `record '${name}' expects ${recordType.fields.length} argument(s)`
           );
         }
         const fields = {};
         let seenNamed = false;
-        for (let i = 0; i < rec.fields.length; i += 1) {
+        for (let i = 0; i < recordType.fields.length; i += 1) {
           const arg = expr.args[i];
-          const expectedName = rec.fields[i].name;
+          const expectedName = recordType.fields[i].name;
           if (arg.label !== null) {
             seenNamed = true;
             if (arg.label !== expectedName) {
@@ -6869,7 +6869,7 @@ class MathElaborator {
         }
         return { __kind: "record", typeName: name, fields };
       }
-      if (this.unionCtors.has(name) || ["Some", "Ok", "Err"].includes(name)) {
+      if (this.unionConstructors.has(name) || ["Some", "Ok", "Err"].includes(name)) {
         return {
           __kind: "ctor",
           name,
@@ -6939,105 +6939,105 @@ class MathElaborator {
               "positional argument cannot follow a named argument"
             );
           }
-          const argVal = this.evalExpr(arg.value, env);
-          checkScalarValue(param.type, argVal, arg.site, param.name);
+          const argumentValue = this.evalExpr(arg.value, env);
+          checkScalarValue(param.type, argumentValue, arg.site, param.name);
           if (
             param.type &&
             param.type.kind === "named_type" &&
             param.type.name === "Vec" &&
             param.type.args.length === 2
           ) {
-            if (!argVal || argVal.__kind !== "vec") {
+            if (!argumentValue || argumentValue.__kind !== "vec") {
               throw new HoldFastError("type", arg.site.line, arg.site.column, `expected Vec argument for '${param.name}'`);
             }
-            const lenArg = param.type.args[1];
-            if (lenArg.kind === "named_type" && !callEnv.has(lenArg.name)) {
-              callEnv.set(lenArg.name, argVal.length);
+            const lengthArgument = param.type.args[1];
+            if (lengthArgument.kind === "named_type" && !callEnv.has(lengthArgument.name)) {
+              callEnv.set(lengthArgument.name, argumentValue.length);
             } else {
-              const expectedLen = this.evalTypeIndex(lenArg, callEnv);
-              if (expectedLen !== null && argVal.length !== expectedLen) {
+              const expectedLength = this.evalTypeIndex(lengthArgument, callEnv);
+              if (expectedLength !== null && argumentValue.length !== expectedLength) {
                 throw new HoldFastError(
                   "type",
                   arg.site.line,
                   arg.site.column,
-                  `Vec length mismatch: expected ${expectedLen}, got ${argVal.length}`
+                  `Vec length mismatch: expected ${expectedLength}, got ${argumentValue.length}`
                 );
               }
             }
           }
-          callEnv.set(param.name, argVal);
+          callEnv.set(param.name, argumentValue);
         }
-        for (const req of decl.contracts.requires) {
-          if (this.evalExpr(req.expr, callEnv) !== true) {
-            throw new HoldFastError("type", req.site.line, req.site.column, `precondition of '${decl.name}' failed`);
+        for (const precondition of decl.contracts.requires) {
+          if (this.evalExpr(precondition.expr, callEnv) !== true) {
+            throw new HoldFastError("type", precondition.site.line, precondition.site.column, `precondition of '${decl.name}' failed`);
           }
         }
         if (!decl.body) {
           throw new HoldFastError("unsupported", expr.site.line, expr.site.column, `'${decl.name}' has no body to evaluate`);
         }
-        const res = this.evalBlock(decl.body, callEnv);
-        const returnVal = res.value;
-        this.checkReturnValueType(decl, returnVal, callEnv);
-        for (const ens of decl.contracts.ensures) {
-          if (containsQuantifier(ens.expr)) continue;
-          const ensEnv = new Map(callEnv);
-          ensEnv.set("result", returnVal);
-          const ok = this.evalExpr(ens.expr, ensEnv);
+        const blockResult = this.evalBlock(decl.body, callEnv);
+        const returnValue = blockResult.value;
+        this.checkReturnValueType(decl, returnValue, callEnv);
+        for (const postcondition of decl.contracts.ensures) {
+          if (containsQuantifier(postcondition.expr)) continue;
+          const postconditionEnv = new Map(callEnv);
+          postconditionEnv.set("result", returnValue);
+          const ok = this.evalExpr(postcondition.expr, postconditionEnv);
           if (ok !== true) {
             throw new HoldFastError(
               "type",
-              ens.site.line,
-              ens.site.column,
+              postcondition.site.line,
+              postcondition.site.column,
               `postcondition 'ensures' of '${decl.name}' failed`
             );
           }
         }
-        return returnVal;
+        return returnValue;
       }
       throw new HoldFastError("name", expr.site.line, expr.site.column, `unknown function '${name}'`);
     }
-    const calleeVal = this.evalExpr(expr.callee, env);
-    if (calleeVal && calleeVal.__kind === "closure") {
-      if (expr.args.length !== calleeVal.params.length) {
+    const calleeValue = this.evalExpr(expr.callee, env);
+    if (calleeValue && calleeValue.__kind === "closure") {
+      if (expr.args.length !== calleeValue.params.length) {
         throw new HoldFastError("type", expr.site.line, expr.site.column, "lambda argument count mismatch");
       }
-      const callEnv = new Map(calleeVal.env);
-      for (let i = 0; i < calleeVal.params.length; i += 1) {
-        callEnv.set(calleeVal.params[i].name, this.evalExpr(expr.args[i].value, env));
+      const callEnv = new Map(calleeValue.env);
+      for (let i = 0; i < calleeValue.params.length; i += 1) {
+        callEnv.set(calleeValue.params[i].name, this.evalExpr(expr.args[i].value, env));
       }
-      return this.evalExpr(calleeVal.body, callEnv);
+      return this.evalExpr(calleeValue.body, callEnv);
     }
     throw new HoldFastError("unsupported", expr.site.line, expr.site.column, "unsupported call target");
   }
 
-  checkReturnValueType(decl, returnVal, env) {
-    const rt = decl.returnType;
-    if (!rt || rt.kind !== "named_type") return;
-    checkScalarValue(rt, returnVal, decl.site, `return value of '${decl.name}'`);
-    if (rt.name === "Vec" && rt.args.length === 2) {
-      if (typeof returnVal === "string") {
-        const strLen = BigInt(utf8Bytes(returnVal).length);
-        const expectedLen = this.evalTypeIndex(rt.args[1], env);
-        if (expectedLen !== null && strLen !== expectedLen) {
+  checkReturnValueType(decl, returnValue, env) {
+    const returnType = decl.returnType;
+    if (!returnType || returnType.kind !== "named_type") return;
+    checkScalarValue(returnType, returnValue, decl.site, `return value of '${decl.name}'`);
+    if (returnType.name === "Vec" && returnType.args.length === 2) {
+      if (typeof returnValue === "string") {
+        const utf8Length = BigInt(utf8Bytes(returnValue).length);
+        const expectedLength = this.evalTypeIndex(returnType.args[1], env);
+        if (expectedLength !== null && utf8Length !== expectedLength) {
           throw new HoldFastError(
             "type",
             decl.site.line,
             decl.site.column,
-            `Vec length mismatch in '${decl.name}': expected ${expectedLen}, got ${strLen}`
+            `Vec length mismatch in '${decl.name}': expected ${expectedLength}, got ${utf8Length}`
           );
         }
         return;
       }
-      if (!returnVal || returnVal.__kind !== "vec") {
+      if (!returnValue || returnValue.__kind !== "vec") {
         throw new HoldFastError("type", decl.site.line, decl.site.column, `expected Vec return value in '${decl.name}'`);
       }
-      const expectedLen = this.evalTypeIndex(rt.args[1], env);
-      if (expectedLen !== null && returnVal.length !== expectedLen) {
+      const expectedLength = this.evalTypeIndex(returnType.args[1], env);
+      if (expectedLength !== null && returnValue.length !== expectedLength) {
         throw new HoldFastError(
           "type",
           decl.site.line,
           decl.site.column,
-          `Vec length mismatch in '${decl.name}': expected ${expectedLen}, got ${returnVal.length}`
+          `Vec length mismatch in '${decl.name}': expected ${expectedLength}, got ${returnValue.length}`
         );
       }
     }
@@ -7087,14 +7087,14 @@ class MathElaborator {
         return { __kind: "fin", index: 0n, bound: bound > 0n ? bound : 1n };
       }
       if (typeNode.name === "TextBuilder") {
-        const cap = this.evalTypeIndex(typeNode.args[0], env) ?? 32n;
-        return { __kind: "builder", capacity: cap, written: 0n, ok: true };
+        const capacity = this.evalTypeIndex(typeNode.args[0], env) ?? 32n;
+        return { __kind: "builder", capacity, written: 0n, ok: true };
       }
       if (this.records.has(typeNode.name)) {
-        const rec = this.records.get(typeNode.name);
+        const recordType = this.records.get(typeNode.name);
         const fields = {};
-        for (const f of rec.fields) {
-          fields[f.name] = this.sampleValueForType(f.type, env);
+        for (const field of recordType.fields) {
+          fields[field.name] = this.sampleValueForType(field.type, env);
         }
         return { __kind: "record", typeName: typeNode.name, fields };
       }
@@ -7110,8 +7110,8 @@ class MathElaborator {
     if (!proof) return;
     for (const step of proof.steps) {
       if (step.kind === "assert") {
-        const val = this.evalExpr(step.prop, env);
-        if (val !== true) {
+        const propositionValue = this.evalExpr(step.prop, env);
+        if (propositionValue !== true) {
           throw new HoldFastError("type", step.site.line, step.site.column, "proof assertion failed");
         }
       }
@@ -7124,11 +7124,11 @@ class MathElaborator {
       if (decl.kind === "record") {
         this.records.set(decl.name, decl);
       } else if (decl.kind === "union") {
-        for (const variant of decl.cases) this.unionCtors.set(variant.name, variant);
+        for (const variant of decl.cases) this.unionConstructors.set(variant.name, variant);
       } else if (decl.kind === "constant") {
-        const val = this.evalExpr(decl.value, new Map());
-        checkScalarValue(decl.valueType, val, decl.site, decl.name);
-        this.constants.set(decl.name, val);
+        const constantValue = this.evalExpr(decl.value, new Map());
+        checkScalarValue(decl.valueType, constantValue, decl.site, decl.name);
+        this.constants.set(decl.name, constantValue);
       } else if (["definition", "function", "lemma"].includes(decl.kind)) {
         const closed = !decl.parameters.length && !decl.generics.length &&
           !decl.contracts.requires.length;
@@ -7145,16 +7145,16 @@ class MathElaborator {
             env.set(param.name, this.sampleValueForType(param.type, env));
           }
           if (decl.body && !decl.contracts.requires.length) {
-            const res = this.evalBlock(decl.body, env);
-            this.checkReturnValueType(decl, res.value, env);
-            env.set("result", res.value);
+            const blockResult = this.evalBlock(decl.body, env);
+            this.checkReturnValueType(decl, blockResult.value, env);
+            env.set("result", blockResult.value);
           }
         }
         if (closed && !containsQuantifier(decl.contracts) && !containsQuantifier(decl.proof)) {
           this.checkProofBlock(decl.proof, env);
-          for (const ens of decl.contracts.ensures) {
-            if (this.evalExpr(ens.expr, env) !== true) {
-              throw new HoldFastError("type", ens.site.line, ens.site.column, `closed assertion in '${decl.name}' is false`);
+          for (const postcondition of decl.contracts.ensures) {
+            if (this.evalExpr(postcondition.expr, env) !== true) {
+              throw new HoldFastError("type", postcondition.site.line, postcondition.site.column, `closed assertion in '${decl.name}' is false`);
             }
           }
         }
