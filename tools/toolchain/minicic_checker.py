@@ -832,6 +832,7 @@ def _compare(env: MiniCicEnv, a: Term, b: Term, fuel: int) -> bool:
     if isinstance(na, Match) and isinstance(nb, Match):
         return (
             na.ind == nb.ind
+            and na.motive_is_return_type == nb.motive_is_return_type
             and len(na.branches) == len(nb.branches)
             and convertible(env, na.scrut, nb.scrut, fuel - 1)
             and convertible(env, na.motive, nb.motive, fuel - 1)
@@ -974,8 +975,7 @@ def infer(env: MiniCicEnv, ctx: tuple[Term, ...], term: Term) -> Term:
     index_binders = arity_binders[ind_decl.param_count :]
 
     if term.motive_is_return_type:
-        # T in a nondependent return was parsed with unused as_var (_). Build
-        # fun (idx_0 : ...) ... (scrut : Ind params idx...) => T.
+        # Reconstruct the domain with the actual parameters for both named and anonymous scrutinees.
         if not isinstance(term.motive, Lam):
             raise MiniCicError("internal match return-type wrapper must be Lam")
         ret_body = term.motive.body
@@ -1420,11 +1420,9 @@ class _GallinaKernelModuleParser:
         self.expect("match")
         scrut = self._parse_term(names)
         as_var = "_"
-        explicit_as = False
         if self.peek() == "as":
             self.next()
-            as_var = self.next()
-            explicit_as = True
+            as_var = self.identifier()
         self.expect("return")
         motive_raw = self._parse_term([as_var, *names])
         self.expect("with")
@@ -1445,12 +1443,24 @@ class _GallinaKernelModuleParser:
                 raise MiniCicError(f"duplicate match branch for constructor {ctor_name!r}")
             pat_vars: list[str] = []
             while self.peek() not in ("=>", None):
-                pat_vars.append(self.next())
+                name = self.identifier()
+                if name != "_":
+                    if name in pat_vars:
+                        raise MiniCicError(f"duplicate pattern variable {name!r}")
+                    try:
+                        resolved = self._global_name(name)
+                    except MiniCicError:
+                        resolved = None
+                    if resolved in self.env.ctor_to_ind:
+                        raise UnsupportedError(f"nested constructor pattern {name!r} is unsupported")
+                pat_vars.append(name)
             self.expect("=>")
             param_count = self.env.inductives[c_ind].param_count
             expected_arity = self.env.inductives[c_ind].ctors[c_idx].arg_count
             if len(pat_vars) == param_count + expected_arity and param_count > 0:
                 # Rocq permits wildcard parameters, e.g. mkpair _ _ a b or myinl _.
+                if any(name != "_" for name in pat_vars[:param_count]):
+                    raise MiniCicError("constructor parameters must be wildcards")
                 pat_vars = pat_vars[param_count:]
             elif len(pat_vars) != expected_arity:
                 raise MiniCicError(
@@ -1472,16 +1482,16 @@ class _GallinaKernelModuleParser:
                 missing = [c.name for i, c in enumerate(ind_decl.ctors) if i not in branches_by_idx]
                 raise MiniCicError(f"non-exhaustive match on {ind_name!r}; missing: {missing}")
             ordered_branches = tuple(branches_by_idx[i] for i in range(len(ind_decl.ctors)))
-            motive = motive_raw if isinstance(motive_raw, Lam) else Lam(as_var, Ind(ind_name), motive_raw)
+            motive = Lam(as_var, Ind(ind_name), motive_raw)
         else:
             ordered_branches = ()
-            motive = motive_raw if isinstance(motive_raw, Lam) else Lam(as_var, PropSort(), motive_raw)
+            motive = Lam(as_var, PropSort(), motive_raw)
         return Match(
             ind_name,
             scrut,
             motive,
             ordered_branches,
-            motive_is_return_type=not explicit_as,
+            motive_is_return_type=True,
         )
 
     def _parse_app(self, names: list[str]) -> Term:
@@ -1594,7 +1604,8 @@ class _GallinaKernelModuleParser:
         lam_body: Term = body
         for b_name, dom in reversed(binders):
             full_ty = Prod(b_name, dom, full_ty)
-            lam_body = Lam(b_name, shift(1, 0, dom), lam_body)
+            # Earlier arguments remain nearer than the recursive definition.
+            lam_body = Lam(b_name, dom, lam_body)
         fix_term = Fix(name, rec_arg, full_ty, lam_body)
         self._define(DefDecl(name, full_ty, fix_term))
 

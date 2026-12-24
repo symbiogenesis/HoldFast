@@ -21,16 +21,21 @@ Local package replay uses the [declared Gallina subset](#local-gallina-packages)
 
 ## Slotted e-graphs for binder-aware equality saturation
 
-HoldFast's slotted e-graph represents bound variables by their binder depth
-in `slot` nodes. Canonical binder names make alpha-equivalent terms share an
-e-class, while free variables retain their spelling.
+HoldFast's slotted e-graph represents bound variables by de Bruijn indices
+in `slot` nodes. Index zero names the nearest binder. Alpha-equivalent terms
+share an e-class, while free variables retain their spelling.
 
 - `fun x => f x` and `fun y => f y` have the same canonical form, so inserting
   either reuses the same e-class without an alpha-rewrite rule.
 - `push_version` and `pop_version` isolate branch-local equations. Separate
   caps bound nodes, merges and saturation iterations.
 - `saturate_and_explain(lhs, rhs)` finds a shortest path through recorded
-  equality edges and emits a Gallina certificate for Rocq replay.
+  equality edges between the original terms and emits a Gallina certificate
+  for Rocq replay. Congruence steps include proofs for the children.
+  Only matching instances of rules supplied to this query enter
+  `emitted_rules`. The theorem is relative to those equations. The
+  [elaborator](../../tools/toolchain/elaborate_proofs.py) checks conversion
+  or reconstructs a proof from the facts in scope before accepting a goal.
   `slotted_cert_sound` relates the checked certificate to the modeled equality.
   A negative control checks that `fun x => x` differs from `fun x => y`
   where `y` is free.
@@ -62,7 +67,10 @@ stale guard certificate. [Cinch laws and rewrites](https://cinch.systems/learn/1
 ## Independent minimal-CIC second proof checker
 
 The standalone Python checker implements a subset of Gallina without sharing
-Rocq code. Its checks include the following features.
+Rocq code. Match arms use a single constructor with variable or wildcard
+arguments. The [parser](../../tools/toolchain/minicic_checker.py) rejects
+nested constructor patterns and checks each `return` annotation as a type
+in the scrutinee's context. Its checks include the following features.
 
 - **Enforced minimal-CIC boundary:** Refuses `SProp`, universe/sort
   polymorphism (`Polymorphic`, `Cumulative`, `NonCumulative`),

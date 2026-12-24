@@ -836,6 +836,11 @@ def _solve_bounded_inequalities(
                 origin.origin_span if origin is not None else _DEFAULT_SPAN,
                 trace,
             ), steps
+    # Fully cancelled variables still occur in the original certificate. They
+    # impose no additional demand and take the least value unless already solved.
+    for item in active:
+        for var in expr_vars(item.lhs) | expr_vars(item.rhs):
+            solved.setdefault(var, 0)
     # Re-verify every original active constraint concretely under `solved`.
     for item in active:
         lhs_value = _eval_concrete(item.lhs, solved, domain)

@@ -138,7 +138,8 @@ def _cases() -> Iterator[list[Node]]:
     for index in (0, 1, 2):
         for writable in (True, False):
             yield [
-                _node("cap_attenuate", "capability", cap=_value("buf"), keep_read=True, keep_write=writable),
+                _node("cap_attenuate", "capability", cap=_value("buf"), keep_read=True, keep_write=writable,
+                      **({"dst": "x"} if writable and index == 1 else {})),
                 _write(index),
             ]
     for flag in (0, 1):

@@ -34,7 +34,23 @@ RULE_FAMILIES: Final[tuple[str, ...]] = (
     "frame",
     "call",
 )
-_CLOSED_FAMILY_SET: Final[frozenset[str]] = frozenset(RULE_FAMILIES)
+_OP_FAMILIES: Final = {
+    op: family
+    for family, ops in {
+        "value": ("val_assign", "ret", "const_unit", "const_nat", "const_int", "const_character", "const_bool",
+                  "construct_union", "construct_value", "var", "scalar_unary", "scalar_binary", "scalar_intrinsic"),
+        "read": ("mem_read", "read_field", "cap_disjoint"),
+        "write": ("mem_write", "place_write", "mem_fill", "mem_copyprefix"),
+        "capability": ("cap_move", "cap_spill", "cap_reload", "cap_borrow", "cap_narrow", "cap_attenuate",
+                       "cap_invalidate", "loan_acquire", "loan_restore"),
+        "sequence": ("seq", "nop", "proof_ghost", "eval_stmt"),
+        "branch": ("branch", "branch_arm", "branch_match", "fail_exit", "short_circuit_branch", "pattern_test"),
+        "loop": ("loop_bounded", "loop_break", "loop_continue"),
+        "frame": ("frame",),
+        "call": ("call_static",),
+    }.items()
+    for op in ops
+}
 
 NATIVE_STAGE0_IR_THEOREMS: Final[tuple[str, ...]] = (
     "stage0_erasure_preserves_semantics",
@@ -89,6 +105,7 @@ _CHILD_KEYS: Final[tuple[str, ...]] = (
     "cap",
     "index",
     "target",
+    "src",
     "scrutinee",
     "start",
     "end",
@@ -665,7 +682,7 @@ class _Stage0FunctionLowerer:
                     "site_id": self._next_site_id(statement, "fail_exit"),
                     "span": span,
                     "value": value_ir,
-                    "loans_restored": True,
+                    "loans_restored": not active_loans,
                     "pending_loans": list(active_loans),
                 }]
             return [{
@@ -674,7 +691,7 @@ class _Stage0FunctionLowerer:
                 "site_id": self._next_site_id(statement, "ret"),
                 "span": span,
                 "value": value_ir,
-                "loans_restored": True,
+                "loans_restored": not active_loans,
             }]
 
         if statement_kind == "block":
@@ -944,20 +961,24 @@ class _Stage0FunctionLowerer:
 def _collect_ir_nodes(node: object) -> list[dict[str, object]]:
     """Collect every IR node dict in deterministic pre-order traversal."""
     nodes: list[dict[str, object]] = []
-    if isinstance(node, dict) and "op" in node and "rule_family" in node:
+    if isinstance(node, dict):
         nodes.append(node)
         for key in _CHILD_KEYS:
             child = node.get(key)
-            if child is not None:
+            if child is not None and not (key in {"src", "target"} and isinstance(child, str)):
                 nodes.extend(_collect_ir_nodes(child))
         for list_key in _CHILD_LIST_KEYS:
             children = node.get(list_key)
-            if isinstance(children, list):
+            if list_key in node:
+                if not isinstance(children, list):
+                    raise Stage0IRRefusalError("unknown_ir_op_refused", str(node.get("site_id")), "expected IR node list")
                 for item in children:
                     nodes.extend(_collect_ir_nodes(item))
     elif isinstance(node, list):
         for item in node:
             nodes.extend(_collect_ir_nodes(item))
+    else:
+        raise Stage0IRRefusalError("unknown_ir_op_refused", "<unknown-site>", "expected IR node")
     return nodes
 
 
@@ -1019,7 +1040,7 @@ def run_closed_census(ir_doc: Mapping[str, object]) -> dict[str, object]:
             rule_family = str(node.get("rule_family", "unknown"))
             site_id = str(node.get("site_id", "<unknown-site>"))
             op = str(node.get("op", "<unknown-op>"))
-            if rule_family not in _CLOSED_FAMILY_SET:
+            if _OP_FAMILIES.get(op) != rule_family:
                 unknown_sites.append({"site_id": site_id, "op": op, "rule_family": rule_family})
             else:
                 counts[rule_family] += 1
@@ -1058,8 +1079,10 @@ def verify_purecap_frames(ir_doc: Mapping[str, object]) -> dict[str, object]:
             )
         slot_kinds: dict[int, str] = {}
         for slot in cast("list[dict[str, object]]", frame.get("spill_slots", [])):
-            slot_index = int(cast("int", slot["slot"]))
-            slot_kind = str(slot["slot_kind"])
+            slot_index = slot.get("slot")
+            slot_kind = str(slot.get("slot_kind"))
+            if type(slot_index) is not int or slot_index != len(slot_kinds) or slot_kind not in {"int", "cap"}:
+                raise Stage0IRRefusalError("integer_capability_spill_refused", frame_site, "invalid frame slot declaration")
             slot_kinds[slot_index] = slot_kind
             if slot_kind == "cap":
                 total_cap_slots += 1
@@ -1069,9 +1092,9 @@ def verify_purecap_frames(ir_doc: Mapping[str, object]) -> dict[str, object]:
         for node in _collect_ir_nodes(frame):
             op = str(node.get("op", ""))
             site_id = str(node.get("site_id", frame_site))
-            if op in {"cap_spill", "cap_reload", "cap_move"} and "slot" in node:
-                slot_index = int(cast("int", node["slot"]))
-                declared_kind = slot_kinds.get(slot_index, str(node.get("slot_kind", "")))
+            if op in {"cap_spill", "cap_reload"} or (op == "cap_move" and "slot" in node):
+                slot_index = node.get("slot")
+                declared_kind = slot_kinds.get(slot_index) if type(slot_index) is int else None
                 node_kind = str(node.get("slot_kind", declared_kind))
                 if declared_kind != "cap" or node_kind != "cap":
                     raise Stage0IRRefusalError(
@@ -1136,19 +1159,67 @@ def verify_bounded_loops(ir_doc: Mapping[str, object]) -> None:
                 )
 
 
+def _loan_flow(node: dict[str, object], active: frozenset[int]) -> frozenset[int] | None:
+    """Track explicit IR loans along each reachable path. None denotes a function exit."""
+    op = node["op"]
+    site = str(node.get("site_id", "<loan-site>"))
+
+    def refuse(reason: str) -> Stage0IRRefusalError:
+        return Stage0IRRefusalError("missing_error_exit_restoration_refused", site, reason)
+
+    if op in {"loan_acquire", "loan_restore"}:
+        loan = node.get("loan")
+        if type(loan) is not int or loan < 0 or (loan in active) != (op == "loan_restore"):
+            raise refuse(f"invalid {op} for loan {loan}")
+        return active ^ {loan}
+    if op in {"fail_exit", "ret"}:
+        if active:
+            raise refuse(f"{op} leaves active loans {sorted(active)}")
+        return None
+    if op == "seq":
+        for child in cast("list[dict[str, object]]", node.get("stmts", [])):
+            result = _loan_flow(child, active)
+            if result is None:
+                return None
+            active = result
+        return active
+    if op in {"branch", "branch_match"}:
+        arms = [node.get("then"), node.get("else")] if op == "branch" else node.get("arms")
+        if not isinstance(arms, list) or not arms:
+            raise refuse("missing branch arms")
+        returns = True
+        for arm in arms:
+            if not isinstance(arm, dict):
+                raise refuse("missing branch arm")
+            result = _loan_flow(arm, active)
+            if result is not None:
+                if result != active:
+                    raise refuse("branch does not restore entry loans")
+                returns = False
+        return None if returns else active
+    if op in {"frame", "branch_arm", "loop_bounded"} and isinstance(body := node.get("body"), dict):
+        result = _loan_flow(body, active)
+        if op == "loop_bounded":
+            if result is not None and result != active:
+                raise refuse("loop does not restore entry loans")
+            return active
+        return result
+    return active
+
+
 def verify_branch_loan_restoration(ir_doc: Mapping[str, object]) -> None:
     """Verify every branch and error/failure exit restores borrowed loans."""
     for function in cast("list[dict[str, object]]", ir_doc.get("functions", [])):
         for node in _collect_ir_nodes(function.get("frame")):
-            if node.get("rule_family") != "branch":
-                continue
             site_id = str(node.get("site_id", "<branch-site>"))
             op = str(node.get("op", ""))
-            if op == "fail_exit" and node.get("loans_restored") is not True:
+            if op in {"fail_exit", "ret"} and (
+                node.get("loans_restored") is not True or node.get("pending_loans", []) != []
+            ):
                 raise Stage0IRRefusalError(
                     "missing_error_exit_restoration_refused",
                     site_id,
-                    "failure exit leaves borrowed capability loans unrestored",
+                    f"{op} leaves borrowed capability loans unrestored",
                 )
             if (
                 op in {"branch", "branch_match", "short_circuit_branch", "pattern_test"}
@@ -1165,6 +1236,12 @@ def verify_branch_loan_restoration(ir_doc: Mapping[str, object]) -> None:
                     site_id,
                     "match arm fails to restore borrowed capability loans",
                 )
+        frame = cast("dict[str, object]", function["frame"])
+        outstanding = _loan_flow(frame, frozenset())
+        if outstanding is not None and outstanding:
+            raise Stage0IRRefusalError(
+                "missing_error_exit_restoration_refused", str(frame.get("site_id")), "function leaves active loans",
+            )
 
 
 def _validate_stage0_ir(ir_doc: Mapping[str, object]) -> tuple[dict[str, object], dict[str, object]]:

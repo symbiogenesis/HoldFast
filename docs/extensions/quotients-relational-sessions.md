@@ -85,7 +85,10 @@ The prototype checks the modeled commands and observations below. The
 - **Product-program elaboration:** Self-composition generates a deterministic
   single-program product goal checked directly by Rocq (`product_soundness` and
   `DeclassIfcTyped` / `declassify_delimited_noninterference` for authorized
-  releases). The emitted obligation manifest records what target lowering must prove.
+  releases). The [checker](../../tools/toolchain/relational_ifc.py) emits
+  this proof only for constant-time contracts in the supported statement
+  fragment. A successful flow check with `require_constant_time` disabled
+  or a program containing stores leaves `product_gallina` empty.
 
 <a id="dependent-session-types-and-choreographies"></a>
 

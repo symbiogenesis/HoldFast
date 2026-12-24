@@ -212,6 +212,10 @@ def _ifc_and_ct_refusals() -> None:
         require_constant_time=False,
         mem_labels={"pub_mem": "Public", "sec_mem": "Secret"},
     )
+    for stmt in (secret_branch, secret_repeat, secret_index):
+        non_ct = checker.check(non_ct_contract, stmt)
+        ensure(non_ct.accepted and not non_ct.constant_time, "non-CT secret computation rejected")
+        ensure(not non_ct.product_gallina, "emitted an unjustified constant-time certificate")
     implicit_pub_mem = IfcStmt(
         kind="if",
         expr=IfcExpr("var", "sec"),

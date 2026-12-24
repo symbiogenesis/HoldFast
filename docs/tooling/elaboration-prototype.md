@@ -83,6 +83,12 @@ callbacks with indexed vector parameters and results. Computation and type-use
 allowances are checked separately.
 [Locked sum callback replay](../../tools/tests/test_holdfast_graded_client.py#_locked_sum_callback_elimination)
 
+The [graded lowerer](../../tools/toolchain/graded_lowerer.py) accepts at most
+one payload per sum constructor. Match arms must cover each constructor
+once and bind or discard its payload. A declaration with no parameters
+can be called with `()`. First-class nullary function types and nullary
+lambdas are outside this graded fragment.
+
 For Booleans and local two-constructor enums without payloads, graded replay
 checks `is`, `is not` and unguarded alternative patterns. The scrutinee
 contributes demand once. Each distinct alternative checks the shared arm under
