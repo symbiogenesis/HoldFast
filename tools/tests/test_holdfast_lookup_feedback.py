@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Freeze the lookup mutations, case inventory, sampling and late-reply controls."""
 
+import os
+import subprocess
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import cast
@@ -76,6 +79,26 @@ def _comparison() -> None:
         trial._compare(trial.SORT, baseline, unchanged, unchanged)
 
 
+def _stable_loop_proofs() -> None:
+    with TemporaryDirectory() as directory:
+        folder = Path(directory)
+        trial._stage(TOOLS.parent, folder)
+        workspace, lock = folder / "math-packages", folder / trial.LOCK
+        packages.lock_package(TOOLS.parent, workspace, "settings", "v1", lock)
+        # The two seeds reverse the iteration order of the local names lo and hi.
+        program = (
+            "import sys; from pathlib import Path; from toolchain import packages; "
+            "packages.build_package(Path.cwd().parent, *map(Path, sys.argv[1:]), linked_proofs=True)"
+        )
+        bundles = []
+        for seed in ("1", "2"):
+            output = folder / f"{seed}.json"
+            subprocess.run([sys.executable, "-B", "-c", program, str(workspace), str(lock), str(output)],
+                           cwd=TOOLS, env={**os.environ, "PYTHONHASHSEED": seed}, check=True, timeout=120)
+            bundles.append(output.read_bytes())
+        ensure(bundles[0] == bundles[1], "lookup proof bytes depend on Python hash randomization")
+
+
 def _explain() -> None:
     with TemporaryDirectory() as directory:
         folder = Path(directory)
@@ -127,5 +150,6 @@ def cases() -> list[Case]:
         Case("lookup feedback freezes edits and retires baseline successes", _edits),
         Case("lookup feedback refuses missing samples and skipped cases", _statistics),
         Case("lookup feedback rejects changed diagnostics and stale replays", _comparison),
+        Case("lookup proof bytes survive a new hash seed", _stable_loop_proofs, lane="toolchain"),
         Case("explain the locked lookup call and its provider obligation", _explain, lane="toolchain"),
     ]
