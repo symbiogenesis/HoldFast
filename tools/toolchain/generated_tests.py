@@ -30,13 +30,13 @@ from toolchain.lsp import MAX_CHANGES, MAX_DOCUMENTS, Server
 from toolchain.lsp_format import formatting_edits
 from toolchain.source import MAX_URI_BYTES, SourceSnapshot
 
-CANDIDATE_PACKAGES: tuple[str, ...] = ("hypothesis==6.170.36", "sortedcontainers==2.4.0")
-CANDIDATE_VERSIONS: dict[str, str] = {"hypothesis": "6.170.36", "sortedcontainers": "2.4.0"}
-COOLDOWN_CUTOFF = "2026-12-10T00:13:29Z"
+CANDIDATE_PACKAGES: tuple[str, ...] = ("hypothesis==6.177.1", "sortedcontainers==2.4.0")
+CANDIDATE_VERSIONS: dict[str, str] = {"hypothesis": "6.177.1", "sortedcontainers": "2.4.0"}
+COOLDOWN_CUTOFF = "2026-12-21T20:21:04Z"
 
 EXPECTED_LICENSE_SHA256: dict[str, tuple[str, str]] = {
     "hypothesis": (
-        "hypothesis-6.170.36.dist-info/licenses/LICENSE.txt",
+        "hypothesis-6.177.1.dist-info/licenses/LICENSE.txt",
         "ac89037bac63550644dce8cf32c6765e5fab9dc1a1ce94b89f8a805f341a6750",
     ),
     "sortedcontainers": (
@@ -46,14 +46,14 @@ EXPECTED_LICENSE_SHA256: dict[str, tuple[str, str]] = {
 }
 
 EXPECTED_NATIVE_SHA256: frozenset[str] = frozenset({
-    "0a128f458ce32e57eafc979b3d10b9529ca26100c5956861ff41eff2c84add22",
-    "2ce436020909ad3a1b4feb5c8d87e87c511f516b34b0be891feddb7d8f99a351",
-    "391d5ae509b70d13495d1eea9b63d134c4ccb114c4212a3a6452a3d39ef9b1da",
-    "3b602fb6624eb9614917979faca3f8385db465312562344b65e7c4e9bb1504aa",
-    "3f432c6f2a5de4c94ef688670af83b9a502481167caf3ad96dd31f5abadb2548",
-    "aea9770e7085227a3f135f4c94eea6a1667dc949e37853b41bc2b61745cc2fb0",
-    "c10019bb87caee8123752668b073d4c6978201b779bcf4a397e4eec51c9cd23b",
-    "ed33972b6a552b6e2ab4f2560832a43f5243f03c9a00ed78e5d1bf3001875f81",
+    "2d98f1dbe12f30db2bf2e93061b3f5ae0a4cf81bc946bb8bc2f2fd5a59958beb",
+    "6f13ab0bbee08d71a7fd058061302ebf0a589f60415389769b5e7f108825f901",
+    "80cde4832aaab243d45eebf2e65ff6b4656aac9cd9d68cbb0f0bd2ac4d059d68",
+    "a093afb20fb2149faf39923e9667a915eb58c41463d2a9f3ce733ac35e616dd4",
+    "a0e1c71f02cd42097c2dc4243258ca55746452dcc776e217b5cb49cb581a823c",
+    "bb350b491f8511f3062cd22c5b634a2411a46b86c0c75661046728ef590dbf52",
+    "bc9d0524ac73986250418afc7d582aaacca13bc00bdef75fd283c77b53fc25d2",
+    "eb13c8022de08a6e22cb439f9b39048daa9e2f743e7e8a3f3dac194ed56cd229",
 })
 
 DEFAULT_SEED = 20261107
@@ -2051,7 +2051,7 @@ def run_hypothesis_campaign_in_process(
         "adoption_disposition": {
             "promote_to_ordinary_closure": False,
             "reason": (
-                "Keep hypothesis==6.170.36 (MPL-2.0, with compiled Rust/PyO3 _native extension "
+                "Keep hypothesis==6.177.1 (MPL-2.0, with compiled Rust/PyO3 _native extension "
                 "whose published wheels omit separate crate license texts) as an isolated "
                 "development-only instrument provisioned in a temporary venv by `holdfast generated-tests`, "
                 "while retaining the independent coordinate/overlay/formatter models and explicit "
@@ -2069,7 +2069,7 @@ def qualify_isolated_campaign(
     step_count: int = DEFAULT_STEP_COUNT,
     timeout_seconds: int = DEFAULT_TIMEOUT_SECONDS,
 ) -> dict[str, object]:
-    """Provision `hypothesis==6.170.36` in a disposable venv and run the bounded campaign."""
+    """Provision `hypothesis==6.177.1` in a disposable venv and run the bounded campaign."""
     pyversion.require_supported(root)
     uv_bin = shutil.which("uv")
     if uv_bin is None:
