@@ -10839,3 +10839,68 @@ and adds no payload copy. The private foreign call relies on the pinned
 C implementation respecting extents and retaining no pointers.
 The [receipt check](../../tools/toolchain/packet_rust.py) binds the
 host trial to the first-slice component. It makes no target ABI claim.
+
+## Packet entry and typed operation semantics
+
+The [entry proof](../../tools/toolchain/PacketClightEntry.v#guarded_validator)
+constructs backing storage, both descriptors and writable result fields
+from one prepared history. It accounts for shared bytes on overlap and
+preserves existing blocks. The [program check](../../tools/README.md#packet-entry-and-complete-functions)
+compares ten complete Clight functions with the instrumented rebuild,
+checks the six span members and resolves the validator and its helpers.
+Changing a shared byte, shadowing a definition, inserting a skip before
+widening or redirecting the checksum call fails the corresponding check.
+
+The [operation model](../../tools/README.md#packet-external-operations)
+implements 283 memory-preserving operations and 31 stores. Rocq checks
+CompCert's external call properties, the exact signatures, evaluation
+and the laws required for all five exits. Replacing a local address with
+a pointer move or widening a store fails the binding. The [link](../../tools/toolchain/PacketClightOperations.v#installed_operations)
+to Q39's abstract semantics remains a premise for all 314 operations.
+The [core](../../PLAN.md#q25as) and [frontend](../../PLAN.md#q25at)
+still need the installed caller and qualified compiler correspondence.
+
+## Represented settings and provider replacement
+
+The [represented settings trial](../../tools/tests/test_holdfast_stable_lookup.py)
+checks the same caller with two private sorting networks. Each binding
+has ten closed Rocq theorems. The [storage model](../../tools/tests/fixtures/settings_backing.v)
+tracks disjoint writable spans, stable selection of the first payload,
+absence and unchanged backing on refusal. Each host execution checks
+17 frozen queries, 87,040 accepted cases and 32,768 refusals, including
+both address orders and touching spans. The instrumented runs check
+accesses and comparison counts. On LP64 the simultaneous named locals
+occupy at most 149 bytes during sorting, 37 during lookup and 64 on refusal.
+
+The [separate links](../../tools/toolchain/stable_lookup_link.py)
+reuse the caller, lookup and search objects. Redirecting a call kept
+the observed results but failed the destination check. Selecting the
+second matching payload failed the frozen cases. [Library qualification](../../PLAN.md#q25ay)
+still needs target stack and ABI evidence. [Release comparison](../../PLAN.md#q25eg)
+needs the release clients and their transitive assumptions.
+
+## Checked call and proof alternatives
+
+The [locked workspace](../tooling/lsp-prototype.md#locked-mathematical-package-navigation)
+checks argument completions and signature help for unfinished local and
+imported calls. [Proof completion](../tooling/lsp-prototype.md#completing-a-proof-name)
+keeps the original arguments and checks each visible candidate against the
+goal. Neovim and Emacs/Eglot exercise versioned edits and the stale lock
+boundary. The [proof tests](../../tools/tests/test_holdfast_lsp_package_proof.py)
+also replay applied local and imported alternatives through Rocq.
+[Wider editor qualification](../../PLAN.md#q25dv) remains open beyond
+one edited site and the supported proof forms.
+
+## Explaining a locked lookup failure
+
+The [lookup exercise](../../examples/lookup.md) removes the caller's
+sortedness premise. With `build-package --explain`, the failed call at
+`Settings.Lookup:71:12` leads to the requirement at `Sequences.Search:9:5`.
+The [diagnostic](../../tools/toolchain/clause_diagnostics.py) uses the
+recorded obligation and locked provider without rerunning the solver.
+The [rehearsal](../../tools/toolchain/lookup_feedback.py) checks the
+provider digest, clause and location, distinguishes a failing guarantee,
+and compares fresh recovery with the baseline. The smoke run recovered
+118 source-verified claims and native results at both optimization levels.
+The [installed trial](../../PLAN.md#q25hn) still requires new participants
+on Windows and Linux and separate timing observations.
