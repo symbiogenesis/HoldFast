@@ -457,6 +457,16 @@ Fixpoint check_stmt_loans (target active : list nat) (s : IRStmt)
       None
   end.
 
+(* A sequence can carry loans across a branch. At an exit boundary,
+   also check its normal continuation against the required loan set.
+   [Loan exits](../../docs/language/core-design.md#loans-and-control-flow) *)
+Definition check_loan_exits (target active : list nat) (s : IRStmt) : bool :=
+  match check_stmt_loans target active s with
+  | Some (Some out) => nat_set_eqb out target
+  | Some None => true
+  | None => false
+  end.
+
 (* ================================================================= *)
 (* Part 5: Machine State and Bounded Step Semantics (eval_stage0)    *)
 (* ================================================================= *)
@@ -583,13 +593,11 @@ Fixpoint eval_stage0 (fuel : nat) (env : FuncEnv) (s : IRStmt) (st : Stage0State
           end
       | IRSpillInt idx src =>
           let '(sk, _) := st_slots st idx in
-          match sk with
-          | SlotInt =>
-              let v := spill_slot_store SlotInt (st_regs st src) in
+          match sk, st_regs st src with
+          | SlotInt, VInt n =>
               Some (ResOk (mkState (st_mem st) (st_regs st)
-                             (upd_slot (st_slots st) idx SlotInt v) (st_loans st)))
-          | SlotCap =>
-              Some (ResTrap st 6)
+                             (upd_slot (st_slots st) idx SlotInt (VInt n)) (st_loans st)))
+          | _, _ => Some (ResTrap st 6)
           end
       | IRReloadInt dst idx =>
           let '(sk, v) := st_slots st idx in
@@ -850,12 +858,11 @@ Proof.
     pose proof (Hs slot) as Hv; rewrite Hsl in Hv; simpl in Hv.
     destruct v; simpl; [intros Ht _; discriminate | exact Hv].
   - (* IRSpillInt *)
-    destruct (st_slots st slot) as [sk v] eqn:Hsl.
-    destruct sk; [|inversion Hev; subst; simpl; auto].
+    destruct (st_slots st slot) as [sk v]; destruct sk, (st_regs st src);
+      try (inversion Hev; subst; exact (conj Hdisj eq_refl); fail).
     inversion Hev; subst; simpl; split; auto.
     destruct Hdisj as [Hr Hs]; split; auto.
-    intro i; simpl; unfold upd_slot; destruct (Nat.eqb i slot); simpl; [|apply Hs].
-    destruct (st_regs st src); simpl; exact I.
+    intro i; simpl; unfold upd_slot; destruct (Nat.eqb i slot); simpl; [exact I | apply Hs].
   - (* IRReloadInt *)
     destruct (st_slots st slot) as [sk v] eqn:Hsl.
     destruct sk, v; try (inversion Hev; subst; simpl; auto; fail).
@@ -1005,10 +1012,10 @@ Proof.
     intro r; simpl; unfold upd_reg; destruct (Nat.eqb r dst); [|apply Hr].
     pose proof (Hs slot) as Hv; rewrite Hsl in Hv; simpl in Hv.
     destruct v; simpl; [intro Ht; discriminate | exact Hv].
-  - destruct (st_slots st slot) as [sk v]; destruct sk; [|inversion Hev; subst; exact Hbd].
+  - destruct (st_slots st slot) as [sk v]; destruct sk, (st_regs st src);
+      try (inversion Hev; subst; exact Hbd; fail).
     inversion Hev; subst; simpl; destruct Hbd as [Hr Hs]; split; auto.
-    intro i; simpl; unfold upd_slot; destruct (Nat.eqb i slot); simpl; [|apply Hs].
-    destruct (st_regs st src); simpl; exact I.
+    intro i; simpl; unfold upd_slot; destruct (Nat.eqb i slot); simpl; [exact I | apply Hs].
   - destruct (st_slots st slot) as [sk v]; destruct sk, v;
       try (inversion Hev; subst; exact Hbd; fail).
     inversion Hev; subst; simpl; destruct Hbd as [Hr Hs]; split; auto.
@@ -1162,7 +1169,7 @@ Proof.
       inversion Hev; subst; simpl; eauto.
   - inversion Hchk; subst. destruct (st_slots st slot) as [sk v]; destruct sk;
       inversion Hev; subst; simpl; eauto.
-  - inversion Hchk; subst. destruct (st_slots st slot) as [sk v]; destruct sk;
+  - inversion Hchk; subst. destruct (st_slots st slot) as [sk v]; destruct sk, (st_regs st src);
       inversion Hev; subst; simpl; eauto.
   - inversion Hchk; subst. destruct (st_slots st slot) as [sk v]; destruct sk, v;
       inversion Hev; subst; simpl; eauto.
@@ -1269,20 +1276,47 @@ Proof.
   - (* IRUnknownOp *) discriminate.
 Qed.
 
-(* Theorem 5: Every admitted branch restores loans on both ordinary and failure exits. *)
-Theorem stage0_branch_restores_loans_every_exit : forall fuel env cond b1 b2 target active norm st res,
+Lemma check_loan_exits_sound : forall fuel env target active s st res,
   loans_match active (st_loans st) ->
-  check_stmt_loans target active (IRBranch cond b1 b2) = Some norm ->
-  eval_stage0 fuel env (IRBranch cond b1 b2) st = Some res ->
+  check_loan_exits target active s = true ->
+  eval_stage0 fuel env s st = Some res ->
   match res with
-  | ResOk st' => exists out, norm = Some out /\ loans_match out (st_loans st')
-  | ResErrExit st' _ => loans_match target (st_loans st')
+  | ResOk st' | ResErrExit st' _ => loans_match target (st_loans st')
   | ResTrap _ _ => True
   end.
 Proof.
-  intros fuel env cond b1 b2 target active norm st res Hm Hchk Hev.
-  eapply check_stmt_loans_sound; eassumption.
+  intros fuel env target active s st res Hm Hchk Hev.
+  unfold check_loan_exits in Hchk.
+  destruct (check_stmt_loans target active s) as [norm|] eqn:Hnorm; [|discriminate].
+  pose proof (check_stmt_loans_sound fuel env target s active norm st res Hm Hnorm Hev) as Hrun.
+  destruct res; [|exact Hrun|exact I].
+  destruct Hrun as [out [-> Hout]].
+  intro id. rewrite (Hout id). now apply nat_set_eqb_equiv.
 Qed.
+
+(* Theorem 5: Every admitted branch restores loans on both ordinary and failure exits. *)
+Theorem stage0_branch_restores_loans_every_exit : forall fuel env cond b1 b2 target active st res,
+  loans_match active (st_loans st) ->
+  check_loan_exits target active (IRBranch cond b1 b2) = true ->
+  eval_stage0 fuel env (IRBranch cond b1 b2) st = Some res ->
+  match res with
+  | ResOk st' | ResErrExit st' _ => loans_match target (st_loans st')
+  | ResTrap _ _ => True
+  end.
+Proof.
+  intros fuel env cond b1 b2 target active st res Hm Hchk Hev.
+  eapply check_loan_exits_sound; eassumption.
+Qed.
+
+Example stage0_branch_needs_restoration :
+  let branch := IRBranch (EVar 0) (IRLoanAcquire 7) (IRLoanAcquire 7) in
+  check_loan_exits [] [] branch = false /\
+  check_loan_exits [] [] (IRSeq branch (IRLoanRestore 7)) = true /\
+  check_loan_exits [] [] (IRBranch (EVar 0) (IRLoanAcquire 7) (IRFailExit 1)) = false /\
+  check_loan_exits [] [7%nat] (IRBranch (EVar 0) (IRLoanRestore 7) (IRFailExit 1)) = false /\
+  check_loan_exits [] [7%nat] (IRBranch (EVar 0) (IRLoanRestore 7)
+    (IRSeq (IRLoanRestore 7) (IRFailExit 1))) = true.
+Proof. repeat split; reflexivity. Qed.
 
 (* Theorem 6: Closed-family census rejects RFUnknown / any unknown opcode. *)
 Theorem stage0_census_rejects_unknown_op :
@@ -1327,12 +1361,28 @@ Theorem stage0_integer_spill_breaks_tag_refused :
     wf_purecap_frame slots (IRSpillCap idx src) = false /\
     wf_purecap_frame slots (IRReloadCap dst idx) = false) /\
   (forall c,
-    cap_tag (reload_slot_cap SlotInt (spill_slot_store SlotInt (VCap c))) = false).
+    cap_tag (reload_slot_cap SlotInt (spill_slot_store SlotInt (VCap c))) = false) /\
+  (forall fuel env st idx src c,
+    st_regs st src = VCap c ->
+    eval_stage0 (S fuel) env (IRSpillInt idx src) st = Some (ResTrap st 6)).
 Proof.
   split.
   - intros slots idx src dst Hnth.
     unfold wf_purecap_frame, check_slot_kind; rewrite Hnth; simpl; split; reflexivity.
-  - intro c; simpl; reflexivity.
+  - split.
+    + intro c; reflexivity.
+    + intros fuel env st idx src c Hsrc.
+      simpl. rewrite Hsrc. destruct (st_slots st idx) as [[] v]; reflexivity.
+Qed.
+
+Example stage0_integer_spill_saves_integer : forall env st idx src n old,
+  st_regs st src = VInt n ->
+  st_slots st idx = (SlotInt, old) ->
+  eval_stage0 1 env (IRSpillInt idx src) st =
+    Some (ResOk (mkState (st_mem st) (st_regs st)
+                   (upd_slot (st_slots st) idx SlotInt (VInt n)) (st_loans st))).
+Proof.
+  intros env st idx src n old Hsrc Hslot. simpl. rewrite Hslot, Hsrc. reflexivity.
 Qed.
 
 End NativeStage0IR.
