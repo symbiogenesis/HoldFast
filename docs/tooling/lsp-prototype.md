@@ -345,10 +345,11 @@ module with proofs. Other hover and signature queries return null outside
 covered sites or when scalar coverage is incomplete.
 
 If you shorten `P.Count(n, 1)` to `P.Co(n, 1)`, request completion after
-`Co` to restore the imported name. The edit replaces just `Co`. You can also
-remove the whole name and request completion after the dot. The worker checks
-the cursor against a resolved call and compares the current overlay digest
-with the locked bytes minus exactly the missing suffix. It offers the checked
+`Co` to restore the imported name. The edit replaces just `Co`. This also
+works for a local call. You can remove the whole imported name and request
+completion after the dot. The worker checks the cursor against a resolved
+call and compares the open buffer with the locked bytes minus exactly
+the missing suffix. It offers the checked
 name only when applying that one edit would restore the entire locked source.
 The same check can restore a missing argument or its missing suffix in a
 local or imported call. For example, after deleting `1` from `P.Count(n, 1)`,
@@ -358,12 +359,28 @@ for nested calls.
 
 For a missing `(`, `,` or `)`, request completion where the delimiter
 belonged. The worker uses the delimiters of resolved calls, including nested
-calls, and checks that the insertion restores the entire locked source.
+calls, and checks that the insertion restores the entire locked source. You
+can also stop after the opening parenthesis or a comma, or at the start of
+an argument. Completion restores the remaining arguments and any missing
+closing parenthesis. Signature help at the gap shows the active parameter.
+
+To pass a different value, replace one entire argument with the start of a
+parameter name. For example, if the caller takes `Nat limit` and `bool live`,
+change `P.Count(n, 1)` to `P.Count(n, li)`. With the cursor after `li`, request
+signature help or completion. If the second argument needs a `Nat`, the
+worker offers `limit` and rules out `live`. A repair that restores the
+original argument takes priority. Otherwise, the worker tries up to eight
+longer parameter names matching the prefix. It rechecks each candidate in
+the locked package scopes, verifies the new binding and checks that all
+uses outside that argument still resolve to their original declarations.
+More than eight matches returns `RequestFailed`. Applying a different
+argument changes the module. Restore it or save and refresh the lock
+before requesting navigation.
 
 Clients supporting literal `quickfix` actions and versioned document changes
 can also request a quick fix at the same cursor, with an empty selection.
-The action includes the current document version. Another unsaved change,
-a different prefix or a changed dependency prevents the repair. An unchanged
+Each action includes the current document version. Another unsaved change,
+an ambiguous overlay or a changed dependency prevents the repair. An unchanged
 locked module needs no repair and gets an empty list.
 
 Workspace symbol search covers top-level functions, definitions, constants,
@@ -384,7 +401,7 @@ worker rechecks the exact lock bytes, parser, compiler, manifests and all
 declared files against the lock. A new lock requires a successful package
 build before it can replace the snapshot. Worker exit releases the snapshot.
 
-Except for a single checked repair or [reopened proof](#locked-package-proof-attempts), every open member of the closure
+Except for a single checked call edit or [reopened proof](#locked-package-proof-attempts), every open member of the closure
 must match its locked bytes on each query.
 A changed overlay, out-of-sync dependency, stale lock, failed build or worker
 timeout returns `RequestFailed`. An out-of-sync requested document returns
@@ -473,8 +490,10 @@ see refusals after an unsaved edit and recover after restoring the source.
 They apply the completion edit and navigate to the imported declaration again.
 Both clients also request completion for a missing argument, apply its
 versioned quick fix and check that the repaired call needs no further edit.
-They restore a missing closing parenthesis with a versioned quick fix before
-requesting rename.
+They restore a missing closing parenthesis. Both editors then inspect
+the second parameter with an unfinished argument, check the completion
+list, apply a versioned fix and verify that navigation refuses the new
+argument until they restore the locked source.
 They check refusal when the provider is closed or the new name conflicts,
 apply a rename to both open files and check refusal against the stale lock. The
 report binds the observations to both client identities, the advertised

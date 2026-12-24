@@ -387,6 +387,126 @@ def _recover_call_delimiters() -> None:
                    f"delimiter repair accepted changed input: {replies[identity]}")
 
 
+def _recover_call_tail() -> None:
+    with TemporaryDirectory(prefix="holdfast-call-tail-") as tmp:
+        workspace = Path(tmp)
+        provider = _PROVIDER.replace("(Nat n) => n + 1", "(Nat n, Nat step) => n + step")
+        _module(workspace, "measure", "Measure.Core", provider)
+        line = "public definition Nat Pick(Nat x, Nat y) => /* 🚀 */ M.Count(Local(x), /* , */ 3);"
+        source = ("module Scale.App;\r\nimport Measure.Core as M;\r\n"
+                  f"definition Nat Local(Nat n) => n;\r\n{line}\r\n")
+        client = _module(workspace, "scale", "Scale.App", source, 'measure = "v1"\n')
+        lock = workspace / "lock.json"
+        packages.lock_package(TOOLS.parent, workspace, "scale", "v1", lock)
+        messages = [_open(client, source)]
+        cases = (("Local(x), /* , */ 3)", "Count", 0), (" /* , */ 3", "Count", 1), ("x)", "Local", 0))
+        for version, (gap, _, _) in enumerate(cases, 2):
+            column = _column(line, gap)
+            messages.extend((_change(client, version, source.replace(line, line.replace(gap, ""))),
+                             _at("signatureHelp", version * 2, client, 3, column),
+                             _fix(version * 2 + 1, client, 3, column)))
+        local = _column(line, "Local") + 2
+        messages.extend((_change(client, 5, source.replace("Local(x)", "Lo(x)")), _fix(10, client, 3, local),
+                         _change(client, 6, source.replace("Local(x), /* , */ 3)", "") + "// unrelated"),
+                         _at("signatureHelp", 11, client, 3, local - 2), _fix(12, client, 3, local - 2)))
+        replies = _session(workspace, lock, messages, edits=True)
+        for version, (gap, name, active) in enumerate(cases, 2):
+            signature = cast("dict[str, object]", replies[version * 2]["result"])
+            choice, = cast("list[dict[str, object]]", signature["signatures"])
+            ensure(signature["activeParameter"] == active and str(choice["label"]).startswith(f"definition Nat {name}("),
+                   f"gap selected the wrong call or parameter: {signature}")
+            point = {"line": 3, "character": _column(line, gap)}
+            edit = {"range": {"start": point, "end": point}, "newText": gap}
+            document = {"uri": client.as_uri(), "version": version}
+            ensure(replies[version * 2 + 1].get("result") == [{
+                "title": f"Restore the rest of the call to {name} from locked source", "kind": "quickfix",
+                "edit": {"documentChanges": [{"textDocument": document, "edits": [edit]}]},
+            }], f"wrong call tail: {replies[version * 2 + 1]}")
+        fix, = cast("list[dict[str, object]]", replies[10]["result"])
+        ensure(fix["title"] == "Restore Local from locked source", "local callee lacked a locked edit")
+        for identity in (11, 12):
+            ensure(cast("dict[str, object]", replies[identity]["error"])["code"] == -32803,
+                   "call recovery accepted another overlay change")
+
+
+def _complete_parameter_argument() -> None:
+    with TemporaryDirectory(prefix="holdfast-parameter-") as tmp:
+        workspace = Path(tmp)
+        provider = _module(workspace, "measure", "Measure.Core", _PROVIDER)
+        line = "    /* 🚀 */ Local(M.Count(1)) + Local(limit);"
+        source = ("module Scale.App;\r\nimport Measure.Core as M;\r\n"
+                  "definition Nat Local(Nat litter) => litter;\r\n"
+                  "public definition Nat Pick(Nat limit, bool live, Nat line) =>\r\n"
+                  f"{line}\r\npublic definition Nat Later(Nat lit) => Local(lit);\r\n")
+        client = _module(workspace, "scale", "Scale.App", source, 'measure = "v1"\n')
+        lock = workspace / "lock.json"
+        packages.lock_package(TOOLS.parent, workspace, "scale", "v1", lock)
+        saved = lock.read_bytes()
+        partial = source.replace("Count(1)", "Count(li)")
+        column = _column(line, "1)") + 2
+        local = _column(line, "M.Count") + 2
+        request = [_open(client, partial), _at("completion", 2, client, 4, column)]
+        replies = _session(workspace, lock, [
+            *request, _fix(3, client, 4, column), _at("signatureHelp", 4, client, 4, column),
+            _change(client, 2, partial.replace("Count(li)", "Count(liv)")), _fix(5, client, 4, column + 1),
+            _change(client, 3, partial.replace("Local(limit)", "Local(line)")), _fix(6, client, 4, column),
+            _change(client, 4, partial), _open(provider, _PROVIDER + "// dirty"),
+            _fix(7, client, 4, column), _at("signatureHelp", 8, client, 4, column),
+            _change(provider, 2, _PROVIDER), _change(client, 5, source.replace("M.Count(1)", "li")),
+            _at("completion", 9, client, 4, local), _at("signatureHelp", 10, client, 4, local),
+            _change(client, 6, source), _definition(11, client, 4, local),
+        ], edits=True)
+        for identity, help_id, start, signature in ((2, 4, column, "definition Nat Count(Nat n)\nModule Measure.Core"),
+                                                    (9, 10, local, "definition Nat Local(Nat litter)\nModule Scale.App")):
+            span = _location(client, 4, start - 2, "li")["range"]
+            expected = [{"label": name, "kind": 6, "detail": f"Nat {name}\n{signature}",
+                         "textEdit": {"range": span, "newText": name}} for name in ("limit", "line")]
+            ensure(replies[identity].get("result") == {"isIncomplete": True, "items": expected},
+                   f"wrong parameter binding or type: {replies[identity]}")
+            result = cast("dict[str, object]", replies[help_id]["result"])
+            first, = cast("list[dict[str, object]]", result["signatures"])
+            ensure(first["label"] == signature.splitlines()[0] and result["activeParameter"] == 0,
+                   f"wrong signature after changing argument width: {result}")
+        fixes = cast("list[dict[str, object]]", replies[3]["result"])
+        ensure([item["title"] for item in fixes] == [f"Pass {name} as argument 1 of Count" for name in ("limit", "line")],
+               "quick fixes included an out-of-scope or wrong-type parameter")
+        for identity in (5, 6, 7, 8):
+            ensure(cast("dict[str, object]", replies[identity]["error"])["code"] == -32803,
+                   "typed completion accepted incompatible types or stale inputs")
+        ensure(replies[11]["result"] == _expected(provider, _PROVIDER, 1)
+               and client.read_bytes() == source.encode() and lock.read_bytes() == saved,
+               "candidate checking changed the active snapshot or package files")
+        session = lsp_workspace._WorkspaceSession(workspace, lock)
+        digest = hashlib.sha256(partial.encode()).hexdigest()
+        probe: dict[str, object] = {"uri": client.as_uri(), "method": "textDocument/completion", "source": partial,
+                                    "offset": partial.encode().index(b"li)") + 2, "overlays": {client.as_uri(): digest}}
+        ensure(session.lookup(probe) == replies[2]["result"], "direct worker returned different candidates")
+        reference = lsp_workspace.Navigation.reference
+
+        def rebind(nav: lsp_workspace.Navigation, module: str, name: object, binding: str | int) -> None:
+            reference(nav, module, name, binding)
+            if module == "Scale.App" and binding in nav.bindings and nav.declarations[nav.bindings[binding]].name == "limit":
+                site = lsp_workspace.Site.at(module, cast("dict[str, object]", name))
+                other = next(place for place, declaration in nav.declarations.items() if declaration.name == "line")
+                nav.references.remove((site, nav.bindings[binding]))
+                nav.references.add((site, other))
+
+        with (patch.object(lsp_workspace.Navigation, "reference", rebind),
+              raises(InspectionError, msg="completion accepted changed bindings of the same type")):
+            session.lookup(probe)
+        with (patch.object(lsp_workspace, "_MAX_ARGUMENT_CANDIDATES", 2),
+              raises(InspectionError, msg="over-budget completion returned a partial list")):
+            session.lookup(probe)
+        alias = client.as_uri().replace("/Module.hf", "/./Module.hf")
+        with raises(InspectionError, msg="ambiguous caller overlays supplied a completion"):
+            session.lookup({**probe, "overlays": {alias: hashlib.sha256(source.encode()).hexdigest(), client.as_uri(): digest}})
+        with raises(InspectionError, msg="mismatched source and digest supplied a completion"):
+            session.lookup({**probe, "source": partial + "// stale"})
+        provider.write_bytes((_PROVIDER + "// changed").encode())
+        ensure(cast("dict[str, object]", _session(workspace, lock, request)[2]["error"])["code"] == -32803,
+               "stale provider supplied a completion")
+
+
 def _rename(identity: int, path: Path, line: int, column: int, name: str) -> dict[str, object]:
     return _request("textDocument/rename", {"textDocument": {"uri": path.as_uri()},
                                            "position": {"line": line, "character": column}, "newName": name}, identity)
@@ -594,7 +714,7 @@ def _qualification_transcript() -> None:
         from_server = "server_to_client"
         prepared = {"range": use["range"], "placeholder": "Count"}
         preview = {"documentChanges": [
-            {"textDocument": {"uri": client.as_uri(), "version": 10},
+            {"textDocument": {"uri": client.as_uri(), "version": 13},
              "edits": [{"range": use["range"], "newText": "Measure"}]},
             {"textDocument": {"uri": provider.as_uri(), "version": 1},
              "edits": [{"range": opened["range"], "newText": "Measure"}]},
@@ -610,6 +730,12 @@ def _qualification_transcript() -> None:
         closing_fixes = [{"title": "Restore ')' in the call to Count from locked source", "kind": "quickfix",
                           "edit": {"documentChanges": [{"textDocument": {"uri": client.as_uri(), "version": 9},
                                                         "edits": [{"range": {"start": closing, "end": closing}, "newText": ")"}]}]}}]
+        replacement = {"range": _location(client, 2, argument, "li")["range"], "newText": "limit"}
+        choices = {"isIncomplete": True, "items": [{"label": "limit", "kind": 6, "textEdit": replacement,
+                   "detail": "Nat limit\ndefinition Nat Count(Nat n, Nat step)\nModule Editor.Provider"}]}
+        alternatives = [{"title": "Pass limit as argument 2 of Count", "kind": "quickfix",
+                         "edit": {"documentChanges": [{"textDocument": {"uri": client.as_uri(), "version": 11},
+                                                       "edits": [replacement]}]}}]
         frames: list[tuple[str, dict[str, object]]] = [
             (from_client, _request("initialize", {"capabilities": _capabilities(True)})),
             (from_server, {"id": 1, "result": {"capabilities": capabilities}}),
@@ -673,6 +799,17 @@ def _qualification_transcript() -> None:
             (from_client, _fix(50, client, 2, argument + 1)),
             (from_server, {"id": 50, "result": closing_fixes}),
             (from_client, _change(client, 10, trial.DISK)),
+            (from_client, _change(client, 11, trial.PARTIAL)),
+            (from_client, _at("completion", 51, client, 2, argument + 2)),
+            (from_server, {"id": 51, "result": choices}),
+            (from_client, _at("signatureHelp", 52, client, 2, argument + 2)),
+            (from_server, {"id": 52, "result": signature}),
+            (from_client, _fix(53, client, 2, argument + 2)),
+            (from_server, {"id": 53, "result": alternatives}),
+            (from_client, _change(client, 12, trial.COMPLETED)),
+            (from_client, _definition(54, client, 2, column)),
+            (from_server, {"id": 54, "error": {"code": -32803}}),
+            (from_client, _change(client, 13, trial.DISK)),
             (from_client, _rename(42, client, 2, column, "Measure")),
             (from_server, {"id": 42, "error": {"code": -32803}}),
             (from_client, _open(provider, trial.PROVIDER)),
@@ -682,13 +819,15 @@ def _qualification_transcript() -> None:
             (from_server, {"id": 44, "error": {"code": -32803}}),
             (from_client, _rename(45, client, 2, column, "Measure")),
             (from_server, {"id": 45, "result": preview}),
-            (from_client, _change(client, 11, trial.RENAMED)),
+            (from_client, _change(client, 14, trial.RENAMED)),
             (from_client, _change(provider, 2, trial.RENAMED_PROVIDER)),
             (from_client, _rename(46, client, 2, column, "Scale")),
             (from_server, {"id": 46, "error": {"code": -32803}}),
         ]
         observation: dict[str, object] = {"fresh": opened, "dirty": -32803, "restored": opened, "source": trial.RENAMED,
                                          "argument": completion, "fixes": fixes, "after": [], "closing_fixes": closing_fixes,
+                                         "choices": choices, "partial_signature": signature, "alternatives": alternatives,
+                                         "completed": trial.COMPLETED, "changed_call": -32803,
                                          "blocked": -32803, "prepared": prepared, "conflict": -32803,
                                          "preview": preview, "stale": -32803, "dependency": trial.RENAMED_PROVIDER,
                                          "refused": -32803, "proposal": proposal, "repaired": opened,
@@ -737,15 +876,21 @@ def _qualification_transcript() -> None:
             (57, (from_server, {"id": 49, "result": fixes}), "navigation locations differ on the wire"),
             (59, (from_client, _fix(50, client, 2, argument)), "wrong locked quick fix"),
             (60, (from_server, {"id": 50, "result": fixes}), "navigation locations differ on the wire"),
-            (63, (from_server, {"id": 42, "result": preview}), "dirty overlay retained a navigation result"),
-            (66, (from_server, {"id": 43, "result": {"range": opened["range"], "placeholder": "Count"}}),
+            (63, (from_client, _at("completion", 51, client, 2, argument)), "wrong UTF-16 position"),
+            (64, (from_server, {"id": 51, "result": completion}), "navigation locations differ"),
+            (66, (from_server, {"id": 52, "result": {**signature, "activeParameter": 0}}), "navigation locations differ"),
+            (68, (from_server, {"id": 53, "result": fixes}), "navigation locations differ"),
+            (69, (from_client, _change(client, 12, trial.DISK)), "navigation used an unexpected overlay"),
+            (71, (from_server, {"id": 54, "result": opened}), "dirty overlay retained a navigation result"),
+            (74, (from_server, {"id": 42, "result": preview}), "dirty overlay retained a navigation result"),
+            (77, (from_server, {"id": 43, "result": {"range": opened["range"], "placeholder": "Count"}}),
              "navigation locations differ on the wire"),
-            (68, (from_server, {"id": 44, "result": preview}), "dirty overlay retained a navigation result"),
-            (70, (from_server, {"id": 45, "result": {"documentChanges": preview["documentChanges"][:1]}}),
+            (79, (from_server, {"id": 44, "result": preview}), "dirty overlay retained a navigation result"),
+            (81, (from_server, {"id": 45, "result": {"documentChanges": preview["documentChanges"][:1]}}),
              "navigation locations differ on the wire"),
-            (72, (from_client, _change(provider, 1, trial.RENAMED_PROVIDER)), "stale provider overlay"),
-            (72, (from_client, _change(provider, 2, trial.PROVIDER)), "incomplete workspace edit application"),
-            (74, (from_server, {"id": 46, "result": preview}), "dirty overlay retained a navigation result"),
+            (83, (from_client, _change(provider, 1, trial.RENAMED_PROVIDER)), "stale provider overlay"),
+            (83, (from_client, _change(provider, 2, trial.PROVIDER)), "incomplete workspace edit application"),
+            (85, (from_server, {"id": 46, "result": preview}), "dirty overlay retained a navigation result"),
         )
         for index, replacement, expected in controls:
             changed = frames.copy()
@@ -769,6 +914,9 @@ def cases() -> list[Case]:
              lane="toolchain"),
         Case("LSP repairs checked call delimiters and refuses other missing punctuation", _recover_call_delimiters,
              lane="toolchain"),
+        Case("LSP restores unfinished nested calls with active parameter help", _recover_call_tail, lane="toolchain"),
+        Case("LSP rechecks typed argument alternatives and refuses stale or ambiguous inputs",
+             _complete_parameter_argument, lane="toolchain"),
         Case("LSP locked workspace symbol search refuses oversized results", _workspace_symbol_budget, lane="toolchain"),
         Case("LSP locked workspace qualification binds the editor transcript", _qualification_transcript),
     ]
