@@ -103,7 +103,7 @@ def prepare(work: Path, source: bytes, model: bytes, manifest: Record) -> Instan
     marker = b"list (string * instruction) := []."
     if source.count(marker) != 1:
         raise ValueError("expected an empty packet instance table")
-    definitions = (b"From Stdlib Require Import ZArith Lia Lists.List Strings.String.\n"
+    definitions = (b"From Stdlib Require Import ZArith Lia Lists.List.\n"
                    + model[start:end] + b"\n" + source.replace(marker, marker[:-2] + terms.encode() + b"]."))
     return Instance(model[:start] + model[end:], definitions, table)
 
