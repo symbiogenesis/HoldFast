@@ -4709,6 +4709,36 @@ def _span_writeback_and_copy() -> None:
                 elaborate(*case.response())
 
 
+def _slot_receiver_write_and_transfer_identity() -> None:
+    zero, one, two = (_int_lit(str(i), "usize") for i in range(3))
+    src, peer, dst = map(_variable, ("src", "peer", "dst"))
+    first, second = _int_lit("11", "u8"), _int_lit("22", "u8")
+
+    def allocate(name: str, base: str) -> Form:
+        return _var_stmt(name, _call(_member(_variable("Slots"), "AllocVacant"), _int_lit(base, "usize"),
+                                     generics=(_type("byte"), _natural(4))))
+
+    for transferred, amount in ((src, two), (peer, one), (peer, two)):
+        case = _Fixture("SlotIdentity")
+        case.function(
+            "Relocate", _type("byte"), (),
+            _block_stmts(
+                allocate("src", "0"), allocate("peer", "8"), allocate("dst", "16"),
+                _expr_stmt(_call(_member(src, "Write"), zero, first)),
+                _expr_stmt(_call(_member(src, "Push"), second)),
+                _expr_stmt(_call(_member(peer, "Write"), zero, first)),
+                *([_expr_stmt(_call(_member(peer, "Push"), second))] if amount is two else []),
+                _expr_stmt(_call("CopyRepresentation", src, _ref_arg(dst), two)),
+                _expr_stmt(_call("TransferType", _ref_arg(transferred), _ref_arg(dst), amount)),
+                _return_stmt(_index_expr(dst, zero)),
+            ), block=True, contracts=(_contract("ensures", _binary("==", _variable("result"), first)),),
+        )
+        if transferred is src:
+            elaborate(*case.response())
+        else:
+            _refuses(case, "type", "CopyRepresentation from the current source")
+
+
 def _slot_predicates_preserve_authority() -> None:
     slot_type = _type("Slots", _type("u32"), _natural(4))
     zero, one = _int_lit("0", "usize"), _int_lit("1", "usize")
@@ -7787,6 +7817,7 @@ def cases() -> list[Case]:
             Case("span-writeback-and-copy-preserve-current-bytes", _span_writeback_and_copy),
             Case("slots-keep-read-and-write-authority-and-live-model-evidence-separate", _slot_predicates_preserve_authority),
             Case("vacant-slots-and-two-step-relocation", _vacant_slots_and_two_step_relocation),
+            Case("slot-receiver-write-and-transfer-identity", _slot_receiver_write_and_transfer_identity),
             Case("characters-conversions-patterns-and-formatting", _characters_conversions_patterns_and_formatting),
             Case("structural-equality-and-seq-contains", _structural_equality_and_seq_contains),
             Case("postfix-indexing-and-indexed-assignment", _postfix_indexing_and_indexed_assignment),

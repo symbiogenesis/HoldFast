@@ -1891,18 +1891,18 @@ class _StatementsMixin:
                 recv_node = self._unwrap_group(self.node(callee["value"]))
                 mname = self.name(callee["name"])
                 if mname in {"Write", "Fill", "CopyPrefix", "Restore"}:
-                    is_mutated = False
+                    receiver_type = None
                     if recv_node["kind"] == "name" and self.name(recv_node["name"]) in updated:
-                        rhead, rtargs = self.spine(self.whnf(updated[self.name(recv_node["name"])].type))
-                        is_mutated = (
-                            (rhead == _constant("Span") and len(rtargs) == 1 and self.whnf(rtargs[0]) == _U8)
-                            or (mname == "Write" and rhead == _constant("TextBuilder") and len(rtargs) == 1)
-                        )
+                        receiver_type = updated[self.name(recv_node["name"])].type
                     elif recv_node["kind"] == "member":
-                        rhead, rtargs = self.spine(self.whnf(self.expression(recv_node, updated).type))
+                        receiver_type = self.expression(recv_node, updated).type
+                    is_mutated = False
+                    if receiver_type is not None:
+                        rhead, rtargs = self.spine(self.whnf(receiver_type))
                         is_mutated = (
                             (rhead == _constant("Span") and len(rtargs) == 1 and self.whnf(rtargs[0]) == _U8)
                             or (mname == "Write" and rhead == _constant("TextBuilder") and len(rtargs) == 1)
+                            or (mname == "Write" and rhead == _constant("Slots") and len(rtargs) == 2)
                         )
                     if is_mutated:
                         self._note_runtime_write(recv_node)

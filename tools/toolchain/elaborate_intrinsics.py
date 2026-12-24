@@ -896,12 +896,11 @@ class _IntrinsicsMixin:
             copy_head, copy_args = self.spine(self.whnf(dst_b.term))
             has_copy = (copy_head == _constant("Slots_CopyRepresentation") and len(copy_args) == 6
                         and self.convertible(copy_args[3], src_b.term) and self.convertible(copy_args[5], cnt_t))
-            if not has_copy and not self._prove_bool_precondition(
-                self._slots_rep_equal(elem_src, cap_dst, cap_src, dst_b.term, src_b.term, cnt_t, node), environment
-            ):
+            # Equal prefixes cannot establish [copy provenance](../rocq/runtime_ownership.v#slots_rep_equal).
+            if not has_copy:
                 raise self.fail(
                     "type",
-                    "cannot prove TransferType representation equality (Slots.RepEqual); call CopyRepresentation before TransferType",
+                    "TransferType requires CopyRepresentation from the current source with the same count",
                     node,
                 )
             return _Binding(
