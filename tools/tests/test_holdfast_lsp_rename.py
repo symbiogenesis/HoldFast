@@ -117,8 +117,8 @@ def _unicode_and_branch_identity() -> None:
     for item in reversed(replacements):
         span = cast("dict[str, dict[str, int]]", item["range"])
         first, last = span["start"], span["end"]
-        begin = snapshot.position_byte_offset(first["line"], first["character"])
-        end = snapshot.position_byte_offset(last["line"], last["character"])
+        begin = snapshot.lsp_position_to_byte(first["line"], first["character"])
+        end = snapshot.lsp_position_to_byte(last["line"], last["character"])
         data = data[:begin] + str(item["newText"]).encode() + data[end:]
     ensure(data.decode().count("longerName") == 2 and data.decode().count("value") == 2
            and data.count(b"\r\n") == 3, "rename changed unrelated identifiers or newline bytes")

@@ -117,10 +117,10 @@ def _coordinates() -> None:
     for offset, expected in ((0, (0, 0)), (1, (0, 1)), (3, (0, 2)), (7, (0, 4)),
                              (9, (1, 0)), (10, (1, 1)), (11, (2, 0)),
                              (12, (2, 1)), (13, (3, 0))):
-        ensure(snapshot.byte_position(offset) == {"line": expected[0], "character": expected[1]},
+        ensure(snapshot.byte_to_lsp_position(offset) == {"line": expected[0], "character": expected[1]},
                f"UTF-8 byte {offset} mapped to wrong UTF-16 position")
     for offset in (-1, 2, 4, 5, 6, 8, 14):
-        _refuses(lambda offset=offset: snapshot.byte_position(offset),
+        _refuses(lambda offset=offset: snapshot.byte_to_lsp_position(offset),
                  f"interior/out-of-source byte offset {offset}")
     for line, column, expected in ((1, 1, (0, 0)), (1, 3, (0, 2)), (1, 4, (0, 4)),
                                     (2, 2, (1, 1)), (3, 1, (2, 0)), (4, 1, (3, 0))):
@@ -365,20 +365,20 @@ def _inverse_coordinates() -> None:
                 (1, 0): 8, (1, 1): 9, (1, 2): 11, (1, 99): 11,
                 (2, 0): 12, (2, 1): 13, (3, 0): 14, (3, 99): 14}
     for position, offset in expected.items():
-        ensure(snapshot.position_byte_offset(*position) == offset,
+        ensure(snapshot.lsp_position_to_byte(*position) == offset,
                f"UTF-16 position {position} did not map to expected exact UTF-8 byte {offset}")
     for line, character in ((0, 2), (-1, 0), (4, 0), (0, -1), (True, 0), (0, True),
                             (0, 2 ** 31), (2 ** 31, 0), (0.0, 0), (0, 1.0)):
         _refuses(lambda line=line, character=character:
-                 snapshot.position_byte_offset(cast("int", line), cast("int", character)),
+                 snapshot.lsp_position_to_byte(cast("int", line), cast("int", character)),
                  f"invalid/interior UTF-16 position {(line, character)}")
     empty = SourceSnapshot(_URI, 1, "", 1)
-    ensure(empty.position_byte_offset(0, 100) == 0, "empty line did not clamp to its end")
+    ensure(empty.lsp_position_to_byte(0, 100) == 0, "empty line did not clamp to its end")
     # Unicode separators are ordinary source characters, not LSP line breaks.
     separators = SourceSnapshot(_URI, 1, "a\u2028b\u0085c", 1)
-    ensure(separators.position_byte_offset(0, 4) == 7,
+    ensure(separators.lsp_position_to_byte(0, 4) == 7,
            "Unicode line separator changed the LF/CRLF/CR line model")
-    _refuses(lambda: separators.position_byte_offset(1, 0), "invented Unicode-separator line")
+    _refuses(lambda: separators.lsp_position_to_byte(1, 0), "invented Unicode-separator line")
 
 
 def _sequential_incremental_edits() -> None:

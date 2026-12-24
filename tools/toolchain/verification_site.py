@@ -211,7 +211,7 @@ def hover(root: Path, compiled: parser.Build, source: bytes, offset: int) -> Nod
     for key in ("mask_span", "guard_span"):
         start, end = cast("list[int]", binding[key])
         if start <= offset < end:
-            first, last = index.utf16_position(start), index.utf16_position(end)
+            first, last = index.byte_to_utf16_position(start), index.byte_to_utf16_position(end)
             return {"contents": {"kind": "plaintext", "value": record["summary"]},
                     "range": {"start": {"line": first[0], "character": first[1]},
                               "end": {"line": last[0], "character": last[1]}}}

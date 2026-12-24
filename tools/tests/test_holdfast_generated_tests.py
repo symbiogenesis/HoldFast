@@ -45,17 +45,17 @@ def _coordinate_oracle_and_utf16_controls() -> None:
         oracle = OracleTextModel.from_text(text)
         ensure(len(oracle.lines) == 6, f"expected 6 lines for {newline!r}, got {len(oracle.lines)}")
         # The emoji starts at column 3 and spans two UTF-16 units or four UTF-8 bytes.
-        ensure(oracle.expected_position_byte_offset(0, 3) == 3, "UTF-16 start of emoji should be byte 3")
-        ensure(oracle.expected_position_byte_offset(0, 4) is None, "interior surrogate offset must fail closed")
-        ensure(oracle.expected_position_byte_offset(0, 5) == 7, "after 4-byte emoji should be byte 7")
+        ensure(oracle.expected_byte_offset(0, 3) == 3, "UTF-16 start of emoji should be byte 3")
+        ensure(oracle.expected_byte_offset(0, 4) is None, "interior surrogate offset must fail closed")
+        ensure(oracle.expected_byte_offset(0, 5) == 7, "after 4-byte emoji should be byte 7")
         line0_end_byte = oracle.lines[0].end_byte
         ensure(
-            oracle.expected_position_byte_offset(0, 999) == line0_end_byte,
+            oracle.expected_byte_offset(0, 999) == line0_end_byte,
             "character past line end did not clamp to line end byte",
         )
         if newline == "\r\n":
             ensure(
-                oracle.expected_byte_position(line0_end_byte + 1) is None,
+                oracle.expected_lsp_position(line0_end_byte + 1) is None,
                 "interior CRLF byte offset was not rejected",
             )
         verify_coordinate_observations(

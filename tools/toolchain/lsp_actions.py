@@ -20,14 +20,14 @@ def supports(kinds: object, action: str = KIND) -> bool:
 
 
 def actions(snapshot: SourceSnapshot, selection: QueryRange) -> list[dict[str, object]]:
-    first, last = (snapshot.position_byte_offset(*point) for point in selection)
+    selection_start, selection_end = (snapshot.lsp_position_to_byte(*point) for point in selection)
     source = snapshot.source
     try:
         result = run_json_worker(
-            source, "--comparison-action", str(first), str(last),
+            source, "--comparison-action", str(selection_start), str(selection_end),
             mismatch_message="Comparison preview differs from the selected source",
         )
-        if result.pop("selection") != [first, last]:
+        if result.pop("selection") != [selection_start, selection_end]:
             raise InspectionError("Comparison preview differs from the selected source")
         if result == {"edit": None}:
             return []
@@ -41,12 +41,13 @@ def actions(snapshot: SourceSnapshot, selection: QueryRange) -> list[dict[str, o
                 or not isinstance(replacement, str)):
             raise InspectionError("Invalid comparison preview span or text")
         begin, end = cast("list[int]", span)
-        if not (0 <= begin < end <= len(source) and first < end and begin < max(last, first + 1)):
+        if not (0 <= begin < end <= len(source)
+                and selection_start < end and begin < max(selection_end, selection_start + 1)):
             raise InspectionError("Comparison preview edit misses the requested range")
         updated = source[:begin] + replacement.encode("utf-8") + source[end:]
         if sha256_bytes(updated) != edit["candidate_sha256"]:
             raise InspectionError("Comparison preview differs from the checked candidate")
-        location = {"start": snapshot.byte_position(begin), "end": snapshot.byte_position(end)}
+        location = {"start": snapshot.byte_to_lsp_position(begin), "end": snapshot.byte_to_lsp_position(end)}
     except (KeyError, ValueError, TypeError) as error:
         raise InspectionError("Invalid source-bound comparison action") from error
     return [{"title": "Simplify Boolean comparison (HOLDFAST103)", "kind": KIND,

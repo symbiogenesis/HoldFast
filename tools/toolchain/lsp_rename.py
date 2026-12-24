@@ -24,9 +24,9 @@ def valid_name(name: str) -> bool:
 def _selected(snapshot: SourceSnapshot, facts: Inspection | None, position: Position | None) -> Occurrence | None:
     if facts is None:
         return None
-    if facts.snapshot != snapshot.identity:
+    if facts.snapshot_id != snapshot.identity:
         raise InspectionError("Rename facts differ from the current source")
-    selected = None if position is None else facts.occurrence_at(snapshot.position_byte_offset(*position))
+    selected = None if position is None else facts.occurrence_at(snapshot.lsp_position_to_byte(*position))
     # Public declarations and parameters need package-wide reference coverage.
     if selected is None or facts.symbols[selected.symbol].kind != "variable":
         return None

@@ -40,8 +40,8 @@ def _project_recovery(snapshot: SourceSnapshot, position: Position,
         return empty
     if set(raw) != {"status", "span", "literal", "facts"} or raw["status"] != "recovered":
         raise InspectionError("Invalid completion repair response")
-    cursor = snapshot.position_byte_offset(*position)
-    span = repair_span(snapshot.source, cursor)
+    cursor_byte = snapshot.lsp_position_to_byte(*position)
+    span = repair_span(snapshot.source, cursor_byte)
     literal = raw["literal"]
     span_raw = raw["span"]
     if (span is None or not isinstance(span_raw, list) or len(span_raw) != 2
@@ -49,17 +49,17 @@ def _project_recovery(snapshot: SourceSnapshot, position: Position,
             or not isinstance(literal, str) or literal not in {"0", "false"}
             or not isinstance(raw["facts"], dict)):
         raise InspectionError("Completion repair differs from the selected source site")
-    first, last = span
-    repaired = snapshot.source[:first] + cast("str", literal).encode("ascii") + snapshot.source[last:]
+    start_byte, end_byte = span
+    repaired = snapshot.source[:start_byte] + cast("str", literal).encode("ascii") + snapshot.source[end_byte:]
     candidate = replace(snapshot, text=repaired.decode("utf-8"))
     facts = validate_inspection(candidate, cast("dict[str, object]", raw["facts"]))
     if facts is None:
         raise InspectionError("Completion repair lacks checked facts")
-    point = candidate.byte_position(first)
+    point = candidate.byte_to_lsp_position(start_byte)
     selected = (point["line"], point["character"])
     result = cast("dict[str, object]", project_discovery(candidate, facts, "textDocument/completion", selected))
-    prefix = snapshot.source[first:cursor].decode("ascii")
-    start, end = snapshot.byte_position(first), snapshot.byte_position(last)
+    prefix = snapshot.source[start_byte:cursor_byte].decode("ascii")
+    start, end = snapshot.byte_to_lsp_position(start_byte), snapshot.byte_to_lsp_position(end_byte)
     items: list[dict[str, object]] = [
         {**value, "textEdit": {"range": {"start": start, "end": end}, "newText": value["label"]}}
         for value in cast("list[dict[str, object]]", result["items"])

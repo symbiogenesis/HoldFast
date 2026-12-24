@@ -59,7 +59,7 @@ class Occurrence:
 class Inspection:
     """Facts for a single source identity, with half-open UTF-8 byte spans."""
 
-    snapshot: str
+    snapshot_id: str
     symbols: tuple[Symbol, ...]
     occurrences: tuple[Occurrence, ...]
     completions: tuple[tuple[int, tuple[int, ...]], ...] = ()

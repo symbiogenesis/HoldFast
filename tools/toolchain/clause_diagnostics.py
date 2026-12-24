@@ -133,7 +133,7 @@ def _data(snapshot: SourceSnapshot, finding: Finding) -> Object:
 
 
 def _range(snapshot: SourceSnapshot, span: Span) -> dict[str, dict[str, int]]:
-    return {"start": snapshot.byte_position(span[0]), "end": snapshot.byte_position(span[1])}
+    return {"start": snapshot.byte_to_lsp_position(span[0]), "end": snapshot.byte_to_lsp_position(span[1])}
 
 
 def lsp_diagnostics(compiled: parser.Build, snapshot: SourceSnapshot, *, smt: bool = False) -> list[Object]:

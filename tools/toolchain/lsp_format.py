@@ -11,5 +11,5 @@ def formatting_edits(snapshot: SourceSnapshot, raw: dict[str, object]) -> list[d
     if formatted is None or formatted == snapshot.text:
         return []
     return [{"range": {"start": {"line": 0, "character": 0},
-                       "end": snapshot.byte_position(len(snapshot.source))},
+                       "end": snapshot.byte_to_lsp_position(len(snapshot.source))},
              "newText": formatted}]

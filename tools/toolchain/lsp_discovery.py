@@ -24,7 +24,7 @@ def _parameter_labels(inspection: Inspection, identity: int) -> list[str]:
 
 
 def _completion(snapshot: SourceSnapshot, inspection: Inspection, position: Position) -> object:
-    cursor = snapshot.position_byte_offset(*position)
+    cursor = snapshot.lsp_position_to_byte(*position)
     selected = next((item for item in inspection.occurrences
                      if not item.declaration and item.start <= cursor <= item.end), None)
     if selected is None:
@@ -104,7 +104,7 @@ def _call_sites(snapshot: SourceSnapshot, inspection: Inspection) -> list[_CallS
 def project_discovery(snapshot: SourceSnapshot, inspection: Inspection | None, method: str,
                       position: Position | None) -> object:
     """Project current checked call identities; completion publishes only explicit edits."""
-    if inspection is not None and inspection.snapshot != snapshot.identity:
+    if inspection is not None and inspection.snapshot_id != snapshot.identity:
         raise InspectionError("Callable facts differ from the current snapshot")
     if position is None:
         raise InspectionError("Callable discovery requires a position")
@@ -114,7 +114,7 @@ def project_discovery(snapshot: SourceSnapshot, inspection: Inspection | None, m
         return _completion(snapshot, inspection, position)
     if method != "textDocument/signatureHelp":
         raise InspectionError("Unknown callable discovery method")
-    cursor = snapshot.position_byte_offset(*position)
+    cursor = snapshot.lsp_position_to_byte(*position)
     selected = min((call for call in _call_sites(snapshot, inspection) if call.open_end <= cursor <= call.close_start),
                    key=lambda call: call.close_start - call.open_end, default=None)
     if selected is None:

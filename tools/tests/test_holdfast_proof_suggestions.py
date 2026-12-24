@@ -84,7 +84,7 @@ def _trial() -> None:
         replies = _session(workspace, lock, [
             _open(client, opened),
             _request("holdfast/probeProof", {"textDocument": {"uri": overlay.uri, "version": 1},
-                     "position": overlay.byte_position(offset), "candidates": candidates}, 2),
+                     "position": overlay.byte_to_lsp_position(offset), "candidates": candidates}, 2),
         ])
         ensure(replies[2].get("result") == {**observation, "version": 1}, f"editor and agent disagree: {replies[2]}")
         good, bad = cast("list[Record]", observation.pop("results"))

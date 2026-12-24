@@ -50,8 +50,8 @@ type VerificationHover = Callable[[bytes, int], dict[str, object] | None]
 
 @dataclass(frozen=True)
 class _CachedInspection:
-    snapshot: str
-    generation: int
+    snapshot_id: str
+    inspection_generation: int
     producer: Inspector
     facts: Inspection
 
@@ -59,7 +59,7 @@ class _CachedInspection:
 @dataclass(frozen=True)
 class _SemanticTokenResult:
     result_id: str
-    generation: int
+    inspection_generation: int
     producer: Inspector
     data: tuple[int, ...]
 
@@ -68,7 +68,7 @@ def _invalid(message: str) -> Never:
     raise ValueError(message)
 
 
-def _modified() -> Never:
+def _reject_stale_reply() -> Never:
     raise InspectionError("Source or producer changed before reply publication")
 
 
@@ -101,7 +101,7 @@ def _range(value: object) -> QueryRange:
 
 
 def _clamp_position(snapshot: SourceSnapshot, point: Position) -> Position:
-    normalized = snapshot.byte_position(snapshot.position_byte_offset(*point))
+    normalized = snapshot.byte_to_lsp_position(snapshot.lsp_position_to_byte(*point))
     return normalized["line"], normalized["character"]
 
 
@@ -147,10 +147,10 @@ class Server:
         self._inspection_generation = 0
         self._semantic_token_results: dict[str, _SemanticTokenResult] = {}
         self._token_result_serial = 0
-        self._token_deltas = False
-        self._versioned_edits = False
-        self._comparison_actions = False
-        self._package_fixes = False
+        self._supports_token_deltas = False
+        self._supports_versioned_edits = False
+        self._supports_comparison_actions = False
+        self._supports_package_fixes = False
         self.generation = 0
         self.initialized = False
         self.ready = False
@@ -164,37 +164,37 @@ class Server:
         self._inspection_generation += 1
 
     def _semantic_tokens(self, snapshot: SourceSnapshot, previous_result_id: str | None,
-                         delta: bool) -> tuple[dict[str, object], _SemanticTokenResult | None]:
+                         delta_requested: bool) -> tuple[dict[str, object], _SemanticTokenResult | None]:
         projected = cast("dict[str, object]", project_inspection(
             snapshot, self._inspect_snapshot(snapshot), _SEMANTIC_FULL, None))
-        if not delta and not self._token_deltas:
+        if not delta_requested and not self._supports_token_deltas:
             return projected, None
         data = tuple(cast("list[int]", projected["data"]))
         result_id = sha256_bytes(
             f"{snapshot.identity}:{self._inspection_generation}:{self._token_result_serial + 1}".encode())
         token_result = _SemanticTokenResult(result_id, self._inspection_generation, self.inspector, data)
         previous_result = self._semantic_token_results.get(snapshot.uri)
-        if (delta and previous_result is not None and previous_result.result_id == previous_result_id
-                and previous_result.generation == self._inspection_generation
+        if (delta_requested and previous_result is not None and previous_result.result_id == previous_result_id
+                and previous_result.inspection_generation == self._inspection_generation
                 and previous_result.producer is self.inspector):
             return {"resultId": result_id, "edits": semantic_token_edits(previous_result.data, data)}, token_result
         return {"resultId": result_id, "data": list(data)}, token_result
 
     def _inspect_snapshot(self, snapshot: SourceSnapshot) -> Inspection | None:
-        inspector, generation = self.inspector, self._inspection_generation
+        inspector, inspection_generation = self.inspector, self._inspection_generation
         cached = self._inspection_cache.get(snapshot.uri)
-        if (cached is not None and cached.snapshot == snapshot.identity
-                and cached.generation == generation and cached.producer is inspector):
+        if (cached is not None and cached.snapshot_id == snapshot.identity
+                and cached.inspection_generation == inspection_generation and cached.producer is inspector):
             return cached.facts
         self._inspection_cache.pop(snapshot.uri, None)
         facts = validate_inspection(snapshot, inspector(snapshot.source))
-        if (inspector is not self.inspector or generation != self._inspection_generation
+        if (inspector is not self.inspector or inspection_generation != self._inspection_generation
                 or self.documents.get(snapshot.uri) is not snapshot
                 or snapshot.uri in self.desynchronized):
             raise InspectionError("Inspection producer or source changed during inspection")
         if facts is not None:
             self._inspection_cache[snapshot.uri] = _CachedInspection(
-                snapshot.identity, generation, inspector, facts)
+                snapshot.identity, inspection_generation, inspector, facts)
         return facts
 
     def _new_snapshot(self, uri: str, version: int, text: str) -> SourceSnapshot:
@@ -206,7 +206,7 @@ class Server:
         return {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics",
                 "params": {"uri": uri, "diagnostics": []}}
 
-    def _input_overlay(self, uri: str) -> bool:
+    def _is_workspace_input(self, uri: str) -> bool:
         return self.workspace_lookup is not None and lsp_workspace.is_json_input(uri)
 
     def _apply_changes(self, old: SourceSnapshot, version: int, changes: object) -> SourceSnapshot:
@@ -221,18 +221,18 @@ class Server:
             if "range" in change:
                 if set(change) - {"range", "rangeLength", "text"}:
                     _invalid("invalid ranged content change")
-                first_position, last_position = _range(change["range"])
-                if first_position > last_position:
+                start_position, end_position = _range(change["range"])
+                if start_position > end_position:
                     _invalid("content change range is reversed")
-                first = candidate.position_byte_offset(*first_position)
-                last = candidate.position_byte_offset(*last_position)
+                start_byte = candidate.lsp_position_to_byte(*start_position)
+                end_byte = candidate.lsp_position_to_byte(*end_position)
                 source = candidate.source
                 if "rangeLength" in change:
-                    length = _integer(change["rangeLength"])
-                    removed = source[first:last].decode("utf-8")
-                    if length < 0 or length != len(removed.encode("utf-16-le")) // 2:
+                    range_length = _integer(change["rangeLength"])
+                    removed_text = source[start_byte:end_byte].decode("utf-8")
+                    if range_length < 0 or range_length != len(removed_text.encode("utf-16-le")) // 2:
                         _invalid("rangeLength differs from removed UTF-16 units")
-                text = (source[:first] + text.encode("utf-8") + source[last:]).decode("utf-8")
+                text = (source[:start_byte] + text.encode("utf-8") + source[end_byte:]).decode("utf-8")
             elif set(change) != {"text"}:
                 _invalid("invalid complete content replacement")
             # Bound every intermediate. Publish and consume a generation only after all edits succeed.
@@ -241,7 +241,7 @@ class Server:
 
     def _diagnostic_notification(self, snapshot: SourceSnapshot) -> dict[str, object]:
         diagnostics: list[dict[str, object]] = []
-        if self._input_overlay(snapshot.uri):
+        if self._is_workspace_input(snapshot.uri):
             result = None
         elif self.clause_checker is not None:
             diagnostics = self.clause_checker(snapshot)
@@ -275,7 +275,7 @@ class Server:
         try:
             result = search(query, documents, desynchronized)
             if self.documents != documents or self.desynchronized != desynchronized or self.workspace_symbols is not search:
-                _modified()
+                _reject_stale_reply()
             reply: dict[str, object] = {"jsonrpc": "2.0", "id": request_id, "result": result}
             encode_message(reply)
         except (InspectionError, FrameError, OSError, subprocess.SubprocessError):
@@ -286,7 +286,7 @@ class Server:
                   completer: Completer | None) -> object:
         facts = self._inspect_snapshot(snapshot)
         if method == "textDocument/completion" and facts is None and completer is not None and position is not None:
-            cursor = snapshot.position_byte_offset(*position)
+            cursor = snapshot.lsp_position_to_byte(*position)
             return project_recovery(snapshot, position, completer(snapshot.source, cursor))
         return lsp_discovery.project_discovery(snapshot, facts, method, position)
 
@@ -300,10 +300,10 @@ class Server:
             _invalid("document is not open")
         if uri in self.desynchronized:
             return _error(request_id, -32801, "Document is out of synchronization")
-        if self._input_overlay(uri) and method not in lsp_workspace.INPUT_METHODS:
+        if self._is_workspace_input(uri) and method not in lsp_workspace.INPUT_METHODS:
             return _error(request_id, -32803, "Package inputs support read-only navigation")
         snapshot = self.documents[uri]
-        inspector, generation = self.inspector, self._inspection_generation
+        inspector, inspection_generation = self.inspector, self._inspection_generation
         completer = self.completer
         proof_compiler = self.proof_compiler
         workspace_probe = self.workspace_probe
@@ -318,10 +318,10 @@ class Server:
         if method == _SEMANTIC_DELTA:
             previous_result_id = _string(params.get("previousResultId"))
         if method in {"textDocument/inlayHint", lsp_actions.METHOD}:
-            first, last = _range(params.get("range"))
-            if first > last:
+            start_position, end_position = _range(params.get("range"))
+            if start_position > end_position:
                 _invalid("document range is reversed")
-            requested_range = _clamp_position(snapshot, first), _clamp_position(snapshot, last)
+            requested_range = _clamp_position(snapshot, start_position), _clamp_position(snapshot, end_position)
         elif method not in {"textDocument/documentSymbol", "textDocument/semanticTokens/full",
                             "textDocument/formatting", _SEMANTIC_DELTA}:
             position = _clamp_position(snapshot, _position(_object(params.get("position"))))
@@ -337,20 +337,21 @@ class Server:
                 _invalid("formatting requires positive tabSize and Boolean insertSpaces")
         new_name = ""
         wants_comparison = False
-        wants_fix = False
+        wants_package_fix = False
         if method == lsp_actions.METHOD and requested_range is not None:
-            if not (self._comparison_actions or self._package_fixes):
+            if not (self._supports_comparison_actions or self._supports_package_fixes):
                 return _error(request_id, -32803, "Code actions require versioned edits and supported literal actions")
             context = _object(params.get("context"))
             if not isinstance(context.get("diagnostics"), list):
                 _invalid("code action context requires a diagnostics list")
             kinds = context.get("only", [""])
-            wants_comparison = lsp_actions.supports(kinds) and self._comparison_actions
-            wants_fix = (self._package_fixes and lsp_actions.supports(kinds, lsp_workspace.FIX_KIND)
-                         and requested_range[0] == requested_range[1])
-            if wants_fix:
+            wants_comparison = lsp_actions.supports(kinds) and self._supports_comparison_actions
+            wants_package_fix = (self._supports_package_fixes
+                                 and lsp_actions.supports(kinds, lsp_workspace.FIX_KIND)
+                                 and requested_range[0] == requested_range[1])
+            if wants_package_fix:
                 position = requested_range[0]
-        if method in lsp_workspace.RENAME_METHODS and not self._versioned_edits:
+        if method in lsp_workspace.RENAME_METHODS and not self._supports_versioned_edits:
             return _error(request_id, -32803, "Rename requires versioned documentChanges support")
         if method == "textDocument/rename":
             new_name = _string(params.get("newName"))
@@ -359,22 +360,23 @@ class Server:
         try:
             token_result = None
             workspace_result: lsp_workspace.Answer = False
-            if (method in lsp_workspace.METHODS or wants_fix) and workspace_lookup is not None:
+            if (method in lsp_workspace.METHODS or wants_package_fix) and workspace_lookup is not None:
                 documents = self.documents.copy()
                 desynchronized = self.desynchronized.copy()
                 workspace_result = workspace_lookup(method, snapshot, position, documents, desynchronized,
                                                     include_declaration, new_name)
                 if (self.documents != documents or self.desynchronized != desynchronized
                         or self.workspace_lookup is not workspace_lookup):
-                    _modified()
-                if workspace_result is False and (method == "textDocument/definition" or self._input_overlay(uri)):
+                    _reject_stale_reply()
+                if workspace_result is False and (
+                        method == "textDocument/definition" or self._is_workspace_input(uri)):
                     workspace_result = None
             if workspace_result is not False:
                 result = workspace_result
             elif method == _PROBE and position is not None:
                 from toolchain.proof_probe import checked_candidates
 
-                offset = snapshot.position_byte_offset(*position)
+                offset = snapshot.lsp_position_to_byte(*position)
                 if ("candidate" in params) == ("candidates" in params):
                     _invalid("expected either candidate or candidates")
                 key = "candidates" if "candidates" in params else "candidate"
@@ -414,7 +416,7 @@ class Server:
                 result = rename(snapshot, self._inspect_snapshot(snapshot), position, new_name, inspector)
             elif method == "textDocument/hover" and position is not None and verification_hover is not None:
                 try:
-                    result = verification_hover(snapshot.source, snapshot.position_byte_offset(*position))
+                    result = verification_hover(snapshot.source, snapshot.lsp_position_to_byte(*position))
                 except (RuntimeError, ValueError) as error:
                     raise InspectionError("Verification evidence unavailable") from error
             elif method in lsp_discovery.METHODS:
@@ -429,8 +431,8 @@ class Server:
                     or self.inspector is not inspector or self.completer is not completer
                     or self.proof_compiler is not proof_compiler
                     or self.verification_hover is not verification_hover
-                    or self._inspection_generation != generation):
-                _modified()
+                    or self._inspection_generation != inspection_generation):
+                _reject_stale_reply()
             reply: dict[str, object] = {"jsonrpc": "2.0", "id": request_id, "result": result}
             encode_message(reply)
         except (InspectionError, FrameError, OSError, subprocess.SubprocessError):
@@ -473,23 +475,25 @@ class Server:
                 text_capabilities = _object(capabilities.get("textDocument", {}))
                 workspace = _object(capabilities.get("workspace", {}))
                 workspace_edits = _object(workspace.get("workspaceEdit", {}))
-                versioned_edits = workspace_edits.get("documentChanges", False)
-                if type(versioned_edits) is not bool:
+                supports_versioned_edits = workspace_edits.get("documentChanges", False)
+                if type(supports_versioned_edits) is not bool:
                     _invalid("documentChanges capability must be a boolean")
                 code_actions = _object(text_capabilities.get("codeAction", {}))
                 literals = _object(code_actions.get("codeActionLiteralSupport", {}))
                 kinds = _object(literals.get("codeActionKind", {}))
-                actions = kinds.get("valueSet", [])
-                comparison_actions = lsp_actions.supports(actions) and versioned_edits
-                package_fixes = (self.workspace_lookup is not None and versioned_edits
-                                 and lsp_actions.supports(actions, lsp_workspace.FIX_KIND))
-                semantic = _object(text_capabilities.get("semanticTokens", {}))
-                token_requests = _object(semantic.get("requests", {}))
+                action_kinds = kinds.get("valueSet", [])
+                supports_comparison_actions = lsp_actions.supports(action_kinds) and supports_versioned_edits
+                supports_package_fixes = (
+                    self.workspace_lookup is not None and supports_versioned_edits
+                    and lsp_actions.supports(action_kinds, lsp_workspace.FIX_KIND)
+                )
+                semantic_tokens = _object(text_capabilities.get("semanticTokens", {}))
+                token_requests = _object(semantic_tokens.get("requests", {}))
                 full_tokens = token_requests.get("full", False)
-                token_deltas = False
+                supports_token_deltas = False
                 if isinstance(full_tokens, dict):
-                    token_deltas = full_tokens.get("delta", False)
-                    if type(token_deltas) is not bool:
+                    supports_token_deltas = full_tokens.get("delta", False)
+                    if type(supports_token_deltas) is not bool:
                         _invalid("semantic token delta capability must be a boolean")
                 elif type(full_tokens) is not bool:
                     _invalid("semantic token full capability must be a boolean or object")
@@ -509,15 +513,15 @@ class Server:
                         "textDocumentSync": {
                         "openClose": True, "change": 2, "save": {"includeText": False}}},
                     "serverInfo": {"name": "HoldFast pure prototype (unqualified)", "version": "0"}}}
-                if versioned_edits:
+                if supports_versioned_edits:
                     _object(_object(reply.get("result")).get("capabilities"))["renameProvider"] = {
                         "prepareProvider": True}
-                if comparison_actions or package_fixes:
-                    advertised = ([lsp_actions.KIND] if comparison_actions else [])
-                    if package_fixes:
-                        advertised.append(lsp_workspace.FIX_KIND)
+                if supports_comparison_actions or supports_package_fixes:
+                    advertised_actions = ([lsp_actions.KIND] if supports_comparison_actions else [])
+                    if supports_package_fixes:
+                        advertised_actions.append(lsp_workspace.FIX_KIND)
                     _object(_object(reply.get("result")).get("capabilities"))["codeActionProvider"] = {
-                        "codeActionKinds": advertised}
+                        "codeActionKinds": advertised_actions}
                 if self.workspace_symbols is not None:
                     _object(_object(reply.get("result")).get("capabilities"))["workspaceSymbolProvider"] = True
                 if self.proof_compiler is not None or self.workspace_probe is not None:
@@ -530,10 +534,10 @@ class Server:
                 except (FrameError, UnicodeError):
                     return [_error(request_id, -32803, "Initialization reply exceeds bounds")]
                 self.initialized = True
-                self._token_deltas = token_deltas
-                self._versioned_edits = versioned_edits
-                self._comparison_actions = comparison_actions
-                self._package_fixes = package_fixes
+                self._supports_token_deltas = supports_token_deltas
+                self._supports_versioned_edits = supports_versioned_edits
+                self._supports_comparison_actions = supports_comparison_actions
+                self._supports_package_fixes = supports_package_fixes
                 return [reply]
             if method == "shutdown" and request:
                 self.invalidate_inspections()
@@ -576,12 +580,13 @@ class Server:
             if method == "textDocument/didOpen":
                 if uri in self.documents or len(self.documents) >= MAX_DOCUMENTS:
                     _invalid("duplicate open or document count exceeds limit")
-                is_input = self._input_overlay(uri)
-                if document.get("languageId") != "holdfast" and not (is_input and document.get("languageId") == "json"):
+                is_workspace_input = self._is_workspace_input(uri)
+                if document.get("languageId") != "holdfast" and not (
+                        is_workspace_input and document.get("languageId") == "json"):
                     _invalid("expected HoldFast languageId")
                 version = _integer(document.get("version"))
                 text = _string(document.get("text"))
-                if is_input and len(text.encode("utf-8")) > MAX_SOURCE_BYTES:
+                if is_workspace_input and len(text.encode("utf-8")) > MAX_SOURCE_BYTES:
                     # Keep a desynchronized slot so package queries cannot silently use the disk copy.
                     self.documents[uri] = self._new_snapshot(uri, version, "")
                     self.received_versions[uri] = version

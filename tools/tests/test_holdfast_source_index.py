@@ -32,8 +32,8 @@ def _coordinates() -> None:
     for offset, line, column, character in expected:
         ensure(index.line_col(offset) == (line, column), f"wrong compiler site at {offset}")
         ensure(index.byte_offset(line, column) == offset, f"lost compiler boundary at {offset}")
-        ensure(index.utf16_position(offset) == (line - 1, character), f"wrong UTF-16 site at {offset}")
-        ensure(index.utf16_offset(line - 1, character) == offset, f"lost UTF-16 boundary at {offset}")
+        ensure(index.byte_to_utf16_position(offset) == (line - 1, character), f"wrong UTF-16 site at {offset}")
+        ensure(index.utf16_position_to_byte(line - 1, character) == offset, f"lost UTF-16 boundary at {offset}")
         ensure(snapshot.diagnostic_position(line, column) == {"line": line - 1, "character": character},
                f"wrong diagnostic projection at {offset}")
     for offset in set(range(len(source))) - {row[0] for row in expected}:
@@ -49,16 +49,16 @@ def _refusals() -> None:
     index = snapshot.index
     for offset in (-1, True, 5, 10):
         with raises(ValueError):
-            index.utf16_position(offset)
+            index.byte_to_utf16_position(offset)
     for site in ((0, 1), (3, 1), (1, 0), (1, 3), (True, 1), (1, True)):
         with raises(ValueError):
             index.byte_offset(*site)
     for position in ((-1, 0), (0, -1), (0, 1), (2, 0), (True, 0), (0, True)):
         with raises(ValueError):
-            index.utf16_offset(*position, clamp=True)
+            index.utf16_position_to_byte(*position, clamp=True)
     with raises(ValueError):
-        index.utf16_offset(0, 3)
-    ensure(snapshot.position_byte_offset(0, 3) == 4, "LSP did not clamp to the boundary before CRLF")
+        index.utf16_position_to_byte(0, 3)
+    ensure(snapshot.lsp_position_to_byte(0, 3) == 4, "LSP did not clamp to the boundary before CRLF")
 
 
 def cases() -> list[Case]:
