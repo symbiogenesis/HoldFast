@@ -38,7 +38,7 @@ def _profiles() -> None:
                "full profile omitted fresh qualification or duplicated parser/migration qualification")
         ensure(sum("generated-tests" in step.command for step in full) == 1,
                "full profile must run exactly one isolated generated campaign")
-        ensure(all(step.seconds > 0 for step in full), "a validation step has no finite timeout")
+        ensure(all(step.timeout_seconds > 0 for step in full), "a validation step has no finite timeout")
         if platform == "win32":
             automatic = validate.plan(platform, None, full=True)
             ensure("--jobs" not in validate.plan(platform, None)[1].command
@@ -72,7 +72,7 @@ def _prerequisites() -> None:
 
 
 def _step_execution() -> None:
-    steps = (validate.Step("first", ("fixture", "one"), 10), validate.Step("second", ("fixture", "two"), 20))
+    steps = (validate.ValidationStep("first", ("fixture", "one"), 10), validate.ValidationStep("second", ("fixture", "two"), 20))
     with tempfile.TemporaryDirectory(prefix="holdfast-validation-") as temporary:
         root = Path(temporary)
         commands: list[tuple[str, ...]] = []
@@ -96,7 +96,7 @@ def _step_execution() -> None:
 
 
 def _fail_fast() -> None:
-    steps = (validate.Step("first", ("fixture",), 10), validate.Step("must-not-run", ("later",), 10))
+    steps = (validate.ValidationStep("first", ("fixture",), 10), validate.ValidationStep("must-not-run", ("later",), 10))
     failures: tuple[object, ...] = (subprocess.CompletedProcess(("fixture",), 7),
                                   subprocess.TimeoutExpired("fixture", 10), OSError("unavailable tool"))
     for failure in failures:
