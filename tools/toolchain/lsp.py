@@ -127,6 +127,7 @@ class Server:
                  *, proof_compiler: lsp_proofs.Compiler | None = None,
                  verification_hover: VerificationHover | None = None,
                  clause_checker: Callable[[SourceSnapshot], list[dict[str, object]]] | None = None,
+                 workspace_checker: lsp_workspace.Diagnostics | None = None,
                  workspace_probe: lsp_workspace.Probe | None = None,
                  workspace_lookup: lsp_workspace.Lookup | None = None,
                  workspace_symbols: lsp_workspace.Symbols | None = None) -> None:
@@ -137,6 +138,7 @@ class Server:
         self.proof_compiler = proof_compiler
         self.verification_hover = verification_hover
         self.clause_checker = clause_checker
+        self.workspace_checker = workspace_checker
         self.workspace_probe = workspace_probe
         self.workspace_lookup = workspace_lookup
         self.workspace_symbols = workspace_symbols
@@ -208,6 +210,19 @@ class Server:
 
     def _is_workspace_input(self, uri: str) -> bool:
         return self.workspace_lookup is not None and lsp_workspace.is_json_input(uri)
+
+    def _package_notifications(self) -> list[dict[str, object]]:
+        if self.workspace_checker is None:
+            return []
+        findings = self.workspace_checker(self.documents.copy(), self.desynchronized.copy())
+        return [{"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics",
+                 "params": {"uri": uri, "version": document.version, "diagnostics": findings.get(uri, [])}}
+                for uri, document in self.documents.items() if uri not in self.desynchronized]
+
+    def _updated(self, snapshot: SourceSnapshot) -> list[dict[str, object]]:
+        if self.workspace_checker is not None:
+            return self._package_notifications()
+        return [self._diagnostic_notification(snapshot)]
 
     def _apply_changes(self, old: SourceSnapshot, version: int, changes: object) -> SourceSnapshot:
         if not isinstance(changes, list) or len(changes) > MAX_CHANGES:
@@ -570,8 +585,9 @@ class Server:
                         continue
                     snapshot = self._new_snapshot(uri, old.version, old.text)
                     self.documents[uri] = snapshot
-                    output.append(self._diagnostic_notification(snapshot))
-                return output
+                    if self.workspace_checker is None:
+                        output.append(self._diagnostic_notification(snapshot))
+                return self._package_notifications() if self.workspace_checker is not None else output
             if method not in {"textDocument/didOpen", "textDocument/didChange",
                               "textDocument/didSave", "textDocument/didClose"}:
                 return []
@@ -604,13 +620,13 @@ class Server:
                     self.desynchronized.discard(uri)
                     del self.received_versions[uri]
                     self.generation += 1
-                    return [self._empty_diagnostic_notification(uri)]
+                    return [self._empty_diagnostic_notification(uri), *self._package_notifications()]
                 if method == "textDocument/didSave":
                     self._inspection_cache.pop(uri, None)
                     self._semantic_token_results.pop(uri, None)
                     if uri in self.desynchronized:
                         return [self._empty_diagnostic_notification(uri)]
-                    return [self._diagnostic_notification(old)]
+                    return self._updated(old)
                 version = _integer(document.get("version"))
                 if version <= self.received_versions[uri]:
                     _invalid("document version must strictly increase")
@@ -620,7 +636,7 @@ class Server:
             self._inspection_cache.pop(uri, None)
             self.documents[uri] = snapshot
             self.desynchronized.discard(uri)
-            return [self._diagnostic_notification(snapshot)]
+            return self._updated(snapshot)
         except ValueError as error:
             if request:
                 return [_error(request_id, -32602, str(error)[:256])]
@@ -630,7 +646,7 @@ class Server:
                     self._inspection_cache.pop(uri, None)
                     self._semantic_token_results.pop(uri, None)
                     self.desynchronized.add(uri)
-                    return [self._empty_diagnostic_notification(uri)]
+                    return [self._empty_diagnostic_notification(uri), *self._package_notifications()]
             return []
 
 
@@ -639,10 +655,12 @@ def serve(input_stream: BinaryIO, output_stream: BinaryIO,
           proof_compiler: lsp_proofs.Compiler | None = None,
           verification_hover: VerificationHover | None = None,
           clause_checker: Callable[[SourceSnapshot], list[dict[str, object]]] | None = None,
+          workspace_checker: lsp_workspace.Diagnostics | None = None,
           workspace_probe: lsp_workspace.Probe | None = None,
           workspace_lookup: lsp_workspace.Lookup | None = None,
           workspace_symbols: lsp_workspace.Symbols | None = None) -> int:
     server = Server(proof_compiler=proof_compiler, clause_checker=clause_checker,
+                    workspace_checker=workspace_checker,
                     workspace_probe=workspace_probe,
                     verification_hover=verification_hover,
                     workspace_lookup=workspace_lookup, workspace_symbols=workspace_symbols)
