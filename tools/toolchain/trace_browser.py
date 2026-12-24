@@ -20,26 +20,27 @@ MAX_OUTPUT_BYTES = 2_097_152
 TIMEOUT_SECONDS = 30
 _SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 type Object = dict[str, object]
-_PROBE = """
+_LAYOUT_PROBE_SCRIPT = """
 const svg = document.querySelector('svg');
-const bounds = svg.getBoundingClientRect();
-const round = n => Math.round(n * 1000) / 1000;
-const spans = [...svg.querySelectorAll('g')].map(g => {
-  const r = g.querySelector('rect'), b = r.getBoundingClientRect();
-  return [g.dataset.name, Number(g.dataset.start), Number(g.dataset.duration),
-    Number(g.dataset.depth), round(b.x-bounds.x), round(b.y-bounds.y),
-    round(b.width), round(b.height), getComputedStyle(r).fill, g.tabIndex];
+const timelineBounds = svg.getBoundingClientRect();
+const roundPixels = value => Math.round(value * 1000) / 1000;
+const spans = [...svg.querySelectorAll('g')].map(group => {
+  const bar = group.querySelector('rect');
+  const bounds = bar.getBoundingClientRect();
+  return [group.dataset.name, Number(group.dataset.start), Number(group.dataset.duration),
+    Number(group.dataset.depth), roundPixels(bounds.x - timelineBounds.x), roundPixels(bounds.y - timelineBounds.y),
+    roundPixels(bounds.width), roundPixels(bounds.height), getComputedStyle(bar).fill, group.tabIndex];
 });
 const counters = [...document.querySelectorAll('#counters tbody tr')].map(
-  r => [...r.cells].map(c => c.textContent));
+  row => [...row.cells].map(cell => cell.textContent));
 const filter = document.getElementById('filter');
 filter.value = 'twice'; filter.dispatchEvent(new Event('input'));
-const visible = [...document.querySelectorAll('#spans tbody tr')].filter(r => !r.hidden);
-const result = {width: round(bounds.width), spans, counters,
-  visible: visible.map(r => r.cells[1].textContent),
-  titles: [...svg.querySelectorAll('title')].map(t => t.textContent)};
-const pre = document.createElement('pre'); pre.id = 'holdfast-browser-observation';
-pre.textContent = JSON.stringify(result); document.body.append(pre);
+const visibleRows = [...document.querySelectorAll('#spans tbody tr')].filter(row => !row.hidden);
+const result = {width: roundPixels(timelineBounds.width), spans, counters,
+  visible: visibleRows.map(row => row.cells[1].textContent),
+  titles: [...svg.querySelectorAll('title')].map(title => title.textContent)};
+const report = document.createElement('pre'); report.id = 'holdfast-browser-observation';
+report.textContent = JSON.stringify(result); document.body.append(report);
 """
 EXPECTED: Object = {
     "width": 1000,
@@ -77,38 +78,38 @@ def browser_identity(executable: Path, expected: str) -> str:
     return expected
 
 
-class _Observation(HTMLParser):
+class _BrowserObservationParser(HTMLParser):
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
-        self.active = False
-        self.parts: list[str] = []
-        self.count = 0
+        self.in_observation = False
+        self.json_fragments: list[str] = []
+        self.observation_count = 0
 
     @override
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag == "pre" and ("id", "holdfast-browser-observation") in attrs:
-            self.count += 1
-            self.active = True
+            self.observation_count += 1
+            self.in_observation = True
 
     @override
     def handle_endtag(self, tag: str) -> None:
         if tag == "pre":
-            self.active = False
+            self.in_observation = False
 
     @override
     def handle_data(self, data: str) -> None:
-        if self.active:
-            self.parts.append(data)
+        if self.in_observation:
+            self.json_fragments.append(data)
 
 
 def read_observation(raw: bytes) -> object:
     if len(raw) > MAX_OUTPUT_BYTES:
         raise ValueError("browser DOM exceeds byte limit")
-    parser = _Observation()
+    parser = _BrowserObservationParser()
     parser.feed(raw.decode("utf-8", errors="strict"))
-    if parser.count != 1:
+    if parser.observation_count != 1:
         raise ValueError("browser did not render the qualification probe")
-    return json.loads("".join(parser.parts), object_pairs_hook=unique_object)
+    return json.loads("".join(parser.json_fragments), object_pairs_hook=unique_object)
 
 
 def observe(raw: bytes) -> Object:
@@ -121,9 +122,9 @@ def observe(raw: bytes) -> Object:
 def _fixture() -> str:
     artifact = trace_html.render(trace_viewer._fixture(), trace_viewer.SOURCE,
                                  trace_viewer.FIXTURE_PRODUCER)
-    probe_hash = base64.b64encode(hashlib.sha256(_PROBE.encode()).digest()).decode()
+    probe_hash = base64.b64encode(hashlib.sha256(_LAYOUT_PROBE_SCRIPT.encode()).digest()).decode()
     artifact = artifact.replace("'; base-uri", f"' 'sha256-{probe_hash}'; base-uri")
-    return artifact.replace("</body>", f"<script>{_PROBE}</script></body>")
+    return artifact.replace("</body>", f"<script>{_LAYOUT_PROBE_SCRIPT}</script></body>")
 
 
 def harness_identity() -> str:
@@ -162,22 +163,22 @@ def qualify(executable: Path, expected: str) -> Object:
     """Run a caller-pinned existing Chromium browser; never download or install one."""
     executable = executable.resolve(strict=True)
     browser_identity(executable, expected)
-    harness = harness_identity()
-    viewer = trace_html.identity()
-    artifact = _fixture()
+    harness_sha256 = harness_identity()
+    viewer_sha256 = trace_html.identity()
+    fixture_html = _fixture()
     with tempfile.TemporaryDirectory(prefix="holdfast-trace-browser-") as temporary:
         root = Path(temporary)
-        fixture = root / "timeline.html"
-        fixture.write_text(artifact, encoding="utf-8", newline="")
-        completed = dump_dom(executable, root / "profile", fixture.as_uri())
+        fixture_path = root / "timeline.html"
+        fixture_path.write_text(fixture_html, encoding="utf-8", newline="")
+        completed = dump_dom(executable, root / "profile", fixture_path.as_uri())
         observations = observe(completed.stdout)
     browser_identity(executable, expected)
-    if harness != harness_identity() or viewer != trace_html.identity():
+    if harness_sha256 != harness_identity() or viewer_sha256 != trace_html.identity():
         raise ValueError("browser harness or viewer changed during qualification")
     report: Object = {
         "schema": 1, "scope": "pure-trace-offline-browser-rendering", "accepted": True,
-        "browser_sha256": expected, "harness_sha256": harness, "viewer_sha256": viewer,
-        "fixture_sha256": sha256_bytes(artifact.encode()),
+        "browser_sha256": expected, "harness_sha256": harness_sha256, "viewer_sha256": viewer_sha256,
+        "fixture_sha256": sha256_bytes(fixture_html.encode()),
         "observations": observations,
         "browser_stderr": completed.stderr.decode("utf-8", errors="replace"),
     }

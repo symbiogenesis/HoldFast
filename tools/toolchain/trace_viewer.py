@@ -88,7 +88,7 @@ def decode(raw: bytes) -> Object:
     return trace.decode(raw)
 
 
-def _transcript(value: object) -> Object:
+def _validate_transcript(value: object) -> Object:
     if not isinstance(value, dict) or set(value) != {"stdout", "stderr", "returncode"}:
         raise ValueError("invalid retained reader transcript")
     transcript = cast("Object", value)
@@ -105,14 +105,14 @@ def validate(document: object, executable: Path) -> Object:
     """Check retained observations for staleness and consistency against current identities.
     Transcript authentication and fresh observations require separate evidence.
     """
-    fields = {"schema", "scope", "accepted", "reader", "harness_sha256", "version", "trace",
+    report_fields = {"schema", "scope", "accepted", "reader", "harness_sha256", "version", "trace",
               "source", "producer_sha256", "negative_controls", "queries", "binding_sha256"}
-    if (not isinstance(document, dict) or set(document) != fields
+    if (not isinstance(document, dict) or set(document) != report_fields
             or len(json.dumps(document).encode("utf-8")) > MAX_REPORT_BYTES):
         raise ValueError("unsupported or oversized trace viewer report")
     report = cast("Object", document)
-    unsigned = {key: value for key, value in report.items() if key != "binding_sha256"}
-    if report["binding_sha256"] != json_digest(unsigned):
+    report_without_binding = {key: value for key, value in report.items() if key != "binding_sha256"}
+    if report["binding_sha256"] != json_digest(report_without_binding):
         raise ValueError("trace viewer report binding mismatch")
     if (type(report["schema"]) is not int or report["schema"] != 1
             or report["scope"] != "pure-trace-independent-importer" or report["accepted"] is not True
@@ -133,8 +133,8 @@ def validate(document: object, executable: Path) -> Object:
 
 
 def _fixture() -> Object:
-    ticks = iter(range(1_000_000, 1_020_000, 1000))
-    recorder = trace.Recorder(clock=ticks.__next__)
+    ticks_ns = iter(range(1_000_000, 1_020_000, 1000))
+    recorder = trace.Recorder(clock=ticks_ns.__next__)
     with recorder.span("compile"):
         recorder.counter("source_bytes", len(SOURCE))
         with recorder.span("parse"):
@@ -149,11 +149,11 @@ def _fixture() -> Object:
 
 
 def _negative_controls(document: Object) -> list[str]:
-    refused: list[str] = []
+    rejected_controls: list[str] = []
     for name in NEGATIVE_CONTROLS:
-        changed = copy.deepcopy(document)
-        manifest = cast("Object", changed["holdfast"])
-        events = cast("list[Object]", changed["traceEvents"])
+        modified_trace = copy.deepcopy(document)
+        manifest = cast("Object", modified_trace["holdfast"])
+        events = cast("list[Object]", modified_trace["traceEvents"])
         source, producer = SOURCE, FIXTURE_PRODUCER
         if name == "stale-source":
             source += b" "
@@ -170,14 +170,14 @@ def _negative_controls(document: Object) -> list[str]:
         else:
             manifest.update(outcome="cancelled", complete=False)
         manifest.pop("binding_sha256")
-        manifest["binding_sha256"] = json_digest(changed)
+        manifest["binding_sha256"] = json_digest(modified_trace)
         try:
-            trace.validate(changed, source, producer)
+            trace.validate(modified_trace, source, producer)
         except ValueError:
-            refused.append(name)
+            rejected_controls.append(name)
         else:
             raise ValueError(f"trace handoff accepted negative control: {name}")
-    return refused
+    return rejected_controls
 
 
 def _run(executable: Path, arguments: list[str]) -> Object:
@@ -193,7 +193,7 @@ def _run(executable: Path, arguments: list[str]) -> Object:
             "stderr": result.stderr.decode("utf-8", errors="strict"), "returncode": result.returncode}
 
 
-def _rows(transcript: Object) -> list[list[str]]:
+def _parse_csv_rows(transcript: Object) -> list[list[str]]:
     try:
         return list(csv.reader(StringIO(cast("str", transcript["stdout"])), strict=True))
     except csv.Error as error:
@@ -205,34 +205,34 @@ type Queries = dict[str, tuple[str, list[list[str]]]]
 
 def read_queries(executable: Path, document: Object, queries: Queries) -> Object:
     """Import the trace and retain each exact query, transcript and parsed result."""
-    result: Object = {}
+    query_results: Object = {}
     with tempfile.TemporaryDirectory(prefix="holdfast-trace-viewer-") as temporary:
-        fixture = Path(temporary) / "fixture.json"
-        fixture.write_text(json.dumps(document), encoding="utf-8")
+        trace_path = Path(temporary) / "fixture.json"
+        trace_path.write_text(json.dumps(document), encoding="utf-8")
         for name, (sql, _) in queries.items():
-            transcript = _run(executable, ["query", str(fixture), sql])
-            result[name] = {"sql": sql, "transcript": transcript, "rows": _rows(transcript)}
-    check_queries(result, queries)
-    return result
+            transcript = _run(executable, ["query", str(trace_path), sql])
+            query_results[name] = {"sql": sql, "transcript": transcript, "rows": _parse_csv_rows(transcript)}
+    check_queries(query_results, queries)
+    return query_results
 
 
 def check_queries(queries: object, expected: Queries) -> None:
     if not isinstance(queries, dict) or set(queries) != set(expected):
         raise ValueError("invalid retained reader queries")
-    for name, (sql, rows) in expected.items():
+    for name, (expected_sql, expected_rows) in expected.items():
         query = queries[name]
         if (not isinstance(query, dict) or set(query) != {"sql", "transcript", "rows"}
-                or query["sql"] != sql or query["rows"] != rows
-                or _rows(_transcript(query["transcript"])) != rows):
+                or query["sql"] != expected_sql or query["rows"] != expected_rows
+                or _parse_csv_rows(_validate_transcript(query["transcript"])) != expected_rows):
             raise ValueError("independent reader disagrees with expected query observations")
 
 
 def check_version(version: object) -> None:
-    banner = cast("str", _transcript(version)["stdout"]).partition("\n")[0]
+    banner = cast("str", _validate_transcript(version)["stdout"]).partition("\n")[0]
     prefix = f"Perfetto {RELEASE}-"
     suffix = f" ({REVISION})"
-    short = banner.removeprefix(prefix).removesuffix(suffix)
-    if banner != f"{prefix}{short}{suffix}" or len(short) < 7 or not REVISION.startswith(short):
+    short_revision = banner.removeprefix(prefix).removesuffix(suffix)
+    if banner != f"{prefix}{short_revision}{suffix}" or len(short_revision) < 7 or not REVISION.startswith(short_revision):
         raise ValueError("independent reader version disagrees with its pinned release")
 
 
@@ -241,20 +241,20 @@ def qualify(executable: Path) -> Object:
     with an existing pinned importer supplied by the caller.
     """
     executable = executable.resolve(strict=True)
-    reader, harness = reader_identity(executable), harness_identity()
-    document = _fixture()
-    trace.validate(document, SOURCE, FIXTURE_PRODUCER)
-    refused = _negative_controls(document)
-    version = _run(executable, ["--version"])
-    check_version(version)
-    queries = read_queries(executable, document, PURE_QUERIES)
-    if reader_identity(executable) != reader or harness_identity() != harness:
+    reader, harness_sha256 = reader_identity(executable), harness_identity()
+    fixture_trace = _fixture()
+    trace.validate(fixture_trace, SOURCE, FIXTURE_PRODUCER)
+    rejected_controls = _negative_controls(fixture_trace)
+    version_transcript = _run(executable, ["--version"])
+    check_version(version_transcript)
+    queries = read_queries(executable, fixture_trace, PURE_QUERIES)
+    if reader_identity(executable) != reader or harness_identity() != harness_sha256:
         raise ValueError("reader or qualification harness changed during qualification")
     report: Object = {
         "schema": 1, "scope": "pure-trace-independent-importer", "accepted": True,
-        "reader": reader, "harness_sha256": harness, "version": version,
-        "trace": document, "source": SOURCE.decode("ascii"), "producer_sha256": FIXTURE_PRODUCER,
-        "negative_controls": refused,
+        "reader": reader, "harness_sha256": harness_sha256, "version": version_transcript,
+        "trace": fixture_trace, "source": SOURCE.decode("ascii"), "producer_sha256": FIXTURE_PRODUCER,
+        "negative_controls": rejected_controls,
         "queries": queries,
     }
     report["binding_sha256"] = json_digest(report)
