@@ -528,7 +528,8 @@ class IfcChecker:
                 product_gallina="",
                 diagnostics=tuple(diags),
             )
-        if self._has_store(body):
+        # Both product typing relations require public control flow and public indices.
+        if not contract.require_constant_time or self._has_store(body):
             return IfcVerdict(
                 accepted=True,
                 constant_time=contract.require_constant_time,
