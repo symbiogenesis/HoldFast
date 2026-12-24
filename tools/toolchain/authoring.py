@@ -270,8 +270,8 @@ def lint_source(source: bytes | holdfast.CheckedSource) -> tuple[Finding, ...]:
             expression(terminal.value)
         else:
             expression(terminal.condition)
-            block(terminal.yes)
-            block(terminal.no)
+            block(terminal.then_branch)
+            block(terminal.else_branch)
 
     symbols = cast("list[dict[str, object]]", facts["symbols"])
     documented = {(symbol["line"], symbol["column"]) for symbol in symbols

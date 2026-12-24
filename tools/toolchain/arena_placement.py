@@ -58,7 +58,7 @@ class Checker:
         for (param, typ), value in zip(function.parameters, args, strict=True):
             if type(value) is not (bool if typ == "bool" else int) or value < 0:
                 raise ValueError(f"invalid input for {name}.{param.text}")
-            inputs[param.text] = pure._Static(typ, value)
+            inputs[param.text] = pure._StaticValue(typ, value)
         self.engine.static_work = pure.MAX_STATIC_WORK
         return self.engine._evaluate_block(function.body, inputs, 0).value
 
