@@ -1081,8 +1081,16 @@ def verify_purecap_frames(ir_doc: Mapping[str, object]) -> dict[str, object]:
         for slot in cast("list[dict[str, object]]", frame.get("spill_slots", [])):
             slot_index = slot.get("slot")
             slot_kind = str(slot.get("slot_kind"))
-            if type(slot_index) is not int or slot_index != len(slot_kinds) or slot_kind not in {"int", "cap"}:
-                raise Stage0IRRefusalError("integer_capability_spill_refused", frame_site, "invalid frame slot declaration")
+            if type(slot_index) is not int or slot_index != len(slot_kinds):
+                raise Stage0IRRefusalError(
+                    "integer_capability_spill_refused",
+                    frame_site,
+                    f"frame requires contiguous slots starting at zero, expected {len(slot_kinds)}, got {slot_index!r}",
+                )
+            if slot_kind not in {"int", "cap"}:
+                raise Stage0IRRefusalError(
+                    "integer_capability_spill_refused", frame_site, f"invalid frame slot kind {slot_kind!r}"
+                )
             slot_kinds[slot_index] = slot_kind
             if slot_kind == "cap":
                 total_cap_slots += 1
