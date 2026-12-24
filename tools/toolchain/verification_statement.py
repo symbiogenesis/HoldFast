@@ -60,7 +60,7 @@ def _extract_dual_kernel(
     embedded = kernel_verdict.validate(receipt["dual_kernel"]) if "dual_kernel" in receipt else None
     if sidecar is not None and sidecar_prov is not None:
         replay = kernel_verdict.validate(sidecar)
-        if embedded is not None and any(replay.get(k) != v for k, v in embedded.items()):
+        if embedded is not None and any(replay.get(field) != expected for field, expected in embedded.items()):
             raise ValueError("dual-kernel sidecar contradicts receipt")
         return replay, sidecar_prov
     if embedded is not None:
@@ -80,7 +80,7 @@ def render_statement(
     """Build a verification statement from a receipt and optional bound/unbound sidecars."""
     receipt_bytes, receipt = _load_json_object(receipt_path, "receipt")
     tainted = bool(receipt.get("tainted", False))
-    taint_reasons = sorted(str(r) for r in cast("list[object]", receipt.get("taint_reasons", [])))
+    taint_reasons = sorted(str(reason) for reason in cast("list[object]", receipt.get("taint_reasons", [])))
     if receipt.get("elaboration_sandbox") in {"unsandboxed", "disabled"} and "unsandboxed_elaboration" not in taint_reasons:
         taint_reasons.append("unsandboxed_elaboration")
         taint_reasons.sort()
@@ -91,7 +91,7 @@ def render_statement(
         if tainted:
             raise ValueError(f"tainted receipt rejected ({', '.join(taint_reasons)}); pass --passive to render")
 
-    assumptions = sorted({str(a) for a in cast("list[object]", receipt.get("assumptions", []))})
+    assumptions = sorted({str(assumption) for assumption in cast("list[object]", receipt.get("assumptions", []))})
     subject = str(receipt.get("subject", receipt.get("module", receipt.get("package", receipt_path.stem))))
     claim = str(receipt.get("claim", receipt.get("endpoint", receipt.get("preset", "source-verified"))))
 
@@ -180,17 +180,17 @@ def format_markdown(statement: dict[str, object]) -> str:
     assumptions = cast("list[str]", statement.get("assumptions", []))
     lines.append(
         f"- **Assumptions** {tag('assumptions')}: "
-        + (", ".join(f"`{a}`" for a in assumptions) if assumptions else "none"),
+        + (", ".join(f"`{assumption}`" for assumption in assumptions) if assumptions else "none"),
     )
 
-    dk = kernel_verdict.validate(statement.get("dual_kernel"))
+    dual_kernel = kernel_verdict.validate(statement.get("dual_kernel"))
     lines.append(
         f"- **Dual-kernel replay** {tag('dual_kernel')} "
-        f"`agreed={dk['agreed']}` (`rocq={dk.get('rocq_status', dk['rocqchk_ok'])}`, "
-        f"`minicic={dk.get('minicic_status', dk['minicic_ok'])}`)",
+        f"`agreed={dual_kernel['agreed']}` (`rocq={dual_kernel.get('rocq_status', dual_kernel['rocqchk_ok'])}`, "
+        f"`minicic={dual_kernel.get('minicic_status', dual_kernel['minicic_ok'])}`)",
     )
-    if dk.get("digest_sha256"):
-        lines.append(f"- **Checked Gallina closure** {tag('dual_kernel')} `{dk['digest_sha256']}`")
+    if dual_kernel.get("digest_sha256"):
+        lines.append(f"- **Checked Gallina closure** {tag('dual_kernel')} `{dual_kernel['digest_sha256']}`")
 
     spec_closure = statement.get("spec_closure")
     if isinstance(spec_closure, dict):
@@ -215,7 +215,7 @@ def diff_statements(base: dict[str, object], head: dict[str, object]) -> dict[st
     for statement in (base, head):
         if statement.get("schema") != SCHEMA:
             raise ValueError("unsupported verification statement schema")
-        core = {k: v for k, v in statement.items() if k != "statement_sha256"}
+        core = {key: field_value for key, field_value in statement.items() if key != "statement_sha256"}
         if sha256_bytes(canonical_bytes(core)) != statement.get("statement_sha256"):
             raise ValueError("verification statement digest mismatch")
         provenance = statement.get("field_provenance")

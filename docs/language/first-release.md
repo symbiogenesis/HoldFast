@@ -824,7 +824,7 @@ scratch slot or a surviving reference at or after the checkpoint blocks
 restoration before any slot changes. The [mixed-epoch cases](../../tools/tests/test_holdfast_pool_quiescence.py)
 also check the independent retained copy and a stale handle after reuse.
 
-Run `python tools/run.py holdfast-parser check-pool --rocq` to replay the
+Run `python tools/run.py holdfast-parser check-pool --replay-rocq` to replay the
 [pool traces](../../tools/toolchain/bounded_pool.py) and check their
 [memory reports](../../tools/rocq/bounded_pool.v) in Rocq. For a JSON
 trace supplied with `--spec`, set a positive `slot_bytes` in each pool
@@ -883,7 +883,7 @@ The [Rocq model](../../tools/rocq/pool_links.v) gives a pure initializer
 the candidate identity of the first free slot. Only a successful, bounded
 encoding publishes a link and a new pool. A full pool, cancellation or an
 unrepresentable value leaves the original pool in force. Every layout
-supplies its round-trip law. Run `python tools/run.py holdfast-parser check-pool --rocq`
+supplies its round-trip law. Run `python tools/run.py holdfast-parser check-pool --replay-rocq`
 to audit these laws and the graph examples.
 
 The caller supplies trustworthy, unique pool identities, current slot and

@@ -604,8 +604,8 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         help="Repository root path (defaults to current checkout root).",
     )
     parser.add_argument(
-        "--no-replay-rocq",
-        action="store_true",
+        "--no-rocq", "--no-replay-rocq",
+        dest="replay_rocq", action="store_false",
         help="Run static Rocq profile, carrier digest, and prior-work checks without invoking rocq/rocqchk.",
     )
     parser.add_argument(
@@ -628,7 +628,7 @@ def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
     report = qualify_graded_core_closure(
         args.root.resolve(),
-        replay_rocq=not args.no_replay_rocq,
+        replay_rocq=args.replay_rocq,
         full_tree=args.full_tree,
     )
     if args.json:

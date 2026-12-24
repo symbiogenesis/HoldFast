@@ -76,9 +76,9 @@ def _editor_targets_follow_metadata() -> None:
     environment = {key: value for key, value in os.environ.items()
                    if key not in {"PYTHONPATH", "TY_LOG", "TY_LOG_PROFILE"}}
     for tool, pin, older, newer, source, arguments in editions:
-        executable = typecheck._pinned(report, tool, pin)
+        executable = typecheck._require_pinned_tool(report, tool, pin)
         if executable is None:
-            raise AssertionError(f"the pinned checkers must be installed: {report.out!r}")
+            raise AssertionError(f"the pinned checkers must be installed: {report.lines!r}")
         with tempfile.TemporaryDirectory(prefix="holdfast-editor-python-") as name:
             root = Path(name)
             project = root / pyversion.PROJECT
@@ -95,7 +95,7 @@ def _editor_targets_follow_metadata() -> None:
                                    encoding="utf-8", newline="")
                 result = subprocess.run([executable, *arguments, "probe.py"],
                                         cwd=project.parent, capture_output=True, encoding="utf-8",
-                                        env=environment, check=False, timeout=typecheck.TIMEOUT)
+                                        env=environment, check=False, timeout=typecheck.TIMEOUT_SECONDS)
                 ensure(result.returncode == expected,
                        f"{tool}'s editor discovery ignored requires-python {minor}: "
                        f"{result.returncode}, {result.stdout!r} {result.stderr!r}")

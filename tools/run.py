@@ -25,17 +25,16 @@ if __name__ == "__main__":
     except (OSError, ValueError) as error:
         raise SystemExit(str(error)) from error
 
-from toolchain import corpus as corpus_mod
-from toolchain import toolenv
+from toolchain import corpus, toolenv
 from toolchain.commands import BY_NAME, COMMANDS, Command
 
-type Main = Callable[[list[str]], int]
+type CommandHandler = Callable[[list[str]], int]
 
 # `-B` keeps the outer pre-bootstrap WSL interpreter from writing `.pyc` files back across `/mnt/`.
-GUEST = ("wsl", "-u", "root", "-e", "python3", "-B", "tools/run.py")
+WSL_RUNNER = ("wsl", "-u", "root", "-e", "python3", "-B", "tools/run.py")
 
 
-def _utf8_output() -> None:
+def _configure_utf8_output() -> None:
     """Make redirected output obey UTF-8 encoding, on either lane."""
     for stream in (sys.stdout, sys.stderr):
         if isinstance(stream, io.TextIOWrapper):
@@ -47,8 +46,8 @@ def _usage() -> str:
     width = max(len(command.name) for command in COMMANDS)
     lines = [__doc__.split("\n\n")[0], "", "commands:"]
     for command in COMMANDS:
-        lane = "" if command.lane == "host" else "  [wsl]"
-        lines.append(f"  {command.name:<{width}}  {command.description}{lane}")
+        lane_marker = "" if command.default_lane == "host" else "  [wsl]"
+        lines.append(f"  {command.name:<{width}}  {command.description}{lane_marker}")
     lines += ["",
               "`run.py <command> --help` is that command's own help.",
               "A [wsl] command asked for here is re-launched in the guest."]
@@ -60,19 +59,19 @@ def _guest_env() -> dict[str, str] | None:
     if not os.environ.get("HOLDFAST_NO_CACHE", ""):
         return None
     env = dict(os.environ)
-    existing = [entry for entry in env.get("WSLENV", "").split(":") if entry]
-    if not any(entry.split("/", 1)[0] == "HOLDFAST_NO_CACHE" for entry in existing):
-        existing.append("HOLDFAST_NO_CACHE")
-    env["WSLENV"] = ":".join(existing)
+    forwarded_variables = [entry for entry in env.get("WSLENV", "").split(":") if entry]
+    if not any(entry.split("/", 1)[0] == "HOLDFAST_NO_CACHE" for entry in forwarded_variables):
+        forwarded_variables.append("HOLDFAST_NO_CACHE")
+    env["WSLENV"] = ":".join(forwarded_variables)
     return env
 
 
-def _in_guest(root: Path, command: Command, argv: list[str]) -> int:
+def _run_in_wsl(root: Path, command: Command, argv: list[str]) -> int:
     """Re-launch a guest command through WSL, from the repository root."""
     print(f"== {command.name} runs in WSL; re-launching there", file=sys.stderr, flush=True)
     guest_env = _guest_env()
     try:
-        return subprocess.run([*GUEST, command.name, *argv],
+        return subprocess.run([*WSL_RUNNER, command.name, *argv],
                               cwd=root, env=guest_env, check=False).returncode
     except OSError as err:
         retry = shlex.join(["python3", "tools/run.py", command.name, *argv])
@@ -82,29 +81,29 @@ def _in_guest(root: Path, command: Command, argv: list[str]) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    _utf8_output()
+    _configure_utf8_output()
     args = list(sys.argv[1:] if argv is None else argv)
 
     if args and args[0] in ("help", "--help", "-h"):
         print(_usage())
         return 0
 
-    name, rest = ("test", args) if not args or args[0].startswith("-") else (args[0], args[1:])
+    command_name, command_args = ("test", args) if not args or args[0].startswith("-") else (args[0], args[1:])
 
-    command = BY_NAME.get(name)
+    command = BY_NAME.get(command_name)
     if command is None:
-        print(f"no such command: {name}\n\n{_usage()}", file=sys.stderr)
+        print(f"no such command: {command_name}\n\n{_usage()}", file=sys.stderr)
         return 2
 
-    root = corpus_mod.find_root()
-    if command.guest_only(rest) and sys.platform == "win32":
-        return _in_guest(root, command, rest)
+    root = corpus.find_root()
+    if command.guest_only(command_args) and sys.platform == "win32":
+        return _run_in_wsl(root, command, command_args)
 
-    if command.bootstrap and (code := toolenv.bootstrap(root, args)) is not None:
-        return code
+    if command.requires_bootstrap and (exit_code := toolenv.bootstrap(root, args)) is not None:
+        return exit_code
 
-    module = import_module(command.module)
-    return cast("Main", module.main)(rest)
+    module = import_module(command.handler_module)
+    return cast("CommandHandler", module.main)(command_args)
 
 
 if __name__ == "__main__":

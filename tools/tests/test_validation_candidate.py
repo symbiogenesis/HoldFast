@@ -28,8 +28,8 @@ def _linked_checkout() -> None:
                 ("-c", "core.autocrlf=false", "worktree", "add", "--detach", str(worktree), "HEAD")):
             subprocess.run(["git", *args], cwd=root, check=True, capture_output=True)
 
-        def step(code: str) -> validate.Step:
-            return validate.Step("consumer", (sys.executable, "-c", code), 30)
+        def step(code: str) -> validate.ValidationStep:
+            return validate.ValidationStep("consumer", (sys.executable, "-c", code), 30)
 
         command = step("from pathlib import Path; print(Path('subject').read_text())")
         output = StringIO()

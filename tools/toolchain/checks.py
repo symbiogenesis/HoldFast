@@ -358,205 +358,205 @@ def holdfast_documentation_findings(documents: Sequence[corpus.Document]) -> lis
     return findings
 
 
-def _tokenize_js(rel: str, src: str) -> tuple[list[tuple[str, str, int, int]], list[str]]:
+def _tokenize_js(relative_path: str, source: str) -> tuple[list[tuple[str, str, int, int]], list[str]]:
     tokens: list[tuple[str, str, int, int]] = []
     findings: list[str] = []
-    delim_stack: list[tuple[str, int, int, bool]] = []
-    n = len(src)
-    i = 0
+    delimiters: list[tuple[str, int, int, bool]] = []
+    length = len(source)
+    offset = 0
     line = 1
-    col = 1
+    column = 1
 
-    def scan_template(pos: int, ln: int, cl: int) -> tuple[int, int, int]:
-        seg_ln, seg_cl = ln, cl
-        while pos < n:
-            c = src[pos]
-            if c == "\\":
-                if pos + 1 < n and src[pos + 1] == "\n":
-                    ln += 1
-                    cl = 1
+    def scan_template(cursor: int, template_line: int, template_column: int) -> tuple[int, int, int]:
+        segment_line, segment_column = template_line, template_column
+        while cursor < length:
+            current = source[cursor]
+            if current == "\\":
+                if cursor + 1 < length and source[cursor + 1] == "\n":
+                    template_line += 1
+                    template_column = 1
                 else:
-                    cl += 2
-                pos += 2
+                    template_column += 2
+                cursor += 2
                 continue
-            if c == "`":
-                tokens.append(("tpl", "``", seg_ln, seg_cl))
-                return pos + 1, ln, cl + 1
-            if c == "$" and pos + 1 < n and src[pos + 1] == "{":
-                tokens.append(("tpl", "``", seg_ln, seg_cl))
-                tokens.append(("punc", "${", ln, cl))
-                delim_stack.append(("}", ln, cl, True))
-                return pos + 2, ln, cl + 2
-            if c == "\n":
-                ln += 1
-                cl = 1
+            if current == "`":
+                tokens.append(("tpl", "``", segment_line, segment_column))
+                return cursor + 1, template_line, template_column + 1
+            if current == "$" and cursor + 1 < length and source[cursor + 1] == "{":
+                tokens.append(("tpl", "``", segment_line, segment_column))
+                tokens.append(("punc", "${", template_line, template_column))
+                delimiters.append(("}", template_line, template_column, True))
+                return cursor + 2, template_line, template_column + 2
+            if current == "\n":
+                template_line += 1
+                template_column = 1
             else:
-                cl += 1
-            pos += 1
-        findings.append(f"{rel}:{seg_ln}:{seg_cl}: unterminated template literal")
-        return pos, ln, cl
+                template_column += 1
+            cursor += 1
+        findings.append(f"{relative_path}:{segment_line}:{segment_column}: unterminated template literal")
+        return cursor, template_line, template_column
 
-    while i < n:
-        ch = src[i]
-        if ch == "\n":
+    while offset < length:
+        character = source[offset]
+        if character == "\n":
             line += 1
-            col = 1
-            i += 1
+            column = 1
+            offset += 1
             continue
-        if ch in " \t\r":
-            col += 1
-            i += 1
+        if character in " \t\r":
+            column += 1
+            offset += 1
             continue
-        if ch == "/" and i + 1 < n and src[i + 1] == "/":
-            while i < n and src[i] != "\n":
-                i += 1
+        if character == "/" and offset + 1 < length and source[offset + 1] == "/":
+            while offset < length and source[offset] != "\n":
+                offset += 1
             continue
-        if ch == "/" and i + 1 < n and src[i + 1] == "*":
-            s_ln, s_cl = line, col
-            i += 2
-            col += 2
+        if character == "/" and offset + 1 < length and source[offset + 1] == "*":
+            start_line, start_column = line, column
+            offset += 2
+            column += 2
             closed = False
-            while i < n:
-                if src[i] == "*" and i + 1 < n and src[i + 1] == "/":
-                    i += 2
-                    col += 2
+            while offset < length:
+                if source[offset] == "*" and offset + 1 < length and source[offset + 1] == "/":
+                    offset += 2
+                    column += 2
                     closed = True
                     break
-                if src[i] == "\n":
+                if source[offset] == "\n":
                     line += 1
-                    col = 1
+                    column = 1
                 else:
-                    col += 1
-                i += 1
+                    column += 1
+                offset += 1
             if not closed:
-                findings.append(f"{rel}:{s_ln}:{s_cl}: unterminated block comment")
+                findings.append(f"{relative_path}:{start_line}:{start_column}: unterminated block comment")
             continue
-        if ch in ('"', "'"):
-            quote = ch
-            s_ln, s_cl = line, col
-            i += 1
-            col += 1
-            buf: list[str] = []
+        if character in ('"', "'"):
+            quote = character
+            start_line, start_column = line, column
+            offset += 1
+            column += 1
+            string_parts: list[str] = []
             closed = False
-            while i < n:
-                c = src[i]
-                if c == "\\":
-                    if i + 1 < n:
-                        buf.append(src[i : i + 2])
-                    i += 2
-                    col += 2
+            while offset < length:
+                current = source[offset]
+                if current == "\\":
+                    if offset + 1 < length:
+                        string_parts.append(source[offset : offset + 2])
+                    offset += 2
+                    column += 2
                     continue
-                if c == quote:
-                    i += 1
-                    col += 1
+                if current == quote:
+                    offset += 1
+                    column += 1
                     closed = True
                     break
-                if c == "\n":
+                if current == "\n":
                     break
-                buf.append(c)
-                i += 1
-                col += 1
+                string_parts.append(current)
+                offset += 1
+                column += 1
             if not closed:
-                findings.append(f"{rel}:{s_ln}:{s_cl}: unterminated string literal")
-            tokens.append(("str", "".join(buf), s_ln, s_cl))
+                findings.append(f"{relative_path}:{start_line}:{start_column}: unterminated string literal")
+            tokens.append(("str", "".join(string_parts), start_line, start_column))
             continue
-        if ch == "`":
-            i, line, col = scan_template(i + 1, line, col + 1)
+        if character == "`":
+            offset, line, column = scan_template(offset + 1, line, column + 1)
             continue
-        if ch == "/":
-            prev = tokens[-1] if tokens else None
+        if character == "/":
+            previous = tokens[-1] if tokens else None
             is_regex = (
-                prev is None
-                or (prev[0] == "punc" and prev[1] in _JS_REGEX_PREV_PUNC)
-                or (prev[0] == "id" and prev[1] in _JS_REGEX_PREV_KW)
+                previous is None
+                or (previous[0] == "punc" and previous[1] in _JS_REGEX_PREV_PUNC)
+                or (previous[0] == "id" and previous[1] in _JS_REGEX_PREV_KW)
             )
             if is_regex and not (
-                i + 1 < n and src[i + 1] == "=" and prev is not None and prev[0] in {"id", "num"}
+                offset + 1 < length and source[offset + 1] == "=" and previous is not None and previous[0] in {"id", "num"}
             ):
-                s_ln, s_cl = line, col
-                i += 1
-                col += 1
-                in_class = False
+                start_line, start_column = line, column
+                offset += 1
+                column += 1
+                in_character_class = False
                 closed = False
-                while i < n:
-                    c = src[i]
-                    if c == "\\":
-                        i += 2
-                        col += 2
+                while offset < length:
+                    current = source[offset]
+                    if current == "\\":
+                        offset += 2
+                        column += 2
                         continue
-                    if c == "[":
-                        in_class = True
-                    elif c == "]":
-                        in_class = False
-                    elif c == "/" and not in_class:
-                        i += 1
-                        col += 1
-                        while i < n and src[i].isalpha():
-                            i += 1
-                            col += 1
+                    if current == "[":
+                        in_character_class = True
+                    elif current == "]":
+                        in_character_class = False
+                    elif current == "/" and not in_character_class:
+                        offset += 1
+                        column += 1
+                        while offset < length and source[offset].isalpha():
+                            offset += 1
+                            column += 1
                         closed = True
                         break
-                    elif c == "\n":
+                    elif current == "\n":
                         break
-                    i += 1
-                    col += 1
+                    offset += 1
+                    column += 1
                 if not closed:
-                    findings.append(f"{rel}:{s_ln}:{s_cl}: unterminated regular expression literal")
-                tokens.append(("rx", "//", s_ln, s_cl))
+                    findings.append(f"{relative_path}:{start_line}:{start_column}: unterminated regular expression literal")
+                tokens.append(("rx", "//", start_line, start_column))
                 continue
-        if ch.isalpha() or ch in "_$":
-            s_ln, s_cl = line, col
-            start = i
-            i += 1
-            col += 1
-            while i < n and (src[i].isalnum() or src[i] in "_$"):
-                i += 1
-                col += 1
-            tokens.append(("id", src[start:i], s_ln, s_cl))
+        if character.isalpha() or character in "_$":
+            start_line, start_column = line, column
+            start = offset
+            offset += 1
+            column += 1
+            while offset < length and (source[offset].isalnum() or source[offset] in "_$"):
+                offset += 1
+                column += 1
+            tokens.append(("id", source[start:offset], start_line, start_column))
             continue
-        if ch.isdigit():
-            s_ln, s_cl = line, col
-            start = i
-            i += 1
-            col += 1
-            while i < n and (src[i].isalnum() or src[i] in "_."):
-                i += 1
-                col += 1
-            tokens.append(("num", src[start:i], s_ln, s_cl))
+        if character.isdigit():
+            start_line, start_column = line, column
+            start = offset
+            offset += 1
+            column += 1
+            while offset < length and (source[offset].isalnum() or source[offset] in "_."):
+                offset += 1
+                column += 1
+            tokens.append(("num", source[start:offset], start_line, start_column))
             continue
-        if operator := _JS_MULTI_OP_RE.match(src, i):
-            tokens.append(("punc", operator.group(), line, col))
-            col += operator.end() - i
-            i = operator.end()
+        if operator := _JS_MULTI_OP_RE.match(source, offset):
+            tokens.append(("punc", operator.group(), line, column))
+            column += operator.end() - offset
+            offset = operator.end()
             continue
-        if ch in "({[":
-            close = {"(": ")", "{": "}", "[": "]"}[ch]
-            delim_stack.append((close, line, col, False))
-            tokens.append(("punc", ch, line, col))
-            i += 1
-            col += 1
+        if character in "({[":
+            close = {"(": ")", "{": "}", "[": "]"}[character]
+            delimiters.append((close, line, column, False))
+            tokens.append(("punc", character, line, column))
+            offset += 1
+            column += 1
             continue
-        if ch in ")}]":
-            if not delim_stack or delim_stack[-1][0] != ch:
-                findings.append(f"{rel}:{line}:{col}: unmatched delimiter {ch!r}")
-                tokens.append(("punc", ch, line, col))
-                i += 1
-                col += 1
+        if character in ")}]":
+            if not delimiters or delimiters[-1][0] != character:
+                findings.append(f"{relative_path}:{line}:{column}: unmatched delimiter {character!r}")
+                tokens.append(("punc", character, line, column))
+                offset += 1
+                column += 1
                 continue
-            _, _, _, is_tpl = delim_stack.pop()
-            tokens.append(("punc", ch, line, col))
-            i += 1
-            col += 1
-            if is_tpl:
-                i, line, col = scan_template(i, line, col)
+            _, _, _, in_template = delimiters.pop()
+            tokens.append(("punc", character, line, column))
+            offset += 1
+            column += 1
+            if in_template:
+                offset, line, column = scan_template(offset, line, column)
             continue
-        tokens.append(("punc", ch, line, col))
-        i += 1
-        col += 1
+        tokens.append(("punc", character, line, column))
+        offset += 1
+        column += 1
 
     findings.extend(
-        f"{rel}:{ln}:{cl}: unclosed delimiter expecting {expected!r}"
-        for expected, ln, cl, _ in delim_stack
+        f"{relative_path}:{delimiter_line}:{delimiter_column}: unclosed delimiter expecting {expected!r}"
+        for expected, delimiter_line, delimiter_column, _ in delimiters
     )
     return tokens, findings
 
@@ -565,36 +565,36 @@ def _extract_js_object_keys(
     tokens: Sequence[tuple[str, str, int, int]],
     const_name: str,
 ) -> set[str] | None:
-    m = len(tokens)
-    for idx in range(m - 2):
+    token_count = len(tokens)
+    for index in range(token_count - 2):
         if (
-            tokens[idx][0] == "id"
-            and tokens[idx][1] == const_name
-            and tokens[idx + 1][0] == "punc"
-            and tokens[idx + 1][1] == "="
-            and tokens[idx + 2][0] == "punc"
-            and tokens[idx + 2][1] == "{"
+            tokens[index][0] == "id"
+            and tokens[index][1] == const_name
+            and tokens[index + 1][0] == "punc"
+            and tokens[index + 1][1] == "="
+            and tokens[index + 2][0] == "punc"
+            and tokens[index + 2][1] == "{"
         ):
             keys: set[str] = set()
             depth = 1
-            j = idx + 3
-            while j < m and depth > 0:
-                tk, tv, _, _ = tokens[j]
-                if tk == "punc" and tv in {"{", "(", "[", "${"}:
+            cursor = index + 3
+            while cursor < token_count and depth > 0:
+                kind, text, _, _ = tokens[cursor]
+                if kind == "punc" and text in {"{", "(", "[", "${"}:
                     depth += 1
-                elif tk == "punc" and tv in {"}", ")", "]"}:
+                elif kind == "punc" and text in {"}", ")", "]"}:
                     depth -= 1
                 elif (
                     depth == 1
-                    and tk == "id"
-                    and j + 1 < m
-                    and tokens[j + 1][0] == "punc"
-                    and tokens[j + 1][1] == ":"
-                    and tokens[j - 1][0] == "punc"
-                    and tokens[j - 1][1] in {"{", ","}
+                    and kind == "id"
+                    and cursor + 1 < token_count
+                    and tokens[cursor + 1][0] == "punc"
+                    and tokens[cursor + 1][1] == ":"
+                    and tokens[cursor - 1][0] == "punc"
+                    and tokens[cursor - 1][1] in {"{", ","}
                 ):
-                    keys.add(tv)
-                j += 1
+                    keys.add(text)
+                cursor += 1
             return keys
     return None
 
@@ -792,16 +792,16 @@ def _load_tracked_caches(root: Path, loaded: corpus.Corpus) -> tuple[dict[str, b
 def run(root: Path, *, loaded: corpus.Corpus | RuntimeError | None = None, native_examples: bool = True,
         docstrings: Mapping[str, _Docstrings] | None = None) -> Reporter:
     """Run all repository hygiene, licensing, source-reference, and plan-summary checks."""
-    rep = Reporter()
-    rep.line("=== check ===" if native_examples else "=== check (portable) ===")
+    reporter = Reporter()
+    reporter.line("=== check ===" if native_examples else "=== check (portable) ===")
     try:
         if isinstance(loaded, RuntimeError):
             raise loaded
         if loaded is None:
             loaded = corpus.load(root)
     except (OSError, ValueError, RuntimeError) as err:
-        rep.report("corpus", "load error(s):", [f"cannot load repository corpus: {err}"])
-        return rep
+        reporter.report("corpus", "load error(s):", [f"cannot load repository corpus: {err}"])
+        return reporter
     plan = loaded.get("PLAN.md")
     completion_log = loaded.get(estimates.COMPLETION_LOG)
     missing = [
@@ -852,75 +852,75 @@ def run(root: Path, *, loaded: corpus.Corpus | RuntimeError | None = None, nativ
             if plan is not None and completion_log is not None
             else missing
         )
-        rep.report(
+        reporter.report(
             "estimates",
             "plan-summary finding(s):",
             estimate_findings,
             "the plan summary matches open and completed calibration",
         )
-        rep.report(
+        reporter.report(
             "licensing",
             "license policy finding(s):",
             licensing_future.result(),
             "tracked files have the required path assignments, license texts, and SVG MIT notice",
         )
-        rep.report(
+        reporter.report(
             "marks",
             "SPDX file-header finding(s):",
             marks_future.result(),
             "every markable tracked file opens with its canonical SPDX-License-Identifier header",
         )
-        rep.report(
+        reporter.report(
             "editorconfig",
             "EditorConfig finding(s):",
             editorconfig_future.result(),
             f"all {len(loaded.tracked)} tracked file(s) obey .editorconfig encoding, newline, and whitespace rules",
         )
-        rep.report(
+        reporter.report(
             "glyphs",
             "Unicode hygiene finding(s):",
             glyphs_future.result(),
             "no tracked file contains forbidden bidi, control, tab, or mojibake characters",
         )
-        rep.report(
+        reporter.report(
             "source-refs",
             "source-comment link finding(s):",
             source_refs_future.result(),
             "every relative link and #fragment in source comments and docstrings resolves",
         )
         if examples_future is not None and docs_future is not None:
-            rep.report(
+            reporter.report(
                 "holdfast-examples",
                 "HoldFast example finding(s):",
                 examples_future.result(),
                 "all tracked pure HoldFast example files translate and hold to their canonical layout",
             )
-            rep.report(
+            reporter.report(
                 "holdfast-documentation",
                 "HoldFast documentation example finding(s):",
                 docs_future.result(),
                 "all marked HoldFast examples check or reach the documented refusal",
             )
-        rep.report(
+        reporter.report(
             "javascript",
             "JavaScript and playground asset finding(s):",
             js_future.result(),
             "all tracked JavaScript modules and playground DOM/asset bindings resolve cleanly",
         )
         if syntax_future is not None:
-            rep.report(
+            reporter.report(
                 "editor-syntax",
                 "generated editor-asset finding(s):",
                 syntax_future.result(),
                 "secondary syntax grammars and queries match the canonical Menhir owner",
             )
-        rep.report(
+        reporter.report(
             "rocq-kernel-profile",
             "Rocq kernel-profile finding(s):",
             rocq_future.result(),
             "locked Rocq TCB, critical-bug register, and tracked tools/rocq/*.v stay inside the minimal CIC profile",
         )
-    return rep
+    return reporter
 
 
 def run_gate(root: Path, *, native_examples: bool = True) -> Reporter:
@@ -941,7 +941,7 @@ def run_gate(root: Path, *, native_examples: bool = True) -> Reporter:
         check_future = pool.submit(run, root, loaded=loaded, native_examples=native_examples,
                                    docstrings=docstrings)
         markdown_future = pool.submit(markdown.run, root, loaded=loaded)
-        rep = check_future.result()
-        rep.extend(markdown_future.result())
-        rep.extend(type_future.result())
-    return rep
+        reporter = check_future.result()
+        reporter.extend(markdown_future.result())
+        reporter.extend(type_future.result())
+    return reporter

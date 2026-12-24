@@ -234,8 +234,42 @@ def _cli_options_are_local() -> None:
     second = commands.parse_args(["check-minicic", "C.v"])
     ensure(first.no_cache and first.dual and first.dependency == [Path("B.v")], "lost replay options")
     ensure(not second.no_cache and not second.dual and second.dependency == [], "replay options leaked")
+    for command, option, alias in (
+        ("check-quotient", "--missing-respect-proof", "--bad-respectful"),
+        ("check-session", "--incomplete-trace", "--incomplete"),
+        ("check-layout", "--misaligned-capability", "--misaligned-cap"),
+    ):
+        selected = commands.parse_args([command, option])
+        ensure(selected == commands.parse_args([command, alias]) and selected != commands.parse_args([command]),
+               f"incorrect negative example for {command}")
     with redirect_stderr(StringIO()), raises(SystemExit, msg="missing proof input accepted"):
         commands.parse_args(["check-minicic"])
+
+
+def _rocq_options() -> None:
+    commands = cli._argument_parser()
+    for invocation, alias in (
+        (["check-assurance", "workspace", "lock"], "--replay"),
+        (["derive-combinator", "dist_pair"], "--verify-rocq"),
+        (["synthesize-graded"], "--verify-rocq"),
+        (["check-pool"], "--rocq"),
+    ):
+        ensure(not commands.parse_args(invocation).replay_rocq, f"unexpected replay for {invocation}")
+        enabled = commands.parse_args([*invocation, "--replay-rocq"])
+        ensure(enabled.replay_rocq and enabled == commands.parse_args([*invocation, alias]), alias)
+    for invocation in (
+        ["compare-package-evidence", "base", "base.lock", "candidate", "candidate.lock"],
+        ["diagnose-session", "--qualify"],
+        ["inspect-verification", "source.hf"],
+    ):
+        ensure(commands.parse_args(invocation).replay_rocq, f"missing default replay for {invocation}")
+        disabled = commands.parse_args([*invocation, "--no-rocq"])
+        ensure(not disabled.replay_rocq and disabled == commands.parse_args([*invocation, "--no-replay"]),
+               f"replay switch mismatch for {invocation}")
+    bundle = commands.parse_args(["smt-trial", "--verify-bundle", "bundle.json", "--no-rocq"])
+    ensure(bundle == commands.parse_args(["smt-trial", "--replay", "bundle.json", "--no-rocq"])
+           and bundle.verify_bundle == Path("bundle.json") and not bundle.replay_rocq,
+           "SMT bundle input changed the Rocq replay mode")
 
 
 def _qualification_freshness() -> None:
@@ -431,6 +465,7 @@ def cases() -> list[Case]:
             Case("generator-failure-without-receipt", _failed_build),
             Case("qualification-rechecks-tested-inputs", _qualification_freshness),
             Case("cli-failure-without-output", _cli),
+            Case("Rocq replay defaults and aliases", _rocq_options),
             Case("replay options are local to one command", _cli_options_are_local),
             Case("batch-worker-matches-single-shot-modes", _batch_worker_parity, lane="toolchain"),
             Case("qualified local constructor name spans", _qualified_local_constructor_spans, lane="toolchain")]

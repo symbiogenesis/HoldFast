@@ -935,7 +935,7 @@ to `64u32` and builds the [SMT trial's](../assurance/workflow-contract.md#smt-so
 [`copy_service.slot_index_mask_bound`](../../tools/toolchain/smt_trial.py)
 from the two literals. Rocq and `rocqchk` replay the bit-vector certificate
 without search. The JSON includes the certificate and checker identities.
-With `--no-replay` or a timeout the bound stays unresolved.
+With `--no-rocq` or a timeout the bound stays unresolved.
 
 | Mask | Raw value at index 64 | Guard at index 64 | Return | Fallback over all inputs |
 | --- | ---: | --- | ---: | --- |

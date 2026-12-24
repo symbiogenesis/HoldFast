@@ -33,7 +33,7 @@ The locked mathematical `check-assurance` command reports at `source-verified`.
 Its default Complete scope covers the locked mathematical closure. The required
 properties are type safety, ownership, effects and functional contracts. An
 explicit request for a property without a source producer, such as bounded
-memory, refuses. Use `--replay` to establish exported proofs with Rocq and
+memory, refuses. Use `--replay-rocq` to establish exported proofs with Rocq and
 `rocqchk`. Skipped or failed replay cannot license proof-based optimization.
 Requests for an artifact-connected or production endpoint refuse with missing
 evidence, leaving the requested claims unestablished.
@@ -164,10 +164,10 @@ cannot present historical verdicts as current after source changes. Source and
 final-byte evidence remain visibly distinct; comments and badges confer no proof
 authority.
 
-For a locked package, `holdfast-parser check-assurance WORKSPACE LOCK --replay`
+For a locked package, `holdfast-parser check-assurance WORKSPACE LOCK --replay-rocq`
 emits a JSON inventory with declaration and clause identities, assumptions,
 status and endpoint. Retain the report with its selected policy and lock. Run
-the same command with `--verify-report FILE` in place of `--replay` to
+the same command with `--verify-report FILE` in place of `--replay-rocq` to
 reconstruct the expected claims and cold-replay the package in Rocq. A
 recomputed report digest cannot hide an omitted public claim. The inventory
 includes exported claims outside the caller's exercised surface.
@@ -199,7 +199,7 @@ Unresolved editor/scratch annotations cannot influence accepted typing or compil
 ### Root approval for foreign dependencies
 
 The root caller owns the JSON or TOML policy supplied to
-`holdfast-parser check-assurance WORKSPACE LOCK --policy FILE --replay`.
+`holdfast-parser check-assurance WORKSPACE LOCK --policy FILE --replay-rocq`.
 Every preset starts with no foreign grants. Inspect `coverage.foreign_requirements`
 in the report. Review each dependency path, declaration, implementation and
 assumption against the intended binding before putting its `grant` in the

@@ -1224,13 +1224,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     """CLI entrypoint supporting `--spec FILE` JSON input or built-in qualification."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--spec", type=Path, help="JSON bounded-pool trace specification file")
-    parser.add_argument("--rocq", action="store_true", help="verify compiled Gallina trace in Rocq + rocqchk")
+    parser.add_argument("--replay-rocq", "--rocq", action="store_true", help="verify compiled Gallina trace in Rocq + rocqchk")
     args = parser.parse_args(list(argv) if argv is not None else None)
 
     checker = BoundedPoolChecker()
     if args.spec is not None:
         spec = checker.load_spec(args.spec)
-        verdict = checker.run_spec(spec, verify_rocq=args.rocq)
+        verdict = checker.run_spec(spec, verify_rocq=args.replay_rocq)
         payload: object = {
             "name": verdict.name,
             "accepted": verdict.accepted,
@@ -1245,7 +1245,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(json.dumps(payload, indent=2))
         return 0 if verdict.matches(spec) else 1
 
-    verdicts = checker.qualify_builtin(verify_rocq=args.rocq)
+    verdicts = checker.qualify_builtin(verify_rocq=args.replay_rocq)
     summary = [
         {
             "name": v.name,

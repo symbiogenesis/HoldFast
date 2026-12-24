@@ -703,18 +703,18 @@ def _runner_cache_lifecycle() -> None:
                 with patch.object(test_selection, "_runtime_files", wraps=test_selection._runtime_files) as runtime:
                     first = runner.run(baseline_root=repo, use_cache=True)
                 ensure(runtime.call_count == 3, "expected one initial inventory and fresh verdict and baseline checks")
-                ensure(first.findings == 0 and sorted(calls) == ["test_alpha", "test_beta"], f"cold failed: {first.out}")
+                ensure(first.findings == 0 and sorted(calls) == ["test_alpha", "test_beta"], f"cold failed: {first.lines}")
 
                 calls.clear()
                 pool.reset_mock()
                 second = runner.run(baseline_root=repo, use_cache=True)
                 ensure(
                     second.findings == 0 and not pool.called and not calls,
-                    f"warm hit unexpectedly ran pool: calls={calls!r}, out={second.out!r}",
+                    f"warm hit unexpectedly ran pool: calls={calls!r}, out={second.lines!r}",
                 )
                 ensure(
-                    any("2 case(s) cached across 2 module(s)" in line for line in second.out),
-                    f"missing cached summary: {second.out!r}",
+                    any("2 case(s) cached across 2 module(s)" in line for line in second.lines),
+                    f"missing cached summary: {second.lines!r}",
                 )
 
                 calls.clear()
@@ -740,7 +740,7 @@ def _runner_cache_lifecycle() -> None:
                     recovered.findings == 0 and calls == ["test_beta"],
                     f"failed module was cached or alpha was not cached: {calls!r}",
                 )
-                ensure(shadow.exists() and any("affected-test baseline not saved" in line for line in recovered.out),
+                ensure(shadow.exists() and any("affected-test baseline not saved" in line for line in recovered.lines),
                        "baseline reused stale observations after timing publication")
         finally:
             os.chdir(saved_cwd)

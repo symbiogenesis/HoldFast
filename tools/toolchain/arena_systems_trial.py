@@ -1022,14 +1022,14 @@ def main(argv: list[str] | None = None) -> int:
     )
     ap.add_argument(
         "--no-rocq",
-        action="store_true",
+        dest="replay_rocq", action="store_false",
         help="Skip live Rocq 9.3.0 / rocqchk replay (still checks minimal CIC profile)",
     )
     parsed = ap.parse_args(argv)
     report = qualify_arena_trial(
         parsed.root,
         ccomp_path=parsed.ccomp,
-        replay_rocq=not parsed.no_rocq,
+        replay_rocq=parsed.replay_rocq,
     )
     print(json.dumps(report, indent=2, sort_keys=True))
     return 0

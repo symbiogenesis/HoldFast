@@ -31,10 +31,10 @@ def main(argv: list[str] | None = None) -> int:
         except (OSError, ValueError) as error:
             print(f"FAIL estimates: {error}", file=sys.stderr)
             return 1
-    rep = checks.run(root)
-    if rep.findings:
-        rep.line(f"{rep.findings} finding(s).")
+    reporter = checks.run(root)
+    if reporter.findings:
+        reporter.line(f"{reporter.findings} finding(s).")
     else:
-        rep.line("the repository holds to its hygiene, licensing, and plan-summary contracts.")
-    print("\n".join(rep.out))
-    return 1 if rep.findings else 0
+        reporter.line("the repository holds to its hygiene, licensing, and plan-summary contracts.")
+    print("\n".join(reporter.lines))
+    return 1 if reporter.findings else 0

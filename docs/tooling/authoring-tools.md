@@ -176,7 +176,7 @@ interface change, review the [directional comparison](../language/first-release.
 
 ```text
 python tools/run.py holdfast audit examples/named_contracts.hf --show Reserve
-python tools/run.py holdfast-parser check-assurance WORKSPACE LOCK --replay --show MODULE.NAME
+python tools/run.py holdfast-parser check-assurance WORKSPACE LOCK --replay-rocq --show MODULE.NAME
 ```
 
 Select a public callable or theorem by name. The first command adds

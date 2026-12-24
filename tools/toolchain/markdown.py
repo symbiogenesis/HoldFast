@@ -167,10 +167,10 @@ def batch_findings(
 
 def run(root: Path, *, loaded: corpus.Corpus | RuntimeError | None = None) -> Reporter:
     """Validate tools/rumdl.toml, bookmark hygiene, and closed-world Markdown rules."""
-    rep = Reporter()
-    rep.line("=== markdown ===")
+    reporter = Reporter()
+    reporter.line("=== markdown ===")
     cfg_path = root / CONFIG
-    rep.report(
+    reporter.report(
         "rumdl-config",
         "configuration finding(s):",
         settings_findings(cfg_path),
@@ -182,20 +182,20 @@ def run(root: Path, *, loaded: corpus.Corpus | RuntimeError | None = None) -> Re
         if loaded is None:
             loaded = corpus.load(root)
     except (OSError, ValueError, RuntimeError) as err:
-        rep.report("markdown", "corpus error(s):", [f"cannot read the indexed Markdown corpus: {err}"])
-        return rep
+        reporter.report("markdown", "corpus error(s):", [f"cannot read the indexed Markdown corpus: {err}"])
+        return reporter
     anchor_findings = [*loaded.buried, *loaded.declared_twice, *suppression_findings(loaded.docs)]
-    rep.report(
+    reporter.report(
         "markdown-anchors",
         "bookmark or suppression finding(s):",
         anchor_findings,
         "every bookmark is unique and unfenced, with no inline linter suppressions",
     )
     lint_findings = batch_findings(root, loaded.docs, loaded.tracked, config=cfg_path)
-    rep.report(
+    reporter.report(
         "rumdl",
         "Markdown lint finding(s):",
         lint_findings,
         f"rumdl accepts all {len(loaded.docs)} indexed Markdown document(s) in closed-world mode",
     )
-    return rep
+    return reporter

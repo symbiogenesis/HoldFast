@@ -127,7 +127,7 @@ def _validate_and_cli_flags() -> None:
             return subprocess.CompletedProcess(command, 0)
 
         with patch.object(validate.subprocess, "run", side_effect=fake_run), redirect_stdout(io.StringIO()):
-            code = validate.run(Path(tmp), (validate.Step("step", ("ok",), 5),), "test", no_cache=True)
+            code = validate.run(Path(tmp), (validate.ValidationStep("step", ("ok",), 5),), "test", no_cache=True)
         seen_env = seen_envs[0] if len(seen_envs) == 1 else None
         ensure(code == 0 and seen_env is not None, "validate.run failed")
         if seen_env is None:

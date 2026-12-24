@@ -85,7 +85,7 @@ def _exercise() -> None:
         seen.clear()
         load.return_value = repaired
         preview = runner.run(canary=True, preview=True, baseline_root=root)
-        ensure(not preview.findings and not seen and sum(s.startswith("run fixture") for s in preview.out) == 3,
+        ensure(not preview.findings and not seen and sum(s.startswith("run fixture") for s in preview.lines) == 3,
                "preview ran cases or lost a learned failure")
         result = runner.run(canary=True, baseline_root=root)
         ensure(not result.findings and seen == ["later", "shared", "seed"],

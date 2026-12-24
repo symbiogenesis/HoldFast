@@ -23,7 +23,7 @@ def _shared_corpus_and_verdicts() -> None:
     check_report.report("check-fixture", "findings:", ["first"])
     markdown_report.report("markdown-fixture", "findings:", ["second"])
     type_report.report("type-fixture", "findings:", ["third"])
-    expected = [*check_report.out, *markdown_report.out, *type_report.out]
+    expected = [*check_report.lines, *markdown_report.lines, *type_report.lines]
     with patch.object(corpus, "load", return_value=loaded) as load, \
             patch.object(checks, "run", return_value=check_report) as check, \
             patch.object(markdown, "run", return_value=markdown_report) as lint, \
@@ -33,9 +33,9 @@ def _shared_corpus_and_verdicts() -> None:
     shared = check.call_args.kwargs["docstrings"]
     check.assert_called_once_with(root, loaded=loaded, native_examples=False, docstrings=shared)
     lint.assert_called_once_with(root, loaded=loaded)
-    ensure(report.findings == 3 and report.out == expected,
+    ensure(report.findings == 3 and report.lines == expected,
            "sharing the corpus lost an independent verdict or changed report ordering")
-    ensure("first" in report.out[1] and "second" in report.out[3] and "third" in report.out[5],
+    ensure("first" in report.lines[1] and "second" in report.lines[3] and "third" in report.lines[5],
            "the static gate must retain all three components' findings in order")
 
     # Supply the same callbacks in a fixed order so this tests reuse even under load.
@@ -44,7 +44,7 @@ def _shared_corpus_and_verdicts() -> None:
             '    class Guard:\n        """[doc](old.md)"""\n'
             '# [comment](also.md)\n')
     imports = Reporter()
-    with patch.object(checks.typecheck, "_banned", return_value=(frozenset({"fcntl"}), [])):
+    with patch.object(checks.typecheck, "_load_banned_imports", return_value=(frozenset({"fcntl"}), [])):
         checks.typecheck._run_imports(imports, root, frozenset({"guard.py"}),
                                      sources={"guard.py": text}, on_parse=analyze.call_args.kwargs["on_parse"])
     ensure(imports.findings == 1, "sharing the parse lost the banned import")
@@ -70,9 +70,9 @@ def _shared_load_failure() -> None:
         report = checks.run_gate(root)
     load.assert_called_once_with(root)
     ensure(report.findings == 4, "corpus failure hid a checker, Markdown configuration, or Python failure")
-    ensure(sum("index unavailable" in line for line in report.out) == 2,
+    ensure(sum("index unavailable" in line for line in report.lines) == 2,
            "both corpus-dependent gate components must explain their unavailable input")
-    ensure(any("independent failure" in line for line in report.out),
+    ensure(any("independent failure" in line for line in report.lines),
            "a failed corpus load prevented independent Python checking")
 
 

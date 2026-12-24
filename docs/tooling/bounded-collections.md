@@ -9,7 +9,7 @@ the repository root. Use `python3` on Linux.
 
 ```console
 python tools/run.py holdfast-parser lock-package examples/math-packages containers v1 --output containers.lock
-python tools/run.py holdfast-parser check-assurance examples/math-packages containers.lock --preset safe --replay
+python tools/run.py holdfast-parser check-assurance examples/math-packages containers.lock --preset safe --replay-rocq
 ```
 
 ## Storage and results

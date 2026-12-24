@@ -22,10 +22,10 @@ TAIL_BYTES = 16_384
 
 
 @dataclass(frozen=True)
-class Step:
+class ValidationStep:
     name: str
     command: tuple[str, ...]
-    seconds: int
+    timeout_seconds: int
 
 
 def require_toolchains() -> int:
@@ -44,20 +44,20 @@ def require_toolchains() -> int:
 
 
 def plan(platform: str, jobs: int | None, *, full: bool = False, static: bool = False,
-         no_cache: bool = False) -> tuple[Step, ...]:
+         no_cache: bool = False) -> tuple[ValidationStep, ...]:
     """Select complete command invocations without duplicating native qualification."""
     if platform not in {"win32", "linux"} or (jobs is not None and jobs < 1) or (full and static):
         raise ValueError("validation requires Windows/Linux, positive jobs and one profile")
     local = (sys.executable, "tools/run.py")
     guest = ("wsl", "-u", "root", "-e", "python3", "-B", "tools/run.py") if platform == "win32" else local
     if static:
-        return (Step("gate", (*local, "gate", "--portable"), 900),)
+        return (ValidationStep("gate", (*local, "gate", "--portable"), 900),)
     # Let the Windows runner choose its own limit from the checkout probe.
     local_jobs = () if platform == "win32" and jobs is None else ("--jobs", str(jobs or DEFAULT_JOBS))
     if not full:
         cache_flags = ("--no-cache",) if no_cache else ()
-        return (Step("gate", (*local, "gate"), 900),
-                Step("tests", (*local, "test", *cache_flags, *local_jobs), 1800))
+        return (ValidationStep("gate", (*local, "gate"), 900),
+                ValidationStep("tests", (*local, "test", *cache_flags, *local_jobs), 1800))
     probe = ("import sys; sys.path.insert(0, 'tools'); "
              "from toolchain.cli.validate import require_toolchains; "
              "raise SystemExit(require_toolchains())")
@@ -66,16 +66,16 @@ def plan(platform: str, jobs: int | None, *, full: bool = False, static: bool = 
     tests = (*local, "test", "--slow", "--no-cache", *local_jobs)
     if platform == "linux":
         tests = (*tests, "--require-toolchain")
-    steps = [Step("native-prerequisites", preflight, 90),
-             Step("gate", (*local, "gate"), 900),
-             Step("tests-with-slow-cases", tests, 1800),
-             Step("isolated-generated-tests", (*local, "holdfast", "generated-tests"), 240)]
+    steps = [ValidationStep("native-prerequisites", preflight, 90),
+             ValidationStep("gate", (*local, "gate"), 900),
+             ValidationStep("tests-with-slow-cases", tests, 1800),
+             ValidationStep("isolated-generated-tests", (*local, "holdfast", "generated-tests"), 240)]
     if platform == "win32":
-        steps.append(Step("guest-tests-with-slow-cases", (
+        steps.append(ValidationStep("guest-tests-with-slow-cases", (
             *guest, "test", "--slow", "--no-cache", "--require-toolchain", "--jobs", str(jobs or DEFAULT_JOBS)), 1800))
-    steps.extend((Step("fresh-checked-parser-support", (*guest, "holdfast-parser", "support"), 3600),
-                  Step("syntax-campaigns-and-migration", (*guest, "holdfast-parser", "syntax-campaigns"), 1800),
-                  Step("elaboration-kernel-replay", (*guest, "holdfast-parser", "elaborate-qualify"), 1800)))
+    steps.extend((ValidationStep("fresh-checked-parser-support", (*guest, "holdfast-parser", "support"), 3600),
+                  ValidationStep("syntax-campaigns-and-migration", (*guest, "holdfast-parser", "syntax-campaigns"), 1800),
+                  ValidationStep("elaboration-kernel-replay", (*guest, "holdfast-parser", "elaborate-qualify"), 1800)))
     return tuple(steps)
 
 
@@ -100,14 +100,14 @@ def _candidate_commit(root: Path) -> str:
     return revision
 
 
-def _qualification(command: str) -> Step:
+def _qualification(command: str) -> ValidationStep:
     args = shlex.split(command)
     if not args or args[0] not in BY_NAME or args[0] == "validate":
         raise ValueError("--qualify needs a repository tool command, such as 'holdfast-parser first-slice'")
-    return Step(f"qualify-{args[0]}", (sys.executable, "tools/run.py", *args), 3600)
+    return ValidationStep(f"qualify-{args[0]}", (sys.executable, "tools/run.py", *args), 3600)
 
 
-def run(root: Path, steps: tuple[Step, ...], profile: str, *, candidate: bool = False,
+def run(root: Path, steps: tuple[ValidationStep, ...], profile: str, *, candidate: bool = False,
         no_cache: bool = False) -> int:
     """Run every required step or stop at the first failure, retaining its complete log."""
     if not steps:
@@ -143,42 +143,42 @@ def run(root: Path, steps: tuple[Step, ...], profile: str, *, candidate: bool = 
     prefix = f"{revision[:12]}-{sys.platform}-{profile}" if revision is not None else profile
     directory = Path(tempfile.mkdtemp(prefix=f"{prefix}-", dir=logs))
     print(f"Validation logs: {directory}", flush=True)
-    completed = []
+    completed_steps = []
     for index, step in enumerate(steps, 1):
-        log = directory / f"{index:02}-{step.name}.log"
+        log_path = directory / f"{index:02}-{step.name}.log"
         print(f"[{index}/{len(steps)}] {step.name}", flush=True)
         error: str | None = None
-        start = time.monotonic()
-        with log.open("wb") as stream:
+        start_time = time.monotonic()
+        with log_path.open("wb") as stream:
             try:
                 result = (
                     subprocess.run(step.command, cwd=root, stdin=subprocess.DEVNULL,
                                    stdout=stream, stderr=subprocess.STDOUT,
-                                   timeout=step.seconds, check=False)
+                                   timeout=step.timeout_seconds, check=False)
                     if step_env is None
                     else subprocess.run(step.command, cwd=root, env=step_env,
                                         stdin=subprocess.DEVNULL, stdout=stream,
-                                        stderr=subprocess.STDOUT, timeout=step.seconds, check=False)
+                                        stderr=subprocess.STDOUT, timeout=step.timeout_seconds, check=False)
                 )
             except subprocess.TimeoutExpired:
-                error = f"exceeded {step.seconds} seconds"
+                error = f"exceeded {step.timeout_seconds} seconds"
             except OSError as failure:
                 error = f"could not start: {failure}"
             else:
                 if result.returncode != 0:
                     error = f"exited {result.returncode}"
         if error is not None:
-            print(f"FAIL {step.name}: {error}; log: {log}", flush=True)
-            print(_tail(log), flush=True)
+            print(f"FAIL {step.name}: {error}; log: {log_path}", flush=True)
+            print(_tail(log_path), flush=True)
             return 1
-        seconds = round(time.monotonic() - start, 3)
-        completed.append({"command": step.command, "log": log.name, "elapsed_seconds": seconds})
-        print(f"ok {step.name} ({seconds:g}s): {log}", flush=True)
+        elapsed_seconds = round(time.monotonic() - start_time, 3)
+        completed_steps.append({"command": step.command, "log": log_path.name, "elapsed_seconds": elapsed_seconds})
+        print(f"ok {step.name} ({elapsed_seconds:g}s): {log_path}", flush=True)
     if revision is not None:
         if _candidate_commit(root) != revision:
             raise ValueError("the landing candidate changed during validation")
         publish_report(directory / "candidate.json", {
-            "commit": revision, "platform": sys.platform, "profile": profile, "steps": completed,
+            "commit": revision, "platform": sys.platform, "profile": profile, "steps": completed_steps,
         })
         print(f"Validated commit {revision}", flush=True)
         if root.resolve() != log_root.resolve():
