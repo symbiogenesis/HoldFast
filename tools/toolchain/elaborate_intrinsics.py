@@ -1014,6 +1014,10 @@ class _IntrinsicsMixin:
             product := self._widened_product_equation(spec, operands)
         ) is not None:
             statement, script = product
+        elif operation in {"div", "rem"} and spec.const == _U8 and (
+            copied := self._copied_byte_equation(operands[1], variables, facts, equality)
+        ) is not None:
+            statement, script = copied
         elif variable is not None and var_spec is not None and var_spec.bits == 8:
             bound = f"holdfast_v{variable}"
             # Retain comparisons on the symbolic byte as hypotheses in the checked statement.
@@ -1039,6 +1043,38 @@ class _IntrinsicsMixin:
             name = f"{self.emission_prefix}_word_{start}_{end}_{len(self.word_proofs)}"
             self.word_proofs[key] = f"Lemma {name} : {statement}.\nProof. {script} Qed."
         return result
+
+    def _copied_byte_equation(
+        self: _Elaborator, divisor: _Term, variables: set[int], facts: list[_Term], equality: str,
+    ) -> tuple[str, str] | None:
+        """Replay the store lookup under the source bound before abstracting word operands."""
+        head, args = self.spine(self.resolve(divisor))
+        if head != _constant("Span_Read") or len(args) != 3:
+            return None
+        elem, span, index = args
+        copy_head, copy_args = self.spine(self.resolve(span))
+        if copy_head != _constant("Span_CopyPrefix") or len(copy_args) != 4 or index.kind != "int":
+            return None
+        _, dst, src, count = copy_args
+        bound = _INT_SPECS["usize"]
+        if not any(self._parse_cmp_fact_shape(f) in {
+            ("lt", bound, index, count), ("gt", bound, count, index),
+        } for f in self._expand_word_replay_facts(facts)):
+            return None
+        value = self.whnf(_apps(_constant("Span_Read"), elem, src, index))
+        if value.kind != "int" or value.value == 0:
+            return None
+        names = [f"holdfast_v{v}" for v in sorted(variables)]
+        binders = " ".join(f"({name} : {self.render(self.types[v])})"
+                           for name, v in zip(names, sorted(variables), strict=True))
+        guard = f"holdfast_int_lt 4 {self.render(index)} {self.render(count)}"
+        original = self.render(_apps(_constant("Span_Read"), elem, dst, index))
+        byte = self.render(value)
+        statement = f"forall {binders}, {guard} = true -> {equality}"
+        script = (f"intros {' '.join(names)} Hbound. assert (Hread : {self.render(divisor)} = {byte}). "
+                  f"{{ change ((if {guard} then {byte} else {original}) = {byte}). now rewrite Hbound. }} "
+                  "rewrite Hread. reflexivity.")
+        return statement, script
 
     def _word_replay_literal(self: _Elaborator, term: _Term) -> _Term | None:
         if term.kind == "int":
