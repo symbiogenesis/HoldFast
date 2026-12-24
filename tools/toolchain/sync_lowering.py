@@ -303,6 +303,8 @@ def _c_int_literal(width: str, value: int) -> str:
 
 def _c_integer_expression(op: str, width: str, lhs: str, rhs: str) -> str:
     spec = runtime_primitives.WIDTH_BY_NAME[width]
+    if op == "%" and spec.signed:
+        return f"holdfast_sync_rem_{width}({lhs}, {rhs})"
     if op in {"&", "|", "^"}:
         promoted = "unsigned int" if spec.bits < 32 else spec.unsigned_c_type
         return f"({spec.c_type})(({promoted})({lhs}) {op} ({promoted})({rhs}))"
@@ -742,14 +744,19 @@ def _emit_out_ptr_primitive_helpers() -> str:
         lines.extend([
             f"    out->is_ok = 1; out->ok = ({c_ty})(a / b);",
             "}",
+        ])
+        if spec.signed:
+            # C remainder is undefined if the signed quotient is unrepresentable.
+            lines.extend([
+                f"static inline {c_ty} holdfast_sync_rem_{w}({c_ty} a, {c_ty} b) {{",
+                f"    return b == -1 ? ({c_ty})0 : ({c_ty})(a % b);",
+                "}",
+            ])
+        lines.extend([
             f"static inline void holdfast_sync_checkedrem_{w}(struct holdfast_result_{w}_arith *out, {c_ty} a, {c_ty} b) {{",
             f"    out->is_ok = 0; out->err = 0; out->ok = ({c_ty})0;",
             "    if (b == 0) { out->err = HF_ARITH_ZERO_DIVISOR; return; }",
-        ])
-        if spec.signed:
-            lines.append(f"    if (a == ({c_ty}){lo_lit} && b == ({c_ty})-1) {{ out->is_ok = 1; out->ok = ({c_ty})0; return; }}")
-        lines.extend([
-            f"    out->is_ok = 1; out->ok = ({c_ty})(a % b);",
+            f"    out->is_ok = 1; out->ok = {_c_integer_expression('%', w, 'a', 'b')};",
             "}",
             f"static inline {c_ty} holdfast_sync_saturatingadd_{w}({c_ty} a, {c_ty} b) {{",
             f"    struct holdfast_result_{w}_arith r;",
