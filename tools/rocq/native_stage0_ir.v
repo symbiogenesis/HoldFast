@@ -415,6 +415,23 @@ Definition subset_nat (xs ys : list nat) : bool :=
 Definition nat_set_eqb (xs ys : list nat) : bool :=
   subset_nat xs ys && subset_nat ys xs.
 
+(* Every arm reaching the join must restore the incoming set. An arm
+   without a continuation has already checked its failure exit.
+   [Branch obligations](../../docs/assurance/compiler-route-contract.md#route-boundaries-and-closed-emission-family) *)
+Definition restores_at_join (active : list nat) (out : option (list nat)) : bool :=
+  match out with
+  | Some loans => nat_set_eqb loans active
+  | None => true
+  end.
+
+Definition join_branch_loans (active : list nat) (a b : option (list nat)) :=
+  if restores_at_join active a && restores_at_join active b then
+    match a, b with
+    | None, None => Some None
+    | _, _ => Some (Some active)
+    end
+  else None.
+
 Fixpoint check_stmt_loans (target active : list nat) (s : IRStmt)
   : option (option (list nat)) :=
   match s with
@@ -437,11 +454,7 @@ Fixpoint check_stmt_loans (target active : list nat) (s : IRStmt)
       end
   | IRBranch _ s1 s2 =>
       match check_stmt_loans target active s1, check_stmt_loans target active s2 with
-      | Some None, Some None => Some None
-      | Some (Some a1), Some None => Some (Some a1)
-      | Some None, Some (Some a2) => Some (Some a2)
-      | Some (Some a1), Some (Some a2) =>
-          if nat_set_eqb a1 a2 then Some (Some a1) else None
+      | Some a, Some b => join_branch_loans active a b
       | _, _ => None
       end
   | IRLoop _ _ body =>
@@ -457,12 +470,11 @@ Fixpoint check_stmt_loans (target active : list nat) (s : IRStmt)
       None
   end.
 
-(* A sequence can carry loans across a branch. At an exit boundary,
-   also check its normal continuation against the required loan set.
-   [Loan exits](../../docs/language/core-design.md#loans-and-control-flow) *)
-Definition check_loan_exits (target active : list nat) (s : IRStmt) : bool :=
-  match check_stmt_loans target active s with
-  | Some (Some out) => nat_set_eqb out target
+(* A function begins with no local loans. Both ordinary return and
+   failure must release all loans acquired in the body. *)
+Definition check_loan_exits (body : IRStmt) : bool :=
+  match check_stmt_loans [] [] body with
+  | Some (Some out) => nat_set_eqb out []
   | Some None => true
   | None => false
   end.
@@ -1140,6 +1152,17 @@ Proof.
     rewrite Hx in Habs; discriminate.
 Qed.
 
+Lemma join_branch_loans_normal : forall active a b norm out,
+  join_branch_loans active a b = Some norm ->
+  (a = Some out \/ b = Some out) ->
+  norm = Some active /\ nat_set_eqb out active = true.
+Proof.
+  intros active a b norm out Hjoin Hout. unfold join_branch_loans in Hjoin.
+  destruct (restores_at_join active a && restores_at_join active b) eqn:Hok; [|discriminate].
+  apply andb_true_iff in Hok as [Ha Hb].
+  destruct Hout as [->| ->]; [destruct b|destruct a]; inversion Hjoin; auto.
+Qed.
+
 Lemma check_stmt_loans_sound : forall fuel env target s active norm st res,
   loans_match active (st_loans st) ->
   check_stmt_loans target active s = Some norm ->
@@ -1185,42 +1208,16 @@ Proof.
     + inversion Hev; subst; exact I.
   - (* IRBranch *)
     destruct (eval_expr (st_regs st) cond) as [n|]; [|inversion Hev; subst; simpl; auto].
-    destruct (check_stmt_loans target active s1) as [[a1|]|] eqn:C1;
-      [| | discriminate].
-    + destruct (check_stmt_loans target active s2) as [[a2|]|] eqn:C2;
-        [| | discriminate].
-      * destruct (nat_set_eqb a1 a2) eqn:Hset; [|discriminate].
-        inversion Hchk; subst norm; clear Hchk.
-        destruct (N.eqb n 0).
-        -- pose proof (IH env target s2 active (Some a2) st res Hm C2 Hev) as Hr2.
-           destruct res as [st' | st' err | st' code]; try assumption; try exact I.
-           destruct Hr2 as [out [Heq Hm']]. inversion Heq; subst out.
-           exists a1; split; [reflexivity|].
-           intro id; rewrite (Hm' id); symmetry; apply nat_set_eqb_equiv; exact Hset.
-        -- pose proof (IH env target s1 active (Some a1) st res Hm C1 Hev) as Hr1.
-           destruct res as [st' | st' err | st' code]; try assumption; exact I.
-      * inversion Hchk; subst norm; clear Hchk.
-        destruct (N.eqb n 0).
-        -- pose proof (IH env target s2 active None st res Hm C2 Hev) as Hr2.
-           destruct res as [st' | st' err | st' code]; try assumption; try exact I.
-           destruct Hr2 as [out [Habs _]]; discriminate.
-        -- pose proof (IH env target s1 active (Some a1) st res Hm C1 Hev) as Hr1.
-           destruct res as [st' | st' err | st' code]; try assumption; exact I.
-    + destruct (check_stmt_loans target active s2) as [[a2|]|] eqn:C2;
-        [| | discriminate].
-      * inversion Hchk; subst norm; clear Hchk.
-        destruct (N.eqb n 0).
-        -- pose proof (IH env target s2 active (Some a2) st res Hm C2 Hev) as Hr2.
-           destruct res as [st' | st' err | st' code]; try assumption; exact I.
-        -- pose proof (IH env target s1 active None st res Hm C1 Hev) as Hr1.
-           destruct res as [st' | st' err | st' code]; try assumption; try exact I.
-           destruct Hr1 as [out [Habs _]]; discriminate.
-      * inversion Hchk; subst norm; clear Hchk.
-        destruct (N.eqb n 0).
-        -- pose proof (IH env target s2 active None st res Hm C2 Hev) as Hr2.
-           destruct res as [st' | st' err | st' code]; try assumption; exact I.
-        -- pose proof (IH env target s1 active None st res Hm C1 Hev) as Hr1.
-           destruct res as [st' | st' err | st' code]; try assumption; exact I.
+    destruct (check_stmt_loans target active s1) as [a|] eqn:C1; [|discriminate].
+    destruct (check_stmt_loans target active s2) as [b|] eqn:C2; [|discriminate].
+    destruct (N.eqb n 0);
+      [pose proof (IH env target s2 active b st res Hm C2 Hev) as Hr
+      |pose proof (IH env target s1 active a st res Hm C1 Hev) as Hr];
+      destruct res; try exact Hr; try exact I.
+    all: destruct Hr as [out [Hout Hm']];
+      destruct (join_branch_loans_normal active a b norm out Hchk ltac:(auto)) as [-> Hset];
+      exists active; split; [reflexivity|];
+      intro id; rewrite (Hm' id); now apply nat_set_eqb_equiv.
   - (* IRLoop *)
     destruct (check_stmt_loans target active s) as [nb|] eqn:Cb; [|discriminate].
     destruct bound as [|b'].
@@ -1276,46 +1273,59 @@ Proof.
   - (* IRUnknownOp *) discriminate.
 Qed.
 
-Lemma check_loan_exits_sound : forall fuel env target active s st res,
-  loans_match active (st_loans st) ->
-  check_loan_exits target active s = true ->
-  eval_stage0 fuel env s st = Some res ->
+Lemma check_loan_exits_sound : forall fuel env body st res,
+  loans_match [] (st_loans st) ->
+  check_loan_exits body = true ->
+  eval_stage0 fuel env body st = Some res ->
   match res with
-  | ResOk st' | ResErrExit st' _ => loans_match target (st_loans st')
+  | ResOk st' | ResErrExit st' _ => loans_match [] (st_loans st')
   | ResTrap _ _ => True
   end.
 Proof.
-  intros fuel env target active s st res Hm Hchk Hev.
+  intros fuel env body st res Hm Hchk Hev.
   unfold check_loan_exits in Hchk.
-  destruct (check_stmt_loans target active s) as [norm|] eqn:Hnorm; [|discriminate].
-  pose proof (check_stmt_loans_sound fuel env target s active norm st res Hm Hnorm Hev) as Hrun.
+  destruct (check_stmt_loans [] [] body) as [norm|] eqn:Hnorm; [|discriminate].
+  pose proof (check_stmt_loans_sound fuel env [] body [] norm st res Hm Hnorm Hev) as Hrun.
   destruct res; [|exact Hrun|exact I].
   destruct Hrun as [out [-> Hout]].
   intro id. rewrite (Hout id). now apply nat_set_eqb_equiv.
 Qed.
 
-(* Theorem 5: Every admitted branch restores loans on both ordinary and failure exits. *)
-Theorem stage0_branch_restores_loans_every_exit : forall fuel env cond b1 b2 target active st res,
+(* Theorem 5: The ordinary join restores the incoming loans. Failure
+   leaves the function, so no local loans may remain. Traps have no
+   restoration guarantee. *)
+Theorem stage0_branch_restores_loans_every_exit : forall fuel env cond b1 b2 active norm st res,
   loans_match active (st_loans st) ->
-  check_loan_exits target active (IRBranch cond b1 b2) = true ->
+  check_stmt_loans [] active (IRBranch cond b1 b2) = Some norm ->
   eval_stage0 fuel env (IRBranch cond b1 b2) st = Some res ->
   match res with
-  | ResOk st' | ResErrExit st' _ => loans_match target (st_loans st')
+  | ResOk st' => loans_match active (st_loans st')
+  | ResErrExit st' _ => loans_match [] (st_loans st')
   | ResTrap _ _ => True
   end.
 Proof.
-  intros fuel env cond b1 b2 target active st res Hm Hchk Hev.
-  eapply check_loan_exits_sound; eassumption.
+  intros fuel env cond b1 b2 active norm st res Hm Hchk Hev.
+  pose proof (check_stmt_loans_sound fuel env [] (IRBranch cond b1 b2) active norm st res Hm Hchk Hev) as Hrun.
+  destruct res; [|exact Hrun|exact I].
+  destruct Hrun as [out [-> Hout]].
+  cbn [check_stmt_loans] in Hchk.
+  destruct (check_stmt_loans [] active b1) as [a|]; [|discriminate].
+  destruct (check_stmt_loans [] active b2) as [b|]; [|discriminate].
+  unfold join_branch_loans in Hchk. destruct (_ && _); [|discriminate].
+  destruct a, b; inversion Hchk; subst; exact Hout.
 Qed.
 
 Example stage0_branch_needs_restoration :
   let branch := IRBranch (EVar 0) (IRLoanAcquire 7) (IRLoanAcquire 7) in
-  check_loan_exits [] [] branch = false /\
-  check_loan_exits [] [] (IRSeq branch (IRLoanRestore 7)) = true /\
-  check_loan_exits [] [] (IRBranch (EVar 0) (IRLoanAcquire 7) (IRFailExit 1)) = false /\
-  check_loan_exits [] [7%nat] (IRBranch (EVar 0) (IRLoanRestore 7) (IRFailExit 1)) = false /\
-  check_loan_exits [] [7%nat] (IRBranch (EVar 0) (IRLoanRestore 7)
-    (IRSeq (IRLoanRestore 7) (IRFailExit 1))) = true.
+  check_loan_exits branch = false /\
+  check_loan_exits (IRSeq branch (IRLoanRestore 7)) = false /\
+  check_loan_exits (IRBranch (EVar 0) (IRLoanAcquire 7) (IRFailExit 1)) = false /\
+  check_stmt_loans [] [7%nat] (IRBranch (EVar 0) IRNop (IRFailExit 1)) = None /\
+  check_stmt_loans [] [7%nat] (IRBranch (EVar 0) IRNop
+    (IRSeq (IRLoanRestore 7) (IRFailExit 1))) = Some (Some [7%nat]) /\
+  check_loan_exits (IRSeq (IRLoanAcquire 7) (IRSeq
+    (IRBranch (EVar 0) IRNop (IRSeq (IRLoanRestore 7) (IRFailExit 1)))
+    (IRLoanRestore 7))) = true.
 Proof. repeat split; reflexivity. Qed.
 
 (* Theorem 6: Closed-family census rejects RFUnknown / any unknown opcode. *)
