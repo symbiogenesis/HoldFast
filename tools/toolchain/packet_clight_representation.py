@@ -60,15 +60,24 @@ def _unit(work: Path, name: str, source: bytes, expected: dict[str, tuple[str, .
         (work / "ChangedUnit.v").write_bytes(text.replace(original, replacement).encode())
         packet_clight._run(work, [*rocq, "ChangedUnit.v"], refusal=refusal)
     module = Path(name).stem
+    # Load the linked compiler context once per unit. Keep a separate assumption
+    # policy and the identical printed statement bytes for each theorem.
+    audits = []
+    if expected:
+        script = f"Require Import {module}.\nSet Printing All.\n" + "".join(
+            f'Goal True. Proof. idtac "HoldFastAudit {theorem}". exact I. Qed.\n'
+            f"Print Assumptions {theorem}.\nCheck @{theorem}.\n" for theorem in expected
+        )
+        (work / "UnitAudit.v").write_bytes(script.encode())
+        prefix, *audits = packet_clight._run(work, [*rocq, "UnitAudit.v"]).split("HoldFastAudit ")
+        if prefix or len(audits) != len(expected):
+            raise ValueError(f"incomplete {module} assumption audit")
     assumptions = {}
     statements = {}
-    for theorem, axioms in expected.items():
-        script = (f"Require Import {module}.\nSet Printing All.\n"
-                  f"Print Assumptions {theorem}.\nCheck @{theorem}.\n")
-        (work / "UnitAudit.v").write_bytes(script.encode())
-        audit = packet_clight._run(work, [*rocq, "UnitAudit.v"])
+    for (theorem, axioms), block in zip(expected.items(), audits, strict=True):
+        label, _, audit = block.partition("\n")
         reading, sep, statement = audit.partition(f"\n{theorem}\n")
-        if not sep or not statement.strip().startswith(":"):
+        if label != theorem or not sep or not statement.strip().startswith(":"):
             raise ValueError(f"missing {module} statement for {theorem}")
         assumptions[theorem] = solver_ledger.audit_linked([(reading, 1)], axioms)
         statements[theorem] = sha256_bytes(statement.encode())

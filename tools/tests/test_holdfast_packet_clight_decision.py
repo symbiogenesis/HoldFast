@@ -123,9 +123,37 @@ def _controls() -> None:
                "each refusal must start from the original proof")
 
 
+def _batched_audit() -> None:
+    closed = "Closed under the global context\n"
+    pointer = "Axioms:\nArchi.ptr64 : bool\n"
+    first = f"HoldFastAudit identity\n{closed}identity\n     : True\n"
+    second = f"HoldFastAudit platform\n{pointer}platform\n     : Archi.ptr64 = true\n"
+    expected: dict[str, tuple[str, ...]] = {"identity": (), "platform": packet_clight_representation._POINTER}
+    with (tempfile.TemporaryDirectory() as temp,
+          patch.object(packet_clight_representation.proofenv, "rocq_command", return_value=["rocq", "compile"]),
+          patch.object(packet_clight, "_run") as run):
+        work = Path(temp)
+
+        def check(output: str) -> Record:
+            run.side_effect = ["", "", output]
+            return packet_clight_representation._unit(work, "Test.v", b"original", expected, ("original", "other", "x"))
+
+        report = check(first + second)
+        ensure(run.call_count == 3 and (work / "UnitAudit.v").read_text().count("Print Assumptions") == 2,
+               "expected one proof compile, one mutation and one shared audit")
+        ensure(report["statement_sha256"] == {
+            "identity": sha256_bytes(b"     : True\n"), "platform": sha256_bytes(b"     : Archi.ptr64 = true\n"),
+        }, "audit framing changed statement identities")
+        for output in (second + first, first, first + first, first + second + second, first + second.replace(pointer, closed),
+                       first.replace(closed, pointer) + second, "stray\n" + first + second):
+            with raises(ValueError, msg="mixed, missing or repeated theorem audits must fail"):
+                check(output)
+
+
 def cases() -> list[Case]:
     return [
         Case("Clight validator rejects changed guard operands, call and checksum comparison", _observations),
         Case("Clight validator binds the decision to typed moves and the complete loop audit", _binding),
         Case("Clight validator checks the comparison and rejection scrub mutations independently", _controls),
+        Case("Clight batch audits isolate theorem identities and assumption policies", _batched_audit),
     ]
