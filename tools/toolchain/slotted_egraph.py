@@ -301,6 +301,8 @@ class SlottedEGraph:
             self.term_to_id.pop(node, None)
 
     def find(self, node_id: int) -> int:
+        if node_id < 0:
+            raise ValueError("a failed insertion has no equivalence class")
         cur: int = node_id
         while True:
             parent_id: int = self.parent[cur]
@@ -387,7 +389,7 @@ class SlottedEGraph:
             return False
         ra = self.find(a)
         rb = self.find(b)
-        if ra == rb or ra < 0 or rb < 0:
+        if ra == rb:
             return False
         if self.merge_count >= MAX_SLOTTED_MERGES:
             self.budget_exhausted = True

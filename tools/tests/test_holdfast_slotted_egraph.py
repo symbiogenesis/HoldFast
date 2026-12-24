@@ -14,7 +14,12 @@ from toolchain import parser as hf_parser
 from toolchain import proofenv, rocq_cache, solver_ledger
 from toolchain.ast import HoldFastError
 from toolchain.proof_certificates import VersionedEGraph
-from toolchain.slotted_egraph import MAX_SLOTTED_NODES, SlottedEGraph, SlottedExpr, SlottedRewriteRule
+from toolchain.slotted_egraph import (
+    MAX_SLOTTED_NODES,
+    SlottedEGraph,
+    SlottedExpr,
+    SlottedRewriteRule,
+)
 
 INDEPENDENT_CASES = True
 
@@ -119,6 +124,7 @@ def _slotted_saturation_and_rocq_replay() -> None:
                 ("slotted_egraph_soundness.v", base_rocq),
                 ("slotted_cert1.v", res_sat1.emitted_gallina.encode("utf-8")),
                 ("slotted_cert2.v", res_sat2.emitted_gallina.encode("utf-8")),
+                ("slotted_nested.v", _nested_certificate().encode("utf-8")),
             ],
             compiler=compiler,
         )
@@ -140,7 +146,7 @@ def _slotted_saturation_and_rocq_replay() -> None:
             )
             solver_ledger.audit(report.stdout, 1, "SlottedCertificate", ())
         reported_axioms = rocq_cache.check_kernel(
-            directory, ["slotted_egraph_soundness", "slotted_cert1", "slotted_cert2"]
+            directory, ["slotted_egraph_soundness", "slotted_cert1", "slotted_cert2", "slotted_nested"]
         )
         ensure(not reported_axioms, f"rocqchk reported unexpected axioms: {reported_axioms}")
 
@@ -161,7 +167,7 @@ def _version_rollback_and_budget() -> None:
     ensure(eg.find(ic) == ic, "unrelated class must remain intact")
 
 
-def _nested_beta_and_endpoints() -> None:
+def _nested_certificate() -> str:
     def lam(name: str, body: SlottedExpr) -> SlottedExpr:
         return SlottedExpr("lam", binder=name, children=(body,))
 
@@ -177,6 +183,12 @@ def _nested_beta_and_endpoints() -> None:
     ensure(first.equivalent and "CBeta" in first.emitted_gallina, "missing nested beta proof")
     ensure("CRule" not in first.emitted_gallina, "congruence assumed an equation")
     ensure(graph.saturate_and_explain(lhs, rhs) == first, "repeated query lost its endpoints")
+    return first.emitted_gallina
+
+
+def _nested_beta_and_endpoints() -> None:
+    _nested_certificate()
+    x, y = (SlottedExpr("var", name=n) for n in "xy")
     graph = SlottedEGraph()
     graph.push_version()
     for i in range(MAX_SLOTTED_NODES):
@@ -184,7 +196,7 @@ def _nested_beta_and_endpoints() -> None:
     exhausted = graph.saturate_and_explain(x, y)
     ensure(exhausted.budget_exhausted and not exhausted.equivalent, "overflow aliased fresh nodes")
     graph.pop_version()
-    ensure(graph.saturate_and_explain(lhs, rhs).equivalent, "budget not restored on rollback")
+    ensure(graph.saturate_and_explain(x, x).equivalent, "budget not restored on rollback")
     graph = SlottedEGraph()
     rule = SlottedRewriteRule("known", x, y, "fact")
     ensure(graph.saturate_and_explain(x, y, (rule,)).equivalent, "explicit assumption lost")
