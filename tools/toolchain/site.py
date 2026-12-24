@@ -37,10 +37,10 @@ _LANGUAGE = {
     "@type": "ComputerLanguage", "@id": SITE_URL + "#language", "name": "HoldFast",
     "url": SITE_URL + "language/reference/",
 }
-_PREVIEW = "playground-preview.png"
-_HTML = "text/html; charset=utf-8"
-_HOME_APP = b'<script id="holdfast-app" '
-_MONACO_HINTS = (
+_PREVIEW_IMAGE = "playground-preview.png"
+_HTML_CONTENT_TYPE = "text/html; charset=utf-8"
+_APP_SCRIPT_PREFIX = b'<script id="holdfast-app" '
+_MONACO_PRELOAD_LINKS = (
     b'<link rel="preload" href="./monaco/editor.css" as="style" fetchpriority="low">\n    '
     b'<link rel="modulepreload" href="./monaco/editor.js" fetchpriority="low">\n    '
 )
@@ -52,9 +52,9 @@ _GUIDES = {
     "dependent-types/": "Dependent types",
     "formal-verification/": "Formal verification",
 }
-_NAV = {**_GUIDES, "documentation/": "Documentation"}
+_NAVIGATION_LINKS = {**_GUIDES, "documentation/": "Documentation"}
 _CONTENT_TYPES = {
-    ".html": _HTML,
+    ".html": _HTML_CONTENT_TYPE,
     ".md": "text/markdown; charset=utf-8",
     ".css": "text/css; charset=utf-8",
     ".js": "text/javascript; charset=utf-8",
@@ -86,25 +86,25 @@ def build_site(root: Path, *, require_monaco: bool = False, minify: bool = False
     root = root.resolve()
     paths = SitePaths(root)
     article_builder = _MarkdownArticleBuilder(paths, CodeHighlighter(root))
-    monaco = site_monaco.assets(root, required=require_monaco)
-    files = {name: SiteFile(body, _CONTENT_TYPES[Path(name).suffix]) for name, body in monaco.items()}
+    monaco_assets = site_monaco.assets(root, required=require_monaco)
+    files = {name: SiteFile(body, _CONTENT_TYPES[Path(name).suffix]) for name, body in monaco_assets.items()}
     common_css = _source_path(root, COMMON_STYLESHEET).read_bytes()
     for source, destination in paths.asset_paths.items():
         if destination in files:
             raise ValueError(f"tracked asset collides with Monaco bundle: {destination}")
-        data = _source_path(root, source).read_bytes()
+        asset_bytes = _source_path(root, source).read_bytes()
         if destination == "index.html":
-            data = _homepage(data, with_monaco=bool(monaco))
+            asset_bytes = _homepage(asset_bytes, with_monaco=bool(monaco_assets))
         if destination in {"style.css", "topic.css"}:
-            data = common_css + b"\n" + data
-        files[destination] = SiteFile(data, _CONTENT_TYPES.get(Path(destination).suffix, "application/octet-stream"))
+            asset_bytes = common_css + b"\n" + asset_bytes
+        files[destination] = SiteFile(asset_bytes, _CONTENT_TYPES.get(Path(destination).suffix, "application/octet-stream"))
     for source, route in paths.page_routes.items():
         markdown = _source_path(root, source).read_text(encoding="utf-8")
         if route:
-            data = article_builder.build_page(source, markdown)
-            files[route + "index.html"] = SiteFile(data.encode("utf-8"), _HTML)
-        export = rewrite_markdown(markdown, partial(paths.rewrite_url, source))
-        files[route + "index.md"] = SiteFile(export.encode("utf-8"), _CONTENT_TYPES[".md"])
+            article_html = article_builder.build_page(source, markdown)
+            files[route + "index.html"] = SiteFile(article_html.encode("utf-8"), _HTML_CONTENT_TYPE)
+        published_markdown = rewrite_markdown(markdown, partial(paths.rewrite_url, source))
+        files[route + "index.md"] = SiteFile(published_markdown.encode("utf-8"), _CONTENT_TYPES[".md"])
     files[LLMS_INDEX] = SiteFile(_llms_index(paths).encode("utf-8"), _CONTENT_TYPES[".txt"])
     sitemap = ElementTree.Element("urlset", xmlns="http://www.sitemaps.org/schemas/sitemap/0.9")
     for route in sorted({"", *paths.page_routes.values()}):
@@ -118,8 +118,8 @@ def build_site(root: Path, *, require_monaco: bool = False, minify: bool = False
         for name, body in site_monaco.minify_assets(root, styles_and_script).items():
             files[name] = SiteFile(body, files[name].content_type)
         for name, asset in files.items():
-            if asset.content_type == _HTML:
-                files[name] = SiteFile(minify_html(asset.body), _HTML)
+            if asset.content_type == _HTML_CONTENT_TYPE:
+                files[name] = SiteFile(minify_html(asset.body), _HTML_CONTENT_TYPE)
     return files
 
 
@@ -174,7 +174,7 @@ defines the supported release boundary. The project plan tracks implementation a
 
 
 def _homepage(html: bytes, *, with_monaco: bool) -> bytes:
-    if html.count(_HOME_APP) != 1:
+    if html.count(_APP_SCRIPT_PREFIX) != 1:
         raise ValueError("site homepage needs one HoldFast app script")
     structured_data = _json_ld({
         "@type": "WebSite", "@id": _SITE_ID, "name": _SITE_NAME, "url": SITE_URL, "inLanguage": "en",
@@ -186,9 +186,9 @@ def _homepage(html: bytes, *, with_monaco: bool) -> bytes:
             "description": "Edit HoldFast programs, evaluate expressions and inspect Gallina output in the browser.",
         },
     })
-    hints = _MONACO_HINTS if with_monaco else b""
-    app = _HOME_APP + (b"data-monaco " if with_monaco else b"")
-    return html.replace(_HOME_APP, structured_data.encode("utf-8") + b"\n    " + hints + app, 1)
+    preload_links = _MONACO_PRELOAD_LINKS if with_monaco else b""
+    app_script_prefix = _APP_SCRIPT_PREFIX + (b"data-monaco " if with_monaco else b"")
+    return html.replace(_APP_SCRIPT_PREFIX, structured_data.encode("utf-8") + b"\n    " + preload_links + app_script_prefix, 1)
 
 
 def _json_ld(data: dict[str, object]) -> str:
@@ -220,7 +220,7 @@ def _inline_text(token: Token) -> str:
 
 
 def _paragraph_at(tokens: list[Token], index: int) -> Token | None:
-    if index + 2 < len(tokens) and [t.type for t in tokens[index:index + 3]] == [
+    if index + 2 < len(tokens) and [token.type for token in tokens[index:index + 3]] == [
             "paragraph_open", "inline", "paragraph_close"]:
         return tokens[index + 1]
     return None
@@ -289,26 +289,26 @@ class _MarkdownArticleBuilder:
         self.renderer = cast("RendererHTML", self.markdown.renderer)
 
     def _rewrite_links(self, source: str, tokens: list[Token]) -> None:
-        attributes = {"link_open": "href", "image": "src"}
+        url_attributes = {"link_open": "href", "image": "src"}
         for token in tokens:
-            attribute = attributes.get(token.type)
+            attribute = url_attributes.get(token.type)
             if attribute is not None and isinstance(target := token.attrGet(attribute), str) and target:
                 token.attrSet(attribute, self.paths.rewrite_url(source, target))
             if token.children is not None:
                 self._rewrite_links(source, token.children)
 
-    def _render(self, tokens: list[Token]) -> str:
+    def _render_blocks(self, tokens: list[Token]) -> str:
         return self.renderer.render(tokens, self.markdown.options, {})
 
-    def _inline(self, token: Token) -> str:
+    def _render_inline(self, token: Token) -> str:
         return self.renderer.renderInline(token.children or [], self.markdown.options, {})
 
-    def _guide_actions(self, token: Token) -> str:
+    def _render_guide_actions(self, token: Token) -> str:
         children = token.children or []
-        first = next((child for child in children if child.type == "link_open"), None)
-        if first is None:
-            return self._render([Token("paragraph_open", "p", 1), token, Token("paragraph_close", "p", -1)])
-        first.attrSet("class", "topic-action")
+        first_link = next((child for child in children if child.type == "link_open"), None)
+        if first_link is None:
+            return self._render_blocks([Token("paragraph_open", "p", 1), token, Token("paragraph_close", "p", -1)])
+        first_link.attrSet("class", "topic-action")
         actions = [child for child in children if child.type != "text" or child.content.strip() != "·"]
         return f'<div class="topic-actions">{self.renderer.renderInline(actions, self.markdown.options, {})}</div>'
 
@@ -317,45 +317,48 @@ class _MarkdownArticleBuilder:
         tokens = self.markdown.parse(markdown)
         add_heading_ids(tokens)
         self._rewrite_links(source, tokens)
-        start = next((index for index, token in enumerate(tokens)
-                      if token.type == "heading_open" and token.tag == "h1" and token.level == 0), None)
-        if start is None:
+        heading_index = next(
+            (index for index, token in enumerate(tokens)
+             if token.type == "heading_open" and token.tag == "h1" and token.level == 0), None
+        )
+        if heading_index is None:
             raise ValueError(f"{source}: a published document needs a level-one title")
-        heading = tokens[start + 1]
+        heading = tokens[heading_index + 1]
         title = _inline_text(heading).strip()
-        anchor = escape(str(tokens[start].attrGet("id")))
-        metadata = dict(_METADATA.findall("\n".join(token.content for token in tokens[:start]
-                                                    if token.type == "html_block")))
-        end = start + 3
-        lead = ""
+        anchor = escape(str(tokens[heading_index].attrGet("id")))
+        metadata = dict(_METADATA.findall("\n".join(
+            token.content for token in tokens[:heading_index] if token.type == "html_block"
+        )))
+        body_start = heading_index + 3
+        lead_html = ""
         summary = title
-        if intro := _paragraph_at(tokens, end):
-            lead = f'<p class="topic-lead">{self._inline(intro)}</p>'
+        if intro := _paragraph_at(tokens, body_start):
+            lead_html = f'<p class="topic-lead">{self._render_inline(intro)}</p>'
             summary = _inline_text(intro)
-            end += 3
-        actions = ""
-        if route in _GUIDES and (action := _paragraph_at(tokens, end)):
-            actions = self._guide_actions(action)
-            end += 3
-        body = tokens[:start] + tokens[end:]
-        headline = self._inline(heading)
+            body_start += 3
+        actions_html = ""
+        if route in _GUIDES and (action := _paragraph_at(tokens, body_start)):
+            actions_html = self._render_guide_actions(action)
+            body_start += 3
+        body_tokens = tokens[:heading_index] + tokens[body_start:]
+        heading_html = self._render_inline(heading)
         if route in _GUIDES:
-            accent = escape(_GUIDES[route].capitalize())
-            if headline.startswith(accent):
-                headline = f'<span class="title-accent">{accent}</span>' + headline.removeprefix(accent)
+            guide_label = escape(_GUIDES[route].capitalize())
+            if heading_html.startswith(guide_label):
+                heading_html = f'<span class="title-accent">{guide_label}</span>' + heading_html.removeprefix(guide_label)
         description = metadata.get("description", shorten(summary, width=160, placeholder="…"))
         search_title = metadata.get("seo-title", title)
         if _SITE_NAME.casefold() not in search_title.casefold():
             search_title += f" | {_SITE_NAME}"
-        kind = "TechArticle"
+        schema_type = "TechArticle"
         if source.endswith("/README.md"):
-            kind = "CollectionPage"
+            schema_type = "CollectionPage"
         elif route == "plan/":
-            kind = "WebPage"
+            schema_type = "WebPage"
         return _page_html(
-            route=route, title=search_title, heading=title, description=description, kind=kind,
-            intro=f'<h1 id="{anchor}">{headline}</h1>{lead}{actions}',
-            toc=_table_of_contents(_section_headings(body)), content=self._render(body),
+            route=route, title=search_title, heading=title, description=description, schema_type=schema_type,
+            intro_html=f'<h1 id="{anchor}">{heading_html}</h1>{lead_html}{actions_html}',
+            toc_html=_table_of_contents(_section_headings(body_tokens)), content_html=self._render_blocks(body_tokens),
             source_url=self.paths.repository_source_url(source),
         )
 
@@ -375,45 +378,45 @@ def _breadcrumbs(route: str, heading: str) -> tuple[str, dict[str, object]]:
     if route.startswith("extensions/") and route != "extensions/":
         trail.append(("extensions/", "Extension designs"))
     trail.append((route, heading))
-    entries = []
-    items = []
+    schema_items = []
+    list_items = []
     for position, (path, label) in enumerate(trail, 1):
-        entries.append({"@type": "ListItem", "position": position, "name": label, "item": SITE_URL + quote(path)})
+        schema_items.append({"@type": "ListItem", "position": position, "name": label, "item": SITE_URL + quote(path)})
         if path == route:
-            items.append(f'<li aria-current="page">{escape(label)}</li>')
+            list_items.append(f'<li aria-current="page">{escape(label)}</li>')
         else:
-            items.append(f'<li><a href="{escape(relative_route(route, path))}">{escape(label)}</a></li>')
-    nav = '<nav class="breadcrumbs" aria-label="Breadcrumb"><ol>' + "".join(items) + "</ol></nav>"
-    return nav, {"@type": "BreadcrumbList", "itemListElement": entries}
+            list_items.append(f'<li><a href="{escape(relative_route(route, path))}">{escape(label)}</a></li>')
+    breadcrumb_html = '<nav class="breadcrumbs" aria-label="Breadcrumb"><ol>' + "".join(list_items) + "</ol></nav>"
+    return breadcrumb_html, {"@type": "BreadcrumbList", "itemListElement": schema_items}
 
 
-def _page_html(*, route: str, title: str, heading: str, description: str, kind: str, intro: str, toc: str,
-               content: str, source_url: str) -> str:
+def _page_html(*, route: str, title: str, heading: str, description: str, schema_type: str, intro_html: str, toc_html: str,
+               content_html: str, source_url: str) -> str:
     url = SITE_URL + quote(route)
-    breadcrumbs, trail = _breadcrumbs(route, heading)
+    breadcrumb_html, breadcrumb_schema = _breadcrumbs(route, heading)
     schema: dict[str, object] = {
-        "@type": kind, "url": url, "description": description, "inLanguage": "en",
+        "@type": schema_type, "url": url, "description": description, "inLanguage": "en",
         "isPartOf": {"@id": _SITE_ID}, "about": _LANGUAGE,
     }
-    if kind == "TechArticle":
+    if schema_type == "TechArticle":
         schema["headline"] = heading
-        schema["mainEntityOfPage"] = {"@type": "WebPage", "@id": url, "breadcrumb": trail}
+        schema["mainEntityOfPage"] = {"@type": "WebPage", "@id": url, "breadcrumb": breadcrumb_schema}
     else:
         schema["name"] = heading
-        schema["breadcrumb"] = trail
+        schema["breadcrumb"] = breadcrumb_schema
     structured_data = _json_ld(schema)
-    social_type = "article" if kind == "TechArticle" else "website"
+    open_graph_type = "article" if schema_type == "TechArticle" else "website"
     title, description = escape(title), escape(description)
-    canonical = escape(url)
-    home = escape(relative_route(route, ""))
-    icon = escape(relative_route(route, "holdfast-icon.svg"))
-    topic_style = escape(relative_route(route, "topic.css"))
-    llms = escape(relative_route(route, LLMS_INDEX))
-    nav = []
-    for path, label in _NAV.items():
-        current = ' aria-current="page"' if path == route else ""
-        nav.append(f'<a class="nav-item" href="{escape(relative_route(route, path))}"{current}>{label}</a>')
-    navigation = "\n                ".join(nav)
+    canonical_url = escape(url)
+    home_url = escape(relative_route(route, ""))
+    icon_url = escape(relative_route(route, "holdfast-icon.svg"))
+    stylesheet_url = escape(relative_route(route, "topic.css"))
+    llms_url = escape(relative_route(route, LLMS_INDEX))
+    nav_links = []
+    for path, label in _NAVIGATION_LINKS.items():
+        current_attribute = ' aria-current="page"' if path == route else ""
+        nav_links.append(f'<a class="nav-item" href="{escape(relative_route(route, path))}"{current_attribute}>{label}</a>')
+    navigation_html = "\n                ".join(nav_links)
     return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -424,42 +427,42 @@ def _page_html(*, route: str, title: str, heading: str, description: str, kind: 
     <title>{title}</title>
     <meta name="description" content="{description}">
     <meta name="robots" content="max-image-preview:large">
-    <link rel="canonical" href="{canonical}">
-    <link rel="describedby" href="{llms}">
+    <link rel="canonical" href="{canonical_url}">
+    <link rel="describedby" href="{llms_url}">
     <link rel="alternate" type="text/markdown" href="index.md">
-    <meta property="og:type" content="{social_type}">
+    <meta property="og:type" content="{open_graph_type}">
     <meta property="og:site_name" content="{_SITE_NAME}">
     <meta property="og:title" content="{title}">
     <meta property="og:description" content="{description}">
-    <meta property="og:url" content="{canonical}">
-    <meta property="og:image" content="{SITE_URL}{_PREVIEW}">
+    <meta property="og:url" content="{canonical_url}">
+    <meta property="og:image" content="{SITE_URL}{_PREVIEW_IMAGE}">
     <meta property="og:image:type" content="image/png">
     <meta property="og:image:width" content="1200">
     <meta property="og:image:height" content="630">
     <meta property="og:image:alt" content="HoldFast Playground. Systems programming and formal proofs.">
     <meta name="twitter:card" content="summary_large_image">
-    <link rel="icon" type="image/svg+xml" href="{icon}">
-    <link rel="stylesheet" href="{topic_style}">
+    <link rel="icon" type="image/svg+xml" href="{icon_url}">
+    <link rel="stylesheet" href="{stylesheet_url}">
     {structured_data}
 </head>
 <body class="topic-page">
     <header class="topic-header">
         <div class="topic-header-inner">
-            <a class="brand" href="{home}" aria-label="HoldFast Playground home">
-                <img class="brand-mark" src="{icon}" width="36" height="36" alt="">
+            <a class="brand" href="{home_url}" aria-label="HoldFast Playground home">
+                <img class="brand-mark" src="{icon_url}" width="36" height="36" alt="">
                 <span class="brand-wordmark">HoldFast<span class="brand-pill">Playground</span></span>
             </a>
             <nav class="topic-nav" aria-label="Documentation">
-                {navigation}
+                {navigation_html}
             </nav>
         </div>
     </header>
     <main class="topic-main">
         <article>
-            <header class="topic-intro">{breadcrumbs}{intro}</header>
+            <header class="topic-intro">{breadcrumb_html}{intro_html}</header>
             <div class="topic-content">
-{toc}
-{content}
+{toc_html}
+{content_html}
             </div>
             <footer class="topic-source">
                 <a href="index.md">Read Markdown</a> · <a href="{escape(source_url)}">View source on GitHub</a>

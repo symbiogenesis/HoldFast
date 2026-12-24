@@ -1159,11 +1159,11 @@ class PureParser {
       if (!this.match("symbol", ")")) {
         while (true) {
           const isConstParam = Boolean(this.match("word", "const"));
-          const pType = this.parseType("parameter type");
-          const pName = this.parseName("parameter name");
-          parameters.push([pName, pType]);
+          const parameterType = this.parseType("parameter type");
+          const parameterName = this.parseName("parameter name");
+          parameters.push([parameterName, parameterType]);
           if (isConstParam) {
-            constParameters.add(pName.text);
+            constParameters.add(parameterName.text);
           }
           if (this.match("symbol", ")")) break;
           this.expect("symbol", ",");
@@ -1300,10 +1300,10 @@ class PureParser {
       const openCond = this.expect("symbol", "(");
       const condition = this.parseExpression();
       this.expect("symbol", ")");
-      const yes = this.parseBlock(depth + 1);
+      const thenBranch = this.parseBlock(depth + 1);
       this.expect("word", "else");
-      const no = this.parseBlock(depth + 1);
-      terminal = { kind: "conditional", condition, yes, no, site: openCond.site };
+      const elseBranch = this.parseBlock(depth + 1);
+      terminal = { kind: "conditional", condition, thenBranch, elseBranch, site: openCond.site };
     } else {
       this.unsupported();
       throw new HoldFastError(
@@ -1516,7 +1516,7 @@ function pureComparisonPremises(op, left, right) {
 }
 
 function pureProofTerm(rendered, decided) {
-  return decided?.natural == null ? rendered : gallinaStaticValue(decided.natural);
+  return decided?.knownNat == null ? rendered : gallinaStaticValue(decided.knownNat);
 }
 
 function pureKnownComparison(op, left, right) {
@@ -1580,41 +1580,41 @@ function checkPureSaturatingSub(item) {
   }
 }
 
-function checkPureCallArguments(item, sig, facts) {
+function checkPureCallArguments(call, signature, facts) {
   let seenNamed = false;
-  for (let i = 0; i < item.children.length; i += 1) {
-    const label = item.labels[i];
+  for (let i = 0; i < call.children.length; i += 1) {
+    const label = call.labels[i];
     if (label === null || label === undefined) {
       if (seenNamed) {
         throw new HoldFastError(
           "type",
-          item.children[i].site.line,
-          item.children[i].site.column,
-          `positional argument in call to '${item.value}' cannot follow a named argument`
+          call.children[i].site.line,
+          call.children[i].site.column,
+          `positional argument in call to '${call.value}' cannot follow a named argument`
         );
       }
       continue;
     }
     seenNamed = true;
-    if (i < sig.parameterNames.length && label.text === sig.parameterNames[i]) {
-      if (facts && sig.parameterIds[i] !== undefined) {
-        facts.reference(sig.parameterIds[i], label.site);
+    if (i < signature.parameterNames.length && label.text === signature.parameterNames[i]) {
+      if (facts && signature.parameterIds[i] !== undefined) {
+        facts.reference(signature.parameterIds[i], label.site);
       }
       continue;
     }
-    if (sig.parameterNames.includes(label.text)) {
+    if (signature.parameterNames.includes(label.text)) {
       throw new HoldFastError(
         "type",
         label.site.line,
         label.site.column,
-        `named argument '${label.text}:' in call to '${item.value}' must appear in parameter order`
+        `named argument '${label.text}:' in call to '${call.value}' must appear in parameter order`
       );
     }
     throw new HoldFastError(
       "type",
       label.site.line,
       label.site.column,
-      `unknown argument label '${label.text}' in call to '${item.value}'`
+      `unknown argument label '${label.text}' in call to '${call.value}'`
     );
   }
 }
@@ -1630,8 +1630,8 @@ class PureFacts {
   declare(name, kind, detail, { inferred = null } = {}) {
     const id = this.symbols.length;
     const siteKey = `${name.site.line}:${name.site.column}`;
-    const pubSite = this.declarationSites.get(siteKey);
-    const documentation = pubSite ? extractPureDocumentation(this.lines, pubSite) : null;
+    const declarationSite = this.declarationSites.get(siteKey);
+    const documentation = declarationSite ? extractPureDocumentation(this.lines, declarationSite) : null;
     this.symbols.push({
       name: name.text,
       kind,
@@ -1655,19 +1655,19 @@ class PureFacts {
   }
 
   result() {
-    const indexed = this.symbols.map((sym, idx) => ({ idx, sym }));
-    indexed.sort((a, b) => a.sym.line - b.sym.line || a.sym.column - b.sym.column);
-    const remap = new Map();
-    const orderedSymbols = indexed.map((entry, newIdx) => {
-      remap.set(entry.idx, newIdx);
-      return entry.sym;
+    const indexedSymbols = this.symbols.map((symbol, oldId) => ({ oldId, symbol }));
+    indexedSymbols.sort((a, b) => a.symbol.line - b.symbol.line || a.symbol.column - b.symbol.column);
+    const newSymbolIds = new Map();
+    const orderedSymbols = indexedSymbols.map((entry, newId) => {
+      newSymbolIds.set(entry.oldId, newId);
+      return entry.symbol;
     });
     const orderedOccurrences = this.occurrences
-      .map((occ) => ({
-        symbol: remap.get(occ.symbol),
-        line: occ.line,
-        column: occ.column,
-        declaration: occ.declaration,
+      .map((occurrence) => ({
+        symbol: newSymbolIds.get(occurrence.symbol),
+        line: occurrence.line,
+        column: occurrence.column,
+        declaration: occurrence.declaration,
       }))
       .sort((a, b) => a.line - b.line || a.column - b.column);
     return { status: "ok", symbols: orderedSymbols, occurrences: orderedOccurrences };
@@ -1682,10 +1682,10 @@ function boundedNatural(value, site) {
 }
 
 class PureStaticEvaluator {
-  constructor(constants, functions, constFunctions, facts = null) {
+  constructor(constants, signatures, functionDeclarations, facts = null) {
     this.constants = new Map(constants);
-    this.functions = functions;
-    this.constFunctions = constFunctions;
+    this.signatures = signatures;
+    this.functionDeclarations = functionDeclarations;
     this.facts = facts;
     this.steps = 0;
     this.freshArgument = 0;
@@ -1705,11 +1705,11 @@ class PureStaticEvaluator {
     }
   }
 
-  record(facts) {
-    return facts ? this.facts : null;
+  referenceCollector(recordReferences) {
+    return recordReferences ? this.facts : null;
   }
 
-  guardNatural(item, env, runtimeNames) {
+  tryEvaluateGuardOperand(item, env, runtimeNames) {
     if (this.guardEvaluationExhausted || exprDependsOnSymbolic(item, env)) return null;
     const steps = this.steps;
     try {
@@ -1725,8 +1725,8 @@ class PureStaticEvaluator {
     }
   }
 
-  evaluateConstant(declaration, facts = true) {
-    const value = this.evalExpr(declaration.value, new Map(), new Set(), facts);
+  evaluateConstant(declaration, recordReferences = true) {
+    const value = this.evalExpr(declaration.value, new Map(), new Set(), recordReferences);
     const actual = typeof value === "boolean" ? "bool" : "Nat";
     if (actual !== declaration.valueType) {
       throw new HoldFastError(
@@ -1752,9 +1752,9 @@ class PureStaticEvaluator {
     return value;
   }
 
-  evalBlock(block, env, runtimeNames, facts) {
+  evalBlock(block, env, runtimeNames, recordReferences) {
     const localEnv = new Map(env);
-    const localRuntime = new Set(runtimeNames);
+    const localRuntimeNames = new Set(runtimeNames);
     for (const stmt of block.bindings) {
       if (stmt.kind === "reassignment") {
         throw new HoldFastError(
@@ -1764,8 +1764,8 @@ class PureStaticEvaluator {
           "reassignment is not supported in compile-time functions"
         );
       }
-      const val = this.evalExpr(stmt.value, localEnv, localRuntime, facts);
-      const actual = typeof val === "boolean" ? "bool" : "Nat";
+      const value = this.evalExpr(stmt.value, localEnv, localRuntimeNames, recordReferences);
+      const actual = typeof value === "boolean" ? "bool" : "Nat";
       const expected = stmt.kind === "constant" ? stmt.valueType : stmt.annotation;
       if (expected !== null && expected !== undefined && actual !== expected) {
         const role = stmt.kind === "constant" ? "constant" : "local";
@@ -1776,14 +1776,14 @@ class PureStaticEvaluator {
           `${role} '${stmt.name.text}' has type ${expected}, got ${actual}`
         );
       }
-      localRuntime.delete(stmt.name.text);
-      localEnv.set(stmt.name.text, [actual, val, -1]);
+      localRuntimeNames.delete(stmt.name.text);
+      localEnv.set(stmt.name.text, [actual, value, -1]);
     }
     if (block.terminal.kind === "return") {
-      return this.evalExpr(block.terminal.value, localEnv, localRuntime, facts);
+      return this.evalExpr(block.terminal.value, localEnv, localRuntimeNames, recordReferences);
     }
-    const cond = this.evalExpr(block.terminal.condition, localEnv, localRuntime, facts);
-    if (typeof cond !== "boolean") {
+    const condition = this.evalExpr(block.terminal.condition, localEnv, localRuntimeNames, recordReferences);
+    if (typeof condition !== "boolean") {
       throw new HoldFastError(
         "type",
         block.terminal.site.line,
@@ -1791,13 +1791,15 @@ class PureStaticEvaluator {
         "if condition must have type bool"
       );
     }
-    this.guards?.push([block.terminal.condition, cond]);
-    const result = this.evalBlock(cond ? block.terminal.yes : block.terminal.no, localEnv, localRuntime, facts);
+    this.guards?.push([block.terminal.condition, condition]);
+    const result = this.evalBlock(
+      condition ? block.terminal.thenBranch : block.terminal.elseBranch, localEnv, localRuntimeNames, recordReferences
+    );
     this.guards?.pop();
     return result;
   }
 
-  evalExpr(item, env, runtimeNames, facts) {
+  evalExpr(item, env, runtimeNames, recordReferences) {
     this.step(item.site);
     if (item.kind === "nat") {
       const value = BigInt(String(item.value).replace(/_/g, ""));
@@ -1807,15 +1809,16 @@ class PureStaticEvaluator {
       return Boolean(item.value);
     }
     if (item.kind === "group") {
-      return this.evalExpr(item.children[0], env, runtimeNames, facts);
+      return this.evalExpr(item.children[0], env, runtimeNames, recordReferences);
     }
     if (item.kind === "name") {
       const name = String(item.value);
       const local = env.get(name);
       if (local !== undefined) {
-        const rec = this.record(facts);
-        if (rec && local[2] >= 0) rec.reference(local[2], item.site);
-        return local[1];
+        const facts = this.referenceCollector(recordReferences);
+        const [, value, symbolId] = local;
+        if (facts && symbolId >= 0) facts.reference(symbolId, item.site);
+        return value;
       }
       if (runtimeNames.has(name)) {
         throw new HoldFastError(
@@ -1827,14 +1830,15 @@ class PureStaticEvaluator {
       }
       const constant = this.constants.get(name);
       if (constant !== undefined) {
-        const rec = this.record(facts);
-        if (rec && constant[2] >= 0) rec.reference(constant[2], item.site);
-        return constant[1];
+        const facts = this.referenceCollector(recordReferences);
+        const [, value, symbolId] = constant;
+        if (facts && symbolId >= 0) facts.reference(symbolId, item.site);
+        return value;
       }
       throw new HoldFastError("name", item.site.line, item.site.column, `unknown variable '${name}'`, name);
     }
     if (item.kind === "unary") {
-      const operand = this.evalExpr(item.children[0], env, runtimeNames, facts);
+      const operand = this.evalExpr(item.children[0], env, runtimeNames, recordReferences);
       if (typeof operand !== "boolean") {
         throw new HoldFastError(
           "type",
@@ -1847,8 +1851,8 @@ class PureStaticEvaluator {
     }
     if (item.kind === "call" && item.value === PURE_SATURATING_SUB) {
       checkPureSaturatingSub(item);
-      const left = this.evalExpr(item.children[0], env, runtimeNames, facts);
-      const right = this.evalExpr(item.children[1], env, runtimeNames, facts);
+      const left = this.evalExpr(item.children[0], env, runtimeNames, recordReferences);
+      const right = this.evalExpr(item.children[1], env, runtimeNames, recordReferences);
       if (typeof left !== "bigint" || typeof right !== "bigint") {
         throw new HoldFastError("type", item.site.line, item.site.column, `'${item.value}' requires Nat operands`);
       }
@@ -1856,9 +1860,9 @@ class PureStaticEvaluator {
     }
     if (item.kind === "call") {
       const callee = String(item.value);
-      const sig = this.functions.get(callee);
-      const fnDecl = this.constFunctions.get(callee);
-      if (!sig || !fnDecl) {
+      const signature = this.signatures.get(callee);
+      const declaration = this.functionDeclarations.get(callee);
+      if (!signature || !declaration) {
         throw new HoldFastError(
           "name",
           item.site.line,
@@ -1867,46 +1871,46 @@ class PureStaticEvaluator {
           callee
         );
       }
-      const rec = this.record(facts);
-      if (rec && sig.symbol >= 0) rec.reference(sig.symbol, item.site);
-      if (item.children.length !== sig.parameters.length) {
+      const facts = this.referenceCollector(recordReferences);
+      if (facts && signature.symbol >= 0) facts.reference(signature.symbol, item.site);
+      if (item.children.length !== signature.parameterTypes.length) {
         throw new HoldFastError(
           "type",
           item.site.line,
           item.site.column,
-          `function '${callee}' expects ${sig.parameters.length} argument(s), got ${item.children.length}`
+          `function '${callee}' expects ${signature.parameterTypes.length} argument(s), got ${item.children.length}`
         );
       }
-      checkPureCallArguments(item, sig, rec);
+      checkPureCallArguments(item, signature, facts);
       const callEnv = new Map();
-      for (let i = 0; i < fnDecl.parameters.length; i += 1) {
-        const [pName, pType] = fnDecl.parameters[i];
-        const argVal = this.evalExpr(item.children[i], env, runtimeNames, facts);
-        const actual = typeof argVal === "boolean" ? "bool" : "Nat";
-        if (actual !== pType) {
+      for (let i = 0; i < declaration.parameters.length; i += 1) {
+        const [parameterName, parameterType] = declaration.parameters[i];
+        const argumentValue = this.evalExpr(item.children[i], env, runtimeNames, recordReferences);
+        const actual = typeof argumentValue === "boolean" ? "bool" : "Nat";
+        if (actual !== parameterType) {
           throw new HoldFastError(
             "type",
             item.children[i].site.line,
             item.children[i].site.column,
-            `argument ${i + 1} of '${callee}' expects ${pType}, got ${actual}`
+            `argument ${i + 1} of '${callee}' expects ${parameterType}, got ${actual}`
           );
         }
-        callEnv.set(pName.text, [pType, argVal, -1]);
+        callEnv.set(parameterName.text, [parameterType, argumentValue, -1]);
       }
-      const result = this.evalBlock(fnDecl.body, callEnv, new Set(), false);
+      const result = this.evalBlock(declaration.body, callEnv, new Set(), false);
       const actual = typeof result === "boolean" ? "bool" : "Nat";
-      if (actual !== fnDecl.result) {
+      if (actual !== declaration.result) {
         throw new HoldFastError(
           "type",
           item.site.line,
           item.site.column,
-          `return value of '${callee}' has type ${actual}, expected ${fnDecl.result}`
+          `return value of '${callee}' has type ${actual}, expected ${declaration.result}`
         );
       }
       return result;
     }
     const op = String(item.value);
-    const left = this.evalExpr(item.children[0], env, runtimeNames, facts);
+    const left = this.evalExpr(item.children[0], env, runtimeNames, recordReferences);
     if (op === "&&" || op === "||") {
       if (typeof left !== "boolean") {
         throw new HoldFastError(
@@ -1920,7 +1924,7 @@ class PureStaticEvaluator {
         return left;
       }
       this.guards?.push([item.children[0], left]);
-      const right = this.evalExpr(item.children[1], env, runtimeNames, facts);
+      const right = this.evalExpr(item.children[1], env, runtimeNames, recordReferences);
       this.guards?.pop();
       if (typeof right !== "boolean") {
         throw new HoldFastError(
@@ -1932,7 +1936,7 @@ class PureStaticEvaluator {
       }
       return right;
     }
-    const right = this.evalExpr(item.children[1], env, runtimeNames, facts);
+    const right = this.evalExpr(item.children[1], env, runtimeNames, recordReferences);
     if (op === "==" || op === "!=") {
       if (typeof left !== typeof right) {
         throw new HoldFastError(
@@ -1974,62 +1978,69 @@ function pureExpressionText(item) {
   return String(item.value);
 }
 
-function pureTrialNaturals(body, constants) {
-  const points = new Set([0n, 1n]);
+function collectCandidateNaturals(body, constants) {
+  const candidates = new Set([0n, 1n]);
   const pending = [body];
   for (let count = 0; count < 128 && pending.length; count++) {
     const node = pending.pop();
     if (node.kind === "nat" || node.kind === "name") {
-      const n = node.kind === "nat" ? BigInt(node.value.replace(/_/g, "")) : constants.get(node.value)?.[1];
-      if (typeof n === "bigint") {
-        points.add(n);
-        if (n > 0n) points.add(n - 1n);
-        if (n < MAX_NAT_VALUE) points.add(n + 1n);
+      const value = node.kind === "nat" ? BigInt(node.value.replace(/_/g, "")) : constants.get(node.value)?.[1];
+      if (typeof value === "bigint") {
+        candidates.add(value);
+        if (value > 0n) candidates.add(value - 1n);
+        if (value < MAX_NAT_VALUE) candidates.add(value + 1n);
       }
     } else if (node.terminal) {
-      const { value, condition, yes, no } = node.terminal;
-      pending.push(...node.bindings.map(binding => binding.value), ...(condition ? [no, yes, condition] : [value]));
+      const { value, condition, thenBranch, elseBranch } = node.terminal;
+      pending.push(
+        ...node.bindings.map(binding => binding.value),
+        ...(condition ? [elseBranch, thenBranch, condition] : [value])
+      );
     } else {
       pending.push(...node.children);
     }
   }
-  return [...points];
+  return [...candidates];
 }
 
-function replayPureFailure(item, evaluator, failure) {
-  if (!failure.operation || item.parameters.length > 8) return;
+function addPureCounterexample(declaration, evaluator, failure) {
+  if (!failure.operation || declaration.parameters.length > 8) return;
   // Only previously checked callees participate. One fresh step budget covers every trial.
-  const earlier = new Map();
-  for (const [name, signature] of evaluator.functions) {
-    if (signature.capturedConstants) earlier.set(name, signature.decl);
+  const checkedFunctions = new Map();
+  for (const [name, signature] of evaluator.signatures) {
+    if (signature.capturedConstants) checkedFunctions.set(name, signature.declaration);
   }
-  const probe = new PureStaticEvaluator(evaluator.constants, evaluator.functions, earlier);
-  const naturals = pureTrialNaturals(item.body, evaluator.constants);
-  const domains = item.parameters.map(([, type]) => type === "Nat" ? naturals : [false, true]);
-  const attempts = Math.min(128, domains.reduce((product, domain) => product * domain.length, 1));
-  for (let trial = 0; trial < attempts; trial++) {
+  const probe = new PureStaticEvaluator(evaluator.constants, evaluator.signatures, checkedFunctions);
+  const candidateNaturals = collectCandidateNaturals(declaration.body, evaluator.constants);
+  const parameterDomains = declaration.parameters.map(([, type]) => type === "Nat" ? candidateNaturals : [false, true]);
+  const trialCount = Math.min(128, parameterDomains.reduce((product, domain) => product * domain.length, 1));
+  for (let trial = 0; trial < trialCount; trial++) {
     const args = new Map();
-    let choice = trial;
-    item.parameters.forEach(([name, type], index) => {
-      const domain = domains[index];
-      args.set(name.text, [type, domain[choice % domain.length], -1]);
-      choice = Math.floor(choice / domain.length);
+    let combinationIndex = trial;
+    declaration.parameters.forEach(([name, type], index) => {
+      const domain = parameterDomains[index];
+      args.set(name.text, [type, domain[combinationIndex % domain.length], -1]);
+      combinationIndex = Math.floor(combinationIndex / domain.length);
     });
     probe.guards = [];
     try {
-      probe.evalBlock(item.body, args, new Set(), false);
+      probe.evalBlock(declaration.body, args, new Set(), false);
     } catch (error) {
       if (!(error instanceof HoldFastError) || error.kind === "limit") return;
       if (error.operation !== failure.operation || !error.operands) continue;
       const [left, right] = error.operands;
-      const [lhs, rhs] = error.operation.children.map(pureExpressionText);
-      const [operand, required] = error.operation.value === "-"
-        ? [`${lhs} >= ${rhs}`, `${left} >= ${right}`]
-        : [`${rhs} != 0`, `${right} != 0`];
+      const [leftText, rightText] = error.operation.children.map(pureExpressionText);
+      const [requiredCondition, evaluatedCondition] = error.operation.value === "-"
+        ? [`${leftText} >= ${rightText}`, `${left} >= ${right}`]
+        : [`${rightText} != 0`, `${right} != 0`];
       const values = [...args.values()].map(([, value]) => value);
       const guards = probe.guards.slice(-8).map(([guard, result]) => `${pureExpressionText(guard)} is ${result}`);
-      const lines = [`Counterexample ${item.name.text}(${values.join(", ")})`, ...guards,
-        `${operand} is false (${required})`, `${lhs} ${error.operation.value} ${rhs} has operands ${left} and ${right}`];
+      const lines = [
+        `Counterexample ${declaration.name.text}(${values.join(", ")})`,
+        ...guards,
+        `${requiredCondition} is false (${evaluatedCondition})`,
+        `${leftText} ${error.operation.value} ${rightText} has operands ${left} and ${right}`,
+      ];
       const message = lines.join("\n");
       if (message.length <= 4096) {
         failure.counterexample = message;
@@ -2040,20 +2051,20 @@ function replayPureFailure(item, evaluator, failure) {
   }
 }
 
-function inferPureExpression(item, env, constants, functions, evaluator, runtimeNames, facts, premises = []) {
+function inferPureExpression(item, env, constants, signatures, evaluator, runtimeNames, facts, premises = []) {
   if (item.kind === "nat") {
-    const natural = BigInt(String(item.value).replace(/_/g, ""));
-    return ["Nat", gallinaStaticValue(natural), { natural, minimum: natural }];
+    const knownNat = BigInt(String(item.value).replace(/_/g, ""));
+    return ["Nat", gallinaStaticValue(knownNat), { knownNat, natLowerBound: knownNat }];
   }
   if (item.kind === "bool") {
-    return ["bool", item.value ? GALLINA_TRUE : GALLINA_FALSE, { boolean: item.value }];
+    return ["bool", item.value ? GALLINA_TRUE : GALLINA_FALSE, { knownBool: item.value }];
   }
   if (item.kind === "group") {
     return inferPureExpression(
       item.children[0],
       env,
       constants,
-      functions,
+      signatures,
       evaluator,
       runtimeNames,
       facts,
@@ -2064,18 +2075,20 @@ function inferPureExpression(item, env, constants, functions, evaluator, runtime
     const name = String(item.value);
     const local = env.get(name);
     if (local !== undefined) {
-      if (facts && local[2] >= 0) facts.reference(local[2], item.site);
-      const natural = local[0] === "Nat" && typeof local[1] === "bigint" ? local[1] : null;
-      let decided = natural === null ? local[5] : { natural, minimum: natural };
-      if (local[0] === "bool" && typeof local[1] === "boolean") decided = { ...decided, boolean: local[1] };
-      return [local[0], local[4] || `v_${name}`, decided];
+      const [type, value, symbolId, , renderedName, bindingFacts] = local;
+      if (facts && symbolId >= 0) facts.reference(symbolId, item.site);
+      const knownNat = type === "Nat" && typeof value === "bigint" ? value : null;
+      let decided = knownNat === null ? bindingFacts : { knownNat, natLowerBound: knownNat };
+      if (type === "bool" && typeof value === "boolean") decided = { ...decided, knownBool: value };
+      return [type, renderedName || `v_${name}`, decided];
     }
     const constant = constants.get(name);
     if (constant !== undefined) {
-      if (facts && constant[2] >= 0) facts.reference(constant[2], item.site);
-      const decided = constant[0] === "Nat" ? { natural: constant[1], minimum: constant[1] }
-        : { boolean: constant[1] };
-      return [constant[0], `c_${name}`, decided];
+      const [type, value, symbolId] = constant;
+      if (facts && symbolId >= 0) facts.reference(symbolId, item.site);
+      const decided = type === "Nat" ? { knownNat: value, natLowerBound: value }
+        : { knownBool: value };
+      return [type, `c_${name}`, decided];
     }
     throw new HoldFastError("name", item.site.line, item.site.column, `unknown variable '${name}'`, name);
   }
@@ -2083,37 +2096,37 @@ function inferPureExpression(item, env, constants, functions, evaluator, runtime
     checkPureSaturatingSub(item);
   } else if (item.kind === "call") {
     const callee = String(item.value);
-    const sig = functions.get(callee);
-    if (!sig) {
+    const signature = signatures.get(callee);
+    if (!signature) {
       throw new HoldFastError("name", item.site.line, item.site.column, `unknown function '${callee}'`, callee);
     }
-    if (facts && sig.symbol >= 0) facts.reference(sig.symbol, item.site);
-    if (item.children.length !== sig.parameters.length) {
+    if (facts && signature.symbol >= 0) facts.reference(signature.symbol, item.site);
+    if (item.children.length !== signature.parameterTypes.length) {
       throw new HoldFastError(
         "type",
         item.site.line,
         item.site.column,
-        `function '${callee}' expects ${sig.parameters.length} argument(s), got ${item.children.length}`
+        `function '${callee}' expects ${signature.parameterTypes.length} argument(s), got ${item.children.length}`
       );
     }
-    checkPureCallArguments(item, sig, facts);
+    checkPureCallArguments(item, signature, facts);
     const staticEnv = new Map();
-    for (const [k, v] of env.entries()) {
-      if (v[1] !== null && v[1] !== undefined) {
-        staticEnv.set(k, [v[0], v[1], v[2]]);
+    for (const [name, [type, value, symbolId]] of env.entries()) {
+      if (value !== null && value !== undefined) {
+        staticEnv.set(name, [type, value, symbolId]);
       }
     }
     const renderedArgs = [];
     const closedStaticArgs = new Map();
-    let allConstClosed = sig.constIndices.size > 0;
+    let canSpecialize = signature.constParameterIndices.size > 0;
     for (let i = 0; i < item.children.length; i += 1) {
       const child = item.children[i];
-      const expected = sig.parameters[i];
+      const expected = signature.parameterTypes[i];
       const [actual, rendered] = inferPureExpression(
         child,
         env,
         constants,
-        functions,
+        signatures,
         evaluator,
         runtimeNames,
         facts,
@@ -2127,55 +2140,57 @@ function inferPureExpression(item, env, constants, functions, evaluator, runtime
           `argument ${i + 1} of '${callee}' expects ${expected}, got ${actual}`
         );
       }
-      if (sig.constIndices.has(i)) {
+      if (signature.constParameterIndices.has(i)) {
         requirePureStatic(child, runtimeNames);
         if (!exprDependsOnSymbolic(child, env)) {
-          const val = evaluator.evalExpr(child, staticEnv, runtimeNames, false);
-          closedStaticArgs.set(sig.parameterNames[i], val);
+          const argumentValue = evaluator.evalExpr(child, staticEnv, runtimeNames, false);
+          closedStaticArgs.set(signature.parameterNames[i], argumentValue);
         } else {
-          allConstClosed = false;
+          canSpecialize = false;
         }
       }
       renderedArgs.push(rendered);
     }
-    if (allConstClosed && sig.decl && sig.capturedConstants) {
-      const specEnv = new Map();
+    if (canSpecialize && signature.declaration && signature.capturedConstants) {
+      const specializedEnv = new Map();
       const argBindings = [];
-      for (let i = 0; i < sig.decl.parameters.length; i += 1) {
-        const [pName, pType] = sig.decl.parameters[i];
-        if (closedStaticArgs.has(pName.text)) {
-          const val = closedStaticArgs.get(pName.text);
-          specEnv.set(pName.text, [pType, val, -1, true, gallinaStaticValue(val)]);
+      for (let i = 0; i < signature.declaration.parameters.length; i += 1) {
+        const [parameterName, parameterType] = signature.declaration.parameters[i];
+        if (closedStaticArgs.has(parameterName.text)) {
+          const argumentValue = closedStaticArgs.get(parameterName.text);
+          specializedEnv.set(parameterName.text, [parameterType, argumentValue, -1, true, gallinaStaticValue(argumentValue)]);
         } else {
           const fresh = `holdfast_arg_${evaluator.freshArgument}`;
           evaluator.freshArgument += 1;
           argBindings.push([fresh, renderedArgs[i]]);
-          specEnv.set(pName.text, [pType, null, -1, false, fresh]);
+          specializedEnv.set(parameterName.text, [parameterType, null, -1, false, fresh]);
         }
       }
-      let specBody;
+      let specializedBody;
       evaluator.specializationDepth += 1;
       try {
-        specBody = checkPureBlock(sig.decl.body, specEnv, new Set(specEnv.keys()), sig.result,
-          sig.capturedConstants, functions, evaluator, null);
+        specializedBody = checkPureBlock(
+          signature.declaration.body, specializedEnv, new Set(specializedEnv.keys()), signature.result,
+          signature.capturedConstants, signatures, evaluator, null
+        );
       } finally {
         evaluator.specializationDepth -= 1;
       }
       for (let i = argBindings.length - 1; i >= 0; i -= 1) {
         const [fresh, argGallina] = argBindings[i];
-        specBody = `(let ${fresh} := ${argGallina} in ${specBody})`;
+        specializedBody = `(let ${fresh} := ${argGallina} in ${specializedBody})`;
       }
-      return [sig.result, specBody];
+      return [signature.result, specializedBody];
     }
     const target = `f_${callee}`;
-    return [sig.result, renderedArgs.length > 0 ? `(${target} ${renderedArgs.join(" ")})` : target];
+    return [signature.result, renderedArgs.length > 0 ? `(${target} ${renderedArgs.join(" ")})` : target];
   }
   if (item.kind === "unary") {
     const [operandType, rendered, operand] = inferPureExpression(
       item.children[0],
       env,
       constants,
-      functions,
+      signatures,
       evaluator,
       runtimeNames,
       facts,
@@ -2190,16 +2205,16 @@ function inferPureExpression(item, env, constants, functions, evaluator, runtime
       );
     }
     return ["bool", `(if ${rendered} then ${GALLINA_FALSE} else ${GALLINA_TRUE})`, {
-      boolean: operand?.boolean == null ? undefined : !operand.boolean,
+      knownBool: operand?.knownBool == null ? undefined : !operand.knownBool,
       whenTrue: operand?.whenFalse, whenFalse: operand?.whenTrue,
     }];
   }
   const op = String(item.value);
-  const [lt, lr, left] = inferPureExpression(
+  const [leftType, renderedLeft, left] = inferPureExpression(
     item.children[0],
     env,
     constants,
-    functions,
+    signatures,
     evaluator,
     runtimeNames,
     facts,
@@ -2208,20 +2223,20 @@ function inferPureExpression(item, env, constants, functions, evaluator, runtime
   let rightPremises = premises;
   if (op === "&&" && left?.whenTrue) rightPremises = [...premises, ...left.whenTrue];
   if (op === "||" && left?.whenFalse) rightPremises = [...premises, ...left.whenFalse];
-  const [rt, rr, right] = inferPureExpression(
+  const [rightType, renderedRight, right] = inferPureExpression(
     item.children[1],
     env,
     constants,
-    functions,
+    signatures,
     evaluator,
     runtimeNames,
     facts,
     rightPremises
   );
-  const a = pureProofTerm(lr, left);
-  const b = pureProofTerm(rr, right);
+  const leftTerm = pureProofTerm(renderedLeft, left);
+  const rightTerm = pureProofTerm(renderedRight, right);
   if (PURE_NAT_OPERATIONS.has(op)) {
-    if (lt !== "Nat" || rt !== "Nat") {
+    if (leftType !== "Nat" || rightType !== "Nat") {
       throw new HoldFastError(
         "type",
         item.site.line,
@@ -2229,45 +2244,49 @@ function inferPureExpression(item, env, constants, functions, evaluator, runtime
         `operator '${op}' requires Nat operands`
       );
     }
-    const compare = (relation, x, y) => premises.includes(purePremise(relation, x, y));
+    const hasPremise = (relation, x, y) => premises.includes(purePremise(relation, x, y));
     const closedValue = (child) => exprDependsOnSymbolic(child, env)
       ? null : evaluator.evalExpr(child, env, runtimeNames, false);
-    const minLeft = left?.minimum ?? 0n;
-    const minRight = right?.minimum ?? 0n;
-    if (op === "-" && !(a === b || (right?.natural != null && minLeft >= right.natural)
-        || compare("<=", b, a) || compare("<", b, a) || compare("==", a, b))) {
+    const leftLowerBound = left?.natLowerBound ?? 0n;
+    const rightLowerBound = right?.natLowerBound ?? 0n;
+    if (op === "-" && !(leftTerm === rightTerm || (right?.knownNat != null && leftLowerBound >= right.knownNat)
+        || hasPremise("<=", rightTerm, leftTerm) || hasPremise("<", rightTerm, leftTerm) || hasPremise("==", leftTerm, rightTerm))) {
       const bound = closedValue(item.children[1]);
-      if (bound === null || (minLeft < bound && (closedValue(item.children[0]) ?? -1n) < bound)) {
+      if (bound === null || (leftLowerBound < bound && (closedValue(item.children[0]) ?? -1n) < bound)) {
         throw pureArithmeticError(item);
       }
     }
     if (op === "/" || op === "%") {
       const zero = gallinaStaticValue(0n);
       const one = gallinaStaticValue(1n);
-      const proved = minRight > 0n || compare("<", zero, b) || compare("<=", one, b)
-        || compare("==", one, b) || compare("!=", zero, b);
-      if (!proved && (closedValue(item.children[1]) ?? 0n) === 0n) throw pureArithmeticError(item);
+      const divisorIsNonzero = rightLowerBound > 0n || hasPremise("<", zero, rightTerm) || hasPremise("<=", one, rightTerm)
+        || hasPremise("==", one, rightTerm) || hasPremise("!=", zero, rightTerm);
+      if (!divisorIsNonzero && (closedValue(item.children[1]) ?? 0n) === 0n) throw pureArithmeticError(item);
     }
-    let natural = left?.natural == null || right?.natural == null ? null
-      : natArithmeticResult(op, left.natural, right.natural);
-    if (natural > MAX_NAT_VALUE) natural = null;
-    let minimum = natural ?? 0n;
-    if (op === "+") minimum = minLeft + minRight;
-    if (op === "*") minimum = minLeft * minRight;
-    if (minimum > MAX_NAT_VALUE) minimum = MAX_NAT_VALUE;
-    return ["Nat", `(Corelib.Init.Nat.${PURE_NAT_OPERATIONS.get(op)} ${lr} ${rr})`, { natural, minimum }];
+    let knownNat = left?.knownNat == null || right?.knownNat == null ? null
+      : natArithmeticResult(op, left.knownNat, right.knownNat);
+    if (knownNat > MAX_NAT_VALUE) knownNat = null;
+    let natLowerBound = knownNat ?? 0n;
+    if (op === "+") natLowerBound = leftLowerBound + rightLowerBound;
+    if (op === "*") natLowerBound = leftLowerBound * rightLowerBound;
+    if (natLowerBound > MAX_NAT_VALUE) natLowerBound = MAX_NAT_VALUE;
+    return [
+      "Nat",
+      `(Corelib.Init.Nat.${PURE_NAT_OPERATIONS.get(op)} ${renderedLeft} ${renderedRight})`,
+      { knownNat, natLowerBound },
+    ];
   }
   const decideNaturalComparison = () => {
-    let first = left?.natural;
-    let second = right?.natural;
+    let leftValue = left?.knownNat;
+    let rightValue = right?.knownNat;
     if (evaluator.specializationDepth) {
-      first ??= evaluator.guardNatural(item.children[0], env, runtimeNames);
-      if (first != null) second ??= evaluator.guardNatural(item.children[1], env, runtimeNames);
+      leftValue ??= evaluator.tryEvaluateGuardOperand(item.children[0], env, runtimeNames);
+      if (leftValue != null) rightValue ??= evaluator.tryEvaluateGuardOperand(item.children[1], env, runtimeNames);
     }
-    return { ...pureComparisonPremises(op, a, b), boolean: pureKnownComparison(op, first, second) };
+    return { ...pureComparisonPremises(op, leftTerm, rightTerm), knownBool: pureKnownComparison(op, leftValue, rightValue) };
   };
   if (op === "<" || op === "<=" || op === ">" || op === ">=") {
-    if (lt !== "Nat" || rt !== "Nat") {
+    if (leftType !== "Nat" || rightType !== "Nat") {
       throw new HoldFastError(
         "type",
         item.site.line,
@@ -2276,17 +2295,17 @@ function inferPureExpression(item, env, constants, functions, evaluator, runtime
       );
     }
     const decided = decideNaturalComparison();
-    if (op === "<") return ["bool", `(Corelib.Init.Nat.ltb ${lr} ${rr})`, decided];
-    if (op === "<=") return ["bool", `(Corelib.Init.Nat.leb ${lr} ${rr})`, decided];
-    const cmpFn = op === ">" ? "ltb" : "leb";
+    if (op === "<") return ["bool", `(Corelib.Init.Nat.ltb ${renderedLeft} ${renderedRight})`, decided];
+    if (op === "<=") return ["bool", `(Corelib.Init.Nat.leb ${renderedLeft} ${renderedRight})`, decided];
+    const comparisonFunction = op === ">" ? "ltb" : "leb";
     return [
       "bool",
-      `(let holdfast_cmp_left := ${lr} in let holdfast_cmp_right := ${rr} in Corelib.Init.Nat.${cmpFn} holdfast_cmp_right holdfast_cmp_left)`,
+      `(let holdfast_cmp_left := ${renderedLeft} in let holdfast_cmp_right := ${renderedRight} in Corelib.Init.Nat.${comparisonFunction} holdfast_cmp_right holdfast_cmp_left)`,
       decided,
     ];
   }
   if (op === "==" || op === "!=") {
-    if (lt !== rt) {
+    if (leftType !== rightType) {
       throw new HoldFastError(
         "type",
         item.site.line,
@@ -2294,18 +2313,18 @@ function inferPureExpression(item, env, constants, functions, evaluator, runtime
         `operator '${op}' requires operands of the same type`
       );
     }
-    const eqExpr =
-      lt === "Nat"
-        ? `(Corelib.Init.Nat.eqb ${lr} ${rr})`
-        : `(let holdfast_eq_left := ${lr} in let holdfast_eq_right := ${rr} in if holdfast_eq_left then holdfast_eq_right else (if holdfast_eq_right then ${GALLINA_FALSE} else ${GALLINA_TRUE}))`;
+    const equalityTest =
+      leftType === "Nat"
+        ? `(Corelib.Init.Nat.eqb ${renderedLeft} ${renderedRight})`
+        : `(let holdfast_eq_left := ${renderedLeft} in let holdfast_eq_right := ${renderedRight} in if holdfast_eq_left then holdfast_eq_right else (if holdfast_eq_right then ${GALLINA_FALSE} else ${GALLINA_TRUE}))`;
     return [
       "bool",
-      op === "==" ? eqExpr : `(if ${eqExpr} then ${GALLINA_FALSE} else ${GALLINA_TRUE})`,
-      lt === "Nat" ? decideNaturalComparison()
-        : { boolean: pureKnownComparison(op, left?.boolean, right?.boolean) },
+      op === "==" ? equalityTest : `(if ${equalityTest} then ${GALLINA_FALSE} else ${GALLINA_TRUE})`,
+      leftType === "Nat" ? decideNaturalComparison()
+        : { knownBool: pureKnownComparison(op, left?.knownBool, right?.knownBool) },
     ];
   }
-  if (lt !== "bool" || rt !== "bool") {
+  if (leftType !== "bool" || rightType !== "bool") {
     throw new HoldFastError(
       "type",
       item.site.line,
@@ -2313,16 +2332,16 @@ function inferPureExpression(item, env, constants, functions, evaluator, runtime
       `operator '${op}' requires bool operands`
     );
   }
-  const truths = [left?.boolean, right?.boolean];
-  const boolean = op === "&&" ? (truths.includes(false) ? false : truths.every((value) => value === true) || undefined)
+  const truths = [left?.knownBool, right?.knownBool];
+  const knownBool = op === "&&" ? (truths.includes(false) ? false : truths.every((value) => value === true) || undefined)
     : (truths.includes(true) ? true : truths.every((value) => value === false) ? false : undefined);
   return [
     "bool",
     op === "&&"
-      ? `(if ${lr} then ${rr} else ${GALLINA_FALSE})`
-      : `(if ${lr} then ${GALLINA_TRUE} else ${rr})`,
-    op === "&&" ? { boolean, whenTrue: [...(left?.whenTrue ?? []), ...(right?.whenTrue ?? [])] }
-      : { boolean, whenFalse: [...(left?.whenFalse ?? []), ...(right?.whenFalse ?? [])] },
+      ? `(if ${renderedLeft} then ${renderedRight} else ${GALLINA_FALSE})`
+      : `(if ${renderedLeft} then ${GALLINA_TRUE} else ${renderedRight})`,
+    op === "&&" ? { knownBool, whenTrue: [...(left?.whenTrue ?? []), ...(right?.whenTrue ?? [])] }
+      : { knownBool, whenFalse: [...(left?.whenFalse ?? []), ...(right?.whenFalse ?? [])] },
   ];
 }
 
@@ -2332,7 +2351,7 @@ function checkPureBlock(
   immutable,
   expected,
   constants,
-  functions,
+  signatures,
   evaluator,
   facts,
   premises = []
@@ -2341,8 +2360,8 @@ function checkPureBlock(
   const localImmutable = new Set(immutable);
   const bindingPairs = [];
   const runtimeNames = new Set();
-  for (const [k, v] of localEnv.entries()) {
-    if ((v[1] === null || v[1] === undefined) && !v[3]) runtimeNames.add(k);
+  for (const [name, [, value, , isConst]] of localEnv.entries()) {
+    if ((value === null || value === undefined) && !isConst) runtimeNames.add(name);
   }
   for (const stmt of block.bindings) {
     if (stmt.kind === "reassignment") {
@@ -2366,15 +2385,15 @@ function checkPureBlock(
         `duplicate local binding '${stmt.name.text}'`);
     }
     const staticEnv = new Map();
-    for (const [k, v] of localEnv.entries()) {
-      if (v[1] !== null && v[1] !== undefined) staticEnv.set(k, [v[0], v[1], v[2]]);
+    for (const [name, [type, value, symbolId]] of localEnv.entries()) {
+      if (value !== null && value !== undefined) staticEnv.set(name, [type, value, symbolId]);
     }
     if (stmt.kind === "constant") {
       const [inferredType, renderedInit, decided] = inferPureExpression(
         stmt.value,
         localEnv,
         constants,
-        functions,
+        signatures,
         evaluator,
         runtimeNames,
         facts,
@@ -2394,11 +2413,11 @@ function checkPureBlock(
       const detail = dependsOnSymbolic
         ? `const ${stmt.valueType} ${stmt.name.text}`
         : `const ${stmt.valueType} ${stmt.name.text} = ${value}`;
-      const symId = facts ? facts.declare(stmt.name, "constant", detail) : -1;
+      const symbolId = facts ? facts.declare(stmt.name, "constant", detail) : -1;
       localEnv.set(stmt.name.text, [
         stmt.valueType,
         value,
-        symId,
+        symbolId,
         true,
         null,
         decided,
@@ -2409,67 +2428,67 @@ function checkPureBlock(
       bindingPairs.push([stmt.name.text, rhs]);
       continue;
     }
-    const [vt, rendered, decided] = inferPureExpression(
+    const [inferredType, rendered, decided] = inferPureExpression(
       stmt.value,
       localEnv,
       constants,
-      functions,
+      signatures,
       evaluator,
       runtimeNames,
       facts,
       premises
     );
-    if (stmt.annotation !== null && stmt.annotation !== undefined && vt !== stmt.annotation) {
+    if (stmt.annotation !== null && stmt.annotation !== undefined && inferredType !== stmt.annotation) {
       throw new HoldFastError(
         "type",
         stmt.site.line,
         stmt.site.column,
-        `local '${stmt.name.text}' has type ${stmt.annotation}, got ${vt}`
+        `local '${stmt.name.text}' has type ${stmt.annotation}, got ${inferredType}`
       );
     }
-    const symId = facts
-      ? facts.declare(stmt.name, "variable", `${stmt.name.text}: ${vt}`, {
+    const symbolId = facts
+      ? facts.declare(stmt.name, "variable", `${stmt.name.text}: ${inferredType}`, {
           inferred: stmt.annotation === null ? null : false,
         })
       : -1;
-    localEnv.set(stmt.name.text, [vt, null, symId, false, null, decided]);
+    localEnv.set(stmt.name.text, [inferredType, null, symbolId, false, null, decided]);
     localImmutable.add(stmt.name.text);
     runtimeNames.add(stmt.name.text);
     bindingPairs.push([stmt.name.text, rendered]);
   }
   let body;
   if (block.terminal.kind === "return") {
-    const [vt, rendered] = inferPureExpression(
+    const [inferredType, rendered] = inferPureExpression(
       block.terminal.value,
       localEnv,
       constants,
-      functions,
+      signatures,
       evaluator,
       runtimeNames,
       facts,
       premises
     );
-    if (vt !== expected) {
+    if (inferredType !== expected) {
       throw new HoldFastError(
         "type",
         block.terminal.site.line,
         block.terminal.site.column,
-        `return value has type ${vt}, expected ${expected}`
+        `return value has type ${inferredType}, expected ${expected}`
       );
     }
     body = rendered;
   } else {
-    const [condType, condRendered, condition] = inferPureExpression(
+    const [conditionType, renderedCondition, condition] = inferPureExpression(
       block.terminal.condition,
       localEnv,
       constants,
-      functions,
+      signatures,
       evaluator,
       runtimeNames,
       facts,
       premises
     );
-    if (condType !== "bool") {
+    if (conditionType !== "bool") {
       throw new HoldFastError(
         "type",
         block.terminal.site.line,
@@ -2483,24 +2502,24 @@ function checkPureBlock(
       localImmutable,
       expected,
       constants,
-      functions,
+      signatures,
       evaluator,
       facts,
       [...premises, ...(guard ?? [])]
     );
-    if (evaluator.specializationDepth && condition?.boolean != null) {
+    if (evaluator.specializationDepth && condition?.knownBool != null) {
       // The source definition has already checked both branches.
-      body = condition.boolean ? checkBranch(block.terminal.yes, condition.whenTrue)
-        : checkBranch(block.terminal.no, condition.whenFalse);
+      body = condition.knownBool ? checkBranch(block.terminal.thenBranch, condition.whenTrue)
+        : checkBranch(block.terminal.elseBranch, condition.whenFalse);
     } else {
-      const yesRendered = checkBranch(block.terminal.yes, condition?.whenTrue);
-      const noRendered = checkBranch(block.terminal.no, condition?.whenFalse);
-      body = `(if ${condRendered} then ${yesRendered} else ${noRendered})`;
+      const thenBody = checkBranch(block.terminal.thenBranch, condition?.whenTrue);
+      const elseBody = checkBranch(block.terminal.elseBranch, condition?.whenFalse);
+      body = `(if ${renderedCondition} then ${thenBody} else ${elseBody})`;
     }
   }
   for (let i = bindingPairs.length - 1; i >= 0; i -= 1) {
-    const [bName, rhs] = bindingPairs[i];
-    body = `(let v_${bName} := ${rhs} in ${body})`;
+    const [bindingName, rhs] = bindingPairs[i];
+    body = `(let v_${bindingName} := ${rhs} in ${body})`;
   }
   return body;
 }
@@ -2525,8 +2544,8 @@ function translatePureSource(sourceText, collectFacts = false, { sourceHash = ""
   const facts = collectFacts ? new PureFacts(sourceText, declarationSites) : null;
   const declarations = new Set();
   const constants = new Map();
-  const functions = new Map();
-  const constFunctions = new Map();
+  const signatures = new Map();
+  const functionDeclarations = new Map();
 
   for (const item of parsed.declarations) {
     if (declarations.has(item.name.text)) {
@@ -2541,96 +2560,96 @@ function translatePureSource(sourceText, collectFacts = false, { sourceHash = ""
     if (item.kind === "constant") {
       continue;
     }
-    const seenParams = new Set();
+    const seenParameterNames = new Set();
     const parameterIds = [];
-    for (const [pName, pType] of item.parameters) {
-      if (seenParams.has(pName.text)) {
+    for (const [parameterName, parameterType] of item.parameters) {
+      if (seenParameterNames.has(parameterName.text)) {
         throw new HoldFastError(
           "name",
-          pName.site.line,
-          pName.site.column,
-          `duplicate parameter '${pName.text}' in '${item.name.text}'`
+          parameterName.site.line,
+          parameterName.site.column,
+          `duplicate parameter '${parameterName.text}' in '${item.name.text}'`
         );
       }
-      seenParams.add(pName.text);
-      const prefix = item.constParameters.has(pName.text) ? "const " : "";
+      seenParameterNames.add(parameterName.text);
+      const prefix = item.constParameters.has(parameterName.text) ? "const " : "";
       parameterIds.push(
-        facts ? facts.declare(pName, "parameter", `${prefix}${pName.text}: ${pType}`) : -1
+        facts ? facts.declare(parameterName, "parameter", `${prefix}${parameterName.text}: ${parameterType}`) : -1
       );
     }
-    const detailParams = item.parameters
+    const parameterList = item.parameters
       .map(
-        ([pName, pType]) =>
-          `${item.constParameters.has(pName.text) ? "const " : ""}${pType} ${pName.text}`
+        ([parameterName, parameterType]) =>
+          `${item.constParameters.has(parameterName.text) ? "const " : ""}${parameterType} ${parameterName.text}`
       )
       .join(", ");
     const qualifier = item.isConst ? "const " : "";
-    const fnSymId = facts
+    const functionSymbolId = facts
       ? facts.declare(
           item.name,
           "function",
-          `public ${qualifier}${item.result} ${item.name.text}(${detailParams})`
+          `public ${qualifier}${item.result} ${item.name.text}(${parameterList})`
         )
       : -1;
-    const constIndices = new Set();
-    item.parameters.forEach(([pName], idx) => {
-      if (item.constParameters.has(pName.text)) constIndices.add(idx);
+    const constParameterIndices = new Set();
+    item.parameters.forEach(([parameterName], index) => {
+      if (item.constParameters.has(parameterName.text)) constParameterIndices.add(index);
     });
-    functions.set(item.name.text, {
-      parameters: item.parameters.map(([, pType]) => pType),
-      parameterNames: item.parameters.map(([pName]) => pName.text),
+    signatures.set(item.name.text, {
+      parameterTypes: item.parameters.map(([, parameterType]) => parameterType),
+      parameterNames: item.parameters.map(([parameterName]) => parameterName.text),
       parameterIds,
       result: item.result,
-      symbol: fnSymId,
+      symbol: functionSymbolId,
       isConst: item.isConst,
-      constIndices,
-      decl: item,
+      constParameterIndices,
+      declaration: item,
       capturedConstants: null,
     });
-    constFunctions.set(item.name.text, item);
+    functionDeclarations.set(item.name.text, item);
   }
 
-  const evaluator = new PureStaticEvaluator(constants, functions, constFunctions, facts);
+  const evaluator = new PureStaticEvaluator(constants, signatures, functionDeclarations, facts);
   const definitions = [];
 
   for (const item of parsed.declarations) {
     if (item.kind === "constant") {
-      inferPureExpression(item.value, new Map(), evaluator.constants, functions, evaluator, new Set(), null);
+      inferPureExpression(item.value, new Map(), evaluator.constants, signatures, evaluator, new Set(), null);
       const value = evaluator.evaluateConstant(item);
       definitions.push(
         `Definition c_${item.name.text} : ${gallinaType(item.valueType)} :=\n  ${gallinaStaticValue(value)}.`
       );
       continue;
     }
-    const sig = functions.get(item.name.text);
-    const paramEnv = new Map();
+    const signature = signatures.get(item.name.text);
+    const parameterEnv = new Map();
     const binders = [];
     for (let i = 0; i < item.parameters.length; i += 1) {
-      const [pName, pType] = item.parameters[i];
-      const isConstParam = item.constParameters.has(pName.text);
-      paramEnv.set(pName.text, [pType, null, sig.parameterIds[i], isConstParam]);
-      binders.push(` (v_${pName.text} : ${gallinaType(pType)})`);
+      const [parameterName, parameterType] = item.parameters[i];
+      const isConstParam = item.constParameters.has(parameterName.text);
+      parameterEnv.set(parameterName.text, [parameterType, null, signature.parameterIds[i], isConstParam]);
+      binders.push(` (v_${parameterName.text} : ${gallinaType(parameterType)})`);
     }
-    const immutableSet = new Set([
-      ...paramEnv.keys(),
+    const immutableNames = new Set([
+      ...parameterEnv.keys(),
       ...evaluator.constants.keys(),
     ]);
-    let bodyRendered;
+    let renderedBody;
     try {
-      bodyRendered = checkPureBlock(item.body, paramEnv, immutableSet, item.result,
-        evaluator.constants, functions, evaluator, facts);
+      renderedBody = checkPureBlock(item.body, parameterEnv, immutableNames, item.result,
+        evaluator.constants, signatures, evaluator, facts);
     } catch (error) {
-      if (error instanceof HoldFastError) replayPureFailure(item, evaluator, error);
+      if (error instanceof HoldFastError) addPureCounterexample(item, evaluator, error);
       throw error;
     }
     if (item.isConst) {
       const sample = new Map();
-      for (const [pName, pType] of item.parameters) {
-        sample.set(pName.text, [pType, pType === "Nat" ? 0n : false, -1]);
+      for (const [parameterName, parameterType] of item.parameters) {
+        sample.set(parameterName.text, [parameterType, parameterType === "Nat" ? 0n : false, -1]);
       }
-      const probe = new PureStaticEvaluator(evaluator.constants, functions, constFunctions);
-      const val = probe.evalBlock(item.body, sample, new Set(), false);
-      const actual = typeof val === "boolean" ? "bool" : "Nat";
+      const probe = new PureStaticEvaluator(evaluator.constants, signatures, functionDeclarations);
+      const sampleResult = probe.evalBlock(item.body, sample, new Set(), false);
+      const actual = typeof sampleResult === "boolean" ? "bool" : "Nat";
       if (actual !== item.result) {
         throw new HoldFastError(
           "type",
@@ -2640,9 +2659,9 @@ function translatePureSource(sourceText, collectFacts = false, { sourceHash = ""
         );
       }
     }
-    sig.capturedConstants = new Map(evaluator.constants);
+    signature.capturedConstants = new Map(evaluator.constants);
     definitions.push(
-      `Definition f_${item.name.text}${binders.join("")} : ${gallinaType(item.result)} :=\n  ${bodyRendered}.`
+      `Definition f_${item.name.text}${binders.join("")} : ${gallinaType(item.result)} :=\n  ${renderedBody}.`
     );
   }
   const moduleName = parsed.name.text.includes("_")
@@ -2835,8 +2854,8 @@ function lintPureBlock(block, findings) {
     lintPureExpression(block.terminal.value, findings);
   } else {
     lintPureExpression(block.terminal.condition, findings);
-    lintPureBlock(block.terminal.yes, findings);
-    lintPureBlock(block.terminal.no, findings);
+    lintPureBlock(block.terminal.thenBranch, findings);
+    lintPureBlock(block.terminal.elseBranch, findings);
   }
 }
 
@@ -2846,8 +2865,8 @@ function lintPureSource(sourceText) {
   const lines = sourceText.split(/\r\n?|\n/);
   for (const decl of parsed.declarations) {
     const siteKey = `${decl.name.site.line}:${decl.name.site.column}`;
-    const pubSite = declarationSites.get(siteKey);
-    const doc = pubSite ? extractPureDocumentation(lines, pubSite) : null;
+    const declarationSite = declarationSites.get(siteKey);
+    const doc = declarationSite ? extractPureDocumentation(lines, declarationSite) : null;
     if (!isPascalCase(decl.name.text)) {
       findings.push({
         code: "HOLDFAST100",
@@ -2868,8 +2887,8 @@ function lintPureSource(sourceText) {
       lintPureExpression(decl.value, findings);
       continue;
     }
-    for (const [pName] of decl.parameters) {
-      lintPureBinding(pName, findings);
+    for (const [parameterName] of decl.parameters) {
+      lintPureBinding(parameterName, findings);
     }
     lintPureBlock(decl.body, findings);
   }
@@ -2903,7 +2922,7 @@ function previewPureBindings(sourceText) {
   return updated;
 }
 
-function compareLspPos(a, b) {
+function compareLspPositions(a, b) {
   if (a.line !== b.line) return a.line - b.line;
   return a.character - b.character;
 }
@@ -2921,52 +2940,52 @@ function projectPureInspection(sourceText, facts, method, position, includeDecla
     return empty;
   }
   const positionAt = lspPositionLookup(sourceText);
-  const symbols = facts.symbols.map((sym) => {
-    const start = positionAt(sym.line, sym.column);
-    const end = positionAt(sym.line, sym.column + sym.name.length);
+  const symbols = facts.symbols.map((symbol) => {
+    const start = positionAt(symbol.line, symbol.column);
+    const end = positionAt(symbol.line, symbol.column + symbol.name.length);
     let typeHint = null;
-    if (sym.kind === "variable" && sym.inferred !== false) {
-      if (sym.detail === `${sym.name}: Nat`) typeHint = ": Nat";
-      else if (sym.detail === `${sym.name}: bool`) typeHint = ": bool";
+    if (symbol.kind === "variable" && symbol.inferred !== false) {
+      if (symbol.detail === `${symbol.name}: Nat`) typeHint = ": Nat";
+      else if (symbol.detail === `${symbol.name}: bool`) typeHint = ": bool";
     }
     return {
-      ...sym,
+      ...symbol,
       start,
       end,
       typeHint,
     };
   });
-  const occurrences = facts.occurrences.map((occ) => {
-    const sym = symbols[occ.symbol];
-    const start = positionAt(occ.line, occ.column);
-    const end = positionAt(occ.line, occ.column + sym.name.length);
+  const occurrences = facts.occurrences.map((occurrence) => {
+    const symbol = symbols[occurrence.symbol];
+    const start = positionAt(occurrence.line, occurrence.column);
+    const end = positionAt(occurrence.line, occurrence.column + symbol.name.length);
     return {
-      symbol: occ.symbol,
+      symbol: occurrence.symbol,
       start,
       end,
-      declaration: occ.declaration,
+      declaration: occurrence.declaration,
     };
   });
 
   if (method === "textDocument/semanticTokens/full") {
     const data = [];
-    let prevLine = 0;
-    let prevStart = 0;
-    for (const occ of occurrences) {
-      const sym = symbols[occ.symbol];
-      const line = occ.start.line;
-      const start = occ.start.character;
-      const tokenType = sym.kind === "function" ? 0 : sym.kind === "parameter" ? 1 : 2;
-      const modifiers = (occ.declaration ? 1 : 0) | (sym.kind === "function" ? 0 : 2);
+    let previousLine = 0;
+    let previousCharacter = 0;
+    for (const occurrence of occurrences) {
+      const symbol = symbols[occurrence.symbol];
+      const line = occurrence.start.line;
+      const start = occurrence.start.character;
+      const tokenType = symbol.kind === "function" ? 0 : symbol.kind === "parameter" ? 1 : 2;
+      const modifiers = (occurrence.declaration ? 1 : 0) | (symbol.kind === "function" ? 0 : 2);
       data.push(
-        line - prevLine,
-        line === prevLine ? start - prevStart : start,
-        occ.end.character - start,
+        line - previousLine,
+        line === previousLine ? start - previousCharacter : start,
+        occurrence.end.character - start,
         tokenType,
         modifiers
       );
-      prevLine = line;
-      prevStart = start;
+      previousLine = line;
+      previousCharacter = start;
     }
     return { data };
   }
@@ -2975,46 +2994,46 @@ function projectPureInspection(sourceText, facts, method, position, includeDecla
     const [first, last] = requestedRange;
     return symbols
       .filter(
-        (sym) =>
-          sym.typeHint !== null &&
-          compareLspPos(first, sym.start) <= 0 &&
-          compareLspPos(sym.end, last) <= 0
+        (symbol) =>
+          symbol.typeHint !== null &&
+          compareLspPositions(first, symbol.start) <= 0 &&
+          compareLspPositions(symbol.end, last) <= 0
       )
-      .map((sym) => ({
-        position: { line: sym.end.line, character: sym.end.character },
-        label: sym.typeHint,
+      .map((symbol) => ({
+        position: { line: symbol.end.line, character: symbol.end.character },
+        label: symbol.typeHint,
         kind: 1,
       }));
   }
 
   if (method === "textDocument/documentSymbol") {
     const kinds = { function: 12, constant: 14, parameter: 13, variable: 13 };
-    return symbols.map((sym) => ({
-      name: sym.name,
-      kind: kinds[sym.kind] || 13,
+    return symbols.map((symbol) => ({
+      name: symbol.name,
+      kind: kinds[symbol.kind] || 13,
       location: {
         uri: DOCUMENT_URI,
-        range: { start: sym.start, end: sym.end },
+        range: { start: symbol.start, end: symbol.end },
       },
     }));
   }
 
   const selected = occurrences.find(
-    (occ) =>
+    (occurrence) =>
       position &&
-      compareLspPos(occ.start, position) <= 0 &&
-      compareLspPos(position, occ.end) < 0
+      compareLspPositions(occurrence.start, position) <= 0 &&
+      compareLspPositions(position, occurrence.end) < 0
   );
   if (!selected) {
     return empty;
   }
-  const sym = symbols[selected.symbol];
+  const symbol = symbols[selected.symbol];
   if (method === "textDocument/hover") {
-    const doc = sym.documentation ? `\n\n${sym.documentation}` : "";
+    const documentation = symbol.documentation ? `\n\n${symbol.documentation}` : "";
     return {
       contents: {
         kind: "plaintext",
-        value: `${sym.detail}${doc}\nHoldFast pure prototype (unqualified)`,
+        value: `${symbol.detail}${documentation}\nHoldFast pure prototype (unqualified)`,
       },
       range: { start: selected.start, end: selected.end },
     };
@@ -3022,14 +3041,14 @@ function projectPureInspection(sourceText, facts, method, position, includeDecla
   if (method === "textDocument/definition") {
     return {
       uri: DOCUMENT_URI,
-      range: { start: sym.start, end: sym.end },
+      range: { start: symbol.start, end: symbol.end },
     };
   }
   return occurrences
-    .filter((occ) => occ.symbol === selected.symbol && (includeDeclaration || !occ.declaration))
-    .map((occ) => ({
+    .filter((occurrence) => occurrence.symbol === selected.symbol && (includeDeclaration || !occurrence.declaration))
+    .map((occurrence) => ({
       uri: DOCUMENT_URI,
-      range: { start: occ.start, end: occ.end },
+      range: { start: occurrence.start, end: occurrence.end },
     }));
 }
 
@@ -3165,8 +3184,8 @@ class BrowserLspSession {
       };
     }
     try {
-      const res = translatePureSource(this.document.text, true);
-      this.cachedFacts = res.facts;
+      const translation = translatePureSource(this.document.text, true);
+      this.cachedFacts = translation.facts;
       return {
         jsonrpc: "2.0",
         method: "textDocument/publishDiagnostics",
@@ -3179,10 +3198,10 @@ class BrowserLspSession {
     } catch (err) {
       this.cachedFacts = null;
       const line = err instanceof HoldFastError ? err.line : 1;
-      const col = err instanceof HoldFastError ? err.column : 1;
+      const column = err instanceof HoldFastError ? err.column : 1;
       const code = err instanceof HoldFastError ? err.kind : "internal";
-      const msg = err instanceof HoldFastError ? err.message : String(err);
-      const pos = lspPositionLookup(this.document.text)(line, col);
+      const message = err instanceof HoldFastError ? err.message : String(err);
+      const position = lspPositionLookup(this.document.text)(line, column);
       return {
         jsonrpc: "2.0",
         method: "textDocument/publishDiagnostics",
@@ -3191,11 +3210,11 @@ class BrowserLspSession {
           version: this.document.version,
           diagnostics: [
             {
-              range: { start: pos, end: pos },
+              range: { start: position, end: position },
               severity: 1,
               source: "holdfast-lsp (unqualified)",
               code,
-              message: msg,
+              message,
             },
           ],
         },
@@ -3424,40 +3443,40 @@ const MATH_SINGLE_SYMBOLS = new Set([
   ...HOLDFAST_GRAMMAR.delimiters,
 ]);
 
-function parseRawStringLiteral(sourceText, startIndex, startLine, startCol) {
+function parseRawStringLiteral(sourceText, startIndex, startLine, startColumn) {
   let quoteCount = 0;
   while (sourceText[startIndex + quoteCount] === '"') {
     quoteCount += 1;
   }
-  let idx = startIndex + quoteCount;
-  if (sourceText[idx] === "\r" && sourceText[idx + 1] === "\n") {
-    idx += 2;
-  } else if (sourceText[idx] === "\n") {
-    idx += 1;
+  let cursor = startIndex + quoteCount;
+  if (sourceText[cursor] === "\r" && sourceText[cursor + 1] === "\n") {
+    cursor += 2;
+  } else if (sourceText[cursor] === "\n") {
+    cursor += 1;
   } else {
     throw new HoldFastError(
       "syntax",
       startLine,
-      startCol,
+      startColumn,
       "raw string opening quotes must be followed immediately by a newline"
     );
   }
   const closingQuotes = '"'.repeat(quoteCount);
   const contentLines = [];
-  let lineStart = idx;
+  let lineStart = cursor;
   let currentLine = startLine + 1;
-  while (idx <= sourceText.length) {
-    if (idx === sourceText.length) {
-      throw new HoldFastError("syntax", startLine, startCol, "unterminated raw string literal");
+  while (cursor <= sourceText.length) {
+    if (cursor === sourceText.length) {
+      throw new HoldFastError("syntax", startLine, startColumn, "unterminated raw string literal");
     }
-    if (sourceText[idx] === "\r" || sourceText[idx] === "\n") {
-      contentLines.push(sourceText.slice(lineStart, idx));
-      if (sourceText[idx] === "\r" && sourceText[idx + 1] === "\n") {
-        idx += 2;
+    if (sourceText[cursor] === "\r" || sourceText[cursor] === "\n") {
+      contentLines.push(sourceText.slice(lineStart, cursor));
+      if (sourceText[cursor] === "\r" && sourceText[cursor + 1] === "\n") {
+        cursor += 2;
       } else {
-        idx += 1;
+        cursor += 1;
       }
-      lineStart = idx;
+      lineStart = cursor;
       currentLine += 1;
       continue;
     }
@@ -3484,7 +3503,7 @@ function parseRawStringLiteral(sourceText, startIndex, startLine, startCol) {
         throw new HoldFastError(
           "limit",
           startLine,
-          startCol,
+          startColumn,
           "string literal exceeds 256 UTF-8 bytes"
         );
       }
@@ -3497,9 +3516,9 @@ function parseRawStringLiteral(sourceText, startIndex, startLine, startCol) {
         endCol,
       };
     }
-    idx += 1;
+    cursor += 1;
   }
-  throw new HoldFastError("syntax", startLine, startCol, "unterminated raw string literal");
+  throw new HoldFastError("syntax", startLine, startColumn, "unterminated raw string literal");
 }
 
 function tokenizeMathSource(sourceText, { allowSemicolon = true, hole = null } = {}) {
@@ -3602,21 +3621,21 @@ function tokenizeMathSource(sourceText, { allowSemicolon = true, hole = null } =
       const startSite = { line, column };
       index += 1;
       column += 1;
-      let val = "";
+      let stringValue = "";
       while (index < sourceText.length && sourceText[index] !== '"') {
         if (sourceText[index] === "\r" || sourceText[index] === "\n") {
           throw new HoldFastError("syntax", startSite.line, startSite.column, "unterminated string literal");
         }
         if (sourceText[index] === "\\") {
           const escape = mathEscape(sourceText, index, line, column);
-          val += escape.value;
+          stringValue += escape.value;
           column += escape.end - index;
           index = escape.end;
           continue;
         }
         const cp = sourceText.codePointAt(index);
         const step = cp > 0xffff ? 2 : 1;
-        val += sourceText.slice(index, index + step);
+        stringValue += sourceText.slice(index, index + step);
         index += step;
         column += 1;
       }
@@ -3625,7 +3644,7 @@ function tokenizeMathSource(sourceText, { allowSemicolon = true, hole = null } =
       }
       index += 1;
       column += 1;
-      if (utf8Bytes(val).length > 256) {
+      if (utf8Bytes(stringValue).length > 256) {
         throw new HoldFastError(
           "limit",
           startSite.line,
@@ -3633,7 +3652,7 @@ function tokenizeMathSource(sourceText, { allowSemicolon = true, hole = null } =
           "string literal exceeds 256 UTF-8 bytes"
         );
       }
-      tokens.push({ kind: "string", text: val, site: startSite });
+      tokens.push({ kind: "string", text: stringValue, site: startSite });
       continue;
     }
     let matchedMulti = null;
@@ -3852,15 +3871,15 @@ class MathParser {
       const params = [];
       if (!this.match("symbol", ")")) {
         while (true) {
-          const pType = this.parseType(depth + 1);
-          let pName = null;
-          let pSite = null;
+          const parameterType = this.parseType(depth + 1);
+          let parameterName = null;
+          let parameterSite = null;
           if (this.current.kind === "word") {
-            const pTok = this.advance();
-            pName = pTok.text;
-            pSite = pTok.site;
+            const parameterToken = this.advance();
+            parameterName = parameterToken.text;
+            parameterSite = parameterToken.site;
           }
-          params.push({ type: pType, name: pName, site: pSite });
+          params.push({ type: parameterType, name: parameterName, site: parameterSite });
           if (this.match("symbol", ")")) break;
           this.expect("symbol", ",");
           if (this.match("symbol", ")")) break;
@@ -3935,9 +3954,9 @@ class MathParser {
             site: thisTok.site,
           });
         } else {
-          const pType = this.parseType();
-          const pName = this.expect("word", null, "parameter name");
-          params.push({ mode, type: pType, name: pName.text, site: pName.site });
+          const parameterType = this.parseType();
+          const parameterName = this.expect("word", null, "parameter name");
+          params.push({ mode, type: parameterType, name: parameterName.text, site: parameterName.site });
         }
         if (this.match("symbol", ")")) break;
         this.expect("symbol", ",");
@@ -4613,12 +4632,12 @@ class MathParser {
   parseLambda() {
     const site = this.current.site;
     if (this.current.kind === "word") {
-      const pName = this.advance();
+      const parameterName = this.advance();
       this.expect("symbol", "=>");
       const body = this.parseExpression();
       return {
         kind: "lambda",
-        params: [{ mode: "value", type: null, name: pName.text, site: pName.site }],
+        params: [{ mode: "value", type: null, name: parameterName.text, site: parameterName.site }],
         body,
         site,
       };
@@ -5090,17 +5109,17 @@ export function projectGrammarSemanticTokens(sourceText) {
     }
   }
 
-  function walkPattern(pat, typeParams, valueParams, locals) {
-    if (!pat) return;
-    if (pat.kind === "tuple_pat") {
-      for (const item of pat.items || []) {
+  function walkPattern(pattern, typeParams, valueParams, locals) {
+    if (!pattern) return;
+    if (pattern.kind === "tuple_pat") {
+      for (const item of pattern.items || []) {
         walkPattern(item, typeParams, valueParams, locals);
       }
       return;
     }
-    if (pat.kind === "ctor_pat") {
-      recordToken(pat.site, pat.name, moduleTypes.has(pat.name) ? "type" : "function");
-      for (const arg of pat.args || []) {
+    if (pattern.kind === "ctor_pat") {
+      recordToken(pattern.site, pattern.name, moduleTypes.has(pattern.name) ? "type" : "function");
+      for (const arg of pattern.args || []) {
         if (arg.label && arg.labelSite) {
           recordToken(arg.labelSite, arg.label, "parameter", { readonly: true });
         }
@@ -5108,9 +5127,9 @@ export function projectGrammarSemanticTokens(sourceText) {
       }
       return;
     }
-    if (pat.kind === "var_pat") {
-      locals.set(pat.name, true);
-      recordToken(pat.site, pat.name, "variable", { declaration: true, readonly: true });
+    if (pattern.kind === "var_pat") {
+      locals.set(pattern.name, true);
+      recordToken(pattern.site, pattern.name, "variable", { declaration: true, readonly: true });
     }
   }
 
@@ -5228,9 +5247,9 @@ export function projectGrammarSemanticTokens(sourceText) {
     }
     if (expr.kind === "with_update") {
       walkExpr(expr.base, typeParams, valueParams, locals);
-      for (const upd of expr.updates || []) {
-        recordToken(upd.site, upd.field, "parameter", { readonly: true });
-        walkExpr(upd.value, typeParams, valueParams, locals);
+      for (const update of expr.updates || []) {
+        recordToken(update.site, update.field, "parameter", { readonly: true });
+        walkExpr(update.value, typeParams, valueParams, locals);
       }
       return;
     }
@@ -5420,14 +5439,14 @@ export function projectGrammarSemanticTokens(sourceText) {
       }
       const proofParams = new Set(valueParams);
       if (decl.contracts) {
-        for (const req of decl.contracts.requires || []) {
-          walkExpr(req.expr, typeParams, valueParams, new Map());
+        for (const precondition of decl.contracts.requires || []) {
+          walkExpr(precondition.expr, typeParams, valueParams, new Map());
         }
-        for (const ens of decl.contracts.ensures || []) {
-          walkExpr(ens.expr, typeParams, valueParams, new Map());
-          if (ens.expr && ens.expr.kind === "quantifier") {
-            for (const qp of ens.expr.params || []) {
-              proofParams.add(qp.name);
+        for (const postcondition of decl.contracts.ensures || []) {
+          walkExpr(postcondition.expr, typeParams, valueParams, new Map());
+          if (postcondition.expr && postcondition.expr.kind === "quantifier") {
+            for (const quantifiedParameter of postcondition.expr.params || []) {
+              proofParams.add(quantifiedParameter.name);
             }
           }
         }
@@ -5449,26 +5468,26 @@ export function projectGrammarSemanticTokens(sourceText) {
   );
   const tokens = [];
   const data = [];
-  let prevLine = 0;
-  let prevChar = 0;
-  for (const tok of sorted) {
+  let previousLine = 0;
+  let previousCharacter = 0;
+  for (const token of sorted) {
     if (
       tokens.length > 0 &&
-      tok.line === tokens[tokens.length - 1].line &&
-      tok.character < tokens[tokens.length - 1].character + tokens[tokens.length - 1].length
+      token.line === tokens[tokens.length - 1].line &&
+      token.character < tokens[tokens.length - 1].character + tokens[tokens.length - 1].length
     ) {
       continue;
     }
-    tokens.push(tok);
+    tokens.push(token);
     data.push(
-      tok.line - prevLine,
-      tok.line === prevLine ? tok.character - prevChar : tok.character,
-      tok.length,
-      tok.typeIndex,
-      tok.modifiers
+      token.line - previousLine,
+      token.line === previousLine ? token.character - previousCharacter : token.character,
+      token.length,
+      token.typeIndex,
+      token.modifiers
     );
-    prevLine = tok.line;
-    prevChar = tok.character;
+    previousLine = token.line;
+    previousCharacter = token.character;
   }
   return { tokens, data };
 }
@@ -5749,97 +5768,97 @@ function escapeHoldFastHtml(text) {
 export function highlightHoldFastCodeHtml(sourceText) {
   if (typeof sourceText !== "string" || !sourceText) return "";
   const semantic = projectGrammarSemanticTokens(sourceText);
-  const semanticByPos = new Map();
-  for (const tok of semantic.tokens) {
-    semanticByPos.set(`${tok.line}:${tok.character}`, tok);
+  const tokensByPosition = new Map();
+  for (const token of semantic.tokens) {
+    tokensByPosition.set(`${token.line}:${token.character}`, token);
   }
   const lines = sourceText.split("\n");
   const renderedLines = [];
-  for (let lineIdx = 0; lineIdx < lines.length; lineIdx += 1) {
-    const line = lines[lineIdx];
-    let col = 0;
+  for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
+    const line = lines[lineIndex];
+    let column = 0;
     let out = "";
     let genericDepth = 0;
-    while (col < line.length) {
-      const rest = line.slice(col);
-      const ws = /^[ \t\r]+/.exec(rest);
-      if (ws) {
-        out += ws[0];
-        col += ws[0].length;
+    while (column < line.length) {
+      const rest = line.slice(column);
+      const whitespace = /^[ \t\r]+/.exec(rest);
+      if (whitespace) {
+        out += whitespace[0];
+        column += whitespace[0].length;
         continue;
       }
       if (rest.startsWith("//")) {
         out += `<span class="tok-comment">${escapeHoldFastHtml(rest)}</span>`;
         break;
       }
-      const strMatch = /^(?:\$"(?:\\.|[^"\\])*"|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])')/.exec(rest);
-      if (strMatch) {
-        out += `<span class="tok-string">${escapeHoldFastHtml(strMatch[0])}</span>`;
-        col += strMatch[0].length;
+      const stringMatch = /^(?:\$"(?:\\.|[^"\\])*"|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])')/.exec(rest);
+      if (stringMatch) {
+        out += `<span class="tok-string">${escapeHoldFastHtml(stringMatch[0])}</span>`;
+        column += stringMatch[0].length;
         continue;
       }
       const regionOrVar = HOLDFAST_LEXICAL_PATTERNS.regionOrVarPrefix.exec(rest);
       if (regionOrVar) {
         out += `<span class="tok-typeParameter">${escapeHoldFastHtml(regionOrVar[0])}</span>`;
-        col += regionOrVar[0].length;
+        column += regionOrVar[0].length;
         continue;
       }
-      const numMatch = HOLDFAST_LEXICAL_PATTERNS.anyNumberPrefix.exec(rest);
-      if (numMatch) {
-        out += `<span class="tok-number">${escapeHoldFastHtml(numMatch[0])}</span>`;
-        col += numMatch[0].length;
+      const numberMatch = HOLDFAST_LEXICAL_PATTERNS.anyNumberPrefix.exec(rest);
+      if (numberMatch) {
+        out += `<span class="tok-number">${escapeHoldFastHtml(numberMatch[0])}</span>`;
+        column += numberMatch[0].length;
         continue;
       }
       const wordMatch = /^[A-Za-z_][A-Za-z0-9_]*/.exec(rest);
       if (wordMatch) {
         const word = wordMatch[0];
-        const sem = semanticByPos.get(`${lineIdx}:${col}`);
+        const semanticToken = tokensByPosition.get(`${lineIndex}:${column}`);
         const afterWord = rest.slice(word.length);
-        let cls = null;
+        let tokenClass = null;
         if (HOLDFAST_GRAMMAR_KEYWORD_SET.has(word) ||
             (word === "calc" && HOLDFAST_LEXICAL_PATTERNS.calculation.exec(rest)?.index === 0)) {
-          cls = "keyword";
-        } else if (sem) {
-          cls = sem.type;
+          tokenClass = "keyword";
+        } else if (semanticToken) {
+          tokenClass = semanticToken.type;
         } else if (HOLDFAST_GRAMMAR_TYPE_KEYWORD_SET.has(word)) {
-          cls = "type";
+          tokenClass = "type";
         } else if (HOLDFAST_GRAMMAR_CONSTANT_SET.has(word)) {
-          cls = "constant";
+          tokenClass = "constant";
         } else if (HOLDFAST_LEXICAL_PATTERNS.typeParamExact.test(word)) {
-          cls = "typeParameter";
+          tokenClass = "typeParameter";
         } else if (HOLDFAST_LEXICAL_PATTERNS.callableSuffixPrefix.test(afterWord)) {
-          cls = "function";
+          tokenClass = "function";
         } else if (genericDepth > 0) {
-          cls = /^[A-Z]/.test(word) ? "typeParameter" : "parameter";
+          tokenClass = /^[A-Z]/.test(word) ? "typeParameter" : "parameter";
         } else if (/^[A-Z]/.test(word)) {
-          cls = "type";
+          tokenClass = "type";
         }
-        out += cls
-          ? `<span class="tok-${cls}">${escapeHoldFastHtml(word)}</span>`
+        out += tokenClass
+          ? `<span class="tok-${tokenClass}">${escapeHoldFastHtml(word)}</span>`
           : escapeHoldFastHtml(word);
-        col += word.length;
+        column += word.length;
         continue;
       }
       if (HOLDFAST_LEXICAL_PATTERNS.genericOpenPrefix.test(rest)) {
         genericDepth += 1;
         out += `<span class="tok-angle">&lt;</span>`;
-        col += 1;
+        column += 1;
         continue;
       }
       if (genericDepth > 0 && rest[0] === ">" && !rest.startsWith(">=")) {
         genericDepth -= 1;
         out += `<span class="tok-angle">&gt;</span>`;
-        col += 1;
+        column += 1;
         continue;
       }
-      const opMatch = HOLDFAST_LEXICAL_PATTERNS.operatorPrefix.exec(rest);
-      if (opMatch) {
-        out += `<span class="tok-operator">${escapeHoldFastHtml(opMatch[0])}</span>`;
-        col += opMatch[0].length;
+      const operatorMatch = HOLDFAST_LEXICAL_PATTERNS.operatorPrefix.exec(rest);
+      if (operatorMatch) {
+        out += `<span class="tok-operator">${escapeHoldFastHtml(operatorMatch[0])}</span>`;
+        column += operatorMatch[0].length;
         continue;
       }
       out += escapeHoldFastHtml(rest[0]);
-      col += 1;
+      column += 1;
     }
     renderedLines.push(out);
   }
@@ -5981,7 +6000,7 @@ class MathElaborator {
   constructor(parsedModule) {
     this.module = parsedModule;
     this.records = new Map();
-    this.unionCtors = new Map();
+    this.unionConstructors = new Map();
     this.constants = new Map();
     this.callables = new Map();
     this.steps = 0;
@@ -6004,17 +6023,17 @@ class MathElaborator {
     if (argNode.kind === "nat_index") return argNode.value;
     if (argNode.kind === "named_type") {
       if (env.has(argNode.name)) {
-        const v = readLocal(env, argNode.name);
-        if (typeof v === "bigint") return v;
+        const indexValue = readLocal(env, argNode.name);
+        if (typeof indexValue === "bigint") return indexValue;
       }
       if (this.constants.has(argNode.name)) {
-        const v = this.constants.get(argNode.name);
-        if (typeof v === "bigint") return v;
+        const indexValue = this.constants.get(argNode.name);
+        if (typeof indexValue === "bigint") return indexValue;
       }
     }
     if (argNode.kind === "expr_index") {
-      const v = this.evalExpr(argNode.expr, env);
-      if (typeof v === "bigint") return v;
+      const indexValue = this.evalExpr(argNode.expr, env);
+      if (typeof indexValue === "bigint") return indexValue;
     }
     return null;
   }
@@ -6029,9 +6048,9 @@ class MathElaborator {
       }
       const bindings = new Map();
       for (const [i, item] of pattern.items.entries()) {
-        const sub = this.matchPattern(item, value.items[i]);
-        if (!sub.matched) return { matched: false, bindings: new Map() };
-        for (const [name, binding] of sub.bindings) {
+        const nestedMatch = this.matchPattern(item, value.items[i]);
+        if (!nestedMatch.matched) return { matched: false, bindings: new Map() };
+        for (const [name, binding] of nestedMatch.bindings) {
           if (bindings.has(name)) {
             throw new HoldFastError("name", item.site.line, item.site.column, `duplicate pattern binding '${name}'`);
           }
@@ -6070,19 +6089,19 @@ class MathElaborator {
         if (value.typeName !== pattern.name) {
           return { matched: false, bindings: new Map() };
         }
-        const rec = this.records.get(pattern.name);
-        if (!rec || pattern.args.length !== rec.fields.length) {
+        const recordType = this.records.get(pattern.name);
+        if (!recordType || pattern.args.length !== recordType.fields.length) {
           throw new HoldFastError(
             "type",
             pattern.site.line,
             pattern.site.column,
-            `pattern '${pattern.name}' expects ${rec ? rec.fields.length : 0} field(s)`
+            `pattern '${pattern.name}' expects ${recordType ? recordType.fields.length : 0} field(s)`
           );
         }
         const bindings = new Map();
         for (let i = 0; i < pattern.args.length; i += 1) {
           const arg = pattern.args[i];
-          const expectedField = rec.fields[i].name;
+          const expectedField = recordType.fields[i].name;
           if (arg.label !== null && arg.label !== expectedField) {
             throw new HoldFastError(
               "type",
@@ -6091,9 +6110,9 @@ class MathElaborator {
               `field pattern label '${arg.label}' must match '${expectedField}' in declaration order`
             );
           }
-          const sub = this.matchPattern(arg.pattern, value.fields[expectedField]);
-          if (!sub.matched) return { matched: false, bindings: new Map() };
-          for (const [k, v] of sub.bindings.entries()) bindings.set(k, v);
+          const nestedMatch = this.matchPattern(arg.pattern, value.fields[expectedField]);
+          if (!nestedMatch.matched) return { matched: false, bindings: new Map() };
+          for (const [bindingName, bindingValue] of nestedMatch.bindings.entries()) bindings.set(bindingName, bindingValue);
         }
         return { matched: true, bindings };
       }
@@ -6103,9 +6122,9 @@ class MathElaborator {
         }
         const bindings = new Map();
         for (let i = 0; i < pattern.args.length; i += 1) {
-          const sub = this.matchPattern(pattern.args[i].pattern, value.args[i]);
-          if (!sub.matched) return { matched: false, bindings: new Map() };
-          for (const [k, v] of sub.bindings.entries()) bindings.set(k, v);
+          const nestedMatch = this.matchPattern(pattern.args[i].pattern, value.args[i]);
+          if (!nestedMatch.matched) return { matched: false, bindings: new Map() };
+          for (const [bindingName, bindingValue] of nestedMatch.bindings.entries()) bindings.set(bindingName, bindingValue);
         }
         return { matched: true, bindings };
       }
@@ -6153,35 +6172,35 @@ class MathElaborator {
         return { returned: true, value: this.evalExpr(stmt.value, localEnv) };
       }
       if (stmt.kind === "local") {
-        const val = this.evalExpr(stmt.value, localEnv);
-        checkScalarValue(stmt.annotation, val, stmt.site, stmt.name);
+        const bindingValue = this.evalExpr(stmt.value, localEnv);
+        checkScalarValue(stmt.annotation, bindingValue, stmt.site, stmt.name);
         if (
-          val &&
-          val.__kind === "builder" &&
-          val.capacity === null &&
+          bindingValue &&
+          bindingValue.__kind === "builder" &&
+          bindingValue.capacity === null &&
           stmt.annotation &&
           stmt.annotation.kind === "named_type" &&
           stmt.annotation.name === "TextBuilder" &&
           stmt.annotation.args.length === 1
         ) {
-          const cap = this.evalTypeIndex(stmt.annotation.args[0], localEnv);
-          if (cap !== null) {
-            val.capacity = cap;
+          const capacity = this.evalTypeIndex(stmt.annotation.args[0], localEnv);
+          if (capacity !== null) {
+            bindingValue.capacity = capacity;
           }
         }
         if (stmt.name !== "_") {
           // A nested block copies the scope but shares the storage of an outer var.
-          localEnv.set(stmt.name, stmt.role === "var" ? { __kind: "binding", mutable: true, value: val } : val);
+          localEnv.set(stmt.name, stmt.role === "var" ? { __kind: "binding", mutable: true, value: bindingValue } : bindingValue);
         }
         continue;
       }
       if (stmt.kind === "let_pattern") {
-        const val = this.evalExpr(stmt.value, localEnv);
-        const matched = this.matchPattern(stmt.pattern, val);
-        if (!matched.matched) {
+        const targetValue = this.evalExpr(stmt.value, localEnv);
+        const patternMatch = this.matchPattern(stmt.pattern, targetValue);
+        if (!patternMatch.matched) {
           if (stmt.elseBlock) {
-            const res = this.evalBlock(stmt.elseBlock, localEnv);
-            if (res.returned) return res;
+            const blockResult = this.evalBlock(stmt.elseBlock, localEnv);
+            if (blockResult.returned) return blockResult;
           }
           throw new HoldFastError(
             "type",
@@ -6190,35 +6209,35 @@ class MathElaborator {
             "pattern binding did not match and else branch did not return"
           );
         }
-        for (const [k, v] of matched.bindings.entries()) {
-          localEnv.set(k, v);
+        for (const [bindingName, bindingValue] of patternMatch.bindings.entries()) {
+          localEnv.set(bindingName, bindingValue);
         }
         continue;
       }
       if (stmt.kind === "if_stmt") {
         const thenEnv = new Map(localEnv);
         if (this.evalCondition(stmt.condition, thenEnv)) {
-          const res = this.evalBlock(stmt.thenBranch, thenEnv);
-          if (res.returned) return res;
+          const blockResult = this.evalBlock(stmt.thenBranch, thenEnv);
+          if (blockResult.returned) return blockResult;
         } else if (stmt.elseBranch) {
-          const res = this.evalBlock(stmt.elseBranch, localEnv);
-          if (res.returned) return res;
+          const blockResult = this.evalBlock(stmt.elseBranch, localEnv);
+          if (blockResult.returned) return blockResult;
         }
         continue;
       }
       if (stmt.kind === "match_stmt") {
-        const scrut = this.evalExpr(stmt.scrutinee, localEnv);
+        const scrutinee = this.evalExpr(stmt.scrutinee, localEnv);
         let matchedArm = false;
         for (const arm of stmt.arms) {
-          const m = this.matchPattern(arm.pattern, scrut);
-          if (m.matched) {
+          const patternMatch = this.matchPattern(arm.pattern, scrutinee);
+          if (patternMatch.matched) {
             matchedArm = true;
             const armEnv = new Map(localEnv);
-            for (const [k, v] of m.bindings.entries()) armEnv.set(k, v);
-            const res = this.evalBlock(arm.body, armEnv);
-            if (res.returned) return res;
-            for (const [k, v] of armEnv.entries()) {
-              if (localEnv.has(k) && !m.bindings.has(k)) localEnv.set(k, v);
+            for (const [bindingName, bindingValue] of patternMatch.bindings.entries()) armEnv.set(bindingName, bindingValue);
+            const blockResult = this.evalBlock(arm.body, armEnv);
+            if (blockResult.returned) return blockResult;
+            for (const [bindingName, bindingValue] of armEnv.entries()) {
+              if (localEnv.has(bindingName) && !patternMatch.bindings.has(bindingName)) localEnv.set(bindingName, bindingValue);
             }
             break;
           }
@@ -6257,24 +6276,24 @@ class MathElaborator {
           const value = vector ? vector.items[Number(cur)] : cur;
           loopEnv.set(stmt.binder.text, { __kind: "binding", mutable: false, value });
           if (stmt.index) loopEnv.set(stmt.index.text, { __kind: "binding", mutable: false, value: cur });
-          const res = this.evalBlock(stmt.body, loopEnv);
-          if (res.returned) return res;
+          const blockResult = this.evalBlock(stmt.body, loopEnv);
+          if (blockResult.returned) return blockResult;
         }
         continue;
       }
       if (stmt.kind === "while_stmt") {
         while (true) {
           this.step(stmt.site);
-          const cond = this.evalExpr(stmt.condition, localEnv);
-          if (!cond) break;
-          const res = this.evalBlock(stmt.body, localEnv);
-          if (res.returned) return res;
+          const condition = this.evalExpr(stmt.condition, localEnv);
+          if (!condition) break;
+          const blockResult = this.evalBlock(stmt.body, localEnv);
+          if (blockResult.returned) return blockResult;
         }
         continue;
       }
       if (stmt.kind === "open_stmt") {
-        const res = this.evalBlock(stmt.body, localEnv);
-        if (res.returned) return res;
+        const blockResult = this.evalBlock(stmt.body, localEnv);
+        if (blockResult.returned) return blockResult;
         continue;
       }
       if (stmt.kind === "assign") {
@@ -6324,7 +6343,7 @@ class MathElaborator {
         return typeof value === "bigint" ? "Nat" : typeof value === "boolean" ? "bool" : null;
       }
       if (expr.name === "Zero") return "Nat";
-      if (this.callables.has(expr.name) || this.unionCtors.has(expr.name) || MATH_BUILTINS.has(expr.name)) {
+      if (this.callables.has(expr.name) || this.unionConstructors.has(expr.name) || MATH_BUILTINS.has(expr.name)) {
         return null;
       }
       throw new HoldFastError("name", expr.site.line, expr.site.column, `unknown identifier '${expr.name}'`);
@@ -6374,7 +6393,7 @@ class MathElaborator {
         return ["Nat", "bool"].includes(decl.returnType?.name) ? decl.returnType.name : null;
       }
       if (["Succ", "Zero"].includes(name)) return "Nat";
-      if (!env.has(name) && !MATH_BUILTINS.has(name) && !this.records.has(name) && !this.unionCtors.has(name)) {
+      if (!env.has(name) && !MATH_BUILTINS.has(name) && !this.records.has(name) && !this.unionConstructors.has(name)) {
         throw new HoldFastError("name", expr.site.line, expr.site.column, `unknown function '${name}'`);
       }
     }
@@ -6413,9 +6432,9 @@ class MathElaborator {
       if (this.constants.has(expr.name)) return this.constants.get(expr.name);
       if (expr.name === "Zero") return 0n;
       if (expr.name === "None") return { __kind: "ctor", name: "None", args: [] };
-      if (this.unionCtors.has(expr.name)) {
-        const ctorInfo = this.unionCtors.get(expr.name);
-        if (ctorInfo.fields.length === 0) {
+      if (this.unionConstructors.has(expr.name)) {
+        const constructorInfo = this.unionConstructors.get(expr.name);
+        if (constructorInfo.fields.length === 0) {
           return { __kind: "ctor", name: expr.name, args: [] };
         }
       }
@@ -6452,24 +6471,24 @@ class MathElaborator {
         : this.evalExpr(expr.elseExpr, env);
     }
     if (expr.kind === "is_expr") {
-      const targetVal = this.evalExpr(expr.target, env);
-      return this.matchPattern(expr.pattern, targetVal).matched;
+      const targetValue = this.evalExpr(expr.target, env);
+      return this.matchPattern(expr.pattern, targetValue).matched;
     }
     if (expr.kind === "match_expr") {
-      const scrut = this.evalExpr(expr.scrutinee, env);
+      const scrutinee = this.evalExpr(expr.scrutinee, env);
       for (const arm of expr.arms) {
-        const m = this.matchPattern(arm.pattern, scrut);
-        if (m.matched) {
+        const patternMatch = this.matchPattern(arm.pattern, scrutinee);
+        if (patternMatch.matched) {
           const armEnv = new Map(env);
-          for (const [k, v] of m.bindings.entries()) armEnv.set(k, v);
+          for (const [bindingName, bindingValue] of patternMatch.bindings.entries()) armEnv.set(bindingName, bindingValue);
           return this.evalExpr(arm.expr, armEnv);
         }
       }
       throw new HoldFastError("type", expr.site.line, expr.site.column, "non-exhaustive match");
     }
     if (expr.kind === "with_update") {
-      const baseVal = this.evalExpr(expr.base, env);
-      if (!baseVal || baseVal.__kind !== "record") {
+      const baseRecord = this.evalExpr(expr.base, env);
+      if (!baseRecord || baseRecord.__kind !== "record") {
         throw new HoldFastError(
           "type",
           expr.site.line,
@@ -6477,40 +6496,40 @@ class MathElaborator {
           "'with' update requires a record value"
         );
       }
-      const rec = this.records.get(baseVal.typeName);
-      const newFields = { ...baseVal.fields };
-      let lastFieldIdx = -1;
-      for (const upd of expr.updates) {
-        const fIdx = rec.fields.findIndex((f) => f.name === upd.field);
-        if (fIdx < 0) {
+      const recordType = this.records.get(baseRecord.typeName);
+      const newFields = { ...baseRecord.fields };
+      let lastFieldIndex = -1;
+      for (const update of expr.updates) {
+        const fieldIndex = recordType.fields.findIndex((field) => field.name === update.field);
+        if (fieldIndex < 0) {
           throw new HoldFastError(
             "type",
-            upd.site.line,
-            upd.site.column,
-            `unknown field '${upd.field}' on record '${baseVal.typeName}'`
+            update.site.line,
+            update.site.column,
+            `unknown field '${update.field}' on record '${baseRecord.typeName}'`
           );
         }
-        if (fIdx <= lastFieldIdx) {
+        if (fieldIndex <= lastFieldIndex) {
           throw new HoldFastError(
             "type",
-            upd.site.line,
-            upd.site.column,
+            update.site.line,
+            update.site.column,
             `record update fields must appear in declaration order`
           );
         }
-        lastFieldIdx = fIdx;
-        newFields[upd.field] = this.evalExpr(upd.value, env);
+        lastFieldIndex = fieldIndex;
+        newFields[update.field] = this.evalExpr(update.value, env);
       }
-      return { __kind: "record", typeName: baseVal.typeName, fields: newFields };
+      return { __kind: "record", typeName: baseRecord.typeName, fields: newFields };
     }
     if (expr.kind === "member") {
-      const objVal = this.evalExpr(expr.object, env);
-      if (expr.member === "ByteLength" && (typeof objVal === "string" || objVal?.__kind === "vec")) {
-        return typeof objVal === "string" ? BigInt(utf8Bytes(objVal).length) : objVal.length;
+      const receiver = this.evalExpr(expr.object, env);
+      if (expr.member === "ByteLength" && (typeof receiver === "string" || receiver?.__kind === "vec")) {
+        return typeof receiver === "string" ? BigInt(utf8Bytes(receiver).length) : receiver.length;
       }
-      if (objVal && objVal.__kind === "builder") {
-        if (expr.member === "Written") return objVal.written;
-        if (expr.member === "Fits") return Boolean(objVal.ok && objVal.written <= objVal.capacity);
+      if (receiver && receiver.__kind === "builder") {
+        if (expr.member === "Written") return receiver.written;
+        if (expr.member === "Fits") return Boolean(receiver.ok && receiver.written <= receiver.capacity);
         throw new HoldFastError(
           "name",
           expr.site.line,
@@ -6518,12 +6537,12 @@ class MathElaborator {
           `unknown member '${expr.member}'`
         );
       }
-      if (objVal && objVal.__kind === "tuple") {
+      if (receiver && receiver.__kind === "tuple") {
         const itemMatch = /^Item([1-9][0-9]*)$/.exec(expr.member);
         if (itemMatch) {
-          const idx = Number(itemMatch[1]) - 1;
-          if (idx < objVal.items.length) {
-            return objVal.items[idx];
+          const itemIndex = Number(itemMatch[1]) - 1;
+          if (itemIndex < receiver.items.length) {
+            return receiver.items[itemIndex];
           }
         }
         throw new HoldFastError(
@@ -6533,20 +6552,20 @@ class MathElaborator {
           `tuple has no property '${expr.member}'`
         );
       }
-      if (objVal && objVal.__kind === "record") {
-        if (Object.prototype.hasOwnProperty.call(objVal.fields, expr.member)) {
-          return objVal.fields[expr.member];
+      if (receiver && receiver.__kind === "record") {
+        if (Object.prototype.hasOwnProperty.call(receiver.fields, expr.member)) {
+          return receiver.fields[expr.member];
         }
-        const rec = this.records.get(objVal.typeName);
-        if (rec) {
-          const prop = rec.properties.find((p) => p.name === expr.member);
-          if (prop) {
-            const propEnv = new Map(env);
-            propEnv.set("this", objVal);
-            for (const [fk, fv] of Object.entries(objVal.fields)) {
-              propEnv.set(fk, fv);
+        const recordType = this.records.get(receiver.typeName);
+        if (recordType) {
+          const property = recordType.properties.find((candidate) => candidate.name === expr.member);
+          if (property) {
+            const propertyEnv = new Map(env);
+            propertyEnv.set("this", receiver);
+            for (const [fieldName, fieldValue] of Object.entries(receiver.fields)) {
+              propertyEnv.set(fieldName, fieldValue);
             }
-            return this.evalExpr(prop.expr, propEnv);
+            return this.evalExpr(property.expr, propertyEnv);
           }
         }
       }
@@ -6561,18 +6580,18 @@ class MathElaborator {
       return this.evalExpr(expr.operand, env);
     }
     if (expr.kind === "unary") {
-      const val = this.evalExpr(expr.operand, env);
+      const operand = this.evalExpr(expr.operand, env);
       if (expr.op === "!") {
-        if (typeof val !== "boolean") {
+        if (typeof operand !== "boolean") {
           throw new HoldFastError("type", expr.site.line, expr.site.column, "operator '!' requires bool");
         }
-        return !val;
+        return !operand;
       }
       if (expr.op === "-") {
-        if (typeof val !== "bigint") {
+        if (typeof operand !== "bigint") {
           throw new HoldFastError("type", expr.site.line, expr.site.column, "operator '-' requires integer");
         }
-        return -val;
+        return -operand;
       }
     }
     if (expr.kind === "binary") {
@@ -6665,20 +6684,20 @@ class MathElaborator {
       if (expr.args.length !== 0) {
         throw new HoldFastError("type", expr.site.line, expr.site.column, "TextBuilder.Empty expects 0 arguments");
       }
-      const capArgs = expr.callee.object.kind === "generic_application"
+      const capacityArguments = expr.callee.object.kind === "generic_application"
         ? expr.callee.object.typeArgs
         : expr.typeArgs;
-      if (capArgs.length === 0) {
+      if (capacityArguments.length === 0) {
         return { __kind: "builder", capacity: null, written: 0n, ok: true };
       }
-      if (capArgs.length !== 1) {
+      if (capacityArguments.length !== 1) {
         throw new HoldFastError("type", expr.site.line, expr.site.column, "TextBuilder.Empty expects 1 capacity argument");
       }
-      const cap = this.evalTypeIndex(capArgs[0], env);
-      if (cap === null) {
+      const capacity = this.evalTypeIndex(capacityArguments[0], env);
+      if (capacity === null) {
         throw new HoldFastError("type", expr.site.line, expr.site.column, "TextBuilder capacity must be a Nat");
       }
-      return { __kind: "builder", capacity: cap, written: 0n, ok: true };
+      return { __kind: "builder", capacity, written: 0n, ok: true };
     }
     if (expr.callee.kind === "member" && expr.callee.member === "Write") {
       const builder = this.evalExpr(expr.callee.object, env);
@@ -6720,12 +6739,12 @@ class MathElaborator {
             addedBytes += byteCount;
           }
         }
-        const cap = builder.capacity ?? 36n;
+        const capacity = builder.capacity ?? 36n;
         const totalWritten = builder.written + addedBytes;
-        const fits = builder.ok && totalWritten <= cap;
+        const fits = builder.ok && totalWritten <= capacity;
         const updatedBuilder = {
           __kind: "builder",
-          capacity: cap,
+          capacity,
           written: fits ? totalWritten : builder.written,
           ok: fits,
         };
@@ -6814,20 +6833,20 @@ class MathElaborator {
         return vec.items[Number(fin.index)];
       }
       if (this.records.has(name)) {
-        const rec = this.records.get(name);
-        if (expr.args.length !== rec.fields.length) {
+        const recordType = this.records.get(name);
+        if (expr.args.length !== recordType.fields.length) {
           throw new HoldFastError(
             "type",
             expr.site.line,
             expr.site.column,
-            `record '${name}' expects ${rec.fields.length} argument(s)`
+            `record '${name}' expects ${recordType.fields.length} argument(s)`
           );
         }
         const fields = {};
         let seenNamed = false;
-        for (let i = 0; i < rec.fields.length; i += 1) {
+        for (let i = 0; i < recordType.fields.length; i += 1) {
           const arg = expr.args[i];
-          const expectedName = rec.fields[i].name;
+          const expectedName = recordType.fields[i].name;
           if (arg.label !== null) {
             seenNamed = true;
             if (arg.label !== expectedName) {
@@ -6850,7 +6869,7 @@ class MathElaborator {
         }
         return { __kind: "record", typeName: name, fields };
       }
-      if (this.unionCtors.has(name) || ["Some", "Ok", "Err"].includes(name)) {
+      if (this.unionConstructors.has(name) || ["Some", "Ok", "Err"].includes(name)) {
         return {
           __kind: "ctor",
           name,
@@ -6920,105 +6939,105 @@ class MathElaborator {
               "positional argument cannot follow a named argument"
             );
           }
-          const argVal = this.evalExpr(arg.value, env);
-          checkScalarValue(param.type, argVal, arg.site, param.name);
+          const argumentValue = this.evalExpr(arg.value, env);
+          checkScalarValue(param.type, argumentValue, arg.site, param.name);
           if (
             param.type &&
             param.type.kind === "named_type" &&
             param.type.name === "Vec" &&
             param.type.args.length === 2
           ) {
-            if (!argVal || argVal.__kind !== "vec") {
+            if (!argumentValue || argumentValue.__kind !== "vec") {
               throw new HoldFastError("type", arg.site.line, arg.site.column, `expected Vec argument for '${param.name}'`);
             }
-            const lenArg = param.type.args[1];
-            if (lenArg.kind === "named_type" && !callEnv.has(lenArg.name)) {
-              callEnv.set(lenArg.name, argVal.length);
+            const lengthArgument = param.type.args[1];
+            if (lengthArgument.kind === "named_type" && !callEnv.has(lengthArgument.name)) {
+              callEnv.set(lengthArgument.name, argumentValue.length);
             } else {
-              const expectedLen = this.evalTypeIndex(lenArg, callEnv);
-              if (expectedLen !== null && argVal.length !== expectedLen) {
+              const expectedLength = this.evalTypeIndex(lengthArgument, callEnv);
+              if (expectedLength !== null && argumentValue.length !== expectedLength) {
                 throw new HoldFastError(
                   "type",
                   arg.site.line,
                   arg.site.column,
-                  `Vec length mismatch: expected ${expectedLen}, got ${argVal.length}`
+                  `Vec length mismatch: expected ${expectedLength}, got ${argumentValue.length}`
                 );
               }
             }
           }
-          callEnv.set(param.name, argVal);
+          callEnv.set(param.name, argumentValue);
         }
-        for (const req of decl.contracts.requires) {
-          if (this.evalExpr(req.expr, callEnv) !== true) {
-            throw new HoldFastError("type", req.site.line, req.site.column, `precondition of '${decl.name}' failed`);
+        for (const precondition of decl.contracts.requires) {
+          if (this.evalExpr(precondition.expr, callEnv) !== true) {
+            throw new HoldFastError("type", precondition.site.line, precondition.site.column, `precondition of '${decl.name}' failed`);
           }
         }
         if (!decl.body) {
           throw new HoldFastError("unsupported", expr.site.line, expr.site.column, `'${decl.name}' has no body to evaluate`);
         }
-        const res = this.evalBlock(decl.body, callEnv);
-        const returnVal = res.value;
-        this.checkReturnValueType(decl, returnVal, callEnv);
-        for (const ens of decl.contracts.ensures) {
-          if (containsQuantifier(ens.expr)) continue;
-          const ensEnv = new Map(callEnv);
-          ensEnv.set("result", returnVal);
-          const ok = this.evalExpr(ens.expr, ensEnv);
+        const blockResult = this.evalBlock(decl.body, callEnv);
+        const returnValue = blockResult.value;
+        this.checkReturnValueType(decl, returnValue, callEnv);
+        for (const postcondition of decl.contracts.ensures) {
+          if (containsQuantifier(postcondition.expr)) continue;
+          const postconditionEnv = new Map(callEnv);
+          postconditionEnv.set("result", returnValue);
+          const ok = this.evalExpr(postcondition.expr, postconditionEnv);
           if (ok !== true) {
             throw new HoldFastError(
               "type",
-              ens.site.line,
-              ens.site.column,
+              postcondition.site.line,
+              postcondition.site.column,
               `postcondition 'ensures' of '${decl.name}' failed`
             );
           }
         }
-        return returnVal;
+        return returnValue;
       }
       throw new HoldFastError("name", expr.site.line, expr.site.column, `unknown function '${name}'`);
     }
-    const calleeVal = this.evalExpr(expr.callee, env);
-    if (calleeVal && calleeVal.__kind === "closure") {
-      if (expr.args.length !== calleeVal.params.length) {
+    const calleeValue = this.evalExpr(expr.callee, env);
+    if (calleeValue && calleeValue.__kind === "closure") {
+      if (expr.args.length !== calleeValue.params.length) {
         throw new HoldFastError("type", expr.site.line, expr.site.column, "lambda argument count mismatch");
       }
-      const callEnv = new Map(calleeVal.env);
-      for (let i = 0; i < calleeVal.params.length; i += 1) {
-        callEnv.set(calleeVal.params[i].name, this.evalExpr(expr.args[i].value, env));
+      const callEnv = new Map(calleeValue.env);
+      for (let i = 0; i < calleeValue.params.length; i += 1) {
+        callEnv.set(calleeValue.params[i].name, this.evalExpr(expr.args[i].value, env));
       }
-      return this.evalExpr(calleeVal.body, callEnv);
+      return this.evalExpr(calleeValue.body, callEnv);
     }
     throw new HoldFastError("unsupported", expr.site.line, expr.site.column, "unsupported call target");
   }
 
-  checkReturnValueType(decl, returnVal, env) {
-    const rt = decl.returnType;
-    if (!rt || rt.kind !== "named_type") return;
-    checkScalarValue(rt, returnVal, decl.site, `return value of '${decl.name}'`);
-    if (rt.name === "Vec" && rt.args.length === 2) {
-      if (typeof returnVal === "string") {
-        const strLen = BigInt(utf8Bytes(returnVal).length);
-        const expectedLen = this.evalTypeIndex(rt.args[1], env);
-        if (expectedLen !== null && strLen !== expectedLen) {
+  checkReturnValueType(decl, returnValue, env) {
+    const returnType = decl.returnType;
+    if (!returnType || returnType.kind !== "named_type") return;
+    checkScalarValue(returnType, returnValue, decl.site, `return value of '${decl.name}'`);
+    if (returnType.name === "Vec" && returnType.args.length === 2) {
+      if (typeof returnValue === "string") {
+        const utf8Length = BigInt(utf8Bytes(returnValue).length);
+        const expectedLength = this.evalTypeIndex(returnType.args[1], env);
+        if (expectedLength !== null && utf8Length !== expectedLength) {
           throw new HoldFastError(
             "type",
             decl.site.line,
             decl.site.column,
-            `Vec length mismatch in '${decl.name}': expected ${expectedLen}, got ${strLen}`
+            `Vec length mismatch in '${decl.name}': expected ${expectedLength}, got ${utf8Length}`
           );
         }
         return;
       }
-      if (!returnVal || returnVal.__kind !== "vec") {
+      if (!returnValue || returnValue.__kind !== "vec") {
         throw new HoldFastError("type", decl.site.line, decl.site.column, `expected Vec return value in '${decl.name}'`);
       }
-      const expectedLen = this.evalTypeIndex(rt.args[1], env);
-      if (expectedLen !== null && returnVal.length !== expectedLen) {
+      const expectedLength = this.evalTypeIndex(returnType.args[1], env);
+      if (expectedLength !== null && returnValue.length !== expectedLength) {
         throw new HoldFastError(
           "type",
           decl.site.line,
           decl.site.column,
-          `Vec length mismatch in '${decl.name}': expected ${expectedLen}, got ${returnVal.length}`
+          `Vec length mismatch in '${decl.name}': expected ${expectedLength}, got ${returnValue.length}`
         );
       }
     }
@@ -7068,14 +7087,14 @@ class MathElaborator {
         return { __kind: "fin", index: 0n, bound: bound > 0n ? bound : 1n };
       }
       if (typeNode.name === "TextBuilder") {
-        const cap = this.evalTypeIndex(typeNode.args[0], env) ?? 32n;
-        return { __kind: "builder", capacity: cap, written: 0n, ok: true };
+        const capacity = this.evalTypeIndex(typeNode.args[0], env) ?? 32n;
+        return { __kind: "builder", capacity, written: 0n, ok: true };
       }
       if (this.records.has(typeNode.name)) {
-        const rec = this.records.get(typeNode.name);
+        const recordType = this.records.get(typeNode.name);
         const fields = {};
-        for (const f of rec.fields) {
-          fields[f.name] = this.sampleValueForType(f.type, env);
+        for (const field of recordType.fields) {
+          fields[field.name] = this.sampleValueForType(field.type, env);
         }
         return { __kind: "record", typeName: typeNode.name, fields };
       }
@@ -7091,8 +7110,8 @@ class MathElaborator {
     if (!proof) return;
     for (const step of proof.steps) {
       if (step.kind === "assert") {
-        const val = this.evalExpr(step.prop, env);
-        if (val !== true) {
+        const propositionValue = this.evalExpr(step.prop, env);
+        if (propositionValue !== true) {
           throw new HoldFastError("type", step.site.line, step.site.column, "proof assertion failed");
         }
       }
@@ -7105,11 +7124,11 @@ class MathElaborator {
       if (decl.kind === "record") {
         this.records.set(decl.name, decl);
       } else if (decl.kind === "union") {
-        for (const variant of decl.cases) this.unionCtors.set(variant.name, variant);
+        for (const variant of decl.cases) this.unionConstructors.set(variant.name, variant);
       } else if (decl.kind === "constant") {
-        const val = this.evalExpr(decl.value, new Map());
-        checkScalarValue(decl.valueType, val, decl.site, decl.name);
-        this.constants.set(decl.name, val);
+        const constantValue = this.evalExpr(decl.value, new Map());
+        checkScalarValue(decl.valueType, constantValue, decl.site, decl.name);
+        this.constants.set(decl.name, constantValue);
       } else if (["definition", "function", "lemma"].includes(decl.kind)) {
         const closed = !decl.parameters.length && !decl.generics.length &&
           !decl.contracts.requires.length;
@@ -7126,16 +7145,16 @@ class MathElaborator {
             env.set(param.name, this.sampleValueForType(param.type, env));
           }
           if (decl.body && !decl.contracts.requires.length) {
-            const res = this.evalBlock(decl.body, env);
-            this.checkReturnValueType(decl, res.value, env);
-            env.set("result", res.value);
+            const blockResult = this.evalBlock(decl.body, env);
+            this.checkReturnValueType(decl, blockResult.value, env);
+            env.set("result", blockResult.value);
           }
         }
         if (closed && !containsQuantifier(decl.contracts) && !containsQuantifier(decl.proof)) {
           this.checkProofBlock(decl.proof, env);
-          for (const ens of decl.contracts.ensures) {
-            if (this.evalExpr(ens.expr, env) !== true) {
-              throw new HoldFastError("type", ens.site.line, ens.site.column, `closed assertion in '${decl.name}' is false`);
+          for (const postcondition of decl.contracts.ensures) {
+            if (this.evalExpr(postcondition.expr, env) !== true) {
+              throw new HoldFastError("type", postcondition.site.line, postcondition.site.column, `closed assertion in '${decl.name}' is false`);
             }
           }
         }
@@ -7168,41 +7187,47 @@ let cachedBrowserCompilation = null;
 function compileBrowserModule(sourceText, sourceHash) {
   if (cachedBrowserCompilation?.sourceText === sourceText) return cachedBrowserCompilation;
   let elaborator;
-  let translation;
+  let mathAnalysis;
   let error;
   try {
     const syntax = parseMathSyntax(sourceText);
     if (syntax.error) throw syntax.error;
     elaborator = new MathElaborator(syntax.module);
-    translation = elaborator.elaborate();
+    mathAnalysis = elaborator.elaborate();
   } catch (err) {
     error = err;
   }
 
-  let scalar;
+  let pureTranslation;
   let editorServices = false;
   try {
-    scalar = translatePureSource(sourceText, false, { sourceHash });
+    pureTranslation = translatePureSource(sourceText, false, { sourceHash });
     editorServices = !error;
-  } catch (err) {
-    const outsideEditorScope = err instanceof HoldFastError &&
-      (err.kind === "syntax" || err.kind === "unsupported" || MATH_BUILTINS.has(err.unresolvedName));
+  } catch (pureError) {
+    const outsideEditorScope = pureError instanceof HoldFastError &&
+      (pureError.kind === "syntax" || pureError.kind === "unsupported" || MATH_BUILTINS.has(pureError.unresolvedName));
     if (!outsideEditorScope) {
-      if (!error || (err.counterexample && error.kind === err.kind && error.line === err.line
-          && error.column === err.column && error.message === NAT_PREMISES.get(err.operation.value))) {
-        error = err;
+      if (!error || (pureError.counterexample && error.kind === pureError.kind && error.line === pureError.line
+          && error.column === pureError.column && error.message === NAT_PREMISES.get(pureError.operation.value))) {
+        error = pureError;
       }
-      editorServices = err instanceof HoldFastError && ["name", "type"].includes(err.kind) && err.kind === error.kind;
+      editorServices = pureError instanceof HoldFastError && ["name", "type"].includes(pureError.kind) && pureError.kind === error.kind;
     }
   }
   const result = error
     ? formatErrorPayload(sourceHash, error)
-    : { ok: true, sourceHash, ...translation, sourceStatus: scalar ? "pure-translation" : "evaluation-preview", gallina: scalar?.gallina ?? null };
+    : {
+        ok: true,
+        sourceHash,
+        ...mathAnalysis,
+        sourceStatus: pureTranslation ? "pure-translation" : "evaluation-preview",
+        gallina: pureTranslation?.gallina ?? null,
+      };
   cachedBrowserCompilation = { sourceText, result, editorServices, elaborator };
   return cachedBrowserCompilation;
 }
 
-function evaluateMathematical({ elaborator }, expressionText, valueType) {
+function evaluateMathExpression({ elaborator }, expressionText, valueType) {
   elaborator.steps = 0;
   validateConsoleExpression(expressionText, valueType);
   try {
@@ -7220,19 +7245,19 @@ function evaluateMathematical({ elaborator }, expressionText, valueType) {
         `unexpected '${parser.current.text}' after expression`
       );
     }
-    const val = elaborator.evalExpr(expr, new Map());
-    const actual = typeof val === "boolean" ? "bool" : typeof val === "bigint" && val >= 0n ? "Nat" : "other";
-    if (actual !== valueType) {
+    const value = elaborator.evalExpr(expr, new Map());
+    const actualType = typeof value === "boolean" ? "bool" : typeof value === "bigint" && value >= 0n ? "Nat" : "other";
+    if (actualType !== valueType) {
       throw new HoldFastError(
         "type",
         1,
         1,
-        `expression reduced to ${actual}, expected ${valueType}`
+        `expression reduced to ${actualType}, expected ${valueType}`
       );
     }
     return {
       valueType,
-      value: typeof val === "boolean" ? (val ? "true" : "false") : val.toString(),
+      value: typeof value === "boolean" ? (value ? "true" : "false") : value.toString(),
     };
   } catch (err) {
     if (err instanceof HoldFastError) {
@@ -7287,8 +7312,8 @@ export async function browserApi(path, body) {
     }
     if (!compiled.result.ok) return { ...compiled.result };
     try {
-      const res = evaluateMathematical(compiled, body.expression, body.valueType);
-      return { ok: true, sourceHash, ...res };
+      const evaluation = evaluateMathExpression(compiled, body.expression, body.valueType);
+      return { ok: true, sourceHash, ...evaluation };
     } catch (err) {
       return formatErrorPayload(sourceHash, err);
     }
@@ -7304,29 +7329,29 @@ export async function browserApi(path, body) {
         findings,
         bindingPreview,
       };
-    } catch (authErr) {
-      return formatErrorPayload(sourceHash, authErr);
+    } catch (authoringError) {
+      return formatErrorPayload(sourceHash, authoringError);
     }
   }
 
   throw new Error(`Unknown API endpoint: ${path}`);
 }
 
-export function createTicketTracker(isSnapshotCurrent = () => true) {
-  const counts = Object.create(null);
+export function createTicketTracker(isCurrentSnapshot = () => true) {
+  const latestTickets = Object.create(null);
   return {
-    next(name) {
-      counts[name] = (counts[name] || 0) + 1;
-      return counts[name];
+    next(operation) {
+      latestTickets[operation] = (latestTickets[operation] || 0) + 1;
+      return latestTickets[operation];
     },
-    invalidate(...names) {
-      for (const name of names) {
-        counts[name] = (counts[name] || 0) + 1;
+    invalidate(...operations) {
+      for (const operation of operations) {
+        latestTickets[operation] = (latestTickets[operation] || 0) + 1;
       }
     },
-    isCurrent(name, ticket, captured = null) {
-      if ((counts[name] || 0) !== ticket) return false;
-      return captured === null ? true : isSnapshotCurrent(captured);
+    isCurrent(operation, ticket, captured = null) {
+      if ((latestTickets[operation] || 0) !== ticket) return false;
+      return captured === null ? true : isCurrentSnapshot(captured);
     },
   };
 }
@@ -7348,10 +7373,10 @@ async function loadMonacoAssets() {
       return new Worker(new URL("./monaco/worker.js", import.meta.url), { type: "module", name: label });
     },
   };
-  let timer;
+  let loadTimeoutId;
   try {
     const timeout = new Promise((_, reject) => {
-      timer = setTimeout(() => reject(new Error("Monaco assets took too long to load.")), 15000);
+      loadTimeoutId = setTimeout(() => reject(new Error("Monaco assets took too long to load.")), 15000);
     });
     const [editor] = await Promise.race([
       Promise.all([import("./monaco/editor.js"), stylesReady]),
@@ -7362,7 +7387,7 @@ async function loadMonacoAssets() {
     stylesheet.remove();
     throw error;
   } finally {
-    clearTimeout(timer);
+    clearTimeout(loadTimeoutId);
   }
 }
 
@@ -7381,45 +7406,40 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
   }
 
   const requestedExample = new URLSearchParams(location.search).get("example");
-  const initialName = Object.hasOwn(EXAMPLES, requestedExample) ? requestedExample : "squares";
-  const initialExample = EXAMPLES[initialName];
+  const initialExampleName = Object.hasOwn(EXAMPLES, requestedExample) ? requestedExample : "squares";
+  const initialExample = EXAMPLES[initialExampleName];
   const state = {
-    exampleName: initialName,
+    exampleName: initialExampleName,
     text: initialExample.source,
     version: 1,
     model: null,
     editor: null,
-    session: null,
+    sessionId: null,
     connected: false,
     connectionGeneration: 0,
     compilerGeneration: null,
     compilerWatchTimer: null,
     checkedAssertions: null,
-    opened: false,
-    syncedVersion: 0,
+    lspDocumentOpen: false,
+    syncedDocumentVersion: 0,
     connectionReady: null,
     lspQueue: Promise.resolve(),
-    requestId: 0,
-    checkTimer: null,
+    lspRequestId: 0,
+    sourceCheckTimer: null,
     gallina: "",
-    authoring: null,
+    bindingPreview: null,
     outlineSnapshot: null,
-    undoSource: null,
-    inspectPending: false,
-    inspectSelection: "",
+    lastBufferEdit: null,
+    inspectionPending: false,
+    inspectionSelectionKey: "",
     editorServices: null,
   };
-  const tickets = createTicketTracker(
-    (captured) =>
-      captured.version === state.version &&
-      captured.text === state.text &&
-      captured.connectionGeneration === state.connectionGeneration
-  );
+  const tickets = createTicketTracker(isCurrentSnapshot);
 
-  let token = new URLSearchParams(location.hash.slice(1)).get("token") || "";
+  let accessToken = new URLSearchParams(location.hash.slice(1)).get("token") || "";
   try {
-    if (token) sessionStorage.setItem("holdfast-playground-token", token);
-    else token = sessionStorage.getItem("holdfast-playground-token") || "";
+    if (accessToken) sessionStorage.setItem("holdfast-playground-token", accessToken);
+    else accessToken = sessionStorage.getItem("holdfast-playground-token") || "";
   } catch {
     /* Launch fragments work without tab storage. */
   }
@@ -7428,14 +7448,14 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
   }
 
   if ($("workspace-mode")) {
-    $("workspace-mode").textContent = token ? "Local compiler" : "Browser";
+    $("workspace-mode").textContent = accessToken ? "Local compiler" : "Browser";
   }
   $("source-fallback").value = state.text;
-  $("examples").value = initialName;
+  $("examples").value = initialExampleName;
   $("expression").value = initialExample.expression;
   $("value-type").value = initialExample.valueType;
 
-  function status(message, failed = false) {
+  function setConnectionStatus(message, failed = false) {
     $("connection-label").textContent = message;
     const dotClass = `status-dot${failed ? " failed" : state.connected ? " connected" : ""}`;
     $("connection-dot").className = dotClass;
@@ -7445,7 +7465,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     $("reconnect-button").hidden = !failed;
   }
 
-  function activity(message) {
+  function setActivity(message) {
     $("activity-label").textContent = message;
   }
 
@@ -7468,7 +7488,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     });
   }
 
-  function invalidateServices() {
+  function invalidateEditorServices() {
     tickets.invalidate("analysis");
     state.editorServices = null;
     clearAuthoring("Checking whether style tools support the current source…");
@@ -7493,18 +7513,18 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     return node;
   }
 
-  async function api(path, body, { keepalive = false } = {}) {
-    if (!token) {
+  async function requestApi(path, body, { keepalive = false } = {}) {
+    if (!accessToken) {
       return browserApi(path, body);
     }
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 15000);
+    const requestTimeoutId = setTimeout(() => controller.abort(), 15000);
     try {
       const response = await fetch(path, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
+          Authorization: `Bearer ${accessToken}`,
         },
         body: JSON.stringify(body),
         credentials: "omit",
@@ -7534,7 +7554,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
       }
       throw error;
     } finally {
-      clearTimeout(timer);
+      clearTimeout(requestTimeoutId);
     }
   }
 
@@ -7563,7 +7583,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     const preview = result?.sourceStatus === "evaluation-preview";
     const warningCount = diagnostics.filter((diagnostic) => diagnostic.severity === 2).length;
     const errorCount = diagnostics.length - warningCount;
-    $("diagnostic-source").textContent = preview ? "Browser preview" : token ? "Local compiler" : "Browser compiler";
+    $("diagnostic-source").textContent = preview ? "Browser preview" : accessToken ? "Local compiler" : "Browser compiler";
     $("problem-count").textContent = String(diagnostics.length);
     $("problem-count").hidden = diagnostics.length === 0;
     $("problem-count").classList.toggle("has-errors", errorCount > 0);
@@ -7601,7 +7621,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
         )
       );
       $("diagnostics").replaceChildren(clean);
-      activity(preview ? "Browser evaluation preview ready" : "Source check passed");
+      setActivity(preview ? "Browser evaluation preview ready" : "Source check passed");
       return;
     }
     $("diagnostics").replaceChildren(
@@ -7631,7 +7651,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     const counts = [];
     if (errorCount) counts.push(`${errorCount} error${errorCount === 1 ? "" : "s"}`);
     if (warningCount) counts.push(`${warningCount} warning${warningCount === 1 ? "" : "s"}`);
-    activity(counts.join(", "));
+    setActivity(counts.join(", "));
   }
 
   function removedBranchFacts(goal, error, captured) {
@@ -7654,7 +7674,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     return assertion.branchFacts.filter((fact) => !current.has(fact));
   }
 
-  function compilerDiagnostics(result, captured) {
+  function showCompilerDiagnostics(result, captured) {
     if (!isCurrentSnapshot(captured)) return;
     if (result.ok) {
       state.checkedAssertions = result.checkedAssertions?.length
@@ -7676,9 +7696,9 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
       if (result.assertionGoal) {
         const goal = result.assertionGoal;
         const line = captured.text.split(/\r\n|\n|\r/)[position.line];
-        const token = /^(?:assert|==|[<>]=?)/.exec(line.slice(position.character))?.[0];
+        const assertionToken = /^(?:assert|==|[<>]=?)/.exec(line.slice(position.character))?.[0];
         diagnostics.unshift({
-          range: { start: position, end: { ...position, character: position.character + (token?.length ?? 0) } },
+          range: { start: position, end: { ...position, character: position.character + (assertionToken?.length ?? 0) } },
           severity: 1,
           message: `Assertion (${goal.status}): ${goal.expected}. ${goal.context}\n${error.message}`,
           source: "HoldFast elaborator",
@@ -7719,8 +7739,8 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     );
   }
 
-  async function sendLspMessage(session, message) {
-    const response = await api("/api/lsp", { session, message });
+  async function sendLspMessage(sessionId, message) {
+    const response = await requestApi("/api/lsp", { session: sessionId, message });
     if (!Array.isArray(response.messages)) {
       throw new Error("The language server returned an invalid response.");
     }
@@ -7737,9 +7757,9 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     return reply.result;
   }
 
-  async function closeSession(session, options = {}) {
+  async function closeSession(sessionId, options = {}) {
     try {
-      await api("/api/close", { session }, options);
+      await requestApi("/api/close", { session: sessionId }, options);
     } catch {
       /* The server expires sessions after failed close requests. */
     }
@@ -7757,18 +7777,18 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     clearTimeout(state.compilerWatchTimer);
     state.connected = false;
     state.checkedAssertions = null;
-    invalidateServices();
+    invalidateEditorServices();
     const message = error.message || "The playground connection closed. Select Reconnect to retry.";
     clearCompilation(message);
     clearEvaluation(message);
-    status(message, true);
+    setConnectionStatus(message, true);
     clearDiagnostics(message, "Unavailable");
     clearAuthoring(message);
     clearInspection(message);
   }
 
   async function fetchCompilerGeneration() {
-    const result = await api("/api/compiler-generation", {});
+    const result = await requestApi("/api/compiler-generation", {});
     if (result.current !== true || !/^[a-f0-9]{64}$/.test(result.generation)) {
       throw new Error("Compiler dependencies changed. Restart the local playground.");
     }
@@ -7791,42 +7811,42 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
   }
 
   async function connect() {
-    const oldSession = state.session;
+    const previousSessionId = state.sessionId;
     const connectionGeneration = ++state.connectionGeneration;
     state.connected = false;
     state.checkedAssertions = null;
-    clearTimeout(state.checkTimer);
+    clearTimeout(state.sourceCheckTimer);
     clearTimeout(state.compilerWatchTimer);
     if (connectionGeneration > 1) {
-      invalidateServices();
+      invalidateEditorServices();
       clearCompilation("Connection changed. Compile again for current output.");
       clearEvaluation("Connection changed. Run the expression again for a current result.");
       clearDiagnostics();
       clearAuthoring("Connection changed. Check style again for the current buffer.");
       clearInspection("Connecting to the language server\u2026");
     }
-    state.session = null;
-    state.opened = false;
-    state.syncedVersion = 0;
-    status(token ? "Connecting to the local language server\u2026" : "Starting in-browser engine\u2026");
-    if (oldSession) closeSession(oldSession);
-    const pending = (async () => {
-      if (token) {
+    state.sessionId = null;
+    state.lspDocumentOpen = false;
+    state.syncedDocumentVersion = 0;
+    setConnectionStatus(accessToken ? "Connecting to the local language server\u2026" : "Starting in-browser engine\u2026");
+    if (previousSessionId) closeSession(previousSessionId);
+    const connectionAttempt = (async () => {
+      if (accessToken) {
         const preparedGeneration = await fetchCompilerGeneration();
         if (connectionGeneration !== state.connectionGeneration) return;
         state.compilerGeneration = preparedGeneration;
         watchCompilerGeneration(connectionGeneration);
       }
-      const response = await api("/api/session", {});
-      const session = response.session;
-      let adopted = false;
+      const response = await requestApi("/api/session", {});
+      const sessionId = response.session;
+      let sessionActivated = false;
       try {
         if (connectionGeneration !== state.connectionGeneration) return;
         await sendLspMessage(
-          session,
+          sessionId,
           {
             jsonrpc: "2.0",
-            id: ++state.requestId,
+            id: ++state.lspRequestId,
             method: "initialize",
             params: {
               processId: null,
@@ -7836,21 +7856,21 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
           }
         );
         if (connectionGeneration !== state.connectionGeneration) return;
-        await sendLspMessage(session, { jsonrpc: "2.0", method: "initialized", params: {} });
+        await sendLspMessage(sessionId, { jsonrpc: "2.0", method: "initialized", params: {} });
         if (connectionGeneration !== state.connectionGeneration) return;
-        state.session = session;
-        adopted = true;
+        state.sessionId = sessionId;
+        sessionActivated = true;
         state.connected = true;
-        status(token ? "Language server connected" : "In-browser engine ready");
-        scheduleCheck(0);
+        setConnectionStatus(accessToken ? "Language server connected" : "In-browser engine ready");
+        scheduleSourceCheck(0);
         if (!$("inspect-panel").hidden) refreshOutline();
       } finally {
-        if (!adopted) await closeSession(session);
+        if (!sessionActivated) await closeSession(sessionId);
       }
     })();
-    state.connectionReady = pending;
+    state.connectionReady = connectionAttempt;
     try {
-      await pending;
+      await connectionAttempt;
     } catch (error) {
       markDisconnected(error, connectionGeneration);
     }
@@ -7858,8 +7878,8 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
 
   async function synchronizeDocument(captured) {
     if (state.editorServices !== true || !isCurrentSnapshot(captured) || !state.connected) return false;
-    if (state.syncedVersion === captured.version) return true;
-    const message = state.opened
+    if (state.syncedDocumentVersion === captured.version) return true;
+    const message = state.lspDocumentOpen
       ? {
           jsonrpc: "2.0",
           method: "textDocument/didChange",
@@ -7880,10 +7900,10 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
             },
           },
         };
-    await sendLspMessage(state.session, message);
+    await sendLspMessage(state.sessionId, message);
     if (captured.connectionGeneration !== state.connectionGeneration) return false;
-    state.opened = true;
-    state.syncedVersion = captured.version;
+    state.lspDocumentOpen = true;
+    state.syncedDocumentVersion = captured.version;
     return isCurrentSnapshot(captured);
   }
 
@@ -7902,10 +7922,10 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
         }
         if (!(await synchronizeDocument(captured))) return undefined;
         const result = await sendLspMessage(
-          state.session,
+          state.sessionId,
           {
             jsonrpc: "2.0",
-            id: ++state.requestId,
+            id: ++state.lspRequestId,
             method,
             params: { textDocument: { uri: DOCUMENT_URI }, ...params },
           }
@@ -7914,7 +7934,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
       });
     } catch (error) {
       if (error.lspCode !== undefined) {
-        if (isCurrentSnapshot(captured)) activity(`Language service refused: ${error.message}`);
+        if (isCurrentSnapshot(captured)) setActivity(`Language service refused: ${error.message}`);
       } else {
         markDisconnected(error, captured.connectionGeneration);
       }
@@ -7922,19 +7942,19 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     }
   }
 
-  async function acceptAnalysis(result, captured, ticket) {
+  async function applyAnalysisResult(result, captured, ticket) {
     if (!tickets.isCurrent("analysis", ticket, captured)) return;
     if (typeof result.editorServices !== "boolean") {
       throw new Error("The compiler returned incomplete editor-service availability.");
     }
-    const previousServices = state.editorServices;
+    const editorServicesWereAvailable = state.editorServices;
     state.editorServices = state.connected ? result.editorServices : null;
     updateEditorServiceControls();
-    compilerDiagnostics(result, captured);
+    showCompilerDiagnostics(result, captured);
     if (state.editorServices === false) {
       clearAuthoring("Style checks and binding previews are available for pure Nat and bool modules.");
       clearInspection("Symbol inspection is available for pure Nat and bool modules.");
-    } else if (state.editorServices === true && previousServices !== true) {
+    } else if (state.editorServices === true && editorServicesWereAvailable !== true) {
       clearAuthoring("Choose Check style to see findings for the current source.");
       if ($("inspect-panel").hidden) {
         clearInspection("Open Inspect to load the current outline.");
@@ -7954,33 +7974,33 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     }
   }
 
-  function scheduleCheck(delay = 280) {
-    clearTimeout(state.checkTimer);
+  function scheduleSourceCheck(delayMs = 280) {
+    clearTimeout(state.sourceCheckTimer);
     const ticket = tickets.next("analysis");
-    state.checkTimer = setTimeout(async () => {
+    state.sourceCheckTimer = setTimeout(async () => {
       const captured = captureSnapshot();
       try {
         await state.connectionReady;
         if (!tickets.isCurrent("analysis", ticket, captured) || !state.connected) return;
-        const [result, hash] = await Promise.all([
-          api("/api/compile", { source: captured.text }),
+        const [result, sourceHash] = await Promise.all([
+          requestApi("/api/compile", { source: captured.text }),
           sha256Hex(captured.text),
         ]);
         if (!tickets.isCurrent("analysis", ticket, captured)) return;
-        if (result.sourceHash !== hash) {
+        if (result.sourceHash !== sourceHash) {
           throw new Error("The compiler response does not match the requested source.");
         }
-        await acceptAnalysis(result, captured, ticket);
+        await applyAnalysisResult(result, captured, ticket);
       } catch (error) {
         if (!tickets.isCurrent("analysis", ticket, captured)) return;
-        invalidateServices();
+        invalidateEditorServices();
         const message = `Source check unavailable. ${error.message}`;
         clearDiagnostics(message, "Unavailable");
         clearAuthoring(message);
         clearInspection(message);
-        activity("Source check unavailable. Select Compile to retry.");
+        setActivity("Source check unavailable. Select Compile to retry.");
       }
-    }, delay);
+    }, delayMs);
   }
 
   function clearEvaluation(message = "Select Run or choose a suggestion to evaluate an expression.") {
@@ -7998,16 +8018,16 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     state.text = text;
     $("edited-source").hidden = text === EXAMPLES[state.exampleName].source;
     state.version++;
-    invalidateServices();
+    invalidateEditorServices();
     clearCompilation("Source changed. Compile again to check this version.");
     clearEvaluation();
-    if (state.undoSource && state.undoSource.after !== text) {
-      state.undoSource = null;
+    if (state.lastBufferEdit && state.lastBufferEdit.after !== text) {
+      state.lastBufferEdit = null;
       $("undo-buffer").disabled = true;
     }
     if (state.connected) clearDiagnostics();
-    activity("Source changed");
-    scheduleCheck();
+    setActivity("Source changed");
+    scheduleSourceCheck();
   }
 
   function setSource(text) {
@@ -8034,7 +8054,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     };
   }
 
-  function sourceOffset(text, position) {
+  function lspPositionToOffset(text, position) {
     const lines = text.split(/\r\n|\n|\r/);
     const separators = text.match(/\r\n|\n|\r/g) || [];
     let offset = 0;
@@ -8044,7 +8064,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     return offset + position.character;
   }
 
-  function sourcePosition(text, offset) {
+  function offsetToLspPosition(text, offset) {
     const lines = text.slice(0, offset).split(/\r\n|\n|\r/);
     return { line: lines.length - 1, character: lines.at(-1).length };
   }
@@ -8068,8 +8088,8 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
       const textarea = $("source-fallback");
       textarea.focus();
       textarea.setSelectionRange(
-        sourceOffset(textarea.value, range.start),
-        sourceOffset(textarea.value, range.end)
+        lspPositionToOffset(textarea.value, range.start),
+        lspPositionToOffset(textarea.value, range.end)
       );
       const lineHeight = Number.parseFloat(getComputedStyle(textarea).lineHeight) || 22;
       textarea.scrollTop = Math.max(
@@ -8079,23 +8099,23 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     }
   }
 
-  function replaceBuffer(text, source) {
+  function replaceBuffer(text, editSource) {
     if (text === state.text) return;
     const before = state.text;
     if (state.editor) {
       state.editor.pushUndoStop();
-      state.editor.executeEdits(source, [{ range: state.model.getFullModelRange(), text }]);
+      state.editor.executeEdits(editSource, [{ range: state.model.getFullModelRange(), text }]);
       state.editor.pushUndoStop();
     } else {
       setSource(text);
     }
-    state.undoSource = { before, after: state.text };
+    state.lastBufferEdit = { before, after: state.text };
     $("undo-buffer").disabled = false;
   }
 
   function clearAuthoring(message) {
     tickets.invalidate("authoring");
-    state.authoring = null;
+    state.bindingPreview = null;
     $("check-authoring").disabled = state.editorServices !== true;
     $("apply-binding-preview").disabled = true;
     $("authoring-summary").textContent = message;
@@ -8108,19 +8128,19 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     const captured = captureSnapshot();
     const ticket = tickets.next("authoring");
     const stillCurrent = () => tickets.isCurrent("authoring", ticket, captured);
-    state.authoring = null;
+    state.bindingPreview = null;
     $("check-authoring").disabled = true;
     $("apply-binding-preview").disabled = true;
     $("authoring-summary").textContent = "Checking the complete source with the compiler\u2026";
     $("authoring-findings").replaceChildren();
     $("binding-preview").textContent = "Waiting for a checked candidate\u2026";
     try {
-      const [result, hash] = await Promise.all([
-        api("/api/authoring", { source: captured.text }),
+      const [result, sourceHash] = await Promise.all([
+        requestApi("/api/authoring", { source: captured.text }),
         sha256Hex(captured.text),
       ]);
       if (!stillCurrent()) return;
-      if (result.sourceHash !== hash) {
+      if (result.sourceHash !== sourceHash) {
         throw new Error("The authoring response does not match the requested source.");
       }
       if (!result.ok) throw new Error(errorText(result.error));
@@ -8128,9 +8148,9 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
         throw new Error("The authoring service returned an incomplete result.");
       }
       const changed = result.bindingPreview !== captured.text;
-      state.authoring = { captured, candidate: result.bindingPreview };
+      state.bindingPreview = { captured, candidate: result.bindingPreview };
       $("authoring-summary").textContent =
-        `${result.findings.length} advisory finding${result.findings.length === 1 ? "" : "s"} \u00b7 source SHA-256 ${hash.slice(0, 12)} \u00b7 ${changed ? "binding preview available" : "no binding edits needed"}`;
+        `${result.findings.length} advisory finding${result.findings.length === 1 ? "" : "s"} \u00b7 source SHA-256 ${sourceHash.slice(0, 12)} \u00b7 ${changed ? "binding preview available" : "no binding edits needed"}`;
       $("authoring-findings").replaceChildren(
         ...result.findings.map((finding) => {
           const item = element("button", "diagnostic-item advisory-item");
@@ -8149,17 +8169,17 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
       );
       $("binding-preview").textContent = result.bindingPreview;
       $("apply-binding-preview").disabled = !changed;
-      activity(
+      setActivity(
         changed
           ? "Authoring check ready; review the binding preview"
           : "Authoring check ready; no binding edits needed"
       );
     } catch (error) {
       if (!stillCurrent()) return;
-      state.authoring = null;
+      state.bindingPreview = null;
       $("authoring-summary").textContent = `Authoring check unavailable: ${error.message}`;
       $("binding-preview").textContent = "No checked preview available.";
-      activity("Authoring check unavailable");
+      setActivity("Authoring check unavailable");
     } finally {
       if (stillCurrent()) $("check-authoring").disabled = false;
     }
@@ -8168,7 +8188,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
   function clearInspection(message) {
     tickets.invalidate("outline", "inspect");
     state.outlineSnapshot = null;
-    state.inspectPending = false;
+    state.inspectionPending = false;
     $("refresh-outline").disabled = state.editorServices !== true;
     $("inspect-symbol").disabled = state.editorServices !== true;
     $("outline").replaceChildren(element("p", "muted-message", message));
@@ -8231,11 +8251,11 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     if (!position) {
       position = state.editor
         ? monacoPositionToLsp(state.editor.getPosition())
-        : sourcePosition(state.text, $("source-fallback").selectionStart);
+        : offsetToLspPosition(state.text, $("source-fallback").selectionStart);
     }
     $("inspect-symbol").disabled = true;
-    state.inspectPending = true;
-    state.inspectSelection = sourceSelectionKey();
+    state.inspectionPending = true;
+    state.inspectionSelectionKey = sourceSelectionKey();
     $("symbol-details").textContent = "Inspecting the selected identifier\u2026";
     $("symbol-references").replaceChildren();
     try {
@@ -8287,7 +8307,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
       }
     } finally {
       if (stillCurrent()) {
-        state.inspectPending = false;
+        state.inspectionPending = false;
         $("inspect-symbol").disabled = false;
       }
     }
@@ -8301,9 +8321,9 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
 
   function sourceSelectionChanged() {
     if (state.editorServices !== true) return;
-    if (!state.inspectPending || state.inspectSelection === sourceSelectionKey()) return;
+    if (!state.inspectionPending || state.inspectionSelectionKey === sourceSelectionKey()) return;
     tickets.invalidate("inspect");
-    state.inspectPending = false;
+    state.inspectionPending = false;
     $("inspect-symbol").disabled = false;
     $("symbol-details").textContent =
       "Source selection changed. Inspect the current identifier again.";
@@ -8375,7 +8395,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     $("edited-source").hidden = true;
     selectTab("console");
     state.editor?.setPosition({ lineNumber: 1, column: 1 });
-    activity("Example loaded");
+    setActivity("Example loaded");
     if (scrollIntoView) {
       $("examples").focus({ preventScroll: true });
       $("playground").scrollIntoView({ block: "start" });
@@ -8646,7 +8666,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
       $("source-fallback").hidden = true;
       $("editor-notice").hidden = true;
       updateEditorServiceControls();
-      scheduleCheck(0);
+      scheduleSourceCheck(0);
     } catch {
       state.editor?.dispose();
       state.model?.dispose();
@@ -8686,7 +8706,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
   async function compile() {
     const captured = captureSnapshot();
     const ticket = tickets.next("compile");
-    clearTimeout(state.checkTimer);
+    clearTimeout(state.sourceCheckTimer);
     const analysisTicket = tickets.next("analysis");
     const stillCurrent = () => tickets.isCurrent("compile", ticket, captured);
     selectTab("gallina");
@@ -8696,17 +8716,17 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     $("compile-button").disabled = true;
     $("compile-summary").textContent = "Compiling the current source\u2026";
     $("gallina-output").textContent = "";
-    activity("Compiling\u2026");
+    setActivity("Compiling\u2026");
     try {
-      const [result, hash] = await Promise.all([
-        api("/api/compile", { source: captured.text }),
+      const [result, sourceHash] = await Promise.all([
+        requestApi("/api/compile", { source: captured.text }),
         sha256Hex(captured.text),
       ]);
       if (!stillCurrent()) return;
-      if (result.sourceHash !== hash) {
+      if (result.sourceHash !== sourceHash) {
         throw new Error("The compiler response does not match the requested source.");
       }
-      await acceptAnalysis(result, captured, analysisTicket);
+      await applyAnalysisResult(result, captured, analysisTicket);
       if (!stillCurrent()) return;
       if (!result.ok) {
         $("compile-summary").textContent = "Check Problems for the errors that prevented compilation.";
@@ -8722,7 +8742,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
         $("compile-summary").textContent = result.uncheckedClaims.length
           ? `${guidance} See Problems for unchecked proof obligations.`
           : guidance;
-        activity("Browser evaluation preview ready");
+        setActivity("Browser evaluation preview ready");
         return;
       }
       state.gallina = result.gallina;
@@ -8731,13 +8751,13 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
         `${result.module} · Ready for Rocq replay`;
       $("copy-output").disabled = false;
       $("download-output").disabled = false;
-      activity("Gallina output ready");
+      setActivity("Gallina output ready");
     } catch (error) {
       if (!stillCurrent()) return;
-      if (tickets.isCurrent("analysis", analysisTicket)) invalidateServices();
+      if (tickets.isCurrent("analysis", analysisTicket)) invalidateEditorServices();
       $("compile-summary").textContent = "Compilation unavailable";
       $("gallina-output").textContent = error.message;
-      activity("Compilation unavailable");
+      setActivity("Compilation unavailable");
     } finally {
       if (stillCurrent()) $("compile-button").disabled = false;
     }
@@ -8763,14 +8783,14 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     $("console-result").replaceChildren(
       element("p", "muted-message", "Evaluating the expression against the current source\u2026")
     );
-    activity("Evaluating\u2026");
+    setActivity("Evaluating\u2026");
     try {
-      const [result, hash] = await Promise.all([
-        api("/api/evaluate", { source: captured.text, expression, valueType }),
+      const [result, sourceHash] = await Promise.all([
+        requestApi("/api/evaluate", { source: captured.text, expression, valueType }),
         sha256Hex(captured.text),
       ]);
       if (!stillCurrent()) return;
-      if (result.sourceHash !== hash) {
+      if (result.sourceHash !== sourceHash) {
         throw new Error("The evaluation response does not match the requested source.");
       }
       const card = element("div", `result-card${result.ok ? "" : " error"}`);
@@ -8781,7 +8801,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
       card.append(element("p", "result-value", result.ok ? result.value : errorText(result.error)));
       if (result.ok) card.append(element("div", "result-type", `: ${result.valueType}`));
       $("console-result").replaceChildren(card);
-      activity(result.ok ? "Compile-time value ready" : "Compiler refused the expression");
+      setActivity(result.ok ? "Compile-time value ready" : "Compiler refused the expression");
     } catch (error) {
       if (!stillCurrent()) return;
       const card = element("div", "result-card error");
@@ -8790,7 +8810,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
         element("p", "result-value", error.message)
       );
       $("console-result").replaceChildren(card);
-      activity("Evaluation unavailable");
+      setActivity("Evaluation unavailable");
     } finally {
       if (stillCurrent()) $("evaluate-button").disabled = false;
     }
@@ -8808,26 +8828,26 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
       );
       if (!isCurrentSnapshot(captured)) return;
       if (!edits) {
-        activity("Formatting unavailable; check the connection");
+        setActivity("Formatting unavailable; check the connection");
         return;
       }
       if (!edits.length) {
-        activity("No formatting edit returned");
+        setActivity("No formatting edit returned");
         return;
       }
-      const ordered = edits
+      const editsFromEnd = edits
         .map((edit) => ({
-          start: sourceOffset(captured.text, edit.range.start),
-          end: sourceOffset(captured.text, edit.range.end),
+          start: lspPositionToOffset(captured.text, edit.range.start),
+          end: lspPositionToOffset(captured.text, edit.range.end),
           text: edit.newText,
         }))
         .sort((left, right) => right.start - left.start);
       let text = captured.text;
-      for (const edit of ordered) {
+      for (const edit of editsFromEnd) {
         text = text.slice(0, edit.start) + edit.text + text.slice(edit.end);
       }
       replaceBuffer(text, "holdfast-format");
-      activity("Canonical formatting applied");
+      setActivity("Canonical formatting applied");
     } finally {
       updateEditorServiceControls();
     }
@@ -8840,7 +8860,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     if (state.editor) return;
     const source = $("source-fallback");
     const offset = source.selectionDirection === "backward" ? source.selectionStart : source.selectionEnd;
-    const position = sourcePosition(source.value, offset);
+    const position = offsetToLspPosition(source.value, offset);
     $("cursor-position").textContent = `Ln ${position.line + 1}, Col ${position.character + 1}`;
     sourceSelectionChanged();
   });
@@ -8863,7 +8883,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     });
   }
   $("apply-binding-preview").addEventListener("click", () => {
-    const preview = state.authoring;
+    const preview = state.bindingPreview;
     if (
       state.editorServices !== true ||
       !preview ||
@@ -8874,17 +8894,17 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
       return;
     }
     replaceBuffer(preview.candidate, "holdfast-binding-preview");
-    activity("Explicit binding preview applied; undo is available");
+    setActivity("Explicit binding preview applied; undo is available");
   });
   $("undo-buffer").addEventListener("click", () => {
     if ($("source-advanced-menu")) $("source-advanced-menu").open = false;
-    const previous = state.undoSource;
+    const previous = state.lastBufferEdit;
     if (!previous || previous.after !== state.text) return;
     if (state.editor) state.editor.trigger("holdfast-buffer-undo", "undo", null);
     else setSource(previous.before);
-    state.undoSource = null;
+    state.lastBufferEdit = null;
     $("undo-buffer").disabled = true;
-    activity("Prior source buffer restored");
+    setActivity("Prior source buffer restored");
   });
   $("refresh-outline").addEventListener("click", refreshOutline);
   $("inspect-symbol").addEventListener("click", () => inspectSymbol());
@@ -8893,12 +8913,12 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
   $("download-source").addEventListener("click", () => {
     if ($("source-advanced-menu")) $("source-advanced-menu").open = false;
     download(state.text, "playground.hf");
-    activity("Source download requested");
+    setActivity("Source download requested");
   });
   $("download-output").addEventListener("click", () => {
     if (!state.gallina) return;
     download(state.gallina, "playground.v");
-    activity("Gallina download requested");
+    setActivity("Gallina download requested");
   });
   $("examples").addEventListener("change", () => {
     loadExample($("examples").value);
@@ -8916,9 +8936,9 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
         copyBtn.classList?.remove("is-copied");
         label.textContent = "Copy output";
       }, 1800);
-      activity("Gallina output copied");
+      setActivity("Gallina output copied");
     } catch {
-      activity("Clipboard unavailable; select the output to copy it");
+      setActivity("Clipboard unavailable; select the output to copy it");
     }
   });
   document.querySelectorAll("[data-load-example]").forEach((button) => {
@@ -8949,15 +8969,15 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     button.addEventListener("click", () => selectTab(button.dataset.tab));
     button.addEventListener("keydown", (event) => {
       const index = tabs.indexOf(button);
-      let next;
-      if (event.key === "ArrowRight") next = tabs[(index + 1) % tabs.length];
-      else if (event.key === "ArrowLeft") next = tabs[(index + tabs.length - 1) % tabs.length];
-      else if (event.key === "Home") next = tabs[0];
-      else if (event.key === "End") next = tabs[tabs.length - 1];
-      if (next) {
+      let nextTab;
+      if (event.key === "ArrowRight") nextTab = tabs[(index + 1) % tabs.length];
+      else if (event.key === "ArrowLeft") nextTab = tabs[(index + tabs.length - 1) % tabs.length];
+      else if (event.key === "Home") nextTab = tabs[0];
+      else if (event.key === "End") nextTab = tabs[tabs.length - 1];
+      if (nextTab) {
         event.preventDefault();
-        selectTab(next.dataset.tab);
-        next.focus();
+        selectTab(nextTab.dataset.tab);
+        nextTab.focus();
       }
     });
   });
@@ -8983,7 +9003,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
   });
   window.addEventListener("pagehide", () => {
     clearTimeout(state.compilerWatchTimer);
-    if (state.session) closeSession(state.session, { keepalive: true });
+    if (state.sessionId) closeSession(state.sessionId, { keepalive: true });
   });
 
   if (topbar && typeof window !== "undefined" && typeof window.addEventListener === "function") {
@@ -8999,9 +9019,9 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     const sectionsByLink = new Map(
       navLinks.map((link) => [link, $(link.hash.slice(1))?.closest("main > section[id]")])
     );
-    const spySections = new Set([...sectionsByLink.values()].filter(Boolean));
-    if (spySections.size) {
-      const spyObserver = new window.IntersectionObserver(
+    const navigationSections = new Set([...sectionsByLink.values()].filter(Boolean));
+    if (navigationSections.size) {
+      const sectionObserver = new window.IntersectionObserver(
         (entries) => {
           for (const entry of entries) {
             if (!entry.isIntersecting) continue;
@@ -9012,7 +9032,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
         },
         { rootMargin: "-28% 0px -60% 0px" }
       );
-      spySections.forEach((section) => spyObserver.observe(section));
+      navigationSections.forEach((section) => sectionObserver.observe(section));
     }
   }
 
@@ -9021,9 +9041,9 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
   updateEditorServiceControls();
   void connect();
   void loadEditor();
-  document.querySelectorAll(".compact-code code").forEach((codeEl) => {
+  document.querySelectorAll(".compact-code code").forEach((codeElement) => {
     try {
-      codeEl.innerHTML = highlightHoldFastCodeHtml(codeEl.textContent || "");
+      codeElement.innerHTML = highlightHoldFastCodeHtml(codeElement.textContent || "");
     } catch {
       // Keep the raw code text if decorative card highlighting fails.
     }

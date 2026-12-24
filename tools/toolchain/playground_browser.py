@@ -12,7 +12,7 @@ from typing import override
 from toolchain import trace_browser
 from toolchain.site import SiteFile, build_site, write_site
 
-_PROBE = b"""\
+_EDITOR_PROBE_SCRIPT = b"""\
 const workers = [];
 window.Worker = class extends window.Worker {
   constructor(url, options) {
@@ -94,7 +94,7 @@ window.addEventListener('load', async () => {
 """
 
 
-class _Handler(SimpleHTTPRequestHandler):
+class _PlaygroundAssetHandler(SimpleHTTPRequestHandler):
     @override
     def guess_type(self, path: str | PathLike[str]) -> str:
         if Path(path).suffix.lower() == ".mjs":
@@ -111,30 +111,32 @@ def smoke(root: Path, executable: Path, sha256: str) -> dict[str, object]:
     executable = executable.resolve(strict=True)
     trace_browser.browser_identity(executable, sha256)
     files = build_site(root, require_monaco=True, minify=True)
-    html = files["index.html"]
-    files["index.html"] = SiteFile(html.body.replace(b"</head>", b'<script src="./browser-smoke.js"></script>\n</head>'),
-                                   html.content_type)
-    files["browser-smoke.js"] = SiteFile(_PROBE, "text/javascript; charset=utf-8")
+    homepage = files["index.html"]
+    files["index.html"] = SiteFile(homepage.body.replace(b"</head>", b'<script src="./browser-smoke.js"></script>\n</head>'),
+                                   homepage.content_type)
+    files["browser-smoke.js"] = SiteFile(_EDITOR_PROBE_SCRIPT, "text/javascript; charset=utf-8")
     observations = {}
     with tempfile.TemporaryDirectory(prefix="holdfast-playground-browser-") as temporary:
         fixture = Path(temporary)
         write_site(files, fixture / "HoldFast")
         write_site({name: asset for name, asset in files.items() if name != "monaco/editor.js"}, fixture / "fallback")
-        handler = partial(_Handler, directory=temporary)
+        handler = partial(_PlaygroundAssetHandler, directory=temporary)
         with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:
-                for route, mode in (("HoldFast", {"styled": True, "worker": True, "preloaded": True}),
-                                    ("fallback", {"fallback": True})):
+                for route, expected_editor_features in (
+                    ("HoldFast", {"styled": True, "worker": True, "preloaded": True}),
+                    ("fallback", {"fallback": True}),
+                ):
                     url = f"http://127.0.0.1:{server.server_port}/{route}/"
-                    result = trace_browser.dump_dom(
+                    browser_process = trace_browser.dump_dom(
                         executable, fixture / f"{route}-profile", url, virtual_time_ms=5000,
                         extra_args=("--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",),
                     )
-                    observed = trace_browser.read_observation(result.stdout)
+                    observed = trace_browser.read_observation(browser_process.stdout)
                     expected: dict[str, object] = {
-                        **mode,
+                        **expected_editor_features,
                         "compiled": True, "evaluated": True, "sameOrigin": True, "visibleBeforeScroll": True,
                         "examples": {"iteration": "1", "frames": "true", "grid": "19",
                                      "modular": "3", "quantifiers": "8", "triangle": "15"},
