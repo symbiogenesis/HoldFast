@@ -100,8 +100,8 @@ def _execution_scope(elf_digests: Mapping[str, str], *, validation: str, all_exi
         },
         "premises": {
             "machine": "The pinned Sail executable and target configuration supply instruction semantics",
-            **({"cross_check": "The harness has a tagged data root at zero and exact bounds. "
-                               "Sail supplies opaque compressed capability metadata."} if all_exits else {}),
+            **({"cross_check": "The harness starts with a tagged data root at zero and the privileged code root. "
+                               "Replay covers exact bounds and the harness permission shapes."} if all_exits else {}),
             "caller": "The development caller constructs the aligned capability arguments and initializes the fixtures",
             "linkage": "The development image links the fixture caller, guard and checked packet lowering",
         },

@@ -45,7 +45,7 @@ _EFFECTS = {
     3: ["X 4 1 C800000080008000"],
     4: ["X 6 1 C800000080008008"],
     5: ["X 7 0 0000000000000010"],
-    6: ["X 6 1 C812345080008008"],
+    6: ["X 6 1 C87C218080008008"],
     7: ["X 8 0 0000000000000010"],
     8: ["W 0000000080008008 8 1 C800000080008000"],
     9: ["R 0000000080008008 8 1 C800000080008000", "X 4 1 C800000080008000"],
@@ -95,8 +95,11 @@ def _execution() -> None:
 
 def _changed_effects() -> None:
     for slot, effects, reason in (
+        (0, ["X 4 1 4800000000000000"], "cmove"),
         (4, ["X 6 1 C800000080008010"], "cincoffsetimm"),
-        (6, ["X 6 1 C800000080008008"], "different authorities"),
+        (6, ["X 6 1 C800000080008008"], "csetbounds"),
+        (6, ["X 6 1 C87C219080008008"], "csetbounds"),
+        (6, ["X 6 1 107C218080008008"], "csetbounds"),
         (7, ["X 8 0 0000000000000020"], "cgetlen"),
         (9, ["R 0000000080008008 8 1 D800000080008000", "X 4 1 D800000080008000"], "lc"),
         (10, ["X 9 0 00000000FFFFFFFF"], "addiw"),
@@ -104,6 +107,7 @@ def _changed_effects() -> None:
         (13, ["X 5 1 0000000000000001"], "addi"),
         (14, ["X 0 0 0000000000000000"], "bltu"),
         (16, ["X 1 1 E900000080000048"], "cjal"),
+        (16, ["X 1 1 E880000080000044"], "cjal"),
         (19, ["T 0 2"], "cjalr"),
     ):
         with raises(ValueError, msg="accepted a forged effect") as failure:
@@ -112,9 +116,13 @@ def _changed_effects() -> None:
 
 
 def _changed_words() -> None:
+    rounded = _SOURCE.replace("addi x7, x0, 16", "addi x7, x0, 129")
+    with raises(ValueError, msg="accepted inexact bounds") as failure:
+        packet_machine.cross_check(*_fixture(rounded, changes={5: ["X 7 0 0000000000000081"]}), 32)
+    ensure("inexact packet capability" in str(failure.exception), str(failure.exception))
     readonly = _SOURCE.replace("cgetlen x8, c6", "candperm c6, c6, x0")
     with raises(ValueError, msg="store via a capability with no permissions") as failure:
-        packet_machine.cross_check(*_fixture(readonly, changes={7: ["X 6 1 0012345080008008"]}), 32)
+        packet_machine.cross_check(*_fixture(readonly, changes={7: ["X 6 1 007C218080008008"]}), 32)
     ensure("outside aligned data authority" in str(failure.exception), str(failure.exception))
     for before, after, reason in (
         ("sw x9, 8(c6)", "sw x9, 16(c6)", "outside aligned data authority"),
@@ -130,9 +138,22 @@ def _changed_words() -> None:
         ensure(reason in str(failure.exception), str(failure.exception))
 
 
+def _scalar_only() -> None:
+    # Keep the exact cursor, spill bytes and tag. Change only the meaning of c6.
+    restricted = (_SOURCE.replace("addi x7, x0, 16", "addi x7, x0, 6")
+                  .replace("csetbounds c6, c6, x7", "candperm c6, c6, x7")
+                  .replace("cgetlen x8, c6", "cgetperm x8, c6"))
+    effects = {5: ["X 7 0 0000000000000006"], 6: ["X 6 1 1000000080008008"], 7: ["X 8 0 0000000000000006"]}
+    for op, source in (("sc", restricted), ("lc", restricted.replace("sc c4, 0(c6)", "sc c4, 8(c4)"))):
+        with raises(ValueError, msg=f"scalar permissions authorized {op}") as failure:
+            packet_machine.cross_check(*_fixture(source, changes=effects), 32)
+        ensure(f"{op} requires tagged stack" in str(failure.exception), str(failure.exception))
+
+
 def cases() -> list[Case]:
     return [
         Case("packet execution predicts every PC from entry through HTIF", _execution),
         Case("packet execution refuses altered effects including consistent fake reloads", _changed_effects),
         Case("packet execution refuses incorrect semantics on matching linked words", _changed_words),
+        Case("packet execution refuses tagged transfers with scalar-only permissions", _scalar_only),
     ]

@@ -2,12 +2,12 @@
 """Independently execute the finite [packet histories](../README.md#protected-packet-histories).
 
 Fetch from linked text and predict the next PC and all effects from prior state.
-The development harness starts with a tagged data root at zero. Its exact bounds
-requests are representable. Use symbolic bounds, load/store permissions and
-sentries. Treat the compressed encoding of each new authority as opaque, then
-require it to agree on every use, copy and reload.
+Assume the development harness starts with a tagged data root at zero and
+the privileged code root. Predict all 64 bits of the capabilities it derives.
+Restrict replay to exact bounds, in-range or one-past cursors, the two sentry
+types and the permission shapes used by the harness.
 [Machine qualification](../../docs/extensions/unified-source-contract.md#machine-model)
-still requires the full model, including compression, traps and other configurations.
+still requires the full model, including rounding, traps and other configurations.
 """
 
 import struct
@@ -18,6 +18,14 @@ from toolchain import asm, packet_entry
 
 _MASK = (1 << 64) - 1
 _CURSOR = (1 << 36) - 1
+
+# The [harness](compiler_diff.py) starts with global stack authority. Masking
+# with 0xFFE clears just global. Both forms preserve tagged spills, store-local
+# and reload transitivity. Scalar arguments can never carry these rights.
+# [Permission shapes](https://github.com/symbiogenesis/FreeHold/blob/53f2ffeb0b3aec5bf98cf03bf62977ac07efd430/model/model/core/cap_common.sail#L88-L153)
+_STACK = 0xFE
+_DATA_ROOT = _STACK | 1
+_DATA_CODES = {0: 0, 2: 1, 6: 2, _STACK: 9, _DATA_ROOT: 25}
 
 # Separate decoding from the assembler's [encoding table](../generated/dialect-table.json).
 # Only the forms executed by this harness are supported.
@@ -62,7 +70,33 @@ class _Cap:
     kind: str = "data"
     base: int = 0
     top: int = 1 << 36
-    permissions: int = 0xFFF
+    permissions: int = _DATA_ROOT
+
+    def bits(self) -> int:
+        """Encode exact bounds with the [field layout](https://github.com/symbiogenesis/FreeHold/blob/53f2ffeb0b3aec5bf98cf03bf62977ac07efd430/model/model/core/cap_format.sail#L80-L110)
+        and [null transform](https://github.com/symbiogenesis/FreeHold/blob/53f2ffeb0b3aec5bf98cf03bf62977ac07efd430/model/model/core/cap_common.sail#L317-L342).
+        """
+        if not self.base <= self.cursor <= self.top or self.cursor > _CURSOR:
+            raise ValueError("capability cursor outside supported bounds")
+        # The normalized length in granules is 64..127. Shorter lengths
+        # use byte granules and exponent field zero. Refuse rounding.
+        # [Bounds precision](https://github.com/symbiogenesis/FreeHold/blob/53f2ffeb0b3aec5bf98cf03bf62977ac07efd430/docs/hardware/isa-profile.md#41-the-capability-format)
+        exponent = max(0, (self.top - self.base).bit_length() - 6)
+        shift = max(0, exponent - 1)
+        if (self.base | self.top) % (1 << shift):
+            raise ValueError("inexact packet capability bounds")
+        base = (self.base >> shift) & 255
+        top = (self.top >> shift) & 63
+        if self.kind == "data":
+            if self.permissions not in _DATA_CODES:
+                raise ValueError("unsupported packet permission mask")
+            permissions = _DATA_CODES[self.permissions]
+        else:
+            permissions = 29
+        # The null representation complements the type and exponent fields.
+        edge = {"data": 0, "code": 0, "entry": 1, "link": 2}[self.kind]
+        return (permissions << 59 | edge << 55 | (31 - exponent) << 50
+                | base << 42 | top << 36 | self.cursor)
 
 
 @dataclass
@@ -71,8 +105,6 @@ class _Run:
     stack: range
     pc: int = asm.TEXT_BASE
     registers: dict[int, int | _Cap] = field(default_factory=lambda: {0: 0, 1: _Cap(0)})
-    encodings: dict[_Cap, int] = field(default_factory=dict)
-    decoded: dict[int, _Cap] = field(default_factory=dict)
     memory: dict[int, int] = field(default_factory=dict)
     spills: dict[int, _Cap] = field(default_factory=dict)
     counts: Counter[str] = field(default_factory=Counter)
@@ -90,19 +122,6 @@ class _Run:
             raise TypeError(f"expected initialized tagged c{reg}")
         return value
 
-    def bits(self, cap: _Cap, effects: list[str]) -> int:
-        if not 0 <= cap.cursor <= _CURSOR:
-            raise ValueError("capability cursor outside the address space")
-        authority = replace(cap, cursor=0)
-        if authority not in self.encodings:
-            if len(effects) != 1 or not effects[0].startswith("X "):
-                raise ValueError("missing new capability representation")
-            self.encodings[authority] = int(effects[0].split()[3], 16) & ~_CURSOR
-        bits = self.encodings[authority] | cap.cursor
-        if self.decoded.setdefault(bits, cap) != cap:
-            raise ValueError("same tagged encoding represents different authorities")
-        return bits
-
     def transfer(self, op: str, source: _Cap, offset: int, reg: int) -> tuple[list[str], int | _Cap | None]:
         width = _WIDTHS[op]
         store = op.startswith("s")
@@ -110,6 +129,8 @@ class _Run:
         if (source.kind != "data" or address % width or not source.base <= address <= source.top - width
                 or not source.permissions & (4 if store else 2)):
             raise ValueError(f"{op} outside aligned data authority at {address:#x}")
+        if op in {"lc", "sc"} and source.permissions not in {_STACK, _DATA_ROOT}:
+            raise ValueError(f"{op} requires tagged stack transfer authority")
         if address == self.tohost:
             if op != "sd" or self.scalar(reg) != 1:
                 raise ValueError("expected successful HTIF store")
@@ -120,7 +141,7 @@ class _Run:
         if store:
             if op == "sc":
                 self.spills[address] = self.cap(reg)
-                value = self.bits(self.cap(reg), [])
+                value = self.spills[address].bits()
             else:
                 self.spills.pop(address & ~7, None)
                 value = self.scalar(reg) % (1 << (8 * width))
@@ -174,7 +195,7 @@ class _Run:
         elif op == "auipcc":
             result = _Cap(pc + _signed(word & 0xFFFFF000, 32), "code")
         elif op == "cspecialrw":
-            expected = [f"S 28 1 {self.bits(self.cap(9), []):016X}"]
+            expected = [f"S 28 1 {self.cap(9).bits():016X}"]
         elif op.startswith("c"):
             cap = self.cap(left)
             if op == "cmove":
@@ -215,7 +236,7 @@ class _Run:
                 result &= _MASK
                 expected.append(f"X {rd} 0 {result:016X}")
             else:
-                expected.append(f"X {rd} 1 {self.bits(result, effects):016X}")
+                expected.append(f"X {rd} 1 {result.bits():016X}")
             self.registers[rd] = result
         if expected != effects:
             raise ValueError(f"{op} expected {expected}, got {effects}")
