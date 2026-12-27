@@ -44,7 +44,7 @@ _PROOFS = {
     )),
     "native_service_copy": ("ServiceCopy", ("transfer",)),
     "native_service_execution": ("ServiceExecution", ("take_success", "submit_success")),
-    "native_service_queue": ("ServiceQueue", ("submit_queue", "take_queue")),
+    "native_service_queue": ("ServiceQueue", ("submit_queue", "take_queue", "staged_round_trip")),
 }
 THEOREMS = tuple(name for _, names in _PROOFS.values() for name in names)
 

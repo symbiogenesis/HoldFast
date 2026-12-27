@@ -195,4 +195,122 @@ Proof.
       exact (take_refused st rows _ _ _ meta stage dst cap n req (fun _ => metadata) same).
 Qed.
 
+Definition packed v :=
+  N.lor (N.lor (v mod 256) (N.shiftl (N.shiftr v 8 mod 256) 8))
+        (N.lor (N.shiftl (N.shiftr v 16 mod 256) 16) (N.shiftl (N.shiftr v 24 mod 256) 24)).
+
+Lemma packed_word v : (v < 2^32)%N -> packed v = v.
+Proof.
+  intro bound. unfold packed.
+  assert (byte : forall x, (x mod 256 < 256)%N) by (intro; apply N.mod_lt; discriminate).
+  pose proof (byte v). pose proof (byte (N.shiftr v 8)). pose proof (byte (N.shiftr v 16)).
+  rewrite N.lor_assoc.
+  rewrite (C.lor_shifted_byte _ _ 8) by assumption.
+  rewrite (C.lor_shifted_byte _ _ 16) by (change (2^8)%N with 256%N; change (2^16)%N with 65536%N; lia).
+  rewrite (C.lor_shifted_byte _ _ 24) by
+    (change (2^8)%N with 256%N; change (2^16)%N with 65536%N; change (2^24)%N with 16777216%N; lia).
+  rewrite !N.shiftr_div_pow2.
+  pose proof (N.div_mod v 256 ltac:(discriminate)) as D0.
+  pose proof (N.div_mod (v / 256) 256 ltac:(discriminate)) as D1.
+  pose proof (N.div_mod (v / 65536) 256 ltac:(discriminate)) as D2.
+  rewrite N.Div0.div_div in D1, D2.
+  change (256 * 256)%N with 65536%N in D1. change (65536 * 256)%N with 16777216%N in D2.
+  change (2^8)%N with 256%N. change (2^16)%N with 65536%N. change (2^24)%N with 16777216%N.
+  rewrite (N.mod_small (v / 16777216) 256) by (apply N.Div0.div_lt_upper_bound; exact bound).
+  lia.
+Qed.
+
+Lemma metadata_exists st : exists rows, represents st 0 rows.
+Proof.
+  exists (map (st_mem st) (seq 0 1024)). intros i lt. unfold C.scan_meta_byte.
+  rewrite (nth_indep _ _ (st_mem st 0)) by (rewrite length_map, length_seq; lia).
+  rewrite map_nth, seq_nth by lia. reflexivity.
+Qed.
+
+Definition header := buf 0 (N.to_nat 1024) true true.
+Definition source := buf (N.to_nat 1024) (N.to_nat 4096) true false.
+Definition target := buf (N.to_nat 5120) (N.to_nat 4096) true true.
+Definition staging_span := buf (N.to_nat 9216) (N.to_nat 262144) true true.
+Definition overwrite (sent change : nat -> N) k :=
+  if (Nat.leb 1024 k && Nat.ltb k (N.to_nat 5120))%bool then change (k - 1024) else sent k.
+
+Definition revised st sent change :=
+  mkState (overwrite sent change) (st_regs st) (st_slots st) (st_loans st).
+
+Ltac layout_ok :=
+  unfold clear_of, width;
+  cbn [rd wr header target source staging_span base size];
+  rewrite !N2Nat.id; reflexivity.
+
+Lemma after_submit st m change rows n req :
+  (n <= 4096)%N -> (req < 2^32)%N ->
+  represents (revised st (record_bytes m 0 (slot 0) req 1 n 3) change) 0 rows ->
+  take_allowed rows 1 0 header staging_span target 4096 = true /\
+  length_at rows 0 = n /\ C.scan_read_u32 rows (slot 0) = req.
+Proof.
+  intros len id bytes.
+  assert (read : C.scan_read_u32 rows (slot 0) = req).
+  { unfold C.scan_read_u32. rewrite <- !bytes by reflexivity.
+    change (packed req = req). apply packed_word. exact id. }
+  assert (size_ok : length_at rows 0 = n).
+  { unfold length_at, C.scan_read_u32. rewrite <- !bytes by reflexivity.
+    change (packed n = n). apply packed_word. change (2^32)%N with 4294967296%N. lia. }
+  split; [|auto]. unfold take_allowed, permits_take, state_at. rewrite size_ok.
+  rewrite <- (bytes (slot 0 + 12)%N eq_refl), <- (bytes (slot 0 + 13)%N eq_refl).
+  unfold C.MAX_PAYLOAD. unfold clear_of, width.
+  cbn [rd wr header target source staging_span base size]. rewrite !N2Nat.id.
+  rewrite (proj2 (N.ltb_ge _ _) len). reflexivity.
+Qed.
+
+Theorem staged_round_trip st rows req n change :
+  represents st 0 rows -> state_at rows 0 = 0%N ->
+  (req < 2^32)%N -> (n <= 4096)%N ->
+  exists sent received,
+    service_out (160 + N.to_nat n) service_Submit st
+      (sender 7 0 0 header staging_span source 7 req 1 4096 n 99) [11] =
+      Some (map VInt [1;7;1;0;0]%N, sent, st_slots st, st_loans st) /\
+    service_out (160 + N.to_nat n) service_Take (revised st sent change)
+      (receiver 7 1 0 header staging_span target 4096 111 222) [7;8] =
+      Some (map VInt [1;7;1;1;n;req]%N, received, st_slots st, st_loans st) /\
+    (forall i, i < N.to_nat n -> received (N.to_nat 5120 + i) = st_mem st (1024 + i)) /\
+    (forall i, N.to_nat n <= i < 4096 -> received (N.to_nat 5120 + i) = st_mem st (N.to_nat 5120 + i)) /\
+    (forall i, i < 4096 -> received (1024 + i) = change i) /\ received 12 = 0%N.
+Proof.
+  intros metadata empty id len.
+  assert (permit : submit_allowed rows 7 0 0 header staging_span source 7 req 1 4096 n = true).
+  { unfold submit_allowed, permits_submit, C.MAX_PAYLOAD.
+    change (C.payload_limit 1) with 4096%N. change (width source) with 4096%N.
+    rewrite empty, (proj2 (N.ltb_ge _ _) len). layout_ok. }
+  destruct (submit_success st rows 7 0 0 header staging_span source 7 req 1 4096 n 99 metadata permit)
+    as [m [[copied_in frame_in] submit_run]].
+  set (sent := record_bytes m 0 (slot 0) req 1 n 3).
+  destruct (metadata_exists (revised st sent change)) as [updated repr].
+  destruct (after_submit st m change updated n req len id repr) as [ok [count identity]].
+  destruct (take_success (revised st sent change) updated 7 1 0 header staging_span target 4096 111 222 repr ok)
+    as [out [[copied_out frame_out] take_run]].
+  rewrite count, identity in take_run. rewrite count in copied_out, frame_out.
+  exists sent, (record_bytes out 0 (slot 0) 0 0 0 0).
+  split; [exact submit_run|]. split; [exact take_run|].
+  change (base target) with (N.to_nat 5120) in copied_out, frame_out.
+  change (base staging_span + N.to_nat (stage_at 0)) with (N.to_nat 9216) in copied_in, copied_out, frame_in.
+  change (base source) with 1024 in copied_in.
+  split.
+  - intros i small. rewrite record_frame by lia. rewrite copied_out by exact small.
+    change (overwrite sent change (N.to_nat 9216 + i) = st_mem st (1024 + i)).
+    unfold overwrite. rewrite (proj2 (Nat.ltb_ge (N.to_nat 9216 + i) (N.to_nat 5120)) ltac:(lia)), Bool.andb_false_r.
+    unfold sent. rewrite record_frame by lia. rewrite copied_in by exact small.
+    rewrite mark_frame by (cbn [header base]; lia). reflexivity.
+  - split.
+    + intros i large. rewrite record_frame by lia. rewrite frame_out by lia.
+      change (overwrite sent change (N.to_nat 5120 + i) = st_mem st (N.to_nat 5120 + i)).
+      unfold overwrite. rewrite (proj2 (Nat.ltb_ge (N.to_nat 5120 + i) (N.to_nat 5120)) ltac:(lia)), Bool.andb_false_r.
+      unfold sent. rewrite record_frame by lia. rewrite frame_in by lia.
+      rewrite mark_frame by (cbn [header base]; lia). reflexivity.
+    + split; [|reflexivity]. intros i bound. rewrite record_frame, frame_out by lia.
+      change (overwrite sent change (1024 + i) = change i).
+      unfold overwrite. rewrite (proj2 (Nat.leb_le 1024 (1024 + i)) ltac:(lia)),
+        (proj2 (Nat.ltb_lt (1024 + i) (N.to_nat 5120)) ltac:(lia)).
+      now replace (1024 + i - 1024) with i by lia.
+Qed.
+
 End ServiceQueue.

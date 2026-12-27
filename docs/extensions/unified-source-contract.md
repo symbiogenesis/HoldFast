@@ -284,8 +284,14 @@ Accepted head with no readers and matching length, request ID and staged
 bytes when the queue is nonempty. Rocq compares the Boolean, generation,
 counters and caller outputs. It checks the submitted prefix in the
 staging area and all destination bytes after retrieval, including the
-unchanged suffix. The [round trip](../../tools/rocq/native_service.v#service_round_trip)
-changes the original source between calls. The [controls](../../tools/tests/test_holdfast_native_service.py)
+unchanged suffix. The [round trip](../../tools/rocq/native_service_queue.v#staged_round_trip)
+starts at slot zero with both counters zero and a free slot. It covers
+every 32-bit request ID and write extent length from zero through 4096.
+It reconstructs the metadata for retrieval from the bytes written by
+submission. The caller can overwrite the entire 4096-byte source between
+calls. Retrieval still returns the original prefix and preserves both
+the replacement bytes and the destination suffix. The
+[controls](../../tools/tests/test_holdfast_native_service.py)
 change the scan start, signal, returned ID, operation limit, maximum
 payload, copy loop bound and each counter's wrap mask independently.
 Maintaining the queue representation across arbitrary sequences of

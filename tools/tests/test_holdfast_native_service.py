@@ -37,7 +37,7 @@ def _service_case() -> None:
             "scan_execution", "scan_membership", "scan_wrapped", "service_round_trip", "service_refusals",
             "generation_execution", "generation_exits", "service_counter_wrap",
             "can_take", "can_submit", "submission_law", "retrieval_law", "submit_refused", "take_refused",
-            "transfer", "take_success", "submit_success", "submit_queue", "take_queue",
+            "transfer", "take_success", "submit_success", "submit_queue", "take_queue", "staged_round_trip",
         ], f"incomplete replay report: {report}",
     )
     # These boundary changes preserve the earlier concrete service cases.
