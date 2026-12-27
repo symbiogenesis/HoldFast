@@ -100,7 +100,9 @@ a server, network connection or compiler.
   `ensures` clause and expand the implementation to see the imported search.
 - Choose **Decode bytes** to read a two-byte field. The linked
   `Client.Encoding.Transcode` example writes the opposite byte order and
-  returns the untouched byte past the destination.
+  returns the untouched byte past the destination. From `Math.Wire.TranscodeInto`,
+  follow `Math.Selection.ReversePair` to see the same byte order on a pure
+  vector. `ReverseTwice` proves that two swaps restore the original pair.
 - Choose **Find a proof** to see why an in-range offset stays within a
   slice. Search for `SliceIndex` to compare the model and the caller.
 

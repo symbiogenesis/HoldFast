@@ -40,6 +40,10 @@ def _reference() -> None:
         ensure("src.Disjoint(dst)" in move and 'href="#Collections.Bytes.Dequeue"' in move
                and "Collections.Bytes.CopyFifoRun" not in ids, "incorrect FIFO relocation contract or links")
         ensure(set(re.findall(r'href="#([^"]+)"', page)) == set(ids), "a link or index entry is missing")
+        reverse = page.partition('<article id="Math.Selection.ReversePair">')[2].partition("</article>")[0]
+        ensure(all(f'href="#{name}"' in reverse for name in (
+            "Math.Selection.Gather", "Math.Selection.ReverseTwice", "Math.Wire.TranscodeInto",
+        )), "byte reversal lost its selection, round-trip proof or wire example")
         ensure('href="http' not in page and "<script>bad()" not in page and "&lt;script&gt;bad()" in page,
                "attached documentation must remain local plain text")
         ensure(file_sha256(lock) in page and "kernel replay skipped" in page
