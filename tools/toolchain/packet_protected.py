@@ -739,9 +739,9 @@ def bind_report(
             and report.get("execution_scope") != _execution_scope(elf_digests, validation="simulator-observed", all_exits=full)):
         raise ValueError("protected-entry execution scope differs from the linked case inventory")
     if review is not None:
-        generated = review.work / "ObservedPacket.v"
         proof = packet_history.replay(review.root, review.work, histories)
-        _read_subject(directory, generated.name, file_sha256(generated))
+        for name in packet_history.GENERATED_UNITS:
+            _read_subject(directory, name, file_sha256(review.work / name))
         if canonical_bytes(report.get("rocq")) != canonical_bytes(proof):
             raise ValueError("protected-entry proof or assumption inventory differs from the reconstructed histories")
     with report_path.open("rb") as stream:

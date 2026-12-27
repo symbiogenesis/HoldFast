@@ -3,12 +3,18 @@
 
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from itertools import batched
 from pathlib import Path
 
 from toolchain import dialect, packet_entry, rocq_cache, solver_ledger
 from toolchain.hashing import sha256_bytes
 
 _GETTERS = ("cgettag", "cgetsealed", "cgetbase", "cgetaddr", "cgetlen", "cgetperm")
+_REVIEW_CASES = (
+    "empty", "full", "partial", "short", "bad-magic", "oversized", "checksum",
+    "overlap", "bad-flags-and-oversized", "truncated",
+)
+GENERATED_UNITS = ("ObservedPacket.v", "ReviewedPacket.v")
 
 
 @dataclass
@@ -86,6 +92,8 @@ def render(histories: dict[str, Trace]) -> tuple[bytes, list[str]]:
                 "Proof. intro permission. reflexivity. Qed.",
             ))
             continue
+        if any(op not in {"R", "W"} for op, _, _ in trace.events):
+            raise ValueError(f"unknown packet history event for {case}")
         events = ";\n   ".join(f"{'Read' if op == 'R' else 'Write'} {a} {v}" for op, a, v in trace.events)
         lines.extend((
             f"Definition args_{name} := {args}.",
@@ -113,29 +121,78 @@ def render(histories: dict[str, Trace]) -> tuple[bytes, list[str]]:
     return ("\n".join(lines) + "\n").encode(), theorems
 
 
-def replay(root: Path, directory: Path, histories: dict[str, Trace]) -> dict[str, object]:
+def _review(histories: dict[str, Trace]) -> tuple[bytes, list[str]]:
+    """Reconstruct each expected type from the trace, independently of [render](packet_history.py#render)."""
+    if set(histories) != set(_REVIEW_CASES):
+        raise ValueError("packet histories differ from the reviewed theorem inventory")
+    lines = [
+        "From Stdlib Require Import Lists.List NArith.NArith.",
+        "Require Import packet_history_review packet_history PacketAuthoredBinding.",
+        "Require ObservedPacket.",
+        "Import ListNotations PacketHistory PacketAuthoredBinding.PacketAuthoredBinding.",
+        "Local Open Scope N_scope.",
+    ]
+    refs = ["PacketHistoryReview.reviewed_history"]
+    for case in _REVIEW_CASES:
+        trace = histories[case]
+        name = case.replace("-", "_")
+        refs.append(f"ReviewedPacket.reviewed_{name}")
+        args = list(map(str, trace.arguments))
+        if case == "truncated":
+            args.append("permission")
+        caps = " ".join(f"(G.mkCapArg {' '.join(fields)})" for fields in batched(args, 6, strict=True))
+        lines.append(f"Definition reviewed_{name} :")
+        if case == "truncated":
+            lines.append(f"  forall permission, G.run_entry_guard (G.mkEntryArgs {caps}) = G.ExitRefuse 1")
+        else:
+            events = {"R": "Read", "W": "Write"}
+            accesses = ";\n    ".join(f"{events[op]} {addr} {byte}" for op, addr, byte in trace.events)
+            stores = ";\n    ".join(f"({addr}, None)" if byte is None else f"({addr}, Some {byte})"
+                                     for addr, byte in reversed(trace.caller))
+            lines.extend((
+                "  PacketHistoryReview.conclusion extracted_model erased_run",
+                f"    (G.mkEntryArgs {caps}) [{stores}] [{accesses}]",
+            ))
+        lines.append(f"  := ObservedPacket.observed_{name}.")
+    return ("\n".join(lines) + "\n").encode(), refs
+
+
+def _proof_units(root: Path, generated: bytes, review: bytes) -> list[tuple[str, bytes]]:
     from toolchain import packet_clight
 
-    generated, theorems = render(histories)
     _, units = packet_clight._proof_inputs(root)
+    proofs = root / "tools/rocq"
+    publisher = next(i for i, (name, _) in enumerate(units) if name == "packet_result_storage.v")
+    units.insert(publisher, ("packet_history_claim.v", (proofs / "packet_history_claim.v").read_bytes()))
     units.extend((
-        ("packet_history.v", (root / "tools/rocq/packet_history.v").read_bytes()),
-        ("ObservedPacket.v", generated),
+        ("packet_history.v", (proofs / "packet_history.v").read_bytes()),
+        ("packet_history_review.v", (proofs / "packet_history_review.v").read_bytes()),
+        *zip(GENERATED_UNITS, (generated, review), strict=True),
     ))
-    (directory / "ObservedPacket.v").write_bytes(generated)
     for name, data in units:
         source = data.decode()
         solver_ledger.check_kernel_profile(source)
         if solver_ledger.ledger(source):
             raise ValueError(f"unexpected assumptions in packet history input {name}")
+    return units
+
+
+def replay(root: Path, directory: Path, histories: dict[str, Trace]) -> dict[str, object]:
+    generated, theorems = render(histories)
+    review, reviewed = _review(histories)
+    units = _proof_units(root, generated, review)
     refs = ["PacketHistory.publication_agrees", "PacketHistory.replay_sound",
-            "PacketHistory.check_sound", "PacketHistory.observed_sound", *theorems]
+            "PacketHistory.check_sound", "PacketHistory.observed_sound", *theorems, *reviewed]
     axioms, _, _ = rocq_cache.verify_gallina_units(
-        units, audit_imports=("packet_history", "ObservedPacket"), theorem_refs=refs,
+        units, audit_imports=("packet_history", "ObservedPacket", "packet_history_review", "ReviewedPacket"),
+        theorem_refs=refs,
         module_name="ObservedPacket", prefix="holdfast-packet-history-",
     )
     if axioms:
         raise ValueError(f"unexpected packet history axioms: {axioms}")
+    for name, data in units:
+        if name in GENERATED_UNITS:
+            (directory / name).write_bytes(data)
     return {
         "unit_sha256": {name: sha256_bytes(data) for name, data in units},
         "theorems": refs, "axioms": [], "rocq_verified": True,
