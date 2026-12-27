@@ -79,7 +79,7 @@ for 100 through 999. The calibration callback for HTTP is the identity.
 
 Check fields in table order starting with shape, before touching the store.
 The [TypeScript reference](../../tools/tests/fixtures/rain_reference.mts)
-uses the built-in HTTP and SQLite libraries of [Node.js 22.23.5 on Linux
+uses the built-in HTTP and SQLite libraries of [the pinned Node.js release on Linux
 ARM64](../../THIRD-PARTY.md#independent-nodejs-runtime). SQLite 3.54.1
 retains keys for the lifetime of the database. The server processes writes
 serially. Only the server owns the database connection and listening socket.

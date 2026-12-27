@@ -187,12 +187,13 @@ loads a locally built C11 add-on through Node-API 10. It uses the release's
 external headers, TypeScript execution, HTTP and built-in SQLite 3.54.1.
 The add-on and headers stay in local test builds. The repository distributes
 only the original binding and trial sources. These tools check the shared
-[executable pin](tools/toolchain/node_runtime.py).
+[executable and Node-API header pins](tools/toolchain/node_runtime.py).
 Supply Node.js 22.24.0 from the [official Linux ARM64 release archive](https://nodejs.org/dist/v22.24.0/node-v22.24.0-linux-arm64.tar.xz).
 The [release checksums](https://nodejs.org/dist/v22.24.0/SHASUMS256.txt) give archive
 SHA-256 `2c80687029b236cb3db838be270e061391b6cee0bf32ac9aa303a3f15c405152`.
 Its `bin/node` has SHA-256 `1c6d564647e74cc38562d7d7b163a7bd81261a67a2adbe2b535129f0b560a7a4`.
-Pass that executable to the source-map and syntax qualifiers and put its `bin`
+Preserve the release layout. Pass that executable to the source-map, rain
+and syntax qualifiers and put its `bin`
 directory on PATH for the web exporter. Node.js stays external and is MIT with
 separate notices for bundled dependencies.
 [SourceMap API](https://nodejs.org/download/release/v22.24.0/docs/api/module.html#class-modulesourcemap)

@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import cast
 from urllib.parse import urlencode
 
-from toolchain import corpus, dependency_browser, dependency_python
+from toolchain import corpus, dependency_browser, dependency_python, node_runtime
 from toolchain.dependency_audit import (
     OSV,
     Finding,
@@ -666,7 +666,7 @@ def _opam_upgrade(root: Path, locks: dict[Path, str], findings: list[Finding],
     return result
 
 
-def _node_archive(version: str) -> tuple[str, bytes]:
+def _node_archive(version: str) -> tuple[str, bytes, dict[str, bytes]]:
     prefix = f"node-{version}-linux-arm64"
     filename = f"{prefix}.tar.xz"
     checksums = _text(f"{NODE}/{version}/SHASUMS256.txt")
@@ -675,18 +675,17 @@ def _node_archive(version: str) -> tuple[str, bytes]:
     if sha256_bytes(archive) != digest:
         raise ValueError("Node archive does not match the upstream published checksum")
     with tarfile.open(fileobj=BytesIO(archive), mode="r:xz") as members:
-        binary = members.getmember(f"{prefix}/bin/node")
-        license_file = members.getmember(f"{prefix}/LICENSE")
-        if not binary.isfile() or binary.size > 200_000_000 or not license_file.isfile() or license_file.size > 1_000_000:
-            raise ValueError("Node archive lacks the expected executable or license file")
-        executable = members.extractfile(binary)
-        license_text = members.extractfile(license_file)
-        if executable is None or license_text is None:
-            raise ValueError("Node archive lacks readable release files")
-        notice = license_text.read(2500)
+        def release_file(name: str, limit: int) -> bytes:
+            entry = members.getmember(f"{prefix}/{name}")
+            if not entry.isfile() or not 0 < entry.size <= limit or (stream := members.extractfile(entry)) is None:
+                raise ValueError(f"Node archive lacks a valid {name}")
+            return stream.read()
+
+        notice = release_file("LICENSE", 1_000_000)[:2500]
         if b"Permission is hereby granted" not in notice or b'THE SOFTWARE IS PROVIDED "AS IS"' not in notice:
             raise ValueError("Node release's primary MIT grant needs review")
-        return digest, executable.read()
+        headers = {name: release_file(f"include/node/{name}", 1_000_000) for name in node_runtime.HEADERS}
+        return digest, release_file("bin/node", 200_000_000), headers
 
 
 def _syntax_packages(inputs: Path, notice: str) -> dict[str, Path]:
@@ -710,21 +709,32 @@ def _node_upgrade(root: Path, origin: Path, finding: Finding, environment: dict[
         packages = _syntax_packages(inputs, notice)
         if tree_sitter is None or not all(path.is_dir() for path in packages.values()):
             return replace(finding, status="manual", detail="Provision the pinned Tree-sitter CLI and both syntax consumer packages in out/highlight-consumers.")
-        archive_digest, executable = _node_archive(finding.latest)
+        archive_digest, executable, headers = _node_archive(finding.latest)
         machine_digest = sha256_bytes(executable)
         current_digest = _constant(root, NODE_RUNTIME, "LINUX_ARM64_SHA256")
         owner = _read(root, NODE_RUNTIME).replace(finding.current, finding.latest).replace(current_digest, machine_digest)
+        for name, digest in node_runtime.HEADERS.items():
+            pin = f'"{name}": "{digest}"'
+            if owner.count(pin) != 1:
+                raise ValueError(f"Node-API header pin moved for {name}")
+            owner = owner.replace(pin, f'"{name}": "{sha256_bytes(headers[name])}"')
         current_archive_digest = _pin(notice, r"give archive\s+SHA-256 `([a-f0-9]{64})`")
         docs = notice.replace(finding.current.removeprefix("v"), finding.latest.removeprefix("v"))
         docs = docs.replace(current_archive_digest, archive_digest).replace(current_digest, machine_digest)
         with tempfile.TemporaryDirectory(prefix="holdfast-node-audit-") as tmp:
             directory = Path(tmp)
-            node = directory / "node"
+            include = directory / "include" / "node"
+            include.mkdir(parents=True)
+            for name, content in headers.items():
+                (include / name).write_bytes(content)
+            node = directory / "bin" / "node"
+            node.parent.mkdir()
             node.write_bytes(executable)
             node.chmod(0o700)
-            node_environment = {**environment, "PATH": str(directory) + os.pathsep + environment.get("PATH", "")}
+            node_environment = {**environment, "PATH": str(node.parent) + os.pathsep + environment.get("PATH", "")}
             commands = [
                 ["holdfast-parser", "qualify-web"],
+                ["holdfast-parser", "check-hosted-rain", "--node", str(node)],
                 ["holdfast-parser", "qualify-source-maps", "--node", str(node)],
                 ["holdfast-highlight", "qualify", "--tree-sitter", tree_sitter,
                  "--textmate-package", str(packages["vscode-textmate"]),
@@ -734,7 +744,7 @@ def _node_upgrade(root: Path, origin: Path, finding: Finding, environment: dict[
             _validate_changes(root, {NODE_RUNTIME: owner, NOTICE: docs}, lambda: _replay(root, commands, node_environment))
     except (KeyError, OSError, ValueError, subprocess.SubprocessError, tarfile.TarError) as error:
         return replace(finding, status="manual", detail=str(error))
-    return replace(finding, status="applied", detail="Verified archive and replayed all three Node qualification consumers.")
+    return replace(finding, status="applied", detail="Verified archive and headers. Replayed web output, rain gauge, source maps and syntax.")
 
 
 def _perfetto_target() -> str:

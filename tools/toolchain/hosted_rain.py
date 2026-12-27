@@ -24,12 +24,6 @@ from toolchain.source_file import check_destination, ensure_unchanged, read_sour
 
 TOOLS = Path(__file__).resolve().parents[1]
 FIXTURES = TOOLS / "tests" / "fixtures"
-HEADERS = {
-    "node_api.h": "2d4560831e525b47b060ec8a0864ab73993df9e20215ce9f0fe7b24cd31af32a",
-    "node_api_types.h": "088766b3cf1f0cd9b292c361ad30f7a04e7cc6db35a20ca52c572c1adf9635e7",
-    "js_native_api.h": "624b39a85f0fe332f7cc1eb537e98f0e119be8503c742265fef6bdd53893adc8",
-    "js_native_api_types.h": "c63d227f42878411e2a291ce81e0adf83ce57b81c0ea806740108b979b741156",
-}
 SOURCES = (
     FIXTURES / "rain.hf", FIXTURES / "rain_abi.c", FIXTURES / "rain_reference.mts",
     FIXTURES / "rain_trial.mts", TOOLS / "toolchain" / "rain_host.mts",
@@ -144,7 +138,7 @@ def qualify(
     samples = measure or maintenance
     for destination in (output, samples):
         if destination is not None:
-            for path in (node, compiler, *SOURCES, *MAINTENANCE, *MEASUREMENT, *(headers / name for name in HEADERS)):
+            for path in (node, compiler, *SOURCES, *MAINTENANCE, *MEASUREMENT, *(headers / name for name in node_runtime.HEADERS)):
                 check_destination(path, destination)
     if samples is not None:
         for receipt in (check, output):
@@ -169,7 +163,7 @@ def qualify(
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(source.data)
         (directory / "headers").mkdir()
-        for name, digest in HEADERS.items():
+        for name, digest in node_runtime.HEADERS.items():
             header = (headers / name).read_bytes()
             if sha256_bytes(header) != digest:
                 raise ValueError(f"unexpected Node-API header {name}")
@@ -183,7 +177,7 @@ def qualify(
         report: dict[str, object] = {
             "schema": 1, "accepted": True, "policy": "Safe", "endpoint": "source and host execution",
             "node": node_runtime.VERSION, "node_sha256": node_runtime.LINUX_ARM64_SHA256,
-            "headers": HEADERS, "trust": TRUST, "kernel_assumptions": [], "theorems": THEOREMS,
+            "headers": node_runtime.HEADERS, "trust": TRUST, "kernel_assumptions": [], "theorems": THEOREMS,
             "sqlite_filesystem": storage,
             "sources": {s.path.name: sha256_bytes(s.data) for s in sources},
             "compiler": _run([str(compiler), "--version"], directory).splitlines()[0],

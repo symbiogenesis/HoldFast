@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """Check the native audit's exact release and lock selections without network access."""
 
+import os
+import tarfile
 import tempfile
+from io import BytesIO
 from pathlib import Path
 from unittest.mock import patch
 
@@ -192,8 +195,73 @@ def _node_syntax_packages() -> None:
         }, "the Node replay did not select the exact staged syntax consumer")
 
 
+def _node_release_layout() -> None:
+    version = "v22.99.0"
+    prefix = f"node-{version}-linux-arm64"
+    headers = {name: name.encode() for name in native.node_runtime.HEADERS}
+    entries = {"bin/node": b"binary", "LICENSE": b'Permission is hereby granted THE SOFTWARE IS PROVIDED "AS IS"',
+               **{f"include/node/{name}": data for name, data in headers.items()}}
+    for missing in (False, True):
+        stream = BytesIO()
+        with tarfile.open(fileobj=stream, mode="w:xz") as archive:
+            for name, data in entries.items():
+                if missing and name.endswith("/node_api.h"):
+                    continue
+                entry = tarfile.TarInfo(f"{prefix}/{name}")
+                entry.size = len(data)
+                archive.addfile(entry, BytesIO(data))
+        data = stream.getvalue()
+        digest = native.sha256_bytes(data)
+        with (patch.object(native, "get_bytes", return_value=data),
+              patch.object(native, "_text", return_value=f"{digest}  {prefix}.tar.xz")):
+            if missing:
+                with raises(KeyError, msg="accepted a release missing a Node-API header"):
+                    native._node_archive(version)
+            else:
+                ensure(native._node_archive(version) == (digest, b"binary", headers), "release bytes differ")
+
+
+def _node_replay() -> None:
+    source = Path(__file__).resolve().parents[2]
+    old = native.node_runtime.VERSION
+    finding = native.Finding("qualification", "Node.js", old, "v22.99.0", "outdated", native.NODE)
+    headers = {name: name.encode() for name in native.node_runtime.HEADERS}
+
+    def replay(root: Path, commands: list[list[str]], environment: dict[str, str]) -> None:
+        node = Path(environment["PATH"].split(os.pathsep)[0]) / "node"
+        ensure(node.read_bytes() == b"binary", "web runtime not staged")
+        ensure([row[1] for row in commands] == ["qualify-web", "check-hosted-rain", "qualify-source-maps", "qualify"],
+               "incomplete qualification")
+        for command in commands[1:]:
+            ensure(command[command.index("--node") + 1] == str(node), "mixed Node executables")
+        owner = (root / native.NODE_RUNTIME).read_text(encoding="utf-8")
+        for name, data in headers.items():
+            ensure((node.parent.parent / "include/node" / name).read_bytes() == data
+                   and native.sha256_bytes(data) in owner, "header missing from staging or pin table")
+        raise ValueError("rain replay failed")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        inputs = root / "out/highlight-consumers"
+        for package in ("vscode-textmate", "vscode-oniguruma"):
+            (inputs / package).mkdir(parents=True)
+        (inputs / "tree-sitter").touch()
+        (root / native.NODE_RUNTIME).parent.mkdir(parents=True)
+        files = {path: (source / path).read_bytes() for path in (native.NODE_RUNTIME, native.NOTICE)}
+        for path, content in files.items():
+            (root / path).write_bytes(content)
+        with (patch.object(native.sys, "platform", "linux"), patch.object(native.platform, "machine", return_value="arm64"),
+              patch.object(native, "_node_archive", return_value=("a" * 64, b"binary", headers)),
+              patch.object(native, "_replay", side_effect=replay)):
+            result = native._node_upgrade(root, root, finding, {})
+        ensure(result.status == "manual" and result.detail == "rain replay failed", "failed replay accepted")
+        ensure(all((root / path).read_bytes() == data for path, data in files.items()), "failed pins persisted")
+
+
 def cases() -> list[Case]:
-    return [Case("node-replay-prefers-versioned-syntax-consumers", _node_syntax_packages),
+    return [Case("node-archive-requires-all-headers", _node_release_layout),
+            Case("node-replay-requires-rain-and-rolls-back", _node_replay),
+            Case("node-replay-prefers-versioned-syntax-consumers", _node_syntax_packages),
             Case("opam-chooses-stable-versions-from-the-package-heading", _stable_opam_version),
             Case("opam-reports-the-published-virtual-compiler-metadata", _virtual_compiler_package_is_reported),
             Case("perfetto-hashes-bind-the-exact-release-and-target", _perfetto_release_hash),
