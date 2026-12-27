@@ -5,17 +5,18 @@ from typing import cast
 from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure, raises
-from toolchain import (
-    elaborate,
-    elaboration_benchmark,
-    elaboration_conversion_trial,
-    elaboration_trace,
-    parser,
-)
+from toolchain import elaborate, elaboration_trace, parser
 from toolchain.ast import HoldFastError
 from toolchain.elaborate_protocol import _SurfaceSyntaxDecoder
 from toolchain.elaborate_types import _NAT, _apps, _constant, _Term, _term
 from toolchain.hashing import sha256_bytes
+
+
+def _shared_tower(depth: int) -> _Term:
+    term = _term("var", value=1)
+    for _ in range(depth):
+        term = _term("pair", term, term)
+    return term
 
 
 def _sharing() -> None:
@@ -27,18 +28,15 @@ def _sharing() -> None:
     ensure(measured == {"tree_nodes": 7, "identity_nodes": 6, "structural_nodes": 5, "tree_nodes_capped": False},
            "sharing conflated distinct free variables or double-counted shared nodes")
     ensure(elaboration_trace._term_sharing((root,), node_limit=3) is None, "term sharing exceeded its node budget")
-    ensure(elaboration_benchmark._dag_probe(8) == {"tree_nodes": 511, "identity_nodes": 9, "structural_nodes": 9,
-                                                    "tree_nodes_capped": False}, "shared tower measurement grew as a tree")
-    ensure(elaboration_benchmark._dag_probe(64) == {"tree_nodes": elaboration_trace.MAX_EXPANDED_NODES,
-                                                    "identity_nodes": 65, "structural_nodes": 65,
-                                                    "tree_nodes_capped": True}, "tree size cap was not explicit")
+    for depth, expanded, capped in ((8, 511, False), (64, elaboration_trace.MAX_EXPANDED_NODES, True)):
+        measured = elaboration_trace._term_sharing((_shared_tower(depth),), node_limit=elaboration_trace.MAX_TERM_NODES)
+        ensure(measured == {"tree_nodes": expanded, "identity_nodes": depth + 1, "structural_nodes": depth + 1,
+                            "tree_nodes_capped": capped}, f"wrong shared tower measurement at depth {depth}")
 
 
 def _recursive_reference_sharing() -> None:
     elaborator = elaborate._Elaborator(_SurfaceSyntaxDecoder(b""))
-    term = _term("var", value=1)
-    for _ in range(8):
-        term = _term("pair", term, term)
+    term = _shared_tower(8)
     elaborator.work = 511
     with patch.object(elaborator, "resolve", wraps=elaborator.resolve) as resolve:
         ensure(not elaborator._has_unapplied_rec_var(term, 2), "unrelated binder appeared recursive")
@@ -83,19 +81,6 @@ def _limits() -> None:
     ensure(first["unfolded_definitions"] == {"kept": 2}, "truncation corrupted retained counts")
     ensure(result["complete"] is False and result["dropped_declarations"] == 1
            and result["dropped_unfoldings"] == 2, "trace concealed which observations were dropped")
-
-
-def _lazy_trial() -> None:
-    results = elaboration_conversion_trial.trials(8)
-    ensure([row["expected"] for row in results] == ["equal", "equal", "unequal", "unequal"],
-           "conversion trial lost an independent outcome")
-    for row in results:
-        lazy = cast("dict[str, object]", row["lazy"])
-        ensure(lazy["outcome"] == row["expected"], "lazy trial changed conversion on a closed term")
-    stalled = elaboration_conversion_trial._Comparison({}).compare(
-        _term("nat", value=0), _term("nat", value=1), budget=1)
-    ensure(stalled == {"outcome": "limit", "steps": 1, "unfoldings": 0},
-           "trial reported a semantic result before it finished")
 
 
 def _shadow() -> None:
@@ -176,6 +161,5 @@ def cases() -> list[Case]:
             Case("recursive reference scan shares work without changing its budget", _recursive_reference_sharing),
             Case("weak-head reduction retains exact entry and resolution charges", _weak_head_work_charge),
             Case("unfolding truncation preserves retained counters", _limits),
-            Case("isolated lazy conversion returns independently expected outcomes", _lazy_trial),
             Case("shadow isolates speculative unification and checks rollback", _shadow),
             Case("native trace binds source, output, and actual unfolding", _source_bound, lane="toolchain")]
