@@ -1148,7 +1148,7 @@ def _run_check_rocq4all(root: Path, args: argparse.Namespace) -> dict[str, objec
 def _run_check_map_replay(root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import map_replay
 
-    return map_replay.qualify(root, args.output)
+    return map_replay.qualify(root, args.output, measure=args.measure)
 
 
 def _run_check_minicic(_root: Path, args: argparse.Namespace) -> dict[str, object]:
@@ -1188,8 +1188,8 @@ def _run_check_minicic(_root: Path, args: argparse.Namespace) -> dict[str, objec
         )
         report = kernel_verdict.independent_report(verdict, units)
     if args.shadow and verdict.accepted:
-        print(f"MiniCIC shadow checked {verdict.memo_hits} memo hits and "
-              f"{verdict.arithmetic_hits} arithmetic folds", file=sys.stderr)
+        print(f"MiniCIC shadow checked {verdict.memo_hits} memo hits, {verdict.arithmetic_hits} arithmetic folds "
+              f"and {verdict.work.beta_fusions} fused applications", file=sys.stderr)
     return report
 
 
@@ -2280,6 +2280,7 @@ def _argument_parser() -> argparse.ArgumentParser:
     comparison.add_argument("--output", type=Path, help="retain comparison inputs and results in a new directory")
     maps = commands.add_parser("check-map-replay", help="replay locked map and roster proofs with both kernels")
     maps.set_defaults(report_handler=_run_check_map_replay)
+    maps.add_argument("--measure", action="store_true", help="check frozen MiniCIC work budgets and measure serial replay")
     maps.add_argument("--output", type=Path, help="retain both locks and checked proof units in a new directory")
     minicic = commands.add_parser("check-minicic", help="independently verify a minimal-CIC Gallina file")
     minicic.set_defaults(report_handler=_run_check_minicic)
