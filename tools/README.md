@@ -200,9 +200,17 @@ native Git executable when the [launcher probe](toolchain/proofenv.py) finds
 it in the same Git for Windows installation. Other layouts and an explicit
 `GIT_EXEC_PATH` retain the configured command.
 
-The playground behavior tests need Node.js 22 on PATH. On Windows they also
-accept Node on the WSL PATH. The source-map, Boolean web-output and syntax-asset
-qualifiers require the exact [Linux ARM64 executable](../THIRD-PARTY.md#independent-nodejs-runtime).
+The [Playground behavior tests](tests/test_holdfast_playground_math.py) use
+Node.js on PATH, then an installed Chromium browser such as Edge or Chrome,
+then Node in WSL on Windows. Set `HOLDFAST_PLAYGROUND_RUNTIME` to `browser` or
+`node` to select one, or `both` to compare the complete example and authoring
+results. The default is `auto`. A missing requested runtime or failed check
+fails the test. Run `python tools/run.py test --only holdfast_playground_math`
+for a fresh result with the runtime identity. The suite uses mock controls
+and shares its assertions across runtimes. Run the [live editor check](../docs/tooling/playground.md#language-guides-and-discovery)
+separately. Full native validation still requires Node. The source-map,
+Boolean web-output, syntax and rain gauge qualifiers require the exact
+[Linux ARM64 executable](../THIRD-PARTY.md#independent-nodejs-runtime).
 
 `python tools/run.py holdfast-borrow-compare --measure` samples each pinned Rust
 configuration in sequential fresh processes with uncontrolled OS caches. It

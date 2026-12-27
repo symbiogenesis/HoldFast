@@ -6,7 +6,6 @@ import concurrent.futures
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -24,6 +23,7 @@ from toolchain import (
     dependency_ci,
     dependency_native,
     dependency_python,
+    playground_browser,
 )
 from toolchain.atomic import publish_report
 from toolchain.dependency_audit import Finding
@@ -324,21 +324,6 @@ def _report_path(root: Path, destination: Path) -> Path:
     return resolved
 
 
-def _browser() -> Path | None:
-    for name in ("chromium", "chromium-browser", "google-chrome", "microsoft-edge", "msedge", "chrome"):
-        if (binary := shutil.which(name)) is not None:
-            return Path(binary).resolve()
-    if sys.platform == "win32":
-        for variable in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
-            directory = os.environ.get(variable, "")
-            if directory:
-                for relative in ("Microsoft/Edge/Application/msedge.exe", "Google/Chrome/Application/chrome.exe"):
-                    binary = Path(directory) / relative
-                    if binary.is_file():
-                        return binary.resolve()
-    return None
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="run.py dependencies", description=__doc__, suggest_on_error=True)
     parser.add_argument("--apply", action="store_true", help="apply upgrades that pass staged validation")
@@ -350,7 +335,7 @@ def main(argv: list[str] | None = None) -> int:
         root = corpus.find_root()
         destination = _report_path(root, args.report) if args.report is not None else None
         revision = _git(root, "rev-parse", "HEAD").decode().strip()
-        browser = args.browser.resolve() if args.browser is not None else _browser()
+        browser = args.browser.resolve() if args.browser is not None else playground_browser.installed_browser()
         available = _reviewers(root, browser)
         selected = {name: review for name, review in available.items() if not args.only or name in args.only}
         findings = _upgrade(root, selected) if args.apply else _audit(root, selected)

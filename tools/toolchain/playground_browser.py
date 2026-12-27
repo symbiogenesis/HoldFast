@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Exercise the generated site's Monaco worker and plain-text mode in Chromium."""
 
+import os
+import shutil
+import sys
 import tempfile
 import threading
 from functools import partial
@@ -10,7 +13,6 @@ from pathlib import Path
 from typing import override
 
 from toolchain import trace_browser
-from toolchain.site import SiteFile, build_site, write_site
 
 _EDITOR_PROBE_SCRIPT = b"""\
 const workers = [];
@@ -132,6 +134,22 @@ window.addEventListener('load', async () => {
 """
 
 
+def installed_browser() -> Path | None:
+    """Find the same local Chromium engine for the audit and development tests."""
+    for name in ("chromium", "chromium-browser", "google-chrome", "microsoft-edge", "msedge", "chrome"):
+        if (binary := shutil.which(name)) is not None:
+            return Path(binary).resolve()
+    if sys.platform == "win32":
+        for variable in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
+            directory = os.environ.get(variable, "")
+            if directory:
+                for relative in ("Microsoft/Edge/Application/msedge.exe", "Google/Chrome/Application/chrome.exe"):
+                    binary = Path(directory) / relative
+                    if binary.is_file():
+                        return binary.resolve()
+    return None
+
+
 class _PlaygroundAssetHandler(SimpleHTTPRequestHandler):
     @override
     def guess_type(self, path: str | PathLike[str]) -> str:
@@ -146,6 +164,8 @@ class _PlaygroundAssetHandler(SimpleHTTPRequestHandler):
 
 def smoke(root: Path, executable: Path, sha256: str) -> dict[str, object]:
     """Serve a Pages-subdirectory build and force failure of the editor module in a second load."""
+    from toolchain.site import SiteFile, build_site, write_site
+
     executable = executable.resolve(strict=True)
     trace_browser.browser_identity(executable, sha256)
     files = build_site(root, require_monaco=True, minify=True)
