@@ -4236,9 +4236,9 @@ Each graded path adds nine grade sites. All paths use the same five contract
 declarations and three repair edits. A warm WSL sample took 39.83 seconds and
 peaked at 521,256 KiB. The initial locked build took 0.50 seconds in fixed modes,
 3.37 in `NatExact` and 1.73 in `NatBound`. The measured benefit was a located
-refusal during source checking for each edit. The earlier two-batch traversal
-replayed all four branch combinations and measured one repair edit on either
-path. Its graded library encoding adds four supporting types and six grade sites.
+refusal during source checking for each edit. The two-batch traversal
+replayed all four branch combinations. Both paths needed one repair edit.
+Its graded library encoding adds four supporting types and six grade sites.
 [Batch comparison](../../tools/tests/test_holdfast_graded_batch_traversal.py)
 
 <a id="q25bz-trial-derived-modality-combinators"></a>
@@ -4259,13 +4259,11 @@ endpoint. Opening a one-shot envelope preserves its natural counter at inner
 grade two or three. An independent equation for every payload checks that law
 for the handwritten and generated builds in Rocq 9.3.0 and `rocqchk`, with zero
 audited assumptions. The grade revision saves one handwritten conversion
-declaration edit, meeting the trial's threshold. In the grade-three run the
-manual format, build and replay took 3.65 seconds together. The generated run
-took 3.68 seconds for those phases and 0.72 seconds for the generator's separate
-certificate replay. The stale lock preserves the previous bundle. The payload
-oracle rejects a well-typed increment in the generated body, and derivation
-refuses a non-duplicable counter at the same grade. Outer grades beyond one
-remain outside the trial's qualified fragment.
+declaration edit, meeting the trial's threshold. The generated build also
+requires a separate certificate replay. The stale lock preserves the previous
+bundle. The payload oracle rejects a well-typed increment in the generated
+body, and derivation refuses a non-duplicable counter at the same grade.
+Outer grades beyond one remain outside the trial's qualified fragment.
 [Authored counter baseline](../../tools/tests/fixtures/graded-telemetry-counter.hf) ·
 [Locked trial](../../tools/tests/test_holdfast_locked_clients.py#_telemetry_combinator_trial)
 
@@ -4301,11 +4299,6 @@ saving one body edit. Both routes require the same client evidence edits.
 Search visits three and four nodes, respectively, and rejects shorter,
 well-typed candidates that return the wrong readings. The candidate also needs
 a component definition, an adapter call, and a separate certificate replay.
-In one warm Ubuntu WSL run, the manual lock, build and client replay took
-9.76 s for the existing offset and 8.63 s for the revision. The generated
-path took 10.47 s and 10.67 s, including search, formatting and the separate
-certificate replay. Search including certificate emission took under 0.3 ms
-at each offset.
 The scale package retains the handwritten adapter because the recurring saving
 is one small edit and the generated path adds checking and setup work. This
 decision covers the pure locked client at the checked source endpoint.
