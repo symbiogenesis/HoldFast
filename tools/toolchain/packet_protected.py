@@ -391,10 +391,10 @@ def observe(case: str, records: list[str], symbols: dict[str, tuple[str, int]],
                     active.record_access(kind, word, address, data, parts[3], caller_writes)
                     if kind == "W":
                         caller_writes.update(enumerate(data, address))
-                    if kind == "W" and history is not None and address >= frame:
-                        if address + size > frame + DESTINATION_OFFSET:
+                    if history is not None and address >= frame:
+                        if kind == "W" and address + size > frame + DESTINATION_OFFSET:
                             raise ValueError("packet protected validator wrote an input descriptor")
-                        history.return_stores.extend(enumerate(data, address))
+                        history.events.extend((kind, at, byte) for at, byte in enumerate(data, address))
         if active is not None and registers.get(2) != stack_before:
             active.move_stack_cursor(registers[2])
     if boundary != [guard, expected, resume]:

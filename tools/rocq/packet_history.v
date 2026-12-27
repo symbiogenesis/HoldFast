@@ -1,8 +1,8 @@
 (* SPDX-License-Identifier: Apache-2.0 *)
 
 From Stdlib Require Import Lists.List Bool.Bool NArith.NArith Lia.
-Require Import packet_authored_core packet_guarded_resources packet_result_storage PacketAuthoredBinding.
-Import ListNotations PacketAuthoredCore PacketAuthoredBinding.PacketAuthoredBinding.
+Require Import packet_authored_core packet_guarded_resources packet_result_storage.
+Import ListNotations PacketAuthoredCore.
 
 Module PacketHistory.
 Module P := PacketResultStorage.
@@ -118,6 +118,11 @@ Proof.
 Qed.
 End Transport.
 
+Section Correspondence.
+Context (extracted_model : AuthoredCoreModel)
+        (erased_run : P.E.span -> P.E.span -> option (P.E.result * P.E.span))
+        (binding_stored_result : P.stored_execution extracted_model erased_run).
+
 Definition destination_writes args stores dst pkt :=
   let inp := H.snapshot args stores dst pkt in
   let st := eval_authored_core extracted_model inp in
@@ -151,7 +156,7 @@ Definition agrees args stores writes :=
   match erased_run d p with
   | None => False
   | Some (result, post) =>
-      let exit := R.observe (C.observe result) in
+      let exit := R.observe (P.C.observe result) in
       exit = classifier_exit inp /\
       P.result_bytes args dst exit observed /\
       B.decode_descriptor observed (P.view_address args) false =
@@ -186,4 +191,119 @@ Proof.
     split; [exact (backing _ _ equal args dst _ _ _ _ input) |].
     exact (conj (access _ _ equal args dst _ _ _ _ rights) authority).
 Qed.
+
+(* Events refer only to the four caller objects. Stack spills stay with the
+   [frame checker](../toolchain/packet_entry.py#ActiveCall). *)
+Inductive Event := Read (address byte : N) | Write (address byte : N).
+
+Definition reads_allowed inp :=
+  match classifier_exit inp with
+  | ExitFramingShort => 0%N
+  | ExitBadMagicOrFlags | ExitLengthOutOfBounds => 4%N
+  | ExitChecksumRejected | ExitAccepted _ => (4 + N.of_nat (pi_raw_len inp))%N
+  end.
+
+Definition framing args :=
+  flat_map (fun base => map (fun i => (base + N.of_nat i)%N) (seq 8 16))
+           [H.destination args; H.packet args].
+
+Definition inside base width a := (base <=? a)%N && (a <? base + width)%N.
+
+Definition readable args inp a :=
+  inside (H.destination args) 36 a || inside (H.packet args) 36 a ||
+  inside (P.output args) 52 a ||
+  inside (R.start (H.origin args) (pi_packet inp)) (reads_allowed inp) a.
+
+Definition ready args (pending : list N) a :=
+  negb (inside (H.origin args) G.ARENA_SIZE a) || Nat.eqb (length pending) 0.
+
+Fixpoint effects (stores : B.Stores) (events : list Event) :=
+  match events with
+  | [] => stores
+  | Read _ _ :: rest => effects stores rest
+  | Write a v :: rest => effects ((a, Some v) :: stores) rest
+  end.
+
+Fixpoint check args inp pending stores events :=
+  match events with
+  | [] => true
+  | Read a v :: rest =>
+      ready args pending a && readable args inp a &&
+      match B.last_write stores a with
+      | Some b => N.eqb b v && check args inp (remove N.eq_dec a pending) stores rest
+      | None => false
+      end
+  | Write a v :: rest =>
+      ready args pending a && check args inp pending ((a, Some v) :: stores) rest
+  end.
+
+(* The metadata reads can occur in either order, and repeats do not
+   discharge any other address. Every read sees the latest scalar write. *)
+Inductive Valid args inp : list N -> B.Stores -> list Event -> Prop :=
+| Done pending stores : Valid args inp pending stores []
+| Load pending stores a v rest :
+    (inside (H.origin args) G.ARENA_SIZE a = true -> pending = []) ->
+    readable args inp a = true ->
+    B.last_write stores a = Some v ->
+    Valid args inp (remove N.eq_dec a pending) stores rest ->
+    Valid args inp pending stores (Read a v :: rest)
+| Store pending stores a v rest :
+    (inside (H.origin args) G.ARENA_SIZE a = true -> pending = []) ->
+    Valid args inp pending ((a, Some v) :: stores) rest ->
+    Valid args inp pending stores (Write a v :: rest).
+
+Lemma ready_sound args pending a :
+  ready args pending a = true ->
+  inside (H.origin args) G.ARENA_SIZE a = true -> pending = [].
+Proof. unfold ready. intros h hit. rewrite hit in h. now destruct pending. Qed.
+
+Theorem check_sound args inp pending stores events :
+  check args inp pending stores events = true ->
+  Valid args inp pending stores events.
+Proof.
+  revert pending stores. induction events as [|[a v|a v] rest ih]; intros pending stores h.
+  - constructor.
+  - cbn [check] in h. apply andb_true_iff in h as [access rest_ok].
+    apply andb_true_iff in access as [early allowed].
+    destruct (B.last_write stores a) as [b|] eqn:last; [|discriminate].
+    apply andb_true_iff in rest_ok as [same tail]. apply N.eqb_eq in same. subst b.
+    constructor; [now apply ready_sound |exact allowed |exact last |now apply ih].
+  - cbn [check] in h. apply andb_true_iff in h as [early tail].
+    constructor; [now apply ready_sound |now apply ih].
+Qed.
+
+Lemma effects_initial stores events :
+  effects stores events = effects [] events ++ stores.
+Proof.
+  assert (extend : forall xs ys, effects (xs ++ ys) events = effects xs events ++ ys).
+  { induction events as [|[a v|a v] rest ih]; intros xs ys; cbn [effects]; try reflexivity.
+    - apply ih.
+    - apply (ih ((a, Some v) :: xs) ys). }
+  exact (extend [] stores).
+Qed.
+
+Definition observed args stores events :=
+  agrees args stores (effects [] events) /\
+  exists dst pkt,
+    H.prepare args stores = Some (dst, pkt) /\
+    Valid args (H.snapshot args stores dst pkt) (framing args) stores events.
+
+Definition checked args stores events :=
+  match H.prepare args stores with
+  | Some (dst, pkt) => check args (H.snapshot args stores dst pkt) (framing args) stores events
+  | None => false
+  end.
+
+Theorem observed_sound args stores events :
+  replay args stores = Some (effects stores events) ->
+  checked args stores events = true ->
+  observed args stores events.
+Proof.
+  intros replayed safe. split.
+  - apply replay_sound. now rewrite effects_initial in replayed.
+  - unfold checked in safe.
+    destruct (H.prepare args stores) as [[dst pkt]|]; [|discriminate].
+    exists dst, pkt. split; [reflexivity |now apply check_sound].
+Qed.
+End Correspondence.
 End PacketHistory.

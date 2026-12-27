@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """Independent byte-level controls for the protected validator history."""
 
-from tests.harness import Case, ensure, raises
+import tempfile
+from pathlib import Path
+
+from tests.harness import TOOLS, Case, ensure, raises
 from tests.test_holdfast_packet_protected import (
     BASE,
     CALL,
@@ -137,9 +140,19 @@ def _linked_history() -> None:
     ensure(f"{pc:#x}" in str(failure.exception), "missing cold branch location")
 
 
+def _kernel() -> None:
+    traces = {name: packet_history.Trace() for name in packet_protected.ALL_CASES}
+    for name, trace in traces.items():
+        packet_protected.observe(name, _history(name), _LABELS, history=trace)
+    with tempfile.TemporaryDirectory(prefix="holdfast-test-packet-history-") as work:
+        proof = packet_history.replay(TOOLS.parent, Path(work), traces)
+        ensure(proof["rocq_verified"] and proof["axioms"] == [], "history proof introduced assumptions")
+
+
 def cases() -> list[Case]:
     return [
         Case("protected validator projects all guard inputs and ordered writes", _all_exits),
         Case("protected validator rejects changed memory events before proof replay", _corruption),
         Case("protected history localizes the raw entry and checks untaken code", _linked_history),
+        Case("Rocq reconstructs the protected histories and refuses altered events", _kernel, lane="toolchain"),
     ]

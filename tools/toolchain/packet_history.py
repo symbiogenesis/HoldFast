@@ -17,7 +17,11 @@ class Trace:
 
     arguments: list[int] = field(default_factory=list)
     caller: list[tuple[int, int | None]] = field(default_factory=list)
-    return_stores: list[tuple[int, int]] = field(default_factory=list)
+    events: list[tuple[str, int, int]] = field(default_factory=list)
+
+    @property
+    def return_stores(self) -> list[tuple[int, int]]:
+        return [(a, v) for op, a, v in self.events if op == "W"]
 
     def caller_store(self, address: int, data: bytes, tag: str) -> None:
         self.caller.extend((at, value if tag == "0" else None) for at, value in enumerate(data, address))
@@ -56,8 +60,8 @@ def render(histories: dict[str, Trace]) -> tuple[bytes, list[str]]:
         raise ValueError("packet history proof requires every validator scenario and the truncated control")
     lines = [
         "From Stdlib Require Import Lists.List NArith.NArith.",
-        "Require Import packet_history.",
-        "Import ListNotations PacketHistory.",
+        "Require Import packet_history PacketAuthoredBinding.",
+        "Import ListNotations PacketHistory PacketAuthoredBinding.PacketAuthoredBinding.",
         "Local Open Scope N_scope.",
     ]
     theorems = []
@@ -75,29 +79,34 @@ def render(histories: dict[str, Trace]) -> tuple[bytes, list[str]]:
         theorem = f"observed_{name}"
         theorems.append(theorem)
         if truncated:
-            if trace.return_stores:
+            if trace.events:
                 raise ValueError("packet truncated guard reached the validator")
             lines.extend((
                 f"Theorem {theorem} : forall permission, G.run_entry_guard ({args}) = G.ExitRefuse 1.",
                 "Proof. intro permission. reflexivity. Qed.",
             ))
             continue
+        events = ";\n   ".join(f"{'Read' if op == 'R' else 'Write'} {a} {v}" for op, a, v in trace.events)
         lines.extend((
             f"Definition args_{name} := {args}.",
             f"Definition input_{name} : B.Stores := {_stores(trace.caller)}.",
-            f"Definition writes_{name} : B.Stores := {_stores(trace.return_stores)}.",
-            f"Theorem {theorem} : agrees args_{name} input_{name} writes_{name}.",
-            "Proof. apply replay_sound. vm_compute. reflexivity. Qed.",
+            f"Definition events_{name} : list Event := [{events}].",
+            f"Definition writes_{name} := effects [] events_{name}.",
+            f"Theorem {theorem} : observed extracted_model erased_run args_{name} input_{name} events_{name}.",
+            "Proof. apply (observed_sound extracted_model erased_run binding_stored_result); vm_compute; reflexivity. Qed.",
         ))
     theorems.append("changed_histories_refused")
     lines.extend((
         "Theorem changed_histories_refused :",
-        "  replay args_full ((H.packet args_full + 35, None) :: input_full) = None /\\",
-        "  replay args_overlap ((H.destination args_overlap + 32, Some 0) :: input_overlap) = None /\\",
-        "  replay args_partial input_partial <> Some (skipn 4 writes_partial ++ input_partial) /\\",
-        "  replay args_short input_short <> Some (writes_short ++",
+        "  checked args_full input_full (Read (H.origin args_full + 128) 86 :: events_full) = false /\\",
+        "  checked args_full input_full (Read (H.packet args_full + 8) 255 :: events_full) = false /\\",
+        "  checked args_partial input_partial (events_partial ++ [Read (H.origin args_partial + 134) 222]) = false /\\",
+        "  replay extracted_model args_full ((H.packet args_full + 35, None) :: input_full) = None /\\",
+        "  replay extracted_model args_overlap ((H.destination args_overlap + 32, Some 0) :: input_overlap) = None /\\",
+        "  replay extracted_model args_partial input_partial <> Some (skipn 4 writes_partial ++ input_partial) /\\",
+        "  replay extracted_model args_short input_short <> Some (writes_short ++",
         "    (H.origin args_short + 64, Some 0) :: input_short) /\\",
-        "  replay args_full input_full <> Some (writes_full ++",
+        "  replay extracted_model args_full input_full <> Some (writes_full ++",
         "    (H.origin args_full + 64, Some 1) :: input_full).",
         "Proof. vm_compute. repeat split; discriminate. Qed.",
     ))
@@ -119,7 +128,8 @@ def replay(root: Path, directory: Path, histories: dict[str, Trace]) -> dict[str
         solver_ledger.check_kernel_profile(source)
         if solver_ledger.ledger(source):
             raise ValueError(f"unexpected assumptions in packet history input {name}")
-    refs = ["PacketHistory.publication_agrees", "PacketHistory.replay_sound", *theorems]
+    refs = ["PacketHistory.publication_agrees", "PacketHistory.replay_sound",
+            "PacketHistory.check_sound", "PacketHistory.observed_sound", *theorems]
     axioms, _, _ = rocq_cache.verify_gallina_units(
         units, audit_imports=("packet_history", "ObservedPacket"), theorem_refs=refs,
         module_name="ObservedPacket", prefix="holdfast-packet-history-",
