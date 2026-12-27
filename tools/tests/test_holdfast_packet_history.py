@@ -19,7 +19,14 @@ from tests.test_holdfast_packet_protected import (
     _trace,
 )
 from toolchain import compiler_diff as cd
-from toolchain import dialect, packet_entry, packet_entry_audit, packet_history, packet_protected
+from toolchain import (
+    dialect,
+    packet_entry,
+    packet_entry_audit,
+    packet_history,
+    packet_protected,
+    rocq_cache,
+)
 
 _TOP = FRAME + packet_protected.FRAME
 _LABELS = {**SYMBOLS, "__holdfast_stack": (".data", _TOP - cd.STACK_BYTES),
@@ -89,13 +96,27 @@ def _all_exits() -> None:
     ensure([v for a, v in traces["full"].return_stores if a == FRAME + 64] == [0, 86], "scrub store lost")
     generated, refs = packet_history.render(traces)
     ensure(len(refs) == 11 and all(f"Theorem {ref} :".encode() in generated for ref in refs), "audit inventory")
+    review, expected = packet_history._review(traces)
+    ensure(len(expected) == 11 and expected[0] == "PacketHistoryReview.reviewed_history", "review inventory")
+    for case in packet_protected.ALL_CASES:
+        name = case.replace("-", "_")
+        ensure(f"ReviewedPacket.reviewed_{name}" in expected and
+               f":= ObservedPacket.observed_{name}.".encode() in review, f"missing reviewed binding for {name}")
+    ensure(b"args_full" not in review and b"input_full" not in review and b"events_full" not in review,
+           "expected subject must be reconstructed independently of the proof's local definitions")
     ensure(packet_history._stores([(1, None), (1, 9)]) == "[(1, Some 9);\n   (1, None)]", "store chronology")
+    traces["full"].events.append(("unknown", 0, 0))
+    with raises(ValueError, msg="unknown access interpreted as a store"):
+        packet_history.render(traces)
+    traces["full"].events.pop()
     traces["full"].arguments.pop()
     with raises(ValueError, msg="missing capability projection"):
         packet_history.render(traces)
     del traces["full"]
     with raises(ValueError, msg="missing success case"):
         packet_history.render(traces)
+    with raises(ValueError, msg="silently reduced review inventory"):
+        packet_history._review(traces)
 
 
 def _corruption() -> None:
@@ -140,13 +161,58 @@ def _linked_history() -> None:
     ensure(f"{pc:#x}" in str(failure.exception), "missing cold branch location")
 
 
-def _kernel() -> None:
+def _traces() -> dict[str, packet_history.Trace]:
     traces = {name: packet_history.Trace() for name in packet_protected.ALL_CASES}
     for name, trace in traces.items():
         packet_protected.observe(name, _history(name), _LABELS, history=trace)
+    return traces
+
+
+def _kernel() -> None:
     with tempfile.TemporaryDirectory(prefix="holdfast-test-packet-history-") as work:
+        traces = _traces()
         proof = packet_history.replay(TOOLS.parent, Path(work), traces)
         ensure(proof["rocq_verified"] is True and proof["axioms"] == [], "history proof introduced assumptions")
+        ensure(isinstance(proof["theorems"], list) and len(proof["theorems"]) == 26, "incomplete theorem audit")
+        ensure((Path(work) / "ReviewedPacket.v").read_bytes() == packet_history._review(traces)[0],
+               "missing or changed retained statement check")
+
+
+def _statement_refusals() -> None:
+    traces = _traces()
+    generated, _ = packet_history.render(traces)
+    review, _ = packet_history._review(traces)
+    units = packet_history._proof_units(TOOLS.parent, generated, review)
+    sources = dict(units)
+    history = sources["packet_history.v"]
+    weakened = history.replace(b"H.authority args dst pkt result", b"True").replace(
+        b"rights) authority).", b"rights) I).")
+    ensure(weakened != history, "authority control no longer changes the producer")
+    with tempfile.TemporaryDirectory(prefix="holdfast-test-packet-review-") as work:
+        directory = Path(work)
+        rocq_cache.materialize_units(directory, units[:list(sources).index("packet_history.v")])
+
+        def compile_producer(name: str, content: bytes) -> None:
+            result = rocq_cache.compile_cached_unit(directory, name, content)
+            ensure(result.returncode == 0, f"control must typecheck before review: {result.stderr}")
+
+        def refuse(name: str, symbol: str) -> None:
+            result = rocq_cache.compile_cached_unit(directory, name, sources[name])
+            ensure(result.returncode != 0 and symbol in result.stderr,
+                   f"expected rejection of {symbol} by {name}: {result.stderr}")
+
+        compile_producer("packet_history.v", weakened)
+        refuse("packet_history_review.v", "observed_sound")
+        compile_producer("packet_history.v", history)
+        compile_producer("packet_history_review.v", sources["packet_history_review.v"])
+        missing = generated.replace(b"Theorem observed_full :", b"Theorem original_full :")
+        for replacement in (b"", b"Definition observed_full : True := I.\n",
+                            b"Definition observed_full := observed_empty.\n"):
+            compile_producer("ObservedPacket.v", missing + replacement)
+            refuse("ReviewedPacket.v", "observed_full")
+        fixed = generated.replace(b"Theorem observed_truncated :", b"Theorem original_truncated :")
+        compile_producer("ObservedPacket.v", fixed + b"Definition observed_truncated := original_truncated 0.\n")
+        refuse("ReviewedPacket.v", "observed_truncated")
 
 
 def cases() -> list[Case]:
@@ -155,4 +221,5 @@ def cases() -> list[Case]:
         Case("protected validator rejects changed memory events before proof replay", _corruption),
         Case("protected history localizes the raw entry and checks untaken code", _linked_history),
         Case("Rocq reconstructs the protected histories and refuses altered events", _kernel, lane="toolchain"),
+        Case("independent packet statements refuse weaker and substituted proofs", _statement_refusals, lane="toolchain"),
     ]
