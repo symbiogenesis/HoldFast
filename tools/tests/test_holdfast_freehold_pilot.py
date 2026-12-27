@@ -18,6 +18,7 @@ from toolchain import (
     packet_clight_representation,
     packet_protected,
 )
+from toolchain.atomic import write_report
 from toolchain.hashing import file_sha256, sha256_bytes
 from toolchain.jsonutil import json_digest
 
@@ -73,13 +74,14 @@ def _publish() -> None:
             "packet_replay": {"receipt_sha256": sha256_bytes(b"receipt")},
         }
         portable = {**manifest, "deployed_claims": {}}
-        decision = {
+        decision: dict[str, object] = {
             "scope": "holdfast-packet-clight-decision", "schema": 1,
             "producer_revision": revision, "source_closure_sha256": json_digest(closure),
             "receipt_sha256": sha256_bytes(b"receipt"), "ccomp_sha256": file_sha256(compiler),
             "compiler_replayed": True, "proof_replayed": True, "production_admission": False,
             "full_machine_refinement_closed": False,
             "missing_deployed_evidence": first_slice._unqualified_deployed_claims(),
+            "clight_sha256": "dump", "assembly_sha256": "assembly", "source_package": {"packet": "source"},
         }
 
         def handoff(_root: Path, *, output_path: Path, **_options: object) -> dict[str, object]:
@@ -156,6 +158,80 @@ def _publish() -> None:
                    )}, "review does not identify the published evidence")
             with raises(ValueError, msg="existing export was replaced"):
                 freehold_pilot.prepare(root, output, compiler)
+            _replays(root, compiler, revision, decision, review)
+
+
+def _replays(root: Path, compiler: Path, revision: str, decision: dict[str, object], review: dict[str, object]) -> None:
+    output = root / "prepared"
+    for directory in ("entry", "slice", "history"):
+        (root / directory).mkdir()
+    (root / "entry/report.json").write_bytes(b"entry")
+    (root / "slice/attempt.json").write_bytes(b"receipt")
+    original = root / "history/report.json"
+    entry: dict[str, object] = {
+        "directory": str(root / "entry"), "producer_revision": revision, "source_sha256": "source",
+        "component_sha256": "component", "preprocessed_sha256": "preprocessed",
+        "component_assembly_sha256": "assembly", "producers": {"ccomp": "compiler"},
+    }
+    history = {
+        **entry, "scope": packet_protected.HISTORY_SCOPE, "directory": str(original.parent),
+        "source_closure_sha256": decision["source_closure_sha256"], "deployed_claims_closed": False,
+    }
+    instructions = {str(i): "move" for i in range(314)}
+    instance = {"discharged": 314, "machine_effects_proved": False, "rows_sha256": "rows",
+                "instructions_sha256": json_digest(instructions)}
+    header = {
+        **decision, "scope": "holdfast-packet-clight-instance", "instance": instance,
+        "operation_model": {"instructions": instructions, "rows_sha256": "rows"},
+    }
+    verification = {"report": str(original), "rocq_verified": True, "deployed_claims_closed": False}
+
+    def execute(_root: Path, _compiler: Path, *, all_exits: bool = False) -> dict[str, object]:
+        if not all_exits:
+            return entry
+        write_report(original, history)
+        return history
+
+    def verify(_root: Path, _compiler: Path, path: Path) -> dict[str, object]:
+        ensure(path == original, "history verification moved away from the simulator outputs")
+        return {"report_sha256": file_sha256(path), **verification}
+
+    def clight(_root: Path, path: Path, _compiler: Path, **modes: bool) -> dict[str, object]:
+        ensure(path.parts[-3:] == ("review", "handoff", "packet"), "Clight skipped the prepared receipt")
+        ensure(modes in ({"decision": True}, {"instantiate": True}), "wrong Clight replay")
+        return header if "instantiate" in modes else decision
+
+    with (
+        patch.object(packet_protected, "qualify", side_effect=execute),
+        patch.object(packet_protected, "verify_histories", side_effect=verify),
+        patch.object(packet_clight_representation, "qualify", side_effect=clight),
+    ):
+        with raises(ValueError, msg="prepared replay omitted the previous pin"):
+            freehold_pilot.prepare(root, output, compiler, with_replays=True)
+        for target, key, bad in (
+            (header, "scope", "holdfast-packet-clight-header"), (header, "receipt_sha256", "other"),
+            (header, "clight_sha256", "other"), (header, "source_closure_sha256", "other"),
+            (header, "proof_replayed", 1), (header, "operation_model", {}),
+            (instance, "instructions_sha256", "other"), (instance, "discharged", 313),
+            (instance, "machine_effects_proved", True), (history, "scope", packet_protected.REPORT_SCOPE),
+            (history, "component_assembly_sha256", "other"), (history, "producers", {}),
+            (history, "deployed_claims_closed", 0), (verification, "rocq_verified", False),
+            (verification, "report_sha256", "other"),
+        ):
+            with patch.dict(target, {key: bad}), raises(ValueError, msg=f"prepared replay accepted changed {key}"):
+                freehold_pilot.prepare(root, output, compiler, base=revision, with_replays=True)
+            ensure(not output.exists(), f"published partial replay after changed {key}")
+        result = freehold_pilot.prepare(root, output, compiler, base=revision, with_replays=True)
+        pilot = output / "review"
+        ensure(json.loads((pilot / "review.json").read_bytes()) == review
+               and json.loads((output / "replays.json").read_bytes()) == result
+               and result["prepared_pilot"] == str(pilot)
+               and result["review_sha256"] == file_sha256(pilot / "review.json")
+               and result["prepared_header_sha256"] == file_sha256(output / "packet-header.json")
+               and result["prepared_history_sha256"] == file_sha256(original)
+               and (output / "protected-history.json").read_bytes() == original.read_bytes()
+               and json.loads((output / "packet-header.json").read_bytes()) == header
+               and result["production_admission"] is False, "prepared reports or review identities changed")
 
 
 def cases() -> list[Case]:
