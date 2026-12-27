@@ -17,6 +17,7 @@ export const EXAMPLES = {
     summary: "Start with Square(7) in the Console. Change 7 to try another natural number.",
     expression: "Square(7)",
     valueType: "Nat",
+    ranges: { Square: { value: [0, 20] } },
     suggestions: [
       { expression: "Square(7)", valueType: "Nat" },
       { expression: "Main()", valueType: "Nat" },
@@ -83,6 +84,7 @@ public bool SameSquare(Nat left, Nat right)
     summary: "Boolean combinators, range comparisons, and named call-site arguments.",
     expression: "CanProceed(value: 8, paused: false)",
     valueType: "bool",
+    ranges: { CanProceed: { value: [0, 20] } },
     suggestions: [
       { expression: "CanProceed(value: 8, paused: false)", valueType: "bool" },
       { expression: "CanProceed(2, false)", valueType: "bool" },
@@ -147,6 +149,10 @@ public Nat Main() => Remaining(total: 12, used: 5);
     summary: "Try Groups(17, 5). In Groups, change size != 0 to count != 0 and compile. In Browser mode, look for the failing call in Problems.",
     expression: "Groups(count: 17, size: 5)",
     valueType: "Nat",
+    ranges: {
+      Groups: { count: [0, 100], size: [0, 20] },
+      Leftover: { count: [0, 100], size: [0, 20] },
+    },
     suggestions: [
       { expression: "Groups(count: 17, size: 5)", valueType: "Nat" },
       { expression: "Leftover(17, 5)", valueType: "Nat" },
@@ -316,6 +322,7 @@ public Nat Find(Vec<Nat, 3> values, Nat key)
     label: "Frame sizes & typed errors",
     expression: "Fits(254, 1)",
     valueType: "bool",
+    ranges: { Fits: { payload: [250, 260], header: [0, 8] } },
     suggestions: [
       { expression: "Fits(254, 1)", valueType: "bool" },
       { expression: "Fits(255, 1)", valueType: "bool" },
@@ -2034,16 +2041,17 @@ function addPureCounterexample(declaration, evaluator, failure) {
         ? [`${leftText} >= ${rightText}`, `${left} >= ${right}`]
         : [`${rightText} != 0`, `${right} != 0`];
       const values = [...args.values()].map(([, value]) => value);
+      const expression = `${declaration.name.text}(${values.join(", ")})`;
       const guards = probe.guards.slice(-8).map(([guard, result]) => `${pureExpressionText(guard)} is ${result}`);
       const lines = [
-        `Counterexample ${declaration.name.text}(${values.join(", ")})`,
+        `Counterexample ${expression}`,
         ...guards,
         `${requiredCondition} is false (${evaluatedCondition})`,
         `${leftText} ${error.operation.value} ${rightText} has operands ${left} and ${right}`,
       ];
       const message = lines.join("\n");
       if (message.length <= 4096) {
-        failure.counterexample = message;
+        failure.counterexample = { expression, valueType: declaration.result };
         failure.message += "\n" + message;
       }
       return;
@@ -7182,6 +7190,42 @@ function containsQuantifier(value) {
     (value.kind === "quantifier" || Object.values(value).some(containsQuantifier));
 }
 
+function consoleFunctions(elaborator) {
+  const scalar = type => type.kind === "named_type" && !type.args.length && ["Nat", "bool"].includes(type.name);
+  const functions = [];
+  for (const decl of elaborator.callables.values()) {
+    if (decl.visibility !== "public" || !decl.body || decl.isProperty || decl.generics.length ||
+        MATH_BUILTINS.has(decl.name) || elaborator.unionConstructors.has(decl.name) ||
+        elaborator.records.has(decl.name) || !scalar(decl.returnType) ||
+        !decl.parameters.every(p => ["value", "const"].includes(p.mode) && scalar(p.type))) continue;
+    functions.push({
+      name: decl.name,
+      result: decl.returnType.name,
+      parameterNames: decl.parameters.map(p => p.name),
+      parameterTypes: decl.parameters.map(p => p.type.name),
+    });
+  }
+  return functions;
+}
+
+function literalConsoleCall(functions, expression) {
+  if (!functions.size || utf8Bytes(expression).length > MAX_CONSOLE_EXPRESSION_BYTES) return null;
+  try {
+    const parser = new PureParser(tokenizePureSource(expression, { allowSemicolon: false }));
+    const call = parser.parseExpression();
+    if (parser.current.kind !== "eof" || call.kind !== "call") return null;
+    const signature = functions.get(call.value);
+    if (!signature || call.children.length !== signature.parameterNames.length ||
+        !call.children.every((arg, i) => arg.kind === signature.parameterTypes[i].toLowerCase())) return null;
+    checkPureCallArguments(call, signature);
+    return { call, signature };
+  } catch (error) {
+    // The free-form expression may still be incomplete or require the wider parser.
+    if (error instanceof HoldFastError || error instanceof RangeError) return null;
+    throw error;
+  }
+}
+
 let cachedBrowserCompilation = null;
 
 function compileBrowserModule(sourceText, sourceHash) {
@@ -7220,6 +7264,7 @@ function compileBrowserModule(sourceText, sourceHash) {
         ok: true,
         sourceHash,
         ...mathAnalysis,
+        consoleFunctions: consoleFunctions(elaborator),
         sourceStatus: pureTranslation ? "pure-translation" : "evaluation-preview",
         gallina: pureTranslation?.gallina ?? null,
       };
@@ -7278,7 +7323,7 @@ function formatErrorPayload(sourceHash, error) {
   return {
     ok: false,
     sourceHash,
-    error: { kind, message, line, column },
+    error: { kind, message, line, column, ...(error?.counterexample && { counterexample: error.counterexample }) },
   };
 }
 
@@ -7420,6 +7465,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     compilerGeneration: null,
     compilerWatchTimer: null,
     checkedAssertions: null,
+    consoleFunctions: new Map(),
     lspDocumentOpen: false,
     syncedDocumentVersion: 0,
     connectionReady: null,
@@ -7491,6 +7537,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
   function invalidateEditorServices() {
     tickets.invalidate("analysis");
     state.editorServices = null;
+    setConsoleFunctions([]);
     clearAuthoring("Checking whether style tools support the current source…");
     clearInspection("Checking whether symbol inspection supports the current source…");
     updateEditorServiceControls();
@@ -7737,6 +7784,18 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
           }),
       result
     );
+    if (!accessToken && error?.counterexample) {
+      const replay = element("button", "button button-primary try-counterexample", "Try this input");
+      replay.type = "button";
+      replay.addEventListener("click", () => {
+        if (!isCurrentSnapshot(captured)) return;
+        setConsoleExpression(error.counterexample);
+        clearEvaluation("Repair the source, then select Run to try this input.");
+        selectTab("console");
+        $("expression").focus();
+      });
+      $("diagnostics").append(replay);
+    }
   }
 
   async function sendLspMessage(sessionId, message) {
@@ -7950,6 +8009,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     const editorServicesWereAvailable = state.editorServices;
     state.editorServices = state.connected ? result.editorServices : null;
     updateEditorServiceControls();
+    setConsoleFunctions(!accessToken && result.ok ? result.consoleFunctions : []);
     showCompilerDiagnostics(result, captured);
     if (state.editorServices === false) {
       clearAuthoring("Style checks and binding previews are available for pure Nat and bool modules.");
@@ -8341,6 +8401,125 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
+  function setConsoleFunctions(functions) {
+    state.consoleFunctions = new Map(functions.map(fn => [fn.name, fn]));
+    const prompt = element("option", "", "Choose…");
+    prompt.value = "";
+    prompt.disabled = true;
+    $("console-function").replaceChildren(prompt, ...functions.map(fn => {
+      const option = element("option", "", fn.name);
+      option.value = fn.name;
+      return option;
+    }));
+    $("console-controls").hidden = !functions.length;
+    renderConsoleArguments();
+  }
+
+  function setConsoleExpression({ expression, valueType }) {
+    $("expression").value = expression;
+    $("value-type").value = valueType;
+    renderConsoleArguments();
+  }
+
+  function selectConsoleFunction() {
+    const fn = state.consoleFunctions.get($("console-function").value);
+    if (!fn) return;
+    const previous = literalConsoleCall(state.consoleFunctions, $("expression").value);
+    const values = fn.parameterNames.map((name, i) => {
+      const index = previous?.signature.parameterNames.indexOf(name) ?? -1;
+      if (index >= 0 && previous.signature.parameterTypes[index] === fn.parameterTypes[i]) {
+        return previous.call.children[index].value;
+      }
+      return fn.parameterTypes[i] === "bool" ? false : 0;
+    });
+    setConsoleExpression({ expression: `${fn.name}(${values.join(", ")})`, valueType: fn.result });
+    clearEvaluation();
+  }
+
+  function argumentField(name, arg, range, onChange) {
+    const field = element("div", "console-argument");
+    const label = element("label", "argument-label");
+    const input = element("input");
+    input.dataset.parameter = name;
+    label.append(element("span", "", name), input);
+    field.append(label);
+    if (arg.kind === "bool") {
+      input.type = "checkbox";
+      input.checked = arg.value;
+      input.addEventListener("input", () => onChange(String(input.checked)));
+      return field;
+    }
+
+    input.type = "text";
+    input.inputMode = "numeric";
+    input.pattern = `[0-9]{1,${MAX_LITERAL_DIGITS}}`;
+    input.required = true;
+    input.value = arg.value.replaceAll("_", "");
+    let slider;
+    function syncSlider() {
+      if (!slider) return;
+      const value = BigInt(input.value);
+      slider.hidden = value < range[0] || value > range[1];
+      if (!slider.hidden) slider.value = input.value;
+    }
+    if (Array.isArray(range)) {
+      slider = element("input");
+      slider.type = "range";
+      slider.setAttribute("aria-label", `Adjust ${name}`);
+      slider.min = String(range[0]);
+      slider.max = String(range[1]);
+      syncSlider();
+      slider.addEventListener("input", () => {
+        input.value = slider.value;
+        onChange(input.value);
+      });
+      field.append(slider);
+    }
+    input.addEventListener("input", () => {
+      const valid = input.value.length <= MAX_LITERAL_DIGITS && /^[0-9]+$/.test(input.value);
+      if (valid) syncSlider();
+      onChange(valid ? input.value : null);
+    });
+    return field;
+  }
+
+  function renderConsoleArguments() {
+    const container = $("console-arguments");
+    const expression = $("expression").value;
+    const current = literalConsoleCall(state.consoleFunctions, expression);
+    container.replaceChildren();
+    $("console-function").value = current?.signature.name ?? "";
+    if (!current) return;
+    const { call, signature } = current;
+    const example = EXAMPLES[state.exampleName];
+    const ranges = state.text === example.source ? example.ranges?.[signature.name] : null;
+    const values = call.children.map(arg => String(arg.value));
+    call.children.forEach((arg, i) => {
+      const name = signature.parameterNames[i];
+      const field = argumentField(name, arg, ranges?.[name], value => {
+        if (!container.contains(field)) return;
+        values[i] = value;
+        if (values.includes(null)) {
+          $("expression").value = "";
+          clearEvaluation(`Enter a natural number of up to ${MAX_LITERAL_DIGITS} digits in each number field.`);
+          return;
+        }
+        // Replace only the literal tokens in the single-line input, preserving labels and spacing.
+        let cursor = 0;
+        let edited = "";
+        call.children.forEach((child, index) => {
+          const start = child.site.column - 1;
+          edited += expression.slice(cursor, start) + values[index];
+          cursor = start + String(child.value).length;
+        });
+        $("expression").value = edited + expression.slice(cursor);
+        $("value-type").value = signature.result;
+        clearEvaluation("Arguments changed. Select Run to update the result.");
+      });
+      container.append(field);
+    });
+  }
+
   function renderSuggestions(suggestions) {
     const container = $("expression-suggestions");
     if (!container) return;
@@ -8351,8 +8530,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
       const chip = element("button", "suggestion-chip", `${item.expression} : ${item.valueType}`);
       chip.type = "button";
       chip.addEventListener("click", () => {
-        $("expression").value = item.expression;
-        $("value-type").value = item.valueType;
+        setConsoleExpression(item);
         void evaluate();
       });
       container.append(chip);
@@ -8386,8 +8564,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     if (state.text !== example.source) state.checkedAssertions = null;
     state.exampleName = name;
     $("examples").value = name;
-    $("expression").value = example.expression;
-    $("value-type").value = example.valueType;
+    setConsoleExpression(example);
     updateActiveExampleUi(name);
     renderSuggestions(example.suggestions);
     clearEvaluation();
@@ -8864,9 +9041,11 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     $("cursor-position").textContent = `Ln ${position.line + 1}, Col ${position.character + 1}`;
     sourceSelectionChanged();
   });
-  $("expression").addEventListener("input", () =>
-    clearEvaluation("Expression changed. Select Run to update the result.")
-  );
+  $("console-function").addEventListener("change", selectConsoleFunction);
+  $("expression").addEventListener("input", () => {
+    renderConsoleArguments();
+    clearEvaluation("Expression changed. Select Run to update the result.");
+  });
   $("value-type").addEventListener("change", () =>
     clearEvaluation("Result type changed. Select Run to update the result.")
   );
