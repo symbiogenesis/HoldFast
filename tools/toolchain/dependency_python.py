@@ -35,11 +35,18 @@ UV_BIN_DIR = Path("out/dependency-audit/uv/bin")
 SARIF_READER = Path("tools/toolchain/sarif_reader.py")
 SARIF_OWNER = Path("tools/toolchain/sarif.py")
 GENERATOR = Path("tools/toolchain/generated_tests.py")
+_GLIBC_MINOR = 39
+_LINUX = f"manylinux_2_{_GLIBC_MINOR}"
 TARGETS = {
-    "aarch64-pc-windows-msvc": "win_arm64",
-    "x86_64-pc-windows-msvc": "win_amd64",
-    "aarch64-manylinux_2_39": "aarch64",
-    "x86_64-manylinux_2_39": "x86_64",
+    "aarch64-pc-windows-msvc": {"win_arm64"},
+    "x86_64-pc-windows-msvc": {"win_amd64"},
+    f"aarch64-{_LINUX}": {
+        "manylinux2014_aarch64", *(f"manylinux_2_{n}_aarch64" for n in range(17, _GLIBC_MINOR + 1)),
+    },
+    f"x86_64-{_LINUX}": {
+        "manylinux1_x86_64", "manylinux2010_x86_64", "manylinux2014_x86_64",
+        *(f"manylinux_2_{n}_x86_64" for n in range(5, _GLIBC_MINOR + 1)),
+    },
 }
 _STABLE = re.compile(r"(?:(\d+)!)?(\d+(?:\.\d+)*)(?:[.-]?post(\d+))?")
 _EXACT = re.compile(r"([A-Za-z0-9_.-]+)==([A-Za-z0-9_.+!-]+)(?:\s*;.*)?")
@@ -351,14 +358,28 @@ def _eligible_wheel(wheel: dict[str, object], cutoff: datetime) -> bool:
     return uploaded <= cutoff
 
 
-def _wheel_target(filename: str) -> str:
-    for target, suffix in TARGETS.items():
-        if filename.endswith(f"{suffix}.whl") and ("windows" in target or "manylinux" in filename):
-            return target
-    return ""
+def _wheel_targets(name: str, filename: str, minor: str) -> set[str]:
+    """Match the compressed tag sets against standard CPython on each qualified platform."""
+    parts = filename.removesuffix(".whl").rsplit("-", 3)
+    if not filename.endswith(".whl") or len(parts) != 4:
+        return set()
+    interpreters, abis, platforms = (set(field.split(".")) for field in parts[1:])
+    version = int(minor.split(".")[1])
+    exact = f"cp3{version}"
+    if name == "uv":
+        # The bootstrap executable ships in Python 3 wheels without a CPython extension.
+        compatible = "none" in abis and ("py3" in interpreters or exact in interpreters
+                                         or any(f"py3{n}" in interpreters for n in range(version + 1)))
+    else:
+        compatible = exact in interpreters and exact in abis
+        if name == "hypothesis" and "abi3" in abis:
+            compatible |= any(f"cp3{n}" in interpreters for n in range(2, version + 1))
+    if not compatible:
+        return set()
+    return {target for target, tags in TARGETS.items() if tags & platforms}
 
 
-def _uv_release(current: str, latest: str) -> tuple[str, dict[str, object], dict[str, str]] | None:
+def _uv_release(current: str, latest: str, minor: str) -> tuple[str, dict[str, object], dict[str, str]] | None:
     if _status(current, latest) != "outdated":
         return None
     cutoff = datetime.now(UTC) - timedelta(days=3)
@@ -371,15 +392,16 @@ def _uv_release(current: str, latest: str) -> tuple[str, dict[str, object], dict
         approved: dict[str, dict[str, object]] = {}
         digests: dict[str, str] = {}
         for wheel in wheels:
-            if _eligible_wheel(wheel, cutoff) and (target := _wheel_target(_string(wheel.get("filename")))):
+            if _eligible_wheel(wheel, cutoff) and (targets := _wheel_targets("uv", _string(wheel.get("filename")), minor)):
                 pin = _wheel_record(version, wheel)
-                approved[target] = wheel
+                for target in targets:
+                    approved[target] = wheel
                 digests[pin.filename] = pin.digest
         if approved.keys() >= TARGETS.keys():
             machine = platform.machine().lower()
             host = ("aarch64" if machine in {"aarch64", "arm64"} else
                     "x86_64" if machine in {"amd64", "x86_64"} else machine)
-            target = f"{host}-pc-windows-msvc" if sys.platform == "win32" else f"{host}-manylinux_2_39"
+            target = f"{host}-pc-windows-msvc" if sys.platform == "win32" else f"{host}-{_LINUX}"
             if target not in approved:
                 raise ValueError(f"the audit has no uv bootstrap wheel policy for {sys.platform}/{machine}")
             return version, approved[target], digests
@@ -410,7 +432,8 @@ def _change_lock(root: Path, scratch: Path, uv: str | Path, original: str,
     previous_uv = _uv_pin(original)
     selected_uv = previous_uv
     bootstrap_pins: bytes | None = None
-    if change_uv and isinstance(uv, str) and (release := _uv_release(previous_uv, latest_uv)) is not None:
+    if (change_uv and isinstance(uv, str)
+            and (release := _uv_release(previous_uv, latest_uv, pyversion.supported_minor(root))) is not None):
         selected_uv, wheel, digests = release
         if _license_claim("uv", previous_uv) != _license_claim("uv", selected_uv):
             raise ValueError("uv revision requires a license review")
@@ -545,10 +568,13 @@ def _verify_wheels(root: Path, versions: dict[str, str]) -> Finding:
             if not all(_sarif_wheel_matches(name, filename, minor) for filename in files):
                 raise ValueError("sortedcontainers needs a universal wheel")
         else:
-            targets = {_generator_target(filename, minor) if name == "hypothesis" else _wheel_target(filename)
-                       for filename in files}
+            targets: set[str] = set()
+            for filename in files:
+                if not (supported := _wheel_targets(name, filename, minor)):
+                    raise ValueError(f"unsupported wheel for {name}: {filename}")
+                targets.update(supported)
             if targets != TARGETS.keys():
-                raise ValueError(f"missing or unsupported wheel targets for {name}")
+                raise ValueError(f"missing wheel targets for {name}")
         count += len(files)
     return Finding("python", "bootstrap and generator wheels", str(count), "", "current",
                    wheel_pins.INVENTORY.as_posix(), "Reviewed filenames and SHA-256 digests match PyPI.")
@@ -556,8 +582,7 @@ def _verify_wheels(root: Path, versions: dict[str, str]) -> Finding:
 
 def _sarif_wheel_matches(name: str, filename: str, minor: str) -> bool:
     if name == "pyyaml":
-        tag = "cp" + minor.replace(".", "")
-        return f"-{tag}-{tag}-manylinux" in filename and filename.endswith("aarch64.whl")
+        return f"aarch64-{_LINUX}" in _wheel_targets(name, filename, minor)
     python_tag, abi, platform_tag = filename.removesuffix(".whl").rsplit("-", 3)[-3:]
     return "py3" in python_tag.split(".") and (abi, platform_tag) == ("none", "any")
 
@@ -747,19 +772,6 @@ def _replay(root: Path, args: list[str]) -> str:
     return check.stdout
 
 
-def _generator_target(filename: str, minor: str) -> str:
-    _prefix, implementation, abi, _platform = filename.removesuffix(".whl").rsplit("-", 3)
-    version = int(minor.replace(".", ""))
-    if not re.fullmatch(r"cp\d+", implementation):
-        return ""
-    floor = int(implementation[2:])
-    compatible = ((floor == version and abi in {implementation, implementation + "t"})
-                  or (floor <= version and "abi3" in abi.split(".")))
-    if not compatible:
-        return ""
-    return _wheel_target(filename)
-
-
 def _generator_release(current: str, minor: str, cutoff: datetime) -> tuple[str, list[_Wheel]]:
     releases = _object(get_json(_pypi("hypothesis")).get("releases"))
     for version in sorted((version for version in releases if _STABLE.fullmatch(version)),
@@ -770,8 +782,8 @@ def _generator_release(current: str, minor: str, cutoff: datetime) -> tuple[str,
         wheels: list[_Wheel] = []
         for item in _list(releases[version]):
             row = _object(item)
-            if _eligible_wheel(row, cutoff) and (target := _generator_target(_string(row.get("filename")), minor)):
-                targets.add(target)
+            if _eligible_wheel(row, cutoff) and (supported := _wheel_targets("hypothesis", _string(row.get("filename")), minor)):
+                targets.update(supported)
                 wheels.append(_wheel_record(version, row))
         if targets >= TARGETS.keys():
             return version, wheels
