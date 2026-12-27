@@ -57,7 +57,7 @@ Proof.
   exact (IH i).
 Qed.
 
-(* Project each result onto its [original statement](graded_core_closure.v#zero_vec_length). *)
+(* Project each result onto its [original statement](../../rocq/graded_core_closure.v#zero_vec_length). *)
 
 Definition from_zero_vec_length : ltac:(let t := type of zero_vec_length in exact t).
 Proof.

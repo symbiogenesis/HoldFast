@@ -3,7 +3,7 @@
 From Stdlib Require Import Lists.List NArith.NArith.
 Require Import streaming_checksum HoldFastDigestSubject.
 
-(* [The replay](../tests/test_holdfast_structural_induction.py) supplies aliases
+(* [The replay](../test_holdfast_structural_induction.py) supplies aliases
    for the checked library and importing client, with no hand-written bodies. *)
 Module ChunkHistory.
 Import StreamingChecksumModel.
@@ -62,7 +62,7 @@ Proof.
   now rewrite update_spec, IH.
 Qed.
 
-(* Each goal is the type of the [inventory proof](streaming_checksum.v).
+(* Each goal is the type of the [inventory proof](../../rocq/streaming_checksum.v).
    Only its statement is used. *)
 Definition from_empty : ltac:(let t := type of update_empty in exact t).
 Proof.

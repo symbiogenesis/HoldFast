@@ -705,13 +705,13 @@ Three locked examples replay existing Rocq statements.
   that a left fold can resume after any prefix. A second induction removes
   chunk boundaries, including empty chunks. [Stream.Digest](../../examples/math-packages/digest/v1/Digest.hf)
   uses both results to continue the rolling checksum from a saved history.
-  The [comparison](../../tools/rocq/chunk_history.v) relates chains of natural
+  The [comparison](../../tools/tests/fixtures/chunk_history.v) relates chains of natural
   numbers to lists of binary naturals and checks the [four streaming laws](../../tools/rocq/streaming_checksum.v).
 - [Math.Indices](../../examples/math-packages/indices/v1/Indices.hf) recurses
   on both children of a sum or product. It proves that simplification
   preserves evaluation and a successful structural comparison proves
   equality. [Tensor.Conversion](../../examples/math-packages/conversion/v1/Conversion.hf)
-  uses those laws to compare dimension expressions. The [comparison](../../tools/rocq/index_conversion.v)
+  uses those laws to compare dimension expressions. The [comparison](../../tools/tests/fixtures/index_conversion.v)
   checks evaluation, normalization and the Boolean test against the
   [graded core](../../tools/rocq/graded_core_closure.v#idx_norm_sound).
 - [Math.Demands](../../examples/math-packages/demands/v1/Demands.hf)
@@ -719,7 +719,7 @@ Three locked examples replay existing Rocq statements.
   vector, so its coordinate and width laws require equal widths.
   [Tensor.Usage](../../examples/math-packages/usage/v1/Usage.hf) proves
   that counting references in any index expression produces one entry per
-  tracked slot. The [comparison](../../tools/rocq/demand_vectors.v) checks
+  tracked slot. The [comparison](../../tools/tests/fixtures/demand_vectors.v) checks
   twelve [vector laws](../../tools/rocq/graded_core_closure.v#zero_vec_length)
   and the [index demand length](../../tools/rocq/graded_core_closure.v#idx_demand_length).
 

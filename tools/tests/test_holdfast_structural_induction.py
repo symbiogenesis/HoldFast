@@ -43,7 +43,7 @@ def _inventory(
     units.extend([
         (f"{aliases_unit}.v", "\n".join(aliases).encode()),
         (f"{inventory}.v", (TOOLS / "rocq" / f"{inventory}.v").read_bytes()),
-        (f"{bridge}.v", (TOOLS / "rocq" / f"{bridge}.v").read_bytes()),
+        (f"{bridge}.v", (TOOLS / "tests" / "fixtures" / f"{bridge}.v").read_bytes()),
     ])
     axioms, _, _ = rocq_cache.verify_gallina_units(
         units, audit_imports=(bridge, aliases_unit), module_name=module_name, theorem_refs=theorem_refs,

@@ -48,7 +48,7 @@ Proof.
     intro E; inversion E; f_equal; auto.
 Qed.
 
-(* Use the [original statements](graded_core_closure.v#idx_norm_sound) as the goals. *)
+(* Use the [original statements](../../rocq/graded_core_closure.v#idx_norm_sound) as the goals. *)
 Definition normalizer : ltac:(let t := type of idx_norm_sound in exact t).
 Proof.
   intros i rho. rewrite <- !evaluation, <- normalization.
