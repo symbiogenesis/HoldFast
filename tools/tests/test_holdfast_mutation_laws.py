@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import tempfile
+from itertools import product
 from pathlib import Path
 
 from tests.harness import TOOLS, Case, ensure
@@ -36,6 +37,12 @@ _MUTATION_PROOFS = (
     "mut_borrow_forged_and_double_release_rejected",
     "mut_borrow_field_frame",
     "mut_borrow_field_write_keeps_guard",
+    "mut_snapshot_observe",
+    "mut_snapshot_interference",
+    "mut_snapshot_exact_frame",
+    "mut_snapshot_no_revival",
+    "mut_snapshot_transport",
+    "mut_snapshot_copy",
     "mut_snapshot_stable_but_current_invalidated",
     "mut_share_rejects_shared_capability",
     "mut_dup_rejects_cell_with_owner",
@@ -111,9 +118,22 @@ def _compiled_protocols_rocq_replay() -> None:
         name="SnapshotAndCountGen",
         steps=(
             MutationStep("init_packet", {"packet": "p1", "cell_id": 3, "event_id": 1, "payload": [10, 20, 30]}),
+            MutationStep("init_packet", {"packet": "other", "cell_id": 7, "payload": []}),
             MutationStep("take_snapshot", {"packet": "p1", "snapshot": "s1"}),
+            MutationStep("replace_packet", {"packet": "other", "payload": [11]}),
+            MutationStep("read_current", {"packet": "p1", "snapshot": "s1", "index": 2}),
             MutationStep("replace_packet", {"packet": "p1", "payload": [99]}),
             MutationStep("record_snapshot_comparison", {"snapshot": "s1", "packet": "p1", "index": 2}),
+            MutationStep("replace_packet", {"packet": "other", "payload": []}),
+            MutationStep("replace_packet", {"packet": "p1", "payload": [10, 20, 30]}),
+            MutationStep("read_snapshot", {"snapshot": "s1", "index": 2}),
+            MutationStep("take_snapshot", {"packet": "p1", "snapshot": "s2"}),
+            MutationStep("replace_packet", {"packet": "other", "payload": [11]}),
+            MutationStep("read_current", {"packet": "p1", "snapshot": "s2", "index": 2}),
+            MutationStep("copy_nonatomic_payload", {"packet": "p1", "snapshot": "s2", "destination": [1, 2, 3, 4, 5]}),
+            MutationStep("copy_nonatomic_payload", {"packet": "p1", "destination": [0, 0, 0]}),
+            MutationStep("replace_packet", {"packet": "p1", "payload": []}),
+            MutationStep("copy_nonatomic_payload", {"packet": "p1", "destination": []}),
             MutationStep("init_count_cell", {"cell": "cc1", "cell_id": 4, "generation": 1}),
             MutationStep("issue_handle", {"cell": "cc1", "handle": "h1", "index": 0}),
             MutationStep("issue_handle", {"cell": "cc1", "handle": "h2", "index": 1}),
@@ -136,6 +156,9 @@ def _compiled_protocols_rocq_replay() -> None:
         MutationStep("check_transfer", {"resource": captured}),
         MutationStep("check_suspend", {"resource": suspended}),
         MutationStep("check_dispose", {"resource": captured}),
+        MutationStep("check_capture", {"resource": captured}),
+        MutationStep("check_capture", {"resource": suspended}),
+        MutationStep("check_capture", {"resource": {"kind": "closure", "children": [{"kind": "guard"}]}}),
     ))
     verdicts = [checker.verify(s) for s in (s_cell, s_borrow, s_snap_count, resources)]
     for v in verdicts:
@@ -146,8 +169,18 @@ def _compiled_protocols_rocq_replay() -> None:
     gallinas = [v.emitted_gallina for v in verdicts]
     for operation in ("try_read", "try_write", "release_read", "release_write"):
         ensure(f"MutationCellLaws.borrow_{operation} " in gallinas[1], f"missing {operation} replay")
+    for claim in ("snapshot_fresh_0", "current_read_0", "snapshot_stale_1", "snapshot_stale_2",
+                  "snapshot_byte_2", "snapshot_fresh_3", "current_read_3", "skipn 4 (firstn 5 packet_edits)",
+                  "snapshot_copy_4", "snapshot_frame_4", "snapshot_frame_5", "snapshot_frame_6"):
+        ensure(claim in gallinas[2], f"missing interleaved snapshot evidence: {claim}")
+    ensure(verdicts[2].summary["packet_copies"] == [[10, 20, 30, 4, 5], [10, 20, 30], []],
+           "snapshot copy must preserve the initialized suffix, exact fits and empty buffers")
     for predicate in ("dup", "share", "transfer", "suspend", "dispose"):
         ensure(f"MutationCellLaws.val_{predicate} " in gallinas[3], f"missing {predicate} replay")
+    for claim in ("forall values : nat -> nat", "RScalar (values 8)",
+                  "(true, true, true, true, false)", "(false, true, true, false, false)",
+                  "(false, false, false, false, false)"):
+        ensure(claim in gallinas[3], f"missing capture classification: {claim}")
     ensure(len(set(gallinas)) == 4, "distinct protocols must compile to distinct Gallina modules")
 
     base_rocq = (TOOLS / "rocq" / "mutation_cell_laws.v").read_bytes()
@@ -319,6 +352,62 @@ def _adversarial_negative_controls() -> None:
     )
 
 
+def _snapshot_history() -> None:
+    checker = MutationCellChecker()
+    first = MutationStep("init_packet", {"packet": "a", "cell_id": 5, "payload": [7]})
+    second = MutationStep("init_packet", {"packet": "b", "cell_id": 8, "payload": [7]})
+    snap = MutationStep("take_snapshot", {"packet": "a", "snapshot": "old"})
+    current = MutationStep("read_current", {"packet": "a", "snapshot": "old", "index": 0})
+    history = MutationStep("read_snapshot", {"snapshot": "old", "index": 0})
+    prefix = (first, second, snap)
+    # Membership in the input word is independent of the event counter.
+    # Every word restores the observed byte or preserves it throughout.
+    for length in range(6):
+        for word in product(("a", "b"), repeat=length):
+            edits = tuple(MutationStep("replace_packet", {"packet": name, "payload": [7]}) for name in word)
+            scenario = MutationScenario("Interference", (*prefix, *edits, history, current), compile_gallina=False)
+            verdict = checker.verify(scenario)
+            ensure(
+                verdict.accepted == ("a" not in word)
+                and (verdict.accepted or (verdict.diagnostics[0].code == "snapshot-current-stale"
+                                          and verdict.diagnostics[0].step_index == len(prefix) + length + 1)),
+                f"incorrect historical or current verdict for {word!r}: {verdict!r}",
+            )
+    replace = MutationStep("replace_packet", {"packet": "a", "payload": [9]})
+    restore = MutationStep("replace_packet", {"packet": "a", "payload": [7]})
+    publish = MutationStep("publish_spsc", {"packet": "a"})
+    reader = MutationStep("spsc_acquire_reader", {"packet": "a", "reader": "first"})
+    authorized = MutationStep("read_current", {**current.args, "reader": "first"})
+    released = MutationStep("spsc_release_reader", reader.args)
+    observed = checker.verify(MutationScenario("Published", (*prefix, publish, reader, authorized, released, history)))
+    ensure(observed.accepted, f"valid published read or immutable history refused: {observed.diagnostics}")
+    for code, tail in (
+        ("snapshot-reader-required", (publish, current)),
+        ("snapshot-reader-required", (publish, reader, released, authorized)),
+        ("publish-duplicate-reader", (publish, reader, reader)),
+        ("snapshot-invalid-payload", (MutationStep("replace_packet", {"packet": "a", "payload": [True]}),)),
+        ("snapshot-invalid-index", (MutationStep("read_snapshot", {"snapshot": "old", "index": False}),)),
+        ("snapshot-invalid-destination", (MutationStep("copy_nonatomic_payload", {"packet": "a", "destination": [256]}),)),
+        ("snapshot-copy-capacity", (MutationStep("copy_nonatomic_payload", {"packet": "a", "destination": []}),)),
+        ("snapshot-current-stale", (restore, MutationStep("copy_nonatomic_payload", {"packet": "a", "snapshot": "old", "destination": [1]}))),
+        ("snapshot-current-stale", (replace, current)),
+        ("snapshot-current-stale", (replace, restore, current)),
+        ("snapshot-wrong-packet", (MutationStep("read_current", {**current.args, "packet": "b"}),)),
+        ("snapshot-wrong-packet", (MutationStep("read_current", {**current.args, "snapshot": "missing"}),)),
+        ("snapshot-wrong-packet", (MutationStep("record_snapshot_comparison", {**current.args, "packet": "b"}),)),
+        ("snapshot-duplicate", (replace, snap)),
+        ("snapshot-duplicate-packet", (replace, first)),
+        ("snapshot-duplicate-packet", (MutationStep("init_packet", {"packet": "third", "cell_id": 5}),)),
+        ("snapshot-replace-published", (publish, replace)),
+        ("snapshot-replace-published", (publish, reader, replace)),
+        ("snapshot-current-under-writer", (publish, MutationStep("spsc_reclaim_write", {"packet": "a"}),
+                                           MutationStep("take_snapshot", {"packet": "a", "snapshot": "new"}))),
+    ):
+        verdict = checker.verify(MutationScenario("Stale", (*prefix, *tail)))
+        ensure(not verdict.accepted and verdict.diagnostics[0].code == code and not verdict.emitted_gallina,
+               f"expected {code} for {tail!r}: {verdict!r}")
+
+
 def _sealed_guard_controls() -> None:
     checker = MutationCellChecker()
     init = MutationStep("init_borrow_cell", {"max_readers": 2, "val": 5})
@@ -327,7 +416,13 @@ def _sealed_guard_controls() -> None:
     conflict = MutationStep("try_write", {"expect": "conflict", "verdict": "v"})
     consume = MutationStep("consume_verdict", {"verdict": "v"})
     release = MutationStep("release_read", {"guard": "r"})
+    frame = MutationStep("check_guarded_capture", {"guard": "r", "resource": ResourceNode("closure")})
     controls = (
+        ("borrow-capture-guard", (release, frame)),
+        ("borrow-capture-guard", (frame, frame)),
+        ("borrow-capture-guard", (second, frame)),
+        ("borrow-capture-guard", (second, MutationStep("check_guarded_capture", {**frame.args, "guard": "s"}))),
+        ("share-invalid-resource", (MutationStep("check_guarded_capture", {"guard": "r", "resource": ResourceNode("scalar")}),)),
         ("borrow-duplicate-guard", (first, release, MutationStep("check_exit"))),
         ("borrow-duplicate-cell", (init,)),
         ("borrow-duplicate-cell", (MutationStep("init_borrow_cell", {"cell": "other", "cell_id": 1}),)),
@@ -416,7 +511,7 @@ def _resource_shapes() -> None:
         ResourceNode(kind="scalar", children=(ResourceNode(kind="guard"),)),
     ):
         wrapped = {"kind": "closure", "children": [scalar, malformed]}
-        for op in ("check_share", "check_dup", "check_suspend", "check_dispose", "check_transfer"):
+        for op in ("check_share", "check_dup", "check_suspend", "check_dispose", "check_transfer", "check_capture"):
             check(op, wrapped, "share-invalid-resource")
     deeply_nested = ResourceNode(kind="scalar", value=5)
     for _ in range(64):
@@ -519,6 +614,7 @@ def cases() -> list[Case]:
         Case("freestanding C11 mutation oracle, 6 fault controls, and optional CompCert", _c11_oracle_and_fault_controls, lane="toolchain"),
         Case("qualification suite positive and negative neighbors", _qualification_suite_and_controls),
         Case("adversarial negative controls across all five mutation law packages", _adversarial_negative_controls),
+        Case("snapshot stability and exact freshness under interleaved replacements", _snapshot_history),
         Case("sealed guard identities, exact verdicts and checked reader observations", _sealed_guard_controls),
         Case("typed record field bounds, guard identity and close checks", _typed_field_controls),
         Case("resource eligibility traverses complete task frames and continuations", _resource_shapes),

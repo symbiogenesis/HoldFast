@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: Apache-2.0
+module BorrowCellTask;
+
+async Unit Ready() {
+    return ();
+}
+on cancel {
+    return ();
+}
+
+public async Unit Exercise() {
+    var cell = BorrowCell.New(7u8);
+    let aliasCell = shared ref cell;
+    let saved = 13u8;
+    let replace = (scoped ref byte target) => {
+        target = saved;
+        return ();
+    };
+    let examine = (scoped in byte current) => {
+        let denied = aliasCell.WithTryWrite(replace);
+        assert denied is BorrowConflict;
+        assert current == 7u8;
+        return ();
+    };
+    let initial = cell.WithTryRead(examine);
+    assert initial is Updated(());
+    await Ready();
+    let change = aliasCell.WithTryWrite(replace);
+    assert change is Updated(());
+    await Ready();
+    let resultRead = cell.WithTryRead((scoped in byte finalValue) => {
+        assert finalValue == saved;
+        return ();
+    });
+    assert resultRead is Updated(());
+    return ();
+}
+on cancel {
+    return ();
+}

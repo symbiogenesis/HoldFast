@@ -2117,6 +2117,47 @@ def _qualify_nested_borrow(compiled: parser.Build, source: bytes, *, replay_rocq
     return _scoped_controls(compiled, source, controls, replay_rocq=replay_rocq)
 
 
+def _qualify_cell_captures(compiled: parser.Build, source: bytes, *, replay_rocq: bool) -> dict[str, object]:
+    controls = (
+        ("duplicate_hidden_cell", b"Dispose(forward)", b"Dup(forward)", "Dup fails for the transitive captures"),
+        ("read_under_writer", b"hidden is BorrowConflict", b"hidden is Updated(())", "borrow-conflict-writer-active"),
+        ("write_under_readers", b"denied is BorrowConflict", b"denied is Updated(())", "borrow-conflict-active-borrow"),
+        ("overlapping_copy", b"shared ref sink", b"shared ref origin", "borrow-conflict-active-borrow"),
+        ("wrong_snapshot", b"saved = input.Value", b"saved = input.Tag", "borrow-observation-mismatch"),
+        ("stale_snapshot", b"current.Value == nextValue", b"current.Value == 5u8", "borrow-observation-mismatch"),
+        ("frame_overwrite", b"output.Value = saved", b"output.Tag = saved", "borrow-observation-mismatch"),
+        ("capture_guard", b"output.Value = saved", b"output.Value = input", "expected a copied byte"),
+        ("alias_guard", b"let saved = input.Value", b"let saved = shared ref input", "only a known cell"),
+        ("wrong_capture_type", b"output.Ready = ready", b"output.Ready = saved", "expected a copied bool"),
+        ("skipped_capture", b"assert blocked.Value == 0u8", b"assert blocked.Value == writable", "expected a copied byte"),
+        ("skipped_getter", b"assert blocked.Value == 0u8", b"let read = source.Get()", "sealed cell operation"),
+        ("unsealed_getter", b"advance(ref writable);", b"let read = source.Get();", "sealed cell operation"),
+        ("hidden_await", b"advance(ref writable);", b"await Ready();", "excludes suspension"),
+        ("read_as_writer", b"WithTryWrite(save)", b"WithTryWrite(copySample)", "matching parameter mode"),
+        ("expired_delegate", b"advance(ref writable);", b"save(ref writable);", "excludes unsealed calls"),
+        ("delegate_parent", b"advance(ref writable);", b"advance(ref source);", "requires the current scoped view"),
+        ("delegate_mode", b"copySample(in observed);", b"advance(ref observed);", "requires the current scoped view"),
+        ("delegate_reentry", b"copySample(in observed);", b"forward(in observed);", "excludes unsealed calls"),
+        ("escaped_snapshot", b"current.Value == nextValue", b"current.Value == saved", "expected a copied byte"),
+    )
+    return _scoped_controls(compiled, source, controls, replay_rocq=replay_rocq)
+
+
+def _qualify_cell_task(compiled: parser.Build, source: bytes, *, replay_rocq: bool) -> dict[str, object]:
+    controls = (
+        ("await_writer", b"target = saved;", b"await Ready();", "excludes suspension"),
+        ("await_reader", b"assert current == 7u8;", b"await Ready();", "excludes suspension"),
+        ("unknown_helper", b"await Ready();", b"await Other();", "checked direct helper"),
+        ("recursive_helper", b"return ();", b"await Ready(); return ();", "require exactly a unit return"),
+        ("effectful_cleanup", b"on cancel {\n    return ();", b"on cancel {\n    await Ready(); return ();",
+         "require exactly a unit return"),
+        ("stale_after_await", b"finalValue == saved", b"finalValue == 7u8", "borrow-observation-mismatch"),
+        ("double_write", b"target = saved;", b"target = saved; target = 2u8;", "one replacement"),
+        ("duplicate_delegate", b"let examine =", b"let both = (scoped ref byte x) => { replace(ref x); replace(ref x); return (); }; let examine =", "one replacement"),
+    )
+    return _scoped_controls(compiled, source, controls, replay_rocq=replay_rocq)
+
+
 def _scoped_controls(
     compiled: parser.Build, source: bytes, controls: tuple[tuple[str, bytes, bytes, str], ...], *, replay_rocq: bool,
 ) -> dict[str, object]:
@@ -2159,6 +2200,12 @@ def qualify_q25bl_cell_protocols(
         )
         scoped_records = _qualify_nested_borrow(
             compiled, (root / "tools/tests/fixtures/borrow_cell_nested.hf").read_bytes(), replay_rocq=replay_rocq,
+        )
+        scoped_captures = _qualify_cell_captures(
+            compiled, (root / "tools/tests/fixtures/borrow_cell_captures.hf").read_bytes(), replay_rocq=replay_rocq,
+        )
+        scoped_task = _qualify_cell_task(
+            compiled, (root / "tools/tests/fixtures/borrow_cell_task.hf").read_bytes(), replay_rocq=replay_rocq,
         )
         pos_parsed = parser.parse_source(compiled, _Q25BL_POSITIVE_SOURCE, surface=True)
         pos_checked = elaborate.elaborate(_Q25BL_POSITIVE_SOURCE, pos_parsed)
@@ -2207,6 +2254,8 @@ def qualify_q25bl_cell_protocols(
         "protocol_suite": portable,
         "scoped_borrow": scoped_borrow,
         "scoped_records": scoped_records,
+        "scoped_captures": scoped_captures,
+        "scoped_task": scoped_task,
         "rocq_source_replayed": replay_rocq,
         "source_observations": list(_Q25BL_OBSERVATION_THEOREMS) if replay_rocq else [],
         "source_observation_control": control_receipt,

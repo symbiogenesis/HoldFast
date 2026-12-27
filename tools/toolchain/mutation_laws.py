@@ -233,6 +233,23 @@ def _resource_share(node: ResourceNode) -> bool:
     return False
 
 
+def capture_profile(node: ResourceNode) -> dict[str, bool]:
+    """Structural predicates for a retained environment, independently replayed by Rocq."""
+    return {
+        "dup": _resource_dup(node),
+        "dispose": _resource_dispose(node),
+        "suspend": _resource_suspend(node),
+        "transfer": _resource_transfer(node),
+        "share": _resource_share(node),
+    }
+
+
+def retained_frames(resources: tuple[ResourceNode, ...]) -> dict[str, ResourceNode]:
+    """Place the same captured resources in a task frame and its saved continuation."""
+    frame = ResourceNode("frame", children=resources)
+    return {"task_frame": frame, "continuation": ResourceNode("continuation", children=(frame,))}
+
+
 @dataclass
 class _LocalCellState:
     name: str
@@ -295,12 +312,26 @@ class _PacketState:
     dma_holders: set[str] = field(default_factory=set)
 
 
-@dataclass
+@dataclass(frozen=True)
 class _SnapshotState:
-    name: str
+    packet: str
     cell_id: int
     event_id: int
     payload: tuple[int, ...]
+    position: int
+
+
+@dataclass(frozen=True)
+class _SnapshotCheck:
+    saved: _SnapshotState
+    current: _SnapshotState
+    index: int
+    operation: str
+    destination: tuple[int, ...] | None = None
+
+
+def _packet_bytes(raw: object) -> TypeGuard[list[int] | tuple[int, ...]]:
+    return isinstance(raw, (list, tuple)) and all(type(b) is int and 0 <= b <= 255 for b in raw)
 
 
 @dataclass
@@ -499,9 +530,10 @@ def _render_clauses(clauses: Sequence[ClauseDecl]) -> str:
     return "[" + "; ".join(parts) + "]"
 
 
-def _render_resource(node: ResourceNode) -> str:
+def _render_resource(node: ResourceNode, *, symbolic: bool = False) -> str:
     if node.kind == "scalar":
-        return f"(MutationCellLaws.RScalar {node.value})"
+        value = f"(values {node.value})" if symbolic else str(node.value)
+        return f"(MutationCellLaws.RScalar {value})"
     if node.kind == "capability":
         m = "true" if node.mutable else "false"
         return f"(MutationCellLaws.RCapability {node.value} {m})"
@@ -513,18 +545,18 @@ def _render_resource(node: ResourceNode) -> str:
         w = "true" if node.is_write else "false"
         return f"(MutationCellLaws.RGuard {node.cell_id} {node.guard_id} {w})"
     if node.kind == "local_cell":
-        inner = _render_resource(node.children[0])
+        inner = _render_resource(node.children[0], symbolic=symbolic)
         return f"(MutationCellLaws.RLocalCell {node.cell_id} {inner})"
     if node.kind == "borrow_cell":
-        inner = _render_resource(node.children[0])
+        inner = _render_resource(node.children[0], symbolic=symbolic)
         return f"(MutationCellLaws.RBorrowCell {node.cell_id} {inner})"
     if node.kind == "frame":
-        inner_list = "; ".join(_render_resource(c) for c in node.children)
+        inner_list = "; ".join(_render_resource(c, symbolic=symbolic) for c in node.children)
         return f"(MutationCellLaws.RFrame [{inner_list}])"
     if node.kind == "closure":
-        inner_list = "; ".join(_render_resource(c) for c in node.children)
+        inner_list = "; ".join(_render_resource(c, symbolic=symbolic) for c in node.children)
         return f"(MutationCellLaws.RClosure [{inner_list}])"
-    inner = _render_resource(node.children[0])
+    inner = _render_resource(node.children[0], symbolic=symbolic)
     return f"(MutationCellLaws.RContinuation {inner})"
 
 
@@ -585,9 +617,13 @@ class MutationCellChecker:
         children: dict[str, _ChildState] = {}
         move_tokens: dict[str, tuple[str, CellRecordData, int]] = {}
         guard_owners: dict[str, tuple[str, Literal["read", "write"], int]] = {}
+        environments: dict[str, ResourceNode] = {}
+        guarded_profiles: list[dict[str, object]] = []
         pending_verdicts: set[str] = set()
         historical_loads: dict[str, int] = {}
-        snap_checks: list[tuple[_SnapshotState, _PacketState, int]] = []
+        snap_checks: list[_SnapshotCheck] = []
+        packet_edits: list[tuple[int, tuple[int, ...]]] = []
+        packet_copies: list[list[int]] = []
         resource_checks: list[tuple[str, ResourceNode]] = []
         checked_exits: list[ExitKind] = []
         verified_ops: list[str] = []
@@ -595,10 +631,26 @@ class MutationCellChecker:
         def fail(code: str, msg: str, premise: str) -> None:
             diags.append(MutationDiagnostic(code, msg, premise, len(verified_ops) - 1))
 
+        def observe(pkt: _PacketState) -> _SnapshotState:
+            return _SnapshotState(pkt.name, pkt.cell_id, pkt.event_id, pkt.payload, len(packet_edits))
+
         for step in scenario.steps:
             op = step.op
             args = step.args
             verified_ops.append(op)
+
+            if op in ("init_packet", "replace_packet") and not _packet_bytes(args.get("payload", ())):
+                fail("snapshot-invalid-payload", "expected initialized bytes", "MUT-SNAPSHOT representation")
+                continue
+            if op in ("read_current", "read_snapshot", "record_snapshot_comparison") and type(args.get("index", 0)) is not int:
+                fail("snapshot-invalid-index", "expected an integer index", "MUT-SNAPSHOT bound")
+                continue
+            if op in ("read_current", "take_snapshot", "copy_nonatomic_payload", "record_snapshot_comparison"):
+                subject = packets.get(str(args.get("packet", "pkt0")))
+                if (subject is not None and subject.published
+                        and ("reader" not in args or str(args["reader"]) not in subject.active_readers)):
+                    fail("snapshot-reader-required", f"{subject.name}: publication needs a live reader", "MUT-SNAPSHOT permission")
+                    continue
 
             if op == "init_local_cell":
                 cname = str(args.get("cell", "cell0"))
@@ -899,6 +951,37 @@ class MutationCellChecker:
                     guard_owners[gname] = (cname, "write", gid)
                 bc.record_step(op, gid)
 
+            elif op == "check_guarded_capture":
+                gname = str(args.get("guard", ""))
+                if (not guard_owners or gname != next(reversed(guard_owners)) or gname in environments
+                        or set(guard_owners) != {*environments, gname}):
+                    fail("borrow-capture-guard", "expected the newly acquired guard and every enclosing callback",
+                         "MUT-BORROW retained guard stack")
+                    continue
+                try:
+                    environment = _parse_resource(args.get("resource"))
+                except (TypeError, ValueError) as error:
+                    fail("share-invalid-resource", str(error), "MUT-SHARE complete resource shape")
+                    continue
+                if environment.kind != "closure":
+                    fail("share-invalid-resource", "expected a callback closure", "MUT-SHARE complete resource shape")
+                    continue
+                environments[gname] = environment
+                # Derive the loan and debt identities from the live protocol,
+                # separately from the closure's environment before invocation.
+                retained: list[ResourceNode] = []
+                active: list[dict[str, object]] = []
+                for guard, (parent, mode, gid) in guard_owners.items():
+                    cid = borrow_cells[parent].cell_id
+                    retained.extend((environments[guard],
+                                     ResourceNode("guard", cell_id=cid, guard_id=gid, is_write=mode == "write")))
+                    if mode == "write":
+                        retained.append(ResourceNode("open_debt", cell_id=cid, scope=gid))
+                    active.append({"guard": guard, "cell_id": cid, "guard_id": gid, "mode": mode})
+                frames = retained_frames(tuple(retained))
+                resource_checks.extend(("capture", frame) for frame in frames.values())
+                guarded_profiles.append({"active": active, **{k: capture_profile(v) for k, v in frames.items()}})
+
             elif op in ("observe_field", "write_field"):
                 cname = str(args.get("cell", "bcell0"))
                 bc = borrow_cells.get(cname)
@@ -957,6 +1040,7 @@ class MutationCellChecker:
                     continue
                 bc.readers.remove(gid)
                 del guard_owners[gname]
+                environments.pop(gname, None)
                 if not bc.readers:
                     bc.state = "Idle"
                 bc.record_step("release_read", gid)
@@ -1016,6 +1100,7 @@ class MutationCellChecker:
                 bc.writer = None
                 bc.state = "Idle"
                 del guard_owners[gname]
+                environments.pop(gname, None)
                 bc.record_step(release, gid)
 
             elif op == "consume_verdict":
@@ -1035,10 +1120,21 @@ class MutationCellChecker:
 
             elif op == "init_packet":
                 pname = str(args.get("packet", "pkt0"))
+                identity = args.get("cell_id", len(packets) + 1)
+                event = args.get("event_id", 1)
+                if type(identity) is not int or identity < 0 or type(event) is not int or event < 0:
+                    fail("snapshot-invalid-identity", "expected natural cell and event identities", "MUT-SNAPSHOT")
+                    continue
+                if pname in packets or any(other.cell_id == identity for other in packets.values()):
+                    fail("snapshot-duplicate-packet", f"{pname}: packet name or identity reused", "MUT-SNAPSHOT fresh packet")
+                    continue
+                if _as_bool(args.get("writer_live")) and _as_bool(args.get("published")):
+                    fail("publish-writer-live", f"{pname}: writer cannot coexist with publication", "MUT-PUBLISH")
+                    continue
                 packets[pname] = _PacketState(
                     name=pname,
-                    cell_id=_as_int(args.get("cell_id"), len(packets) + 1),
-                    event_id=_as_int(args.get("event_id"), 1),
+                    cell_id=identity,
+                    event_id=event,
                     payload=_as_int_tuple(args.get("payload")),
                     published=_as_bool(args.get("published"), False),
                     writer_live=_as_bool(args.get("writer_live"), False),
@@ -1051,12 +1147,13 @@ class MutationCellChecker:
                 if pkt is None:
                     fail("snapshot-unknown-packet", f"unknown packet {pname!r}", "MUT-SNAPSHOT")
                     continue
-                snapshots[sname] = _SnapshotState(
-                    name=sname,
-                    cell_id=pkt.cell_id,
-                    event_id=pkt.event_id,
-                    payload=pkt.payload,
-                )
+                if pkt.writer_live:
+                    fail("snapshot-current-under-writer", f"{pname}: snapshot lacks exclusion", "MUT-SNAPSHOT exclusion")
+                    continue
+                if sname in snapshots:
+                    fail("snapshot-duplicate", f"{sname}: historical binding already exists", "MUT-SNAPSHOT immutable history")
+                    continue
+                snapshots[sname] = observe(pkt)
 
             elif op == "replace_packet":
                 pname = str(args.get("packet", "pkt0"))
@@ -1064,8 +1161,12 @@ class MutationCellChecker:
                 if pkt is None:
                     fail("snapshot-unknown-packet", f"unknown packet {pname!r}", "MUT-SNAPSHOT")
                     continue
+                if pkt.published or pkt.active_readers or pkt.dma_holders:
+                    fail("snapshot-replace-published", f"{pname}: replacement requires quiescent reclaim", "MUT-PUBLISH")
+                    continue
                 pkt.event_id += 1
                 pkt.payload = _as_int_tuple(args.get("payload"))
+                packet_edits.append((pkt.cell_id, pkt.payload))
 
             elif op == "read_snapshot":
                 sname = str(args.get("snapshot", "snap0"))
@@ -1077,35 +1178,50 @@ class MutationCellChecker:
                         f"{sname}: snapshot index {idx} out of bounds",
                         "MUT-SNAPSHOT bound",
                     )
+                    continue
+                snap_checks.append(_SnapshotCheck(snap, observe(packets[snap.packet]), idx, op))
 
-            elif op == "read_current":
+            elif op in ("read_current", "copy_nonatomic_payload"):
                 pname = str(args.get("packet", "pkt0"))
-                idx = _as_int(args.get("index"), 0)
+                idx = _as_int(args.get("index"), 0) if op == "read_current" else 0
                 pkt = packets.get(pname)
                 if pkt is None:
                     fail("snapshot-unknown-packet", f"unknown packet {pname!r}", "MUT-SNAPSHOT")
                     continue
                 if pkt.writer_live:
                     fail(
-                        "snapshot-current-under-writer",
+                        "snapshot-current-under-writer" if op == "read_current" else "snapshot-nonatomic-copy-under-writer",
                         f"{pname}: current read under live writer lacks exclusion",
                         "MUT-SNAPSHOT exclusion",
                     )
                     continue
-                if idx < 0 or idx >= len(pkt.payload):
-                    sname = str(args.get("snapshot", ""))
-                    if sname and sname in snapshots:
-                        snap_checks.append((snapshots[sname], _PacketState(
-                            name=pkt.name,
-                            cell_id=pkt.cell_id,
-                            event_id=pkt.event_id,
-                            payload=pkt.payload,
-                        ), idx))
+                if op == "read_current" and (idx < 0 or idx >= len(pkt.payload)):
                     fail(
                         "snapshot-current-bound-invalidated",
                         f"{pname}: current index {idx} invalidated after length change to {len(pkt.payload)}",
                         "MUT-SNAPSHOT fresh bound and resource predicate",
                     )
+                    continue
+                current = observe(pkt)
+                snap = snapshots.get(str(args["snapshot"])) if "snapshot" in args else current
+                if snap is None or snap.cell_id != current.cell_id:
+                    fail("snapshot-wrong-packet", f"{pname}: missing snapshot for this packet", "MUT-SNAPSHOT identity")
+                    continue
+                if snap.event_id != current.event_id:
+                    fail("snapshot-current-stale", f"{pname}: packet was replaced since the observation", "MUT-SNAPSHOT agreement")
+                    continue
+                destination: tuple[int, ...] | None = None
+                if op == "copy_nonatomic_payload":
+                    supplied = args.get("destination")
+                    if not _packet_bytes(supplied):
+                        fail("snapshot-invalid-destination", f"{pname}: expected initialized destination bytes", "MUT-SNAPSHOT copy")
+                        continue
+                    destination = tuple(supplied)
+                    if len(destination) < len(pkt.payload):
+                        fail("snapshot-copy-capacity", f"{pname}: destination too short for packet", "MUT-SNAPSHOT copy")
+                        continue
+                    packet_copies.append([*pkt.payload, *destination[len(pkt.payload):]])
+                snap_checks.append(_SnapshotCheck(snap, current, idx, op, destination))
 
             elif op == "record_snapshot_comparison":
                 sname = str(args.get("snapshot", "snap0"))
@@ -1116,27 +1232,19 @@ class MutationCellChecker:
                 if snap is None or pkt is None:
                     fail("snapshot-unknown", "missing snapshot or packet", "MUT-SNAPSHOT")
                     continue
+                if pkt.cell_id != snap.cell_id:
+                    fail("snapshot-wrong-packet", f"{pname}: snapshot belongs to another packet", "MUT-SNAPSHOT identity")
+                    continue
+                if pkt.writer_live:
+                    fail("snapshot-current-under-writer", f"{pname}: comparison lacks exclusion", "MUT-SNAPSHOT exclusion")
+                    continue
                 if idx < 0 or idx >= len(snap.payload):
                     fail("snapshot-index-out-of-bounds", f"{sname}: invalid snapshot index {idx}", "MUT-SNAPSHOT")
                     continue
                 if idx < len(pkt.payload):
                     fail("snapshot-expected-current-invalidation", f"{pname}: expected index {idx} to be invalidated", "MUT-SNAPSHOT")
                     continue
-                snap_checks.append((
-                    snap,
-                    _PacketState(pkt.name, pkt.cell_id, pkt.event_id, pkt.payload),
-                    idx,
-                ))
-
-            elif op == "copy_nonatomic_payload":
-                pname = str(args.get("packet", "pkt0"))
-                pkt = packets.get(pname)
-                if pkt is None or pkt.writer_live:
-                    fail(
-                        "snapshot-nonatomic-copy-under-writer",
-                        f"{pname}: non-atomic payload copy under live writer fails exclusive-access premise (seq counters cannot repair)",
-                        "MUT-SNAPSHOT / MUT-PUBLISH exclusive access",
-                    )
+                snap_checks.append(_SnapshotCheck(snap, observe(pkt), idx, op))
 
             elif op == "publish_spsc":
                 pname = str(args.get("packet", "pkt0"))
@@ -1153,6 +1261,9 @@ class MutationCellChecker:
                 pkt = packets.get(pname)
                 if pkt is None or not pkt.published:
                     fail("publish-not-published", f"{pname}: reader acquire before publication", "MUT-PUBLISH")
+                    continue
+                if rname in pkt.active_readers:
+                    fail("publish-duplicate-reader", f"{pname}: duplicate reader {rname!r}", "MUT-PUBLISH")
                     continue
                 pkt.active_readers.add(rname)
 
@@ -1181,7 +1292,7 @@ class MutationCellChecker:
                 pkt.published = False
                 pkt.writer_live = True
 
-            elif op in ("check_dup", "check_share", "check_dispose", "check_suspend", "check_transfer"):
+            elif op in ("check_dup", "check_share", "check_dispose", "check_suspend", "check_transfer", "check_capture"):
                 try:
                     node = _parse_resource(args.get("resource"))
                 except (TypeError, ValueError) as error:
@@ -1496,6 +1607,7 @@ class MutationCellChecker:
                 local_cells=local_cells,
                 borrow_cells=borrow_cells,
                 snap_checks=snap_checks,
+                packet_edits=packet_edits,
                 count_cells=count_cells,
                 handles=handles,
                 resource_checks=resource_checks,
@@ -1512,6 +1624,8 @@ class MutationCellChecker:
                 "ops_count": len(verified_ops),
                 "local_cells": sorted(local_cells),
                 "borrow_cells": sorted(borrow_cells),
+                "guarded_profiles": guarded_profiles,
+                "packet_copies": packet_copies,
                 "count_cells": {k: v.committed for k, v in count_cells.items()},
                 "checked_exits": checked_exits,
             },
@@ -1523,7 +1637,8 @@ class MutationCellChecker:
         scenario_name: str,
         local_cells: Mapping[str, _LocalCellState],
         borrow_cells: Mapping[str, _BorrowCellState],
-        snap_checks: Sequence[tuple[_SnapshotState, _PacketState, int]],
+        snap_checks: Sequence[_SnapshotCheck],
+        packet_edits: Sequence[tuple[int, tuple[int, ...]]],
         count_cells: Mapping[str, _CountCellState],
         handles: Mapping[str, _CountHandleState],
         resource_checks: Sequence[tuple[str, ResourceNode]],
@@ -1748,9 +1863,65 @@ class MutationCellChecker:
                 cur_st_expr = next_st_expr
                 cur_nid = nid
 
-        for idx, (snap, pkt, qidx) in enumerate(snap_checks):
+        if snap_checks:
+            edits = "; ".join(f"({cell}, {_render_nat_list(xs)})" for cell, xs in packet_edits)
+            lines.append(f"Definition packet_edits : list MutationCellLaws.PacketEdit := [{edits}].")
+        for idx, check in enumerate(snap_checks):
+            snap, pkt, qidx = check.saved, check.current, check.index
             xs0 = _render_nat_list(snap.payload)
             xs1 = _render_nat_list(pkt.payload)
+            initial = f"(MutationCellLaws.mkCurrentPacket {snap.cell_id} {snap.event_id} {xs0})"
+            history = f"(skipn {snap.position} (firstn {pkt.position} packet_edits))"
+            replayed = f"(MutationCellLaws.packet_after {initial} {history})"
+            saved = f"(MutationCellLaws.observe_packet {initial})"
+            emit_thm(
+                f"snapshot_replay_{idx}",
+                f"{replayed} = MutationCellLaws.mkCurrentPacket {pkt.cell_id} {pkt.event_id} {xs1}",
+                ["Proof. reflexivity."],
+            )
+            agrees = f"MutationCellLaws.snapshot_matches_current {saved} {replayed}"
+            if pkt.event_id == snap.event_id:
+                emit_thm(
+                    f"snapshot_fresh_{idx}", agrees,
+                    [f"Proof. apply (proj2 (MutationCellLaws.mut_snapshot_exact_frame {initial} {history})). reflexivity."],
+                )
+            else:
+                emit_thm(
+                    f"snapshot_stale_{idx}", f"~ {agrees}",
+                    ["Proof. intro H. apply MutationCellLaws.mut_snapshot_exact_frame in H. discriminate."],
+                )
+            if check.destination is not None:
+                dst = f"({_render_nat_list(check.destination)} : list nat)"
+                copied = _render_nat_list((*pkt.payload, *check.destination[len(pkt.payload):]))
+                emit_thm(
+                    f"snapshot_copy_{idx}",
+                    f"MutationCellLaws.copy_packet {replayed} {dst} = Some {copied}",
+                    ["Proof. reflexivity."],
+                )
+                emit_thm(
+                    f"snapshot_frame_{idx}",
+                    f"exists out, MutationCellLaws.copy_packet {replayed} {dst} = Some out /\\ "
+                    f"length out = length {dst} /\\ firstn {len(snap.payload)} out = {xs0} /\\ "
+                    f"skipn {len(snap.payload)} out = skipn {len(snap.payload)} {dst}",
+                    [f"Proof. apply (proj1 (MutationCellLaws.mut_snapshot_copy {initial} {history} {dst} eq_refl)). cbn. lia."],
+                )
+                continue
+            emit_thm(
+                f"snapshot_byte_{idx}",
+                f"nth_error (MutationCellLaws.snap_payload {saved}) {qidx} = Some {snap.payload[qidx]}",
+                ["Proof. reflexivity."],
+            )
+            if check.operation == "read_current":
+                emit_thm(
+                    f"current_read_{idx}",
+                    f"MutationCellLaws.current_index_valid {replayed} {qidx} /\\ "
+                    f"nth_error (MutationCellLaws.cur_payload {replayed}) {qidx} = "
+                    f"nth_error (MutationCellLaws.snap_payload {saved}) {qidx}",
+                    ["Proof. apply MutationCellLaws.mut_snapshot_transport; [reflexivity |].",
+                     "  unfold MutationCellLaws.snap_index_valid. cbn. lia."],
+                )
+            if check.operation != "record_snapshot_comparison":
+                continue
             emit_thm(
                 f"snapshot_check_{idx}",
                 (
@@ -1828,6 +1999,19 @@ class MutationCellChecker:
                 )
 
         for idx, (predicate, node) in enumerate(resource_checks):
+            if predicate == "capture":
+                # Scalar leaves identify slots. Quantifying over their contents
+                # also covers closures constructed inside an unexecuted branch.
+                profile = capture_profile(node)
+                checks = ", ".join(f"MutationCellLaws.val_{key} env" for key in profile)
+                results = ", ".join(str(value).lower() for value in profile.values())
+                emit_thm(
+                    f"capture_profile_{idx}",
+                    f"forall values : nat -> nat, let env := {_render_resource(node, symbolic=True)} in "
+                    f"({checks}) = ({results})",
+                    ["Proof. intros; reflexivity."],
+                )
+                continue
             emit_thm(
                 f"{predicate}_eligible_{idx}",
                 f"MutationCellLaws.val_{predicate} {_render_resource(node)} = true",

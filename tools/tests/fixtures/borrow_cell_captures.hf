@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: Apache-2.0
+module BorrowCellCaptures;
+
+public record Sample(byte Value, bool Ready, byte Tag);
+
+public Unit Exercise() {
+    var source = BorrowCell.New(Sample(5u8, false, 37u8));
+    var destination = BorrowCell.New(Sample(11u8, true, 41u8));
+    let origin = shared ref source;
+    let sink = shared ref destination;
+    let nextValue = 9u8;
+    let advance = (scoped ref Sample next) => {
+        next.Value = nextValue;
+        next.Ready = true;
+        return ();
+    };
+    assert Dup(advance);
+    let copySample = (scoped in Sample input) => {
+        let saved = input.Value;
+        let ready = input.Ready;
+        let save = (scoped ref Sample output) => {
+            output.Value = saved;
+            let denied = origin.WithTryWrite(advance);
+            assert denied is BorrowConflict;
+            output.Ready = ready;
+            return ();
+        };
+        let target = shared ref sink;
+        let copied = target.WithTryWrite(save);
+        assert copied is Updated(());
+        assert input.Value == saved;
+        return ();
+    };
+    let forward = (scoped in Sample observed) => {
+        copySample(in observed);
+        assert observed.Tag == 37u8;
+        return ();
+    };
+    assert Dispose(forward);
+    let pair = (scoped in Sample outer) => {
+        let delegated = origin.WithTryRead(forward);
+        assert delegated is Updated(());
+        assert outer.Tag == 37u8;
+        return ();
+    };
+    let first = source.WithTryRead(pair);
+    assert first is Updated(());
+    let before = destination.WithTryRead((scoped in Sample previous) => {
+        assert previous.Value == 5u8;
+        assert previous.Ready == false;
+        assert previous.Tag == 41u8;
+        return ();
+    });
+    assert before is Updated(());
+    let update = (scoped ref Sample writable) => {
+        advance(ref writable);
+        let hidden = origin.WithTryRead((scoped in Sample blocked) => {
+            assert blocked.Value == 0u8;
+            return ();
+        });
+        assert hidden is BorrowConflict;
+        return ();
+    };
+    let changed = source.WithTryWrite(update);
+    assert changed is Updated(());
+    let second = origin.WithTryRead(pair);
+    assert second is Updated(());
+    let after = sink.WithTryRead((scoped in Sample current) => {
+        assert current.Value == nextValue;
+        assert current.Ready == true;
+        assert current.Tag == 41u8;
+        return ();
+    });
+    assert after is Updated(());
+    return ();
+}
