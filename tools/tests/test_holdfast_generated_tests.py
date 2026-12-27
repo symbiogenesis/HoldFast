@@ -340,8 +340,12 @@ def _isolated_compiler_runtime_closure() -> None:
            "compiler dependency synchronization escaped the disposable environment")
     command = install.args[0]
     ensure(command[1:3] == ["pip", "install"] and "--no-deps" in command and "--no-build" in command
-           and all(package in command for package in generated_tests.CANDIDATE_PACKAGES),
+           and "--require-hashes" in command and command[-2:] == ["-r", "-"],
            "candidate install expanded its separately qualified package closure")
+    lines = install.kwargs["input"].decode("ascii").splitlines()
+    ensure(len(lines) == 2 and all(any(line.startswith(f"{name}=={version} --hash=sha256:") for line in lines)
+                                   for name, version in generated_tests.CANDIDATE_VERSIONS.items()),
+           "generator install lost its exact wheel pins")
     worker = Path(campaign.args[0][0])
     ensure(worker.is_relative_to(target) and command[command.index("--python") + 1] == str(worker)
            and campaign.args[0][1:3] == ["-I", "-c"],
@@ -353,6 +357,11 @@ def _isolated_compiler_runtime_closure() -> None:
                     msg="failed runtime synchronization produced a campaign verdict"):
             generated_tests.qualify_isolated_campaign(root)
         ensure(run.call_count == 2, "failed runtime synchronization still installed or ran the generator")
+    with patch.object(generated_tests.shutil, "which", return_value="uv-fixture"), \
+            patch.object(generated_tests.subprocess, "run", side_effect=[done, done, failure]) as run:
+        with raises(subprocess.CalledProcessError, msg="failed wheel verification produced a campaign verdict"):
+            generated_tests.qualify_isolated_campaign(root)
+        ensure(run.call_count == 3, "unverified generator ran after installation failed")
 
 
 def cases() -> list[Case]:

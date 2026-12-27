@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import cast
 from urllib.parse import quote, urlsplit
 
-from toolchain import pyversion
+from toolchain import pyversion, wheel_pins
 from toolchain.dependency_audit import OSV, Finding, get_bytes, get_json, osv
 from toolchain.hashing import sha256_bytes
 
@@ -351,7 +351,14 @@ def _eligible_wheel(wheel: dict[str, object], cutoff: datetime) -> bool:
     return uploaded <= cutoff
 
 
-def _uv_release(current: str, latest: str) -> tuple[str, dict[str, object]] | None:
+def _wheel_target(filename: str) -> str:
+    for target, suffix in TARGETS.items():
+        if filename.endswith(f"{suffix}.whl") and ("windows" in target or "manylinux" in filename):
+            return target
+    return ""
+
+
+def _uv_release(current: str, latest: str) -> tuple[str, dict[str, object], dict[str, str]] | None:
     if _status(current, latest) != "outdated":
         return None
     cutoff = datetime.now(UTC) - timedelta(days=3)
@@ -362,13 +369,12 @@ def _uv_release(current: str, latest: str) -> tuple[str, dict[str, object]] | No
             return None
         wheels = [_object(file) for file in _list(releases[version])]
         approved: dict[str, dict[str, object]] = {}
+        digests: dict[str, str] = {}
         for wheel in wheels:
-            if not _eligible_wheel(wheel, cutoff):
-                continue
-            name = _string(wheel.get("filename"))
-            for target, suffix in TARGETS.items():
-                if name.endswith(f"{suffix}.whl") and ("windows" in target or "manylinux" in name):
-                    approved[target] = wheel
+            if _eligible_wheel(wheel, cutoff) and (target := _wheel_target(_string(wheel.get("filename")))):
+                pin = _wheel_record(version, wheel)
+                approved[target] = wheel
+                digests[pin.filename] = pin.digest
         if approved.keys() >= TARGETS.keys():
             machine = platform.machine().lower()
             host = ("aarch64" if machine in {"aarch64", "arm64"} else
@@ -376,7 +382,7 @@ def _uv_release(current: str, latest: str) -> tuple[str, dict[str, object]] | No
             target = f"{host}-pc-windows-msvc" if sys.platform == "win32" else f"{host}-manylinux_2_39"
             if target not in approved:
                 raise ValueError(f"the audit has no uv bootstrap wheel policy for {sys.platform}/{machine}")
-            return version, approved[target]
+            return version, approved[target], digests
     return None
 
 
@@ -403,10 +409,12 @@ def _change_lock(root: Path, scratch: Path, uv: str | Path, original: str,
     shutil.copyfile(root / LOCK, lock)
     previous_uv = _uv_pin(original)
     selected_uv = previous_uv
+    bootstrap_pins: bytes | None = None
     if change_uv and isinstance(uv, str) and (release := _uv_release(previous_uv, latest_uv)) is not None:
-        selected_uv, wheel = release
+        selected_uv, wheel, digests = release
         if _license_claim("uv", previous_uv) != _license_claim("uv", selected_uv):
             raise ValueError("uv revision requires a license review")
+        bootstrap_pins = _updated_wheels(root, {"uv": selected_uv}, {"uv": digests})
         uv = _stage_uv(scratch, uv, selected_uv, wheel)
         original = original.replace(f'required-version = "=={previous_uv}"',
                                     f'required-version = "=={selected_uv}"')
@@ -456,6 +464,8 @@ def _change_lock(root: Path, scratch: Path, uv: str | Path, original: str,
             shutil.copytree((scratch / UV_BIN_DIR).parent, target)
         elif _uv_executable(root).read_bytes() != _uv_executable(scratch).read_bytes():
             raise ValueError("staged uv candidate changed during validation")
+    if bootstrap_pins is not None:
+        (root / wheel_pins.INVENTORY).write_bytes(bootstrap_pins)
     for path, data in ((PROJECT, project.read_bytes()), (LOCK, lock.read_bytes()),
                        (NOTICES, notices.encode("utf-8"))):
         (root / path).write_bytes(data)
@@ -504,6 +514,44 @@ def _wheel_record(version: str, entry: dict[str, object]) -> _Wheel:
     if re.fullmatch(r"[A-Za-z0-9_.+-]+\.whl", filename) is None or re.fullmatch(r"[0-9a-f]{64}", digest) is None:
         raise ValueError(f"invalid wheel filename or hash for {filename!r}")
     return _Wheel(filename, version, digest)
+
+
+def _updated_wheels(root: Path, changed: dict[str, str], replacements: wheel_pins.Inventory) -> bytes:
+    inventory = wheel_pins.read(root)
+    for name in changed:
+        inventory[name] = replacements[name]
+    wheel_pins.requirements(inventory, changed)
+    return (json.dumps(inventory, indent=2, sort_keys=True) + "\n").encode()
+
+
+def _verify_wheels(root: Path, versions: dict[str, str]) -> Finding:
+    inventory = wheel_pins.read(root)
+    wheel_pins.requirements(inventory, versions)
+    minor = pyversion.supported_minor(root)
+    count = 0
+    for name, version in versions.items():
+        records = _list(get_json(_pypi(name, version)).get("urls"))
+        hashes: dict[str, str] = {}
+        for record in records:
+            row = _object(record)
+            if row.get("packagetype") == "bdist_wheel" and not row.get("yanked"):
+                pin = _wheel_record(version, row)
+                hashes[pin.filename] = pin.digest
+        files = inventory[name]
+        for filename, digest in files.items():
+            if hashes.get(filename) != digest:
+                raise ValueError(f"PyPI does not corroborate the reviewed wheel {filename}")
+        if name == "sortedcontainers":
+            if not all(_sarif_wheel_matches(name, filename, minor) for filename in files):
+                raise ValueError("sortedcontainers needs a universal wheel")
+        else:
+            targets = {_generator_target(filename, minor) if name == "hypothesis" else _wheel_target(filename)
+                       for filename in files}
+            if targets != TARGETS.keys():
+                raise ValueError(f"missing or unsupported wheel targets for {name}")
+        count += len(files)
+    return Finding("python", "bootstrap and generator wheels", str(count), "", "current",
+                   wheel_pins.INVENTORY.as_posix(), "Reviewed filenames and SHA-256 digests match PyPI.")
 
 
 def _sarif_wheel_matches(name: str, filename: str, minor: str) -> bool:
@@ -700,7 +748,7 @@ def _replay(root: Path, args: list[str]) -> str:
 
 
 def _generator_target(filename: str, minor: str) -> str:
-    _prefix, implementation, abi, wheel_platform = filename.removesuffix(".whl").rsplit("-", 3)
+    _prefix, implementation, abi, _platform = filename.removesuffix(".whl").rsplit("-", 3)
     version = int(minor.replace(".", ""))
     if not re.fullmatch(r"cp\d+", implementation):
         return ""
@@ -709,10 +757,7 @@ def _generator_target(filename: str, minor: str) -> str:
                   or (floor <= version and "abi3" in abi.split(".")))
     if not compatible:
         return ""
-    for target, suffix in TARGETS.items():
-        if wheel_platform.endswith(suffix) and ("windows" in target or wheel_platform.startswith("manylinux")):
-            return target
-    return ""
+    return _wheel_target(filename)
 
 
 def _generator_release(current: str, minor: str, cutoff: datetime) -> tuple[str, list[_Wheel]]:
@@ -810,11 +855,18 @@ def _upgrade_generator(root: Path, old: dict[str, str]) -> dict[str, str]:
         licenses["sortedcontainers"] = license_path, licenses["sortedcontainers"][1]
     previous = path.read_bytes()
     source = _generator_source(previous.decode("utf-8"), old, selected, cutoff, licenses, native)
+    inventory = root / wheel_pins.INVENTORY
+    previous_wheels = inventory.read_bytes()
+    updated = _updated_wheels(root, changed, {
+        "hypothesis": {wheel.filename: wheel.digest for wheel in wheels},
+        "sortedcontainers": {sortedcontainers.filename: sortedcontainers.digest},
+    })
     changes = {name: (old[name], version) for name, version in changed.items()}
     notices = _notice_updates((root / NOTICES).read_text(encoding="utf-8"), changes)
     path.write_text(source, encoding="utf-8", newline="\n")
     qualified = False
     try:
+        inventory.write_bytes(updated)
         report = _object(json.loads(_replay(root, ["generated-tests"])))
         if report.get("status") != "qualified-isolated":
             raise ValueError("the Hypothesis campaign replay did not qualify")
@@ -823,6 +875,7 @@ def _upgrade_generator(root: Path, old: dict[str, str]) -> dict[str, str]:
     finally:
         if not qualified:
             path.write_bytes(previous)
+            inventory.write_bytes(previous_wheels)
     return changed
 
 
@@ -840,6 +893,12 @@ def review(root: Path, *, apply: bool, keep: frozenset[str] = frozenset()) -> li
 
     pip = _pip()
     findings = [*_runtime(root), pip, _sarif_schema_review(root)]
+    try:
+        findings.append(_verify_wheels(root, {"uv": uv_pin, **_generator_pins(root)}))
+    except (OSError, ValueError, KeyError) as error:
+        findings.append(Finding("python", "bootstrap and generator wheels", "", "", "error",
+                                wheel_pins.INVENTORY.as_posix(), str(error)))
+        apply = False
     external = {**optional, "uv": uv_pin}
     if pip.current:
         external["pip"] = pip.current

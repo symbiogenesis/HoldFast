@@ -1484,6 +1484,14 @@ a separate environment without development groups. This keeps `ruff`, `ty`
 and `rumdl` available to development checks during a runtime sync. Worktree
 provisioning uses the pinned Python standard library and Git before any sync.
 
+The [CI bootstrap](../.github/actions/setup-toolchain/action.yml) and the
+[isolated test generator](../docs/tooling/tooling-protocols.md#generated-development-tests)
+require [reviewed wheel hashes](qualified-wheels.json) before installing
+`uv`, `hypothesis` or `sortedcontainers`. The dependency audit checks
+the filenames and SHA-256 digests against PyPI for Windows and Linux on
+ARM64 and x86-64. The upgrade command updates the hashes with their pins.
+The generator also verifies the installed license and native extension bytes.
+
 The locked tools include [musil, pyelftools and the Tree-sitter C binding](../THIRD-PARTY.md#model-and-compiler-inspection).
 They support progress queries, DWARF checks and inspection of generated C.
 The proof harness can [retry from the same theorem](../docs/tooling/agent-proof-playbook.md#retrying-a-rocq-proof)

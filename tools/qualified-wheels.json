@@ -1,0 +1,22 @@
+{
+  "hypothesis": {
+    "hypothesis-6.177.1-cp311-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl": "63e7395d2afd15374a0b7a926fe450424c47e9df63176fbf31053396d71a84a2",
+    "hypothesis-6.177.1-cp311-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl": "6f956e31440e4ceb64298a66c4a2a63b1b9d49928791fe564fdc9eac834d0db3",
+    "hypothesis-6.177.1-cp311-abi3-win_amd64.whl": "78088226e73c125d637cc515636172a5d2511e1a0fd0a6ff17ae68c37cc6b09b",
+    "hypothesis-6.177.1-cp311-abi3-win_arm64.whl": "061f30e5983ab30c679babb09176d1e402a4ea4409a4e98d6be3bf2192c7d23f",
+    "hypothesis-6.177.1-cp315-abi3.abi3t-manylinux2014_aarch64.manylinux_2_17_aarch64.whl": "73cba8ec42024b1bf21697e9e183cbaab6e15fcde6bb8c27f42a7257ab0c3dca",
+    "hypothesis-6.177.1-cp315-abi3.abi3t-manylinux2014_x86_64.manylinux_2_17_x86_64.whl": "f15a9f8971980b35fe785e64349e030315a2cb9709d7ac76a2d75be85a10dd90",
+    "hypothesis-6.177.1-cp315-abi3.abi3t-win_amd64.whl": "e3e53bb068087a25a94f2fb9c547cca289d935b455a990acb64d6ddf6efc454a",
+    "hypothesis-6.177.1-cp315-abi3.abi3t-win_arm64.whl": "1952bd84ec5045cac4f7a78c85af4c9539d23bee6bb68721ea54f6067ae82cdb"
+  },
+  "sortedcontainers": {
+    "sortedcontainers-2.4.0-py2.py3-none-any.whl": "a163dcaede0f1c021485e957a39245190e74249897e2ae4b2aa38595db237ee0"
+  },
+  "uv": {
+    "uv-0.14.0-py3-none-manylinux2014_aarch64.manylinux_2_17_aarch64.musllinux_1_1_aarch64.whl": "8e0f49f43a6b8dffa1101e53543e751f8ef2b89e2554b820dfd556bc4a4ae3c3",
+    "uv-0.14.0-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl": "db600d1278ae358b79cad74f956e1e147a9d234303dbf67c2749bb9f0446bb66",
+    "uv-0.14.0-py3-none-manylinux_2_28_aarch64.whl": "48006965143d897c13ea391911db5611305bddbfb87cd3703ee5ffe72515a471",
+    "uv-0.14.0-py3-none-win_amd64.whl": "bf2aa77b0798ddc74520593c4a89f37deca603761eec08a792587a934f42ecb3",
+    "uv-0.14.0-py3-none-win_arm64.whl": "f16a8c333b11056609b5827f2ea7fe863fd73b6110cc8626bcb4ff1e848f34c5"
+  }
+}
