@@ -1767,9 +1767,8 @@ class _DeclarationsMixin:
         self.unions_by_ctor.update(mod.unions_by_ctor)
         self.domains.update(mod.domains)
         self.custom_grade_domains.update(mod.custom_grade_domains)
-        self.inductives.update(mod.inductives)
         self.inductives_by_type.update(mod.inductives_by_type)
-        self.inductive_ctors.update(mod.inductive_ctors)
+        self.inductives_by_ctor.update(mod.inductives_by_ctor)
         self.callable_preconditions.update(mod.callable_preconditions)
         self.fn_contracts.update(mod.fn_contracts)
         self.callable_ensures.update(mod.callable_ensures)
@@ -1821,7 +1820,7 @@ class _DeclarationsMixin:
             self.inaccessible_private_symbols[f"{namespace}.{priv_sym}"] = imp_name
         for symbol, bindings in self._import_bindings(node, namespace, accessible).items():
             for visible_name in bindings:
-                if symbol in mod.union_ctors and not visible_name.rsplit(".", 1)[-1][:1].isupper():
+                if (symbol in mod.union_ctors or symbol in mod.inductive_ctors) and not visible_name.rsplit(".", 1)[-1][:1].isupper():
                     raise self.fail("name", f"constructor import '{visible_name}' requires an uppercase initial", node)
                 if (visible_name in self.globals or visible_name in self.records or visible_name in self.unions
                         or visible_name in self.union_ctors or visible_name in self.interfaces
@@ -1836,6 +1835,10 @@ class _DeclarationsMixin:
                     self.unions[visible_name] = mod.unions[symbol]
                 if symbol in mod.union_ctors:
                     self.union_ctors[visible_name] = mod.union_ctors[symbol]
+                if symbol in mod.inductives:
+                    self.inductives[visible_name] = mod.inductives[symbol]
+                if symbol in mod.inductive_ctors:
+                    self.inductive_ctors[visible_name] = mod.inductive_ctors[symbol]
                 if symbol in mod.interfaces:
                     self.interfaces[visible_name] = mod.interfaces[symbol]
                 if symbol in mod.effect_sets:
@@ -3554,6 +3557,22 @@ class _DeclarationsMixin:
             lint_unused_effects(self, eff_clause, body_node, reads, writes, public=lint_public)
         return reads, writes
 
+    def _structural_family(self: _Elaborator, domain: _Term) -> bool:
+        if not self.inductives_by_type:
+            return False
+        head, _ = self.spine(self.whnf(domain))
+        family = self.inductives_by_type.get(cast("str", head.value)) if head.kind == "const" else None
+        return family is not None and not family.index_arity
+
+    def _structural_candidates(self: _Elaborator, parameters: list[_Term]) -> list[tuple[int, int]]:
+        candidates: list[tuple[int, int]] = []
+        for index, param in enumerate(parameters):
+            serial = cast("int", param.value)
+            domain = self.types[serial]
+            if self.whnf(domain) == _NAT or self._structural_family(domain):
+                candidates.append((index, serial))
+        return candidates
+
     def declaration(self: _Elaborator, node: Node) -> None:
         self.site = node
         self.reset_budget()
@@ -3875,11 +3894,14 @@ class _DeclarationsMixin:
                     body_node = self.node(raw_body)
                     if kind == "definition":
                         body_node = definition_expression(body_node)
-                if decreases_clauses and kind in {"theorem", "lemma"} and not is_post_env_theorem:
+                measure_node = self._unwrap_group(self.node(decreases_clauses[0]["value"])) if decreases_clauses else None
+                named = (environment.get(self.name(measure_node["name"]))
+                         if measure_node is not None and measure_node["kind"] == "name" else None)
+                if (measure_node is not None and kind in {"theorem", "lemma"} and not is_post_env_theorem
+                        and not (named and named.term in param_vars and self._structural_family(named.type))):
                     saved_measure_facts = len(self.active_facts)
                     self.active_facts.extend(req_bool_terms)
                     try:
-                        measure_node = self._unwrap_group(self.node(decreases_clauses[0]["value"]))
                         components = self.nodes(measure_node["values"]) if measure_node["kind"] == "tuple" else [measure_node]
                         if len(components) > 4:
                             raise self.fail("limit", "proof induction supports at most four natural measures", measure_node)
@@ -3887,9 +3909,8 @@ class _DeclarationsMixin:
                     finally:
                         del self.active_facts[saved_measure_facts:]
                     induction = _NatInduction(measures, tuple(self.fresh(_NAT) for _ in measures))
-                elif decreases_clauses:
-                    dec_contract = decreases_clauses[0]
-                    dec_val = self.node(dec_contract["value"])
+                elif measure_node is not None:
+                    dec_val = measure_node
                     if dec_val["kind"] != "name":
                         raise self.fail("type", "decreases clause must name a structural parameter", dec_val)
                     dec_param_name = self.name(dec_val["name"])
@@ -3907,19 +3928,16 @@ class _DeclarationsMixin:
                             )
                         raise self.fail("name", f"unknown parameter '{dec_param_name}' in decreases clause", dec_val)
                     p_var = param_vars[matched_idx]
-                    if self.whnf(self.types[cast("int", p_var.value)]) != _NAT:
+                    domain = self.types[cast("int", p_var.value)]
+                    if self.whnf(domain) != _NAT and not self._structural_family(domain):
                         raise self.fail(
                             "type",
-                            f"decreases parameter '{dec_param_name}' must have type Nat",
+                            f"decreases parameter '{dec_param_name}' must have type Nat or an unindexed inductive type",
                             dec_val,
                         )
                     candidates = [(matched_idx, cast("int", p_var.value))]
                 else:
-                    candidates = [
-                        (p_idx, cast("int", param_vars[p_idx].value))
-                        for p_idx in range(len(parameters))
-                        if self.whnf(self.types[cast("int", param_vars[p_idx].value)]) == _NAT
-                    ]
+                    candidates = self._structural_candidates(param_vars)
                 signature = self.wrap("pi", variables, result)
                 recursive_type = induction.hypothesis(self, variables, result) if induction else signature
                 self_var = self.fresh(recursive_type)
@@ -4279,15 +4297,7 @@ class _DeclarationsMixin:
                 if idx_to_term:
                     self.callable_ref_updates[emitted] = (base_param_ids, idx_to_term)
             if kind in {"theorem", "lemma"} and len(ensures_clauses) > 1 and not is_post_env_theorem:
-                init_candidates = (
-                    candidates
-                    if decreases_clauses
-                    else [
-                        (p_idx, cast("int", param_vars[p_idx].value))
-                        for p_idx in range(len(parameters))
-                        if self.whnf(self.types[cast("int", param_vars[p_idx].value)]) == _NAT
-                    ]
-                )
+                init_candidates = candidates if decreases_clauses else self._structural_candidates(param_vars)
                 for ens_idx, ens_contract in enumerate(ensures_clauses[1:], start=1):
                     self.reset_budget()
                     extra_first_meta = len(self.metas)
@@ -4834,6 +4844,19 @@ class _DeclarationsMixin:
                 out = (f"(match {go(scrutinee)} as {binder} return {go(motive.args[1])} with "
                        f"| @Corelib.Init.Datatypes.inl _ _ {left_binder} => {go(left_branch.args[1])} "
                        f"| @Corelib.Init.Datatypes.inr _ _ {right_binder} => {go(right_branch.args[1])} end)")
+            elif kind == "inductive_match":
+                motive, scrutinee, *branches = resolved.args
+                family = self.inductives_by_type[cast("str", resolved.value)]
+                arms: list[str] = []
+                for constructor, branch in zip(family.constructors, branches, strict=True):
+                    names = ["_"] * len(family.generic_vars)
+                    arm = branch
+                    for _ in constructor.fields:
+                        names.append(f"holdfast_v{arm.value}")
+                        arm = arm.args[1]
+                    arms.append(f"| @{constructor.ctor_const} {' '.join(names)} => {go(arm)}")
+                out = (f"(match {go(scrutinee)} as holdfast_v{motive.value} return {go(motive.args[1])} with "
+                       f"{' '.join(arms)} end)")
             elif kind == "nat_match":
                 motive, scrutinee, zero_branch, succ_branch = resolved.args
                 binder = f"holdfast_v{motive.value}"

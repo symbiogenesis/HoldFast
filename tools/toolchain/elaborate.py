@@ -1404,7 +1404,7 @@ class _Elaborator(
             return _term("sum", term.args[0], term.args[1])
         if kind == "if":
             return term.args[0]
-        if kind in {"bool_match", "unit_match", "pair_match", "sigT_match", "nat_match", "sum_match"}:
+        if kind in {"bool_match", "unit_match", "pair_match", "sigT_match", "nat_match", "sum_match", "inductive_match"}:
             return self.substitute(term.args[0].args[1], cast("int", term.args[0].value), term.args[1])
         if kind == "nat_index_transport":
             family = term.args[1]
@@ -1639,7 +1639,8 @@ class _Elaborator(
             reduced = self.whnf(result)
             return result if reduced == result else self.specialize(reduced, depth + 1)
         specialized = _Term(term.kind, term.value, tuple(self.specialize(child, depth + 1) for child in term.args))
-        if term.kind in {"if", "bool_match", "unit_match", "pair_match", "sigT_match", "nat_match", "sum_match", "projT1", "projT2"}:
+        if term.kind in {"if", "bool_match", "unit_match", "pair_match", "sigT_match", "nat_match", "sum_match",
+                         "inductive_match", "projT1", "projT2"}:
             reduced = self.whnf(specialized)
             return specialized if reduced == specialized else self.specialize(reduced, depth + 1)
         return specialized

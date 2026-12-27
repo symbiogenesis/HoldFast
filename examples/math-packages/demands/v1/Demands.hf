@@ -1,0 +1,277 @@
+// SPDX-License-Identifier: Apache-2.0
+module Math.Demands;
+
+import Math.Chunks;
+
+/// Count the coordinates in a vector.
+public definition Nat Size(Chunks.Chain<Nat> u)
+    decreases u
+=> match (u)
+{
+    Chunks.Empty => 0, Chunks.Link(_, xs) => Succ(Size(xs)),
+};
+
+/// A vector of n zeroes.
+public definition Chunks.Chain<Nat> Zeros(Nat n)
+    decreases n
+=> match (n)
+{
+    0 => Chunks.Empty<Nat>(), Succ(m) => Chunks.Link<Nat>(0, Zeros(m)),
+};
+
+/// A unit demand at i when that coordinate exists.
+public definition Chunks.Chain<Nat> Basis(Nat n, Nat i)
+    decreases n
+=> match (n)
+{
+    0 => Chunks.Empty<Nat>(), Succ(m) => match (i)
+    {
+        0 => Chunks.Link<Nat>(1, Zeros(m)), Succ(j) => Chunks.Link<Nat>(0, Basis(m, j)),
+    },
+};
+
+/// Multiply each demand by k.
+public definition Chunks.Chain<Nat> Scale(Nat k, Chunks.Chain<Nat> u)
+    decreases u
+=> match (u)
+{
+    Chunks.Empty => Chunks.Empty<Nat>(), Chunks.Link(x, xs) => Chunks.Link<Nat>(k * x, Scale(k, xs)),
+};
+
+/// Zip both vectors, truncating at the shorter one.
+public definition Chunks.Chain<Nat> Sum(Chunks.Chain<Nat> u, Chunks.Chain<Nat> v)
+    decreases u
+=> match (u)
+{
+    Chunks.Empty => Chunks.Empty<Nat>(), Chunks.Link(x, xs) => match (v)
+    {
+        Chunks.Empty => Chunks.Empty<Nat>(), Chunks.Link(y, ys) => Chunks.Link<Nat>(x + y, Sum(xs, ys)),
+    },
+};
+
+/// Creating zero demand allocates exactly n coordinates.
+public theorem ZerosSize(Nat n)
+    ensures Size(Zeros(n)) == n
+proof
+{
+    match (n)
+    {
+        0 => assert 0 == 0;
+        Succ(m) => assert Size(Zeros(m)) == m by ZerosSize(m);
+    }
+}
+
+/// The basis vector keeps its width even for an out-of-range index.
+public theorem BasisSize(Nat n, Nat i)
+    ensures Size(Basis(n, i)) == n
+proof
+{
+    match (n)
+    {
+        0 => assert 0 == 0;
+        Succ(m) => match (i)
+        {
+            0 => assert Size(Zeros(m)) == m by ZerosSize(m);
+            Succ(j) => assert Size(Basis(m, j)) == m by BasisSize(m, j);
+        }
+    }
+}
+
+/// Scaling preserves the number of coordinates.
+public theorem ScaleSize(Nat k, Chunks.Chain<Nat> u)
+    decreases u
+    ensures Size(Scale(k, u)) == Size(u)
+proof
+{
+    match (u)
+    {
+        Chunks.Empty => assert 0 == 0;
+        Chunks.Link(x, xs) => assert Size(Scale(k, xs)) == Size(xs) by ScaleSize(k, xs);
+    }
+}
+
+/// Adding vectors of equal width preserves that width.
+public theorem SumSize(Chunks.Chain<Nat> u, Chunks.Chain<Nat> v)
+    requires Size(u) == Size(v)
+    decreases u
+    ensures Size(Sum(u, v)) == Size(u)
+proof
+{
+    match (u)
+    {
+        Chunks.Empty => assert 0 == 0;
+        Chunks.Link(x, xs) => match (v)
+        {
+            Chunks.Empty => assert 0 == Succ(Size(xs));
+            Chunks.Link(y, ys) =>
+            {
+                assert Size(xs) == Size(ys);
+                assert Size(Sum(xs, ys)) == Size(xs) by SumSize(xs, ys);
+            }
+        }
+    }
+}
+
+/// A zero vector is a left identity at matching width.
+public theorem ZeroLeft(Chunks.Chain<Nat> u)
+    decreases u
+    ensures Sum(Zeros(Size(u)), u) == u
+proof
+{
+    match (u)
+    {
+        Chunks.Empty => assert Chunks.Empty<Nat>() == Chunks.Empty<Nat>();
+        Chunks.Link(x, xs) =>
+        {
+            assert Sum(Zeros(Size(xs)), xs) == xs by ZeroLeft(xs);
+        }
+    }
+}
+
+/// A zero vector is a right identity at matching width.
+public theorem ZeroRight(Chunks.Chain<Nat> u)
+    decreases u
+    ensures Sum(u, Zeros(Size(u))) == u
+proof
+{
+    match (u)
+    {
+        Chunks.Empty => assert Chunks.Empty<Nat>() == Chunks.Empty<Nat>();
+        Chunks.Link(x, xs) =>
+        {
+            assert x + 0 == x;
+            assert Sum(xs, Zeros(Size(xs))) == xs by ZeroRight(xs);
+        }
+    }
+}
+
+/// Erasing every use gives zero demand.
+public theorem ScaleZero(Chunks.Chain<Nat> u)
+    decreases u
+    ensures Scale(0, u) == Zeros(Size(u))
+proof
+{
+    match (u)
+    {
+        Chunks.Empty => assert Chunks.Empty<Nat>() == Chunks.Empty<Nat>();
+        Chunks.Link(x, xs) =>
+        {
+            assert 0 * x == 0;
+            assert Scale(0, xs) == Zeros(Size(xs)) by ScaleZero(xs);
+        }
+    }
+}
+
+/// Scaling by one leaves all uses unchanged.
+public theorem ScaleOne(Chunks.Chain<Nat> u)
+    decreases u
+    ensures Scale(1, u) == u
+proof
+{
+    match (u)
+    {
+        Chunks.Empty => assert Chunks.Empty<Nat>() == Chunks.Empty<Nat>();
+        Chunks.Link(x, xs) =>
+        {
+            assert 1 * x == x;
+            assert Scale(1, xs) == xs by ScaleOne(xs);
+        }
+    }
+}
+
+/// Compose two scaling factors.
+public theorem ScaleProduct(Nat a, Nat b, Chunks.Chain<Nat> u)
+    decreases u
+    ensures Scale(a, Scale(b, u)) == Scale(a * b, u)
+proof
+{
+    match (u)
+    {
+        Chunks.Empty => assert Chunks.Empty<Nat>() == Chunks.Empty<Nat>();
+        Chunks.Link(x, xs) =>
+        {
+            assert a * (b * x) == (a * b) * x;
+            assert Scale(a, Scale(b, xs)) == Scale(a * b, xs) by ScaleProduct(a, b, xs);
+        }
+    }
+}
+
+/// Scaling distributes over addition, including truncated sums.
+public theorem ScaleSum(Nat k, Chunks.Chain<Nat> u, Chunks.Chain<Nat> v)
+    decreases u
+    ensures Scale(k, Sum(u, v)) == Sum(Scale(k, u), Scale(k, v))
+proof
+{
+    match (u)
+    {
+        Chunks.Empty => assert Chunks.Empty<Nat>() == Chunks.Empty<Nat>();
+        Chunks.Link(x, xs) => match (v)
+        {
+            Chunks.Empty => assert Chunks.Empty<Nat>() == Chunks.Empty<Nat>();
+            Chunks.Link(y, ys) =>
+            {
+                assert k * (x + y) == k * x + k * y;
+                assert Scale(k, Sum(xs, ys)) == Sum(Scale(k, xs), Scale(k, ys)) by ScaleSum(k, xs, ys);
+            }
+        }
+    }
+}
+
+/// A missing coordinate has demand zero.
+public definition Nat Coordinate(Chunks.Chain<Nat> u, Nat i)
+    decreases u
+=> match (u)
+{
+    Chunks.Empty => 0, Chunks.Link(x, xs) => match (i)
+    {
+        0 => x, Succ(j) => Coordinate(xs, j),
+    },
+};
+
+/// An in-bounds index has one use in its basis vector.
+public theorem BasisAt(Nat n, Nat i)
+    requires i < n
+    decreases n
+    ensures Coordinate(Basis(n, i), i) == 1
+proof
+{
+    match (n)
+    {
+        0 => assert 0 == 1;
+        Succ(m) => match (i)
+        {
+            0 => assert 1 == 1;
+            Succ(j) => assert Coordinate(Basis(m, j), j) == 1 by BasisAt(m, j);
+        }
+    }
+}
+
+/// Reading an equal-width sum adds the two demands at that coordinate.
+public theorem SumAt(Chunks.Chain<Nat> u, Chunks.Chain<Nat> v, Nat i)
+    requires Size(u) == Size(v)
+    decreases u
+    ensures Coordinate(Sum(u, v), i) == Coordinate(u, i) + Coordinate(v, i)
+proof
+{
+    match (u)
+    {
+        Chunks.Empty => match (v)
+        {
+            Chunks.Empty => assert 0 == 0;
+            Chunks.Link(y, ys) => assert 0 == 0 + Coordinate(v, i);
+        }
+        Chunks.Link(x, xs) => match (v)
+        {
+            Chunks.Empty => assert 0 == Coordinate(u, i) + 0;
+            Chunks.Link(y, ys) =>
+            {
+                assert Size(xs) == Size(ys);
+                match (i)
+                {
+                    0 => assert x + y == x + y;
+                    Succ(j) => assert Coordinate(Sum(xs, ys), j) == Coordinate(xs, j) + Coordinate(ys, j) by SumAt(xs, ys, j);
+                }
+            }
+        }
+    }
+}

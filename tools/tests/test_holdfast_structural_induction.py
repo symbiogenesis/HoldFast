@@ -1,0 +1,190 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Structural induction over ordinary inductive families in locked mathematical packages."""
+
+import re
+import shutil
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from tests.harness import TOOLS, Case, ensure, raises
+from toolchain import assurance_presets, elaborate, packages, parser, rocq_cache, solver_ledger
+from toolchain.ast import HoldFastError
+from toolchain.elaborate_types import PROOF_PRELUDE
+
+ROOT = TOOLS.parent
+WORKSPACE = ROOT / "examples/math-packages"
+
+
+def _inventory(
+    package: str, names: dict[str, set[str]], aliases_unit: str, inventory: str,
+    bridge: str, module_name: str, theorem_refs: tuple[str, ...], *, workspace: Path = WORKSPACE,
+) -> None:
+    with TemporaryDirectory() as directory:
+        lock = Path(directory) / f"{package}.lock"
+        packages.lock_package(ROOT, workspace, package, "v1", lock)
+        _, _, modules = packages.checked_modules(ROOT, workspace, lock, linked_proofs=True)
+    units = [(f"{PROOF_PRELUDE}.v", rocq_cache.prelude_source())]
+    aliases: list[str] = []
+    ensure(modules.keys() == names.keys(), "changed source closure")
+    for module, required in names.items():
+        output = modules[module]
+        unit = output.proof_unit
+        if unit is None:
+            raise AssertionError("missing linked proof unit")
+        ensure(not solver_ledger.ledger(output.gallina), f"unproved {module} obligation")
+        units.append((f"{unit.name}.v", output.gallina.encode()))
+        aliases.append(f"Require {unit.name}.")
+        exports = solver_ledger.math_exports(output.gallina)
+        exports.extend(re.findall(r"^Inductive (holdfast_m\w+) ", output.gallina, re.MULTILINE))
+        ensure({export.rsplit("_", 1)[-1] for export in exports} == required, str(exports))
+        for export in exports:
+            name = export.rsplit("_", 1)[-1]
+            aliases.append(f"Definition hf{name} := @{unit.name}.{unit.module}.{export}.")
+    units.extend([
+        (f"{aliases_unit}.v", "\n".join(aliases).encode()),
+        (f"{inventory}.v", (TOOLS / "rocq" / f"{inventory}.v").read_bytes()),
+        (f"{bridge}.v", (TOOLS / "tests" / "fixtures" / f"{bridge}.v").read_bytes()),
+    ])
+    axioms, _, _ = rocq_cache.verify_gallina_units(
+        units, audit_imports=(bridge, aliases_unit), module_name=module_name, theorem_refs=theorem_refs,
+    )
+    ensure(not axioms, str(axioms))
+
+
+def _digest_claims(workspace: Path) -> None:
+    _inventory("digest", {
+        "Math.Chunks": {"Chain", "Empty", "Link", "Append", "Fold", "Flatten", "Resume", "Partition"},
+        "Stream.Digest": {"Step", "Update", "EmptyUpdate", "PreserveHistory", "OrderedSample"},
+    }, "HoldFastDigestSubject", "streaming_checksum", "chunk_history", "ChunkHistory",
+        ("ChunkHistory.from_empty", "ChunkHistory.from_resume", "ChunkHistory.from_partition",
+         "ChunkHistory.from_history", "hfOrderedSample"), workspace=workspace)
+
+
+def _digest() -> None:
+    _digest_claims(WORKSPACE)
+    with TemporaryDirectory() as directory:
+        workspace = Path(directory) / "packages"
+        for name in ("chunks", "digest"):
+            shutil.copytree(WORKSPACE / name, workspace / name)
+        client = workspace / "digest/v1/Digest.hf"
+        # The new digest still has a valid history law and a correct sample.
+        # The comparison with the inventory's step must fail.
+        client.write_bytes(client.read_bytes().replace(b"* 31", b"* 30").replace(b"== 128", b"== 187"))
+        with raises(RuntimeError) as mismatch:
+            _digest_claims(workspace)
+        message = str(mismatch.exception)
+        ensure("chunk_history.v" in message and "Unable to unify" in message and "hfStep" in message, message)
+
+
+def _conversion() -> None:
+    _inventory("conversion", {
+        "Math.Indices": {"Index", "Slot", "Literal", "Plus", "Times", "Eval", "Add", "Multiply", "Normalize",
+                         "AddSound", "MultiplySound", "NormalizeSound", "Same", "SameSound"},
+        "Tensor.Conversion": {"Convert", "Check", "OneRow"},
+    }, "HoldFastIndexSubject", "graded_core_closure", "index_conversion", "IndexConversion",
+        ("IndexConversion.normalizer", "IndexConversion.conversion", "IndexConversion.comparator",
+         "IndexConversion.checked_conversion", "hfOneRow"))
+
+
+def _demands() -> None:
+    _inventory("usage", {
+        "Math.Indices": {"Index", "Slot", "Literal", "Plus", "Times", "Eval", "Add", "Multiply", "Normalize",
+                         "AddSound", "MultiplySound", "NormalizeSound", "Same", "SameSound"},
+        "Tensor.Usage": {"Count", "CountSize"},
+        "Math.Chunks": {"Chain", "Empty", "Link", "Append", "Fold", "Flatten", "Resume", "Partition"},
+        "Math.Demands": {"Size", "Zeros", "Basis", "Scale", "Sum", "Coordinate", "ZerosSize", "BasisSize",
+                         "ScaleSize", "SumSize", "ZeroLeft", "ZeroRight", "ScaleZero", "ScaleOne",
+                         "ScaleProduct", "ScaleSum", "BasisAt", "SumAt"},
+    }, "HoldFastDemandSubject", "graded_core_closure", "demand_vectors", "DemandVectors", tuple(
+        f"DemandVectors.from_{lemma}" for lemma in (
+            "zero_vec_length", "unit_vec_length", "scale_vec_length", "add_vec_length", "add_vec_0_l",
+            "add_vec_0_r", "scale_vec_0", "scale_vec_1", "scale_vec_add", "scale_vec_mul", "nth_add_vec",
+            "nth_unit_vec_eq", "idx_demand_length",
+        )
+    ))
+
+
+def _replay_edits(workspace: Path, lock: Path) -> None:
+    packages.lock_package(ROOT, workspace, "edits", "v1", lock)
+    report = assurance_presets.evaluate_package_assurance(
+        ROOT, workspace, lock, assurance_presets.parse_policy({"preset": "safe"}),
+        replay=True, use_replay_cache=False,
+    )
+    ensure(report.status == "accepted" and report.coverage["kernel_checked"] is True
+           and not report.coverage["assumptions"], f"edit replay failed: {report.violations}")
+    checked = {(claim.module, claim.declaration) for claim in report.claims
+               if claim.establishing_outcome == "kernel-proof"}
+    ensure({("Math.Chunks", "Resume"), ("Math.Chunks", "Partition"), ("Math.Maps", "ReadOutside"),
+            ("Roster.Edits", "KeepSize"), ("Roster.Edits", "Frame"), ("Roster.Edits", "Overlap")} <= checked, str(checked))
+
+
+def _edits() -> None:
+    with TemporaryDirectory() as directory:
+        workspace = Path(directory) / "packages"
+        for name in ("chunks", "edits", "finite-maps"):
+            shutil.copytree(WORKSPACE / name, workspace / name)
+        lock = Path(directory) / "edits.lock"
+        _replay_edits(workspace, lock)
+        manifest = workspace / "edits/v1/holdfast-package.toml"
+        manifest.write_bytes(manifest.read_bytes().replace(b'finite-maps = "v1"', b'finite-maps = "v2"'))
+        with raises(ValueError) as stale:
+            packages.checked_modules(ROOT, workspace, lock)
+        ensure("stale package lock" in str(stale.exception), str(stale.exception))
+        _replay_edits(workspace, lock)
+
+
+def _mutations() -> None:
+    chunks = (WORKSPACE / "chunks/v1/Chunks.hf").read_bytes()
+    edits = (WORKSPACE / "edits/v1/Edits.hf").read_bytes()
+    maps = (WORKSPACE / "finite-maps/v1/Maps.hf").read_bytes()
+    indices = (WORKSPACE / "indices/v1/Indices.hf").read_bytes()
+    digest = (WORKSPACE / "digest/v1/Digest.hf").read_bytes()
+    conversion = (WORKSPACE / "conversion/v1/Conversion.hf").read_bytes()
+    demands = (WORKSPACE / "demands/v1/Demands.hf").read_bytes()
+    usage = (WORKSPACE / "usage/v1/Usage.hf").read_bytes()
+    with parser.cached_build(ROOT) as compiled:
+        def check(*sources: bytes) -> None:
+            elaborate.elaborate_package([(source, parser.parse_source(compiled, source, surface=True))
+                                         for source in sources])
+
+        check(chunks.replace(b"decreases left", b""), maps, edits)
+        check(indices, conversion)
+        for sources, old, new, reason in (
+            ((chunks,), b"Append<T>(xs, right)", b"Append<T>(left, right)", "structurally smaller"),
+            ((chunks,), b"Append<T>(xs, right)", b"Append<T>(right, xs)", "structurally smaller"),
+            ((chunks,), b"xs, right);", b"left, right);", "structurally smaller"),
+            ((chunks,), b"Chain<T> tail", b"Chain<Nat> tail", "directly reuse"),
+            ((chunks,), b"Chain<T> tail", b"Fn(Chain<T>) -> T tail", "directly reuse"),
+            ((chunks,), b"Empty;", b"Empty : Chain<Nat>;", "uniform parameters"),
+            ((chunks,), b"Empty => right,", b"", "non-exhaustive"),
+            ((chunks,), b"Empty => right,", b"Empty => right, Empty => right,", "unreachable"),
+            ((chunks,), b"Append<T>(chunk, Flatten<T>(rest)),", b"Flatten<T>(rest),", "equal"),
+            ((chunks, digest), b"requires state == Update(seed, history)", b"", "established"),
+            ((chunks, digest), b"== 128", b"== 127", "equal"),
+            ((indices,), b"Literal(x * y)", b"Literal(x + y)", "equal"),
+            ((indices,), b"Same(x, a) && Same(y, b)", b"Same(x, a)", "established"),
+            ((indices, conversion), b"Indices.Literal(1)", b"Indices.Literal(2)", "established"),
+            ((chunks, demands), b"requires Size(u) == Size(v)", b"", "established"),
+            ((chunks, demands), b"requires i < n", b"requires i <= n", "established"),
+            ((chunks, demands, indices, usage), b"Demands.Zeros(n)", b"Demands.Zeros(0)", "does not establish"),
+            ((chunks, maps, edits), b"Chunks.Link(change, rest)", b"Link(change, rest)", "unknown constructor"),
+            ((chunks, maps, edits), b" && Untouched(rest, hour)", b"", "established"),
+            ((chunks, maps, edits), b"change.Start <= hour", b"change.Start < hour", "does not establish"),
+        ):
+            changed = sources[-1].replace(old, new)
+            ensure(changed != sources[-1], f"missing mutation: {old!r}")
+            with raises(HoldFastError, msg=f"accepted {old!r} -> {new!r}") as failure:
+                check(*sources[:-1], changed)
+            error = failure.exception
+            ensure(error.kind in {"type", "name", "unsupported"} and error.line > 0 and reason in error.message,
+                   f"unexpected refusal for {old!r}: {error}")
+
+
+def cases() -> list[Case]:
+    return [
+        Case("reconstruct all four streaming history laws through the locked fold", _digest, lane="toolchain"),
+        Case("reconstruct graded index normalization and conversion", _conversion, lane="toolchain"),
+        Case("reconstruct twelve vector laws and index demand length over imported chains", _demands, lane="toolchain"),
+        Case("an arbitrary number of edits preserves size and unrelated entries", _edits, lane="toolchain"),
+        Case("reject invalid descent, constructors, proof steps and callers", _mutations, lane="toolchain"),
+    ]

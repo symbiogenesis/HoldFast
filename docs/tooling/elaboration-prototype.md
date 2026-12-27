@@ -448,6 +448,8 @@ yield located refusals.
   denotes an equality proposition.
 - Natural recursion on a smaller `Succ` binder lowers to Gallina
   `fix`. Definitions and functions can name the decreasing parameter.
+  Mathematical definitions and proofs also support [structural
+  induction](#structural-induction) on unindexed `inductive` declarations.
   Recursive calls must retain the generic arguments and fully apply the
   recursive definition. Represented packet calls must form an acyclic graph.
   [Proof replay](#commands-and-acceptance) · [Packet qualification](../language/first-release.md#first-slice-qualification)
@@ -677,6 +679,57 @@ uses that theorem to bound a clipped scan. Run the [package checks](#locked-math
 with `raster v1` or run `python3 tools/run.py test --only holdfast_induction --require-toolchain`
 in Linux or WSL to replay both packages and the
 [invalid variants](../../tools/tests/test_holdfast_induction.py).
+
+### Structural induction
+
+Use `decreases left` when every recursive call consumes a child of `left`.
+For example, [Append](../../examples/math-packages/chunks/v1/Chunks.hf)
+walks a chain of events. Matching `Link(x, xs)` makes `xs` a valid smaller
+argument. Passing `left`, reconstructing `Link(x, xs)` or passing a tail
+from another chain fails the decrease check. A theorem can change other
+arguments. The proof of `Resume` changes the accumulator to `step(state, x)`
+before it applies the induction hypothesis to `xs`.
+
+The [pattern checker](../../tools/toolchain/elaborate_patterns.py#match)
+keeps the motive and branch binders in the typed term. Each proof arm
+receives the premises specialized to its constructor. This lets the
+[edit client](#finite-maps) recover the remaining range exclusions for a
+recursive call. Recursive fields must be direct occurrences of the family
+with unchanged parameters. Nested patterns can expose deeper children.
+The declaration can omit `decreases` if all calls descend on one common
+parameter. Indexed families retain their [separate rules](#general-modal-domains-sums-and-type-grade-replay).
+
+Three locked examples replay existing Rocq statements.
+
+- [Math.Chunks](../../examples/math-packages/chunks/v1/Chunks.hf) proves
+  that a left fold can resume after any prefix. A second induction removes
+  chunk boundaries, including empty chunks. [Stream.Digest](../../examples/math-packages/digest/v1/Digest.hf)
+  uses both results to continue the rolling checksum from a saved history.
+  The [comparison](../../tools/tests/fixtures/chunk_history.v) relates chains of natural
+  numbers to lists of binary naturals and checks the [four streaming laws](../../tools/rocq/streaming_checksum.v).
+- [Math.Indices](../../examples/math-packages/indices/v1/Indices.hf) recurses
+  on both children of a sum or product. It proves that simplification
+  preserves evaluation and a successful structural comparison proves
+  equality. [Tensor.Conversion](../../examples/math-packages/conversion/v1/Conversion.hf)
+  uses those laws to compare dimension expressions. The [comparison](../../tools/tests/fixtures/index_conversion.v)
+  checks evaluation, normalization and the Boolean test against the
+  [graded core](../../tools/rocq/graded_core_closure.v#idx_norm_sound).
+- [Math.Demands](../../examples/math-packages/demands/v1/Demands.hf)
+  builds vectors on imported chains. Addition truncates at the shorter
+  vector, so its coordinate and width laws require equal widths.
+  [Tensor.Usage](../../examples/math-packages/usage/v1/Usage.hf) proves
+  that counting references in any index expression produces one entry per
+  tracked slot. The [comparison](../../tools/tests/fixtures/demand_vectors.v) checks
+  twelve [vector laws](../../tools/rocq/graded_core_closure.v#zero_vec_length)
+  and the [index demand length](../../tools/rocq/graded_core_closure.v#idx_demand_length).
+
+Run `python3 tools/run.py test --only holdfast_structural_induction --require-toolchain`
+in Linux or WSL. The [tests](../../tools/tests/test_holdfast_structural_induction.py)
+lock the packages, replay the generated units and comparisons in Rocq and
+audit their assumptions. Changing 31 to 30 and updating the checksum example
+still gives a valid history proof. It fails the comparison at the byte step.
+The projections connecting the different data representations use
+handwritten Rocq.
 
 ## Using universal premises
 
@@ -1204,6 +1257,14 @@ lookup results and domain size.
 The [two-kernel replay](map-replay.md) also checks the unchanged client
 against a provider with a shifted lookup and compares it with a handwritten
 Rocq client.
+
+[Roster.Edits](../../examples/math-packages/edits/v1/Edits.hf) applies
+any finite chain of half-open range updates in order. `KeepSize` preserves
+the domain. For any hour in the original domain, `Frame` uses
+`Maps.ReadOutside` at each step to show that `ReadAfter` returns the prior
+assignment if every range excludes that hour. An overlap example checks
+that the last assignment wins. The [structural induction replay](#structural-induction)
+checks the same source against both layouts in Rocq.
 
 ### Encoding a field
 

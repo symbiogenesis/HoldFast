@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+name = "edits"
+revision = "v1"
+edition = "math-2"
+target = "rocq-gallina"
+inputs = []
+
+[modules]
+"Roster.Edits" = "Edits.hf"
+
+[dependencies]
+chunks = "v1"
+finite-maps = "v1"

@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: Apache-2.0
+module Tensor.Conversion;
+
+import Math.Indices;
+
+/// Equal normal forms justify pointwise conversion at every environment.
+public theorem Convert(Indices.Index left, Indices.Index right, Fn(Nat) -> Nat env)
+    requires Indices.Normalize(left) == Indices.Normalize(right)
+    ensures Indices.Eval(env, left) == Indices.Eval(env, right)
+proof
+{
+    calc
+    {
+        Indices.Eval(env, left);
+        == Indices.Eval(env, Indices.Normalize(left)) by Indices.NormalizeSound(left, env);
+        == Indices.Eval(env, Indices.Normalize(right));
+        == Indices.Eval(env, right) by Indices.NormalizeSound(right, env);
+    }
+}
+
+/// A successful comparison of normal forms decides a sufficient conversion test.
+public theorem Check(Indices.Index left, Indices.Index right, Fn(Nat) -> Nat env)
+    requires Indices.Same(Indices.Normalize(left), Indices.Normalize(right))
+    ensures Indices.Eval(env, left) == Indices.Eval(env, right)
+proof
+{
+    assert Indices.Normalize(left) == Indices.Normalize(right) by Indices.SameSound(Indices.Normalize(left), Indices.Normalize(right));
+    assert Indices.Eval(env, left) == Indices.Eval(env, right) by Convert(left, right, env);
+}
+
+/// Reshaping a single row of width w preserves the element count.
+public theorem OneRow(Fn(Nat) -> Nat env, Nat widthId)
+    ensures Indices.Eval(env, Indices.Times(Indices.Plus(Indices.Literal(0), Indices.Literal(1)), Indices.Plus(Indices.Slot(widthId), Indices.Literal(0)))) == env(widthId)
+proof
+{
+    let row = Indices.Plus(Indices.Literal(0), Indices.Literal(1));
+    let width = Indices.Slot(widthId);
+    let cells = Indices.Times(row, Indices.Plus(width, Indices.Literal(0)));
+    assert Indices.Same(Indices.Normalize(cells), Indices.Normalize(width));
+    assert Indices.Eval(env, cells) == env(widthId) by Check(cells, width, env);
+}

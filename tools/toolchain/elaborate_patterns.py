@@ -180,6 +180,10 @@ class _PatternsMixin:
         if earlier.kind == "union":
             if self.union_ctors[cast("str", earlier.value)][1].ctor_const != self.union_ctors[cast("str", later.value)][1].ctor_const:
                 return False
+        elif earlier.kind == "inductive":
+            if (self.inductive_ctors[cast("str", earlier.value)][1].ctor_const
+                    != self.inductive_ctors[cast("str", later.value)][1].ctor_const):
+                return False
         elif earlier.kind == "record":
             if self.records[cast("str", earlier.value)].type_const != self.records[cast("str", later.value)].type_const:
                 return False
@@ -1615,11 +1619,12 @@ class _PatternsMixin:
             self._consume_call_updates(environment, value_node)
         if synthetic and expected_scrutinee_type == _BOOL:
             lint_branch(self, value_node, scrutinee.term, environment)
-        if (self.current_induction is not None and not expression_arms and expected is not None
+        if (not expression_arms and expected is not None
+                and (self.current_induction is not None or self._structural_family(scrutinee.type))
                 and scrutinee.term.kind == "var" and self._is_prop_type(expected)):
             # Revert dependent premises into the match motive. Every branch
             # then gets evidence specialized to its constructor, including
-            # the upper bound needed for recursive proof calls.
+            # recursive bounds and tests on an inductive argument.
             subject_id = cast("int", scrutinee.term.value)
             dependent: list[_Binding] = []
             independent: list[_Binding] = []
@@ -1744,7 +1749,8 @@ class _PatternsMixin:
                 )
                 and not (
                     scrutinee_head.kind == "const"
-                    and (scrutinee_head.value in self.records_by_type or scrutinee_head.value in self.unions_by_type)
+                    and (scrutinee_head.value in self.records_by_type or scrutinee_head.value in self.unions_by_type
+                         or scrutinee_head.value in self.inductives_by_type)
                 )):
             raise self.fail(
                 "type",
@@ -1822,6 +1828,7 @@ class _PatternsMixin:
                     pat.kind == ctor_kind
                     and (ctor_kind != "bool" or pat.value == bool_value)
                     and (ctor_kind != "union" or self.union_ctors[cast("str", pat.value)][1].ctor_const == ctor_name)
+                    and (ctor_kind != "inductive" or self.inductive_ctors[cast("str", pat.value)][1].ctor_const == ctor_name)
                 ):
                     extra = tuple((name, _Binding(ctor_term, col_type)) for name in pat.names)
                     specialized.append(_PatternRow(
@@ -2269,6 +2276,39 @@ class _PatternsMixin:
             type_name = col_head.value if col_head.kind == "const" and isinstance(col_head.value, str) else ""
             record = self.records_by_type.get(type_name)
             union_info = self.unions_by_type.get(type_name)
+            family = self.inductives_by_type.get(type_name)
+            if family is not None:
+                if family.index_arity or self.in_executable_function:
+                    raise self.fail("unsupported", "structural elimination requires an unindexed mathematical family", node)
+                branches: list[_Term] = []
+                for constructor in family.constructors:
+                    binders: list[_Term] = []
+                    children: list[tuple[_Term, _Term, _Term]] = []
+                    for field in constructor.fields:
+                        ft = self._instantiate_generic_type(family.generic_vars, col_type_args, field.type)
+                        for earlier, child in zip(constructor.fields, binders, strict=False):
+                            ft = self.substitute(ft, cast("int", earlier.var.value), child)
+                        variable = self.fresh(ft)
+                        children.append((variable, variable, ft))
+                        binders.append(variable)
+                        if field.type == constructor.result_type and col_scrutinee.kind == "var":
+                            parent = cast("int", col_scrutinee.value)
+                            for root, smaller in self.smaller_vars.items():
+                                if root == parent or parent in smaller:
+                                    smaller.add(cast("int", variable.value))
+                    constructed = _apps(_constant(constructor.ctor_const), *col_type_args, *binders)
+                    arm_body = compile_matrix(
+                        subst_cols(columns[:index], col_var_id, constructed)
+                        + children
+                        + subst_cols(columns[index + 1:], col_var_id, constructed),
+                        specialize_rows(active_rows, index, "inductive", constructed, col_var_id, col_type,
+                                        len(binders), ctor_name=constructor.ctor_const),
+                        self.substitute(pattern_term, col_var_id, constructed),
+                        branch_facts,
+                    )
+                    branches.append(self.wrap("lam", binders, arm_body))
+                motive = _term("lam", col_type, column_result_type(), value=col_var_id)
+                return _term("inductive_match", motive, col_scrutinee, *branches, value=type_name)
 
             def constructor_body(
                 ctor: _RecordInfo | _UnionCtor, fields: list[_Binding],

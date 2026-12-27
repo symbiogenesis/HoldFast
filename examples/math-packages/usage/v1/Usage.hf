@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: Apache-2.0
+module Tensor.Usage;
+
+import Math.Chunks;
+
+import Math.Demands;
+
+import Math.Indices;
+
+/// Count the references to each of the first n slots.
+public definition Chunks.Chain<Nat> Count(Nat n, Indices.Index term)
+    decreases term
+=> match (term)
+{
+    Indices.Slot(i) => Demands.Basis(n, i), Indices.Literal(_) => Demands.Zeros(n), Indices.Plus(x, y) => Demands.Sum(Count(n, x), Count(n, y)), Indices.Times(x, y) => Demands.Sum(Count(n, x), Count(n, y)),
+};
+
+/// Reference counting produces exactly n entries.
+public theorem CountSize(Nat n, Indices.Index term)
+    decreases term
+    ensures Demands.Size(Count(n, term)) == n
+proof
+{
+    match (term)
+    {
+        Indices.Slot(i) => assert Demands.Size(Demands.Basis(n, i)) == n by Demands.BasisSize(n, i);
+        Indices.Literal(_) => assert Demands.Size(Demands.Zeros(n)) == n by Demands.ZerosSize(n);
+        Indices.Plus(x, y) =>
+        {
+            assert Demands.Size(Count(n, x)) == n by CountSize(n, x);
+            assert Demands.Size(Count(n, y)) == n by CountSize(n, y);
+            assert Demands.Size(Demands.Sum(Count(n, x), Count(n, y))) == Demands.Size(Count(n, x)) by Demands.SumSize(Count(n, x), Count(n, y));
+        }
+        Indices.Times(x, y) =>
+        {
+            assert Demands.Size(Count(n, x)) == n by CountSize(n, x);
+            assert Demands.Size(Count(n, y)) == n by CountSize(n, y);
+            assert Demands.Size(Demands.Sum(Count(n, x), Count(n, y))) == Demands.Size(Count(n, x)) by Demands.SumSize(Count(n, x), Count(n, y));
+        }
+    }
+}
