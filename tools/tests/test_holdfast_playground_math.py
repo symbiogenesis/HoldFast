@@ -1191,7 +1191,10 @@ for (const [source, expected] of [
     ["Counterexample Test(0)", "Id(n: n) != 0 is false", "3 % n has operands 3 and 0"]],
 ]) {
   const result = await mod.browserApi("/api/compile", { source });
-  if (result.ok || result.error.kind !== "type" || !expected.every(text => result.error.message.includes(text))) {
+  const replay = result.error?.counterexample;
+  if (result.ok || result.error.kind !== "type" || !expected.every(text => result.error.message.includes(text)) ||
+      replay?.expression !== expected[0].slice("Counterexample ".length) ||
+      replay.valueType !== (source.includes("public bool Test") ? "bool" : "Nat") || result.consoleFunctions) {
     throw new Error(`Missing replayed operands: ${JSON.stringify(result)}`);
   }
 }
@@ -1202,12 +1205,25 @@ for (const source of [
   "module C; public Nat Test(Nat a, Nat b, Nat c, Nat d, Nat e, Nat f, Nat g, Nat h, Nat i) => 4 / a;",
 ]) {
   const result = await mod.browserApi("/api/compile", { source });
-  if (result.ok || !result.error.message.includes("nonzero divisor") || result.error.message.includes("Counterexample")) {
+  if (result.ok || !result.error.message.includes("nonzero divisor") || result.error.message.includes("Counterexample")
+      || result.error.counterexample) {
     throw new Error(`An unreachable, different or over-budget operation produced evidence: ${JSON.stringify(result)}`);
   }
 }
 const repairedDivision = await mod.browserApi("/api/compile", { source: mod.EXAMPLES.division.source });
 if (!repairedDivision.ok || repairedDivision.error) throw new Error("A repaired guard retained a counterexample");
+const scalarControls = await mod.browserApi("/api/compile", { source: `module Inputs;
+private Nat Hidden(Nat x) => x;
+public Nat Open(Nat x);
+public Nat Value => 0;
+public definition T Identity<T>(T x) => x;
+public bool Check(const Nat limit, Nat value, bool ready) => ready && value < limit;` });
+if (!scalarControls.ok || scalarControls.consoleFunctions.length !== 1 ||
+    scalarControls.consoleFunctions[0].name !== "Check" || scalarControls.consoleFunctions[0].result !== "bool" ||
+    scalarControls.consoleFunctions[0].parameterNames.join(",") !== "limit,value,ready" ||
+    scalarControls.consoleFunctions[0].parameterTypes.join(",") !== "Nat,Nat,bool") {
+  throw new Error(`Wrong Console signature selection: ${JSON.stringify(scalarControls)}`);
+}
 const staticGuardSource = [
   "module StaticGuard;",
   "public Nat Read(Nat size) => size;",
@@ -1492,15 +1508,19 @@ for (let i = 0; i < compactCodes.length; i += 1) {
   }
 }
 
-async function expectConsoleValue(expression, expected) {
-  elementsById.get("expression").value = expression;
-  elementsById.get("value-type").value = "Nat";
+async function expectCurrentValue(expected) {
   await elementsById.get("evaluate-form").dispatchEvent("submit");
   const card = elementsById.get("console-result").children[0];
   const texts = card.children.map((child) => child.textContent);
   if (!texts.includes(expected)) {
-    throw new Error(`UI evaluate failed for ${expression}: ${JSON.stringify(texts)}`);
+    throw new Error(`UI evaluate failed for ${elementsById.get("expression").value}: ${JSON.stringify(texts)}`);
   }
+}
+
+async function expectConsoleValue(expression, expected) {
+  elementsById.get("expression").value = expression;
+  elementsById.get("value-type").value = "Nat";
+  await expectCurrentValue(expected);
 }
 
 if (elementsById.get("examples").value !== "vectors" || mockModel.getValue() !== mod.EXAMPLES.vectors.source ||
@@ -1557,18 +1577,118 @@ if (elementsById.get("binding-preview").textContent !== "No current preview.") {
   throw new Error("Reconnecting retained an authoring preview from the previous connection");
 }
 
+const expressionInput = elementsById.get("expression");
+const resultType = elementsById.get("value-type");
+const functions = elementsById.get("console-function");
+const controls = elementsById.get("console-controls");
+const args = elementsById.get("console-arguments");
+const control = name => args.children.map(field => field.children[0].children[1])
+  .find(input => input.dataset.parameter === name);
+const slider = name => args.children.map(field => field.children[1])
+  .find(input => input?.getAttribute("aria-label") === `Adjust ${name}`);
+async function loadInputs(example) {
+  elementsById.get("examples").value = example;
+  await elementsById.get("examples").dispatchEvent("change");
+  await elementsById.get("compile-button").dispatchEvent("click");
+}
+await loadInputs("logic");
+const paused = control("paused");
+if (controls.hidden || functions.value !== "CanProceed" || paused.type !== "checkbox" || paused.checked) {
+  throw new Error("Named Boolean argument was not initialized from the example");
+}
+paused.checked = true;
+await paused.dispatchEvent("input");
+if (expressionInput.value !== "CanProceed(value: 8, paused: true)") throw new Error("Boolean input lost labels");
+await expectCurrentValue("false");
+await loadInputs("frames");
+if (functions.children.some(option => option.value === "Size") || !slider("payload")) {
+  throw new Error("Frame controls failed to distinguish the scalar call from the tuple");
+}
+slider("payload").value = "255";
+await slider("payload").dispatchEvent("input");
+await expectCurrentValue("false");
+await loadInputs("division");
+const count = control("count");
+if (count.value !== "17" || control("size").value !== "5" || slider("count").type !== "range") {
+  throw new Error("Division range did not bind the initial call");
+}
+const pendingValue = form.dispatchEvent("submit");
+slider("count").value = "20";
+await slider("count").dispatchEvent("input");
+await pendingValue;
+if (expressionInput.value !== "Groups(count: 20, size: 5)" || count.value !== "20" ||
+    elementsById.get("console-result").children[0].className !== "empty-console") {
+  throw new Error("Moving the slider retained the previous call or its pending result");
+}
+await expectCurrentValue("4");
+count.value = "9007199254740997";
+await count.dispatchEvent("input");
+if (!slider("count").hidden) throw new Error("A clamped slider misrepresented a large argument");
+await expectCurrentValue("1801439850948199");
+for (const bad of ["", "12 + 1", "-1", "9".repeat(257)]) {
+  count.value = bad;
+  await count.dispatchEvent("input");
+  if (expressionInput.value || elementsById.get("console-result").children[0].className !== "empty-console") {
+    throw new Error("Invalid natural argument left a runnable expression or stale result");
+  }
+}
+count.value = "17";
+await count.dispatchEvent("input");
+if (slider("count").hidden || slider("count").value !== "17") throw new Error("The slider failed to resynchronize");
+functions.value = "Leftover";
+await functions.dispatchEvent("change");
+count.value = "33";
+await count.dispatchEvent("input");
+if (expressionInput.value !== "Leftover(17, 5)") throw new Error("Function selection lost shared arguments");
+await expectCurrentValue("2");
+functions.value = "HasFullGroup";
+await functions.dispatchEvent("change");
+if (resultType.value !== "bool") throw new Error("Function selection lost result type");
+await expectCurrentValue("true");
+for (const text of ["Groups(size: 2, count: 3)", "Groups(4, false)", "Groups(2)", "Groups(3, 4) + 2", "Groups("]) {
+  expressionInput.value = text;
+  await expressionInput.dispatchEvent("input");
+  if (args.children.length || functions.value || expressionInput.value !== text) {
+    throw new Error(`Console controls rewrote a free-form expression: ${text}`);
+  }
+}
+expressionInput.value = "Groups( 1_0, size: 4, )";
+await expressionInput.dispatchEvent("input");
+control("size").value = "2";
+await control("size").dispatchEvent("input");
+if (expressionInput.value !== "Groups( 1_0, size: 2, )") throw new Error("Control changed other tokens");
+await expectCurrentValue("5");
+mockModel.setValue(mod.EXAMPLES.division.source + "\n");
+if (!controls.hidden || args.children.length) throw new Error("An edit retained old argument controls");
+await elementsById.get("compile-button").dispatchEvent("click");
+if (slider("count") || control("size").value !== "2") throw new Error("Example ranges leaked into edited source");
 mockModel.setValue(badDivision);
 await elementsById.get("compile-button").dispatchEvent("click");
 if (markers.length !== 1 || !markers[0].message.includes("Counterexample Groups(1, 0)") ||
     !markers[0].message.includes("size != 0 is false") || elementsById.get("problems-panel").hidden) {
   throw new Error("A replayed counterexample did not reach the Problems panel");
 }
+const diagnostics = elementsById.get("diagnostics");
+const replay = diagnostics.children.find(button => button.textContent === "Try this input");
+if (!replay || !controls.hidden) throw new Error("Expected a replay action and no controls after refusal");
+resultType.value = "bool";
+await replay.dispatchEvent("click");
+if (elementsById.get("console-panel").hidden || expressionInput.value !== "Groups(1, 0)" || resultType.value !== "Nat"
+    || elementsById.get("console-result").children[0].className !== "empty-console") {
+  throw new Error("The replay must fill the typed call without evaluating rejected source");
+}
 mockModel.setValue(mod.EXAMPLES.division.source);
-if (markers.length) throw new Error("An edit retained the counterexample from a stale buffer");
+if (markers.length || diagnostics.contains(replay)) throw new Error("An edit retained a stale counterexample");
 await elementsById.get("compile-button").dispatchEvent("click");
 if (markers.length || elementsById.get("download-output").disabled) {
   throw new Error("The guard repair did not restore normal compilation");
 }
+if (expressionInput.value !== "Groups(1, 0)" || control("size").value !== "0") throw new Error("Repair lost the call");
+await expectCurrentValue("0");
+await loadInputs("squares");
+await expectConsoleValue(indexedSquare, "49");
+await replay.dispatchEvent("click");
+if (expressionInput.value !== indexedSquare) throw new Error("A stale replay replaced an expression");
 const invalid = "module Invalid; public Nat Wrong() => true;";
 const refusal = await mod.browserApi("/api/compile", { source: invalid });
 mockModel.setValue(invalid);
@@ -1675,7 +1795,7 @@ history.replaceState = (_state, _unused, url) => { cleanedLaunchUrl = url; };
 mod.initPlaygroundUi(async () => window.monaco);
 await new Promise((resolve) => setTimeout(resolve, 80));
 if (mockModel.getValue() !== mod.EXAMPLES.squares.source || elementsById.get("examples").value !== "squares" ||
-    cleanedLaunchUrl !== "/HoldFast/?example=constructor") {
+    cleanedLaunchUrl !== "/HoldFast/?example=constructor" || !controls.hidden) {
   throw new Error("An unknown example must fall back to Squares and preserve the query when clearing the token");
 }
 const compileButton = elementsById.get("compile-button");

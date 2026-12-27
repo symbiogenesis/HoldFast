@@ -39,6 +39,27 @@ The console reduces an expression at compile time using the current editor
 contents. Save those contents with the source download in **Tools** before
 closing the page or replacing your work with a different example.
 
+### Adjust a call
+
+In Browser mode, open the [division example](../index.html?example=division#playground).
+After the source check, **Function** shows `Groups`. Set `count` to `20` and
+leave `size` at `5`. Select **Run** to see `4`. Switch to `Leftover` and run
+again to see `0`. The picker keeps arguments whose names and types match.
+It starts other arguments at `0` or `false`.
+
+The picker uses public functions and definitions with bodies, no generic
+parameters, `Nat` or `bool` results and ordinary or `const` parameters of those
+types. In a [browser preview](#dependent-mathematics-increment), these are
+the declared types. Proof obligations remain unchecked. Direct calls using
+decimal and Boolean literals show editable fields, including a checkbox for
+each Boolean. You can still type a more complex expression in **Expression**.
+
+Some [examples](../app.mjs) also supply sliders. To go beyond a slider's
+range, type the exact decimal value in its number field. The ranges apply
+only to the unedited example. They impose no bounds on the program.
+Editing an argument updates the expression and clears the previous result.
+**Run** uses the same evaluator and limits as a typed expression.
+
 <a id="language-guides-and-discovery"></a>
 
 ## Documentation and discovery
@@ -163,6 +184,12 @@ shows which test passed before the zero divisor. The browser tries at
 most 128 assignments to up to eight parameters, sharing 4,096 evaluation
 steps across trials. It shows up to eight active guards. When search
 finds no example the original compiler refusal still applies.
+
+When **Problems** shows a failing call, **Try this input** copies the call and
+its declared result type into **Console** without running it. Repair the source
+and select **Run** to evaluate the saved expression. Editing the source clears
+the diagnostic and its action immediately. The input stays in the Console
+as editable text. A successful evaluation checks that one call.
 
 The local Problems panel shows goal position, status, expected type and context.
 After a clause failure, the local compiler can show
@@ -321,6 +348,8 @@ sufficient and exhausted search budgets, a changed premise, and an explicit
 repair under the same limit. Rocq independently replays the emitted assertions.
 The browser control checks historical facts across a guard edit, and clears the
 comparison after a dependency change or an edit outside that guard.
+It exercises signature selection, named arguments, exact numbers beyond the
+slider range, stale replies and a failing call through guard repair and rerun.
 The controls require every built-in example to pass the browser and
 native mathematical lints, as well as the pure authoring lints where the pure
 compiler supports the example. Browser interaction and independent editor
