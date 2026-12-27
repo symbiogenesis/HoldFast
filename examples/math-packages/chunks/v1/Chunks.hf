@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: Apache-2.0
+module Math.Chunks;
+
+/// Ordered events with a finite spine.
+public inductive Chain<T>
+{
+    Empty;
+    Link(T head, Chain<T> tail);
+}
+
+/// Join two chains in order.
+public definition Chain<T> Append<T>(Chain<T> left, Chain<T> right)
+    decreases left
+=> match (left)
+{
+    Empty => right, Link(x, xs) => Link<T>(x, Append<T>(xs, right)),
+};
+
+/// Consume the chain from the head, threading the updated state.
+public definition S Fold<S, T>(Fn(S, T) -> S step, S state, Chain<T> events)
+    decreases events
+=> match (events)
+{
+    Empty => state, Link(x, xs) => Fold<S, T>(step, step(state, x), xs),
+};
+
+/// Remove only the chunk boundaries.
+public definition Chain<T> Flatten<T>(Chain<Chain<T>> chunks)
+    decreases chunks
+=> match (chunks)
+{
+    Empty => Empty<T>(), Link(chunk, rest) => Append<T>(chunk, Flatten<T>(rest)),
+};
+
+/// Resume a fold after any prefix.
+public theorem Resume<S, T>(Fn(S, T) -> S step, S state, Chain<T> left, Chain<T> right)
+    decreases left
+    ensures Fold<S, T>(step, state, Append<T>(left, right)) == Fold<S, T>(step, Fold<S, T>(step, state, left), right)
+proof
+{
+    match (left)
+    {
+        Empty => assert Fold<S, T>(step, state, right) == Fold<S, T>(step, state, right);
+        Link(x, xs) => assert Fold<S, T>(step, step(state, x), Append<T>(xs, right)) == Fold<S, T>(step, Fold<S, T>(step, step(state, x), xs), right) by Resume<S, T>(step, step(state, x), xs, right);
+    }
+}
+
+/// Replaying chunks in order gives the same result as a single pass.
+public theorem Partition<S, T>(Fn(S, T) -> S step, S state, Chain<Chain<T>> chunks)
+    decreases chunks
+    ensures Fold<S, Chain<T>>((s, chunk) => Fold<S, T>(step, s, chunk), state, chunks) == Fold<S, T>(step, state, Flatten<T>(chunks))
+proof
+{
+    match (chunks)
+    {
+        Empty => assert state == state;
+        Link(chunk, rest) =>
+        {
+            calc
+            {
+                Fold<S, Chain<T>>((s, part) => Fold<S, T>(step, s, part), Fold<S, T>(step, state, chunk), rest);
+                == Fold<S, T>(step, Fold<S, T>(step, state, chunk), Flatten<T>(rest)) by Partition<S, T>(step, Fold<S, T>(step, state, chunk), rest);
+                == Fold<S, T>(step, state, Append<T>(chunk, Flatten<T>(rest))) by Resume<S, T>(step, state, chunk, Flatten<T>(rest));
+            }
+        }
+    }
+}
