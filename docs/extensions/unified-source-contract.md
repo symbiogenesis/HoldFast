@@ -252,17 +252,50 @@ The [generation proof](../../tools/rocq/native_service.v#generation_execution)
 checks every result and ring field of `InitGeneration` against the queue
 model for consumed counters below 256.
 
-The [complete service cases](../../tools/rocq/native_service.v#service_round_trip)
-execute at depth 160. They follow submission through publication and
-retrieval through clearing, including the wire counter wrap at slot 63.
-They check the signal, both counters, request ID, length and selected
-bytes. Changing the original input after submission preserves the
-retrieved prefix. A duplicate ID across wrap, stale generation, full
-ring, live reader, insufficient capacity and empty ring each preserve
-all memory and the caller's outputs. [Mutation controls](../../tools/tests/test_holdfast_native_service.py)
-change the loop start, signal and returned ID. General agreement of
-both entry points with the queue laws and the mapping to machine
-resources remain open.
+The [submission](../../tools/rocq/native_service_guards.v#can_submit) and
+[retrieval](../../tools/rocq/native_service_guards.v#can_take) guards run
+at depth 128. The former calls the live ID scan. The latter checks the
+head's state and length before testing capacity. The full frames check
+permissions, sizes and all three pairs of spans for overlap. On
+[submission refusal](../../tools/rocq/native_service_guards.v#submit_refused)
+or [retrieval refusal](../../tools/rocq/native_service_guards.v#take_refused)
+they return false at depth 160, preserving memory, ring fields and caller
+outputs. A live reader prevents reclamation even when the length fits.
+
+Successful execution uses depth 160 plus the payload length. The
+[copy proof](../../tools/rocq/native_service_copy.v#transfer) covers every
+length from zero through 4096, preserving bytes outside the destination
+prefix. [Submit](../../tools/rocq/native_service_execution.v#submit_success)
+marks the slot Writing, stages the bytes, publishes the three little-endian
+words and Accepted with zero readers, advances the producer modulo 256
+and clears the signal. [Take](../../tools/rocq/native_service_execution.v#take_success)
+copies the prefix out, clears the three words, state and reader count,
+advances the consumer modulo 256 and returns the length and request ID.
+Both proofs specify the entire resulting memory, including the two
+untouched bytes in each 16-byte record. Caller slots and loan flags
+survive every exit.
+
+The [queue comparison](../../tools/rocq/native_service_queue.v) checks
+each call against the [logical steps](../../tools/rocq/copy_service_laws.v#submit_step)
+on a well-formed ring with represented metadata, disjoint buffers and
+adequate storage. Submission requires matching live IDs and a producer
+slot that decodes as Free when space remains. Retrieval requires an
+Accepted head with no readers and matching length, request ID and staged
+bytes when the queue is nonempty. Rocq compares the Boolean, generation,
+counters and caller outputs. It checks the submitted prefix in the
+staging area and all destination bytes after retrieval, including the
+unchanged suffix. The [round trip](../../tools/rocq/native_service_queue.v#staged_round_trip)
+starts at slot zero with both counters zero and a free slot. It covers
+every 32-bit request ID and write extent length from zero through 4096.
+It reconstructs the metadata for retrieval from the bytes written by
+submission. The caller can overwrite the entire 4096-byte source between
+calls. Retrieval still returns the original prefix and preserves both
+the replacement bytes and the destination suffix. The
+[controls](../../tools/tests/test_holdfast_native_service.py)
+change the scan start, signal, returned ID, operation limit, maximum
+payload, copy loop bound and each counter's wrap mask independently.
+Maintaining the queue representation across arbitrary sequences of
+calls, the projection and the machine interpretation require separate proofs.
 
 ### Stage 0 staged payloads
 
@@ -290,7 +323,7 @@ the count, borrow mode, argument order, source slice and staging offset.
 This round trip runs the transfers consecutively with the same offset
 and count. It assumes the Python projection. The
 [service replay](#stage-0-service-control-flow) checks the surrounding
-guards, live ID scan, metadata and ring updates on selected paths.
+guards, live ID scan, metadata and ring updates for arbitrary represented inputs.
 
 ### Stage 0 optimizer replay
 

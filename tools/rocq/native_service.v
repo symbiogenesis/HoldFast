@@ -58,11 +58,11 @@ Ltac step :=
        service_calls with_slots st_regs st_slots st_loans st_mem
        upd_reg Nat.eqb span cap_addr cap_tag cap_perm_read cap_base cap_length andb].
 
-Lemma read_exec st b len wr off rows :
-  st_regs st 3 = span b len wr -> st_regs st 10 = VInt off ->
-  1024 <= len -> (off <= 1008)%N -> represents st b rows ->
-  eval_stage0 20 service_calls (IRCall 9 [3;10] 13) st =
-    Some (ResOk (reg st 13 (C.scan_read_u32 rows off))).
+Lemma read_exec st b len wr off rows src dst :
+  st_regs st 3 = span b len wr -> st_regs st src = VInt off ->
+  1024 <= len -> (off <= 1020)%N -> represents st b rows ->
+  eval_stage0 20 service_calls (IRCall 9 [3;src] dst) st =
+    Some (ResOk (reg st dst (C.scan_read_u32 rows off))).
 Proof.
   intros B H size fits bytes. unfold service_calls, service_ReadU32. step. rewrite B, H. step.
   rewrite (readable b len _ size) by lia. step.
@@ -132,7 +132,7 @@ Proof.
   all: cbn [bool_to_N N.eqb negb].
   3: reflexivity.
   all: erewrite seq_exec; [|eapply eval_stage0_fuel_mono;
-          [|eapply (read_exec _ b len wr off rows); [exact B|reflexivity|exact size|exact bound|exact bytes]]; lia].
+          [|eapply (read_exec _ b len wr off rows); [exact B|reflexivity|exact size|lia|exact bytes]]; lia].
   all: erewrite seq_exec; [shelve|].
   all: erewrite branch_exec; [|clean; rewrite D; reflexivity].
   all: clean; rewrite hit; reflexivity.
@@ -212,14 +212,15 @@ Definition scan st :=
 
 Definition returned st found := Some (VInt (bool_to_N found), st_mem st, st_slots st, st_loans st).
 
-Theorem scan_execution st b len wr produced consumed request rows :
+Lemma scan_state st b len wr produced consumed request rows :
+  st_regs st 1 = VInt produced -> st_regs st 2 = VInt consumed ->
+  st_regs st 3 = span b len wr -> st_regs st 4 = VInt request ->
   1024 <= len -> represents st b rows ->
-  scan (entry st b len wr produced consumed request) =
-    returned st (C.represented_live_id_scan produced consumed rows request).
+  scan st = returned st (C.represented_live_id_scan produced consumed rows request).
 Proof.
-  intros size bytes. unfold scan, service_HasLiveRequestId, C.represented_live_id_scan.
+  intros P Q M R size bytes. unfold scan, service_HasLiveRequestId, C.represented_live_id_scan.
   rewrite enter_frame.
-  erewrite seq_exec; [|eapply eval_stage0_fuel_mono; [|apply occupancy_exec; reflexivity]; lia].
+  erewrite seq_exec; [|eapply eval_stage0_fuel_mono; [|apply occupancy_exec; [exact P|exact Q]]; lia].
   erewrite branch_exec; [|reflexivity]. clean.
   set (occ := C.scan_occupancy produced consumed). unfold C.CAPACITY.
   destruct (64 <? occ)%N eqn:large.
@@ -229,11 +230,21 @@ Proof.
     | |- context [eval_stage0 _ _ (IRSeq _ _) ?s] =>
       apply N.ltb_ge in large;
       destruct (scan_loop b len wr consumed request occ rows 64 (N.to_nat occ) 0 false s
-                  ltac:(lia) ltac:(lia) size bytes ltac:(repeat split))
+                  ltac:(lia) ltac:(lia) size bytes ltac:(unfold ready; clean; repeat split; assumption))
        as [final [ran [res [mem [slots loans]]]]];
       erewrite seq_exec; [|exact ran]
     end.
     step. rewrite res. step. rewrite mem, loans. reflexivity.
+Qed.
+
+Theorem scan_execution st b len wr produced consumed request rows :
+  1024 <= len -> represents st b rows ->
+  scan (entry st b len wr produced consumed request) =
+    returned st (C.represented_live_id_scan produced consumed rows request).
+Proof.
+  intros size bytes.
+  exact (scan_state (entry st b len wr produced consumed request) b len wr produced consumed request
+                    rows eq_refl eq_refl eq_refl eq_refl size bytes).
 Qed.
 
 Theorem scan_membership st b len wr r request rows :

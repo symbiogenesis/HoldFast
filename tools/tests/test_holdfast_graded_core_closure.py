@@ -65,8 +65,13 @@ def _static_audit_and_carrier_digest() -> None:
            f"unexpected packet dependencies: {tree_audit['emitted_packet_importers']!r}")
     ensure(tree_audit["emitted_payload_importers"] == ["tools/rocq/native_payload.v"],
            f"unexpected payload dependencies: {tree_audit['emitted_payload_importers']!r}")
-    ensure(tree_audit["emitted_service_importers"] == ["tools/rocq/native_service.v"],
-           f"unexpected service dependencies: {tree_audit['emitted_service_importers']!r}")
+    ensure(tree_audit["emitted_service_importers"] == [
+        "tools/rocq/native_service.v",
+        "tools/rocq/native_service_copy.v",
+        "tools/rocq/native_service_execution.v",
+        "tools/rocq/native_service_guards.v",
+        "tools/rocq/native_service_queue.v",
+    ], f"unexpected service dependencies: {tree_audit['emitted_service_importers']!r}")
     for probe in ("packet_probe", "slots_probe"):
         ensure(tree_audit[f"{probe}_importers"] == ["tools/rocq/native_stage0_opt_clients.v"],
                f"unexpected {probe} dependencies")

@@ -34,10 +34,19 @@ _SERVICE = {
 }
 _FUNCTIONS = (*_SCALARS, *_SERVICE)
 _FIELDS = {"ring.Generation": 0, "ring.Produced": 1, "ring.Consumed": 2}
-THEOREMS = (
-    "scan_execution", "scan_membership", "scan_wrapped", "service_round_trip", "service_refusals",
-    "generation_execution", "generation_exits", "service_counter_wrap",
-)
+_PROOFS = {
+    "native_service": ("NativeService", (
+        "scan_execution", "scan_membership", "scan_wrapped", "service_round_trip", "service_refusals",
+        "generation_execution", "generation_exits", "service_counter_wrap",
+    )),
+    "native_service_guards": ("NativeGuards", (
+        "can_take", "can_submit", "submission_law", "retrieval_law", "submit_refused", "take_refused",
+    )),
+    "native_service_copy": ("ServiceCopy", ("transfer",)),
+    "native_service_execution": ("ServiceExecution", ("take_success", "submit_success")),
+    "native_service_queue": ("ServiceQueue", ("submit_queue", "take_queue", "staged_round_trip")),
+}
+THEOREMS = tuple(name for _, names in _PROOFS.values() for name in names)
 
 
 def _require(ok: bool, reason: str) -> None:
@@ -300,15 +309,15 @@ def verify_projection(root: Path, projection: bytes) -> list[str]:
         ("native_stage0_ir.v", native_stage0_ir.NATIVE_STAGE0_IR_V.read_bytes()),
         ("copy_service_laws.v", (root / "tools/rocq/copy_service_laws.v").read_bytes()),
         ("emitted_service.v", projection),
-        ("native_service.v", (root / "tools/rocq/native_service.v").read_bytes()),
+        *((f"{unit}.v", (root / f"tools/rocq/{unit}.v").read_bytes()) for unit in _PROOFS),
     ]
     for name, data in units:
         solver_ledger.check_kernel_profile(data.decode())
         if solver_ledger.ledger(data.decode()):
             raise ValueError(f"{name} introduces solver assumptions")
     axioms, _, _ = rocq_cache.verify_gallina_units(
-        units, audit_imports=("native_service",),
-        theorem_refs=[f"NativeService.{name}" for name in THEOREMS],
+        units, audit_imports=tuple(_PROOFS),
+        theorem_refs=[f"{module}.{name}" for module, names in _PROOFS.values() for name in names],
         module_name="NativeService", prefix="holdfast-native-service-",
     )
     if axioms:
