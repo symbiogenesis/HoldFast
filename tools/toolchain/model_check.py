@@ -37,6 +37,8 @@ MAX_STATES = 1_000_000
 MAX_STATE_BITS = 256
 MAX_WORK = 20_000_000
 MAX_TRACE_BYTES = 4 * 1024 * 1024
+MAX_PROGRESS_EDGES = 100_000
+MAX_FAIR_ACTIONS = 16
 MAX_RUNS = 10_000
 MAX_OBSERVATIONS = 100_000
 MAX_OBSERVER_BYTES = 64 * 1024 * 1024
@@ -350,6 +352,41 @@ class _Compiler:
 
 type _Edge = tuple[int, _Action]
 type _History = dict[int, _Edge | None]
+type _Graph = dict[int, tuple[tuple[str, int], ...]]
+
+
+@dataclass(frozen=True)
+class Progress:
+    """Check a response between two field equalities with explicit scheduling assumptions."""
+
+    trigger: str
+    goal: str
+    weak_fair: tuple[str, ...] = ()
+    strong_fair: tuple[str, ...] = ()
+
+    def bind(self, model: _Model) -> tuple[Callable[[int], bool], Callable[[int], bool]]:
+        names = self.weak_fair + self.strong_fair
+        if len(names) > MAX_FAIR_ACTIONS or len(names) != len(set(names)):
+            raise ValueError(f"select at most {MAX_FAIR_ACTIONS} fair transitions, each once")
+        unknown = set(names) - {action.name for action in model.actions}
+        if unknown:
+            raise ValueError(f"unknown fair transitions: {sorted(unknown)}")
+
+        def predicate(test: str) -> Callable[[int], bool]:
+            name, _, literal = test.partition("=")
+            field = model.fields.get(name)
+            if field is None:
+                raise ValueError(f"unknown progress field '{name}'")
+            if field.type_name == "bool" and literal in ("true", "false"):
+                value = int(literal == "true")
+            elif (field.type_name == "u8" and len(literal) <= 3 and literal.isascii()
+                  and literal.isdecimal() and int(literal) <= 255):
+                value = int(literal)
+            else:
+                raise ValueError(f"expected {name}=VALUE with a {field.type_name} value")
+            return lambda state: field.read(state) == value
+
+        return predicate(self.trigger), predicate(self.goal)
 
 
 def _path(
@@ -410,13 +447,17 @@ def _counterexample(
 
 
 def check(source: bytes, tree: Json, machine: str, *, max_states: int = DEFAULT_MAX_STATES,
-          observer: _Observer | None = None) -> dict[str, Json]:
-    """Explore the machine, then optionally reset and observe every reachable edge."""
+          observer: _Observer | None = None, progress: Progress | None = None) -> dict[str, Json]:
+    """Explore the machine before any optional observation or progress analysis."""
     if type(max_states) is not int or not 1 <= max_states <= MAX_STATES:
         raise ValueError(f"max_states must be between 1 and {MAX_STATES}")
     digest = hashlib.sha256(source).hexdigest()
     compiler = _Compiler(source)
     model = compiler.compile(compiler.declaration(tree, digest, machine))
+    if progress is not None and observer is not None:
+        raise ValueError("select either observation or progress checking")
+    predicates = progress.bind(model) if progress is not None else None
+    edges: _Graph = {}
     history: _History = {model.initial: None}
     queue = deque([model.initial])
     enabled: set[str] = set()
@@ -473,6 +514,7 @@ def check(source: bytes, tree: Json, machine: str, *, max_states: int = DEFAULT_
         return result
     action_work = [(action, action.guard.work + sum(value.work for _, value in action.writes))
                    for action in model.actions]
+    outgoing: list[tuple[str, int]] = []
     while queue:
         state = queue.popleft()
         for action, cost in action_work:
@@ -484,6 +526,10 @@ def check(source: bytes, tree: Json, machine: str, *, max_states: int = DEFAULT_
                 continue
             enabled.add(action.name)
             transitions += 1
+            if progress is not None:
+                if transitions > MAX_PROGRESS_EDGES:
+                    return report("incomplete", reason="progress-edge-limit")
+                outgoing.append((action.name, successor))
             if model.always and (result := inspect_step(state, (successor, action))) is not None:
                 return result
             if successor in history:
@@ -494,6 +540,9 @@ def check(source: bytes, tree: Json, machine: str, *, max_states: int = DEFAULT_
             if (result := inspect(successor)) is not None:
                 return result
             queue.append(successor)
+        if progress is not None:
+            edges[state] = tuple(outgoing)
+            outgoing.clear()
     unreachable: list[Json] = []
     for action in model.actions:
         if action.name not in enabled:
@@ -503,6 +552,8 @@ def check(source: bytes, tree: Json, machine: str, *, max_states: int = DEFAULT_
         return {**report("unreachable-transitions"), "unreachable_transitions": unreachable}
     if observer is not None:
         return _observe_edges(source, tree, machine, model, history, transitions, observer, report("safe"))
+    if progress is not None and predicates is not None:
+        return _check_progress(source, tree, machine, model, edges, report("safe"), progress, *predicates)
     return report("safe")
 
 
@@ -560,6 +611,90 @@ def replay(source: bytes, tree: Json, machine: str, raw: bytes) -> dict[str, Jso
             if not predicate.evaluate(state):
                 return {**report, "status": "counterexample", "invariant": name, "index": index}
     return {**report, "status": "prefix-checked", "events": len(trace) - 1}
+
+
+def _check_progress(
+    source: bytes, tree: Json, machine: str, model: _Model, edges: _Graph, search: dict[str, Json],
+    query: Progress, trigger: Callable[[int], bool], goal: Callable[[int], bool],
+) -> dict[str, Json]:
+    """Use the closed HoldFast graph for [response checking](../../docs/tooling/model-checking.md#checking-progress)."""
+    from importlib.metadata import version
+
+    from musil import Graph, path_to
+    from musil.liveness import check_liveness_of
+
+    triggers = sum(map(trigger, edges))
+    details: dict[str, Json] = {
+        "checker": "musil", "version": version("musil"), "trigger": query.trigger, "goal": query.goal,
+        "weak_fair": list(query.weak_fair), "strong_fair": list(query.strong_fair), "trigger_states": triggers,
+    }
+
+    def verdict(status: str, **extra: Json) -> dict[str, Json]:
+        return {**search, "status": status, "progress": details, **extra}
+
+    if not triggers:
+        return verdict("unreachable-trigger")
+
+    graph = Graph((model.initial,), tuple(edges), edges)
+    result = check_liveness_of(graph, goal=goal, leadsto_from=trigger,
+                               fair=query.weak_fair, fair_strong=query.strong_fair)
+    if result.truncated or result.states_explored != len(edges):
+        return verdict("incomplete", reason="progress-search")
+    if result.ok:
+        return verdict("progress-checked")
+
+    if result.kind == "p-unreachable" and result.stem and edges[result.stem[-1].state]:
+        # A prefix into a closed trap is not a maximal execution. To recover a witness,
+        # give each nonterminal an optional exit to a fresh goal. No violating run can
+        # use that exit, and it changes neither terminal states nor any fair action.
+        extended = {state: (*steps, ("<exit>", -1)) if steps else () for state, steps in edges.items()}
+        extended[-1] = ()
+        result = check_liveness_of(Graph(graph.initial, tuple(extended), extended),
+                                   goal=lambda s: s == -1 or goal(s), leadsto_from=trigger,
+                                   fair=query.weak_fair, fair_strong=query.strong_fair)
+    if result.ok or result.truncated or not result.stem:
+        return verdict("incomplete", reason="progress-witness")
+
+    # The response search starts at the trigger. Reattach a path from reset.
+    start = result.stem[0].state
+    prefix = path_to(graph, start)
+    if prefix is None or not prefix or prefix[-1].state != start or not trigger(start):
+        raise RuntimeError("progress witness has no reachable trigger")
+    steps = (*prefix, *result.stem[1:], *result.cycle)
+    trigger_index = len(prefix) - 1
+    if any(step.state not in edges or goal(step.state) for step in steps[trigger_index:]):
+        raise RuntimeError("progress witness does not keep the goal pending")
+    cycle_start: int | None = None
+    fairness: dict[str, Json] = {}
+    if result.cycle:
+        cycle_start = len(steps) - 1 - len(result.cycle)
+        if steps[cycle_start].state != steps[-1].state:
+            raise RuntimeError("progress witness cycle does not close")
+        for name in (*query.weak_fair, *query.strong_fair):
+            enabled = sum(any(label == name for label, _ in edges[step.state]) for step in result.cycle)
+            taken = sum(step.action == name for step in result.cycle)
+            if not taken and (enabled == len(result.cycle) or (name in query.strong_fair and enabled)):
+                raise RuntimeError(f"progress witness violates fairness of {name}")
+            fairness[name] = {"enabled_steps": enabled, "taken_steps": taken}
+    elif edges[steps[-1].state]:
+        raise RuntimeError("finite progress witness does not end at a terminal state")
+
+    step_size = 64 + sum(len(name) + 32 for name in model.fields)
+    if sum(step_size + len(step.action) for step in steps) > MAX_TRACE_BYTES:
+        return verdict("incomplete", reason="trace-limit")
+    trace: list[Json] = [{"action": step.action if index else None, "state": model.unpack(step.state)}
+                         for index, step in enumerate(steps)]
+    recording = canonical_bytes({"machine": machine, "source_sha256": search["source_sha256"], "trace": trace})
+    if len(recording) > MAX_TRACE_BYTES:
+        return verdict("incomplete", reason="trace-limit")
+    checked = replay(source, tree, machine, recording)
+    if checked["status"] == "incomplete":
+        return verdict("incomplete", reason=checked["reason"])
+    if checked["status"] != "prefix-checked":
+        raise RuntimeError("could not replay the progress witness")
+    return verdict("counterexample", counterexample={
+        "trace": trace, "trigger_index": trigger_index, "cycle_start": cycle_start, "fairness": fairness,
+    })
 
 
 def _paths(model: _Model, history: _History) -> Iterator[list[_Edge] | None]:

@@ -2029,6 +2029,12 @@ def _argument_parser() -> argparse.ArgumentParser:
     model_check_mode.add_argument("--max-states", type=int, help="maximum number of distinct states to discover")
     model_check_mode.add_argument("--trace", type=Path, help="check every recorded event and resulting state against the machine")
     model.add_argument("--observer", type=Path, help="run this trusted executable from reset for each reachable edge")
+    model.add_argument("--leads-to", nargs=2, metavar=("TRIGGER", "GOAL"),
+                       help="check that each FIELD=VALUE trigger eventually reaches the FIELD=VALUE goal")
+    model.add_argument("--weak-fair", action="append", default=[], metavar="ACTION",
+                       help="assume a continuously enabled transition eventually runs (repeatable)")
+    model.add_argument("--strong-fair", action="append", default=[], metavar="ACTION",
+                       help="assume a transition enabled infinitely often recurs (repeatable)")
     arithmetic = commands.add_parser("check-arithmetic", help="kernel-check partial word operations against their checked variants")
     arithmetic.add_argument("source", type=Path)
     grading = commands.add_parser("check-grades", help="replay a graded definition and report its binder demand")
@@ -2920,6 +2926,10 @@ def _dispatch_parsed(
 
             if args.trace is not None and args.observer is not None:
                 parser.error("--trace and --observer select different replay modes")
+            if args.leads_to is not None and (args.trace is not None or args.observer is not None):
+                parser.error("--leads-to requires exploration without --trace or --observer")
+            if args.leads_to is None and (args.weak_fair or args.strong_fair):
+                parser.error("fairness assumptions require --leads-to")
             snapshot = read_source(args.source)
             with holdfast_parser.cached_build(root) as compiled:
                 parsed = holdfast_parser.parse_source(compiled, snapshot.data, surface=True)
@@ -2931,12 +2941,16 @@ def _dispatch_parsed(
                 limit = model_check.DEFAULT_MAX_STATES if args.max_states is None else args.max_states
                 if args.observer is not None:
                     result = model_check.conform(snapshot.data, parsed, args.machine, args.observer, max_states=limit)
+                elif args.leads_to is not None:
+                    progress = model_check.Progress(*args.leads_to, tuple(args.weak_fair), tuple(args.strong_fair))
+                    result = model_check.check(snapshot.data, parsed, args.machine, max_states=limit, progress=progress)
                 else:
                     result = model_check.check(snapshot.data, parsed, args.machine, max_states=limit)
             ensure_unchanged(snapshot)
             print(json.dumps(result, indent=2, sort_keys=True))
-            return {"safe": 0, "prefix-checked": 0, "edges-checked": 0, "counterexample": 1, "mismatch": 1,
-                    "unreachable-transitions": 1, "incomplete": 2}[str(result["status"])]
+            return {"safe": 0, "prefix-checked": 0, "edges-checked": 0, "progress-checked": 0,
+                    "counterexample": 1, "mismatch": 1, "unreachable-transitions": 1,
+                    "unreachable-trigger": 1, "incomplete": 2}[str(result["status"])]
         if args.command in ("fmt", "lint") or (args.command == "elaborate" and args.format != "off"):
             return _authoring(root, args, allowed, denied, annotations)
         if args.command == "elaborate":
