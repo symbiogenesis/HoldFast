@@ -697,6 +697,15 @@ def _syntax_packages(inputs: Path, notice: str) -> dict[str, Path]:
     return packages
 
 
+def _node_header_pins(owner: str, headers: dict[str, bytes]) -> str:
+    for name, digest in node_runtime.HEADERS.items():
+        pin = f'"{name}": "{digest}"'
+        if owner.count(pin) != 1:
+            raise ValueError(f"Node-API header pin moved for {name}")
+        owner = owner.replace(pin, f'"{name}": "{sha256_bytes(headers[name])}"')
+    return owner
+
+
 def _node_upgrade(root: Path, origin: Path, finding: Finding, environment: dict[str, str]) -> Finding:
     if sys.platform != "linux" or platform.machine() not in {"aarch64", "arm64"}:
         return replace(finding, status="manual", detail="Node replay requires the pinned Linux ARM64 lane.")
@@ -713,11 +722,7 @@ def _node_upgrade(root: Path, origin: Path, finding: Finding, environment: dict[
         machine_digest = sha256_bytes(executable)
         current_digest = _constant(root, NODE_RUNTIME, "LINUX_ARM64_SHA256")
         owner = _read(root, NODE_RUNTIME).replace(finding.current, finding.latest).replace(current_digest, machine_digest)
-        for name, digest in node_runtime.HEADERS.items():
-            pin = f'"{name}": "{digest}"'
-            if owner.count(pin) != 1:
-                raise ValueError(f"Node-API header pin moved for {name}")
-            owner = owner.replace(pin, f'"{name}": "{sha256_bytes(headers[name])}"')
+        owner = _node_header_pins(owner, headers)
         current_archive_digest = _pin(notice, r"give archive\s+SHA-256 `([a-f0-9]{64})`")
         docs = notice.replace(finding.current.removeprefix("v"), finding.latest.removeprefix("v"))
         docs = docs.replace(current_archive_digest, archive_digest).replace(current_digest, machine_digest)

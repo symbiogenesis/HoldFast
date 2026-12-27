@@ -14,6 +14,7 @@ HEADERS = {
     "js_native_api_types.h": "c63d227f42878411e2a291ce81e0adf83ce57b81c0ea806740108b979b741156",
 }
 
+
 def require(executable: Path) -> Path:
     resolved = executable.resolve()
     if not resolved.is_file() or file_sha256(resolved) != LINUX_ARM64_SHA256:
