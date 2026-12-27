@@ -321,8 +321,8 @@ notices; none is copied into tracked source or a HoldFast/FreeHold image. The
 tracked grammar, queries and external scanner are original Apache-2.0 work.
 
 The lexical consumer is Microsoft's VS Code tokenization engine
-[`vscode-textmate` `9.4.0`](https://registry.npmjs.org/vscode-textmate/-/vscode-textmate-9.4.0.tgz)
-(archive SHA-256 `7299ad4d8224c5659f0aa0c6c14f222cbf63c3a0e4ae6af374190182bf517a53`)
+[`vscode-textmate` `9.4.1`](https://registry.npmjs.org/vscode-textmate/-/vscode-textmate-9.4.1.tgz)
+(archive SHA-256 `af75054e838d6157ee7b51a5318ffe3f0247bdde5e5c52db51571e4984c53e75`)
 with [`vscode-oniguruma` `2.0.1`](https://registry.npmjs.org/vscode-oniguruma/-/vscode-oniguruma-2.0.1.tgz)
 (archive SHA-256 `3b42911fd9609f2cc3b9c6dd52236b3da73780e633aa7dc381267006b7e7da21`),
 running on the [Node.js host runtime](#independent-nodejs-runtime). Both packages
