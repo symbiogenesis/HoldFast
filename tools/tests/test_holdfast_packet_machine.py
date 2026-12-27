@@ -1,0 +1,159 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Controls for [independent packet execution](../toolchain/packet_machine.py)."""
+
+from tests.harness import Case, ensure, raises
+from toolchain import asm, first_slice, packet_machine
+
+_SOURCE = """
+.text
+_start:
+    cmove c4, c1
+    lui x3, 0x40004
+    slli x3, x3, 1
+    csetaddr c4, c4, x3
+    cincoffsetimm c6, c4, 8
+    addi x7, x0, 16
+    csetbounds c6, c6, x7
+    cgetlen x8, c6
+    sc c4, 0(c6)
+    lc c4, 0(c6)
+    addiw x9, x0, -1
+    sw x9, 8(c6)
+    lw x10, 8(c6)
+    addi x5, x10, 2
+    bltu x5, x10, call_target
+    addi x5, x0, 0
+call_target:
+    cjal c1, body
+    sd x5, 0(c4)
+__holdfast_halt:
+    cjal c0, __holdfast_halt
+body:
+    cjalr c0, c1, 0
+.data
+tohost:
+    .dword 0
+__holdfast_stack:
+    .space 16
+__holdfast_stack_top:
+"""
+
+_EFFECTS = {
+    0: ["X 4 1 C800000000000000"],
+    1: ["X 3 0 0000000040004000"],
+    2: ["X 3 0 0000000080008000"],
+    3: ["X 4 1 C800000080008000"],
+    4: ["X 6 1 C800000080008008"],
+    5: ["X 7 0 0000000000000010"],
+    6: ["X 6 1 C87C218080008008"],
+    7: ["X 8 0 0000000000000010"],
+    8: ["W 0000000080008008 8 1 C800000080008000"],
+    9: ["R 0000000080008008 8 1 C800000080008000", "X 4 1 C800000080008000"],
+    10: ["X 9 0 FFFFFFFFFFFFFFFF"],
+    11: ["W 0000000080008010 4 0 FFFFFFFF"],
+    12: ["R 0000000080008010 4 0 FFFFFFFF", "X 10 0 FFFFFFFFFFFFFFFF"],
+    13: ["X 5 0 0000000000000001"],
+    15: ["X 5 0 0000000000000000"],
+    16: ["X 1 1 E900000080000044"],
+    17: ["W 0000000080008000 8 0 0000000000000001"],
+}
+_PATH = (*range(15), 16, 19, 17)
+
+
+def _fixture(
+    source: str = _SOURCE, path: tuple[int, ...] = _PATH, changes: dict[int, list[str]] | None = None,
+) -> tuple[memoryview, list[str], dict[str, tuple[str, int]]]:
+    sections, symbols, entry = asm.Assembler(source).assemble()
+    text = memoryview(sections[0].data)
+    lines = []
+    effects = {**_EFFECTS, **(changes or {})}
+    for index, slot in enumerate(path):
+        word = int.from_bytes(text[4 * slot:4 * slot + 4], "little")
+        lines.append(f"I {index} {entry + slot * 4:016X} {word:08X}")
+        lines.extend(effects.get(slot, []))
+    # Every control must pass the existing exact-word and trace grammar checks.
+    _, _, records = first_slice.validate_simulator_transcript("\n".join([*lines, "SUCCESS"]), 0, text=text)
+    return text, records, symbols
+
+
+def _execution() -> None:
+    counts = packet_machine.cross_check(*_fixture(), len(_PATH))
+    ensure(sum(counts.values()) == len(_PATH) and counts["addi"] == 2 and counts["cjalr"] == 1,
+           "coverage must count only the executed path")
+    for path, reason in (
+        ((*range(17), 19, 17), "expected PC"),
+        ((*range(15), 16, 17), "expected PC"),
+        (_PATH[:-1], "before the HTIF store"),
+        ((*_PATH, 18), "unexpected packet retirement"),
+    ):
+        with raises(ValueError, msg="accepted wrong control flow") as failure:
+            packet_machine.cross_check(*_fixture(path=path), 32)
+        ensure(reason in str(failure.exception), str(failure.exception))
+    with raises(ValueError, msg="retirement budget ignored"):
+        packet_machine.cross_check(*_fixture(), len(_PATH) - 1)
+
+
+def _changed_effects() -> None:
+    for slot, effects, reason in (
+        (0, ["X 4 1 4800000000000000"], "cmove"),
+        (4, ["X 6 1 C800000080008010"], "cincoffsetimm"),
+        (6, ["X 6 1 C800000080008008"], "csetbounds"),
+        (6, ["X 6 1 C87C219080008008"], "csetbounds"),
+        (6, ["X 6 1 107C218080008008"], "csetbounds"),
+        (7, ["X 8 0 0000000000000020"], "cgetlen"),
+        (9, ["R 0000000080008008 8 1 D800000080008000", "X 4 1 D800000080008000"], "lc"),
+        (10, ["X 9 0 00000000FFFFFFFF"], "addiw"),
+        (12, ["R 0000000080008010 4 0 00000000", "X 10 0 0000000000000000"], "lw"),
+        (13, ["X 5 1 0000000000000001"], "addi"),
+        (14, ["X 0 0 0000000000000000"], "bltu"),
+        (16, ["X 1 1 E900000080000048"], "cjal"),
+        (16, ["X 1 1 E880000080000044"], "cjal"),
+        (19, ["T 0 2"], "cjalr"),
+    ):
+        with raises(ValueError, msg="accepted a forged effect") as failure:
+            packet_machine.cross_check(*_fixture(changes={slot: effects}), 32)
+        ensure(reason in str(failure.exception), str(failure.exception))
+
+
+def _changed_words() -> None:
+    rounded = _SOURCE.replace("addi x7, x0, 16", "addi x7, x0, 129")
+    with raises(ValueError, msg="accepted inexact bounds") as failure:
+        packet_machine.cross_check(*_fixture(rounded, changes={5: ["X 7 0 0000000000000081"]}), 32)
+    ensure("inexact packet capability" in str(failure.exception), str(failure.exception))
+    readonly = _SOURCE.replace("cgetlen x8, c6", "candperm c6, c6, x0")
+    with raises(ValueError, msg="store via a capability with no permissions") as failure:
+        packet_machine.cross_check(*_fixture(readonly, changes={7: ["X 6 1 007C218080008008"]}), 32)
+    ensure("outside aligned data authority" in str(failure.exception), str(failure.exception))
+    for before, after, reason in (
+        ("sw x9, 8(c6)", "sw x9, 16(c6)", "outside aligned data authority"),
+        ("sw x9, 8(c6)", "sw x9, 12(c6)", "sw expected"),
+        ("lw x10, 8(c6)", "lw x10, 12(c6)", "load before initialization"),
+        ("addi x5, x10, 2", "addi x5, x11, 2", "initialized scalar"),
+        ("addi x5, x10, 2", "mul x5, x10, x7", "unsupported word"),
+        ("cjalr c0, c1, 0", "cjalr c0, c4, 0", "expected sentry"),
+        ("bltu x5, x10", "bgeu x5, x10", "expected PC"),
+    ):
+        with raises(ValueError, msg="accepted changed instruction semantics") as failure:
+            packet_machine.cross_check(*_fixture(_SOURCE.replace(before, after)), 32)
+        ensure(reason in str(failure.exception), str(failure.exception))
+
+
+def _scalar_only() -> None:
+    # Keep the exact cursor, spill bytes and tag. Change only the meaning of c6.
+    restricted = (_SOURCE.replace("addi x7, x0, 16", "addi x7, x0, 6")
+                  .replace("csetbounds c6, c6, x7", "candperm c6, c6, x7")
+                  .replace("cgetlen x8, c6", "cgetperm x8, c6"))
+    effects = {5: ["X 7 0 0000000000000006"], 6: ["X 6 1 1000000080008008"], 7: ["X 8 0 0000000000000006"]}
+    for op, source in (("sc", restricted), ("lc", restricted.replace("sc c4, 0(c6)", "sc c4, 8(c4)"))):
+        with raises(ValueError, msg=f"scalar permissions authorized {op}") as failure:
+            packet_machine.cross_check(*_fixture(source, changes=effects), 32)
+        ensure(f"{op} requires tagged stack" in str(failure.exception), str(failure.exception))
+
+
+def cases() -> list[Case]:
+    return [
+        Case("packet execution predicts every PC from entry through HTIF", _execution),
+        Case("packet execution refuses altered effects including consistent fake reloads", _changed_effects),
+        Case("packet execution refuses incorrect semantics on matching linked words", _changed_words),
+        Case("packet execution refuses tagged transfers with scalar-only permissions", _scalar_only),
+    ]
