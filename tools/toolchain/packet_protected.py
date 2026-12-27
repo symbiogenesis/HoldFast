@@ -18,6 +18,7 @@ from toolchain import (
     packet_bundle,
     packet_entry,
     packet_history,
+    packet_machine,
 )
 from toolchain import compiler_diff as cd
 from toolchain import parser as holdfast_parser
@@ -99,6 +100,8 @@ def _execution_scope(elf_digests: Mapping[str, str], *, validation: str, all_exi
         },
         "premises": {
             "machine": "The pinned Sail executable and target configuration supply instruction semantics",
+            **({"cross_check": "The harness has a tagged data root at zero and exact bounds. "
+                               "Sail supplies opaque compressed capability metadata."} if all_exits else {}),
             "caller": "The development caller constructs the aligned capability arguments and initializes the fixtures",
             "linkage": "The development image links the fixture caller, guard and checked packet lowering",
         },
@@ -493,9 +496,10 @@ def qualify(root: Path, ccomp: Path, *, all_exits: bool = False) -> dict[str, ob
             refusals, _ = cd.assemble(stream, case, elf_path, labels=labels)
             if refusals:
                 raise ValueError(f"packet protected entry assembly refused: {refusals}")
+            linked = elf_path.read_bytes()
         asm_path = directory / f"{case}.s"
         asm_path.write_text(stream, encoding="utf-8", newline="\n")
-        verify_guard_elf(elf_path.read_bytes(), labels)
+        verify_guard_elf(linked, labels)
         processes: list[dict[str, object]] = []
         cd.run_image([simulator], profile, elf_path, directory, inst_limit=INSTRUCTION_LIMIT, observations=processes)
         if len(processes) != 1:
@@ -504,14 +508,16 @@ def qualify(root: Path, ccomp: Path, *, all_exits: bool = False) -> dict[str, ob
         code = processes[0].get("returncode")
         if not isinstance(code, int):
             raise TypeError("packet protected entry simulator exit is missing")
-        verdict, htif, records = first_slice.validate_simulator_transcript(
-            log.read_text(encoding="utf-8"), code, text=first_slice._linked_text(elf_path.read_bytes()),
-        )
+        if elf_path.read_bytes() != linked:
+            raise ValueError("packet history image changed during simulation")
+        text = first_slice._linked_text(linked)
+        verdict, htif, records = first_slice.validate_simulator_transcript(log.read_text(encoding="utf-8"), code, text=text)
         if (verdict, htif) != ("pass", 0):
             raise ValueError(f"packet protected entry case {case} failed: {verdict}, {htif}")
-        elf_digests[case] = file_sha256(elf_path)
+        elf_digests[case] = sha256_bytes(linked)
         history = None
         if all_exits:
+            audit["replayed_instructions"] = packet_machine.cross_check(text, records, labels, INSTRUCTION_LIMIT)
             history = histories[case] = packet_history.Trace()
         results[case] = {**observe(case, records, labels, history=history), **audit,
                          "symbols": {label: labels[label][1] for label in CASE_SYMBOLS},
@@ -607,9 +613,8 @@ def _replay_case(
             or type(process.get("returncode")) is not int or process["returncode"] != 0):
         raise ValueError(f"protected-entry {case} simulator process subject or verdict changed")
     first_slice._read_retained_stdout(process, raw=log)
-    verdict, code, records = first_slice.validate_simulator_transcript(
-        log.decode("utf-8"), process["returncode"], text=first_slice._linked_text(linked),
-    )
+    text = first_slice._linked_text(linked)
+    verdict, code, records = first_slice.validate_simulator_transcript(log.decode("utf-8"), process["returncode"], text=text)
     if (verdict, code) != ("pass", 0) or sum(row.startswith("I ") for row in records) > INSTRUCTION_LIMIT:
         raise ValueError(f"protected-entry {case} simulator verdict or retirement bound changed")
     tohost = labels["tohost"][1]
@@ -623,6 +628,8 @@ def _replay_case(
     store = dialect.encode("sd", [5, 0, 31], store_pc)
     if writes != [(f"I {store_pc:016X} {store:08X}", 8, 0, 1)]:
         raise ValueError(f"protected-entry {case} trace lacks its unique successful HTIF store")
+    if history is not None:
+        audit["replayed_instructions"] = packet_machine.cross_check(text, records, labels, INSTRUCTION_LIMIT)
 
     expected = {
         **observe(case, records, labels, history=history),
