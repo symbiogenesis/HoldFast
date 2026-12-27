@@ -4,6 +4,7 @@
 import subprocess
 import sys
 import time
+from contextlib import nullcontext
 from dataclasses import asdict
 from pathlib import Path
 from typing import cast
@@ -12,11 +13,7 @@ from toolchain import (
     HoldFastError,
     Translation,
     ValueType,
-    diagnostic_session,
     translate,
-)
-from toolchain import (
-    mathematical as holdfast_mathematical,
 )
 from toolchain._isolated_worker import decode_header_pair, read_exact, write_batch_reply
 from toolchain.authoring import OPT_IN_MATHEMATICAL_LINTS, lint_source, preview_bindings
@@ -26,7 +23,6 @@ from toolchain.elaborate_holes import (
     OpenGoalsError,
     clause_observer,
 )
-from toolchain.graded_source import REPLAY_DEADLINE
 from toolchain.hashing import file_sha256, sha256_bytes
 from toolchain.protocol_json import MAX_BODY_BYTES, FrameError, decode_message, encode_body
 
@@ -84,6 +80,8 @@ def handle_compiler_request(request: dict[str, object], *, mathematical_parser: 
                                   "line": finding.line, "column": finding.column}
                                  for finding in findings],
                     "bindingPreview": preview.decode("utf-8")}
+        from toolchain import mathematical as holdfast_mathematical
+
         if request["action"] == "compile":
             with clause_observer.set(failed_clauses):
                 compiled = holdfast_mathematical.compile_source(source, mathematical_parser, inspect_assertions=True)
@@ -139,6 +137,8 @@ def handle_compiler_request(request: dict[str, object], *, mathematical_parser: 
                 and pure_result.kind == error.kind and error.kind in {"name", "type"}
             )
             if not editor_services_available:
+                from toolchain import diagnostic_session
+
                 loan_conflict = diagnostic_session.extract_loan_conflict(
                     source, error, mathematical_parser=mathematical_parser,
                 )
@@ -187,9 +187,15 @@ def serve_batch(*, mathematical_parser: Path, parser_sha256: str) -> int:
         try:
             timeout_seconds = float(budget_text)
             request = decode_message(payload)
-            if request["action"] != "authoring":
+            if request["action"] == "authoring":
+                replay = nullcontext()
+            else:
                 verify_parser_digest(mathematical_parser, parser_sha256)
-            with REPLAY_DEADLINE.set(time.monotonic() + timeout_seconds):
+                deadline = time.monotonic() + timeout_seconds
+                from toolchain.graded_source import REPLAY_DEADLINE
+
+                replay = REPLAY_DEADLINE.set(deadline)
+            with replay:
                 response = handle_compiler_request(request, mathematical_parser=mathematical_parser)
             reply_bytes = _encode_reply(response)
         except subprocess.TimeoutExpired:

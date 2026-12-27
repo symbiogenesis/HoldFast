@@ -221,7 +221,8 @@ def _http_authoring() -> None:
     expected = source.replace("    Nat count", "    let Nat count")
     with _running() as server:
         response = _post(server, "/api/authoring", {"source": source})
-        ensure(response["ok"] is True and response["sourceHash"] == hashlib.sha256(source.encode()).hexdigest(),
+        ensure(response["ok"] is True, f"authoring request failed: {response.get('error')}")
+        ensure(response["sourceHash"] == hashlib.sha256(source.encode()).hexdigest(),
                "authoring response lost exact original source identity")
         findings = cast("list[dict[str, object]]", response["findings"])
         ensure(tuple((item["code"], item["line"], item["column"]) for item in findings)
