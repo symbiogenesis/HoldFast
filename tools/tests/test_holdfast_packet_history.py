@@ -146,7 +146,7 @@ def _kernel() -> None:
         packet_protected.observe(name, _history(name), _LABELS, history=trace)
     with tempfile.TemporaryDirectory(prefix="holdfast-test-packet-history-") as work:
         proof = packet_history.replay(TOOLS.parent, Path(work), traces)
-        ensure(proof["rocq_verified"] and proof["axioms"] == [], "history proof introduced assumptions")
+        ensure(proof["rocq_verified"] is True and proof["axioms"] == [], "history proof introduced assumptions")
 
 
 def cases() -> list[Case]:

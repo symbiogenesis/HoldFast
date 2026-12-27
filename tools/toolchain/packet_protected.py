@@ -433,7 +433,7 @@ def _tools(ccomp: Path) -> dict[str, dict[str, str]]:
 
 
 def _compile(root: Path, directory: Path, compiler: str, source: bytes,
-             processes: list[dict[str, object]]) -> cd.CompilationResult:
+             processes: list[dict[str, object]]) -> tuple[cd.CompilationResult, str]:
     with holdfast_parser.cached_build(root) as parser:
         parsed = holdfast_parser.parse_source(parser, source, surface=True)
     generated = first_slice.lower_protected_component(source, parsed)
@@ -443,7 +443,7 @@ def _compile(root: Path, directory: Path, compiler: str, source: bytes,
                             observations=processes)
     if compiled.stream is None:
         raise ValueError(f"packet protected component compilation failed: {compiled.output}")
-    return compiled
+    return compiled, compiled.stream
 
 
 def _history_image(
@@ -476,9 +476,8 @@ def qualify(root: Path, ccomp: Path, *, all_exits: bool = False) -> dict[str, ob
     closure = json_digest(corpus.committed_source_closure(root, revision)) if all_exits else None
     source = prepared.read_bytes()
     compile_processes: list[dict[str, object]] = []
-    compiled = _compile(root, directory, files["ccomp"]["path"], source, compile_processes)
+    compiled, component_stream = _compile(root, directory, files["ccomp"]["path"], source, compile_processes)
     component = directory / "packet_component.c"
-    assert compiled.stream is not None
     results = {}
     elf_digests = {}
     histories: dict[str, packet_history.Trace] = {}
@@ -487,10 +486,10 @@ def qualify(root: Path, ccomp: Path, *, all_exits: bool = False) -> dict[str, ob
         labels: dict[str, tuple[str, int]] = {}
         audit: dict[str, object] = {}
         if all_exits:
-            stream, linked, labels, audit = _history_image(case, compiled.stream)
+            stream, linked, labels, audit = _history_image(case, component_stream)
             elf_path.write_bytes(linked)
         else:
-            stream = assembly(case) + compiled.stream
+            stream = assembly(case) + component_stream
             refusals, _ = cd.assemble(stream, case, elf_path, labels=labels)
             if refusals:
                 raise ValueError(f"packet protected entry assembly refused: {refusals}")
@@ -652,7 +651,7 @@ def verify_histories(root: Path, ccomp: Path, report_path: Path) -> dict[str, ob
     source = (root / first_slice.EXAMPLE).read_bytes()
     with tempfile.TemporaryDirectory(prefix="protected-review-", dir=first_slice._work_root(root)) as temp:
         work = Path(temp)
-        compiled = _compile(root, work, files["ccomp"]["path"], source, [])
+        compiled, _ = _compile(root, work, files["ccomp"]["path"], source, [])
         bound = bind_report(
             report_path, revision=revision, source_sha256=sha256_bytes(source),
             component_sha256=file_sha256(work / "packet_component.c"),
@@ -689,12 +688,13 @@ def bind_report(
     full = review is not None
     if not isinstance(report, dict) or report.get("scope") != (HISTORY_SCOPE if full else REPORT_SCOPE):
         raise ValueError("expected a compiled development protected-entry report")
-    if review is not None:
-        if (report.get("deployed_claims_closed") is not False
-                or report.get("source_closure_sha256") != review.closure
-                or report.get("preprocessed_sha256") != review.compiled.preprocessed.sha256
-                or report.get("component_assembly_sha256") != review.compiled.stream_sha256):
-            raise ValueError("packet history source closure, compiler outputs or claim status changed")
+    if review is not None and (
+        report.get("deployed_claims_closed") is not False
+        or report.get("source_closure_sha256") != review.closure
+        or report.get("preprocessed_sha256") != review.compiled.preprocessed.sha256
+        or report.get("component_assembly_sha256") != review.compiled.stream_sha256
+    ):
+        raise ValueError("packet history source closure, compiler outputs or claim status changed")
     if report.get("producer_revision") != revision:
         raise ValueError("protected-entry report producer revision differs from the packet replay")
     if report.get("source_sha256") != source_sha256:
