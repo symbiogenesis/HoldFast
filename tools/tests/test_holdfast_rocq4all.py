@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure, raises
 from toolchain import minicic_checker as mc
@@ -82,6 +83,19 @@ def _readback() -> None:
             trial._environment(path, {**evidence, "dual_kernel": {"accepted": 1}})
 
 
+def _node_identity() -> None:
+    with TemporaryDirectory() as temp:
+        node = Path(temp).resolve() / "node"
+        node.write_bytes(b"trial executable")
+        digest = sha256_bytes(node.read_bytes())
+        with patch.object(trial.subprocess, "check_output", return_value="v99.0.1\n") as version:
+            ensure(trial._node_identity(node, digest) == {"node_version": "v99.0.1", "node_sha256": digest}
+                   and version.call_args.args[0] == [str(node), "--version"], "trial misidentified the Node executable")
+            node.write_bytes(b"other executable")
+            with raises(ValueError, msg="a changed runtime retained its original digest"):
+                trial._node_identity(node, digest)
+
+
 def _guard() -> None:
     job = trial._guard()
     ensure(job.expected == "guard" and b'"fix"' in job.data and b'"rarg":0' in job.data,
@@ -92,5 +106,6 @@ def cases() -> list[Case]:
     return [
         Case("Rocq4All closed export, dependencies and unsupported inputs", _map_export),
         Case("Rocq4All checker pin and exact result type readback", _readback),
+        Case("Rocq4All reports the measured Node executable and refuses drift", _node_identity),
         Case("Rocq4All guard probe rejected by both reference checkers", _guard, lane="toolchain"),
     ]

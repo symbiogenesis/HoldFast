@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Check the native audit's exact release and lock selections without network access."""
 
+import subprocess
 import tempfile
 from pathlib import Path
 from unittest.mock import patch
@@ -192,8 +193,40 @@ def _node_syntax_packages() -> None:
         }, "the Node replay did not select the exact staged syntax consumer")
 
 
+def _system_packages() -> None:
+    records = ("libgmp-dev\tarm64\tinstalled\t2:6.3.0+dfsg-5ubuntu2\n"
+               "libc6-dev\tarm64\tconfig-files\t2.43\n"
+               "unrelated\tarm64\tinstalled\t1.0\n")
+    partial = subprocess.CompletedProcess([], 1, stdout=records)
+    for platform in ("win32", "linux"):
+        with (patch.object(native.sys, "platform", platform),
+              patch.object(native.shutil, "which", side_effect=lambda name: name),
+              patch.object(native.subprocess, "run", return_value=partial) as probe):
+            rows = native._system_packages(Path.cwd())
+        command = probe.call_args.args[0]
+        ensure("dpkg-query" in command and ("wsl" in command) == (platform == "win32"),
+               "queried the wrong package database")
+        ensure([(row.name, row.current) for row in rows if row.status == "ambient"]
+               == [("libgmp-dev", "2:6.3.0+dfsg-5ubuntu2")], "lost a package epoch or reported an absent package")
+        ensure(rows[-1].status == "manual" and "libc6-dev" in rows[-1].detail and "libgmp-dev" not in rows[-1].detail,
+               "partial system inventory hid a missing dependency")
+    with patch.object(native.shutil, "which", return_value=None):
+        rows = native._system_packages(Path.cwd())
+    ensure(len(rows) == 1 and rows[0].status == "manual", "unavailable dpkg reported a current installation")
+
+
+def _optional_diagnostics() -> None:
+    rows = native._optional_proof_tools(Path(__file__).resolve().parents[2])
+    expected = {"pyrocq", "rocq-mcp", "cvc5", "ethos", "carcara", "z3", "Cpc.eo", "cvc5 RARE",
+                "memprof-limits", "Equations", "Rocq4All worker.js", "Rocq4All checker.wasm"}
+    ensure({row.name for row in rows} == expected and all(row.current and row.status == "manual" for row in rows),
+           "optional tooling inventory is incomplete or claims an automated verdict")
+
+
 def cases() -> list[Case]:
     return [Case("node-replay-prefers-versioned-syntax-consumers", _node_syntax_packages),
+            Case("system package versions retain partial dpkg observations", _system_packages),
+            Case("optional bridge and solver inputs stay manual", _optional_diagnostics),
             Case("opam-chooses-stable-versions-from-the-package-heading", _stable_opam_version),
             Case("opam-reports-the-published-virtual-compiler-metadata", _virtual_compiler_package_is_reported),
             Case("perfetto-hashes-bind-the-exact-release-and-target", _perfetto_release_hash),

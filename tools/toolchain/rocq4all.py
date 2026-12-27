@@ -270,9 +270,18 @@ def _evaluate(trial: Trial, raw: bytes) -> dict[str, object]:
     }
 
 
-def _run(directory: Path, trial: Trial) -> dict[str, object]:
+def _node_identity(node: Path, digest: str) -> dict[str, str]:
+    version = subprocess.check_output(
+        [str(node), "--version"], env={"PATH": os.environ["PATH"]}, timeout=10, text=True,
+    ).strip()
+    if not version or file_sha256(node) != digest:
+        raise ValueError("Rocq4All Node.js identity changed during comparison")
+    return {"node_version": version, "node_sha256": digest}
+
+
+def _run(node: Path, directory: Path, trial: Trial) -> dict[str, object]:
     process = subprocess.run(
-        ["node", "--permission", "--allow-fs-read=.", _DRIVER.name],
+        [str(node), "--permission", "--allow-fs-read=.", _DRIVER.name],
         input=trial.data, cwd=directory, env={"PATH": os.environ["PATH"]},
         capture_output=True, timeout=180, check=False,
     )
@@ -355,6 +364,11 @@ def qualify(root: Path, runtime: Path, output: Path | None = None) -> dict[str, 
         worker = Path(temp) / "runtime"
         worker.mkdir()
         _stage(runtime, worker)
+        executable = shutil.which("node")
+        if executable is None:
+            raise ValueError("the optional Rocq4All comparison requires Node.js")
+        node = Path(executable).resolve(strict=True)
+        digest = file_sha256(node)
         retained = Path(temp) / "maps"
         dual = map_replay.qualify(root, retained)
         if dual.get("accepted") is not True or dual.get("stale_lock_refused") is not True:
@@ -362,7 +376,7 @@ def qualify(root: Path, runtime: Path, output: Path | None = None) -> dict[str, 
         versions = cast("dict[str, dict[str, object]]", dual["versions"])
         guard = _guard()
         malformed = Trial("Malformed", guard.data[:-3], b"", (), "parse-error")
-        controls = {trial.label: _run(worker, trial) for trial in (guard, malformed)}
+        controls = {trial.label: _run(node, worker, trial) for trial in (guard, malformed)}
         (retained / "Guard.v").write_bytes(_GUARD)
         for control in (guard, malformed):
             (retained / f"{control.label}.ndjson").write_bytes(control.data)
@@ -375,7 +389,7 @@ def qualify(root: Path, runtime: Path, output: Path | None = None) -> dict[str, 
             claims = cast("list[str]", report["claims"])
             trials = _trials(env, claims)
             with ThreadPoolExecutor(max_workers=3) as pool:
-                pending = {t.label: pool.submit(_run, worker, t) for t in trials}
+                pending = {t.label: pool.submit(_run, node, worker, t) for t in trials}
                 outcomes = {label: future.result() for label, future in pending.items()}
             for trial in trials:
                 (directory / f"{trial.label}.ndjson").write_bytes(trial.data)
@@ -393,9 +407,7 @@ def qualify(root: Path, runtime: Path, output: Path | None = None) -> dict[str, 
             "controls": controls, "guard_disagreement": controls["Guard"]["kind"] == "checked",
             "guard_source_sha256": sha256_bytes(_GUARD), "guard_reference_refusals": ["minicic", "rocq"],
             "assets": {name: digest for name, (_, digest) in ASSETS.items()},
-            "node_version": subprocess.check_output(
-                ["node", "--version"], env={"PATH": os.environ["PATH"]}, timeout=10, text=True,
-            ).strip(),
+            **_node_identity(node, digest),
             "driver_sha256": file_sha256(worker / _DRIVER.name), "exporter_sha256": file_sha256(Path(__file__)),
             "dual_report_sha256": file_sha256(retained / "report.json"), "versions": results,
         }
