@@ -217,6 +217,16 @@ The [static workflow](.github/workflows/static.yml) uses locked `zizmor` 1.33.1
 · [uv MIT](https://github.com/astral-sh/uv/blob/0.14.0/LICENSE-MIT)
 · [zizmor license](https://github.com/zizmorcore/zizmor/blob/v1.33.1/LICENSE)
 
+The [Pages build](.github/workflows/pages.yml) uses
+[`actions/upload-pages-artifact` v5.0.1](https://github.com/actions/upload-pages-artifact/blob/184611a949513b20f61dfa428290541c8711cfdf/action.yml)
+to archive `out/site`. The composite pins `actions/upload-artifact` v7.0.1
+at `043fb46d1a93c77aae656e7c1c64a875d1fc6a0a` to upload the tar file.
+Both actions use the MIT license. Their code and bundled dependencies
+run on the hosted runner and stay outside the published site.
+[Pages upload license](https://github.com/actions/upload-pages-artifact/blob/184611a949513b20f61dfa428290541c8711cfdf/LICENSE)
+· [Artifact upload license](https://github.com/actions/upload-artifact/blob/043fb46d1a93c77aae656e7c1c64a875d1fc6a0a/LICENSE)
+· [Dependency notices](https://github.com/actions/upload-artifact/tree/043fb46d1a93c77aae656e7c1c64a875d1fc6a0a/.licenses/npm)
+
 <a id="browser-editor-assets"></a>
 
 ## Browser playground assets
