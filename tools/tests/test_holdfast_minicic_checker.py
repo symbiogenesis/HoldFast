@@ -540,6 +540,12 @@ def _beta_fusion() -> None:
     expected_body = whnf(MiniCicEnv(reference=True), under)
     ensure(whnf(MiniCicEnv(), under) == whnf(MiniCicEnv(shadow=True), under) == expected_body,
            "substitution crossed a local or captured a free index")
+    repeated = Lam("z", ty, App(App(Rel(1), Rel(1)), Lam("w", ty, Rel(2))))
+    applied = App(App(Lam("x", ty, Lam("y", ty, repeated)), Rel(0)), App(Rel(1), Rel(2)))
+    reduced = whnf(MiniCicEnv(), applied)
+    ensure(reduced == whnf(MiniCicEnv(reference=True), applied), "reused a lift at the wrong depth")
+    ensure(isinstance(reduced, Lam) and isinstance(reduced.body, App) and isinstance(reduced.body.fn, App)
+           and reduced.body.fn.fn is reduced.body.fn.arg, "duplicated the argument at every occurrence")
     with patch("toolchain.minicic_checker._instantiate", return_value=Rel(99)), raises(ShadowError) as mismatch:
         whnf(MiniCicEnv(shadow=True), under)
     ensure("beta fusion" in str(mismatch.exception), "a fused substitution mismatch lost its site")
