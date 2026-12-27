@@ -66,7 +66,7 @@ def render(histories: dict[str, Trace]) -> tuple[bytes, list[str]]:
         raise ValueError("packet history proof requires every validator scenario and the truncated control")
     lines = [
         "From Stdlib Require Import Lists.List NArith.NArith.",
-        "Require Import packet_history PacketAuthoredBinding.",
+        "Require Import packet_history packet_publication PacketAuthoredBinding.",
         "Import ListNotations PacketHistory PacketAuthoredBinding.PacketAuthoredBinding.",
         "Local Open Scope N_scope.",
     ]
@@ -94,6 +94,7 @@ def render(histories: dict[str, Trace]) -> tuple[bytes, list[str]]:
             continue
         if any(op not in {"R", "W"} for op, _, _ in trace.events):
             raise ValueError(f"unknown packet history event for {case}")
+        theorems.append(f"isolated_{name}")
         events = ";\n   ".join(f"{'Read' if op == 'R' else 'Write'} {a} {v}" for op, a, v in trace.events)
         lines.extend((
             f"Definition args_{name} := {args}.",
@@ -102,9 +103,17 @@ def render(histories: dict[str, Trace]) -> tuple[bytes, list[str]]:
             f"Definition writes_{name} := effects [] events_{name}.",
             f"Theorem {theorem} : observed extracted_model erased_run args_{name} input_{name} events_{name}.",
             "Proof. apply (observed_sound extracted_model erased_run binding_stored_result); vm_compute; reflexivity. Qed.",
+            f"Theorem isolated_{name} : PacketPublication.isolated extracted_model erased_run",
+            f"    args_{name} input_{name} events_{name}.",
+            f"Proof. exact (PacketPublication.isolation _ _ _ _ _ binding_erasure_canonical {theorem}). Qed.",
         ))
-    theorems.append("changed_histories_refused")
+    theorems.extend(("result_alias_exposed", "changed_histories_refused"))
     lines.extend((
+        "Theorem result_alias_exposed : PacketPublication.exposed args_full input_full events_full.",
+        "Proof.",
+        "  split; [apply PacketPublication.insert_shuffle |].",
+        "  vm_compute. repeat split; [intros [bad _] |intro bad]; discriminate.",
+        "Qed.",
         "Theorem changed_histories_refused :",
         "  checked args_full input_full (Read (H.origin args_full + 128) 86 :: events_full) = false /\\",
         "  checked args_full input_full (Read (H.packet args_full + 8) 255 :: events_full) = false /\\",
@@ -127,12 +136,12 @@ def _review(histories: dict[str, Trace]) -> tuple[bytes, list[str]]:
         raise ValueError("packet histories differ from the reviewed theorem inventory")
     lines = [
         "From Stdlib Require Import Lists.List NArith.NArith.",
-        "Require Import packet_history_review packet_history PacketAuthoredBinding.",
+        "Require Import packet_history_review packet_history packet_publication_review PacketAuthoredBinding.",
         "Require ObservedPacket.",
         "Import ListNotations PacketHistory PacketAuthoredBinding.PacketAuthoredBinding.",
         "Local Open Scope N_scope.",
     ]
-    refs = ["PacketHistoryReview.reviewed_history"]
+    refs = ["PacketHistoryReview.reviewed_history", "PacketPublicationReview.reviewed_isolation"]
     for case in _REVIEW_CASES:
         trace = histories[case]
         name = case.replace("-", "_")
@@ -141,19 +150,30 @@ def _review(histories: dict[str, Trace]) -> tuple[bytes, list[str]]:
         if case == "truncated":
             args.append("permission")
         caps = " ".join(f"(G.mkCapArg {' '.join(fields)})" for fields in batched(args, 6, strict=True))
-        lines.append(f"Definition reviewed_{name} :")
         if case == "truncated":
-            lines.append(f"  forall permission, G.run_entry_guard (G.mkEntryArgs {caps}) = G.ExitRefuse 1")
-        else:
-            events = {"R": "Read", "W": "Write"}
-            accesses = ";\n    ".join(f"{events[op]} {addr} {byte}" for op, addr, byte in trace.events)
-            stores = ";\n    ".join(f"({addr}, None)" if byte is None else f"({addr}, Some {byte})"
-                                     for addr, byte in reversed(trace.caller))
             lines.extend((
-                "  PacketHistoryReview.conclusion extracted_model erased_run",
-                f"    (G.mkEntryArgs {caps}) [{stores}] [{accesses}]",
+                f"Definition reviewed_{name} :",
+                f"  forall permission, G.run_entry_guard (G.mkEntryArgs {caps}) = G.ExitRefuse 1",
+                f"  := ObservedPacket.observed_{name}.",
             ))
-        lines.append(f"  := ObservedPacket.observed_{name}.")
+            continue
+        events = {"R": "Read", "W": "Write"}
+        accesses = ";\n    ".join(f"{events[op]} {addr} {byte}" for op, addr, byte in trace.events)
+        stores = ";\n    ".join(f"({addr}, None)" if byte is None else f"({addr}, Some {byte})"
+                                 for addr, byte in reversed(trace.caller))
+        refs.append(f"ReviewedPacket.reviewed_isolation_{name}")
+        subject = f"call_{name} stores_{name} trace_{name}"
+        lines.extend((
+            f"Definition call_{name} := G.mkEntryArgs {caps}.",
+            f"Definition stores_{name} : B.Stores := [{stores}].",
+            f"Definition trace_{name} : list Event := [{accesses}].",
+            f"Definition reviewed_{name} :",
+            f"  PacketHistoryReview.conclusion extracted_model erased_run {subject}",
+            f"  := ObservedPacket.observed_{name}.",
+            f"Definition reviewed_isolation_{name} :",
+            f"  PacketPublicationReview.expected extracted_model erased_run {subject}",
+            f"  := ObservedPacket.isolated_{name}.",
+        ))
     return ("\n".join(lines) + "\n").encode(), refs
 
 
@@ -167,6 +187,8 @@ def _proof_units(root: Path, generated: bytes, review: bytes) -> list[tuple[str,
     units.extend((
         ("packet_history.v", (proofs / "packet_history.v").read_bytes()),
         ("packet_history_review.v", (proofs / "packet_history_review.v").read_bytes()),
+        ("packet_publication.v", (proofs / "packet_publication.v").read_bytes()),
+        ("packet_publication_review.v", (proofs / "packet_publication_review.v").read_bytes()),
         *zip(GENERATED_UNITS, (generated, review), strict=True),
     ))
     for name, data in units:
@@ -182,9 +204,13 @@ def replay(root: Path, directory: Path, histories: dict[str, Trace]) -> dict[str
     review, reviewed = _review(histories)
     units = _proof_units(root, generated, review)
     refs = ["PacketHistory.publication_agrees", "PacketHistory.replay_sound",
-            "PacketHistory.check_sound", "PacketHistory.observed_sound", *theorems, *reviewed]
+            "PacketHistory.check_sound", "PacketHistory.observed_sound", "PacketPublication.confined",
+            "PacketPublication.interleaving", "PacketPublication.release", "PacketPublication.isolation",
+            "PacketPublication.root_separation", "PacketPublication.root_controls",
+            "PacketPublication.noninterference", *theorems, *reviewed]
     axioms, _, _ = rocq_cache.verify_gallina_units(
-        units, audit_imports=("packet_history", "ObservedPacket", "packet_history_review", "ReviewedPacket"),
+        units, audit_imports=("packet_history", "packet_publication", "ObservedPacket", "packet_history_review",
+                              "packet_publication_review", "ReviewedPacket"),
         theorem_refs=refs,
         module_name="ObservedPacket", prefix="holdfast-packet-history-",
     )

@@ -83,20 +83,14 @@ Definition loans (mem : R.Bank) (after : R.memory mem) arena inp (result : H.E.r
       R.reuse after arena inp R.Caller.restored
   end.
 
-(* The producer supplies the ordered and atomic write models. Require
-   agreement with both and check the result against the erased function. *)
-Definition expected (execute : H.E.span -> H.E.span -> option (H.E.result * H.E.span))
-    args stores writes (ordered atomic : Layout.Span -> Layout.Span -> B.Stores) :=
-  exists dst pkt,
-  H.prepare args stores = Some (dst, pkt) /\
-  Layout.protected_entry_inputs (B.decoded_call args) (B.written stores) dst pkt /\
+(* Interpret the same caller observations on a private run and on the
+   actual final memory of an interleaving with unrelated writes. *)
+Definition postcondition (execute : H.E.span -> H.E.span -> option (H.E.result * H.E.span))
+    args stores dst pkt after :=
   let inp := H.snapshot args stores dst pkt in
-  let after := writes ++ stores in
   let mem := H.bank args dst in
   let d := H.span args stores dst true in
   let p := H.span args stores pkt (H.packet_writable args stores) in
-  after = ordered dst pkt /\
-  (forall q, B.last_write after q = B.last_write (atomic dst pkt) q) /\
   H.describe args after = Some (dst, pkt) /\
   match execute d p with
   | None => False
@@ -111,4 +105,15 @@ Definition expected (execute : H.E.span -> H.E.span -> option (H.E.result * H.E.
       loans mem after (H.origin args) inp result /\
       authority args dst pkt result
   end.
+
+(* The producer supplies the ordered and atomic write models. Require
+   agreement with both and check the result against the erased function. *)
+Definition expected execute args stores writes (ordered atomic : Layout.Span -> Layout.Span -> B.Stores) :=
+  exists dst pkt,
+  H.prepare args stores = Some (dst, pkt) /\
+  Layout.protected_entry_inputs (B.decoded_call args) (B.written stores) dst pkt /\
+  let after := writes ++ stores in
+  after = ordered dst pkt /\
+  (forall q, B.last_write after q = B.last_write (atomic dst pkt) q) /\
+  postcondition execute args stores dst pkt after.
 End PacketHistoryClaim.

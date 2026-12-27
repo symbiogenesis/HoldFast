@@ -1,6 +1,6 @@
 (* SPDX-License-Identifier: Apache-2.0 *)
 
-From Stdlib Require Import Lists.List Bool.Bool NArith.NArith Lia.
+From Stdlib Require Import Lists.List Arith.PeanoNat Bool.Bool NArith.NArith Lia.
 Require Import packet_authored_core packet_guarded_resources packet_result_storage.
 Import ListNotations PacketAuthoredCore.
 
@@ -63,58 +63,83 @@ Proof.
   - intros q member. unfold B.written. rewrite eq. exact (written q member).
 Qed.
 
-Context (args : G.EntryArgs) (dst : Layout.Span).
+(* A context can update the rest of memory, including while a descriptor
+   is copied. Transport backing and caller access on the arena alone. *)
+Context (args : G.EntryArgs) (dst : Layout.Span) (arena size : N)
+        (same : forall q, (arena <= q < arena + size)%N ->
+          B.last_write x q = B.last_write y q).
 Local Abbreviation mem := (H.bank args dst).
 
-Lemma backing arena size layout s :
+Lemma backing layout s :
   @R.backed mem y arena size layout s -> @R.backed mem x arena size layout s.
 Proof.
   intros [rep [extent [rd loads]]].
   split; [exact rep |]. split; [exact extent |]. split; [exact rd |].
   intros i hi a. destruct (loads i hi) as [base [inside [bound value]]].
   split; [exact base |]. split; [exact inside |]. split; [exact bound |].
-  cbn [R.load H.bank]. rewrite eq. exact value.
+  cbn [R.load H.bank]. rewrite same by exact inside. exact value.
 Qed.
+
+Context (inp : PacketInput)
+        (dest : Layout.represents size (pi_destination inp))
+        (packet : Layout.represents size (pi_packet inp)).
+
+Lemma in_arena layout i :
+  Layout.represents size layout -> i < N.to_nat (Layout.length layout) ->
+  (arena <= R.at_offset (R.start arena layout) i < arena + size)%N.
+Proof. unfold R.at_offset, R.start. intros [_ fits]. lia. Qed.
 
 (* The loan state and the destination's write authority do not depend on
    how many times an address was written. A successful owner write adds
    the same byte to both histories and preserves all other observations. *)
-Lemma reuse arena inp :
+Lemma reuse :
   @R.reuse mem y arena inp R.Caller.restored -> @R.reuse mem x arena inp R.Caller.restored.
 Proof.
   intros reuse_y sig i v hi hv a.
-  destruct (reuse_y sig i v hi hv) as [next [step [written [frame [packet grant]]]]].
+  pose proof (in_arena _ _ dest hi) as inside.
+  destruct (reuse_y sig i v hi hv) as [next [step [written [_ [kept grant]]]]].
   exists (@R.put mem x a v).
   assert (move : next = @R.put mem y a v /\
     @R.owner_write mem x (R.start arena (pi_destination inp)) (pi_dst_len inp)
       sig R.Caller.restored i v = Some (@R.put mem x a v)).
   { unfold R.owner_write in step |- *. cbn [R.load H.bank] in step |- *.
-    rewrite eq. destruct (_ && _); [|discriminate].
+    rewrite same by exact inside. destruct (_ && _); [|discriminate].
     destruct (option_map _ _); [|discriminate].
     destruct R.Caller.restored_reusable as [_ [_ [_ [_ action]]]].
     rewrite (proj1 (action _ _ _)) in step |- *.
     injection step as <-. now split. }
   destruct move as [same_next commit]. subst next. split; [exact commit |].
-  assert (keep : forall q, @R.load mem (@R.put mem x a v) q = @R.load mem (@R.put mem y a v) q).
-  { intro q. cbn [H.bank R.load R.put B.last_write]. now rewrite eq. }
-  split; [rewrite keep; exact written |]. split.
-  - intros q ne. rewrite keep, frame by exact ne. cbn [R.load H.bank]. now rewrite eq.
-  - split; [|exact grant]. intros j hj p apart. rewrite keep. exact (packet j hj apart).
+  assert (keep : forall q, (arena <= q < arena + size)%N ->
+      @R.load mem (@R.put mem x a v) q = @R.load mem (@R.put mem y a v) q).
+  { intros q hq. cbn [H.bank R.load R.put B.last_write]. now rewrite same by exact hq. }
+  split; [rewrite keep by exact inside; exact written |]. split.
+  - intros q ne. cbn [H.bank R.load R.put B.last_write].
+    now rewrite (proj2 (N.eqb_neq a q) (not_eq_sym ne)).
+  - split; [|exact grant]. intros j hj p apart.
+    rewrite keep by exact (in_arena _ _ packet hj). exact (kept j hj apart).
 Qed.
 
-Lemma access arena size inp result :
+Lemma access result :
   @R.access mem y arena size inp result -> @R.access mem x arena size inp result.
 Proof.
   destruct result as [err |[n view]]; [apply reuse |].
   intros [bytes [readonly [reads [writes [close after]]]]].
-  split; [exact (backing _ _ _ _ bytes) |]. split; [exact readonly |]. split.
-  - intros sig i. unfold R.read_view. cbn [H.bank R.load]. rewrite eq. exact (reads sig i).
+  split; [exact (backing _ _ bytes) |]. split; [exact readonly |]. split.
+  - intros sig i. specialize (reads sig i). unfold R.read_view in reads |- *.
+    destruct (Nat.ltb _ _) eqn:hi; [|exact reads].
+    apply Nat.ltb_lt in hi.
+    destruct bytes as [[_ fits] [[_ length] _]].
+    unfold R.returned_layout in fits, length. cbn [Layout.cursor Layout.length] in fits, length.
+    cbn [H.bank R.load]. rewrite same by (unfold R.at_offset, R.start; lia). exact reads.
   - split.
     + intros sig i v. specialize (writes sig i v). unfold R.owner_write in writes |- *.
-      cbn [H.bank R.load] in writes |- *. rewrite eq.
-      destruct (_ && _); [|reflexivity]. destruct (option_map _ _); [|reflexivity].
+      cbn [H.bank R.load] in writes |- *.
+      destruct (_ && _) eqn:valid; [|reflexivity].
+      apply andb_true_iff in valid as [hi _]. apply Nat.ltb_lt in hi.
+      rewrite same by exact (in_arena _ _ dest hi).
+      destruct (option_map _ _); [|reflexivity].
       reflexivity.
-    + exact (conj close (reuse _ _ after)).
+    + exact (conj close (reuse after)).
 Qed.
 End Transport.
 
@@ -187,9 +212,12 @@ Proof.
   - unfold H.describe. rewrite !(descriptor _ _ equal). exact described.
   - split; [exact exit |]. split; [exact (fields _ _ equal _ _ _ values) |].
     split; [now rewrite (descriptor _ _ equal) |].
-    split; [exact (backing _ _ equal args dst _ _ _ _ dest) |].
-    split; [exact (backing _ _ equal args dst _ _ _ _ input) |].
-    exact (conj (access _ _ equal args dst _ _ _ _ rights) authority).
+    pose proof (proj1 (H.resource_inputs _ _ _ _ ready)) as entry.
+    pose proof (Layout.destination_representation _ _ _ _ entry) as df.
+    pose proof (Layout.packet_representation _ _ _ _ entry) as pf.
+    split; [exact (backing _ _ args dst _ _ (fun q _ => equal q) _ _ dest) |].
+    split; [exact (backing _ _ args dst _ _ (fun q _ => equal q) _ _ input) |].
+    exact (conj (access _ _ args dst arena G.ARENA_SIZE (fun q _ => equal q) inp df pf _ rights) authority).
 Qed.
 
 (* Events refer only to the four caller objects. Stack spills stay with the
