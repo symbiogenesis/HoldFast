@@ -56,7 +56,10 @@ def _map_imports(unit: sync_lowering.LoweredModule, imports: list[Node]) -> None
         return
     lines = unit.c_source.splitlines()
     signatures = cast("list[Node]", unit.receipt["executable_signatures"])
-    lowering_inspection._c_function_origins(signatures, unit.source_map, lines)
+    structure = lowering_inspection._parse_c(unit.c_source.encode("utf-8"))
+    if structure.has_error:
+        raise ValueError("invalid emitted C in settings caller")
+    lowering_inspection._c_function_origins(signatures, unit.source_map, lines, structure)
     for site in imports:
         start, end = cast("list[int]", site["span"])
         statements = [
