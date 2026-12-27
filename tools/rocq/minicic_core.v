@@ -3,7 +3,7 @@
 (* A proof-term fragment for the [map replay](../../docs/tooling/map-replay.md).
    Free indices denote naturals. Only proof variables use de Bruijn indices.
    Conversion folds ground addition and respects every formula constructor. *)
-From Stdlib Require Import Arith.PeanoNat Bool.Bool Lists.List Sorting.Permutation Strings.Byte.
+From Stdlib Require Import Arith.PeanoNat Bool.Bool Lists.List Sorting.Permutation Strings.Byte Lia.
 Import ListNotations.
 
 Module MiniCore.
@@ -894,6 +894,135 @@ Example refuse_bad_stream :
   replay Bot (encode Bot (Ref 0)) = false /\
   decode [3; 7] = None /\ decode [3; 7; 16; 3] = None /\ decode [3; 7; 3] = None.
 Proof. repeat split. Qed.
+
+(* Binding structure for the [checker](../toolchain/minicic_checker.py).
+   Fork combines children and Scope records the number of variables bound
+   over one child. A branch of a match may introduce several at once. *)
+Module Fusion.
+
+Inductive tree :=
+| Leaf (tag : nat)
+| Var (i : nat)
+| Fork (a b : tree)
+| Scope (arity : nat) (body : tree).
+
+Fixpoint lift (n cutoff : nat) (t : tree) : tree :=
+  match t with
+  | Leaf _ => t
+  | Var i => if i <? cutoff then t else Var (i + n)
+  | Fork a b => Fork (lift n cutoff a) (lift n cutoff b)
+  | Scope k b => Scope k (lift n (cutoff + k) b)
+  end.
+
+Fixpoint single (d : nat) (x t : tree) : tree :=
+  match t with
+  | Leaf _ => t
+  | Var i => if i <? d then t else if i =? d then x else Var (i - 1)
+  | Fork a b => Fork (single d x a) (single d x b)
+  | Scope k b => Scope k (single (d + k) (lift k 0 x) b)
+  end.
+
+(* The list starts at the innermost binder. Ordinary evaluation first
+   substitutes for the outermost binder, under all remaining binders. *)
+Fixpoint sequential (d : nat) (args : list tree) (t : tree) : tree :=
+  match args with
+  | [] => t
+  | x :: xs => single d (lift d 0 x) (sequential (S d) xs t)
+  end.
+
+Fixpoint fused (d : nat) (args : list tree) (t : tree) : tree :=
+  match t with
+  | Leaf _ => t
+  | Var i =>
+      if i <? d then t else
+        match nth_error args (i - d) with
+        | Some x => lift d 0 x
+        | None => Var (i - length args)
+        end
+  | Fork a b => Fork (fused d args a) (fused d args b)
+  | Scope k b => Scope k (fused (d + k) args b)
+  end.
+
+Lemma lift_add : forall t a b c, lift b c (lift a c t) = lift (a + b) c t.
+Proof.
+  induction t; intros; cbn [lift]; [reflexivity | | |].
+  - destruct (i <? c) eqn:E; cbn [lift]; rewrite ?E; [reflexivity |].
+    apply Nat.ltb_ge in E. rewrite (proj2 (Nat.ltb_ge (i + a) c) ltac:(lia)).
+    now rewrite Nat.add_assoc.
+  - now rewrite IHt1, IHt2.
+  - now rewrite IHt.
+Qed.
+
+Lemma skip_lifted : forall t d c x,
+  single (c + d) x (lift (S d) c t) = lift d c t.
+Proof.
+  induction t; intros; cbn [lift single]; [reflexivity | |now rewrite IHt1, IHt2 |].
+  - destruct (i <? c) eqn:E; cbn [single].
+    + apply Nat.ltb_lt in E. now rewrite (proj2 (Nat.ltb_lt i (c + d)) ltac:(lia)).
+    + apply Nat.ltb_ge in E. rewrite (proj2 (Nat.ltb_ge (i + S d) (c + d)) ltac:(lia)).
+      rewrite (proj2 (Nat.eqb_neq (i + S d) (c + d)) ltac:(lia)). f_equal. lia.
+  - replace (c + d + arity) with (c + arity + d) by lia. now rewrite IHt.
+Qed.
+
+Lemma fuse_one : forall t d x xs,
+  single d (lift d 0 x) (fused (S d) xs t) = fused d (x :: xs) t.
+Proof.
+  induction t; intros; cbn [fused single]; [reflexivity | |now rewrite IHt1, IHt2 |].
+  - destruct (Nat.lt_trichotomy i d) as [L|[->|G]].
+    + rewrite (proj2 (Nat.ltb_lt i (S d)) ltac:(lia)). cbn [single].
+      now rewrite (proj2 (Nat.ltb_lt _ _) L).
+    + rewrite Nat.ltb_irrefl, (proj2 (Nat.ltb_lt d (S d)) ltac:(lia)), Nat.sub_diag.
+      cbn [single nth_error]. now rewrite Nat.ltb_irrefl, Nat.eqb_refl.
+    + rewrite (proj2 (Nat.ltb_ge i (S d)) ltac:(lia)), (proj2 (Nat.ltb_ge i d) ltac:(lia)).
+      replace (i - d) with (S (i - S d)) by lia. cbn [nth_error].
+      destruct (nth_error xs (i - S d)) as [y|] eqn:E.
+      * exact (skip_lifted y d 0 _).
+      * apply nth_error_None in E. cbn [single length].
+        rewrite (proj2 (Nat.ltb_ge (i - length xs) d) ltac:(lia)).
+        rewrite (proj2 (Nat.eqb_neq (i - length xs) d) ltac:(lia)).
+        f_equal. lia.
+  - rewrite lift_add. now rewrite IHt.
+Qed.
+
+Theorem fusion_exact : forall args d t, fused d args t = sequential d args t.
+Proof.
+  induction args; intros d t; cbn [sequential].
+  - revert d. induction t; intros; cbn [fused]; [reflexivity | |now rewrite IHt1, IHt2 |now rewrite IHt].
+    destruct (i <? d); [reflexivity |]. destruct (i - d); cbn; now rewrite Nat.sub_0_r.
+  - now rewrite <- IHargs, fuse_one.
+Qed.
+
+(* Contract the selected prefix left to right. Each step consumes one
+   unit of fuel, even when the implementation walks the body only once. *)
+Fixpoint contract fuel (args : list tree) body {struct args} :=
+  match args with
+  | [] => Some (body, fuel)
+  | x :: xs =>
+      match fuel with
+      | 0 => None
+      | S n => contract n xs (single (length xs) (lift (length xs) 0 x) body)
+      end
+  end.
+
+Lemma outer_first : forall xs d body x,
+  sequential d (xs ++ [x]) body =
+  sequential d xs (single (d + length xs) (lift (d + length xs) 0 x) body).
+Proof.
+  induction xs; intros; cbn [sequential length app].
+  - now rewrite Nat.add_0_r.
+  - rewrite IHxs. now rewrite Nat.add_succ_r.
+Qed.
+
+Theorem contract_exact : forall args fuel body,
+  contract fuel args body =
+  if length args <=? fuel then Some (fused 0 (rev args) body, fuel - length args) else None.
+Proof.
+  induction args as [|x xs IH]; intros fuel body.
+  - cbn [contract length rev]. rewrite fusion_exact, Nat.sub_0_r. now destruct fuel.
+  - destruct fuel; [reflexivity |]. cbn [length contract rev Nat.leb Nat.sub].
+    rewrite IH, !fusion_exact, outer_first, rev_length. reflexivity.
+Qed.
+End Fusion.
 
 (* Products over natural indices. A caller supplies an index and a MiniCore
    proof of the domain predicate at that index. Rocq functions bind the

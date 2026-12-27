@@ -14,6 +14,8 @@ _CORE_THEOREMS = (
     "checks_ext", "lookup_in", "hit_exact", "memo_exact", "reduction_reuse", "with_indices_exact",
     "conversion_reuse", "cached_checker_exact", "reuse_both_answers",
     "bounded_memo_exact", "bounded_trace_exact", "bounded_checker_exact",
+    "Fusion.lift_add", "Fusion.skip_lifted", "Fusion.fuse_one", "Fusion.fusion_exact",
+    "Fusion.outer_first", "Fusion.contract_exact",
     "model_sound", "accepted_valid", "consistency", "round_trip", "canonical",
     "encode_injective", "replay_exact", "replay_valid", "unpack_pack", "byte_round_trip",
     "replay_bytes_exact", "replay_bytes_valid", "refuse_truncated_word",
@@ -72,6 +74,12 @@ Definition audit_bounded_checker : forall cap n c spent,
   ValidCache normal n -> ValidCache compare_pair c -> length c <= cap ->
   forall g p a, checks (bounded_compare cap n c spent) g p a = checks compare_types g p a
   := bounded_checker_exact.
+Definition audit_fusion : forall args d t,
+  Fusion.fused d args t = Fusion.sequential d args t := Fusion.fusion_exact.
+Definition audit_beta : forall args fuel body,
+  Fusion.contract fuel args body =
+  if Nat.leb (length args) fuel then Some (Fusion.fused 0 (rev args) body, fuel - length args) else None
+  := Fusion.contract_exact.
 Definition audit_consistency :
   forall p, checks fast_compare [] p Bot = false := consistency.
 Definition audit_wire :
