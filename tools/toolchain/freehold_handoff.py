@@ -407,11 +407,10 @@ PRODUCER_SPECS: Final[tuple[ProducerSpec, ...]] = (
     ),
     ProducerSpec(
         item="Q25fd",
-        module_path="tools/toolchain/elaboration_conversion_trial.py",
-        import_name="toolchain.elaboration_conversion_trial",
+        module_path="tools/toolchain/graded_core_closure.py",
+        import_name="toolchain.graded_core_closure",
         cli_command="python3 tools/run.py holdfast-parser check-graded-core",
         default_status="closed",
-        optional_sibling_paths=("tools/toolchain/graded_core_closure.py",),
     ),
     ProducerSpec(
         item="Q25fe",
@@ -600,7 +599,6 @@ def _probe_optional_sibling(
     for attr in (
         "qualify_graded_lowering_erasure",
         "qualify_lending_loop_lowering",
-        "qualify_graded_core_closure",
         "qualify_release_closure",
         "rehearse_maintenance_cycle",
         "qualify",
@@ -619,7 +617,6 @@ def _probe_optional_sibling(
         ):
             result = callable_fn(root, ccomp_path=ccomp_path, replay_rocq=replay_rocq)
         elif attr in (
-            "qualify_graded_core_closure",
             "qualify_release_closure",
             "rehearse_maintenance_cycle",
         ):
@@ -1205,17 +1202,19 @@ def _run_producer_live_check(
         )
         return {"ran": True, "accepted": accepted, "rocq_replayed": replay_rocq, "siblings": sibling_results}
     if spec.item == "Q25fd":
-        rows = cast("list[object]", _call_attr(module, "trials", 4))
-        closure_sibling = sibling_results.get("tools/toolchain/graded_core_closure.py")
-        closure_ok = (
-            isinstance(closure_sibling, Mapping) and bool(closure_sibling.get("accepted", False))
+        res = cast("dict[str, object]", _call_attr(module, "qualify_graded_core_closure", root, replay_rocq=replay_rocq))
+        replay = cast("dict[str, object]", res["rocq_replay"])
+        controls = cast("dict[str, object]", res["negative_controls"])
+        accepted = (
+            res["unit"] == "graded_core_closure"
+            and controls["missing_carrier_refused"] is True
+            and controls["altered_carrier_refused"] is True
+            and controls["rocq_missing_carrier_refused"] is replay_rocq
+            and controls["seeded_controls_verified"] is replay_rocq
+            and replay["replayed"] is replay_rocq
+            and (not replay_rocq or (replay["print_assumptions_axioms"] == [] and replay["rocqchk_axioms"] == []))
         )
-        return {
-            "ran": True,
-            "accepted": bool(rows) and closure_ok,
-            "trial_count": len(rows),
-            "siblings": sibling_results,
-        }
+        return {"ran": True, "accepted": accepted, "rocq_replayed": replay_rocq and accepted}
     if spec.item == "Q25fe":
         res = cast("dict[str, object]", _call_attr(module, "qualify_smt_trial", root, replay_rocq=replay_rocq))
         rocq_replay = cast("dict[str, object]", res.get("rocq_replay", {}))

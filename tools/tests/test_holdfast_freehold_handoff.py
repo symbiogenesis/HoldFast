@@ -29,6 +29,7 @@ from toolchain import (
     elaborate,
     first_slice,
     frontend_correspondence,
+    graded_core_closure,
     hashing,
     packet_entry_audit,
     packet_protected,
@@ -205,6 +206,8 @@ def _manifest_generation_and_roundtrip() -> None:
             ensure(digest == actual, f"source closure digest mismatch for {rel}")
 
         producers = cast("dict[str, dict[str, object]]", manifest["local_producers"])
+        ensure(producers["Q25fd"]["module_path"] == "tools/toolchain/graded_core_closure.py",
+               "graded core handoff must bind the check-graded-core producer")
         ensure(
             set(producers) == set(EXPECTED_HOLDFAST_ITEMS),
             f"local_producers missing/extra items: {set(producers) ^ set(EXPECTED_HOLDFAST_ITEMS)}",
@@ -1930,6 +1933,32 @@ def _packet_foundation_coverage_binding() -> None:
             )
 
 
+def _graded_core_replay_modes() -> None:
+    spec = handoff._PRODUCER_SPEC_BY_ITEM["Q25fd"]
+    for replay in (False, True):
+        audit: dict[str, object] = {"replayed": replay}
+        if replay:
+            audit.update(print_assumptions_axioms=[], rocqchk_axioms=[])
+        controls = {
+            "missing_carrier_refused": True,
+            "altered_carrier_refused": True,
+            "rocq_missing_carrier_refused": replay,
+            "seeded_controls_verified": replay,
+        }
+        report = {"unit": "graded_core_closure", "negative_controls": controls, "rocq_replay": audit}
+        with patch.object(graded_core_closure, "qualify_graded_core_closure", return_value=report) as qualify:
+            result = handoff._run_producer_live_check(spec, ROOT, ccomp_path=None, replay_rocq=replay)
+            qualify.assert_called_once_with(ROOT, replay_rocq=replay)
+            ensure(result["accepted"] is True and result["rocq_replayed"] is replay, str(result))
+            audit["replayed"] = not replay
+            mismatch = handoff._run_producer_live_check(spec, ROOT, ccomp_path=None, replay_rocq=replay)
+            ensure(mismatch["accepted"] is False, "graded core accepted a different replay mode")
+            if replay:
+                audit.update(replayed=True, rocqchk_axioms=["unexpected"])
+                unclean = handoff._run_producer_live_check(spec, ROOT, ccomp_path=None, replay_rocq=True)
+                ensure(unclean["accepted"] is False, "graded core accepted an unclean audit")
+
+
 def _opaque_loan_replay_modes() -> None:
     spec = handoff._PRODUCER_SPEC_BY_ITEM["Q25fg"]
     skipped: dict[str, object] = {"replayed": False, "zero_axioms": None, "reported_axioms": None}
@@ -2270,6 +2299,7 @@ def cases() -> list[Case]:
         Case("Q25ar packet entry uses and binds the selected target tools", _entry_target_tools),
         Case("Q25ar frontend live coverage binding", _frontend_coverage_binding),
         Case("Q25ar packet foundation inventory live coverage binding", _packet_foundation_coverage_binding),
+        Case("Q25ar graded core handoff checks the selected replay mode", _graded_core_replay_modes),
         Case("Q25ar opaque loan package and model replay modes agree", _opaque_loan_replay_modes),
         Case(
             "Q25ar FreeHold handoff manifest generation and clean round-trip",
