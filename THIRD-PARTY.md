@@ -19,8 +19,8 @@ The optional ArenaPlan CLI runs from a separate checkout.
 ## Documentation highlighting
 
 The [Pages builder](docs/tooling/playground.md#language-guides-and-discovery)
-uses pinned Pygments 2.21.0 to tokenize labeled code blocks. The selected
-[license](https://github.com/pygments/pygments/blob/2.21.0/LICENSE) is BSD-2-Clause.
+uses pinned Pygments 2.21.1 to tokenize labeled code blocks. The selected
+[license](https://github.com/pygments/pygments/blob/2.21.1/LICENSE) is BSD-2-Clause.
 The wheel is a locked build dependency. The published Pages output contains
 HoldFast's authored snippets with HTML spans and HoldFast's CSS.
 
