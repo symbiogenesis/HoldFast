@@ -12,7 +12,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from toolchain import corpus, env, hashing, proofenv
+from toolchain import corpus, env, hashing, playground_browser, proofenv
 from toolchain.atomic import publish_report
 from toolchain.commands import BY_NAME
 
@@ -31,15 +31,25 @@ class ValidationStep:
 def require_toolchains() -> int:
     """Check the tools and external inputs needed by the full native profile."""
     missing = proofenv.toolchain_findings() + env.target_findings()
-    if shutil.which("node") is None:
-        missing.append("Node.js (node) on guest PATH")
+    mode = os.environ.get("HOLDFAST_PLAYGROUND_RUNTIME", "auto")
+    node = shutil.which("node")
+    if mode == "auto":
+        if node is None and playground_browser.installed_browser() is None:
+            missing.append("Node.js (node) or Chromium in the guest for Playground tests")
+    elif mode in {"node", "browser", "both"}:
+        if mode in {"node", "both"} and node is None:
+            missing.append("Node.js (node) on guest PATH for Playground tests")
+        if mode in {"browser", "both"} and playground_browser.installed_browser() is None:
+            missing.append("Chromium in the guest for Playground tests")
+    else:
+        missing.append("HOLDFAST_PLAYGROUND_RUNTIME must be auto, node, browser or both")
     if missing:
         print("FAIL full validation: missing native prerequisites")
         for item in missing:
             print(f"  - {item}")
         print("See tools/README.md for native tooling setup.")
         return 1
-    print("Native parser, proof, and simulator prerequisites are available.")
+    print("Native parser, proof, simulator and Playground prerequisites are available.")
     return 0
 
 

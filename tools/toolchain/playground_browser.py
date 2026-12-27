@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Exercise the generated site's Monaco worker and plain-text mode in Chromium."""
 
+import os
+import shutil
+import sys
 import tempfile
 import threading
 from functools import partial
@@ -10,7 +13,6 @@ from pathlib import Path
 from typing import override
 
 from toolchain import trace_browser
-from toolchain.site import SiteFile, build_site, write_site
 
 _EDITOR_PROBE_SCRIPT = b"""\
 const workers = [];
@@ -31,6 +33,24 @@ async function runConsole() {
   $('evaluate-button').click();
   await waitFor(() => $('console-result').querySelector('.result-value'));
   return $('console-result').querySelector('.result-value').textContent;
+}
+async function checkRichHover(languages, active) {
+  const provider = languages.registerHoverProvider('holdfast', {
+    provideHover: () => ({contents: [{
+      value: '<strong>HoldFast probe</strong> <hf-sample>text</hf-sample>',
+      supportHtml: true,
+    }]}),
+  });
+  try {
+    active.setPosition({lineNumber: 1, column: 1});
+    await active.getAction('editor.action.showHover').run();
+    const label = () => [...document.querySelectorAll('strong')].find(node => node.textContent === 'HoldFast probe');
+    await waitFor(label);
+    const paragraph = label().parentElement;
+    return paragraph.textContent.trim() === 'HoldFast probe text' && !paragraph.querySelector('hf-sample');
+  } finally {
+    provider.dispose();
+  }
 }
 async function checkGrouping(edit) {
   $('examples').value = 'division';
@@ -63,23 +83,51 @@ async function checkGrouping(edit) {
 window.addEventListener('load', async () => {
   const result = {};
   const withEditor = location.pathname === '/HoldFast/';
+  const overview = !location.search && !location.hash;
   try {
     await waitFor(() => $('connection-label').textContent === 'In-browser engine ready');
     result.visibleBeforeScroll = ['pillars', 'tour', 'verification', 'specifications']
       .every(id => $(id).checkVisibility({opacityProperty: true, visibilityProperty: true}));
+    const source = $('source-fallback');
+    const initial = source.value;
+    const edited = initial + '\\n// first edit';
+    let activated = 0;
+    if (overview) {
+      result.deferred = !source.hidden && $('editor').hidden && $('editor-notice').hidden &&
+        !performance.getEntriesByType('resource').some(entry => entry.name.includes('/monaco/'));
+      activated = performance.now();
+      source.focus();
+      if ($('editor-notice').hidden) throw new Error('Keyboard focus did not start the editor');
+      source.value = edited;
+      source.dispatchEvent(new Event('input', {bubbles: true}));
+      source.setSelectionRange(2, 5, 'backward');
+      source.dispatchEvent(new Event('pointerdown', {bubbles: true}));
+    }
     let edit;
     if (withEditor) {
       await waitFor(() => document.querySelector('#editor .monaco-editor') && $('source-fallback').hidden);
       result.styled = Array.from(document.styleSheets).some(sheet => sheet.href?.endsWith('/monaco/editor.css'));
-      const [app] = performance.getEntriesByName($('holdfast-app').src, 'resource');
-      result.preloaded = Boolean(app) && ['editor.css', 'editor.js'].every(name => {
+      result.singleTransfer = ['editor.css', 'editor.js'].every(name => {
         const url = new URL('./monaco/' + name, document.baseURI).href;
         const transfers = performance.getEntriesByName(url, 'resource').filter(entry => entry.transferSize > 0);
-        return transfers.length === 1 && transfers[0].startTime < app.responseEnd;
+        return transfers.length === 1 && transfers[0].startTime >= activated;
       });
-      const {editor} = await import('./monaco/editor.js');
+      const {editor, languages} = await import('./monaco/editor.js');
       const original = editor.getModels().find(model => model.getLanguageId() === 'holdfast');
       edit = source => original.setValue(source);
+      if (overview) {
+        const active = editor.getEditors().find(item => item.getModel() === original);
+        const selection = active.getSelection();
+        result.preserved = original.getValue() === edited && active.hasTextFocus() &&
+          selection.selectionStartColumn === 6 && selection.positionColumn === 3;
+        result.sanitized = await checkRichHover(languages, active);
+        edit(initial);
+      } else {
+        result.eager = original.getValue() === initial && $('examples').value ===
+          (new URLSearchParams(location.search).get('example') || 'squares');
+        $('examples').value = 'squares';
+        $('examples').dispatchEvent(new Event('change'));
+      }
       const modified = editor.createModel(original.getValue() + '\\n// a change', 'holdfast');
       const container = document.createElement('div');
       document.body.append(container);
@@ -99,6 +147,9 @@ window.addEventListener('load', async () => {
         $('source-fallback').value = source;
         $('source-fallback').dispatchEvent(new Event('input'));
       };
+      result.preserved = source.value === edited && document.activeElement === source &&
+        source.selectionStart === 2 && source.selectionEnd === 5 && source.selectionDirection === 'backward';
+      edit(initial);
     }
     $('compile-button').click();
     await waitFor(() => !$('download-output').disabled);
@@ -132,6 +183,22 @@ window.addEventListener('load', async () => {
 """
 
 
+def installed_browser() -> Path | None:
+    """Find the same local Chromium engine for the audit and development tests."""
+    for name in ("chromium", "chromium-browser", "google-chrome", "microsoft-edge", "msedge", "chrome"):
+        if (binary := shutil.which(name)) is not None:
+            return Path(binary).resolve()
+    if sys.platform == "win32":
+        for variable in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
+            directory = os.environ.get(variable, "")
+            if directory:
+                for relative in ("Microsoft/Edge/Application/msedge.exe", "Google/Chrome/Application/chrome.exe"):
+                    binary = Path(directory) / relative
+                    if binary.is_file():
+                        return binary.resolve()
+    return None
+
+
 class _PlaygroundAssetHandler(SimpleHTTPRequestHandler):
     @override
     def guess_type(self, path: str | PathLike[str]) -> str:
@@ -145,7 +212,9 @@ class _PlaygroundAssetHandler(SimpleHTTPRequestHandler):
 
 
 def smoke(root: Path, executable: Path, sha256: str) -> dict[str, object]:
-    """Serve a Pages-subdirectory build and force failure of the editor module in a second load."""
+    """Check the overview, direct links and editor failure in isolated browser profiles."""
+    from toolchain.site import SiteFile, build_site, write_site
+
     executable = executable.resolve(strict=True)
     trace_browser.browser_identity(executable, sha256)
     files = build_site(root, require_monaco=True, minify=True)
@@ -155,21 +224,24 @@ def smoke(root: Path, executable: Path, sha256: str) -> dict[str, object]:
     files["browser-smoke.js"] = SiteFile(_EDITOR_PROBE_SCRIPT, "text/javascript; charset=utf-8")
     observations = {}
     with tempfile.TemporaryDirectory(prefix="holdfast-playground-browser-") as temporary:
-        fixture = Path(temporary)
+        fixture = Path(temporary) / "site"
         write_site(files, fixture / "HoldFast")
         write_site({name: asset for name, asset in files.items() if name != "monaco/editor.js"}, fixture / "fallback")
-        handler = partial(_PlaygroundAssetHandler, directory=temporary)
+        handler = partial(_PlaygroundAssetHandler, directory=fixture)
         with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:
-                for route, expected_editor_features in (
-                    ("HoldFast", {"styled": True, "worker": True, "preloaded": True}),
-                    ("fallback", {"fallback": True}),
+                editor = {"styled": True, "worker": True, "singleTransfer": True}
+                for name, route, expected_editor_features in (
+                    ("HoldFast", "HoldFast/", {**editor, "deferred": True, "preserved": True, "sanitized": True}),
+                    ("playground", "HoldFast/#playground", {**editor, "eager": True}),
+                    ("example", "HoldFast/?example=division", {**editor, "eager": True}),
+                    ("fallback", "fallback/", {"fallback": True, "deferred": True, "preserved": True}),
                 ):
-                    url = f"http://127.0.0.1:{server.server_port}/{route}/"
+                    url = f"http://127.0.0.1:{server.server_port}/{route}"
                     browser_process = trace_browser.dump_dom(
-                        executable, fixture / f"{route}-profile", url, virtual_time_ms=5000,
+                        executable, Path(temporary) / f"{name}-profile", url, virtual_time_ms=10000,
                         extra_args=("--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",),
                     )
                     observed = trace_browser.read_observation(browser_process.stdout)
@@ -182,7 +254,7 @@ def smoke(root: Path, executable: Path, sha256: str) -> dict[str, object]:
                     }
                     if observed != expected:
                         raise ValueError(f"unexpected browser smoke observations on {route}: {observed}")
-                    observations[route] = observed
+                    observations[name] = observed
             finally:
                 server.shutdown()
                 thread.join()

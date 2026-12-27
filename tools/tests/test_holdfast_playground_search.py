@@ -15,7 +15,7 @@ from markdown_it.token import Token
 
 from tests.harness import TOOLS, Case, ensure
 from toolchain.corpus import read_index
-from toolchain.site import SiteFile, build_site
+from toolchain.site import SiteFile, _homepage, build_site
 from toolchain.site_markdown import rewrite_markdown
 
 _SITE = "https://symbiogenesis.github.io/HoldFast/"
@@ -124,7 +124,7 @@ class _Page(HTMLParser):
                 self.described_by.append(href)
             if tag == "link" and values.get("rel") == "alternate" and values.get("type") == "text/markdown":
                 self.markdown_alternates.append(href)
-            if tag == "link" and values.get("rel") in {"stylesheet", "icon"}:
+            if tag == "link" and values.get("rel") in {"stylesheet", "icon", "preload", "modulepreload"}:
                 self.resources.add(href)
             if tag == "link" and values.get("rel") == "stylesheet":
                 self.stylesheets.append(href)
@@ -298,6 +298,12 @@ def _check_breadcrumbs(route: str, page: _Page, trail: object) -> None:
 
 def _page_assets_and_structured_data() -> None:
     files = _artifact()
+    template = (_ROOT / "docs/index.html").read_bytes()
+    for with_monaco in (False, True):
+        homepage = _homepage(template, with_monaco=with_monaco)
+        ensure((b"data-monaco" in homepage) == with_monaco
+               and not any("monaco/" in asset for asset in _Page(homepage).resources),
+               "the overview must identify verified Monaco assets without starting their transfer")
     mark = files["github.svg"]
     ensure(mark.content_type == "image/svg+xml" and mark.body == (_ROOT / "docs/github.svg").read_bytes(),
            "Pages must preserve the standalone GitHub mark and its license notice byte for byte")

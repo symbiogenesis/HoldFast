@@ -200,9 +200,17 @@ native Git executable when the [launcher probe](toolchain/proofenv.py) finds
 it in the same Git for Windows installation. Other layouts and an explicit
 `GIT_EXEC_PATH` retain the configured command.
 
-The playground behavior tests need Node.js 22 on PATH. On Windows they also
-accept Node on the WSL PATH. The source-map, Boolean web-output and syntax-asset
-qualifiers require the exact [Linux ARM64 executable](../THIRD-PARTY.md#independent-nodejs-runtime).
+The [Playground behavior tests](tests/test_holdfast_playground_math.py) use
+Node.js on PATH, then an installed Chromium browser such as Edge or Chrome,
+then Node in WSL on Windows. Set `HOLDFAST_PLAYGROUND_RUNTIME` to `browser` or
+`node` to select one, or `both` to compare the complete example and authoring
+results. The default is `auto`. A missing requested runtime or failed check
+fails the test. Run `python tools/run.py test --only holdfast_playground_math`
+for a fresh result with the runtime identity. The suite uses mock controls
+and shares its assertions across runtimes. Run the [live editor check](../docs/tooling/playground.md#language-guides-and-discovery)
+separately. Full validation also needs a Playground runtime in the guest.
+The source-map, Boolean web-output, syntax and rain gauge qualifiers
+require the [pinned Linux ARM64 Node.js executable](../THIRD-PARTY.md#independent-nodejs-runtime).
 
 `python tools/run.py holdfast-borrow-compare --measure` samples each pinned Rust
 configuration in sequential fresh processes with uncontrolled OS caches. It
@@ -1350,8 +1358,8 @@ receipt for the other image and reordered source under the original lock.
 
 The site builder combines [common CSS](../docs/common.css) with the
 [Playground](../docs/style.css) or [article](../docs/topic.css) rules. Each
-page requests one stylesheet. The homepage preloads the Monaco module and
-stylesheet when the build includes the verified editor bundle.
+page requests one stylesheet. The homepage loads the verified Monaco module
+and its stylesheet [when the visitor uses the Playground](../docs/tooling/playground.md#browser-behavior).
 
 The homepage and articles identify themselves with canonical URLs and
 Schema.org metadata. Use a `description` comment before the first heading
@@ -1467,7 +1475,8 @@ git -C /path/to/Menhir -c tar.umask=0000 -c core.autocrlf=false -c core.eol=lf a
 python3 tools/run.py holdfast-parser support --archive menhir.tar
 ```
 
-Full validation also needs Node.js, `readelf` from `binutils`, and the
+Full validation also needs Node.js or Chromium in the guest for the
+[Playground tests](tests/test_holdfast_playground_math.py), `readelf` from `binutils`, and the
 FreeHold `sail_riscv_sim` executable with its scalar profile.
 Provision the simulator with the FreeHold model build. HoldFast resolves it
 under `VOS_BUILD_DIR` or the guest build directory for the current worktree.
