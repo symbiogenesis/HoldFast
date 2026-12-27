@@ -669,6 +669,113 @@ Definition snapshot_matches_current (s : Snapshot) (cur : CurrentPacket) : Prop 
   snap_event s = cur_event cur /\
   snap_payload s = cur_payload cur.
 
+(* Each write changes the logical event, including a write of the same
+   bytes. Other cells may change arbitrarily between two observations. *)
+Definition PacketEdit := (nat * list nat)%type.
+
+Definition observe_packet (p : CurrentPacket) :=
+  mkSnapshot (cur_cell p) (cur_event p) (cur_payload p).
+
+Fixpoint packet_after (p : CurrentPacket) (edits : list PacketEdit) : CurrentPacket :=
+  match edits with
+  | [] => p
+  | (c, xs) :: rest =>
+      packet_after (if Nat.eqb (cur_cell p) c
+                    then mkCurrentPacket c (S (cur_event p)) xs else p) rest
+  end.
+
+Definition packet_touched (c : nat) (edits : list PacketEdit) : bool :=
+  existsb (fun w => Nat.eqb c (fst w)) edits.
+
+Theorem mut_snapshot_observe :
+  forall p, snapshot_matches_current (observe_packet p) p.
+Proof. intros. repeat split. Qed.
+
+Theorem mut_snapshot_interference :
+  forall edits p,
+    cur_cell (packet_after p edits) = cur_cell p /\
+    if packet_touched (cur_cell p) edits
+    then cur_event p < cur_event (packet_after p edits)
+    else packet_after p edits = p.
+Proof.
+  induction edits as [| [c xs] rest IH]; intros [id event bytes].
+  - cbn. split; reflexivity.
+  - unfold packet_touched in *. cbn.
+    destruct (Nat.eqb id c) eqn:E; cbn.
+    + apply Nat.eqb_eq in E. subst c.
+      specialize (IH (mkCurrentPacket id (S event) xs)).
+      cbn in IH. destruct IH as [Hid Hchange]. split; [exact Hid |].
+      destruct (existsb (fun w : nat * list nat => Nat.eqb id (fst w)) rest).
+      * exact (Nat.lt_trans _ _ _ (Nat.lt_succ_diag_r event) Hchange).
+      * rewrite Hchange. cbn. lia.
+    + exact (IH (mkCurrentPacket id event bytes)).
+Qed.
+
+Theorem mut_snapshot_exact_frame :
+  forall p edits,
+    snapshot_matches_current (observe_packet p) (packet_after p edits) <->
+    packet_touched (cur_cell p) edits = false.
+Proof.
+  intros p edits. destruct (mut_snapshot_interference edits p) as [_ H].
+  destruct (packet_touched (cur_cell p) edits).
+  - split; [| discriminate]. intros [_ [E _]]. cbn in E. lia.
+  - rewrite H. split; [reflexivity | intros; apply mut_snapshot_observe].
+Qed.
+
+Theorem mut_snapshot_no_revival :
+  forall p before xs after,
+    ~ snapshot_matches_current (observe_packet p)
+        (packet_after p (before ++ (cur_cell p, xs) :: after)).
+Proof.
+  intros p before xs after H.
+  apply mut_snapshot_exact_frame in H.
+  unfold packet_touched in H. rewrite existsb_app in H.
+  cbn in H. rewrite Nat.eqb_refl, Bool.orb_true_r in H. discriminate.
+Qed.
+
+Theorem mut_snapshot_transport :
+  forall p edits i,
+    packet_touched (cur_cell p) edits = false ->
+    snap_index_valid (observe_packet p) i ->
+    current_index_valid (packet_after p edits) i /\
+    nth_error (cur_payload (packet_after p edits)) i =
+      nth_error (snap_payload (observe_packet p)) i.
+Proof.
+  intros p edits i H Hi.
+  destruct (mut_snapshot_interference edits p) as [_ He].
+  rewrite H in He. rewrite He. split; [exact Hi | reflexivity].
+Qed.
+
+Definition copy_packet (p : CurrentPacket) (dst : list nat) : option (list nat) :=
+  let xs := cur_payload p in
+  if length xs <=? length dst
+  then Some (xs ++ skipn (length xs) dst)
+  else None.
+
+Theorem mut_snapshot_copy :
+  forall p edits dst,
+    packet_touched (cur_cell p) edits = false ->
+    let xs := snap_payload (observe_packet p) in
+    let n := length xs in
+    let result := copy_packet (packet_after p edits) dst in
+    (n <= length dst ->
+      exists out, result = Some out /\ length out = length dst /\
+        firstn n out = xs /\ skipn n out = skipn n dst) /\
+    (length dst < n -> result = None).
+Proof.
+  intros p edits dst H.
+  destruct (mut_snapshot_interference edits p) as [_ He].
+  rewrite H in He. rewrite He.
+  unfold copy_packet. cbn. split.
+  - intro Hfit. rewrite (proj2 (Nat.leb_le _ _) Hfit).
+    eexists. split; [reflexivity |]. split.
+    + rewrite app_length, skipn_length. lia.
+    + split.
+      * rewrite firstn_app, firstn_all, Nat.sub_diag. cbn. apply app_nil_r.
+      * rewrite skipn_app, skipn_all, Nat.sub_diag. reflexivity.
+  - intro Hshort. rewrite (proj2 (Nat.leb_gt _ _) Hshort). reflexivity.
+Qed.
+
 Theorem mut_snapshot_stable_but_current_invalidated :
   forall c e0 e1 xs0 xs1 i,
     e0 < e1 ->

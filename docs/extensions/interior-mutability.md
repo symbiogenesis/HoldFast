@@ -225,6 +225,36 @@ For a packet with capacity `N`, represented length `n` and `length(xs) = n <= N`
 
 A multi-field copy needs exclusion throughout or a proved snapshot protocol; separate loads, a sequence counter around a racing non-atomic copy, or atomic payload bytes do not suffice. The selected interface publishes a complete immutable payload. Retained refinements must withstand actual interference, including hidden getters/callback writes.
 
+### Snapshot histories and packet copies
+
+The [mutation checker](../../tools/toolchain/mutation_laws.py) records each
+`replace_packet` with the packet identity and replacement bytes. A
+`take_snapshot` binds one name to one observation and a position in that
+history. The [frame theorem](../../tools/rocq/mutation_cell_laws.v#mut_snapshot_exact_frame)
+proves agreement exactly when every intervening replacement targeted
+another packet. The [non-revival theorem](../../tools/rocq/mutation_cell_laws.v#mut_snapshot_no_revival)
+covers arbitrary writes before and after the replacement, even when the
+bytes and length return to their original values. Logical events are
+unbounded natural numbers.
+
+Use `read_snapshot` for a historical byte. For `read_current`, omit
+`snapshot` to observe the packet afresh or supply the snapshot name to
+require agreement. A current read and a new observation require exclusion
+of a live writer. On a published packet, supply an active `reader`.
+The publisher must reclaim the packet before replacement.
+The checker refuses duplicate packet identities and snapshot names.
+
+The `copy_nonatomic_payload` operation checks the same current agreement
+and requires a separate initialized `destination` byte array. The
+[copy theorem](../../tools/rocq/mutation_cell_laws.v#mut_snapshot_copy)
+checks the prefix, original extent, preserved suffix and capacity refusal.
+The [replay cases](../../tools/tests/test_holdfast_mutation_laws.py#_snapshot_history)
+cover equal-byte replacement, same-length changes, disjoint writes and
+restoring a prior value. Rocq replays the projected replacement history
+and the list copy. The checker enforces exclusion and publication in the
+protocol model. Concrete memory, atomicity and publication ordering still
+require their machine laws.
+
 ### Ante as a candidate for static invalidation
 
 [Ante's place-and-mutation design](https://antelang.org/blog/safe_cyclic_mutability/) could infer local-view invalidation. Distinguish address validity from current-content refinements: stable scalar overwrite may preserve a view while invalidating `current(c) = x`. Accept disjoint stable-field updates preserving view/invariant; reject use after invalidating replacement, container mutation or destruction. Hidden callback writes and handler capture need the same analysis.
