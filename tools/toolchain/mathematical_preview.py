@@ -17,7 +17,7 @@ def _producer(compiled: parser.Build) -> dict[str, str]:
     sources = json.dumps(compiler_dependency_hashes(), sort_keys=True).encode("ascii")
     return {"compiler_sha256": sha256_bytes(sources),
             "parser_sha256": file_sha256(compiled.executable),
-            "ocamlrun_sha256": parser.interpreter_digest(compiled),
+            "parser_runtime_sha256": parser.runtime_digest(compiled),
             "python": sys.version, "implementation": sys.implementation.name}
 
 

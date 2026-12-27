@@ -130,7 +130,7 @@ def file_identity(files: dict[str, Path]) -> str:
 
 
 def _linux_images(process: Path) -> dict[str, Path]:
-    """Resolve the actual mapped files, including the loader and OCaml interpreter."""
+    """Resolve the actual mapped files, including the loader and shared libraries."""
     images: dict[str, Path] = {}
     with (process / "maps").open("rb") as stream:
         maps = stream.read(1024 * 1024 + 1)

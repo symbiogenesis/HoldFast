@@ -182,16 +182,18 @@ def _versions() -> None:
     generator = root / "menhir"
     locked = parser.menhir_fork.locked_versions(root)
     expected = [f"menhir, version {parser.menhir_fork.GENERATOR_VERSION}", locked["ocaml-base-compiler"],
-                f"The OCaml lexer generator, version {locked['ocaml-base-compiler']}", str(root)]
+                locked["ocaml-base-compiler"], f"The OCaml lexer generator, version {locked['ocaml-base-compiler']}", str(root)]
     with patch.object(parser.menhir_fork, "ensure_generator", return_value=generator):
         with patch.object(parser, "_run", side_effect=expected), patch.object(parser, "_digest", return_value="a" * 64):
             result = parser._toolchain(root)
         ensure(result["ocamlc"] == locked["ocaml-base-compiler"], "accepted compiler differs from lock")
-        ensure(result["bytecode_interpreter"] == str(root / "ocamlrun"), "compiler receipt lost the selected runtime path")
+        ensure(result["ocamlopt"] == locked["ocaml-base-compiler"]
+               and parser._commands(result)[-1] == ["ocamlopt", "-o", "holdfast-parser", "ast.cmx", "parser.cmx",
+                                                     "lexer.cmx", "main.cmx"], "parser did not link natively")
         ensure(result["menhir_revision"] == parser.menhir_fork.SOURCE_REVISION
                and parser._commands(result)[1] == [str(generator), *parser.GENERATION_FLAGS, "parser.mly"],
                "parser generation lost the pinned fork executable")
-        for index in range(3):
+        for index in range(4):
             changed = [*expected]
             changed[index] = "different version"
             with patch.object(parser, "_run", side_effect=changed):
@@ -211,8 +213,7 @@ def _failed_build() -> None:
         output.mkdir()
         with patch.object(parser, "_run", side_effect=RuntimeError("generator refused grammar")):
             with raises(RuntimeError, msg="failed generator acquired a build") as raised:
-                parser._compile(root, output, {"bytecode_interpreter": str(root / "ocamlrun"),
-                                               "menhir_executable": str(root / "menhir")})
+                parser._compile(root, output, {"menhir_executable": str(root / "menhir")})
             ensure("refused grammar" in str(raised.exception), "generator failure hidden")
         ensure(not (output / "receipt.json").exists(), "failed build left a passing receipt")
 
@@ -289,7 +290,7 @@ def _qualification_freshness() -> None:
         expression_example = example.with_name("expressions.hf")
         constant_source = source + b"// const"
         expression_source = source + b"// expressions"
-        for change in ("source", "toolchain", "generated", "executable", "example", "surface", "oracle",
+        for change in ("source", "toolchain", "runtime", "generated", "executable", "example", "surface", "oracle",
                        "syntax-helper", "constant", "expression", "none"):
             example.write_bytes(source)
             surface_fixture.write_bytes(source)
@@ -303,7 +304,7 @@ def _qualification_freshness() -> None:
                       for name in (*parser.GENERATED, "holdfast-parser")}
             compiled = parser.Build(output, output / "holdfast-parser",
                                     {"inputs": inputs, "toolchain": toolchain,
-                                     "generated_sha256": hashes})
+                                     "generated_sha256": hashes, "runtime_sha256": "original"})
             latest = root / "qualification.json"
             latest.write_text('{"status":"passed","old":true}', encoding="utf-8")
 
@@ -327,6 +328,8 @@ def _qualification_freshness() -> None:
 
             with patch.object(parser, "_work_root", return_value=root), \
                     patch.object(parser, "build", return_value=compiled), \
+                    patch.object(parser.native_runtime, "parser_digest",
+                                 return_value="changed" if change == "runtime" else "original"), \
                     patch.object(parser, "_run_pure_fixtures", return_value=["independent"]), \
                     patch.object(parser, "_surface_layout_fixture", return_value="original-surface-tokens-and-comments"), \
                     patch.object(surface, "qualify", return_value=["surface-independent"]), \
@@ -394,18 +397,17 @@ def _batch_worker_parity() -> None:
         toolchain = compiled.receipt["toolchain"]
         if not isinstance(toolchain, dict) or not isinstance(binaries := toolchain.get("binary_sha256"), dict):
             raise TypeError("parser build omitted its toolchain")
-        runtime = parser.bytecode_interpreter(compiled.executable)
-        ensure(str(runtime) == toolchain["bytecode_interpreter"] and runtime.name == "ocamlrun",
-               "parser used an implicit runtime launcher outside its build receipt")
-        ensure(parser.interpreter_digest(compiled) == binaries["ocamlrun"],
-               "the parser launcher did not bind the exact runtime bytes")
+        ensure("ocamlopt" in binaries and "ocamlrun" not in binaries,
+               "the native compiler identity is missing or still binds a bytecode interpreter")
+        ensure(parser.runtime_digest(compiled) == compiled.receipt["runtime_sha256"],
+               "the parser did not bind the native runtime")
         with tempfile.TemporaryDirectory(prefix="holdfast-runtime-") as temporary:
             output = Path(temporary)
             launcher = output / "parser"
             launcher.write_bytes(b"#!/usr/bin/sh\nr='ocamlrun-a104'\n")
             variant = parser.Build(output, launcher, compiled.receipt)
             with raises(ValueError, msg="parser accepted a shell trampoline with runtime search"):
-                parser.interpreter_digest(variant)
+                parser.runtime_digest(variant)
         for source, use_surface, layout in samples:
             batched = parser.parse_source(compiled, source, surface=use_surface, layout=layout)
             args = [str(compiled.executable)]
@@ -429,6 +431,9 @@ def _batch_worker_parity() -> None:
                 parser.parse_source(compiled, bad)
             ensure(raised.exception.kind == kind, f"batch worker returned wrong refusal kind: {raised.exception}")
         parser.reset_worker()
+        with (patch.object(parser.native_runtime, "parser_digest", return_value="changed"),
+              raises(ValueError, msg="batch worker started with changed runtime")):
+            parser.parse_source(compiled, samples[0][0])
         after_reset = parser.parse_source(compiled, samples[0][0])
         ast_obj = after_reset["ast"]
         ensure(isinstance(ast_obj, dict) and ast_obj.get("kind") == "file",

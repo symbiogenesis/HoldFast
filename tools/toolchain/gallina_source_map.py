@@ -81,7 +81,7 @@ def _source_map(name: str, source: bytes, gallina: str, origins: list[GallinaOri
 def _producer(compiled: parser.Build) -> dict[str, str]:
     return {"compiler_sha256": sha256_bytes(_encode(compiler_dependency_hashes())),
             "python": sys.version, "python_sha256": _file_digest(Path(sys.executable)),
-            "parser_sha256": _file_digest(compiled.executable), "ocamlrun_sha256": parser.interpreter_digest(compiled)}
+            "parser_sha256": _file_digest(compiled.executable), "parser_runtime_sha256": parser.runtime_digest(compiled)}
 
 
 def _compile(compiled: parser.Build, path: Path) -> dict[str, bytes]:

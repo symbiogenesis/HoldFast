@@ -270,8 +270,8 @@ The mathematical parser and elaborator check both snapshots. The full syntax
 trees must agree after adding the selected group and dropping locations.
 The generated Gallina must agree byte for byte apart from the source digest.
 The [preview validator](../../tools/toolchain/mathematical_preview.py) rechecks the
-retained edit against the current source, compiler dependencies, parser bytecode
-and the OCaml interpreter selected by its executable header.
+retained edit against the current source, compiler dependencies and
+[native parser, loader and shared libraries](parser.md#ordinary-build-cache).
 The command reads the source again before printing the preview.
 
 <a id="compiler-verified-assist-dont-coerce-tooling"></a>

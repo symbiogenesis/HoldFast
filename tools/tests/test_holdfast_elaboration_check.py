@@ -142,8 +142,12 @@ def _freshness_controls() -> None:
         outputs = {name: replay._sha256((directory / name).read_bytes())
                    for name in (*replay.holdfast_parser.GENERATED, "holdfast-parser")}
         compiled = replay.holdfast_parser.Build(directory, directory / "holdfast-parser",
-                                            {"generated_sha256": outputs})
-        ensure(replay._parser_outputs(compiled) == outputs, "unchanged parser output was refused")
+                                               {"generated_sha256": outputs, "runtime_sha256": "runtime"})
+        with patch.object(replay.holdfast_parser.native_runtime, "parser_digest", return_value="runtime") as digest:
+            ensure(replay._parser_outputs(compiled) == outputs, "unchanged parser output was refused")
+            digest.return_value = "different"
+            with raises(ValueError, msg="stale parser runtime was accepted"):
+                replay._parser_outputs(compiled)
         (directory / "parser.ml").write_bytes(b"changed parser")
         with raises(ValueError, msg="stale generated parser was accepted") as raised:
             replay._parser_outputs(compiled)

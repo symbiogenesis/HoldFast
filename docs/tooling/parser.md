@@ -26,7 +26,9 @@ and identifiers use ASCII.
 
 The development parser builds the [pinned Menhir fork](../../tools/toolchain/menhir_fork.py)
 with Dune and OCaml from the [locked tool switch](../../tools/README.md#native-tooling).
-Build receipts bind authored inputs, tools, arguments and generated files.
+Menhir uses `ocamlc` for type inference. `ocamlopt` compiles and links the
+development parser. Schema-2 build receipts bind authored inputs, tools,
+arguments, generated files, the executable and its [native runtime](../../tools/toolchain/native_runtime.py).
 Generated parser source and binaries stay in native build directories.
 [Generator terms](../../THIRD-PARTY.md#development-parser-generator)
 
@@ -47,20 +49,22 @@ whole-file positive/refusal cases, source spans, LF/CRLF/bare-CR positions,
 UTF-8 comments and invalid encoding, decimal spelling, precedence and
 associativity, incomplete editor input, excessive nesting and oversized input.
 Qualification checks that name and type errors parse as syntax and compares
-two fresh generations. The development-syntax receipt binds the surface oracle
+two fresh builds, including executable bytes and native runtime identity. The development-syntax receipt binds the surface oracle
 and the example bytes it exercised. Checked parsing, lexical correctness, source
 correspondence and frontend acceptance have their own obligations.
 
 ### Ordinary build cache
 
 `holdfast-parser parse`, `holdfast-parser elaborate`, `holdfast-parser model-check`,
-and `holdfast-playground` reuse a development parser in the native worktree
-lane's `holdfast-parser/ordinary-cache`
-directory. Each lookup checks the exact build-input hashes, selected
-toolchain versions and executable hashes, generation/compilation arguments,
-receipt scope and directory, and all generated-output hashes. A missing,
-outdated, or damaged entry is rebuilt. The receipt records only `built` syntax
-tooling; a cache hit supplies no qualification or kernel verdict.
+and `holdfast-playground` reuse a development parser across worktrees under
+`holdfast-parser-cache` in the native build root. Each lookup checks the
+build-input hashes, toolchain versions and executable hashes, generation and
+compilation arguments, receipt scope and directory, and all generated-output
+hashes. Each lookup and batch worker start also verifies the ELF loader and
+the paths and hashes of its selected shared libraries. The loader must match
+the host Python loader. A missing, outdated or damaged entry is rebuilt.
+The receipt records only `built` syntax tooling. A cache hit supplies no
+qualification or kernel verdict.
 Editing parser qualification fixtures alone reuses the executable generation.
 
 Builders wait up to 120 seconds for the cache lock. A successful build

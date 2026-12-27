@@ -8,6 +8,7 @@ import sys
 import tempfile
 from contextlib import nullcontext, redirect_stderr, redirect_stdout
 from io import StringIO
+from itertools import product
 from pathlib import Path
 from typing import cast
 from unittest.mock import patch
@@ -359,6 +360,58 @@ def _event_recording() -> None:
             ensure(result["status"] == "incomplete", f"budget failure issued a verdict: {result}")
 
 
+def _progress_exhaustive() -> None:
+    from musil import Graph
+    from musil.liveness import check_liveness_of
+
+    def goal(state: int) -> bool:
+        return state == 2
+
+    names = ("A", "B")
+    assumptions = [
+        model_check.Progress("pending=true", "done=true",
+                             weak_fair=tuple(name for name, mode in zip(names, modes, strict=True) if mode == "weak"),
+                             strong_fair=tuple(name for name, mode in zip(names, modes, strict=True) if mode == "strong"))
+        for modes in product(("none", "weak", "strong"), repeat=2)
+    ]
+    # Reset reaches both pending states and the terminal goal. Each action can be disabled
+    # or lead to any of those three states, independently in each pending state.
+    for targets in product((None, 0, 1, 2), repeat=4):
+        edges: model_check._Graph = {3: (("A", 0), ("B", 1), ("Finish", 2)), 2: ()}
+        for state in (0, 1):
+            edges[state] = tuple((name, target) for i, name in enumerate(names)
+                                 if (target := targets[2 * state + i]) is not None)
+        graph = Graph((3,), tuple(edges), edges)
+        for triggers in ({0}, {1}, {0, 1}):
+            for query in assumptions:
+                expected = model_check._small_progress_holds(edges, query, triggers.__contains__, goal)
+                result = check_liveness_of(graph, goal=goal, leadsto_from=triggers.__contains__,
+                                           fair=query.weak_fair, fair_strong=query.strong_fair)
+                ensure(not result.truncated and result.ok is expected,
+                       f"progress disagreement on {edges}, {triggers}, {query}: expected {expected}, got {result}")
+
+
+def _progress_repeated_state() -> None:
+    from musil import LivenessResult
+
+    source, tree = _machine(
+        _boolean(True), (("done", "bool", _boolean(False)),),
+        (("A", None, ()), ("B", None, ()), ("Finish", None, (("done", _boolean(True)),))),
+    )
+    # Neither self-loop alone is fair. Alternating them forever is a fair pending execution.
+    query = model_check.Progress("done=false", "done=true", weak_fair=("A",), strong_fair=("B",))
+    result = model_check.check(source, tree, "Demo", progress=query)
+    failure = cast("dict[str, Json]", result["counterexample"])
+    trace = cast("list[Json]", failure["trace"])
+    ensure(result["status"] == "counterexample" and failure["cycle_start"] == 0
+           and {step["action"] for step in trace[1:] if isinstance(step, dict)} == {"A", "B"},
+           f"missed a fair walk requiring both self-loops: {result}")
+    with patch("musil.liveness.check_liveness_of", return_value=LivenessResult[int](ok=True, states_explored=2)):
+        result = model_check.check(source, tree, "Demo", progress=query)
+    ensure(result["status"] == "incomplete" and result["reason"] == "progress-disagreement",
+           f"accepted false success for a fair infinite execution: {result}")
+
+
 def _progress_fairness() -> None:
     from musil import LivenessResult, Step
 
@@ -375,8 +428,15 @@ def _progress_fairness() -> None:
            f"weak fairness forced a transition enabled only intermittently: {outcome}")
     strong = model_check.Progress("ready=true", "done=true", strong_fair=("Finish",))
     result = model_check.check(source, tree, "Demo", progress=strong)
-    ensure(result["status"] == "progress-checked" and result["states"] == 4,
+    ensure(result["status"] == "progress-checked" and result["states"] == 4
+           and cast("dict[str, Json]", result["progress"])["independent_check"] is True,
            f"strong fairness missed an intermittent action: {result}")
+    for bound in ("MAX_CROSSCHECK_STATES", "MAX_CROSSCHECK_EDGES"):
+        with patch.object(model_check, bound, 1):
+            result = model_check.check(source, tree, "Demo", progress=strong)
+        ensure(result["status"] == "progress-checked"
+               and cast("dict[str, Json]", result["progress"])["independent_check"] is None,
+               f"reported an independent verdict beyond {bound}: {result}")
     unfair = LivenessResult(ok=False, states_explored=4, kind="fair-cycle", stem=(Step("<init>", 1),),
                             cycle=(Step("Toggle", 0), Step("Toggle", 1)))
     with patch("musil.liveness.check_liveness_of", return_value=unfair), raises(
@@ -397,6 +457,8 @@ def _progress_fairness() -> None:
 
 
 def _progress_traps() -> None:
+    from musil import LivenessResult
+
     source, tree = _machine(
         _boolean(True), (("x", "u8", _natural(0)),),
         (("Stop", _binary("==", _variable("x"), _natural(0)), (("x", _natural(1)),)),),
@@ -407,6 +469,10 @@ def _progress_traps() -> None:
         "trigger_index": 0, "cycle_start": None, "fairness": {},
         "trace": [{"action": None, "state": {"x": 0}}, {"action": "Stop", "state": {"x": 1}}],
     }, f"missing maximal finite counterexample: {result}")
+    with patch("musil.liveness.check_liveness_of", return_value=LivenessResult[int](ok=True, states_explored=2)):
+        result = model_check.check(source, tree, "Demo", progress=query)
+    ensure(result["status"] == "incomplete" and result["reason"] == "progress-disagreement",
+           f"accepted false success for a terminal pending state: {result}")
     for trigger, goal, expected in (("x=2", "x=0", "unreachable-trigger"), ("x=1", "x=1", "progress-checked")):
         result = model_check.check(source, tree, "Demo", progress=model_check.Progress(trigger, goal))
         ensure(result["status"] == expected, f"vacuous or immediate response misclassified: {result}")
@@ -590,6 +656,8 @@ def cases() -> list[Case]:
             Case("out-of-range arithmetic refusal", _arithmetic_refusal),
             Case("finite model command dispatch and verdicts", _command),
             Case("strict event snapshot replay and command status", _event_recording),
+            Case("exhaustive progress verdicts on small labeled graphs", _progress_exhaustive),
+            Case("fair recurring walk requiring two self-loops", _progress_repeated_state),
             Case("progress under weak and strong fairness and replay limits", _progress_fairness),
             Case("terminal and recurring progress failures and trigger coverage", _progress_traps),
             Case("progress command modes and typed predicate refusals", _progress_command),

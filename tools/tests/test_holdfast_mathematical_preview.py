@@ -77,16 +77,16 @@ def _host_preview() -> None:
     with (tempfile.TemporaryDirectory() as tmp,
           patch.object(parser, "parse_source", side_effect=lambda _build, data, **_kwargs: trees[data]),
           patch.object(mathematical_preview, "compiler_dependency_hashes", return_value={})):
-        runtime = Path(tmp) / "ocamlrun"
+        runtime = Path(tmp) / "library.so"
         def build() -> parser.Build:
             digest = hashlib.sha256(runtime.read_bytes()).hexdigest()
-            return parser.Build(ROOT, compiled.executable, {"toolchain": {"binary_sha256": {"ocamlrun": digest}}})
-        with patch.object(parser, "bytecode_interpreter", return_value=runtime):
+            return parser.Build(ROOT, compiled.executable, {"runtime_sha256": digest})
+        with patch.object(parser.native_runtime, "parser_digest", side_effect=lambda _: hashlib.sha256(runtime.read_bytes()).hexdigest()):
             runtime.write_bytes(b"first runtime")
             original_build = build()
             retained = mathematical_preview.preview(original_build, source, line, column)
             runtime.write_bytes(b"second runtime")
-            _refuses(lambda: mathematical_preview.validate(retained, original_build, source), "interpreter differs")
+            _refuses(lambda: mathematical_preview.validate(retained, original_build, source), "runtime changed")
             _refuses(lambda: mathematical_preview.validate(retained, build(), source), "stale or changed")
     with (tempfile.TemporaryDirectory() as tmp,
           patch.object(parser, "cached_build", return_value=nullcontext(compiled))):
@@ -109,9 +109,8 @@ def _native_edits() -> None:
             code, out, err = _invoke(["lint-preview", str(path), "--line", str(line), "--column", str(column)])
             ensure(code == 0 and not err, f"native precedence preview failed: {err}")
             preview = json.loads(out)
-            ensure(preview["producer"]["ocamlrun_sha256"] ==
-                   hashlib.sha256(parser.bytecode_interpreter(compiled.executable).read_bytes()).hexdigest(),
-                   "preview omits the OCaml runtime selected by the parser executable")
+            ensure(preview["producer"]["parser_runtime_sha256"] == compiled.receipt["runtime_sha256"],
+                   "preview omits the native runtime selected by the parser executable")
             candidate = SOURCE.replace(operand, b"(" + operand + b")", 1)
             start = SOURCE.index(operand)
             ensure(preview["span"] == [start, start + len(operand)] and

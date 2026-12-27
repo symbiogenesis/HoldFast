@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import cast, override
 from urllib.parse import unquote
 
-from toolchain import proofenv
+from toolchain import native_runtime, proofenv
 from toolchain._isolated_worker import IsolatedBatchWorker, worker_env_key
 from toolchain.ast import IDENTIFIER, MAX_SOURCE_BYTES
 from toolchain.authoring import (
@@ -45,7 +45,6 @@ from toolchain.hashing import file_sha256, sha256_bytes
 from toolchain.jsonutil import json_digest
 from toolchain.lsp import Server
 from toolchain.lsp_proofs import assertion_token
-from toolchain.parser import bytecode_interpreter
 from toolchain.playground_worker import TIMEOUT_EXIT, verify_parser_digest
 from toolchain.protocol_json import MAX_BODY_BYTES, decode_message, encode_body
 from toolchain.site import SiteFile, build_site
@@ -342,16 +341,13 @@ class PlaygroundServer(HTTPServer):
         self.parser_sha256 = file_sha256(mathematical_parser)
         tools = Path(__file__).resolve().parent
         self.compiler_inputs = [tools / name for name in (*FRONTEND_SOURCES, "parser.py",
-                                                          "_isolated_worker.py", "mathematical.py",
+                                                          "_isolated_worker.py", "mathematical.py", "native_runtime.py",
                                                           "diagnostic_session.py", "solver_ledger.py",
                                                           "clause_diagnostics.py", "clause_models.py",
                                                           "playground_worker.py", "proofenv.py")]
         self.compiler_inputs.extend(tools.parent / "rocq" / name for name in SUPPORT_FILES)
         self.compiler_inputs.append(tools.parent / "opam" / "rocq.lock")
         self.compiler_inputs.extend((mathematical_parser, Path(sys.executable)))
-        with mathematical_parser.open("rb") as stream:
-            if stream.read(3) == b"#!/":
-                self.compiler_inputs.append(bytecode_interpreter(mathematical_parser))
         self.prepared_compiler_generation = self.current_compiler_generation()
         self.sessions: dict[str, EditorSession] = {}
         super().__init__(("127.0.0.1", port), PlaygroundHandler)
@@ -374,13 +370,14 @@ class PlaygroundServer(HTTPServer):
             prover_path = None
         return json_digest({
             "inputs": input_digests,
+            "parser_runtime": native_runtime.parser_digest(self.mathematical_parser),
             "prover": [prover_path, file_sha256(Path(prover_path))] if prover_path is not None else None,
         })
 
     def compiler_is_current(self) -> bool:
         try:
             return self.prepared_compiler_generation == self.current_compiler_generation()
-        except OSError:
+        except (OSError, ValueError, subprocess.SubprocessError):
             return False
 
     @override

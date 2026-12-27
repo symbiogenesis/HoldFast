@@ -108,12 +108,10 @@ def _client_upgrade() -> None:
         workspace = _workspace(directory)
         bundle = directory / "bundle.json"
         lock = _lock(workspace)
-        with parser.cached_build(TOOLS.parent) as compiled, compiled.executable.open("rb") as binary:
-            first_line = binary.readline(4096)
-            ensure(first_line.startswith(b"#!/") and first_line.endswith(b"\n"), "unsupported native parser executable")
-            actual = hashlib.sha256(Path(first_line[2:-1].decode()).read_bytes()).hexdigest()
-        ensure(json.loads(lock.read_bytes())["producer"]["ocamlrun_sha256"] == actual,
-               "package lock differs from the interpreter selected by the parser's shebang")
+        with parser.cached_build(TOOLS.parent) as compiled:
+            actual = parser.runtime_digest(compiled)
+        ensure(json.loads(lock.read_bytes())["producer"]["parser_runtime_sha256"] == actual,
+               "package lock differs from the native parser's runtime")
         _command("build-package", workspace, lock, "--output", bundle)
         before = bundle.read_bytes()
         modules = json.loads(before)["modules"]
