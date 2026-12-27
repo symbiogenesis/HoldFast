@@ -1,0 +1,132 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Replay the [protected caller](packet_protected.py#observe) against the erased validator."""
+
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from toolchain import dialect, packet_entry, rocq_cache, solver_ledger
+from toolchain.hashing import sha256_bytes
+
+_GETTERS = ("cgettag", "cgetsealed", "cgetbase", "cgetaddr", "cgetlen", "cgetperm")
+
+
+@dataclass
+class Trace:
+    """Keep byte stores in retirement order, including overlapping and overwritten bytes."""
+
+    arguments: list[int] = field(default_factory=list)
+    caller: list[tuple[int, int | None]] = field(default_factory=list)
+    return_stores: list[tuple[int, int]] = field(default_factory=list)
+
+    def caller_store(self, address: int, data: bytes, tag: str) -> None:
+        self.caller.extend((at, value if tag == "0" else None) for at, value in enumerate(data, address))
+
+    def select_objects(self, frame: int, size: int) -> None:
+        self.caller = [(at, value) for at, value in self.caller if frame <= at < frame + size]
+
+    def guard_step(self, word: int, effects: list[str]) -> None:
+        # The [guard reader](packet_protected.py#_guard_steps) has checked each complete instruction and effect.
+        index = len(self.arguments)
+        if index < 24 and dialect.matches_encoding(dialect.TABLE[_GETTERS[index % 6]], word):
+            self.arguments.append(int(effects[0].split()[3], 16))
+
+    @staticmethod
+    def check_transfers(word: int, effects: list[str], registers: dict[int, tuple[int, int]]) -> None:
+        parts = [effect.split() for effect in effects]
+        packet_entry._check_capability_transfer(word, parts, registers)
+        packet_entry._check_scalar_access(word, parts, registers)
+        if any(row[0] in {"R", "W"} for row in parts):
+            opcode = word & packet_entry.SCALAR_MEMORY_MASK
+            if (opcode not in packet_entry.SCALAR_LOAD and opcode not in packet_entry.SCALAR_STORE
+                    and not dialect.matches_encoding(packet_entry.SPILL_LOAD, word)
+                    and not dialect.matches_encoding(packet_entry.SPILL_STORE, word)):
+                raise ValueError("packet memory event has no corresponding transfer instruction")
+
+
+def _stores(stores: Sequence[tuple[int, int | None]]) -> str:
+    # The [last-write lookup](../rocq/packet_entry_bridge.v#last_write) searches newest first.
+    return "[" + ";\n   ".join(f"({at}, {'None' if value is None else f'Some {value}'})"
+                              for at, value in reversed(stores)) + "]"
+
+
+def render(histories: dict[str, Trace]) -> tuple[bytes, list[str]]:
+    cases = [case.name for case in packet_entry.SCENARIOS]
+    if set(histories) != {*cases, "truncated"}:
+        raise ValueError("packet history proof requires every validator scenario and the truncated control")
+    lines = [
+        "From Stdlib Require Import Lists.List NArith.NArith.",
+        "Require Import packet_history.",
+        "Import ListNotations PacketHistory.",
+        "Local Open Scope N_scope.",
+    ]
+    theorems = []
+    for case in [*cases, "truncated"]:
+        trace = histories[case]
+        name = case.replace("-", "_")
+        truncated = case == "truncated"
+        if len(trace.arguments) != (23 if truncated else 24):
+            raise ValueError(f"packet guard capability observations incomplete for {case}")
+        arguments = [str(n) for n in trace.arguments]
+        if truncated:
+            arguments.append("permission")
+        caps = ["(G.mkCapArg " + " ".join(arguments[i:i + 6]) + ")" for i in range(0, 24, 6)]
+        args = "G.mkEntryArgs " + " ".join(caps)
+        theorem = f"observed_{name}"
+        theorems.append(theorem)
+        if truncated:
+            if trace.return_stores:
+                raise ValueError("packet truncated guard reached the validator")
+            lines.extend((
+                f"Theorem {theorem} : forall permission, G.run_entry_guard ({args}) = G.ExitRefuse 1.",
+                "Proof. intro permission. reflexivity. Qed.",
+            ))
+            continue
+        lines.extend((
+            f"Definition args_{name} := {args}.",
+            f"Definition input_{name} : B.Stores := {_stores(trace.caller)}.",
+            f"Definition writes_{name} : B.Stores := {_stores(trace.return_stores)}.",
+            f"Theorem {theorem} : agrees args_{name} input_{name} writes_{name}.",
+            "Proof. apply replay_sound. vm_compute. reflexivity. Qed.",
+        ))
+    theorems.append("changed_histories_refused")
+    lines.extend((
+        "Theorem changed_histories_refused :",
+        "  replay args_full ((H.packet args_full + 35, None) :: input_full) = None /\\",
+        "  replay args_overlap ((H.destination args_overlap + 32, Some 0) :: input_overlap) = None /\\",
+        "  replay args_partial input_partial <> Some (skipn 4 writes_partial ++ input_partial) /\\",
+        "  replay args_short input_short <> Some (writes_short ++",
+        "    (H.origin args_short + 64, Some 0) :: input_short) /\\",
+        "  replay args_full input_full <> Some (writes_full ++",
+        "    (H.origin args_full + 64, Some 1) :: input_full).",
+        "Proof. vm_compute. repeat split; discriminate. Qed.",
+    ))
+    return ("\n".join(lines) + "\n").encode(), theorems
+
+
+def replay(root: Path, directory: Path, histories: dict[str, Trace]) -> dict[str, object]:
+    from toolchain import packet_clight
+
+    generated, theorems = render(histories)
+    _, units = packet_clight._proof_inputs(root)
+    units.extend((
+        ("packet_history.v", (root / "tools/rocq/packet_history.v").read_bytes()),
+        ("ObservedPacket.v", generated),
+    ))
+    (directory / "ObservedPacket.v").write_bytes(generated)
+    for name, data in units:
+        source = data.decode()
+        solver_ledger.check_kernel_profile(source)
+        if solver_ledger.ledger(source):
+            raise ValueError(f"unexpected assumptions in packet history input {name}")
+    refs = ["PacketHistory.publication_agrees", "PacketHistory.replay_sound", *theorems]
+    axioms, _, _ = rocq_cache.verify_gallina_units(
+        units, audit_imports=("packet_history", "ObservedPacket"), theorem_refs=refs,
+        module_name="ObservedPacket", prefix="holdfast-packet-history-",
+    )
+    if axioms:
+        raise ValueError(f"unexpected packet history axioms: {axioms}")
+    return {
+        "unit_sha256": {name: sha256_bytes(data) for name, data in units},
+        "theorems": refs, "axioms": [], "rocq_verified": True,
+    }

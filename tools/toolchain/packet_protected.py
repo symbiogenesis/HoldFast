@@ -9,12 +9,21 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
-from toolchain import commit_trace, dialect, env, first_slice, packet_bundle, packet_entry
+from toolchain import (
+    commit_trace,
+    corpus,
+    dialect,
+    env,
+    first_slice,
+    packet_bundle,
+    packet_entry,
+    packet_history,
+)
 from toolchain import compiler_diff as cd
 from toolchain import parser as holdfast_parser
 from toolchain.atomic import publish_report
 from toolchain.hashing import file_sha256, read_bounded, sha256_bytes
-from toolchain.jsonutil import canonical_bytes, unique_object
+from toolchain.jsonutil import canonical_bytes, json_digest, unique_object
 
 GUARD = "__holdfast_packet_checked_entry"
 REFUSE = "__holdfast_packet_entry_refused"
@@ -43,10 +52,10 @@ CASES = ("short", "overlap", "truncated")
 CASE_SYMBOLS = (GUARD, REFUSE, PACKET_BOUND_CHECK, RAW, RESUME, "tohost")
 SUBJECT_BYTES = 1024 * 1024
 
-SCENARIOS = {
-    scenario.name: scenario for scenario in packet_entry.SCENARIOS
-    if scenario.name in {"short", "overlap"}
-}
+SCENARIOS = {scenario.name: scenario for scenario in packet_entry.SCENARIOS}
+ALL_CASES = (*SCENARIOS, "truncated")
+HISTORY_SCOPE = "compiled-development-protected-packet-histories"
+OUTCOMES = ("Accepted", "FramingShort", "BadMagicOrFlags", "LengthOutOfBounds", "ChecksumRejected")
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,9 +80,9 @@ class GuardFault:
 TRUNCATED_PACKET = GuardFault(13, length=TRUNCATED)
 
 
-def _execution_scope(elf_digests: Mapping[str, str], *, validation: str) -> dict[str, object]:
+def _execution_scope(elf_digests: Mapping[str, str], *, validation: str, all_exits: bool = False) -> dict[str, object]:
     return {
-        "endpoint": REPORT_SCOPE,
+        "endpoint": HISTORY_SCOPE if all_exits else REPORT_SCOPE,
         "validation": validation,
         "instruction_limit": INSTRUCTION_LIMIT,
         "cases": {
@@ -82,10 +91,11 @@ def _execution_scope(elf_digests: Mapping[str, str], *, validation: str) -> dict
                 "linked_path": [GUARD, REFUSE if case == "truncated" else RAW, RESUME],
                 "observation": (
                     "Descriptor bound refusal before metadata reads"
-                    if case == "truncated" else "FramingShort result with the backing arena untouched"
+                    if case == "truncated" else
+                    OUTCOMES[SCENARIOS[case].error] if all_exits else "FramingShort result with the backing arena untouched"
                 ),
             }
-            for case in CASES
+            for case in (ALL_CASES if all_exits else CASES)
         },
         "premises": {
             "machine": "The pinned Sail executable and target configuration supply instruction semantics",
@@ -121,7 +131,8 @@ def assembly(case: str) -> str:
     if case == "truncated":
         lines.extend((f"li t0, {REFUSAL}", "bne a0, t0, __holdfast_packet_test_fail"))
     else:
-        lines.extend((f"lw t0, {RESULT_OFFSET}(csp)", "bnez t0, __holdfast_packet_test_fail",
+        success_test = "bnez" if scenario.error else "beqz"
+        lines.extend((f"lw t0, {RESULT_OFFSET}(csp)", f"{success_test} t0, __holdfast_packet_test_fail",
                       f"li t1, {scenario.error}", f"lw t0, {RESULT_OFFSET + 4}(csp)",
                       "bne t0, t1, __holdfast_packet_test_fail"))
     lines.extend(("li a0, 0", "j __holdfast_packet_test_return", "__holdfast_packet_test_fail:", "li a0, 2",
@@ -263,12 +274,15 @@ def _framing_access(
         raise ValueError("packet protected descriptor read disagrees with the caller")
 
 
-def observe(case: str, records: list[str], symbols: dict[str, tuple[str, int]]) -> dict[str, object]:
+def observe(case: str, records: list[str], symbols: dict[str, tuple[str, int]],
+            *, history: packet_history.Trace | None = None) -> dict[str, object]:
     """Check the fresh caller initialization and memory-free guard-to-entry interval."""
     guard, refused, body, resume = (symbols[name][1] for name in (GUARD, REFUSE, RAW, RESUME))
     truncated = case == "truncated"
     expected = refused if truncated else body
     scenario = SCENARIOS["short" if truncated else case]
+    if history is None and case not in CASES:
+        raise ValueError("packet protocol and success exits require the complete history check")
     expected_length = TRUNCATED if truncated else packet_entry.SPAN_OBJECT_BYTES
     call_word = dialect.encode("cjalr", [1, 14, 0], resume - 4)
     return_word = dialect.encode("cjalr", [0, 1, 0], 0)
@@ -283,6 +297,8 @@ def observe(case: str, records: list[str], symbols: dict[str, tuple[str, int]]) 
     sentry = None
     sentry_used = None
     previous_pc = previous_word = None
+    active: packet_entry.ActiveCall | None = None
+    observation: dict[str, object] = {}
     for instruction, effects in packet_entry._instructions(records):
         _, pc_text, word_text = instruction.split()
         pc, word = int(pc_text, 16), int(word_text, 16)
@@ -316,11 +332,21 @@ def observe(case: str, records: list[str], symbols: dict[str, tuple[str, int]]) 
                     raise ValueError("packet protected caller descriptor fields changed")
                 if packet_entry._read_memory_bytes(caller_writes, frame + at, len(data)) != data:
                     raise ValueError("packet protected caller backing bytes changed")
+            if history is not None:
+                history.select_objects(frame, PACKET_OFFSET + packet_entry.SPAN_OBJECT_BYTES)
+        if pc == body and history is not None and boundary == [guard, body]:
+            stack = range(symbols["__holdfast_stack"][1], symbols["__holdfast_stack_top"][1])
+            if len(stack) != cd.STACK_BYTES or frame != stack.stop - FRAME:
+                raise ValueError("packet protected caller frame differs from the linked development stack")
+            active = packet_entry.ActiveCall.begin(scenario, registers, caller_writes, stack, range(resume, resume + 4))
         if pc == resume:
             if previous_word != return_word or sentry is None or sentry_used != sentry or registers.get(1) != sentry:
                 raise ValueError("packet protected entry did not return through the original link capability")
             if truncated:
                 refusal_result = registers.get(10)
+            elif active is not None:
+                observation = active.finish(caller_writes, registers, sentry_used, ())
+                active = None
         if in_guard:
             if any(effect.startswith(("R ", "W ")) for effect in effects):
                 raise ValueError("packet protected guard touched memory")
@@ -329,6 +355,11 @@ def observe(case: str, records: list[str], symbols: dict[str, tuple[str, int]]) 
                 raise ValueError(f"packet protected guard instruction path changed at {pc:#x}")
             if tuple(effects) != step[2]:
                 raise ValueError(f"packet protected guard scalar effects disagree at {pc:#x}")
+            if history is not None:
+                history.guard_step(word, effects)
+        if history is not None and (not boundary or active is not None):
+            history.check_transfers(word, effects, registers)
+        stack_before = registers.get(2)
         sentry_used = registers.get(1)
         previous_pc, previous_word = pc, word
         for effect in effects:
@@ -346,13 +377,26 @@ def observe(case: str, records: list[str], symbols: dict[str, tuple[str, int]]) 
             if not 0 < size <= 8 or len(data) != size:
                 raise ValueError("packet protected entry memory event width changed")
             if not boundary and kind == "W":
+                if history is not None:
+                    history.caller_store(address, data, parts[3])
                 for at, value in enumerate(data, address):
                     if parts[3] == "0":
                         caller_writes[at] = value
                     else:
                         caller_writes.pop(at, None)
             if boundary == [guard, body] and frame is not None:
-                _framing_access(frame, caller_writes, result_writes, address, data, kind, parts[3])
+                if active is None:
+                    _framing_access(frame, caller_writes, result_writes, address, data, kind, parts[3])
+                else:
+                    active.record_access(kind, word, address, data, parts[3], caller_writes)
+                    if kind == "W":
+                        caller_writes.update(enumerate(data, address))
+                    if kind == "W" and history is not None and address >= frame:
+                        if address + size > frame + DESTINATION_OFFSET:
+                            raise ValueError("packet protected validator wrote an input descriptor")
+                        history.return_stores.extend(enumerate(data, address))
+        if active is not None and registers.get(2) != stack_before:
+            active.move_stack_cursor(registers[2])
     if boundary != [guard, expected, resume]:
         raise ValueError("packet protected entry, branch and return sequence changed")
     if next(guard_steps, None) is not None:
@@ -361,44 +405,64 @@ def observe(case: str, records: list[str], symbols: dict[str, tuple[str, int]]) 
         if refusal_result != (0, REFUSAL):
             raise ValueError("packet protected entry returned the wrong refusal")
         outcome = "descriptor-refused"
+    elif history is not None:
+        if not observation:
+            raise ValueError("packet protected validator did not return a checked observation")
+        outcome = OUTCOMES[scenario.error]
     else:
         if result_start is None or len(result_writes) != packet_entry.RESULT_BYTES:
             raise ValueError("packet validator did not freshly write FramingShort and all result fields")
         if packet_entry._read_memory_bytes(result_writes, result_start, packet_entry.RESULT_BYTES) != scenario.result_bytes():
             raise ValueError("packet FramingShort result fields disagree with the invalidated destination view")
         outcome = "FramingShort"
-    return {"guard_pc": guard, "body_pc": body if expected == body else None, "resume_pc": resume,
+    return {**({"validator": observation} if observation else {}),
+            "guard_pc": guard, "body_pc": body if expected == body else None, "resume_pc": resume,
             "refusal_pc": refused if expected == refused else None,
             "guard_memory_events": 0, "result_address": result_start, "outcome": outcome,
             "packet_capability_length": expected_length}
 
 
-def qualify(root: Path, ccomp: Path) -> dict[str, object]:
-    """Retain the compiler subjects and the three finite compiled development runs."""
+def _tools(ccomp: Path) -> dict[str, dict[str, str]]:
     selected = env.load()
     compiler = first_slice._resolve_ccomp(ccomp)
     if compiler is None or env.target_findings():
         raise ValueError("packet protected entry requires the contained compiler and Sail target")
     simulator, profile = selected.simulator.resolve(), selected.profile.resolve()
-    files = {name: {"path": str(path), "sha256": file_sha256(path)}
-             for name, path in (("ccomp", compiler), ("simulator", simulator), ("configuration", profile))}
-    directory = Path(tempfile.mkdtemp(prefix="protected-entry-", dir=first_slice._work_root(root)))
-    prepared = root / first_slice.EXAMPLE
-    revision = first_slice._revision(root)
-    source = prepared.read_bytes()
+    return {name: {"path": str(path), "sha256": file_sha256(path)}
+            for name, path in (("ccomp", compiler), ("simulator", simulator), ("configuration", profile))}
+
+
+def _compile(root: Path, directory: Path, compiler: str, source: bytes,
+             processes: list[dict[str, object]]) -> cd.CompilationResult:
     with holdfast_parser.cached_build(root) as parser:
         parsed = holdfast_parser.parse_source(parser, source, surface=True)
     generated = first_slice.lower_protected_component(source, parsed)
     component = directory / "packet_component.c"
     component.write_text(generated, encoding="utf-8", newline="\n")
-    compile_processes: list[dict[str, object]] = []
-    compiled = cd.compile_c([str(compiler), env.typed_ccomp_flag(), "-dclight"], component, directory / "compiler",
-                            observations=compile_processes)
+    compiled = cd.compile_c([compiler, env.typed_ccomp_flag(), "-dclight"], component, directory / "compiler",
+                            observations=processes)
     if compiled.stream is None:
         raise ValueError(f"packet protected component compilation failed: {compiled.output}")
+    return compiled
+
+
+def qualify(root: Path, ccomp: Path, *, all_exits: bool = False) -> dict[str, object]:
+    """Retain the compiler subjects and finite compiled development runs."""
+    files = _tools(ccomp)
+    simulator, profile = files["simulator"]["path"], Path(files["configuration"]["path"])
+    directory = Path(tempfile.mkdtemp(prefix="protected-entry-", dir=first_slice._work_root(root)))
+    prepared = root / first_slice.EXAMPLE
+    revision = first_slice._revision(root)
+    closure = json_digest(corpus.committed_source_closure(root, revision)) if all_exits else None
+    source = prepared.read_bytes()
+    compile_processes: list[dict[str, object]] = []
+    compiled = _compile(root, directory, files["ccomp"]["path"], source, compile_processes)
+    component = directory / "packet_component.c"
+    assert compiled.stream is not None
     results = {}
     elf_digests = {}
-    for case in CASES:
+    histories: dict[str, packet_history.Trace] = {}
+    for case in (ALL_CASES if all_exits else CASES):
         stream = assembly(case) + compiled.stream
         asm_path = directory / f"{case}.s"
         asm_path.write_text(stream, encoding="utf-8", newline="\n")
@@ -409,7 +473,7 @@ def qualify(root: Path, ccomp: Path) -> dict[str, object]:
             raise ValueError(f"packet protected entry assembly refused: {refusals}")
         verify_guard_elf(elf_path.read_bytes(), labels)
         processes: list[dict[str, object]] = []
-        cd.run_image([str(simulator)], profile, elf_path, directory, inst_limit=INSTRUCTION_LIMIT, observations=processes)
+        cd.run_image([simulator], profile, elf_path, directory, inst_limit=INSTRUCTION_LIMIT, observations=processes)
         if len(processes) != 1:
             raise ValueError("packet protected entry run produced no simulator transcript")
         log = directory / f"{case}.sail.log"
@@ -422,19 +486,23 @@ def qualify(root: Path, ccomp: Path) -> dict[str, object]:
         if (verdict, htif) != ("pass", 0):
             raise ValueError(f"packet protected entry case {case} failed: {verdict}, {htif}")
         elf_digests[case] = file_sha256(elf_path)
-        results[case] = {**observe(case, records, labels),
+        history = None
+        if all_exits:
+            history = histories[case] = packet_history.Trace()
+        results[case] = {**observe(case, records, labels, history=history),
                          "symbols": {label: labels[label][1] for label in CASE_SYMBOLS},
                          "assembly_sha256": file_sha256(asm_path),
                          "elf_sha256": elf_digests[case], "log_sha256": file_sha256(log),
                          "normalized_trace_digest": commit_trace.digest(records), "process": processes[0]}
+    proof = packet_history.replay(root, directory, histories) if all_exits else None
     for file in files.values():
         if file_sha256(Path(file["path"])) != file["sha256"]:
             raise ValueError("packet protected entry producer changed during replay")
     if first_slice._revision(root) != revision or prepared.read_bytes() != source:
         raise ValueError("packet protected entry source changed during replay")
     report: dict[str, object] = {
-        "scope": REPORT_SCOPE,
-        "execution_scope": _execution_scope(elf_digests, validation="simulator-observed"),
+        "scope": HISTORY_SCOPE if all_exits else REPORT_SCOPE,
+        "execution_scope": _execution_scope(elf_digests, validation="simulator-observed", all_exits=all_exits),
         "producer_revision": revision,
         "source_sha256": first_slice._sha256(source),
         "component_sha256": file_sha256(component),
@@ -443,6 +511,10 @@ def qualify(root: Path, ccomp: Path) -> dict[str, object]:
         "directory": str(directory), "producers": files,
         "compiler_processes": compile_processes, "cases": results,
     }
+    if proof is not None:
+        if json_digest(corpus.committed_source_closure(root, revision)) != closure:
+            raise ValueError("packet history source closure changed during replay")
+        report.update(rocq=proof, deployed_claims_closed=False, source_closure_sha256=closure)
     publish_report(directory / "report.json", report)
     return report
 
@@ -480,7 +552,7 @@ def _compiler_logs(report: dict[str, object]) -> Iterator[tuple[str, dict[str, o
 
 def _replay_case(
     case: str, record: dict[str, object], directory: Path, producer_directory: Path,
-    component_assembly: str, simulator: str, profile: str,
+    component_assembly: str, simulator: str, profile: str, *, history: packet_history.Trace | None = None,
 ) -> str:
     stream = assembly(case) + component_assembly
     if _read_subject(directory, f"{case}.s", record.get("assembly_sha256")) != stream.encode("utf-8"):
@@ -525,13 +597,42 @@ def _replay_case(
         raise ValueError(f"protected-entry {case} trace lacks its unique successful HTIF store")
 
     expected = {
-        **observe(case, records, labels),
+        **observe(case, records, labels, history=history),
         "symbols": {label: labels[label][1] for label in CASE_SYMBOLS},
         "normalized_trace_digest": commit_trace.digest(records),
     }
     if canonical_bytes({key: record[key] for key in expected if key in record}) != canonical_bytes(expected):
         raise ValueError(f"protected-entry {case} observation differs from the retained trace")
     return sha256_bytes(linked)
+
+
+@dataclass(frozen=True)
+class _HistoryReview:
+    root: Path
+    work: Path
+    closure: str
+    compiled: cd.CompilationResult
+
+
+def verify_histories(root: Path, ccomp: Path, report_path: Path) -> dict[str, object]:
+    """Reconstruct the compiled inputs and proof from the original Sail records."""
+    revision = first_slice._revision(root)
+    closure = json_digest(corpus.committed_source_closure(root, revision))
+    files = _tools(ccomp)
+    source = (root / first_slice.EXAMPLE).read_bytes()
+    with tempfile.TemporaryDirectory(prefix="protected-review-", dir=first_slice._work_root(root)) as temp:
+        work = Path(temp)
+        compiled = _compile(root, work, files["ccomp"]["path"], source, [])
+        bound = bind_report(
+            report_path, revision=revision, source_sha256=sha256_bytes(source),
+            component_sha256=file_sha256(work / "packet_component.c"),
+            tool_identities={**files, "profile": files["configuration"]},
+            review=_HistoryReview(root, work, closure, compiled),
+        )
+    if (_tools(ccomp) != files or first_slice._revision(root) != revision
+            or json_digest(corpus.committed_source_closure(root, revision)) != closure):
+        raise ValueError("packet history sources or tools changed during verification")
+    return {**bound.identity, "execution_scope": bound.scope, "rocq_verified": True, "deployed_claims_closed": False}
 
 
 def bind_report(
@@ -541,6 +642,7 @@ def bind_report(
     source_sha256: str,
     component_sha256: str,
     tool_identities: Mapping[str, dict[str, str] | None],
+    review: _HistoryReview | None = None,
 ) -> BoundReport:
     """Bind the protected-entry report and replay its retained development traces."""
     report_path = report_path.resolve(strict=True)
@@ -554,8 +656,15 @@ def bind_report(
         report = json.loads(raw, object_pairs_hook=unique_object)
     except (ValueError, RecursionError) as error:
         raise ValueError(f"protected-entry report is malformed: {error}") from error
-    if not isinstance(report, dict) or report.get("scope") != REPORT_SCOPE:
+    full = review is not None
+    if not isinstance(report, dict) or report.get("scope") != (HISTORY_SCOPE if full else REPORT_SCOPE):
         raise ValueError("expected a compiled development protected-entry report")
+    if review is not None:
+        if (report.get("deployed_claims_closed") is not False
+                or report.get("source_closure_sha256") != review.closure
+                or report.get("preprocessed_sha256") != review.compiled.preprocessed.sha256
+                or report.get("component_assembly_sha256") != review.compiled.stream_sha256):
+            raise ValueError("packet history source closure, compiler outputs or claim status changed")
     if report.get("producer_revision") != revision:
         raise ValueError("protected-entry report producer revision differs from the packet replay")
     if report.get("source_sha256") != source_sha256:
@@ -568,8 +677,10 @@ def bind_report(
         raise ValueError("protected-entry report tool identities differ from the packet replay")
 
     cases = report.get("cases")
-    if not isinstance(cases, dict) or set(cases) != set(CASES):
-        raise ValueError("protected-entry report requires short, overlap and truncated cases")
+    required = ALL_CASES if full else CASES
+    if not isinstance(cases, dict) or set(cases) != set(required):
+        raise ValueError("incomplete protected packet history" if full else
+                         "protected-entry report requires short, overlap and truncated cases")
     producer_directory = report.get("directory")
     if not isinstance(producer_directory, str) or not Path(producer_directory).is_absolute():
         raise ValueError("protected-entry report lacks its original producer directory")
@@ -582,23 +693,33 @@ def bind_report(
         raw_log = _read_subject(directory, log_name, process.get("log_sha256"))
         first_slice._read_retained_stdout(process, raw=raw_log)
     elf_digests = {}
-    for case in CASES:
+    histories: dict[str, packet_history.Trace] = {}
+    for case in required:
         record = cases[case]
         if not isinstance(record, dict):
             raise TypeError(f"protected-entry case {case} is malformed")
+        history = None
+        if full:
+            history = histories[case] = packet_history.Trace()
         elf_digests[case] = _replay_case(
             case, cast("dict[str, object]", record), directory, Path(producer_directory),
-            component_assembly, simulator["path"], profile["path"],
+            component_assembly, simulator["path"], profile["path"], history=history,
         )
-    if ("execution_scope" in report
-            and report["execution_scope"] != _execution_scope(elf_digests, validation="simulator-observed")):
+    if ((full or "execution_scope" in report)
+            and report.get("execution_scope") != _execution_scope(elf_digests, validation="simulator-observed", all_exits=full)):
         raise ValueError("protected-entry execution scope differs from the linked case inventory")
+    if review is not None:
+        generated = review.work / "ObservedPacket.v"
+        proof = packet_history.replay(review.root, review.work, histories)
+        _read_subject(directory, generated.name, file_sha256(generated))
+        if canonical_bytes(report.get("rocq")) != canonical_bytes(proof):
+            raise ValueError("protected-entry proof or assumption inventory differs from the reconstructed histories")
     with report_path.open("rb") as stream:
         if read_bounded(stream, first_slice.RECEIPT_BYTES) != raw:
             raise ValueError("protected-entry report changed during binding")
     return BoundReport(
         identity={"report": str(report_path), "report_sha256": sha256_bytes(raw)},
-        scope=_execution_scope(elf_digests, validation="retained-trace-replay"),
+        scope=_execution_scope(elf_digests, validation="retained-trace-replay", all_exits=full),
     )
 
 
