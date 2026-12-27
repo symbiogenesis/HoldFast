@@ -65,7 +65,7 @@ and demand preservation in modeled cases and checks a multi-binder fixture.
 [Irrelevance theorem](../../tools/rocq/graded_type_irrelevance.v) ·
 [CBV erasure and skipping](../../tools/rocq/graded_erasure.v) ·
 [Metatheory audit](../../tools/tests/test_holdfast_graded_metatheory.py) ·
-[Frontend skip benchmark](../../tools/tests/test_holdfast_graded.py#_q25cb_zero_type_use_skip_and_benchmark)
+[Frontend skip agreement](../../tools/tests/test_holdfast_graded.py#_zero_type_use_skip_agreement)
 
 For modal types, a promotion by grade zero can hide a free index from the
 weighted demand row. The [core irrelevance theorem](../../tools/rocq/graded_core_meta_irrelevance.v#core_zero_type_use_irrelevance)

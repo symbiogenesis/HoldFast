@@ -5,7 +5,6 @@ import hashlib
 import json
 import re
 import tempfile
-import time
 from pathlib import Path
 
 from tests.graded_certificate import verify_source_certificate
@@ -40,9 +39,7 @@ def _batch_traversal() -> None:
 
     fixed_name = "FixedBatchClient"
     graded_name = "GradedBatchClient"
-    fixed_start = time.perf_counter()
     status, fixed_gallina, error = _parser_command(["elaborate", str(fixed)])
-    fixed_elaboration = time.perf_counter() - fixed_start
     ensure(status == 0, error)
     baseline = _generated(fixed_gallina, "VisitFixedPair")
     fixed_proof = _VISITS + f"""
@@ -53,13 +50,9 @@ Theorem fixed_visits : forall first second visit left right,
 Proof. intros [] []; reflexivity. Qed.
 Print Assumptions fixed_visits.
 """
-    fixed_start = time.perf_counter()
     rocq_cache.replay_gallina(fixed_name, fixed_gallina, fixed_proof, expected_reports=1, audit_module=fixed_name)
-    fixed_replay = time.perf_counter() - fixed_start
 
-    graded_start = time.perf_counter()
     status, graded_gallina, error = _parser_command(["elaborate", str(graded)])
-    graded_elaboration = time.perf_counter() - graded_start
     ensure(status == 0, error)
     box = _generated(graded_gallina, "Box_ctor")
     single = _generated(graded_gallina, "Single")
@@ -83,9 +76,7 @@ Proof. destruct first, second; reflexivity. Qed.
 Print Assumptions graded_visits.
 Print Assumptions holdfast_erased_VisitGradedPair_correspondence.
 """
-    graded_start = time.perf_counter()
     rocq_cache.replay_gallina(graded_name, graded_gallina, graded_proof, expected_reports=2, audit_module=graded_name)
-    graded_replay = time.perf_counter() - graded_start
 
     with tempfile.TemporaryDirectory(prefix="holdfast-graded-batch-") as temporary:
         directory = Path(temporary)
@@ -107,13 +98,6 @@ Print Assumptions holdfast_erased_VisitGradedPair_correspondence.
             ensure("Unable to unify" in str(refusal), str(refusal))
         else:
             raise AssertionError("the fixed-mode proof accepted a dropped callback")
-
-    print(json.dumps({
-        "fixed": {"allowance_sites": old_fixed.count(" @ "), "edits": 1,
-                  "elaborate_s": fixed_elaboration, "replay_s": fixed_replay},
-        "graded": {"allowance_sites": original.count(" @ "), "edits": 1,
-                   "elaborate_s": graded_elaboration, "replay_s": graded_replay},
-    }))
 
 
 def cases() -> list[Case]:

@@ -5,7 +5,6 @@ import contextlib
 import json
 import os
 import tempfile
-import time
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
@@ -1445,17 +1444,15 @@ Proof. vm_compute. split; reflexivity. Qed.
     _audit_erasure_proofs_parallel(audit_jobs, compiler, batch)
 
 
-def _q25cb_substitution_skipping_benchmark() -> None:
-    """Verify zero-type-use skipping matches full substitution and measure deep telescope timing."""
+def _deep_telescope_skip_agreement() -> None:
+    """Verify zero-type-use skipping matches full substitution under nested binders."""
     depth = 40
     entries = "; ".join(f"dependent_entry {k + 2} (IndexVar 0) [(0, 1)]" for k in range(depth))
-    deep_type = " -> ".join(["Natural"] * depth)
-    _ = deep_type
     # Build nested Pi type over Natural with zero occurrences of binder 1
     nested_pi = "Natural"
     for k in range(depth):
         nested_pi = f"Pi {k + 100} 1 (Vector (IndexVar 0)) ({nested_pi})"
-    bench = f"""
+    proof = f"""
 From Stdlib Require Import List.
 Require Import graded_pure graded_domains graded_cbv graded_type_irrelevance graded_erasure.
 Import ListNotations GradedPure GradedErasure.
@@ -1493,18 +1490,15 @@ Qed.
              "graded_type_irrelevance.v", "graded_erasure.v"),
             compiler=compiler,
         )
-        bench_file = directory / "Q25cbBench.v"
-        bench_file.write_text(bench, encoding="utf-8")
-        t0 = time.perf_counter_ns()
+        proof_file = directory / "DeepTelescope.v"
+        proof_file.write_text(proof, encoding="utf-8")
         res = rocq_cache.compile_cached_unit(
             directory,
-            bench_file.name,
+            proof_file.name,
             compiler=compiler,
             timeout=60,
         )
-        elapsed_ns = time.perf_counter_ns() - t0
-        ensure(res.returncode == 0 and elapsed_ns > 0,
-               f"Q25cb deep-telescope benchmark failed: {res.stderr}")
+        ensure(res.returncode == 0, f"deep telescope substitution proof failed: {res.stderr}")
 
 
 def cases() -> list[Case]:
@@ -1584,6 +1578,6 @@ def cases() -> list[Case]:
     return [
         *(replace(case, final_check=batch.verify_all) for case in proofs),
         Case("Q25cb zero-type-use substitution skipping on deep telescope",
-             _q25cb_substitution_skipping_benchmark,
+             _deep_telescope_skip_agreement,
              lane="toolchain"),
     ]
