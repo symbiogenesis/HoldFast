@@ -1521,16 +1521,14 @@ def print_guest_executable(root: Path) -> None:
 
 _POPEN = subprocess.Popen
 _WORKER_LOCK = threading.Lock()
-_WORKER_STATE: dict[str, object] = {"proc": None, "key": None, "command": None}
+_WORKER_STATE: dict[str, object] = {}
 
 
 def reset_checked_worker() -> None:
     """Terminate any persistent checked-parser batch worker."""
     with _WORKER_LOCK:
         proc = cast("subprocess.Popen[bytes] | None", _WORKER_STATE.get("proc"))
-        _WORKER_STATE["proc"] = None
-        _WORKER_STATE["key"] = None
-        _WORKER_STATE["command"] = None
+        _WORKER_STATE.clear()
         _close_proc(proc)
 
 
@@ -1589,32 +1587,12 @@ print(f"{exe} {outputs['holdfast-parser']}")"""
     )
 
 
-def _ensure_worker_command(repo: Path) -> list[str]:
+def _ensure_worker_command(repo: Path, wanted: dict[str, str], inputs_digest: str) -> list[str]:
     if sys.platform == "linux":
-        runtime_dir = _runtime_root()
-        wanted = _runtime_inputs(repo)
-        inputs_digest = _sha256(json.dumps(wanted, sort_keys=True).encode("utf-8"))
-        cached_cmd = _WORKER_STATE.get("command")
-        if (_WORKER_STATE.get("key") == ("linux", str(runtime_dir), inputs_digest)
-                and isinstance(cached_cmd, list)):
-            return cast("list[str]", cached_cmd)
         compiled = ensure_checked_build(repo)
-        outputs = cast("dict[str, str]", compiled.receipt["generated_sha256"])
-        key = ("linux", str(runtime_dir), inputs_digest)
-        command = [str(compiled.executable), "--batch"]
-        _WORKER_STATE["key"] = key
-        _WORKER_STATE["command"] = command
-        proc = cast("subprocess.Popen[bytes] | None", _WORKER_STATE.get("proc"))
-        _WORKER_STATE["proc"] = None
-        _close_proc(proc)
-        _ = outputs["holdfast-parser"]
-        return command
+        _require(compiled.receipt["inputs"] == wanted, "checked parser runtime inputs changed during startup")
+        return [str(compiled.executable), "--batch"]
     if sys.platform == "win32":
-        wanted = _runtime_inputs(repo)
-        inputs_digest = _sha256(json.dumps(wanted, sort_keys=True).encode("utf-8"))
-        cached_cmd = _WORKER_STATE.get("command")
-        if _WORKER_STATE.get("key") == ("win32", inputs_digest) and isinstance(cached_cmd, list):
-            return cast("list[str]", cached_cmd)
         returncode, out_bytes, err_bytes = _probe_wsl_checked_cache(inputs_digest, wanted, repo)
         if returncode == 2:
             detail = (err_bytes or out_bytes).decode("utf-8", errors="replace").strip()
@@ -1636,14 +1614,29 @@ def _ensure_worker_command(repo: Path) -> list[str]:
         fields = out_bytes.decode("utf-8", errors="replace").strip().splitlines()[-1].split()
         if len(fields) != 2 or not fields[0].startswith("/"):
             raise ValueError("WSL checked parser setup returned an invalid executable descriptor")
-        command = ["wsl", "-u", "root", "--cd", "/root", "-e", fields[0], "--batch"]
-        proc = cast("subprocess.Popen[bytes] | None", _WORKER_STATE.get("proc"))
-        _WORKER_STATE["proc"] = None
-        _close_proc(proc)
-        _WORKER_STATE["key"] = ("win32", inputs_digest)
-        _WORKER_STATE["command"] = command
-        return command
+        return ["wsl", "-u", "root", "--cd", "/root", "-e", fields[0], "--batch"]
     raise RuntimeError(f"unsupported host platform for checked parser: {sys.platform}")
+
+
+def _ensure_worker(repo: Path) -> subprocess.Popen[bytes]:
+    wanted = _runtime_inputs(repo)
+    inputs_digest = _sha256(json.dumps(wanted, sort_keys=True).encode("utf-8"))
+    key = (sys.platform, _runtime_root() if sys.platform == "linux" else None, inputs_digest)
+    proc = cast("subprocess.Popen[bytes] | None", _WORKER_STATE.get("proc"))
+    if proc is not None and _WORKER_STATE.get("key") == key and proc.poll() is None:
+        return proc
+    _WORKER_STATE.clear()
+    _close_proc(proc)
+    command = _ensure_worker_command(repo, wanted, inputs_digest)
+    proc = _POPEN(
+        command,
+        cwd=repo,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    _WORKER_STATE.update(proc=proc, key=key)
+    return proc
 
 
 def parse_checked(source: bytes, *, root: Path | None = None,
@@ -1659,19 +1652,9 @@ def parse_checked(source: bytes, *, root: Path | None = None,
     repo = Path(__file__).resolve().parents[2] if root is None else root
     frame = f"{len(source)}\n".encode("ascii") + source
     with _WORKER_LOCK:
-        command = _ensure_worker_command(repo)
         line = b""
         for _attempt in range(2):
-            proc = cast("subprocess.Popen[bytes] | None", _WORKER_STATE.get("proc"))
-            if proc is None or proc.poll() is not None:
-                proc = _POPEN(
-                    command,
-                    cwd=repo,
-                    stdin=subprocess.PIPE,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                )
-                _WORKER_STATE["proc"] = proc
+            proc = _ensure_worker(repo)
             assert proc.stdin is not None and proc.stdout is not None  # noqa: S101
             try:
                 proc.stdin.write(frame)
@@ -1681,7 +1664,7 @@ def parse_checked(source: bytes, *, root: Path | None = None,
                 line = b""
             if line:
                 break
-            _WORKER_STATE["proc"] = None
+            _WORKER_STATE.clear()
             _close_proc(proc)
         if not line:
             raise RuntimeError("checked parser batch worker terminated without a response")
@@ -1695,7 +1678,7 @@ def trace_worker_pids() -> tuple[int, int]:
     """Identify the live transport and parser processes that serve the measured requests."""
     parse_checked(b"module TraceRuntime; public Nat Id(Nat n) => n;")
     with _WORKER_LOCK:
-        proc = cast("subprocess.Popen[bytes]", _WORKER_STATE["proc"])
+        proc = cast("subprocess.Popen[bytes] | None", _WORKER_STATE.get("proc"))
         if not proc or not proc.stdin or not proc.stdout or proc.poll() is not None:
             raise ValueError("checked parser worker is unavailable")
         proc.stdin.write(b"trace-worker-pid\n")
