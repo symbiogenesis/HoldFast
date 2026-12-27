@@ -125,6 +125,72 @@ python tools/run.py holdfast-parser --no-cache check-native-opt
 python tools/run.py holdfast-parser optimize-native-ir examples/first_slice.hf
 ```
 
+### Timing a proof
+
+Run these optional diagnostics from a dedicated worktree in Linux or WSL
+with the [pinned native tools](../../tools/README.md#native-tooling). Each
+command prints its private temporary directory. Discard that directory
+after inspection. Keep the modified proofs, generated files and timing
+reports out of source control, proof caches and acceptance evidence.
+
+**Rocq.** To separate tactic time from kernel checking at `Qed`, set
+`QED_BISECT` to the local path of the external
+[qed_bisect.py v0.1.0](https://github.com/aizelin/qed-bisect/blob/1acb4a378740f36f0c97df223c861741929e30bb/qed_bisect.py).
+The tool stops at the target proof, leaving enclosing modules open. This
+example blanks just the outer module lines in a scratch copy of
+[the arena proof](../../tools/rocq/arena_lifetimes.v#path_sound) to preserve
+line numbers. Probes can insert a local axiom or admit goals.
+
+```sh
+(
+  set -eu
+  scratch=$(mktemp -d)
+  printf '%s\n' "$scratch"
+  cp "$QED_BISECT" "$scratch/qed_bisect.py"
+  sed -E 's/^(Module|End) ArenaCoverage\.$//' tools/rocq/arena_lifetimes.v > "$scratch/arena_lifetimes.v"
+  cd "$scratch"
+  sha=527c17ecd385f1ae0baab2cbac1ed6888e86f4fcd6d2d719aec0f3b2b0d92045
+  printf '%s  qed_bisect.py\n' "$sha" | sha256sum --check -
+  opam exec --switch=holdfast-rocq-9.3.1-ocaml-5.5.2 -- \
+    python3 -I qed_bisect.py arena_lifetimes.v path_sound \
+    --timeout 30 --max-rss-mb 2048 --max-probes 12 --json timing.json
+)
+```
+
+Inspect `timing.json` for jumps in kernel time between proof prefixes.
+This small lemma exercises the workflow and may show no measurable jump.
+A timing result cannot certify a proof. After any edit, run the
+[arena replay](../assurance/arena-lifetimes.md#proof-boundary) on the
+original module with its enclosing context intact.
+
+**Python.** For a slow elaboration, run the bundled
+[sampling profiler](https://docs.python.org/3.15/library/profiling.sampling.html)
+inside the [locked environment](../../tools/toolchain/toolenv.py#bootstrap).
+Starting it outside can capture only the launcher before the interpreter
+changes. The last command checks that the flame graph includes elaboration.
+
+```sh
+(
+  set -eu
+  scratch=$(mktemp -d)
+  printf '%s\n' "$scratch"
+  PYTHONPATH=tools python3 -c '
+import sys
+from pathlib import Path
+from toolchain.toolenv import bootstrap
+probe = "import runpy; runpy.run_module(\"profiling.sampling\", run_name=\"__main__\", alter_sys=True)"
+raise SystemExit(bootstrap(Path.cwd(), sys.argv[1:], probe=probe))
+' run --flamegraph -o "$scratch/elaboration.html" \
+    tools/run.py holdfast-parser elaborate examples/first_slice.hf --output "$scratch/FirstSlice.v"
+  grep -q '_checked_elaboration' "$scratch/elaboration.html"
+)
+```
+
+Open `elaboration.html` locally. Wide frames show where samples accumulate.
+Check the reported sampling error rate and repeat the run before drawing
+conclusions. The graph covers Python call stacks, including time spent
+waiting for native tools.
+
 ## 4. Repair checklist
 
 - **If `FiniteDomainCaseProver` does not close a lemma:** check that the split
