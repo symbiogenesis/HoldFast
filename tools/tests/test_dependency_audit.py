@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Dependency audits retain exact coverage and publish only validated upgrades."""
 
+import os
 import tempfile
 from contextlib import nullcontext
 from datetime import UTC, datetime
@@ -8,7 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from tests.harness import Case, ensure, raises
-from toolchain import dependency_audit, dependency_ci, dependency_python
+from toolchain import dependency_audit, dependency_ci, dependency_python, env
 from toolchain.cli import dependencies
 from toolchain.dependency_audit import Finding
 
@@ -226,6 +227,32 @@ def _native_candidate_uses_replayed_switches() -> None:
                "validation reused candidate tools after rolling back the native lock changes")
 
 
+def _candidate_target_settings() -> None:
+    with tempfile.TemporaryDirectory() as temp:
+        workspace = Path(temp).resolve()
+        origin = workspace / "HoldFast/.worktrees/worker/tools/toolchain/env.py"
+        target = workspace / "FreeHold/tools/holdfast-target.json"
+        target.parent.mkdir(parents=True)
+        target.write_bytes(b"{}")
+        stage = workspace / "stage/checkout"
+        with (patch.object(env, "__file__", str(origin)),
+              patch.object(dependencies, "_git", return_value=b""),
+              patch.object(dependencies, "_validation_checkout", return_value=nullcontext(stage)),
+              patch.object(dependency_python, "validation_uv", return_value=None),
+              patch.object(dependencies.subprocess, "run") as run):
+            run.return_value.returncode = 0
+            for explicit, model, expected in (("", "", str(target)), ("custom.json", "", "custom.json"),
+                                              ("", "other/model", "")):
+                with patch.dict(os.environ, HOLDFAST_TARGET=explicit, VOS_MODEL=model):
+                    ensure(dependencies._validate(stage, workspace / "validation.log"), "candidate did not run")
+                    child = run.call_args.kwargs["env"]
+                    ensure(child["HOLDFAST_TARGET"] == expected and child["VOS_MODEL"] == model,
+                           "detached candidate lost the sibling target or overrode explicit configuration")
+                    if expected == str(target):
+                        with patch.dict(os.environ, child), raises(ValueError, msg="unreviewed target accepted"):
+                            env.freehold_target()
+
+
 def cases() -> list[Case]:
     return [Case("dependency advisory batches require complete coverage", _osv_coverage),
             Case("Python wheel cooldown requires an explicit UTC offset", _wheel_cooldown),
@@ -236,4 +263,5 @@ def cases() -> list[Case]:
             Case("public GitHub references preserve annotated tag commits", _github_public_refs),
             Case("dependency upgrades keep independent validated changes", _upgrade_transaction),
             Case("candidate validation uses isolated switches for staged opam locks", _native_candidate_uses_replayed_switches),
+            Case("candidate validation preserves FreeHold target selection", _candidate_target_settings),
             Case("a failed Python checker pin does not block independent updates", _checker_fallback)]
