@@ -300,16 +300,53 @@ class _BorrowCellState:
         ))
 
 
+@dataclass(frozen=True)
+class _PublicationAction:
+    kind: Literal["StorePayload", "PublishPayload", "AcquirePayload", "ReleasePayload", "ReclaimPayload", "InspectPayload"]
+    ticket: int | None = None
+    event: int = 0
+    payload: tuple[int, ...] = ()
+
+
+@dataclass(frozen=True)
+class _PacketSlot:
+    event: int
+    length: int
+    backing: tuple[int, ...]
+    published: bool
+    writer_live: bool
+    active: tuple[int, ...]
+    retired: tuple[int, ...]
+
+
 @dataclass
 class _PacketState:
     name: str
     cell_id: int
     event_id: int
-    payload: tuple[int, ...]
-    published: bool = False
-    writer_live: bool = False
-    active_readers: set[str] = field(default_factory=set)
-    dma_holders: set[str] = field(default_factory=set)
+    length: int
+    backing: tuple[int, ...]
+    published: bool
+    writer_live: bool
+    active: dict[tuple[bool, str], int] = field(default_factory=dict)
+    retired: dict[tuple[bool, str], int] = field(default_factory=dict)
+    trace: list[_PublicationAction] = field(default_factory=list)
+    initial: _PacketSlot = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.initial = self.slot()
+
+    def slot(self) -> _PacketSlot:
+        return _PacketSlot(self.event_id, self.length, self.backing, self.published, self.writer_live,
+                           tuple(reversed(self.active.values())), tuple(reversed(self.retired.values())))
+
+    @property
+    def payload(self) -> tuple[int, ...]:
+        return self.backing[:self.length]
+
+    def inspect(self, args: Mapping[str, object]) -> None:
+        ticket = self.active[False, str(args["reader"])] if self.published else None
+        self.trace.append(_PublicationAction("InspectPayload", ticket, self.event_id, self.payload))
 
 
 @dataclass(frozen=True)
@@ -498,6 +535,23 @@ def _render_nat_list(vals: Sequence[int]) -> str:
     return "[" + "; ".join(str(v) for v in vals) + "]"
 
 
+def _render_packet_slot(slot: _PacketSlot) -> str:
+    data = f"(MutationCellLaws.mkPacketStorage {slot.event} {slot.length} {_render_nat_list(slot.backing)})"
+    mode = (f"PublishedPacket {_render_nat_list(slot.active)}" if slot.published
+            else f"PrivatePacket {str(slot.writer_live).lower()}")
+    return f"MutationCellLaws.mkPacketSlot {data} (MutationCellLaws.{mode}) {_render_nat_list(slot.retired)}"
+
+
+def _render_publication_action(action: _PublicationAction) -> str:
+    term = f"MutationCellLaws.{action.kind}"
+    if action.kind == "InspectPayload":
+        reader = "None" if action.ticket is None else f"(Some {action.ticket})"
+        return f"{term} {reader} {action.event} {_render_nat_list(action.payload)}"
+    if action.kind == "StorePayload":
+        return f"{term} {_render_nat_list(action.payload)}"
+    return term if action.ticket is None else f"{term} {action.ticket}"
+
+
 def _render_field(value: int | bool) -> str:
     if isinstance(value, bool):
         return f"(MutationCellLaws.BoolField {str(value).lower()})"
@@ -645,11 +699,21 @@ class MutationCellChecker:
             if op in ("read_current", "read_snapshot", "record_snapshot_comparison") and type(args.get("index", 0)) is not int:
                 fail("snapshot-invalid-index", "expected an integer index", "MUT-SNAPSHOT bound")
                 continue
+            if op in ("spsc_acquire_reader", "spsc_release_reader", "spsc_acquire_dma", "spsc_release_dma",
+                      "read_current", "take_snapshot", "copy_nonatomic_payload", "record_snapshot_comparison"):
+                dma = op in ("spsc_acquire_dma", "spsc_release_dma")
+                name = args.get("holder" if dma else "reader", "d0" if dma else "r0")
+                if not isinstance(name, str) or not name or ("reader" if dma else "holder") in args:
+                    fail("publish-invalid-holder", "expected one named ticket of the correct kind", "MUT-PUBLISH identity")
+                    continue
             if op in ("read_current", "take_snapshot", "copy_nonatomic_payload", "record_snapshot_comparison"):
                 subject = packets.get(str(args.get("packet", "pkt0")))
                 if (subject is not None and subject.published
-                        and ("reader" not in args or str(args["reader"]) not in subject.active_readers)):
+                        and ("reader" not in args or (False, str(args["reader"])) not in subject.active)):
                     fail("snapshot-reader-required", f"{subject.name}: publication needs a live reader", "MUT-SNAPSHOT permission")
+                    continue
+                if subject is not None and not subject.published and "reader" in args:
+                    fail("publish-not-published", f"{subject.name}: private access cannot use reader tickets", "MUT-PUBLISH")
                     continue
 
             if op == "init_local_cell":
@@ -1128,6 +1192,14 @@ class MutationCellChecker:
                 if pname in packets or any(other.cell_id == identity for other in packets.values()):
                     fail("snapshot-duplicate-packet", f"{pname}: packet name or identity reused", "MUT-SNAPSHOT fresh packet")
                     continue
+                payload = _as_int_tuple(args.get("payload"))
+                backing = args.get("backing", payload)
+                if not _packet_bytes(backing) or tuple(backing[:len(payload)]) != payload:
+                    fail("snapshot-invalid-backing", f"{pname}: backing must begin with the initialized payload", "MUT-SNAPSHOT")
+                    continue
+                if any(type(args.get(k, False)) is not bool for k in ("published", "writer_live")):
+                    fail("publish-invalid-mode", f"{pname}: expected Boolean publication flags", "MUT-PUBLISH")
+                    continue
                 if _as_bool(args.get("writer_live")) and _as_bool(args.get("published")):
                     fail("publish-writer-live", f"{pname}: writer cannot coexist with publication", "MUT-PUBLISH")
                     continue
@@ -1135,7 +1207,8 @@ class MutationCellChecker:
                     name=pname,
                     cell_id=identity,
                     event_id=event,
-                    payload=_as_int_tuple(args.get("payload")),
+                    length=len(payload),
+                    backing=tuple(backing),
                     published=_as_bool(args.get("published"), False),
                     writer_live=_as_bool(args.get("writer_live"), False),
                 )
@@ -1153,6 +1226,7 @@ class MutationCellChecker:
                 if sname in snapshots:
                     fail("snapshot-duplicate", f"{sname}: historical binding already exists", "MUT-SNAPSHOT immutable history")
                     continue
+                pkt.inspect(args)
                 snapshots[sname] = observe(pkt)
 
             elif op == "replace_packet":
@@ -1161,11 +1235,17 @@ class MutationCellChecker:
                 if pkt is None:
                     fail("snapshot-unknown-packet", f"unknown packet {pname!r}", "MUT-SNAPSHOT")
                     continue
-                if pkt.published or pkt.active_readers or pkt.dma_holders:
+                if pkt.published or pkt.active:
                     fail("snapshot-replace-published", f"{pname}: replacement requires quiescent reclaim", "MUT-PUBLISH")
                     continue
+                payload = _as_int_tuple(args.get("payload"))
+                if len(payload) > len(pkt.backing):
+                    fail("snapshot-backing-capacity", f"{pname}: replacement exceeds fixed backing", "MUT-SNAPSHOT representation")
+                    continue
                 pkt.event_id += 1
-                pkt.payload = _as_int_tuple(args.get("payload"))
+                pkt.length = len(payload)
+                pkt.backing = payload + pkt.backing[pkt.length:]
+                pkt.trace.append(_PublicationAction("StorePayload", payload=payload))
                 packet_edits.append((pkt.cell_id, pkt.payload))
 
             elif op == "read_snapshot":
@@ -1221,6 +1301,7 @@ class MutationCellChecker:
                         fail("snapshot-copy-capacity", f"{pname}: destination too short for packet", "MUT-SNAPSHOT copy")
                         continue
                     packet_copies.append([*pkt.payload, *destination[len(pkt.payload):]])
+                pkt.inspect(args)
                 snap_checks.append(_SnapshotCheck(snap, current, idx, op, destination))
 
             elif op == "record_snapshot_comparison":
@@ -1244,6 +1325,7 @@ class MutationCellChecker:
                 if idx < len(pkt.payload):
                     fail("snapshot-expected-current-invalidation", f"{pname}: expected index {idx} to be invalidated", "MUT-SNAPSHOT")
                     continue
+                pkt.inspect(args)
                 snap_checks.append(_SnapshotCheck(snap, observe(pkt), idx, op))
 
             elif op == "publish_spsc":
@@ -1252,29 +1334,37 @@ class MutationCellChecker:
                 if pkt is None:
                     fail("publish-unknown-packet", f"unknown packet {pname!r}", "MUT-PUBLISH")
                     continue
+                if pkt.published:
+                    fail("publish-already-published", f"{pname}: publication already consumed writing", "MUT-PUBLISH")
+                    continue
                 pkt.writer_live = False
                 pkt.published = True
+                pkt.trace.append(_PublicationAction("PublishPayload"))
 
-            elif op == "spsc_acquire_reader":
+            elif op in ("spsc_acquire_reader", "spsc_acquire_dma", "spsc_release_reader", "spsc_release_dma"):
                 pname = str(args.get("packet", "pkt0"))
-                rname = str(args.get("reader", "r0"))
+                dma = op in ("spsc_acquire_dma", "spsc_release_dma")
+                ticket_name = str(args.get("holder" if dma else "reader", "d0" if dma else "r0"))
+                key = (dma, ticket_name)
+                kind = "dma" if dma else "reader"
                 pkt = packets.get(pname)
                 if pkt is None or not pkt.published:
-                    fail("publish-not-published", f"{pname}: reader acquire before publication", "MUT-PUBLISH")
+                    fail("publish-not-published", f"{pname}: {kind} access before publication", "MUT-PUBLISH")
                     continue
-                if rname in pkt.active_readers:
-                    fail("publish-duplicate-reader", f"{pname}: duplicate reader {rname!r}", "MUT-PUBLISH")
-                    continue
-                pkt.active_readers.add(rname)
-
-            elif op == "spsc_release_reader":
-                pname = str(args.get("packet", "pkt0"))
-                rname = str(args.get("reader", "r0"))
-                pkt = packets.get(pname)
-                if pkt is None or rname not in pkt.active_readers:
-                    fail("publish-unknown-reader", f"{pname}: unknown reader {rname!r}", "MUT-PUBLISH")
-                    continue
-                pkt.active_readers.remove(rname)
+                if op in ("spsc_acquire_reader", "spsc_acquire_dma"):
+                    if key in pkt.active or key in pkt.retired:
+                        fail(f"publish-duplicate-{kind}", f"{pname}: reused {kind} ticket {ticket_name!r}", "MUT-PUBLISH")
+                        continue
+                    ticket = 2 * (len(pkt.active) + len(pkt.retired)) + int(dma)
+                    pkt.active[key] = ticket
+                    pkt.trace.append(_PublicationAction("AcquirePayload", ticket))
+                else:
+                    if key not in pkt.active:
+                        fail(f"publish-unknown-{kind}", f"{pname}: unknown {kind} ticket {ticket_name!r}", "MUT-PUBLISH")
+                        continue
+                    ticket = pkt.active.pop(key)
+                    pkt.retired[key] = ticket
+                    pkt.trace.append(_PublicationAction("ReleasePayload", ticket))
 
             elif op == "spsc_reclaim_write":
                 pname = str(args.get("packet", "pkt0"))
@@ -1282,7 +1372,10 @@ class MutationCellChecker:
                 if pkt is None:
                     fail("publish-unknown-packet", f"unknown packet {pname!r}", "MUT-PUBLISH")
                     continue
-                if pkt.active_readers or pkt.dma_holders:
+                if not pkt.published:
+                    fail("publish-not-published", f"{pname}: no publication to reclaim", "MUT-PUBLISH")
+                    continue
+                if pkt.active:
                     fail(
                         "publish-early-reclaim-active-holders",
                         f"{pname}: cannot reclaim write while readers/DMA holders remain active",
@@ -1291,6 +1384,7 @@ class MutationCellChecker:
                     continue
                 pkt.published = False
                 pkt.writer_live = True
+                pkt.trace.append(_PublicationAction("ReclaimPayload"))
 
             elif op in ("check_dup", "check_share", "check_dispose", "check_suspend", "check_transfer", "check_capture"):
                 try:
@@ -1607,6 +1701,7 @@ class MutationCellChecker:
                 local_cells=local_cells,
                 borrow_cells=borrow_cells,
                 snap_checks=snap_checks,
+                packets=packets,
                 packet_edits=packet_edits,
                 count_cells=count_cells,
                 handles=handles,
@@ -1626,6 +1721,12 @@ class MutationCellChecker:
                 "borrow_cells": sorted(borrow_cells),
                 "guarded_profiles": guarded_profiles,
                 "packet_copies": packet_copies,
+                "packet_slots": {
+                    name: {"backing": list(pkt.backing), "length": pkt.length, "event": pkt.event_id,
+                           "published": pkt.published, "writer_live": pkt.writer_live,
+                           "active": sorted(pkt.active.values()), "retired": sorted(pkt.retired.values())}
+                    for name, pkt in packets.items()
+                },
                 "count_cells": {k: v.committed for k, v in count_cells.items()},
                 "checked_exits": checked_exits,
             },
@@ -1638,6 +1739,7 @@ class MutationCellChecker:
         local_cells: Mapping[str, _LocalCellState],
         borrow_cells: Mapping[str, _BorrowCellState],
         snap_checks: Sequence[_SnapshotCheck],
+        packets: Mapping[str, _PacketState],
         packet_edits: Sequence[tuple[int, tuple[int, ...]]],
         count_cells: Mapping[str, _CountCellState],
         handles: Mapping[str, _CountHandleState],
@@ -1863,9 +1965,55 @@ class MutationCellChecker:
                 cur_st_expr = next_st_expr
                 cur_nid = nid
 
-        if snap_checks:
+        if packets:
             edits = "; ".join(f"({cell}, {_render_nat_list(xs)})" for cell, xs in packet_edits)
             lines.append(f"Definition packet_edits : list MutationCellLaws.PacketEdit := [{edits}].")
+        for packet in packets.values():
+            cid = packet.cell_id
+            final = packet.slot()
+            actions = "; ".join(map(_render_publication_action, packet.trace))
+            lines.extend([
+                f"Definition start_{cid} := {_render_packet_slot(packet.initial)}.",
+                f"Definition steps_{cid} : list MutationCellLaws.PublicationAction := [{actions}].",
+                f"Definition end_{cid} := {_render_packet_slot(final)}.",
+            ])
+            emit_thm(
+                f"publication_run_{cid}",
+                f"MutationCellLaws.publication_run start_{cid} steps_{cid} = Some end_{cid}",
+                ["Proof. reflexivity."],
+            )
+            emit_thm(
+                f"publication_edits_{cid}",
+                f"MutationCellLaws.publication_edits {cid} steps_{cid} = "
+                f"filter (fun e => Nat.eqb {cid} (fst e)) packet_edits",
+                ["Proof. reflexivity."],
+            )
+            before = f"(MutationCellLaws.slot_data start_{cid})"
+            after = f"(MutationCellLaws.slot_data end_{cid})"
+            emit_thm(
+                f"publication_frame_{cid}",
+                f"MutationCellLaws.storage_valid {after} /\\ "
+                f"length (MutationCellLaws.storage_bytes {after}) = length (MutationCellLaws.storage_bytes {before}) /\\ "
+                f"MutationCellLaws.stored_packet {cid} {after} = "
+                f"MutationCellLaws.packet_after (MutationCellLaws.stored_packet {cid} {before}) "
+                f"packet_edits /\\ (MutationCellLaws.snapshot_matches_current "
+                f"(MutationCellLaws.observe_packet (MutationCellLaws.stored_packet {cid} {before})) "
+                f"(MutationCellLaws.stored_packet {cid} {after}) <-> MutationCellLaws.packet_touched {cid} packet_edits = false)",
+                [f"Proof. apply (MutationCellLaws.mut_storage_history {cid} packet_edits _ _ _ publication_run_{cid}).",
+                 "  - split; [cbn; lia | reflexivity].",
+                 f"  - exact publication_edits_{cid}."],
+            )
+            if all(t < 8 for t in (*final.active, *final.retired)):
+                live_mask = sum(1 << t for t in final.active)
+                retired_mask = sum(1 << t for t in final.retired)
+                emit_thm(
+                    f"publication_masks_{cid}",
+                    f"let live := match MutationCellLaws.slot_mode end_{cid} with "
+                    "MutationCellLaws.PublishedPacket hs => hs | _ => [] end in "
+                    f"MutationCellLaws.ticket_mask live = {live_mask}%N /\\ "
+                    f"MutationCellLaws.ticket_mask (MutationCellLaws.slot_retired end_{cid}) = {retired_mask}%N",
+                    ["Proof. split; reflexivity."],
+                )
         for idx, check in enumerate(snap_checks):
             snap, pkt, qidx = check.saved, check.current, check.index
             xs0 = _render_nat_list(snap.payload)
@@ -2474,7 +2622,8 @@ _MUTATION_ORACLE_EXPECTED_STDOUT: Final[str] = (
     "bc_w_rd_conflict_rc=5 bc_wrong_w_rel_rc=7 bc_final_val=6 bc_final_state=0 "
     "cc_ovf_rc=8 cc_cancel_out=0 cc_comm_a=5 cc_comm_b=5 "
     "cc_retire_pending_rc=10 cc_retired_gen=2 cc_stale_rc=9 "
-    "ex_closed_debt_denied=8 ex_ret_tok_ok=1 ex_await_tok_denied=4\n"
+    "ex_closed_debt_denied=8 ex_ret_tok_ok=1 ex_await_tok_denied=4 "
+    "packet_event=2 packet_retired=89 packet_copies=01020308,09060708 packet_backing=09020304\n"
 )
 
 _MUTATION_ORACLE_C: Final[str] = """\
@@ -2498,6 +2647,11 @@ _MUTATION_ORACLE_C: Final[str] = """\
 #define HF_MUT_FAULT_FORGED_GUARD 14
 #define HF_MUT_FAULT_RETIRE_PENDING 15
 #define HF_MUT_FAULT_AWAIT_WITH_TOKEN 16
+#define HF_MUT_FAULT_RECLAIM_DMA 17
+#define HF_MUT_FAULT_READ_DMA 18
+#define HF_MUT_FAULT_REVIVE_TICKET 19
+#define HF_MUT_FAULT_STALE_SNAPSHOT 21
+#define HF_MUT_FAULT_COPY_TAIL 22
 
 #define HF_MUT_U64_MAX 18446744073709551615ULL
 #define HF_MUT_MAX_READERS 4U
@@ -2618,6 +2772,11 @@ typedef struct {
     int ex_closed_debt_denied;
     int ex_ret_tok_ok;
     int ex_await_tok_denied;
+    unsigned int packet_event;
+    unsigned int packet_retired;
+    unsigned long packet_first;
+    unsigned long packet_second;
+    unsigned long packet_backing;
 } hf_mut_obs_t;
 
 static int hf_clause_mask_holds(unsigned int mask, const hf_cell_rec_t *rec) {
@@ -2924,6 +3083,121 @@ static int hf_exit_allowed(int exit_kind, const hf_exit_env_t *env, int fault_mo
     return 1;
 }
 
+/* One four-byte slot with eight lifetime tickets. Odd bits represent
+   outstanding device operations. This driver exercises serial steps. */
+typedef struct {
+    unsigned char bytes[4];
+    unsigned int length;
+    unsigned int event;
+    unsigned int live;
+    unsigned int retired;
+    int shared;
+} hf_packet_slot_t;
+
+static int hf_packet_publish(hf_packet_slot_t *s) {
+    if (s->shared) return HF_MUT_ERR_STATE;
+    s->shared = 1;
+    return HF_MUT_OK;
+}
+
+static int hf_packet_acquire(hf_packet_slot_t *s, unsigned int t, int fault) {
+    unsigned int bit;
+    if (!s->shared || t >= 8U) return HF_MUT_ERR_STATE;
+    bit = 1U << t;
+    if ((s->live & bit) != 0U ||
+        ((s->retired & bit) != 0U && fault != HF_MUT_FAULT_REVIVE_TICKET)) return HF_MUT_ERR_GUARD;
+    s->live |= bit;
+    return HF_MUT_OK;
+}
+
+static int hf_packet_release(hf_packet_slot_t *s, unsigned int t) {
+    unsigned int bit;
+    if (!s->shared || t >= 8U) return HF_MUT_ERR_STATE;
+    bit = 1U << t;
+    if ((s->live & bit) == 0U) return HF_MUT_ERR_GUARD;
+    s->live &= ~bit;
+    s->retired |= bit;
+    return HF_MUT_OK;
+}
+
+static int hf_packet_reclaim(hf_packet_slot_t *s, int fault) {
+    unsigned int pending = fault == HF_MUT_FAULT_RECLAIM_DMA ? s->live & 85U : s->live;
+    if (!s->shared) return HF_MUT_ERR_STATE;
+    if (pending != 0U) return HF_MUT_ERR_PENDING;
+    s->shared = 0;
+    return HF_MUT_OK;
+}
+
+static int hf_packet_replace(hf_packet_slot_t *s, const unsigned char *xs, unsigned int n) {
+    unsigned int i;
+    if (s->shared || s->live != 0U) return HF_MUT_ERR_CONFLICT;
+    if (n > 4U) return HF_MUT_ERR_CAPACITY;
+    if (s->event == ~0U) return HF_MUT_ERR_OVERFLOW;
+    for (i = 0U; i < n; ++i) s->bytes[i] = xs[i];
+    s->length = n;
+    ++s->event;
+    return HF_MUT_OK;
+}
+
+static int hf_packet_copy(const hf_packet_slot_t *s, unsigned int t, unsigned int event,
+                          unsigned char *dst, unsigned int capacity, int fault) {
+    unsigned int i, n;
+    if (!s->shared || t >= 8U || (s->live & (1U << t)) == 0U) return HF_MUT_ERR_GUARD;
+    if ((t & 1U) != 0U && fault != HF_MUT_FAULT_READ_DMA) return HF_MUT_ERR_GUARD;
+    if (s->event != event && fault != HF_MUT_FAULT_STALE_SNAPSHOT) return HF_MUT_ERR_STALE_HANDLE;
+    n = fault == HF_MUT_FAULT_COPY_TAIL ? 4U : s->length;
+    if (n > capacity) return HF_MUT_ERR_CAPACITY;
+    for (i = 0U; i < n; ++i) dst[i] = s->bytes[i];
+    return HF_MUT_OK;
+}
+
+static unsigned long hf_packet_word(const unsigned char *xs) {
+    return ((unsigned long)xs[0] << 24) | ((unsigned long)xs[1] << 16) |
+           ((unsigned long)xs[2] << 8) | (unsigned long)xs[3];
+}
+
+static int hf_packet_replay(int fault, hf_mut_obs_t *obs) {
+    hf_packet_slot_t slot = {{1, 2, 3, 4}, 3U, 1U, 0U, 0U, 0};
+    unsigned char first[4] = {5, 6, 7, 8};
+    unsigned char second[4] = {5, 6, 7, 8};
+    unsigned char update[1] = {9};
+    if (hf_packet_reclaim(&slot, fault) != HF_MUT_ERR_STATE ||
+        hf_packet_acquire(&slot, 0U, fault) != HF_MUT_ERR_STATE ||
+        hf_packet_publish(&slot) || hf_packet_publish(&slot) != HF_MUT_ERR_STATE ||
+        hf_packet_acquire(&slot, 0U, fault) || hf_packet_acquire(&slot, 3U, fault) ||
+        hf_packet_acquire(&slot, 4U, fault) ||
+        hf_packet_acquire(&slot, 8U, fault) != HF_MUT_ERR_STATE ||
+        hf_packet_replace(&slot, update, 1U) != HF_MUT_ERR_CONFLICT) return 130;
+    if (hf_packet_copy(&slot, 3U, 1U, first, 4U, fault) != HF_MUT_ERR_GUARD)
+        return HF_MUT_FAULT_READ_DMA;
+    if (hf_packet_release(&slot, 0U) || hf_packet_release(&slot, 0U) != HF_MUT_ERR_GUARD ||
+        hf_packet_copy(&slot, 0U, 1U, first, 4U, fault) != HF_MUT_ERR_GUARD ||
+        hf_packet_copy(&slot, 4U, 1U, first, 2U, fault) != HF_MUT_ERR_CAPACITY ||
+        hf_packet_word(first) != 0x05060708UL ||
+        hf_packet_copy(&slot, 4U, 1U, first, 4U, fault)) return 131;
+    obs->packet_first = hf_packet_word(first);
+    if (obs->packet_first != 0x01020308UL) return HF_MUT_FAULT_COPY_TAIL;
+    if (hf_packet_release(&slot, 4U)) return 132;
+    if (hf_packet_reclaim(&slot, fault) != HF_MUT_ERR_PENDING) return HF_MUT_FAULT_RECLAIM_DMA;
+    if (hf_packet_release(&slot, 3U) || hf_packet_reclaim(&slot, fault) ||
+        hf_packet_replace(&slot, update, 1U) || hf_packet_publish(&slot)) return 133;
+    if (hf_packet_acquire(&slot, 0U, fault) != HF_MUT_ERR_GUARD) return HF_MUT_FAULT_REVIVE_TICKET;
+    if (hf_packet_acquire(&slot, 6U, fault)) return 134;
+    if (hf_packet_copy(&slot, 6U, 1U, second, 4U, fault) != HF_MUT_ERR_STALE_HANDLE)
+        return HF_MUT_FAULT_STALE_SNAPSHOT;
+    if (hf_packet_word(second) != 0x05060708UL ||
+        hf_packet_copy(&slot, 6U, 2U, second, 4U, fault) ||
+        hf_packet_release(&slot, 6U) || hf_packet_reclaim(&slot, fault)) return 135;
+    obs->packet_second = hf_packet_word(second);
+    obs->packet_event = slot.event;
+    obs->packet_retired = slot.retired;
+    obs->packet_backing = hf_packet_word(slot.bytes);
+    slot.event = ~0U;
+    if (hf_packet_replace(&slot, first, 4U) != HF_MUT_ERR_OVERFLOW ||
+        slot.event != ~0U || slot.length != 1U || hf_packet_word(slot.bytes) != 0x09020304UL) return 136;
+    return HF_MUT_OK;
+}
+
 int hf_run_mutation_oracle(int fault_mode, hf_mut_obs_t *obs) {
     hf_local_cell_t lc;
     hf_close_debt_t debt;
@@ -3190,7 +3464,7 @@ int hf_run_mutation_oracle(int fault_mode, hf_mut_obs_t *obs) {
         }
         obs->ex_await_tok_denied += 1;
     }
-    return HF_MUT_OK;
+    return hf_packet_replay(fault_mode, obs);
 }
 """
 
@@ -3208,7 +3482,8 @@ int main(void) {
         "bc_w_rd_conflict_rc=%d bc_wrong_w_rel_rc=%d bc_final_val=%u bc_final_state=%d "
         "cc_ovf_rc=%d cc_cancel_out=%u cc_comm_a=%u cc_comm_b=%u "
         "cc_retire_pending_rc=%d cc_retired_gen=%u cc_stale_rc=%d "
-        "ex_closed_debt_denied=%d ex_ret_tok_ok=%d ex_await_tok_denied=%d\\n",
+        "ex_closed_debt_denied=%d ex_ret_tok_ok=%d ex_await_tok_denied=%d "
+        "packet_event=%u packet_retired=%u packet_copies=%08lx,%08lx packet_backing=%08lx\\n",
         obs.lc_unlifted_rc, obs.lc_reopen_rc, obs.lc_wrong_debt_rc, obs.lc_broken_lift_rc,
         obs.lc_closed_val, obs.lc_closed_aux, obs.lc_rep_old, obs.lc_rep_new, obs.lc_move_sum,
         obs.lc_double_take_rc, obs.lc_put_occ_rc,
@@ -3217,7 +3492,8 @@ int main(void) {
         obs.cc_ovf_rc, (unsigned int)obs.cc_cancel_out,
         (unsigned int)obs.cc_comm_a, (unsigned int)obs.cc_comm_b,
         obs.cc_retire_pending_rc, obs.cc_retired_gen, obs.cc_stale_rc,
-        obs.ex_closed_debt_denied, obs.ex_ret_tok_ok, obs.ex_await_tok_denied
+        obs.ex_closed_debt_denied, obs.ex_ret_tok_ok, obs.ex_await_tok_denied,
+        obs.packet_event, obs.packet_retired, obs.packet_first, obs.packet_second, obs.packet_backing
     );
     return 0;
 }
@@ -3242,6 +3518,8 @@ int main(void) {
         obs.cc_retired_gen != 2U ||
         obs.cc_stale_rc != HF_MUT_ERR_STALE_HANDLE) return 203;
     if (obs.ex_closed_debt_denied != 8 || obs.ex_ret_tok_ok != 1 || obs.ex_await_tok_denied != 4) return 204;
+    if (obs.packet_event != 2U || obs.packet_retired != 89U || obs.packet_first != 0x01020308UL ||
+        obs.packet_second != 0x09060708UL || obs.packet_backing != 0x09020304UL) return 205;
     return 0;
 }
 """
@@ -3253,6 +3531,11 @@ _MUTATION_FAULT_CONTROLS: Final[tuple[tuple[str, str, int], ...]] = (
     ("forged_guard", "HF_MUT_FAULT_FORGED_GUARD", 14),
     ("retire_pending", "HF_MUT_FAULT_RETIRE_PENDING", 15),
     ("await_with_token", "HF_MUT_FAULT_AWAIT_WITH_TOKEN", 16),
+    ("reclaim_dma", "HF_MUT_FAULT_RECLAIM_DMA", 17),
+    ("read_dma", "HF_MUT_FAULT_READ_DMA", 18),
+    ("revive_ticket", "HF_MUT_FAULT_REVIVE_TICKET", 19),
+    ("stale_snapshot", "HF_MUT_FAULT_STALE_SNAPSHOT", 21),
+    ("copy_tail", "HF_MUT_FAULT_COPY_TAIL", 22),
 )
 
 

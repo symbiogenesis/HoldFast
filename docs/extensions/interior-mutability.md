@@ -250,10 +250,63 @@ and requires a separate initialized `destination` byte array. The
 checks the prefix, original extent, preserved suffix and capacity refusal.
 The [replay cases](../../tools/tests/test_holdfast_mutation_laws.py#_snapshot_history)
 cover equal-byte replacement, same-length changes, disjoint writes and
-restoring a prior value. Rocq replays the projected replacement history
-and the list copy. The checker enforces exclusion and publication in the
-protocol model. Concrete memory, atomicity and publication ordering still
-require their machine laws.
+restoring a prior value.
+
+### Fixed packet backing and publication
+
+The packet checker uses one initialized byte array per packet. At
+`init_packet`, the optional `backing` array must begin with `payload`.
+Omitting it gives the packet exactly the initial payload's capacity.
+A replacement must fit within that allocation. It sets the represented
+length, advances the event and preserves the unused backing bytes. Shortening
+the packet leaves the old tail in storage. A copy stops at the new length.
+The [storage proof](../../tools/rocq/mutation_cell_laws.v#mut_storage_history)
+relates each packet's projected transitions to the global replacement
+history, including writes to other packets.
+The `packet_slots` diagnostic shows the full backing to the trace author.
+Use `packet_copies` to inspect what each successful copy placed in its
+destination.
+
+| Operation | Required transition |
+| --- | --- |
+| `publish_spsc` | Consume private writing and offer the initialized prefix for immutable use. |
+| `spsc_acquire_reader` | Issue a fresh `reader` ticket on a published packet. The holder can observe the event, length and bytes. |
+| `spsc_acquire_dma` | Issue a fresh `holder` ticket on a published packet. It delays reuse and grants no CPU read permission. |
+| `spsc_release_reader` or `spsc_release_dma` | Retire the matching live ticket. A device release represents confirmed quiescence. |
+| `spsc_reclaim_write` | Restore private writing on a published packet after the last ticket retires. |
+
+A ticket name denotes one grant per packet and kind. Use a new name at
+each acquisition, including after reclaim. The checker assigns even
+identities to readers and odd ones to devices. The
+[retirement proof](../../tools/rocq/mutation_cell_laws.v#mut_ticket_retirement)
+excludes later reads, release or reacquisition through a retired ticket.
+An initial `published` flag starts with an already published packet and no
+holders. A private `writer_live` flag excludes observations until publication.
+
+Rocq checks the projected actions against the initial and final backing
+and live and retired tickets. The
+[copy proof](../../tools/rocq/mutation_cell_laws.v#mut_publication_copy)
+allows each byte to come from a different state reachable during the
+reader's grant. Other holders can arrive and leave. The live grant keeps
+the descriptor and allocation stable and excludes reclaim and replacement.
+The [two-publication example](../../tools/tests/test_holdfast_mutation_laws.py#_publication_scenario)
+copies three bytes, retires two readers and a device ticket, then reuses
+the same four-byte allocation for a one-byte packet.
+The [reuse theorem](../../tools/rocq/mutation_cell_laws.v#mut_publication_reuse)
+constructs a successful reclaim, write, publication and fresh observation
+for every fitting byte sequence and fresh reader after quiescence. Even
+an identical replacement invalidates the previous snapshot's current facts.
+
+The freestanding C11 replay provides eight tickets and two bit masks for this
+example. Rocq checks the [membership test](../../tools/rocq/mutation_cell_laws.v#mut_ticket_mask_test),
+[release](../../tools/rocq/mutation_cell_laws.v#mut_ticket_mask_release)
+and [reclaim test](../../tools/rocq/mutation_cell_laws.v#mut_ticket_mask_reclaim)
+for the modeled masks. The checker uses unbounded logical events and
+ticket identities. The bounded C driver refuses an exhausted counter
+or a ticket outside its mask. It exercises sequential transitions.
+Hardware ordering, capability separation, authentic device completion
+and the correspondence from compiled operations to the model require the
+[machine publication laws](#immutable-publication-and-reclamation).
 
 ### Ante as a candidate for static invalidation
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import json
 import tempfile
-from itertools import product
+from itertools import permutations, product
 from pathlib import Path
 
 from tests.harness import TOOLS, Case, ensure
@@ -44,6 +44,20 @@ _MUTATION_PROOFS = (
     "mut_snapshot_transport",
     "mut_snapshot_copy",
     "mut_snapshot_stable_but_current_invalidated",
+    "mut_storage_frame",
+    "mut_publication_observation",
+    "mut_publication_replay",
+    "mut_reclaim_quiescent",
+    "mut_hold_stability",
+    "mut_ticket_retirement",
+    "mut_publication_copy",
+    "mut_storage_history",
+    "mut_publication_grant",
+    "mut_ticket_mask_test",
+    "mut_ticket_mask_bound",
+    "mut_ticket_mask_release",
+    "mut_ticket_mask_reclaim",
+    "mut_publication_reuse",
     "mut_share_rejects_shared_capability",
     "mut_dup_rejects_cell_with_owner",
     "mut_suspend_retained",
@@ -72,6 +86,30 @@ def _rocq_mutation_cell_proofs() -> None:
         prefix="holdfast-mutlaws-",
     )
     ensure(not reported_axioms, f"rocqchk reported unexpected axioms: {reported_axioms}")
+
+
+def _publication_scenario() -> MutationScenario:
+    return MutationScenario("Publication", (
+        MutationStep("init_packet", {"payload": [1, 2, 3], "backing": [1, 2, 3, 4], "writer_live": True}),
+        MutationStep("publish_spsc"),
+        MutationStep("spsc_acquire_reader", {"reader": "first"}),
+        MutationStep("spsc_acquire_dma", {"holder": "first"}),
+        MutationStep("spsc_acquire_reader", {"reader": "second"}),
+        MutationStep("take_snapshot", {"reader": "first", "snapshot": "v1"}),
+        MutationStep("spsc_release_reader", {"reader": "first"}),
+        MutationStep("copy_nonatomic_payload", {"reader": "second", "snapshot": "v1", "destination": [5, 6, 7, 8]}),
+        MutationStep("spsc_release_reader", {"reader": "second"}),
+        MutationStep("spsc_release_dma", {"holder": "first"}),
+        MutationStep("spsc_reclaim_write"),
+        MutationStep("replace_packet", {"payload": [9]}),
+        MutationStep("publish_spsc"),
+        MutationStep("spsc_acquire_reader", {"reader": "third"}),
+        MutationStep("read_snapshot", {"snapshot": "v1", "index": 2}),
+        MutationStep("record_snapshot_comparison", {"reader": "third", "snapshot": "v1", "index": 2}),
+        MutationStep("copy_nonatomic_payload", {"reader": "third", "destination": [5, 6, 7, 8]}),
+        MutationStep("spsc_release_reader", {"reader": "third"}),
+        MutationStep("spsc_reclaim_write"),
+    ))
 
 
 def _compiled_protocols_rocq_replay() -> None:
@@ -118,7 +156,7 @@ def _compiled_protocols_rocq_replay() -> None:
         name="SnapshotAndCountGen",
         steps=(
             MutationStep("init_packet", {"packet": "p1", "cell_id": 3, "event_id": 1, "payload": [10, 20, 30]}),
-            MutationStep("init_packet", {"packet": "other", "cell_id": 7, "payload": []}),
+            MutationStep("init_packet", {"packet": "other", "cell_id": 7, "payload": [], "backing": [0]}),
             MutationStep("take_snapshot", {"packet": "p1", "snapshot": "s1"}),
             MutationStep("replace_packet", {"packet": "other", "payload": [11]}),
             MutationStep("read_current", {"packet": "p1", "snapshot": "s1", "index": 2}),
@@ -160,7 +198,7 @@ def _compiled_protocols_rocq_replay() -> None:
         MutationStep("check_capture", {"resource": suspended}),
         MutationStep("check_capture", {"resource": {"kind": "closure", "children": [{"kind": "guard"}]}}),
     ))
-    verdicts = [checker.verify(s) for s in (s_cell, s_borrow, s_snap_count, resources)]
+    verdicts = [checker.verify(s) for s in (s_cell, s_borrow, s_snap_count, resources, _publication_scenario())]
     for v in verdicts:
         ensure(v.accepted and bool(v.emitted_gallina), f"{v.name} must compile to Gallina: {v.diagnostics}")
         solver_ledger.check_kernel_profile(v.emitted_gallina)
@@ -181,7 +219,12 @@ def _compiled_protocols_rocq_replay() -> None:
                   "(true, true, true, true, false)", "(false, true, true, false, false)",
                   "(false, false, false, false, false)"):
         ensure(claim in gallinas[3], f"missing capture classification: {claim}")
-    ensure(len(set(gallinas)) == 4, "distinct protocols must compile to distinct Gallina modules")
+    for claim in ("publication_run_1", "publication_frame_1", "publication_edits_1", "AcquirePayload 3",
+                  "InspectPayload (Some 4) 1 [1; 2; 3]", "InspectPayload (Some 6) 2 [9]",
+                  "mkPacketStorage 2 1 [9; 2; 3; 4]", "ReleasePayload 3", "ReclaimPayload",
+                  "publication_masks_1", "MutationCellLaws.slot_retired end_1) = 89%N"):
+        ensure(claim in gallinas[4], f"missing publication replay: {claim}")
+    ensure(len(set(gallinas)) == len(verdicts), "distinct protocols must compile to distinct Gallina modules")
 
     base_rocq = (TOOLS / "rocq" / "mutation_cell_laws.v").read_bytes()
     reported_axioms, _, _ = rocq_cache.verify_gallina_units(
@@ -191,19 +234,47 @@ def _compiled_protocols_rocq_replay() -> None:
             ("mut_proto_borrow.v", verdicts[1].emitted_gallina.encode("utf-8")),
             ("mut_proto_snap_count.v", verdicts[2].emitted_gallina.encode("utf-8")),
             ("mut_proto_resources.v", verdicts[3].emitted_gallina.encode("utf-8")),
+            ("mut_proto_publication.v", verdicts[4].emitted_gallina.encode("utf-8")),
         ],
-        audit_imports=("mut_proto_cell", "mut_proto_borrow", "mut_proto_snap_count", "mut_proto_resources"),
+        audit_imports=("mut_proto_cell", "mut_proto_borrow", "mut_proto_snap_count", "mut_proto_resources", "mut_proto_publication"),
         theorem_refs=(
             "MutationProtocol_CellSelectiveAndReplace.protocol_sound",
             "MutationProtocol_BorrowReadersConflictIdle.protocol_sound",
             "MutationProtocol_SnapshotAndCountGen.protocol_sound",
             "MutationProtocol_RetainedResources.protocol_sound",
+            "MutationProtocol_Publication.protocol_sound",
         ),
         module_name="MutationProtocol_Compiled",
         audit_filename="AuditProtocols.v",
         prefix="holdfast-mutlaws-replay-",
     )
     ensure(not reported_axioms, f"rocqchk reported unexpected axioms: {reported_axioms}")
+
+
+def _publication_replay_refusals() -> None:
+    positive = MutationCellChecker().verify(_publication_scenario())
+    base = (TOOLS / "rocq" / "mutation_cell_laws.v").read_bytes()
+    for original, changed in (
+        ("MutationCellLaws.ReleasePayload 3; ", ""),
+        ("InspectPayload (Some 4)", "InspectPayload (Some 3)"),
+        ("InspectPayload (Some 6) 2 [9]", "InspectPayload (Some 6) 1 [9]"),
+        ("mkPacketStorage 2 1 [9; 2; 3; 4]", "mkPacketStorage 2 1 [9; 0; 3; 4]"),
+    ):
+        ensure(original in positive.emitted_gallina, f"missing replay mutation input: {original}")
+        altered = positive.emitted_gallina.replace(original, changed, 1)
+        try:
+            rocq_cache.verify_gallina_units(
+                [("mutation_cell_laws.v", base), ("mut_invalid.v", altered.encode())],
+                audit_imports=("mut_invalid",),
+                theorem_refs=("MutationProtocol_Publication.protocol_sound",),
+                module_name="MutationProtocol_Publication",
+                prefix="holdfast-mutlaws-refusal-",
+            )
+        except RuntimeError as error:
+            ensure("compilation of mut_invalid.v failed" in str(error) and "Unable to unify" in str(error),
+                   f"unexpected replay failure for {changed}: {error}")
+        else:
+            raise AssertionError(f"kernel accepted altered publication: {original!r} to {changed!r}")
 
 
 def _qualification_suite_and_controls() -> None:
@@ -408,6 +479,66 @@ def _snapshot_history() -> None:
                f"expected {code} for {tail!r}: {verdict!r}")
 
 
+def _publication_history() -> None:
+    checker = MutationCellChecker()
+    scenario = _publication_scenario()
+    verdict = checker.verify(scenario)
+    ensure(verdict.accepted, f"publication replay failed: {verdict.diagnostics!r}")
+    ensure(verdict.summary["packet_copies"] == [[1, 2, 3, 8], [9, 6, 7, 8]],
+           "copy must exclude old and unused backing bytes and preserve the destination suffix")
+    ensure(verdict.summary["packet_slots"] == {
+        "pkt0": {"backing": [9, 2, 3, 4], "length": 1, "event": 2, "published": False,
+                 "writer_live": True, "active": [], "retired": [0, 3, 4, 6]},
+    }, "quiescent reuse changed the allocation, leaked a holder or lost a retirement")
+
+    init, publish, first, dma, second = scenario.steps[:5]
+    release = MutationStep("spsc_release_reader", first.args)
+    release_second = MutationStep("spsc_release_reader", second.args)
+    finish_dma = MutationStep("spsc_release_dma", dma.args)
+    reclaim = MutationStep("spsc_reclaim_write")
+    prefix = (init, publish, first, dma, second)
+    for order in permutations((release, release_second, finish_dma, reclaim)):
+        index = order.index(reclaim)
+        verdict = checker.verify(MutationScenario("Quiescence", (*prefix, *order)))
+        ensure(verdict.accepted == (index == 3) and (verdict.accepted or (
+            verdict.diagnostics[0].code == "publish-early-reclaim-active-holders"
+            and verdict.diagnostics[0].step_index == len(prefix) + index)),
+            f"incorrect quiescence decision for {order}: {verdict!r}")
+
+    fill = MutationStep("replace_packet", {"payload": [5, 6, 7, 8]})
+    empty = MutationStep("replace_packet", {"payload": []})
+    private = MutationStep("init_packet", {"payload": [], "backing": [1, 2, 3, 4]})
+    copy = MutationStep("copy_nonatomic_payload", {"destination": [1, 2, 3, 4]})
+    verdict = checker.verify(MutationScenario("FullAndEmpty", (private, fill, copy, empty, copy)))
+    ensure(verdict.accepted and verdict.summary["packet_copies"] == [[5, 6, 7, 8], [1, 2, 3, 4]],
+           f"empty or exact-fit replay failed: {verdict}")
+    for code, steps in (
+        ("snapshot-invalid-backing", (MutationStep("init_packet", {"payload": [1], "backing": []}),)),
+        ("snapshot-invalid-backing", (MutationStep("init_packet", {"payload": [1], "backing": [2]}),)),
+        ("snapshot-invalid-backing", (MutationStep("init_packet", {"payload": [1], "backing": [1, 256]}),)),
+        ("snapshot-backing-capacity", (init, MutationStep("replace_packet", {"payload": [1, 2, 3, 4, 5]}))),
+        ("publish-invalid-mode", (MutationStep("init_packet", {"published": "off"}),)),
+        ("publish-not-published", (init, reclaim)),
+        ("publish-not-published", (init, publish, reclaim, reclaim)),
+        ("publish-not-published", (init, dma)),
+        ("publish-already-published", (init, publish, publish)),
+        ("publish-duplicate-dma", (init, publish, dma, dma)),
+        ("publish-unknown-dma", (init, publish, first, finish_dma)),
+        ("publish-unknown-reader", (init, publish, dma, release)),
+        ("publish-unknown-reader", (init, publish, first, release, release)),
+        ("publish-duplicate-reader", (init, publish, first, release, reclaim, fill, publish, first)),
+        ("publish-duplicate-dma", (init, publish, dma, finish_dma, reclaim, fill, publish, dma)),
+        ("publish-invalid-holder", (init, publish, MutationStep("spsc_acquire_reader", {"reader": None}))),
+        ("publish-invalid-holder", (init, publish, dma, MutationStep("read_current", dma.args))),
+        ("snapshot-reader-required", (init, publish, dma, MutationStep("read_current", first.args))),
+        ("snapshot-reader-required", (init, publish, first, dma, release, MutationStep("read_current", first.args))),
+        ("snapshot-replace-published", (init, publish, first, release, fill)),
+    ):
+        verdict = checker.verify(MutationScenario("InvalidPublication", steps))
+        ensure(not verdict.accepted and not verdict.emitted_gallina and verdict.diagnostics[0].code == code
+               and verdict.diagnostics[0].step_index == len(steps) - 1, f"expected {code} for {steps!r}: {verdict!r}")
+
+
 def _sealed_guard_controls() -> None:
     checker = MutationCellChecker()
     init = MutationStep("init_borrow_cell", {"max_readers": 2, "val": 5})
@@ -586,9 +717,14 @@ def _c11_oracle_and_fault_controls() -> None:
         "HF_MUT_FAULT_FORGED_GUARD",
         "HF_MUT_FAULT_RETIRE_PENDING",
         "HF_MUT_FAULT_AWAIT_WITH_TOKEN",
+        "HF_MUT_FAULT_RECLAIM_DMA",
+        "HF_MUT_FAULT_READ_DMA",
+        "HF_MUT_FAULT_REVIVE_TICKET",
+        "HF_MUT_FAULT_STALE_SNAPSHOT",
+        "HF_MUT_FAULT_COPY_TAIL",
     }
-    if not isinstance(faults, list) or len(faults) != 6:
-        raise AssertionError(f"expected 6 fault controls, got {faults!r}")
+    if not isinstance(faults, list) or len(faults) != len(expected_macros):
+        raise AssertionError(f"expected {len(expected_macros)} fault controls, got {faults!r}")
     seen_macros: set[str] = set()
     seen_codes: set[int] = set()
     for fault in faults:
@@ -599,7 +735,7 @@ def _c11_oracle_and_fault_controls() -> None:
         seen_macros.add(macro)
         seen_codes.add(code)
     ensure(seen_macros == expected_macros, f"fault macro mismatch: {seen_macros!r}")
-    ensure(len(seen_codes) == 6, f"expected 6 distinct fault exit codes, got {seen_codes!r}")
+    ensure(len(seen_codes) == len(expected_macros), f"expected distinct fault exit codes, got {seen_codes!r}")
     compcert = report.get("compcert_sail")
     if not isinstance(compcert, dict):
         raise TypeError(f"missing compcert_sail report: {report!r}")
@@ -611,10 +747,12 @@ def cases() -> list[Case]:
     return [
         Case("Rocq MutationCellLaws proofs under minimal CIC and rocqchk", _rocq_mutation_cell_proofs, lane="toolchain"),
         Case("compiled cell/borrow/snapshot/counter protocols replay in Rocq and rocqchk", _compiled_protocols_rocq_replay, lane="toolchain"),
-        Case("freestanding C11 mutation oracle, 6 fault controls, and optional CompCert", _c11_oracle_and_fault_controls, lane="toolchain"),
+        Case("kernel refuses missing quiescence, DMA reads, stale events and changed backing", _publication_replay_refusals, lane="toolchain"),
+        Case("freestanding C11 mutation oracle, 11 fault controls, and optional CompCert", _c11_oracle_and_fault_controls, lane="toolchain"),
         Case("qualification suite positive and negative neighbors", _qualification_suite_and_controls),
         Case("adversarial negative controls across all five mutation law packages", _adversarial_negative_controls),
         Case("snapshot stability and exact freshness under interleaved replacements", _snapshot_history),
+        Case("fixed packet backing, reader and device exclusion, quiescent reclaim and stale tickets", _publication_history),
         Case("sealed guard identities, exact verdicts and checked reader observations", _sealed_guard_controls),
         Case("typed record field bounds, guard identity and close checks", _typed_field_controls),
         Case("resource eligibility traverses complete task frames and continuations", _resource_shapes),
