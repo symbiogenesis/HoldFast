@@ -5,8 +5,8 @@ from pathlib import Path
 
 from toolchain.hashing import file_sha256
 
-VERSION = "v22.23.5"
-LINUX_ARM64_SHA256 = "bb71f797d1b3d156d012c59b152c413cf7d4940156cafcde28f1731201ceaf1c"
+VERSION = "v22.24.0"
+LINUX_ARM64_SHA256 = "1c6d564647e74cc38562d7d7b163a7bd81261a67a2adbe2b535129f0b560a7a4"
 
 
 def require(executable: Path) -> Path:

@@ -188,15 +188,15 @@ external headers, TypeScript execution, HTTP and built-in SQLite 3.54.1.
 The add-on and headers stay in local test builds. The repository distributes
 only the original binding and trial sources. These tools check the shared
 [executable pin](tools/toolchain/node_runtime.py).
-Supply Node.js 22.23.5 from the [official Linux ARM64 release archive](https://nodejs.org/dist/v22.23.5/node-v22.23.5-linux-arm64.tar.xz).
-The [release checksums](https://nodejs.org/dist/v22.23.5/SHASUMS256.txt) give archive
-SHA-256 `2babb9eb5264860d540849f4b064a6fbdebcdc323657d9d382ce23d313fd5e09`.
-Its `bin/node` has SHA-256 `bb71f797d1b3d156d012c59b152c413cf7d4940156cafcde28f1731201ceaf1c`.
+Supply Node.js 22.24.0 from the [official Linux ARM64 release archive](https://nodejs.org/dist/v22.24.0/node-v22.24.0-linux-arm64.tar.xz).
+The [release checksums](https://nodejs.org/dist/v22.24.0/SHASUMS256.txt) give archive
+SHA-256 `2c80687029b236cb3db838be270e061391b6cee0bf32ac9aa303a3f15c405152`.
+Its `bin/node` has SHA-256 `1c6d564647e74cc38562d7d7b163a7bd81261a67a2adbe2b535129f0b560a7a4`.
 Pass that executable to the source-map and syntax qualifiers and put its `bin`
 directory on PATH for the web exporter. Node.js stays external and is MIT with
 separate notices for bundled dependencies.
-[SourceMap API](https://nodejs.org/download/release/v22.23.5/docs/api/module.html#class-modulesourcemap)
-· [Release license and notices](https://github.com/nodejs/node/blob/v22.23.5/LICENSE)
+[SourceMap API](https://nodejs.org/download/release/v22.24.0/docs/api/module.html#class-modulesourcemap)
+· [Release license and notices](https://github.com/nodejs/node/blob/v22.24.0/LICENSE)
 
 ## CI environment setup and audits
 
