@@ -107,6 +107,7 @@ class _Run:
     registers: dict[int, int | _Cap] = field(default_factory=lambda: {0: 0, 1: _Cap(0)})
     memory: dict[int, int] = field(default_factory=dict)
     spills: dict[int, _Cap] = field(default_factory=dict)
+    continuations: list[_Cap] = field(default_factory=list)
     counts: Counter[str] = field(default_factory=Counter)
     exited: bool = False
 
@@ -180,7 +181,10 @@ class _Run:
                 self.pc = pc + _signed(delta, 13)
         elif op in {"cjal", "cjalr"}:
             if rd:
+                if rd != 1:
+                    raise ValueError("call must save its return link in cra")
                 result = _Cap(pc + 4, "link")
+                self.continuations.append(result)
             if op == "cjal":
                 delta = ((word >> 31) << 20 | (word & 0xFF000) | (word >> 20 & 1) << 11
                          | (word >> 21 & 0x3FF) << 1)
@@ -189,6 +193,8 @@ class _Run:
                 target = self.cap(left)
                 if immediate or target.kind != ("entry" if rd else "link"):
                     raise ValueError("indirect transfer lacks the expected sentry")
+                if not rd and (left != 1 or not self.continuations or target != self.continuations.pop()):
+                    raise ValueError("return does not match the innermost saved continuation")
                 self.pc = target.cursor
         elif op == "lui":
             result = _signed(word & 0xFFFFF000, 32)
@@ -262,4 +268,6 @@ def cross_check(
             raise ValueError(f"packet retirement {index} at {pc:#x}: {error}") from error
     if not run.exited or run.pc != symbols["__holdfast_halt"][1]:
         raise ValueError("packet execution ended before the HTIF store")
+    if run.continuations:
+        raise ValueError("HTIF store with pending packet continuations")
     return dict(run.counts)
