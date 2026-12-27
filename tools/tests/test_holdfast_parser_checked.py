@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import subprocess
+import sys
 import tarfile
 import tempfile
 from pathlib import Path
@@ -283,6 +284,9 @@ def _host_replacement_and_retirement() -> None:
     envelope = checked.parse_checked(source)
     ensure(envelope.get("schema") == 1 and envelope.get("source_sha256") == checked._sha256(source),
            "checked host parser returned an invalid envelope")
+    if sys.platform == "linux":
+        ensure(checked.parse_checked(source, compiled=checked.ensure_checked_build()) == envelope,
+               "explicit checked build and batch parser disagreed")
     module = holdfast.parse_module(source)
     ensure(module.name.text == "M" and len(module.declarations) == 2,
            "checked host parser decoded unexpected declarations")
@@ -343,6 +347,51 @@ def _runtime_variants() -> None:
             ensure("changed after its build" in str(raised.exception), "damaged cache entry lost its integrity diagnostic")
 
 
+def _checked_worker_restart() -> None:
+    source = b"module M; public Nat F() => 1;"
+    with tempfile.TemporaryDirectory(prefix="holdfast-checked-restart-") as temporary:
+        cache = Path(temporary)
+        wanted = {"grammar": "test"}
+        directory = checked._runtime_entry(cache, wanted)
+        exe = directory / "holdfast-checked-parser"
+        exe.write_bytes(b"original")
+        receipt = {"inputs": wanted, "generated_sha256": {"holdfast-parser": checked._sha256(b"original")}}
+        (directory / "receipt.json").write_text(json.dumps(receipt), encoding="utf-8")
+        with (patch.dict(checked._WORKER_STATE, clear=True),
+              patch.object(checked.sys, "platform", "linux"),
+              patch.object(checked, "_runtime_root", return_value=cache),
+              patch.object(checked, "_runtime_inputs", return_value=wanted),
+              patch.object(checked, "ensure_checked_build", wraps=checked.ensure_checked_build) as verify,
+              patch.object(checked, "_POPEN") as launch,
+              patch.object(holdfast_parser, "decode_response", return_value={})):
+            proc = launch.return_value
+            proc.stdout.readline.return_value = b"0 {}\n"
+            proc.poll.return_value = None
+            checked.parse_checked(source)
+            checked.parse_checked(source)
+            ensure(launch.call_count == verify.call_count == 1, "warm worker repeated setup")
+            proc.poll.return_value = 0
+            exe.write_bytes(b"replaced")
+            with raises(ValueError, msg="replaced worker started after exit") as raised:
+                checked.parse_checked(source)
+            ensure("changed after its build" in str(raised.exception) and launch.call_count == 1,
+                   "restart launched a changed executable")
+
+
+def _win32_checked_worker_retry() -> None:
+    probes = [(0, f"/root/holdfast-checked-parser {'a' * 64}\n".encode(), b""),
+              (2, b"", b"checked parser executable changed after its build\n")]
+    with (patch.dict(checked._WORKER_STATE, clear=True),
+          patch.object(checked.sys, "platform", "win32"),
+          patch.object(checked, "_probe_wsl_checked_cache", side_effect=probes),
+          patch.object(checked, "_POPEN") as launch):
+        launch.return_value.stdin.write.side_effect = BrokenPipeError
+        with raises(ValueError, msg="failed write retried an unverified worker") as raised:
+            checked.parse_checked(b"module M; public Nat F() => 1;")
+        ensure("changed after its build" in str(raised.exception) and launch.call_count == 1,
+               "broken pipe retry launched a changed guest executable")
+
+
 def _win32_fast_probe_and_fallback() -> None:
     root = Path(__file__).resolve().parents[2]
     exe = "/root/build/holdfast-parser-checked-runtime/builds/abc/holdfast-checked-parser"
@@ -365,15 +414,10 @@ def _win32_fast_probe_and_fallback() -> None:
             calls.append(cmd)
             return responses.pop(0)
 
-        saved_state = dict(checked._WORKER_STATE)
-        try:
-            checked._WORKER_STATE.update({"proc": None, "key": None, "command": None})
-            with (patch.object(checked.sys, "platform", "win32"),
-                  patch.object(checked, "_POPEN", side_effect=fake_popen)):
-                command = checked._ensure_worker_command(root)
-            return calls, command
-        finally:
-            checked._WORKER_STATE.update(saved_state)
+        with (patch.object(checked.sys, "platform", "win32"),
+              patch.object(checked, "_POPEN", side_effect=fake_popen)):
+            command = checked._ensure_worker_command(root, {"grammar": "test"}, digest)
+        return calls, command
 
     calls_hit, cmd_hit = _run_case([_FakeProbe(0, f"{exe} {digest}\n".encode(), b"")])
     ensure(len(calls_hit) == 1 and "--cd" in calls_hit[0] and "/root" in calls_hit[0],
@@ -400,6 +444,8 @@ def _win32_fast_probe_and_fallback() -> None:
 
 def cases() -> list[Case]:
     return [Case("independent-checked-runtime-variants", _runtime_variants),
+            Case("checked-worker-restart", _checked_worker_restart),
+            Case("win32-checked-worker-retry", _win32_checked_worker_retry),
             Case("win32-fast-native-probe-and-fallback", _win32_fast_probe_and_fallback),
             Case("immutable-source-and-version-controls", _archive_controls),
             Case("immutable-support-stage-and-license-notices", _support_stage),
