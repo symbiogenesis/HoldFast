@@ -459,16 +459,9 @@ terms exercise the fragment. Boolean equality binds operands once to keep emitte
 text linear in source size.
 
 The [pure syntax decoder](../../tools/toolchain/ast.py) reuses expression field
-sets and computes source positions only for nodes that use them. Alternating
-WSL ARM64 runs on captured checked parser responses cut median decode and
-elaboration CPU time by 12–32% on three authored examples and a 400-function
-module, with identical located syntax and Gallina.
-
-Focused `test_holdfast`, command-lane tests and typecheck passed on the integrated
-implementation. The exact-revision Host CI verdict and every-lane Guest CI dispatch
-are retained by the October 31 fanout handoff; Guest CI supplies no verdict
-until it completes. Kernel replay of generated terms, checked source correspondence,
-graded resources and target compilation remain open at the plan's language owners.
+sets and computes source positions only for nodes that use them. The change
+preserved located syntax and Gallina on three examples and a 400-function
+module.
 Translation tests confer no kernel, metatheory or production acceptance.
 
 Landed: Tier A. Separate full reads accepted the narrowed contract, independent
@@ -491,12 +484,6 @@ The superseded prototype spellings, missing returns, trailing statements,
 branch-local scope leaks and unsupported proof/resource features are refused.
 Block nesting is bounded separately from expression nesting.
 
-Focused translation tests and both-platform Python typecheck passed on the
-integrated correction. The October 31 fanout handoff retains exact-revision
-hosted acceptance and Guest CI dispatch. The accepted fragment still denotes its
-generated CIC terms; kernel replay, source correspondence and the wider language
-remain separately scoped work.
-
 Landed: Tier A. Independent full reads checked the source grammar against the
 design dossier and the parser against independently chosen returning-block cases.
 
@@ -506,26 +493,15 @@ design dossier and the parser against independently chosen returning-block cases
 
 Accepted on 2026-11-08 under the [bounded parser contract](../tooling/parser.md#bounded-increment)
 and [acceptance commands](../tooling/parser.md#acceptance-and-commands).
-The landing build used the authored OCaml grammar
-(`c249a367a6c7cadae2caf42d613afccb54173270ed453d97593c301c561373d2`), lexer
-(`7247ea2d0cf4084a9a8d2c0fb895d8f058335b014494028ed4ddb08da92f5d38`), located AST
-(`7f499a8caafa3bf67769540b78a2f7ce8b2de3763b1d6f32e3a13c032184da90`), bounded native
-driver (`fa40e2fdfddc896db33b9b60ab54a26584e88c2e2781a16ba887192d3bb87863`) and
-host orchestration. The build compiled cleanly with `menhir --strict --infer --explain` (`menhir, version 20260209`,
-binary `290c659064d26cb1c51b743ec6a414ed4269e7f686821637656d526333c6c7a2`) and
-`ocamlc 5.4.1` (`454b023dfdebe17bd760300da10dd5b97833a11597cc5f2287444d0ed428a9fc`)
-in the Sail 0.20.3 and OCaml 5.4.1 switch without linking `menhirLib`, under the
-generator-output reading recorded in
+The authored OCaml grammar, lexer, located AST and bounded native driver
+compiled with `menhir --strict --infer --explain` and `ocamlc` without
+linking `menhirLib`, under the generator-output terms in
 [THIRD-PARTY.md](../../THIRD-PARTY.md#development-tools-contained-by-use).
 [Current parser sources](../../tools/toolchain/parser/) and
 [host orchestration](../../tools/toolchain/parser.py)
 
-The landing qualification verified byte-identical deterministic regeneration
-across two fresh builds (`lexer.ml`
-`f36a7807363e6d20bfb39dd19e0c6ad014fcea5c0a9ed430931dfaa1cf8ee95b`, `parser.ml`
-`f34d3366aa4f4fe12f24b81488833d065fabd84a769e46b40e8a9ce8908a2eee`, `parser.mli`
-`a185d0e1e41f62ee49381180a8d75d8500e0c4b30defa003146251170d347c43`, native parser executable
-`af01c1ca23fe30f6c45f90257ff56c131f92144137c6b8c0e1f832e3e51eaeae`) and passed all
+Two fresh builds reproduced identical lexer, parser, interface and native
+executable bytes. The development parser passed all
 `70` independent pure AST, precedence/associativity, original-byte span, LF/CRLF/bare-CR
 and UTF-8 comment, syntax-vs-semantics separation, and refusal (`syntax`,
 `unsupported`, `encoding`, `limit`) fixtures, plus [examples/pure.hf](../../examples/pure.hf),
@@ -543,48 +519,19 @@ qualification.
 Accepted on 2026-11-08 under the
 [promotion and retirement contract](../tooling/parser.md#promotion-and-retirement)
 and [Rocq support prerequisite](../tooling/parser.md#rocq-support-prerequisite).
-The landing run qualified the exact generator (`menhir 20260209 --coq --strict`
-in the Sail 0.20.3 and OCaml 5.4.1 switch, binary `290c659064d26cb1c51b743ec6a414ed4269e7f686821637656d526333c6c7a2`) and Rocq
-support-library pair (`MenhirLib` from `menhir.20260209` archive
-`69f0414b047d1d5b3507eb8277cd328a60d430bdff51de912b47adb2c25de4f3` in
-the Rocq 9.3.0 and OCaml 5.4.1 switch, `rocq`
-`9a2a4eacf47b44c6ec582bc2b9f9cde9de11af77164e0637103fca9865efd5ac`, `rocqchk`
-`46aae2e2a655bec07928a94df91b028bf1eeb899b2df8d8e277d942e57ff5412`), preserving
-`Version.v` (`3746feeefa899fe0d43e4db0ec53f2d7ddd72076d9fab29cdcc9ecb0250072e6`)
-and `require_20260209`. The run extracted and drift-checked all `37`
-pure terminals and `29` reachable pure rules from the authored grammar
-(`c249a367a6c7cadae2caf42d613afccb54173270ed453d97593c301c561373d2`).
-It emitted the pure Menhir grammar
-(`71325e79c1c655d83210bf5c1589373ef827841b6f668f9b73cafea085004aca`) and its
-reproducible Rocq grammar
-(`27a38fdde4322a39e056ba89a1b0d0b2470338e55d91c37c4b584e27753ed1e9`).
+The generator and Rocq support library reproduced the pure grammar from
+the authored productions. The drift check covered 37 terminals and 29
+reachable rules at landing.
 [Current support qualification](../../tools/toolchain/parser_checked.py)
 
 Binary byte offsets in the extracted parser preserve the located JSON and
-refusals at the 64 KiB source limit. Fresh support qualification and the
-parser migration comparison passed. In seven alternating warm WSL samples
-on a 63.5 KiB source, median native parse and serialization time fell from
-640.7 to 35.4 ms with identical framed output. The parser executable grew
-by 104 bytes. [Offset controls](../../tools/tests/test_holdfast_parser_checked.py)
+refusals at the 64 KiB source limit.
+[Offset controls](../../tools/tests/test_holdfast_parser_checked.py)
 
-Together with the digest-guarded `Interpreter.v`
-(`69cfbdd086858ef37fa50eed10866379a51bd858113a9716331d88f9e46e7fde`) and
-`Validator_complete.v`
-(`1a284ece0e5b547e2b816c0f7623ee1ee628d30385f5d3dde4dd1a180589cb66`) proof
-adaptations (verified public-reading-equal to the unadapted reference twin at
-`17c1e9beb756127c9079803fc99e6273c0515188ab8c4d42d36bc3ffafb85ae9`),
-the parser proof file
-(`f6dbcd0a4aa8f0de1d940e2d96412a261a764ebe9f55c5c27752659c72a06e9c`) proved
-safety, validator completeness, correctness, completeness, unambiguity, positive
-precedence, bare-local refusal, empty-module rejection and zero-fuel timeout.
-Rocq reported `Closed under the global context` (`0` axioms, reading
-`308b14375eb599e10c9320eefc5e0fef85a89b5ebeee30d98ec395be842e7d86`), and
-recursive `rocqchk` passed across all 14 `MenhirLib.*` modules.
-The run extracted the checked OCaml parser
-(`0cb4541b65af4a606b075bd6dee0450929ea887ae3d60a3b2a9251a56b0050bd`) and compiled
-its executable
-(`2bf312bd2e1e38f62878c8cb4f2fdbc8d8288dbab5488a7a127393ae7a735529`) over the
-shared UTF-8/lexer boundary with zero code-backend Menhir tables, passing all `70`
+The parser proofs cover safety, validator completeness, correctness,
+completeness, unambiguity, positive precedence, bare-local refusal,
+empty-module rejection and zero-fuel timeout. The extracted OCaml parser
+used the shared UTF-8 lexer without code-backend Menhir tables, passing all 70
 pure qualification fixtures, matching the Menhir development parser byte-for-byte on
 [examples/pure.hf](../../examples/pure.hf),
 [examples/constants.hf](../../examples/constants.hf) and
@@ -598,32 +545,9 @@ checked parser executable in the guest build directory). The handwritten Python
 `_Parser` is retired (`"python_retired": true`,
 `"host_routes": ["linux", "win32"]`, `"deferred": []`). Full-language frontend admission retains Q25d's prerequisites. Support and migration spanned parser batches, so actuals are unavailable.
 
-Landed: Tier A. Independent full reads cover the `MenhirLib` support adaptations,
-drift-checked pure grammar view, nine zero-axiom Rocq parser theorems, extracted
-`holdfast-checked-parser` runtime, 173-fixture migration comparison and complete
-retirement of the Python `_Parser`.
-
-On 2026-11-30, the checked parser qualified the matching generator and Rocq
-support library from Menhir snapshot `37749ba2dd53cb3f04af783abe1c2eccfbf717d2`.
-The upstream `Interpreter.v` fix replaces the proof-command relocation. The
-only local proof adaptation keeps `IsItemsMap` abstract in `Validator_complete.v`.
-Fresh qualification reproduced grammar generation and extraction against the
-upstream reference, checked all 14 modules recursively, and reported nine
-closed parser theorems. The version controls accepted `require_unreleased` and
-refused `require_20260209`.
-[Support qualification](../tooling/parser.md#rocq-support-prerequisite) ·
-[Snapshot terms](../../THIRD-PARTY.md#holdfast-parser-support-library)
-
-On 2026-12-01, both parser routes qualified with the Menhir fork at
-`48584ba907991fedd139fe450b2ca3b15e4d132c`. An authenticated Git fetch
-reproduced the pinned archive. Matching generator and Rocq support builds
-reproduced the Gallina and extracted OCaml bytes, closed all nine parser
-theorems, and passed recursive kernel checking of 14 modules. The syntax
-campaigns passed development parser qualification and the pure parser
-comparison. The tested fork tip `bfb2f767` exceeded the extraction timeout.
-[Fork pin](../../tools/toolchain/menhir_fork.py) ·
-[Support qualification](../tooling/parser.md#rocq-support-prerequisite) ·
-[Syntax campaigns](../tooling/parser.md#generated-syntax-campaigns)
+The Tier A review covered the support library, grammar,
+proofs, extracted runtime, migration comparison and Python parser retirement.
+[Support library terms](../../THIRD-PARTY.md#holdfast-parser-support-library)
 
 On 2026-12-02, both parser routes qualified with the Menhir fork at
 `3f178a1fe1fb22edde7fc8333864d1dcf4997256`, which includes the
@@ -658,15 +582,11 @@ capabilities (`handle ... as chosen`) and `dispose` clauses, grades and domain
 dictionaries, `theorem`/`lemma`/`proof`/`assert ... by`/`calc` blocks, and
 `machine`/`hardware` containers.
 
-`python tools/run.py holdfast-parser qualify` compiles the grammar conflict-free under
-locked `menhir 20260209 --strict --infer --explain` and `ocamlc 5.4.1` in
-the Sail 0.20.3 and OCaml 5.4.1 switch and passes all `400` independent surface
-positive, span, precedence, lookahead-limit and refusal fixtures
-([tools/toolchain/surface.py](../../tools/toolchain/surface.py)). The landing run also
-passed the whole-file surface fixture
-(`3bba4ffee2c7c6221f747b0cf9d262d1810238fe5f491dfc5a8ada8f7260ea88`) while
-preserving all `70` pure fixtures and `173` migration comparisons.
-[Current grammar fixture](../../tools/tests/fixtures/surface.hf)
+`python tools/run.py holdfast-parser qualify` compiled the grammar without
+conflicts. The [surface checks](../../tools/toolchain/surface.py) covered
+source spans, precedence, lookahead limits and refusals. The
+[whole-file fixture](../../tools/tests/fixtures/surface.hf) passed alongside
+the pure fixtures and the migration comparison.
 
 Syntax parsing grants no elaboration, checked-parser or resource-safety verdict. Grammar authoring spanned feature batches, so actuals are unavailable.
 
@@ -688,13 +608,6 @@ reads and writes; the focused loan module and locked Python checks pass. Every
 restoration, interpretation and unknown-overlap premise remains unresolved.
 Source extraction, loops, concrete laws, checked borrowing and comparative claims
 retain their existing owners.
-
-The `resolve-three-20261103` local fanout handoff records the settled revision,
-consistency validation and recommended user-managed hosted checks. Hosted verdicts
-remain pending; local completion supplies no hosted pass. The original 12 h
-estimate, range 8–16, is retained because the earlier prototype's complete active
-timing is unavailable. This review does not substitute for that missing actual;
-both calibration columns remain `n/a`.
 
 Landed: Tier A. Independent full reads cover the implementation, diagnostic
 contract and positive, conflict, malformed-input and incomplete-exploration cases.
@@ -740,39 +653,23 @@ the development interpretation; native source proofs cover skipped and taken
 failure exits. Effectful sibling evaluations that cannot be safely sequenced
 before extraction receive an explicit unsupported diagnostic and can be written
 as ordered local bindings under the [elaboration contract](../tooling/elaboration-prototype.md).
-The current local replay passes 172 fixtures with 31 accepted libraries, zero
-solver-trust axioms and recursive `rocqchk`, including effectful guards evaluated
-once, the ordered-local repair and the intended sequencing refusal.
-
-`python tools/run.py holdfast-parser elaborate-qualify`
-([tools/toolchain/elaboration_check.py](../../tools/toolchain/elaboration_check.py))
-replays all `172` native parser and Rocq kernel cases (`Case000`..`Case171`) in
-the Rocq 9.3.0 and OCaml 5.4.1 switch (`rocq 9.3.0`
-`9a2a4eacf47b44c6ec582bc2b9f9cde9de11af77164e0637103fca9865efd5ac`, `rocqchk`
-`46aae2e2a655bec07928a94df91b028bf1eeb899b2df8d8e277d942e57ff5412`), verifying
-`Closed under the global context` (`0` axioms) via `Print Assumptions` and
-recursive `rocqchk` across all compiled libraries plus exact semantic refusal
-categories (`name`, `type`, `inference`, `unsupported`, `protocol`, `limit`) on
+The [qualification suite](../../tools/toolchain/elaboration_check.py)
+checks single evaluation of effectful guards, the ordered-local repair and
+sequencing refusal. It runs `Print Assumptions` and recursive `rocqchk`
+across the compiled libraries and checks exact semantic refusal categories
+(`name`, `type`, `inference`, `unsupported`, `protocol`, `limit`) on
 all negative neighbors. Checked source correspondence and the full production
 frontend remain open. Elaborator increments spanned batches, so actuals are unavailable.
 
 Elaboration contexts reuse fixed built-in signatures and copy their mutable
 tables. They reserve binder IDs directly when a function type only needs the
-ID. On Windows, median CPU time for a two-module package fell from 9.72 to
-4.17 ms on the first build and to 2.08 ms on warm builds, with identical checked
-output. Replaying 43,391 comparison shapes captured from the packet validator
-took 24.28 ms of median WSL CPU time, down from 48.34 ms, with equal results.
-
-The [elaborator protocol](../../tools/toolchain/elaborate_protocol.py) memoizes
-positions for repeated diagnostics within one source. Seven alternating warm
-Windows runs of the packet validator reduced median elaboration from 1.756 s
-to 1.470 s. Checked output, diagnostics and work budgets agree on 249 fixtures.
-Reusing the scalar type set brings median packet-validator syntax snapshot
-copying from 13.725 ms to 8.731 ms, with equal copied trees.
+ID. The [elaborator protocol](../../tools/toolchain/elaborate_protocol.py)
+memoizes positions for repeated diagnostics within one source. Reuse
+preserved checked output, diagnostics and work budgets across 249 fixtures.
 
 Landed: Tier A. Full review of the schema-2 protocol validator, bidirectional
-elaborator, Gallina emission, independent host controls and 142-case native
-parser/Rocq kernel replay.
+elaborator, Gallina emission, independent host controls and native parser
+and Rocq kernel replay.
 
 <a id="q25l-clarify-holdfast-borrowing-evidence-and-resource-interfaces"></a>
 
@@ -794,9 +691,7 @@ Independent review of `1e43489a` and `dcd089a4` resolved the callback's effect
 binding and the negative example's possible earlier call-mode refusal in
 `ba1c8b19`. It also checked receiver argument order, conditional budget inference,
 source/target resource boundaries and stale evidence presentation against the
-register. The November 1 interfaces fanout journal records the settled revision,
-comparison base, hosted verdicts and selected Guest CI handoff. Guest verdicts are
-deferred under the shared handoff; they are not supplied by this design review.
+register.
 
 Accepted on 2026-11-01 as design-contract maintenance. No parser, semantic checker
 or evidence renderer is implemented by this item; Q25d's held frontend,
@@ -826,17 +721,9 @@ the companion at `ac0624da`, against the register and the retained phase,
 resource, assurance, parser and compiler owners. The codec qualification keeps
 independently chosen wire semantics, the required Narcissus route and descriptor
 review; generated laws supply no independent intent or final-artifact theorem.
-The November 1 metaprogramming fanout journal binds the settled publication,
-comparison base, selected checks, Host CI evidence and Guest CI handoff. Guest
-verdicts remain deferred under the shared handoff.
 
-The required K-84 mutation control selects a current holder structurally instead
-of depending on PLAN prose; fenced examples and retained historical citations
-remain distinct test subjects. The repair at `cb34a6b8` has independent source
-review and focused behavioral evidence. Host run `41393076478` supplied failing evidence
-for the stale mutation seed and a Windows standard-library import-probe timeout.
-The focused typecheck behavioral module passed locally without changing the
-probe's bound; the refreshed hosted verdict owns final acceptance.
+The K-84 mutation control selects a current holder structurally. Fenced
+examples and historical citations remain distinct test subjects.
 
 Accepted on 2026-11-01 as a design contract. `holdfast-meta` and
 `holdfast-compiler-services` retain separately scoped, unpriced implementation duties;
@@ -964,8 +851,7 @@ runtime calls) and `const` value parameters (checked symbolically in definitions
 and specialized on closed static arguments in declaration order).
 The [constants example](../../examples/constants.hf) combines a static configuration
 with runtime data, and pure specialization bounds expanded terms and retained
-argument text before Gallina emission. The landing run used the constants fixture
-with digest `d2520e3764311b74ab36185cca565d7f35af75c06b64cfdf453b7aa84f1666bb`.
+argument text before Gallina emission.
 
 Focused constant-composition and output-limit controls
 ([test_holdfast_constants.py](../../tools/tests/test_holdfast_constants.py),
@@ -1015,12 +901,6 @@ stdio edit invalidation. Documentation grants no semantic or proof authority;
 local/parameter documentation and wider-language facts remain outside this scope.
 Two-editor interoperability retains Q25n/Q25o's separate predicate.
 
-The `resolve-three-20261103` local handoff records the settled revision and
-recommended hosted validation, with no hosted passing verdict. The original 12 h
-estimate, range 8–16, is retained because total active time for the earlier
-implementation is unavailable; current qualification time cannot replace it.
-Both calibration columns remain `n/a`.
-
 Landed: Tier A. Independent full reads cover attachment, fact production,
 projection, edit invalidation and the independently expected refusal/wire cases.
 
@@ -1040,20 +920,13 @@ truthful recovery after output publication fails following source formatting.
 Library and editor reads remain immutable. Wider formatting, semantic lints,
 two-editor interoperability and production admission retain their owners.
 
-The `resolve-three-20261103` handoff records local integration and recommends full
-Host CI and all Guest CI lanes for the user; none has a passing verdict from this
-session. The original 24 h estimate, range 16–32, is retained because the earlier
-implementation's complete active timing is unavailable. Current acceptance work
-cannot reconstruct that actual; both calibration columns remain `n/a`.
-
 Landed: Tier A. Independent full reads cover the formatter, lints, compiler and
 atomic publication paths, owner predicates and independent preservation controls.
 
 The default pure check and emission share one parse and elaboration with
 linting. Formatting checks a separate snapshot when it changes the bytes.
 The [CLI controls](../../tools/tests/test_holdfast_authoring_cli.py) count checked
-parses. Seven alternating warm WSL pairs on [expressions.hf](../../examples/expressions.hf)
-reduced median handler time from 104.6 to 32.2 ms with identical output.
+parses.
 
 <a id="q25u-add-pure-holdfast-editor-formatting-and-semantic-tokens"></a>
 
@@ -1113,10 +986,7 @@ separate criteria without weakening mandatory guarantees.
 
 Independent review of integrated `53b9f9dd` identified a task-outcome example
 mismatch and a blocked-investigation predicate requiring unavailable candidate
-checks; both are corrected in the settled design. The local
-November 3 wire-contract fanout journal records the settled revision, comparison
-base, selected checks and local verdicts. Hosted acceptance remains user-managed
-and has no verdict from this session; no push or hosted dispatch is performed.
+checks. The settled design corrected both.
 Accounting: 0.7 h summed agent-session authoring, independent review and integration,
 rounded to the plan's precision; the prospective estimate was 4 h, range 2–6.
 
@@ -1129,111 +999,28 @@ not source metatheory or executable acceptance.
 
 ### Q25w · Investigate the concrete HoldFast buffer foundation within a fixed budget
 
-Completed on 2026-11-06 as a blocked outcome under the finite
-foundation-investigation contract in
-[first-release.md](../language/first-release.md#first-slice-qualification).
-It supplies a concrete `Span<byte>` candidate and target-execution slice but no
-candidate acceptance: most of the candidate's laws, scenarios and contracts reach
-the kernel only as tautologies (item 2), and the inspected upstream Sail and
-machine-logic blockers keep full machine-refinement closure and subsequent
-delivery stages closed:
+The 2026-11-06 investigation ended without accepting the candidate under
+the [first-slice contract](../language/first-release.md#first-slice-qualification).
+The original `Span<byte>` model paired a byte store with base, length, tag
+and permissions. It checked bounds, access modes and disjointness. Changing
+the static capacity from eight to one billion left the proof work and
+obligation count unchanged.
 
-1. **Concrete `Span<byte>` carrier, inhabited byte case and contract elaboration
-   ([tools/toolchain/elaborate.py](../../tools/toolchain/elaborate.py),
-   [examples/first_slice.hf](../../examples/first_slice.hf)):**
-   `Span<byte>` elaborates to `holdfast_Span` over `holdfast_ByteStore` (`nat -> holdfast_u8`)
-   paired with `Base`, `Length`, `Tag`, `PermRead`, `PermWrite` and derived
-   `CanRead`/`CanWrite` predicates. Bounded operations `Span.AllocZeroed`,
-   `Span.Read`, `Span.Write`, `Span.Fill`, `Span.Slice`, `Span.ReadOnly`,
-   `Span.Invalidate`, `Span.Disjoint`, `Span.CopyPrefix` and `Span.Restore`
-   enforce bounds, capability permissions, loan modes (`in Span<byte>` read-only vs
-   `ref Span<byte>` read-write) and disjointness before emitting terms. Function
-   contracts elaborate `requires` into typing premises, `restores dst` into five
-   metadata-preservation obligations (`Base`, `Length`, `Tag`, `PermRead`,
-   `PermWrite`), and `ensures` into postcondition obligations over exit states.
-2. **Law, obligation and scenario inventory (`51` declarations):** The
-   landing run parsed the validator source
-   (`SHA256: 840dd34b2e2a03ed45dd8124d5fdf7369dda64090786b677c5cd9b7974f895b3`)
-   through the native Menhir `--surface` parser and elaborated all `51`
-   declarations into `FirstSlice.v`
-   (`SHA256: 275d9c200c488b3cd1569cc629bbc8f73bdf0ad063745d45cc53c8c001426110`).
-   Rocq 9.3.0 compiled it with `rocq c`, reported `Closed under the global context`
-   (`0` axioms) via `Print Assumptions`, and audited it with `rocqchk`. The
-   proof-corruption control failed closed. The `51` declarations comprise the union
-   `ValidationError`, the record `ValidationOutcome`, `MakePacket8`,
-   `CopyPacketToDst`, `ComputePacketChecksum`, `PrepareAndValidatePacket` with its
-   `5` `restores dst` and `3` `ensures` obligations, `11` carrier laws
-   (`LawInhabitedByteCase`, `LawAllocZeroedRead`, `LawReadOverWriteSame`,
-   `LawReadOverWriteOther`, `LawLoopFramePreservesDisjointSuffix`,
-   `LawFillAndFrame`, `LawSliceMetadataAndRead`, `LawReadOnlyAndInvalidate`,
-   `LawDisjointCopyAndFrame`, `LawCapacityInvarianceSmall`,
-   `LawCapacityInvarianceLarge`), and `7` universal scenario theorems
-   (`ValidateEmptyPacketOk`, `ValidateFullPacketOk`,
-   `ValidatePartialPacketScrubsStaleAndTrailingBytes`, `RejectFramingShort`,
-   `RejectBadMagic`, `RejectLengthOutOfBounds`,
-   `RejectChecksumScrubsDestinationAndRestores`). The closure verdict does not
-   carry these statements: inspecting the emitted file shows `7` carrier laws,
-   all `7` scenario theorems and `MakePacket8`'s `3` postconditions typed
-   `true = true` and proved by `eq_refl`, and all `10` `restores` obligations of
-   `CopyPacketToDst` and `PrepareAndValidatePacket` typed as reflexive
-   self-equalities of the entry descriptor. Only `LawInhabitedByteCase`,
-   `LawAllocZeroedRead`, the two closed capacity laws and the validator's three
-   metadata postconditions reach the kernel as stated. The framing, scenario and
-   restoration claims rest on the untrusted Python solver, and the Gallina model
-   defines multiplication, division, remainder, negation and shifts as identity
-   functions of their first operand.
-   [Kernel-honest emission](#q25af-make-holdfast-elaboration-evidence-kernel-honest)
-   and [slice conformance](#q25ag-conform-the-holdfast-first-slice-to-the-synchronous-design)
-   were tracked separately.
-3. **Capacity-invariance gate, semantic negative controls and target execution
-   ([tools/toolchain/first_slice.py](../../tools/toolchain/first_slice.py)):**
-   checking at static capacity $N = 8$ (`8usize`) and $N = 10^9$
-   (`1_000_000_000usize`) produces identical obligation counts (`9`), inference
-   work steps (`11765`), reduction steps (`79`) and emitted Gallina size (`86299`
-   bytes). All `13` schema-2 semantic negative controls (`oob-read`, `oob-write`,
-   `oob-slice`, `oob-fill`, `mutate-in-borrow`, `mutate-readonly-view`,
-   `read-invalidated-view`, `overlapping-copyprefix`, `foreign-restore`,
-   `broken-restores-contract`, `wrong-expected-byte`, `stale-input-leak`,
-   `loop-frame-overlap`) fail in the native parser/elaborator with
-   `category == "type"`. On `sail_riscv_sim`, the purecap CHERI-RISC-V capability
-   slice (`csetbounds`, `candperm`, `ccleartag`, capability round-trip) passes
-   (`189` trace records, digest `fcb117788b0f47b9`) and the three hardware fault
-   controls (`bounds-trap`, `perm-trap`, `tag-trap`) trap with `mcause == 28`
-   (HTIF exit `284`). AST-driven lowering of `ValidationError`,
-   `ValidationOutcome`, `MakePacket8`, `CopyPacketToDst`, `ComputePacketChecksum`
-   and `PrepareAndValidatePacket` to scalar profile v1 C (`SHA256: da24af2e11f1ccecd38d2e3a767cacce4349253950352f05483e8558b666fd09`)
-   compiles through contained CompCert in typed mode (`-dclight`, Clight
-   `SHA256: 0d9b465864195bf59e8441f8408f0ab06f44e07c21de0f589f2d5a480301180a`),
-   passes `ccomp -interp` (`0`) and purecap `sail_riscv_sim` (`36835` records,
-   digest `f2abfa9a149d18da`), and rejects all `4` perturbed C controls (`7`,
-   `12`, `16`, `17`).
-4. **Inspected blocking dependencies and unrun/pending checks:** full
-   machine-refinement closure over the canonical Sail machine term (`rv64d.v`) and
-   Q2b's decoder destination remains blocked by existing upstream/foundation
-   owners:
-   - `Q35b`/`Q35o`/`Q35p`: `rv64d.v` refuses Rocq 9.3.0 compilation at
-     `__WriteRAM_Meta` / `write_tag_bool` (`Prompt_monad.monad bool ?E0` vs
-     outcome `M unit`; [canonical-machine-term.md](https://github.com/symbiogenesis/FreeHold/blob/main/docs/assurance/canonical-machine-term.md#9-the-whole-term-compile-refusal))
-     and `rocq-sail-stdpp` is not carried in the shared proof switch (`F-778`).
-   - `Q35c`/`Q35m`/`Q35k`/`Q35l`: the machine-logic dependency chain
-     (`Islaris`/`Lithium`/`Katamaran`) reached its bounded refusal endpoint at
-     Rocq 9.3.0 (`Q35m`, `F-785`, `F-786`), leaving `Q35k` (unary safety over
-     `rv64d.v`) and `Q35l` (`byte-instance` laws over `rv64d.v`) blocked and
-     `byte-instance` / `scoped-resources` uncommissioned in
-     [cheri-foundation-map.md](https://github.com/symbiogenesis/FreeHold/blob/main/docs/hardware/cheri-foundation-map.md).
-   - `Q2b` ([tools/bedrock2-lowering/DescriptorCheck.v](https://github.com/symbiogenesis/FreeHold/blob/main/tools/bedrock2-lowering/DescriptorCheck.v)):
-     targets `BasicC64Semantics` (flat byte-array read-only check without
-     destination initialization, byte copy or CHERI capability tags).
-   - `Q35d`/`M1.2g`/`Q35j`: mechanized Sail-to-Clight/CompCert refinement and the
-     stock-to-contained Clight bridge remain open.
-   Whole-term `rv64d.v` compilation, `Q35l` `byte-instance` refinement over
-   `rv64d.v`, mechanized Sail-to-Clight/CompCert refinement for `first_slice.c`,
-   and user-managed Host CI and Guest CI runs could not run or remain pending and
-   supply no passing verdict. Subsequent stages in
-   [HoldFast first-release delivery](../../PLAN.md#holdfast-first-release-delivery) remain
-   unpriced until those owners land.
+The kernel audit reported no axioms, but inspection of the emitted Gallina
+found seven carrier laws, seven scenarios and three postconditions stated
+as `true = true`. The restoration obligations compared the entry descriptor
+with itself. Several arithmetic operations returned their first operand.
+The corrupted-proof control detected an invalid term but missed these
+incorrect statements. [Kernel-honest emission](#q25af-make-holdfast-elaboration-evidence-kernel-honest)
+and [slice conformance](#q25ag-conform-the-holdfast-first-slice-to-the-synchronous-design)
+addressed the source evidence separately.
 
-Exclusive authoring time for `fdddff26` and `eafb9e8f` is unavailable.
+The prototype rejected bounds, permission, overlap and restoration errors.
+Sail exercised a capability round trip and the bounds, permission and tag
+faults. CompCert interpretation and Sail agreed on the scalar development
+case and detected four changed C programs. These checks left the machine
+interpretation, resource laws and compiler refinement unproved.
+[Current evidence requirements](../../PLAN.md#evidence-required-to-accept-the-packet)
 
 Landed: Tier A. Full source, contract, theorem-subject, invalid-neighbor and
 foundation-reuse review, plus local `test_holdfast_first_slice`, `holdfast-parser first-slice`,
@@ -1245,26 +1032,15 @@ foundation-reuse review, plus local `test_holdfast_first_slice`, `holdfast-parse
 
 Accepted on 2026-11-08 under the
 [generated-development-test contract](../tooling/tooling-protocols.md#generated-development-tests).
-[`holdfast generated-tests`](../../tools/toolchain/generated_tests.py) qualifies
-`hypothesis==6.170.14` and `sortedcontainers==2.4.0` under the
-`2026-10-31T07:17:33Z` dependency cooldown recorded in
-[THIRD-PARTY.md](../../THIRD-PARTY.md) inside an isolated Python 3.14 environment
-on both Windows ARM64 (Python `3.14.10`, `_native` SHA-256
-`b7722a385d97a5ce0e0a5800770516ce5557f4abed4503b12b7f8e6c6a202c3b`) and Ubuntu
-ARM64 (Python `3.14.7`, `_native` SHA-256
-`1a25e29e9b879fb3de4bdd805e11d416dc8a4fc62d2f81472095fbfa8630ea61`).
-
-Under deterministic seed `20261107` (`max_examples=64`, `stateful_step_count=32`,
-`max_document_bytes=4096`, `timeout_seconds=60`, `database=None`,
-`derandomize=True`), the campaign passes all four subjects (`source_coordinates`:
-848 examples; `synchronous_overlays` and `supported_requests`: 3,224 steps;
-`pure_formatting`: 64 examples) against the independent
+The [generated-test campaign](../../tools/toolchain/generated_tests.py)
+checked source coordinates, synchronous overlays, supported requests and
+pure formatting on Windows and Ubuntu ARM64 against the independent
 [`OracleTextModel`](../../tools/toolchain/generated_tests.py),
 [`OracleOverlayModel`](../../tools/toolchain/generated_tests.py) and
-[`FormatTemplate`](../../tools/toolchain/generated_tests.py) oracles, kills all
+[`FormatTemplate`](../../tools/toolchain/generated_tests.py) oracles. It detected all
 three executable seeded defects (`utf16-codepoint-confusion`,
 `edit-against-original-document`, and held-out
-`publish-early-edit-before-rollback`), and shrinks nonminimal failing traces
+`publish-early-edit-before-rollback`) and reduced the failing traces
 (`21 -> 10` coordinate units and `8 -> 2` overlay steps) into explicit
 JSON-serializable replays verified by
 [test_holdfast_generated_tests.py](../../tools/tests/test_holdfast_generated_tests.py)
@@ -1273,14 +1049,11 @@ under the existing `Case` runner. Compared with the frozen manual baseline
 [test_holdfast_lsp_services.py](../../tools/tests/test_holdfast_lsp_services.py),
 [test_holdfast_format.py](../../tools/tests/test_holdfast_format.py)), the state-machine
 rules and structural shrinker replace handwritten multi-step sequence
-construction and reduce 8-step failing traces to 2-step replays automatically;
-because `hypothesis==6.170.14` is `MPL-2.0` and ships a compiled 14-crate
-Rust/PyO3 `_native` extension whose wheel metadata omits separate crate license
-texts, `hypothesis` is kept outside
-[tools/pyproject.toml](../../tools/pyproject.toml) and
-[tools/uv.lock](../../tools/uv.lock) as an isolated on-demand instrument while
-the independent models and shrunk explicit regressions remain in the Apache-2.0
-test suite. Qualification shares tooling batch actuals.
+construction and reduce eight-step failing traces to two-step replays
+automatically. The [dependency record](../../THIRD-PARTY.md#generated-development-tests)
+covers the isolated generator and native extension. The independent models
+and explicit regressions remain in the Apache-2.0 test suite.
+Qualification shares tooling batch actuals.
 
 Landed: Tier A. Full review of the independent coordinate/overlay/format models,
 seeded-fault kills, shrunk JSON replay fixtures and third-party licensing
@@ -1293,29 +1066,17 @@ disposition.
 Accepted on 2026-11-08 under the
 [generated-syntax campaign contract](../tooling/parser.md#generated-syntax-campaigns).
 [`holdfast-parser syntax-campaigns`](../../tools/toolchain/syntax_campaigns.py)
-qualifies Menhir `20260209`'s `--random-seed`, `--random-sentence-length`,
-`--random-sentence` and `--interpret --interpret-show-cst` facilities in
-the Sail 0.20.3 and OCaml 5.4.1 switch (`menhir` SHA-256
-`290c659064d26cb1c51b743ec6a414ed4269e7f686821637656d526333c6c7a2`, `ocamlc 5.4.1`
-SHA-256 `454b023dfdebe17bd760300da10dd5b97833a11597cc5f2287444d0ed428a9fc`)
-against the `file` entry of the authored grammar used at landing
-(`c249a367a6c7cadae2caf42d613afccb54173270ed453d97593c301c561373d2`) under the
+used Menhir's seeded sentence generation and CST interpreter on the `file`
+entry of the authored grammar under the
 [output reading](../../THIRD-PARTY.md#generated-development-tests).
 [Current grammar](../../tools/toolchain/parser/parser.mly)
 
-Freezing the `multi-declaration-precedence-trailing-comma-and-trivia-boundaries`
-interaction across seeds `20261108..20261171` (`64` sentences, `goal_length=36`,
-`max_sentence_tokens=512`, `max_rendered_source_bytes=65536`,
-`max_interpreter_output_bytes=4194304`, `max_campaign_seconds=60`,
-`max_memory_bytes=536870912`), [`qualify_renderer`](../../tools/toolchain/syntax_campaigns.py)
-first qualifies all `37` pure terminals across `canonical`
-(`2cd098a78292d4714a11705ce547b266d5c9774b700121ce432d09113693237e`),
-`utf8_comments_crlf`
-(`08dbc326b3ff684f1c2e979221498db6e80a2dac6599e9b9d4d7a0f0e2ff8587`) and
-`bare_cr_separators`
-(`a66574b5431441dcc59ea87f609c2487b616d88122e28eb3768c49aa90fb3174`) plus six
+For the multi-declaration, precedence, trailing-comma and trivia campaign,
+[renderer qualification](../../tools/toolchain/syntax_campaigns.py)
+covered the pure terminals in canonical, UTF-8 comment with CRLF and bare-CR
+forms. Six
 negative controls (`empty-sentence`, `missing-eof`, `premature-eof`,
-`surface-only-terminal`, `unknown-terminal`, `exceeds-token-budget`). Batch
+`surface-only-terminal`, `unknown-terminal`, `exceeds-token-budget`) refused. Batch
 `--interpret --interpret-show-cst` accepts all `64` generated sentences (`3`
 malformed negative controls rejected) and
 [`IndependentPureAstOracle`](../../tools/toolchain/syntax_campaigns.py) verifies
@@ -1403,11 +1164,6 @@ internet access; plain-text fallback retains compiler operations. Native
 execution, runtime I/O, wider-language semantics and kernel/production acceptance
 remain outside the demo.
 
-The November 3 playground fanout journal records the settled local revision,
-comparison base, focused local verdicts and recommended hosted checks. Host and
-Guest CI remain user-managed with no verdict from this session. No push,
-deployment or hosted dispatch is performed. Summed active agent-session time is unavailable.
-
 Landed: Tier A. Full source and contract reads, independent review and local
 compiler/protocol/browser evidence accept this bounded development demo.
 
@@ -1440,11 +1196,6 @@ arguments; undo recovery binds the editor's actual line endings after formatting
 These are local browser and prototype results, not independent-client LSP,
 wider-language, native execution or production qualification.
 
-The November 3 playground features fanout journal records the settled local
-revision, comparison base, Python/corpus validation and recommended hosted
-selection. Host and Guest CI remain user-managed with no verdict from this
-session; no push or dispatch is performed. Complete summed active agent-session time is unavailable.
-
 Landed: Tier A. Full contract/source review, independent review and focused
 compiler/protocol/browser evidence accept this bounded local increment.
 
@@ -1460,9 +1211,7 @@ negation (`!`), short-circuit conjunction/disjunction (`&&`, `||`), non-chaining
 comparisons (`==`, `!=`, `<`, `<=`, `>`, `>=`) and saturating natural subtraction
 (`-`), with exact-source native decoding, once-only left-to-right operand
 evaluation, bounded short-circuit static evaluation, canonical formatting and
-runnable [playground examples](../../examples/expressions.hf). The landing run
-used the expression fixture with digest
-`b9558ad1e09009a433decd3b786e228feb14ed8f25df1e2d2b10b074d3836ae8`.
+runnable [playground examples](../../examples/expressions.hf).
 
 Independent operator, precedence, AST/span, short-circuit limit and refusal
 controls ([test_holdfast_expressions.py](../../tools/tests/test_holdfast_expressions.py)),
@@ -1521,8 +1270,7 @@ and `--deny HOLDFAST105` on `holdfast-parser elaborate`, with `HOLDFAST106` reti
 Generic/higher-order, finite-index `Vec`/`Fin`, record/property/guard, raw-string
 formatting and dependent-function examples return independently expected values,
 while mismatched lengths, out-of-range indices, false proofs and declaration
-injection refuse. On 2026-11-21, all 13 catalog examples compiled and all 47
-console suggestions evaluated with the native worker. Headless Edge exercised
+injection refuse. Headless Edge exercised
 vector lookup in the initial arithmetic buffer, rejection of a mismatched
 `Fin` index and recovery after switching examples in plain-text editing.
 Independent evaluator, HTTP, lint and CLI controls
@@ -1914,12 +1662,10 @@ RV64 CHERI ELFs and Sail execution, `.symtab`/`.strtab` raw-entry exclusion
 `STB_LOCAL`), and the `.globl` raw-entry `raw_entry_exported` refusal control.
 `localize_component_exports` strips `.globl`/`.global` component directives
 before linking behind `__holdfast_packet_checked_entry`, so
-`audit-packet-entry --ccomp` passes on FreeHold Q39 qualified `qual-v2-1`
-`ccomp` (`72f7895dafb721732fbc31c8cd48fd0ac9d900dadc4f704405a5bd5d133cce7a`,
-`ccomp_used: true`, `rocq_verified: true`, `axioms: []`, `sail_executed: true`,
-all 10 cases passing, and `0x022180d7` cold-branch refusal at `0x800002dc`
-with matching passing Sail trace). Deployed installation and external
-`Q35*`/`Q39`/`Q25am`–`Q25aq` remain open.
+`audit-packet-entry --ccomp` passed all ten cases with the Q39 compiler.
+The [cold-branch control](#q25aq-close-tal-and-exact-artifact-admission-for-the-release-closure)
+covers an instruction outside the passing trace. Installed entry remains
+separate.
 [Entry audit controls](../../tools/tests/test_holdfast_packet_entry_audit.py)
 
 <a id="q25aq-close-tal-and-exact-artifact-admission-for-the-release-closure"></a>
@@ -1955,27 +1701,10 @@ Stage 0 exports and the exact copy-service projection supplied to Rocq.
 substituted reports, receipts, revisions and proof inputs without publishing
 partial evidence.
 
-At HoldFast `1c6dced`, FreeHold's [packet replay](https://github.com/symbiogenesis/FreeHold/blob/bee6b457e0cf9126948124eab4bbc9575acecae6/docs/implementation/retained-evidence/holdfast-q25ba-1c6dced-20261215/manifest.json)
-matched all 14 development images, 34 calls and normalized traces against
-`a7980fc`. The handoff bound 932 paths and 39 producers. All 25 altered
-manifests failed verification. FreeHold checked the checksum caller and loop
-and matched 3,248 executable bytes in each of the three protected images
-to the [packet package](https://github.com/symbiogenesis/FreeHold/blob/bee6b457e0cf9126948124eab4bbc9575acecae6/docs/implementation/retained-evidence/holdfast-packet-package-1c6dced-20261215/manifest.json).
-
-At HoldFast `a7980fc`, FreeHold reproduced the
-[packet replay](https://github.com/symbiogenesis/FreeHold/blob/cbce08fb42a1f960592bba0ed5d3fef62a012e4f/docs/implementation/retained-evidence/holdfast-q25ba-a7980fc-20261214/manifest.json)
-and the [copy-service replay](https://github.com/symbiogenesis/FreeHold/blob/cbce08fb42a1f960592bba0ed5d3fef62a012e4f/docs/implementation/retained-evidence/holdfast-q25bb-pin-a7980fc-20261214/manifest.json).
-All 14 packet images, 34 calls, three protected images and normalized Sail
-traces matched `0e19e94`. The consumer checked the reader's 14 observations,
-five theorems and assumption inventories. Its handoff bound 885 paths and
-39 producer entries. All 25 substituted manifests failed verification.
-
-FreeHold replayed the [packet](https://github.com/symbiogenesis/FreeHold/blob/8e10764407882d431ba7eb789011a94487786b19/docs/implementation/retained-evidence/holdfast-q25ba-0e19e94-20261214/manifest.json)
-and [copy service](https://github.com/symbiogenesis/FreeHold/blob/8e10764407882d431ba7eb789011a94487786b19/docs/implementation/retained-evidence/holdfast-q25bb-pin-0e19e94-20261214/manifest.json)
-at HoldFast `0e19e94`. The packet replay matched all 14 development images
-and 34 calls against `33a470e`. The copy-service replay matched the 16
-development images and five native-to-target exits. This pin covers the
-expression and memory reports and the original Stage 0 schema.
+At `1c6dced`, FreeHold checked the checksum caller and loop and matched
+3,248 executable bytes in each of the three protected images to the
+[packet package](https://github.com/symbiogenesis/FreeHold/blob/bee6b457e0cf9126948124eab4bbc9575acecae6/docs/implementation/retained-evidence/holdfast-packet-package-1c6dced-20261215/manifest.json).
+The consumer refused all 25 altered manifests.
 
 The [expression replay](../../tools/README.md#packet-clight-additions)
 verifies the first-slice receipt and recompiles the regenerated packet C.
@@ -1985,894 +1714,76 @@ reject reordered or missing sites, a changed literal with a new digest,
 and differences in source, preprocessed input or assembly. The replay
 records the evidence separately from FreeHold's reviewed packet producers.
 
-The [handoff controls](../../tools/tests/test_holdfast_freehold_handoff.py)
-bind the additional auxiliary, theorem, contract and resource proof sources.
-They refuse a dropped or substituted reconstruction theorem inventory even
-when the local report and retained evidence agree. Offline reconstruction
-also checks the 35 contract proposition equalities.
+The [handoff](../../tools/toolchain/freehold_handoff.py) checks every tracked
+file against its Git blob before and after live producer calls. Its census
+covers each present primary and optional sibling module. The
+[controls](../../tools/tests/test_holdfast_freehold_handoff.py) refuse
+staged-only, untracked and newly appearing producers, Git replacements,
+omitted parser inputs and a live result inserted into a static manifest.
 
-The [handoff](../../tools/toolchain/freehold_handoff.py) independently blanks
-the 19 theorem intervals in the committed validator, checks the resulting
-digest and ordered names, and reconstructs the erasure units and replay mode.
-It also checks the lowered C against the package digest and requires all
-three guard theorems. [Substitution controls](../../tools/tests/test_holdfast_freehold_handoff.py)
+For the packet, the verifier recovers the 32 declarations, three contract
+blocks, validator and helper bodies, calls, writes and returns from the
+committed source. It blanks the 19 theorem intervals and checks the erased
+bytes, lowered C, 35 contract proposition equalities, guard premises and
+theorem inventories. Controls include a producer and receipt that agree
+on a wrong span, substituted proof units and a missing caller proof.
+The [frontend controls](../../tools/tests/test_holdfast_freehold_handoff.py#_frontend_coverage_binding)
+check syntax and executable projections, literal and operator coverage
+and proof erasure. A run that skips Rocq cannot claim kernel replay.
 
-The handoff binds ten Rocq inputs for the packet composition. Its verifier
-recovers all 32 declaration names and spans from the committed source and
-checks the complete file bytes, outcome and package theorem inventories,
-and the caller-restoration replay units. Removing a declaration or caller
-proof, truncating the file or substituting a theorem inventory refuses.
-[Handoff controls](../../tools/tests/test_holdfast_freehold_handoff.py)
+The copy-service entry binds the source and ring laws, regenerated Gallina,
+live-ID proof, theorem inventories, assumptions and replay mode.
+[Offline verification](compiler-route-contract.md#evidence-for-each-deployed-claim)
+reconstructs these subjects without running the kernel again.
 
-The producer and offline verifier reconstruct the three contract intervals
-from the declaration headers and bodies. Both check the bytes against the
-committed validator and require the parsing and helper-requirement theorems.
-The controls cover missing blocks, substituted bytes and altered theorem
-inventories, including a producer and receipt that agree on an incorrect span.
-[Handoff controls](../../tools/tests/test_holdfast_freehold_handoff.py)
-
-FreeHold replayed HoldFast `d52b107`. The 14 development ELFs, 34 call
-observations, normalized Sail traces and lowered compiler outputs matched
-`8cb76e0`. Its reader checked the portable handoff and the protected entry.
-The 28 retained packet replay files match the sizes and digests in the
-consumer manifest. Independent review of subsequent proof inputs remains due.
-[Packet replay manifest](https://github.com/symbiogenesis/FreeHold/blob/d73b497dba16e2c5eb57eb8d98d8188b863a9832/docs/implementation/retained-evidence/holdfast-q25ba-d52b107-20261206/manifest.json)
-
-Protected-entry verification checks the two ordered compiler processes and
-binds their arguments, working directories, exit statuses and retained log
-streams. Portable exports carry both logs. The handoff controls also exercise
-recomputed manifests with substituted packet declaration evidence and a
-missing core erasure unit.
-[Protected component verifier](../../tools/toolchain/packet_protected.py) ·
-[Handoff controls](../../tools/tests/test_holdfast_freehold_handoff.py)
-
-The handoff reconstructs the complete validator body and its syntax theorem.
-The Q25bb live entry binds the committed copy-service source and laws,
-regenerated Gallina and live-ID proof digests, all 15 ring-law names and both
-live-ID theorem references, empty assumption inventories and the recorded
-replay mode. Offline verification reconstructs these subjects without
-claiming new kernel execution. At `12c1ffb`, 14 focused host cases passed;
-the native case was unavailable in that run. Independent FreeHold review
-of both changed evidence subjects is required before a new pin.
-[Handoff controls](../../tools/tests/test_holdfast_freehold_handoff.py)
-
-The producer census requires every present primary and optional sibling module
-to have its pinned digest in the committed source closure. Creation checks the
-census before and after live producer calls, and offline verification refuses
-a re-digested ledger containing an uncommitted producer. Staged-only and
-untracked module controls, including a module appearing during live replay,
-refuse. Thirteen focused host cases at `989b1e2` pass; the native lane was
-unavailable in that host run.
-[Handoff controls](../../tools/tests/test_holdfast_freehold_handoff.py)
-
-The joined handoff reconstructs both helper bodies, both invocation statements
-and the helper syntax theorem inventory. Nine additional re-digested manifest
-controls omit or substitute those fields, rows, bytes, spans or theorem names.
-Independent consumer review of the changed proof units remains required before
-changing the FreeHold pin.
-[Handoff controls](../../tools/tests/test_holdfast_freehold_handoff.py)
-
-The first-slice inventory and joined handoff name Q39-ii and Q43-ii's pending
-Host CI and cold Guest CI verdicts, despite local qualification and reuse
-observations. M7.1 records the authenticated installed packet image,
-composition-bound import sentry, IDL and caller authority, raw-entry exclusion
-and exact-image admission still owed. The joined handoff retains the
-copy-service baseline requirements as well. Offline handoff verification
-reconstructs the five authored return statements and the return syntax theorem
-inventory; eight omission or substitution controls refuse. All 38 focused
-native first-slice and receipt cases and all 13 focused native handoff cases
-pass with no skips at `222463a`.
-[First-slice controls](../../tools/tests/test_holdfast_first_slice.py) ·
-[Handoff controls](../../tools/tests/test_holdfast_freehold_handoff.py)
-
-On 2026-12-06, FreeHold's active `6e00873` pin records the independent
-packet, Q35, copy-service, native IR and fixed packet package replays. All five
-manifest SHA-256 digests match the consumer pin. The packet handoff binds 764
-committed paths and 39 producer entries. All 25 recomputed-digest refusal
-controls, 243 focused HoldFast packet cases, six release-closure cases and 63
-FreeHold integration cases pass. The protected component matches the prior
-three development ELFs and normalized Sail traces. The fixed package matches
-3,248 executable bytes in each ELF and at three placements. Portable checking
-records `proof_replayed: false`. Q35 matches nine producer contracts, passes
-29 focused emitter and tag-outcome checks and preserves the historical audit
-of 1,079 declarations and 31 classified floating-point axioms. These are
-retained development results for the pinned revision, not fresh execution on
-the current HoldFast checkout. Hosted Q35o, Q35n-ii, Q35q, Q39 and Q43 verdicts,
-qualified Q35p and Q35b-ii inputs, installed wiring and exact-image admission
-remain due.
-[Consumer pin](https://github.com/symbiogenesis/FreeHold/blob/60dfaa9608414d668ba00b105cfa1702e1c4a267/tools/holdfast-pin.json) ·
-[Packet replay manifest](https://github.com/symbiogenesis/FreeHold/blob/60dfaa9608414d668ba00b105cfa1702e1c4a267/docs/implementation/retained-evidence/holdfast-q25ba-6e00873-20261205/manifest.json) ·
-[Fixed packet package manifest](https://github.com/symbiogenesis/FreeHold/blob/60dfaa9608414d668ba00b105cfa1702e1c4a267/docs/implementation/retained-evidence/holdfast-packet-package-6e00873-20261206/manifest.json) ·
-[Q35 manifest](https://github.com/symbiogenesis/FreeHold/blob/60dfaa9608414d668ba00b105cfa1702e1c4a267/docs/implementation/retained-evidence/holdfast-q35-6e00873-20261205/manifest.json) ·
-[Consumer acceptance gates](https://github.com/symbiogenesis/FreeHold/blob/60dfaa9608414d668ba00b105cfa1702e1c4a267/PLAN.md#sequencing)
-
-The live handoff inherits all three target-tool paths from the bound packet
-receipt, rather than using ambient simulator and profile defaults. The
-controls exercise different ambient paths, conflicting explicit identities,
-and a mismatched live audit result. Offline verification also reconstructs
-the five destination-write statements and their syntax theorem inventory;
-six omission or substitution controls refuse. The focused host handoff suite
-passes at `677bff0` (12 cases, one guest-only case skipped).
-[Handoff controls](../../tools/tests/test_holdfast_freehold_handoff.py)
-
-On 2026-12-05, FreeHold independently replayed HoldFast `483efb3`.
-The consumer pin identifies the packet, Q35, copy-service and fixed packet
-package manifests; their SHA-256 digests match the retained files. The packet
-handoff binds 761 committed paths and 39 producer entries, including the
-first-slice, classifier and layout proof inventories. All 25 controls refuse
-with recomputed manifest digests. All 241 focused HoldFast packet cases,
-six release-closure cases and 55 FreeHold integration cases pass. Portable
-verification records `proof_replayed: false`. The protected replay reconstructs
-the component, reassembles three ELFs and recovers their three observations
-from Sail: the truncated descriptor refuses before guard memory access, and
-the short and overlapping spans return `FramingShort`. The fixed package
-reader matches 3,248 executable bytes at three development placements.
-The Q35 replay matches nine producer contracts, passes the emitter preflight
-and 29 focused checks, and binds the historical kernel audit of 1,079 closed
-declarations and 31 classified floating-point axioms to the retained simulator
-and private caller inputs. These are development observations. Hosted verdicts
-for Q35o, Q35n-ii, Q35q, Q39 and Q43, qualified Q35p and Q35b-ii machine
-inputs, and the installed entry and admission remain pending. The packet
-result, descriptor validity and view authority still lack deployed proofs.
-Rebind the receipts to the next committed pilot revision.
-[Consumer pin](https://github.com/symbiogenesis/FreeHold/blob/2784a233c06456b1d2f4c64c4ef4858648b84026/tools/holdfast-pin.json) ·
-[Packet replay manifest](https://github.com/symbiogenesis/FreeHold/blob/2784a233c06456b1d2f4c64c4ef4858648b84026/docs/implementation/retained-evidence/holdfast-q25ba-483efb3-20261205/manifest.json) ·
-[Fixed packet package manifest](https://github.com/symbiogenesis/FreeHold/blob/abe850909b88638d6ce51a30c7fa713d24d066fc/docs/implementation/retained-evidence/holdfast-packet-package-483efb3-20261205/manifest.json) ·
-[Q35 handoff manifest](https://github.com/symbiogenesis/FreeHold/blob/2784a233c06456b1d2f4c64c4ef4858648b84026/docs/implementation/retained-evidence/holdfast-q35-483efb3-20261205/manifest.json) ·
-[Remaining acceptance](https://github.com/symbiogenesis/FreeHold/blob/2784a233c06456b1d2f4c64c4ef4858648b84026/PLAN.md#sequencing)
-
-FreeHold independently replayed HoldFast `3476540` on 2026-12-05. The
-packet, frozen copy-service and Q35 manifest digests match the consumer pin.
-All 45 retained members match their recorded lengths and digests before and
-after decoding. The packet replay matches `7281618` on 14 development ELFs,
-34 calls and three protected-entry cases. The fixed-package reader matched
-3,248 executable bytes at three placements. The consumer also retained 25
-handoff refusal controls and a portable bundle verification. The installed
-entry, exact-image admission and three deployed packet claims remain open.
-[Consumer pin](https://github.com/symbiogenesis/FreeHold/blob/26fcd245e70f17bcaafe9fd1f4e90ebf9c910334/tools/holdfast-pin.json) ·
-[Packet replay and package evidence](https://github.com/symbiogenesis/FreeHold/blob/26fcd245e70f17bcaafe9fd1f4e90ebf9c910334/PLAN.md#sequencing)
-
-Live handoff generation and verification bind the guard-to-layout entry bridge
-to its three committed Rocq sources, premise and theorem inventories, and
-kernel replay status. Offline verification reconstructs that coverage without
-rerunning the kernel. Controls refuse omitted or substituted proof units,
-altered premises, assumed axioms, changed replay status and overclaimed closure
-even with a recomputed manifest digest. The packet source-core binding also
-refuses changed or missing executable projection digests for any of the four
-functions and changed proof-only neighbor observations. All 11 host handoff
-cases pass; the native live case has its own qualification.
-[Handoff controls](../../tools/tests/test_holdfast_freehold_handoff.py)
-
-The protected-entry audit records the actual compiler, simulator and profile
-identities and rechecks their bytes after execution. The live handoff checks
-them against its selected tools and attached packet receipt. The verifier
-refuses changes to the identities or execution modes, including in a manifest
-with a recomputed digest. [Entry audit](../../tools/toolchain/packet_entry_audit.py) ·
-[Handoff controls](../../tools/tests/test_holdfast_freehold_handoff.py)
-
-The handoff binds all six Rocq inputs to the packet composition proof.
-Generation and offline verification compare the tracked units with the pinned
-checkout and the two generated units with the validator and binding digests.
-The focused controls substitute each unit independently. Attaching a
-compiler-backed receipt also compares the elaboration digest with the retained
-validator, including after portable bundle export.
-[Handoff controls](../../tools/tests/test_holdfast_freehold_handoff.py#_frontend_coverage_binding)
-
-Partial delivery on 2026-11-09 under the
-[first-slice qualification contract](../language/first-release.md#first-slice-qualification):
-[first_slice.py](../../tools/toolchain/first_slice.py) publishes schema-2
-development receipts binding the producer revision, local implementation and
-dependency inputs, parser outputs, locked prover/runtime, interpreter,
-simulator/profile, optional CompCert executable and retained outputs/transcripts.
-Late input changes withdraw publication and preserve a failed attempt journal.
-`holdfast-parser first-slice-bindings` checks retained identities with
+The [first-slice producer](../../tools/toolchain/first_slice.py) binds
+the revision, parser outputs, prover and runtime, simulator, profile and
+optional compiler to the development receipt. Late changes prevent
+publication. The [binding checks](../language/first-release.md#qualification-and-receipt-binding)
+reconstruct the source, classifier and layout audits, assumption ledger,
+foundation inventory and required process records. They regenerate the
+capability images and compare trace and termination records to the recorded
+commands and outputs. A match establishes identity only. The report records
 `proof_replayed: false`, `artifact_accepted: false` and
-`production_admission: false`. Independent
-[receipt controls](../../tools/tests/test_holdfast_first_slice_receipts.py) cover
-stale/missing/corrupt inputs and outputs, malformed records, refusal and CLI
-dispatch. The binding verdict does not authorize source or machine admission.
-Binding also checks declared source/Gallina/C subjects, required local law,
-contract and scenario coverage, complete assumption queries, solver-trust status
-and required process subjects/verdicts against retained transcripts. Rehashed
-missing coverage, invented source-proof status and altered process records refuse.
-Capacity coverage requires both compilation subjects, their joint kernel-check
-transcript and retained source/library outputs; declared capacities and byte
-lengths agree with those outputs, and original HoldFast inputs exactly match the
-frozen small/large fixtures. All 17 semantic negatives retain their exact frozen
-HoldFast source and must occur exactly once with successful parsing, the intended
-semantic refusal and integer locations within that source. The proof-corruption
-subject is exactly the retained Gallina followed by the frozen false equality;
-a normal Rocq exit must report its intended type mismatch at that definition.
-Signals, unrelated failures and missing or duplicate errors refuse. Independent
-cases include substituted capacity/control subjects, omitted processes/artifacts,
-altered metrics, invalid locations and syntax-only refusals. These checks
-preserve coverage reporting without rerunning controls or remeasuring work.
-Native proof observations bind stdout/stderr byte lengths and hashes separately;
-the strict assumption audit reads the bound stdout while retaining all stderr.
-The current replay reports source `accepted: true` with zero solver-trusted
-obligations and unavailable CompCert execution; four Sail capability/fault
-controls pass. The binding check regenerates their exact capability ELF images
-and rechecks retained simulator/profile commands, split stdout/stderr identities,
-HTIF verdicts, normalized trace digests/counts and capability summaries. Rehashed
-images, incomplete control coverage and altered process subjects refuse.
-Optional CompCert availability must match the execution identity; retained
-Clight/assembly subjects and execution/perturbation summaries must agree. This
-optional path retains all five preprocessing, compilation, interpreter-preprocessing,
-interpretation and simulator processes for the main program and each of four
-perturbed controls. Commands, working directories, successful compiler/interpreter
-exits, decoded UTF-8 stdout/stderr identities and retained source/effective-input
-hashes must agree. Interpreter stdout must contain exactly one expected termination;
-simulator transcripts must recover the expected verdict and nonempty trace, and
-the main trace summary is recomputed. Each retained assembly must regenerate
-its exact image. Failed interpreter processes cannot publish a source verdict.
-Two additional [receipt cases](../../tools/tests/test_holdfast_first_slice_receipts.py)
-cover the observation producer and 31 independent process/subject/summary mutations,
-including rehashed contradictory transcripts and changed effective inputs or images.
-Simulator transcripts require exactly one well-formed terminal verdict consistent
-with the process exit, at least one instruction retirement, strictly increasing
-instruction counters and complete supported trace records with exact memory
-widths. The pinned failure spelling's optional hexadecimal status must agree with
-its decimal status; plain decimal remains supported. Trace records following the terminal verdict, duplicate/conflicting
-verdicts, malformed records previously discarded by normalization, non-ASCII trace
-data and trap-loop diagnostics refuse. The same
-checks run before native first-slice publication. A fifteenth
-[receipt case](../../tools/tests/test_holdfast_first_slice_receipts.py) exercises
-rehashed transcript mutations across passing and trapping capability controls
-and optional compiler main/control observations, with valid stderr-carried records.
-All 15 receipt cases pass. Local CompCert remains unavailable; optional fixtures
-supply no live compiler verdict. Receipt matching does not replay or authenticate
-these proofs. Final binding publication rechecks
-source/revision, execution/parser identities, retained outputs and the receipt
-bytes after the tool/runtime probes. Eight late-mutation controls refuse changes
-made during those probes.
+`production_admission: false`.
 
-The readiness handoff can bind a compiler-backed packet replay to the committed
-HoldFast revision. Creation and verification check the first-slice receipt
-against the local tools and retained outputs and require its input digests to
-match committed files. The handoff derives CompCert, Sail and profile identities
-from the replay and reports the deployed claims as pending.
-[Pilot replay](../../tools/README.md#freehold-packet-pilot-replay) ·
-[Handoff controls](../../tools/tests/test_holdfast_freehold_handoff.py)
-
-The packet replay summary now includes the retained export and solver-trust
-counts, the export statement digest, and the classifier and entry-layout
-theorem lists and statement digests. Receipt binding reconstructs these
-values from the audited proof records. Handoff verification checks that the
-summary matches the bound receipt and that the live Q25ba carrier-law count
-and missing deployed claims match the checkout. Re-signed mutations that
-omit claims, change a count or digest, or add a proof verdict refuse.
-[Receipt controls](../../tools/tests/test_holdfast_first_slice_receipts.py) ·
-[Handoff controls](../../tools/tests/test_holdfast_freehold_handoff.py)
-
-The handoff can also bind the protected-entry report for short, overlapping
-and truncated descriptor cases. It checks the same validator revision, source
-digest, CompCert, Sail and profile identities, plus the twelve retained file
-digests for the component and its cases. FreeHold replays the ELF-bound traces using the bound
-report digest. The handoff controls refuse an attachment without a compiler-backed
-packet receipt, a changed producer revision and a changed ELF.
-[Protected entry handoff](../../tools/README.md#freehold-packet-pilot-replay) ·
-[Handoff controls](../../tools/tests/test_holdfast_freehold_handoff.py#_packet_receipt_bindings)
-
-At HoldFast `db9179c`, the local compiler-backed handoff binds 693 committed
-files and a first-slice receipt with 84 checked exports and 19 abstract layout
-theorems, all without additional assumptions. The 14 development ELFs and 34
-call observations match the `0a63268` FreeHold record. The independent
-FreeHold reader at `b29cf404` reproduces the short, overlapping and truncated
-protected-entry outcomes. The handoff digest is
-`324f0b809fd33b6db02c8e73578eca12aaa99aacc74440b72e7101805985d627`, the packet
-receipt digest is `7ca0763bc38ecd7dba2f1eab576fe9238b2c05a2b55585217c7dd0dc8ee73308`,
-and the protected-entry report digest is
-`5a4d0fa9c9cefdb70c86b3008d82712b3032843932836c7ecb2d4e5b3503a533`.
-
-At the FreeHold pilot pin `e44420e`, all 20 packet manifest members and
-all 693 source digests match the committed inputs. The retained replay matches
-`db9179c` on Clight, assembly, 14 development ELFs, 34 call observations and
-all three protected-entry outcomes. The live handoff records Rocq acceptance
-of the four packet core cases and 11 bounded frontend theorems. Eight
-re-signed controls refuse changed inputs, unsupported claims or inconsistent
-replay records. Exact-image proofs of packet results, descriptor validity
-before metadata reads and returned-view authority remain open.
-[FreeHold packet replay](https://github.com/symbiogenesis/FreeHold/blob/ca48fa42c774233459331a98708e39dc5e61bdb1/docs/implementation/retained-evidence/holdfast-q25ba-e44420e-20261202/manifest.json)
-
-The five Q35 manifest members match their digests. Its 17 HoldFast file
-identities and nine producer contracts match both pinned revisions. The
-retained private replay reports 1,079 closed declarations and 31 classified
-floating-point axioms. Hosted emitter and support qualification, binding
-acceptance, strict whole-term replay and axiom disposition remain open.
-[FreeHold Q35 handoff](https://github.com/symbiogenesis/FreeHold/blob/ca48fa42c774233459331a98708e39dc5e61bdb1/docs/implementation/retained-evidence/holdfast-q35-e44420e-20261202/manifest.json)
-
-At the FreeHold pilot pin `c078c2c`, all 24 packet manifest members and all
-708 HoldFast source paths match the committed inputs. The retained replay
-matches `e44420e` on Gallina, C, Clight, purecap assembly, 14 development
-ELFs, nine baseline and 25 perturbed calls, and all three protected-entry
-ELFs and normalized traces. The receipt covers 84 first-slice exports, three
-classifier laws and 19 abstract layout and guard theorems with zero additional
-assumptions. The live handoff records six Rocq-checked packet core cases
-covering the five exits and inline proof erasure, three core refusals and 11
-bounded frontend theorems. Eleven re-signed handoff controls refuse altered
-bindings, inconsistent replay records or missing coverage. The independent
-protected-entry reader observes refusal of the 32-byte descriptor before any
-guard memory event and `FramingShort` for both legal 40-byte descriptor
-cases. Checked source correspondence, installed sentry and caller evidence,
-raw-entry exclusion and all three deployed packet claims remain open.
-[FreeHold packet replay](https://github.com/symbiogenesis/FreeHold/blob/7570acae3a832c38c26fc7a433f765f5107b0af2/docs/implementation/retained-evidence/holdfast-q25ba-c078c2c-20261202/manifest.json) ·
-[Deployed claims](compiler-route-contract.md#evidence-for-each-deployed-claim)
-
-The HoldFast development replay at `f65ac6a` matched `c078c2c` on all 14
-development ELF digests, 34 packet call observations, and the three
-protected-entry ELF digests and outcomes. It retained 84 first-slice exports,
-19 entry-layout theorems and six classifier theorems. The classifier
-statement digest is `213bef7bf2f25f7bb62d52eac4d412e4be541bb64df2ba775488aff9205cdd67`.
-Local handoff verification matched 708 source paths and reported all three
-deployed packet claims pending. The handoff's canonical manifest digest is
-`d4b94041fd62ec474699257a5d86030bc059d7439dacc0375403ef8006498de8`.
-[Proof audit](../language/first-release.md#qualification-and-receipt-binding) ·
-[Pilot replay](../../tools/README.md#freehold-packet-pilot-replay)
-
-All five Q35 manifest members match their digests. The retained handoff
-matches 40 recorded HoldFast Git blobs across both pins, binds both emulator
-toolchains and preserves `e44420e`'s owner, start and check clauses for nine
-producers. It records 29 passing emitter and tag-outcome tests and
-the private replay of 1,079 closed declarations and 31 classified
-floating-point axioms. Hosted emitter qualification, production support
-qualification, binding acceptance, strict whole-term replay and axiom
-disposition remain open.
-[FreeHold Q35 handoff](https://github.com/symbiogenesis/FreeHold/blob/7570acae3a832c38c26fc7a433f765f5107b0af2/docs/implementation/retained-evidence/holdfast-q35-c078c2c-20261202/manifest.json)
-
-Live handoff generation checks the Q25as packet core model's five exits,
-the proof-isolation case and three refusal controls. It records the Q25at
-frontend qualifier's own verdict. Each reports whether Rocq replay ran.
-Handoff verification refuses a replay claim in a run that skipped Rocq.
-The Q25ba inventory continues to record the three pending deployed claims.
-[Pilot replay](../../tools/README.md#freehold-packet-pilot-replay) ·
-[Live handoff controls](../../tools/tests/test_holdfast_freehold_handoff.py#_live_checks_handoff)
-
-An accepted Q25at live handoff binds three frontend example digests to the
-committed checkout. It records two inferred and explicit literal comparisons,
-eight guarded operators, byte-identical C after proof erasure and ten refusal
-cases. Rocq replay records the exact set of 11 theorems with zero axioms.
-Skipping Rocq leaves the theorem list empty. Offline verification checks this
-coverage and refuses changed or omitted fields even after the manifest digest
-is recomputed. Checked correspondence from the authored validator to its
-interpreted core remains due.
-[Frontend coverage controls](../../tools/tests/test_holdfast_freehold_handoff.py#_frontend_coverage_binding)
-
-The packet development receipt and matching result record missing exact-image
-evidence for the functional result and returned-view authority. In the local
-replay, Rocq checked the source with zero solver-trusted obligations and all four
-Sail capability controls returned their expected verdicts. The binding command
-matched the retained receipt, then refused the successful
+[Receipt controls](../../tools/tests/test_holdfast_first_slice_receipts.py)
+reject omitted coverage, unrelated failures in negative cases, conflicting
+or malformed simulator transcripts, dropped dependencies and a
 [host walkthrough](../tooling/packet-walkthrough.md#success-returns-a-read-only-view-of-the-destination)
-substituted for deployed view evidence and named `returned_view_authority` in
-the diagnostic. [Receipt control](../../tools/tests/test_holdfast_first_slice_receipts.py)
+substituted for deployed view evidence. The
+[scalar control](../../tools/tests/test_holdfast_first_slice_receipts.py#_scalar_cold_branch_coverage)
+changes an untaken instruction. Both images return the same value with the
+same retirement count. Substituting the passing image or changing the site,
+instruction or trace still fails verification.
 
-At HoldFast `61817b9`, the first-slice receipt retained the handwritten scalar
-control's changed image and Sail transcript. The classifier identified encoding
-`0x022180d7` at `0x800001a4`. Both images returned 0 with the same 192 commit
-records. The local CompCert-enabled qualification checked 78 exports with zero
-solver-trusted obligations and 19 semantic refusals. The binding check matched
-receipt SHA-256 `9b9b1da5d6507867a339626ba930bd92c431a7ad4063807e299ed106eff43da9`.
-Six receipt mutations cover omitted evidence, wrong site or word, substitution
-of the passing image or command, and a changed trace with refreshed hashes.
-[Local scalar control](compiler-route-contract.md#equivalent-artifact-endpoint) ·
-[Receipt controls](../../tools/tests/test_holdfast_first_slice_receipts.py#_scalar_cold_branch_coverage)
+The [entry audit](../../tools/toolchain/packet_entry_audit.py) uses the
+compiler, simulator and profile paths from the attached packet receipt and
+rechecks their bytes after execution. Conflicting explicit identities and
+substituted results fail. The [protected component verifier](../../tools/toolchain/packet_protected.py)
+checks the compiler invocations in order, including arguments, working
+directories, exit statuses and both log streams. The portable bundle carries
+those logs.
 
-The local read of FreeHold revision `e1a50804e5d487500d44bc4e8484adeead307e5c`
-matched all 13 files in `q35-holdfast-canonical-20261124` and
-`q35o-holdfast-main-20261125` under the producer's retained evidence directory
-against the manifests' byte lengths and SHA-256 digests. This covers stored and
-decoded compressed bytes. The reports bind the same candidate generation receipt.
-The private-support build records a 5,207,215-byte `rv64d.vo` and the recursive
-kernel context matches the 31 classified axiom names. The two main readings
-record the same digest across 3,533 declarations. These checks read retained
-producer records. The Q35 owners still owe replay with qualified production
-support and the assumption decision. [Current prerequisite status](../../PLAN.md#current-execution)
+The [protected handoff](../../tools/tests/test_holdfast_freehold_handoff.py#_packet_receipt_bindings)
+covers short, overlapping and truncated descriptor cases. It checks the
+component against regenerated C, reassembles the three development ELFs
+and recovers the guard, branch, result and return observations from Sail.
+Controls alter the component, ELF, proof units or observations and recompute
+the enclosing digests. The verifier rejects those changes and attempts to
+add clients or claim deployment.
 
 The [paired emulator manifest](https://github.com/symbiogenesis/FreeHold/blob/badb9291b06f7fb0af99c9442bfc18d031eb04ec/docs/implementation/retained-evidence/q35p-holdfast-emulator-20261125/manifest.json)
-matched all nine stored files. The five run records match their summaries and
-declare matching Sail, Z3 and library identities. Only the Rocq plugin differs
-in the stock/candidate pairs. Comparing the retained output digests gives
-equal configuration schemas and different C++ source and header digests for
-the default pair and the stock repeat. The sequential pair matches all
-three. The follow-up FreeHold revision `04c84ab6c6213474e32b8b6db85d7a157a485724`
-adds four manifest-bound files. Each new sequential run reproduces all three
-prior output digests for its plugin set. The local record check matches both
-prior-record links and the recorded digests of all 136 tracked model inputs.
-FreeHold accepts the sequential comparison as emulator isolation for
-those frozen inputs. [Emulator isolation check](https://github.com/symbiogenesis/FreeHold/blob/314bd47d6e5ab398afe9f4af636a54b1a58502dd/docs/implementation/contracts/canonical-tag-outcomes.md#emulator-isolation-check)
+isolated the Rocq plugin at fixed Sail, Z3 and library identities. Default
+generation varied even across stock repeats. Sequential generation
+reproduced the configuration, C++ source and header digests for each plugin
+set and matched across the pair. [Emulator isolation](https://github.com/symbiogenesis/FreeHold/blob/314bd47d6e5ab398afe9f4af636a54b1a58502dd/docs/implementation/contracts/canonical-tag-outcomes.md#emulator-isolation-check)
+applies only to the frozen inputs.
 
-The local check of FreeHold `e03f4a58b6f2efd7dc4fc41cdbbea17fe3601420`
-matches all five Q35 handoff files against the manifest, including both stored
-and decoded gzip bytes. At HoldFast `d96368a`, the producer reports 133 matching
-frozen emitter inputs and 1,079 closed declarations in the private-support
-tag audit. Both recursive kernel records list the same 31 classified axioms.
-Q35o immutable emitter qualification, Q35p binding acceptance, Q35n/Q35q
-production support, Q35b replay and F-480 disposition remain open.
-[Q35 handoff manifest](https://github.com/symbiogenesis/FreeHold/blob/e03f4a58b6f2efd7dc4fc41cdbbea17fe3601420/docs/implementation/retained-evidence/holdfast-q35-d96368a-20261129/manifest.json)
-
-The retained FreeHold packet replays at HoldFast `1f844b42` and `587f4f3`
-each match nine manifest files, including stored and decoded receipt bytes,
-and 175 input digests against the pinned HoldFast Git blobs. The receipts and
-their binding records agree on both missing deployed claims. Each replay
-records 78 checked exports, zero solver-trusted obligations, 19 source
-refusals and seven compiled controls. The retained binding controls refuse
-the preceding source revision and substituted C with refreshed hashes.
-[First replay](https://github.com/symbiogenesis/FreeHold/blob/a0a9e1e631b4d3f7a33508d365c1610c08efbc27/docs/implementation/retained-evidence/holdfast-q25ba-1f844b42-20261129/manifest.json) ·
-[Second replay](https://github.com/symbiogenesis/FreeHold/blob/9da7b3d8cba558e64f4e332e00b0654ead86372b/docs/implementation/retained-evidence/holdfast-q25ba-587f4f3-20261129/manifest.json)
-
-The FreeHold replay at HoldFast `d96368a` matches all ten manifest files,
-including the compressed and decoded receipt, and checks 175 input digests
-against the pinned HoldFast Git blobs. Its receipt and binding record agree
-on the two missing deployed claims. The producer records 78 checked exports,
-zero solver-trusted obligations, 19 source refusals and seven compiled controls.
-[Third replay](https://github.com/symbiogenesis/FreeHold/blob/816ea7c48a886ca90e00679f2c134a75cbd989e9/docs/implementation/retained-evidence/holdfast-q25ba-d96368a-20261129/manifest.json)
-
-At HoldFast `317936a`, the FreeHold packet replay matches all 12 manifest
-files and 183 pinned input digests, including the stored and decoded receipt.
-An independent local binding run matched the retained receipt on the pinned
-checkout. Both binding runs and the producer comparison identify the same
-pending deployed functional and view-authority evidence. The producer records 78
-checked exports, zero solver-trusted obligations, 19 source refusals and seven
-compiled controls. Its binding controls refuse a stale revision, substituted
-C with refreshed hashes, and a missing error-branch observation.
-[Packet replay manifest](https://github.com/symbiogenesis/FreeHold/blob/85d6c3bcf73f8ebcab1ececbcedbc905f5b01ee6/docs/implementation/retained-evidence/holdfast-q25ba-317936a-20261129/manifest.json)
-
-The Q35 handoff at `317936a` matches all seven manifest entries, including
-stored and decoded gzip bytes, and all four named HoldFast Git blobs. Its
-private-support replay reports 1,079 audited declarations with closed
-assumptions, 31 classified recursive kernel axioms and a match to the frozen
-emitter inputs. The handoff records the remaining producer qualifications
-and the F-480 axiom disposition.
-[Q35 handoff manifest](https://github.com/symbiogenesis/FreeHold/blob/db0f562a1dd688a56839f4ee0c3acf7b90bf0804/docs/implementation/retained-evidence/holdfast-q35-317936a-20261129/manifest.json)
-
-At HoldFast `7b65419`, the binding check reconstructs the entire foundation
-inventory from the checkout and retained assumption ledger. Refusal controls
-change the carrier or remove law, contract, scenario, blocker, or pending-check
-entries. The retained CompCert and Sail run checks nine packet calls and seven
-compiled controls. Rocq replays 78 exports with zero solver-trusted obligations,
-and elaboration checks 19 source refusals. Binding matches receipt SHA-256
-`1756a91f5d483662766f1fe266a2b1f9d1d99c6b8c26693fce2fce2218352210`
-and refuses the same receipt with its blocking dependencies omitted.
-[Receipt controls](../../tools/tests/test_holdfast_first_slice_receipts.py#_binding_checks) ·
-[Qualification contract](../language/first-release.md#qualification-and-receipt-binding)
-
-At HoldFast `9cdf5ce`, the local manifest check matches 13 packet replay files
-and all 183 pinned HoldFast input digests. The retained binding verdict matches,
-and the qualification records nine calls, 78 checked exports, zero
-solver-trusted obligations and 19 source refusals. The Q35 handoff matches
-its seven files and all four pinned HoldFast Git blobs. Its private-support
-replay reports 1,079 closed declarations and the same 31 classified
-floating-point axioms. The handoff still requires qualified emitter, support
-and semantic bindings, whole-term replay on that support and F-480's axiom
-disposition.
-[Packet replay manifest](https://github.com/symbiogenesis/FreeHold/blob/25814462693aa198d02c294f646f5afc4b07f980/docs/implementation/retained-evidence/holdfast-q25ba-9cdf5ce-20261129/manifest.json) ·
-[Q35 handoff manifest](https://github.com/symbiogenesis/FreeHold/blob/25814462693aa198d02c294f646f5afc4b07f980/docs/implementation/retained-evidence/holdfast-q35-9cdf5ce-20261129/manifest.json)
-
-At HoldFast `6e26b92`, the local Git-object check matches 17 packet replay
-files, including stored and decoded gzip bytes, and all 193 pinned HoldFast
-input digests. The retained receipt agrees with the positive binding record.
-The Gallina, lowered C, Clight, purecap assembly, trace digest and nine target
-call observations match the retained `37f7925` receipt. The producer records
-78 checked exports, zero solver-trusted obligations and 19 source refusals.
-Five retained binding controls record refusals for a stale revision, an
-omitted error-branch observation, missing foundation blockers, missing
-pending checks and substituted host execution.
-[Packet replay manifest](https://github.com/symbiogenesis/FreeHold/blob/9e705bed69c1e1e26802c9161503c494e86e4c62/docs/implementation/retained-evidence/holdfast-q25ba-6e26b92-20261130/manifest.json)
-
-The Q35 handoff at the same pin matches 12 manifest files, three named
-HoldFast Git blobs and six dependency clauses shared with `37f7925`.
-Five private replay outputs match the handoff digests. The producer's audit
-records 1,079 closed declarations and the same 31 classified floating-point
-axioms in both recursive kernel logs. Q35o hosted emitter qualification,
-Q35n and Q35q production support, Q35p binding acceptance, Q35b whole-term
-replay on qualified support and F-480's axiom disposition remain open.
-[Q35 handoff manifest](https://github.com/symbiogenesis/FreeHold/blob/9e705bed69c1e1e26802c9161503c494e86e4c62/docs/implementation/retained-evidence/holdfast-q35-6e26b92-20261130/manifest.json)
-
-At the FreeHold pilot pin `5c8482e`, the local Git-object check matches
-all 19 packet replay files, including the stored and decoded qualification
-receipt, and 193 pinned HoldFast input digests. The positive binding record
-names the three pending deployed claims. Six retained controls record refusals
-for a stale revision, an omitted cold-branch observation, missing foundation
-blockers, missing pending checks, an omitted descriptor-validity claim and a
-host-run substitution. FreeHold reports 78 checked exports with zero
-solver-trusted obligations, nine baseline and 25 perturbed target calls
-matching after accounting for relocated entry and resume addresses, and 133
-focused HoldFast and nine FreeHold cases passing.
-[Packet replay manifest](https://github.com/symbiogenesis/FreeHold/blob/c71be70e376e0a1998d24c82c3e35f58d5defda4/docs/implementation/retained-evidence/holdfast-q25ba-5c8482e-20261130/manifest.json)
-
-The Q35 handoff at the same pin matches all 12 manifest files, three HoldFast
-consumer blobs and six dependency clauses at both revisions, and five private
-replay output digests. Both retained recursive kernel logs contain the 31
-classified floating-point axioms. FreeHold reports 1,079 closed declarations
-and agreement across 133 frozen emitter inputs and both emulator toolchain
-populations. The hosted qualification, production bindings, qualified
-whole-term replay and axiom disposition remain pending.
-[Q35 handoff manifest](https://github.com/symbiogenesis/FreeHold/blob/c71be70e376e0a1998d24c82c3e35f58d5defda4/docs/implementation/retained-evidence/holdfast-q35-5c8482e-20261130/manifest.json)
-
-At the FreeHold pilot pin `74753bf`, the Git-object check matches 29
-manifest files, 201 HoldFast source-input digests and 11 parser inputs. The
-`b02f426` comparison matches Gallina, lowered C, Clight, assembly, 14 ELF
-digests, normalized Sail records, and nine baseline and 25 perturbed calls.
-The producer records 78 proof exports with zero solver-trusted obligations,
-eight audited layout theorems, 19 source refusals and eleven binding
-controls. The binding record names all three pending deployed claims.
-[Packet replay manifest](https://github.com/symbiogenesis/FreeHold/blob/461e3a64528154bd8cdf65f7045fa723c0419f74/docs/implementation/retained-evidence/holdfast-q25ba-74753bf-20261130/manifest.json)
-
-The Q35 handoff at the same pin matches 15 manifest files, four HoldFast
-consumer blobs, two changed development-lock blobs and nine dependency
-clauses across both compared revisions. Five private output digests match.
-The producer records agreement across 133 frozen emitter inputs and both
-emulator toolchain populations, 1,079 closed declarations and 31 classified
-floating-point axioms in both retained recursive kernel logs. Q35o emitter
-qualification, Q35n and Q35q support qualification, Q35p binding acceptance,
-Q35b qualified whole-term replay and F-480 axiom disposition remain pending.
-[Q35 handoff manifest](https://github.com/symbiogenesis/FreeHold/blob/461e3a64528154bd8cdf65f7045fa723c0419f74/docs/implementation/retained-evidence/holdfast-q35-74753bf-20261130/manifest.json)
-
-The separate development entry at HoldFast `9f3beb8` matches all five retained
-manifest files and the pinned validator source. The FreeHold reader checks
-the original compiled images and reproduces all three recorded outcomes.
-A 32-byte packet descriptor refuses before any guard or refusal-path memory
-effect. Valid short and overlapping spans with 40-byte descriptors reach the
-validator and freshly write `FramingShort`. The trusted harness caller runs
-with a shared PCC. Installed sentry and IDL wiring, the caller derivation,
-raw-entry exclusion and exact-image admission remain open.
-[Protected-entry manifest](https://github.com/symbiogenesis/FreeHold/blob/461e3a64528154bd8cdf65f7045fa723c0419f74/docs/implementation/retained-evidence/q25ba-protected-entry-20261130/manifest.json)
-
-The schema-2 foundation inventory names the validator-specific obligations
-for Q25am, Q25an, Q25as, Q25at, Q25ao, Q25ap and Q25aq alongside the
-FreeHold prerequisites. Binding refuses a receipt that omits frontend
-correspondence. The finite Sail observer checks result and descriptor
-alignment at entry. Its controls refuse misaligned objects, untagged and
-aliased descriptor arguments, and an unwritten descriptor field. The foreign
-entry contract specifies the four argument objects and the required evidence
-for a protected entry or an adapter.
-[Receipt controls](../../tools/tests/test_holdfast_first_slice_receipts.py) ·
-[Entry controls](../../tools/tests/test_holdfast_packet_entry.py) ·
-[Foreign entry contract](../language/first-release.md#foreign-entry)
-
-The first-slice receipt carries the abstract packet layout proof, compiled
-objects, eight theorem names and audited statement digest. The local binder
-checks the proof source against the checkout and requires the corresponding
-compile, assumption and kernel records. Controls refuse a substituted theorem
-with a recomputed digest, an injected axiom, changed proof source and missing
-compiled or kernel coverage. [Receipt controls](../../tools/tests/test_holdfast_first_slice_receipts.py)
-
-The local check of FreeHold commit `6cda0dd9` at HoldFast pilot pin `b08f920`
-matches all three retained `b08f920` manifests (`44889a71...`, 27 files for
-`Q25ba`; `2c51ff1d...`, 11 files for `Q35`; and `ddf70124...`, 11 files for
-`Q25bb`), every listed file digest and decompressed gzip payload, and the
-pinned HoldFast `b08f9202` Git blobs. The `Q25ba` replay verifies 78 first-slice
-proof exports with zero solver-trusted obligations, 13 zero-axiom layout and
-guard theorems, matching Gallina/C/Clight/assembly/14-ELF digests, nine baseline
-and 25 perturbed calls, Menhir fork archive/generator/OCaml 5.5.2 runtime
-bindings, four receipt refusal controls, and three ELF-bound protected-entry
-outcomes matching the `9f3beb8` normalized traces. The `Q35` handoff records
-agreement across 133 frozen emitter inputs, both emulator populations, 1,079
-closed declarations, and 31 classified floating-point axioms. All three deployed
-claims (`packet_functional_result`, `returned_view_authority`, and
-`entry_descriptor_validity`) and Q35/Q39/M7.1 producer qualification remain
-open.
-[Packet replay manifest](https://github.com/symbiogenesis/FreeHold/blob/6cda0dd923c8d1790f3fac9f840765d5b84c089a/docs/implementation/retained-evidence/holdfast-q25ba-b08f920-20261201/manifest.json) ·
-[Q35 handoff manifest](https://github.com/symbiogenesis/FreeHold/blob/6cda0dd923c8d1790f3fac9f840765d5b84c089a/docs/implementation/retained-evidence/holdfast-q35-b08f920-20261201/manifest.json)
-
-At HoldFast `4784128`, the Git-object check matches 25 packet manifest files,
-226 HoldFast input digests and 12 parser input digests. A fresh local Rocq,
-CompCert and Sail replay matches the retained Gallina, C, Clight, assembly,
-14 ELF digests, nine baseline and 25 perturbed call observations, 78 checked
-exports and 19 audited layout theorems. All 19 source controls refuse. The
-three protected-entry runs match the retained ELF digests, normalized traces
-and outcomes. The local receipt binds and reports the three pending deployed
-claims: descriptor validity before the first metadata read, the packet result,
-and returned-view authority.
-[Packet replay manifest](https://github.com/symbiogenesis/FreeHold/blob/fb303be503932e400bdadd401d43882e1f34db45/docs/implementation/retained-evidence/holdfast-q25ba-4784128-20261202/manifest.json)
-
-At `3cdea87`, the stronger protected-entry observer replays the same three
-cases. The source, preprocessed input, C, assembly, three linked ELFs and
-normalized traces match the retained `4784128` report. The replay checks the
-new [local guard effects and linkage observations](#q25ap-establish-contextual-security-preservation-for-the-release-closure).
-
-The Q35 handoff at `4784128` matches nine manifest files, eight named
-HoldFast consumer blobs and nine dependency clauses at both revisions, and
-five private replay output digests. The retained audit records 1,079 closed
-declarations and 31 classified floating-point axioms. Hosted emission,
-production support and bindings, strict whole-term replay on that support,
-and the F-480 axiom disposition remain pending.
-[Q35 handoff manifest](https://github.com/symbiogenesis/FreeHold/blob/77ec5c0b9f507ae0131a2fe290fb9aea5afc302f/docs/implementation/retained-evidence/holdfast-q35-4784128-20261202/manifest.json)
-
-At HoldFast `0a63268`, the retained packet and Q35 development manifests match
-all 31 files, including their decoded archives. The packet receipt binds 231
-source inputs, and the handoff closure matches all 668 committed HoldFast
-blobs. The replay records 84 checked exports with no solver-trusted obligations
-and 19 layout and guard theorems. The 14 development ELFs and 34 call
-observations match `4784128`. The Q35 handoff binds all ten named HoldFast
-consumer blobs and nine acceptance clauses. Q35 production qualification and
-all three deployed packet claims remain open.
-[Packet replay manifest](https://github.com/symbiogenesis/FreeHold/blob/0f354de59e0563b4285609a2f4e267541ea84aa1/docs/implementation/retained-evidence/holdfast-q25ba-0a63268-20261202/manifest.json) ·
-[Q35 handoff manifest](https://github.com/symbiogenesis/FreeHold/blob/d05e6d8010ca7da42f0956d2b5c62de67ed595c7/docs/implementation/retained-evidence/holdfast-q35-0a63268-20261202/manifest.json)
-
-Protected entry handoff creation and verification compare the report and
-retained component against C regenerated from the packet receipt's checked
-elaboration. The protected entry lowering checks each result return against the
-elaborated borrow origins. The handoff control changes the component and
-recomputes the report and manifest digests, then requires both entry points to
-refuse the changed component.
-[Handoff controls](../../tools/tests/test_holdfast_freehold_handoff.py)
-
-The protected-entry scope records the linked guard, validator or refusal,
-and return for each retained ELF digest, with its observation, instruction
-bound and machine, caller and linkage premises. Local CompCert and Sail replay
-produced the three development outcomes. Handoff creation and verification
-reassemble the three development ELFs and recover the guard, branch, return
-and result observations from the retained Sail transcripts. The verifier
-refuses contradictory observations even when the report digest is recomputed.
-[Handoff controls](../../tools/tests/test_holdfast_freehold_handoff.py) ·
-[Evidence contract](compiler-route-contract.md#evidence-for-each-deployed-claim)
-
-Q25ar remains open for external independently checked producer receipts and its
-complete declared coverage. Canonical-machine interpretation, compiler,
-contextual-security and exact-artifact evidence retain their named owners. No
-whole-cell completion credit or additional hours are recorded for this partial
-development delivery.
-
-On 2026-12-01, the [handoff tool](../../tools/toolchain/freehold_handoff.py)
-added generation and strict verification of a schema-1 FreeHold readiness handoff
-manifest binding the git revision, tracked `tools/rocq/*.v` and fixed source
-closure SHA-256 digests, all 27 HoldFast producer modules (including closed `Q25au`,
-`Q25bj`, `Q25cg`, `Q25cx`, `Q25cy`, `Q25ep`, `Q25fd`, and locally qualified
-`Q25bg`, `Q25bi`, `Q25bl`) and optional sibling entrypoints, optional
-`ccomp`/simulator/profile identities, explicit external
-blockers (`Q35*`, `Q39`, `M7.1`, `Q25am`–`Q25aq`), and un-substituted
-`false` flags for `deployed_claims`, `production_admission`,
-`artifact_accepted`, and `full_machine_refinement_closed`. The
-[handoff controls](../../tools/tests/test_holdfast_freehold_handoff.py) and
-[readiness CLI controls](../../tools/tests/test_holdfast_freehold_readiness_cli.py)
-check round-trip verification, live sibling execution, and refusal of tampered
-manifests or premature admission claims. External FreeHold producer receipts
-and deployed claims remain open.
-
-`freehold-handoff` binds every tracked file named by the recorded revision to
-its checkout bytes, including the parser grammar and proof replay support used
-by other producers. The four WSL handoff cases pass. They recheck a fresh
-manifest, refuse changed parser and Rocq cache digests, and identify an omitted
-lexer input even when the manifest digest matches its contents. Status controls
-also refuse an altered producer classification, a live result inserted into
-a static manifest and a claim of live packet acceptance.
-[Handoff controls](../../tools/tests/test_holdfast_freehold_handoff.py)
-
-Handoff creation and verification check each checkout file against the Git
-blob at the recorded revision. Live creation repeats the check after the
-producer runs. Five native WSL cases pass, including clean temporary SHA-1
-and SHA-256 repositories, changed bytes hidden from index checks, a manifest
-with recomputed digests, Git object replacement and a source change during a
-live check.
-[Receipt contract](compiler-route-contract.md#evidence-for-each-deployed-claim) ·
-[Handoff controls](../../tools/tests/test_holdfast_freehold_handoff.py)
-
-On 2026-12-03, the first-slice replay, HoldFast readiness tools and test
-suites began using the `QUALIFIED_Q39_CCOMP` default for
-FreeHold Q39 qualified `qual-v2-1` `ccomp`
-(`72f7895dafb721732fbc31c8cd48fd0ac9d900dadc4f704405a5bd5d133cce7a`), and
-the [handoff tool](../../tools/toolchain/freehold_handoff.py) expanded
-`PRODUCER_SPECS` from 27 to all 39 landed HoldFast readiness producers (adding
-`Q25ap`, `Q25bf`, `Q25bh`, `Q25bp`, `Q25bs`, `Q25bx`, `Q25dd`, `Q25ek`,
-`Q25eq`, `Q25fe`, `Q25fg`, `Q25fp`, and `packet_source_core.py` under `Q25at`),
-running `Q25au` serially outside the producer thread pool so module-level
-`elaborate` patches cannot race sibling checks. Q39-backed WSL replays of
-`first-slice` (`84` exports, `0` solver-trusted axioms, `19` negative controls,
-`7` perturbed Sail controls, Clight `4cae69e9...`, assembly `842bbe6e...`, Sail
-trace `a70f8b7d0d258060`), `packet-protected-entry` (`short`, `overlap`,
-`truncated`), and the live handoff with `--ccomp` and `--verify` (`39`
-producers, `738` source paths, `38/38` live checks accepted alongside
-intentionally pending `Q25ba`) pass while `deployed_claims`,
-`production_admission: false`, `artifact_accepted: false`,
-`full_machine_refinement_closed: false`, and external `Q35*`/`Q39`/`M7.1`/
-`Q25am`–`Q25aq` blockers remain open.
-[Handoff controls](../../tools/tests/test_holdfast_freehold_handoff.py) ·
-[Readiness CLI controls](../../tools/tests/test_holdfast_freehold_readiness_cli.py)
-
-On 2026-12-04 the local receipt check at HoldFast `f64137a` matched all
-752 committed source blobs in the handoff, all 26 packet, three Q35 and two
-standalone package manifest members, and all 22 previous and current HoldFast
-consumer blob pairs in the Q35 record. The independent FreeHold readiness
-verifier passed cross-bundle checks for the compiler, simulator and model
-configuration and recovered all six pending deployed claims. The retained
-packet replay matches `3ad4cb8` on 14 ELFs, 34 call observations and three
-protected-entry outcomes. It binds 84 first-slice proof exports, six classifier
-theorems and 19 layout and guard theorems with zero assumptions. All 25 handoff
-controls with recomputed manifest digests refuse. The standalone packet package
-has 3,248 RX bytes, exports only `holdfast_packet_checked_entry` and passes
-the scalar instruction and guard checks at three placements. The private Q35
-handoff retains 1,079 closed declarations and the 31 named canonical-term
-floating-point axioms admitted under R-06-011 and R-05-164. Hosted Q35o, Q35q,
-Q35n, Q39 and Q43 verdicts, Q35p and Q35b qualification on production support,
-M7.1 installed sentry, caller derivation and exact-image admission, and the
-HoldFast deployed proof obligations remain open.
-[FreeHold readiness verifier](https://github.com/symbiogenesis/FreeHold/blob/1118513eb489aa68ac3338191c6891f257fc6438/tools/vos/holdfast_readiness.py) ·
-[Packet replay manifest](https://github.com/symbiogenesis/FreeHold/blob/1118513eb489aa68ac3338191c6891f257fc6438/docs/implementation/retained-evidence/holdfast-q25ba-f64137a-20261204/manifest.json) ·
-[Standalone packet package](https://github.com/symbiogenesis/FreeHold/blob/1118513eb489aa68ac3338191c6891f257fc6438/docs/implementation/retained-evidence/holdfast-packet-package-f64137a-20261204/manifest.json) ·
-[Q35 handoff manifest](https://github.com/symbiogenesis/FreeHold/blob/1118513eb489aa68ac3338191c6891f257fc6438/docs/implementation/retained-evidence/holdfast-q35-f64137a-20261204/manifest.json)
-
-On 2026-12-04 the independent readiness verifier at FreeHold `2bc15bf`
-passed for HoldFast development pin `fed50ab`. The local digest check matched
-all 752 committed HoldFast source blobs in the handoff and all 26 packet,
-three Q35 and two standalone package manifest members. The three active
-replays agree on the compiler, simulator and model configuration. The packet
-replay matches `f64137a` on 14 development ELFs, 34 call observations,
-normalized Sail traces and all three protected-entry outcomes. It retains 84
-first-slice proof exports, six classifier theorems and 19 layout and guard
-theorems with zero assumptions, alongside the authored source-core audit's
-six checksum sites, 23 zero-axiom theorems and 30 refusals. All 25 handoff
-controls with recomputed manifest digests refuse. The retained portable
-verification reports `proof_replayed: false`.
-[FreeHold readiness verifier](https://github.com/symbiogenesis/FreeHold/blob/1aa313415a7099770bbec35b6acf9220076fbe82/tools/vos/holdfast_readiness.py) ·
-[Packet replay manifest](https://github.com/symbiogenesis/FreeHold/blob/1aa313415a7099770bbec35b6acf9220076fbe82/docs/implementation/retained-evidence/holdfast-q25ba-fed50ab-20261204/manifest.json)
-
-The standalone package retains 3,248 RX bytes and checks all 812 instruction
-words against the scalar profile. It exports only
-`holdfast_packet_checked_entry` and passes the guard checks at three
-placements. The Q35 record's 20 previous and current HoldFast blob pairs
-match Git. The handoff checks nine producer contracts and both retained
-emulator identities, and carries forward the private audit of 1,079 closed
-declarations and 31 named floating-point axioms. Hosted Q35o, Q35q, Q35n,
-Q39 and Q43 verdicts, Q35p and Q35b qualification on production support,
-M7.1 installed sentry, caller derivation and exact-image admission, and all
-six deployed claims across Q25ba and Q25bb remain open.
-[Standalone packet package](https://github.com/symbiogenesis/FreeHold/blob/1aa313415a7099770bbec35b6acf9220076fbe82/docs/implementation/retained-evidence/holdfast-packet-package-fed50ab-20261204/manifest.json) ·
-[Q35 handoff manifest](https://github.com/symbiogenesis/FreeHold/blob/1aa313415a7099770bbec35b6acf9220076fbe82/docs/implementation/retained-evidence/holdfast-q35-fed50ab-20261204/manifest.json)
-
-On 2026-12-04 FreeHold independently checked HoldFast development pin
-`6b58087`. The handoff binds 752 committed source paths and 39 producer entries.
-The packet replay matches `fed50ab` on 14 development ELFs, 34 call observations
-and three protected-entry outcomes. The authored source-core audit records the
-two header byte reads and their comparisons, 34 refusals, and 16 core and
-12 binding theorems checked with zero axioms. All 25 handoff controls with
-recomputed manifest digests refuse. The retained checks record 229 passing
-packet-pilot cases, six release-closure cases and 36 FreeHold integration cases.
-Portable receipt verification reports `proof_replayed: false`.
-[FreeHold readiness verifier](https://github.com/symbiogenesis/FreeHold/blob/fdec3157410774b2ccdcf43a4da6e185041a2484/tools/vos/holdfast_readiness.py) ·
-[Packet replay manifest](https://github.com/symbiogenesis/FreeHold/blob/fdec3157410774b2ccdcf43a4da6e185041a2484/docs/implementation/retained-evidence/holdfast-q25ba-6b58087-20261204/manifest.json)
-
-The standalone packet package retains 3,248 RX bytes and checks the scalar
-profile and protected entry at three placements. The Q35 handoff retains
-the emitter and emulator identities, the audit of 1,079 closed declarations
-and the 31 named floating-point axioms. Hosted Q35o, Q35q, Q35n, Q39 and Q43
-verdicts, Q35p and Q35b production machine evidence, M7.1 installed sentry,
-caller derivation and exact-image admission, and the three deployed packet
-claims remain open.
-[Standalone packet package](https://github.com/symbiogenesis/FreeHold/blob/fdec3157410774b2ccdcf43a4da6e185041a2484/docs/implementation/retained-evidence/holdfast-packet-package-6b58087-20261204/manifest.json) ·
-[Q35 handoff manifest](https://github.com/symbiogenesis/FreeHold/blob/fdec3157410774b2ccdcf43a4da6e185041a2484/docs/implementation/retained-evidence/holdfast-q35-6b58087-20261204/manifest.json)
-
-FreeHold independently checked development pin `ab68020` on 2026-12-04.
-The packet handoff binds 752 committed source paths and 39 producers. The
-replay matches `6b58087` on 14 development ELFs, 34 call observations, three
-protected-entry outcomes and normalized Sail traces. The source-core replay
-checks 35 theorems with zero axioms and refuses 38 source controls. The 25
-handoff controls with recomputed digests refuse. The retained campaign passes
-229 packet-pilot, six release-closure and 38 FreeHold integration cases. The
-readiness verifier matches the authored header and length sites and theorem
-names across the portable handoff and independent source-core replay.
-[Packet replay manifest](https://github.com/symbiogenesis/FreeHold/blob/db4b33f35897da1c464161901038cfa9c91504fd/docs/implementation/retained-evidence/holdfast-q25ba-ab68020-20261204/manifest.json) ·
-[FreeHold readiness verifier](https://github.com/symbiogenesis/FreeHold/blob/db4b33f35897da1c464161901038cfa9c91504fd/tools/vos/holdfast_readiness.py)
-
-The standalone package binds the protected report digest and call layout,
-exports the checked entry and passes scalar profile and guard checks at
-three placements. Its executable segment and composed ELF match the previous
-package. The Q35 handoff rechecks nine producer contracts and the emitter
-preflight and retains the private model and emulator bindings. Hosted Q35o,
-Q35q, Q35n, Q39 and Q43 verdicts, qualified Q35p and Q35b machine inputs,
-M7.1 installed entry and admission, and all three deployed packet claims
-remain pending.
-[Standalone packet package](https://github.com/symbiogenesis/FreeHold/blob/db4b33f35897da1c464161901038cfa9c91504fd/docs/implementation/retained-evidence/holdfast-packet-package-ab68020-20261204/manifest.json) ·
-[Q35 handoff manifest](https://github.com/symbiogenesis/FreeHold/blob/db4b33f35897da1c464161901038cfa9c91504fd/docs/implementation/retained-evidence/holdfast-q35-ab68020-20261204/manifest.json)
-
-FreeHold independently replayed HoldFast `9e354ed` on 2026-12-04. A local
-audit at FreeHold `1c0709ac` checked all 49 members of the five manifests for
-the packet replay, standalone package, Q35 handoff, copy-service replay and
-Stage 0 IR review against their committed bytes, lengths and SHA-256 digests.
-This included stored and decoded compressed members. The packet handoff binds
-all 752 paths at the pinned HoldFast revision and names 39 producer entries.
-The retained campaign matches `ab68020` on 14 development ELFs, 34 calls and
-three protected-entry outcomes. The handoff binds the packet receipt and
-protected-entry report digests. The authored source-core audit checks 41
-theorems without axioms, including the framing decision and disjointness law,
-and records 40 source refusals. The portable handoff verified with
-`proof_replayed: false`. All 25 handoff controls with recomputed digests
-refused in the retained campaign.
-[Packet replay manifest](https://github.com/symbiogenesis/FreeHold/blob/1c0709acb5988cc393fb50d0af6eb6ece31fa2bf/docs/implementation/retained-evidence/holdfast-q25ba-9e354ed-20261204/manifest.json) ·
-[FreeHold readiness verifier](https://github.com/symbiogenesis/FreeHold/blob/1c0709acb5988cc393fb50d0af6eb6ece31fa2bf/tools/vos/holdfast_readiness.py)
-
-The standalone packet package binds the same entry report, retains the RX
-and composed ELF bytes at `ab68020`, and reports three checked placements.
-The Q35 handoff binds nine producer contracts and 29 paired HoldFast input
-blobs. The eight reader inputs match their recorded FreeHold revision. Its
-private replay record reuses the kernel audit of 1,079 closed declarations
-and 31 classified floating-point axioms. Hosted Q35o, Q35q, Q35n, Q39 and
-Q43 verdicts, qualified Q35p and Q35b machine inputs, installed M7.1 entry
-and exact-image admission, and all three deployed packet claims remain due.
-[Standalone packet package](https://github.com/symbiogenesis/FreeHold/blob/1c0709acb5988cc393fb50d0af6eb6ece31fa2bf/docs/implementation/retained-evidence/holdfast-packet-package-9e354ed-20261204/manifest.json) ·
-[Q35 handoff manifest](https://github.com/symbiogenesis/FreeHold/blob/1c0709acb5988cc393fb50d0af6eb6ece31fa2bf/docs/implementation/retained-evidence/holdfast-q35-9e354ed-20261204/manifest.json)
-
-FreeHold independently replayed HoldFast `4ded1d7` on 2026-12-04. The
-local audit checked lengths and SHA-256 digests for all 49 members of the
-five retained manifests, including the stored and decoded compressed
-members. All 752 source-closure paths match the committed HoldFast blobs.
-The retained handoff binds 39 producers and matches `9e354ed` on 14
-development ELFs, 34 calls, three protected-entry outcomes and normalized
-Sail traces. All 25 handoff controls with recomputed digests refused. The
-retained campaign passed 229 packet-pilot, six release-closure and 39
-FreeHold cases. The portable handoff verified with `proof_replayed: false`.
-The independent source-core replay checks 47 zero-axiom theorems and 46
-source refusals, including the checksum program and byte-read bounds.
-[Packet replay manifest](https://github.com/symbiogenesis/FreeHold/blob/9c30a2ece6f7059cb644a480f4b1e72726713376/docs/implementation/retained-evidence/holdfast-q25ba-4ded1d7-20261204/manifest.json)
-
-The standalone package binds the protected-entry report and checks three
-placements with the same RX and composed ELF bytes as `9e354ed`. The Q35
-handoff matches nine producer contracts and retains the private emulator and
-assumption inputs. Its focused campaign passed 29 checks and both
-substitution controls refused. Hosted Q35o, Q35q, Q35n, Q39 and Q43 verdicts,
-qualified Q35p and Q35b machine inputs, installed M7.1 entry and exact-image
-admission, and all three deployed packet claims remain due.
-[Standalone packet package](https://github.com/symbiogenesis/FreeHold/blob/bfd28f4ff02fd9ff5f4661282cf99179a988977c/docs/implementation/retained-evidence/holdfast-packet-package-4ded1d7-20261204/manifest.json) ·
-[Q35 handoff manifest](https://github.com/symbiogenesis/FreeHold/blob/9c30a2ece6f7059cb644a480f4b1e72726713376/docs/implementation/retained-evidence/holdfast-q35-4ded1d7-20261204/manifest.json)
-
-FreeHold independently replayed HoldFast `e7a3387` on 2026-12-04. The
-local audit checked all 49 members of the five retained manifests, including
-stored and decoded compressed members. The three active replay manifest
-digests match the FreeHold pin and all 752 source-closure paths match the
-committed HoldFast blobs. The 39-producer handoff matches `4ded1d7` on all 14
-packet ELFs, 34 call observations and three protected-entry cases. All 25
-handoff controls with recomputed digests refused. The source-core replay
-checks 52 zero-axiom theorems and 47 source refusals. It binds the read-only
-destination view at byte four, with the extent and bytes of the copied
-payload, and the absence of a view on all four error paths.
-[FreeHold pin](https://github.com/symbiogenesis/FreeHold/blob/3c83532f938b70cf1d3810307994b6254d0ec009/tools/holdfast-pin.json) ·
-[Packet replay manifest](https://github.com/symbiogenesis/FreeHold/blob/3c83532f938b70cf1d3810307994b6254d0ec009/docs/implementation/retained-evidence/holdfast-q25ba-e7a3387-20261204/manifest.json)
-
-The standalone packet package binds the protected-entry report and checks
-the guard and scalar profile at three placements. Its RX and composed ELF
-digests match `4ded1d7`. The Q35 handoff binds nine producer contracts and
-37 paired HoldFast input blobs. Its retained private replay has 1,079 closed
-declarations and 31 classified floating-point axioms. All 29 focused emitter
-and tag-outcome checks passed and both substitution controls refused. Hosted
-Q35o, Q35q, Q35n-ii, Q39 and Q43 verdicts, qualified Q35p and Q35b-ii machine
-inputs, installed M7.1 entry and exact-image admission remain due. The packet
-still needs deployed proofs of descriptor validity before metadata reads,
-the functional result and returned-view authority.
-[Standalone packet package](https://github.com/symbiogenesis/FreeHold/blob/2fb998e8bf3dd617ac68dd85125e079e59e007a6/docs/implementation/retained-evidence/holdfast-packet-package-e7a3387-20261204/manifest.json) ·
-[Q35 handoff manifest](https://github.com/symbiogenesis/FreeHold/blob/3c83532f938b70cf1d3810307994b6254d0ec009/docs/implementation/retained-evidence/holdfast-q35-e7a3387-20261204/manifest.json)
-
-FreeHold independently replayed HoldFast `94a5d88` on 2026-12-04. The
-local audit matched the three active manifest digests in the FreeHold pin,
-all 49 members of the five retained manifests, including stored and decoded
-compressed members, and all 752 source-closure paths against committed
-HoldFast blobs. The 39-producer handoff matches `e7a3387` on 14 packet ELFs,
-34 calls and all three protected-entry cases. The retained campaign passed 229
-packet-pilot, six release-closure and 39 FreeHold cases. All 25 handoff
-controls with recomputed digests refused. The portable binding check reports
-`proof_replayed: false`.
-[FreeHold pin](https://github.com/symbiogenesis/FreeHold/blob/a2a948f6e190fcec7518f7265ec98b7a50fb325f/tools/holdfast-pin.json) ·
-[Packet replay manifest](https://github.com/symbiogenesis/FreeHold/blob/a2a948f6e190fcec7518f7265ec98b7a50fb325f/docs/implementation/retained-evidence/holdfast-q25ba-94a5d88-20261204/manifest.json)
-
-The retained source-core audit matches the authored source, parsed syntax,
-elaborated Gallina and lowered C digests in first-slice qualification. It
-checks 52 zero-axiom theorems and 47 refusals and binds six checksum sites.
-The standalone package binds the same protected-entry report as the verified
-handoff, checks three placements and retains the RX and composed ELF bytes
-from `e7a3387`. The Q35 handoff matches nine producer contracts and retains
-the private audit of 1,079 closed declarations and 31 classified
-floating-point axioms. Its 29 focused checks passed and both substitutions
-refused. Hosted Q35o, Q35q, Q35n-ii, Q39 and Q43 verdicts, qualified Q35p and
-Q35b-ii machine inputs, installed M7.1 entry and admission, and the three
-deployed packet claims remain due.
-[FreeHold readiness verifier](https://github.com/symbiogenesis/FreeHold/blob/a2a948f6e190fcec7518f7265ec98b7a50fb325f/tools/vos/holdfast_readiness.py) ·
-[Standalone packet package](https://github.com/symbiogenesis/FreeHold/blob/a2a948f6e190fcec7518f7265ec98b7a50fb325f/docs/implementation/retained-evidence/holdfast-packet-package-94a5d88-20261204/manifest.json) ·
-[Q35 handoff manifest](https://github.com/symbiogenesis/FreeHold/blob/a2a948f6e190fcec7518f7265ec98b7a50fb325f/docs/implementation/retained-evidence/holdfast-q35-94a5d88-20261204/manifest.json)
-
-The producer verifier rejects unexpected Q25ba and Q25bb deployed-claim keys
-and additional client entries. The manifest controls recompute the outer
-digest after adding claims, changing scrub or copy sites, or removing their
-proof bindings. The matching committed handoff passes the same verifier.
-[Handoff controls](../../tools/tests/test_holdfast_freehold_handoff.py)
+The [readiness checks](../../tools/tests/test_holdfast_freehold_readiness_cli.py)
+distinguish development evidence from the Q39 and Q43 hosted verdicts,
+M7.1 installation and exact-image admission. The
+[plan](../../PLAN.md#q25ar) tracks outstanding producer reviews for both clients.
 
 <a id="q25ba-accept-the-synchronous-component-at-the-exact-artifact-endpoint"></a>
 
@@ -2887,64 +1798,24 @@ it at the metadata theorem.
 [Classifier proof](../../tools/rocq/packet_source_correspondence.v) ·
 [Kernel controls](../../tools/tests/test_holdfast_packet_outcome.py)
 
-The CompCert and Sail replay at `877ff7f` passes nine baseline and 25
-perturbed call observations. Rocq checks 78 exports with zero solver-trusted
-obligations, and the 19 source controls and corrupted-proof control refuse.
-The replayed ELF has SHA-256
-`8b7c7042738b803f99238f5c53ba29598141facecd0ed8c8e03b7b5816ab0414`,
-matching the earlier development image at `5c8482e`. Receipt binding matches
-and reports all three deployed claims pending.
-[First-slice qualification](../language/first-release.md#first-slice-qualification)
+The scalar emitter removes descriptor self-copies. The validator reuses
+the checked header bytes, checks the checksum before copying and builds
+the returned view in caller result storage. The
+[packet controls](../../tools/tests/test_holdfast_first_slice.py) exercise
+the [validator](../../examples/first_slice.hf) on all nine development calls.
 
-The scalar emitter erases descriptor self-copies and initializes the shared
-view in caller result storage. The packet checks its checksum before copying.
-In paired CompCert and Sail runs, moving the copy below checksum validation
-reduced checksum refusal from 1,492 to 779 retired instructions, 240 to 160
-peak stack bytes, 16 to 8 backing read bytes and 24 to 8 backing write bytes.
-The two builds matched on all four measurements for the other eight calls.
-Linked executable text fell from 8,696 to 8,664 bytes. Kernel replay and the frozen controls
-passed at the development endpoint.
-[Packet controls](../../tools/tests/test_holdfast_first_slice.py) ·
-[Observation contract](../language/first-release.md#first-slice-qualification)
-
-A follow-up reuses the validated header bytes and keeps the temporary payload
-descriptors in the copy helper. Refusal views initialize their final fields
-directly. Against the checksum-first build, the nine pinned CompCert and Sail
-calls retired fewer instructions. Peak stack fell from 128 to 96 bytes on
-five early refusals and from 240 to 224 bytes on the three successful calls.
-Checksum refusal retained its 160-byte peak. A full packet retired 1,149
-instructions, down from 1,297, and read 12 backing bytes, down from 16.
-Executable text fell from 8,664 to 8,552 bytes. Kernel replay and exact
-development receipt binding passed.
-[Validator source](../../examples/first_slice.hf) ·
-[Scalar emitter](../../tools/toolchain/first_slice.py)
-
-Partial source-proof delivery on 2026-11-09 under
-[first-slice qualification](../language/first-release.md#first-slice-qualification).
 [Inference rollback](../../tools/toolchain/elaborate.py) retains weak-head
 normalization results when restoring an unchanged metavariable state, while
-changed or abandoned solutions still invalidate that cache. The source and its
-intended contracts are unchanged; work/reduction budgets remain 200,000/20,000.
+changed or abandoned solutions still invalidate that cache. The work and
+reduction limits are 200,000 and 20,000.
 The three source obligations `PrepareAndValidatePacket_ensures_0`,
 `PrepareAndValidatePacket_ensures_2` and `ValidateEmptyPacketOk` now synthesize
 constructive proof terms within those limits.
 
-Native `holdfast-parser first-slice` compiles all 69 exports, audits an empty
-solver-trust ledger and runs recursive `rocqchk`; source `accepted` and
-`kernel_checked` are true. All 17 semantic negatives, proof-corruption refusal,
-capacity-invariance checks and four Sail controls pass. Native
-`holdfast-parser elaborate-qualify` passes 172 cases: 31 accepted libraries with
-zero solver-trust assumptions and 141 intended refusals.
-[Source-proof regression](../../tools/tests/test_holdfast_first_slice.py) and the
-existing speculative-inference rollback cases preserve the budget and cache
-boundary. Combined local gate and behavioral validation cover integration.
-
-On 2026-11-22 the [guest C11 regression](../../tools/tests/test_holdfast_first_slice.py)
-exposed a missing check in the packet harness. A four-byte view pointing back
-into the input passed because the copied destination held identical bytes.
-The harness checks the destination address, base, length, tag and permissions
-for empty, partial and full payloads. At `-O0` and `-O2` the wrong backing
-fails at check 6 and a partial view with write permission fails at check 10.
+The [C11 controls](../../tools/tests/test_holdfast_first_slice.py) distinguish
+a view into the input from a view into the destination even when the bytes
+match. They check the address, base, length, tag and permissions for empty,
+partial and full payloads at `-O0` and `-O2`.
 
 The [importing packet client](../../tools/tests/test_holdfast_packet_outcome.py)
 uses the public outcome law to prove that simultaneous bad flags and excessive
@@ -2954,267 +1825,60 @@ Changing just the provider's error on that overlap fails its own law. C11
 check 20 exercises the same overlap with eight cleared bytes and a two-byte
 suffix that retains its entry contents.
 
-FreeHold revision `127ed5bab243a63498ba935e4bf11970b3b4f13a` retains a
-development replay at HoldFast revision `6bbe6a3d5e4da93c7e03c7bc2b72e73fd77f3868`.
-The manifest check matched the binding report and both forms of the compressed
-qualification record. All 133 input digests match that HoldFast revision's Git
-objects. The records show 78 kernel-checked exports, zero solver-trusted
-obligations, 19 negative controls, four Sail cases and a matched receipt.
-The binding report names both missing deployed claims and records pending
-production admission.
+The [classifier consumer](../../tools/rocq/packet_source_correspondence.v)
+checks that protocol rejection clears the eight-byte work area. Success
+copies the four-byte header and payload and zeroes the remaining work area.
+The suffix survives every exit.
 
-On 2026-11-25, the retained development CHERI-CompCert and Sail agreed at
-HoldFast `e961581df24fd599f6f98f3d645bf55e6cdec5d2`. The passing image
-returned 0. Redirecting the empty and full payload cursors into the packet
-returned 4 and 6. Granting write permission to the partial view returned 10.
-The wrong-payload, stale-tail, wrong-checksum-code and unscrubbed-destination
-controls returned 7, 12, 16 and 17. The passing image SHA-256 is
-`93525521d392ea5410de5a990cd9eee05c701726a705740ff20deca533077878`.
-The binding check regenerated all eight C drivers and matched the development
-receipt with SHA-256
-`fbdcad3fb13027b106679a2ff33438eb874deb81730102245a12450ed9ba87ca`.
-[Qualification and binding](../language/first-release.md#first-slice-qualification)
+The [packet entry observer](../../tools/toolchain/packet_entry.py) checks
+nine entry and return pairs in the passing image, including the outcome,
+backing accesses, unchanged input, restored descriptors and view fields.
+Seven compiled controls alter cursors, write permission, payload, tail,
+checksum error or destination clearing. The [trace controls](../../tools/tests/test_holdfast_packet_entry.py)
+also detect changes that preserve the final outcome and memory.
 
-The [packet entry observer](../../tools/toolchain/packet_entry.py) runs as part
-of compiler-enabled first-slice qualification and binding replay. At
-`1b07f04eaa550caa131cce35b1833203b0eda7a7`, the replay checks 78 exports,
-zero solver-trusted obligations and 19 semantic refusals. The qualification
-SHA-256 is `2e6c70b847b9e0df27e2d802a684729869907d7ee9df331a83884e04e66f2e72`
-and the matched binding SHA-256 is
-`863e40c2a982983e2e89fd366f705ca693bdd27855ddb8500a6402a928388db6`.
-The observer reads
-nine entry and return pairs in the passing image and checks the outcome,
-backing reads and writes, unchanged input, descriptor restoration and returned
-view fields. The empty and full cursor controls differ in the cursor field
-at return. The writable partial view differs in the write-permission field.
-The observed result is a scalar descriptor. Checked source correspondence,
-concrete canonical-machine laws, retained compiler and contextual-security
-receipts, and admission for the exact executable remain pending.
+- Reads must match preceding stores. Each call has an exact backing read
+  and write footprint, empty on framing failure. Both descriptors' bases
+  and lengths must be read before backing access. The packet descriptor
+  stays read-only. An omitted read, a missing write to an already-zero
+  byte and a descriptor write undone before return all fail.
+- [Frame checks](../../tools/tests/test_holdfast_packet_entry.py#_caller_frame)
+  limit stores to the callee stack and writable arguments and compare the
+  full tagged stack capability at entry and return. The
+  [return instruction](../../tools/tests/test_holdfast_packet_entry.py#_return_sentry)
+  must use the original tagged sentry. Matching the cursor alone fails.
+- [Argument checks](../../tools/tests/test_holdfast_packet_entry.py#_scalar_argument_access)
+  limit reads to the frame and declared arguments, require untagged scalar
+  accesses and reject stale result reads. [Frame reuse](../../tools/tests/test_holdfast_packet_entry.py#_frame_lifetime)
+  requires fresh writes after a pop. Access below the live stack cursor fails.
+- [Spills and reloads](../../tools/tests/test_holdfast_packet_entry.py#_callee_frame_spills)
+  must agree with prior writes, register values and tags. The observer
+  checks the aligned address against the tagged base and signed offset.
+- [Scalar transfers](../../tools/tests/test_holdfast_packet_entry.py#_scalar_instruction_access)
+  must match the encoded direction, width, address and register. The checks
+  cover load extension, cleared tags and the stored low bits, even when a
+  later store overwrites the wrong value.
 
-The local check of the FreeHold packet replay at HoldFast `d96368a`
-matches all ten manifest entries, both forms of the compressed receipt, and all
-175 HoldFast input digests against pinned Git blobs. The producer reports
-78 checked exports, zero solver-trusted obligations, 19 semantic controls and
-nine matched entry and return observations. The binding result identifies both
-missing deployed claims. [Packet replay manifest](https://github.com/symbiogenesis/FreeHold/blob/e03f4a58b6f2efd7dc4fc41cdbbea17fe3601420/docs/implementation/retained-evidence/holdfast-q25ba-d96368a-20261129/manifest.json)
-
-At HoldFast `086b4ba`, the observer checks packet backing and input descriptor
-reads against the byte history reconstructed from preceding stores. Two trace
-controls change the reported header or descriptor value while preserving the
-outcome and final memory. Both refuse at the changed read. The pinned
-CompCert and Sail replay checks nine calls in the passing image, seven compiled
-negative programs, 78 exports, zero solver-trusted obligations and 19 source
-refusals. The binding check matches receipt SHA-256
-`7115cc70ae64fe505fcaad01d12223dd003f6147a54c77c8e2deb4a6ef94a08e`
-and reports the two missing deployed claims.
-[Trace controls](../../tools/tests/test_holdfast_packet_entry.py) ·
-[Packet development boundary](../language/first-release.md#first-slice-qualification)
-
-At HoldFast `db9d90a`, compiler-enabled qualification and receipt binding
-require the complete expected backing read and write byte sets for each frozen
-packet call. The trace controls omit a header byte read or a store to an
-already-zero tail byte. Both preserve the outcome and final memory and refuse
-on the changed footprint. The pinned CompCert and Sail replay checks nine
-calls in the passing image and seven compiled negative programs. The source
-replay checks 78 exports, zero solver-trusted obligations and 19 refusals.
-Binding matches qualification SHA-256
-`514aaeffc07010a260fe63b33fd34612679012df88126f6fe58d1a60244b3fb8`
-and reports the missing deployed functional result and returned-view authority.
-[Trace controls](../../tools/tests/test_holdfast_packet_entry.py) ·
-[Packet development boundary](../language/first-release.md#first-slice-qualification)
-
-At HoldFast `6596451`, each compiled backing access follows reads of the base
-and length of both descriptors. The shared packet descriptor receives no
-writes during the call. The trace controls refuse backing accesses moved ahead
-of the framing reads, an omitted base read, and a descriptor write that is
-undone before return. A base read split across two events passes. The retained
-CompCert and Sail replay checks nine passing-image calls and all seven compiled
-controls. Source replay checks 78 exports, zero solver-trusted obligations and
-19 semantic refusals. Binding matches qualification SHA-256
-`526fa5d2410f0dce62013a96931af841fddb83f7c74a6b4448ce32c4e9d7b87f`
-and reports the missing deployed functional result and returned-view authority.
-[Trace controls](../../tools/tests/test_holdfast_packet_entry.py) ·
-[Packet development boundary](../language/first-release.md#first-slice-qualification)
-
-At HoldFast `1f5d9e7`, local replay with the retained typed CompCert checks
-nine calls, seven compiled controls, 78 source exports and 19 source refusals,
-with zero solver-trusted obligations. Receipt binding matches SHA-256
-`5bb58f1d8cae262acb6176851cceedec1b9c23b8393c992b7db85db8a2c40add`.
-The admitted image's functional result and returned-view authority remain open.
-[Replay and binding commands](../language/first-release.md#first-slice-qualification)
-
-At HoldFast `ece270a`, the compiled observer checks stores against the callee
-stack and writable arguments. It also compares the full tagged stack capability
-at entry and return. Trace controls refuse a store in the caller frame, a store
-crossing the stack boundary, a store outside the stack, and a changed capability
-with the same cursor. The local CompCert and Sail replay passes nine calls and
-seven compiled controls. The source replay checks 78 exports and 19 refusals
-with zero solver-trusted obligations. Binding matches receipt SHA-256
-`822a23fc38e4c3d032f82c53665d4736dbd2be80485b203ac517e7d98ae7f89d`.
-The exact admitted image's packet result and view authority remain open.
-[Caller-frame controls](../../tools/tests/test_holdfast_packet_entry.py#_caller_frame)
-
-At HoldFast `e3815cd`, the compiled observer requires the ABI return
-instruction to use the original tagged return sentry. A restored temporary
-change passes. A missing tag, changed bits with the same cursor, restoration
-after the jump and a jump through another register all refuse. The local
-CompCert and Sail replay passes nine calls and seven compiled controls. The
-source replay checks 78 exports and 19 refusals with zero solver-trusted
-obligations. Binding matches receipt SHA-256
-`a1a46be6bee7461ccc7f8a6f5638d4ccf0430d514b8b47156c660793d270d41a`.
-[Return-sentry controls](../../tools/tests/test_holdfast_packet_entry.py#_return_sentry) ·
-[Qualification and binding](../language/first-release.md#first-slice-qualification)
-
-At HoldFast `69d8b4d`, the compiled observer checks each read against the
-callee's development frame and declared arguments. It checks that scalar
-argument accesses remain untagged and that each result read follows a write
-to those bytes during the call. The controls include a frame-crossing read,
-a tagged arena store, a stale result read and a changed recorded result read.
-An initialized scalar result read and a tagged frame spill pass. The pinned
-CompCert and Sail replay passes nine calls and seven compiled controls, with
-78 source exports, 19 source refusals and zero solver-trusted obligations.
-Binding matches receipt SHA-256
-`485406d1aaf0bd8b9b664708d44489327bd78d133ab80b097577c32569a9ffef`.
-[Access controls](../../tools/tests/test_holdfast_packet_entry.py#_scalar_argument_access) ·
-[Qualification contract](../language/first-release.md#first-slice-qualification)
-
-At HoldFast `f6fb8c8`, the compiled observer checks that frame reads use
-bytes initialized by the current call and verifies capability reload tags
-against preceding stores. The controls refuse a stale frame read, altered
-reload bytes, a dropped tag, a tag retained after a scalar overwrite and a
-tagged write without a capability store. Local CompCert and Sail replay
-passes nine main-image calls and seven compiled controls. Rocq checks 78
-source exports with zero solver-trusted obligations, and elaboration
-refuses all 19 source controls. Binding matches receipt SHA-256
-`7f059ee2363e5e81c97f6609eee3419f8e398f8883f193688bffc0ebdb6839f5`
-and identifies the exact-image functional result and view authority as pending.
-[Frame-spill controls](../../tools/tests/test_holdfast_packet_entry.py#_callee_frame_spills)
-
-At HoldFast `17c1298`, the packet observer checks that a capability store's
-recorded bytes and tag agree with its encoded source register. A load must
-read the memory value and tag and write them to its encoded destination in the
-same retirement. Controls refuse missing effects, changed bits or tags, and
-an unrelated destination register. Local CompCert and Sail replay passes nine
-main-image calls and seven compiled controls. Rocq checks 78 source exports
-with zero solver-trusted obligations, and all 19 source controls refuse.
-Binding matches receipt SHA-256
-`9e06a161496d212e66989d224c141fca019c131dffd874625ee4f6a09880bf3a`
-and identifies the deployed functional result and view authority as pending.
-[Register transfer controls](../../tools/tests/test_holdfast_packet_entry.py#_callee_frame_spills)
-
-At HoldFast `27a82e1`, the packet observer checks the aligned address of each
-capability transfer against the cursor in its tagged base register and the
-instruction's signed displacement. The controls refuse a spill to an adjacent
-slot, a reload reported at a different displacement and an untagged base.
-Pinned local CompCert and Sail replay passes nine calls and seven compiled
-controls. Rocq checks 78 source exports with zero solver-trusted obligations
-and all 19 source controls refuse. Binding matches receipt SHA-256
-`55a56e18f46e40ccc4bd3e11e5ed41905371ce8ffefc6c5c362b4783b637769e`
-and identifies the deployed functional result and view authority as pending.
-[Address controls](../../tools/tests/test_holdfast_packet_entry.py#_callee_frame_spills)
-
-At HoldFast `a3f47d2`, the packet observer rejects reads and writes below the
-current tagged stack cursor. A pop clears recorded initialization and spill
-tags for the released bytes. A test reuses a nested frame and checks that a
-fresh capability store permits a reload while a stale reload refuses.
-Pinned CompCert and Sail replay passes nine main-image calls and seven compiled
-controls. Rocq checks 78 source exports with zero solver-trusted obligations,
-and all 19 source controls refuse. Binding matches receipt SHA-256
-`5ae029af0f59a39a6160ac05bccb12037040d9b7f4618baea84211e3679f3a45`
-and leaves the deployed functional result and view authority pending.
-[Live frame controls](../../tools/tests/test_holdfast_packet_entry.py#_frame_lifetime)
-
-At HoldFast `45a9b17`, the compiled observer binds scalar memory events to the
-retired instruction's direction, width and effective address. The controls
-refuse an equal-valued read at a different address, a narrower or missing read,
-an untagged base, a changed negative displacement and a read in place of a
-store. Pinned CompCert and Sail replay passes nine main-image calls and seven
-compiled controls. Rocq checks 78 exports with zero solver-trusted obligations
-and all 19 source controls refuse. Binding matches receipt SHA-256
-`6a818204b2e897e9a7ecccb85ccfc2e37b0c986f586a70fa2f5f030db0de700c`.
-The deployed functional result and view authority remain pending.
-[Scalar access controls](../../tools/tests/test_holdfast_packet_entry.py#_scalar_instruction_access)
-
-At HoldFast `f0089d8`, the observer checks each scalar load's register,
-extension and cleared tag, and each scalar store's value against the low
-bits of its source register. The controls refuse a missing, misdirected or
-tagged register result, incorrect extension and a wrong store value
-overwritten before return. Pinned CompCert and Sail replay checks nine calls
-in the passing image and seven compiled controls. Rocq checks 78 exports
-with zero solver-trusted obligations and all 19 source controls refuse.
-Binding matches receipt SHA-256
-`d5aabea663dcd6997524afa7a6dc89e960fe9db207e698e45fba149bb8f7ebd3`.
-The deployed functional result and view authority remain pending.
-[Scalar value controls](../../tools/tests/test_holdfast_packet_entry.py#_scalar_instruction_access)
-
-The independent packet classifier now checks three additional source-level
-destination laws against the opaque validator. After a protocol rejection,
-the eight-byte work area is zeroed. On success, the destination contains the
-copied four-byte header, the in-bounds payload and zero padding through the
-end of the work area. Every exit preserves suffix bytes at indices in bounds
-before and after the call. Rocq compiles the consumer against the regenerated
-validator. The qualification receipt includes all six classifier theorem
-names and binds their statements and audit records. The three deployed claims
-and exact-image admission remain pending.
-[Classifier consumer](../../tools/rocq/packet_source_correspondence.v) ·
-[Qualification and receipt binding](../language/first-release.md#qualification-and-receipt-binding)
+These are [development observations](../language/first-release.md#first-slice-qualification).
+The [deployed claims](compiler-route-contract.md#evidence-for-each-deployed-claim)
+require descriptor validity before the first metadata read, the result and
+destination on every exit and authority over the returned view.
 
 <a id="q25bb-run-the-independent-package-and-developer-value-trial"></a>
 
 #### Q25bb · Run the independent package and developer-value trial
 
-FreeHold's [`1c6dced` replay](https://github.com/symbiogenesis/FreeHold/blob/bee6b457e0cf9126948124eab4bbc9575acecae6/docs/implementation/retained-evidence/holdfast-q25bb-pin-1c6dced-20261215/manifest.json)
-matched all 16 development ELFs, normalized Sail traces and five exits
-against `a7980fc`. The same caller object ran at both provider layouts.
-All seven footprint faults were detected.
+FreeHold's [`f6581d8` replay](https://github.com/symbiogenesis/FreeHold/blob/6f983566c9f758dc8381e6a4b82d3e6cb70faa68/docs/implementation/retained-evidence/holdfast-q25bb-pin-f6581d8-20261215/manifest.json)
+reproduced all nine preparation outputs from the
+[frozen baseline](../../PLAN.md#q25bb) at `498127d6`. All 16 development
+ELFs, normalized Sail traces and five native-to-target exits matched
+`1c6dced`. Both placements matched the
+[standalone service](https://github.com/symbiogenesis/FreeHold/blob/1c0709acb5988cc393fb50d0af6eb6ece31fa2bf/docs/implementation/retained-evidence/m71d-qualified-copy-20261204/manifest.json)
+on 5,436 executable bytes and eight public ABI offsets.
 
-FreeHold's [`a7980fc` replay](https://github.com/symbiogenesis/FreeHold/blob/cbce08fb42a1f960592bba0ed5d3fef62a012e4f/docs/implementation/retained-evidence/holdfast-q25bb-pin-a7980fc-20261214/manifest.json)
-reproduced nine frozen preparation outputs. The 16 development ELFs,
-normalized Sail traces and five native-to-target exits matched `0e19e94`.
-Both placements matched on 5,436 executable bytes and eight public offsets.
-The compiler replay rejected all seven adapter footprint controls.
-
-At `d52b107`, FreeHold reproduced the frozen copy-service sources, all 16
-development images and the five native-to-target exits. The 16 retained files
-match the sizes and digests in the consumer manifest. Both fixed placements
-agree on executable bytes and public ABI offsets. The authenticated installed
-configuration and its timing and storage envelopes remain due.
-[Copy-service replay manifest](https://github.com/symbiogenesis/FreeHold/blob/d73b497dba16e2c5eb57eb8d98d8188b863a9832/docs/implementation/retained-evidence/holdfast-q25bb-pin-d52b107-20261206/manifest.json)
-
-The copy-service development replay at `df9f38d` checks one compiler digest
-before and after each caller and footprint compilation and refuses a changed
-compiler identity. It records the pending Q43-ii hosted reuse verdict and Q2c
-exact-image admission foundation alongside M7.1. Both focused host cases and
-all ten required-native WSL cases passed. No installed image or target envelope
-is accepted by these checks.
-[Copy-service controls](../../tools/tests/test_holdfast_copy_service_trial.py)
-
-At HoldFast `6e00873`, FreeHold reproduces the nine frozen `498127d6`
-preparation outputs and passes strict C17 syntax. The 16 development ELFs,
-normalized traces and five native-to-target exits match `483efb3`. Both
-placements agree on 5,436 service RX bytes and eight public ABI offsets.
-All 15 copy-service laws and 111 package claims replay with zero assumptions;
-the same caller object replays at both layouts, regenerated locks match, and
-the old lock refuses the reordered provider. The revised CompCert 3.17
-adapter passes all seven footprint controls. The adapted C and assembly have
-changed with extent-disjointness lowering, but frozen service and caller
-observations match. Authenticated installed wiring, qualified target cycles,
-installed storage peaks and exact-image admission remain due.
-[Copy-service replay manifest](https://github.com/symbiogenesis/FreeHold/blob/60dfaa9608414d668ba00b105cfa1702e1c4a267/docs/implementation/retained-evidence/holdfast-q25bb-pin-6e00873-20261205/manifest.json)
-
-At HoldFast `483efb3` on 2026-12-05, FreeHold reproduced all nine frozen
-`498127d6` preparation outputs and passed strict C17 syntax. All 16 development
-ELFs, normalized Sail traces and five native-to-target exits match `3476540`.
-The two fixed placements match 5,436 service RX bytes and eight public ABI
-offsets. The local trial replayed 15 copy-service laws and 111 package claims
-with zero assumptions, and the same AArch64 caller object replayed against
-both layouts. Regenerated locks match their receipts and the old lock refuses
-the reordered provider. The revised adapter replay passes CompCert 3.17 and
-detects all seven footprint fault controls. The authenticated installed
-image, wiring, qualified target cycles, installed per-class storage peaks and
-exact-image admission remain due before the independent trial.
-[Retained copy-service manifest](https://github.com/symbiogenesis/FreeHold/blob/2784a233c06456b1d2f4c64c4ef4858648b84026/docs/implementation/retained-evidence/holdfast-q25bb-pin-483efb3-20261205/manifest.json) ·
-[Consumer baseline and acceptance](https://github.com/symbiogenesis/FreeHold/blob/2784a233c06456b1d2f4c64c4ef4858648b84026/PLAN.md#sequencing)
+The [`1c6dced` trial](https://github.com/symbiogenesis/FreeHold/blob/bee6b457e0cf9126948124eab4bbc9575acecae6/docs/implementation/retained-evidence/holdfast-q25bb-pin-1c6dced-20261215/manifest.json)
+used the same caller object at both provider layouts and detected all
+seven footprint faults.
 
 For every valid ring and metadata buffer representing its queue, the
 [authored request-ID scan](../../examples/copy_service.hf) returns true
@@ -3233,310 +1897,37 @@ control that must fail at the declared source diagnostic. The runner supports
 named selection and lists the evidence scope of each completed case.
 [Package case controls](../../tools/tests/test_holdfast_package_cases.py)
 
-The local FreeHold commit `28bfe21d11f88a7a08176bcaceffe4fdd9905c23`
-retains the copy-service preparation record in
-`docs/implementation/retained-evidence/holdfast-q25bb-source-20261124`.
-On 2026-11-25, an independent read matched the manifest's SHA-256
-`8287dfec28ae18e23c1d8be75ca1e652b77cfe1739b43f0908a0d1b10bb9ff43`.
-The source record's length and digest match the manifest, and all 74 recorded
-input hashes match Git blobs at `498127d6be3d1a70581ba4a9cc025c2d923e66f7`.
-The record names the prepared translation unit and two assembly adapters.
 The independent native [copy-service caller](../../tools/tests/fixtures/q25bb-copy-client.c)
 exercises FIFO order across wire wrap, the staged source snapshot, untouched
 suffix, resource exhaustion and refusal-frame preservation. It supplies the
 disjoint geometry and one-byte-overlap sibling for the later importing caller
-check. The C replay calls the service on legal inputs. The strict C17 native
-replay against the pinned Git blobs and hash-checked config header passes.
-Four compiled controls refuse attempts to tighten the exact payload boundary,
-change the staged prefix, touch the suffix and change refusal output.
-The freestanding target-declaration syntax check passes. [Replay command](../../tools/README.md#copy-service-trial-replay)
+check. The frozen caller passes at `-O0` and `-O2`. Four compiled controls
+detect a tightened payload boundary, a changed staged prefix, a touched
+suffix and a changed refusal output. The baseline's ABI declarations pass
+strict C17 syntax checking.
 
-FreeHold local revision `e87be646` independently checks both archived
-development ELF replicas against all 7,191 retired instruction words and the
-passing HTIF write. The resource and timing envelope remains pending for the
-installed image. The trial also needs the qualified producer, installation and
-admission, and qualified HoldFast library and lowering inputs.
-[Trial prerequisites](../../PLAN.md#q25bb)
+The [qualifier](../../tools/toolchain/copy_service_trial.py) checks one
+compiler digest before and after each caller and footprint compilation.
+The serialized adapter checks `CanSubmit` before reading the caller buffer.
+It stages exactly the accepted length and copies exactly the returned length
+after `Take`. The footprint control checks unchanged scratch storage on
+refusal and preserved suffixes after success. The
+[package controls](../../tools/tests/test_holdfast_copy_service_trial.py)
+cover a preserving refactor, stale lock, weakened law, tightened limit
+and attribution of a transitive premise.
 
-The local check of the FreeHold copy-service replay at HoldFast `d96368a`
-matches all seven manifest entries. The producer reports reproducing nine
-prepared outputs, the standalone purecap ELF, the normalized target traces,
-15 negative controls and five native-to-target outcomes at the frozen source
-revision. The installed image, qualified producer and baseline admission
-remain pending. [Copy-service replay manifest](https://github.com/symbiogenesis/FreeHold/blob/e03f4a58b6f2efd7dc4fc41cdbbea17fe3601420/docs/implementation/retained-evidence/holdfast-q25bb-pin-d96368a-20261129/manifest.json)
+At two load addresses, the [fixed-package observer](https://github.com/symbiogenesis/FreeHold/blob/8ed6a0d2174d09104b1244b85c61c63073ab3036/docs/implementation/retained-evidence/m71a-retained-copy-fixed-replay-20261129/manifest.json)
+checked the same service bytes. Omitting the service returned HTIF 0 but
+failed the observation check. In the [bounded handoff](https://github.com/symbiogenesis/FreeHold/blob/ea77e8e609274cae5fa6bb8e45644ad9d5e115a9/docs/implementation/retained-evidence/m71a-copy-activation-20261129/manifest.json),
+a retained bootstrap store root stopped execution before entry. A read-only
+destination trapped at the service store.
 
-The local read of FreeHold `8ed6a0d2174d09104b1244b85c61c63073ab3036` matches
-both fixed-package replay files and the referenced assembly receipt. The two
-development images have different load addresses and image digests. Their
-records name the same service artifact and executable bytes. The four capture
-and replay records agree on 6,873 service retirements, 18 public entries and
-one internal initialization transfer per run. The omitted-service control
-returns HTIF 0 and the observer refuses to refresh its expectations. The
-changed service byte fails the retained-byte check. These are retained producer
-observations for a development caller with reset authority. The trial still
-needs its own installed caller and admitted baseline.
-[Fixed-package replay manifest](https://github.com/symbiogenesis/FreeHold/blob/8ed6a0d2174d09104b1244b85c61c63073ab3036/docs/implementation/retained-evidence/m71a-retained-copy-fixed-replay-20261129/manifest.json)
-
-The local read of FreeHold `ea77e8e609274cae5fa6bb8e45644ad9d5e115a9` matches
-the bounded handoff manifest, both listed files and the prior replay driver.
-The report records the same retained service bytes at two placements. Each
-development image returns HTIF 0 after initialization, submit and take, with
-6,753 service retirements and 447 writes inside the granted extents. A retained
-bootstrap store root stops before service entry. A read-only destination traps
-at the service's byte store. Both refusal runs leave expectations unset.
-The trial still needs a qualified producer, authenticated installed wiring,
-target envelopes and admission for the exact baseline image.
-[Bounded handoff manifest](https://github.com/symbiogenesis/FreeHold/blob/ea77e8e609274cae5fa6bb8e45644ad9d5e115a9/docs/implementation/retained-evidence/m71a-copy-activation-20261129/manifest.json)
-
-The local check of the FreeHold replay at HoldFast `9cdf5ce` matches all
-nine manifest files. Its retained comparison matches the 5,436 executable
-bytes and all eight public ABI offsets in the fixed-package and bounded
-activation development images at both placements. The installed baseline
-still needs a qualified producer, authenticated wiring, measured envelopes
-and exact-image admission.
-[Copy-service replay manifest](https://github.com/symbiogenesis/FreeHold/blob/25814462693aa198d02c294f646f5afc4b07f980/docs/implementation/retained-evidence/holdfast-q25bb-pin-9cdf5ce-20261129/manifest.json)
-
-At HoldFast `6e26b92`, the local Git-object check matches 13 replay files,
-the HoldFast toolchain tree and four caller and driver inputs. The source
-record matches 59 blobs from the frozen FreeHold revision `498127d6`
-and 15 tool and configuration blobs from its replay revision `9011d96d`.
-Nine preparation output digests match the prior replay. The producer
-records strict C17 syntax success, 15 target controls and five matching
-native-to-target exit comparisons. Both development placements preserve
-5,436 service code bytes and eight ABI offsets, and the activation record
-reports 6,753 retired service instructions per run. The resource record binds
-the HoldFast thresholds. Authenticated installed wiring, qualified per-case
-cycles, installed per-class storage peaks and exact-image admission remain open.
-[Copy-service replay manifest](https://github.com/symbiogenesis/FreeHold/blob/9e705bed69c1e1e26802c9161503c494e86e4c62/docs/implementation/retained-evidence/holdfast-q25bb-pin-6e26b92-20261130/manifest.json)
-
-At HoldFast `5c8482e`, the local Git-object check matches all 15 replay
-files, the HoldFast toolchain tree and four caller and driver inputs.
-The source record matches 57 blobs from the frozen FreeHold revision
-`498127d6` and 17 from the replay revision `13284ece`. All nine preparation
-output digests match the previous pin. The retained development layout and
-activation records bind both placements, 5,436 service code bytes and all
-eight public ABI offsets. FreeHold reports five matching native-to-target
-exit comparisons, 15 target controls, 6,873 retired service words for each
-fresh fixed-layout replay and 6,753 for each archived activation. The resource
-record leaves authenticated installed wiring, qualified per-case cycles,
-installed per-class storage peaks and exact-image admission pending.
-[Copy-service replay manifest](https://github.com/symbiogenesis/FreeHold/blob/c71be70e376e0a1998d24c82c3e35f58d5defda4/docs/implementation/retained-evidence/holdfast-q25bb-pin-5c8482e-20261130/manifest.json)
-
-At HoldFast `74753bf`, the Git-object check matches 16 replay files, the
-HoldFast toolchain tree, five HoldFast inputs and 75 FreeHold source and
-preparation inputs. Nine prepared outputs match the prior pin. Both retained
-placements record 5,436 service RX bytes and eight ABI offsets. The five
-native-to-target comparisons, 15 compiled controls and archived activation
-footprints match. Two additional records bind static RX reservations and
-composed static storage by memory class to the exact images and model
-configuration. The trial still needs an authenticated installed entry,
-qualified target cycles, installed per-class peaks and admission.
-[Copy-service replay manifest](https://github.com/symbiogenesis/FreeHold/blob/461e3a64528154bd8cdf65f7045fa723c0419f74/docs/implementation/retained-evidence/holdfast-q25bb-pin-74753bf-20261130/manifest.json) ·
-[Configured placements](https://github.com/symbiogenesis/FreeHold/blob/93ba4d284b2af7e4543a91d997d41b0bcc5ce12e/docs/implementation/retained-evidence/q25bb-configured-fixed-placements-20261130/manifest.json) ·
-[Composed static storage](https://github.com/symbiogenesis/FreeHold/blob/93ba4d284b2af7e4543a91d997d41b0bcc5ce12e/docs/implementation/retained-evidence/q25bb-composed-static-storage-20261130/manifest.json)
-
-At HoldFast `b08f920`, the local check of FreeHold commit `6cda0dd9` matches all
-11 manifest files (`ddf70124...`), both committed HoldFast client source blobs,
-nine frozen `498127d6` preparation outputs, strict C17 syntax, 16 matching
-baseline/control ELFs and normalized traces, five matching native-to-target
-exit comparisons, and 5,436 service RX bytes and eight ABI offsets matching the
-prior fixed placements and archived activation footprints. Authenticated
-installed wiring, qualified target cycles, installed per-class storage peaks,
-and exact-image admission remain pending.
-[Copy-service replay manifest](https://github.com/symbiogenesis/FreeHold/blob/6cda0dd923c8d1790f3fac9f840765d5b84c089a/docs/implementation/retained-evidence/holdfast-q25bb-pin-b08f920-20261201/manifest.json)
-
-At HoldFast `4784128`, the Git-object check matches all 11 copy-service
-manifest files, the six caller and tool inputs, and the HoldFast toolchain
-tree. The retained development comparison matches nine prepared outputs,
-16 ELFs and normalized traces, five native-to-target exits, and the service
-extent and eight public ABI offsets from the prior fixed placements. A fresh
-native replay of `498127d6` with the pinned header passes the baseline and
-refuses four changed implementations at the payload, prefix, suffix and
-refusal checks. Authenticated installed wiring, target costs and exact-image
-admission remain pending.
-[Copy-service replay manifest](https://github.com/symbiogenesis/FreeHold/blob/511c9e4f7362a0004bc9740897241f2ffedffebb/docs/implementation/retained-evidence/holdfast-q25bb-pin-4784128-20261202/manifest.json)
-
-At HoldFast `0a63268`, all 13 copy-service manifest files, the six named
-HoldFast input digests and the toolchain tree match. The FreeHold bundle
-validator passes. The retained comparison matches nine prepared outputs,
-16 development ELFs and their normalized traces, and five native-to-target
-exits. Authenticated installed wiring, qualified resource envelopes and
-exact-image admission remain pending.
-[Copy-service replay manifest](https://github.com/symbiogenesis/FreeHold/blob/b0d5a2ca44f49b19dcea0b5364ab3fd09352ff37/docs/implementation/retained-evidence/holdfast-q25bb-pin-0a63268-20261202/manifest.json)
-
-At `e44420e`, all 14 copy-service manifest members, six HoldFast caller and
-tool digests, the toolchain tree, the accounting thresholds and 75 FreeHold
-preparation inputs match their pinned records. The consumer's bundle validator
-accepts this revision and refuses `db9179c` for the same bundle. The retained
-comparison matches nine prepared outputs, 16 development ELFs and normalized
-traces, and five native-to-target exits. It records 12 copy-service laws and
-111 package claims with zero assumptions. Installed wiring, qualified cycles,
-installed per-class storage peaks and admission of the exact image remain due.
-[FreeHold copy-service replay](https://github.com/symbiogenesis/FreeHold/blob/ca48fa42c774233459331a98708e39dc5e61bdb1/docs/implementation/retained-evidence/holdfast-q25bb-pin-e44420e-20261202/manifest.json)
-
-At `c078c2c`, all 14 copy-service manifest members, six HoldFast caller and
-tool inputs, the toolchain tree and the accounting thresholds match their
-pinned records. The consumer's validator accepts the bundle and passes 15
-refusal controls. The retained comparison reproduces the nine prepared
-`498127d6` outputs and matches `e44420e` on 16 development ELFs and normalized
-traces, five native-to-target exits, 5,436 service RX bytes and eight ABI offsets
-across both fixed placements. It records 12 copy-service laws and 111 package
-claims with zero assumptions, plus four passing native fault controls. The
-trial still needs the qualified compiler, authenticated installed baseline,
-qualified per-case cycles, installed per-class storage peaks and exact-image
-admission.
-[FreeHold copy-service replay](https://github.com/symbiogenesis/FreeHold/blob/7570acae3a832c38c26fc7a433f765f5107b0af2/docs/implementation/retained-evidence/holdfast-q25bb-pin-c078c2c-20261202/manifest.json) ·
-[Trial acceptance](workflow-contract.md#first-release-qualification-and-adoption)
-
-At `f64137a` the local receipt check matched all 16 copy-service manifest
-members, six pinned HoldFast caller and tool inputs, and the toolchain tree.
-The retained replay reproduces nine `498127d6` preparation outputs, 16
-development ELFs and normalized traces, five native-to-target exits, and
-5,436 service RX bytes and eight public ABI offsets at both fixed placements.
-The revised adapter footprint check catches all five fault controls. The
-authenticated installed baseline and capability wiring, qualified producer
-and per-case cycles, installed per-class storage peaks and exact-image admission
-remain due before adaptation.
-[FreeHold copy-service replay](https://github.com/symbiogenesis/FreeHold/blob/1118513eb489aa68ac3338191c6891f257fc6438/docs/implementation/retained-evidence/holdfast-q25bb-pin-f64137a-20261204/manifest.json) ·
-[Trial acceptance](workflow-contract.md#first-release-qualification-and-adoption)
-
-At `fed50ab`, the local receipt check matched all 16 copy-service manifest
-members, the six caller and tool input digests at both pins, and the current
-toolchain tree. The replay reproduces nine frozen `498127d6` preparation
-outputs, passes strict C17 syntax checking, and matches `f64137a` on all 16
-ELFs and normalized traces and five native-to-target exits. Both fixed
-placements retain 5,436 service RX bytes and the same eight public ABI
-offsets. The replay checks 12 copy-service laws and 111 package claims with
-zero assumptions. The same native caller object runs against both provider
-layouts, and the original lock refuses the reordered provider. The adapter
-footprint replay catches all five fault controls. The qualified producer,
-authenticated installed wiring, qualified per-case cycles, installed
-per-class storage peaks and exact-image admission remain due before
-adaptation.
-[FreeHold copy-service replay](https://github.com/symbiogenesis/FreeHold/blob/1aa313415a7099770bbec35b6acf9220076fbe82/docs/implementation/retained-evidence/holdfast-q25bb-pin-fed50ab-20261204/manifest.json) ·
-[Trial acceptance](workflow-contract.md#first-release-qualification-and-adoption)
-
-At `6b58087`, all 16 copy-service manifest members match their pinned digests.
-The replay reproduces the nine frozen `498127d6` preparation outputs, passes
-strict C17 syntax checks and matches `fed50ab` on 16 ELFs and normalized Sail
-traces and five native-to-target exits. Both fixed placements retain 5,436
-service RX bytes and eight public ABI offsets. The replay checks 12
-copy-service laws and 111 package claims with zero assumptions. The same
-AArch64 caller object runs against both provider layouts. Independently
-regenerated locks match the receipts, the original lock refuses the reordered
-provider, and the CompCert 3.17 footprint replay catches all five controls.
-The qualified producer, authenticated installed baseline and wiring, qualified
-per-case cycles, installed per-class storage peaks and exact-image admission
-remain due before adaptation.
-[FreeHold copy-service replay](https://github.com/symbiogenesis/FreeHold/blob/fdec3157410774b2ccdcf43a4da6e185041a2484/docs/implementation/retained-evidence/holdfast-q25bb-pin-6b58087-20261204/manifest.json) ·
-[Trial acceptance](workflow-contract.md#first-release-qualification-and-adoption)
-
-The independent `ab68020` replay reproduces all nine frozen `498127d6`
-preparation outputs and passes strict C17 syntax checks. All 16 development
-ELFs, normalized Sail traces and five native-to-target exits match `6b58087`.
-Both fixed placements retain 5,436 service RX bytes and eight public ABI
-offsets. The replay checks 12 copy-service laws and 111 package claims with
-zero assumptions. The retained caller runs against both provider layouts,
-and the qualified-compiler footprint replay catches all five fault controls.
-Authenticated install wiring, qualified per-case cycles, installed per-class
-storage peaks and exact-image admission remain due before adaptation.
-[FreeHold copy-service replay](https://github.com/symbiogenesis/FreeHold/blob/db4b33f35897da1c464161901038cfa9c91504fd/docs/implementation/retained-evidence/holdfast-q25bb-pin-ab68020-20261204/manifest.json) ·
-[Trial acceptance](workflow-contract.md#first-release-qualification-and-adoption)
-
-At `9e354ed`, the local audit matched all 16 copy-service manifest members
-and the six unchanged client inputs at both pinned HoldFast revisions. The
-retained replay reproduces the nine frozen `498127d6` preparation outputs
-and passes strict C17 syntax. All 16 development ELFs, normalized Sail traces
-and five native-to-target exits match `ab68020`. Both fixed placements
-retain 5,436 service RX bytes and eight public ABI offsets. The replay checks
-12 copy-service laws and 111 locked-package claims with zero assumptions and
-retains the caller replay at both provider layouts. The old lock refuses the
-reordered provider. Authenticated installed wiring, qualified per-case cycles,
-installed per-class storage peaks and exact-image admission remain due.
-[FreeHold copy-service replay](https://github.com/symbiogenesis/FreeHold/blob/1c0709acb5988cc393fb50d0af6eb6ece31fa2bf/docs/implementation/retained-evidence/holdfast-q25bb-pin-9e354ed-20261204/manifest.json) ·
-[Trial acceptance](workflow-contract.md#first-release-qualification-and-adoption)
-
-At `4ded1d7`, the local audit matched the 16 retained copy-service members
-and the six client inputs at both HoldFast pins. The independent replay
-reproduces all nine frozen `498127d6` preparation outputs. All 16
-development ELFs and normalized Sail traces and all five native-to-target
-exits match `9e354ed`. The replay checks 12 copy-service laws and 111 package
-claims with zero assumptions and runs the same native caller at both provider
-layouts.
-[FreeHold copy-service replay](https://github.com/symbiogenesis/FreeHold/blob/9c30a2ece6f7059cb644a480f4b1e72726713376/docs/implementation/retained-evidence/holdfast-q25bb-pin-4ded1d7-20261204/manifest.json)
-
-The separately qualified M7.1d-i standalone copy-service product binds the
-same prepared source bytes and the Q39 compiler. Its 5,436 RX bytes and all
-eight public ABI offsets match the replay at both fixed placements. Hosted
-Q39 qualification, M7.1d-ii authenticated installation and capability wiring,
-qualified per-case cycles, installed per-class storage peaks and exact-image
-admission remain due before adaptation.
-[Qualified standalone copy service](https://github.com/symbiogenesis/FreeHold/blob/1c0709acb5988cc393fb50d0af6eb6ece31fa2bf/docs/implementation/retained-evidence/m71d-qualified-copy-20261204/manifest.json) ·
-[Trial acceptance](workflow-contract.md#first-release-qualification-and-adoption)
-
-At `e7a3387`, the local audit matched all 16 copy-service manifest members
-and the six client inputs at both pinned HoldFast revisions. The independent
-replay reproduces the nine frozen preparation outputs and matches `4ded1d7`
-on all 16 development ELFs and normalized Sail traces and all five
-native-to-target exits. Both fixed placements retain 5,436 service RX bytes
-and eight public ABI offsets. The purecap adapter footprint replay catches
-all five compiled fault controls. Authenticated installed wiring, qualified
-per-case cycles, installed per-class storage peaks and exact-image admission
-remain due.
-[FreeHold copy-service replay](https://github.com/symbiogenesis/FreeHold/blob/3c83532f938b70cf1d3810307994b6254d0ec009/docs/implementation/retained-evidence/holdfast-q25bb-pin-e7a3387-20261204/manifest.json)
-
-At `94a5d88`, all 16 copy-service manifest members match their retained
-digests. The independent replay reproduces the nine frozen preparation
-outputs and matches all 16 development ELFs and normalized Sail traces and
-all five native-to-target exits from `e7a3387`. The two fixed placements
-retain 5,436 service RX bytes and eight public ABI offsets. The replay
-checks 12 copy-service laws and 111 package claims with zero assumptions,
-reuses the same AArch64 caller object at both provider layouts and refuses
-the old lock at the reordered provider. The purecap adapter replay catches
-all five compiled footprint faults. Authenticated installed wiring,
-qualified per-case cycles, installed per-class storage peaks and exact-image
-admission remain due.
-[FreeHold copy-service replay](https://github.com/symbiogenesis/FreeHold/blob/a2a948f6e190fcec7518f7265ec98b7a50fb325f/docs/implementation/retained-evidence/holdfast-q25bb-pin-94a5d88-20261204/manifest.json)
-
-The frozen native baseline at `498127d6` also replays locally with the bound
-prepared header and GCC 15.2. The target ABI declarations pass strict C17
-syntax checking. The caller accepts the baseline and refuses the four changed
-implementations at the expected payload, prefix, suffix and refusal checks.
-[Replay command](../../tools/README.md#copy-service-trial-replay)
-
-On 2026-12-01, `examples/copy_service.hf`, `tools/rocq/copy_service_laws.v`
-(`CopyServiceLaws`, 12 zero-axiom theorems under Rocq 9.3.0 and `rocqchk`),
-and `tools/toolchain/copy_service_trial.py` (`holdfast-parser qualify-copy-service`)
-landed local qualification for the HoldFast copy-service core: `examples/copy_service.hf`
-elaborates with zero solver axioms and lowers via `sync_lowering.py` to
-freestanding C11 using out-pointer and `const`-pointer conventions; the untouched
-frozen [copy-service caller](../../tools/tests/fixtures/q25bb-copy-client.c)
-executes cleanly at `-O0` and `-O2` and compiles with FreeHold CompCert 3.17
-(`-Wp,-ffreestanding`, `17,534` assembly lines, no `-fstruct-passing`); all 4
-fault-injection controls (`wrong_payload_boundary`, `mutated_staged_prefix`,
-`corrupted_untouched_suffix`, `mutated_refusal_output`) are caught; and the
-locked package-evolution protocol verifies preserving refactor replay, stale
-lock refusal, weakened-law refusal, tightened-limit boundary exclusion, and
-transitive premise injection attribution. External FreeHold `Q35*`, `Q39`,
-`M7.1`, and [Q25am](../../PLAN.md#q25am)–[Q25aq](../../PLAN.md#q25aq) remain open.
-[Copy-service trial controls](../../tools/tests/test_holdfast_copy_service_trial.py) ·
-[FreeHold readiness CLI controls](../../tools/tests/test_holdfast_freehold_readiness_cli.py)
-
-The serialized HoldFast trial adapter checks `CanSubmit` before reading the
-caller buffer. It stages exactly the accepted length and copies exactly the
-returned length to the caller after `Take`. The footprint control checks
-unchanged scratch storage on refusal and preserved suffixes after success.
-`tools/toolchain/copy_service_trial.py` (`qualify-copy-service --ccomp`) now
-records `ccomp_sha256` and `footprint_assembly_sha256` (`8,670` CompCert 3.17
-assembly lines) alongside `revised_adapter_target_replay`, verifies all four
-success/refusal footprint invariants and five fault controls across `-O0`/`-O2`
-and freestanding CompCert 3.17, and keeps external `Q35*`, `Q39`, `M7.1`, and
-[Q25am](../../PLAN.md#q25am)–[Q25aq](../../PLAN.md#q25aq) open. A Q39-backed
-WSL replay against `qual-v2-1` `ccomp` (`72f7895dafb...`) passes across the
-frozen client (`19,844` lines, `9c0d87e6...`), revised adapter, footprint
-oracle (`8,670` lines, `6bd227c0...`), and all fault controls.
-[Adapter controls](../../tools/tests/test_holdfast_copy_service_trial.py) ·
-[Frozen observations](workflow-contract.md#s-held-out-staging-client)
+The [placement](https://github.com/symbiogenesis/FreeHold/blob/93ba4d284b2af7e4543a91d997d41b0bcc5ce12e/docs/implementation/retained-evidence/q25bb-configured-fixed-placements-20261130/manifest.json)
+and [static storage](https://github.com/symbiogenesis/FreeHold/blob/93ba4d284b2af7e4543a91d997d41b0bcc5ce12e/docs/implementation/retained-evidence/q25bb-composed-static-storage-20261130/manifest.json)
+records bind development images. [Trial acceptance](workflow-contract.md#first-release-qualification-and-adoption)
+still requires the qualified compiler, authenticated installed configuration
+and capability wiring, qualified per-case cycles, installed storage peaks
+by class and admission of the exact image.
 
 <a id="q25ch-publish-qualified-compiler-inspection-services"></a>
 
@@ -3575,9 +1966,8 @@ freshness and Unicode/CRLF coordinates.
 Four [syntax consumers](../../tools/tests/test_holdfast_inspection_syntax.py)
 independently check a complete authored tree with constant qualifiers, typed
 locals, branch nesting, named arguments and parentheses. Malformed, omitted and
-escaping worker nodes, stale schema versions and foreign handles refuse. All
-25 inspection cases and both-platform typechecking pass. Independent review
-identified and corrected coordinated omitted semantic inventories and an
+escaping worker nodes, stale schema versions and foreign handles refuse.
+Independent review identified and corrected omitted semantic inventories and an
 in-bounds expanded module span. Source-tree identifier coverage cross-checks
 every declaration, callee, value and argument-label occurrence without
 duplicating resolution; trailing trivia cannot enter a forged root span.
@@ -3598,8 +1988,7 @@ labels retain caller environments and callee parameter identities. Bounded
 report truncation explicitly. Three
 [scope consumer cases](../../tools/tests/test_holdfast_inspection_scopes.py) check
 nine independently expected environments, shadowing, sibling identities,
-availability, named labels and malformed/omitted worker facts. Combined local
-gate and behavioral validation cover integration.
+availability, named labels and malformed or missing worker facts.
 Q25ds records acceptance of the independent offline reader. Q25ch remains open
 for imports, wider typed trees, generated/proof and lowering views and their
 qualified producers; the parent carries no duplicate completion hours.
@@ -3666,7 +2055,6 @@ optional choices yield no value suggestions and retain incomplete status. Seven
 cover independently expected edits, static compatibility, cache invalidation,
 bounds, Unicode/CRLF and unsaved stdio updates. Both pinned clients recover the
 expected static-compatible value edit with retained source/cursor/wire joins.
-Combined local gate and behavioral validation cover integration.
 
 Q25dv records successful versioned renames in two independent editors. Q25ci
 remains open for wider qualified producers, general incomplete-source support and the remaining
@@ -3721,7 +2109,7 @@ The source/producer-bound report retains raw timings and independently recompute
 summaries; `holdfast trace-benchmark-validate` rejects stale or malformed reports.
 Five [benchmark cases](../../tools/tests/test_holdfast_trace_benchmark.py) cover
 independent timing arithmetic, bounds, clock faults, changed outputs, cancellation
-and atomic publication. A local seven-pair benchmark and its validator pass.
+and atomic publication.
 The offline `holdfast trace-qualify-viewer` command checks exact-pinned Perfetto v58.2
 executable and revision identities before an independent import. Seven stale,
 malformed and incomplete trace controls refuse before handoff. The actual reader
@@ -3730,25 +2118,18 @@ byte counters from a deterministic fixture. Bound reports retain the fixture,
 SQL, raw and parsed reader observations, version/diagnostic transcripts and harness
 identity. Seven [importer cases](../../tools/tests/test_holdfast_trace_viewer.py) cover
 wrong observations, disabled controls, unknown readers, timeout/output bounds,
-alias/cancellation and late changes. Actual Windows AMD64 under ARM64 emulation
-and Linux ARM64 reader qualifications pass, along with all 26 trace cases and
-both-platform typechecking. The [license record](../../THIRD-PARTY.md) records
-the selected reader's own terms; the optional command downloads nothing.
-Combined local gate and behavioral validation cover integration.
+aliasing, cancellation and late changes. Reader qualification passed on
+Windows AMD64 under ARM64 emulation and Linux ARM64.
+[Reader terms](../../THIRD-PARTY.md)
+
 Q25dq records parser attribution and retained-reader validation. Q25dw covers
 browser rendering. [Q25dx](#q25dx-complete-runtime-and-broader-compiler-trace-qualification)
 covers runtime identities, packet phases, proof workers and the workload-specific
 overhead budget. The parent carries no duplicate hours.
 
-The mathematical trace reports definition unfolding counts by source
-declaration. The dependent benchmark accepted and kernel-replayed eight
-of twelve size 8, 16, 32 and 64 workloads with no assumptions. Shared-let
-cases at size 16 and above hit the work limit, and the size-64 telescope
-hit the supported arity bound. At size 8 the shared term had 2,050 expanded
-nodes and 24 objects. The opt-in lazy comparator decided all eight closed
-pure probes. The benchmark retains each refusal and reports compilation and
-kernel replay separately.
-[Elaboration trace and benchmark controls](../../tools/tests/test_holdfast_elaboration_trace.py)
+The [mathematical trace](../../tools/tests/test_holdfast_elaboration_trace.py)
+binds the source digest and reports definition unfolding counts by source
+declaration.
 
 <a id="q25do-qualify-compiler-backed-completion-at-checked-literals"></a>
 
@@ -3769,10 +2150,8 @@ Six [literal-completion cases](../../tools/tests/test_holdfast_lsp_literal_compl
 pass for independent expected edits and scopes, static restrictions, legacy and
 empty facts, malformed identities/type/token sites, combined budgets and cache
 invalidation. A real stdio session recovers the exact expected edit before and
-after an unsaved supplementary-comment/CRLF update. Independent implementation
-review found no blocking issue. Both-platform typechecking, Ruff, Markdown and
-the existing editor regression controls pass; combined local gate and behavioral
-validation cover integration. Q25du records bounded single-expression recovery;
+after an unsaved supplementary-comment/CRLF update.
+Q25du records bounded single-expression recovery and
 general unfinished source and wider producers remain in Q25dv within Q25dp.
 
 <a id="q25dq-qualify-parser-trace-attribution-and-retained-viewer-receipts"></a>
@@ -3792,9 +2171,8 @@ recover exact durations, nesting and worker identities on Windows and Linux ARM6
 checks exact reader and current harness identities, fixture/query digests, raw
 and parsed independent observations, version/diagnostic transcripts and refusal
 controls. Malformed, rehashed, stale and altered observations cannot pass by
-retaining a successful status alone. All 26 trace controls and both-platform
-typechecking pass, including actual independent reader import and offline
-receipt rechecks. Combined local gate and behavioral validation cover integration.
+retaining a successful status alone. The controls cover independent reader
+import and offline receipt verification.
 Q25dw records browser rendering and Q25dx records the runtime, worker and overhead qualification.
 
 <a id="q25cl-export-qualified-batch-diagnostics-as-sarif"></a>
@@ -3818,9 +2196,8 @@ locations, severities and exact canonical-format bytes. A real unsupported input
 retains incomplete execution. Nine stale-source/producer, location, rule,
 missing-finding, fix-range, corruption and completion controls refuse before
 handoff. Seven behavioral cases additionally cover strict JSON/depth limits,
-schema/producer freshness and output preservation at publication. Both-platform
-typechecking, Ruff and local static checks pass; combined gate and behavioral
-validation cover integration. Independent review covers incomplete-state and
+schema and producer freshness and output preservation at publication.
+Independent review covers incomplete-state and
 source/producer/configuration binding duties.
 
 The [dependency record](../../THIRD-PARTY.md) fixes consumer/schema provenance
@@ -3857,10 +2234,7 @@ Seven behavioral controls cover owner-driven regeneration, source/consumer
 alias refusal, changed runtime/source publication, package pins, Unicode HTML
 and complete tree comparison, and narrowly scoped grammar DSL support. The
 static gate additionally rejects generated asset drift and marks original C
-sources under the repository licensing policy. Focused controls, both-platform
-typechecking and the full static gate pass; independent review confirms the
-interpolation, corpus and publication boundaries. Combined local gate and
-behavioral validation cover integration. Reports bind exact input, asset,
+sources under the repository licensing policy. Reports bind exact input, asset,
 consumer and canonical-parser identities with explicit bounds and
 `semantic_acceptance: false`; no recovered editor tree admits HoldFast source.
 
@@ -3885,11 +2259,9 @@ The [offline-reader controls](../../tools/tests/test_holdfast_inspection_reader.
 cover independently expected definitions/references, typed calls and shadowing,
 serialization/CLI round trips, malformed graphs, omitted references and coordinated
 inventory omissions. Independent review identified and corrected missing-use
-absence claims before acceptance. All 30 inspection cases and the full static
-gate pass. Wider imports/generated/proof/lowering views
+absence claims before acceptance. Wider imports, generated, proof and lowering views
 and their producer prerequisites remain with Q25dt; structural validation does
 not establish source correspondence or authenticate a malicious publisher.
-Combined local gate and behavioral validation cover integration.
 
 <a id="q25du-qualify-completion-at-incomplete-pure-expression-sites"></a>
 
@@ -3915,8 +2287,6 @@ also recover the exact unfinished-identifier edit, joined to their current
 source/cursor request, wire response and original diagnostic. Changed or omitted
 wire/observation bindings refuse. General incomplete-source, workspace, proof and wider
 action support remain in Q25dv.
-Independent review found no blocking issue; combined local gate and behavioral
-validation cover integration.
 
 <a id="q25dw-qualify-offline-browser-rendering-of-compiler-traces"></a>
 
@@ -3937,11 +2307,10 @@ the deterministic independent fixture. Qualification checks six span geometries,
 nesting/colors, byte counters, source tooltips, focusability and live filtering;
 changed layout or consumer bytes refuse. The browser and its dependencies are
 locally provisioned instruments; this receipt supplies no complete browser runtime
-closure or Perfetto UI claim. All 31 trace controls and the full static gate pass;
-the [timeline controls](../../tools/tests/test_holdfast_trace_html.py) include stale,
+closure or Perfetto UI claim. The
+[timeline controls](../../tools/tests/test_holdfast_trace_html.py) include stale,
 incomplete, changed-input and atomic-publication refusals. Q25dx covers compiler
 runtime identities, broader phases, workers and overhead.
-Combined local gate and behavioral validation cover integration.
 
 <a id="q25dy-qualify-checked-boolean-comparison-lint-previews"></a>
 
@@ -3963,16 +2332,10 @@ Four [preview controls](../../tools/tests/test_holdfast_authoring_preview.py) co
 independently expected bytes and exhaustive two-variable truth tables, both
 literal sides, nesting/precedence, Unicode/CRLF, source/producer changes and
 tampered fields. CLI checks preserve modification time and refuse concurrent
-source changes without output. All 16 authoring regression cases and both-platform
-typechecking pass. Independent review added a final producer check after the last
+source changes without output. The CLI checks the producer after the last
 source read, with an injected late-change CLI refusal. Wider formatting, lints and previews retain
 Q25dz's producer and protocol requirements. Q25dv records the pure editor action. These edits supply no source/artifact
 correspondence theorem.
-
-The integrated default `python tools/run.py validate` handoff passes the full
-static gate and 612 behavioral cases for this four-increment batch. The runner
-separately reports one slow case and three unavailable-lane cases skipped; this
-is the default qualification profile, with no broader `--full` verdict.
 
 <a id="q25at-qualify-checked-synchronous-frontend-correspondence"></a>
 
@@ -4126,8 +2489,7 @@ the [four outcome definitions](../../tools/rocq/packet_outcome_syntax.v).
 On a payload of four zero bytes with checksum `0x5E`, reducing only the
 specification's limit to three produces `LengthOutOfBounds` while the
 unchanged validator accepts four bytes. The replay also checks the elaborated
-outcome equality under the entry permissions. Whole-file typing and erasure
-correspondence remain open.
+outcome equality under the entry permissions.
 [File and mutation controls](../../tools/tests/test_holdfast_packet_source_core.py)
 
 The bounded Rocq reader decodes the validator's three entry requirements
@@ -4135,76 +2497,34 @@ and the twelve requirements on its checksum and copy helpers. It recognizes
 the ten validator guarantees in order, including their pattern bindings and
 old-state references. A second theorem proves that the validator's entry
 permissions and successful framing and length checks supply both helpers'
-preconditions in the span model. General interpretation of contract clauses
-and whole-file correspondence through erasure remain open.
+preconditions in the span model.
 [Authored core](../../tools/rocq/packet_authored_core.v) ·
 [Contract source controls](../../tools/tests/test_holdfast_packet_source_core.py)
 
-At `d062f3e`, Rocq checked `binding_parses_packet_declarations` with no
-axioms. Its five source intervals cover the error union, the returned record
-and the validator and two helper signatures through their effects. The
-controls change interface roles, field order, types and source coverage.
-The 13 focused packet source-core cases passed in WSL.
-[Declaration parser and controls](../../tools/tests/test_holdfast_packet_source_core.py)
+The [authored core](../../tools/rocq/packet_authored_core.v) and its
+generated binding check the following source fragments in Rocq.
 
-The generated `binding_parses_authored_validator_body` theorem checks the
-complete validator body against its 21 ordered, previously parsed source
-fragments. It checks exact byte slices, full interval coverage, and the
-surrounding whitespace and braces. At `754229c`, the focused source-core
-producer passed Rocq replay with no added axioms; the new body coverage case
-accepts whitespace-only changes and refuses missing braces, extra tokens,
-changed bytes, shifted spans, missing fragments and reordered fragments.
-Declaration parsing, general erasure and deployed correspondence remain due.
-[Packet source-core controls](../../tools/tests/test_holdfast_packet_source_core.py)
+- Five intervals cover the error union, returned record and signatures
+  through their effects. The controls change roles, field order, types
+  and coverage.
+- The validator body matches its ordered fragments, including byte slices,
+  whitespace and braces. Whitespace-only changes pass. Missing braces,
+  extra tokens, shifted spans and missing or reordered fragments fail.
+- Both helper bodies and calls match the checksum seed, loop, guard,
+  offset, XOR update, copy slices, aliases, count and borrow modes. The
+  call order must agree with the length and checksum guards, header
+  writes and successful return.
+- All four guard headers match their projected predicates. The scrub and
+  four ordered header writes match their source bytes, projected values
+  and extents.
+- The five returns have distinct spans and consume every token. The
+  binding checks all four errors and the successful copied count,
+  shared borrow and read-only destination slice.
 
-The generated `binding_parses_authored_helpers` theorem parses both complete
-bounded helper bodies and their two validator call statements from source
-bytes. It checks the checksum seed, typed loop bound, strict guard, read
-offset, XOR update and return, and the copy's slice offsets, aliases, count and
-borrow modes. It also checks call order relative to the length and checksum
-guards, header writes and success return. The report retains the two body spans
-and two call statement spans and bytes, plus the theorem inventory. All 11
-focused native cases at `4d3d78e` pass without skips, including four equivalent
-spellings or aliases and 17 helper-source, projection and order refusals.
-The packet source-core qualification replays in Rocq and `rocqchk` with zero
-axioms. This does not establish whole-file parsing or arbitrary erasure.
-[Authored core](../../tools/rocq/packet_authored_core.v) ·
-[Source-core controls](../../tools/tests/test_holdfast_packet_source_core.py)
-
-The generated binding's `binding_parses_authored_returns` theorem parses the
-five authored validator returns in source order with non-overlapping exact
-byte spans and complete token consumption. It checks the four error
-constructors and the successful `ValidatedPacket` copied count, explicit
-shared borrow and read-only destination slice against the bounded projection.
-The source-core report retains the five spans and statement bytes. Two
-equivalent spellings replay; 15 kernel refusals and one missing-row generator
-refusal check the bounded parser and binding. All 10 focused native cases at
-`5a26751` pass with no skips, with 29 core, 25 binding, two guard syntax, one
-destination syntax and one return syntax theorem audited without axioms.
-Whole-file frontend correspondence and deployed proofs remain open.
-[Authored core](../../tools/rocq/packet_authored_core.v) ·
-[Source-core controls](../../tools/tests/test_holdfast_packet_source_core.py)
-
-The generated binding's `binding_parses_authored_destination_writes` theorem
-checks the bounded Rocq parse of the exact scrub statement and four ordered
-header writes against the projected scrub and copy operations. The header
-parser resolves the four names through the previously checked input offsets.
-The report records each statement's source span and bytes. Two equivalent
-spellings replay; 14 kernel refusal controls and a missing-row generator
-control check changed statement syntax, projected values, order and extent.
-The nine focused native cases pass at `54a6501` with no skips, replaying
-29 core, 25 binding, two guard syntax and one destination syntax theorem
-without axioms. This is bounded statement correspondence, not a proof of
-whole-file parsing or general erasure.
-[Authored core](../../tools/rocq/packet_authored_core.v) ·
-[Source-core controls](../../tools/tests/test_holdfast_packet_source_core.py)
-
-The generated packet binding connects the four validator guards to their
-source bytes. A bounded Rocq parser checks each guard header against the
-predicate projected from the parsed validator. The standalone source-core
-report and live handoff retain the checked theorem alongside the existing
-packet execution and erasure proofs. [Authored core](../../tools/rocq/packet_authored_core.v) ·
-[Source-core controls](../../tools/tests/test_holdfast_packet_source_core.py)
+The [source controls](../../tools/tests/test_holdfast_packet_source_core.py)
+cover equivalent spellings and aliases, omitted rows, reordered statements
+and substituted operations. These proofs concern the bounded validator.
+[General frontend correspondence](../../PLAN.md#q25at) remains open.
 
 Rocq compares the packet validator and its three helpers before and after
 inserting six pure proof statements. Seven zero-axiom equalities cover the
@@ -4219,10 +2539,7 @@ syntax projections for the validator and three helpers. It compares the
 authored and proof-erased projections and binds all four digests in the
 generated Rocq unit. Inserting six pure inline proof statements across the four
 functions preserves the projections and normalized C11. Four same-shape edits
-to runtime expressions and an altered eraser refuse. All six focused native
-cases pass without skips, including the existing zero-axiom Rocq replay.
-Whole-frontend parsing, general erasure and deployed correspondence remain
-open.
+to runtime expressions and an altered eraser refuse.
 [Source-core controls](../../tools/tests/test_holdfast_packet_source_core.py)
 
 The packet binding interprets the projected program over the elaborator's
@@ -4238,8 +2555,7 @@ classifier in one kernel replay with zero axioms.
 The generated Rocq binding records the full SHA-256 digests of the authored
 source, parsed syntax, elaborated Gallina and lowered C. Changing the final
 digit of any digest changes the binding even when its first eight digits
-agree. All four focused WSL cases passed, including zero-axiom kernel replay
-and the digest regression. Whole-frontend correspondence remains due.
+agree.
 [Packet source-core controls](../../tools/tests/test_holdfast_packet_source_core.py)
 
 The authored packet return projects the source spans for the destination slice
@@ -4247,9 +2563,8 @@ and its read-only conversion. The generated Rocq binding checks offset four,
 the checked payload length as the extent, and read-only destination authority.
 Each in-bounds view read yields the corresponding copied packet byte, and
 indices outside the extent yield no byte. All four error paths return no view.
-The kernel checks empty, partial, full and checksum-rejection cases. The
-focused source replay checks 29 core and 23 binding theorems with zero axioms
-and 47 source refusals, including a packet-origin view. Handoff verification
+The kernel checks empty, partial, full and checksum-rejection cases.
+The source controls reject a packet-origin view. Handoff verification
 reconstructs the returned-view evidence and refuses altered metadata even
 with a recomputed manifest digest. Deployed capability authority still needs
 the installed-image proof.
@@ -4262,10 +2577,7 @@ copy. On acceptance, the Rocq binding proves both span extent bounds and
 agreement with the reference destination bytes, including the copied header
 and payload, zero padding through the work area, and the original suffix. The binding
 retains eight source spans. Empty, partial and full payload controls exercise
-the byte results, and a changed packet slice offset refuses. Four focused WSL
-cases pass, with 26 core and 21 binding theorems checked by Rocq and `rocqchk`
-with zero axioms, and 46 source refusal controls. Whole-frontend and deployed
-correspondence remain open.
+the byte results, and a changed packet slice offset refuses.
 [Packet source-core controls](../../tools/tests/test_holdfast_packet_source_core.py)
 
 An independent Rocq consumer classifies the header, length and checksum
@@ -4278,7 +2590,7 @@ Swapping the header and length checks fails the verdict theorem. The packet
 receipt binds the consumer source, compiled unit, theorem statements and
 kernel records. The repository-wide Rocq audit also regenerates the validator
 from its source and checks the consumer in a clean proof directory.
-Source-to-core translation and deployed authority remain open.
+The deployed image still requires its own authority proof.
 [Packet consumer](../../tools/rocq/packet_source_correspondence.v) ·
 [Precedence control](../../tools/tests/test_holdfast_packet_outcome.py)
 
@@ -4432,18 +2744,8 @@ emitted `usize` additions. Four equations cover the represented checksum
 iterations. Two cover the length comparisons for every byte widened to
 `usize`. The lowering record binds each equation to the source operand spans,
 representation and C expression. Missing equation coverage, a substituted
-witness and an overflowing length edit refuse. The baseline C digest matches
-the prior emission. All 36 focused native first-slice and binding cases pass.
-Regenerate current receipts for the new Gallina subject and schema-2 lowering
-record. [Receipt contract](../language/first-release.md#qualification-and-receipt-binding)
-
-The fresh CompCert and Sail development replay at `278ea4e` checks 84 Rocq
-exports with zero solver-trusted obligations and passes all 19 source
-controls. The authored source, C, Clight, assembly, eight linked images and
-baseline trace match the `4784128` replay. `first-slice-bindings` matches
-the new receipt with SHA-256
-`9ef9047dd4679938383cf61a9321c04333ed992e81a29c3fdd0921823509233d`
-and reports the three deployed claims pending.
+witness and an overflowing length edit refuse.
+[Receipt contract](../language/first-release.md#qualification-and-receipt-binding)
 
 Partial delivery on 2026-12-01 (`holdfast-parser check-frontend-correspondence`):
 [frontend_correspondence.v](../../tools/rocq/frontend_correspondence.v)
@@ -4471,19 +2773,11 @@ facts so all 23 word operations in
 with zero axioms under Rocq 9.3.0 and `rocqchk`
 ([Copy-service word replay](../../tools/tests/test_holdfast_copy_word_replay.py)).
 
-Partial delivery on 2026-12-03 (`holdfast-parser check-packet-source-core` and
-extended fixed-width inline arithmetic):
-[packet_authored_core.v](../../tools/rocq/packet_authored_core.v)
-(`PacketAuthoredCore`, 9 zero-axiom theorems) and
-[packet_source_core.py](../../tools/toolchain/packet_source_core.py) parse,
-elaborate, and lower [first_slice.hf](../../examples/first_slice.hf), replay
-dynamically bound `PacketAuthoredBinding` (8 zero-axiom theorems under Rocq
-9.3.0 + `rocqchk`) across all 5 exit paths, protocol work-area scrubbing,
-proof-erased C11 equivalence, and all 3 guarded `usize` addition sites, and
-refuse all 6 negative controls (`swapped_error_precedence`,
-`missing_protocol_scrub`, `writable_returned_view`,
-`impure_inline_proof_neighbor`, `stale_source_package_digest`,
-`diverged_lowered_c_guard_site`). Constructive minimal-CIC prelude lemmas in
+The [source checker](../../tools/toolchain/packet_source_core.py) binds the
+validator to the [authored core](../../tools/rocq/packet_authored_core.v).
+It refuses swapped error precedence, a missing scrub, a writable returned
+view, an impure proof neighbor, a stale package digest and a changed
+guard site. Constructive minimal-CIC prelude lemmas in
 [elaborate_types.py](../../tools/toolchain/elaborate_types.py) and
 `FixedWidthIntOrderProver` extensions in
 [proof_certificates.py](../../tools/toolchain/proof_certificates.py) discharge
@@ -4499,33 +2793,27 @@ payload offset. The core computes the checksum from the input bytes and proves
 that the selected reads are exactly the declared payload prefix and are in
 bounds given its packet extent. Concrete cases cover acceptance, rejection
 after a checksum or payload change, and acceptance after an unused suffix
-changes. Rocq and `rocqchk` check 13 core and 10 binding theorems with zero
-axioms, and the source checker refuses all 30 controls. The independent Rocq
+changes. The independent Rocq
 classifier proves that the elaborated helper returns its XOR fold. Moving the
-first payload read past its expected offset fails that proof. Whole-frontend
-correspondence and deployed evidence remain open.
+first payload read past its expected offset fails that proof.
 [Packet source-core controls](../../tools/tests/test_holdfast_packet_source_core.py) ·
 [Classifier controls](../../tools/tests/test_holdfast_packet_outcome.py)
 
 The authored core reads the magic and flag bytes at offsets zero and three.
 The generated Rocq binding carries the offsets and comparison literals. The
-handoff records the source sites of the reads and comparisons. Rocq and
-`rocqchk` check 16 core and 12 binding theorems with zero axioms. They establish
+handoff records the source sites of the reads and comparisons. Rocq proves
 agreement with the bounded classifier and in-bounds reads after framing under
-the packet representation premise.
-The campaign refuses all 34 source controls, including changed offsets,
-changed comparison literals, and a read moved ahead of framing. The live
-handoff verifier refuses re-digested manifests with changed or omitted header
-coverage. Whole-frontend and deployed correspondence remain pending.
+the packet representation premise. Controls reject changed offsets or
+comparison literals and a read moved ahead of framing. The verifier
+rejects recomputed manifests with changed or missing header coverage.
 [Packet source-core controls](../../tools/tests/test_holdfast_packet_source_core.py) ·
 [Handoff refusal controls](../../tools/tests/test_holdfast_freehold_handoff.py)
 
 The authored core projects the packet's length byte, its checked `u8` to
-`usize` widening, and the payload limit and both extent comparisons. Rocq
-and `rocqchk` check 20 core and 15 binding theorems with zero axioms. The
-length proof establishes classifier agreement, the byte read bound under
-framing and the payload bounds after the guard. The source audit refuses 38
-controls, including changed extent offsets, a different widening operand and
+`usize` widening, the payload limit and both extent comparisons.
+The length proof establishes classifier agreement, the byte read bound
+under framing and the payload bounds after the guard. The source audit
+rejects changed extent offsets, a different widening operand and
 checksum evaluation before the length guard. Handoff verification checks the
 recorded source sites and length operands against the pinned source.
 [Packet source-core controls](../../tools/tests/test_holdfast_packet_source_core.py) ·
@@ -4534,9 +2822,8 @@ recorded source sites and length operands against the pinned source.
 The authored framing step evaluates the two checked length comparisons and
 the disjointness of the represented spans. The generated binding relates the
 decision to the reference framing test and proves separation of backing bytes
-under the arena representation premises. Rocq and `rocqchk` check 23 core
-and 18 binding theorems with zero axioms. Controls cover adjacent spans, both
-short extents and a one-byte overlap. The source checker refuses 40 controls.
+under the arena representation premises. The controls include adjacent
+spans, both short extents and a one-byte overlap.
 The handoff verifier refuses a changed framing threshold or an omitted
 disjointness site even after the manifest digest is recomputed.
 [Packet source-core controls](../../tools/tests/test_holdfast_packet_source_core.py) ·
@@ -4691,15 +2978,13 @@ target. Synchronous frontend correspondence and executable admission retain
 their own milestones. Actual hours are n/a for this parallel batch.
 
 Package graph discovery and elaboration share one validated syntax snapshot
-per module. In 13 alternating WSL samples of the weights and scale modules,
-median CPU time for package elaboration fell from 13.71 to 8.43 ms. Both
-modules emitted identical Gallina and syntax bindings.
+per module. The change preserved the Gallina and syntax bindings of the
+Weights and Scale modules.
 
 Locked package inspection collects syntax, navigation and generated origins
 from one package elaboration. Package assurance also compiles one unit per
 module with a shared versioned prelude and independently checks the compiled
-graph. The Scale and Weights fixture emits 165,938 bytes of linked Gallina
-and 327,096 bytes of standalone Gallina.
+graph.
 [Inspection controls](../../tools/tests/test_holdfast_math_inspection.py) ·
 [Linked replay control](../../tools/tests/test_holdfast_package_binders.py)
 
@@ -4859,9 +3144,8 @@ generation withdrawal and out-of-order late stale-generation reply rejection
 opaque-provider refactor witness reuse/invalidation
 (`evaluate_private_refactor`), and bounded `loanConflict` (`conflictSpans`,
 `exitObligations`) validation in `tools/toolchain/playground_worker.py` and
-`tools/toolchain/playground.py`. All 11 cases pass in
+`tools/toolchain/playground.py`.
 [Diagnostic session controls](../../tools/tests/test_holdfast_diagnostic_session.py)
-and all 33 cases pass in the playground suites.
 
 Landed: 2026-12-02. Retained estimate 64 h (40–88), actual n/a.
 
@@ -4869,9 +3153,7 @@ Opaque-provider replay checks whether an old witness can count as unchanged
 before compiling it against the current provider. In an eight-goal changed
 dependency fixture, recompilation fell from 16 to eight `rocq c` invocations
 with the same verdict, assumption audits on all credited proofs, and one
-`rocqchk` invocation. In five alternating warm samples on Ubuntu WSL, median
-parent and child CPU time fell from 4.225 s to 2.060 s and median wall time
-fell from 4.313 s to 2.222 s. The preserving refactor used byte-identical
+`rocqchk` invocation. The preserving refactor used byte-identical
 Rocq scripts and the same `rocqchk` invocation on both versions.
 [Diagnostic session controls](../../tools/tests/test_holdfast_diagnostic_session.py)
 
@@ -5489,12 +3771,7 @@ through each affected inequality. A reverse-ordered chain, a diamond and an
 anchored cycle produce least assignments. Conflict evidence retains the
 original upper bound and the lower bound's source constraints. Unanchored
 chains and incomparable minimal assignments remain residual. Rocq checks
-the emitted certificate against the unchanged constraints. On synthetic
-reverse-ordered chains, median solve and certificate generation times in
-WSL Python 3.15.2 went from 12.36 to 6.07 milliseconds for 512 variables and
-from 137.72 to 26.63 milliseconds for 2,048 variables. Each timing uses five
-samples after one warm-up. Both implementations solved every inequality in
-these samples, which exclude Rocq compilation and kernel replay.
+the emitted certificate against the unchanged constraints.
 [Grade solver replay](../../tools/tests/test_holdfast_graded_inference.py)
 
 Bounded inference also propagates inequalities of the form `a + k <= b + m`.
@@ -5571,9 +3848,8 @@ allowance control reached the same refusal.
 
 Module replay reuses the modal type-name set across declarations. Eleven
 behavioral certificate replays collect both assumption reports during
-compilation and retain the negative replay. Median elapsed time across five
-paired WSL runs fell from 2.45 to 2.19 s for `OpenTwo` and from 2.00 to 1.81 s
-for `OpenBounded`. [Certificate replay](../../tools/tests/graded_certificate.py)
+compilation and retain the negative replay.
+[Certificate replay](../../tools/tests/graded_certificate.py)
 
 The locked import replay checks a public dependent natural/vector call through
 module and selected aliases. It checks a zero-computation index that appears
@@ -5675,8 +3951,7 @@ polymorphism (`graded-domains-polymorphism.hf`), `inductive` families
 structured `grade_error` diagnostics, constraint inference
 (`graded_inference.py` + `holdfast-parser --infer-grades`), CBV erasure links,
 persistent `rocq top` session reuse (`_PersistentRocqSession` /
-`SharedReplayContext`, reducing `graded-q25cb-benchmark.hf` replay from 5.47s to
-4.00s with identical certificates and automatic error recovery),
+`SharedReplayContext`, with identical certificates and automatic error recovery),
 and an end-to-end graded protocol client (`graded-protocol-client.hf`) across
 `check-grades` and ordinary elaboration.
 [Unified graded replay](../../tools/tests/test_holdfast_graded.py#_domains_and_grade_polymorphism) ·
@@ -5877,11 +4152,8 @@ proxy and checks agreement with the ordinary dependent motive. Both preserve
 the order and failure of argument evaluation in the model. Empty inputs
 perform zero callback applications and nonempty inputs perform one. The
 authored callback separately replays its exact demand and erasure.
-Fully printed Gallina bodies including helpers occupied 527 bytes for the
-motive and 672 bytes for the proxy. Eleven alternating fresh kernel checks
-per variant had medians of 529 and 567 milliseconds with overlapping ranges.
-Measurements include process startup. A source elaboration trial that needs
-equality transports remains open.
+The trial covers the model. A source elaboration trial that needs equality
+transports remains open.
 [Proxy match trial](../../tools/tests/test_holdfast_graded_proxy_match.py)
 
 The [indexed union trial](../../tools/tests/test_holdfast_indexed_union.py)
@@ -5964,9 +4236,9 @@ Each graded path adds nine grade sites. All paths use the same five contract
 declarations and three repair edits. A warm WSL sample took 39.83 seconds and
 peaked at 521,256 KiB. The initial locked build took 0.50 seconds in fixed modes,
 3.37 in `NatExact` and 1.73 in `NatBound`. The measured benefit was a located
-refusal during source checking for each edit. The earlier two-batch traversal
-replayed all four branch combinations and measured one repair edit on either
-path. Its graded library encoding adds four supporting types and six grade sites.
+refusal during source checking for each edit. The two-batch traversal
+replayed all four branch combinations. Both paths needed one repair edit.
+Its graded library encoding adds four supporting types and six grade sites.
 [Batch comparison](../../tools/tests/test_holdfast_graded_batch_traversal.py)
 
 <a id="q25bz-trial-derived-modality-combinators"></a>
@@ -5987,13 +4259,11 @@ endpoint. Opening a one-shot envelope preserves its natural counter at inner
 grade two or three. An independent equation for every payload checks that law
 for the handwritten and generated builds in Rocq 9.3.0 and `rocqchk`, with zero
 audited assumptions. The grade revision saves one handwritten conversion
-declaration edit, meeting the trial's threshold. In the grade-three run the
-manual format, build and replay took 3.65 seconds together. The generated run
-took 3.68 seconds for those phases and 0.72 seconds for the generator's separate
-certificate replay. The stale lock preserves the previous bundle. The payload
-oracle rejects a well-typed increment in the generated body, and derivation
-refuses a non-duplicable counter at the same grade. Outer grades beyond one
-remain outside the trial's qualified fragment.
+declaration edit, meeting the trial's threshold. The generated build also
+requires a separate certificate replay. The stale lock preserves the previous
+bundle. The payload oracle rejects a well-typed increment in the generated
+body, and derivation refuses a non-duplicable counter at the same grade.
+Outer grades beyond one remain outside the trial's qualified fragment.
 [Authored counter baseline](../../tools/tests/fixtures/graded-telemetry-counter.hf) ·
 [Locked trial](../../tools/tests/test_holdfast_locked_clients.py#_telemetry_combinator_trial)
 
@@ -6029,21 +4299,10 @@ saving one body edit. Both routes require the same client evidence edits.
 Search visits three and four nodes, respectively, and rejects shorter,
 well-typed candidates that return the wrong readings. The candidate also needs
 a component definition, an adapter call, and a separate certificate replay.
-In one warm Ubuntu WSL run, the manual lock, build and client replay took
-9.76 s for the existing offset and 8.63 s for the revision. The generated
-path took 10.47 s and 10.67 s, including search, formatting and the separate
-certificate replay. Search including certificate emission took under 0.3 ms
-at each offset.
 The scale package retains the handwritten adapter because the recurring saving
 is one small edit and the generated path adds checking and setup work. This
 decision covers the pure locked client at the checked source endpoint.
-
-An alternating warm benchmark on Ubuntu WSL padded the existing exact-grade
-`2x + 1` synthesis example with 1,000 unrelated components. Median search and
-certificate emission fell from 10.476 ms to 0.934 ms with 54 explored nodes
-and identical output. Its original three-component library took 0.427 ms
-and 0.403 ms. These measurements cover component search on the development
-fixture. [Client-benefit contract](../extensions/graded-foundation.md#conditional-usability-producers)
+[Client-benefit contract](../extensions/graded-foundation.md#conditional-usability-producers)
 
 <a id="q25cb-trial-zero-type-use-substitution-skipping"></a>
 
@@ -6056,21 +4315,13 @@ type-demand row is also unchanged pointwise. The theorem covers natural indices,
 universes and dependent function types under the checked typing rules.
 The [CBV erasure and skipping development](../../tools/rocq/graded_erasure.v)
 proves `apply_nat_skip_agrees`, `apply_type_skip_agrees`, and
-`let_nat_skip_agrees`, and [the metatheory test suite](../../tools/tests/test_holdfast_graded_metatheory.py)
-verifies `Q25cbBench.v` on a 40-binder dependent `Pi` telescope under Rocq 9.3.0.
-In the frontend, `tools/toolchain/elaborate_types.py`,
-`tools/toolchain/elaborate_graded.py`, `tools/toolchain/elaborate.py`, and
-`tools/toolchain/graded_source.py` combine O(1) `_Term._var_mask` skipping,
-GC-safe codomain tracking, cross-module `elaborate_package()` propagation, and
-persistent `rocq top` session reuse, reducing `substitute()` calls from 274,729
-to 92,885 (-66.2%) on `examples/first_slice.hf`, 39,226 to 14,293 (-63.6%) on
-`examples/word_count.hf`, 362 to 38 (-89.5%; replay 5.47s to 4.00s) on
-`graded-q25cb-benchmark.hf`, and 232 to 88 (-62.1%) on a 3-module locked
-package (`Q25cbProvider -> Q25cbRelay -> Q25cbClient`) with byte-for-byte
-identical Gallina and zero-axiom Rocq 9.3.0 / `rocqchk` replay.
+`let_nat_skip_agrees`. The [metatheory controls](../../tools/tests/test_holdfast_graded_metatheory.py)
+check the theorem inventory. The frontend uses variable
+masks and tracks codomains across modules. Skipping substitutions on
+unused binders preserved Gallina and the assumption-free kernel replay
+for the multi-binder fixture and locked provider, relay and client.
 [Irrelevance proof](../../tools/rocq/graded_type_irrelevance.v) ·
-[Skipping proofs](../../tools/rocq/graded_erasure.v) ·
-[Frontend skip and package study](../../tools/tests/test_holdfast_graded.py)
+[Frontend controls](../../tools/tests/test_holdfast_graded.py)
 
 <a id="q25cc-compare-borrow-checking-alternatives-on-held-out-clients"></a>
 
@@ -6245,14 +4496,7 @@ state agree with the HoldFast model on the same 36 input pairs.
 [HoldFast replay](../../tools/tests/test_holdfast_loans.py#_owner_coordinate_indexed_loans) ·
 [Rust fixture](../../tools/tests/fixtures/updated_view_loans.rs)
 
-The Windows ARM64 Rust comparison checks 138 pinned configurations and
-records 48 passing observation runs and 90 expected refusals. The earlier
-126-configuration run also recorded 756 check-only measurements. The sample
-includes elapsed time and resident memory at compiler pass boundaries under
-uncontrolled caches. The samples do not establish matched HoldFast performance.
-[Comparison command](../../tools/README.md#commands)
-
-The same compiler accepts the conditional shared return in legacy and Alpha.
+The pinned Rust compiler accepts the conditional shared return in legacy and Alpha.
 The accepted runs return the indexed byte for each in-bounds index and update
 the owner on the out-of-bounds sibling. NLL rejects the sibling write with
 `E0506`. All three reject the neighbor that writes before returning a live view.
@@ -6339,19 +4583,11 @@ rejects storing that input in longer-lived state with `E0521`. The default,
 NLL, legacy, Alpha and next-generation trait solver runs agree on both cases.
 [Callback fixture](../../tools/tests/fixtures/lifetime_callback.rs)
 
-`python tools/run.py holdfast-borrow-compare` replays 114 pinned Rust
-configurations, including 40 accepted observation tests and 74 expected
-refusals. The unflagged default agrees with Alpha on the shared fixtures.
-This comparison covers decisions and observations only.
-
-At HoldFast `d0783da`, the Windows ARM64 comparison at Rust nightly
-`2026-11-20` checks 254 configurations. There are 91 accepted observation
-runs and 163 located refusals across the pinned modes and the callback's
-next-generation solver. The report has SHA-256
-`76f4fdad30feb304d0754439c2c259c19f88cc3fcea47774df259d1e075fdf6e`.
-The retained Ante nested-row report still matches all five fixture digests,
-including the generated coincident edit. The Ante compiler was absent from
-this run.
+At `d0783da`, the Windows ARM64 Rust comparison covered 254 configurations
+with 91 accepted observation runs and 163 located refusals. The unflagged
+default agreed with Alpha on the shared fixtures. The Ante nested-row
+report matched all five fixture digests, including the coincident edit.
+The comparison covered decisions and observations only.
 [Comparison command](../language/loan-analysis.md#conditional-borrowing-comparison)
 
 The loan diagnostic keeps branch-specific grants through joins. The controls
@@ -6402,7 +4638,7 @@ extend these cases to:
 - paired Rust (`rustc +nightly-2026-11-20`, revision
   `6905905bb7727fd0f9223f5fdc9ad4e62236d5a2`, edition `2024`) and Ante
   (`ante_borrow_compare.py`, 4 trials) comparison runs via
-  `holdfast-borrow-compare`, recording 246 pinned Rust executions/refusals and a
+  `holdfast-borrow-compare`, recording a
   22-case `comparison_matrix` (HoldFast: 22 accepted; Rust NLL: 3 accepted, 19
   rejected; Rust Polonius Legacy: 7 accepted, 15 rejected; Rust Polonius Alpha: 6
   accepted, 16 rejected; Ante expected: 3 accepted, 14 rejected, 5 unsupported).
@@ -6849,10 +5085,7 @@ The assumptions audit is empty and `rocqchk` accepts.
 
 Establishing and rechecking the upgraded trial took about eight minutes of
 agent work. Independent review took about four minutes. Total attended effort
-across the original prototype and this upgrade is unmeasured. One warm WSL
-replay took 1.597 s for Safe checking, 1.096 s for Contracted checking and
-0.982 s for independent Rocq replay. All six focused assurance-preset cases
-passed, including the trial.
+across the original prototype and this upgrade is unmeasured.
 [Ordinary application trial](../../tools/tests/test_holdfast_assurance_presets.py#_ordinary_service_trial)
 
 <a id="q25dt-complete-the-remaining-compiler-inspection-qualification"></a>
@@ -7003,9 +5236,6 @@ two-level stage specialization with non-vacuous stage-variable absence checks
 judgments with zero axioms under `rocqchk`. `tools/toolchain/staged_poly.py`
 (`holdfast-parser specialize-staged`) checks templates symbolically and reuses
 immutable standard collection templates and value-keyed specialization results.
-Across 21 canonical specializations, the median warm batch fell from 49.5 to
-14.9 µs and the median fresh-specializer batch from 272.0 to 247.7 µs in
-alternating Windows Python 3.14 samples. Specialization receipts were identical.
 Five WSL cases exercise stage erasure, specialization and refusal of
 unconstrained mutation or excess effects. Rocq checks that the substituted
 effect row admits a typed specialization exactly when it covers the body's
@@ -7177,13 +5407,12 @@ zero-axiom theorems (`shift_zero_id`, `shift_free_lam_preserves_const`,
 `tools/toolchain/slotted_egraph.py` (`holdfast-parser saturate-slotted`)
 separates bound `slot` nodes from user free variables (preventing `"$slot_0"`
 collisions), optimizes saturation to O(N) congruence closure and best-node
-rebuilding with cached `SlottedExpr._hash` and `deque` explanation (depth=80
-saturation reduced from 45.3ms to 0.89ms, 50.9x speedup), supports
+rebuilding with cached `SlottedExpr._hash` and a `deque` for explanations, supports
 capture-avoiding `pvar` pattern rewrites, trail-backed `push_version`/`pop_version`
 rollback, beta/rule congruence under lambdas, and real `SlottedCert` Gallina
 proof reconstruction replayed against `slotted_egraph_soundness.v` in Rocq.
 `tools/toolchain/elaborate_proofs.py` wires `_prove_with_slotted_egraph` as a
-zero-overhead binder/beta fallback in `_prove_with_egraph`, emitting axiom-free
+binder and beta fallback in `_prove_with_egraph`, emitting axiom-free
 CIC proof terms verified with `Print Assumptions` and `rocqchk` while refusing
 capture-colliding equalities.
 [Slotted e-graph controls](../../tools/tests/test_holdfast_slotted_egraph.py)
@@ -7215,9 +5444,7 @@ fixpoints, duplicate match branches, swapped `mypair` extractions, `SProp`,
 
 The checker shares one comment-stripped source between profile validation and
 tokenization, returns the original term for zero-distance binder shifts, and
-uses the same substitution routine for constructor matches. Median guest CPU
-time per dual-kernel fixture check fell from 1.085 to 1.026 ms across 15
-alternating batches of 80 checks with identical verdicts.
+uses the same substitution routine for constructor matches.
 
 A closed three-unit Gallina package imports a transitive definition and
 proves a consumer equality. The Python checker, Rocq 9.3.0 and `rocqchk` check
@@ -7569,10 +5796,9 @@ theorems under Rocq 9.3.0 and `rocqchk` (`seq_take_skip_reconstruct`,
 `selective_invariant_lift_restoration`, `slots_capacity_invariant_relocation`,
 `capacity_invariance_4`, and `capacity_invariance_billion`).
 `tools/toolchain/runtime_ownership.py` (`holdfast-parser check-ownership`)
-passes the `4usize` vs `1_000_000_000usize` capacity-invariance gate with 17
-obligations, 231 work steps, 0 reduction steps, 263,346 Gallina bytes, and
-1.605 s Rocq 9.3.0 + `rocqchk` replay with 0 axioms, refuses live element loans
-at `competing-loans` in the element-loan/relocation pair and passes with 0
+passes the `4usize` and `1_000_000_000usize` capacity-invariance gate
+under Rocq and `rocqchk` with no axioms, refuses live element loans
+at `competing-loans` in the element-loan and relocation pair and passes with 0
 axioms after copying, passes the `-O0`/`-O2` C11 oracle, and catches 3
 fault-injection negative controls (`transfer_without_copy`, `oob_slot_write`,
 `unvacated_source`). External [Q25ba](../../PLAN.md#q25ba),
@@ -8016,21 +6242,12 @@ clean-room Apache-2.0 stdio JSON-RPC 2.0 harness (`list_obligations`,
 `query_rocq_cache`, `search_premises`, `verify_candidate_proof`, `golf_proof`),
 a `ProofCoder`-style continuous-reasoning, premise-search, and proof-golfing loop
 behind HoldFast's `rocqchk`, `Print Assumptions`, statement-digest, and
-license-boundary firewall, and live interactive stepping in WSL via pinned
-Apache-2.0 `LLM4Rocq/pyrocq` `0.1.0`
-(`d894975d1a1165e6f2301904ad8889d12cf84f02`, `pyrocq-server` SHA-256
-`db29af15946dfbb7cdcbae08d02506875a13646a80eb9b98ef0c77bd44f0f960` in opam
-switch `holdfast-rocq-mcp-9.3.0-ocaml-5.4.1`) and `LLM4Rocq/rocq-mcp` `v0.4.0`
-(`dc92feed7eb1bcecf073040d11030f8d56d2b7bf`, `rocq-mcp` SHA-256
-`5b0e3cdc158c21050759816e80217da7581f88affda7cb61c49eae22ae2cce42`, 12 MCP
-tools, `rocq_compile_ok: true`, `1.300107 s` stdio smoke test). LGPL-2.1
-`coq-lsp` (`0.2.5+9.1`) was superseded because it requires `ocaml < 5.3` and
-`rocq-core < 9.2` rather than locked Rocq 9.3.0 / OCaml 5.4.1. Cold search-off
-Rocq 9.3.0 + `rocqchk` qualification inspects `23` obligations, passes both
+license checks. Live interactive stepping used the
+[pinned WSL bridge](../../THIRD-PARTY.md#q25fp-and-q25fe-local-wsl-development-tools).
+Cold search-off qualification inspected 23 obligations and passed both
 representative fixtures (`span_bound_add` golfed from `9` steps / `375` bytes
-to `1` step / `185` bytes; `add_zero_right_comm` repaired via `induction` with
-`0` axioms), records `agent_loop_seconds: 2.944534` separately from
-`machine_wall_seconds: 14.031719` (`attended_human_hours: null`), and refuses
+to `1` step / `185` bytes, `add_zero_right_comm` repaired via `induction` with
+no axioms). The harness refuses
 `admitted_proof`, `injected_axiom`, `altered_statement`, and
 `reciprocal_dependency` (`GPL-3.0`).
 [Proof harness controls](../../tools/tests/test_holdfast_proof_harness.py) ·
@@ -8050,26 +6267,13 @@ release obligations from [first_slice.hf](../../examples/first_slice.hf) and
 `1 QFSAT`, `1 QFCdcl`, `2 QFBV`) plus `2` out-of-fragment obligations
 (`first_slice.quantified_frame_forall`,
 `copy_service.nonlinear_staging_stride_product`). All `12` replay offline with
-search disabled in `ReplaySmtObligations.v` (`0` axioms, cold
-`33.907084 s`, warm `0.020498 s`; `farkas_lia` `39` bytes vs `bitblast_rup`
-`389` bytes / `26` vars / `62` clauses). Live WSL runs against GPL-free
-BSD-3-Clause `cvc5 1.4.2` (`--show-config`: `cln: no`, `glpk: no`,
-`cocoa: no`, `normaliz: no`, zero GPL shared libraries via `ldd`, SHA-256
-`1808ca9bfefec9dd4a857452a3b020d433bb1907894fe00aa7999338a22ae01d`),
-BSD-3-Clause `Ethos 0.2.5` (SHA-256
-`982e9afd04686abdb3456797939b5a02e0b7b3728a63a9e9ae9a8980f8be9152` + `Cpc.eo`
-`d13767eb873649c9f40482c99242c42081cf25308962f11c1981ce8e878770ad`), Apache-2.0
-`Carcara 1.1.0` (`819f30914665019898cbad7e09d3962053b6f97a`, SHA-256
-`4f94a271b9235da2fdf840689ef82ec9f2f209600e81be8d6a4efead53fbe33b` +
-`cvc5-1.4.2-qf.rare`
-`7c04bea16ed68f756f400d6351b26e26b34538afe4443501a134f46ea946df73`), and MIT
-`Z3 5.3.3` (SHA-256
-`7b0f9d01672be3bcc973de8081d38df7156b019231f7681d3e1e7f5cfdbac29c`) achieve
-`12/12` `Ethos` CPC `correct` (`0.429619 s` total), `12/12` `Z3` `unsat`
-(`0.069356 s`), `10/10` non-BV `Carcara` `valid` hole-free (`0.045623 s`
-elaborate, with `2` `QFBV` obligations failing at `unknown rule
-bv_bitblast_step_const` and Cargo dev build linking `rug`/`gmp-mpfr-sys` under
-LGPL-3.0), confirm `false_neighbor_goal` counterexample `x0 = 4`, and enforce
+search disabled in `ReplaySmtObligations.v` without axioms.
+In the [WSL comparison](../../THIRD-PARTY.md#q25fp-and-q25fe-local-wsl-development-tools),
+Ethos accepted all 12 CPC proofs from cvc5 and Z3 reported `unsat` for
+all 12 goals. Carcara verified ten non-bit-vector cases without holes and
+refused the two bit-vector proofs at `bv_bitblast_step_const`.
+The trial confirmed the `false_neighbor_goal` counterexample `x0 = 4` and
+enforced
 all `6` refusal controls (`decision: "qualified-wsl-trial-defer-q25ff-packaging"`,
 `production_admission: false`). Host distribution packaging remains open and
 deferred under [Q25ff](../../PLAN.md#q25ff).
@@ -8381,82 +6585,22 @@ the ring state, scalar outputs and ordered byte accesses to the frozen
 caller. Cases covered wrap, generation changes, mutation of the staged
 source and refusals. This evidence covers a finite set of observations.
 
-On 2026-12-14 the [Stage 0 export controls](../../tools/tests/test_holdfast_native_stage0_ir.py)
-matched both schema 1 digests reviewed at `0e19e94`.
-[Schema 2](../../tools/README.md#stage-0-client-exports) retained 239 packet
-nodes. The copy-service export carried 14 constants, 16 executable match
-arms, 1,065 runtime nodes and 48 static calls. The controls checked
-the slot transitions, live-reader condition and both integer conversions.
-A computed constant, guarded arm and unsupported payload each failed export.
-These checks cover the exported structure. A proof relating the emitted
-terms to the target machine remains open.
+The [Stage 0 exporter](../../tools/toolchain/native_stage0_ir.py) lowers
+both clients and checks byte-identical proof erasure. The
+[schema 2 controls](../../tools/tests/test_holdfast_native_stage0_ir.py)
+exercise the slot transitions, live-reader condition and both integer
+conversions. A computed constant, guarded match arm and unsupported
+payload each fail export. The [Rocq evaluator](../../tools/rocq/native_stage0_ir.v)
+covers nine rule families with eight axiom-free theorems. Controls reject
+unknown operations, widened capability bounds, integer capability spills,
+unbounded loops and missing restoration on error.
 
-FreeHold selects the direct HoldFast route for resident distribution, with
-M1.10 qualification after M8a. The Stage 0 review at `6e00873` reproduces both
-client exports and the qualification report from `483efb3`. The independent
-reader checks 239 packet and 1,023 copy-service runtime nodes, both packet
-calls and all 48 copy-service calls, borrowed argument modes and all 18 packet
-and 61 copy-service parameter slots. The Rocq evaluator's eight theorems replay
-without axioms; all five controls refuse. The check does not establish a
-machine interpretation of the actual emitted IR or verified self-hosting.
-[Resident route decision](https://github.com/symbiogenesis/FreeHold/blob/60dfaa9608414d668ba00b105cfa1702e1c4a267/docs/implementation/comparisons/resident-backend-distribution.md#7-resident-route-decision) ·
-[Native IR replay manifest](https://github.com/symbiogenesis/FreeHold/blob/60dfaa9608414d668ba00b105cfa1702e1c4a267/docs/implementation/retained-evidence/holdfast-native-ir-6e00873-20261206/manifest.json)
-
-Partial delivery on 2026-12-03 (`holdfast-parser check-native-ir`):
-[native_stage0_ir.v](../../tools/rocq/native_stage0_ir.v) (`NativeStage0IR`, 8
-zero-axiom theorems under Rocq 9.3.0 + `rocqchk`) and
-[native_stage0_ir.py](../../tools/toolchain/native_stage0_ir.py) formalize
-HoldFast's minimal Stage-0 explicit-memory capability IR across all 9 closed
-rule families, lower [first_slice.hf](../../examples/first_slice.hf) (5
-functions, 239 post-erasure IR nodes) and
-[copy_service.hf](../../examples/copy_service.hf) (20 functions, 1,023 IR
-nodes) with `unknown_sites: []`, byte-identical proof erasure, and zero
-integer capability spills, and enforce all 5 negative controls
-(`unknown_ir_op_refused`, `capability_bound_widening_refused`,
-`integer_capability_spill_refused`, `unbounded_loop_refused`,
-`missing_error_exit_restoration_refused`). The report's
-M1.10 selection field records the decision as pending on
-December 3. FreeHold subsequently selected the direct backend for resident
-distribution. Target code generation (Q25dh) and bootstrap (Q25dk) still
-require qualification. The report records `interim_compiler_retired: false`
-and `production_admission: false`.
-[Stage-0 IR controls](../../tools/tests/test_holdfast_native_stage0_ir.py)
-
-The FreeHold target review at `fed50ab` binds both client sources, the
-lowering and the abstract Rocq evaluator to the Q25ar handoff, scalar profile,
-purecap ABI and model configuration. The local digest check matched both
-manifest members and the bound Git inputs in both repositories. The retained
-trial covers nine IR rule families, eight zero-axiom theorems and five
-refusal controls. The emitted terms still need a checked interpretation,
-including the relation from abstract capability fields, slots and loans to
-live target bounds, rights, initialized bytes and tags. Q25dh consumes the
-qualified Q35p and Q35b identities for instruction selection and linkage.
-[FreeHold target review](https://github.com/symbiogenesis/FreeHold/blob/1aa313415a7099770bbec35b6acf9220076fbe82/docs/implementation/comparisons/resident-backend-distribution.md?plain=1#L114) ·
-[Stage 0 replay manifest](https://github.com/symbiogenesis/FreeHold/blob/1aa313415a7099770bbec35b6acf9220076fbe82/docs/implementation/retained-evidence/holdfast-native-ir-fed50ab-20261204/manifest.json)
-
-At `9e354ed`, the local audit matched both Stage 0 manifest members, the
-bound packet handoff, four HoldFast source inputs and three FreeHold target
-inputs. The Stage 0 report matches `ab68020` byte for byte. The checked
-machine interpretation and target instruction selection remain due.
-[FreeHold target review](https://github.com/symbiogenesis/FreeHold/blob/1c0709acb5988cc393fb50d0af6eb6ece31fa2bf/docs/implementation/comparisons/resident-backend-distribution.md?plain=1#L121) ·
-[Stage 0 replay manifest](https://github.com/symbiogenesis/FreeHold/blob/1c0709acb5988cc393fb50d0af6eb6ece31fa2bf/docs/implementation/retained-evidence/holdfast-native-ir-9e354ed-20261204/manifest.json)
-
-At `4ded1d7`, both Stage 0 manifest members, the bound packet handoff and
-four committed HoldFast inputs match their digests. The Stage 0 report is
-byte-identical to the report at `9e354ed`.
-[Stage 0 replay manifest](https://github.com/symbiogenesis/FreeHold/blob/bfd28f4ff02fd9ff5f4661282cf99179a988977c/docs/implementation/retained-evidence/holdfast-native-ir-4ded1d7-20261204/manifest.json)
-
-At `e7a3387`, both Stage 0 manifest members, the bound packet handoff, four
-HoldFast source inputs and three FreeHold target inputs match their
-digests. The Stage 0 report matches `4ded1d7` byte for byte. A checked IR
-interpretation and the qualified Q35p and Q35b machine inputs remain due.
-[Stage 0 replay manifest](https://github.com/symbiogenesis/FreeHold/blob/2fb998e8bf3dd617ac68dd85125e079e59e007a6/docs/implementation/retained-evidence/holdfast-native-ir-e7a3387-20261204/manifest.json)
-
-At `94a5d88`, both Stage 0 manifest members, the bound packet handoff, four
-HoldFast source inputs and three FreeHold target inputs match their
-digests. The Stage 0 report matches `e7a3387` byte for byte. The checked IR
-interpretation and qualified Q35p and Q35b machine inputs remain due.
-[Stage 0 replay manifest](https://github.com/symbiogenesis/FreeHold/blob/a2a948f6e190fcec7518f7265ec98b7a50fb325f/docs/implementation/retained-evidence/holdfast-native-ir-94a5d88-20261204/manifest.json)
+FreeHold [selected the direct backend](https://github.com/symbiogenesis/FreeHold/blob/60dfaa9608414d668ba00b105cfa1702e1c4a267/docs/implementation/comparisons/resident-backend-distribution.md#7-resident-route-decision)
+for resident distribution. The [client exports](../../tools/README.md#stage-0-client-exports)
+and finite execution checks leave the
+[machine interpretation](../../PLAN.md#q25dd) open, including the relation
+between abstract capability fields, slots and loans and the target's live
+bounds, rights, initialized bytes and tags.
 
 <a id="q25gd-qualify-operation-receipt-origins-in-retained-lowering-inspection"></a>
 
@@ -9383,9 +7527,7 @@ failures agreed with the fresh runs. A harness-only edit selected just
 `copy-service-observations`. Controls cover removed reads, stale locks,
 changed providers, incomplete graphs and edits during execution.
 
-One WSL development run took 15.79 seconds for affected runs and
-27.49 seconds for fresh runs in aggregate. Separate previews took
-4.62 seconds. Set `HOLDFAST_SELECTION_TIMINGS=1` when running the trial
+Set `HOLDFAST_SELECTION_TIMINGS=1` when running the trial
 to collect timings. [Selection](../tooling/tooling-protocols.md#selecting-affected-checks-proofs-and-tests)
 rechecks changed components and requires a trusted local baseline.
 Skipped cases earn no verdict and partial runs cannot advance the baseline.
@@ -10854,16 +8996,6 @@ reopened the first comparison in `SliceIndex`. The tool matched
 `Common.OffsetBound(start, limit, offset)` using public laws alone.
 MCP and LSP agreed on the goal, fit and missing premise when `size`
 replaced `offset`. Neither probe closed the obligation.
-
-Two WSL runs used the same script (`03cd1e938a66`, SHA-256 prefix) and
-fresh inspections. The second producer reused the checked parse for
-public clauses. Times below are single observations in milliseconds,
-including process startup where applicable.
-
-| Producer digest prefix | Copy and lock | Inspect and open goal | Suggest | MCP | LSP | Relock and cold replay |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `63d58743658d` | 132 | 2,933 | 12 | 469 | 3,099 | 9,014 |
-| `186cc50a9d1d` | 94 | 2,278 | 12 | 330 | 1,977 | 8,778 |
 
 The host refuses stale edits, changed imports under the old lock, altered
 digests, unsupported schemas and fabricated verdicts. Missing and timed-out
