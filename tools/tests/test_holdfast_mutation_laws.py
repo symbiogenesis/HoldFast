@@ -136,6 +136,9 @@ def _compiled_protocols_rocq_replay() -> None:
         MutationStep("check_transfer", {"resource": captured}),
         MutationStep("check_suspend", {"resource": suspended}),
         MutationStep("check_dispose", {"resource": captured}),
+        MutationStep("check_capture", {"resource": captured}),
+        MutationStep("check_capture", {"resource": suspended}),
+        MutationStep("check_capture", {"resource": {"kind": "closure", "children": [{"kind": "guard"}]}}),
     ))
     verdicts = [checker.verify(s) for s in (s_cell, s_borrow, s_snap_count, resources)]
     for v in verdicts:
@@ -148,6 +151,10 @@ def _compiled_protocols_rocq_replay() -> None:
         ensure(f"MutationCellLaws.borrow_{operation} " in gallinas[1], f"missing {operation} replay")
     for predicate in ("dup", "share", "transfer", "suspend", "dispose"):
         ensure(f"MutationCellLaws.val_{predicate} " in gallinas[3], f"missing {predicate} replay")
+    for claim in ("forall values : nat -> nat", "RScalar (values 8)",
+                  "(true, true, true, true, false)", "(false, true, true, false, false)",
+                  "(false, false, false, false, false)"):
+        ensure(claim in gallinas[3], f"missing capture classification: {claim}")
     ensure(len(set(gallinas)) == 4, "distinct protocols must compile to distinct Gallina modules")
 
     base_rocq = (TOOLS / "rocq" / "mutation_cell_laws.v").read_bytes()
@@ -416,7 +423,7 @@ def _resource_shapes() -> None:
         ResourceNode(kind="scalar", children=(ResourceNode(kind="guard"),)),
     ):
         wrapped = {"kind": "closure", "children": [scalar, malformed]}
-        for op in ("check_share", "check_dup", "check_suspend", "check_dispose", "check_transfer"):
+        for op in ("check_share", "check_dup", "check_suspend", "check_dispose", "check_transfer", "check_capture"):
             check(op, wrapped, "share-invalid-resource")
     deeply_nested = ResourceNode(kind="scalar", value=5)
     for _ in range(64):

@@ -233,6 +233,17 @@ def _resource_share(node: ResourceNode) -> bool:
     return False
 
 
+def capture_profile(node: ResourceNode) -> dict[str, bool]:
+    """Structural predicates for a retained environment, independently replayed by Rocq."""
+    return {
+        "dup": _resource_dup(node),
+        "dispose": _resource_dispose(node),
+        "suspend": _resource_suspend(node),
+        "transfer": _resource_transfer(node),
+        "share": _resource_share(node),
+    }
+
+
 @dataclass
 class _LocalCellState:
     name: str
@@ -499,9 +510,10 @@ def _render_clauses(clauses: Sequence[ClauseDecl]) -> str:
     return "[" + "; ".join(parts) + "]"
 
 
-def _render_resource(node: ResourceNode) -> str:
+def _render_resource(node: ResourceNode, *, symbolic: bool = False) -> str:
     if node.kind == "scalar":
-        return f"(MutationCellLaws.RScalar {node.value})"
+        value = f"(values {node.value})" if symbolic else str(node.value)
+        return f"(MutationCellLaws.RScalar {value})"
     if node.kind == "capability":
         m = "true" if node.mutable else "false"
         return f"(MutationCellLaws.RCapability {node.value} {m})"
@@ -513,18 +525,18 @@ def _render_resource(node: ResourceNode) -> str:
         w = "true" if node.is_write else "false"
         return f"(MutationCellLaws.RGuard {node.cell_id} {node.guard_id} {w})"
     if node.kind == "local_cell":
-        inner = _render_resource(node.children[0])
+        inner = _render_resource(node.children[0], symbolic=symbolic)
         return f"(MutationCellLaws.RLocalCell {node.cell_id} {inner})"
     if node.kind == "borrow_cell":
-        inner = _render_resource(node.children[0])
+        inner = _render_resource(node.children[0], symbolic=symbolic)
         return f"(MutationCellLaws.RBorrowCell {node.cell_id} {inner})"
     if node.kind == "frame":
-        inner_list = "; ".join(_render_resource(c) for c in node.children)
+        inner_list = "; ".join(_render_resource(c, symbolic=symbolic) for c in node.children)
         return f"(MutationCellLaws.RFrame [{inner_list}])"
     if node.kind == "closure":
-        inner_list = "; ".join(_render_resource(c) for c in node.children)
+        inner_list = "; ".join(_render_resource(c, symbolic=symbolic) for c in node.children)
         return f"(MutationCellLaws.RClosure [{inner_list}])"
-    inner = _render_resource(node.children[0])
+    inner = _render_resource(node.children[0], symbolic=symbolic)
     return f"(MutationCellLaws.RContinuation {inner})"
 
 
@@ -1181,7 +1193,7 @@ class MutationCellChecker:
                 pkt.published = False
                 pkt.writer_live = True
 
-            elif op in ("check_dup", "check_share", "check_dispose", "check_suspend", "check_transfer"):
+            elif op in ("check_dup", "check_share", "check_dispose", "check_suspend", "check_transfer", "check_capture"):
                 try:
                     node = _parse_resource(args.get("resource"))
                 except (TypeError, ValueError) as error:
@@ -1828,6 +1840,19 @@ class MutationCellChecker:
                 )
 
         for idx, (predicate, node) in enumerate(resource_checks):
+            if predicate == "capture":
+                # Scalar leaves identify slots. Quantifying over their contents
+                # also covers closures constructed inside an unexecuted branch.
+                profile = capture_profile(node)
+                checks = ", ".join(f"MutationCellLaws.val_{key} env" for key in profile)
+                results = ", ".join(str(value).lower() for value in profile.values())
+                emit_thm(
+                    f"capture_profile_{idx}",
+                    f"forall values : nat -> nat, let env := {_render_resource(node, symbolic=True)} in "
+                    f"({checks}) = ({results})",
+                    ["Proof. intros; reflexivity."],
+                )
+                continue
             emit_thm(
                 f"{predicate}_eligible_{idx}",
                 f"MutationCellLaws.val_{predicate} {_render_resource(node)} = true",
