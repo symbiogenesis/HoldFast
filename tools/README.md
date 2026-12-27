@@ -1448,6 +1448,13 @@ access to upstream registries, release and advisory APIs. It requires the pinned
 Python release and `uv` for the locked Python advisory check. The native audit
 uses the installed Git credential helper to check the Menhir fork revision.
 
+The inventory resolves each HoldFast package pin within its own workspace.
+The [review client](../docs/tooling/elaboration-prototype.md#checking-a-freehold-export)
+requires a separately supplied FreeHold export. The
+[packet Cargo workspace](rust/packet/Cargo.toml) must contain only the local
+client and validator, with a matching lock. Changes to that dependency graph
+require review.
+
 ```text
 python tools/run.py dependencies --report out/dependency-audit.json
 python tools/run.py dependencies --apply --report out/dependency-upgrades.json

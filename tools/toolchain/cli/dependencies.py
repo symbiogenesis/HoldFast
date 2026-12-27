@@ -16,6 +16,7 @@ from contextlib import contextmanager
 from dataclasses import asdict, replace
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import cast
 
 from toolchain import (
     corpus,
@@ -37,6 +38,9 @@ _MANIFEST = re.compile(
     r"pnpm-lock\.yaml|go\.(?:mod|sum)|Gemfile|Dockerfile(?:\.[^/]+)?|pom\.xml|"
     r"build\.gradle(?:\.kts)?|CMakeLists\.txt|vcpkg\.json|conanfile\.(?:txt|py)|\.gitmodules)\Z")
 _OWNED_MANIFESTS = frozenset({"tools/pyproject.toml", "tools/uv.lock"})
+_PACKET_CARGO = "tools/rust/packet"
+_PACKET_FILES = frozenset(f"{_PACKET_CARGO}/{name}" for name in (
+    "Cargo.toml", "Cargo.lock", "client/Cargo.toml", "validator/Cargo.toml"))
 _TEXTMATE_MANIFEST = "tools/editor/textmate/package.json"
 _NPM_DEPENDENCIES = ("dependencies", "devDependencies", "peerDependencies", "optionalDependencies",
                      "bundledDependencies", "bundleDependencies")
@@ -60,24 +64,61 @@ def _names(data: bytes) -> list[str]:
 
 def _workspace_packages(root: Path, paths: list[str]) -> list[Finding]:
     manifests = [(path, tomllib.loads((root / path).read_text(encoding="utf-8"))) for path in paths]
-    revisions = {(doc["name"], doc["revision"]) for _, doc in manifests}
-    if len(revisions) != len(manifests):
-        raise ValueError("More than one tracked manifest declares the same local package revision.")
+    revisions: set[tuple[Path, str, str]] = set()
+    for path, doc in manifests:
+        directory = Path(path).parent
+        if directory.name != doc["revision"] or directory.parent.name != doc["name"]:
+            raise ValueError(f"{path} must be under its declared package name and revision.")
+        revisions.add((directory.parent.parent, doc["name"], doc["revision"]))
     findings = []
     for path, doc in manifests:
         for name, pin in doc.get("dependencies", {}).items():
-            known = (name, pin) in revisions
-            findings.append(Finding("inventory", name, pin, "", "current" if known else "error", path,
-                                    "Repository-local package revision." if known else "Local revision is missing."))
+            if (Path(path).parents[2], name, pin) in revisions:
+                status, detail = "current", "Repository-local package revision."
+            elif (path, name, pin) == ("examples/interface-packages/review/v1/holdfast-package.toml", "freehold", "v1"):
+                status, detail = "manual", "Supply the external FreeHold interface export before locking the review client."
+            else:
+                status, detail = "error", "Local revision is missing from this workspace."
+            findings.append(Finding("inventory", name, pin, "", status, path, detail))
     return findings
+
+
+def _packet_cargo(root: Path) -> Finding:
+    """Require the [packet workspace](../../rust/packet/Cargo.toml) to remain entirely local."""
+    def read(name: str) -> dict[str, object]:
+        return cast("dict[str, object]", tomllib.loads((root / _PACKET_CARGO / name).read_text(encoding="utf-8")))
+
+    workspace = read("Cargo.toml")
+    validator = read("validator/Cargo.toml")
+    client = read("client/Cargo.toml")
+    packages = []
+    for manifest, name in ((validator, "holdfast-packet"), (client, "packet-client")):
+        package = manifest.get("package")
+        if not isinstance(package, dict) or package.get("name") != name or not isinstance(package.get("version"), str):
+            raise ValueError(f"Expected local package {name} in {_PACKET_CARGO}.")
+        packages.append({"name": name, "version": package["version"]})
+    expected_lock = {"version": 4, "package": [packages[0], dict(packages[1], dependencies=["holdfast-packet"])]}
+    local = (workspace.keys() <= {"workspace", "profile"}
+             and workspace.get("workspace") == {"members": ["validator", "client"], "resolver": "3"}
+             and validator.keys() == {"package"} and client.keys() == {"package", "dependencies"}
+             and client["dependencies"] == {"holdfast-packet": {"path": "../validator"}}
+             and read("Cargo.lock") == expected_lock)
+    return Finding("inventory", "packet Cargo workspace", "", "", "current" if local else "error", _PACKET_CARGO,
+                   "Only the local validator and client." if local else "Review changed Cargo dependencies and lock.")
 
 
 def _inventory(root: Path, _apply: bool) -> list[Finding]:
     paths = _names(_git(root, "ls-files", "-z"))
     manifests = [path for path in paths if _MANIFEST.fullmatch(Path(path).name)]
-    holdfast = [path for path in manifests if path.endswith("/holdfast-package.toml")]
+    holdfast = [path for path in manifests if Path(path).name == "holdfast-package.toml"]
     results = _workspace_packages(root, holdfast)
+    if _PACKET_FILES.intersection(manifests):
+        if not _PACKET_FILES.issubset(manifests):
+            raise ValueError("Incomplete packet Cargo workspace inventory.")
+        results.append(_packet_cargo(root))
     for path in manifests:
+        if path in _PACKET_FILES:
+            continue
         if path == _TEXTMATE_MANIFEST:
             manifest: object = json.loads((root / path).read_text(encoding="utf-8"))
             if not isinstance(manifest, dict):
