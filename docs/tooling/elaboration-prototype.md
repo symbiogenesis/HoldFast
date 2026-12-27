@@ -563,6 +563,8 @@ yield located refusals.
 - The `Span<byte>`, `Slots<T, capacity>` and pure sequence carriers
   expose abstract models, checked indexing, slicing and updates in their
   supported fragment. Vector reads use a proof-backed `Fin` index.
+  [Gather](#gathering-vector-elements) uses a vector of these indices to
+  reorder or repeat elements.
   `old(...)` selects entry-state facts, and a `ref` span or slot
   parameter automatically preserves its descriptor. General deferred
   `restores` predicates are unsupported.
@@ -1265,6 +1267,33 @@ the domain. For any hour in the original domain, `Frame` uses
 assignment if every range excludes that hour. An overlap example checks
 that the last assignment wins. The [structural induction replay](#structural-induction)
 checks the same source against both layouts in Rocq.
+
+### Gathering vector elements
+
+[`Math.Selection`](../../examples/math-packages/selection/v1/Selection.hf)
+provides `Gather(values, indices)`. Given `Vec<T, n>` and `Vec<Fin<n>, m>`,
+it returns `Vec<T, m>`. Each selector carries the input bound. The number
+of selectors determines the output length, which can exceed the input
+length when a position occurs more than once.
+
+For a two-byte vector, `FZero<1>()` selects the first byte and
+`FSucc(FZero<0>())` selects the second. `ReversePair` puts the second
+selector first. `ReverseTwice` proves that one application swaps the bytes
+and two restore the original pair. `GatherEmpty` covers an empty selection
+and `RepeatValue` selects a singleton's only element twice.
+
+```console
+python tools/run.py holdfast audit examples/math-packages/selection/v1/Selection.hf --show ReverseTwice
+```
+
+The [Rocq tests](../../tools/tests/test_holdfast_gather.py) prove that for
+any `i` of type `Fin<m>`, reading the result at `i` yields
+`At(values, At(indices, i))`. A locked client uses `GatherPair` to prove
+that selecting the same index twice returns two copies of that value.
+These are mathematical values. The proofs grant no permission to duplicate
+an owned resource or write through a loan. For byte order in caller-owned
+storage, see [`TranscodeInto`](../../examples/math-packages/helpers/v1/Wire.hf)
+and the [encoding client](#encoding-a-field).
 
 ### Encoding a field
 
