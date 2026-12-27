@@ -275,6 +275,8 @@ def _q25bl_source_bound_case() -> None:
         f"nested write order, source or frame mismatch: {trace!r}",
     )
     ensure(len(cast("list[object]", nested["negatives"])) == 13, "missing nested record controls")
+    _check_capture_evidence(cast("dict[str, object]", report["scoped_captures"]))
+    _check_task_evidence(cast("dict[str, object]", report["scoped_task"]))
     negatives = cast("list[dict[str, object]]", report["source_negatives"])
     ensure(
         [str(n["name"]) for n in negatives]
@@ -293,6 +295,121 @@ def _q25bl_source_bound_case() -> None:
             "cell_raw_primitive_bypasses_copy_check",
         ],
         f"unexpected Q25bl source negatives: {negatives!r}",
+    )
+
+
+def _check_capture_evidence(receipt: dict[str, object]) -> None:
+    source = (TOOLS / "tests/fixtures/borrow_cell_captures.hf").read_bytes()
+    callbacks = cast("list[dict[str, object]]", receipt["callbacks"])
+    ensure(
+        receipt["source_sha256"] == sha256_bytes(source) and receipt["rocq_verified"] is True
+        and [c["callback_id"] for c in callbacks] == list(range(1, 10)),
+        f"unbound callback identities: {callbacks!r}",
+    )
+    ensure(
+        callbacks[1]["captures"] == [
+            {"name": "origin", "cell_id": 1}, {"name": "advance", "callback_id": 1}, {"name": "sink", "cell_id": 2},
+        ]
+        and callbacks[2]["captures"] == [
+            {"name": "saved", "slot": 8, "type": "byte"}, {"name": "origin", "cell_id": 1},
+            {"name": "advance", "callback_id": 1}, {"name": "ready", "slot": 9, "type": "bool"},
+        ]
+        and callbacks[3]["captures"] == [{"name": "copySample", "callback_id": 2}]
+        and callbacks[7]["captures"] == [],
+        f"transitive captures, local copies or sealed aliases misclassified: {callbacks!r}",
+    )
+    free = {"dup": True, "dispose": True, "suspend": True, "transfer": True, "share": True}
+    local = {**free, "dup": False, "transfer": False, "share": False}
+    for index, callback in enumerate(callbacks, 1):
+        expected = local if index in (2, 3, 4, 5, 7) else free
+        frame = {**expected, "share": False}
+        ensure(
+            callback["structural"] == expected and callback["task_frame"] == frame and callback["continuation"] == frame,
+            f"incorrect structural profile for callback {index}: {callback!r}",
+        )
+    trace = cast("list[dict[str, object]]", receipt["trace"])
+    ensure(
+        [(s["callback_id"], s["cell"], s["expect"]) for s in trace if "expect" in s] == [
+            (5, "bcell1", "ok"), (4, "bcell1", "ok"), (3, "bcell2", "ok"), (1, "bcell1", "conflict"),
+            (6, "bcell2", "ok"), (7, "bcell1", "ok"), (8, "bcell1", "conflict"),
+            (5, "bcell1", "ok"), (4, "bcell1", "ok"), (3, "bcell2", "ok"), (1, "bcell1", "conflict"),
+            (9, "bcell2", "ok"),
+        ]
+        and [(s["guard"], s["snapshot_slot"], s["value"]) for s in trace if "snapshot_slot" in s]
+        == [("guard2", 8, 5), ("guard2", 9, False), ("guard9", 8, 9), ("guard9", 9, True)]
+        and [(s["cell"], s["index"], s["value"]) for s in trace if s["op"] == "write_field"]
+        == [("bcell2", 0, 5), ("bcell2", 1, False), ("bcell1", 0, 9), ("bcell1", 1, True),
+            ("bcell2", 0, 9), ("bcell2", 1, True)],
+        f"wrong guarded copy, hidden reentry or snapshot reuse: {trace!r}",
+    )
+    delegations = cast("list[dict[str, object]]", receipt["delegations"])
+    ensure(
+        [(d["guard"], d["callback_id"], source[slice(*cast("list[int]", d["span"]))]) for d in delegations]
+        == [("guard2", 2, b"copySample(in observed);"), ("guard6", 1, b"advance(ref writable);"),
+            ("guard9", 2, b"copySample(in observed);")],
+        f"delegation lost guard identity or source: {delegations!r}",
+    )
+    live = cast("list[dict[str, object]]", receipt["guarded_profiles"])
+    blocked = dict.fromkeys(free, False)
+    ensure(
+        len(live) == 9 and all(p["task_frame"] == blocked and p["continuation"] == blocked for p in live)
+        and live[2]["active"] == [
+            {"guard": "guard1", "cell_id": 1, "guard_id": 1, "mode": "read"},
+            {"guard": "guard2", "cell_id": 1, "guard_id": 2, "mode": "read"},
+            {"guard": "guard3", "cell_id": 2, "guard_id": 1, "mode": "write"},
+        ]
+        and live[-1]["active"] == [{"guard": "guard12", "cell_id": 2, "guard_id": 4, "mode": "read"}],
+        f"retained guard stack or eligibility mismatch: {live!r}",
+    )
+    controls = cast("list[dict[str, object]]", receipt["negatives"])
+    ensure(
+        {c["name"]: c["line"] for c in controls} == {
+            "duplicate_hidden_cell": 39, "read_under_writer": 61, "write_under_readers": 24, "overlapping_copy": 30,
+            "wrong_snapshot": 31, "stale_snapshot": 69, "frame_overwrite": 49, "capture_guard": 22, "alias_guard": 19,
+            "wrong_capture_type": 25, "skipped_capture": 58, "skipped_getter": 58, "unsealed_getter": 56,
+            "hidden_await": 56, "read_as_writer": 29, "expired_delegate": 56, "delegate_parent": 56,
+            "delegate_mode": 35, "delegate_reentry": 35, "escaped_snapshot": 69,
+        },
+        f"capture controls did not reach their source rules: {controls!r}",
+    )
+
+
+def _check_task_evidence(receipt: dict[str, object]) -> None:
+    source = (TOOLS / "tests/fixtures/borrow_cell_task.hf").read_bytes()
+    checkpoints = cast("list[dict[str, object]]", receipt["checkpoints"])
+    expected = {"dup": False, "dispose": True, "suspend": True, "transfer": False, "share": False}
+    ensure(
+        receipt["rocq_verified"] is True and receipt["source_sha256"] == sha256_bytes(source)
+        and len(checkpoints) == 2 and checkpoints[0]["span"] != checkpoints[1]["span"],
+        f"missing separate checked checkpoints: {checkpoints!r}",
+    )
+    for checkpoint in checkpoints:
+        ensure(
+            checkpoint["helper"] == "Ready" and source[slice(*cast("list[int]", checkpoint["span"]))] == b"await Ready();"
+            and checkpoint["task_frame"] == expected and checkpoint["continuation"] == expected
+            and checkpoint["captures"] == [
+                {"name": "cell", "cell_id": 1}, {"name": "aliasCell", "cell_id": 1},
+                {"name": "saved", "slot": 2, "type": "byte"},
+                {"name": "replace", "callback_id": 1}, {"name": "examine", "callback_id": 2},
+            ],
+            f"incomplete or unbound task frame: {checkpoint!r}",
+        )
+    trace = cast("list[dict[str, object]]", receipt["trace"])
+    ensure(
+        [(s["op"], s.get("val"), s.get("kind")) for s in trace
+         if s["op"] in ("observe_read", "release_write", "check_exit")] == [
+            ("observe_read", 7, None), ("check_exit", None, "await"), ("release_write", 13, None),
+            ("check_exit", None, "await"), ("observe_read", 13, None), ("check_exit", None, None),
+        ],
+        f"missing checkpoint or failed writeback: {trace!r}",
+    )
+    controls = cast("list[dict[str, object]]", receipt["negatives"])
+    ensure(
+        {control["name"]: control["line"] for control in controls} == {
+            "await_writer": 16, "await_reader": 22, "unknown_helper": 27, "recursive_helper": 4,
+            "effectful_cleanup": 4, "stale_after_await": 32, "double_write": 16, "duplicate_delegate": 19,
+        },
+        f"unexpected task refusals: {controls!r}",
     )
 
 

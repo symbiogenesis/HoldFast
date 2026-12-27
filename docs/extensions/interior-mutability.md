@@ -117,9 +117,12 @@ readers close, the writer obtains the cell, excludes an alias read and sets
 the byte to 9. The next alias read observes 9. Set `--max-readers 1` to see
 the checker reject the second reader's success assertion.
 
-The supported source ends in one closed public `Unit` function with a fresh
-`BorrowCell.New`, local `shared ref` aliases and up to 32 nested or sequential
-`WithTryRead` and `WithTryWrite` calls. Declare a reader capacity from 0 to 32.
+The supported source ends in one closed public `Unit` function. Start with
+one to 32 fresh `BorrowCell.New` bindings of the same payload type. Each owns
+a distinct guard table. A local `shared ref` alias keeps the original cell
+identity. Declare a reader capacity from 0 to 32 per cell. The checker
+allows up to 32 definitions of scoped callbacks and 32 `WithTryRead` and
+`WithTryWrite` calls, counting both source sites and executed calls.
 Use one `scoped in` or `scoped ref` parameter of the payload type, a unit
 return and an immediate assertion of each call's outcome. No view may escape
 to a result or nested callback. The checker checks even skipped callbacks for
@@ -131,7 +134,8 @@ the function. Each record has distinct named fields of type `byte`, `u8`,
 matching literals. Up to 32 scalar fields are supported after expanding
 nested records. A reader can assert the value of a scalar or a selected
 field. A writer can replace a scalar byte once or assign Boolean and record
-fields in sequence. Each assignment takes a literal of the selected type.
+fields in sequence. Values may be matching literals or immutable scalar
+copies. The checker allows 128 executed scalar accesses.
 
 The [record fixture](../../tools/tests/fixtures/borrow_cell_record.hf) writes
 each field in a separate callback, then reads both fields through a cell
@@ -155,9 +159,61 @@ outcome independently from the active guards. The receipt binds source and
 Gallina digests and records the steps and source spans. Rocq checks each
 acquisition, observation, refusal and release against the
 [borrow-state definitions](../../tools/rocq/mutation_cell_laws.v).
-The source projection, field path resolution and scope checks run in the development tools.
-The proof covers the projected trace. General callback elaboration, task
-transfer and the target memory representation remain separate obligations.
+The source projection, field path resolution and scope checks run in the
+development tools. The proof covers the projected trace.
+
+### Callback captures and task checkpoints
+
+Run the [copy client](../../tools/tests/fixtures/borrow_cell_captures.hf) and
+[task client](../../tools/tests/fixtures/borrow_cell_task.hf) through the same
+checker.
+
+```text
+python tools/run.py holdfast-parser check-cells --source tools/tests/fixtures/borrow_cell_captures.hf --max-readers 2
+python tools/run.py holdfast-parser check-cells --source tools/tests/fixtures/borrow_cell_task.hf --max-readers 2
+```
+
+A callback may be inline or bound by an earlier `let`. A reader can save a
+scalar from its current view with `let saved = input.Value;`. Passing this
+copy to a nested writer retains the scalar. Passing the reader's guard
+would violate its scope. A callback can delegate its current view directly
+to a checked callback of the same mode, as in `copySample(in observed);`.
+The delegate uses the original guard and must finish before the caller
+continues. Repeated delegation counts toward the same write limit.
+The checker refuses recursion, unsealed getters, suspension under a guard
+and attempts to use another callback's view. It limits expansion at a
+delegation site to 160 actions and budgets 8,192 resource nodes across
+callback definitions, active callback stacks and checkpoints.
+
+The copy client reads the same source twice with an update in between.
+Each invocation copies a byte and a Boolean into a second cell while
+preserving both tags. An attempted write through a source alias conflicts
+with the two readers. During the source update a nested reader also
+conflicts. Neither blocked callback executes. The receipt identifies each
+callback, its captures in first-use order, the copied scalar slots, each
+delegated call site and the guard it uses. `assert Dup(advance);` checks an
+environment containing a byte. Replacing `Dispose(forward)` with
+`Dup(forward)` fails because the delegated callback retains cells.
+
+For the async entry, declare a single closed `async Unit` helper immediately
+before the client. The helper body and both cancellation bodies must each
+return unit with no other actions. The entry awaits the helper directly at
+one to 32 sites. Each [ready checkpoint](handlers-async.md#sequential-async-composition)
+requires closed guards. The checker records every binding still in scope
+except discharged verdicts and checks suspension and disposal of the frame
+and its continuation. The example reads 7 before the first checkpoint,
+updates through the alias and reads 13 after the second checkpoint.
+
+The [structural predicates](#transfer-sharing-and-lifecycle-eligibility)
+apply separately to a callback, its enclosing frame and the continuation
+retaining that frame. The guarded profiles also include every active
+callback, its cell and guard identities and each writer's close debt.
+Rocq checks all five Boolean results for arbitrary contents of the
+captured scalar slots. A live guard prevents suspension and disposal.
+At the task checkpoints both become possible, but the retained cell still
+excludes transfer and sharing. These are checks of the projected resource
+trees. The ready helper exercises no pending task execution, frame allocation
+or cross-domain transport.
 
 ## Snapshots and dependent indices
 
@@ -217,9 +273,10 @@ in this case. It rejects transfer because the tree supplies no proof that the
 cell can change domains. A retained guard also prevents suspension and
 disposal. The [suspension theorem](../../tools/rocq/mutation_cell_laws.v#mut_suspend_retained)
 applies to any retained descendant. The [transfer theorem](../../tools/rocq/mutation_cell_laws.v#mut_transfer_requires_quiescent_unrestricted_storage)
-also excludes capabilities and both kinds of local cell. Source capture
-reconstruction, runtime quiescence, delegation and rebinding require separate
-evidence.
+also excludes capabilities and both kinds of local cell. The
+[scoped source checker](#callback-captures-and-task-checkpoints) reconstructs
+these trees for its selected clients. Runtime quiescence, cross-domain
+delegation and rebinding require separate evidence.
 
 ## Concurrent protocols and the actual memory model
 
@@ -347,7 +404,7 @@ Applies to the selected elaboration image and exact source correspondence ([Exte
 
 ### Local qualification evidence (`Q25bi` and `Q25bl`)
 
-Local qualification for `Q25bi` (`MUT-CLIENT`) and `Q25bl` (`cell-frontend`) is provided by [`ExtensionClients`](../../tools/rocq/extension_clients.v) (14 zero-axiom theorems under Rocq and `rocqchk`, without importing `graded_cbv_span_carrier`), [`extension_clients.py`](../../tools/toolchain/extension_clients.py), and [extension-client tests](../../tools/tests/test_holdfast_extension_clients.py):
+Local qualification for `Q25bi` (`MUT-CLIENT`) and `Q25bl` (`cell-frontend`) uses [`ExtensionClients`](../../tools/rocq/extension_clients.v) (17 zero-axiom theorems under Rocq and `rocqchk`, without importing `graded_cbv_span_carrier`), [`extension_clients.py`](../../tools/toolchain/extension_clients.py) and [extension-client tests](../../tools/tests/test_holdfast_extension_clients.py).
 
 - `Q25bi` (`MUT-CLIENT`): proves `mut_client_linearization_sound`, `mut_client_double_add_refused`, and `mut_client_pre_join_reuse_refused` in Rocq, and runs a freestanding C11 (`-O0`/`-O2`) and FreeHold CompCert 3.17 scalar-counter oracle covering `AddOnce` linear conservation, both linearization orders (`3 + 2 = 5` and `2 + 3 = 5`), precommit cancellation, postcommit `too_late`, and stale-generation `not_live`.
   C11 controls exercise double commit, unbudgeted increment, and pre-join reuse.
