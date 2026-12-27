@@ -668,7 +668,7 @@ def _parse_batch(compiled: Build, source: bytes, *, surface: bool, layout: bool)
             digest = _verify_executable(compiled)
             runtime = compiled.receipt.get("runtime_sha256")
             if not isinstance(runtime, str):
-                raise ValueError("native parser has no runtime digest")
+                raise TypeError("native parser runtime digest must be a string")
             proc = worker.process
             if (proc is None or worker.executable != compiled.executable
                     or worker.identity != (digest, runtime) or proc.poll() is not None):
