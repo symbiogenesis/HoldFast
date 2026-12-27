@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Check the native audit's exact release and lock selections without network access."""
 
+import tempfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -175,8 +176,25 @@ def _copy_trial_reports_frozen_inputs() -> None:
     ensure(digest in row.detail and revision in row.source, "the copy-service input identities are incomplete")
 
 
+def _node_syntax_packages() -> None:
+    notice = "[`vscode-textmate` `9.4.0`] [`vscode-oniguruma` `2.0.1`]"
+    with tempfile.TemporaryDirectory() as temp:
+        inputs = Path(temp)
+        for name in ("vscode-textmate", "vscode-textmate-9.2.0", "vscode-oniguruma"):
+            (inputs / name).mkdir()
+        fallback = native._syntax_packages(inputs, notice)
+        ensure(fallback["vscode-textmate"] == inputs / "vscode-textmate",
+               "an unrelated version displaced the ordinary package directory")
+        pinned = inputs / "vscode-textmate-9.4.0"
+        pinned.mkdir()
+        ensure(native._syntax_packages(inputs, notice) == {
+            "vscode-textmate": pinned, "vscode-oniguruma": inputs / "vscode-oniguruma",
+        }, "the Node replay did not select the exact staged syntax consumer")
+
+
 def cases() -> list[Case]:
-    return [Case("opam-chooses-stable-versions-from-the-package-heading", _stable_opam_version),
+    return [Case("node-replay-prefers-versioned-syntax-consumers", _node_syntax_packages),
+            Case("opam-chooses-stable-versions-from-the-package-heading", _stable_opam_version),
             Case("opam-reports-the-published-virtual-compiler-metadata", _virtual_compiler_package_is_reported),
             Case("perfetto-hashes-bind-the-exact-release-and-target", _perfetto_release_hash),
             Case("Oxlint-observes-stable-standalone-releases", _oxlint_observes_stable_standalone_release),

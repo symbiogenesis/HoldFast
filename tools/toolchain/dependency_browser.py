@@ -145,6 +145,11 @@ def _literal_change(source: str, old: str, new: str) -> str:
     return source.replace(old, new, 1)
 
 
+def syntax_versions(notice: str) -> dict[str, str]:
+    """Read the staged syntax consumer versions for both browser and Node qualification."""
+    return {name: _source_pin(notice, rf"\[\x60{name}\x60 \x60([\d.]+)\x60\]") for name in _SYNTAX}
+
+
 def _current_packages(root: Path, source: str) -> dict[str, str]:
     notice = (root / "THIRD-PARTY.md").read_text(encoding="utf-8")
     mark = _source_pin((root / "docs/github.svg").read_text(encoding="utf-8"),
@@ -155,8 +160,7 @@ def _current_packages(root: Path, source: str) -> dict[str, str]:
         _SANITIZER: _version_pin(source, "_DOMPURIFY_VERSION"),
         _DIFF: _version_pin(source, "_DIFF_VERSION"),
         _OCTICONS: mark,
-        **{name: _source_pin(notice, rf"\[\x60{name}\x60 \x60([\d.]+)\x60\]")
-           for name in ("vscode-textmate", "vscode-oniguruma")},
+        **syntax_versions(notice),
     }
 
 

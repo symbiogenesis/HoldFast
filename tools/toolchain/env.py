@@ -31,19 +31,24 @@ class FreeHoldTarget:
     typed_ccomp_flag: str | None = None
 
 
-def freehold_target() -> FreeHoldTarget:
-    """Use the pinned FreeHold settings for the compiler and matching Sail installation."""
+def freehold_target_path() -> Path | None:
+    """Locate the selected target settings, including the default sibling of the main checkout."""
     explicit = os.environ.get("HOLDFAST_TARGET", "")
     if explicit:
-        path = Path(explicit)
-    else:
-        root = Path(__file__).resolve().parents[2]
-        if root.parent.name == ".worktrees":
-            root = root.parent.parent
-        model = _env_path("VOS_MODEL", root.parent / "FreeHold" / "model")
-        path = model.parent / "tools" / "holdfast-target.json"
-        if not path.is_file():
-            return FreeHoldTarget()
+        return Path(explicit)
+    root = Path(__file__).resolve().parents[2]
+    if root.parent.name == ".worktrees":
+        root = root.parent.parent
+    model = _env_path("VOS_MODEL", root.parent / "FreeHold" / "model")
+    path = model.parent / "tools" / "holdfast-target.json"
+    return path if path.is_file() else None
+
+
+def freehold_target() -> FreeHoldTarget:
+    """Use the pinned FreeHold settings for the compiler and matching Sail installation."""
+    path = freehold_target_path()
+    if path is None:
+        return FreeHoldTarget()
     data = path.read_bytes()
     if hashlib.sha256(data).hexdigest() != _TARGET_SHA256:
         raise ValueError(f"FreeHold target settings differ from the pinned configuration at {path}")

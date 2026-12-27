@@ -27,6 +27,7 @@ from toolchain import (
 )
 from toolchain.atomic import publish_report
 from toolchain.dependency_audit import Finding
+from toolchain.env import freehold_target_path
 
 type Reviewer = Callable[[Path, bool], list[Finding]]
 
@@ -212,6 +213,11 @@ def _validate(root: Path, log: Path) -> bool:
         env["PATH"] = os.pathsep.join((str(uv.parent), env.get("PATH", "")))
     env.pop("VIRTUAL_ENV", None)
     env.pop("UV_PROJECT_ENVIRONMENT", None)
+    # The detached candidate may live outside the directory containing FreeHold.
+    if not env.get("HOLDFAST_TARGET", "") and not env.get("VOS_MODEL", ""):
+        target = freehold_target_path()
+        if target is not None:
+            env["HOLDFAST_TARGET"] = str(target)
     workflows = bool(_git(root, "diff", "--name-only", "-z", "HEAD", "--", ".github"))
     manifest = _git(root, "diff", "--no-ext-diff", "--unified=0", "HEAD", "--", "tools/pyproject.toml")
     workflows |= bool(re.search(rb'^[-+].*"zizmor==', manifest, re.MULTILINE))

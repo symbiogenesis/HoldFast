@@ -9,8 +9,17 @@ import re
 import struct
 import subprocess
 from dataclasses import dataclass
+from io import BytesIO
 from pathlib import Path
 from typing import Final, cast
+
+from elftools.common.exceptions import DWARFError, ELFError
+from elftools.construct import ConstructError
+from elftools.dwarf.callframe import FDE
+from elftools.dwarf.enums import ENUM_DW_AT, ENUM_DW_TAG
+from elftools.elf.constants import SH_FLAGS
+from elftools.elf.elffile import ELFFile
+from elftools.elf.sections import NoteSection
 
 from toolchain import asm, compiler_diff, dialect, first_slice, image, simulator_debug
 from toolchain.atomic import publish_report
@@ -1453,6 +1462,57 @@ def _parse_gnu_build_id(note_data: bytes) -> str:
     return note_data[16:48].hex()
 
 
+def _verify_with_pyelftools(
+    sidecar: bytes, sections: dict[str, ParsedSection], build_id: str,
+    dies: list[DecodedDie], lines: list[LineEntry], frames: list[tuple[int, int]],
+) -> None:
+    """Compare both readers on the same bounded, standalone [sidecar](../../docs/tooling/tooling-protocols.md#dwarf-native-debug-information)."""
+    # The byte limits apply before calling pyelftools. Never expand compressed input.
+    if any(name.startswith(".zdebug_") or section.sh_flags & SH_FLAGS.SHF_COMPRESSED
+           for name, section in sections.items()):
+        raise ValueError("compressed sections are unsupported in a DWARF sidecar")
+    try:
+        elf = ELFFile(BytesIO(sidecar))
+        note = elf.get_section_by_name(".note.gnu.build-id")
+        if not isinstance(note, NoteSection) or [n["n_desc"] for n in note.iter_notes()] != [build_id]:
+            raise ValueError("pyelftools disagrees with the GNU build ID")
+        dwarf = elf.get_dwarf_info(relocate_dwarf_sections=False, follow_links=False)
+        unit, = dwarf.iter_CUs()
+        depth = 0
+        observed: list[DecodedDie] = []
+        for die in unit.iter_DIEs():
+            if die.tag is None:
+                depth -= 1
+                continue
+            attrs: dict[int, object] = {}
+            for key, attr in die.attributes.items():
+                value = attr.value
+                if attr.form == "DW_FORM_strp":
+                    value = value.decode("utf-8")
+                elif attr.form == "DW_FORM_exprloc":
+                    value = bytes(value)
+                attrs[ENUM_DW_AT[key]] = value
+            tag = die.tag if isinstance(die.tag, int) else ENUM_DW_TAG[die.tag]
+            observed.append(DecodedDie(die.offset, tag, depth, attrs))
+            if die.has_children is True:
+                depth += 1
+        if observed != dies or depth:
+            raise ValueError("pyelftools disagrees with DWARF entries or their scopes")
+        program = dwarf.line_program_for_CU(unit)
+        if program is None or lines != [
+            LineEntry(state.address, state.line, state.column)
+            for entry in program.get_entries() if (state := entry.state) is not None and not state.end_sequence
+        ]:
+            raise ValueError("pyelftools disagrees with the DWARF line table")
+        if frames != [
+            (fde["initial_location"], fde["initial_location"] + fde["address_range"])
+            for fde in dwarf.CFI_entries() if isinstance(fde, FDE)
+        ]:
+            raise ValueError("pyelftools disagrees with DWARF frame ranges")
+    except (ELFError, DWARFError, ConstructError, AssertionError, KeyError, IndexError, struct.error) as error:
+        raise ValueError(f"pyelftools rejected DWARF sidecar: {error}") from error
+
+
 def _verify_with_readelf(
     readelf_path: Path,
     sidecar_path: Path,
@@ -1639,6 +1699,7 @@ def verify_dwarf_sidecar(
     if manifest.get("line_count") != len(line_entries):
         raise ValueError("DWARF .debug_line entry count disagrees with manifest")
 
+    _verify_with_pyelftools(sidecar_bytes, sidecar_sections, exe_sha256, dies, line_entries, fdes)
     readelf_output = ""
     if readelf_path is not None:
         readelf_output = _verify_with_readelf(
@@ -1668,6 +1729,7 @@ def verify_dwarf_sidecar(
         "dies": dies,
         "variables": _decoded_variables(dies),
         "erased_variables": sorted(erased_names),
+        "pyelftools_verified": True,
         "readelf_verified": readelf_path is not None,
         "readelf_output": readelf_output,
     }

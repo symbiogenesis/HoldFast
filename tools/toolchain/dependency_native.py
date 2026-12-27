@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import cast
 from urllib.parse import urlencode
 
-from toolchain import corpus, dependency_python
+from toolchain import corpus, dependency_browser, dependency_python
 from toolchain.dependency_audit import (
     OSV,
     Finding,
@@ -684,6 +684,15 @@ def _node_archive(version: str) -> tuple[str, bytes]:
         return digest, executable.read()
 
 
+def _syntax_packages(inputs: Path, notice: str) -> dict[str, Path]:
+    """Prefer a directory for the exact staged pin. The qualifier checks its contents."""
+    packages = {}
+    for name, version in dependency_browser.syntax_versions(notice).items():
+        versioned = inputs / f"{name}-{version}"
+        packages[name] = versioned if versioned.is_dir() else inputs / name
+    return packages
+
+
 def _node_upgrade(root: Path, origin: Path, finding: Finding, environment: dict[str, str]) -> Finding:
     if sys.platform != "linux" or platform.machine() not in {"aarch64", "arm64"}:
         return replace(finding, status="manual", detail="Node replay requires the pinned Linux ARM64 lane.")
@@ -691,14 +700,15 @@ def _node_upgrade(root: Path, origin: Path, finding: Finding, environment: dict[
     tree_sitter = shutil.which("tree-sitter")
     if tree_sitter is None and (inputs / "tree-sitter").is_file():
         tree_sitter = str(inputs / "tree-sitter")
-    if tree_sitter is None or not all((inputs / f"vscode-{name}").is_dir() for name in ("textmate", "oniguruma")):
-        return replace(finding, status="manual", detail="Provision the pinned Tree-sitter CLI and both syntax consumer packages in out/highlight-consumers.")
     try:
+        notice = _read(root, NOTICE)
+        packages = _syntax_packages(inputs, notice)
+        if tree_sitter is None or not all(path.is_dir() for path in packages.values()):
+            return replace(finding, status="manual", detail="Provision the pinned Tree-sitter CLI and both syntax consumer packages in out/highlight-consumers.")
         archive_digest, executable = _node_archive(finding.latest)
         machine_digest = sha256_bytes(executable)
         current_digest = _constant(root, NODE_RUNTIME, "LINUX_ARM64_SHA256")
         owner = _read(root, NODE_RUNTIME).replace(finding.current, finding.latest).replace(current_digest, machine_digest)
-        notice = _read(root, NOTICE)
         current_archive_digest = _pin(notice, r"give archive\s+SHA-256 `([a-f0-9]{64})`")
         docs = notice.replace(finding.current.removeprefix("v"), finding.latest.removeprefix("v"))
         docs = docs.replace(current_archive_digest, archive_digest).replace(current_digest, machine_digest)
@@ -712,8 +722,8 @@ def _node_upgrade(root: Path, origin: Path, finding: Finding, environment: dict[
                 ["holdfast-parser", "qualify-web"],
                 ["holdfast-parser", "qualify-source-maps", "--node", str(node)],
                 ["holdfast-highlight", "qualify", "--tree-sitter", tree_sitter,
-                 "--textmate-package", str(inputs / "vscode-textmate"),
-                 "--oniguruma-package", str(inputs / "vscode-oniguruma"),
+                 "--textmate-package", str(packages["vscode-textmate"]),
+                 "--oniguruma-package", str(packages["vscode-oniguruma"]),
                  "--node", str(node), "--output", str(root / "out" / "dependency-audit-node.json")],
             ]
             _validate_changes(root, {NODE_RUNTIME: owner, NOTICE: docs}, lambda: _replay(root, commands, node_environment))

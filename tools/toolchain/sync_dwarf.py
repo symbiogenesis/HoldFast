@@ -820,6 +820,7 @@ def _verify_sidecar(
     if set(manifest) != {*artifacts.manifest, "ccomp"} or not isinstance(manifest.get("ccomp"), dict):
         raise ValueError("unexpected synchronous DWARF manifest fields")
 
+    dwarf_debug._verify_with_pyelftools(sidecar_bytes, sidecar_sections, exe_sha256, dies, line_entries, fdes)
     readelf_output = ""
     if readelf_path is not None:
         readelf_output = _verify_sync_with_readelf(
@@ -860,6 +861,7 @@ def _verify_sidecar(
             for v in variables
         ],
         "erased_variables": sorted(erased_names),
+        "pyelftools_verified": True,
         "readelf_verified": readelf_path is not None,
         "readelf_output": readelf_output,
     }

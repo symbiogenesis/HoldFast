@@ -160,6 +160,7 @@ def _sync_dwarf_first_slice_and_multifeature() -> None:
         ensure(fs_bundle["language_code"] == 0x8048, f"wrong language code: {fs_bundle['language_code']}")
         ensure(fs_bundle["build_id"] == fs_bundle["executable_sha256"], "build-id mismatch")
         fs_verified = cast("dict[str, object]", fs_bundle["verified"])
+        ensure(fs_verified["pyelftools_verified"] is True, "missing structured DWARF reader verdict")
         ensure(fs_verified["readelf_verified"] is True, "readelf verification did not run on first_slice")
         fs_sps = {cast("str", s["name"]) for s in cast("list[dict[str, object]]", fs_verified["subprograms"])}
         ensure(
@@ -1279,6 +1280,8 @@ def _retained_lowering_call_queries() -> None:
                     index for index in range(c_start - 1, c_end) if f"{callee}(" in original_lines[index]
                 )
                 for previous_suffix, call_site, expected_status in (
+                    ("", f"    extern void {callee}(void);\n", 1),
+                    ("", f"    other.{callee}();\n", 1),
                     ("", f"    (void)0; // {callee}(\n", 1),
                     ("", f"    (void)0; /* {callee}( */\n", 1),
                     ("", f'    (void)"escaped \\" {callee}(";\n', 1),
@@ -1568,6 +1571,7 @@ public u32 Increment(u32 value) => value.WrappingAdd(1u32);
 
             ensure(c_lines[prototype - 2] == c_lines[definition - 2] == c_lines[closing] == "", "missing C layout gaps")
             for changes, message in (
+                ({closing - 1: "    return 1 + ;"}, "invalid C syntax"),
                 ({closing: "    }"}, "closing line"),
                 ({prototype - 1: "/*", definition - 1: "*/"}, "C prototype and definition disagree"),
                 ({definition - 1: "/*", closing + 1: "*/"}, "C prototype and definition disagree"),
