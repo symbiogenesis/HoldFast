@@ -215,6 +215,7 @@ class MiniCicWork:
 
     reduction_steps: int = 0
     conversion_steps: int = 0
+    beta_fusions: int = 0
     reduction_peak: int = 0
     conversion_peak: int = 0
     reduction_resets: int = 0
@@ -225,6 +226,7 @@ class MiniCicWork:
     def include(self, other: MiniCicWork) -> None:
         self.reduction_steps += other.reduction_steps
         self.conversion_steps += other.conversion_steps
+        self.beta_fusions += other.beta_fusions
         self.reduction_peak = max(self.reduction_peak, other.reduction_peak)
         self.conversion_peak = max(self.conversion_peak, other.conversion_peak)
         self.reduction_resets += other.reduction_resets
@@ -338,6 +340,38 @@ def subst_many(vals: tuple[Term, ...], body: Term) -> Term:
     return res
 
 
+def _instantiate(body: Term, values: tuple[Term, ...], depth: int = 0) -> Term:
+    """Substitute consecutive lambda arguments, outermost first, in one pass.
+
+    Preserve local binders. Lift a substituted argument only across the
+    binders remaining at its occurrence. Lower more distant free indices
+    by the number of removed lambdas.
+    """
+    if isinstance(body, Rel):
+        if body.idx < depth:
+            return body
+        slot = body.idx - depth
+        if slot >= len(values):
+            return Rel(body.idx - len(values))
+        return shift(depth, 0, values[-1 - slot])
+    if isinstance(body, App):
+        return App(_instantiate(body.fn, values, depth), _instantiate(body.arg, values, depth))
+    if isinstance(body, (Prod, Lam)):
+        return type(body)(body.binder, _instantiate(body.dom, values, depth),
+                          _instantiate(body.body, values, depth + 1))
+    if isinstance(body, LetIn):
+        return LetIn(body.binder, _instantiate(body.val, values, depth), _instantiate(body.ty, values, depth),
+                     _instantiate(body.body, values, depth + 1))
+    if isinstance(body, Match):
+        return Match(body.ind, _instantiate(body.scrut, values, depth), _instantiate(body.motive, values, depth),
+                     tuple(MatchBranch(b.arity, _instantiate(b.body, values, depth + b.arity)) for b in body.branches),
+                     body.motive_is_return_type)
+    if isinstance(body, Fix):
+        return Fix(body.name, body.rec_arg, _instantiate(body.ty, values, depth),
+                   _instantiate(body.body, values, depth + 1))
+    return body
+
+
 def _decompose_app(term: Term) -> tuple[Term, list[Term]]:
     args: list[Term] = []
     cur = term
@@ -419,6 +453,7 @@ class MiniCicEnv:
         self.ctor_to_ind: dict[str, tuple[str, int]] = {}
         self.defs: dict[str, DefDecl] = {}
         self.order: list[str] = []
+        self.fuse_beta = not reference
         self.memoize = not reference
         self.memo_hits = 0
         self.arithmetic = not reference
@@ -520,6 +555,7 @@ class MiniCicEnv:
         clone = self._reference()
         clone.shadow = self.shadow
         clone._checking = decl.name
+        clone.fuse_beta = self.fuse_beta
         clone.arithmetic = self.arithmetic
         clone.memoize = self.memoize
         clone.work = self.work
@@ -772,9 +808,37 @@ def _shadow_arithmetic(env: MiniCicEnv, name: str, args: list[Term], term: Term,
     return result
 
 
+def _fused_beta(env: MiniCicEnv, head: Lam, args: list[Term], remaining: int) -> tuple[Term, int]:
+    """Each intermediate head is already a lambda and requires no unfolding."""
+    count = 1
+    body = head.body
+    while isinstance(body, Lam) and count < len(args) and count < remaining:
+        count += 1
+        body = body.body
+    values = tuple(args[:count])
+    env.work.beta_fusions += 1
+    if not env.shadow:
+        return _instantiate(body, values), count
+    ordinary: Term = head
+    try:
+        result = _instantiate(body, values)
+        for arg in values:
+            if not isinstance(ordinary, Lam):
+                raise env._disagreement("beta fusion", remaining, "lost a lambda")
+            ordinary = subst(0, arg, ordinary.body)
+        if result != ordinary:
+            raise env._disagreement("beta fusion", remaining, "changed the substituted body")
+    except (MiniCicError, RecursionError) as error:
+        raise env._disagreement("beta fusion", remaining, str(error)) from error
+    return ordinary, count
+
+
 def _reduce(env: MiniCicEnv, term: Term, fuel: int) -> Term:
     cur = term
-    for remaining in range(fuel, 0, -1):
+    budget = fuel
+    while budget > 0:
+        remaining = budget
+        budget -= 1
         env.work.reduction_steps += 1
         if isinstance(cur, Const) and cur.name in env.defs and not env.defs[cur.name].opaque:
             cur = env.defs[cur.name].body
@@ -810,7 +874,13 @@ def _reduce(env: MiniCicEnv, term: Term, fuel: int) -> Term:
                 head_nf, partial_args = _decompose_app(head_nf)
                 args = partial_args + args
             if isinstance(head_nf, Lam) and args:
-                cur = _rebuild_app(subst(0, args[0], head_nf.body), args[1:])
+                if env.fuse_beta and budget and len(args) > 1 and isinstance(head_nf.body, Lam):
+                    value, count = _fused_beta(env, head_nf, args, remaining)
+                    # Charge each removed lambda exactly as in ordinary reduction.
+                    budget -= count - 1
+                    cur = _rebuild_app(value, args[count:])
+                else:
+                    cur = _rebuild_app(subst(0, args[0], head_nf.body), args[1:])
                 continue
             if isinstance(head_nf, Fix) and len(args) > head_nf.rec_arg:
                 rec_nf = whnf(env, args[head_nf.rec_arg], fuel - 1)
