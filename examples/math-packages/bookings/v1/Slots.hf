@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: Apache-2.0
+module Booking.Slots;
+
+import Math.Common as Range;
+
+private definition bool OpenAt(Nat hour) => Range.Contains(9, 17, hour);
+
+/// A booking lasts at least one hour and fits between 09:00 and 17:00.
+public definition bool Fits(Nat hour, Nat duration) => OpenAt(hour) && 0 < duration && duration <= Range.Length(hour, 17);

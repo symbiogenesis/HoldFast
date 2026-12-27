@@ -132,3 +132,53 @@ def analyze(
         _recheck(*against, head_snapshot, head)
     _recheck(workspace, lock, snapshot, base)
     return report
+
+
+def _import_tree(entry: Definition, side: Record) -> list[str]:
+    """Keep only paths supporting imports in the checked derivation tree."""
+    imports = {_definition(row) for row in cast("list[Record]", side["imports"])}
+    children: dict[Definition, list[tuple[Definition, Span]]] = {}
+    # Premises precede their uses. Walking backwards keeps their shared paths once.
+    for edge in reversed(cast("list[Record]", side["derivations"])):
+        target = _definition(cast("Record", edge["definition"]))
+        if target in imports or target in children:
+            source = _definition(cast("Record", edge["premise"]))
+            children.setdefault(source, []).append((target, cast("Span", edge["reference_span"])))
+
+    lines: list[str] = []
+    pending = [(entry, 0, ".".join(entry))]
+    max_indent = 12
+    while pending:
+        source, depth, label = pending.pop()
+        lines.append("  " * min(depth, max_indent) + label)
+        # Bound indentation even for long chains. Keep the parent explicit beyond the limit.
+        parent = f"{source[1]} " if depth >= max_indent else ""
+        for target, (first, last) in children.get(source, []):
+            name = ".".join(target) + " (public import)" if target in imports else target[1]
+            pending.append((target, depth + 1, f"{parent}-> {name}  bytes [{first}, {last})"))
+    if not imports:
+        lines.append("  No reachable public imports.")
+    return lines
+
+
+def format_human(report: Record) -> str:
+    """Present the same checked paths and revision differences as the JSON report."""
+    entry = _definition(cast("Record", report["entry"]))
+    lines = [
+        f"Reachable public imports ({report['rule']})",
+        "One path per import through checked scalar references, ending at the imported declaration.",
+        f"Byte offsets refer to the UTF-8 source of {entry[0]}.",
+    ]
+    for revision in ("base", "head"):
+        if revision in report:
+            side = cast("Record", report[revision])
+            binding = cast("Record", side["binding"])
+            dependencies = cast("dict[str, str]", binding["dependencies"])
+            lines.extend(("", f"{revision.title()} lock SHA-256  {dependencies['lock_sha256']}"))
+            lines.extend(_import_tree(entry, side))
+    if "head" in report:
+        lines.append("")
+        for change in ("added", "removed"):
+            names = [f"{row['module']}.{row['name']}" for row in cast("list[Record]", report[change])]
+            lines.append(f"{change.title()}  {', '.join(names) or 'none'}")
+    return "\n".join(lines)

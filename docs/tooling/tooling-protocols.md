@@ -339,6 +339,25 @@ declaration boundary and reports the imported definition's published identity.
 Run the command with `--against WORKSPACE LOCK` to compare two locked revisions
 of the same entry.
 
+Add `--human` to see how each import is reached. For example, lock the
+[booking client](../../examples/math-packages/bookings/v1/Slots.hf)
+and inspect its `Fits` definition.
+
+```console
+python tools/run.py holdfast-parser lock-package examples/math-packages bookings v1 --output bookings.lock
+python tools/run.py holdfast-parser analyze-package-facts examples/math-packages bookings.lock Booking.Slots Fits --human
+```
+
+`Fits` calls [`Math.Common.Length`](../../examples/math-packages/common/v1/Common.hf)
+directly and reaches `Math.Common.Contains` through the private helper
+`OpenAt`. Each arrow shows the half-open UTF-8 byte span of the reference
+in the selected module. The tree shares common prefixes and gives one
+shortest path to each import. It omits branches that support no import.
+With `--against`, each revision has its own lock digest and tree, followed
+by the added and removed imports. These paths describe scalar references
+only. For evidence about proofs and assumptions, use
+[package assurance](elaboration-prototype.md#locked-mathematical-packages).
+
 The `reachable-import` rule starts with the entry and grows a finite set by
 union. Each scanned edge spends one unit of work, including edges that lead
 back to an already reached definition. `--max-work` sets the limit per
@@ -346,7 +365,7 @@ revision, from 1 to 100,000. Only this positive recursive rule is registered.
 An unsupported rule, exhausted budget, incomplete snapshot or stale locked
 input makes the command exit with a diagnostic.
 
-The schema-1 report binds each revision to its inspected source and lock.
+The default schema-1 JSON report binds each revision to its inspected source and lock.
 Each derivation names a definition, its already reached premise and the
 half-open UTF-8 reference span that connects them. The entry roots these
 derivations and shared premises appear once. Revision comparison keys facts

@@ -2201,6 +2201,8 @@ def _argument_parser() -> argparse.ArgumentParser:
     package_facts.add_argument("entry", help="public mathematical definition in the selected module")
     package_facts.add_argument("--against", nargs=2, type=Path, metavar=("WORKSPACE", "LOCK"),
                                help="compare with a second locked revision")
+    package_facts.add_argument("--human", action="store_true",
+                               help="show one checked path to each public import as a plain-text tree")
     package_facts.add_argument("--rule", default="reachable-import", help="registered recursive rule")
     package_facts.add_argument("--max-work", type=int, default=100_000, help="maximum edge visits per revision")
     clauses = commands.add_parser("diagnose-clauses", help="Inspect failed source obligations and untrusted witnesses")
@@ -3172,6 +3174,11 @@ def _dispatch_parsed(
 
         print(package_evidence.format_human(cast("dict[str, object]", output)))
         return 1 if output.get("accepted") is False else 0
+    if args.command == "analyze-package-facts" and args.human:
+        from toolchain import package_fact_analysis
+
+        print(package_fact_analysis.format_human(cast("dict[str, object]", output)))
+        return 0
     print(json.dumps(output, indent=2, sort_keys=True))
     if args.command == "check-assurance" and output["status"] != "accepted":
         return 1
