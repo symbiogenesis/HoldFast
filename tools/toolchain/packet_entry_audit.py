@@ -376,13 +376,12 @@ def _align_up(value: int, alignment: int) -> int:
     return (value + alignment - 1) // alignment * alignment
 
 
-def _write_visibility_elf(
-    path: Path,
+def _visibility_elf(
     sections: list[image.Section],
     symbols: dict[str, tuple[str, int]],
     entry: int,
     global_symbols: set[str],
-) -> None:
+) -> bytes:
     """Emit an ELF64 executable preserving STB_LOCAL vs STB_GLOBAL symbol bindings."""
     named = {section for section, _ in symbols.values()}
     sections = [s for s in sections if s.data or s.name in named]
@@ -463,7 +462,22 @@ def _write_visibility_elf(
         "<IIQQQQIIQQ", sh_names[-1], image.SHT_STRTAB, 0, 0, shstrtab_off,
         len(shstrtab_blob), 0, 0, 1, 0,
     )
-    path.write_bytes(bytes(out))
+    return bytes(out)
+
+
+def assemble_protected_bytes(
+    stream: str,
+    name: str,
+) -> tuple[bytes, dict[str, tuple[str, int]]]:
+    """Assemble ``stream`` under the compiler_diff harness, preserving `.globl` symbol bindings."""
+    found = cd.refusals(stream)
+    if found:
+        raise ValueError(f"assembly refused for {name}: {found}")
+    composite = cd.compose(stream)
+    assembler = cd.asm.Assembler(composite, name, section_limit=packet_protected.SUBJECT_BYTES)
+    sections, symbols, entry = assembler.assemble()
+    global_symbols = _extract_global_symbols(composite)
+    return _visibility_elf(sections, symbols, entry, global_symbols), symbols
 
 
 def assemble_protected_elf(
@@ -473,18 +487,11 @@ def assemble_protected_elf(
     *,
     labels: dict[str, tuple[str, int]] | None = None,
 ) -> bytes:
-    """Assemble ``stream`` under the compiler_diff harness, preserving `.globl` symbol bindings."""
-    found = cd.refusals(stream)
-    if found:
-        raise ValueError(f"assembly refused for {name}: {found}")
-    composite = cd.compose(stream)
-    assembler = cd.asm.Assembler(composite, name, section_limit=packet_protected.SUBJECT_BYTES)
-    sections, symbols, entry = assembler.assemble()
-    global_symbols = _extract_global_symbols(composite)
-    _write_visibility_elf(elf_path, sections, symbols, entry, global_symbols)
+    linked, symbols = assemble_protected_bytes(stream, name)
+    elf_path.write_bytes(linked)
     if labels is not None:
         labels.update(symbols)
-    return elf_path.read_bytes()
+    return linked
 
 
 def parse_elf_symtab(elf_bytes: bytes) -> dict[str, tuple[int, int, int]]:

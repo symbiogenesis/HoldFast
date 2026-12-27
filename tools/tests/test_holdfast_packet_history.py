@@ -16,7 +16,7 @@ from tests.test_holdfast_packet_protected import (
     _trace,
 )
 from toolchain import compiler_diff as cd
-from toolchain import dialect, packet_entry, packet_history, packet_protected
+from toolchain import dialect, packet_entry, packet_entry_audit, packet_history, packet_protected
 
 _TOP = FRAME + packet_protected.FRAME
 _LABELS = {**SYMBOLS, "__holdfast_stack": (".data", _TOP - cd.STACK_BYTES),
@@ -119,8 +119,25 @@ def _corruption() -> None:
     ensure("source register" in str(failure.exception), "must compare an overwritten store to its source")
 
 
+def _linked_history() -> None:
+    component = packet_entry_audit.raw_stub_assembly(export_raw_entry=True)
+    stream, linked, labels, audit = packet_protected._history_image("full", component)
+    ensure(audit["localized_exports"] == [packet_protected.RAW], "unexpected localized entry")
+    ensure(audit["entry_binding"] == packet_entry_audit.audit_raw_entry_exclusion(linked), "stale binding")
+    ensure(audit["scalar_words"] == packet_entry_audit.check_scalar_profile(linked), "partial scalar check")
+    exposed, _ = packet_entry_audit.assemble_protected_bytes(f".globl {packet_protected.RAW}\n" + stream, "exposed")
+    with raises(ValueError, msg="exported raw entry") as failure:
+        packet_entry_audit.audit_raw_entry_exclusion(exposed)
+    ensure("raw_entry_exported" in str(failure.exception), str(failure.exception))
+    changed, pc = packet_entry_audit.patch_cold_branch_word(linked, labels)
+    with raises(ValueError, msg="out-of-profile untaken instruction") as failure:
+        packet_entry_audit.check_scalar_profile(changed)
+    ensure(f"{pc:#x}" in str(failure.exception), "missing cold branch location")
+
+
 def cases() -> list[Case]:
     return [
         Case("protected validator projects all guard inputs and ordered writes", _all_exits),
         Case("protected validator rejects changed memory events before proof replay", _corruption),
+        Case("protected history localizes the raw entry and checks untaken code", _linked_history),
     ]

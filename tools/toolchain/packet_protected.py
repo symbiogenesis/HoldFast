@@ -446,6 +446,24 @@ def _compile(root: Path, directory: Path, compiler: str, source: bytes,
     return compiled
 
 
+def _history_image(
+    case: str, component: str,
+) -> tuple[str, bytes, dict[str, tuple[str, int]], dict[str, object]]:
+    """Link and inspect the exact executable used for a history witness."""
+    from toolchain import packet_entry_audit
+
+    local, exports = packet_entry_audit.localize_component_exports(component)
+    stream = f".globl {GUARD}\n" + assembly(case) + local
+    linked, labels = packet_entry_audit.assemble_protected_bytes(stream, case)
+    binding = packet_entry_audit.audit_raw_entry_exclusion(linked)
+    if binding["guard_pc"] != labels[GUARD][1] or binding["raw_pc"] != labels[RAW][1]:
+        raise ValueError("packet history entry bindings disagree with the assembled code")
+    return stream, linked, labels, {
+        "entry_binding": binding, "localized_exports": list(exports),
+        "scalar_words": packet_entry_audit.check_scalar_profile(linked),
+    }
+
+
 def qualify(root: Path, ccomp: Path, *, all_exits: bool = False) -> dict[str, object]:
     """Retain the compiler subjects and finite compiled development runs."""
     files = _tools(ccomp)
@@ -463,14 +481,19 @@ def qualify(root: Path, ccomp: Path, *, all_exits: bool = False) -> dict[str, ob
     elf_digests = {}
     histories: dict[str, packet_history.Trace] = {}
     for case in (ALL_CASES if all_exits else CASES):
-        stream = assembly(case) + compiled.stream
-        asm_path = directory / f"{case}.s"
-        asm_path.write_text(stream, encoding="utf-8", newline="\n")
         elf_path = directory / f"{case}.elf"
         labels: dict[str, tuple[str, int]] = {}
-        refusals, _ = cd.assemble(stream, case, elf_path, labels=labels)
-        if refusals:
-            raise ValueError(f"packet protected entry assembly refused: {refusals}")
+        audit: dict[str, object] = {}
+        if all_exits:
+            stream, linked, labels, audit = _history_image(case, compiled.stream)
+            elf_path.write_bytes(linked)
+        else:
+            stream = assembly(case) + compiled.stream
+            refusals, _ = cd.assemble(stream, case, elf_path, labels=labels)
+            if refusals:
+                raise ValueError(f"packet protected entry assembly refused: {refusals}")
+        asm_path = directory / f"{case}.s"
+        asm_path.write_text(stream, encoding="utf-8", newline="\n")
         verify_guard_elf(elf_path.read_bytes(), labels)
         processes: list[dict[str, object]] = []
         cd.run_image([simulator], profile, elf_path, directory, inst_limit=INSTRUCTION_LIMIT, observations=processes)
@@ -489,7 +512,7 @@ def qualify(root: Path, ccomp: Path, *, all_exits: bool = False) -> dict[str, ob
         history = None
         if all_exits:
             history = histories[case] = packet_history.Trace()
-        results[case] = {**observe(case, records, labels, history=history),
+        results[case] = {**observe(case, records, labels, history=history), **audit,
                          "symbols": {label: labels[label][1] for label in CASE_SYMBOLS},
                          "assembly_sha256": file_sha256(asm_path),
                          "elf_sha256": elf_digests[case], "log_sha256": file_sha256(log),
@@ -554,19 +577,23 @@ def _replay_case(
     case: str, record: dict[str, object], directory: Path, producer_directory: Path,
     component_assembly: str, simulator: str, profile: str, *, history: packet_history.Trace | None = None,
 ) -> str:
-    stream = assembly(case) + component_assembly
+    audit: dict[str, object] = {}
+    if history is not None:
+        stream, regenerated, labels, audit = _history_image(case, component_assembly)
+    else:
+        stream = assembly(case) + component_assembly
+        try:
+            refused, regenerated, symbol_items, _ = cd.assemble_bytes_cached(stream, case, section_limit=SUBJECT_BYTES)
+        except (ValueError, ArithmeticError, RecursionError) as error:
+            raise ValueError(f"protected-entry {case} assembly is malformed: {error}") from error
+        if refused:
+            raise ValueError(f"protected-entry {case} assembly refused: {refused[0].detail or refused[0].name}")
+        labels = dict(symbol_items)
     if _read_subject(directory, f"{case}.s", record.get("assembly_sha256")) != stream.encode("utf-8"):
         raise ValueError(f"protected-entry {case} assembly differs from the caller and compiler stream")
     linked = _read_subject(directory, f"{case}.elf", record.get("elf_sha256"))
-    try:
-        refused, regenerated, symbol_items, _ = cd.assemble_bytes_cached(stream, case, section_limit=SUBJECT_BYTES)
-    except (ValueError, ArithmeticError, RecursionError) as error:
-        raise ValueError(f"protected-entry {case} assembly is malformed: {error}") from error
-    if refused:
-        raise ValueError(f"protected-entry {case} assembly refused: {refused[0].detail or refused[0].name}")
     if regenerated != linked:
         raise ValueError(f"protected-entry {case} ELF differs from the retained assembly")
-    labels = dict(symbol_items)
     verify_guard_elf(linked, labels)
 
     log = _read_subject(directory, f"{case}.sail.log", record.get("log_sha256"))
@@ -598,6 +625,7 @@ def _replay_case(
 
     expected = {
         **observe(case, records, labels, history=history),
+        **audit,
         "symbols": {label: labels[label][1] for label in CASE_SYMBOLS},
         "normalized_trace_digest": commit_trace.digest(records),
     }
