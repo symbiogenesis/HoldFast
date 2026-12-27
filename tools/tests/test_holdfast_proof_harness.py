@@ -10,9 +10,9 @@ from typing import cast
 from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure, raises
-from toolchain import proof_harness
+from toolchain import proof_harness, proof_session
 from toolchain.cli import holdfast_parser
-from toolchain.hashing import sha256_bytes
+from toolchain.hashing import file_sha256, sha256_bytes
 
 INDEPENDENT_CASES = True
 _ROOT = TOOLS.parent
@@ -85,6 +85,9 @@ def _qualify_proof_harness_rocq() -> None:
     ensure(step_b_bad["accepted"] is False, f"expected broken interactive step refusal: {step_b_bad!r}")
     step_b_ok = cast("dict[str, object]", stepping["fixture_b_repaired"])
     ensure(step_b_ok["accepted"] is True and step_b_ok["proof_finished"] is True, f"fixture B repaired step failed: {step_b_ok!r}")
+    ensure(step_b_bad["session_reused"] is False and step_b_ok["session_reused"] is True,
+           "the repaired attempt did not reuse the initial theorem state")
+    ensure(step_b_bad["initial_goals"] == step_b_ok["initial_goals"], "repaired proof inherited previous tactics")
     rocq_mcp_info = cast("dict[str, object]", backend["rocq_mcp"])
     if rocq_mcp_info["available"]:
         smoke = cast("dict[str, object]", backend["rocq_mcp_smoke"])
@@ -180,6 +183,98 @@ def _dependency_license_boundary() -> None:
     ):
         with raises(ValueError):
             proof_harness.check_dependency_licenses([bad])
+
+
+def _session_lifetime() -> None:
+    source = "Theorem first : True.\nProof. exact I. Qed.\nTheorem second : True.\nProof. exact I. Qed.\n"
+    commands: list[str] = []
+    faults: dict[str, str] = {}
+    step_ids: list[int] = []
+
+    def exchange(_proc: object, payload: bytes) -> bytes:
+        request = json.loads(payload)
+        method, params = request["method"], request["params"]
+        commands.append(method)
+        response: dict[str, object] = {"id": request["id"], "jsonrpc": "2.0"}
+        fault = faults.pop(method, None)
+        if fault == "timeout":
+            raise TimeoutError
+        if fault == "malformed":
+            return b"{}\n"
+        if fault == "exit":
+            return b""
+        if method == "start":
+            response["result"] = {"st": 1, "proof_finished": False}
+        elif method == "goals":
+            response["result"] = {"goals": [] if params["st"] != 1 else [{"ty": "True"}]}
+        elif method == "run":
+            step_ids.append(params["st"])
+            response["result"] = {"st": 2, "proof_finished": True}
+        else:
+            if method == "release":
+                ensure(params["states"] == [2], "release must keep the initial proof state")
+            response["result"] = {}
+        return (json.dumps(response) + "\n").encode()
+
+    with (
+        patch.object(proof_harness, "_resolve_pyrocq_server", return_value=Path(__file__)),
+        patch.object(proof_harness, "PINNED_PYROCQ_SERVER_SHA256", file_sha256(Path(__file__))),
+        patch.object(proof_session.ProofSession, "_exchange", side_effect=exchange),
+        patch.object(proof_session.subprocess, "Popen") as launch,
+        patch.object(proof_session, "_MAX_ATTEMPTS", 2),
+    ):
+        process = launch.return_value.__enter__.return_value
+        process.poll.return_value = None
+
+        def attempt(text: str = source, name: str = "first") -> dict[str, object]:
+            return proof_harness.step_proof_interactive(text, ["exact I."], theorem_name=name, session=session)
+
+        with contextlib.closing(proof_session.ProofSession()) as session:
+            ensure(attempt()["session_reused"] is False, "first request cannot reuse")
+            ensure(attempt()["session_reused"] is True, "matching theorem did not reuse")
+            ensure(step_ids == [1, 1] and commands.count("start") == 1, "scripts shared a mutable cursor")
+            ensure(commands.count("release") == 2, "completed script states leaked")
+            ensure(attempt()["session_reused"] is False, "attempt limit ignored")
+            ensure(attempt(name="second")["session_reused"] is False, "different theorem reused")
+            ensure(attempt(source + "\n", "second")["session_reused"] is False, "different source reused")
+
+            local = "From HoldFast Require Import Others.\n" + source
+            for _ in range(2):
+                ensure(attempt(local)["session_reused"] is False, "local imports may be stale")
+            with patch.object(proof_harness, "PINNED_PYROCQ_SERVER_SHA256", "0" * 64):
+                for _ in range(2):
+                    ensure(attempt()["session_reused"] is False, "unpinned binary reused")
+
+            for method, failure in (("run", "timeout"), ("release", "malformed"), ("goals", "exit")):
+                faults[method] = failure
+                result = attempt()
+                ensure(result["accepted"] is False and bool(result["error"]), f"{failure} went undetected")
+                result = attempt()
+                ensure(result["accepted"] is True and result["session_reused"] is False, "dead session reused")
+            process.poll.return_value = 1
+            ensure(attempt()["session_reused"] is False, "exited worker reused")
+            process.poll.return_value = None
+
+        request = {
+            "jsonrpc": "2.0", "method": "tools/call", "id": 1,
+            "params": {"name": "step_proof", "arguments": {"source": source, "tactics": ["exact I."]}},
+        }
+        before = launch.call_count
+        blocked = proof_harness.handle_mcp_request(request, root=_ROOT, replay_rocq=False)
+        ensure(blocked is not None and "error" in blocked and launch.call_count == before, "ignored --no-rocq")
+        for tactic in ("admit.", "Abort.", "native_compute.", "Axiom claimed : False."):
+            with raises(ValueError):
+                proof_harness.step_proof_interactive(source, [tactic])
+        ensure(launch.call_count == before, "bypass reached pyrocq")
+        for _ in range(2):
+            inp = io.StringIO((json.dumps(request) + "\n") * 2)
+            out = io.StringIO()
+            proof_harness.serve_mcp_stdio(inp, out, root=_ROOT)
+            flags = [json.loads(row)["result"]["structuredContent"]["session_reused"]
+                     for row in out.getvalue().splitlines()]
+            ensure(flags == [False, True], f"wrong stream lifetime: {flags}")
+        ensure(process.kill.call_count == launch.call_count, "a worker survived cleanup")
+        ensure(all(not call.kwargs["cwd"].exists() for call in launch.call_args_list), "workspace leaked")
 
 
 def _mcp_stdio_roundtrip() -> None:
@@ -348,6 +443,7 @@ def cases() -> list[Case]:
         Case("dependency-license-boundary", _dependency_license_boundary, lane="any"),
         Case("qualify-proof-harness-rocq", _qualify_proof_harness_rocq, lane="toolchain"),
         Case("obligations-cache-and-premises", _obligations_cache_and_premises, lane="toolchain"),
+        Case("session-lifetime", _session_lifetime, lane="any"),
         Case("mcp-stdio-roundtrip", _mcp_stdio_roundtrip, lane="toolchain"),
         Case("cli-proof-harness-qualify-smoke", _cli_qualify_smoke, lane="toolchain"),
     ]

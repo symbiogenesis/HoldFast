@@ -47,10 +47,32 @@ behind HoldFast's license, minimal-CIC, zero-axiom, statement-digest, and cold
 | `list_obligations` | Enumerate `.hf` or `tools/rocq/*.v` obligations with locations and SHA-256 statement digests |
 | `probe_proof` | [Compare proof expressions](#trying-a-proof-expression) in the local context of a named hole |
 | `search_premises` | Deterministically retrieve tracked `tools/rocq/*.v` lemmas ranked by identifier/symbol overlap |
-| `step_proof` | Step tactic-by-tactic through a Rocq goal state via pinned `pyrocq-server` |
+| `step_proof` | [Try Rocq tactics](#retrying-a-rocq-proof) from the theorem statement via pinned `pyrocq-server` |
 | `verify_candidate_proof` | Check a candidate Rocq proof against the exact expected statement digest with cold `rocqchk` |
 | `golf_proof` | Shorten an already verified proof while preserving its exact statement digest and zero-axiom verdict |
 | `query_rocq_cache` | Read-only inspection of `rocq_cache` state, entry counts, and `cache_bypassed` status |
+
+### Retrying a Rocq proof
+
+Send the complete Rocq source and the full list of tactics on each
+`step_proof` request. For example, if `["intros n.", "reflexivity."]`
+fails after introducing `n`, try `["intros n.", "lia."]` with the same
+source and theorem and the appropriate imports. Each attempt starts at
+the theorem statement. The result includes the initial goals, each step
+and whether the script finished the proof.
+
+One [interactive session](../../tools/toolchain/proof_session.py) can
+keep the initial state for up to 32 attempts on one MCP connection.
+`session_reused` reports when this happened. A failed tactic can be
+retried from that same state. Editing the source, switching the theorem
+or changing the backend starts a fresh session. Sources or tactics that
+load local dependencies run in a fresh process. A timeout or broken
+connection discards the session.
+
+A finished script is feedback for the author. Submit the complete
+candidate to `verify_candidate_proof` for the separate statement,
+assumption and cold kernel checks. Starting the harness with
+`--no-rocq` disables `step_proof`.
 
 ### Trying a proof expression
 
