@@ -4,7 +4,7 @@
 Contract owners:
 - [Combined handler embedding](../../PLAN.md#q25bg)
 - [Combined mutation client](../../PLAN.md#q25bi)
-- [Cell protocols and snapshot invalidation](../../PLAN.md#q25bl)
+- [Cell protocols and snapshot invalidation](../../docs/assurance/completion-log.md#q25bl-check-selected-cell-protocols-and-snapshot-invalidation)
 - [Extension client Rocq proofs](../rocq/extension_clients.v)
 - [Handler and async contract](../../docs/extensions/handlers-async.md#proof-and-admission-obligations)
 - [Interior mutability contract](../../docs/extensions/interior-mutability.md#qualification-cases-and-rejection-neighbors)
