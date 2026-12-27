@@ -15,11 +15,14 @@ You have 17 items and each box holds five. How many boxes can you fill?
 1. Open the [division example in the Playground](https://symbiogenesis.github.io/HoldFast/?example=division#playground).
 2. In **Console**, enter `Groups(17, 5)`. Set **Result type** to `Nat`
    (a whole number, including zero) and select **Run**. The result is `3`.
-3. Run `Leftover(17, 5)` to see how many items remain. You get `2`.
+3. Choose `Leftover` in the Console's function list and select **Run** again.
+   It keeps the same arguments, so `Leftover(17, 5)` returns `2`.
 
 In `Groups`, the check `size != 0` prevents division by zero. Change it to
 `count != 0` and select **Compile**. The compiler rejects the change because
-`size` could still be zero. Restore `size != 0` and compile again.
+`size` could still be zero. In **Problems**, select **Try this input** to
+save `Groups(1, 0)` in the Console. Restore `size != 0`, compile again and
+run that call. You get `0`.
 
 The [browser tutorial](https://symbiogenesis.github.io/HoldFast/getting-started/)
 shows how to write and test your own packing rule.

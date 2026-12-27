@@ -63,6 +63,28 @@ the vector. The function returns a `Nat` so it can report that miss.
 A `Fin<3>` could only report a valid position.
 [Collection loop rules](../language/first-release.md#sequence-models-and-iteration)
 
+## Select several elements
+
+Suppose you want the last sample, then the first, then the last again.
+For the samples above, selecting positions `[2, 0, 2]` gives `[30, 10, 30]`.
+The [Gather function](../../examples/math-packages/selection/v1/Selection.hf)
+takes a `Vec<T, n>` of values and a `Vec<Fin<n>, m>` of positions.
+Each position is valid for the input, and the result has type `Vec<T, m>`.
+You can repeat a position because this function selects mathematical values.
+It creates no loans into the input.
+
+For a two-byte field, selecting positions `[1, 0]` reverses the byte order.
+To check that doing it twice restores the original pair, run the
+[proof audit](../tooling/authoring-tools.md#reviewing-a-checked-statement)
+from a local checkout.
+
+```console
+python tools/run.py holdfast audit examples/math-packages/selection/v1/Selection.hf --show ReverseTwice
+```
+
+Use `python3` on Linux or in WSL.
+[How Gather works](../tooling/elaboration-prototype.md#gathering-vector-elements)
+
 <a id="dependent-functions"></a>
 
 ## Dependent functions preserve relationships

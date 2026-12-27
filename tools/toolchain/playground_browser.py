@@ -27,6 +27,39 @@ const $ = id => document.getElementById(id);
 async function waitFor(predicate) {
   while (!predicate()) await new Promise(resolve => setTimeout(resolve, 25));
 }
+async function runConsole() {
+  $('evaluate-button').click();
+  await waitFor(() => $('console-result').querySelector('.result-value'));
+  return $('console-result').querySelector('.result-value').textContent;
+}
+async function checkGrouping(edit) {
+  $('examples').value = 'division';
+  $('examples').dispatchEvent(new Event('change'));
+  const slider = () => $('console-arguments').querySelector('input[type="range"][aria-label="Adjust count"]');
+  await waitFor(slider);
+  const count = slider();
+  count.value = '20';
+  count.dispatchEvent(new Event('input', {bubbles: true}));
+  const groups = await runConsole();
+  $('console-function').value = 'HasFullGroup';
+  $('console-function').dispatchEvent(new Event('change'));
+  const full = await runConsole();
+
+  const source = $('source-fallback').value;
+  edit(source.replace('if (size != 0)', 'if (count != 0)'));
+  $('compile-button').click();
+  const retry = () => $('diagnostics').querySelector('.try-counterexample');
+  await waitFor(() => !$('problems-panel').hidden && retry());
+  retry().click();
+  const staged = !$('console-panel').hidden && $('expression').value === 'Groups(1, 0)' &&
+    $('value-type').value === 'Nat' && !$('console-result').querySelector('.result-value');
+  edit(source);
+  $('compile-button').click();
+  await waitFor(() => !$('download-output').disabled);
+  $('console-tab').click();
+  const repaired = await runConsole();
+  return {groups, full, staged, repaired};
+}
 window.addEventListener('load', async () => {
   const result = {};
   const withEditor = location.pathname === '/HoldFast/';
@@ -34,6 +67,7 @@ window.addEventListener('load', async () => {
     await waitFor(() => $('connection-label').textContent === 'In-browser engine ready');
     result.visibleBeforeScroll = ['pillars', 'tour', 'verification', 'specifications']
       .every(id => $(id).checkVisibility({opacityProperty: true, visibilityProperty: true}));
+    let edit;
     if (withEditor) {
       await waitFor(() => document.querySelector('#editor .monaco-editor') && $('source-fallback').hidden);
       result.styled = Array.from(document.styleSheets).some(sheet => sheet.href?.endsWith('/monaco/editor.css'));
@@ -45,6 +79,7 @@ window.addEventListener('load', async () => {
       });
       const {editor} = await import('./monaco/editor.js');
       const original = editor.getModels().find(model => model.getLanguageId() === 'holdfast');
+      edit = source => original.setValue(source);
       const modified = editor.createModel(original.getValue() + '\\n// a change', 'holdfast');
       const container = document.createElement('div');
       document.body.append(container);
@@ -60,6 +95,10 @@ window.addEventListener('load', async () => {
     } else {
       await waitFor(() => $('editor-notice').textContent.startsWith('Plain-text mode'));
       result.fallback = !$('source-fallback').hidden && $('editor').hidden;
+      edit = source => {
+        $('source-fallback').value = source;
+        $('source-fallback').dispatchEvent(new Event('input'));
+      };
     }
     $('compile-button').click();
     await waitFor(() => !$('download-output').disabled);
@@ -73,14 +112,13 @@ window.addEventListener('load', async () => {
       const key = new URL(link.href).searchParams.get('example');
       link.click();
       if ($('examples').value !== key) throw new Error('Example link mismatch: ' + key);
-      $('evaluate-button').click();
-      await waitFor(() => $('console-result').querySelector('.result-value'));
-      const value = $('console-result').querySelector('.result-value').textContent;
+      const value = await runConsole();
       if (link.querySelector(':scope > code').textContent !== $('expression').value + ' \\u2192 ' + value) {
         throw new Error('Example output mismatch: ' + key);
       }
       result.examples[key] = value;
     }
+    result.grouping = await checkGrouping(edit);
     result.sameOrigin = performance.getEntriesByType('resource')
       .every(entry => new URL(entry.name).origin === location.origin);
   } catch (error) {
@@ -138,6 +176,7 @@ def smoke(root: Path, executable: Path, sha256: str) -> dict[str, object]:
                     expected: dict[str, object] = {
                         **expected_editor_features,
                         "compiled": True, "evaluated": True, "sameOrigin": True, "visibleBeforeScroll": True,
+                        "grouping": {"groups": "4", "full": "true", "staged": True, "repaired": "0"},
                         "examples": {"iteration": "1", "frames": "true", "grid": "19",
                                      "modular": "3", "quantifiers": "8", "triangle": "15"},
                     }

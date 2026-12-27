@@ -11155,3 +11155,29 @@ The tests cover 63 histories through five replacements and 19 adversarial
 cases. This part of [Q25bh](../../PLAN.md#q25bh) carries 16 h (9–23).
 The checker enforces reader exclusion and publication at the protocol
 boundary. Concrete memory and machine publication remain open.
+
+## Playground argument controls and counterexample replay
+
+The [Console checks](../../tools/tests/test_holdfast_playground_math.py)
+exercise typed arguments and source edits. The [browser smoke test](../../tools/toolchain/playground_browser.py)
+changes the group count, switches result types and stages `Groups(1, 0)`
+from the failed guard in both editors. After the repair, the ordinary
+Console returns zero for that call.
+[Tutorial](../getting-started/index.md#see-how-holdfast-prevents-division-by-zero)
+
+## Reachable imports from a locked definition
+
+The [package checks](../../tools/tests/test_holdfast_package_fact_analysis.py)
+follow private helpers to public imports and compare two revisions.
+The [text report](../tooling/tooling-protocols.md#reachable-imports-from-a-locked-definition)
+uses the checked derivations and their byte spans. Changing the provider
+changes the import set. Moving a reference within the source preserves it.
+
+## Gathering vector elements
+
+The [selection package](../../examples/math-packages/selection/v1/Selection.hf)
+uses bounded indices to reorder or repeat values. The
+[Rocq checks](../../tools/tests/test_holdfast_gather.py) cover the value at
+each output position and the two-byte round trip. The
+[offline reference](../../tools/tests/test_holdfast_offline_reference.py)
+links the reversal to its proof and the caller-buffer wire example.
