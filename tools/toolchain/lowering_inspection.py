@@ -18,6 +18,9 @@ from heapq import heappop, heappush
 from pathlib import Path
 from typing import Final, cast
 
+import tree_sitter_c
+from tree_sitter import Language, Parser, Query, QueryCursor
+
 from toolchain import (
     elaborate as holdfast_elaborate,
 )
@@ -58,16 +61,10 @@ SUPPORTED_OPERATIONS: Final[frozenset[str]] = frozenset({
 _C_FUNCTION_HEADER: Final = re.compile(
     r"(?P<signature>static inline [^()]+ (?P<name>\w+)\([^()]*\))(?P<suffix>;| \{)"
 )
-_C_LINE_SPLICE: Final = re.compile(r"\\\n")
-_C_NON_CODE_PATTERN: Final = (
-    r"/\*[\s\S]*?(?:\*/|\Z)"
-    r"|//[^\n]*"
-    r'|"(?:[^"\\\n]|\\.)*(?:"|\\?(?=\n|\Z))'
-    r"|'(?:[^'\\\n]|\\.)*(?:'|\\?(?=\n|\Z))"
-)
-_C_NON_CODE: Final = re.compile(_C_NON_CODE_PATTERN)
-_C_CALL_OR_NON_CODE: Final = re.compile(
-    _C_NON_CODE_PATTERN + r"|(?P<callee>\b[A-Za-z_][A-Za-z_0-9]*)[^\S\n]*\("
+_C_LINE_SPLICE: Final = re.compile(rb"\\\n")
+_C_LANGUAGE: Final = Language(tree_sitter_c.language())
+_C_CALL: Final = Query(
+    _C_LANGUAGE, "(call_expression function: (identifier) @callee arguments: (argument_list) @args)",
 )
 _INLINE_PROOF_KEYWORD: Final = re.compile(rb"(assert|proof)\b")
 _TOPLEVEL_PROOF_KINDS: Final[frozenset[str]] = frozenset({"theorem", "lemma", "definition"})
@@ -81,6 +78,45 @@ class _VerifiedSnapshot:
     c_lines: list[str]
     signatures: list[dict[str, object]]
     function_ends: dict[str, int]
+
+
+@dataclass(frozen=True, slots=True)
+class _CStructure:
+    headers: list[tuple[str, str, int, int]]
+    calls: dict[str, list[int]]
+    has_error: bool
+
+
+def _parse_c(c_source: bytes) -> _CStructure:
+    """Parse emitted C after line splicing, recovering physical rows for the source map."""
+    raw = c_source.replace(b"\r\n", b"\n")
+    splices = [m.start() - 2 * i for i, m in enumerate(_C_LINE_SPLICE.finditer(raw))]
+    code = _C_LINE_SPLICE.sub(b"", raw)
+    root = Parser(_C_LANGUAGE).parse(code).root_node
+    headers: list[tuple[str, str, int, int]] = []
+    for node in root.named_children:
+        if node.type not in {"declaration", "function_definition"}:
+            continue
+        decl = node.child_by_field_name("declarator")
+        if decl is None or decl.type != "function_declarator":
+            continue
+        identifier = decl.child_by_field_name("declarator")
+        if identifier is None or identifier.type != "identifier":
+            continue
+        start = node.start_point.row + 1 + bisect_right(splices, node.start_byte)
+        end = node.end_point.row + 1 + bisect_left(splices, node.end_byte)
+        suffix = ";" if node.type == "declaration" else " {"
+        headers.append((code[identifier.start_byte:identifier.end_byte].decode(), suffix, start, end))
+
+    calls: dict[str, list[int]] = {}
+    for _, match in QueryCursor(_C_CALL).matches(root):
+        callee, args = match["callee"][0], match["args"][0]
+        before = bisect_right(splices, callee.start_byte)
+        if (before == bisect_right(splices, args.start_byte) and callee.start_point.row == args.start_point.row
+                and not code[callee.end_byte:args.start_byte].strip()):
+            name = code[callee.start_byte:callee.end_byte].decode()
+            calls.setdefault(name, []).append(callee.start_point.row + 1 + before)
+    return _CStructure(headers, calls, root.has_error)
 
 
 def _snapshot_digest(snapshot: Mapping[str, object], binding: Mapping[str, object]) -> str:
@@ -193,15 +229,14 @@ def export_lowering_snapshot(
     if len(encoded) > MAX_EXPORT_BYTES:
         raise ValueError(f"lowering inspection snapshot exceeds {MAX_EXPORT_BYTES} bytes")
 
-    if output_path is not None:
+    result = read_snapshot_query(encoded, source, c_source, request)
+    if output_path is not None and result.get("status") != "refused":
         output_path.parent.mkdir(parents=True, exist_ok=True)
         check_destination(source_path, output_path)
         with atomic_path(output_path) as pending:
             pending.write_bytes(encoded)
 
-    if request is not None:
-        return query_lowering_snapshot(snapshot, source, c_source, request)
-    return snapshot
+    return result
 
 
 def _verify_snapshot_binding(
@@ -302,23 +337,28 @@ def _verify_snapshot_binding(
             "malformed-snapshot", "operation receipt origins disagree with the source map",
             operation=operation, binding=binding,
         )
-    if not _valid_inline_erasure(source_map, receipt, source, c_lines):
+    structure = _parse_c(c_source)
+    if not _valid_inline_erasure(source_map, receipt, source, structure):
         return None, _refuse(
             "malformed-snapshot",
             "erased proof declarations or inline sites disagree with the source map, authored spans, or emitted C",
             operation=operation,
             binding=binding,
         )
-    if not _valid_calls(source_map, receipt, c_lines):
+    if not _valid_calls(source_map, receipt, structure):
         return None, _refuse(
             "malformed-snapshot", "lowered calls disagree with source-map or C sites", operation=operation, binding=binding,
         )
     try:
         signatures, function_ends = _c_function_origins(
-            cast("list[dict[str, object]]", receipt["executable_signatures"]), source_map, c_lines,
+            cast("list[dict[str, object]]", receipt["executable_signatures"]), source_map, c_lines, structure,
         )
     except ValueError as error:
         return None, _refuse("malformed-snapshot", str(error), operation=operation, binding=binding)
+    if structure.has_error:
+        return None, _refuse(
+            "malformed-snapshot", "Tree-sitter found invalid C syntax", operation=operation, binding=binding,
+        )
     return _VerifiedSnapshot(binding, c_lines, signatures, function_ends), None
 
 
@@ -433,7 +473,7 @@ def _valid_inline_erasure(
     source_map: Sequence[Mapping[str, object]],
     receipt: Mapping[str, object],
     source: bytes,
-    c_lines: Sequence[str],
+    structure: _CStructure,
 ) -> bool:
     mapped: set[tuple[object, int, int]] = set()
     non_erased_decls: set[str] = set()
@@ -478,19 +518,7 @@ def _valid_inline_erasure(
             return False
         mapped.remove(key)
 
-    if mapped:
-        return False
-
-    if toplevel_names:
-        non_code = _c_non_code_lines(c_lines)
-        for number, line in enumerate(c_lines, start=1):
-            if non_code[number]:
-                continue
-            match = _C_FUNCTION_HEADER.search(line)
-            if match is not None and match["name"] in toplevel_names:
-                return False
-
-    return True
+    return not mapped and not any(name in toplevel_names for name, _, _, _ in structure.headers)
 
 
 def _distinct_call_tokens(lines: Sequence[int], ranges: Sequence[tuple[int, int]]) -> bool:
@@ -507,30 +535,8 @@ def _distinct_call_tokens(lines: Sequence[int], ranges: Sequence[tuple[int, int]
     return interval is None and not ends
 
 
-def _spliced_c(c_lines: Sequence[str]) -> tuple[str, list[int]]:
-    c_text = "\n".join(c_lines)
-    spliced_offsets = [match.start() - 2 * index for index, match in enumerate(_C_LINE_SPLICE.finditer(c_text))]
-    return _C_LINE_SPLICE.sub("", c_text), spliced_offsets
-
-
-def _c_non_code_lines(c_lines: Sequence[str]) -> bytearray:
-    """Mark physical lines touched by a C comment or literal after line splicing."""
-    c_text, spliced_offsets = _spliced_c(c_lines)
-    marked = bytearray(len(c_lines) + 1)
-    line = 1
-    previous_end = 0
-    for match in _C_NON_CODE.finditer(c_text):
-        line += c_text.count("\n", previous_end, match.start())
-        first = line + bisect_right(spliced_offsets, match.start())
-        line += c_text.count("\n", match.start(), match.end())
-        last = line + bisect_left(spliced_offsets, match.end())
-        marked[first:last + 1] = b"\x01" * (last - first + 1)
-        previous_end = match.end()
-    return marked
-
-
 def _valid_calls(
-    source_map: Sequence[Mapping[str, object]], receipt: Mapping[str, object], c_lines: Sequence[str],
+    source_map: Sequence[Mapping[str, object]], receipt: Mapping[str, object], structure: _CStructure,
 ) -> bool:
     def site_key(site: Mapping[str, object], caller: str) -> tuple[str, int, int]:
         return cast("str", site[caller]), cast("int", site["c_start_line"]), cast("int", site["c_end_line"])
@@ -550,22 +556,8 @@ def _valid_calls(
         authored_sites.add((caller, start, end))
         ranges_by_callee.setdefault(cast("str", call["callee"]), []).append((c_start, c_end))
 
-    call_lines: dict[str, list[int]] = {callee: [] for callee in ranges_by_callee}
-    if call_lines:
-        c_text, spliced_offsets = _spliced_c(c_lines)
-        line_number = 1
-        previous_offset = 0
-        for match in _C_CALL_OR_NON_CODE.finditer(c_text):
-            callee = match.group("callee")
-            if callee is not None and callee in call_lines:
-                offset = match.start("callee")
-                line_number += c_text.count("\n", previous_offset, offset)
-                previous_offset = offset
-                splices_before_call = bisect_right(spliced_offsets, offset)
-                if splices_before_call == bisect_left(spliced_offsets, match.end()):
-                    call_lines[callee].append(line_number + splices_before_call)
-
-    if not all(_distinct_call_tokens(call_lines[callee], ranges) for callee, ranges in ranges_by_callee.items()):
+    if not all(_distinct_call_tokens(structure.calls.get(callee, []), ranges)
+               for callee, ranges in ranges_by_callee.items()):
         return False
 
     declarations = {
@@ -601,7 +593,7 @@ def _valid_calls(
 
 def _c_function_origins(
     signatures: Sequence[Mapping[str, object]], source_map: Sequence[Mapping[str, object]],
-    c_lines: Sequence[str],
+    c_lines: Sequence[str], structure: _CStructure,
 ) -> tuple[list[dict[str, object]], dict[str, int]]:
     """Check function ownership of map sites and resolve the retained runtime signatures."""
     authored_spans = {
@@ -614,31 +606,29 @@ def _c_function_origins(
     if not names:
         return [], {}
 
-    non_code = _c_non_code_lines(c_lines)
     headers: dict[tuple[str, str], tuple[int, str]] = {}
-    for number, line in enumerate(c_lines, start=1):
-        if non_code[number]:
-            continue
-        match = _C_FUNCTION_HEADER.fullmatch(line)
-        if match is None or match["name"] not in names:
-            continue
-        key = match["name"], match["suffix"]
-        if key in headers:
-            raise ValueError(f"duplicate C function header for {match['name']}")
-        headers[key] = number, match["signature"]
-
     function_ends: dict[str, int] = {}
+    for name, suffix, number, end in structure.headers:
+        if name not in names:
+            continue
+        key = name, suffix
+        match = _C_FUNCTION_HEADER.fullmatch(c_lines[number - 1])
+        if match is None or (match["name"], match["suffix"]) != key:
+            raise ValueError(f"C prototype and definition disagree for {name}")
+        if key in headers:
+            raise ValueError(f"duplicate C function header for {name}")
+        headers[key] = number, match["signature"]
+        if suffix == " {":
+            if (end > len(c_lines) or c_lines[end - 1] != "}"
+                    or any(line and not line.startswith("    ") for line in c_lines[number:end - 1])):
+                raise ValueError(f"C definition does not have a closing line for {name}")
+            function_ends[name] = end
+
     for name in sorted(names):
         prototype = headers.get((name, ";"))
         definition = headers.get((name, " {"))
         if prototype is None or definition is None or prototype[1] != definition[1] or prototype[0] >= definition[0]:
             raise ValueError(f"C prototype and definition disagree for {name}")
-        end = definition[0] + 1
-        while end <= len(c_lines) and (not c_lines[end - 1] or c_lines[end - 1].startswith("    ")):
-            end += 1
-        if end > len(c_lines) or non_code[end] or c_lines[end - 1] != "}":
-            raise ValueError(f"C definition does not have a closing line for {name}")
-        function_ends[name] = end
 
     for site in source_map:
         name = cast("str", site["declaration"])

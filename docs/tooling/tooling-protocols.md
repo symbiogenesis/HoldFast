@@ -490,7 +490,7 @@ leaves transitive dependencies and kernel validation to the proof audit.
 Run `python tools/run.py holdfast-parser lower-sync SOURCE --output MODULE.c`
 to retain the C and `python tools/run.py holdfast-parser inspect-lowering SOURCE --output EXPORT.json`
 to retain its inspection snapshot. To verify a snapshot or query it without
-invoking the parser, elaborator or lowerer, use
+invoking the HoldFast parser, elaborator or lowerer, use
 `python tools/run.py holdfast-parser inspect-lowering SOURCE --snapshot EXPORT.json --c-source MODULE.c`.
 Add `--query-json REQUEST.json` to query a view. A request accepts `schema` 1 or 2
 and can include `binding.snapshot_sha256` as `snapshot` to require that exact
@@ -522,8 +522,13 @@ statement must lie within its owning emitted C function body. These checks
 apply to snapshot verification and every query, including maps for emitted
 implementation and disposal methods. Function prototypes, definition headers
 and closing braces must occur in C code outside comments and literals. The
-reader accounts for backslash-newline splices when locating them. It refuses
-inconsistent origins before returning a view.
+reader accounts for backslash-newline splices when locating them. It parses
+the emitted bytes before export and on replay with
+[Tree-sitter C](https://github.com/tree-sitter/tree-sitter-c)
+and rejects syntax errors. Recorded calls require separate direct call
+expressions in their mapped ranges. A prototype or a field with the same
+name cannot supply a call. The [reader](../../tools/toolchain/lowering_inspection.py)
+checks the function boundaries against the syntax tree before returning a view.
 Snapshot and C inputs each have a 4 MiB cap. Refused queries exit nonzero.
 The exported facts describe the C11/Clight lowering stage and carry the pending
 external producer identities for deployed evidence.

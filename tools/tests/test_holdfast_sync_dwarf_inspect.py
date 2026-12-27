@@ -1280,6 +1280,8 @@ def _retained_lowering_call_queries() -> None:
                     index for index in range(c_start - 1, c_end) if f"{callee}(" in original_lines[index]
                 )
                 for previous_suffix, call_site, expected_status in (
+                    ("", f"    extern void {callee}(void);\n", 1),
+                    ("", f"    other.{callee}();\n", 1),
                     ("", f"    (void)0; // {callee}(\n", 1),
                     ("", f"    (void)0; /* {callee}( */\n", 1),
                     ("", f'    (void)"escaped \\" {callee}(";\n', 1),
@@ -1569,6 +1571,7 @@ public u32 Increment(u32 value) => value.WrappingAdd(1u32);
 
             ensure(c_lines[prototype - 2] == c_lines[definition - 2] == c_lines[closing] == "", "missing C layout gaps")
             for changes, message in (
+                ({closing - 1: "    return 1 + ;"}, "invalid C syntax"),
                 ({closing: "    }"}, "closing line"),
                 ({prototype - 1: "/*", definition - 1: "*/"}, "C prototype and definition disagree"),
                 ({definition - 1: "/*", closing + 1: "*/"}, "C prototype and definition disagree"),
