@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from typing import TYPE_CHECKING, cast
 
 from toolchain import graded_source
@@ -11,6 +12,7 @@ from toolchain.elaborate_types import (
     _BOOL,
     _NAT,
     _SORT,
+    _UNIT,
     Node,
     _apps,
     _Binding,
@@ -50,6 +52,7 @@ class _GradedMixin:
         self.inductives: dict[str, _InductiveInfo] = {}
         self.inductives_by_type: dict[str, _InductiveInfo] = {}
         self.inductive_ctors: dict[str, tuple[_InductiveInfo, _InductiveCtor]] = {}
+        self.inductives_by_ctor: dict[str, _InductiveCtor] = {}
         self._domain_prelude_emitted: bool = False
         self.enable_zero_type_use_skip: bool = True
         self.zero_type_use_vars: set[int] = set()
@@ -281,9 +284,14 @@ class _GradedMixin:
             field_vars, field_env = self.telescope([], cparams, generic_env, unit=False)
             field_names = [self.name(p["name"]) for p in cparams]
 
-            for fv in field_vars:
+            uniform_type = _apps(_constant(type_emitted), *param_vars)
+            for fv, pnode in zip(field_vars, cparams, strict=True):
                 ft = self.types[cast("int", fv.value)]
                 max_sort = max(max_sort, self.sort(ft))
+                if not index_vars and ft != uniform_type and self._contains_indexed_family(ft, type_emitted):
+                    raise self.fail(
+                        "unsupported", "recursive fields must directly reuse the inductive type and its parameters", pnode,
+                    )
 
             if ctor_node["result"] is not None:
                 res_node = self.node(ctor_node["result"])
@@ -291,6 +299,8 @@ class _GradedMixin:
                 head, res_args = self.spine(self.whnf(res_term))
                 if head.kind != "const" or head.value != type_emitted:
                     raise self.fail("type", f"constructor '{cname}' result must construct '{name}'", res_node)
+                if res_args[:len(param_vars)] != param_vars:
+                    raise self.fail("type", f"constructor '{cname}' must preserve the uniform parameters of '{name}'", res_node)
                 idx_args = tuple(res_args[len(param_vars):])
                 # Restrict index vars free inside result args so constructors quantify ONLY needed free generics + field_vars!
                 ret_ty = res_term
@@ -359,7 +369,12 @@ class _GradedMixin:
                 index=idx,
             ))
 
-        self.output.append(ind_header + "\n" + "\n".join(ctor_lines) + ".")
+        declaration = ind_header + "\n" + "\n".join(ctor_lines) + "."
+        # Rocq increments numeric suffixes for generated eliminator binders.
+        # A locked module's namespace exceeds the machine integer range.
+        if self.package_instance is not None:
+            declaration = re.sub(r"\bholdfast_v[0-9]+\b", r"\g<0>_", declaration)
+        self.output.append(declaration)
 
         # Generate Arguments directives so implicit/explicit applications align cleanly with HoldFast arity
         for ctor_info, (_ctor_node, cname, _, field_vars, _, ret_ty, _) in zip(inductive_ctors_info, parsed_ctors, strict=True):
@@ -379,12 +394,18 @@ class _GradedMixin:
             ctor_all_gens = [*param_vars, *free_extra_vars]
             _ = free_extra_cnt
             w_args = ctor_all_gens + field_vars
+            if not field_vars and not index_vars:
+                empty = self.fresh(_UNIT)
+                self.nullary_parameters.add(cast("int", empty.value))
+                w_args.append(empty)
             w_sig = self.wrap("pi", w_args, ret_ty)
             w_body = self.wrap("lam", w_args, _apps(_constant(ctor_info.ctor_const), *param_vars, *free_extra_vars, *field_vars))
             self.output.append(f"Definition {wrapper_const} : {self.render(w_sig)} :=\n  {self.render(w_body)}.")
             cbinding = _Binding(_constant(wrapper_const), w_sig, len(ctor_all_gens))
             self.globals[cname] = cbinding
             self.constants[wrapper_const] = cbinding
+            if not index_vars:
+                self.definitions[wrapper_const] = w_body
 
             updated_ctor = _InductiveCtor(
                 name=ctor_info.name,
@@ -413,6 +434,8 @@ class _GradedMixin:
         self.inductives_by_type[type_emitted] = ind_info
         for ctor_info in inductive_ctors_info:
             self.inductive_ctors[ctor_info.name] = (ind_info, ctor_info)
+            if not index_vars:
+                self.inductives_by_ctor[ctor_info.ctor_const] = ctor_info
 
         # Finish metas
         for index in range(first_meta, len(self.metas)):
@@ -471,7 +494,7 @@ class _GradedMixin:
                 for vid, rep in subst_map.items():
                     ft = self.substitute(ft, vid, rep)
                 sub_terms.append(
-                    super()._typecheck_pattern(  # type: ignore[misc]
+                    self._typecheck_pattern(
                         subpat,
                         ft,
                         environment,
@@ -482,6 +505,7 @@ class _GradedMixin:
                         whole_match_pattern=whole_match_pattern,
                     )
                 )
+                subst_map[cast("int", rfield.var.value)] = sub_terms[-1]
             return _apps(_constant(ctor_info.ctor_const), *param_args, *sub_terms)
         return super()._typecheck_pattern(  # type: ignore[misc]
             pat,
@@ -512,7 +536,8 @@ class _GradedMixin:
         if scrutinee is None and expected_scrutinee_type is None:
             scrutinee = self.expression(value_node, environment)
             head, args = self.spine(self.whnf(scrutinee.type))
-            if head.kind == "const" and isinstance(head.value, str) and head.value in self.inductives_by_type:
+            if (head.kind == "const" and isinstance(head.value, str) and head.value in self.inductives_by_type
+                    and self.inductives_by_type[head.value].index_arity):
                 self.site = node
                 cases_nodes = self.nodes(node["cases"])
                 if not cases_nodes:

@@ -2378,7 +2378,7 @@ class _ProofsMixin:
                 eq_type, u, v = extracted
                 egraph.assert_equality(eq_type, u, v, fact.term)
                 if self.whnf(eq_type) == _BOOL and self.whnf(v) == _term("bool", value=1):
-                    uh, ua = self.spine(self.resolve(u))
+                    uh, ua = self.spine(self.whnf(u))
                     if uh == _constant("eq_nat") and len(ua) == 2:
                         egraph.assert_equality(
                             _NAT,

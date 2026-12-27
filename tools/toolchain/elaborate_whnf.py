@@ -127,7 +127,7 @@ class _WhnfMixin:
         return (
             head.kind == "const"
             and isinstance(head.value, str)
-            and (head.value in self.records_by_ctor or head.value in self.unions_by_ctor)
+            and (head.value in self.records_by_ctor or head.value in self.unions_by_ctor or head.value in self.inductives_by_ctor)
         )
 
     def _lam_arity(self: _Elaborator, term: _Term) -> int:
@@ -346,6 +346,16 @@ class _WhnfMixin:
                     break
                 self.tick(True)
                 proof = self.whnf(args[-1])
+            return term
+        if term.kind == "inductive_match":
+            family = self.inductives_by_type[cast("str", term.value)]
+            constructor, values = self.spine(self.whnf(term.args[1]))
+            if constructor.kind == "const":
+                arm = self.inductives_by_ctor.get(cast("str", constructor.value))
+                if (arm is not None and arm in family.constructors
+                        and len(values) == len(family.generic_vars) + len(arm.fields)):
+                    self.tick(True)
+                    return self.whnf(_apps(term.args[2 + arm.index], *values[len(family.generic_vars):]))
             return term
         if term.kind == "nat_match":
             scrutinee = self.whnf(term.args[1])
