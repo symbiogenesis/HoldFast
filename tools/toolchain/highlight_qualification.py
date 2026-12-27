@@ -96,7 +96,7 @@ def recheck_input_bindings(root: Path, report: dict[str, object], engine: Path,
     if (report["node"] != {"version": node_runtime.VERSION, "sha256": node_runtime.LINUX_ARM64_SHA256}
             or digest(node) != node_runtime.LINUX_ARM64_SHA256):
         raise ValueError("Node.js changed before publication")
-    if report["packages"] != {"textmate": _verify_package(textmate, TEXTMATE_PINS, "9.4.0"),
+    if report["packages"] != {"textmate": _verify_package(textmate, TEXTMATE_PINS, "9.4.1"),
                               "oniguruma": _verify_package(oniguruma, ONIGURUMA_PINS, "2.0.1")}:
         raise ValueError("syntax package changed before publication")
 
@@ -187,7 +187,7 @@ def qualify(root: Path, engine: Path, textmate: Path, oniguruma: Path, node: Pat
     node = node_runtime.require(node)
     if _run_consumer([str(node), "--version"], root).stdout.strip() != node_runtime.VERSION:
         raise ValueError("the pinned Node.js executable reports a different version")
-    packages = {"textmate": _verify_package(textmate, TEXTMATE_PINS, "9.4.0"),
+    packages = {"textmate": _verify_package(textmate, TEXTMATE_PINS, "9.4.1"),
                 "oniguruma": _verify_package(oniguruma, ONIGURUMA_PINS, "2.0.1")}
     assets = root / highlight.ASSETS
     inputs = [p for p in assets.rglob("*") if p.is_file() and p.suffix in {".js", ".json", ".mjs", ".c", ".scm"}
@@ -326,7 +326,7 @@ def qualify(root: Path, engine: Path, textmate: Path, oniguruma: Path, node: Pat
     if {p.relative_to(root).as_posix(): digest(p) for p in inputs} != bindings:
         raise ValueError("source, grammar, queries or qualification inputs changed during the run")
     if digest(node) != node_runtime.LINUX_ARM64_SHA256 or digest(engine) != TREE_SITTER_SHA256 or packages != {
-        "textmate": _verify_package(textmate, TEXTMATE_PINS, "9.4.0"), "oniguruma": _verify_package(oniguruma, ONIGURUMA_PINS, "2.0.1")
+        "textmate": _verify_package(textmate, TEXTMATE_PINS, "9.4.1"), "oniguruma": _verify_package(oniguruma, ONIGURUMA_PINS, "2.0.1")
     }:
         raise ValueError("syntax consumer changed during qualification")
     return {"schema": 1, "accepted_syntax_assets": True, "semantic_acceptance": False,

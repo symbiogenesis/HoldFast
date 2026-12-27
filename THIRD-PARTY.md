@@ -187,12 +187,13 @@ loads a locally built C11 add-on through Node-API 10. It uses the release's
 external headers, TypeScript execution, HTTP and built-in SQLite 3.54.1.
 The add-on and headers stay in local test builds. The repository distributes
 only the original binding and trial sources. These tools check the shared
-[executable pin](tools/toolchain/node_runtime.py).
+[executable and Node-API header pins](tools/toolchain/node_runtime.py).
 Supply Node.js 22.24.0 from the [official Linux ARM64 release archive](https://nodejs.org/dist/v22.24.0/node-v22.24.0-linux-arm64.tar.xz).
 The [release checksums](https://nodejs.org/dist/v22.24.0/SHASUMS256.txt) give archive
 SHA-256 `2c80687029b236cb3db838be270e061391b6cee0bf32ac9aa303a3f15c405152`.
 Its `bin/node` has SHA-256 `1c6d564647e74cc38562d7d7b163a7bd81261a67a2adbe2b535129f0b560a7a4`.
-Pass that executable to the source-map and syntax qualifiers and put its `bin`
+Preserve the release layout. Pass that executable to the source-map, rain
+and syntax qualifiers and put its `bin`
 directory on PATH for the web exporter. Node.js stays external and is MIT with
 separate notices for bundled dependencies.
 [SourceMap API](https://nodejs.org/download/release/v22.24.0/docs/api/module.html#class-modulesourcemap)
@@ -320,8 +321,8 @@ notices; none is copied into tracked source or a HoldFast/FreeHold image. The
 tracked grammar, queries and external scanner are original Apache-2.0 work.
 
 The lexical consumer is Microsoft's VS Code tokenization engine
-[`vscode-textmate` `9.4.0`](https://registry.npmjs.org/vscode-textmate/-/vscode-textmate-9.4.0.tgz)
-(archive SHA-256 `7299ad4d8224c5659f0aa0c6c14f222cbf63c3a0e4ae6af374190182bf517a53`)
+[`vscode-textmate` `9.4.1`](https://registry.npmjs.org/vscode-textmate/-/vscode-textmate-9.4.1.tgz)
+(archive SHA-256 `af75054e838d6157ee7b51a5318ffe3f0247bdde5e5c52db51571e4984c53e75`)
 with [`vscode-oniguruma` `2.0.1`](https://registry.npmjs.org/vscode-oniguruma/-/vscode-oniguruma-2.0.1.tgz)
 (archive SHA-256 `3b42911fd9609f2cc3b9c6dd52236b3da73780e633aa7dc381267006b7e7da21`),
 running on the [Node.js host runtime](#independent-nodejs-runtime). Both packages
