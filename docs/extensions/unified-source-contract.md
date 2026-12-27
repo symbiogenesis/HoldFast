@@ -294,8 +294,34 @@ the replacement bytes and the destination suffix. The
 [controls](../../tools/tests/test_holdfast_native_service.py)
 change the scan start, signal, returned ID, operation limit, maximum
 payload, copy loop bound and each counter's wrap mask independently.
-Maintaining the queue representation across arbitrary sequences of
-calls, the projection and the machine interpretation require separate proofs.
+
+The [history proof](../../tools/rocq/native_service_history.v#successive_calls)
+covers every finite sequence of generation changes, submissions and
+retrievals from a represented ring. Each call starts with the preceding
+memory. The caller may replace the current client buffer, including a
+buffer reused across calls. Each such buffer must have the stated extent
+and stay disjoint from metadata and staging. Submissions use 32-bit IDs.
+The proof checks the result, generation, both counters, scalar outputs,
+client bytes, caller slots and loan flags in order.
+
+The [invariant](../../tools/rocq/native_service_history.v#invariant)
+requires a well-formed queue and all 64 slot states. Unoccupied slots
+are Free. Occupied slots are Accepted with no readers, exact little-endian
+ID, operation and length, and the staged prefix within the operation limit.
+Rocq derives the scan, head and producer premises from this representation
+and proves it survives each call, including counter wrap and refusal.
+The [decoder](../../tools/rocq/native_service_history.v#projection_exact)
+recovers the full queue in FIFO order from memory and the three ring
+registers after every call.
+
+The [nine-call example](../../tools/rocq/native_service_history.v#wrapped_history)
+starts with both counters at 255 and uses one three-byte scratch buffer.
+It submits two payloads, rejects a duplicate ID, a generation change and
+a short retrieval, drains both items in order and tests the empty queue.
+Controls change the operation offset, refusal signal, staged payload and
+destination suffix. The Python translation of exported instructions,
+independent external observations and machine interpretation remain outside
+these proofs.
 
 ### Stage 0 staged payloads
 
