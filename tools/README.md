@@ -468,8 +468,10 @@ Choose one of the following commands and a new output directory.
 **Prepare the review and both supplemental replays.** For reuse in
 [FreeHold's replay lane](https://github.com/symbiogenesis/FreeHold/blob/470e0ae672cce63d1b3ab638255f1fca1ea823a7/tools/README.md#holdfast-development-clients),
 set `lane` to its absolute guest directory and `output` to a new directory.
-Use a standalone HoldFast checkout. A linked worktree adds a subdirectory
-to the build path that FreeHold expects. Set
+Run from a clean standalone HoldFast clone at `$lane/source`. FreeHold
+[uses this path](https://github.com/symbiogenesis/FreeHold/blob/470e0ae672cce63d1b3ab638255f1fca1ea823a7/tools/vos/holdfast_pin_replay.py#L946)
+when [rechecking the source path in the original receipt](toolchain/first_slice.py#_verify_retained_proof).
+A linked worktree adds a subdirectory to the expected build path. Set
 `HOLDFAST_Q39_SWITCH` to the reviewed switch if it lives outside the lane's
 build root. `--with-replays` requires `--base`.
 
@@ -487,7 +489,7 @@ digests against the files before passing the reviewed values to FreeHold's
 
 | File | SHA-256 field | FreeHold replay argument |
 | --- | --- | --- |
-| `review/review.json` | `review_sha256` | `--prepared-pilot "$review"` selects the directory |
+| `review/review.json` | `review_sha256` | `--prepared-pilot` takes `prepared_pilot`, the absolute path to the review directory |
 | `packet-header.json` from [`check-packet-instance`](#packet-compiler-instance) | `prepared_header_sha256` | `--prepared-header-sha256` takes the digest |
 | `protected-history.json` from [`packet-protected-entry --all-exits`](#protected-packet-histories) | `prepared_history_sha256` | `--prepared-history-sha256` takes the digest |
 
