@@ -71,6 +71,9 @@ cover all five validator outcomes and one pre-metadata refusal. Rocq
 checks the observed reads, ordered writes, result and caller rights against
 the erased validator. The [retained replay](docs/assurance/completion-log.md#q25ml-reconstruct-protected-packet-evidence-from-retained-simulator-records)
 rebuilds the images and proof from the same committed inputs.
+The [independent checks](tools/README.md#protected-packet-histories)
+reconstruct the expected claims and compare instruction effects with Sail
+on all ten development histories.
 
 **Still required for deployment.** Establish the entry memory mapping
 and call arguments, bind the observed functions to the qualified compiler
@@ -1126,11 +1129,13 @@ dependencies. Keep independent expected outcomes and [fault cases](docs/extensio
   - If resident rebuilding needs new proof automation, compare a bounded HoldFast certificate checker or arithmetic procedure against retained-evidence replay before selecting a helper.
   - Extend the [verified proof fragment](docs/extensions/proof-automation-kernel-diversity.md#what-the-verified-checker-proves) to the full admitted kernel. Under the [bootstrap contract](docs/extensions/unified-source-contract.md#bootstrap-and-qualification), prove typing and conversion sound and complete, optimization equivalence, consistency under explicit assumptions and exact source-to-file-to-executable correspondence. Retain the [guard disagreement](docs/extensions/proof-automation-kernel-diversity.md#rocq4all-trial) as a refusal control for any replacement. Require independent reconstruction of the same statements and dependencies, including rejection of a well-typed substitution.
   - Extend [the MiniCore results](docs/assurance/completion-log.md#q25ky-check-minicic-optimizations-and-export-correspondence-on-locked-maps) to the resident term representation. Prove dependent inversion before relying on normalization. Connect the arithmetic recognizer, cache and ordered worker results to the executable, including exhaustion, stale environments and changed dependencies. Repeat the [export mutations](docs/tooling/map-replay.md#export-mutations) across the admitted declaration forms.
+  - Carry the [measured replay](docs/tooling/map-replay.md#measuring-checker-work) through resident startup and input delivery. Bind the exact executable to the reviewed statement for each optimization and preserve decisions, coverage and resource limits across the admitted corpus.
 
 <a id="q25dl"></a>
 
 - [ ] **Q25dl · Qualify the frozen HoldFast machine-model replacement** · 560 h, range 300–820 · X
   - **Owner:** `holdfast-machine`. **Start:** Admitted interpretation and the pinned canonical Sail/profile contract. **Check:** Meet the [machine-model contract](docs/extensions/unified-source-contract.md#machine-model) for every frozen operation/configuration with behavior/progress and relational leakage/cost agreement, independent executable cases and malformed/stale refusals. Original machine-logic construction remains in the shared prerequisite cells.
+  - Extend the [packet instruction comparison](docs/assurance/completion-log.md#independent-packet-statements-and-instruction-replay) to all frozen encodings, initial states and exceptional outcomes. Keep the same linked bytes and architectural inputs on both sides. Require checked coverage and retain the first disagreement with its state and effects.
   - Mechanically emit the HoldFast machine model and per-instruction bisimulation skeletons from the pinned Sail AST, discharging them via `Katamaran`, [Q25fp](docs/assurance/completion-log.md#q25fp-stand-up-agentic-rocq-proof-engineering-harness), and [Q25fe](docs/assurance/completion-log.md#q25fe-trial-certificate-producing-smt-on-release-obligations).
 
 <a id="q25dm"></a>
