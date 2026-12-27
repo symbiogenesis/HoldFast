@@ -386,6 +386,42 @@ def _extended_expression_oracle_required() -> None:
         oracle.assert_called_once_with(compiled)
 
 
+def _batch_worker_identity() -> None:
+    with tempfile.TemporaryDirectory(prefix="holdfast-worker-") as temporary:
+        compiled = _build(Path(temporary))
+        compiled.receipt["runtime_sha256"] = "original"
+
+        def request(build: parser.Build) -> None:
+            parser._parse_batch(build, b"module M;", surface=False, layout=False)
+
+        def interrupted(_process: object, _buffer: bytearray) -> tuple[bytes, bytes]:
+            compiled.executable.write_bytes(b"changed before retry")
+            raise BrokenPipeError
+
+        with (patch.object(parser, "_DEV_WORKER", parser._DevelopmentWorker()),
+              patch.object(parser.subprocess, "Popen") as launch,
+              patch.object(parser.native_runtime, "parser_digest", return_value="original") as runtime,
+              patch.object(parser, "_read_batch_line", return_value=(b"0 {}\n", b"")) as reply):
+            launch.return_value.poll.return_value = None
+            request(compiled)
+            request(compiled)
+            launch.assert_called_once()
+            runtime.assert_called_once()
+            changed = parser.Build(compiled.directory, compiled.executable,
+                                   {**compiled.receipt, "runtime_sha256": "different"})
+            with raises(ValueError, msg="worker reused across incompatible runtime receipts"):
+                request(changed)
+            launch.assert_called_once()
+            runtime.return_value = "different"
+            request(changed)
+            ensure(launch.call_count == 2, "verified replacement did not start a new worker")
+            reply.side_effect = interrupted
+            with raises(ValueError, msg="unverified executable launched on retry") as raised:
+                request(changed)
+            ensure("executable changed" in str(raised.exception) and launch.call_count == 2,
+                   "retry skipped the executable check")
+
+
 def _batch_worker_parity() -> None:
     root = TOOLS.parent
     samples = (
@@ -472,5 +508,6 @@ def cases() -> list[Case]:
             Case("cli-failure-without-output", _cli),
             Case("Rocq replay defaults and aliases", _rocq_options),
             Case("replay options are local to one command", _cli_options_are_local),
+            Case("batch-worker-validates-retry-and-receipt", _batch_worker_identity),
             Case("batch-worker-matches-single-shot-modes", _batch_worker_parity, lane="toolchain"),
             Case("qualified local constructor name spans", _qualified_local_constructor_spans, lane="toolchain")]
