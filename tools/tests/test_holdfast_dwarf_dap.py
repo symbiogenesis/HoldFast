@@ -207,6 +207,22 @@ def _assert_adversarial_dwarf_refusals(control: str, *, readelf_path: Path | Non
             "build-id",
         )
 
+        # The line table itself is valid, but the compilation unit points past it.
+        b11 = dwarf_debug.emit_packet_debug_bundle(control, root / "bad_line_reference")
+        info = bytearray(secs[".debug_info"].data)
+        _, dies = dwarf_debug._decode_debug_info(
+            bytes(info), secs[".debug_abbrev"].data, secs[".debug_str"].data,
+            b11.text_addr, b11.text_addr + b11.text_size,
+        )
+        struct.pack_into("<I", info, dies[1].offset - 4, len(secs[".debug_line"].data))
+        _rebind_sidecar_manifest(b11, _rewrite_elf_section(orig_dbg, ".debug_info", bytes(info)))
+        _refusal(
+            lambda: dwarf_debug.verify_dwarf_sidecar(
+                b11.sidecar_path, b11.manifest_path, b11.executable_path, readelf_path=readelf_path
+            ),
+            "pyelftools",
+        )
+
 
 def _dwarf_encoder_and_corruption_any() -> None:
     with tempfile.TemporaryDirectory() as tmp:
@@ -218,6 +234,7 @@ def _dwarf_encoder_and_corruption_any() -> None:
             )
             ensure(verified["language_code"] == 0x8048, "wrong DWARF language code")
             ensure(verified["build_id"] == bundle.executable_sha256, "build-id mismatch")
+            ensure(verified["pyelftools_verified"] is True, "missing independent DWARF verification")
             _, _, sidecar_secs = dwarf_debug._parse_elf_sections(
                 bundle.sidecar_path.read_bytes(), "sidecar"
             )

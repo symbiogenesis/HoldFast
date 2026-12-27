@@ -1189,6 +1189,14 @@ in host sidecars or the authenticated store.
 install-path parser, admission certificate or capability authority is introduced
 by a debug sidecar.
 
+For both packet and synchronous sidecars, the [verifier](../../tools/toolchain/dwarf_debug.py)
+checks size limits and the supported ELF and DWARF formats before opening the
+same bytes with [pyelftools](https://github.com/eliben/pyelftools). Both
+readers must agree on the build ID, ordered debug entries and their nesting,
+attributes, source positions and frame ranges. The report records
+`pyelftools_verified` independently of the optional GNU `readelf` check.
+The reader neither follows links to external files nor applies relocations.
+
 ### Synchronous mapping control
 
 Use these commands to exercise the [synchronous lowerer](../../tools/toolchain/sync_lowering.py)

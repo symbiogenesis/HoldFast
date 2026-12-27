@@ -160,6 +160,7 @@ def _sync_dwarf_first_slice_and_multifeature() -> None:
         ensure(fs_bundle["language_code"] == 0x8048, f"wrong language code: {fs_bundle['language_code']}")
         ensure(fs_bundle["build_id"] == fs_bundle["executable_sha256"], "build-id mismatch")
         fs_verified = cast("dict[str, object]", fs_bundle["verified"])
+        ensure(fs_verified["pyelftools_verified"] is True, "missing structured DWARF reader verdict")
         ensure(fs_verified["readelf_verified"] is True, "readelf verification did not run on first_slice")
         fs_sps = {cast("str", s["name"]) for s in cast("list[dict[str, object]]", fs_verified["subprograms"])}
         ensure(
