@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest.mock import call, patch
 
 from tests.harness import Case, ensure
-from toolchain import corpus, pyversion, toolenv
+from toolchain import commands, corpus, pyversion, toolenv
 
 INDEPENDENT_CASES = True
 
@@ -71,6 +71,19 @@ def _exact_checker_pins() -> None:
             raise AssertionError(f"invalid exact checker pin policy accepted: {dependencies}")
 
 
+def _command_environments() -> None:
+    ensure(commands.BY_NAME["worktree"].environment == "stdlib", "worktree provisioning must run before sync")
+    for name in ("holdfast", "holdfast-parser", "holdfast-lsp", "holdfast-site"):
+        ensure(commands.BY_NAME[name].environment == "runtime", f"{name} still installs development checkers")
+    for name in ("gate", "prepare", "test", "validate"):
+        ensure(commands.BY_NAME[name].environment == "dev", f"{name} lost its development checkers")
+    root = corpus.find_root()
+    done = subprocess.run([sys.executable, "-I", "-S", "tools/run.py", "worktree", "list", "--json"],
+                          cwd=root, capture_output=True, text=True, check=False, timeout=30)
+    ensure(done.returncode == 0 and '"worktrees"' in done.stdout,
+           f"worktree listing failed without site packages: {done.stderr}")
+
+
 def _guest_native_cache_and_warm_bootstrap() -> None:
     with tempfile.TemporaryDirectory(prefix="holdfast-guest-env-") as directory:
         base = Path(directory)
@@ -104,6 +117,10 @@ def _guest_native_cache_and_warm_bootstrap() -> None:
             expected = hashlib.sha256(framed).digest()
             ensure(primary.name == expected.hex(), "guest venv key lost the full framed SHA-256")
             token = toolenv.environment_token(repo, "linux")
+            for platform in ("linux", "win32"):
+                ensure(toolenv.environment_dir(repo, platform, runtime=True) != toolenv.environment_dir(repo, platform)
+                       and toolenv.environment_token(repo, platform, runtime=True) != toolenv.environment_token(repo, platform),
+                       f"{platform} runtime and development environments overlap")
             ensure(token == hashlib.sha256(expected + str(primary).encode()).hexdigest(),
                    "guest token did not bind the selected environment and complete lock digest")
             with (patch.object(toolenv.pyversion, "require_supported"),
@@ -133,10 +150,13 @@ def _guest_native_cache_and_warm_bootstrap() -> None:
                    and linked_updated.parent == native_root.resolve() / "venvs",
                    "changing uv.lock reused the previous lock-keyed venv")
 
-        venv = base / "local-venv"
+        venv = repo / "out" / f"venv-{sys.platform}"
         py_exe = toolenv._venv_python(venv)
         py_exe.parent.mkdir(parents=True)
         py_exe.write_bytes(b"")
+        runtime = toolenv._venv_python(venv.with_name(venv.name + "-runtime"))
+        runtime.parent.mkdir(parents=True)
+        runtime.write_bytes(b"")
         with (patch.object(toolenv.sys, "platform", "linux"),
               patch.object(toolenv.env, "filesystem", side_effect=fake_fs)):
             with toolenv._sync_project_dir(repo, venv) as staged:
@@ -166,7 +186,7 @@ def _guest_native_cache_and_warm_bootstrap() -> None:
             return 0
 
         with (patch.object(toolenv.pyversion, "require_supported"),
-              patch.object(toolenv, "environment_dir", return_value=venv),
+              patch.object(toolenv.env, "filesystem", return_value="ext4"),
               patch.object(toolenv, "pycache_prefix", return_value=None),
               patch.object(toolenv.shutil, "which", return_value="uv"),
               patch.object(toolenv.subprocess, "run", side_effect=fake_sync),
@@ -174,7 +194,7 @@ def _guest_native_cache_and_warm_bootstrap() -> None:
             ensure(toolenv.bootstrap(repo, ["gate"]) == 0, "cold bootstrap failed")
             ensure(len(sync_calls) == 1
                    and {"sync", "--offline", "--locked", "--exact", "--no-python-downloads", "--python"} <= set(sync_calls[0])
-                   and sys.executable in sync_calls[0],
+                   and sys.executable in sync_calls[0] and "--no-default-groups" not in sync_calls[0],
                    f"cold bootstrap did not use offline explicit-python sync: {sync_calls!r}")
             ensure(toolenv.bootstrap(repo, ["gate"]) == 0, "warm bootstrap failed")
             ensure(len(sync_calls) == 1 and len(dispatch_calls) == 2,
@@ -187,12 +207,18 @@ def _guest_native_cache_and_warm_bootstrap() -> None:
             ensure(toolenv.bootstrap(repo, ["gate"]) == 0, "online fallback bootstrap failed")
             ensure(len(sync_calls) == 4 and "--offline" in sync_calls[2] and "--offline" not in sync_calls[3],
                    f"offline sync failure did not fall back to online sync: {sync_calls!r}")
+            ensure(toolenv.bootstrap(repo, ["holdfast"], runtime=True) == 0, "runtime bootstrap failed")
+            ensure(len(sync_calls) == 6 and all("--no-default-groups" in cmd for cmd in sync_calls[4:])
+                   and dispatch_calls[-1][0] == runtime, "runtime sync lost its group selection on fallback")
             ensure(toolenv.bootstrap(repo, ["arg"], probe="pass") == 0, "locked probe failed to dispatch")
-            ensure(dispatch_calls[-1][:3] == (py_exe, "-c", ["pass", "arg"]) and len(sync_calls) == 4,
-                   "locked probe did not reuse the settled interpreter")
+            ensure(dispatch_calls[-1][:3] == (runtime, "-c", ["pass", "arg"]) and len(sync_calls) == 6,
+                   "locked probe did not reuse the runtime interpreter")
+            ensure(toolenv.bootstrap(repo, ["gate"]) == 0 and len(sync_calls) == 6
+                   and dispatch_calls[-1][0] == py_exe, "runtime sync displaced the development environment")
 
 
 def cases() -> list[Case]:
     return [Case("locked resolver refuses stale input before dispatch", _locked_resolution),
+            Case("command environments and stdlib worktree listing", _command_environments),
             Case("checker dependencies remain exact and unique", _exact_checker_pins),
             Case("guest native pycache, shared venvs, and warm bootstrap", _guest_native_cache_and_warm_bootstrap)]

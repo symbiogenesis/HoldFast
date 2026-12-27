@@ -121,25 +121,26 @@ def pycache_prefix(root: Path, platform_name: str) -> Path | None:
     return None
 
 
-def environment_dir(root: Path, platform_name: str, *, lock_digest: bytes | None = None) -> Path:
+def environment_dir(root: Path, platform_name: str, *, lock_digest: bytes | None = None, runtime: bool = False) -> Path:
+    suffix = "-runtime" if runtime else ""
     if platform_name == "linux" and env.filesystem(root.resolve()) in env.CROSS_OS_FILESYSTEMS:
         base = env.build_root().resolve()
         if lock_digest is None:
             lock_digest = _lock_digest(root)
-        target = base / "venvs" / lock_digest.hex()
+        target = base / "venvs" / (lock_digest.hex() + suffix)
         return _require_persistent_native(root, target, "Python environment")
-    return root / "out" / f"venv-{platform_name}"
+    return root / "out" / f"venv-{platform_name}{suffix}"
 
 
-def _environment_identity(root: Path, platform_name: str) -> tuple[Path, str]:
+def _environment_identity(root: Path, platform_name: str, *, runtime: bool) -> tuple[Path, str]:
     """Use the same fixed-width lock digest for directory selection and the path-bound token."""
     lock_digest = _lock_digest(root)
-    target = environment_dir(root, platform_name, lock_digest=lock_digest)
+    target = environment_dir(root, platform_name, lock_digest=lock_digest, runtime=runtime)
     return target, hashlib.sha256(lock_digest + str(target).encode("utf-8")).hexdigest()
 
 
-def environment_token(root: Path, platform_name: str) -> str:
-    return _environment_identity(root, platform_name)[1]
+def environment_token(root: Path, platform_name: str, *, runtime: bool = False) -> str:
+    return _environment_identity(root, platform_name, runtime=runtime)[1]
 
 
 @contextlib.contextmanager
@@ -187,7 +188,7 @@ def _sync_project_dir(root: Path, target: Path) -> Generator[Path]:
     yield (root / PROJECT).parent
 
 
-def _sync_environment(root: Path, target: Path, token: str, child_env: dict[str, str]) -> int:
+def _sync_environment(root: Path, target: Path, token: str, child_env: dict[str, str], *, runtime: bool) -> int:
     uv = shutil.which("uv")
     if uv is None:
         print(f"uv is required; install the version in {PROJECT}'s "
@@ -201,6 +202,8 @@ def _sync_environment(root: Path, target: Path, token: str, child_env: dict[str,
                 uv, "sync", "--project", str(project_dir), "--locked", "--exact",
                 "--no-python-downloads", "--python", sys.executable,
             ]
+            if runtime:
+                base_cmd.append("--no-default-groups")
             offline = subprocess.run(
                 [*base_cmd, "--offline"],
                 cwd=project_dir,
@@ -235,7 +238,7 @@ def wsl_python_command(probe: str, *args: str) -> list[str]:
             "python3", "-B", "-c", entry, setup + probe, *args]
 
 
-def bootstrap(root: Path, argv: list[str], *, probe: str | None = None) -> int | None:
+def bootstrap(root: Path, argv: list[str], *, runtime: bool = False, probe: str | None = None) -> int | None:
     """Synchronize before dispatch; children inherit the settled environment."""
     try:
         pyversion.require_supported(root)
@@ -243,7 +246,8 @@ def bootstrap(root: Path, argv: list[str], *, probe: str | None = None) -> int |
         print(str(err), file=sys.stderr)
         return 1
     try:
-        target, token = _environment_identity(root, sys.platform)
+        runtime = runtime or probe is not None
+        target, token = _environment_identity(root, sys.platform, runtime=runtime)
         pycache = pycache_prefix(root, sys.platform)
     except (OSError, ValueError) as err:
         print(f"the tools require {PROJECT} and {LOCK}: {err}", file=sys.stderr)
@@ -263,7 +267,8 @@ def bootstrap(root: Path, argv: list[str], *, probe: str | None = None) -> int |
         child_env.setdefault("PYTHONPYCACHEPREFIX", str(pycache))
     child_env[READY] = token
     try:
-        if not _environment_is_current(target, token) and (code := _sync_environment(root, target, token, child_env)) != 0:
+        if not _environment_is_current(target, token) and (code := _sync_environment(
+                root, target, token, child_env, runtime=runtime)) != 0:
             return code
         if probe is not None:
             return _dispatch(_venv_python(target), "-c", [probe, *argv], child_env)
