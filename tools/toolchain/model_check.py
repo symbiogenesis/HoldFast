@@ -15,6 +15,7 @@ import time
 from collections import deque
 from dataclasses import dataclass
 from io import BytesIO
+from itertools import combinations
 from typing import TYPE_CHECKING, cast
 
 from toolchain.ast import DECIMAL, IDENTIFIER, HoldFastError, position, source_text
@@ -39,6 +40,8 @@ MAX_WORK = 20_000_000
 MAX_TRACE_BYTES = 4 * 1024 * 1024
 MAX_PROGRESS_EDGES = 100_000
 MAX_FAIR_ACTIONS = 16
+MAX_CROSSCHECK_STATES = 8
+MAX_CROSSCHECK_EDGES = 256
 MAX_RUNS = 10_000
 MAX_OBSERVATIONS = 100_000
 MAX_OBSERVER_BYTES = 64 * 1024 * 1024
@@ -613,6 +616,47 @@ def replay(source: bytes, tree: Json, machine: str, raw: bytes) -> dict[str, Jso
     return {**report, "status": "prefix-checked", "events": len(trace) - 1}
 
 
+def _small_progress_holds(edges: _Graph, query: Progress, trigger: Callable[[int], bool],
+                          goal: Callable[[int], bool]) -> bool | None:
+    """Independently check all possible sets of states that recur infinitely often."""
+    if len(edges) > MAX_CROSSCHECK_STATES or sum(map(len, edges.values())) > MAX_CROSSCHECK_EDGES:
+        return None
+
+    # All states are reachable from reset. Follow pending paths only, stopping at the first response.
+    pending: set[int] = set()
+    todo = [state for state in edges if trigger(state)]
+    while todo:
+        state = todo.pop()
+        if state in pending or goal(state):
+            continue
+        if not edges[state]:
+            return False
+        pending.add(state)
+        todo.extend(target for _, target in edges[state])
+
+    enabled = {state: {label for label, _ in edges[state]} for state in pending}
+    for size in range(1, len(pending) + 1):
+        for group in combinations(pending, size):
+            recurring = set(group)
+            # Nonempty paths within this subset must connect every ordered pair, including self-pairs.
+            paths = {state: {target for _, target in edges[state] if target in recurring} for state in group}
+            for via in group:
+                for targets in paths.values():
+                    if via in targets:
+                        targets.update(paths[via])
+            if any(targets != recurring for targets in paths.values()):
+                continue
+
+            # A repeating walk can take every internal edge. Exits count for enabling, never for taking.
+            taken = {name for state in group for name, target in edges[state] if target in recurring}
+            if any(name not in taken and all(name in enabled[s] for s in group) for name in query.weak_fair):
+                continue
+            if any(name not in taken and any(name in enabled[s] for s in group) for name in query.strong_fair):
+                continue
+            return False
+    return True
+
+
 def _check_progress(
     source: bytes, tree: Json, machine: str, model: _Model, edges: _Graph, search: dict[str, Json],
     query: Progress, trigger: Callable[[int], bool], goal: Callable[[int], bool],
@@ -641,6 +685,10 @@ def _check_progress(
     if result.truncated or result.states_explored != len(edges):
         return verdict("incomplete", reason="progress-search")
     if result.ok:
+        independent = _small_progress_holds(edges, query, trigger, goal)
+        details["independent_check"] = independent
+        if independent is False:
+            return verdict("incomplete", reason="progress-disagreement")
         return verdict("progress-checked")
 
     if result.kind == "p-unreachable" and result.stem and edges[result.stem[-1].state]:

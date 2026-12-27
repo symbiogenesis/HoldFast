@@ -134,6 +134,26 @@ progress analysis. The report records the query, assumptions, reachable
 trigger count and checker version. This is a development diagnostic about
 the finite model. It supplies no proof of an implementation's scheduling.
 
+When musil reports success on a graph with at most eight states and 256
+edges, HoldFast independently follows each trigger until a response. It
+checks for terminal states with the goal still pending and enumerates every
+nonempty subset of the pending states that could recur forever. A subset
+must have a nonempty path inside it between every ordered pair, including
+each state and itself. This allows a repeating walk to take every internal
+edge, even when it must revisit a state to take two different actions.
+An action enabled throughout the subset under weak fairness, or anywhere
+in it under strong fairness, must have an internal edge. An exit to the
+goal counts for enabling but cannot be taken while keeping the goal pending.
+
+The report records `progress.independent_check` as `true` on agreement or
+`false` on disagreement. A disagreement yields `incomplete` with reason
+`progress-disagreement`. Larger graphs report `null` for this field on
+success. [Differential tests](../../tools/tests/test_holdfast_model_check.py)
+compare both verdicts across all 256 ways to enable and route two actions
+from two pending states to either state or a terminal goal. The tests cover
+all three nonempty sets of triggering states and all nine combinations of
+weak, strong or absent fairness for those actions.
+
 - `progress-checked` (exit 0) means every trigger receives a response under
   the reported assumptions.
 - `unreachable-trigger` (exit 1) refuses a vacuous result.
