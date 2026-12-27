@@ -7,7 +7,6 @@ import re
 import shutil
 import subprocess
 import tempfile
-import time
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
@@ -346,10 +345,8 @@ def _calibration_synthesis_trial() -> None:
         compiler = [*proofenv.rocq_command(), "-q"]
         batch = rocq_cache.BatchChecker(prefix="holdfast-calibration-replay-")
 
-        def build_and_replay(name: str, offset: int) -> tuple[float, float]:
-            started = time.perf_counter()
+        def build_and_replay(name: str, offset: int) -> None:
             _command("build-package", workspace, _lock(workspace), "--output", bundle)
-            checked_at = time.perf_counter()
             modules = json.loads(bundle.read_bytes())["modules"]
             gallina = modules["Scale.Calibration"]
             [subject] = re.findall(r"^Module (HoldFastPackage_\w+)\.$", gallina, re.MULTILINE)
@@ -364,45 +361,33 @@ Print Assumptions calibrated_reading.
             ensure(compiled.returncode == 0, compiled.stderr)
             solver_ledger.audit(compiled.stdout, 1, unit, ())
             batch.register(unit)
-            return checked_at - started, time.perf_counter() - checked_at
 
         for offset, at_seven in revisions:
             client.write_text(authored_client.replace("ReadScale(0) == 2", f"ReadScale(0) == {offset}")
                               .replace("ReadScale(7) == 9", f"ReadScale(7) == {at_seven}"), encoding="utf-8")
             provider.write_text(authored_provider.replace(original_adapter, f"value.Units + {offset}"),
                                 encoding="utf-8")
-            baseline_build, baseline_replay = build_and_replay(f"Manual{offset}", offset)
+            build_and_replay(f"Manual{offset}", offset)
 
             examples = (((0,), offset), ((7,), at_seven))
-            started = time.perf_counter()
             candidate = graded_synthesis.synthesize(nat, context=context, components=components, budget=budget,
                                                     examples=examples)
-            search = time.perf_counter() - started
             if not isinstance(candidate, graded_synthesis.SynthesisSuccess):
                 raise TypeError(f"calibration candidate search failed: {candidate}")
+            ensure(candidate.explored_nodes <= budget.max_nodes, f"calibration exceeded its node budget: {candidate}")
             ensure(candidate.used_grades == {"units": 1} and candidate.behavioral_rejections >= offset,
                    f"expected shorter, well-typed candidates to fail: {candidate}")
-            started = time.perf_counter()
             graded_synthesis.verify_synthesis(candidate)
-            synthesis_replay = time.perf_counter() - started
             _, _, declaration = candidate.holdfast_source.split("\n", maxsplit=2)
             generated_definitions = f"{step}\n\n{declaration.removeprefix('public ')}\n"
             provider.write_text(
                 authored_provider.replace("public record Weight", f"{generated_definitions}public record Weight")
                 .replace(original_adapter, "Synth(value.Units)"), encoding="utf-8",
             )
-            started = time.perf_counter()
             _command("fmt", provider, "--syntax-only")
-            format_time = time.perf_counter() - started
-            generated_build, generated_replay = build_and_replay(f"Generated{offset}", offset)
-            print(f"calibration {offset}: nodes={candidate.explored_nodes}, search={search:.6f}s, "
-                  f"format={format_time:.3f}s, certificate={synthesis_replay:.3f}s, "
-                  f"manual build/compile and audit={baseline_build:.3f}/{baseline_replay:.3f}s, "
-                  f"generated build/compile and audit={generated_build:.3f}/{generated_replay:.3f}s")
+            build_and_replay(f"Generated{offset}", offset)
 
-        started = time.perf_counter()
         batch.verify_all(timeout=600)
-        print(f"calibration kernel batch: {time.perf_counter() - started:.3f}s")
 
         accepted = bundle.read_bytes()
         lock = _lock(workspace)
@@ -463,17 +448,13 @@ DerivedCombinators = "Counter.hf"
         compiler = [*proofenv.rocq_command(), "-q"]
         batch = rocq_cache.BatchChecker(prefix="holdfast-telemetry-replay-")
 
-        def prepare(provider_source: str, client_source: str) -> float:
-            started = time.perf_counter()
+        def prepare(provider_source: str, client_source: str) -> None:
             provider.write_text(provider_source + "\n" + client_source, encoding="utf-8")
             _command("fmt", provider, "--syntax-only")
-            return time.perf_counter() - started
 
-        def replay(name: str, grade: int, *, wrong_value: bool = False) -> tuple[float, float]:
-            started = time.perf_counter()
+        def replay(name: str, grade: int, *, wrong_value: bool = False) -> None:
             _command("lock-package", workspace, "telemetry", "v1", "--output", lock)
             _command("build-package", workspace, lock, "--output", bundle)
-            checked_at = time.perf_counter()
             gallina = json.loads(bundle.read_bytes())["modules"]["DerivedCombinators"]
             [namespace] = re.findall(r"^Module (HoldFastPackage_\w+)\.$", gallina, re.MULTILINE)
             prefix = f"holdfast_m{namespace.removeprefix('HoldFastPackage_')}"
@@ -493,7 +474,6 @@ Print Assumptions counter_payload.
                 ensure(compiled.returncode == 0, compiled.stderr)
                 solver_ledger.audit(compiled.stdout, 1, unit, ())
                 batch.register(unit)
-            return checked_at - started, time.perf_counter() - checked_at
 
         def revised(text: str, grade: int) -> str:
             return text.replace(", 2>", f", {grade}>").replace("NatExact(2)", f"NatExact({grade})")
@@ -503,7 +483,7 @@ Print Assumptions counter_payload.
         for grade in revisions:
             baseline = revised(manual, grade)
             consumer = revised(client, grade)
-            manual_format = prepare(baseline, consumer)
+            prepare(baseline, consumer)
             if previous_manual is not None:
                 ensure(baseline != previous_manual, "the revised grade never reached the handwritten conversion")
                 saved_declarations += 1
@@ -511,33 +491,24 @@ Print Assumptions counter_payload.
                 _command("build-package", workspace, lock, "--output", bundle, refusal="stale")
                 ensure(bundle.read_bytes() == previous_bundle, "a stale lock replaced the prior telemetry bundle")
             previous_manual = baseline
-            manual_build, manual_replay = replay(f"Manual{grade}", grade)
+            replay(f"Manual{grade}", grade)
 
-            started = time.perf_counter()
             derived = graded_combinators.derive_combinator(
                 "flatten_box", payload_type=graded_combinators.NAT_TYPE,
                 grade=graded_inference.GradeLit(1), inner_grade=graded_inference.GradeLit(grade),
             )
-            derivation_time = time.perf_counter() - started
             ensure(hashlib.sha256(derived.holdfast_source.encode()).hexdigest() == derived.source_sha256,
                    "the derived conversion source does not match its recorded digest")
-            started = time.perf_counter()
             graded_combinators.verify_combinator(derived)
-            certificate_time = time.perf_counter() - started
-            generated_format = prepare(derived.holdfast_source, consumer)
-            generated_build, generated_replay = replay(f"Generated{grade}", grade)
-            print(f"telemetry inner grade {grade}: derive={derivation_time:.6f}s, certificate={certificate_time:.3f}s, "
-                  f"manual format/build/compile and audit={manual_format:.3f}/{manual_build:.3f}/{manual_replay:.3f}s, "
-                  f"generated format/build/compile and audit={generated_format:.3f}/{generated_build:.3f}/{generated_replay:.3f}s")
+            prepare(derived.holdfast_source, consumer)
+            replay(f"Generated{grade}", grade)
             if grade == revisions[-1]:
                 wrong = derived.holdfast_source.replace(">(x),", ">(x + 1),")
                 ensure(wrong != derived.holdfast_source, "the payload negative did not exercise the derived conversion")
                 prepare(wrong, consumer)
                 replay("WrongCounter", grade, wrong_value=True)
 
-        started = time.perf_counter()
         batch.verify_all(timeout=600)
-        print(f"telemetry kernel batch: {time.perf_counter() - started:.3f}s")
 
         ensure(saved_declarations >= minimum_saved_declarations, "the generated conversion did not save a repair")
         forbidden = graded_combinators.try_derive_combinator(

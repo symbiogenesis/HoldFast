@@ -3,7 +3,6 @@
 
 import json
 import re
-import time
 import tomllib
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
@@ -176,9 +175,7 @@ public lemma ReplyHasSlot(Nat fields, Nat opcode, Nat item, Nat spare)
         unchanged_paths = (client, proof, request / "mod_0.hf", queue / "mod_0.hf")
         unchanged_sources = {path: path.read_bytes() for path in unchanged_paths}
 
-        start = time.perf_counter()
         safe = assurance_presets.evaluate_package_assurance(ROOT, workspace, client_lock, safe_policy, replay=True)
-        safe_seconds = time.perf_counter() - start
         ensure(safe.status == "accepted", f"Safe refused: {safe.violations}")
         baseline = _find_claim(safe, "Replies.Service", "ReplyCount", "baseline")
         ensure(baseline.status == "established" and baseline.endpoint == "source-verified", f"{baseline}")
@@ -201,11 +198,9 @@ public lemma ReplyHasSlot(Nat fields, Nat opcode, Nat item, Nat spare)
         _lock_root(workspace, "reply-proof", "v1", proof_lock, format_root=False)
         for path, source in unchanged_sources.items():
             ensure(path.read_bytes() == source, f"promotion changed {path.relative_to(workspace)}")
-        start = time.perf_counter()
         contracted = assurance_presets.evaluate_package_assurance(
             ROOT, workspace, client_lock, contracted_policy, replay=True,
         )
-        contracted_seconds = time.perf_counter() - start
         ensure(contracted.status == "accepted", f"Contracted refused: {contracted.violations}")
         claim = _find_claim(contracted, "Replies.Service", "ReplyCount", "ensures")
         ensure(claim.status == "established" and claim.endpoint == "source-verified" and not claim.assumptions,
@@ -217,7 +212,6 @@ public lemma ReplyHasSlot(Nat fields, Nat opcode, Nat item, Nat spare)
         _, _, proof_outputs = packages.checked_modules(ROOT, workspace, proof_lock)
 
         batch = rocq_cache.BatchChecker(prefix="holdfast-ordinary-service-")
-        replay_start = time.perf_counter()
         service_operations: dict[str, str] = {}
         client_operations: dict[str, str] = {}
         try:
@@ -262,8 +256,6 @@ Print Assumptions promised_slot.
             batch.verify_all()
         finally:
             batch.close()
-        print(f"Q25br source trial: Safe policy={safe_seconds:.3f}s, Contracted policy={contracted_seconds:.3f}s, "
-              f"independent replay={time.perf_counter() - replay_start:.3f}s")
 
 
 def _policy_parsing_and_validation() -> None:
