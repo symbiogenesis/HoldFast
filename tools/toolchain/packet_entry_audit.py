@@ -546,6 +546,8 @@ def parse_elf_symtab(elf_bytes: bytes) -> dict[str, tuple[int, int, int]]:
             if sym_index >= sym_info and st_bind == STB_LOCAL:
                 raise ValueError(f"local ELF symbol {name} appears at or after sh_info={sym_info}")
         if name:
+            if name in parsed:
+                raise ValueError(f"duplicate protected packet symbol {name}")
             parsed[name] = (st_bind, st_shndx, st_value)
     return parsed
 

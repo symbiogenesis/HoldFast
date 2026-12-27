@@ -17,6 +17,7 @@ from toolchain import (
     first_slice,
     packet_bundle,
     packet_entry,
+    packet_flow,
     packet_history,
     packet_machine,
 )
@@ -102,6 +103,9 @@ def _execution_scope(elf_digests: Mapping[str, str], *, validation: str, all_exi
             "machine": "The pinned Sail executable and target configuration supply instruction semantics",
             **({"cross_check": "The harness starts with a tagged data root at zero and the privileged code root. "
                                "Replay covers exact bounds and the harness permission shapes."} if all_exits else {}),
+            **({"flow": "Sequential scalar instructions fall through. Sentry setup is uninterrupted. "
+                         "Returns follow saved continuations, with no trap or asynchronous transfers. "
+                         "Argument projections obey the 36-bit address bound."} if all_exits else {}),
             "caller": "The development caller constructs the aligned capability arguments and initializes the fixtures",
             "linkage": "The development image links the fixture caller, guard and checked packet lowering",
         },
@@ -301,6 +305,9 @@ def observe(case: str, records: list[str], symbols: dict[str, tuple[str, int]],
     sentry_used = None
     previous_pc = previous_word = None
     active: packet_entry.ActiveCall | None = None
+    peak = FRAME
+    stack = (range(symbols["__holdfast_stack"][1], symbols["__holdfast_stack_top"][1])
+             if history is not None else range(0))
     observation: dict[str, object] = {}
     for instruction, effects in packet_entry._instructions(records):
         _, pc_text, word_text = instruction.split()
@@ -336,11 +343,10 @@ def observe(case: str, records: list[str], symbols: dict[str, tuple[str, int]],
                 if packet_entry._read_memory_bytes(caller_writes, frame + at, len(data)) != data:
                     raise ValueError("packet protected caller backing bytes changed")
             if history is not None:
+                if len(stack) != cd.STACK_BYTES or frame != stack.stop - FRAME:
+                    raise ValueError("packet protected caller frame differs from the linked development stack")
                 history.select_objects(frame, PACKET_OFFSET + packet_entry.SPAN_OBJECT_BYTES)
         if pc == body and history is not None and boundary == [guard, body]:
-            stack = range(symbols["__holdfast_stack"][1], symbols["__holdfast_stack_top"][1])
-            if len(stack) != cd.STACK_BYTES or frame != stack.stop - FRAME:
-                raise ValueError("packet protected caller frame differs from the linked development stack")
             active = packet_entry.ActiveCall.begin(scenario, registers, caller_writes, stack, range(resume, resume + 4))
         if pc == resume:
             if previous_word != return_word or sentry is None or sentry_used != sentry or registers.get(1) != sentry:
@@ -400,6 +406,9 @@ def observe(case: str, records: list[str], symbols: dict[str, tuple[str, int]],
                         history.events.extend((kind, at, byte) for at, byte in enumerate(data, address))
         if active is not None and registers.get(2) != stack_before:
             active.move_stack_cursor(registers[2])
+            peak = max(peak, FRAME + active.frame.stop - active.frame_cursor)
+            if peak > packet_flow.FRAME_LIMIT:
+                raise ValueError(f"packet stack cursor exceeds the frame bound at {pc:#x}")
     if boundary != [guard, expected, resume]:
         raise ValueError("packet protected entry, branch and return sequence changed")
     if next(guard_steps, None) is not None:
@@ -419,6 +428,7 @@ def observe(case: str, records: list[str], symbols: dict[str, tuple[str, int]],
             raise ValueError("packet FramingShort result fields disagree with the invalidated destination view")
         outcome = "FramingShort"
     return {**({"validator": observation} if observation else {}),
+            **({"observed_peak_frame_bytes": peak} if history is not None else {}),
             "guard_pc": guard, "body_pc": body if expected == body else None, "resume_pc": resume,
             "refusal_pc": refused if expected == refused else None,
             "guard_memory_events": 0, "result_address": result_start, "outcome": outcome,
@@ -484,12 +494,14 @@ def qualify(root: Path, ccomp: Path, *, all_exits: bool = False) -> dict[str, ob
     results = {}
     elf_digests = {}
     histories: dict[str, packet_history.Trace] = {}
+    images: dict[str, packet_flow.Projection] = {}
     for case in (ALL_CASES if all_exits else CASES):
         elf_path = directory / f"{case}.elf"
         labels: dict[str, tuple[str, int]] = {}
         audit: dict[str, object] = {}
         if all_exits:
             stream, linked, labels, audit = _history_image(case, component_stream)
+            images[case] = packet_flow.project(linked)
             elf_path.write_bytes(linked)
         else:
             stream = assembly(case) + component_stream
@@ -525,6 +537,8 @@ def qualify(root: Path, ccomp: Path, *, all_exits: bool = False) -> dict[str, ob
                          "elf_sha256": elf_digests[case], "log_sha256": file_sha256(log),
                          "normalized_trace_digest": commit_trace.digest(records), "process": processes[0]}
     proof = packet_history.replay(root, directory, histories) if all_exits else None
+    if proof is not None:
+        proof["linked_control_flow"] = packet_flow.replay(root, directory, images)
     for file in files.values():
         if file_sha256(Path(file["path"])) != file["sha256"]:
             raise ValueError("packet protected entry producer changed during replay")
@@ -583,6 +597,7 @@ def _compiler_logs(report: dict[str, object]) -> Iterator[tuple[str, dict[str, o
 def _replay_case(
     case: str, record: dict[str, object], directory: Path, producer_directory: Path,
     component_assembly: str, simulator: str, profile: str, *, history: packet_history.Trace | None = None,
+    images: dict[str, packet_flow.Projection] | None = None,
 ) -> str:
     audit: dict[str, object] = {}
     if history is not None:
@@ -602,6 +617,8 @@ def _replay_case(
     if regenerated != linked:
         raise ValueError(f"protected-entry {case} ELF differs from the retained assembly")
     verify_guard_elf(linked, labels)
+    if images is not None:
+        images[case] = packet_flow.project(linked)
 
     log = _read_subject(directory, f"{case}.sail.log", record.get("log_sha256"))
     process = record.get("process")
@@ -731,6 +748,7 @@ def bind_report(
         first_slice._read_retained_stdout(process, raw=raw_log)
     elf_digests = {}
     histories: dict[str, packet_history.Trace] = {}
+    images: dict[str, packet_flow.Projection] = {}
     for case in required:
         record = cases[case]
         if not isinstance(record, dict):
@@ -741,13 +759,15 @@ def bind_report(
         elf_digests[case] = _replay_case(
             case, cast("dict[str, object]", record), directory, Path(producer_directory),
             component_assembly, simulator["path"], profile["path"], history=history,
+            images=images if full else None,
         )
     if ((full or "execution_scope" in report)
             and report.get("execution_scope") != _execution_scope(elf_digests, validation="simulator-observed", all_exits=full)):
         raise ValueError("protected-entry execution scope differs from the linked case inventory")
     if review is not None:
         proof = packet_history.replay(review.root, review.work, histories)
-        for name in packet_history.GENERATED_UNITS:
+        proof["linked_control_flow"] = packet_flow.replay(review.root, review.work, images)
+        for name in (*packet_history.GENERATED_UNITS, packet_flow.GENERATED):
             _read_subject(directory, name, file_sha256(review.work / name))
         if canonical_bytes(report.get("rocq")) != canonical_bytes(proof):
             raise ValueError("protected-entry proof or assumption inventory differs from the reconstructed histories")
