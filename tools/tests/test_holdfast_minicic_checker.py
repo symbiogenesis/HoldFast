@@ -30,12 +30,15 @@ from toolchain.minicic_checker import (
     InductiveDecl,
     Lam,
     LetIn,
+    Match,
+    MatchBranch,
     MiniCicEnv,
     MiniCicError,
     MiniCicWork,
     Prod,
     PropSort,
     Rel,
+    ShadowError,
     TypeSort,
     _BodyResult,
     _GallinaKernelModuleParser,
@@ -500,6 +503,50 @@ def _conversion_scope() -> None:
     ensure(env._memo is None and not env.contains("bad"), "failed check leaked a cache or declaration")
 
 
+def _beta_fusion() -> None:
+    ty = PropSort()
+    select = Lam("x", ty, Lam("y", ty, Lam("z", ty, Rel(2))))
+    partial = App(App(select, Rel(3)), Rel(1))
+    identity = Lam("i", ty, Rel(0))
+    over = App(App(App(App(select, identity), Rel(2)), Rel(3)), Rel(4))
+    for term, expected, required in (
+        (partial, Lam("z", ty, Rel(4)), 3),
+        (App(partial, Rel(0)), Rel(3), 4),
+        (over, Rel(4), 5),
+    ):
+        for fuel in range(required + 2):
+            ordinary, fast, shadow = MiniCicEnv(reference=True), MiniCicEnv(), MiniCicEnv(shadow=True)
+            for env in (ordinary, fast, shadow):
+                if fuel < required:
+                    with raises(ExhaustedError):
+                        whnf(env, term, fuel)
+                else:
+                    ensure(whnf(env, term, fuel) == expected, f"wrong application result for {term}")
+            ensure(ordinary.work.beta_fusions == 0, "ordinary reduction used a fused substitution")
+            if fuel >= required:
+                ensure(fast.work.beta_fusions == shadow.work.beta_fusions == 1
+                       and fast.work.reduction_steps < ordinary.work.reduction_steps, "missed a beta fusion")
+
+    def indices(depth: int) -> App:
+        # Mention a local, both removed binders and one more distant free variable.
+        return App(App(Rel(depth - 1), Rel(depth)), App(Rel(depth + 1), Rel(depth + 2)))
+
+    branch = MatchBranch(2, indices(5))
+    choice = Match("n", indices(3), indices(3), (MatchBranch(0, indices(3)), branch))
+    fix = Fix("f", 0, indices(2), choice)
+    local = LetIn("v", indices(1), indices(1), fix)
+    body = Prod("p", App(Rel(1), Rel(0)), local)
+    under = App(App(Lam("x", ty, Lam("y", ty, body)), Rel(2)), App(Rel(0), Rel(1)))
+    expected_body = whnf(MiniCicEnv(reference=True), under)
+    ensure(whnf(MiniCicEnv(), under) == whnf(MiniCicEnv(shadow=True), under) == expected_body,
+           "substitution crossed a local or captured a free index")
+    with patch("toolchain.minicic_checker._instantiate", return_value=Rel(99)), raises(ShadowError) as mismatch:
+        whnf(MiniCicEnv(shadow=True), under)
+    ensure("beta fusion" in str(mismatch.exception), "a fused substitution mismatch lost its site")
+    with patch("toolchain.minicic_checker._instantiate", side_effect=MiniCicError("bad shortcut")), raises(ShadowError):
+        whnf(MiniCicEnv(shadow=True), under)
+
+
 def _memo_capacity() -> None:
     for invalid in (-1, MAX_MEMO_ENTRIES + 1, True):
         with raises(ValueError):
@@ -739,6 +786,7 @@ def cases() -> list[Case]:
         Case("dual-kernel agreement between independent minicic_checker and Rocq", _dual_kernel_rocq_and_minicic_agreement, lane="toolchain"),
         Case("independent minimal-CIC package scope and input identity", _package_scope_and_identity),
         Case("bounded conversion cache respects fuel and transparency", _conversion_scope),
+        Case("fused application preserves open arguments, nested binders and exact fuel", _beta_fusion),
         Case("full reduction and conversion tables reset once then bypass misses", _memo_capacity),
         Case("MiniCIC work counts preserve verdicts and include the first refusal", _work_counts),
         Case("ordered parallel MiniCIC joins respect imports and serial refusals", _worker_equivalence),
