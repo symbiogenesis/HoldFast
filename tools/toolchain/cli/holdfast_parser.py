@@ -2845,11 +2845,6 @@ def _argument_parser() -> argparse.ArgumentParser:
     words = commands.add_parser("benchmark-word-count", help="measure key copies, native size and word updates")
     words.set_defaults(report_handler=_run_word_benchmark)
     words.add_argument("--replay-rocq", action="store_true", help="time uncached source proofs separately")
-    benchmark = commands.add_parser("benchmark-elaboration", help="measure dependent elaboration and term sharing")
-    benchmark.add_argument("--size", type=int, choices=range(1, 65), action="append", metavar="1..64",
-                           help="workload size (repeatable, defaults to 8, 16, and 32)")
-    benchmark.add_argument("--replay-rocq", action="store_true", help="compile and check the generated Gallina separately")
-    benchmark.add_argument("--conversion-trial", action="store_true", help="compare lazy and standard conversion on pure terms")
     fmt = commands.add_parser("fmt", help="check and format a mathematically elaborated source")
     fmt.add_argument("source", type=Path, help="source file, or - for an editor buffer with --syntax-only")
     fmt.add_argument("--check", action="store_true", help="report a style difference without writing")
@@ -2996,12 +2991,6 @@ def _dispatch_parsed(
                 output = elaboration_trace.report(compiled, snapshot.data, infer_grades=args.infer_grades,
                                                   measure_terms=args.measure_terms, shadow=args.shadow)
             ensure_unchanged(snapshot)
-        elif args.command == "benchmark-elaboration":
-            from toolchain import elaboration_benchmark
-
-            with holdfast_parser.cached_build(root) as compiled:
-                output = elaboration_benchmark.measure(compiled, args.size or (8, 16, 32), replay=args.replay_rocq,
-                                                       compare_conversion=args.conversion_trial)
         elif args.command == "emit-web":
             from toolchain import web_output
 

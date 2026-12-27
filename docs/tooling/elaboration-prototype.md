@@ -350,7 +350,7 @@ occurrences in later parameter types and the result.
 The locked client replay checks the projected callable and record interfaces
 against an importing client. The extension qualification governs the remaining
 correspondence duties.
-[Metatheory](../../tools/tests/test_holdfast_graded_metatheory.py) · [Erasure replay](../../tools/tests/test_holdfast_graded_cbv.py) · [Zero-type-use benchmark](../../tools/tests/test_holdfast_graded.py#_q25cb_zero_type_use_skip_and_benchmark) · [Client replay](../../tools/tests/test_holdfast_graded_client.py) · [Extension qualification](../extensions/graded-foundation.md#extension-selection-and-qualification)
+[Metatheory](../../tools/tests/test_holdfast_graded_metatheory.py) · [Erasure replay](../../tools/tests/test_holdfast_graded_cbv.py) · [Zero-type-use agreement](../../tools/tests/test_holdfast_graded.py#_zero_type_use_skip_agreement) · [Client replay](../../tools/tests/test_holdfast_graded_client.py) · [Extension qualification](../extensions/graded-foundation.md#extension-selection-and-qualification)
 
 In the mathematical `Span<byte>` model, an argument that writes through nested
 loans supplies a record extent with zero computation demand. A later argument
@@ -987,17 +987,14 @@ order.
 Unsupported operands receive no equation verdict.
 [Replay fixtures](../../tools/toolchain/elaboration_check.py)
 
-### Elaboration performance trials
+### Tracing elaboration
 
 Run `holdfast-parser trace-elaboration SOURCE --measure-terms` for an input-bound
 report of definition unfoldings by source declaration. The optional term
 measurements distinguish expanded tree size, existing object sharing and
 structurally distinct terms. The report records truncated data and located
-refusals. Run `holdfast-parser benchmark-elaboration --replay-rocq --conversion-trial`
-to compare generated dependent workloads and replay accepted outputs. The lazy
-comparison trial interleaves unfolding and structural comparison on closed pure
-terms. The standard elaborator continues to make the compilation decision.
-[Performance controls](../../tools/tests/test_holdfast_elaboration_trace.py)
+refusals.
+[Trace and term-sharing checks](../../tools/tests/test_holdfast_elaboration_trace.py)
 
 Add `--shadow` to `trace-elaboration` for a development check. The
 [recorder](../../tools/toolchain/elaboration_trace.py) runs speculative
