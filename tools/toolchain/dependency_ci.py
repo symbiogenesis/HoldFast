@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """Audit immutable action references, their runtime inputs, and hosted runners."""
 
+import json
 import re
 from collections import defaultdict
 from dataclasses import dataclass, replace
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from urllib.parse import quote
 
 from toolchain.dependency_audit import (
@@ -16,6 +17,7 @@ from toolchain.dependency_audit import (
     github_release,
     osv,
 )
+from toolchain.hashing import sha256_bytes
 
 _SHA = re.compile(r"[0-9a-f]{40}\Z")
 _VERSION = re.compile(r"v?\d+\.\d+\.\d+\Z")
@@ -85,13 +87,13 @@ def _definition(action: Action, pin: str) -> str:
     return get_bytes(prefix + "action.yaml").decode("utf-8")
 
 
-def _npm_lock(source: str) -> set[tuple[str, str]]:
+def _npm_paths(source: str) -> dict[tuple[str, str], set[str]]:
     lock = get_json(source)
     packages = lock.get("packages")
     if lock.get("lockfileVersion") not in (2, 3) or not isinstance(packages, dict) \
             or not isinstance(packages.get(""), dict):
         raise ValueError(f"{source} does not contain a supported npm package lock")
-    versions: set[tuple[str, str]] = set()
+    versions: dict[tuple[str, str], set[str]] = defaultdict(set)
     for path, entry in packages.items():
         if path == "":
             continue
@@ -107,8 +109,73 @@ def _npm_lock(source: str) -> set[tuple[str, str]]:
                 or not isinstance(version, str) or not _NPM_VERSION.fullmatch(version)
                 or not (registry or (entry.get("inBundle") is True and resolved is None))):
             raise ValueError(f"{source} has an unsupported production package entry at {path}")
-        versions.add((name, version))
+        versions[name, version].add(path)
     return versions
+
+
+def _npm_lock(source: str) -> set[tuple[str, str]]:
+    return set(_npm_paths(source))
+
+
+# Match the full installation path. Nested packages can have a different version at the root.
+_MODULE = re.compile(r"(?<![\w.-])node_modules/(?:@[\w.-]+/)?[\w.-]+(?:/node_modules/(?:@[\w.-]+/)?[\w.-]+)*(?![\w.-])")
+_ENTRY = re.compile(r"""  (pre|main|post):[ \t]*(['"]?)([^\s'"]+)\2[ \t]*(?:#.*)?""")
+
+
+def _entry_paths(definition: str) -> dict[str, list[str]]:
+    result: dict[str, list[str]] = defaultdict(list)
+    in_runs = False
+    for line in definition.splitlines():
+        if line and not line.startswith((" ", "#")):
+            in_runs = line.rstrip() == "runs:"
+        if not in_runs or not re.match(r"\s+(?:pre|main|post):", line):
+            continue
+        match = _ENTRY.fullmatch(line)
+        if not match:
+            raise ValueError("unsupported Node action entry point syntax")
+        phase, name = match[1], match[3]
+        path = PurePosixPath(name)
+        if (path.is_absolute() or ".." in path.parts or not re.fullmatch(r"[\w./-]+\.[cm]?js", name)
+                or any(phase in steps for steps in result.values())):
+            raise ValueError(f"unrecognized or duplicate action entry point for {phase}")
+        result[path.as_posix()].append(phase)
+    if not any("main" in steps for steps in result.values()):
+        raise ValueError("Node action lacks a readable main entry point")
+    return result
+
+
+def _bundle_paths(source: str) -> tuple[str, set[str], str]:
+    body = get_bytes(source, limit=16_000_000)
+    script = body.decode("utf-8")
+    paths = {match[0] for match in _MODULE.finditer(script)}
+    detail = "bundle"
+    if directive := re.search(r"(?m)^//# sourceMappingURL=(\S+)\s*\Z", script):
+        if directive[1] != source.rsplit("/", 1)[1] + ".map":
+            raise ValueError(f"{source} has an unsupported source map reference")
+        raw = get_bytes(f"{source}.map", limit=32_000_000)
+        mapping = json.loads(raw)
+        sources = mapping.get("sources") if isinstance(mapping, dict) else None
+        if not isinstance(sources, list) or not all(isinstance(entry, str) for entry in sources):
+            raise ValueError(f"{source}.map has an invalid source list")
+        paths.update(match[0] for entry in sources for match in _MODULE.finditer(entry))
+        detail = f"bundle or source map (map SHA-256 {sha256_bytes(raw)})"
+    return sha256_bytes(body), paths, detail
+
+
+def _bundle_evidence(action: Action, definition: str, paths: dict[tuple[str, str], set[str]],
+                     findings: list[Finding]) -> dict[tuple[str, str], str]:
+    prefix = _npm_source(action, action.pin).rsplit("/", 1)[0]
+    markers: dict[tuple[str, str], list[str]] = defaultdict(list)
+    for entry, phases in _entry_paths(definition).items():
+        source = f"{prefix}/{entry}"
+        digest, modules, detail = _bundle_paths(source)
+        label = "/".join(phases)
+        findings.append(Finding("ci/bundle", f"{action.name} {label}", digest, "", "current", source,
+                                f"SHA-256 of pinned {entry}. Static markers from {detail}."))
+        for version, locations in paths.items():
+            if matches := sorted(locations & modules):
+                markers[version].append(f"{label} path {', '.join(matches)}")
+    return {version: ", ".join(markers[version]) or "path unresolved" for version in paths}
 
 
 def _npm_source(action: Action, pin: str) -> str:
@@ -141,9 +208,14 @@ def _runtime_findings(actions: list[Action], shells: set[str]) -> list[Finding]:
                 continue
             findings.append(Finding("ci", "GitHub Actions Node.js runtime", ", ".join(runtimes), "", "ambient",
                                     _IMAGES, f"GitHub provides the Node runtime for {attribution}."))
-            versions = _npm_lock(source)
+            versions = _npm_paths(source)
+            try:
+                markers = _bundle_evidence(action, definition, versions, findings)
+            except (OSError, ValueError) as error:
+                findings.append(Finding("ci/bundle", action.name, action.pin, "", "error", source, str(error)))
+                markers = {}
             for version in versions:
-                owners[version].add(attribution)
+                owners[version].add(f"{attribution} ({markers.get(version, 'bundle evidence unavailable')})")
             findings.append(Finding(_NPM_CATEGORY, action.name, action.version, "", "current", source,
                                     f"Read {len(versions)} exact production versions from the action's source lock."))
         except (OSError, ValueError) as error:
@@ -160,7 +232,8 @@ def _runtime_findings(actions: list[Action], shells: set[str]) -> list[Finding]:
             findings.append(Finding(_NPM_CATEGORY, "OSV advisories", str(len(matches)), "", "current", OSV,
                                     "Checked the production dependency versions in the actions' pinned source locks."))
             for (name, version), identifiers in matches.items():
-                detail = "Production source lock for " + ", ".join(sorted(owners[(name, version)])) + "."
+                detail = "Production source lock for " + ", ".join(sorted(owners[name, version])) + "."
+                detail += " Static paths cannot establish execution or applicability."
                 findings.extend(Finding(_NPM_CATEGORY, name, version, "", "security",
                                         f"https://osv.dev/vulnerability/{identifier}", detail)
                                 for identifier in identifiers)
