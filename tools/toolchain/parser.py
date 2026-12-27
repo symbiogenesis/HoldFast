@@ -18,7 +18,7 @@ import time
 import uuid
 from collections.abc import Generator, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from importlib import import_module
 from pathlib import Path
 from typing import cast
@@ -558,8 +558,22 @@ def decode_response(source: bytes, returncode: int, stdout: bytes, stderr: bytes
     return result
 
 
-_DEV_WORKER_LOCK = threading.Lock()
-_DEV_WORKER: dict[str, object] = {"proc": None, "executable": None, "buf": bytearray()}
+@dataclass
+class _DevelopmentWorker:
+    process: subprocess.Popen[bytes] | None = None
+    executable: Path | None = None
+    identity: tuple[str, str] | None = None
+    buffer: bytearray = field(default_factory=bytearray)
+
+    def close(self) -> None:
+        _close_worker_proc(self.process)
+        self.process = None
+        self.executable = self.identity = None
+        self.buffer.clear()
+
+
+_DEV_WORKER_LOCK = threading.RLock()
+_DEV_WORKER = _DevelopmentWorker()
 _VERIFIED_EXE_LOCK = threading.Lock()
 _VERIFIED_EXECUTABLES: dict[str, tuple[str, tuple[int, int, int, int, int]]] = {}
 
@@ -567,34 +581,25 @@ _VERIFIED_EXECUTABLES: dict[str, tuple[str, tuple[int, int, int, int, int]]] = {
 def reset_worker() -> None:
     """Terminate any persistent development-parser `--batch` worker."""
     with _DEV_WORKER_LOCK:
-        proc = cast("subprocess.Popen[bytes] | None", _DEV_WORKER.get("proc"))
-        _DEV_WORKER["proc"] = None
-        _DEV_WORKER["executable"] = None
-        _DEV_WORKER["buf"] = bytearray()
-        _close_worker_proc(proc)
+        _DEV_WORKER.close()
 
 
 def _reset_worker_if_executable(executable: Path) -> None:
-    target = str(executable)
     with _DEV_WORKER_LOCK:
-        if _DEV_WORKER.get("executable") == target:
-            proc = cast("subprocess.Popen[bytes] | None", _DEV_WORKER.get("proc"))
-            _DEV_WORKER["proc"] = None
-            _DEV_WORKER["executable"] = None
-            _DEV_WORKER["buf"] = bytearray()
-            _close_worker_proc(proc)
+        if _DEV_WORKER.executable == executable:
+            _DEV_WORKER.close()
 
 
 atexit.register(reset_worker)
 
 
-def _verify_executable(compiled: Build) -> None:
+def _verify_executable(compiled: Build) -> str:
     outputs = cast("dict[str, str]", compiled.receipt["generated_sha256"])
     expected = outputs["holdfast-parser"]
     if not _unpatched("_digest", _REAL_DIGEST) or not _subprocess_unpatched():
         if _digest(compiled.executable) != expected:
             raise ValueError("native parser executable changed after its build")
-        return
+        return expected
     try:
         st = compiled.executable.stat()
     except OSError as error:
@@ -604,7 +609,7 @@ def _verify_executable(compiled: Build) -> None:
     with _VERIFIED_EXE_LOCK:
         cached = _VERIFIED_EXECUTABLES.get(exe_key)
     if cached == (expected, executable_metadata):
-        return
+        return expected
     if _digest(compiled.executable) != expected:
         with _VERIFIED_EXE_LOCK:
             _VERIFIED_EXECUTABLES.pop(exe_key, None)
@@ -612,6 +617,7 @@ def _verify_executable(compiled: Build) -> None:
         raise ValueError("native parser executable changed after its build")
     with _VERIFIED_EXE_LOCK:
         _VERIFIED_EXECUTABLES[exe_key] = (expected, executable_metadata)
+    return expected
 
 
 def _read_batch_line(proc: subprocess.Popen[bytes], buf: bytearray) -> tuple[bytes, bytes]:
@@ -656,45 +662,42 @@ def _read_batch_line(proc: subprocess.Popen[bytes], buf: bytearray) -> tuple[byt
 def _parse_batch(compiled: Build, source: bytes, *, surface: bool, layout: bool) -> tuple[int, bytes, bytes]:
     mode = "surface-layout" if layout else ("surface" if surface else "pure")
     frame = f"{mode} {len(source)}\n".encode("ascii") + source
-    exe_str = str(compiled.executable)
+    worker = _DEV_WORKER
     with _DEV_WORKER_LOCK:
         for attempt in range(2):
-            proc = cast("subprocess.Popen[bytes] | None", _DEV_WORKER.get("proc"))
-            buf = cast("bytearray", _DEV_WORKER["buf"])
-            if proc is None or _DEV_WORKER.get("executable") != exe_str or proc.poll() is not None:
-                _close_worker_proc(proc)
-                buf = bytearray()
+            digest = _verify_executable(compiled)
+            runtime = compiled.receipt.get("runtime_sha256")
+            if not isinstance(runtime, str):
+                raise ValueError("native parser has no runtime digest")
+            proc = worker.process
+            if (proc is None or worker.executable != compiled.executable
+                    or worker.identity != (digest, runtime) or proc.poll() is not None):
+                worker.close()
                 runtime_digest(compiled)
                 proc = subprocess.Popen(
-                    [exe_str, "--batch"],
+                    [str(compiled.executable), "--batch"],
                     cwd=compiled.directory,
                     stdin=subprocess.PIPE,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,
                 )
-                _DEV_WORKER["proc"] = proc
-                _DEV_WORKER["executable"] = exe_str
-                _DEV_WORKER["buf"] = buf
+                worker.process = proc
+                worker.executable = compiled.executable
+                worker.identity = (digest, runtime)
             assert proc.stdin is not None  # noqa: S101
             line = b""
             stderr_bytes = b""
             try:
                 proc.stdin.write(frame)
                 proc.stdin.flush()
-                line, stderr_bytes = _read_batch_line(proc, buf)
+                line, stderr_bytes = _read_batch_line(proc, worker.buffer)
             except HoldFastError:
-                _DEV_WORKER["proc"] = None
-                _DEV_WORKER["executable"] = None
-                _DEV_WORKER["buf"] = bytearray()
                 with contextlib.suppress(OSError):
                     proc.kill()
-                _close_worker_proc(proc)
+                worker.close()
                 raise
             except ValueError:
-                _DEV_WORKER["proc"] = None
-                _DEV_WORKER["executable"] = None
-                _DEV_WORKER["buf"] = bytearray()
-                _close_worker_proc(proc)
+                worker.close()
                 raise
             except OSError:
                 line = b""
@@ -704,16 +707,10 @@ def _parse_batch(compiled: Build, source: bytes, *, surface: bool, layout: bool)
                         line, error_message="native parser returned malformed JSON",
                     )
                 except ValueError:
-                    _DEV_WORKER["proc"] = None
-                    _DEV_WORKER["executable"] = None
-                    _DEV_WORKER["buf"] = bytearray()
-                    _close_worker_proc(proc)
+                    worker.close()
                     raise
                 return code, payload, stderr_bytes
-            _DEV_WORKER["proc"] = None
-            _DEV_WORKER["executable"] = None
-            _DEV_WORKER["buf"] = bytearray()
-            _close_worker_proc(proc)
+            worker.close()
             if attempt == 1:
                 if stderr_bytes:
                     return 1, b"{}", stderr_bytes
@@ -725,7 +722,6 @@ def parse_source(compiled: Build, source: bytes, *, surface: bool = False, layou
     """Decode one complete native response, refusing any unsuccessful process."""
     if len(source) > MAX_SOURCE_BYTES:
         raise HoldFastError("limit", 1, 1, f"source exceeds {MAX_SOURCE_BYTES} bytes")
-    _verify_executable(compiled)
     if (
         sys.platform != "win32"
         and _subprocess_unpatched()
@@ -733,6 +729,7 @@ def parse_source(compiled: Build, source: bytes, *, surface: bool = False, layou
     ):
         returncode, stdout, stderr = _parse_batch(compiled, source, surface=surface, layout=layout)
         return decode_response(source, returncode, stdout, stderr, surface=surface or layout, layout=layout)
+    _verify_executable(compiled)
     try:
         arguments = [str(compiled.executable)]
         if layout:
