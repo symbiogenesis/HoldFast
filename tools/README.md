@@ -131,7 +131,7 @@ dispatches guest commands to WSL, so pass paths the guest can read.
 | `python tools/run.py holdfast-parser check-extension-clients [--ccomp FILE] [--no-rocq]` | guest | Qualify [Q25bg](../PLAN.md#q25bg) handler embedding, [Q25bi](../PLAN.md#q25bi) scalar-counter `MUT-CLIENT`, and [Q25bl](../docs/assurance/completion-log.md#q25bl-check-selected-cell-protocols-and-snapshot-invalidation) cell protocols locally |
 | `python tools/run.py holdfast-parser qualify-release-closure [--output DIR \| --verify DIR] [--no-rocq]` | guest | Qualify the [offline release closure](#offline-release-closure) or verify a retained bundle and cold-replay its locked package claims |
 | `python tools/run.py holdfast-parser rehearse-maintenance [--no-rocq]` | guest | Rehearse [Q25bd](../PLAN.md#q25bd) supported-release upgrade, semantic cache invalidation, Rocq advisory triage, package diff, and rollback |
-| `python tools/run.py holdfast-parser prepare-freehold --output DIR --ccomp FILE [--base COMMIT]` | guest | Replay the [FreeHold pilot](#freehold-packet-pilot-replay), verify the portable handoff and retain the Clight and Stage 0 reports for pin review |
+| `python tools/run.py holdfast-parser prepare-freehold --output DIR --ccomp FILE [--base COMMIT [--with-replays]]` | guest | Replay the [FreeHold pilot](#freehold-packet-pilot-replay), verify the portable handoff and optionally include the Clight instance and protected histories for pin review |
 | `python tools/run.py holdfast-parser freehold-handoff [--output FILE] [--verify FILE] [--packet-receipt FILE] [--protected-entry-report FILE] [--ccomp FILE] [--simulator FILE] [--profile FILE] [--live] [--no-rocq]` | guest | Build or verify a [FreeHold readiness handoff](#freehold-packet-pilot-replay) with the tracked source closure, local producer statuses, external blockers and optional packet evidence |
 | `python tools/run.py holdfast-parser emit-dwarf --control CONTROL --output DIR` | guest | Emit and verify an exact-image DWARF v4 debug sidecar and bound manifest for a packet control ([DWARF contract](../docs/tooling/tooling-protocols.md#dwarf-native-debug-information)) |
 | `python tools/run.py holdfast-parser verify-dwarf SIDECAR MANIFEST EXECUTABLE` | guest | Verify an exact-image DWARF v4 sidecar, build-id, `SHF_ALLOC == 0`, and optional `readelf` output against an ELF |
@@ -158,6 +158,7 @@ dispatches guest commands to WSL, so pass paths the guest can read.
 | `python tools/run.py holdfast-parser check-packet-loop RECEIPT --ccomp FILE` | guest | Replay the [complete checksum function](#packet-clight-loop) from entry through the fourth iteration and return |
 | `python tools/run.py holdfast-parser check-packet-decision RECEIPT --ccomp FILE` | guest | Check the [validator's checksum decision](#packet-clight-decision) against its source exit |
 | `python tools/run.py holdfast-parser check-packet-header RECEIPT --ccomp FILE` | guest | Replay the [validator](#packet-clight-header) from its internal call through all five returns under explicit operation laws |
+| `python tools/run.py holdfast-parser check-packet-instance RECEIPT --ccomp FILE` | guest | Check all five returns with the typed dispatcher in a [private Q39 instance](#packet-compiler-instance) |
 | `python tools/run.py holdfast-parser check-hosted-rain --node PATH [--measure FILE] [--maintenance FILE]` | guest | Check the [rain gauge](../docs/language/application-profile.md#rain-gauge-application) with pinned Linux ARM64 Node.js and its distribution headers. Measure 30 paired HTTP runs or run the [maintenance comparison](../docs/language/application-profile.md#application-maintenance-comparison). |
 | `python tools/run.py holdfast-parser check-map-replay [--measure] [--output DIR]` | guest | Replay the [locked map and retained roster](../docs/tooling/map-replay.md) in both kernels and test [export mutations](../docs/tooling/map-replay.md#export-mutations). Use `--measure` to [check work limits and cache pressure](../docs/tooling/map-replay.md#measuring-checker-work) on accepted and rejected inputs. |
 | `python tools/run.py holdfast-parser check-rocq4all --runtime DIR [--output DIR]` | guest | Compare the map proofs and rejection controls with the [offline Rocq4All worker](../docs/extensions/proof-automation-kernel-diversity.md#rocq4all-trial). Requires the [two external assets](../THIRD-PARTY.md#rocq4all). |
@@ -446,7 +447,7 @@ older diagnostic bundles that claimed a source proof verdict for skipped replay.
 
 ### FreeHold packet pilot replay
 
-Use the pinned HoldFast checkout in Linux or WSL with the [native toolchain](#native-tooling)
+Use the candidate HoldFast checkout in Linux or WSL with the [native toolchain](#native-tooling)
 and the [contained FreeHold compiler](https://github.com/symbiogenesis/FreeHold/blob/main/docs/implementation/contracts/contained-compiler-reuse.md).
 The [FreeHold target settings](https://github.com/symbiogenesis/FreeHold/blob/main/tools/holdfast-target.json)
 supply the Q39 typed compiler option and the Sail build and profile names.
@@ -458,13 +459,56 @@ Set `VOS_BUILD_DIR` to the matching Sail build directory and `VOS_MODEL` to
 the FreeHold model source. Run the replay from the committed HoldFast
 checkout. Use absolute guest paths.
 
-To prepare a pin review, choose a new directory and set `base` to the full
-HoldFast revision in [FreeHold's pin](https://github.com/symbiogenesis/FreeHold/blob/main/tools/holdfast-pin.json).
-Omit `--base` to skip the source comparison. Use the
-[Q39 observer prerequisites](#packet-clight-representation).
+For pin review, set `base` to the full HoldFast commit ID from the last
+complete packet replay in [FreeHold's pin](https://github.com/symbiogenesis/FreeHold/blob/main/tools/holdfast-pin.json).
+If the selected packet replay reused a previous run, follow `reused_from`
+in its `comparison.json`. Use the [Q39 observer prerequisites](#packet-clight-representation).
+Choose one of the following commands and a new output directory.
+
+**Prepare the review and both supplemental replays.** For reuse in
+[FreeHold's replay lane](https://github.com/symbiogenesis/FreeHold/blob/470e0ae672cce63d1b3ab638255f1fca1ea823a7/tools/README.md#holdfast-development-clients),
+set `lane` to its absolute guest directory and `output` to a new directory.
+Run from a clean standalone HoldFast clone at `$lane/source`. FreeHold
+[uses this path](https://github.com/symbiogenesis/FreeHold/blob/470e0ae672cce63d1b3ab638255f1fca1ea823a7/tools/vos/holdfast_pin_replay.py#L946)
+when [rechecking the source path in the original receipt](toolchain/first_slice.py#_verify_retained_proof).
+A linked worktree adds a subdirectory to the expected build path. Set
+`HOLDFAST_Q39_SWITCH` to the reviewed switch if it lives outside the lane's
+build root. `--with-replays` requires `--base`.
+
+```sh
+export VOS_BUILD_ROOT="$lane/build"
+python3 tools/run.py holdfast-parser prepare-freehold --with-replays \
+    --base "$base" --output "$output" --ccomp "$ccomp"
+review="$output/review"
+```
+
+The output contains the usual review under `review/` and three adjacent files.
+The command writes the index to `replays.json` and standard output. Check its
+digests against the files before passing the reviewed values to FreeHold's
+`holdfast-pin replay`.
+
+| File | SHA-256 field | FreeHold replay argument |
+| --- | --- | --- |
+| `review/review.json` | `review_sha256` | `--prepared-pilot` takes `prepared_pilot`, the absolute path to the review directory |
+| `packet-header.json` from [`check-packet-instance`](#packet-compiler-instance) | `prepared_header_sha256` | `--prepared-header-sha256` takes the digest |
+| `protected-history.json` from [`packet-protected-entry --all-exits`](#protected-packet-histories) | `prepared_history_sha256` | `--prepared-history-sha256` takes the digest |
+
+Use the same `--lane "$lane"` in FreeHold. Its [reader](https://github.com/symbiogenesis/FreeHold/blob/470e0ae672cce63d1b3ab638255f1fca1ea823a7/tools/vos/holdfast_pin_replay.py#L2019-L2042)
+requires the original run directories under `$lane/build/holdfast-first-slice`,
+including the proof input, assembly, ELFs and simulator logs. Keep these runs in place.
+Omitting either digest reruns that producer. For a fresh FreeHold replay,
+use `--fresh` alone in place of the three prepared inputs.
+
+**Prepare just the review.** This form writes the review directly to
+`$review`. Omit `--base` to skip source comparison for a local check.
 
 ```sh
 python3 tools/run.py holdfast-parser prepare-freehold --ccomp "$ccomp" --output "$review" --base "$base"
+```
+
+For either form, this command rechecks the portable handoff.
+
+```sh
 python3 tools/run.py holdfast-parser freehold-handoff --verify "$review/handoff" --ccomp "$ccomp"
 ```
 
@@ -472,12 +516,12 @@ The [producer](toolchain/freehold_pilot.py) runs the compiler-backed first
 slice and protected entry, runs the live checks with Rocq, verifies the
 exported bundle and replays the [checksum decision](#packet-clight-decision)
 against its packet receipt. It publishes the directory only after all checks
-pass. Keep these files together for review.
+pass. Keep these files together under `$review`.
 
 | Output | What to check |
 | --- | --- |
 | `review.json` | Producer commit, manifest and report digests, pending claims and, with `--base`, the new SHA-256 of each path whose bytes changed. A deletion has value `null`. Renames list both paths. Mode-only changes have the same bytes and are omitted. |
-| `handoff/` | Portable schema 1 manifest, packet receipt and artifacts, protected report, compiler logs, ELFs and Sail traces. The second command above verifies this directory. |
+| `handoff/` | Portable schema 1 manifest, packet receipt and artifacts, three-case protected report, compiler logs, ELFs and Sail traces. The verification command above checks this directory. |
 | `packet-decision.json` | Q39 observations, typed operations, seven proof units, per-theorem assumptions and controls. Check the revision, source closure and receipt against the handoff. |
 | `packet-ir.json`, `copy-ir.json` | [Schema 2 exports](#stage-0-client-exports) for both clients, including the proof-erased modules. |
 | `emitted_slots.v`, `copy-slots.json` | Exact Rocq projection, source and erased-module digests, functions and theorems for the [copy-service slot replay](../docs/extensions/unified-source-contract.md#stage-0-copy-service-slots). |
@@ -487,10 +531,10 @@ and after erasure, the slot proof inventory, the live producer verdicts and
 the decision's compiler and proof identities. It rereads the staged reports,
 projection and receipts to detect changes during replay.
 The schema 1 verifier checks the `handoff/` directory. FreeHold's
-[pilot reader](https://github.com/symbiogenesis/FreeHold/blob/6f983566c9f758dc8381e6a4b82d3e6cb70faa68/tools/vos/holdfast_pilot.py#L126)
+[pilot reader](https://github.com/symbiogenesis/FreeHold/blob/470e0ae672cce63d1b3ab638255f1fca1ea823a7/tools/vos/holdfast_pilot.py#L112)
 checks the index and adjacent reports against the prior handoff.
-Keep the supplemental [header replay](#packet-clight-header) alongside the
-review. FreeHold independently checks changed producer inputs,
+The supplemental reports leave the schema 1 review index and the
+three-case handoff unchanged. FreeHold independently checks changed producer inputs,
 proof inventories and target observations before selecting a pin.
 The [deployed claims](../docs/assurance/compiler-route-contract.md#evidence-for-each-deployed-claim)
 remain open.
@@ -1040,7 +1084,7 @@ the portable review, run this command from the same HoldFast revision.
 
 ```sh
 python3 tools/run.py holdfast-parser check-packet-header "$review/handoff/packet" \
-    --ccomp "$ccomp" > packet-header.json
+    --ccomp "$ccomp" > packet-conditional-header.json
 ```
 
 The [observer](toolchain/PacketHeader.ml) selects the four consecutive
@@ -1231,10 +1275,12 @@ assumptions, and runs one recursive kernel check over the combined roots.
 #### Packet compiler instance
 
 Use the same receipt and compiler as for the [header replay](#packet-clight-header).
+When running this check separately for [FreeHold reuse](#freehold-packet-pilot-replay),
+save the complete instance report as `packet-header.json` beside the review.
 
 ```sh
 python3 tools/run.py holdfast-parser check-packet-instance "$review/handoff/packet" \
-    --ccomp "$ccomp" > packet-instance.json
+    --ccomp "$ccomp" > packet-header.json
 ```
 
 This command rebuilds the proof dependencies in a

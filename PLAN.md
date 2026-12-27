@@ -115,22 +115,28 @@ law blocks the dependent claim even when the conditional proof passes.
    and protected-entry replay for that commit. Reuse the paired emulator check
    at its recorded inputs and regenerate the pair if a model, toolchain or
    generator input changes. FreeHold recorded independent replay of both clients
-   at `f6581d8`. Run [`prepare-freehold`](tools/README.md#freehold-packet-pilot-replay)
-   with the full revision from [FreeHold's pin](https://github.com/symbiogenesis/FreeHold/blob/main/tools/holdfast-pin.json).
-   Before selecting a new pin, FreeHold must review the changed producer
-   inputs, CLI, lowering, pilot checks and the header proof and its assumptions.
-   Recheck the [slot projection](https://github.com/symbiogenesis/FreeHold/blob/6f983566c9f758dc8381e6a4b82d3e6cb70faa68/tools/vos/holdfast_native_slots.py)
+   at [`36bfa91`](https://github.com/symbiogenesis/FreeHold/blob/470e0ae672cce63d1b3ab638255f1fca1ea823a7/tools/holdfast-pin.json).
+   Run [`prepare-freehold --with-replays`](tools/README.md#freehold-packet-pilot-replay)
+   with the full commit ID from the last complete packet replay.
+   Before selecting a new pin, FreeHold must review changes to the CLI,
+   pilot producer, handoff, first slice, packages and solver ledger. Its
+   [producer census](https://github.com/symbiogenesis/FreeHold/blob/470e0ae672cce63d1b3ab638255f1fca1ea823a7/tools/vos/holdfast_handoff_census.py#L558)
+   must distinguish the new [Q25fd proof producer](tools/toolchain/graded_core_closure.py)
+   from the retired conversion trial in earlier receipts.
+   Recheck the [slot projection](https://github.com/symbiogenesis/FreeHold/blob/470e0ae672cce63d1b3ab638255f1fca1ea823a7/tools/vos/holdfast_native_slots.py)
    of thirteen helpers, both metadata updates and all 33 theorems.
    Keep the [typed Clight replay](tools/README.md#packet-clight-additions),
    [representation report](tools/README.md#packet-clight-representation),
    [call report](tools/README.md#packet-clight-call),
    [caller report](tools/README.md#packet-clight-caller),
    [loop report](tools/README.md#packet-clight-loop),
-   [decision report](tools/README.md#packet-clight-decision) and
-   [header report](tools/README.md#packet-clight-header) with the handoff.
+   [decision report](tools/README.md#packet-clight-decision),
+   [compiler instance and its assumptions](tools/README.md#packet-compiler-instance)
+   and [all ten protected histories](tools/README.md#protected-packet-histories)
+   with the handoff. Preserve the original guest runs for independent replay.
    [Packet replay handoff](tools/README.md#freehold-packet-pilot-replay) ·
-   [FreeHold packet replay](https://github.com/symbiogenesis/FreeHold/blob/6f983566c9f758dc8381e6a4b82d3e6cb70faa68/docs/implementation/retained-evidence/holdfast-q25ba-f6581d8-20261215/manifest.json) ·
-   [FreeHold copy-service replay](https://github.com/symbiogenesis/FreeHold/blob/6f983566c9f758dc8381e6a4b82d3e6cb70faa68/docs/implementation/retained-evidence/holdfast-q25bb-pin-f6581d8-20261215/manifest.json) ·
+   [FreeHold packet replay](https://github.com/symbiogenesis/FreeHold/blob/470e0ae672cce63d1b3ab638255f1fca1ea823a7/docs/implementation/retained-evidence/holdfast-q25ba-36bfa91-20261227/manifest.json) ·
+   [FreeHold copy-service replay](https://github.com/symbiogenesis/FreeHold/blob/470e0ae672cce63d1b3ab638255f1fca1ea823a7/docs/implementation/retained-evidence/holdfast-q25bb-pin-36bfa91-20261227/manifest.json) ·
    [Producer receipts](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts) ·
    [Emulator isolation](https://github.com/symbiogenesis/FreeHold/blob/314bd47d6e5ab398afe9f4af636a54b1a58502dd/docs/implementation/contracts/canonical-tag-outcomes.md#emulator-isolation-check) ·
    [First-slice qualification](docs/language/first-release.md#first-slice-qualification)

@@ -1687,24 +1687,25 @@ and exact-image admission remain open (`production_admission: false`).
 
 #### Q25ar · Integrate and recheck prerequisite producer receipts
 
-FreeHold's [`f6581d8` replay](https://github.com/symbiogenesis/FreeHold/blob/6f983566c9f758dc8381e6a4b82d3e6cb70faa68/docs/implementation/retained-evidence/holdfast-q25ba-f6581d8-20261215/manifest.json)
-bound 948 paths and 39 producers. All 14 packet images and 34 call
-observations matched `1c6dced`. The [review checks](../../tools/tests/test_holdfast_freehold_pilot.py)
-now compare changed paths by content and refuse inconsistent source,
-erasure, slot, decision and staged file identities before publication.
+FreeHold's [`36bfa91` replay](https://github.com/symbiogenesis/FreeHold/blob/470e0ae672cce63d1b3ab638255f1fca1ea823a7/docs/implementation/retained-evidence/holdfast-q25ba-36bfa91-20261227/manifest.json)
+bound 1,241 paths and 39 producers. All 14 packet images and 34 call
+observations matched `aa48543`. The independent reader checked ten protected
+histories covering 7,411 retired instructions and 26 theorems with no axioms.
+All three protected images matched the 3,248 executable bytes of the
+[fixed package](https://github.com/symbiogenesis/FreeHold/blob/470e0ae672cce63d1b3ab638255f1fca1ea823a7/docs/implementation/retained-evidence/holdfast-packet-package-36bfa91-20261227/manifest.json).
+The consumer refused all 25 altered manifests.
 
 The [pilot producer](../../tools/README.md#freehold-packet-pilot-replay)
 checks the portable handoff against the live manifest and replays the
 validator decision using the exported receipt. The review includes both
 Stage 0 exports and the exact copy-service projection supplied to Rocq.
-[Controls](../../tools/tests/test_holdfast_freehold_pilot.py) refuse
-substituted reports, receipts, revisions and proof inputs without publishing
-partial evidence.
-
-At `1c6dced`, FreeHold checked the checksum caller and loop and matched
-3,248 executable bytes in each of the three protected images to the
-[packet package](https://github.com/symbiogenesis/FreeHold/blob/bee6b457e0cf9126948124eab4bbc9575acecae6/docs/implementation/retained-evidence/holdfast-packet-package-1c6dced-20261215/manifest.json).
-The consumer refused all 25 altered manifests.
+`--with-replays` adds a separate index for the review, the
+[Clight instance](../../tools/README.md#packet-compiler-instance) and the
+[ten histories](../../tools/README.md#protected-packet-histories). The
+three-case handoff retains its original scope.
+[Controls](../../tools/tests/test_holdfast_freehold_pilot.py) compare
+changed paths by content and refuse substituted reports, receipts,
+revisions and proof inputs without publishing partial evidence.
 
 The [expression replay](../../tools/README.md#packet-clight-additions)
 verifies the first-slice receipt and recompiles the regenerated packet C.
@@ -1868,17 +1869,15 @@ destination on every exit and authority over the returned view.
 
 #### Q25bb · Run the independent package and developer-value trial
 
-FreeHold's [`f6581d8` replay](https://github.com/symbiogenesis/FreeHold/blob/6f983566c9f758dc8381e6a4b82d3e6cb70faa68/docs/implementation/retained-evidence/holdfast-q25bb-pin-f6581d8-20261215/manifest.json)
+FreeHold's [`36bfa91` replay](https://github.com/symbiogenesis/FreeHold/blob/470e0ae672cce63d1b3ab638255f1fca1ea823a7/docs/implementation/retained-evidence/holdfast-q25bb-pin-36bfa91-20261227/manifest.json)
 reproduced all nine preparation outputs from the
 [frozen baseline](../../PLAN.md#q25bb) at `498127d6`. All 16 development
 ELFs, normalized Sail traces and five native-to-target exits matched
-`1c6dced`. Both placements matched the
+`aa48543`. Both placements matched the
 [standalone service](https://github.com/symbiogenesis/FreeHold/blob/1c0709acb5988cc393fb50d0af6eb6ece31fa2bf/docs/implementation/retained-evidence/m71d-qualified-copy-20261204/manifest.json)
-on 5,436 executable bytes and eight public ABI offsets.
-
-The [`1c6dced` trial](https://github.com/symbiogenesis/FreeHold/blob/bee6b457e0cf9126948124eab4bbc9575acecae6/docs/implementation/retained-evidence/holdfast-q25bb-pin-1c6dced-20261215/manifest.json)
-used the same caller object at both provider layouts and detected all
-seven footprint faults.
+on 5,436 executable bytes and eight public ABI offsets. The replay used
+the same caller object at both provider layouts and detected all seven
+footprint faults.
 
 For every valid ring and metadata buffer representing its queue, the
 [authored request-ID scan](../../examples/copy_service.hf) returns true
