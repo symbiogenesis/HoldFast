@@ -773,6 +773,13 @@ exactly representable bounds, permission masks and sentries. Unexpected
 instructions, unsupported bounds and tagged transfers through scalar-only
 permissions refuse replay.
 
+The [publication proof](rocq/packet_publication.v#isolation) allows context
+reads and writes between any two validator accesses. The context must stay
+outside the four argument objects for the whole call. Under this premise
+the same context reads are possible in isolation, and the caller receives
+the checked result and loan rights. The [alias control](rocq/packet_publication.v#exposed)
+reads the temporary write permission just before the final clear.
+
 Rocq compiles a [separate statement](rocq/packet_history_claim.v#expected)
 before the publisher. It spells out the nine result values, read-only
 payload bounds and caller loan obligations. The [symbolic check](rocq/packet_history_review.v#reviewed_history)
@@ -781,12 +788,43 @@ constructs the expected types directly from the ten histories, including
 the truncated guard for every value of the unread permission.
 
 Verification recompiles the checked component, reassembles each ELF, checks
-the retained Sail records and rebuilds `ObservedPacket.v` and `ReviewedPacket.v`.
+the retained Sail records and rebuilds `ObservedPacket.v`, `ReviewedPacket.v`
+and [`LinkedPacket.v`](#linked-packet-control-flow).
 It repeats the kernel and assumption checks. It never executes a command
 from the report or reruns Sail. Use `--all-exits` for fresh simulations.
 These histories have their own report scope. Use the default three-case
 report with `freehold-handoff`. The [deployed claims](../docs/assurance/compiler-route-contract.md#evidence-for-each-deployed-claim)
 still require the installed caller, machine interpretation and admitted image.
+
+#### Linked packet control flow
+
+For each of the ten images, the [reader](toolchain/packet_flow.py#project)
+takes every word from executable memory and locates the caller, guard and
+eleven component procedures from the symbol table. Only `_start`, `main`
+and the guard can be global. The [guard proof](rocq/packet_guard_words.v#guard_decision)
+compares the register operations with the four-argument entry predicate for
+all projections within the 36-bit address bound and all initial scratch
+registers. [Successful entry](rocq/packet_guard_words.v#metadata_before_entry)
+also requires both descriptors to decode from the caller's stores.
+
+Rocq reconstructs the sentry setup and 70 guard words and compares the
+whole text with the linked words. The [control-flow proof](rocq/packet_image_flow.v#no_bypass)
+starts at the harness entry and considers both directions of every
+conditional outside the guard. Every reachable component frame belongs
+to a call whose guard succeeded. The projection assumes uninterrupted
+sentry and guard execution, ordinary scalar fallthrough, and returns through
+saved continuations. The [instruction replay](toolchain/packet_machine.py#cross_check)
+checks return order through the host store on each recorded run.
+
+The [frame proof](rocq/packet_frame_bound.v#frame_bound) checks frame
+setup, teardown, branch targets, call destinations and budgets. Simultaneous
+reservations reach at most 560 bytes. The longest chain charges 320 bytes
+for the caller, 16 for the wrapper, 80 for the validator, 128 for the
+copy procedure and 16 for a leaf. Compare `observed_peak_frame_bytes` in
+each case with `rocq.linked_control_flow.frame_bound_bytes`. The development
+harness still reserves 16,384 bytes. Proofs of saved-slot integrity,
+trap behavior, executable authority and machine correspondence are
+required for [admission](../PLAN.md#q25aq).
 
 ### Packet Clight additions
 
@@ -1372,8 +1410,11 @@ the short-buffer traps.
 
 Run `holdfast-parser check-native-ir --service` for the
 [service control flow](../docs/extensions/unified-source-contract.md#stage-0-service-control-flow).
-It checks the live ID scan against queue membership, generation initialization
-and selected full submission and retrieval paths across counter wrap.
+It checks the live ID scan against queue membership and decodes the logical
+queue from the ring registers and memory. The [history proof](rocq/native_service_history.v#successive_calls)
+covers arbitrary finite sequences of generation initialization, submission
+and retrieval on represented rings. The [nine-call example](rocq/native_service_history.v#wrapped_history)
+wraps both counters and replaces caller bytes between calls.
 The projection folds local slices into parent accesses. The payload command
 keeps the slices and spills explicit.
 
