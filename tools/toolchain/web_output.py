@@ -118,11 +118,13 @@ def _equations(observations: bytes, subject: str, arity: int) -> tuple[str, list
     return "\n".join(equations), results
 
 
-def _qualify(code: bytes, gallina: str, subject: str, arity: int) -> list[bool]:
-    found = shutil.which("node")
-    if found is None:
-        raise ValueError("web qualification needs the pinned Node.js executable on PATH")
-    node = node_runtime.require(Path(found))
+def _qualify(code: bytes, gallina: str, subject: str, arity: int, node: Path | None = None) -> list[bool]:
+    if node is None:
+        found = shutil.which("node")
+        if found is None:
+            raise ValueError("web qualification needs the pinned Node.js executable via --node or PATH")
+        node = Path(found)
+    node = node_runtime.require(node)
     prover_bin = proofenv.opam_root() / proofenv.ROCQ_SWITCH / "bin"
     with tempfile.TemporaryDirectory(prefix="holdfast-web-") as tmp:
         directory = Path(tmp)
@@ -139,7 +141,7 @@ def _qualify(code: bytes, gallina: str, subject: str, arity: int) -> list[bool]:
     return results
 
 
-def publish(source_path: Path, entry_name: str, output: Path) -> dict[str, object]:
+def publish(source_path: Path, entry_name: str, output: Path, *, node: Path | None = None) -> dict[str, object]:
     def check_paths() -> None:
         if source_path.is_symlink() or not source_path.is_file():
             raise ValueError("web source must be a regular file")
@@ -158,7 +160,7 @@ def publish(source_path: Path, entry_name: str, output: Path) -> dict[str, objec
     source_hash = hashlib.sha256(source).hexdigest()
     code = _emit(entry, source_hash)
     subject = f"{gallina_module_name(module.name.text)}.f_{entry.name.text}"
-    results = _qualify(code, translated.gallina, subject, len(entry.parameters))
+    results = _qualify(code, translated.gallina, subject, len(entry.parameters), node)
     with atomic_path(output) as pending:
         pending.write_bytes(code)
         check_paths()

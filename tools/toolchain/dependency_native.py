@@ -824,9 +824,8 @@ def _node_upgrade(root: Path, origin: Path, finding: Finding, environment: dict[
             node.parent.mkdir()
             node.write_bytes(executable)
             node.chmod(0o700)
-            node_environment = {**environment, "PATH": str(node.parent) + os.pathsep + environment.get("PATH", "")}
             commands = [
-                ["holdfast-parser", "qualify-web"],
+                ["holdfast-parser", "qualify-web", "--node", str(node)],
                 ["holdfast-parser", "check-hosted-rain", "--node", str(node)],
                 ["holdfast-parser", "qualify-source-maps", "--node", str(node)],
                 ["holdfast-highlight", "qualify", "--tree-sitter", tree_sitter,
@@ -834,7 +833,7 @@ def _node_upgrade(root: Path, origin: Path, finding: Finding, environment: dict[
                  "--oniguruma-package", str(packages["vscode-oniguruma"]),
                  "--node", str(node), "--output", str(root / "out" / "dependency-audit-node.json")],
             ]
-            _validate_changes(root, {NODE_RUNTIME: owner, NOTICE: docs}, lambda: _replay(root, commands, node_environment))
+            _validate_changes(root, {NODE_RUNTIME: owner, NOTICE: docs}, lambda: _replay(root, commands, environment))
     except (KeyError, OSError, ValueError, subprocess.SubprocessError, tarfile.TarError) as error:
         return replace(finding, status="manual", detail=str(error))
     return replace(finding, status="applied", detail="Verified archive and headers. Replayed web output, rain gauge, source maps and syntax.")
