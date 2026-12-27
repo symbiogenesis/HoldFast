@@ -7,11 +7,11 @@ from pathlib import Path
 from toolchain import translate, web_output
 
 
-def qualify(root: Path) -> dict[str, object]:
+def qualify(root: Path, *, node: Path | None = None) -> dict[str, object]:
     with tempfile.TemporaryDirectory(prefix="holdfast-web-client-") as tmp:
         directory = Path(tmp)
         output = directory / "client.mjs"
-        client = web_output.publish(root / "examples/expressions.hf", "Changed", output)
+        client = web_output.publish(root / "examples/expressions.hf", "Changed", output, node=node)
         if client["boolean_results"] != [False, True, True, False]:
             raise ValueError("playground Changed disagrees with its four independently expected rows")
         source = directory / "controls.hf"
@@ -21,7 +21,7 @@ def qualify(root: Path) -> dict[str, object]:
                            b"public bool End(bool a, bool b, bool c, bool d, bool e, bool f, bool g, bool h) => a && h;")
         for entry, expected in (("Always", [True]), ("End", [i >= 128 and i % 2 == 1 for i in range(256)]),
                                 ("Select", [False, True, False, False])):
-            observed = web_output.publish(source, entry, output)
+            observed = web_output.publish(source, entry, output, node=node)
             if observed["boolean_results"] != expected:
                 raise ValueError(f"web client {entry} disagrees with its independently expected table")
         code = output.read_bytes()
@@ -30,7 +30,7 @@ def qualify(root: Path) -> dict[str, object]:
             if code.count(original) != 1:
                 raise ValueError("web corruption control did not locate its selected operand or operator")
             try:
-                web_output._qualify(code.replace(original, replacement), gallina, "HoldFast_Controls.f_Select", 2)
+                web_output._qualify(code.replace(original, replacement), gallina, "HoldFast_Controls.f_Select", 2, node)
             except ValueError as error:
                 if "rocq refused web correspondence" not in str(error) or "eq_refl" not in str(error):
                     raise

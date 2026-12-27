@@ -84,7 +84,26 @@ def _publication() -> None:
                "concurrent edit left an obsolete output or pending file")
 
 
+def _explicit_runtime() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        source = Path(tmp) / "source.hf"
+        source.write_bytes(b"module W; public bool F(bool x) => x;")
+        output = Path(tmp) / "result.mjs"
+        output.write_bytes(b"previous")
+        node = Path(tmp) / "unqualified"
+        node.write_bytes(b"unqualified runtime")
+        with (patch.object(web_output.shutil, "which", return_value=None) as lookup,
+              patch.object(web_output, "_run") as run):
+            _refuses(lambda: web_output.publish(source, "F", output, node=node), "pinned Node.js")
+            lookup.assert_not_called()
+            _refuses(lambda: web_output.publish(source, "F", output), "--node or PATH")
+            lookup.assert_called_once_with("node")
+            run.assert_not_called()
+        ensure(output.read_bytes() == b"previous", "unqualified engine replaced the web output")
+
+
 def cases() -> list[Case]:
     return [Case("complete ordered primitive observations", _rows),
             Case("closed Boolean function selection and budgets", _source_boundary),
-            Case("exact-source atomic publication", _publication)]
+            Case("exact-source atomic publication", _publication),
+            Case("explicit Node identity and missing PATH default", _explicit_runtime)]

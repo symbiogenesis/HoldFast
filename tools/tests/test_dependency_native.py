@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Check the native audit's exact release and lock selections without network access."""
 
-import os
 import subprocess
 import tarfile
 import tempfile
@@ -229,11 +228,12 @@ def _node_replay() -> None:
     headers = {name: name.encode() for name in native.node_runtime.HEADERS}
 
     def replay(root: Path, commands: list[list[str]], environment: dict[str, str]) -> None:
-        node = Path(environment["PATH"].split(os.pathsep)[0]) / "node"
+        ensure("PATH" not in environment, "Node replay modified PATH")
+        node = Path(commands[0][commands[0].index("--node") + 1])
         ensure(node.read_bytes() == b"binary", "web runtime not staged")
         ensure([row[1] for row in commands] == ["qualify-web", "check-hosted-rain", "qualify-source-maps", "qualify"],
                "incomplete qualification")
-        for command in commands[1:]:
+        for command in commands:
             ensure(command[command.index("--node") + 1] == str(node), "mixed Node executables")
         owner = (root / native.NODE_RUNTIME).read_text(encoding="utf-8")
         for name, data in headers.items():

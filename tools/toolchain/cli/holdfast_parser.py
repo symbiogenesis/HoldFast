@@ -2011,7 +2011,9 @@ def _argument_parser() -> argparse.ArgumentParser:
     web.add_argument("source", type=Path)
     web.add_argument("function", help="public HoldFast function to export as the default ES module function")
     web.add_argument("--output", required=True, type=Path, help="destination .mjs file")
-    commands.add_parser("qualify-web", help="check independent Boolean client tables and corrupted outputs")
+    check_web = commands.add_parser("qualify-web", help="check independent Boolean client tables and corrupted outputs")
+    for command in (web, check_web):
+        command.add_argument("--node", type=Path, help="pinned Linux ARM64 Node.js executable (default: node on PATH)")
     debugger = commands.add_parser("debug-simulator", help="inspect a packet assembly control on Sail")
     debugger.set_defaults(report_handler=_debug_simulator)
     debugger.add_argument("--control", choices=_SIMULATOR_CONTROLS, default="pass")
@@ -3003,11 +3005,11 @@ def _dispatch_parsed(
         elif args.command == "emit-web":
             from toolchain import web_output
 
-            output = web_output.publish(args.source, args.function, args.output)
+            output = web_output.publish(args.source, args.function, args.output, node=args.node)
         elif args.command == "qualify-web":
             from toolchain import web_output_check
 
-            output = web_output_check.qualify(root)
+            output = web_output_check.qualify(root, node=args.node)
         elif args.command == "qualify-compile-commands":
             output = _qualify_compilation_database(root, args.scanner)
         elif args.command == "lint-preview":

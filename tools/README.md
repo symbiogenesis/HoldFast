@@ -169,8 +169,8 @@ dispatches guest commands to WSL, so pass paths the guest can read.
 | `python tools/run.py holdfast-parser check-native-ir --slots` | guest | Run the [schema 2 slot replay](../docs/extensions/unified-source-contract.md#stage-0-copy-service-slots) in Rocq and audit its assumptions. |
 | `python tools/run.py holdfast-parser emit-native-ir SOURCE` | guest | Export [Stage 0 schema 2](#stage-0-client-exports) with constants and executable match arms for consumer review |
 | `python tools/run.py holdfast-parser check-grades SOURCE DEFINITION [--domain DOMAIN] [--infer-grades]` | guest | Report [graded computation and type demand](../docs/tooling/elaboration-prototype.md#pure-graded-source-replay). The default domain is `NatExact`. |
-| `python tools/run.py holdfast-parser emit-web SOURCE FUNCTION --output MODULE.mjs` | guest | Export one [Boolean function](../docs/tooling/pure-prototype.md#boolean-web-output) after exhaustive Node execution and kernel replay |
-| `python tools/run.py holdfast-parser qualify-web` | guest | Check four independent Boolean web-client tables and two corrupted output modules |
+| `python tools/run.py holdfast-parser emit-web SOURCE FUNCTION --output MODULE.mjs [--node PATH]` | guest | Export one [Boolean function](../docs/tooling/pure-prototype.md#boolean-web-output) after exhaustive Node execution and kernel replay |
+| `python tools/run.py holdfast-parser qualify-web [--node PATH]` | guest | Check four independent Boolean web-client tables and two corrupted output modules |
 | `python tools/run.py holdfast-parser source-map SOURCE --output NEW_DIRECTORY` | guest | Export mathematical Gallina and its [generated-source map](../docs/tooling/tooling-protocols.md#generated-source-maps) for source and proof lookup |
 | `python tools/run.py holdfast-parser packet-protected-entry --ccomp FILE [--all-exits \| --verify-histories FILE]` | guest | Retain the three [handoff cases](#freehold-packet-pilot-replay) or produce and recheck [protected packet histories](#protected-packet-histories) for every validator outcome |
 | `python tools/run.py holdfast-parser packet-example HEX` | guest | Execute the [packet walkthrough](../docs/tooling/packet-walkthrough.md) on up to eight input bytes using the lowered C and a local C11 compiler |
@@ -211,6 +211,8 @@ and shares its assertions across runtimes. Run the [live editor check](../docs/t
 separately. Full validation also needs a Playground runtime in the guest.
 The source-map, Boolean web-output, syntax and rain gauge qualifiers
 require the [pinned Linux ARM64 Node.js executable](../THIRD-PARTY.md#independent-nodejs-runtime).
+Pass the same `--node PATH` to all four. The Boolean web commands also accept
+that executable on PATH when the flag is omitted.
 
 `python tools/run.py holdfast-borrow-compare --measure` samples each pinned Rust
 configuration in sequential fresh processes with uncontrolled OS caches. It
