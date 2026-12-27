@@ -19,7 +19,6 @@ from toolchain import (
     lsp_verification_clients,
     lsp_workspace,
     lsp_workspace_clients,
-    lspdev,
 )
 from toolchain.atomic import atomic_path
 from toolchain.lsp import serve
@@ -119,6 +118,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.smt and not args.clause_diagnostics:
         parser.error("--smt requires --clause-diagnostics")
     if args.check_protocol is not None:
+        # The [offline starter](../../starter.py) serves locked packages without repository probes.
+        from toolchain import lspdev
+
         args.qualification = partial(lspdev.check, args.check_protocol)
     if args.qualification is not None:
         if args.transcript is not None:
