@@ -288,6 +288,65 @@ Section Memo.
   Qed.
 End Memo.
 
+(* A table may be cleared once per declaration, on a completed miss.
+   Each table has its own flag. A full second table still answers hits. *)
+Section Bounded.
+  Context {K V : Type}.
+  Context (dec : forall x y : K, {x = y} + {x <> y}).
+  Context (run : K -> option V) (cap : nat).
+
+  Definition bounded_memo (c : list (K * V)) (spent : bool) (k : K) :=
+    match lookup dec c k with
+    | Some v => (Some v, c, spent)
+    | None =>
+        match run k with
+        | None => (None, c, spent)
+        | Some v =>
+            if Nat.ltb (length c) cap then (Some v, (k, v) :: c, spent)
+            else if spent || Nat.eqb cap 0 then (Some v, c, spent)
+            else (Some v, [(k, v)], true)
+        end
+    end.
+
+  Definition Table (c : list (K * V)) :=
+    length c <= cap /\ forall k v, In (k, v) c -> run k = Some v.
+
+  Theorem bounded_memo_exact : forall c spent k, Table c ->
+    let '(answer, next, used) := bounded_memo c spent k in
+    answer = run k /\ Table next /\ (spent = true -> used = true) /\
+    (answer = None -> next = c /\ used = spent).
+  Proof.
+    intros c spent k [B C]. unfold bounded_memo. destruct (lookup dec c k) as [v|] eqn:H.
+    - apply lookup_in in H. rewrite (C k v H). unfold Table. intuition discriminate.
+    - destruct (run k) as [v|] eqn:R; [|unfold Table; auto].
+      destruct (Nat.ltb (length c) cap) eqn:L.
+      + apply Nat.ltb_lt in L. split; [reflexivity |]. split; [|intuition discriminate].
+        split; [exact L |]. intros x y [E|E]; [inversion E; subst; exact R | now apply C].
+      + destruct (spent || Nat.eqb cap 0) eqn:D; [unfold Table; intuition discriminate |].
+        apply orb_false_iff in D as [_ P]. apply Nat.eqb_neq in P.
+        split; [reflexivity |]. split; [|intuition discriminate].
+        split; [destruct cap; [contradiction | apply le_n_S, Nat.le_0_l] |].
+        intros x y [E|[]]. inversion E; subst. exact R.
+  Qed.
+
+  Fixpoint bounded_trace c spent (keys : list K) : list (option V) :=
+    match keys with
+    | [] => []
+    | k :: ks =>
+        let '(answer, next, used) := bounded_memo c spent k in
+        answer :: bounded_trace next used ks
+    end.
+
+  Theorem bounded_trace_exact : forall keys c spent, Table c ->
+    bounded_trace c spent keys = map run keys.
+  Proof.
+    induction keys as [|k ks IH]; intros c spent C; [reflexivity |].
+    cbn [bounded_trace map]. pose proof (bounded_memo_exact c spent k C) as H.
+    destruct (bounded_memo c spent k) as [[answer next] used].
+    destruct H as [-> [N _]]. now rewrite IH.
+  Qed.
+End Bounded.
+
 Definition reduce_index := memo index_dec normal.
 
 Theorem reduction_reuse : forall c x, ValidCache normal c ->
@@ -330,6 +389,23 @@ Proof.
 Qed.
 
 Definition cached_compare n c a b := fst (compare_memo n c (a, b)).
+
+Definition bounded_compare cap n c spent a b :=
+  let '(answer, _, _) := bounded_memo pair_dec
+    (fun p => Some (with_indices n p)) cap c spent (a, b) in
+  match answer with Some v => v | None => false end.
+
+Theorem bounded_checker_exact : forall cap n c spent,
+  ValidCache normal n -> ValidCache compare_pair c -> length c <= cap ->
+  forall g p a, checks (bounded_compare cap n c spent) g p a = checks compare_types g p a.
+Proof.
+  intros cap n c spent N C B. apply checks_ext. intros a b.
+  assert (T : Table (fun p => Some (with_indices n p)) cap c).
+  { split; [exact B |]. intros k v H. now rewrite (with_indices_exact n N), (C k v H). }
+  pose proof (bounded_memo_exact pair_dec _ cap c spent (a, b) T) as H.
+  unfold bounded_compare. destruct (bounded_memo _ _ _ _ _ _) as [[answer next] used].
+  rewrite (proj1 H). apply with_indices_exact, N.
+Qed.
 
 Theorem cached_checker_exact : forall n c,
   ValidCache normal n -> ValidCache compare_pair c ->
@@ -1077,6 +1153,15 @@ Proof. decide equality; apply Nat.eq_dec. Defined.
 Definition source (env : nat -> nat -> expr) (q : request) := env (revision q) (position q).
 Definition HeadCache env c :=
   forall q v, In (q, v) c -> NormalWithin (budget q) (source env q) v.
+
+Theorem bounded_whnf_exact : forall env cap c spent qs,
+  HeadCache env c -> length c <= cap ->
+  let run := fun q => whnf (budget q) (source env q) in
+  bounded_trace request_dec run cap c spent qs = map run qs.
+Proof.
+  intros env cap c spent qs C B. apply bounded_trace_exact. split; [exact B |].
+  intros q v H. now apply whnf_exact, C.
+Qed.
 
 Definition cached_whnf env (c : list (request * expr)) q :=
   match lookup request_dec c q with
