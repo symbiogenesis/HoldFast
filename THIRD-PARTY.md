@@ -39,6 +39,24 @@ transitive resolution live in the [Python lock](tools/uv.lock).
 [jsonschema license](https://github.com/python-jsonschema/jsonschema/blob/v4.26.0/COPYING)
 · [referencing license](https://github.com/python-jsonschema/referencing/blob/v0.37.0/COPYING)
 
+## Model and compiler inspection
+
+The [locked Python tools](tools/pyproject.toml) use the following packages
+locally. HoldFast distributes its adapters and lock metadata. No upstream
+source, wheel or native extension is bundled with the compiler or website.
+
+- [`musil` 0.36.22](https://pypi.org/project/musil/0.36.22/) checks finite
+  progress queries. Its wheel includes the MIT license, copyright 2026
+  Jorge Cardona.
+- [`pyelftools` 0.33](https://github.com/eliben/pyelftools/blob/v0.33/LICENSE)
+  reads ELF and DWARF under the Unlicense. The bundled
+  [Construct](https://github.com/eliben/pyelftools/blob/v0.33/elftools/construct/LICENSE)
+  code is MIT, copyright 2009 Tomer Filiba and 2010–2011 Corbin Simpson.
+- The [`tree-sitter` 0.27.0](https://pypi.org/project/tree-sitter/0.27.0/)
+  Python binding and [`tree-sitter-c` 0.24.2](https://pypi.org/project/tree-sitter-c/0.24.2/)
+  grammar inspect emitted C. Their wheels include MIT notices for Max
+  Brunsfeld and GitHub (2019) and Max Brunsfeld (2014), respectively.
+
 ## Rocq4All
 
 The optional [kernel comparison](docs/extensions/proof-automation-kernel-diversity.md#rocq4all-trial)
