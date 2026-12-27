@@ -4496,14 +4496,7 @@ state agree with the HoldFast model on the same 36 input pairs.
 [HoldFast replay](../../tools/tests/test_holdfast_loans.py#_owner_coordinate_indexed_loans) ·
 [Rust fixture](../../tools/tests/fixtures/updated_view_loans.rs)
 
-The Windows ARM64 Rust comparison checks 138 pinned configurations and
-records 48 passing observation runs and 90 expected refusals. The earlier
-126-configuration run also recorded 756 check-only measurements. The sample
-includes elapsed time and resident memory at compiler pass boundaries under
-uncontrolled caches. The samples do not establish matched HoldFast performance.
-[Comparison command](../../tools/README.md#commands)
-
-The same compiler accepts the conditional shared return in legacy and Alpha.
+The pinned Rust compiler accepts the conditional shared return in legacy and Alpha.
 The accepted runs return the indexed byte for each in-bounds index and update
 the owner on the out-of-bounds sibling. NLL rejects the sibling write with
 `E0506`. All three reject the neighbor that writes before returning a live view.
