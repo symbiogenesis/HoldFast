@@ -24,19 +24,19 @@ DIGEST = hashlib.sha256(READER_BYTES).hexdigest()
 def _reader(path: Path, arguments: list[str]) -> viewer.Object:
     ensure(path.read_bytes() == READER_BYTES, "qualification launched another reader")
     if arguments == ["--version"]:
-        output = f"Perfetto {viewer.RELEASE}-{viewer.REVISION[:8]} ({viewer.REVISION})\nTrace Processor RPC API version: 14\n"
+        output = f"Perfetto {viewer.RELEASE}-{viewer.REVISION[:8]} ({viewer.REVISION})\r\nTrace Processor RPC API version: 14\r\n"
     else:
-        ensure(arguments[0] == "query" and len(arguments) == 3, "unexpected reader arguments")
-        document = json.loads(Path(arguments[1]).read_text(encoding="utf-8"))
+        ensure(arguments[:3] == ["query", "--format", "csv"] and len(arguments) == 5, "unexpected reader arguments")
+        document = json.loads(Path(arguments[3]).read_text(encoding="utf-8"))
         ensure(document["holdfast"]["complete"] is True and len(document["traceEvents"]) == 8,
                "an incomplete or negative fixture reached the reader")
-        if "FROM slice s" in arguments[2]:
+        if "FROM slice s" in arguments[4]:
             output = ('"name","ts","dur","depth","tid","pid"\n'
                       '"compile",0,13000,0,1,1\n"parse",2000,5000,1,1,1\n'
                       '"checked-parse",3000,1000,2,1,1\n"syntax-decode",5000,1000,2,1,1\n"elaborate-and-emit",8000,3000,1,1,1\n'
                       '"declaration",9000,1000,2,1,1\n')
         else:
-            ensure("FROM counter c" in arguments[2], "unexpected SQL query")
+            ensure("FROM counter c" in arguments[4], "unexpected SQL query")
             output = '"name","ts","value"\n"source_bytes bytes",1000,47\n"gallina_bytes bytes",12000,48\n'
     return {"stdout": output, "stderr": "reader diagnostic\n", "returncode": 0}
 

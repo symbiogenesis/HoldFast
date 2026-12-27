@@ -260,9 +260,9 @@ Use of the mark follows
 ## Independent trace importer
 
 The optional [pure trace qualification](docs/tooling/pure-prototype.md#bounded-compiler-traces)
-uses an externally provisioned Perfetto `v59.1` `trace_processor_shell`, revision
-`1e9c61e9844affd7dccd3d42d9ea9f3a3d10cf6d`. Its revision's
-[LICENSE](https://github.com/google/perfetto/blob/v59.1/LICENSE)
+uses an externally provisioned Perfetto `v60.0` `trace_processor_shell`, revision
+`94182a3dcb832f85f16f14f5788e9e93e4b5425e`. Its revision's
+[LICENSE](https://github.com/google/perfetto/blob/v60.0/LICENSE)
 has SHA-256
 `9b569417be9f195f8ffa709a23836c4e0f880b2752b09653baa8a98d3b02db3a` and specifies
 Apache-2.0 for the principal work, copyright 2017 The Android Open Source
@@ -278,9 +278,9 @@ before and after qualification and checking their reported source revision:
 
 | Target | Official executable | SHA-256 |
 | --- | --- | --- |
-| Windows AMD64 | [trace_processor_shell.exe](https://commondatastorage.googleapis.com/perfetto-luci-artifacts/v59.1/windows-amd64/trace_processor_shell.exe) | `3acc5aca1c764541033a82ba3bb0a47524b5c3c0aa194eea8d9a7b0cdb346bdc` |
-| Linux AMD64 | [trace_processor_shell](https://commondatastorage.googleapis.com/perfetto-luci-artifacts/v59.1/linux-amd64/trace_processor_shell) | `2434129a3af4dc9e2034a476f7b76447b490975213e301769310d3bd0d5d6458` |
-| Linux ARM64 | [trace_processor_shell](https://commondatastorage.googleapis.com/perfetto-luci-artifacts/v59.1/linux-arm64/trace_processor_shell) | `a08e4836171c87be3ba5834eef3489aa8803476d35f292ed7feaccae252747d0` |
+| Windows AMD64 | [trace_processor_shell.exe](https://commondatastorage.googleapis.com/perfetto-luci-artifacts/v60.0/windows-amd64/trace_processor_shell.exe) | `3227674c9abb7338a6e2480dc887b09bb0d9dc8fd7a4ec840c8684e747327f4e` |
+| Linux AMD64 | [trace_processor_shell](https://commondatastorage.googleapis.com/perfetto-luci-artifacts/v60.0/linux-amd64/trace_processor_shell) | `57f1f64decc7be0b8251d9ad15e2917efbb737c0ca7b320ad3211a419f3f20cf` |
+| Linux ARM64 | [trace_processor_shell](https://commondatastorage.googleapis.com/perfetto-luci-artifacts/v60.0/linux-arm64/trace_processor_shell) | `eb0f338765532d24d7509f2551d5c7cb315f11e67bae3906cd4c9e87aa98f9cc` |
 
 The command requires the reader path explicitly and performs no downloads or
 dependency installation. The executable remains in an ignored external-tool
