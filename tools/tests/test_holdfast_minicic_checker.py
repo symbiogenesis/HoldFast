@@ -18,6 +18,7 @@ from toolchain import minicic_core, proofenv, rocq_cache, solver_ledger
 from toolchain.cli import holdfast_parser as cli
 from toolchain.hashing import sha256_bytes
 from toolchain.minicic_checker import (
+    MAX_MEMO_ENTRIES,
     App,
     Const,
     Ctor,
@@ -29,12 +30,17 @@ from toolchain.minicic_checker import (
     InductiveDecl,
     Lam,
     LetIn,
+    Match,
+    MatchBranch,
     MiniCicEnv,
     MiniCicError,
+    MiniCicWork,
     Prod,
     PropSort,
     Rel,
+    ShadowError,
     TypeSort,
+    _BodyResult,
     _GallinaKernelModuleParser,
     _Memo,
     check_fix_guard,
@@ -497,6 +503,113 @@ def _conversion_scope() -> None:
     ensure(env._memo is None and not env.contains("bad"), "failed check leaked a cache or declaration")
 
 
+def _beta_fusion() -> None:
+    ty = PropSort()
+    select = Lam("x", ty, Lam("y", ty, Lam("z", ty, Rel(2))))
+    partial = App(App(select, Rel(3)), Rel(1))
+    identity = Lam("i", ty, Rel(0))
+    over = App(App(App(App(select, identity), Rel(2)), Rel(3)), Rel(4))
+    for term, expected, required in (
+        (partial, Lam("z", ty, Rel(4)), 3),
+        (App(partial, Rel(0)), Rel(3), 4),
+        (over, Rel(4), 5),
+    ):
+        for fuel in range(required + 2):
+            ordinary, fast, shadow = MiniCicEnv(reference=True), MiniCicEnv(), MiniCicEnv(shadow=True)
+            for env in (ordinary, fast, shadow):
+                if fuel < required:
+                    with raises(ExhaustedError):
+                        whnf(env, term, fuel)
+                else:
+                    ensure(whnf(env, term, fuel) == expected, f"wrong application result for {term}")
+            ensure(ordinary.work.beta_fusions == 0, "ordinary reduction used a fused substitution")
+            if fuel >= required:
+                ensure(fast.work.beta_fusions == shadow.work.beta_fusions == 1
+                       and fast.work.reduction_steps < ordinary.work.reduction_steps, "missed a beta fusion")
+
+    def indices(depth: int) -> App:
+        # Mention a local, both removed binders and one more distant free variable.
+        return App(App(Rel(depth - 1), Rel(depth)), App(Rel(depth + 1), Rel(depth + 2)))
+
+    branch = MatchBranch(2, indices(5))
+    choice = Match("n", indices(3), indices(3), (MatchBranch(0, indices(3)), branch))
+    fix = Fix("f", 0, indices(2), choice)
+    local = LetIn("v", indices(1), indices(1), fix)
+    body = Prod("p", App(Rel(1), Rel(0)), local)
+    under = App(App(Lam("x", ty, Lam("y", ty, body)), Rel(2)), App(Rel(0), Rel(1)))
+    expected_body = whnf(MiniCicEnv(reference=True), under)
+    ensure(whnf(MiniCicEnv(), under) == whnf(MiniCicEnv(shadow=True), under) == expected_body,
+           "substitution crossed a local or captured a free index")
+    with patch("toolchain.minicic_checker._instantiate", return_value=Rel(99)), raises(ShadowError) as mismatch:
+        whnf(MiniCicEnv(shadow=True), under)
+    ensure("beta fusion" in str(mismatch.exception), "a fused substitution mismatch lost its site")
+    with patch("toolchain.minicic_checker._instantiate", side_effect=MiniCicError("bad shortcut")), raises(ShadowError):
+        whnf(MiniCicEnv(shadow=True), under)
+
+
+def _memo_capacity() -> None:
+    for invalid in (-1, MAX_MEMO_ENTRIES + 1, True):
+        with raises(ValueError):
+            MiniCicEnv(memo_limit=invalid)
+    target, other = PropSort(), TypeSort(0)
+    for limit in (1, MAX_MEMO_ENTRIES):
+        env = MiniCicEnv(memo_limit=limit, shadow=True)
+        env.add_definition(DefDecl("T", other, target))
+        cache = _Memo()
+        with patch.object(env, "_memo", cache):
+            for generation in range(2):
+                for size in range(1, limit + 1):
+                    ensure(convertible(env, Const("T"), target), "lost a positive comparison")
+                    ensure(len(cache.reductions) == len(cache.conversions) == size, "wrong live table sizes")
+                work = env.work
+                ensure(work.reduction_peak == work.conversion_peak == limit, "wrong memo peaks")
+                ensure(work.reduction_resets == work.conversion_resets == generation, "premature reset")
+                ensure(work.reduction_bypasses == work.conversion_bypasses == 0, "premature bypass")
+                with raises(ExhaustedError):
+                    convertible(env, Const("T"), target, fuel=1)
+                ensure(work.reduction_resets == work.conversion_resets == generation, "exhaustion reset a table")
+            hits = cache.hits
+            latest = next(iter(cache.conversions.values()))[0]
+            wrong = Const("T")
+            for _ in range(2):
+                ensure(not convertible(env, wrong, other), "bypass lost a negative comparison")
+                ensure(convertible(env, latest, target) and whnf(env, latest) == target, "second table lost a hit")
+            ensure(cache.hits == hits + 4, "a bypass replaced an entry")
+            ensure(env.work.reduction_resets == env.work.conversion_resets == 1, "repeated table reset")
+            ensure(env.work.reduction_bypasses == env.work.conversion_bypasses == 2, "missed a bypass")
+
+
+def _work_counts() -> None:
+    # Distinct binder domains create four separate misses in each definition.
+    source = """Inductive n : Type := z : n | s (x : n) : n.
+Definition A : Type := n.
+Definition copy (x : A) (y : A) (k : A) (p : A) : A := x.
+Definition result : A := copy z (s z) z z.
+Definition next : A := copy z (s z) z z.
+"""
+    for program, bodies in ((source, 2), (source.replace("z z.", "z Prop."), 1)):
+        units = {"Main": program.encode()}
+        baseline = check_gallina_package("Main", units, reference=True)
+        ensure(baseline.accepted == (bodies == 2) and baseline.work.conversion_steps == 4 * bodies,
+               f"unexpected reference work: {baseline}")
+        ensure(baseline.work.reduction_peak == baseline.work.conversion_peak == 0, "reference used a table")
+        for limit in (0, 1, 3, 4, 5):
+            serial = check_gallina_package("Main", units, memo_limit=limit)
+            shadow = check_gallina_package("Main", units, memo_limit=limit, shadow=True)
+            ensure(serial == shadow == baseline and serial.work == shadow.work, "shadow or verdict drift")
+            work = serial.work
+            ensure(work.reduction_steps > 0 and work.conversion_steps == 4 * bodies, "lost refusal work")
+            ensure(work.reduction_peak == work.conversion_peak == min(limit, 4), "unstable peak")
+            ensure(work.reduction_resets == work.conversion_resets == (bodies if 0 < limit < 4 else 0),
+                   "limit did not reset independently for each body")
+            ensure(work.reduction_bypasses == work.conversion_bypasses == bodies * max(0, 4 - 2 * limit),
+                   "wrong bypass count")
+        serial = parse_and_check_gallina(program, memo_limit=1)
+        parallel = parse_and_check_gallina(program, memo_limit=1, jobs=2)
+        ensure(parallel == serial and parallel.work == serial.work and parallel.parallel_bodies == bodies,
+               "workers lost or double-counted the serial prefix through the first failure")
+
+
 def _package_scope_and_identity() -> None:
     verdict = check_gallina_package("Consumer", _PACKAGE_UNITS)
     ensure(verdict.accepted, verdict.error)
@@ -577,8 +690,9 @@ def _pending_failure() -> None:
     a = DefDecl("a", TypeSort(0), PropSort())
     b = DefDecl("b", TypeSort(0), PropSort())
     changed = DefDecl("b", TypeSort(0), Const("a"))
-    for jobs in ([a], [b, a], [a, a], [a, changed]):
-        with patch.object(ProcessPoolExecutor, "map", return_value=((decl, 0, 0) for decl in jobs)):
+    for jobs in ([a], [b, a], [a, a], [a, changed], [a, b, a]):
+        results = (_BodyResult(decl, 0, 0, MiniCicWork()) for decl in jobs)
+        with patch.object(ProcessPoolExecutor, "map", return_value=results):
             result = parse_and_check_gallina(source, jobs=2)
             ensure(result.status == "exhausted" and not result.digest_sha256, f"bad join: {result}")
     for failure in (CancelledError(), TimeoutError()):
@@ -672,6 +786,9 @@ def cases() -> list[Case]:
         Case("dual-kernel agreement between independent minicic_checker and Rocq", _dual_kernel_rocq_and_minicic_agreement, lane="toolchain"),
         Case("independent minimal-CIC package scope and input identity", _package_scope_and_identity),
         Case("bounded conversion cache respects fuel and transparency", _conversion_scope),
+        Case("fused application preserves open arguments, nested binders and exact fuel", _beta_fusion),
+        Case("full reduction and conversion tables reset once then bypass misses", _memo_capacity),
+        Case("MiniCIC work counts preserve verdicts and include the first refusal", _work_counts),
         Case("ordered parallel MiniCIC joins respect imports and serial refusals", _worker_equivalence),
         Case("cancelled or incomplete definition groups cannot publish", _pending_failure),
         Case("exact-byte minimal-CIC package replay in two kernels", _dual_kernel_package, lane="toolchain"),

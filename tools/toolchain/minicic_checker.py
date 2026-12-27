@@ -19,6 +19,7 @@ from typing import Literal
 
 MAX_CONV_FUEL = 20_000
 MAX_CHECK_JOBS = 8
+MAX_MEMO_ENTRIES = 4096
 
 
 class MiniCicError(ValueError):
@@ -204,6 +205,36 @@ class DefDecl:
     opaque: bool = False
 
 
+@dataclass
+class MiniCicWork:
+    """Count reduction loop iterations and nontrivial, uncached comparisons.
+
+    Detached shadow rechecks are excluded. Peaks are per table and definition.
+    The other counts accumulate through the first observed failure.
+    """
+
+    reduction_steps: int = 0
+    conversion_steps: int = 0
+    beta_fusions: int = 0
+    reduction_peak: int = 0
+    conversion_peak: int = 0
+    reduction_resets: int = 0
+    conversion_resets: int = 0
+    reduction_bypasses: int = 0
+    conversion_bypasses: int = 0
+
+    def include(self, other: MiniCicWork) -> None:
+        self.reduction_steps += other.reduction_steps
+        self.conversion_steps += other.conversion_steps
+        self.beta_fusions += other.beta_fusions
+        self.reduction_peak = max(self.reduction_peak, other.reduction_peak)
+        self.conversion_peak = max(self.conversion_peak, other.conversion_peak)
+        self.reduction_resets += other.reduction_resets
+        self.conversion_resets += other.conversion_resets
+        self.reduction_bypasses += other.reduction_bypasses
+        self.conversion_bypasses += other.conversion_bypasses
+
+
 @dataclass(frozen=True)
 class MiniCicVerdict:
     status: Literal["accepted", "rejected", "unsupported", "exhausted"]
@@ -216,18 +247,21 @@ class MiniCicVerdict:
     memo_hits: int = field(default=0, compare=False)
     arithmetic_hits: int = field(default=0, compare=False)
     parallel_bodies: int = field(default=0, compare=False)
+    work: MiniCicWork = field(default_factory=MiniCicWork, compare=False)
 
     @property
     def accepted(self) -> bool:
         return self.status == "accepted"
 
     @classmethod
-    def failure(cls, error: MiniCicError | RecursionError) -> MiniCicVerdict:
+    def failure(cls, error: MiniCicError | RecursionError, env: MiniCicEnv) -> MiniCicVerdict:
+        status: Literal["rejected", "unsupported", "exhausted"] = "rejected"
         if isinstance(error, (ExhaustedError, RecursionError)):
-            return cls("exhausted", (), (), "", str(error))
-        if isinstance(error, UnsupportedError):
-            return cls("unsupported", (), (), "", str(error))
-        return cls("rejected", (), (), "", str(error))
+            status = "exhausted"
+        elif isinstance(error, UnsupportedError):
+            status = "unsupported"
+        return cls(status, (), (), "", str(error), memo_hits=env.memo_hits, arithmetic_hits=env.arithmetic_hits,
+                   parallel_bodies=env.parallel_bodies, work=env.work)
 
 
 # ================================================================= #
@@ -306,6 +340,38 @@ def subst_many(vals: tuple[Term, ...], body: Term) -> Term:
     return res
 
 
+def _instantiate(body: Term, values: tuple[Term, ...], depth: int = 0) -> Term:
+    """Substitute consecutive lambda arguments, outermost first, in one pass.
+
+    Preserve local binders. Lift a substituted argument only across the
+    binders remaining at its occurrence. Lower more distant free indices
+    by the number of removed lambdas.
+    """
+    if isinstance(body, Rel):
+        if body.idx < depth:
+            return body
+        slot = body.idx - depth
+        if slot >= len(values):
+            return Rel(body.idx - len(values))
+        return shift(depth, 0, values[-1 - slot])
+    if isinstance(body, App):
+        return App(_instantiate(body.fn, values, depth), _instantiate(body.arg, values, depth))
+    if isinstance(body, (Prod, Lam)):
+        return type(body)(body.binder, _instantiate(body.dom, values, depth),
+                          _instantiate(body.body, values, depth + 1))
+    if isinstance(body, LetIn):
+        return LetIn(body.binder, _instantiate(body.val, values, depth), _instantiate(body.ty, values, depth),
+                     _instantiate(body.body, values, depth + 1))
+    if isinstance(body, Match):
+        return Match(body.ind, _instantiate(body.scrut, values, depth), _instantiate(body.motive, values, depth),
+                     tuple(MatchBranch(b.arity, _instantiate(b.body, values, depth + b.arity)) for b in body.branches),
+                     body.motive_is_return_type)
+    if isinstance(body, Fix):
+        return Fix(body.name, body.rec_arg, _instantiate(body.ty, values, depth),
+                   _instantiate(body.body, values, depth + 1))
+    return body
+
+
 def _decompose_app(term: Term) -> tuple[Term, list[Term]]:
     args: list[Term] = []
     cur = term
@@ -369,21 +435,25 @@ class _Memo:
     reductions: dict[tuple[int, int], tuple[Term, Term]] = field(default_factory=dict)
     conversions: dict[tuple[int, int, int], tuple[Term, Term, bool]] = field(default_factory=dict)
     hits: int = 0
-
-
-_MAX_MEMO_ENTRIES = 4096
+    reduction_reset: bool = False
+    conversion_reset: bool = False
 
 
 class MiniCicEnv:
-    def __init__(self, *, reference: bool = False, shadow: bool = False) -> None:
+    def __init__(self, *, reference: bool = False, shadow: bool = False, memo_limit: int = MAX_MEMO_ENTRIES) -> None:
         if reference and shadow:
             raise ValueError("shadow checking requires the shortcuts to be enabled")
+        if not isinstance(memo_limit, int) or isinstance(memo_limit, bool) or not 0 <= memo_limit <= MAX_MEMO_ENTRIES:
+            raise ValueError(f"expected an integer memo limit between 0 and {MAX_MEMO_ENTRIES}")
+        self.memo_limit = memo_limit
+        self.work = MiniCicWork()
         self.shadow = shadow
         self._checking = ""
         self.inductives: dict[str, InductiveDecl] = {}
         self.ctor_to_ind: dict[str, tuple[str, int]] = {}
         self.defs: dict[str, DefDecl] = {}
         self.order: list[str] = []
+        self.fuse_beta = not reference
         self.memoize = not reference
         self.memo_hits = 0
         self.arithmetic = not reference
@@ -485,8 +555,10 @@ class MiniCicEnv:
         clone = self._reference()
         clone.shadow = self.shadow
         clone._checking = decl.name
+        clone.fuse_beta = self.fuse_beta
         clone.arithmetic = self.arithmetic
         clone.memoize = self.memoize
+        clone.work = self.work
         clone.inductives[decl.name] = decl
         return clone
 
@@ -672,8 +744,17 @@ def whnf(env: MiniCicEnv, term: Term, fuel: int = MAX_CONV_FUEL) -> Term:
             return ordinary
         return found[1]
     result = _reduce(env, term, fuel)
-    if len(cache.reductions) < _MAX_MEMO_ENTRIES:
-        cache.reductions[key] = (term, result)
+    # Admit one new working set per definition, then keep the second table
+    # and answer further misses directly. No reduction restarts or new fuel.
+    if len(cache.reductions) == env.memo_limit:
+        if cache.reduction_reset or not env.memo_limit:
+            env.work.reduction_bypasses += 1
+            return result
+        cache.reductions.clear()
+        cache.reduction_reset = True
+        env.work.reduction_resets += 1
+    cache.reductions[key] = (term, result)
+    env.work.reduction_peak = max(env.work.reduction_peak, len(cache.reductions))
     return result
 
 
@@ -682,13 +763,16 @@ def _shadow_arithmetic(env: MiniCicEnv, name: str, args: list[Term], term: Term,
     from toolchain.minicic_arithmetic import reduce_closed
 
     branch = copy(env)
+    branch.work = copy(env.work)
     branch.defs = env.defs.copy()
     branch.ctor_to_ind = env.ctor_to_ind.copy()
     branch.inductives = env.inductives.copy()
     branch.order = env.order.copy()
     memo = env._memo
     if memo is not None:
-        branch._memo = _Memo(memo.reductions.copy(), memo.conversions.copy(), memo.hits)
+        branch._memo = copy(memo)
+        branch._memo.reductions = memo.reductions.copy()
+        branch._memo.conversions = memo.conversions.copy()
     try:
         folded = reduce_closed(branch, name, args[0], args[1], fuel)
     except (MiniCicError, RecursionError) as error:
@@ -724,9 +808,38 @@ def _shadow_arithmetic(env: MiniCicEnv, name: str, args: list[Term], term: Term,
     return result
 
 
+def _fused_beta(env: MiniCicEnv, head: Lam, args: list[Term], remaining: int) -> tuple[Term, int]:
+    """Each intermediate head is already a lambda and requires no unfolding."""
+    count = 1
+    body = head.body
+    while isinstance(body, Lam) and count < len(args) and count < remaining:
+        count += 1
+        body = body.body
+    values = tuple(args[:count])
+    env.work.beta_fusions += 1
+    if not env.shadow:
+        return _instantiate(body, values), count
+    ordinary: Term = head
+    try:
+        result = _instantiate(body, values)
+        for arg in values:
+            if not isinstance(ordinary, Lam):
+                raise env._disagreement("beta fusion", remaining, "lost a lambda")
+            ordinary = subst(0, arg, ordinary.body)
+        if result != ordinary:
+            raise env._disagreement("beta fusion", remaining, "changed the substituted body")
+    except (MiniCicError, RecursionError) as error:
+        raise env._disagreement("beta fusion", remaining, str(error)) from error
+    return ordinary, count
+
+
 def _reduce(env: MiniCicEnv, term: Term, fuel: int) -> Term:
     cur = term
-    for remaining in range(fuel, 0, -1):
+    budget = fuel
+    while budget > 0:
+        remaining = budget
+        budget -= 1
+        env.work.reduction_steps += 1
         if isinstance(cur, Const) and cur.name in env.defs and not env.defs[cur.name].opaque:
             cur = env.defs[cur.name].body
             continue
@@ -761,7 +874,13 @@ def _reduce(env: MiniCicEnv, term: Term, fuel: int) -> Term:
                 head_nf, partial_args = _decompose_app(head_nf)
                 args = partial_args + args
             if isinstance(head_nf, Lam) and args:
-                cur = _rebuild_app(subst(0, args[0], head_nf.body), args[1:])
+                if env.fuse_beta and budget and len(args) > 1 and isinstance(head_nf.body, Lam):
+                    value, count = _fused_beta(env, head_nf, args, remaining)
+                    # Charge each removed lambda exactly as in ordinary reduction.
+                    budget -= count - 1
+                    cur = _rebuild_app(value, args[count:])
+                else:
+                    cur = _rebuild_app(subst(0, args[0], head_nf.body), args[1:])
                 continue
             if isinstance(head_nf, Fix) and len(args) > head_nf.rec_arg:
                 rec_nf = whnf(env, args[head_nf.rec_arg], fuel - 1)
@@ -800,12 +919,20 @@ def convertible(env: MiniCicEnv, a: Term, b: Term, fuel: int = MAX_CONV_FUEL) ->
             return decision
         return found[2]
     result = _compare(env, a, b, fuel)
-    if len(cache.conversions) < _MAX_MEMO_ENTRIES:
-        cache.conversions[key] = (a, b, result)
+    if len(cache.conversions) == env.memo_limit:
+        if cache.conversion_reset or not env.memo_limit:
+            env.work.conversion_bypasses += 1
+            return result
+        cache.conversions.clear()
+        cache.conversion_reset = True
+        env.work.conversion_resets += 1
+    cache.conversions[key] = (a, b, result)
+    env.work.conversion_peak = max(env.work.conversion_peak, len(cache.conversions))
     return result
 
 
 def _compare(env: MiniCicEnv, a: Term, b: Term, fuel: int) -> bool:
+    env.work.conversion_steps += 1
     na = whnf(env, a, fuel)
     nb = whnf(env, b, fuel)
     if na == nb:
@@ -1107,18 +1234,32 @@ def _workers(jobs: int) -> Generator[ProcessPoolExecutor | None]:
         raise ExhaustedError(f"definition worker unavailable: {exc}") from exc
 
 
-def _check_body(env: MiniCicEnv, decl: DefDecl) -> tuple[DefDecl, int, int]:
+@dataclass(frozen=True)
+class _BodyResult:
+    decl: DefDecl
+    memo_hits: int
+    arithmetic_hits: int
+    work: MiniCicWork
+    error: MiniCicError | RecursionError | None = None
+
+
+def _check_body(env: MiniCicEnv, decl: DefDecl) -> _BodyResult:
     env.memo_hits = env.arithmetic_hits = 0
-    env._check_definition(decl)
-    return decl, env.memo_hits, env.arithmetic_hits
+    env.work = MiniCicWork()
+    try:
+        env._check_definition(decl)
+    except (MiniCicError, RecursionError) as exc:
+        return _BodyResult(decl, env.memo_hits, env.arithmetic_hits, env.work, exc)
+    return _BodyResult(decl, env.memo_hits, env.arithmetic_hits, env.work)
 
 
 def parse_and_check_gallina(
     source: str, *, jobs: int = 1, reference: bool = False, shadow: bool = False,
+    memo_limit: int = MAX_MEMO_ENTRIES,
 ) -> MiniCicVerdict:
     """Independently check a minimal-CIC Gallina module with `minicic_checker`."""
+    env = MiniCicEnv(reference=reference, shadow=shadow, memo_limit=memo_limit)
     try:
-        env = MiniCicEnv(reference=reference, shadow=shadow)
         with _workers(jobs) as pool:
             _GallinaKernelModuleParser(source, env, pool=pool).parse_module()
         return MiniCicVerdict(
@@ -1127,10 +1268,10 @@ def parse_and_check_gallina(
                                        for kind, name in (row.split(":", 1) for row in env.order)),
             assumptions=(),
             digest_sha256=hashlib.sha256(source.encode("utf-8")).hexdigest(),
-            memo_hits=env.memo_hits, arithmetic_hits=env.arithmetic_hits, parallel_bodies=env.parallel_bodies,
+            memo_hits=env.memo_hits, arithmetic_hits=env.arithmetic_hits, parallel_bodies=env.parallel_bodies, work=env.work,
         )
     except (MiniCicError, RecursionError) as exc:
-        return MiniCicVerdict.failure(exc)
+        return MiniCicVerdict.failure(exc, env)
 
 
 def package_digest(order: Sequence[str], source_sha256: Mapping[str, str]) -> str:
@@ -1143,13 +1284,14 @@ def package_digest(order: Sequence[str], source_sha256: Mapping[str, str]) -> st
 
 def check_gallina_package(
     root: str, units: Mapping[str, bytes], *, jobs: int = 1, reference: bool = False, shadow: bool = False,
+    memo_limit: int = MAX_MEMO_ENTRIES,
 ) -> MiniCicVerdict:
     """Check a closed package of named Gallina compilation units, without Rocq."""
+    env = MiniCicEnv(reference=reference, shadow=shadow, memo_limit=memo_limit)
     units = dict(units)
     if any(re.fullmatch(_IDENTIFIER, unit) is None for unit in units):
         return MiniCicVerdict("rejected", (), (), "", "Gallina unit names must be unqualified identifiers")
 
-    env = MiniCicEnv(reference=reference, shadow=shadow)
     checked: dict[str, None] = {}
     active: set[str] = set()
 
@@ -1177,13 +1319,13 @@ def check_gallina_package(
         with _workers(jobs) as pool:
             visit(root)
     except (MiniCicError, RecursionError) as exc:
-        return MiniCicVerdict.failure(exc)
+        return MiniCicVerdict.failure(exc, env)
     if unused := units.keys() - checked.keys():
-        return MiniCicVerdict("rejected", (), (), "", f"unreachable Gallina units: {', '.join(sorted(unused))}")
+        return MiniCicVerdict.failure(MiniCicError(f"unreachable Gallina units: {', '.join(sorted(unused))}"), env)
 
     order = tuple(checked)
     digest = package_digest(order, {unit: hashlib.sha256(units[unit]).hexdigest() for unit in order})
-    return MiniCicVerdict("accepted", tuple(env.order), (), digest, checked_units=order,
+    return MiniCicVerdict("accepted", tuple(env.order), (), digest, checked_units=order, work=env.work,
                           memo_hits=env.memo_hits, arithmetic_hits=env.arithmetic_hits, parallel_bodies=env.parallel_bodies)
 
 
@@ -1224,13 +1366,21 @@ class _GallinaKernelModuleParser:
             return
         # Workers receive a private copy. No unverified definition can reduce
         # in another check, even if its structural guard is invalid.
-        checked = tuple(self.pool.map(_check_body, repeat(self.env), batch.values(), timeout=180))
-        if tuple(item[0] for item in checked) != tuple(batch.values()):
+        requested = tuple(batch.values())
+        received = 0
+        for result in self.pool.map(_check_body, repeat(self.env), requested, timeout=180):
+            if received == len(requested) or result.decl != requested[received]:
+                raise ExhaustedError("mismatched definition worker result")
+            received += 1
+            self.env.parallel_bodies += 1
+            self.env.memo_hits += result.memo_hits
+            self.env.arithmetic_hits += result.arithmetic_hits
+            self.env.work.include(result.work)
+            if result.error is not None:
+                raise result.error
+        if received != len(requested):
             raise ExhaustedError("incomplete or mismatched definition worker results")
-        self.env.parallel_bodies += len(checked)
-        self.env.memo_hits += sum(item[1] for item in checked)
-        self.env.arithmetic_hits += sum(item[2] for item in checked)
-        for decl in batch.values():
+        for decl in requested:
             self.env._publish(decl)
 
     def _defined(self, name: str) -> bool:
