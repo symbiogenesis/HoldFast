@@ -256,6 +256,13 @@ carry no completed hours.
 | Q25mh | X | 16 | 8–24 | n/a | n/a |
 | Q25mi | X | 16 | 8–24 | n/a | n/a |
 | Q25mj | X | 18 | 10–26 | n/a | n/a |
+| Q25bl | X | 18 | 10–26 | n/a | n/a |
+| Q25mk | X | 64 | 36–92 | n/a | n/a |
+| Q25ml | X | 12 | 8–16 | n/a | n/a |
+| Q25mm | X | 48 | 24–72 | n/a | n/a |
+| Q25mn | X | 40 | 24–56 | n/a | n/a |
+| Q25mo | X | 16 | 10–22 | n/a | n/a |
+| Q25mp | X | 16 | 9–23 | n/a | n/a |
 
 <a id="q19-qualify-existing-proof-tooling-and-one-reusable-component"></a>
 
@@ -7719,7 +7726,23 @@ CHERI/Ztso target transport (`Q25bt`) remains open.
 
 ## Q25bl · Check selected cell protocols and snapshot invalidation
 
-Partial delivery on 2026-12-02 (`holdfast-parser check-extension-clients`):
+Landed the selected [frontend predicate](../extensions/full-language-review.md#implementation-obligations)
+on 2026-12-27. The remaining estimate was 18 h (10–26), actual n/a.
+
+The [two-cell and task clients](../extensions/interior-mutability.md#callback-captures-and-task-checkpoints)
+reconstruct nine closures, same-guard delegation, live guard stacks, writer
+obligations and retained bindings. Nine of twelve acquisitions succeed.
+Three reentries conflict. A snapshot survives as a copied value while a
+new read through an alias observes the update. Two ready checkpoints
+retain the task environment. Rocq checks all five structural classifications
+on the projected frames and continuations. The [controls](../../tools/tests/test_holdfast_mutation_laws.py)
+include 28 source refusals for hidden effects, invalid capture and delegation,
+guard escape and invalid task boundaries. The [handler work](../../PLAN.md#q25bk)
+retains pending task execution and [target transport](../../PLAN.md#q25bu)
+retains machine correspondence.
+
+Earlier checks from `holdfast-parser check-extension-clients` also apply.
+
 `tools/rocq/extension_clients.v` (`snapshot_valid_before_write`,
 `snapshot_invalidated_by_write`, `reentrant_open_invariant_refused`,
 `escaped_guard_refused`, 0 axioms under `rocqchk`) and
@@ -7736,8 +7759,7 @@ copied field, current aliased field, unchanged sibling field, and ordered
 window after restoring its invariant. A second observation checks both values
 read through cell aliases. The type-correct control changes the write from 9
 to 8. Rocq refuses the original observation and proves the new one with zero
-assumptions. The seven focused WSL cases pass. The source frontend still needs
-sealed borrow states and structural crossing for the full selected protocols.
+assumptions. The seven focused WSL cases pass.
 [Cell observation contract](../extensions/interior-mutability.md#local-qualification-evidence-q25bi-and-q25bl)
 
 The native frontend now applies the structural payload check to cell
@@ -7746,7 +7768,6 @@ zero assumptions. The source controls reject wrapped authorities, writes
 through read-only bindings and fields, and writes while a shared receiver loan
 is live. A direct source call to the internal Gallina cell getter also refuses.
 The extension client, loan return and graded combinator tests pass in WSL.
-Dynamic guards and wider crossing remain pending.
 [Cell contract](../extensions/interior-mutability.md#local-qualification-evidence-q25bi-and-q25bl) ·
 [Extension client controls](../../tools/tests/test_holdfast_extension_clients.py)
 
@@ -9489,7 +9510,7 @@ release lowering still need their own evidence.
 
 ## Q25ir · Check scoped byte-cell callbacks and guard identity
 
-This part of [Q25bl](../../PLAN.md#q25bl) carries 16 h (9–23).
+This part of [Q25bl](#q25bl-check-selected-cell-protocols-and-snapshot-invalidation) carries 16 h (9–23).
 Q25bl retains 24 h (13–35).
 
 The [scoped byte-cell replay](../extensions/interior-mutability.md#scoped-byte-cell-replay)
@@ -9924,7 +9945,7 @@ binary formats still refuse. Release target qualification remains open.
 
 ## Q25jr · Qualify scoped writes to two-byte cell records
 
-This part of [Q25bl](../../PLAN.md#q25bl) carries 6 h (3–9).
+This part of [Q25bl](#q25bl-check-selected-cell-protocols-and-snapshot-invalidation) carries 6 h (3–9).
 Q25bl retains 18 h (10–26).
 
 The source checker projects a closed two-byte record into the existing
@@ -10716,8 +10737,8 @@ skipped alias writes and retains untouched fields. The
 every frame and continuation. A hidden local cell can no longer pass
 transfer via a step count alone. The [laws](../../tools/rocq/mutation_cell_laws.v)
 cover retained descendants and exclude transfer of cells and capabilities
-without rebinding. Reconstructing captures from source remains part of
-[the cell frontend](../../PLAN.md#q25bl).
+without rebinding. The [cell frontend](#q25bl-check-selected-cell-protocols-and-snapshot-invalidation)
+reconstructs these captures from source.
 
 ## Restoring a locked package justification
 
@@ -10989,3 +11010,111 @@ the pointer width and four [standard library assumptions](../../tools/README.md#
 [Compiler refinement](../../PLAN.md#q25ao) retains the connection to
 qualified output and target effects. Entry still requires the caller's
 write history.
+
+<a id="q25mk-prove-ordered-packet-histories-for-all-protected-validator-exits"></a>
+
+## Q25mk · Prove ordered packet histories for all protected validator exits
+
+The [history proof](../../tools/rocq/packet_history.v#observed_sound)
+takes guard scalars and byte events on the caller's four objects. Rocq
+derives the spans from caller stores, checks that both base and length
+fields precede backing accesses and checks each read against its latest
+write. The classifier limits packet reads to zero bytes, the header or
+the header and declared payload. The erased validator determines every
+destination and result write, including overwritten bytes. After the
+last permission clear the nine fields, backed spans, read-only view
+and owner reuse agree with the source result.
+
+The [ten compiled images](../../tools/README.md#protected-packet-histories)
+cover all five outcomes and a descriptor refusal before metadata reads.
+The latter proof quantifies over the unread permission. The audit covers
+15 theorems with zero axioms. The eight altered histories include an
+early read, a correct byte beyond the required payload, a missing final
+clear and extra writes that leave memory unchanged. The [observer](../../tools/toolchain/packet_protected.py#observe)
+projects the Sail records. This part of [Q25ap](../../PLAN.md#q25ap)
+carries 64 h (36–92). Contextual preservation, including isolation during
+publication and correspondence to the installed capability machine, stays open.
+
+<a id="q25ml-reconstruct-protected-packet-evidence-from-retained-simulator-records"></a>
+
+## Q25ml · Reconstruct protected packet evidence from retained simulator records
+
+The [replay](../../tools/toolchain/packet_protected.py#verify_histories)
+checks the committed closure, tool identities and compiler products,
+reassembles every ELF and rechecks the logs, termination and observations.
+Each ELF exports the guard and localizes the raw entry. The compiler
+profile covers all executable words. [Controls](../../tools/tests/test_holdfast_packet_history.py)
+expose the raw symbol and change an untaken branch. The proof projection
+is regenerated and kernel-checked before comparing the retained source
+and assumption inventory. Fresh and retained runs passed with the local
+Q39 compiler and Sail profile. The three-case FreeHold handoff is unchanged.
+This part of [Q25ar](../../PLAN.md#q25ar) carries 12 h (8–16).
+Installed and hosted evidence and the second client remain open.
+
+<a id="q25mm-check-structural-induction-across-locked-proof-packages"></a>
+
+## Q25mm · Check structural induction across locked proof packages
+
+The [structural rule](../tooling/elaboration-prototype.md#structural-induction)
+tracks direct recursive children of an unindexed family with uniform
+parameters. Branches specialize dependent premises. A recursive call can
+change a fold accumulator or descend through nested patterns.
+The roster client reuses the finite-map frame across arbitrary finite
+edit chains and checks overlapping assignments and size preservation
+under both provider layouts. The [replay](../../tools/tests/test_holdfast_structural_induction.py)
+includes 20 source refusals and rejects a stale provider lock.
+This part of [Q25db](../../PLAN.md#q25db) carries 48 h (24–72).
+General indexed induction and the [independent library trial](../../PLAN.md#q25hz)
+remain open.
+
+<a id="q25mn-replay-inventory-proofs-for-streaming-and-graded-indices"></a>
+
+## Q25mn · Replay inventory proofs for streaming and graded indices
+
+Seven locked HoldFast packages exercise the [new induction rule](#q25mm-check-structural-induction-across-locked-proof-packages).
+Three handwritten Rocq adapters connect the generated terms to four
+[streaming checksum](../../tools/rocq/streaming_checksum.v) laws and
+seventeen [graded core](../../tools/rocq/graded_core_closure.v)
+statements covering index conversion, demand vectors and demand length.
+The [kernel replay](../tooling/elaboration-prototype.md#structural-induction)
+checks the 21 original statements and audits assumptions. A different
+checksum multiplier passes the changed example but fails correspondence.
+This part of [Q25db](../../PLAN.md#q25db) carries 40 h (24–56).
+Unused-slot substitution, the remaining inventory and independent review
+stay open.
+
+<a id="q25mo-prove-stage-0-service-execution-against-the-logical-queue"></a>
+
+## Q25mo · Prove Stage 0 service execution against the logical queue
+
+For a represented ring, [submit](../../tools/rocq/native_service_queue.v#submit_queue)
+and [take](../../tools/rocq/native_service_queue.v#take_queue) agree with the
+queue for every request under the slot and layout premises. The
+[execution proofs](../../tools/rocq/native_service_execution.v#submit_success)
+cover payload lengths through 4,096, metadata, slots, loans and caller
+results. [Refusals](../../tools/rocq/native_service_guards.v#take_refused)
+preserve memory. The [round trip](../../tools/rocq/native_service_queue.v#staged_round_trip)
+starts with an empty ring at slot zero, generation seven and operation one.
+For every 32-bit request ID the caller can replace the entire source
+buffer between calls. Retrieval returns the
+staged bytes, preserves the output suffix and replacement, and frees the slot.
+The [service replay](../extensions/unified-source-contract.md#stage-0-service-control-flow)
+checks 20 theorems with zero axioms. This part of [Q25dd](../../PLAN.md#q25dd)
+carries 16 h (10–22). Arbitrary successive calls, projection, ordered
+external observations and machine transport remain open.
+
+<a id="q25mp-prove-snapshot-freshness-across-interleaved-packet-replacements"></a>
+
+## Q25mp · Prove snapshot freshness across interleaved packet replacements
+
+The [frame](../../tools/rocq/mutation_cell_laws.v#mut_snapshot_exact_frame)
+and [non-revival](../../tools/rocq/mutation_cell_laws.v#mut_snapshot_no_revival)
+theorems characterize current agreement over arbitrary interleaved edits.
+A replacement of the observed packet invalidates agreement even if later
+writes restore every byte. The [copy proof](../../tools/rocq/mutation_cell_laws.v#mut_snapshot_copy)
+covers the initialized prefix, preserved suffix and capacity refusal.
+Six new theorems support the [protocol replay](../extensions/interior-mutability.md#snapshot-histories-and-packet-copies).
+The tests cover 63 histories through five replacements and 19 adversarial
+cases. This part of [Q25bh](../../PLAN.md#q25bh) carries 16 h (9–23).
+The checker enforces reader exclusion and publication at the protocol
+boundary. Concrete memory and machine publication remain open.

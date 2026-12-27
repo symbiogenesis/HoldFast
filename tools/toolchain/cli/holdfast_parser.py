@@ -2779,6 +2779,11 @@ def _argument_parser() -> argparse.ArgumentParser:
         "packet-protected-entry", help="run the compiled development packet entry with a bounded Sail caller",
     )
     protected.add_argument("--ccomp", type=Path, required=True, help="the contained FreeHold typed ccomp")
+    histories = protected.add_mutually_exclusive_group()
+    histories.add_argument("--all-exits", action="store_true",
+                           help="check every protected validator exit and replay the observed stores in Rocq")
+    histories.add_argument("--verify-histories", type=Path, metavar="REPORT",
+                           help="recompile the validator and recheck retained all-exit traces and proofs")
     costs = commands.add_parser("packet-costs", help="compare source operations with instrumented packet walkthrough runs")
     costs.set_defaults(report_handler=_run_packet_costs)
     costs.add_argument("--source", type=Path, default=Path(_FIRST_SLICE_EXAMPLE))
@@ -3098,7 +3103,10 @@ def _dispatch_parsed(
         elif args.command == "packet-protected-entry":
             from toolchain import packet_protected
 
-            output = packet_protected.qualify(root, args.ccomp)
+            if args.verify_histories is not None:
+                output = packet_protected.verify_histories(root, args.ccomp, args.verify_histories)
+            else:
+                output = packet_protected.qualify(root, args.ccomp, all_exits=args.all_exits)
         elif args.command == "support":
             from toolchain import parser_checked as holdfast_parser_checked
 

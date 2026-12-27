@@ -126,7 +126,7 @@ dispatches guest commands to WSL, so pass paths the guest can read.
 | `python tools/run.py holdfast-parser check-lending-loops [--ccomp FILE] [--no-rocq]` | guest | Qualify [Q25fa](../docs/assurance/completion-log.md#q25fa-qualify-carried-loans-and-represented-lending-exits) carried-loan and lending-loop lowering with Rocq (`LendingLoopLowering`) and C11/CompCert exit controls |
 | `python tools/run.py holdfast-parser check-graded-erasure [--ccomp FILE] [--no-rocq]` | guest | Check [graded lowering and erasure](../PLAN.md#q25be), including strict-fold demand, ordered byte exchanges through cancellation, zero-use C non-interference and C11/CompCert replay |
 | `python tools/run.py holdfast-parser check-graded-core [--no-rocq] [--full-tree]` | guest | Qualify [Q25fd](../docs/assurance/completion-log.md#q25fd-close-the-mechanized-graded-core-review-limits) mechanized graded core closure (`GradedCoreClosure`), clean-tree Rocq audit, carrier binding, and prior-work comparison |
-| `python tools/run.py holdfast-parser check-extension-clients [--ccomp FILE] [--no-rocq]` | guest | Qualify [Q25bg](../PLAN.md#q25bg) handler embedding, [Q25bi](../PLAN.md#q25bi) scalar-counter `MUT-CLIENT`, and [Q25bl](../PLAN.md#q25bl) cell protocols locally |
+| `python tools/run.py holdfast-parser check-extension-clients [--ccomp FILE] [--no-rocq]` | guest | Qualify [Q25bg](../PLAN.md#q25bg) handler embedding, [Q25bi](../PLAN.md#q25bi) scalar-counter `MUT-CLIENT`, and [Q25bl](../docs/assurance/completion-log.md#q25bl-check-selected-cell-protocols-and-snapshot-invalidation) cell protocols locally |
 | `python tools/run.py holdfast-parser qualify-release-closure [--output DIR \| --verify DIR] [--no-rocq]` | guest | Qualify the [offline release closure](#offline-release-closure) or verify a retained bundle and cold-replay its locked package claims |
 | `python tools/run.py holdfast-parser rehearse-maintenance [--no-rocq]` | guest | Rehearse [Q25bd](../PLAN.md#q25bd) supported-release upgrade, semantic cache invalidation, Rocq advisory triage, package diff, and rollback |
 | `python tools/run.py holdfast-parser prepare-freehold --output DIR --ccomp FILE [--base COMMIT]` | guest | Replay the [FreeHold pilot](#freehold-packet-pilot-replay), verify the portable handoff and retain the Clight and Stage 0 reports for pin review |
@@ -170,7 +170,7 @@ dispatches guest commands to WSL, so pass paths the guest can read.
 | `python tools/run.py holdfast-parser emit-web SOURCE FUNCTION --output MODULE.mjs` | guest | Export one [Boolean function](../docs/tooling/pure-prototype.md#boolean-web-output) after exhaustive Node execution and kernel replay |
 | `python tools/run.py holdfast-parser qualify-web` | guest | Check four independent Boolean web-client tables and two corrupted output modules |
 | `python tools/run.py holdfast-parser source-map SOURCE --output NEW_DIRECTORY` | guest | Export mathematical Gallina and its [generated-source map](../docs/tooling/tooling-protocols.md#generated-source-maps) for source and proof lookup |
-| `python tools/run.py holdfast-parser packet-protected-entry --ccomp FILE` | guest | Retain three bounded Sail runs through the [development packet entry](../docs/language/first-release.md#foreign-entry) using the selected contained compiler and model configuration |
+| `python tools/run.py holdfast-parser packet-protected-entry --ccomp FILE [--all-exits \| --verify-histories FILE]` | guest | Retain the three [handoff cases](#freehold-packet-pilot-replay) or produce and recheck [protected packet histories](#protected-packet-histories) for every validator outcome |
 | `python tools/run.py holdfast-parser packet-example HEX` | guest | Execute the [packet walkthrough](../docs/tooling/packet-walkthrough.md) on up to eight input bytes using the lowered C and a local C11 compiler |
 | `python tools/run.py holdfast-parser spec-closure SOURCE [--format json\|text] [--write GOLDEN \| --check GOLDEN]` | guest | Extract, write, or drift-check a [canonical golden specification closure](../docs/assurance/workflow-contract.md#two-phase-soundness-bug-containment) |
 | `python tools/run.py holdfast-parser obligations --scope NAME [--source FILE ...] [--receipt FILE ...] [--audit-assumptions] [--format json\|text] [--ratchet BASELINE]` | guest | Build a per-declaration [evidence ledger and monotonic CI ratchet](../docs/assurance/workflow-contract.md#two-phase-soundness-bug-containment) |
@@ -680,6 +680,36 @@ python3 tools/run.py holdfast-parser freehold-handoff --verify /path/to/freehold
     --protected-entry "$protected_report" --report-sha256 "$report_sha256" \
     --producer-revision "$holdfast_revision"
 ```
+
+### Protected packet histories
+
+Run the compiled guard and validator on the nine [packet inputs](toolchain/packet_entry.py)
+and one truncated descriptor. Keep the reported directory intact. Set
+`histories` to the path of its `report.json` and use the same clean checkout,
+compiler, simulator and model configuration for verification.
+
+```sh
+python3 tools/run.py holdfast-parser packet-protected-entry --ccomp /path/to/ccomp --all-exits
+python3 tools/run.py holdfast-parser packet-protected-entry --ccomp /path/to/ccomp --verify-histories "$histories"
+```
+
+The [linker](toolchain/packet_protected.py#_history_image) makes the checked
+entry global and the raw entry local. It checks their addresses and every
+executable word against the compiler scalar profile, including untaken
+branches. The [observer](toolchain/packet_protected.py#observe) checks the
+memory-free guard, register effects, stack accesses, input and result bytes
+and the return sentry. The [proof](rocq/packet_history.v#observed_sound)
+uses the observed guard fields, caller writes and ordered reads and writes
+to the four argument objects. It compares even overwritten bytes, including
+the success path's temporary write bit and its subsequent clear.
+
+Verification recompiles the checked component, reassembles each ELF, checks
+the retained Sail records and rebuilds `ObservedPacket.v` from those records.
+It repeats the kernel and assumption checks. It never executes a command
+from the report or reruns Sail. Use `--all-exits` for fresh simulations.
+These histories have their own report scope. Use the default three-case
+report with `freehold-handoff`. The [deployed claims](../docs/assurance/compiler-route-contract.md#evidence-for-each-deployed-claim)
+still require the installed caller, machine interpretation and admitted image.
 
 ### Packet Clight additions
 
