@@ -8169,7 +8169,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     } else {
       setSource(text);
     }
-    state.lastBufferEdit = { before, after: state.text };
+    state.lastBufferEdit = { before, after: state.text, inEditor: Boolean(state.editor) };
     $("undo-buffer").disabled = false;
   }
 
@@ -8561,6 +8561,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
       $("examples").value = state.exampleName;
       return;
     }
+    void loadEditor();
     if (state.text !== example.source) state.checkedAssertions = null;
     state.exampleName = name;
     $("examples").value = name;
@@ -8787,11 +8788,25 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     });
   }
 
+  const fallback = $("source-fallback");
+  let editorRequested = false;
+  let composing = false;
+  fallback.addEventListener("compositionstart", () => { composing = true; });
+  fallback.addEventListener("compositionend", () => { composing = false; });
+
   async function loadEditor() {
+    if (editorRequested) return;
+    editorRequested = true;
     $("editor-notice").hidden = false;
     try {
       monaco = await loadMonaco();
+      if (composing) {
+        await new Promise(resolve => {
+          fallback.addEventListener("compositionend", () => setTimeout(resolve, 0), { once: true });
+        });
+      }
       registerLanguage();
+      const focused = document.activeElement === fallback;
       state.model = monaco.editor.createModel(
         state.text,
         "holdfast",
@@ -8840,7 +8855,16 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
         monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter,
         compile
       );
-      $("source-fallback").hidden = true;
+      if (focused || fallback.selectionStart !== fallback.selectionEnd) {
+        const start = state.model.getPositionAt(fallback.selectionStart);
+        const end = state.model.getPositionAt(fallback.selectionEnd);
+        const [anchor, cursor] = fallback.selectionDirection === "backward" ? [end, start] : [start, end];
+        state.editor.setSelection(monaco.Selection.fromPositions(anchor, cursor));
+        state.editor.setScrollTop(fallback.scrollTop);
+        state.editor.setScrollLeft(fallback.scrollLeft);
+      }
+      fallback.hidden = true;
+      if (focused) state.editor.focus();
       $("editor-notice").hidden = true;
       updateEditorServiceControls();
       scheduleSourceCheck(0);
@@ -8853,8 +8877,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
       $("show-hints").disabled = true;
       $("show-semantics").disabled = true;
       $("editor").hidden = true;
-      $("source-fallback").hidden = false;
-      $("source-fallback").value = state.text;
+      fallback.hidden = false;
       $("editor-notice").textContent =
         "Plain-text mode: the code editor could not load. You can still edit source and use the compiler.";
       $("editor-notice").hidden = false;
@@ -9079,7 +9102,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     if ($("source-advanced-menu")) $("source-advanced-menu").open = false;
     const previous = state.lastBufferEdit;
     if (!previous || previous.after !== state.text) return;
-    if (state.editor) state.editor.trigger("holdfast-buffer-undo", "undo", null);
+    if (previous.inEditor && state.editor) state.editor.trigger("holdfast-buffer-undo", "undo", null);
     else setSource(previous.before);
     state.lastBufferEdit = null;
     $("undo-buffer").disabled = true;
@@ -9219,7 +9242,16 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
   renderSuggestions(initialExample.suggestions);
   updateEditorServiceControls();
   void connect();
-  void loadEditor();
+  if (requestedExample !== null || location.hash === "#playground" || accessToken) {
+    void loadEditor();
+  } else {
+    for (const event of ["focusin", "pointerdown", "click"]) {
+      $("playground").addEventListener(event, loadEditor, { once: true });
+    }
+    window.addEventListener("hashchange", () => {
+      if (location.hash === "#playground") void loadEditor();
+    });
+  }
   document.querySelectorAll(".compact-code code").forEach((codeElement) => {
     try {
       codeElement.innerHTML = highlightHoldFastCodeHtml(codeElement.textContent || "");

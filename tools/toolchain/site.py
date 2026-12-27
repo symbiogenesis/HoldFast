@@ -40,10 +40,6 @@ _LANGUAGE = {
 _PREVIEW_IMAGE = "playground-preview.png"
 _HTML_CONTENT_TYPE = "text/html; charset=utf-8"
 _APP_SCRIPT_PREFIX = b'<script id="holdfast-app" '
-_MONACO_PRELOAD_LINKS = (
-    b'<link rel="preload" href="./monaco/editor.css" as="style" fetchpriority="low">\n    '
-    b'<link rel="modulepreload" href="./monaco/editor.js" fetchpriority="low">\n    '
-)
 _GUIDES = {
     "getting-started/": "Getting started",
     "effect-system/": "Effect system",
@@ -186,9 +182,8 @@ def _homepage(html: bytes, *, with_monaco: bool) -> bytes:
             "description": "Edit HoldFast programs, evaluate expressions and inspect Gallina output in the browser.",
         },
     })
-    preload_links = _MONACO_PRELOAD_LINKS if with_monaco else b""
     app_script_prefix = _APP_SCRIPT_PREFIX + (b"data-monaco " if with_monaco else b"")
-    return html.replace(_APP_SCRIPT_PREFIX, structured_data.encode("utf-8") + b"\n    " + preload_links + app_script_prefix, 1)
+    return html.replace(_APP_SCRIPT_PREFIX, structured_data.encode("utf-8") + b"\n    " + app_script_prefix, 1)
 
 
 def _json_ld(data: dict[str, object]) -> str:

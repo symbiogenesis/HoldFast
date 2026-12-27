@@ -118,12 +118,15 @@ With the bundle prepared, check the editor in an installed Chromium or Edge.
 python tools/run.py holdfast-site --smoke-browser PATH --browser-sha256 SHA256
 ```
 
-The smoke check serves the generated site under a Pages-style subdirectory,
-checks styling and an actual module worker round trip, and forces editor-load
-failure in a second browser session. Both sessions check section visibility
-before scrolling, then compile and evaluate the default example using
-same-origin assets. They also load each featured example and compare its
-expression and result with the homepage. [Smoke harness](../../tools/toolchain/playground_browser.py)
+The smoke check serves the generated site under a Pages-style subdirectory.
+Fresh sessions check the overview, direct Playground and example links, and
+a failed editor download. They check when the editor assets transfer, whether
+the editor keeps an early edit, selection and focus, and whether Monaco can
+style the editor and exchange messages with its worker. A test hover checks
+that Monaco retains bold text and strips an unsupported HTML element. Each
+session checks section visibility before scrolling, compiles and evaluates
+the default example using same-origin assets and checks the featured
+examples against the homepage. [Smoke harness](../../tools/toolchain/playground_browser.py)
 
 The sitemap lists public canonical URLs. Example URLs share the home canonical.
 
@@ -168,6 +171,13 @@ worker requires exactly one synthetic typed constant initializer and refuses
 declaration injection, runtime dependencies and budget exhaustion.
 
 ## Browser behavior
+
+The overview starts with an editable text area. Monaco loads when you focus
+or click a Playground control, choose an example or follow a `#playground`
+link. Direct links with `?example=` or `#playground` and local compiler
+sessions start loading Monaco immediately. You can type while it loads.
+The editor keeps your text, selection and focus. If the download fails,
+you can keep working in the text area.
 
 The editor updates diagnostics as you type. Edits clear results for the old
 source, including diagnostics, inspection, console results and the downloadable
