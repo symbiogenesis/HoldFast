@@ -686,7 +686,8 @@ def RunQualification()
     '  }',
     '}',
   ]
-  silent! :%delete _
+  # An empty diagnostic list before the first reply says nothing about the edited buffer.
+  WaitUntil(() => diag.GetDiagsForBuf(bnr)->len() == 1 && diag.GetDiagsForBuf(bnr)[0]->get('code', '') == 'syntax', 'disk sentinel diagnostic')
   setline(1, initial_lines)
   listener_flush()
 
