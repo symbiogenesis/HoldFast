@@ -19,8 +19,8 @@ The optional ArenaPlan CLI runs from a separate checkout.
 ## Documentation highlighting
 
 The [Pages builder](docs/tooling/playground.md#language-guides-and-discovery)
-uses pinned Pygments 2.21.0 to tokenize labeled code blocks. The selected
-[license](https://github.com/pygments/pygments/blob/2.21.0/LICENSE) is BSD-2-Clause.
+uses pinned Pygments 2.21.1 to tokenize labeled code blocks. The selected
+[license](https://github.com/pygments/pygments/blob/2.21.1/LICENSE) is BSD-2-Clause.
 The wheel is a locked build dependency. The published Pages output contains
 HoldFast's authored snippets with HTML spans and HoldFast's CSS.
 
@@ -247,8 +247,8 @@ listed below. The dependency updater qualifies the resulting editor and worker i
 | Published notice | Scope |
 | --- | --- |
 | `LICENSE.txt` and `ThirdPartyNotices.txt` | Monaco MIT and the upstream notices, including marked, TypeScript, Unicode, DOM, WebGL and HTML materials under their stated terms |
-| `DOMPurify-LICENSE.txt` | Cure53 and contributors, using the Apache-2.0 option from [DOMPurify 3.5.0](https://github.com/cure53/DOMPurify/blob/3.5.0/LICENSE) |
-| `babel-LICENSE.txt` | MIT copyright Sebastian McKenzie and contributors, and Facebook, Inc. for the regenerator helper bundled by DOMPurify. [Upstream license](https://github.com/babel/babel/blob/a0690e39ea63cdcc3d9282ece739e6677c83ad6e/packages/babel-helpers/LICENSE) |
+| `DOMPurify-LICENSE.txt` | Cure53 and contributors, using the Apache-2.0 option from [DOMPurify 3.5.2](https://github.com/cure53/DOMPurify/blob/3.5.2/LICENSE) |
+| `babel-LICENSE.txt` | MIT copyright Sebastian McKenzie and contributors, with Facebook, Inc. attribution for regenerator. DOMPurify bundles iterator and generator helpers. The notice comes from the [@babel/helpers 7.29.20 archive](https://registry.npmjs.org/@babel/helpers/-/helpers-7.29.20.tgz) selected by the [sanitizer lock](https://github.com/cure53/DOMPurify/blob/3.5.2/package-lock.json). |
 | `VSCode-Diff-LICENSE.txt` | MIT copyright Microsoft Corporation from the [@vscode/diff 0.0.2-145 package](https://registry.npmjs.org/@vscode/diff/-/diff-0.0.2-145.tgz) |
 | `Codicons-LICENSE.txt` | CC-BY-4.0 attribution and terms for [Microsoft and contributors' Codicons](https://github.com/microsoft/vscode-codicons#legal-notices) |
 
@@ -258,9 +258,9 @@ is MIT, copyright 2020 Evan Wallace. The esbuild executable, input archives and
 generated browser assets remain outside the tracked tree. Only the generated
 browser assets and their notices enter the Pages artifact and loopback allowlist.
 
-The [playground header](docs/index.html) uses Primer Octicons v19.43.0's
-[16-pixel GitHub mark](https://github.com/primer/octicons/blob/35b70b19ae02abf88ae6d91af1e523ac44b9d9eb/icons/mark-github-16.svg)
-as a link to the HoldFast repository. Its [release license](https://github.com/primer/octicons/blob/35b70b19ae02abf88ae6d91af1e523ac44b9d9eb/LICENSE)
+The [playground header](docs/index.html) uses Primer Octicons v19.44.0's
+[16-pixel GitHub mark](https://github.com/primer/octicons/blob/29e4a4b83fd280f6bb05ac903e5ea36aa80001b7/icons/mark-github-16.svg)
+as a link to the HoldFast repository. Its [release license](https://github.com/primer/octicons/blob/29e4a4b83fd280f6bb05ac903e5ea36aa80001b7/LICENSE)
 is MIT, copyright 2026 GitHub Inc. Both the hosted and local playgrounds serve
 the [standalone SVG](docs/github.svg) containing the complete license notice.
 Use of the mark follows
@@ -394,7 +394,7 @@ Exports are limited to JSON receipts.
 ### Generated development tests
 
 The [generated-test runner](tools/toolchain/generated_tests.py) pins Hypothesis
-6.177.1 (MPL-2.0) and its dependency `sortedcontainers` 2.4.0 (Apache-2.0,
+6.178.0 (MPL-2.0) and its dependency `sortedcontainers` 2.4.0 (Apache-2.0,
 copyright 2014–2019 Grant Jenks). The Hypothesis source archive includes
 `vendor/pretty.py` with Armin Ronacher's BSD notice, a public-domain leap-second
 table, and the IANA root-zone table. The wheels contain a native extension

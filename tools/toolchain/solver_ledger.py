@@ -497,6 +497,10 @@ class ProverAdvisory:
     lock_rocq_version: str
 
 
+# Keep the review independent of the runtime selector in [proofenv](proofenv.py).
+REVIEWED_ROCQ_VERSION = "9.3.1"
+ROCQ_REGISTER_REVISION = "647c4bd3a9bd8d93b84813c6535b14fbd0f9af09"
+ROCQ_REGISTER_SHA256 = "01b02c0c180563127d485103989ed861ba0881866400ff83666c30d2603bb935"
 ROCQ_CRITICAL_BUG_REGISTER: tuple[ProverAdvisory, ...] = (
     ProverAdvisory(
         advisory_id="rocq-22382",
@@ -504,15 +508,15 @@ ROCQ_CRITICAL_BUG_REGISTER: tuple[ProverAdvisory, ...] = (
         summary="CVE-2026-72705 guard-checker bug accepting False in Rocq 9.2.0",
         affected_feature="Fixpoint guard checker",
         mitigation="check_prover_version",
-        lock_rocq_version=proofenv.ROCQ_VERSION,
+        lock_rocq_version=REVIEWED_ROCQ_VERSION,
     ),
     ProverAdvisory(
         advisory_id="rocq-9.3.1-guard",
-        source="https://github.com/rocq-prover/rocq/blob/master/dev/doc/critical-bugs.md#guard-condition",
+        source=f"https://github.com/rocq-prover/rocq/blob/{ROCQ_REGISTER_REVISION}/dev/doc/critical-bugs.md#guard-condition",
         summary="Rocq 9.3.0 guard checks used incorrect environments (#22645, #22762, #22763)",
         affected_feature="Fixpoint guard checker",
         mitigation="check_prover_version",
-        lock_rocq_version=proofenv.ROCQ_VERSION,
+        lock_rocq_version=REVIEWED_ROCQ_VERSION,
     ),
     ProverAdvisory(
         advisory_id="rocq-2026-vm-native",
@@ -520,7 +524,7 @@ ROCQ_CRITICAL_BUG_REGISTER: tuple[ProverAdvisory, ...] = (
         summary="VM conversion and OCaml identifier injection bugs (20260819, 20261027)",
         affected_feature="vm_cast_no_check / native_compute / bytecode-native compiler",
         mitigation="check_kernel_profile",
-        lock_rocq_version=proofenv.ROCQ_VERSION,
+        lock_rocq_version=REVIEWED_ROCQ_VERSION,
     ),
     ProverAdvisory(
         advisory_id="rocq-2026-sort-sprop-relevance",
@@ -528,7 +532,7 @@ ROCQ_CRITICAL_BUG_REGISTER: tuple[ProverAdvisory, ...] = (
         summary="SProp, sort polymorphism, and irrelevant-to-relevant match bugs (20260302-4/7/8, 20260820-4)",
         affected_feature="SProp / sort polymorphism",
         mitigation="check_kernel_profile",
-        lock_rocq_version=proofenv.ROCQ_VERSION,
+        lock_rocq_version=REVIEWED_ROCQ_VERSION,
     ),
     ProverAdvisory(
         advisory_id="rocq-2026-univ-variance-subtyping",
@@ -536,7 +540,7 @@ ROCQ_CRITICAL_BUG_REGISTER: tuple[ProverAdvisory, ...] = (
         summary="Universe polymorphism, variance inference, and let-in subtyping bugs (20260302-2, 20260820-2/5/6, 20261030)",
         affected_feature="Polymorphic / Cumulative / Universe Polymorphism",
         mitigation="check_kernel_profile",
-        lock_rocq_version=proofenv.ROCQ_VERSION,
+        lock_rocq_version=REVIEWED_ROCQ_VERSION,
     ),
     ProverAdvisory(
         advisory_id="rocq-2026-functor-strengthening",
@@ -544,7 +548,7 @@ ROCQ_CRITICAL_BUG_REGISTER: tuple[ProverAdvisory, ...] = (
         summary="Aliased functor strengthening and delta-resolver bugs (20260228, 20260827)",
         affected_feature="Module Type functors",
         mitigation="check_kernel_profile",
-        lock_rocq_version=proofenv.ROCQ_VERSION,
+        lock_rocq_version=REVIEWED_ROCQ_VERSION,
     ),
     ProverAdvisory(
         advisory_id="rocq-2026-primitive-register",
@@ -552,7 +556,7 @@ ROCQ_CRITICAL_BUG_REGISTER: tuple[ProverAdvisory, ...] = (
         summary="Primitive ints/arrays and Register Inline universe bugs (20260310, 20260910, 20261104)",
         affected_feature="Primitive / Register",
         mitigation="check_kernel_profile",
-        lock_rocq_version=proofenv.ROCQ_VERSION,
+        lock_rocq_version=REVIEWED_ROCQ_VERSION,
     ),
     ProverAdvisory(
         advisory_id="rocq-2026-cofix-guard",
@@ -560,7 +564,7 @@ ROCQ_CRITICAL_BUG_REGISTER: tuple[ProverAdvisory, ...] = (
         summary="Nested mutual cofixpoint guard-checker bugs (20260820-7/8)",
         affected_feature="CoFixpoint / CoInductive / cofix",
         mitigation="check_kernel_profile",
-        lock_rocq_version=proofenv.ROCQ_VERSION,
+        lock_rocq_version=REVIEWED_ROCQ_VERSION,
     ),
     ProverAdvisory(
         advisory_id="rocq-2026-checker-bypass",
@@ -568,7 +572,7 @@ ROCQ_CRITICAL_BUG_REGISTER: tuple[ProverAdvisory, ...] = (
         summary="Checker flags or unsafe kernel theory bypassing independent verification",
         affected_feature="rocqchk -admit / -norec / type-in-type / rewrite rules",
         mitigation="audit_rocqchk_context",
-        lock_rocq_version=proofenv.ROCQ_VERSION,
+        lock_rocq_version=REVIEWED_ROCQ_VERSION,
     ),
 )
 
@@ -580,6 +584,8 @@ def verify_critical_bug_register(lock_text: str) -> list[str]:
         tcb = locked_runtime_tcb(lock_text)
     except ValueError as err:
         return [f"tools/opam/rocq.lock: {err}"]
+    if tcb["rocq-core"] != REVIEWED_ROCQ_VERSION:
+        findings.append(f"Rocq {tcb['rocq-core']} needs a new critical-bug review (reviewed {REVIEWED_ROCQ_VERSION})")
     if not ROCQ_CRITICAL_BUG_REGISTER:
         findings.append("ROCQ_CRITICAL_BUG_REGISTER is empty")
     for advisory in ROCQ_CRITICAL_BUG_REGISTER:

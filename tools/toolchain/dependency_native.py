@@ -424,6 +424,29 @@ def _command(root: Path, args: list[str], environment: dict[str, str], *, timeou
     return result.stdout
 
 
+def _rocq_register(root: Path) -> Finding:
+    ledger = Path("tools/toolchain/solver_ledger.py")
+    version = _constant(root, PROOFENV, "ROCQ_VERSION")
+    reviewed = _constant(root, ledger, "REVIEWED_ROCQ_VERSION")
+    revision = _constant(root, ledger, "ROCQ_REGISTER_REVISION")
+    digest = _constant(root, ledger, "ROCQ_REGISTER_SHA256")
+    raw = "https://raw.githubusercontent.com/rocq-prover/rocq"
+    path = "dev/doc/critical-bugs.md"
+    source = f"https://github.com/rocq-prover/rocq/blob/{revision}/{path}"
+    finding = Finding("snapshot", "Rocq kernel advisory register", version, "", "error", source)
+    if version != reviewed or not re.fullmatch(_HASH, revision):
+        return replace(finding, detail=f"Review the register revision and the change from Rocq {reviewed}.")
+    try:
+        if sha256_bytes(get_bytes(f"{raw}/{revision}/{path}")) != digest:
+            return replace(finding, detail="The pinned upstream register differs from its reviewed digest.")
+        latest = sha256_bytes(get_bytes(f"{raw}/master/{path}"))
+    except (OSError, ValueError) as error:
+        return replace(finding, detail=str(error))
+    if latest != digest:
+        return replace(finding, status="manual", detail=f"Upstream register changed to SHA-256 {latest}. Reassess mitigations.")
+    return replace(finding, status="current", detail=f"Reviewed register matches upstream SHA-256 {digest}.")
+
+
 def _ambient_findings(root: Path) -> list[Finding]:
     findings: list[Finding] = []
     tools = (*NATIVE_TOOLS, "cargo", "clang", "git", "node", "rustc", "rustup", "swiftc")
@@ -444,9 +467,7 @@ def _ambient_findings(root: Path) -> list[Finding]:
     findings.extend((
         Finding("host", "GMP and C headers", "system packages", "", "ambient", f"{OPAM}/packages/conf-gmp/",
                 "Select and audit the versions from the installed distribution and its security pocket."),
-        Finding("snapshot", "Rocq kernel advisory register", _constant(root, PROOFENV, "ROCQ_VERSION"), "", "manual",
-                "https://github.com/rocq-prover/rocq/blob/master/dev/doc/critical-bugs.md",
-                "Review applicability to the locked proof features and replay policy alongside OSV advisories."),
+        _rocq_register(root),
         Finding("snapshot", "FreeHold model and Sail simulator", os.environ.get("VOS_MODEL", "external producer checkout"),
                 "", "manual", f"https://github.com/{FREEHOLD}/blob/main/model/README.md",
                 "The producer owns the exact model revision and simulator bytes. Replay the target profile on a refresh."),

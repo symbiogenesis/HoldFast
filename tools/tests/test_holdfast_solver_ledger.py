@@ -312,6 +312,10 @@ def _runtime_tcb_and_bug_register() -> None:
            f"unexpected TCB package set: {tcb!r}")
     ensure(solver_ledger.verify_critical_bug_register(lock_text) == [],
            "critical-bug register reported unexpected findings on tools/opam/rocq.lock")
+    future = lock_text.replace(tcb["rocq-core"], "99.0.0")
+    with patch.object(proofenv, "ROCQ_VERSION", "99.0.0"):
+        findings = solver_ledger.verify_critical_bug_register(future)
+        ensure(any("new critical-bug review" in row for row in findings), "a runtime bump implicitly renewed review")
     with raises(ValueError, msg="lock missing zarith was accepted"):
         solver_ledger.locked_runtime_tcb(lock_text.replace('"zarith.', '"other.'))
     for package in ("rocq-core", "rocq-runtime"):

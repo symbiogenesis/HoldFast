@@ -70,7 +70,11 @@ def _action_npm_locks() -> None:
         "node_modules/dev-only": {"dev": True, "version": "3.0.0"},
     }
     pins = [("@scope/pkg", "1.0.0"), ("@scope/pkg", "2.0.0-rc.1")]
-    with patch.object(dependency_ci, "_definition", return_value="runs:\n  using: 'node24'\n"), \
+    definition = "runs:\n  using: 'node24'\n  main: dist/index.js\n  post: 'dist/save.js'\n"
+    scripts = [b"./node_modules/parent/node_modules/alias/main.js", b"//# sourceMappingURL=save.js.map",
+               b'{"sources":["../node_modules/@scope/pkg/index.js"]}']
+    with patch.object(dependency_ci, "_definition", return_value=definition), \
+            patch.object(dependency_ci, "get_bytes", side_effect=scripts), \
             patch.object(dependency_ci, "get_json", return_value={"lockfileVersion": 3, "packages": packages}) as lock, \
             patch.object(dependency_ci, "osv", return_value={pins[0]: ("GHSA-fixture",), pins[1]: ()}) as advisory:
         rows = dependency_ci._runtime_findings([action], {"bash"})
@@ -80,10 +84,37 @@ def _action_npm_locks() -> None:
            and any(row.status == "ambient" and row.current == "bash" for row in rows)
            and [(row.name, row.current) for row in rows if row.status == "security"] == [pins[0]],
            "the audit missed the runner runtime or associated an advisory with the wrong version")
+    ensure(len([row for row in rows if row.category == "ci/bundle" and row.status == "current"]) == 2,
+           "missing main or post bundle")
+    [finding] = [row for row in rows if row.status == "security"]
+    ensure("post path node_modules/@scope/pkg" in finding.detail and "main path" not in finding.detail,
+           "source map evidence confused an alias with the top-level version")
     packages["node_modules/unsupported"] = {"version": "3.0.0", "resolved": "git+https://example.invalid/repo.git"}
     with patch.object(dependency_ci, "get_json", return_value={"lockfileVersion": 3, "packages": packages}), \
             raises(ValueError):
         dependency_ci._npm_lock(source)
+
+
+def _action_bundle_refusals() -> None:
+    action = dependency_ci.Action("owner/action", "", "a" * 40, "v1.0.0", ".github/workflows/check.yml")
+    pin = ("pkg", "1.0.0")
+    paths = {pin: {"node_modules/pkg"}}
+    definition = "runs:\r\n  using: node24\r\n  main: dist/index.js\r\n  post: dist/index.js\r\n"
+    with patch.object(dependency_ci, "get_bytes", return_value=b"node_modules/other/node_modules/pkg/main.js") as read:
+        markers = dependency_ci._bundle_evidence(action, definition, paths, [])
+        ensure(markers[pin] == "path unresolved" and read.call_count == 1, "nested dependency assigned to root")
+    for bad in ("../x.js", "https://example.invalid/index.js"):
+        with raises(ValueError):
+            dependency_ci._entry_paths(definition.replace("dist/index.js", bad))
+    for body in (b"//# sourceMappingURL=https://example.invalid/file.map", b"//# sourceMappingURL=index.js.map"):
+        with (patch.object(dependency_ci, "_definition", return_value=definition),
+              patch.object(dependency_ci, "_npm_paths", return_value=paths),
+              patch.object(dependency_ci, "get_bytes", return_value=body),
+              patch.object(dependency_ci, "osv", return_value={pin: ("GHSA-fixture",)})):
+            rows = dependency_ci._runtime_findings([action], set())
+            ensure(any(row.status == "error" and row.category == "ci/bundle" for row in rows)
+                   and any(row.status == "security" and "unavailable" in row.detail for row in rows),
+                   "a bad map hid an advisory or silently skipped bundle review")
 
 
 def _action_npm_candidate() -> None:
@@ -303,6 +334,7 @@ def cases() -> list[Case]:
             Case("Python wheel cooldown requires an explicit UTC offset", _wheel_cooldown),
             Case("dependency action tags resolve to their selected commit", _action_references),
             Case("JavaScript actions audit exact production npm lock versions", _action_npm_locks),
+            Case("action evidence distinguishes nested packages and keeps unresolved advisories", _action_bundle_refusals),
             Case("action upgrades reject newly reported production npm advisories", _action_npm_candidate),
             Case("dependency inventory detects new editor package dependencies", _textmate_inventory),
             Case("local package revisions resolve only within their workspace", _workspace_inventory),

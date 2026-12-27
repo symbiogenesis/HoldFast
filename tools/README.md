@@ -1551,8 +1551,14 @@ exits nonzero on a reported advisory or failed check. A version comparison descr
 available upstream. OS-managed dependencies and tools selected by paths are
 reported against the current environment or the producer that owns their pins.
 Review the qualified upgrades with `git diff` before committing them.
-For GitHub Actions, trace advisories in upstream production npm source locks to
-the bundles executed by the workflows when assessing applicability.
+For GitHub Actions, the [CI audit](toolchain/dependency_ci.py) hashes the
+pinned Node entry points and reads their published sibling source maps when
+declared. It joins static package paths to the production lock, preserving
+nested versions and aliases. Each advisory keeps its original verdict even
+if a bundle or map is missing. Review the action inputs and job permissions
+to assess applicability. Static markers alone cannot confirm execution or
+exclude a dependency. In [Pages](../.github/workflows/pages.yml), review the
+write-enabled deployment separately from the read-only build and upload.
 
 Review each changed pin and the active dependency closure before a release.
 Record the reviewed versions, applicable advisories, the disposition of any
