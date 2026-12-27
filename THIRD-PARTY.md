@@ -402,6 +402,15 @@ runtime libraries and generated error catalogs outside the fixtures.
 
 ## Independent editor clients
 
+The optional [LSP 3.17 probe](docs/tooling/lsp-prototype.md#protocol-probe)
+uses a separately supplied [lspdev 0.2.1 release](https://github.com/phillarmonic/lspdev/releases/tag/v0.2.1)
+at revision `f0eef965c18d3e8aaf5aff44971d45bd84bcc7ac`. Its
+[license](https://github.com/phillarmonic/lspdev/blob/f0eef965c18d3e8aaf5aff44971d45bd84bcc7ac/LICENSE)
+is MIT, copyright 2026 Phillarmonic Software. The
+[probe](tools/toolchain/lspdev.py) pins the Windows and Linux ARM64 and x64
+executables from the release archives. HoldFast distributes no binary or
+[Go dependencies](https://github.com/phillarmonic/lspdev/blob/f0eef965c18d3e8aaf5aff44971d45bd84bcc7ac/go.mod).
+
 The [LSP client qualifier](tools/toolchain/lsp_clients.py) pins Neovim 0.11.0
 (Apache-2.0 AND Vim) and Vim with `yegappan/lsp`. It checks exact archive,
 executable, runtime and license identities for the selected platform. The
@@ -471,6 +480,27 @@ compiler and linked libraries stay in the private
 build directory. HoldFast distributes no upstream compiler sources,
 compiled libraries or runtime code.
 [FreeHold compiler terms](https://github.com/symbiogenesis/FreeHold/blob/main/THIRD-PARTY.md#compcert-and-secomp)
+
+## Optional Rocq diagnostics
+
+These tools run in [scratch experiments](docs/tooling/rocq-experiments.md).
+HoldFast distributes no upstream source, plugin, executable or generated
+proof from these experiments. They supply no evidence for release claims.
+
+- [qed-bisect 0.1.0](https://github.com/aizelin/qed-bisect/blob/1acb4a378740f36f0c97df223c861741929e30bb/LICENSE)
+  is Apache-2.0, copyright 2026 The qed-bisect Authors
+  ([NOTICE](https://github.com/aizelin/qed-bisect/blob/1acb4a378740f36f0c97df223c861741929e30bb/NOTICE)).
+  The [timing recipe](docs/tooling/agent-proof-playbook.md#timing-a-proof)
+  checks the script digest before use.
+- [rocq-read-file 0.0.3](https://github.com/theorem-labs/rocq-read-file/blob/4549a0691ae4168e22d39142995400522c04ef54/LICENSE)
+  is MIT, copyright 2026 Theorem.
+- [rocq-mcp-evolve](https://github.com/LLM4Rocq/rocq-mcp-evolve/blob/e21543c32252b3026c69c862c5e49ad11b345df8/LICENSE)
+  is Apache-2.0. Its local build uses `memprof-limits` 0.3.0 under
+  LGPL-3.0 with a linking exception.
+- [Sulfur 0.8](https://github.com/TheoWinterhalter/rocq-sulfur/blob/234fbc56a818bbef4ef5ffb4db63bfbffc56fd1c/LICENSE)
+  is MIT, copyright 2026 The rocq-sulfur authors. It depends on
+  [Equations 1.3.2+9.3](https://github.com/mattam82/Coq-Equations/blob/v1.3.2-9.3/LICENSE)
+  under LGPL-2.1-only.
 
 ## References evaluated for reuse
 

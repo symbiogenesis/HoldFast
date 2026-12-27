@@ -562,6 +562,25 @@ encoding, an early overlay close, reused request IDs, an incorrect declaration
 toggle and incomplete or dirty reply data.
 [Workspace qualifier](../../tools/toolchain/lsp_workspace_clients.py)
 
+## Protocol probe
+
+Extract the [lspdev release](https://github.com/phillarmonic/lspdev/releases/tag/v0.2.1)
+for Windows or Linux (ARM64 or x64). Pass its executable to the pure server
+probe. For example, on Linux run
+
+```console
+python3 tools/run.py holdfast-lsp --check-protocol out/lspdev --output out/protocol.json
+```
+
+The [probe](../../tools/toolchain/lspdev.py) verifies the executable digest
+and stages private copies of the arithmetic and constants examples with the
+`.holdfast` suffix so the client sends the correct language ID. It runs
+lspdev's Neovim profile against the stdio server with LSP 3.17 and UTF-16.
+Violations, suppressed findings and failed or skipped capabilities fail the
+probe even if the tool exits successfully. Coverage is limited to the rules
+and messages exercised. The [editor runs](#acceptance-and-remaining-qualification)
+check real client behavior separately.
+
 ## Acceptance and remaining qualification
 
 Run `python tools/run.py holdfast-lsp --qualify-clients` to check the advertised

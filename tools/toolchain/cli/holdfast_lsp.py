@@ -19,6 +19,7 @@ from toolchain import (
     lsp_verification_clients,
     lsp_workspace,
     lsp_workspace_clients,
+    lspdev,
 )
 from toolchain.atomic import atomic_path
 from toolchain.lsp import serve
@@ -48,6 +49,8 @@ def main(argv: list[str] | None = None) -> int:
         help="Write a JSON bidirectional wire transcript on session termination",
     )
     qualifiers = parser.add_mutually_exclusive_group()
+    qualifiers.add_argument("--check-protocol", type=Path, metavar="LSPDEV",
+                            help="Probe the pure server with the pinned lspdev executable")
     qualifiers.add_argument("--clause-diagnostics", action="store_true",
                             help="Publish mathematical clause failures on unsaved standalone source")
     parser.add_argument("--smt", action="store_true", help="Use Z3 for linear clause counterexamples")
@@ -115,6 +118,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--package-diagnostics requires --package-definition WORKSPACE LOCK")
     if args.smt and not args.clause_diagnostics:
         parser.error("--smt requires --clause-diagnostics")
+    if args.check_protocol is not None:
+        args.qualification = partial(lspdev.check, args.check_protocol)
     if args.qualification is not None:
         if args.transcript is not None:
             parser.error("--transcript cannot be combined with client qualification")
