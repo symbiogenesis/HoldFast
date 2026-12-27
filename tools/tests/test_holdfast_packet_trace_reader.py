@@ -26,7 +26,8 @@ def _observations() -> None:
             if args == ["--version"]:
                 stdout = f"Perfetto {trace_viewer.RELEASE}-{trace_viewer.REVISION[:9]} ({trace_viewer.REVISION})"
             else:
-                rows = next(rows for sql, rows in reader.QUERIES.values() if sql == args[2])
+                ensure(args[:3] == ["query", "--format", "csv"], "expected a CSV query")
+                rows = next(rows for sql, rows in reader.QUERIES.values() if sql == args[4])
                 csv_output = StringIO()
                 csv.writer(csv_output).writerows(rows)
                 stdout = csv_output.getvalue()

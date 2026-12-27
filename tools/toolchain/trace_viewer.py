@@ -14,12 +14,12 @@ from toolchain import compiler_trace as trace
 from toolchain.hashing import DigestLimitError, digest_stream, file_sha256
 from toolchain.jsonutil import json_digest
 
-RELEASE = "v59.1"
-REVISION = "1e9c61e9844affd7dccd3d42d9ea9f3a3d10cf6d"
+RELEASE = "v60.0"
+REVISION = "94182a3dcb832f85f16f14f5788e9e93e4b5425e"
 PINS = {
-    "windows-amd64": "3acc5aca1c764541033a82ba3bb0a47524b5c3c0aa194eea8d9a7b0cdb346bdc",
-    "linux-amd64": "2434129a3af4dc9e2034a476f7b76447b490975213e301769310d3bd0d5d6458",
-    "linux-arm64": "a08e4836171c87be3ba5834eef3489aa8803476d35f292ed7feaccae252747d0",
+    "windows-amd64": "3227674c9abb7338a6e2480dc887b09bb0d9dc8fd7a4ec840c8684e747327f4e",
+    "linux-amd64": "57f1f64decc7be0b8251d9ad15e2917efbb737c0ca7b320ad3211a419f3f20cf",
+    "linux-arm64": "eb0f338765532d24d7509f2551d5c7cb315f11e67bae3906cd4c9e87aa98f9cc",
 }
 MAX_READER_BYTES = 20_000_000
 MAX_OUTPUT_BYTES = 65_536
@@ -210,7 +210,7 @@ def read_queries(executable: Path, document: Object, queries: Queries) -> Object
         trace_path = Path(temporary) / "fixture.json"
         trace_path.write_text(json.dumps(document), encoding="utf-8")
         for name, (sql, _) in queries.items():
-            transcript = _run(executable, ["query", str(trace_path), sql])
+            transcript = _run(executable, ["query", "--format", "csv", str(trace_path), sql])
             query_results[name] = {"sql": sql, "transcript": transcript, "rows": _parse_csv_rows(transcript)}
     check_queries(query_results, queries)
     return query_results
@@ -228,7 +228,8 @@ def check_queries(queries: object, expected: Queries) -> None:
 
 
 def check_version(version: object) -> None:
-    banner = cast("str", _validate_transcript(version)["stdout"]).partition("\n")[0]
+    stdout = cast("str", _validate_transcript(version)["stdout"])
+    banner = stdout.replace("\r\n", "\n").partition("\n")[0]
     prefix = f"Perfetto {RELEASE}-"
     suffix = f" ({REVISION})"
     short_revision = banner.removeprefix(prefix).removesuffix(suffix)

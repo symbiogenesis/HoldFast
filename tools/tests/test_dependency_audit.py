@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Dependency audits retain exact coverage and publish only validated upgrades."""
 
+import shutil
 import tempfile
 from contextlib import nullcontext
 from datetime import UTC, datetime
@@ -95,6 +96,50 @@ def _action_npm_candidate() -> None:
         verdict = dependency_ci._new_action(Path.cwd(), action, "v1.0.1", "b" * 40, definition)
         update.assert_not_called()
     ensure("GHSA-fixture" in verdict, "the action candidate introduced an unchecked advisory")
+
+
+def _workspace_inventory() -> None:
+    with tempfile.TemporaryDirectory(prefix="holdfast-package-inventory-") as temp:
+        root = Path(temp)
+        paths: list[str] = []
+
+        def package(workspace: str, name: str, dependencies: str = "") -> None:
+            manifest = root / workspace / name / "v1/holdfast-package.toml"
+            manifest.parent.mkdir(parents=True)
+            manifest.write_text(f'name = "{name}"\nrevision = "v1"\n[dependencies]\n{dependencies}', encoding="utf-8")
+            paths.append(manifest.relative_to(root).as_posix())
+
+        package("math", "dispatch")
+        package("mutation", "dispatch")
+        package("math", "schedule", 'dispatch = "v1"')
+        package("other", "schedule", 'dispatch = "v1"')
+        package("examples/interface-packages", "review", 'freehold = "v1"')
+        package("other", "review", 'freehold = "v1"')
+        rows = dependencies._workspace_packages(root, paths)
+        ensure([row.status for row in rows] == ["current", "error", "manual", "error"],
+               "a sibling workspace or unrelated external export satisfied a missing pin")
+        (root / paths[0]).write_text('name = "dispatch"\nrevision = "v2"\n', encoding="utf-8")
+        with raises(ValueError):
+            dependencies._workspace_packages(root, paths)
+
+
+def _cargo_inventory() -> None:
+    with tempfile.TemporaryDirectory(prefix="holdfast-cargo-inventory-") as temp:
+        root = Path(temp)
+        files = dependencies._PACKET_FILES
+        for name in files:
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(Path(__file__).resolve().parents[2] / name, root / name)
+        with patch.object(dependencies, "_git", return_value=b"\0".join(name.encode() for name in files)):
+            ensure(dependencies._inventory(root, False)[0].status == "current", "local packet closure was rejected")
+            for name, extra in (("Cargo.lock", '[[package]]\nname = "external"\nversion = "1"'),
+                                ("validator/Cargo.toml", '[build-dependencies]\nexternal = "1"'),
+                                ("client/Cargo.toml", 'external = "1"')):
+                path = root / dependencies._PACKET_CARGO / name
+                original = path.read_bytes()
+                path.write_bytes(original + b"\n" + extra.encode())
+                ensure(dependencies._inventory(root, False)[0].status == "error", f"unowned input in {name}")
+                path.write_bytes(original)
 
 
 def _textmate_inventory() -> None:
@@ -233,6 +278,8 @@ def cases() -> list[Case]:
             Case("JavaScript actions audit exact production npm lock versions", _action_npm_locks),
             Case("action upgrades reject newly reported production npm advisories", _action_npm_candidate),
             Case("dependency inventory detects new editor package dependencies", _textmate_inventory),
+            Case("local package revisions resolve only within their workspace", _workspace_inventory),
+            Case("packet Cargo manifests and lock require an all-local closure", _cargo_inventory),
             Case("public GitHub references preserve annotated tag commits", _github_public_refs),
             Case("dependency upgrades keep independent validated changes", _upgrade_transaction),
             Case("candidate validation uses isolated switches for staged opam locks", _native_candidate_uses_replayed_switches),

@@ -39,6 +39,24 @@ transitive resolution live in the [Python lock](tools/uv.lock).
 [jsonschema license](https://github.com/python-jsonschema/jsonschema/blob/v4.26.0/COPYING)
 · [referencing license](https://github.com/python-jsonschema/referencing/blob/v0.37.0/COPYING)
 
+## Model and compiler inspection
+
+The [locked Python tools](tools/pyproject.toml) use the following packages
+locally. HoldFast distributes its adapters and lock metadata. No upstream
+source, wheel or native extension is bundled with the compiler or website.
+
+- [`musil` 0.36.22](https://pypi.org/project/musil/0.36.22/) checks finite
+  progress queries. Its wheel includes the MIT license, copyright 2026
+  Jorge Cardona.
+- [`pyelftools` 0.33](https://github.com/eliben/pyelftools/blob/v0.33/LICENSE)
+  reads ELF and DWARF under the Unlicense. The bundled
+  [Construct](https://github.com/eliben/pyelftools/blob/v0.33/elftools/construct/LICENSE)
+  code is MIT, copyright 2009 Tomer Filiba and 2010–2011 Corbin Simpson.
+- The [`tree-sitter` 0.27.0](https://pypi.org/project/tree-sitter/0.27.0/)
+  Python binding and [`tree-sitter-c` 0.24.2](https://pypi.org/project/tree-sitter-c/0.24.2/)
+  grammar inspect emitted C. Their wheels include MIT notices for Max
+  Brunsfeld and GitHub (2019) and Max Brunsfeld (2014), respectively.
+
 ## Rocq4All
 
 The optional [kernel comparison](docs/extensions/proof-automation-kernel-diversity.md#rocq4all-trial)
@@ -170,15 +188,15 @@ external headers, TypeScript execution, HTTP and built-in SQLite 3.54.1.
 The add-on and headers stay in local test builds. The repository distributes
 only the original binding and trial sources. These tools check the shared
 [executable pin](tools/toolchain/node_runtime.py).
-Supply Node.js 22.23.5 from the [official Linux ARM64 release archive](https://nodejs.org/dist/v22.23.5/node-v22.23.5-linux-arm64.tar.xz).
-The [release checksums](https://nodejs.org/dist/v22.23.5/SHASUMS256.txt) give archive
-SHA-256 `2babb9eb5264860d540849f4b064a6fbdebcdc323657d9d382ce23d313fd5e09`.
-Its `bin/node` has SHA-256 `bb71f797d1b3d156d012c59b152c413cf7d4940156cafcde28f1731201ceaf1c`.
+Supply Node.js 22.24.0 from the [official Linux ARM64 release archive](https://nodejs.org/dist/v22.24.0/node-v22.24.0-linux-arm64.tar.xz).
+The [release checksums](https://nodejs.org/dist/v22.24.0/SHASUMS256.txt) give archive
+SHA-256 `2c80687029b236cb3db838be270e061391b6cee0bf32ac9aa303a3f15c405152`.
+Its `bin/node` has SHA-256 `1c6d564647e74cc38562d7d7b163a7bd81261a67a2adbe2b535129f0b560a7a4`.
 Pass that executable to the source-map and syntax qualifiers and put its `bin`
 directory on PATH for the web exporter. Node.js stays external and is MIT with
 separate notices for bundled dependencies.
-[SourceMap API](https://nodejs.org/download/release/v22.23.5/docs/api/module.html#class-modulesourcemap)
-· [Release license and notices](https://github.com/nodejs/node/blob/v22.23.5/LICENSE)
+[SourceMap API](https://nodejs.org/download/release/v22.24.0/docs/api/module.html#class-modulesourcemap)
+· [Release license and notices](https://github.com/nodejs/node/blob/v22.24.0/LICENSE)
 
 ## CI environment setup and audits
 
@@ -242,9 +260,9 @@ Use of the mark follows
 ## Independent trace importer
 
 The optional [pure trace qualification](docs/tooling/pure-prototype.md#bounded-compiler-traces)
-uses an externally provisioned Perfetto `v59.1` `trace_processor_shell`, revision
-`1e9c61e9844affd7dccd3d42d9ea9f3a3d10cf6d`. Its revision's
-[LICENSE](https://github.com/google/perfetto/blob/v59.1/LICENSE)
+uses an externally provisioned Perfetto `v60.0` `trace_processor_shell`, revision
+`94182a3dcb832f85f16f14f5788e9e93e4b5425e`. Its revision's
+[LICENSE](https://github.com/google/perfetto/blob/v60.0/LICENSE)
 has SHA-256
 `9b569417be9f195f8ffa709a23836c4e0f880b2752b09653baa8a98d3b02db3a` and specifies
 Apache-2.0 for the principal work, copyright 2017 The Android Open Source
@@ -260,9 +278,9 @@ before and after qualification and checking their reported source revision:
 
 | Target | Official executable | SHA-256 |
 | --- | --- | --- |
-| Windows AMD64 | [trace_processor_shell.exe](https://commondatastorage.googleapis.com/perfetto-luci-artifacts/v59.1/windows-amd64/trace_processor_shell.exe) | `3acc5aca1c764541033a82ba3bb0a47524b5c3c0aa194eea8d9a7b0cdb346bdc` |
-| Linux AMD64 | [trace_processor_shell](https://commondatastorage.googleapis.com/perfetto-luci-artifacts/v59.1/linux-amd64/trace_processor_shell) | `2434129a3af4dc9e2034a476f7b76447b490975213e301769310d3bd0d5d6458` |
-| Linux ARM64 | [trace_processor_shell](https://commondatastorage.googleapis.com/perfetto-luci-artifacts/v59.1/linux-arm64/trace_processor_shell) | `a08e4836171c87be3ba5834eef3489aa8803476d35f292ed7feaccae252747d0` |
+| Windows AMD64 | [trace_processor_shell.exe](https://commondatastorage.googleapis.com/perfetto-luci-artifacts/v60.0/windows-amd64/trace_processor_shell.exe) | `3227674c9abb7338a6e2480dc887b09bb0d9dc8fd7a4ec840c8684e747327f4e` |
+| Linux AMD64 | [trace_processor_shell](https://commondatastorage.googleapis.com/perfetto-luci-artifacts/v60.0/linux-amd64/trace_processor_shell) | `57f1f64decc7be0b8251d9ad15e2917efbb737c0ca7b320ad3211a419f3f20cf` |
+| Linux ARM64 | [trace_processor_shell](https://commondatastorage.googleapis.com/perfetto-luci-artifacts/v60.0/linux-arm64/trace_processor_shell) | `eb0f338765532d24d7509f2551d5c7cb315f11e67bae3906cd4c9e87aa98f9cc` |
 
 The command requires the reader path explicitly and performs no downloads or
 dependency installation. The executable remains in an ignored external-tool
