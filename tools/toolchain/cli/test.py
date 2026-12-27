@@ -66,6 +66,7 @@ class ModuleReport(Reporter):
         self.failure_messages: list[str] = []
         self.failed_cases: set[str] = set()
         self.captured_lines: list[str] = []
+        self.notes: list[str] = []
         self.provenance: test_cache.ModuleProvenance | None = None
 
 
@@ -260,11 +261,13 @@ def _run_cases(name: str, cases: list[Case] | str, slow: bool,
             continue
         reporter.cases += 1
         try:
-            case.fn()
+            note = case.fn()
         except (Exception, SystemExit) as err:  # an unexpected exit is a failed case
             reporter.failed_cases.add(case.name)
             failures.append(f"{case.name}: {err}")
         else:
+            if note is not None:
+                reporter.notes.append(note)
             if case.final_check is not None:
                 final_checks.setdefault(case.final_check, []).append(case.name)
     for check, names in final_checks.items():
@@ -385,6 +388,7 @@ def _merge_reports(name: str, parts: list[ModuleReport]) -> ModuleReport:
     provs: list[test_cache.ModuleProvenance] = []
     for part in parts:
         merged.failed_cases.update(part.failed_cases)
+        merged.notes.extend(part.notes)
         merged.cases += part.cases
         merged.skipped_slow += part.skipped_slow
         merged.skipped_lane += part.skipped_lane
@@ -638,6 +642,8 @@ def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
                     part.provenance,
                 )
             reporter.lines.extend(part.lines)
+            for note in dict.fromkeys(part.notes):
+                reporter.line(f"       {note}")
             reporter.findings += part.findings
             executed += part.cases
             skipped_slow += part.skipped_slow

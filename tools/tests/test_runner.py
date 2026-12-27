@@ -142,7 +142,12 @@ def _lpt_and_fanout_merging() -> None:
 
     def fake_cases(name: str, *_args: object) -> list[Case]:
         loaded.append(name)
-        return [Case(f"{name}-{idx}", lambda idx=idx, name=name: calls.append((name, idx))) for idx in range(4)]
+
+        def record_call(idx: int) -> str:
+            calls.append((name, idx))
+            return f"used a runtime for {name}"
+
+        return [Case(f"{name}-{idx}", lambda idx=idx: record_call(idx)) for idx in range(4)]
 
     with tempfile.TemporaryDirectory(prefix="holdfast-runner-fanout-") as directory:
         fixtures = Path(directory)
@@ -157,6 +162,9 @@ def _lpt_and_fanout_merging() -> None:
             pool.return_value.__enter__.return_value.map.side_effect = map
             report = runner.run(jobs=4, record=record)
         ensure(report.findings == 0, f"fan-out runner reported unexpected findings: {report.lines}")
+        for module in ("test_alpha_light", "test_heavy_indep"):
+            ensure(report.lines.count(f"       used a runtime for {module}") == 1,
+                   "the runtime observation must survive both plain and split modules exactly once")
         ensure(loaded == ["test_heavy_indep", "test_heavy_indep", "test_alpha_light"],
                f"LPT did not schedule both heavy slices first: {loaded}")
         ensure(sorted(calls) == [("test_alpha_light", idx) for idx in range(4)]
