@@ -15,7 +15,7 @@ from typing import cast
 from unittest.mock import patch
 
 from tests.harness import Case, ensure
-from toolchain import lsp_clients
+from toolchain import lsp_clients, lspdev
 from toolchain.cli import holdfast_lsp
 from toolchain.lsp import serve
 from toolchain.protocol_json import encode_message
@@ -887,9 +887,28 @@ def _recovery_completion_wire_controls() -> None:
     _refuses(lambda: verify(transcript, {}), "recovery observation detached from wire result")
 
 
+def _protocol_probe() -> None:
+    probes = [{"method": f"textDocument/{method}", "sent": 2, "status": "exercised"}
+              for method in ("didOpen", "hover", "semanticTokens/full/delta")]
+    cell = {"spec": "3.17", "clientProfile": "neovim", "positionEncoding": "utf-16",
+            "files": ["constants.holdfast", "arithmetic.holdfast"], "capabilities": probes,
+            "report": {"suppressed": 0, "violations": []}}
+    result = {"cells": [cell]}
+    payload = {"command": "check", "ok": True, "result": result}
+    ensure(lspdev._checked_result(payload) == result, "protocol probe dropped the clean report")
+    for changed in ([], probes[:2], [*probes, {**probes[0], "failed": 2}]):
+        cell["capabilities"] = changed
+        _refuses(lambda: lspdev._checked_result(payload), "incomplete probe with successful exit status")
+    with tempfile.TemporaryDirectory() as temp:
+        binary = Path(temp) / "lspdev"
+        binary.write_bytes(b"wrong release")
+        _refuses(lambda: lspdev.check(binary), "unverified protocol probe")
+
+
 def cases() -> list[Case]:
     return [
         Case("archive-and-license-authentication", _archive_and_license_authentication),
+        Case("protocol probe rejects unverified tools and failed capabilities", _protocol_probe),
         Case("wire-transcript-recording-and-cli", _wire_transcript_recording_and_cli),
         Case("scenario-oracle-and-observation-controls", _scenario_oracle_and_observation_controls),
         Case("wire-transcript-replay-and-controls", _wire_transcript_replay_and_controls),

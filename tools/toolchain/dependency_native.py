@@ -343,6 +343,7 @@ def _external_findings(root: Path) -> list[Finding]:
         ("SCIP reader", _pin(notice, r"from the \[v([.\d]+) release\]"), "scip-code/scip"),
         ("LLVM readers", _pin(notice, r"`clang-scan-deps` from LLVM ([.\d]+)"), "llvm/llvm-project"),
         ("Neovim", _constant(root, "tools/toolchain/lsp_clients.py", "NEOVIM_VERSION"), "neovim/neovim"),
+        ("lspdev", _constant(root, "tools/toolchain/lspdev.py", "VERSION"), "phillarmonic/lspdev"),
         ("Windows Vim", _constant(root, "tools/toolchain/lsp_clients.py", "VIM_VERSION"), "vim/vim-win32-installer"),
         ("nvim-dap", _pin(notice, r"with nvim-dap ([.\d]+)"), "mfussenegger/nvim-dap"),
     )
