@@ -54,10 +54,11 @@ def _profiles() -> None:
 
 def _prerequisites() -> None:
     switches = set(proofenv.SWITCH_TOOLS)
-    tools = {"opam", "make", "cc", "readelf", "node"}
+    tools = {"opam", "make", "cc", "readelf"}
     for missing in (switches, tools, {proofenv.MENHIR_SWITCH, "cc", "profile", "Stdlib"}, set()):
         output = StringIO()
         with (
+            patch.dict(validate.os.environ, {"HOLDFAST_PLAYGROUND_RUNTIME": "auto"}),
             patch.object(proofenv, "switch_bin",
                          side_effect=lambda switch, missing=missing: None if switch in missing else Path(switch)),
             patch.object(proofenv.Path, "is_file", return_value="Stdlib" not in missing),
@@ -69,6 +70,39 @@ def _prerequisites() -> None:
         ensure(code == bool(missing), "full prerequisite admitted missing tools or inputs")
         for subject in missing:
             ensure(subject in output.getvalue(), f"prerequisite failure hid {subject}")
+
+
+def _playground_prerequisites() -> None:
+    for mode, node, browser, failure in (
+        ("auto", True, False, ""),
+        ("auto", False, True, ""),
+        ("auto", False, False, "Node.js (node) or Chromium"),
+        ("node", False, True, "Node.js"),
+        ("browser", True, False, "Chromium"),
+        ("both", True, False, "Chromium"),
+        ("both", False, True, "Node.js"),
+        ("both", True, True, ""),
+        ("unknown", True, True, "HOLDFAST_PLAYGROUND_RUNTIME"),
+    ):
+        output = StringIO()
+        with (
+            patch.dict(validate.os.environ, {"HOLDFAST_PLAYGROUND_RUNTIME": mode}),
+            patch.object(proofenv, "toolchain_findings", return_value=[]),
+            patch.object(env, "target_findings", return_value=[]),
+            patch.object(validate.shutil, "which", return_value="node" if node else None),
+            patch.object(validate.playground_browser, "installed_browser", return_value=Path("chrome") if browser else None),
+            redirect_stdout(output),
+        ):
+            code = validate.require_toolchains()
+        ensure(code == int(bool(failure)) and failure in output.getvalue(),
+               f"incorrect Playground preflight for {mode}, node={node}, browser={browser}: {output.getvalue()}")
+
+
+def _guest_preflight_imports() -> None:
+    probe = ("import sys; sys.path.insert(0, 'tools'); "
+             "from tests.test_validate import _playground_prerequisites; _playground_prerequisites()")
+    subprocess.run([sys.executable, "-I", "-S", "-B", "-c", probe], check=True, timeout=30,
+                   cwd=Path(__file__).resolve().parents[2], stdin=subprocess.DEVNULL)
 
 
 def _step_execution() -> None:
@@ -149,6 +183,7 @@ def _cli_selection_and_errors() -> None:
 def cases() -> list[Case]:
     return [Case("validation-profiles-preserve-required-platform-coverage", _profiles),
             Case("full-validation-requires-native-tools-and-simulator-inputs", _prerequisites),
+            Case("guest-playground-preflight-needs-only-standard-library", _guest_preflight_imports),
             Case("validation-executes-required-steps-and-retains-logs", _step_execution),
             Case("validation-fails-fast-on-exit-timeout-and-launch-failure", _fail_fast),
             Case("validation-failure-tail-is-bounded", _bounded_log_tail),
