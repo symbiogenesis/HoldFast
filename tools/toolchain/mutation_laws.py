@@ -244,6 +244,12 @@ def capture_profile(node: ResourceNode) -> dict[str, bool]:
     }
 
 
+def retained_frames(resources: tuple[ResourceNode, ...]) -> dict[str, ResourceNode]:
+    """Place the same captured resources in a task frame and its saved continuation."""
+    frame = ResourceNode("frame", children=resources)
+    return {"task_frame": frame, "continuation": ResourceNode("continuation", children=(frame,))}
+
+
 @dataclass
 class _LocalCellState:
     name: str
@@ -597,6 +603,8 @@ class MutationCellChecker:
         children: dict[str, _ChildState] = {}
         move_tokens: dict[str, tuple[str, CellRecordData, int]] = {}
         guard_owners: dict[str, tuple[str, Literal["read", "write"], int]] = {}
+        environments: dict[str, ResourceNode] = {}
+        guarded_profiles: list[dict[str, object]] = []
         pending_verdicts: set[str] = set()
         historical_loads: dict[str, int] = {}
         snap_checks: list[tuple[_SnapshotState, _PacketState, int]] = []
@@ -911,6 +919,37 @@ class MutationCellChecker:
                     guard_owners[gname] = (cname, "write", gid)
                 bc.record_step(op, gid)
 
+            elif op == "check_guarded_capture":
+                gname = str(args.get("guard", ""))
+                if (not guard_owners or gname != next(reversed(guard_owners)) or gname in environments
+                        or set(guard_owners) != {*environments, gname}):
+                    fail("borrow-capture-guard", "expected the newly acquired guard and every enclosing callback",
+                         "MUT-BORROW retained guard stack")
+                    continue
+                try:
+                    environment = _parse_resource(args.get("resource"))
+                except (TypeError, ValueError) as error:
+                    fail("share-invalid-resource", str(error), "MUT-SHARE complete resource shape")
+                    continue
+                if environment.kind != "closure":
+                    fail("share-invalid-resource", "expected a callback closure", "MUT-SHARE complete resource shape")
+                    continue
+                environments[gname] = environment
+                # Derive the loan and debt identities from the live protocol,
+                # separately from the closure's environment before invocation.
+                retained: list[ResourceNode] = []
+                active: list[dict[str, object]] = []
+                for guard, (parent, mode, gid) in guard_owners.items():
+                    cid = borrow_cells[parent].cell_id
+                    retained.extend((environments[guard],
+                                     ResourceNode("guard", cell_id=cid, guard_id=gid, is_write=mode == "write")))
+                    if mode == "write":
+                        retained.append(ResourceNode("open_debt", cell_id=cid, scope=gid))
+                    active.append({"guard": guard, "cell_id": cid, "guard_id": gid, "mode": mode})
+                frames = retained_frames(tuple(retained))
+                resource_checks.extend(("capture", frame) for frame in frames.values())
+                guarded_profiles.append({"active": active, **{k: capture_profile(v) for k, v in frames.items()}})
+
             elif op in ("observe_field", "write_field"):
                 cname = str(args.get("cell", "bcell0"))
                 bc = borrow_cells.get(cname)
@@ -969,6 +1008,7 @@ class MutationCellChecker:
                     continue
                 bc.readers.remove(gid)
                 del guard_owners[gname]
+                environments.pop(gname, None)
                 if not bc.readers:
                     bc.state = "Idle"
                 bc.record_step("release_read", gid)
@@ -1028,6 +1068,7 @@ class MutationCellChecker:
                 bc.writer = None
                 bc.state = "Idle"
                 del guard_owners[gname]
+                environments.pop(gname, None)
                 bc.record_step(release, gid)
 
             elif op == "consume_verdict":
@@ -1524,6 +1565,7 @@ class MutationCellChecker:
                 "ops_count": len(verified_ops),
                 "local_cells": sorted(local_cells),
                 "borrow_cells": sorted(borrow_cells),
+                "guarded_profiles": guarded_profiles,
                 "count_cells": {k: v.committed for k, v in count_cells.items()},
                 "checked_exits": checked_exits,
             },

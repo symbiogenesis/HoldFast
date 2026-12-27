@@ -334,7 +334,13 @@ def _sealed_guard_controls() -> None:
     conflict = MutationStep("try_write", {"expect": "conflict", "verdict": "v"})
     consume = MutationStep("consume_verdict", {"verdict": "v"})
     release = MutationStep("release_read", {"guard": "r"})
+    frame = MutationStep("check_guarded_capture", {"guard": "r", "resource": ResourceNode("closure")})
     controls = (
+        ("borrow-capture-guard", (release, frame)),
+        ("borrow-capture-guard", (frame, frame)),
+        ("borrow-capture-guard", (second, frame)),
+        ("borrow-capture-guard", (second, MutationStep("check_guarded_capture", {**frame.args, "guard": "s"}))),
+        ("share-invalid-resource", (MutationStep("check_guarded_capture", {"guard": "r", "resource": ResourceNode("scalar")}),)),
         ("borrow-duplicate-guard", (first, release, MutationStep("check_exit"))),
         ("borrow-duplicate-cell", (init,)),
         ("borrow-duplicate-cell", (MutationStep("init_borrow_cell", {"cell": "other", "cell_id": 1}),)),
