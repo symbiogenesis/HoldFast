@@ -36,9 +36,19 @@ def _service_case() -> None:
         and report["theorems"] == [
             "scan_execution", "scan_membership", "scan_wrapped", "service_round_trip", "service_refusals",
             "generation_execution", "generation_exits", "service_counter_wrap",
+            "can_take", "can_submit", "submission_law", "retrieval_law", "submit_refused", "take_refused",
+            "transfer", "take_success", "submit_success", "submit_queue", "take_queue",
         ], f"incomplete replay report: {report}",
     )
-    for control in ("mode", "stale", "wide", "slice", "skip first", "signal", "wrong id"):
+    # These boundary changes preserve the earlier concrete service cases.
+    consumers = {
+        "operation limit": "native_service_guards.v",
+        "maximum payload": "native_service_guards.v",
+        "short loop": "native_service_copy.v",
+        "early producer wrap": "native_service_execution.v",
+        "early consumer wrap": "native_service_execution.v",
+    }
+    for control in ("mode", "stale", "wide", "slice", "skip first", "signal", "wrong id", *consumers):
         changed = copy.deepcopy(ir)
         frames = {fn["name"]: fn["frame"]["body"]["stmts"] for fn in changed["functions"]}
         scan = frames["HasLiveRequestId"][3]
@@ -56,18 +66,29 @@ def _service_case() -> None:
             scan["start"]["literal"] = "1"
         elif control == "signal":
             frames["Submit"][-2]["value"]["literal"] = "1"
-        else:
+        elif control == "wrong id":
             frames["Take"][-2]["value"]["name"] = "readers"
+        elif control == "operation limit":
+            frames["CanSubmit"][1]["cond"]["operator"] = ">"
+        elif control == "maximum payload":
+            frames["CanTake"][-2]["cond"]["left"]["operator"] = ">="
+        elif control == "early producer wrap":
+            frames["Submit"][-3]["value"]["right"]["literal"] = "0x7F"
+        elif control == "early consumer wrap":
+            frames["Take"][-4]["value"]["right"]["literal"] = "0x7F"
         if control in ("mode", "stale", "wide", "slice"):
             with raises(ValueError) as refusal:
                 service.project(changed)
             ensure("Stage 0 service projection" in str(refusal.exception), f"wrong refusal for {control}")
             continue
         mutant = service.project(changed)
+        if control == "short loop":
+            mutant = mutant.replace(b"IRLoop 4096", b"IRLoop 4095")
         ensure(mutant != projected, f"service projection dropped {control}")
         with raises(RuntimeError, msg=f"proof accepted {control}") as refused:
             service.verify_projection(ROOT, mutant)
-        ensure("native_service.v" in str(refused.exception), f"missed consumer proof for {control}: {refused.exception}")
+        expected = consumers.get(control, "native_service.v")
+        ensure(expected in str(refused.exception), f"missed consumer proof for {control}: {refused.exception}")
 
 
 def cases() -> list[Case]:
