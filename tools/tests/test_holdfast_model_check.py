@@ -359,6 +359,112 @@ def _event_recording() -> None:
             ensure(result["status"] == "incomplete", f"budget failure issued a verdict: {result}")
 
 
+def _progress_fairness() -> None:
+    from musil import LivenessResult, Step
+
+    source, tree = _machine(
+        _boolean(True), (("ready", "bool", _boolean(True)), ("done", "bool", _boolean(False))),
+        (("Toggle", None, (("ready", _binary("==", _variable("ready"), _boolean(False))),)),
+         ("Finish", _variable("ready"), (("done", _boolean(True)),))),
+    )
+    weak = model_check.Progress("ready=true", "done=true", weak_fair=("Finish",))
+    outcome = model_check.check(source, tree, "Demo", progress=weak)
+    failure = cast("dict[str, Json]", outcome["counterexample"])
+    ensure(outcome["status"] == "counterexample" and failure["cycle_start"] == failure["trigger_index"] == 0
+           and failure["fairness"] == {"Finish": {"enabled_steps": 1, "taken_steps": 0}},
+           f"weak fairness forced a transition enabled only intermittently: {outcome}")
+    strong = model_check.Progress("ready=true", "done=true", strong_fair=("Finish",))
+    result = model_check.check(source, tree, "Demo", progress=strong)
+    ensure(result["status"] == "progress-checked" and result["states"] == 4,
+           f"strong fairness missed an intermittent action: {result}")
+    unfair = LivenessResult(ok=False, states_explored=4, kind="fair-cycle", stem=(Step("<init>", 1),),
+                            cycle=(Step("Toggle", 0), Step("Toggle", 1)))
+    with patch("musil.liveness.check_liveness_of", return_value=unfair), raises(
+            RuntimeError, msg="accepted an unfair cycle as a progress counterexample"):
+        model_check.check(source, tree, "Demo", progress=strong)
+    truncated = LivenessResult[int](ok=True, states_explored=4, truncated=True)
+    with patch("musil.liveness.check_liveness_of", return_value=truncated):
+        result = model_check.check(source, tree, "Demo", progress=strong)
+    ensure(result["status"] == "incomplete", f"truncated analysis gave a progress verdict: {result}")
+    with patch.object(model_check, "replay", return_value={"status": "mismatch"}), raises(
+            RuntimeError, msg="reported an unconfirmed progress failure"):
+        model_check.check(source, tree, "Demo", progress=weak)
+    for bound, reason in (("MAX_TRACE_BYTES", "trace-limit"), ("MAX_PROGRESS_EDGES", "progress-edge-limit")):
+        with patch.object(model_check, bound, 1):
+            capped = model_check.check(source, tree, "Demo", progress=weak)
+        ensure(capped["status"] == "incomplete" and capped["reason"] == reason,
+               f"progress verdict survived {bound}: {capped}")
+
+
+def _progress_traps() -> None:
+    source, tree = _machine(
+        _boolean(True), (("x", "u8", _natural(0)),),
+        (("Stop", _binary("==", _variable("x"), _natural(0)), (("x", _natural(1)),)),),
+    )
+    query = model_check.Progress("x=0", "x=2", weak_fair=("Stop",))
+    result = model_check.check(source, tree, "Demo", progress=query)
+    ensure(result["status"] == "counterexample" and result["counterexample"] == {
+        "trigger_index": 0, "cycle_start": None, "fairness": {},
+        "trace": [{"action": None, "state": {"x": 0}}, {"action": "Stop", "state": {"x": 1}}],
+    }, f"missing maximal finite counterexample: {result}")
+    for trigger, goal, expected in (("x=2", "x=0", "unreachable-trigger"), ("x=1", "x=1", "progress-checked")):
+        result = model_check.check(source, tree, "Demo", progress=model_check.Progress(trigger, goal))
+        ensure(result["status"] == expected, f"vacuous or immediate response misclassified: {result}")
+
+    source, tree = _swap(_boolean(True))
+    query = model_check.Progress("left=1", "left=3", weak_fair=("Swap", "Idle"))
+    result = model_check.check(source, tree, "Demo", progress=query)
+    failure = cast("dict[str, Json]", result["counterexample"])
+    ensure(result["status"] == "counterexample" and failure["trigger_index"] == 0
+           and failure["cycle_start"] == 1 and failure["fairness"] == {
+               "Swap": {"enabled_steps": 0, "taken_steps": 0}, "Idle": {"enabled_steps": 1, "taken_steps": 1},
+           }, f"closed trap did not yield a fair, replayed cycle: {result}")
+
+
+def _progress_command() -> None:
+    source, tree = _swap(_boolean(True))
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "model.hf"
+        path.write_bytes(source)
+        options = ("--leads-to", "left=1", "left=2")
+        with (patch.object(parser, "cached_build", return_value=nullcontext(object())),
+              patch.object(parser, "parse_source", return_value=tree)):
+            for extra, code, status in (((), 1, "counterexample"), (("--max-states", "1"), 2, "incomplete"),
+                                        (("--strong-fair", "Swap"), 0, "progress-checked")):
+                actual, out, errors = _invoke(path, "Demo", *options, *extra)
+                ensure(actual == code and not errors and json.loads(out)["status"] == status,
+                       f"wrong progress status: {out} {errors}")
+            for wrong in (("--leads-to", "left=256", "left=2"), ("--leads-to", "kept=1", "left=2"),
+                          ("--leads-to", "other=1", "left=2"), (*options, "--weak-fair", "Missing"),
+                          (*options, "--weak-fair", "Swap", "--strong-fair", "Swap")):
+                code, out, errors = _invoke(path, "Demo", *wrong)
+                ensure(code == 1 and not out and bool(errors), f"invalid progress query accepted: {wrong}")
+            for wrong in (("--weak-fair", "Swap"), (*options, "--observer", "exe"), (*options, "--trace", "record")):
+                with raises(SystemExit, msg=f"incompatible progress options accepted: {wrong}"):
+                    _invoke(path, "Demo", *wrong)
+
+
+def _copy_progress() -> None:
+    path = TOOLS.parent / "examples/copy_history.hf"
+    request = ("--leads-to", "published=1", "firstOutcomes=1")
+    code, out, errors = _invoke(path, "CopyHistory", *request)
+    ensure(code == 1 and not errors, f"copy starvation not reported: {out} {errors}")
+    result = json.loads(out)
+    witness = result["counterexample"]
+    trace = witness["trace"]
+    cycle = witness["cycle_start"]
+    ensure(result["status"] == "counterexample" and trace[witness["trigger_index"]]["state"]["published"] == 1
+           and {step["action"] for step in trace[cycle + 1:]} == {"Borrow", "Release"}
+           and trace[cycle]["state"] == trace[-1]["state"] and trace[-1]["state"]["firstOutcomes"] == 0,
+           f"unexpected starvation witness: {result}")
+    code, out, errors = _invoke(path, "CopyHistory", *request, "--weak-fair", "Deliver")
+    ensure(code == 0 and not errors, f"weak delivery fairness failed: {out} {errors}")
+    result = json.loads(out)
+    ensure(result["status"] == "progress-checked" and (result["states"], result["transitions"]) == (49, 86)
+           and result["progress"]["trigger_states"] == 16 and result["progress"]["weak_fair"] == ["Deliver"],
+           f"copy progress report lost the graph or assumption: {result}")
+
+
 def _observe_swap(actions: tuple[str, ...], _limit: int = model_check.MAX_TRACE_BYTES) -> bytes:
     left, right = 1, 2
     rows: list[bytes] = []
@@ -484,6 +590,10 @@ def cases() -> list[Case]:
             Case("out-of-range arithmetic refusal", _arithmetic_refusal),
             Case("finite model command dispatch and verdicts", _command),
             Case("strict event snapshot replay and command status", _event_recording),
+            Case("progress under weak and strong fairness and replay limits", _progress_fairness),
+            Case("terminal and recurring progress failures and trigger coverage", _progress_traps),
+            Case("progress command modes and typed predicate refusals", _progress_command),
+            Case("copy history starvation and weak delivery fairness", _copy_progress, lane="toolchain"),
             Case("observe every reachable labeled edge from a fresh reset", _edge_coverage),
             Case("reject incomplete observations and replay the first bad snapshot", _edge_failures),
             Case("stop and reap observers on run, campaign and time limits", _observer_process_limits, lane="guest"),

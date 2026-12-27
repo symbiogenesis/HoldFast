@@ -100,6 +100,56 @@ corrupt a delivered byte or its untouched suffix, or check only the oldest
 live ID. An empty-ring take with a writable destination exposes a write that
 the short-buffer case misses.
 
+## Checking progress
+
+Use `--leads-to TRIGGER GOAL` to ask whether the goal holds at or after
+every reachable occurrence of the trigger. For example, can readers keep
+the first published request in [CopyHistory](../../examples/copy_history.hf)
+waiting forever?
+
+```text
+python tools/run.py holdfast-parser model-check examples/copy_history.hf CopyHistory --leads-to published=1 firstOutcomes=1
+python tools/run.py holdfast-parser model-check examples/copy_history.hf CopyHistory --leads-to published=1 firstOutcomes=1 --weak-fair Deliver
+```
+
+The first run returns a counterexample. Alternating `Borrow` and `Release`
+can postpone both delivery and cancellation forever. The second run checks
+the same 49 states and 86 enabled edges. While the first request is pending,
+`Deliver` stays enabled. Weak fairness rules out postponing it forever.
+Cancellation also supplies the first outcome.
+
+Both tests use `FIELD=VALUE`. Use `true` or `false` for a Boolean field and
+a decimal byte for a `u8` field. Repeat `--weak-fair ACTION` or
+`--strong-fair ACTION` for distinct transitions. Weak fairness applies
+when an action stays enabled. Strong fairness also covers an action enabled
+intermittently but infinitely often. Both are scheduler assumptions. A
+finite graph with these assumptions always admits a fair maximal continuation
+from each state. A path can reach a terminal state or a closed strongly
+connected component where a repeating walk takes every internal edge.
+
+The [checker](../../tools/toolchain/model_check.py) first requires a complete
+safe graph with every declared transition reachable. It passes the exact
+states and labeled edges to [musil](https://pypi.org/project/musil/) for
+progress analysis. The report records the query, assumptions, reachable
+trigger count and checker version. This is a development diagnostic about
+the finite model. It supplies no proof of an implementation's scheduling.
+
+- `progress-checked` (exit 0) means every trigger receives a response under
+  the reported assumptions.
+- `unreachable-trigger` (exit 1) refuses a vacuous result.
+- A progress `counterexample` (exit 1) gives a trace from reset and a
+  zero-based `trigger_index` after which the goal stays false, including at
+  the trigger. A null `cycle_start` marks a terminal state. Otherwise the
+  final state equals the one at `cycle_start`. Repeat the actions after that
+  index forever. HoldFast verifies the pending goal, closure and enabled
+  and taken counts for each fair action, then [replays](#checking-every-event)
+  every step before publishing the witness.
+- `incomplete` (exit 2) gives no progress verdict. The
+  [search and trace bounds](../../tools/README.md#finite-state-model-checking)
+  apply. Progress checking retains at most 100,000 edges and accepts up to
+  16 distinct fairness assumptions. It runs separately from `--observer`
+  and `--trace`, which check finite recordings.
+
 ## Extension contract
 
 Use the same checked pure, total transition bodies for exhaustive exploration,
