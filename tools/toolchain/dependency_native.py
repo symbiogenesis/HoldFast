@@ -447,6 +447,73 @@ def _rocq_register(root: Path) -> Finding:
     return replace(finding, status="current", detail=f"Reviewed register matches upstream SHA-256 {digest}.")
 
 
+def _system_packages(root: Path) -> list[Finding]:
+    """Read installed packages, including partial results when one name is missing."""
+    packages = ("binutils", "build-essential", "gcc", "libc6-dev", "libgmp-dev", "libgmp10",
+                "make", "opam", "pkg-config", "pkgconf")
+    source = "tools/README.md#native-tooling"
+    guest = sys.platform == "win32"
+    program = shutil.which("wsl" if guest else "dpkg-query")
+    location = "WSL" if guest else "host"
+    unavailable = "dpkg-query unavailable"
+    rows: list[Finding] = []
+    observed: set[str] = set()
+    if program is not None:
+        command = [program, "-e", "dpkg-query"] if guest else [program]
+        fields = r"-f=${Package}\t${Architecture}\t${db:Status-Status}\t${Version}\n"
+        try:
+            done = subprocess.run([*command, "-W", fields, *packages], cwd=root, stdin=subprocess.DEVNULL,
+                                  capture_output=True, encoding="utf-8", errors="replace", check=False, timeout=15)
+            if done.returncode in (0, 1):
+                for line in done.stdout.splitlines():
+                    parts = line.split("\t")
+                    if len(parts) != 4:
+                        continue
+                    name, arch, status, version = parts
+                    if name in packages and status == "installed" and arch and version:
+                        observed.add(name)
+                        rows.append(Finding("distribution", name, version, "", "ambient", source,
+                                            f"{location} dpkg-query ({arch}). Check the distribution security updates."))
+                if observed:
+                    unavailable = "no installed package reported"
+        except (OSError, subprocess.SubprocessError) as error:
+            unavailable = str(error)
+    missing = sorted(set(packages) - observed)
+    if missing:
+        rows.append(Finding("distribution", "native packages", unavailable, "", "manual", source,
+                            f"{location} package versions require review for {', '.join(missing)}."))
+    return rows
+
+
+def _optional_proof_tools(root: Path) -> list[Finding]:
+    """Read the trial harnesses' identities without importing their optional runtimes."""
+    harness = "tools/toolchain/proof_harness.py"
+    smt = "tools/toolchain/smt_trial.py"
+    comparison = "tools/toolchain/rocq4all.py"
+    notice = _read(root, NOTICE)
+    note = "Optional diagnostic input. Review separately before use. "
+    rows = [
+        Finding("diagnostic", name, _constant(root, harness, f"PINNED_{key}_VERSION"), "", "manual", harness,
+                note + "Revision " + _constant(root, harness, f"PINNED_{key}_COMMIT"))
+        for name, key in (("pyrocq", "PYROCQ"), ("rocq-mcp", "ROCQ_MCP"))
+    ]
+    tools = cast("dict[str, dict[str, str]]", dependency_python._literal(root / smt, "PINNED_SMT_TOOLS"))
+    rows.extend(Finding("diagnostic", name, record["version"], "", "manual", smt,
+                        note + "SHA-256 " + record["expected_sha256"]) for name, record in tools.items())
+    assets = cast("dict[str, tuple[int, str]]", dependency_python._literal(root / comparison, "ASSETS"))
+    rows.extend(Finding("diagnostic", f"Rocq4All {name}", digest, "", "manual", comparison,
+                        note + "SHA-256 of the external comparison asset.") for name, (_, digest) in assets.items())
+    for name, pattern in (
+        ("Cpc.eo", r"`Cpc\.eo` SHA-256\s+`([a-f0-9]{64})`"),
+        ("cvc5 RARE", r"RARE file\s+SHA-256 `([a-f0-9]{64})`"),
+        ("memprof-limits", r"`memprof-limits` ([\d.]+) under"),
+        ("Equations", r"\[Equations ([\d.+]+)\]"),
+    ):
+        rows.append(Finding("diagnostic", name, _pin(notice, pattern), "", "manual", NOTICE.as_posix(),
+                            note.strip()))
+    return rows
+
+
 def _ambient_findings(root: Path) -> list[Finding]:
     findings: list[Finding] = []
     tools = (*NATIVE_TOOLS, "cargo", "clang", "git", "node", "rustc", "rustup", "swiftc")
@@ -464,9 +531,9 @@ def _ambient_findings(root: Path) -> list[Finding]:
                 current = str(error)
         findings.append(Finding("host", tool, current, "", "ambient", "tools/README.md",
                                 "The platform or local toolchain provisions this executable."))
+    findings.extend(_system_packages(root))
+    findings.extend(_optional_proof_tools(root))
     findings.extend((
-        Finding("host", "GMP and C headers", "system packages", "", "ambient", f"{OPAM}/packages/conf-gmp/",
-                "Select and audit the versions from the installed distribution and its security pocket."),
         _rocq_register(root),
         Finding("snapshot", "FreeHold model and Sail simulator", os.environ.get("VOS_MODEL", "external producer checkout"),
                 "", "manual", f"https://github.com/{FREEHOLD}/blob/main/model/README.md",

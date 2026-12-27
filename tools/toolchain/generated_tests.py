@@ -23,14 +23,13 @@ from typing import cast
 from unittest.mock import patch
 
 import toolchain as holdfast
-from toolchain import authoring, pyversion
+from toolchain import authoring, pyversion, wheel_pins
 from toolchain.ast import MAX_SOURCE_BYTES
 from toolchain.hashing import file_sha256
 from toolchain.lsp import MAX_CHANGES, MAX_DOCUMENTS, Server
 from toolchain.lsp_format import formatting_edits
 from toolchain.source import MAX_URI_BYTES, SourceSnapshot
 
-CANDIDATE_PACKAGES: tuple[str, ...] = ("hypothesis==6.178.0", "sortedcontainers==2.4.0")
 CANDIDATE_VERSIONS: dict[str, str] = {"hypothesis": "6.178.0", "sortedcontainers": "2.4.0"}
 COOLDOWN_CUTOFF = "2026-12-24T21:08:25Z"
 
@@ -2071,6 +2070,7 @@ def qualify_isolated_campaign(
 ) -> dict[str, object]:
     """Provision `hypothesis==6.178.0` in a disposable venv and run the bounded campaign."""
     pyversion.require_supported(root)
+    requirements = wheel_pins.requirements(wheel_pins.read(root), CANDIDATE_VERSIONS)
     uv_bin = shutil.which("uv")
     if uv_bin is None:
         raise RuntimeError("uv executable not found on PATH")
@@ -2111,8 +2111,11 @@ def qualify_isolated_campaign(
                 "--no-build",
                 "--exclude-newer",
                 COOLDOWN_CUTOFF,
-                *CANDIDATE_PACKAGES,
+                "--require-hashes",
+                "-r",
+                "-",
             ],
+            input=requirements.encode("ascii"),
             check=True,
             capture_output=True,
             timeout=timeout_seconds,

@@ -99,8 +99,10 @@ def main(argv: list[str] | None = None) -> int:
     if command.guest_only(command_args) and sys.platform == "win32":
         return _run_in_wsl(root, command, command_args)
 
-    if command.requires_bootstrap and (exit_code := toolenv.bootstrap(root, args)) is not None:
-        return exit_code
+    if command.environment != "stdlib":
+        exit_code = toolenv.bootstrap(root, args, runtime=command.environment == "runtime")
+        if exit_code is not None:
+            return exit_code
 
     module = import_module(command.handler_module)
     return cast("CommandHandler", module.main)(command_args)

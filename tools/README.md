@@ -1430,9 +1430,10 @@ parser caches and compiled Rocq support on persistent native storage. Set guest
 `VOS_BUILD_ROOT` to override `/root/build`.
 
 Primary and linked cross-OS checkouts with matching tool manifests and locks
-share an environment under `venvs/`. The [bootstrap](toolchain/toolenv.py)
-names it with the full SHA-256 of `pyproject.toml` followed by `uv.lock`,
-each preceded by its eight-byte big-endian length. It binds that digest and
+share environments under `venvs/`. The [bootstrap](toolchain/toolenv.py)
+names each with the full SHA-256 of `pyproject.toml` followed by `uv.lock`,
+each preceded by its eight-byte big-endian length. The runtime environment
+adds a `-runtime` suffix. The bootstrap binds that digest and
 the environment path into the readiness token. Sync uses a native staging
 copy and goes online only when a locked wheel is missing. Host probes for the checked
 parser inspect the guest runtime cache directly.
@@ -1485,6 +1486,20 @@ is kept in the model source, set `VOS_MODEL` to that source directory.
 [FreeHold model build](https://github.com/symbiogenesis/FreeHold/blob/main/model/README.md#building-the-model-from-source)
 
 ## Dependency and version policy
+
+The [runner](run.py) provisions [commands](toolchain/commands.py) from one
+lock. Compiler, language server, site, playground and ArenaPlan commands use
+a separate environment without development groups. This keeps `ruff`, `ty`
+and `rumdl` available to development checks during a runtime sync. Worktree
+provisioning uses the pinned Python standard library and Git before any sync.
+
+The [CI bootstrap](../.github/actions/setup-toolchain/action.yml) and the
+[isolated test generator](../docs/tooling/tooling-protocols.md#generated-development-tests)
+require [reviewed wheel hashes](qualified-wheels.json) before installing
+`uv`, `hypothesis` or `sortedcontainers`. The dependency audit checks
+the filenames and SHA-256 digests against PyPI for Windows and Linux on
+ARM64 and x86-64. The upgrade command updates the hashes with their pins.
+The generator also verifies the installed license and native extension bytes.
 
 The locked tools include [musil, pyelftools and the Tree-sitter C binding](../THIRD-PARTY.md#model-and-compiler-inspection).
 They support progress queries, DWARF checks and inspection of generated C.

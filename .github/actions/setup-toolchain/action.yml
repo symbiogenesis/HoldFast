@@ -14,14 +14,11 @@ runs:
     - name: Install the project's pinned uv
       shell: bash
       run: |
-        python - <<'PY'
-        import subprocess
+        python -I - <<'PY'
         import sys
-        import tomllib
         from pathlib import Path
 
-        project = tomllib.loads(Path("tools/pyproject.toml").read_text(encoding="utf-8"))
-        requirement = "uv" + project["tool"]["uv"]["required-version"]
-        subprocess.run([sys.executable, "-m", "pip", "install", "--disable-pip-version-check",
-                        "--only-binary=:all:", requirement], check=True)
+        sys.path.insert(0, "tools")
+        from toolchain.wheel_pins import install_uv
+        install_uv(Path.cwd())
         PY
