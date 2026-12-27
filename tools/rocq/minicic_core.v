@@ -3,7 +3,7 @@
 (* A proof-term fragment for the [map replay](../../docs/tooling/map-replay.md).
    Free indices denote naturals. Only proof variables use de Bruijn indices.
    Conversion folds ground addition and respects every formula constructor. *)
-From Stdlib Require Import Arith.PeanoNat Bool.Bool Lists.List Sorting.Permutation Strings.Byte.
+From Stdlib Require Import Arith.PeanoNat Bool.Bool Lists.List Sorting.Permutation Strings.Byte Lia.
 Import ListNotations.
 
 Module MiniCore.
@@ -288,6 +288,65 @@ Section Memo.
   Qed.
 End Memo.
 
+(* A table may be cleared once per declaration, on a completed miss.
+   Each table has its own flag. A full second table still answers hits. *)
+Section Bounded.
+  Context {K V : Type}.
+  Context (dec : forall x y : K, {x = y} + {x <> y}).
+  Context (run : K -> option V) (cap : nat).
+
+  Definition bounded_memo (c : list (K * V)) (spent : bool) (k : K) :=
+    match lookup dec c k with
+    | Some v => (Some v, c, spent)
+    | None =>
+        match run k with
+        | None => (None, c, spent)
+        | Some v =>
+            if Nat.ltb (length c) cap then (Some v, (k, v) :: c, spent)
+            else if spent || Nat.eqb cap 0 then (Some v, c, spent)
+            else (Some v, [(k, v)], true)
+        end
+    end.
+
+  Definition Table (c : list (K * V)) :=
+    length c <= cap /\ forall k v, In (k, v) c -> run k = Some v.
+
+  Theorem bounded_memo_exact : forall c spent k, Table c ->
+    let '(answer, next, used) := bounded_memo c spent k in
+    answer = run k /\ Table next /\ (spent = true -> used = true) /\
+    (answer = None -> next = c /\ used = spent).
+  Proof.
+    intros c spent k [B C]. unfold bounded_memo. destruct (lookup dec c k) as [v|] eqn:H.
+    - apply lookup_in in H. rewrite (C k v H). unfold Table. intuition discriminate.
+    - destruct (run k) as [v|] eqn:R; [|unfold Table; auto].
+      destruct (Nat.ltb (length c) cap) eqn:L.
+      + apply Nat.ltb_lt in L. split; [reflexivity |]. split; [|intuition discriminate].
+        split; [exact L |]. intros x y [E|E]; [inversion E; subst; exact R | now apply C].
+      + destruct (spent || Nat.eqb cap 0) eqn:D; [unfold Table; intuition discriminate |].
+        apply orb_false_iff in D as [_ P]. apply Nat.eqb_neq in P.
+        split; [reflexivity |]. split; [|intuition discriminate].
+        split; [destruct cap; [contradiction | apply le_n_S, Nat.le_0_l] |].
+        intros x y [E|[]]. inversion E; subst. exact R.
+  Qed.
+
+  Fixpoint bounded_trace c spent (keys : list K) : list (option V) :=
+    match keys with
+    | [] => []
+    | k :: ks =>
+        let '(answer, next, used) := bounded_memo c spent k in
+        answer :: bounded_trace next used ks
+    end.
+
+  Theorem bounded_trace_exact : forall keys c spent, Table c ->
+    bounded_trace c spent keys = map run keys.
+  Proof.
+    induction keys as [|k ks IH]; intros c spent C; [reflexivity |].
+    cbn [bounded_trace map]. pose proof (bounded_memo_exact c spent k C) as H.
+    destruct (bounded_memo c spent k) as [[answer next] used].
+    destruct H as [-> [N _]]. now rewrite IH.
+  Qed.
+End Bounded.
+
 Definition reduce_index := memo index_dec normal.
 
 Theorem reduction_reuse : forall c x, ValidCache normal c ->
@@ -330,6 +389,23 @@ Proof.
 Qed.
 
 Definition cached_compare n c a b := fst (compare_memo n c (a, b)).
+
+Definition bounded_compare cap n c spent a b :=
+  let '(answer, _, _) := bounded_memo pair_dec
+    (fun p => Some (with_indices n p)) cap c spent (a, b) in
+  match answer with Some v => v | None => false end.
+
+Theorem bounded_checker_exact : forall cap n c spent,
+  ValidCache normal n -> ValidCache compare_pair c -> length c <= cap ->
+  forall g p a, checks (bounded_compare cap n c spent) g p a = checks compare_types g p a.
+Proof.
+  intros cap n c spent N C B. apply checks_ext. intros a b.
+  assert (T : Table (fun p => Some (with_indices n p)) cap c).
+  { split; [exact B |]. intros k v H. now rewrite (with_indices_exact n N), (C k v H). }
+  pose proof (bounded_memo_exact pair_dec _ cap c spent (a, b) T) as H.
+  unfold bounded_compare. destruct (bounded_memo _ _ _ _ _ _) as [[answer next] used].
+  rewrite (proj1 H). apply with_indices_exact, N.
+Qed.
 
 Theorem cached_checker_exact : forall n c,
   ValidCache normal n -> ValidCache compare_pair c ->
@@ -819,6 +895,135 @@ Example refuse_bad_stream :
   decode [3; 7] = None /\ decode [3; 7; 16; 3] = None /\ decode [3; 7; 3] = None.
 Proof. repeat split. Qed.
 
+(* Binding structure for the [checker](../toolchain/minicic_checker.py).
+   Fork combines children and Scope records the number of variables bound
+   over one child. A branch of a match may introduce several at once. *)
+Module Fusion.
+
+Inductive tree :=
+| Leaf (tag : nat)
+| Var (i : nat)
+| Fork (a b : tree)
+| Scope (arity : nat) (body : tree).
+
+Fixpoint lift (n cutoff : nat) (t : tree) : tree :=
+  match t with
+  | Leaf _ => t
+  | Var i => if i <? cutoff then t else Var (i + n)
+  | Fork a b => Fork (lift n cutoff a) (lift n cutoff b)
+  | Scope k b => Scope k (lift n (cutoff + k) b)
+  end.
+
+Fixpoint single (d : nat) (x t : tree) : tree :=
+  match t with
+  | Leaf _ => t
+  | Var i => if i <? d then t else if i =? d then x else Var (i - 1)
+  | Fork a b => Fork (single d x a) (single d x b)
+  | Scope k b => Scope k (single (d + k) (lift k 0 x) b)
+  end.
+
+(* The list starts at the innermost binder. Ordinary evaluation first
+   substitutes for the outermost binder, under all remaining binders. *)
+Fixpoint sequential (d : nat) (args : list tree) (t : tree) : tree :=
+  match args with
+  | [] => t
+  | x :: xs => single d (lift d 0 x) (sequential (S d) xs t)
+  end.
+
+Fixpoint fused (d : nat) (args : list tree) (t : tree) : tree :=
+  match t with
+  | Leaf _ => t
+  | Var i =>
+      if i <? d then t else
+        match nth_error args (i - d) with
+        | Some x => lift d 0 x
+        | None => Var (i - length args)
+        end
+  | Fork a b => Fork (fused d args a) (fused d args b)
+  | Scope k b => Scope k (fused (d + k) args b)
+  end.
+
+Lemma lift_add : forall t a b c, lift b c (lift a c t) = lift (a + b) c t.
+Proof.
+  induction t; intros; cbn [lift]; [reflexivity | | |].
+  - destruct (i <? c) eqn:E; cbn [lift]; rewrite ?E; [reflexivity |].
+    apply Nat.ltb_ge in E. rewrite (proj2 (Nat.ltb_ge (i + a) c) ltac:(lia)).
+    now rewrite Nat.add_assoc.
+  - now rewrite IHt1, IHt2.
+  - now rewrite IHt.
+Qed.
+
+Lemma skip_lifted : forall t d c x,
+  single (c + d) x (lift (S d) c t) = lift d c t.
+Proof.
+  induction t; intros; cbn [lift single]; [reflexivity | |now rewrite IHt1, IHt2 |].
+  - destruct (i <? c) eqn:E; cbn [single].
+    + apply Nat.ltb_lt in E. now rewrite (proj2 (Nat.ltb_lt i (c + d)) ltac:(lia)).
+    + apply Nat.ltb_ge in E. rewrite (proj2 (Nat.ltb_ge (i + S d) (c + d)) ltac:(lia)).
+      rewrite (proj2 (Nat.eqb_neq (i + S d) (c + d)) ltac:(lia)). f_equal. lia.
+  - replace (c + d + arity) with (c + arity + d) by lia. now rewrite IHt.
+Qed.
+
+Lemma fuse_one : forall t d x xs,
+  single d (lift d 0 x) (fused (S d) xs t) = fused d (x :: xs) t.
+Proof.
+  induction t; intros; cbn [fused single]; [reflexivity | |now rewrite IHt1, IHt2 |].
+  - destruct (Nat.lt_trichotomy i d) as [L|[->|G]].
+    + rewrite (proj2 (Nat.ltb_lt i (S d)) ltac:(lia)). cbn [single].
+      now rewrite (proj2 (Nat.ltb_lt _ _) L).
+    + rewrite Nat.ltb_irrefl, (proj2 (Nat.ltb_lt d (S d)) ltac:(lia)), Nat.sub_diag.
+      cbn [single nth_error]. now rewrite Nat.ltb_irrefl, Nat.eqb_refl.
+    + rewrite (proj2 (Nat.ltb_ge i (S d)) ltac:(lia)), (proj2 (Nat.ltb_ge i d) ltac:(lia)).
+      replace (i - d) with (S (i - S d)) by lia. cbn [nth_error].
+      destruct (nth_error xs (i - S d)) as [y|] eqn:E.
+      * exact (skip_lifted y d 0 _).
+      * apply nth_error_None in E. cbn [single length].
+        rewrite (proj2 (Nat.ltb_ge (i - length xs) d) ltac:(lia)).
+        rewrite (proj2 (Nat.eqb_neq (i - length xs) d) ltac:(lia)).
+        f_equal. lia.
+  - rewrite lift_add. now rewrite IHt.
+Qed.
+
+Theorem fusion_exact : forall args d t, fused d args t = sequential d args t.
+Proof.
+  induction args; intros d t; cbn [sequential].
+  - revert d. induction t; intros; cbn [fused]; [reflexivity | |now rewrite IHt1, IHt2 |now rewrite IHt].
+    destruct (i <? d); [reflexivity |]. destruct (i - d); cbn; now rewrite Nat.sub_0_r.
+  - now rewrite <- IHargs, fuse_one.
+Qed.
+
+(* Contract the selected prefix left to right. Each step consumes one
+   unit of fuel, even when the implementation walks the body only once. *)
+Fixpoint contract fuel (args : list tree) body {struct args} :=
+  match args with
+  | [] => Some (body, fuel)
+  | x :: xs =>
+      match fuel with
+      | 0 => None
+      | S n => contract n xs (single (length xs) (lift (length xs) 0 x) body)
+      end
+  end.
+
+Lemma outer_first : forall xs d body x,
+  sequential d (xs ++ [x]) body =
+  sequential d xs (single (d + length xs) (lift (d + length xs) 0 x) body).
+Proof.
+  induction xs; intros; cbn [sequential length app].
+  - now rewrite Nat.add_0_r.
+  - rewrite IHxs. now rewrite Nat.add_succ_r.
+Qed.
+
+Theorem contract_exact : forall args fuel body,
+  contract fuel args body =
+  if length args <=? fuel then Some (fused 0 (rev args) body, fuel - length args) else None.
+Proof.
+  induction args as [|x xs IH]; intros fuel body.
+  - cbn [contract length rev]. rewrite fusion_exact, Nat.sub_0_r. now destruct fuel.
+  - destruct fuel; [reflexivity |]. cbn [length contract rev Nat.leb Nat.sub].
+    rewrite IH, !fusion_exact, outer_first, rev_length. reflexivity.
+Qed.
+End Fusion.
+
 (* Products over natural indices. A caller supplies an index and a MiniCore
    proof of the domain predicate at that index. Rocq functions bind the
    index in the result and both arguments in the body. This extension is
@@ -1077,6 +1282,15 @@ Proof. decide equality; apply Nat.eq_dec. Defined.
 Definition source (env : nat -> nat -> expr) (q : request) := env (revision q) (position q).
 Definition HeadCache env c :=
   forall q v, In (q, v) c -> NormalWithin (budget q) (source env q) v.
+
+Theorem bounded_whnf_exact : forall env cap c spent qs,
+  HeadCache env c -> length c <= cap ->
+  let run := fun q => whnf (budget q) (source env q) in
+  bounded_trace request_dec run cap c spent qs = map run qs.
+Proof.
+  intros env cap c spent qs C B. apply bounded_trace_exact. split; [exact B |].
+  intros q v H. now apply whnf_exact, C.
+Qed.
 
 Definition cached_whnf env (c : list (request * expr)) q :=
   match lookup request_dec c q with

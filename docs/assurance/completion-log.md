@@ -10574,6 +10574,27 @@ informed the design. The implementation uses the existing Python and Rocq
 tools. The 32 h covers this fragment and comparison. [Q25dk](../../PLAN.md#q25dk)
 retains 328 h for the full kernel, executable correspondence and bootstrap.
 
+### Fused application and bounded memoization
+
+The [Doppio experiment](https://leanprover.github.io/doppio/) motivated a
+[fixed comparison](../tooling/map-replay.md#measuring-checker-work) with
+separate work limits for accepted and rejected inputs. The counts below
+compare the optimized checker at `ef99b87b` with fused substitution.
+
+| Input | Prior reduction iterations | Fused iterations | Comparisons in both |
+| --- | --- | --- | --- |
+| Map v1 | 12,288 | 8,346 | 507 |
+| Map v1 with false gap | 12,681 | 8,551 | 513 |
+| Map v2 | 14,679 | 9,663 | 568 |
+| Map v2 with false gap | 15,210 | 9,934 | 574 |
+
+Rocq and `rocqchk` checked [substitution and fuel](../../tools/rocq/minicic_core.v#contract_exact)
+and [bounded cache reuse](../../tools/rocq/minicic_core.v#bounded_memo_exact)
+with no axioms. The [trial](../../tools/tests/test_holdfast_finite_maps.py#_dual_replay)
+also passed with zero and one cache entry per table. These proofs cover
+the binding trees and memoization model. They leave the connection to the
+Python implementation and resident executable open.
+
 ## Indexed borrowing and bounded library clients
 
 The [indexed lending checks](../../tools/tests/test_holdfast_indexed_iteration.py)
@@ -11050,6 +11071,22 @@ and assumption inventory. Fresh and retained runs passed with the local
 Q39 compiler and Sail profile. The three-case FreeHold handoff is unchanged.
 This part of [Q25ar](../../PLAN.md#q25ar) carries 12 h (8–16).
 Installed and hosted evidence and the second client remain open.
+
+### Independent packet statements and instruction replay
+
+The [contract check](../../tools/rocq/packet_history_claim.v#expected)
+and [concrete bindings](../../tools/toolchain/packet_history.py#_review)
+passed on ten development images. The kernel audit covered 26 exports
+without axioms. [Refusal controls](../../tools/tests/test_holdfast_packet_history.py#_statement_refusals)
+caught a weaker authority claim, an absent proof, a proof of `True`,
+another valid trace and a truncated guard specialized to one permission.
+The [machine check](../../tools/toolchain/packet_machine.py#cross_check)
+replayed 7,411 instructions across 41 mnemonics, including 453 tagged
+loads and 276 tagged stores. The [controls](../../tools/tests/test_holdfast_packet_machine.py)
+changed linked words, effects and capability metadata. The checks cover the
+[protected histories](../../tools/README.md#protected-packet-histories).
+Full [machine agreement](../../PLAN.md#q25dl) and the
+[installed claims](../../PLAN.md#q25ba) remain open.
 
 <a id="q25mm-check-structural-induction-across-locked-proof-packages"></a>
 

@@ -13,6 +13,9 @@ _CORE_THEOREMS = (
     "normal_exact", "conversion_exact", "checker_exact", "optimization_exact",
     "checks_ext", "lookup_in", "hit_exact", "memo_exact", "reduction_reuse", "with_indices_exact",
     "conversion_reuse", "cached_checker_exact", "reuse_both_answers",
+    "bounded_memo_exact", "bounded_trace_exact", "bounded_checker_exact",
+    "Fusion.lift_add", "Fusion.skip_lifted", "Fusion.fuse_one", "Fusion.fusion_exact",
+    "Fusion.outer_first", "Fusion.contract_exact",
     "model_sound", "accepted_valid", "consistency", "round_trip", "canonical",
     "encode_injective", "replay_exact", "replay_valid", "unpack_pack", "byte_round_trip",
     "replay_bytes_exact", "replay_bytes_valid", "refuse_truncated_word",
@@ -26,7 +29,7 @@ _CORE_THEOREMS = (
     "Dependent.weak_head_preservation", "Dependent.converted_beta",
     "Dependent.head_step_exact", "Dependent.whnf_exact", "Dependent.apply_step", "Dependent.apply_stuck",
     "Dependent.whnf_total", "Dependent.whnf_more_fuel", "Dependent.cached_whnf_exact",
-    "Dependent.cached_whnf_preserves_type", "Dependent.refuse_stale_whnf",
+    "Dependent.cached_whnf_preserves_type", "Dependent.refuse_stale_whnf", "Dependent.bounded_whnf_exact",
 )
 _MAP_THEOREMS = (
     "numeral_exact", "code_exact", "truth_exact", "unit_exact", "product_exact", "pair_exact",
@@ -59,6 +62,24 @@ Definition audit_cached : forall n c,
   ValidCache normal n -> ValidCache compare_pair c ->
   forall g p a, checks (cached_compare n c) g p a = checks compare_types g p a
   := cached_checker_exact.
+Definition audit_bounded :
+  forall (K V : Type) (dec : forall x y : K, {x = y} + {x <> y})
+    (run : K -> option V) cap c spent k,
+    (length c <= cap /\\ forall x y, In (x, y) c -> run x = Some y) ->
+    let '(answer, next, used) := bounded_memo dec run cap c spent k in
+    answer = run k /\\ (length next <= cap /\\ forall x y, In (x, y) next -> run x = Some y) /\\
+    (spent = true -> used = true) /\\ (answer = None -> next = c /\\ used = spent)
+  := @bounded_memo_exact.
+Definition audit_bounded_checker : forall cap n c spent,
+  ValidCache normal n -> ValidCache compare_pair c -> length c <= cap ->
+  forall g p a, checks (bounded_compare cap n c spent) g p a = checks compare_types g p a
+  := bounded_checker_exact.
+Definition audit_fusion : forall args d t,
+  Fusion.fused d args t = Fusion.sequential d args t := Fusion.fusion_exact.
+Definition audit_beta : forall args fuel body,
+  Fusion.contract fuel args body =
+  if Nat.leb (length args) fuel then Some (Fusion.fused 0 (rev args) body, fuel - length args) else None
+  := Fusion.contract_exact.
 Definition audit_consistency :
   forall p, checks fast_compare [] p Bot = false := consistency.
 Definition audit_wire :
@@ -86,6 +107,10 @@ Definition audit_preservation : forall g e t, Typed g e t ->
   forall next, WeakHead e next -> Typed g next t := weak_head_preservation.
 Definition audit_head_step : forall e u, head_step e = Some u <-> WeakHead e u := head_step_exact.
 Definition audit_whnf : forall n e v, whnf n e = Some v <-> NormalWithin n e v := whnf_exact.
+Definition audit_bounded_whnf : forall env cap c spent qs,
+  HeadCache env c -> length c <= cap ->
+  let run := fun q => whnf (budget q) (source env q) in
+  bounded_trace request_dec run cap c spent qs = map run qs := bounded_whnf_exact.
 Definition audit_total : forall e, exists n v, whnf n e = Some v := whnf_total.
 Definition audit_fuel : forall n e v, whnf n e = Some v ->
   forall m, n <= m -> whnf m e = Some v := whnf_more_fuel.

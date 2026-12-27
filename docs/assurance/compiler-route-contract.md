@@ -220,6 +220,15 @@ encodings and recovers the observations from the retained Sail transcripts.
 Exact-image admission still requires the deployed-claim proofs and checks
 above.
 
+For each deployed claim, reconstruct its expected theorem from the reviewed
+contract, binding the exact image, entry, inputs, outputs and premises.
+Keep that statement independent of the proof producer. Check the theorem
+at that type and audit its dependencies. A missing theorem, a weaker claim
+under the same name or a valid proof for another image must fail. The
+[protected packet histories](../../tools/README.md#protected-packet-histories)
+exercise this check on symbolic inputs and individual development traces.
+Their independent instruction replay covers only executed words.
+
 For the packet, trace results, view authority and pre-metadata descriptor checks to proofs. Include foreign adapters in the evidence and cost ledger.
 Substituting host execution must reveal missing target evidence.
 

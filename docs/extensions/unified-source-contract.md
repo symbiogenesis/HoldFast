@@ -502,6 +502,15 @@ illustrates these obligations for a subset. An additional checker must
 independently enforce the applicable guards before its verdict can count
 towards acceptance.
 
+For each faster checker build, bind the reviewed guarantee to the exact
+installed bytes, startup, arguments, input reads through end of file and
+termination status. State the loader, runtime, memory and input-delivery
+assumptions. Compare the same frozen valid and invalid inputs, including
+resource limits. Reject a speedup that drops coverage or changes a decision.
+Measure work only after replaying the proof for the changed implementation.
+The [map comparison](../tooling/map-replay.md#measuring-checker-work) exercises
+this process for reduction rules and a bounded checker model.
+
 Record any Menhir dependency used by the seed. Qualify the successor's resident
 rebuild of the declared compiler closure with Menhir unavailable, including any
 parser generation the rebuild requires. Before retiring Menhir from development,

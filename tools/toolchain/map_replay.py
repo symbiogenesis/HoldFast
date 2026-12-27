@@ -9,7 +9,15 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import perf_counter_ns
 
-from toolchain import kernel_verdict, map_binding, minicic_checker, packages, proofenv, rocq_cache
+from toolchain import (
+    kernel_verdict,
+    map_binding,
+    minicic_checker,
+    minicic_trial,
+    packages,
+    proofenv,
+    rocq_cache,
+)
 from toolchain.atomic import write_report
 from toolchain.elaborate_types import (
     PROOF_PRELUDE,
@@ -165,12 +173,13 @@ def _compare_modes(
         timings[mode + "_ns"] = perf_counter_ns() - start
         if verdict != result.verdict:
             raise ValueError(f"{mode} map replay differs from serial checking: {verdict}")
-        if reference and (verdict.arithmetic_hits or verdict.memo_hits):
+        if reference and (verdict.arithmetic_hits or verdict.memo_hits or verdict.work.beta_fusions):
             raise ValueError("reference replay used a shortcut")
         if shadow:
-            if not verdict.arithmetic_hits or not verdict.memo_hits:
+            if not verdict.arithmetic_hits or not verdict.memo_hits or not verdict.work.beta_fusions:
                 raise ValueError("shadow replay missed an optimization")
-            timings.update(shadow_memo_hits=verdict.memo_hits, shadow_arithmetic_hits=verdict.arithmetic_hits)
+            timings.update(shadow_memo_hits=verdict.memo_hits, shadow_arithmetic_hits=verdict.arithmetic_hits,
+                           shadow_beta_fusions=verdict.work.beta_fusions)
         if jobs > 1:
             if not verdict.parallel_bodies:
                 raise ValueError("map replay exercised no parallel bodies")
@@ -179,10 +188,10 @@ def _compare_modes(
         if refusal != expected:
             raise ValueError(f"{mode} wrong gap diagnosis changed: {refusal}")
     return {**timings, "serial_ns": result.minicic_ns, "memo_hits": result.verdict.memo_hits,
-            "arithmetic_hits": result.verdict.arithmetic_hits}
+            "arithmetic_hits": result.verdict.arithmetic_hits, "beta_fusions": result.verdict.work.beta_fusions}
 
 
-def replay(units: dict[str, bytes]) -> dict[str, object]:
+def replay(units: dict[str, bytes], *, measure_version: str | None = None) -> dict[str, object]:
     with TemporaryDirectory() as temp:
         result = kernel_verdict.replay("MapClaims", units, Path(temp))
         if not result.report["accepted"]:
@@ -194,7 +203,7 @@ def replay(units: dict[str, bytes]) -> dict[str, object]:
               if d.startswith("Definition:MapClaims.")]
     if set(claims) != set(_CLAIMS):
         raise ValueError("incomplete map or roster claim inventory")
-    return {
+    report: dict[str, object] = {
         "dual_kernel": result.report,
         "digest": result.report["digest_sha256"], "assumptions": result.report["assumptions"],
         "units": result.report["source_sha256"],
@@ -207,6 +216,11 @@ def replay(units: dict[str, bytes]) -> dict[str, object]:
         "verified_fragment": fragment,
         "checker_modes": _compare_modes(units, result, wrong_gap),
     }
+    if measure_version is not None:
+        report["profile"] = minicic_trial.profile(
+            measure_version, units, {**units, "WrongGap": _FALSE_CLAIM}, result.verdict, wrong_gap,
+        )
+    return report
 
 
 def _swapped_limits(provider: CheckedElaboration) -> CheckedElaboration:
@@ -376,7 +390,7 @@ def _upgrade(root: Path, workspace: Path, lock: Path) -> None:
         raise ValueError("roster still builds with a stale provider lock")
 
 
-def qualify(root: Path, output: Path | None = None) -> dict[str, object]:
+def qualify(root: Path, output: Path | None = None, *, measure: bool = False) -> dict[str, object]:
     """Rebuild the private representation and recheck the retained client without search."""
     if output is not None and output.exists():
         raise ValueError("map replay requires a new output directory")
@@ -417,7 +431,7 @@ def qualify(root: Path, output: Path | None = None) -> dict[str, object]:
             if applied != 2 or handwritten != 2:
                 raise ValueError("expected two applications of the public frame law in each client")
             binding = map_binding.verify(closure, linked, units)
-            report = replay(units)
+            report = replay(units, measure_version=version if measure else None)
             mutations, substitutions = _mutations(closure, linked, units)
             packages.recheck_locked_inputs(root, workspace, lock, raw)
             sidecar = destination / "dual-kernel.json"
@@ -445,6 +459,8 @@ def qualify(root: Path, output: Path | None = None) -> dict[str, object]:
             "translation_checker_sha256": file_sha256(Path(map_binding.__file__)),
             "minicic_sha256": kernel_verdict.minicic_digest(),
         }
+        if measure:
+            result["measurement"] = minicic_trial.controls()
         if output is not None:
             write_report(retained / "report.json", result)
             shutil.copytree(retained, output)

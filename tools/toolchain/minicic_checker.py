@@ -340,12 +340,13 @@ def subst_many(vals: tuple[Term, ...], body: Term) -> Term:
     return res
 
 
-def _instantiate(body: Term, values: tuple[Term, ...], depth: int = 0) -> Term:
+def _instantiate(body: Term, values: tuple[Term, ...], lifted: dict[int, tuple[int, Term]], depth: int = 0) -> Term:
     """Substitute consecutive lambda arguments, outermost first, in one pass.
 
     Preserve local binders. Lift a substituted argument only across the
     binders remaining at its occurrence. Lower more distant free indices
-    by the number of removed lambdas.
+    by the number of removed lambdas. Share the latest lift of each slot
+    within this substitution, checking the depth at every occurrence.
     """
     if isinstance(body, Rel):
         if body.idx < depth:
@@ -353,22 +354,30 @@ def _instantiate(body: Term, values: tuple[Term, ...], depth: int = 0) -> Term:
         slot = body.idx - depth
         if slot >= len(values):
             return Rel(body.idx - len(values))
-        return shift(depth, 0, values[-1 - slot])
+        if not depth:
+            return values[-1 - slot]
+        previous = lifted.get(slot)
+        if previous is not None and previous[0] == depth:
+            return previous[1]
+        value = shift(depth, 0, values[-1 - slot])
+        lifted[slot] = (depth, value)
+        return value
     if isinstance(body, App):
-        return App(_instantiate(body.fn, values, depth), _instantiate(body.arg, values, depth))
+        return App(_instantiate(body.fn, values, lifted, depth), _instantiate(body.arg, values, lifted, depth))
     if isinstance(body, (Prod, Lam)):
-        return type(body)(body.binder, _instantiate(body.dom, values, depth),
-                          _instantiate(body.body, values, depth + 1))
+        return type(body)(body.binder, _instantiate(body.dom, values, lifted, depth),
+                          _instantiate(body.body, values, lifted, depth + 1))
     if isinstance(body, LetIn):
-        return LetIn(body.binder, _instantiate(body.val, values, depth), _instantiate(body.ty, values, depth),
-                     _instantiate(body.body, values, depth + 1))
+        return LetIn(body.binder, _instantiate(body.val, values, lifted, depth), _instantiate(body.ty, values, lifted, depth),
+                     _instantiate(body.body, values, lifted, depth + 1))
     if isinstance(body, Match):
-        return Match(body.ind, _instantiate(body.scrut, values, depth), _instantiate(body.motive, values, depth),
-                     tuple(MatchBranch(b.arity, _instantiate(b.body, values, depth + b.arity)) for b in body.branches),
+        return Match(body.ind, _instantiate(body.scrut, values, lifted, depth),
+                     _instantiate(body.motive, values, lifted, depth),
+                     tuple(MatchBranch(b.arity, _instantiate(b.body, values, lifted, depth + b.arity)) for b in body.branches),
                      body.motive_is_return_type)
     if isinstance(body, Fix):
-        return Fix(body.name, body.rec_arg, _instantiate(body.ty, values, depth),
-                   _instantiate(body.body, values, depth + 1))
+        return Fix(body.name, body.rec_arg, _instantiate(body.ty, values, lifted, depth),
+                   _instantiate(body.body, values, lifted, depth + 1))
     return body
 
 
@@ -818,10 +827,10 @@ def _fused_beta(env: MiniCicEnv, head: Lam, args: list[Term], remaining: int) ->
     values = tuple(args[:count])
     env.work.beta_fusions += 1
     if not env.shadow:
-        return _instantiate(body, values), count
+        return _instantiate(body, values, {}), count
     ordinary: Term = head
     try:
-        result = _instantiate(body, values)
+        result = _instantiate(body, values, {})
         for arg in values:
             if not isinstance(ordinary, Lam):
                 raise env._disagreement("beta fusion", remaining, "lost a lambda")

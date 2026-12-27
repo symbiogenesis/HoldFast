@@ -17,6 +17,7 @@ from toolchain import (
     map_binding,
     map_replay,
     minicic_checker,
+    minicic_trial,
     packages,
     proofenv,
     rocq_cache,
@@ -158,15 +159,42 @@ def _mutation_failures() -> None:
         ensure("timed out" in str(timeout.exception), str(timeout.exception))
 
 
+def _measurement_controls() -> None:
+    ensure(minicic_trial._summary([99, 4, 2, 1, 3, 8]) == {
+        "first_ns": 99, "warm_ns": [4, 2, 1, 3, 8], "median_ns": 3, "p95_ns": 8, "max_ns": 8,
+    }, "wrong warm timing statistics")
+    with raises(ValueError):
+        minicic_trial._summary([1, 2, 3, 4, 5])
+    units = {"Probe": b"Definition t : Type := Prop."}
+    accepted = minicic_checker.check_gallina_package("Probe", units)
+    declined = replace(accepted, status="exhausted", error="out of fuel")
+    with patch.object(minicic_checker, "check_gallina_package", return_value=declined):
+        with raises(ValueError) as coverage:
+            minicic_trial.controls()
+        ensure("at_budget" in str(coverage.exception), "a uniform decline counted as agreement")
+    # Decline on the discarded warmup, then change just the counters.
+    changed = replace(accepted, work=replace(accepted.work, reduction_steps=0))
+    for altered, reason in ((declined, "changed the verdict"), (changed, "unstable")):
+        with patch.object(minicic_checker, "check_gallina_package", side_effect=[accepted, accepted, altered]):
+            with raises(ValueError) as mismatch:
+                minicic_trial._pair("Probe", units, accepted)
+            ensure(reason in str(mismatch.exception), "missed a warmup disagreement")
+
+
 def _dual_replay() -> None:
     with TemporaryDirectory() as temp:
         output = Path(temp) / "retained"
         with (patch.object(rocq_cache, "compile_minicic_unit", wraps=rocq_cache.compile_minicic_unit) as compile_unit,
               patch.object(rocq_cache, "check_kernel", wraps=rocq_cache.check_kernel) as rocqchk):
-            report = map_replay.qualify(ROOT, output)
+            report = map_replay.qualify(ROOT, output, measure=True)
         saved = json.loads((output / "report.json").read_bytes())
         ensure(saved == report and saved["accepted"] and saved["stale_lock_refused"], "incomplete map trial")
         ensure(saved["changed_units"] == ["Provider"], "caller changed after provider upgrade")
+        probes = saved["measurement"]["probes"]
+        ensure({name: case["status"] for name, case in probes.items()} == {
+            "at_budget": "accepted", "over_budget": "exhausted", "assumption": "unsupported",
+            "truncated": "rejected", "trailing": "rejected", "positivity": "rejected", "guard": "rejected",
+        }, "changed checker coverage")
         with raises(ValueError) as collision:
             map_replay.qualify(ROOT, output)
         ensure("new output directory" in str(collision.exception), "expected a fresh destination")
@@ -198,12 +226,34 @@ def _dual_replay() -> None:
             ensure(modes["serial_ns"] == row["minicic_ns"] and modes["parallel_bodies"] > 0
                    and modes["memo_hits"] > 0 and modes["arithmetic_hits"] > 0
                    and modes["shadow_memo_hits"] > 0 and modes["shadow_arithmetic_hits"] > 0
+                   and modes["shadow_beta_fusions"] > 0 and modes["beta_fusions"] > 0
                    and modes["reference_ns"] > 0 and modes["parallel_ns"] > 0,
                    f"incomplete checker comparison: {modes}")
             for name, digest in row["units"].items():
                 ensure(file_sha256(base / f"{name}.v") == digest, "retained unit differs from checked bytes")
             sidecar = base / "dual-kernel.json"
             dual = json.loads(sidecar.read_bytes())
+            profile = row["profile"]
+            units = {name: (base / f"{name}.v").read_bytes() for name in dual["checked_units"]}
+            bad = {**units, "WrongGap": (base / "WrongGap.v").read_bytes()}
+            for outcome, sources in (("accepted", units), ("rejected", bad)):
+                pair = profile[outcome]
+                ensure(profile["baseline"][outcome] == minicic_trial._digest(sources), "wrong measured closure")
+                for mode in ("optimized", "reference"):
+                    sample = pair[mode]
+                    ensure(len(sample["warm_ns"]) == 5 and sample["peak_python_bytes"] > 0, "missing measurements")
+                ensure(pair["optimized"]["work"]["reduction_steps"] < pair["reference"]["work"]["reduction_steps"]
+                       and pair["capacity_1"]["conversion_resets"] > 0
+                       and pair["capacity_0"]["reduction_bypasses"] > 0, "missing work or pressure comparison")
+            accepted = minicic_checker.check_gallina_package("MapClaims", units)
+            refused = minicic_checker.check_gallina_package("WrongGap", bad)
+            increased = replace(refused, work=replace(refused.work, reduction_steps=100_000))
+            with raises(ValueError) as regression:
+                minicic_trial.profile(version, units, bad, accepted, increased)
+            ensure("work budget" in str(regression.exception), "ignored extra work on a false claim")
+            with raises(ValueError) as changed:
+                minicic_trial.profile(version, units, {**bad, "WrongGap": bad["WrongGap"] + b" "}, accepted, refused)
+            ensure("frozen" in str(changed.exception), "timed different bytes with the same diagnostic")
             ensure(row["dual_kernel_sha256"] == file_sha256(sidecar) and row["dual_kernel"] == dual,
                    "retained dual report differs from the map trial")
             ensure(dual["agreed"] is True and dual["source_sha256"] == row["units"]
@@ -276,6 +326,8 @@ def _dual_replay() -> None:
             ensure(not fragment["assumptions"], "map fragment introduced assumptions")
             required = {
                 "MiniCore.reduction_reuse", "MiniCore.conversion_reuse", "MiniCore.cached_checker_exact",
+                "MiniCore.bounded_memo_exact", "MiniCore.bounded_trace_exact", "MiniCore.bounded_checker_exact",
+                "MiniCore.Dependent.bounded_whnf_exact", "MiniCore.Fusion.fusion_exact", "MiniCore.Fusion.contract_exact",
                 "MiniCore.batch_exact", "MiniCore.pending_sound", "MiniCore.batch_order_independent",
                 "MiniCore.Dependent.product_inversion", "MiniCore.Dependent.product_not_sort",
                 "MiniCore.Dependent.weak_head_preservation", "MiniCore.Dependent.whnf_total",
@@ -350,6 +402,7 @@ def cases() -> list[Case]:
         Case("generic finite map laws and quantified two-shift frame", _replay, lane="toolchain"),
         Case("map translations preserve exact terms even under conversion", _translation, lane="toolchain"),
         Case("map controls require the intended refusal in each kernel", _mutation_failures),
+        Case("map measurements refuse coverage loss and unstable work", _measurement_controls),
         Case("dual replay of retained roster proofs across shifted storage", _dual_replay, lane="toolchain"),
         Case("stale maps, changed bounds and invalid client assertions", _refusals, lane="toolchain"),
     ]

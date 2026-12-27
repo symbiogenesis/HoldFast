@@ -118,10 +118,46 @@ shortcuts. The trial compares the complete verdict,
 including declaration order and the digest of the input closure. It also
 requires the same rejection and diagnostic for `WrongGap`. The `checker_modes`
 record gives the four elapsed times in nanoseconds, the number of definitions
-sent to workers, and cache and arithmetic hits in the optimized serial and
-shadow runs. The shadow run must exercise both optimizations.
+sent to workers, and memo hits, arithmetic folds and fused applications
+in the optimized serial and shadow runs. Shadow must exercise all three.
 Parallel timing includes process startup and transmission of the checked
 environment. Each time is a single observation.
+
+### Measuring checker work
+
+Run the [measurement](../../tools/toolchain/minicic_trial.py) from the repository root.
+
+```console
+python tools/run.py holdfast-parser check-map-replay --measure --output out/measured-maps
+```
+
+This runs the translation, kernel, proof audit and mutation checks above.
+It binds both accepted packages and both false claims to their exact ordered
+inputs at `ef99b87b`. It also checks the accepted declaration inventories.
+The report is published only after both versions pass. A reference, parallel
+or shadow disagreement, an unexpected refusal or a different diagnostic
+stops the comparison. The seven additional MiniCIC probes cover recursive
+guards, positivity, a trailing duplicate, an unfinished comment, an
+unsupported assumption and both sides of the positivity budget.
+
+Each version's `profile` gives separate results for the valid closure and
+`WrongGap`. The work limits count iterations of the reduction loop and calls
+to the comparison routine after trivial equalities and memo hits. They
+include work up to the first error. The optimized checker must reduce the
+iteration count from the frozen baseline and meet the recorded ceilings
+for both counts. Reference checking disables the shortcuts. Each repetition
+must preserve the verdict and the work counts of its mode. Replays with
+one entry per table exercise reset and subsequent bypass. With zero entries
+the checker must reach the same decision without caching.
+
+For each input the trial alternates which serial mode runs first, records
+the first check with a fresh environment, omits one warmup and retains five
+warm samples. It reports nanoseconds, the median, nearest-rank p95 and
+maximum. A separate checked run measures peak traced Python allocations.
+The process and OS caches can be warm. Neither timing nor peak allocations
+decide acceptance. The counts describe these checker routines and inputs.
+They do not measure processor instructions, worst-case cost or proof search.
+[Measurement rules](../assurance/workflow-contract.md#proof-search-and-replay-under-change)
 
 ## What the kernels check
 

@@ -158,7 +158,7 @@ dispatches guest commands to WSL, so pass paths the guest can read.
 | `python tools/run.py holdfast-parser check-packet-decision RECEIPT --ccomp FILE` | guest | Check the [validator's checksum decision](#packet-clight-decision) against its source exit |
 | `python tools/run.py holdfast-parser check-packet-header RECEIPT --ccomp FILE` | guest | Replay the [validator](#packet-clight-header) from its internal call through all five returns under explicit operation laws |
 | `python tools/run.py holdfast-parser check-hosted-rain --node PATH [--measure FILE] [--maintenance FILE]` | guest | Check the [rain gauge](../docs/language/application-profile.md#rain-gauge-application) with pinned Linux ARM64 Node.js and its distribution headers. Measure 30 paired HTTP runs or run the [maintenance comparison](../docs/language/application-profile.md#application-maintenance-comparison). |
-| `python tools/run.py holdfast-parser check-map-replay [--output DIR]` | guest | Replay the [locked map and retained roster](../docs/tooling/map-replay.md) in both kernels, compare three checker configurations and test [export mutations](../docs/tooling/map-replay.md#export-mutations) for both representations. |
+| `python tools/run.py holdfast-parser check-map-replay [--measure] [--output DIR]` | guest | Replay the [locked map and retained roster](../docs/tooling/map-replay.md) in both kernels and test [export mutations](../docs/tooling/map-replay.md#export-mutations). Use `--measure` to [check work limits and cache pressure](../docs/tooling/map-replay.md#measuring-checker-work) on accepted and rejected inputs. |
 | `python tools/run.py holdfast-parser check-rocq4all --runtime DIR [--output DIR]` | guest | Compare the map proofs and rejection controls with the [offline Rocq4All worker](../docs/extensions/proof-automation-kernel-diversity.md#rocq4all-trial). Requires the [two external assets](../THIRD-PARTY.md#rocq4all). |
 | `python tools/run.py holdfast-parser audit-packet-entry [--ccomp FILE] [--simulator FILE] [--profile FILE] [--no-rocq]` | guest | Run the [Q25ap](../PLAN.md#q25ap)/[Q25aq](../PLAN.md#q25aq) protected-entry exclusion audit across Rocq (`PacketEntryExclusion`), ELF `.symtab`, scalar profile, and Sail |
 | `python tools/run.py holdfast-parser check-secret-tag [--ccomp FILE] [--no-rocq]` | guest | Check tag equality, modeled execution traces, zeroization and disclosure policy. [Target timing and leakage requirements](../PLAN.md#q25ek) |
@@ -709,8 +709,24 @@ uses the observed guard fields, caller writes and ordered reads and writes
 to the four argument objects. It compares even overwritten bytes, including
 the success path's temporary write bit and its subsequent clear.
 
+The [instruction replay](toolchain/packet_machine.py#cross_check) fetches
+each executed word from the linked text and independently predicts the next
+PC, register values, capability bits and memory effects through the final
+host store. Each case reports counts by mnemonic in `replayed_instructions`.
+The replay assumes the harness's initial data and code roots and covers its
+exactly representable bounds, permission masks and sentries. Unexpected
+instructions, unsupported bounds and tagged transfers through scalar-only
+permissions refuse replay.
+
+Rocq compiles a [separate statement](rocq/packet_history_claim.v#expected)
+before the publisher. It spells out the nine result values, read-only
+payload bounds and caller loan obligations. The [symbolic check](rocq/packet_history_review.v#reviewed_history)
+requires the general proof at that type. A [second projection](toolchain/packet_history.py#_review)
+constructs the expected types directly from the ten histories, including
+the truncated guard for every value of the unread permission.
+
 Verification recompiles the checked component, reassembles each ELF, checks
-the retained Sail records and rebuilds `ObservedPacket.v` from those records.
+the retained Sail records and rebuilds `ObservedPacket.v` and `ReviewedPacket.v`.
 It repeats the kernel and assumption checks. It never executes a command
 from the report or reruns Sail. Use `--all-exits` for fresh simulations.
 These histories have their own report scope. Use the default three-case

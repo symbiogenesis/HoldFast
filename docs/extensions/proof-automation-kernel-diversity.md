@@ -126,11 +126,17 @@ for the locked map library and its roster client.
 
 ### Conversion and parallel checking
 
-The default checker runs serially. Use `--reference` to disable both shortcuts
+The default checker runs serially. Use `--reference` to disable the shortcuts
 below. Either mode accepts `--jobs N` for one to eight workers and `--dual`
 for independent Rocq replay. The [map trial](../tooling/map-replay.md#checker-comparison)
 compares the same inputs, including a false claim.
 
+- When a function starts with consecutive lambdas, the [reducer](../../tools/toolchain/minicic_checker.py#_fused_beta)
+  substitutes several supplied arguments in one traversal. It charges one
+  unit of fuel per lambda. Under a binder it keeps local indices intact,
+  shifts the selected argument by the remaining depth and lowers more distant
+  indices by the number of removed binders. It retains at most the latest
+  shift of each argument within this application and checks its depth on use.
 - The [arithmetic reducer](../../tools/toolchain/minicic_arithmetic.py)
   recognizes closed calls to `madd`, `mleb`, `mltb` and `meqb`. It checks the
   transparent definition, constructor layout and required helpers against
@@ -143,11 +149,17 @@ compares the same inputs, including a false claim.
   4,096 reductions and 4,096 conversion answers during one definition check.
   It retains the exact input nodes and keys each computation by node identity
   and fuel. Open indices stay neutral. Both equality and inequality can be
-  reused. Exhaustion produces no answer. Success and failure both discard
-  the tables before the environment changes.
+  reused. The first completed miss beyond capacity clears that table and
+  inserts the new result. Once it fills again, hits still work and further
+  misses skip insertion. Each table may reset once per definition. At zero
+  capacity all insertions are skipped. Exhaustion produces no answer.
+  Success and failure both discard the tables before the environment changes.
 
 Use `check-minicic SOURCE --shadow` during development to compare each
 memo hit with uncached ordinary reduction or conversion at the same fuel.
+For each fused application, shadow checking substitutes the same arguments
+one at a time, compares the entire resulting term and continues with the
+ordinary result. [Capture and fuel tests](../../tools/tests/test_holdfast_minicic_checker.py#_beta_fusion)
 Each arithmetic attempt receives a private copy of the checked prefix
 and cache. Even a declined attempt must leave both unchanged. For a fold,
 ordinary reduction must produce the same Boolean or every constructor of
@@ -182,6 +194,8 @@ involving free indices symbolic.
 | --- | --- |
 | Which proof terms does the checker accept? | `checker_exact` proves both directions between acceptance and `HasType` for every context, proof term and expected formula. `conversion_exact` connects comparison to the conversion rules. |
 | Can an optimization change a verdict? | `optimization_exact` proves that checking for syntactic equality before normalization preserves every answer. |
+| What if a table fills? | `bounded_memo_exact` preserves the answer, entry bound and validity, prevents a second reset and leaves the table unchanged on exhaustion. `bounded_trace_exact` covers arbitrary request lists. `bounded_checker_exact` covers conversion during checking and `Dependent.bounded_whnf_exact` covers weak-head requests indexed by revision, position and fuel. |
+| Can consecutive applications be combined? | On trees with arbitrary binder arities, [`Fusion.contract_exact`](../../tools/rocq/minicic_core.v#contract_exact) equates left-to-right contractions with simultaneous substitution, including insufficient fuel and the remaining budget. The model abstracts nonbinding syntax into leaves and pairs. |
 | When can a result be reused? | `reduction_reuse` and `conversion_reuse` preserve the invariant that every entry agrees with the reference function. `cached_checker_exact` preserves every typing answer with valid tables. |
 | Which jobs can publish together? | `pending_sound` reduces the remaining proof obligation after each checked completion. `batch_exact` requires a permutation of the requested jobs and a valid proof for each. `batch_order_independent` preserves the requested output order. |
 | What do accepted proofs mean? | `model_sound` interprets free indices as naturals and atoms as arbitrary propositions. `consistency` rules out closed proofs of falsehood. |
