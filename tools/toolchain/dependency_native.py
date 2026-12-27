@@ -344,11 +344,15 @@ def _external_findings(root: Path) -> list[Finding]:
         ("LLVM readers", _pin(notice, r"`clang-scan-deps` from LLVM ([.\d]+)"), "llvm/llvm-project"),
         ("Neovim", _constant(root, "tools/toolchain/lsp_clients.py", "NEOVIM_VERSION"), "neovim/neovim"),
         ("lspdev", _constant(root, "tools/toolchain/lspdev.py", "VERSION"), "phillarmonic/lspdev"),
+        ("qed-bisect", _pin(notice, r"\[qed-bisect ([.\d]+)\]"), "aizelin/qed-bisect"),
+        ("Sulfur", _pin(notice, r"\[Sulfur ([.\d]+)\]"), "TheoWinterhalter/rocq-sulfur"),
         ("Windows Vim", _constant(root, "tools/toolchain/lsp_clients.py", "VIM_VERSION"), "vim/vim-win32-installer"),
         ("nvim-dap", _pin(notice, r"with nvim-dap ([.\d]+)"), "mfussenegger/nvim-dap"),
     )
     snapshots = (
         ("Ante", _constant(root, ANTE_COMPARE, "ANTEREV"), ANTE),
+        ("rocq-mcp-evolve", _pin(notice, r"/LLM4Rocq/rocq-mcp-evolve/blob/(" + _HASH + ")/LICENSE"), "LLM4Rocq/rocq-mcp-evolve"),
+        ("rocq-read-file", _pin(notice, r"/theorem-labs/rocq-read-file/blob/(" + _HASH + ")/LICENSE"), "theorem-labs/rocq-read-file"),
         ("Ante aminicoro", _constant(root, ANTE_COMPARE, "MINICORO"), "jfecher/minicoro"),
         ("bsp.nvim", _pin(notice, r"with bsp.nvim revision\s+`(" + _HASH + ")`"), "616b2f/bsp.nvim"),
         ("yegappan/lsp", _constant(root, "tools/toolchain/lsp_clients.py", "YEGAPPAN_LSP_COMMIT"), "yegappan/lsp"),

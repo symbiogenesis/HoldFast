@@ -62,6 +62,7 @@ dispatches guest commands to WSL, so pass paths the guest can read.
 | `python tools/run.py holdfast-lsp --qualify-package-proof` | Ubuntu ARM64 / WSL | Inspect [imported proof attempts](../docs/tooling/lsp-prototype.md#locked-package-proof-attempts) and apply [checked alternatives](../docs/tooling/lsp-prototype.md#completing-a-proof-name) in pinned Neovim and Emacs Eglot |
 | `python tools/run.py holdfast-lsp --qualify-package-definition` | Ubuntu ARM64 / WSL | Check [locked workspace services and overlay freshness](../docs/tooling/lsp-prototype.md#locked-mathematical-package-navigation) in pinned Neovim and Emacs Eglot |
 | `python tools/run.py holdfast-lsp --qualify-clients` | host / guest | Check [editor interoperability](../docs/tooling/lsp-prototype.md#acceptance-and-remaining-qualification) with pinned Neovim and Vim clients |
+| `python tools/run.py holdfast-lsp --check-protocol LSPDEV [--output FILE]` | host / guest | Run the [LSP 3.17 protocol probe](../docs/tooling/lsp-prototype.md#protocol-probe) on two examples |
 | `python tools/run.py holdfast-lsp --qualify-rename` | Ubuntu ARM64 / WSL | Check versioned rename application and stale refusal in pinned Neovim and Emacs Eglot with [retained editor and wire evidence](../docs/tooling/lsp-prototype.md#local-rename-previews) |
 | `python tools/run.py holdfast-lsp --qualify-actions` | Ubuntu ARM64 / WSL | Check [versioned Boolean comparison action application and stale refusal](../docs/tooling/authoring-tools.md#checked-boolean-comparison-previews) in pinned Neovim and Emacs Eglot |
 | `python tools/run.py holdfast-highlight` | host / guest | Check/regenerate syntax-only editor assets; qualify pinned Tree-sitter and TextMate consumers in the guest |
@@ -213,7 +214,12 @@ at pass boundaries. Accepted cases link and run observations outside sampling.
 ```text
 python tools/run.py holdfast-parser model-check examples/arena_lifecycle.hf ArenaLifecycle
 python tools/run.py holdfast-parser model-check examples/copy_history.hf CopyHistory
+python tools/run.py holdfast-parser model-check examples/copy_history.hf CopyHistory --leads-to published=1 firstOutcomes=1 --weak-fair Deliver
 ```
+
+The third command [checks progress](../docs/tooling/model-checking.md#checking-progress)
+under a scheduler assumption. Omit `--weak-fair Deliver` to see a replayed
+cycle that can postpone the first outcome indefinitely.
 
 The command reads a named `machine` declaration through the surface parser and
 explores it on the CPU. It returns a JSON verdict of `safe` (exit 0) once
@@ -1423,6 +1429,13 @@ is kept in the model source, set `VOS_MODEL` to that source directory.
 [FreeHold model build](https://github.com/symbiogenesis/FreeHold/blob/main/model/README.md#building-the-model-from-source)
 
 ## Dependency and version policy
+
+The locked tools include [musil, pyelftools and the Tree-sitter C binding](../THIRD-PARTY.md#model-and-compiler-inspection).
+They support progress queries, DWARF checks and inspection of generated C.
+The proof harness can [retry from the same theorem](../docs/tooling/agent-proof-playbook.md#retrying-a-rocq-proof)
+with the existing interactive bridge. For diagnostics, see
+[timing a proof](../docs/tooling/agent-proof-playbook.md#timing-a-proof)
+and [isolated Rocq experiments](../docs/tooling/rocq-experiments.md).
 
 - Use the exact Python release pinned by `project.requires-python` in [tools/pyproject.toml](pyproject.toml). The checkers and wheel selectors derive the minor version from that pin.
 - The [tool manifest](pyproject.toml) pins `ty`, `ruff` and `rumdl`, disables source builds and Python downloads, and sets a three-day release cooldown. The [lockfile](uv.lock) records the resolved packages and wheel hashes.
