@@ -4,11 +4,9 @@
 import contextlib
 import io
 import json
-import math
 import re
 import subprocess
 import tempfile
-import time
 from pathlib import Path
 from typing import Literal
 from unittest.mock import patch
@@ -77,7 +75,7 @@ def _fmt(path: Path) -> None:
     ensure(status == 0, error)
 
 
-def _check_audio_route_behavior(directory: Path, name: str, gallina: str) -> float:
+def _check_audio_route_behavior(directory: Path, name: str, gallina: str) -> None:
     erased_theorems = [
         line.split()[1] for line in gallina.splitlines()
         if line.startswith("Theorem ") and "_erased_" in line and "_correspondence" in line
@@ -94,11 +92,8 @@ Proof. reflexivity. Qed.
 Print Assumptions stereo_route_returns_samples.
 """ + "".join(f"Print Assumptions {thm}.\n" for thm in erased_theorems), directory)
     proof.write_text(unit_text, encoding="utf-8")
-    started = time.perf_counter()
     checked = _compile_rocq(directory, proof.name, timeout=30)
-    elapsed = time.perf_counter() - started
     solver_ledger.audit(checked.stdout, 1 + len(erased_theorems), f"{name} behavior", ())
-    return elapsed
 
 
 def _audio_route() -> None:
@@ -123,26 +118,16 @@ def _audio_route() -> None:
         directory = Path(temporary)
         baseline = directory / "AudioRoute.hf"
         baseline_text, annotations = grade_annotations.subn("", source)
-        ensure(annotations == 12, "baseline changed the audio route annotation budget")
+        ensure(annotations == 12 and not grade_annotations.search(baseline_text),
+               "baseline changed the audio route annotation budget")
         baseline.write_text(baseline_text, encoding="utf-8")
-        route_metrics: dict[str, dict[str, float | int]] = {}
-        for path, name, key, ann_count in (
-            (baseline, "AudioRouteBaseline", "fixed_mode", 0),
-            (fixture, "AudioRouteGraded", "graded", annotations),
-        ):
-            started = time.perf_counter()
+        for path, name in ((baseline, "AudioRouteBaseline"), (fixture, "AudioRouteGraded")):
             status, gallina, error = _parser_command(["elaborate", str(path)])
-            elab_s = time.perf_counter() - started
             ensure(status == 0, error)
-            if key == "graded":
+            if path == fixture:
                 ensure("_erased_StereoRoute_correspondence" in gallina,
                        "missing CBV erasure correspondence for StereoRoute")
-            replay_s = _check_audio_route_behavior(directory, name, gallina)
-            route_metrics[key] = {
-                "annotations": ann_count,
-                "elaborate_s": elab_s,
-                "replay_s": replay_s,
-            }
+            _check_audio_route_behavior(directory, name, gallina)
 
         stale = source.replace("RouteInputs()(period + 1, labelCount)", "RouteInputs()(period, labelCount)")
         graded_stale = directory / "GradedStale.hf"
@@ -158,14 +143,6 @@ def _audio_route() -> None:
         graded_stale.write_text(bad_allowance, encoding="utf-8")
         status, output, error = _parser_command(["elaborate", str(graded_stale)])
         ensure(status == 1 and not output and "fails exact computation demand" in error, error)
-        route_metrics["fixed_mode"]["repair_edits"] = 2
-        route_metrics["graded"]["repair_edits"] = 2
-        ensure(
-            route_metrics["graded"]["annotations"] == 12
-            and route_metrics["fixed_mode"]["annotations"] == 0
-            and all(math.isfinite(float(v)) for m in route_metrics.values() for v in m.values()),
-            f"invalid StereoRoute Q25by comparison metrics: {route_metrics}",
-        )
 
 
 def _locked_grading() -> None:
@@ -1575,7 +1552,7 @@ Print Assumptions sum_motive_specializes_callbacks.
 
 def _check_protocol_client_behavior(
     directory: Path, name: str, gallina: str, *, refusal: Literal["computation", "dependency"] | None = None,
-) -> float:
+) -> None:
     [route_fn] = re.findall(r"^Definition (\S+_RouteTelemetry) :", gallina, re.MULTILINE)
     [header_fn] = re.findall(r"^Definition (\S+_FrameHeader) :", gallina, re.MULTILINE)
     [export_fn] = re.findall(r"^Definition (\S+_ExportFrame) :", gallina, re.MULTILINE)
@@ -1619,11 +1596,8 @@ Proof. split; reflexivity. Qed.
         directory,
     )
     proof.write_text(unit_text, encoding="utf-8")
-    started = time.perf_counter()
     checked = _compile_rocq(directory, proof.name, timeout=30)
-    elapsed = time.perf_counter() - started
     solver_ledger.audit(checked.stdout, len(audits) + len(erased_theorems), f"{name} behavior", ())
-    return elapsed
 
 
 def _graded_protocol_client_comparison() -> None:
@@ -1635,9 +1609,7 @@ def _graded_protocol_client_comparison() -> None:
     ensure(graded_annotations == 21 and baseline_annotations == 0,
            f"unexpected annotation counts: graded={graded_annotations}, baseline={baseline_annotations}")
 
-    started = time.perf_counter()
     status, output, error = _parser_command(["check-grades", str(fixture), "RouteTelemetry"])
-    check_grades_elapsed = time.perf_counter() - started
     ensure(status == 0, error)
     report = json.loads(output)
     binders = report["binders"]
@@ -1667,14 +1639,10 @@ def _graded_protocol_client_comparison() -> None:
         baseline = directory / "TelemetryBaseline.hf"
         baseline.write_text(baseline_text, encoding="utf-8")
 
-        timings: dict[str, float] = {"check_grades": check_grades_elapsed}
-        for path, label, prefix in ((baseline, "ProtocolBaseline", "baseline"),
-                                    (fixture, "ProtocolGraded", "graded")):
-            started = time.perf_counter()
+        for path, label in ((baseline, "ProtocolBaseline"), (fixture, "ProtocolGraded")):
             status, gallina, error = _parser_command(["elaborate", str(path)])
-            timings[f"{prefix}_elaborate"] = time.perf_counter() - started
             ensure(status == 0, error)
-            timings[f"{prefix}_replay"] = _check_protocol_client_behavior(directory, label, gallina)
+            _check_protocol_client_behavior(directory, label, gallina)
         candidate = directory / "ProtocolEdit.hf"
         # Keep the independent proof fixed across both source edits and their repairs.
         before_export, export = source.split("public definition Vec<Nat, (slots + slots)> ExportFrame(", maxsplit=1)
@@ -1688,31 +1656,19 @@ def _graded_protocol_client_comparison() -> None:
         for kind, edited_source, diagnostic in edits:
             ensure(edited_source != source, f"missing {kind} edit")
             candidate.write_text(edited_source, encoding="utf-8")
-            started = time.perf_counter()
             status, output, error = _parser_command(["elaborate", str(candidate)])
-            timings[f"graded_{kind}_refusal"] = time.perf_counter() - started
             ensure(status == 1 and not output and diagnostic in error, error)
 
             baseline.write_text(grade_annotations.sub("", edited_source), encoding="utf-8")
-            started = time.perf_counter()
             status, gallina, error = _parser_command(["elaborate", str(baseline)])
-            timings[f"baseline_{kind}_elaborate"] = time.perf_counter() - started
             ensure(status == 0, error)
-            timings[f"baseline_{kind}_refusal"] = _check_protocol_client_behavior(
-                directory, f"Protocol{kind.title()}Edit", gallina, refusal=kind,
-            )
+            _check_protocol_client_behavior(directory, f"Protocol{kind.title()}Edit", gallina, refusal=kind)
 
         for path, repaired_source, label in ((baseline, baseline_text, "Baseline"), (candidate, source, "Graded")):
             path.write_text(repaired_source, encoding="utf-8")
-            started = time.perf_counter()
             status, gallina, error = _parser_command(["elaborate", str(path)])
-            timings[f"{label}_restored_elaborate"] = time.perf_counter() - started
             ensure(status == 0, error)
-            timings[f"{label}_restored_replay"] = _check_protocol_client_behavior(
-                directory, f"Protocol{label}Restored", gallina,
-            )
-        ensure(all(math.isfinite(value) and value >= 0.0 for value in timings.values()),
-               f"invalid timing measurements: {timings}")
+            _check_protocol_client_behavior(directory, f"Protocol{label}Restored", gallina)
 
         bad_allowance = source.replace("payload @ NatExact(1)", "payload @ NatExact(0)")
         ensure(grade_annotations.subn("", bad_allowance)[0] == baseline_text,

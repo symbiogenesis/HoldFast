@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-module GradedQ25cbBenchmark;
+module GradedMultiBinder;
 
 public definition Nat CombineStageA(
     Nat a0 @ NatExact(1, 0), Nat a1 @ NatExact(1, 0),

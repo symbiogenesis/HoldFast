@@ -31,6 +31,7 @@ from toolchain.cli.holdfast_parser import main as parser_main
 from toolchain.elaborate_protocol import _SurfaceSyntaxDecoder
 
 INDEPENDENT_CASES = True
+_MULTI_BINDER = TOOLS / "tests" / "fixtures" / "graded-multi-binder.hf"
 
 _PURE_PROOFS = (
     "check_sound",
@@ -1111,20 +1112,14 @@ definition Nat InferOffset(Nat root @ NatBound(2)) =>
             ensure(cjson["status"] in {"derived", "synthesized"} and "gallina" in cjson, f"bad CLI JSON: {cjson}")
 
 
-def _q25cb_zero_type_use_skip_and_benchmark() -> None:
-    bench_hf = TOOLS / "tests" / "fixtures" / "graded-q25cb-benchmark.hf"
-    source = bench_hf.read_bytes()
+def _zero_type_use_skip_agreement() -> None:
+    source = _MULTI_BINDER.read_bytes()
     root = TOOLS.parent
     with hf_parser.cached_build(root) as compiled:
         parsed = hf_parser.parse_source(compiled, source, surface=True)
 
-    t0 = time.perf_counter()
     res_skip, elab_skip = hf_elaborate._checked_elaboration(source, parsed, enable_zero_type_use_skip=True)
-    dt_skip = time.perf_counter() - t0
-
-    t1 = time.perf_counter()
     res_noskip, elab_noskip = hf_elaborate._checked_elaboration(source, parsed, enable_zero_type_use_skip=False)
-    dt_noskip = time.perf_counter() - t1
 
     ensure(res_skip.gallina == res_noskip.gallina,
            "Q25cb zero-type-use skipping changed the elaborated Gallina output")
@@ -1132,8 +1127,6 @@ def _q25cb_zero_type_use_skip_and_benchmark() -> None:
            f"expected substitute_skips > 0 on multi-binder fixture, got {elab_skip.substitute_skips}")
     ensure(elab_skip.substitute_calls < elab_noskip.substitute_calls,
            f"expected fewer substitute() calls with skipping ({elab_skip.substitute_calls} vs {elab_noskip.substitute_calls})")
-    cert_bytes = len(res_skip.gallina.encode("utf-8"))
-    ensure(dt_skip >= 0.0 and dt_noskip >= 0.0 and cert_bytes > 0, "invalid Q25cb benchmark metrics")
     ensure("erased_dead=4" in res_skip.gallina and "_erased_CombineStageC_correspondence" in res_skip.gallina,
            "expected CombineStageC dead-binder CBV erasure in Gallina")
 
@@ -1144,7 +1137,7 @@ def _q25cb_zero_type_use_skip_and_benchmark() -> None:
             if line.startswith("Theorem ") and "_erased_" in line and "_correspondence" in line
         ]
         v_text, _ = rocq_cache.use_cached_prelude(
-            res_skip.gallina + "\nImport HoldFast_GradedQ25cbBenchmark.\n"
+            res_skip.gallina + "\nImport HoldFast_GradedMultiBinder.\n"
             + "".join(f"Print Assumptions {thm}.\n" for thm in corresp),
             directory,
         )
@@ -1226,18 +1219,14 @@ def _q25cb_package_scale_study() -> None:
     }
 
     telemetry_skip: dict[str, tuple[int, int]] = {}
-    t0 = time.perf_counter()
     res_skip = hf_elaborate.elaborate_package(
         pkg_inputs, scopes=scopes, enable_zero_type_use_skip=True, telemetry=telemetry_skip,
     )
-    dt_skip = time.perf_counter() - t0
 
     telemetry_noskip: dict[str, tuple[int, int]] = {}
-    t1 = time.perf_counter()
     res_noskip = hf_elaborate.elaborate_package(
         pkg_inputs, scopes=scopes, enable_zero_type_use_skip=False, telemetry=telemetry_noskip,
     )
-    dt_noskip = time.perf_counter() - t1
 
     for mod_name in ("Q25cbProvider", "Q25cbRelay", "Q25cbClient"):
         ensure(
@@ -1256,7 +1245,6 @@ def _q25cb_package_scale_study() -> None:
         total_calls_skip < total_calls_noskip,
         f"expected fewer total substitute() calls ({total_calls_skip} vs {total_calls_noskip})",
     )
-    ensure(dt_skip >= 0.0 and dt_noskip >= 0.0, "invalid Q25cb package elapsed times")
 
     # Non-graded real systems examples must also produce identical Gallina with fewer substitute() calls.
     for ex_name, (src, parsed) in example_parsed.items():
@@ -1302,8 +1290,7 @@ def _q25cb_package_scale_study() -> None:
 
 def _persistent_replay_session_and_recovery() -> None:
     root = TOOLS.parent
-    bench_hf = TOOLS / "tests" / "fixtures" / "graded-q25cb-benchmark.hf"
-    valid_src = bench_hf.read_bytes()
+    valid_src = _MULTI_BINDER.read_bytes()
     bad_src = valid_src.replace(b"Nat a0 @ NatExact(1, 0)", b"Nat a0 @ NatExact(0, 0)")
     with hf_parser.cached_build(root) as compiled:
         valid_parsed = hf_parser.parse_source(compiled, valid_src, surface=True)
@@ -1758,8 +1745,8 @@ def cases() -> list[Case]:
                  _generic_record_grade_substitution, lane="toolchain"),
             Case("custom domain, inductive families, grade polymorphism, local inference, and CLI replay",
                  _domains_and_grade_polymorphism, lane="toolchain"),
-            Case("Q25cb zero-type-use substitution skipping agreement and multi-binder benchmark",
-                 _q25cb_zero_type_use_skip_and_benchmark, lane="toolchain"),
+            Case("zero-type-use substitution skipping preserves multi-binder elaboration",
+                 _zero_type_use_skip_agreement, lane="toolchain"),
             Case("Q25cb package-scale cross-module skipping study and Rocq replay",
                  _q25cb_package_scale_study, lane="toolchain"),
             Case("persistent rocq top session matches single-session receipts and recovers on errors",
