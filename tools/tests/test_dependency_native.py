@@ -192,10 +192,20 @@ def _node_syntax_packages() -> None:
         }, "the Node replay did not select the exact staged syntax consumer")
 
 
+def _rocq_review() -> None:
+    root = Path(__file__).resolve().parents[2]
+    with patch.object(native, "get_bytes", return_value=b"unreviewed"):
+        ensure(native._rocq_register(root).status == "error", "accepted a different advisory snapshot")
+    with patch.object(native, "_constant", side_effect=["9", "9", "a" * 40, native.sha256_bytes(b"reviewed")]), \
+            patch.object(native, "get_bytes", side_effect=[b"reviewed", b"new"]):
+        ensure(native._rocq_register(root).status == "manual", "upstream register changes went unnoticed")
+
+
 def cases() -> list[Case]:
     return [Case("node-replay-prefers-versioned-syntax-consumers", _node_syntax_packages),
             Case("opam-chooses-stable-versions-from-the-package-heading", _stable_opam_version),
             Case("opam-reports-the-published-virtual-compiler-metadata", _virtual_compiler_package_is_reported),
+            Case("rocq-register-detects-upstream-changes", _rocq_review),
             Case("perfetto-hashes-bind-the-exact-release-and-target", _perfetto_release_hash),
             Case("Oxlint-observes-stable-standalone-releases", _oxlint_observes_stable_standalone_release),
             Case("ocaml-candidate-retains-the-pinned-proof-closure", _ocaml_switch_keeps_exact_proof_roots),
