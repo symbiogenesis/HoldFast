@@ -375,6 +375,18 @@ def _subprocess_classifier_and_rocq_sources() -> None:
             if flag_key is not None:
                 ensure(flags[flag_key], f"{tool_name} did not set {flag_key}")
 
+        loader = tools_dir / "ld-linux-aarch64.so.1"
+        loader.write_bytes(b"loader")
+        native = ext_work / "holdfast-parser"
+        native.write_bytes(b"native")
+        with patch.dict(os.environ, {"LD_LIBRARY_PATH": ""}):
+            _, seen, flags, reasons = classify(loader, (str(loader), "--list", str(native)), ext_work)
+        ensure(not reasons and flags["uses_parser_sources"]
+               and {str(loader), str(native), "/etc/ld.so.cache", "/etc/ld.so.preload"} <= seen,
+               f"native parser lookup lost runtime inputs: {seen!r}")
+        _, _, _, reasons = classify(loader, (str(loader), "--list", str(ext_work / "other")), ext_work)
+        ensure(bool(reasons), "native parser lookup accepted an unrelated loader command")
+
         rocqchk_bin = tools_dir / "rocqchk"
         rocqchk_bin.write_text("", encoding="utf-8")
         _, _, rocq_flags, rocq_reasons = classify(rocqchk_bin, (str(rocqchk_bin), "--print-version"), repo)

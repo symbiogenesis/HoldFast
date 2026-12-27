@@ -93,7 +93,7 @@ def _freshness() -> None:
                 (directory / name).write_bytes(b"original")
             outputs = {name: hashlib.sha256(b"original").hexdigest()
                        for name in (*holdfast_parser.GENERATED, "holdfast-parser")}
-            receipt = {"directory": str(directory), "toolchain": toolchain,
+            receipt = {"directory": str(directory), "toolchain": toolchain, "runtime_sha256": "runtime",
                        "generated_sha256": outputs}
             latest = root / "migration.json"
             latest.write_text('{"status":"agreed","stale":true}', encoding="utf-8")
@@ -109,6 +109,7 @@ def _freshness() -> None:
             with patch.object(migration.holdfast_parser, "_work_root", return_value=root), \
                     patch.object(migration.holdfast_parser, "qualify", return_value={"build": receipt}), \
                     patch.object(migration.holdfast_parser, "read_source", return_value=b"example"), \
+                    patch.object(holdfast_parser.native_runtime, "parser_digest", return_value="runtime"), \
                     patch.object(migration, "fixtures", return_value=()), \
                     patch.object(migration, "compare", side_effect=compare), \
                     patch.object(migration, "_inputs", side_effect=[inputs, {"consumer": "changed"}]

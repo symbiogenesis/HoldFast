@@ -1276,8 +1276,9 @@ wrappers report `unmapped`. Native instruction locations and unwinding belong
 to the [DWARF producer](#dwarf-native-debug-information).
 
 The [lookup wrapper](../../tools/toolchain/gallina_source_map.py) regenerates
-the three files from the current source, mathematical compiler, parser and
-interpreter. It verifies their exact bytes before passing the map to the stock
+the three files from the current source, mathematical compiler and
+[native parser and its runtime](parser.md#ordinary-build-cache).
+It verifies their exact bytes before passing the map to the stock
 Node.js reader. Use `python tools/run.py holdfast-parser qualify-source-maps --node /usr/local/bin/node`
 on the qualified Linux ARM64 setup to exercise Unicode, proof origins after
 literal sharing, unmapped locations and stale inputs.

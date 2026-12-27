@@ -8,7 +8,7 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable, Generator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from http.client import HTTPConnection
 from pathlib import Path
 from typing import cast
@@ -100,11 +100,12 @@ def _static_refusals() -> None:
 
 @contextmanager
 def _running(prepared: Path | None = None) -> Generator[playground.PlaygroundServer]:
-    with tempfile.TemporaryDirectory(prefix="holdfast-http-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="holdfast-http-") as temporary, ExitStack() as stack:
         fixture = Path(temporary)
         if prepared is None:
             prepared = fixture / "holdfast-parser"
             prepared.write_bytes(b"test parser identity")
+            stack.enter_context(patch.object(playground.native_runtime, "parser_digest", return_value="fixture"))
         with playground.PlaygroundServer(0, mathematical_parser=prepared) as server:
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
@@ -120,6 +121,13 @@ def _running(prepared: Path | None = None) -> Generator[playground.PlaygroundSer
 def _native_running() -> Generator[playground.PlaygroundServer]:
     with parser.cached_build(Path(__file__).resolve().parents[2]) as built, _running(built.executable) as server:
         yield server
+
+
+def _changed_native_runtime() -> None:
+    with _running() as server, patch.object(playground.native_runtime, "parser_digest", return_value="changed") as live:
+        ensure(not server.compiler_is_current(), "playground retained a compiler with different native libraries")
+        live.side_effect = ValueError("unavailable native loader")
+        ensure(not server.compiler_is_current(), "playground accepted an unresolved native runtime")
 
 
 def _http(server: playground.PlaygroundServer, path: str, payload: object = None, *,
@@ -573,6 +581,7 @@ def _http_division_and_remainder() -> None:
 def cases() -> list[Case]:
     return [Case("compiler-owned-static-natural-and-boolean-results", _static_values),
             Case("compiler-refusals-injection-and-existing-budgets", _static_refusals),
+            Case("reject-changed-native-runtime", _changed_native_runtime),
             Case("real-isolated-http-compilation-and-evaluation", _http_compiler, lane="toolchain"),
             Case("real-http-extended-expressions-authoring-and-editor-services", _http_extended_expressions, lane="toolchain"),
             Case("real-http-division-remainder-values-terms-and-overlay-recovery", _http_division_and_remainder, lane="toolchain"),

@@ -1824,6 +1824,7 @@ def qualify(
             for name in (*holdfast_parser.GENERATED, "holdfast-parser")
         ):
             raise ValueError("parser generated outputs changed during syntax campaign")
+        holdfast_parser.runtime_digest(compiled)
 
         report: dict[str, object] = {
             "schema": 1,

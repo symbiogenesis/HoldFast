@@ -2103,6 +2103,7 @@ def _parser_outputs(compiled: holdfast_parser.Build) -> dict[str, str]:
                for name in (*holdfast_parser.GENERATED, "holdfast-parser")}
     if current != outputs:
         raise ValueError("HoldFast replay parser output changed after its build")
+    holdfast_parser.runtime_digest(compiled)
     return current
 
 

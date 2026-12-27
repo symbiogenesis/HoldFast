@@ -39,11 +39,12 @@ _RELEVANT_ENV_PREFIXES: tuple[str, ...] = (
     "COQ",
     "ROCQ",
     "OCAML",
+    "LD_",
     "RUST",
     "CARGO",
     "NODE",
 )
-_RELEVANT_ENV_EXACT: frozenset[str] = frozenset({"CC", "CXX", "CFLAGS", "LDFLAGS"})
+_RELEVANT_ENV_EXACT: frozenset[str] = frozenset({"CC", "CXX", "CFLAGS", "LDFLAGS", "GLIBC_TUNABLES"})
 _IGNORED_ENV_VARS: frozenset[str] = frozenset({
     hashing.TEST_WORKERS_ENV,
     hashing.DIGEST_CACHE_ENV,
@@ -872,6 +873,14 @@ def _classify_subprocess(
                 uncacheable.add(f"rocq-dir:{check_path.relative_to(repo_root).as_posix()}")
         return
 
+    if (base in {"ld-linux-aarch64.so.1", "ld-linux-x86-64.so.2"}
+            and argv[1:] == ("--list", str(cwd / "holdfast-parser"))):
+        tool_executables.update((str(exe_path), argv[2], "/etc/ld.so.cache", "/etc/ld.so.preload"))
+        flags["uses_parser_sources"] = True
+        if os.environ.get("LD_LIBRARY_PATH", ""):
+            uncacheable.add("parser:custom-library-search")
+        return
+
     if base in _PARSER_TOOLS:
         tool_executables.add(str(exe_path))
         flags["uses_parser_sources"] = True
@@ -1031,9 +1040,13 @@ def record_module_provenance(repo_root: Path) -> Generator[ProvenanceHolder]:
     recorder = _ActiveRecorder()
     before_mods = frozenset(name for name in sys.modules if name == "toolchain" or name.startswith(("toolchain.", "tests.")))
 
+    hashed_libraries: set[str] = set()
+
     def observe_hash_read(path: Path) -> None:
         with recorder.lock:
             recorder.raw_opens.add((str(path), False))
+            if sys.platform == "linux" and ".so" in path.suffixes:
+                hashed_libraries.add(str(path))
 
     prev_observer = hashing.set_read_observer(observe_hash_read)
     _HOOK_STATE.active = recorder
@@ -1089,7 +1102,9 @@ def record_module_provenance(repo_root: Path) -> Generator[ProvenanceHolder]:
                     uncacheable,
                     uses_repo_git_head_ref=git_head_ref,
                 )
-            elif not _is_under_any(resolved, ignored_prefixes):
+            elif (not _is_under_any(resolved, ignored_prefixes)
+                  # Keep explicitly hashed native libraries even inside system library directories.
+                  or (raw_path in hashed_libraries and not _is_under_any(resolved, temp_prefixes))):
                 external_files.add(str(resolved))
 
         for raw_dir in recorder.raw_dirs:

@@ -88,7 +88,7 @@ def compiler_dependency_hashes(root: Path, compiled: parser.Build | None = None)
     )
     if compiled is not None:
         hashes["holdfast-parser"] = file_sha256(compiled.executable)
-        hashes["ocamlrun"] = parser.interpreter_digest(compiled)
+        hashes["parser_runtime"] = parser.runtime_digest(compiled)
     return hashes
 
 

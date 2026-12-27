@@ -568,7 +568,7 @@ def _binding_checks() -> None:
             "inputs": source_inputs, "producer_revision": "a" * 40,
             **execution_fixture, "toolchain": {}, "runtime": {},
             "parser": {"directory": str(parser), "generated_sha256": parser_hashes,
-                       "inputs": {}, "toolchain": {}},
+                       "inputs": {}, "toolchain": {}, "runtime_sha256": "runtime"},
             "parser_outputs": parser_hashes, "directory": str(outputs),
             **_proof_fixture(root, outputs, lowered_c=_compiler_source(0)),
             "artifacts_sha256": slice_harness._artifacts(outputs),
@@ -579,6 +579,7 @@ def _binding_checks() -> None:
         stack.enter_context(patch.object(slice_harness, "_execution_inputs", return_value=execution))
         stack.enter_context(patch.object(slice_harness, "_work_root", return_value=root))
         stack.enter_context(patch.object(slice_harness.holdfast_parser, "_inputs", return_value={}))
+        stack.enter_context(patch.object(slice_harness.holdfast_parser.native_runtime, "parser_digest", return_value="runtime"))
         stack.enter_context(patch.object(slice_harness.holdfast_parser, "_toolchain", return_value={}))
         stack.enter_context(patch.object(slice_harness.holdfast_parser, "_work_root", return_value=root))
         stack.enter_context(patch.object(slice_harness.replay, "_toolchain", return_value={}))
@@ -1739,7 +1740,7 @@ def _portable_packet_bundle() -> None:
             "inputs": source_inputs, "producer_revision": "a" * 40,
             **execution_fixture, "toolchain": {}, "runtime": {},
             "parser": {"directory": str(parser_dir), "generated_sha256": parser_hashes,
-                       "inputs": {}, "toolchain": {}},
+                       "inputs": {}, "toolchain": {}, "runtime_sha256": "runtime"},
             "parser_outputs": parser_hashes, "directory": str(outputs),
             **proof_report,
             "artifacts_sha256": slice_harness._artifacts(outputs),
@@ -1751,6 +1752,7 @@ def _portable_packet_bundle() -> None:
                             for code, name in COMPILER_PROGRAMS}
         component_digest = hashlib.sha256(b"checked protected component").hexdigest()
         local_parser_hashes = dict(parser_hashes)
+        local_runtime = "runtime"
 
         def fake_execution_inputs(ccomp_path: Path | None) -> dict[str, object]:
             if ccomp_path == local_ccomp:
@@ -1763,7 +1765,7 @@ def _portable_packet_bundle() -> None:
                 local_parser_dir,
                 local_parser_dir / "holdfast-parser",
                 {"directory": str(local_parser_dir), "generated_sha256": dict(local_parser_hashes),
-                 "inputs": {}, "toolchain": {}},
+                 "inputs": {}, "toolchain": {}, "runtime_sha256": local_runtime},
             )
 
         expected_provenance = _fixture_lowering((producer_root / slice_harness.EXAMPLE).read_bytes(), outputs)
@@ -1782,6 +1784,7 @@ def _portable_packet_bundle() -> None:
         stack.enter_context(patch.object(slice_harness, "_execution_inputs", side_effect=fake_execution_inputs))
         stack.enter_context(patch.object(slice_harness, "_work_root", return_value=producer_root))
         stack.enter_context(patch.object(slice_harness.holdfast_parser, "_inputs", return_value={}))
+        stack.enter_context(patch.object(slice_harness.holdfast_parser.native_runtime, "parser_digest", return_value="runtime"))
         stack.enter_context(patch.object(slice_harness.holdfast_parser, "_toolchain", return_value={}))
         stack.enter_context(patch.object(slice_harness.holdfast_parser, "_work_root", return_value=producer_root))
         stack.enter_context(patch.object(slice_harness.holdfast_parser, "cached_build", side_effect=fake_cached_build))
@@ -1842,6 +1845,12 @@ def _portable_packet_bundle() -> None:
         with raises(ValueError, msg="portable bundle accepted mismatched parser outputs"):
             slice_harness.verify_bindings(consumer_root, bundle_dir, ccomp_path=local_ccomp)
         local_parser_hashes["holdfast-parser"] = parser_hashes["holdfast-parser"]
+
+        local_runtime = "other"
+        with (patch.object(slice_harness.holdfast_parser.native_runtime, "parser_digest", return_value=local_runtime),
+              raises(ValueError, msg="portable bundle accepted mismatched native runtime")):
+            slice_harness.verify_bindings(consumer_root, bundle_dir, ccomp_path=local_ccomp)
+        local_runtime = "runtime"
 
         # Relative subject validation rejects traversal, empty, and non-POSIX paths.
         for bad_subject in ("", "../escape", "/abs", "dir\\file", "C:drive"):

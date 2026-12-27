@@ -324,6 +324,7 @@ def qualify(root: Path) -> dict[str, object]:
     if any(holdfast_parser._digest(directory / name) != outputs[name]
            for name in (*holdfast_parser.GENERATED, "holdfast-parser")):
         raise ValueError("migration parser output changed during comparison")
+    holdfast_parser.runtime_digest(compiled)
     report.update({"inputs": inputs, "build": receipt,
                    "syntax_qualification": str(directory / "qualification.json")})
     publish_report(directory / "migration.json", report)

@@ -203,8 +203,8 @@ and exhausted search limit when applicable. When a single guard line changes
 above an unchanged assertion, the panel can show branch facts lost since the
 previous successful check. The earlier facts are labeled as history and the
 current assertion stays unresolved. Premise edits invalidate the result even
-for identical assertion text. The service checks parser, bytecode
-interpreter, Python and mathematical frontend inputs around compile and evaluate.
+for identical assertion text. The service checks the [native parser and its libraries](parser.md#ordinary-build-cache),
+Python and mathematical frontend inputs around compile and evaluate.
 The page polls that generation every three seconds. Dependency changes clear
 diagnostics and output and expire pending replies. Restart to prepare the changed
 compiler. [Named goals](elaboration-prototype.md#named-goals)

@@ -341,7 +341,7 @@ def _campaign_freshness_and_cli_controls() -> None:
             receipt = {
                 "directory": str(directory),
                 "toolchain": toolchain,
-                "generated_sha256": outputs,
+                "generated_sha256": outputs, "runtime_sha256": "runtime",
             }
             latest = root / "syntax-campaigns.json"
             latest.write_text('{"status":"qualified","stale":true}', encoding="utf-8")
@@ -360,6 +360,7 @@ def _campaign_freshness_and_cli_controls() -> None:
 
             with (
                 patch.object(campaigns.holdfast_parser, "_work_root", return_value=root),
+                patch.object(holdfast_parser.native_runtime, "parser_digest", return_value="runtime"),
                 patch.object(
                     campaigns.holdfast_migration,
                     "qualify",

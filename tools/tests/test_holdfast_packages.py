@@ -105,7 +105,7 @@ def _declared_files_and_module_owners() -> None:
 
 
 def _bound_producer() -> None:
-    with TemporaryDirectory() as temporary, patch.object(parser, "bytecode_interpreter") as interpreter:
+    with TemporaryDirectory() as temporary, patch.object(parser.native_runtime, "parser_digest") as identity:
         root = Path(temporary)
         tools = root / "tools"
         for name in packages.PRODUCER_INPUTS:
@@ -115,11 +115,11 @@ def _bound_producer() -> None:
         binary = root / "parser"
         binary.write_bytes(b"fixture")
         runtime = root / "runtime"
-        runtime.write_bytes(b"selected OCaml runtime")
-        interpreter.return_value = runtime
-        digest = hashlib.sha256(runtime.read_bytes()).hexdigest()
-        toolchain = {"binary_sha256": {"ocamlrun": digest}}
-        compiled = parser.Build(root, binary, {"inputs": {}, "toolchain": toolchain})
+        runtime.write_bytes(b"selected native runtime")
+        identity.side_effect = lambda _: hashlib.sha256(runtime.read_bytes()).hexdigest()
+        toolchain = {"ocamlopt": "fixture"}
+        compiled = parser.Build(root, binary, {"inputs": {}, "toolchain": toolchain,
+                                             "runtime_sha256": hashlib.sha256(runtime.read_bytes()).hexdigest()})
         original = packages._producer(root, compiled)
         (tools / "toolchain" / "scratch.py").write_bytes(b"undeclared editor scratch file")
         ensure(packages._producer(root, compiled) == original, "unrelated helper invalidated the package lock")
@@ -141,11 +141,11 @@ def _bound_producer() -> None:
                         msg="published a lock for a grammar which changed during the build") as raised:
                 packages._recheck_parser(root, compiled)
             ensure("parser sources" in str(raised.exception), "late parser change reached an unrelated refusal")
-        runtime.write_bytes(b"changed bytecode interpreter")
+        runtime.write_bytes(b"changed native runtime")
         with raises(ValueError,
-                    msg="package lock accepted different runtime bytes with the original parser bytecode") as raised:
+                    msg="package lock accepted different runtime bytes with the original executable") as raised:
             packages._producer(root, compiled)
-        ensure("interpreter differs" in str(raised.exception), "wrong runtime-mismatch refusal")
+        ensure("runtime changed" in str(raised.exception), "wrong runtime-mismatch refusal")
 
 
 def _package_editions() -> None:

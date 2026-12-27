@@ -41,8 +41,8 @@ class _Fixture:
         return ""
 
     def toolchain(self, _root: Path) -> dict[str, object]:
-        return {**self.tools, "bytecode_interpreter": str(self.runtime), "menhir_executable": str(self.generator),
-                "binary_sha256": {"ocamlrun": parser._digest(self.runtime), "menhir": parser._digest(self.generator)}}
+        return {**self.tools, "menhir_executable": str(self.generator),
+                "binary_sha256": {"menhir": parser._digest(self.generator)}}
 
 
 @contextmanager
@@ -55,14 +55,14 @@ def _fixture() -> Generator[_Fixture]:
             path.write_text("authored input\n", encoding="utf-8")
         native = root / "native"
         native.mkdir()
-        runtime = native / "ocamlrun"
+        runtime = native / "libc.so"
         runtime.write_bytes(b"fixture runtime")
         generator = native / "menhir"
         generator.write_bytes(b"fixture generator")
         fixture = _Fixture(root, native, runtime, generator)
         with (patch.object(parser, "_work_root", return_value=native),
               patch.object(parser, "_toolchain", side_effect=fixture.toolchain),
-              patch.object(parser, "bytecode_interpreter", return_value=runtime),
+              patch.object(parser.native_runtime, "parser_digest", side_effect=lambda _: parser._digest(runtime)),
               patch.object(parser, "_run", side_effect=fixture.run)):
             yield fixture
 
@@ -104,7 +104,7 @@ def _changed_identity() -> None:
     with _fixture() as fixture:
         with parser.cached_build(fixture.root) as original:
             original_directory = original.directory
-        changes = ("parser/parser.mly", "hashing.py", "jsonutil.py", "atomic.py", "menhir_fork.py",
+        changes = ("parser/parser.mly", "native_runtime.py", "hashing.py", "jsonutil.py", "atomic.py", "menhir_fork.py",
                    "toolchain", "runtime", "generator", "commands")
         for change in changes:
             if change == "toolchain":
@@ -129,7 +129,7 @@ def _damaged_cache() -> None:
         with parser.cached_build(fixture.root) as built:
             directory = built.directory
         damages = [*parser.GENERATED, "holdfast-parser", "receipt", "nested-receipt", "oversized-receipt",
-                   "status", "commands", "directory", "pointer", "oversized-pointer", "entry-file"]
+                   "schema", "runtime_sha256", "status", "commands", "directory", "pointer", "oversized-pointer", "entry-file"]
         for damage in damages:
             if damage in {*parser.GENERATED, "holdfast-parser"}:
                 (directory / damage).write_bytes(b"damaged output")

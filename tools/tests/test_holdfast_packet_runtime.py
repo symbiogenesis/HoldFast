@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from tests.harness import Case, ensure
-from toolchain import packet_runtime, parser, trace_runtime
+from toolchain import native_runtime, packet_runtime, trace_runtime
 
 INDEPENDENT_CASES = True
 
@@ -39,14 +39,14 @@ def _elf_contract() -> None:
     with tempfile.TemporaryDirectory() as temporary:
         target = Path(temporary) / "binary"
         target.write_bytes(_elf_fixture(b"/loader\0"))
-        ensure(packet_runtime._read_elf_loader_info(target) == (True, Path("/loader")), "wrong interpreter selection")
+        ensure(native_runtime.read_elf_loader_info(target) == (True, Path("/loader")), "wrong interpreter selection")
         for invalid in (_elf_fixture(b"relative\0"), _elf_fixture(b"/missing-nul"), b"\x7fELF"):
             target.write_bytes(invalid)
-            _refuses(lambda: packet_runtime._read_elf_loader_info(target))
+            _refuses(lambda: native_runtime.read_elf_loader_info(target))
         target.write_bytes(b"#!/switch/ocamlrun\ncompiled bytecode")
-        ensure(parser.bytecode_interpreter(target) == Path("/switch/ocamlrun"), "bytecode interpreter omitted")
+        ensure(packet_runtime._bytecode_interpreter(target) == Path("/switch/ocamlrun"), "bytecode interpreter omitted")
         target.write_bytes(b"#!ocamlrun\n")
-        _refuses(lambda: parser.bytecode_interpreter(target))
+        _refuses(lambda: packet_runtime._bytecode_interpreter(target))
 
 
 def _transitive_bindings() -> None:
@@ -57,20 +57,27 @@ def _transitive_bindings() -> None:
             path.write_bytes(path.name.encode())
         files: dict[str, Path] = {}
         listing = f"linux-vdso.so.1 (0x10)\nlibgmp.so => {library} (0x20)\n{loader} (0x30)".encode()
-        with patch.object(packet_runtime, "_read_elf_loader_info", return_value=(True, loader)), \
-                patch.object(packet_runtime, "_run", return_value=listing):
-            selected = packet_runtime._resolve_native_dependencies({worker}, loader, {}, files)
+        with patch.object(native_runtime, "read_elf_loader_info", return_value=(True, loader)), \
+                patch.object(native_runtime, "run", return_value=listing):
+            selected = native_runtime.resolve_native_dependencies({worker}, loader, {}, files)
             ensure(selected == {str(worker): [str(library), str(loader)]}
                    and set(files.values()) == {worker, loader, library}, "native closure omitted dependencies")
+            before = native_runtime.parser_digest(worker)
             prior = trace_runtime.file_identity(files)
             library.write_bytes(b"same version, changed contents")
             ensure(trace_runtime.file_identity(files) != prior, "changed native dependency retained its binding")
-            _refuses(lambda: packet_runtime._resolve_native_dependencies({worker}, loader, {"LD_PRELOAD": "injected"}, {}))
+            ensure(native_runtime.parser_digest(worker) != before, "changed library retained the parser identity")
+            _refuses(lambda: native_runtime.resolve_native_dependencies({worker}, loader, {"LD_PRELOAD": "injected"}, {}))
             library.unlink()
             _refuses(lambda: trace_runtime.file_identity(files))
+            _refuses(lambda: native_runtime.parser_digest(worker))
+        with (patch.object(native_runtime, "read_elf_loader_info", side_effect=[(True, loader), (True, worker)]),
+              patch.object(native_runtime, "run") as run):
+            _refuses(lambda: native_runtime.parser_digest(worker))
+            ensure(not run.called, "native parser lookup ran a foreign ELF loader")
         for raw in (b"", b"libgmp.so => not found", b"libgmp.so => relative (0x12)"):
-            _refuses(partial(packet_runtime._parse_loader_dependencies, raw))
-        ensure(packet_runtime._parse_loader_dependencies(b"statically linked\n") == [], "valid static runtime omitted")
+            _refuses(partial(native_runtime._parse_loader_dependencies, raw))
+        ensure(native_runtime._parse_loader_dependencies(b"statically linked\n") == [], "valid static runtime omitted")
 
 
 def cases() -> list[Case]:

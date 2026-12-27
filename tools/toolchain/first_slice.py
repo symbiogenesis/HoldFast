@@ -3173,8 +3173,9 @@ def _bind_receipt(root: Path, receipt_path: Path, original: dict[str, object], r
     else:
         packet_bundle.producer_path(parser_receipt["directory"], prefix="build-")
         compiled = lease.enter_context(holdfast_parser.cached_build(root))
-        if parser_receipt["generated_sha256"] != compiled.receipt["generated_sha256"]:
-            raise ValueError("transported packet parser outputs differ from the local build")
+        if (parser_receipt["generated_sha256"] != compiled.receipt["generated_sha256"]
+                or parser_receipt.get("runtime_sha256") != compiled.receipt["runtime_sha256"]):
+            raise ValueError("transported packet parser outputs or runtime differ from the local build")
     if (parser_receipt.get("inputs") != holdfast_parser._inputs(root)
             or parser_receipt.get("toolchain") != holdfast_parser._toolchain(root)
             or replay._parser_outputs(compiled) != receipt.get("parser_outputs")):
