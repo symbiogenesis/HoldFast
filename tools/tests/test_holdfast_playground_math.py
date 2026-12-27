@@ -496,34 +496,61 @@ def _playground_formatting_example_assets() -> None:
            and ".compact-code .tok-typeParameter" in styles
            and ".compact-code .tok-angle" in styles,
            "playground script or shared styles omitted grammar-coupled Monarch, semantic token, or static card highlighting")
-    workflow = (root / ".github/workflows/pages.yml").read_text(encoding="utf-8")
-    ensure("runs-on: ubuntu-26.04" in workflow and "ubuntu-latest" not in workflow,
-           "GitHub Pages workflow must pin ubuntu-26.04 rather than ubuntu-latest")
-    ensure("actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1" in workflow
-           and "persist-credentials: false" in workflow
-           and "actions/configure-pages@" not in workflow
-           and "actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1" in workflow
-           and "actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1" in workflow
-           and "upload-artifact@v4" not in workflow
-           and "upload-pages-artifact@v3" not in workflow,
-           "GitHub Pages workflow must pin Node 24 actions by SHA without deprecated Node 20 artifacts")
-    build, _, deploy = workflow.partition("\n  deploy:\n")
-    ensure("\n  build:\n" in build
-           and "actions/upload-pages-artifact@" in build
-           and "needs: build" in deploy
-           and "actions/deploy-pages@" in deploy,
-           "GitHub Pages deployment must wait for the artifact upload job to finish")
-    ensure("\n      pages:" not in build and "uses: $/.github/actions/setup-toolchain" in build,
-           "GitHub Pages build must use shared tool setup with no Pages permission")
-    preparation = build.find("python tools/run.py holdfast-site --prepare-monaco")
-    generation = build.find("python tools/run.py holdfast-site --output out/site --require-monaco --minify")
-    ensure(0 <= preparation < generation < build.find("actions/upload-pages-artifact@"),
-           "GitHub Pages build must require the pinned Monaco bundle and minify the site before upload")
-    ensure("PAGES_ARTIFACT: github-pages-${{ github.run_attempt }}" in build
-           and "artifact_name: ${{ env.PAGES_ARTIFACT }}" in build
-           and "\n          name: ${{ env.PAGES_ARTIFACT }}" in build
-           and "artifact_name: ${{ needs.build.outputs.artifact_name }}" in deploy,
-           "GitHub Pages deployment must use the artifact name from the build attempt")
+
+
+def _pages_workflow() -> None:
+    workflow = Path(__file__).resolve().parents[2] / ".github/workflows/pages.yml"
+    # Keep indentation and step boundaries so an extra command or grant requires review.
+    lines = [line.rstrip() for line in workflow.read_text(encoding="utf-8").splitlines()
+             if line.strip() and not line.lstrip().startswith("#")
+             and not re.fullmatch(r"    timeout-minutes: \d+", line)]
+    structure = "\n".join(re.sub(r"^      - name: .+$", "      -", line) for line in lines)
+    header, _, jobs = structure.partition("\njobs:\n")
+    build, _, deploy = jobs.partition("\n  deploy:\n")
+    ensure("\non:\n  push:\n    branches: [main]\n  workflow_dispatch:\npermissions: {}\n" in header
+           and header.count("permissions:") == 1,
+           "Pages requires main pushes, manual dispatch and no default permissions")
+    build_job, _, steps = build.partition("\n    steps:\n")
+    ensure(build_job == """  build:
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+    env:
+      PAGES_ARTIFACT: github-pages-${{ github.run_attempt }}
+    outputs:
+      artifact_name: ${{ env.PAGES_ARTIFACT }}""",
+           "the read-only Pages build must export the artifact name for this attempt")
+    ensure(steps == """      -
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      -
+        uses: $/.github/actions/setup-toolchain
+      -
+        run: python tools/run.py holdfast-site --prepare-monaco
+      -
+        run: python tools/run.py holdfast-site --output out/site --require-monaco --minify
+      -
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          name: ${{ env.PAGES_ARTIFACT }}
+          path: out/site""",
+           "Pages must disable checkout credential persistence and upload the verified, minified build")
+    ensure(deploy == """    needs: build
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-26.04
+    permissions:
+      pages: write
+      id-token: write
+    steps:
+      -
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        with:
+          artifact_name: ${{ needs.build.outputs.artifact_name }}""",
+           "only the isolated github-pages deployment may write Pages and request OIDC for the build artifact")
 
 
 _NODE_SETUP = r"""
@@ -2261,6 +2288,7 @@ def cases() -> list[Case]:
             Case("pure-authoring-refuses-mathematical-only-naming-finding", _pure_authoring_rejects_mathematical_lint),
             Case("mathematical-cli-prepares-native-parser-once-and-refuses-missing-tools", _native_cli_startup),
             Case("playground-formatting-example-assets", _playground_formatting_example_assets),
+            Case("playground-pages-workflow", _pages_workflow),
             Case("playground-runtime-selection", _runtime_selection),
             Case("playground-browser-runtime-and-ui-startup", _playground_browser_runtime_and_ui_startup),
             Case("playground-browser-and-native-catalog-parity", _catalog_native_parity, lane="toolchain")]
