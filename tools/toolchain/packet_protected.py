@@ -460,7 +460,9 @@ def _history_image(
         raise ValueError("packet history entry bindings disagree with the assembled code")
     return stream, linked, labels, {
         "entry_binding": binding, "localized_exports": list(exports),
-        "scalar_words": packet_entry_audit.check_scalar_profile(linked),
+        "scalar_words": packet_entry_audit.check_scalar_profile(
+            linked, allowed_rows=packet_entry_audit.SCALAR_COMPILER_ROWS,
+        ),
     }
 
 

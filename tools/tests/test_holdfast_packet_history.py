@@ -124,14 +124,16 @@ def _linked_history() -> None:
     stream, linked, labels, audit = packet_protected._history_image("full", component)
     ensure(audit["localized_exports"] == [packet_protected.RAW], "unexpected localized entry")
     ensure(audit["entry_binding"] == packet_entry_audit.audit_raw_entry_exclusion(linked), "stale binding")
-    ensure(audit["scalar_words"] == packet_entry_audit.check_scalar_profile(linked), "partial scalar check")
+    profile = packet_entry_audit.SCALAR_COMPILER_ROWS
+    ensure(audit["scalar_words"] == packet_entry_audit.check_scalar_profile(linked, allowed_rows=profile),
+           "partial scalar check")
     exposed, _ = packet_entry_audit.assemble_protected_bytes(f".globl {packet_protected.RAW}\n" + stream, "exposed")
     with raises(ValueError, msg="exported raw entry") as failure:
         packet_entry_audit.audit_raw_entry_exclusion(exposed)
     ensure("raw_entry_exported" in str(failure.exception), str(failure.exception))
     changed, pc = packet_entry_audit.patch_cold_branch_word(linked, labels)
     with raises(ValueError, msg="out-of-profile untaken instruction") as failure:
-        packet_entry_audit.check_scalar_profile(changed)
+        packet_entry_audit.check_scalar_profile(changed, allowed_rows=profile)
     ensure(f"{pc:#x}" in str(failure.exception), "missing cold branch location")
 
 
