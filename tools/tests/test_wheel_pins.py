@@ -8,11 +8,12 @@ import subprocess
 import sys
 import tempfile
 import zipfile
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import patch
 
 from tests.harness import Case, ensure, raises
-from toolchain import corpus, dependency_python, generated_tests, wheel_pins
+from toolchain import corpus, dependency_python, generated_tests, pyversion, wheel_pins
 
 INDEPENDENT_CASES = True
 
@@ -57,6 +58,64 @@ def _wheel_inventory() -> None:
     updated = dependency_python._updated_wheels(root, {"sortedcontainers": "1.0"}, {"sortedcontainers": replacement})
     ensure(json.loads(updated) == {**pins, "sortedcontainers": replacement},
            "updating one package changed unrelated wheel identities")
+
+
+def _wheel_tag_compatibility() -> None:
+    minor = pyversion.supported_minor(corpus.find_root())
+    cp = "cp" + minor.replace(".", "")
+    newer = f"cp{int(cp[2:]) + 1}"
+    arm = "aarch64-manylinux_2_39"
+    amd = "x86_64-manylinux_2_39"
+
+    def targets(tags: str, name: str = "hypothesis") -> set[str]:
+        return dependency_python._wheel_targets(name, f"{name}-1.0-{tags}.whl", minor)
+
+    ensure(targets(f"{cp}-{cp}-manylinux_2_39_aarch64") == {arm}, "rejected the exact ABI or glibc ceiling")
+    ensure(targets(f"cp311.{newer}-abi3.abi3t-manylinux2014_aarch64.musllinux_1_1_x86_64") == {arm},
+           "mixed tags lost an eligible combination or joined unrelated platform components")
+    ensure(targets("py2.py3-none-manylinux2010_x86_64.manylinux2014_aarch64", "uv") == {amd, arm},
+           "compressed platform tags did not cover both targets")
+    ensure(targets(f"{cp}-{cp}.{cp}t-win_amd64") == {"x86_64-pc-windows-msvc"},
+           "rejected a wheel advertising both CPython ABIs")
+    for tags in (f"{cp}-{cp}t-win_arm64", f"{cp}-abi3t-win_amd64", f"{newer}-abi3-win_amd64",
+                 "cp27-abi3-win_arm64", "cp311-abi3-manylinux_2_40_aarch64",
+                 "cp311-abi3-manylinux_2_40_x86_64.musllinux_1_1_x86_64", "cp311-abi3-manylinux2010_aarch64"):
+        ensure(not targets(tags), f"incompatible wheel counted towards a qualified platform: {tags}")
+    for tags in ("py2-none-win_arm64", "py3-none-manylinux_2_40_aarch64", f"{cp}-{cp}t-win_amd64"):
+        ensure(not targets(tags, "uv"), f"incompatible bootstrap tag accepted: {tags}")
+    ensure(dependency_python._sarif_wheel_matches("pyyaml", f"pyyaml-1-{cp}-{cp}-manylinux2014_aarch64.whl", minor)
+           and not dependency_python._sarif_wheel_matches(
+               "pyyaml", f"pyyaml-1-{cp}-{cp}-manylinux_2_40_aarch64.whl", minor),
+           "the SARIF reader selected a different ARM64 glibc range")
+
+
+def _wheel_release_coverage() -> None:
+    root = corpus.find_root()
+    minor = pyversion.supported_minor(root)
+    cp = "cp" + minor.replace(".", "")
+    for name, tags, incompatible in (
+        ("uv", "py3-none", "py3-none-manylinux_2_40_aarch64"),
+        ("hypothesis", "cp311-abi3", f"{cp}-{cp}t-manylinux_2_39_aarch64"),
+    ):
+        releases: dict[str, list[dict[str, object]]] = {}
+        for version, arm in (("1.1", f"{tags}-manylinux_2_39_aarch64"), ("1.2", incompatible)):
+            releases[version] = [
+                {"filename": f"{name}-{version}-{tag}.whl", "digests": {"sha256": "a" * 64},
+                 "packagetype": "bdist_wheel", "upload_time_iso_8601": "2020-01-01T00:00:00Z"}
+                for tag in (arm, f"{tags}-manylinux_2_39_x86_64", f"{tags}-win_arm64", f"{tags}-win_amd64")
+            ]
+        with patch.object(dependency_python, "get_json", return_value={"releases": releases}):
+            if name == "uv":
+                result = dependency_python._uv_release("1.0", "1.2", minor)
+                ensure(result is not None and result[0] == "1.1", "uv selected an incompatible ARM64 wheel")
+            else:
+                release, _ = dependency_python._generator_release("1.0", minor, datetime.now(UTC))
+                ensure(release == "1.1", "generator counted a free-threaded-only platform")
+        pins = {name: {str(row["filename"]): "a" * 64 for row in releases["1.2"]}}
+        with (patch.object(wheel_pins, "read", return_value=pins),
+              patch.object(dependency_python, "get_json", return_value={"urls": releases["1.2"]}),
+              raises(ValueError, msg=f"audit accepted incompatible {name} coverage with matching hashes")):
+            dependency_python._verify_wheels(root, {name: "1.2"})
 
 
 def _upgrade_rollback() -> None:
@@ -126,5 +185,7 @@ def _altered_wheel() -> None:
 def cases() -> list[Case]:
     return [Case("CI installs the reviewed uv wheels", _bootstrap_requirements),
             Case("wheel audit and upgrades keep exact package identities", _wheel_inventory),
+            Case("compressed wheel tags respect the standard ABI and glibc limits", _wheel_tag_compatibility),
+            Case("audit and upgrades require usable wheels on every platform", _wheel_release_coverage),
             Case("unqualified campaign restores prior wheel and version pins", _upgrade_rollback),
             Case("offline installer refuses altered wheel bytes", _altered_wheel)]
