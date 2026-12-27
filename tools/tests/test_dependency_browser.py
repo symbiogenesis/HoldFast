@@ -113,7 +113,7 @@ def _browser_sanitizer() -> None:
 
 
 def _rejected_bundle_input() -> None:
-    started = Barrier(4, timeout=10)
+    started = Barrier(2 + len(site_monaco._LICENSE_ARCHIVES), timeout=10)
 
     def download(_url: str, path: Path, _expected: str) -> None:
         started.wait()
@@ -209,12 +209,18 @@ def _cold_browser_smoke() -> None:
 
 def _bundled_babel_version() -> None:
     package = "node_modules/@babel/helpers"
-    lock = {"name": "dompurify", "version": "3.5.0", "packages": {package: {"version": "7.29.15"}}}
-    with patch.object(dependency_browser, "get_json", return_value=lock):
+    helper = {"version": "7.29.15", "integrity": "sha512-reviewed"}
+    lock = {"name": "dompurify", "version": "3.5.0", "packages": {package: helper}}
+    release = dependency_browser._Release("@babel/helpers", "7.29.15", {"dist": {"integrity": helper["integrity"]}})
+    with (patch.object(dependency_browser, "get_json", return_value=lock),
+          patch.object(dependency_browser, "_release", return_value=release)):
         ensure(dependency_browser._babel_version("3.5.0") == "7.29.15",
                "bundled Babel helper did not use the selected DOMPurify release lock")
         with raises(ValueError):
             dependency_browser._babel_version("3.4.17")
+        helper["integrity"] = "sha512-different"
+        with raises(ValueError, msg="accepted a different helper archive with the same version"):
+            dependency_browser._babel_version("3.5.0")
     lock["packages"] = {package: {"version": "^7.29.15"}}
     with patch.object(dependency_browser, "get_json", return_value=lock), raises(ValueError):
         dependency_browser._babel_version("3.5.0")

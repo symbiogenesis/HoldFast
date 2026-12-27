@@ -28,25 +28,27 @@ _ESBUILD_SHA256 = {
     "win32-arm64": "b3cffeaa165134f7da679c8619266953afd5f41641a254615a57e757f67c7336",
     "win32-x64": "7286c3611b6f1f4c4d9ec90adcbc478407ff0d28ead96567f361d53e67613e19",
 }
-_BUNDLE_SHA256 = "2ce94b7df5cabb65189eb72412db31eed3e485f03a5262029085fe73808f6cdb"
+_BUNDLE_SHA256 = "aa29d7112e8db36dd0c4fe2fe5a1441c789a395e5fcac99c44feb2c2fb667c3e"
 _NOTICES = {"LICENSE.txt": "package/LICENSE", "ThirdPartyNotices.txt": "package/ThirdPartyNotices.txt"}
 _REGISTRY = "https://registry.npmjs.org"
-_DOMPURIFY_VERSION = "3.5.0"
+_DOMPURIFY_VERSION = "3.5.2"
+_BABEL_VERSION = "7.29.20"
 _DOMPURIFY_REPLACEMENT = True
 _DIFF_VERSION = "0.0.2-145"
 _LICENSE_ARCHIVES = {
     "DOMPurify-LICENSE.txt": (
         f"{_REGISTRY}/dompurify/-/dompurify-{_DOMPURIFY_VERSION}.tgz",
-        "faa5f2bfe2814384b83d6edb4ed66812fbfdb2a654b4d59edd4b12304058ec20",
+        "a246b080ef20370b5700c0c6aa49290c31b16ac71fe4a5d4eac84db691d363a0",
+    ),
+    "babel-LICENSE.txt": (
+        f"{_REGISTRY}/@babel/helpers/-/helpers-{_BABEL_VERSION}.tgz",
+        "d237660d0dbf4f8a08dd04ff28e78ea70780739cc90d3c695cceb23edf792a8c",
     ),
     "VSCode-Diff-LICENSE.txt": (
         f"{_REGISTRY}/@vscode/diff/-/diff-{_DIFF_VERSION}.tgz",
         "a981687d484aa1b9503d4300d365ddd3c4e5a70b4cbf3097c4cd59484eb3ad67",
     ),
 }
-_BABEL_LICENSE_URL = ("https://raw.githubusercontent.com/babel/babel/"
-                      "a0690e39ea63cdcc3d9282ece739e6677c83ad6e/packages/babel-helpers/LICENSE")
-_BABEL_LICENSE_SHA256 = "4be9d87b56a306293223b490c0d0b245e9e94f39884147bf051a6c7b825aeb30"
 _EDITOR_ENTRY = "package/esm/vs/editor/editor.main.js"
 _EDITOR_CONTRIBUTIONS = "import './contrib/anchorSelect/browser/anchorSelect.js';"
 _DOMPURIFY_ENTRY = "package/esm/vs/base/browser/dompurify/dompurify.js"
@@ -109,10 +111,8 @@ def _read_member(archive: tarfile.TarFile, member: str) -> bytes:
         return stream.read()
 
 
-def _notice_archives(root: Path, work: Path, archives: dict[str, Path]) -> dict[str, bytes]:
-    babel = work / "babel-LICENSE.txt"
-    _download(_BABEL_LICENSE_URL, babel, _BABEL_LICENSE_SHA256)
-    notices = {babel.name: babel.read_bytes()}
+def _notice_archives(root: Path, archives: dict[str, Path]) -> dict[str, bytes]:
+    notices = {}
     for name, archive_path in archives.items():
         with tarfile.open(archive_path, "r:gz") as archive:
             notices[name] = _read_member(archive, "package/LICENSE")
@@ -229,7 +229,7 @@ def prepare(root: Path) -> Path:
         monaco = work / "monaco.tgz"
         archives = {name: work / f"{name}.tgz" for name in _LICENSE_ARCHIVES}
         monaco_url = f"{_REGISTRY}/monaco-editor/-/monaco-editor-{MONACO_VERSION}.tgz"
-        with ThreadPoolExecutor(max_workers=3) as pool:
+        with ThreadPoolExecutor(max_workers=1 + len(archives)) as pool:
             downloads = [pool.submit(_download, monaco_url, monaco, _MONACO_SHA256)]
             downloads.extend(pool.submit(_download, url, archives[name], expected)
                              for name, (url, expected) in _LICENSE_ARCHIVES.items())
@@ -238,7 +238,7 @@ def prepare(root: Path) -> Path:
                 download.result()
         replacement = _replacement(archives, _DOMPURIFY_REPLACEMENT)
         files = _build(work, monaco, esbuild, executable, replacement)
-        files.update(_notice_archives(root, work, archives))
+        files.update(_notice_archives(root, archives))
         with atomic_path(target) as pending:
             _write_bundle(pending, files)
             _read_bundle(pending)

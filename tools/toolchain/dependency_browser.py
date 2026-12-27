@@ -47,7 +47,7 @@ _SYNTAX = {
     "vscode-textmate": ("release/main.js", "LICENSE.md"),
     "vscode-oniguruma": ("release/main.js", "release/onig.wasm", "LICENSE.txt", "NOTICES.txt"),
 }
-_NOTICES = {"DOMPurify-LICENSE.txt": _SANITIZER, "VSCode-Diff-LICENSE.txt": _DIFF}
+_NOTICES = {"DOMPurify-LICENSE.txt": _SANITIZER, "babel-LICENSE.txt": _BABEL, "VSCode-Diff-LICENSE.txt": _DIFF}
 _MAINTAINERS = {
     _MONACO: "microsoft/monaco-editor",
     _SANITIZER: "cure53/DOMPurify",
@@ -125,6 +125,11 @@ def _babel_version(sanitizer: str) -> str:
     version = helper.get("version") if isinstance(helper, dict) else None
     if not isinstance(version, str) or not _VERSION.fullmatch(version):
         raise ValueError("DOMPurify lock does not identify an exact Babel helper version")
+    distribution = _release(_BABEL, version).metadata.get("dist")
+    integrity = helper.get("integrity") if isinstance(helper, dict) else None
+    if (not isinstance(distribution, dict) or not isinstance(integrity, str) or not integrity.startswith("sha512-")
+            or distribution.get("integrity") != integrity):
+        raise ValueError("Babel helper integrity differs from DOMPurify's release lock")
     return version
 
 
@@ -158,6 +163,7 @@ def _current_packages(root: Path, source: str) -> dict[str, str]:
         _MONACO: _version_pin(source, "MONACO_VERSION"),
         "esbuild": _version_pin(source, "ESBUILD_VERSION"),
         _SANITIZER: _version_pin(source, "_DOMPURIFY_VERSION"),
+        _BABEL: _version_pin(source, "_BABEL_VERSION"),
         _DIFF: _version_pin(source, "_DIFF_VERSION"),
         _OCTICONS: mark,
         **syntax_versions(notice),
@@ -175,7 +181,7 @@ def _version_review(package: str, current: str) -> tuple[Finding, _Release | Non
     if package in {_DIFF, _CODICONS}:
         detail = "Monaco selects the bundled revision. The upstream npm next tag is shown."
     elif package == _BABEL:
-        detail = "DOMPurify's release lock selects the helper. Only its regenerator helper is bundled."
+        detail = "DOMPurify's release lock selects the helper. The sanitizer bundles iterator and generator helpers."
     elif package in {"marked", "vscode-oniguruma", "vscode-textmate"}:
         detail = ("Monaco selects the embedded Marked version." if package == "marked"
                   else "Upgrade requires exact archive and runtime hashes and native syntax qualification.")
@@ -476,7 +482,7 @@ def _browser_notice(notice: str, old: dict[str, str], new: dict[str, str],
         old_revision = _source_pin(browser_notice, r"revision \x60([0-9a-f]{40})\x60\.")
         old_sha = _source_pin(browser_notice, r"SHA-256 \x60([0-9a-f]{64})\x60\.")
         browser_notice = browser_notice.replace(old_revision, _monaco_revision(new[_MONACO])).replace(old_sha, archive_sha)
-    for name in (_MONACO, "esbuild", _SANITIZER, _DIFF):
+    for name in (_MONACO, "esbuild", _SANITIZER, _DIFF, _BABEL):
         browser_notice = browser_notice.replace(old[name], new[name])
     replacement_note = (
         "Preparation replaces Monaco's embedded DOMPurify module with the exact release\n"
@@ -494,7 +500,7 @@ def _bundle_sources(source: str, old: dict[str, str], new: dict[str, str], monac
                     esbuild_hashes: dict[str, str], notice_hashes: dict[str, str], identity: str,
                     replace_dom: bool) -> str:
     for name, key in (("MONACO_VERSION", _MONACO), ("ESBUILD_VERSION", "esbuild"),
-                      ("_DOMPURIFY_VERSION", _SANITIZER), ("_DIFF_VERSION", _DIFF)):
+                      ("_DOMPURIFY_VERSION", _SANITIZER), ("_BABEL_VERSION", _BABEL), ("_DIFF_VERSION", _DIFF)):
         source = _literal_change(source, f'{name} = "{old[key]}"', f'{name} = "{new[key]}"')
     source = _literal_change(source, f'_MONACO_SHA256 = "{_version_pin(source, "_MONACO_SHA256")}"',
                              f'_MONACO_SHA256 = "{monaco_sha}"')
@@ -525,10 +531,9 @@ def _upgrade_bundle(root: Path, source: str, old: dict[str, str],
     replace_dom = sanitizer.version != dependencies[_SANITIZER]
     installed = {**dependencies, _MONACO: monaco.version, "esbuild": esbuild.version, _SANITIZER: sanitizer.version}
     installed[_CODICONS] = _codicons(monaco.version)
+    installed[_BABEL] = _babel_version(sanitizer.version)
     installed.update({f"@esbuild/{target}": esbuild.version for target in site_monaco._ESBUILD_SHA256})
     changed = {name: version for name, version in installed.items() if version != old.get(name)}
-    if _SANITIZER in changed:
-        changed[_BABEL] = _babel_version(sanitizer.version)
     for item in _advisories(changed):
         if item.status in {"error", "security"}:
             raise ValueError(f"candidate browser security check for {item.name}: {item.detail}")
@@ -569,7 +574,7 @@ def _upgrade_bundle(root: Path, source: str, old: dict[str, str],
             else:
                 esbuild_hashes[target] = previous_hash
         replacement = site_monaco._replacement(archives, replace_dom)
-        notices = site_monaco._notice_archives(root, work, archives)
+        notices = site_monaco._notice_archives(root, archives)
         build_path = work / "build"
         build_path.mkdir()
         files = site_monaco._build(build_path, monaco_path, work / f"{package}.tgz", executable, replacement)
@@ -767,8 +772,10 @@ def review(root: Path, *, apply: bool, browser: Path | None = None, inputs: tupl
                 rows[name] = replace(rows[name], status="manual", detail=str(error))
     sanitizer = current[_SANITIZER]
     try:
-        current[_BABEL] = _babel_version(sanitizer)
-        rows[_BABEL], _ = _version_review(_BABEL, current[_BABEL])
+        helper = _babel_version(sanitizer)
+        if helper != current[_BABEL]:
+            findings.append(Finding(_CATEGORY, _BABEL, current[_BABEL], helper, "error", _babel_lock(sanitizer),
+                                    "The reviewed helper archive does not match the sanitizer's release lock."))
     except (OSError, ValueError) as error:
         findings.append(Finding(_CATEGORY, _BABEL, "", "", "error", _babel_lock(sanitizer), str(error)))
     return [*rows.values(), *findings, *_advisories(current)]
