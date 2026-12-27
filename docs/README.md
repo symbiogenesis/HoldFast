@@ -40,7 +40,8 @@ copy, find an event ordering bug and repair a proof.
 | [Formal verification](formal-verification/index.md) | Contracts, proof obligations, and Rocq replay |
 | [Mathematical elaborator](tooling/elaboration-prototype.md) | Generic dependent mathematics, first-class proofs, and native Rocq kernel replay |
 | [Finite-state model checking](tooling/model-checking.md) | Check every reachable transition and replay a shortest counterexample |
-| [Agent proof playbook](tooling/agent-proof-playbook.md) | Stateless proof-authoring loop, firewalled MCP harness, and clean-room verification commands |
+| [Agent proof playbook](tooling/agent-proof-playbook.md) | Interactive proof retries, profiling and clean-room verification commands |
+| [Isolated Rocq experiments](tooling/rocq-experiments.md) | Compare packet byte import, proof search and substitution through a binder |
 
 <a id="toolchain-and-ide"></a>
 

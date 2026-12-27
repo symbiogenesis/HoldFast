@@ -496,7 +496,7 @@ def _playground_formatting_example_assets() -> None:
     ensure("actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1" in workflow
            and "persist-credentials: false" in workflow
            and "actions/configure-pages@" not in workflow
-           and "actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0" in workflow
+           and "actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1" in workflow
            and "actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1" in workflow
            and "upload-artifact@v4" not in workflow
            and "upload-pages-artifact@v3" not in workflow,
