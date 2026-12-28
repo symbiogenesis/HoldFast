@@ -32,7 +32,7 @@ def _transcripts() -> None:
         ensure(f"ExecutedPacket.execution_{key}" in refs and f"ExecutedPacket.independent_{key}" in refs
                and f"transcript_{key}".encode() in proof,
                f"missing packet retirement evidence for {name}")
-        for result in ("view", "confined", "scratch", "interrupted"):
+        for result in ("view", "confined", "private", "scratch", "interrupted"):
             ensure((f"ExecutedPacket.{result}_{key}" in refs) == (name != "truncated"),
                    f"wrong {result} case {name}")
     ensure(b"retired 0x80000058 0x128293 [Load 0x8000c000 1 0 0xff; Register 5 0 0xff]" in proof
@@ -60,7 +60,7 @@ def _reader() -> list[str]:
     wider = tuple(dialect.encode("addi", [6, 0, 6], 0) if word == mask else word for word in code)
     ensure(code != wider, "view permission mutation missed its target")
     return [
-        "Require Import packet_view packet_consumer.",
+        "Require Import packet_view packet_consumer packet_privacy.",
         "Import PacketView.",
         f"Definition reader := {packet_flow._vector(code)}.",
         f"Definition writable := {packet_flow._vector(wider)}.",
@@ -96,6 +96,16 @@ def _reader() -> list[str]:
         "Proof. vm_compute. split; reflexivity. Qed.",
         f"Example no_growth : probe 2 {dialect.encode('csetbounds', [13, 13, 9], 0)} = false.",
         "Proof. vm_compute. reflexivity. Qed.",
+        "Definition peek limit changes := let mem := changes ++ published in",
+        "  let s := machine F.base (fun _ => C.Data (C.frame+68) (C.frame+68) (C.frame+limit) 2)",
+        "    mem (fun _ => C.Unknown) [] false in",
+        f"  option_map fst (run [{dialect.encode('lbu', [7, 4, 14], 0)}] (F.base+4) 1",
+        "    (PacketConsumer.isolated s 0)).",
+        "Definition outside := [(C.frame+72, Some 41)].",
+        "Example hidden : peek 72 [] = None /\\ peek 72 outside = None.",
+        "Proof. vm_compute. split; reflexivity. Qed.",
+        "Example wider_discloses : peek 73 [] <> peek 73 outside.",
+        "Proof. vm_compute. discriminate. Qed.",
     ]
 
 
@@ -174,6 +184,7 @@ def _kernel() -> None:
         units.extend((name, (TOOLS / "rocq" / name).read_bytes()) for name in (
             "packet_caller_words.v", "packet_caller_projection.v", "packet_steps.v", "packet_execution.v",
             "packet_residue.v", "packet_view.v", "packet_scratch.v", "packet_consumer.v",
+            "packet_privacy.v",
         ))
         statements.extend(_reader())
         units.append(("ExecutionControls.v", ("\n".join(statements) + "\n").encode()))

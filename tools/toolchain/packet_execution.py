@@ -16,6 +16,7 @@ _LAWS = (
     "PacketResidue.progress", "PacketResidue.arbitrary_state",
     "PacketView.no_store", "PacketView.grants", "PacketView.consume",
     "PacketConsumer.derived", "PacketConsumer.instruction", "PacketConsumer.confinement", "PacketConsumer.handoff",
+    "PacketPrivacy.instruction", "PacketPrivacy.replay", "PacketPrivacy.indistinguishable", "PacketPrivacy.handoff",
     "PacketScratch.loaded_bytes", "PacketScratch.stored_bytes", "PacketScratch.instruction",
     "PacketScratch.all_transfers", "PacketScratch.coverage", "PacketInterruption.interrupt",
 )
@@ -91,7 +92,7 @@ def render(records: dict[str, list[str]]) -> tuple[bytes, list[str]]:
     lines = [
         "From Stdlib Require Import Lists.List NArith.NArith.",
         "Require Import packet_steps packet_execution packet_residue packet_view packet_scratch.",
-        "Require Import packet_interruption packet_consumer.",
+        "Require Import packet_interruption packet_consumer packet_privacy.",
         "Require PacketAuthoredBinding.",
         "Require LinkedPacket ReviewedPacket CallerPacket.",
         "Import ListNotations PacketSteps PacketExecution PacketAuthoredBinding.PacketAuthoredBinding.",
@@ -142,6 +143,9 @@ def render(records: dict[str, list[str]]) -> tuple[bytes, list[str]]:
                 f"Theorem confined_{key} : PacketConsumer.protected reader erased_run {image}",
                 f"  transcript_{key} {args} {stores} {trace}.",
                 f"Proof. exact (PacketConsumer.handoff _ _ _ _ _ _ _ view_{key}). Qed.",
+                f"Theorem private_{key} : PacketPrivacy.privacy reader erased_run {image}",
+                f"  transcript_{key} {args} {stores} {trace}.",
+                f"Proof. exact (PacketPrivacy.handoff _ _ _ _ _ _ _ confined_{key}). Qed.",
                 f"Theorem scratch_{key} : PacketScratch.covers {image} transcript_{key} {args} {stores} {trace}.",
                 f"Proof. apply (PacketScratch.coverage _ _ _ _ _ _ _ execution_{key}); vm_compute; reflexivity. Qed.",
                 f"Theorem interrupted_{key} : PacketInterruption.joined erased_run {image}",
@@ -150,7 +154,8 @@ def render(records: dict[str, list[str]]) -> tuple[bytes, list[str]]:
                 f"  CallerPacket.supplied_{key} ReviewedPacket.reviewed_{key} CallerPacket.switch_{key}",
                 f"  scratch_{key}). Qed.",
             ))
-            refs.extend((f"ExecutedPacket.view_{key}", f"ExecutedPacket.confined_{key}", f"ExecutedPacket.scratch_{key}",
+            refs.extend((f"ExecutedPacket.view_{key}", f"ExecutedPacket.confined_{key}", f"ExecutedPacket.private_{key}",
+                         f"ExecutedPacket.scratch_{key}",
                          f"ExecutedPacket.interrupted_{key}"))
         refs.extend((f"ExecutedPacket.execution_{key}", f"ExecutedPacket.independent_{key}"))
     return ("\n".join(lines) + "\n").encode(), refs
@@ -162,7 +167,7 @@ def units(
     generated, refs = render(records)
     sources = [(name, (root / "tools/rocq" / name).read_bytes())
                for name in ("packet_steps.v", "packet_execution.v", "packet_residue.v", "packet_view.v",
-                            "packet_scratch.v", "packet_interruption.v", "packet_consumer.v")]
+                            "packet_scratch.v", "packet_interruption.v", "packet_consumer.v", "packet_privacy.v")]
     sources.append((GENERATED, generated))
     for name, data in sources:
         source = data.decode()
