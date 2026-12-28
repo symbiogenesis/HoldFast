@@ -230,6 +230,7 @@ def _projected_packet_case() -> None:
         and report["frames"]["static_frame_bounds"]["PrepareSliceHeader"] ==
         {"frames": 1, "slots": 3, "cap_slots": 2, "int_slots": 1}
         and report["frames"]["projected_functions"] == report["functions"]
+        and "StageProjection.observations" in report["frames"]["theorems"]
         and report["frames"]["static_frame_bounds"]["PrepareAndValidatePacket"] ==
         {"frames": 2, "slots": 13, "cap_slots": 6, "int_slots": 10}
         and report["ordered_accesses"]["cases"] == 9
@@ -256,6 +257,15 @@ def _projected_packet_case() -> None:
     with raises(RuntimeError, msg="accepted a changed frame") as refusal:
         native_packet_replay.verify_projection(ROOT, damaged, native_packet_replay.frame_certificate(packet))
     ensure("projected_frames.v" in str(refusal.exception), f"wrong frame refusal: {refusal.exception}")
+    # Swap disjoint stores only in the export. The frame and final bytes
+    # still agree, but the independent reader must reject the old projection.
+    stale = copy.deepcopy(packet)
+    writer, = [fn for fn in stale["functions"] if fn["name"] == "WritePacket8"]
+    writes = writer["frame"]["body"]["stmts"]
+    writes[:2] = reversed(writes[:2])
+    with raises(RuntimeError, msg="accepted stale packet store order") as refusal:
+        native_packet_replay.verify_projection(ROOT, projection, native_packet_replay.frame_certificate(stale))
+    ensure("projected_frames.v" in str(refusal.exception), f"wrong store order refusal: {refusal.exception}")
     helper_controls = ("wrong byte", "wrong magic")
     for control in ("source mode", "borrow mode", "width", "wrong checksum", "aliased copy", "writable view", *helper_controls):
         mutant = copy.deepcopy(packet)
