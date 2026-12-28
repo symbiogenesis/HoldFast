@@ -30,7 +30,13 @@ Definition recover (cells : Cells) :=
   map (fun r => option_map (fun p => (r, snd p))
     (find (fun p => fst p =? slot r) cells)) [2; 4; 10; 11; 12; 13].
 
+Definition above_window args :=
+  (C.stack + 256 <=? H.origin args) &&
+  (C.stack + 256 <=? PacketHistory.P.output args) &&
+  (C.stack + 256 <=? H.destination args) && (C.stack + 256 <=? H.packet args).
+
 Definition reserved_slots args bank :=
+  above_window args &&
   forallb (fun p => (fst p mod 8 =? 0) &&
     forallb (fun i =>
       let q := fst p + N.of_nat i in owns stack q && negb (private args q) && (q <? C.stack + 256))
@@ -41,8 +47,8 @@ Lemma clear args bank base cap :
   forall q, inside base 8 q = true ->
     owns stack q = true /\ private args q = false /\ q < C.stack + 256.
 Proof.
-  unfold reserved_slots. rewrite forallb_forall.
-  intros well placed q hit. specialize (well _ placed).
+  unfold reserved_slots. rewrite andb_true_iff, forallb_forall.
+  intros [_ well] placed q hit. specialize (well _ placed).
   apply andb_true_iff in well as [_ all]. apply interval in hit.
   rewrite forallb_forall in all. specialize (all (N.to_nat (q - base)) (proj2 (in_seq 8 0 (N.to_nat (q - base))) ltac:(lia))).
   cbn [fst] in all. replace (base + N.of_nat (N.to_nat (q - base))) with q in all by lia.
@@ -106,7 +112,8 @@ Record policy (i : F.Layout) (args : G.EntryArgs) (stores : B.Stores) (words : l
       (forall r cap, In (r, cap) bank -> ~ In cap (roots w)) /\
       forall internal mixed, Forall (body actual) internal -> Shuffle internal ctx mixed ->
         forall pre post, mixed = pre ++ post -> recover (remaining bank pre) = map Some bank
-  end
+  end;
+  disjoint_window : forall q, private args q = true -> C.stack + 256 <= q < C.top
 }.
 
 Theorem suspend i args words stores :
@@ -116,7 +123,13 @@ Theorem suspend i args words stores :
   policy i args stores words.
 Proof.
   intros [computed [bits aliases]] execution frame well.
-  constructor. unfold C.run in execution. destruct (C.evaluate i) as [[[a x] bank]|]; [|discriminate].
+  constructor.
+  2: { intros q hit. pose proof (PacketSwitcher.encloses _ _ frame q hit) as inside.
+       apply interval in inside. apply region in hit.
+       apply andb_true_iff in well as [ok _]. unfold above_window in ok.
+       rewrite !andb_true_iff, !N.leb_le in ok.
+       change (C.stack <= q < C.top) in inside. lia. }
+  unfold C.run in execution. destruct (C.evaluate i) as [[[a x] bank]|]; [|discriminate].
   cbn in computed, execution. injection execution as -> ->. injection computed as ->.
   pose proof (PacketSwitcher.encloses _ _ frame) as fits.
   split; [reflexivity |]. split; [reflexivity |]. split; [exact bits |]. split; [exact fits |].
@@ -174,7 +187,7 @@ Theorem resume_external model run i args stores events words bank initial :
   (forall q, private args q = true -> B.last_write initial q = B.last_write stores q) ->
   resumed_from run args stores bank events initial.
 Proof.
-  intros canonical _ observed_call [policy_ok] execution same.
+  intros canonical _ observed_call [policy_ok _] execution same.
   rewrite execution in policy_ok.
   destruct policy_ok as [_ [_ [_ [frame allowed]]]].
   pose proof (PacketSwitcherReview.reviewed_external _ _ _ _ _ _ _ frame canonical observed_call same) as deliver.
