@@ -63,13 +63,13 @@ Proof.
 Qed.
 
 Lemma verify code t : checked code t ->
-  exists log s, Steps code (gate t) log s /\ pc s = F.base + F.extent code /\
+  exists log s, clear code t = Some (log,s) /\ Steps code (gate t) log s /\ pc s = F.base + F.extent code /\
     length log = 31%nat /\ PacketExecution.transfers log = [] /\ revoked t s.
 Proof.
   unfold checked. destruct (clear code t) as [[log s]|] eqn:run_clear; [|contradiction].
   intros [size [empty [mem [saved [links silent]]]]].
   unfold clear in run_clear. destruct (sound _ _ _ _ _ _ run_clear) as [path finish].
-  exists log, s. split; [exact path|]. split; [exact finish|]. split; [exact size|].
+  exists log, s. split; [reflexivity|]. split; [exact path|]. split; [exact finish|]. split; [exact size|].
   split; [exact silent|]. unfold revoked. split; [now apply registers|].
   split; [exact mem|]. split; [exact saved|]. split; [exact links|].
   assert (safe : U.confined 0 0 (resume s)).
@@ -84,7 +84,18 @@ Qed.
 Theorem revoke t :
   exists log s, Steps wipe (gate t) log s /\ pc s = F.base + 124 /\
     length log = 31%nat /\ PacketExecution.transfers log = [] /\ revoked t s.
-Proof. exact (verify _ _ (erased t)). Qed.
+Proof.
+  destruct (verify _ _ (erased t)) as [log [s [_ result]]].
+  exists log, s. exact result.
+Qed.
+
+Lemma clear_result code t log u :
+  checked code t -> clear code t = Some (log,u) ->
+  Steps code (gate t) log u /\ revoked t u.
+Proof.
+  intros checks done. destruct (verify _ _ checks) as [rows [s [run [trace [_ [_ [_ result]]]]]]].
+  rewrite done in run. injection run as -> ->. now split.
+Qed.
 
 Definition terminal s :=
   forall text index log t, Steps text (U.isolated s index) log t ->

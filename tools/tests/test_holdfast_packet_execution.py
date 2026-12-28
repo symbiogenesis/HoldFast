@@ -32,7 +32,7 @@ def _transcripts() -> None:
         ensure(f"ExecutedPacket.execution_{key}" in refs and f"ExecutedPacket.independent_{key}" in refs
                and f"transcript_{key}".encode() in proof,
                f"missing packet retirement evidence for {name}")
-        for result in ("view", "confined", "private", "reuse", "scratch", "interrupted"):
+        for result in ("view", "confined", "private", "reuse", "readers", "scratch", "interrupted"):
             ensure((f"ExecutedPacket.{result}_{key}" in refs) == (name != "truncated"),
                    f"wrong {result} case {name}")
     ensure(b"retired 0x80000058 0x128293 [Load 0x8000c000 1 0 0xff; Register 5 0 0xff]" in proof
@@ -114,7 +114,7 @@ def _reuse() -> list[str]:
     unsafe = (dialect.encode("addi", [0, 0, 0], 0), *code[1:])
     clear = tuple(dialect.encode("addi", [reg, 0, 0], 0) for reg in range(1, 32))
     return [
-        "Require Import packet_owner packet_revocation.",
+        "Require Import packet_owner packet_revocation packet_readers sync_core packet_caller.",
         "Module O := PacketOwner. Module V := PacketRevocation.",
         f"Definition owner := {packet_flow._vector(code)}.",
         f"Definition unlocked := {packet_flow._vector(unsafe)}.",
@@ -140,6 +140,16 @@ def _reuse() -> list[str]:
         "  | None => None end.",
         "Example missed_copy : stale V.wipe = None /\\ stale (firstn 30 V.wipe) <> None.",
         "Proof. vm_compute. split; [reflexivity|discriminate]. Qed.",
+        "Module D := PacketReaders.",
+        "Definition loans := D.state [2%nat;1%nat;0%nat].",
+        "Example arbitrary_close : D.cleanup [0%nat;2%nat;1%nat] loans = Some PacketCaller.restored /\\",
+        "  D.cleanup [1%nat;0%nat;2%nat] loans = Some PacketCaller.restored /\\",
+        "  D.cleanup [0%nat;2%nat;0%nat] loans = None /\\",
+        "  D.cleanup [3%nat] loans = None /\\ SyncCore.can_acquire (D.loan 1) loans = false.",
+        "Proof. vm_compute. repeat split. Qed.",
+        "Example sibling_live : forall sig st, D.cleanup [0%nat;1%nat] loans = Some (D.state [2%nat]) /\\",
+        "  SyncCore.eval_cmd sig st (D.state [2%nat]) (SyncCore.CWrite 1%nat (SyncCore.VNat 42)) = None.",
+        "Proof. intros. now split. Qed.",
     ]
 
 
@@ -218,7 +228,7 @@ def _kernel() -> None:
         units.extend((name, (TOOLS / "rocq" / name).read_bytes()) for name in (
             "packet_caller_words.v", "packet_caller_projection.v", "packet_steps.v", "packet_execution.v",
             "packet_residue.v", "packet_view.v", "packet_scratch.v", "packet_consumer.v",
-            "packet_privacy.v", "packet_revocation.v", "packet_owner.v",
+            "packet_privacy.v", "packet_revocation.v", "packet_owner.v", "packet_readers.v",
         ))
         statements.extend(_reader())
         statements.extend(_reuse())

@@ -250,6 +250,7 @@ Definition qualified reader code execute i log a m es :=
     PacketHistoryClaim.postcondition execute a m d pkt (memory (returned p)) /\
     Steps reader (PacketView.caller p) rows s /\
     memory s = memory (returned p) /\ tags s = tags (returned p) /\
+    ready (lock :: code) p a d = true /\
     let inp := G.snapshot a m d pkt in
     PacketView.reads s a d inp /\ source_law a d (memory s) inp /\ lifecycle code p a d inp s.
 
@@ -278,7 +279,7 @@ Proof.
   pose proof (source _ _ _ _ _ _ post) as laws.
   exists p, d, pkt, rows, s. split; [exact agree|]. split; [exact prep|].
   split; [exact post|]. split; [exact path|]. split; [exact mem|]. split; [exact saved|].
-  cbv zeta. split; [exact grant_view|]. split; [now rewrite mem|].
+  split; [exact ready_now|]. cbv zeta. split; [exact grant_view|]. split; [now rewrite mem|].
   destruct laws as [_ [_ reuse]]. unfold lifecycle.
   destruct (live _) eqn:outcome.
   - split; [intro index; rewrite status_bit; exact (deny _ _ _ size)|].
