@@ -755,6 +755,13 @@ Locked examples replay existing Rocq statements.
   uses composition to combine two weakenings into one traversal. Its
   recursive function example shifts a captured variable from slot two
   to four and leaves both local variables unchanged.
+- [Graded.Substitution](../../examples/math-packages/substitution/v1/Substitution.hf)
+  removes a slot, lifting the replacement past each local binder to avoid
+  capture. Substituting for a fresh slot after weakening recovers the
+  original term for every replacement. The [comparison](../../tools/tests/fixtures/term_renaming.v#cancel)
+  checks this law with the graded core's [substitution](../../tools/rocq/graded_core_closure.v#subst_term)
+  and renaming functions. The client eliminates two fresh slots and
+  exercises capture avoidance under a recursive function.
 
 The [index proof](../../examples/math-packages/usage/v1/Usage.hf)
 uses the fact that a reference to `i` contributes one use at `i`. In
@@ -772,6 +779,9 @@ audit their assumptions. Changing 31 to 30 and updating the checksum example
 still gives a valid history proof. It fails the comparison at the byte step.
 Skipping every substitution in the return type of an arrow also preserves
 the omission law but fails the comparison of substitution functions.
+Omitting the lift under single binders preserves the cancellation law
+because a weakened term never uses the new slot. The comparison with
+the original substitution catches that error.
 The projections connecting the different data representations use
 handwritten Rocq.
 

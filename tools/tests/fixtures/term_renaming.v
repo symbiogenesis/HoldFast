@@ -110,4 +110,65 @@ Proof.
   intros k i. rewrite <- under, <- shift. exact (hfShiftUnder k i).
 Qed.
 
+Lemma locate k x :
+  hfLocate k x = if Nat.eqb x k then hfHere tt else hfKeep (if Nat.ltb k x then pred x else x).
+Proof.
+  revert x. induction k as [|k IH]; intros [|x]; try reflexivity.
+  change (hfAcross (hfLocate k x) =
+          if Nat.eqb x k then hfHere tt else hfKeep (if Nat.ltb k x then x else S x)).
+  rewrite IH. destruct (Nat.eqb x k). reflexivity.
+  destruct x. reflexivity. now destruct (Nat.ltb k (S x)).
+Qed.
+
+Lemma substitution k s t : hfSubstitute Ty k (encode s) (encode t) = encode (subst_term k s t).
+Proof.
+  revert k s. induction t as
+    [slot|amount|flag|x IHx y IHy|test IHtest x IHx y IHy|element|x IHx y IHy|
+     x IHx|q parameter body IHbody|x IHx y IHy|q x IHx|q x IHx body IHbody|
+     q x IHx body IHbody|q parameter resultType body IHbody]; intros k s; try reflexivity.
+  - change (hfResolve Ty (encode s) (hfLocate k slot) = encode (subst_term k s (TmVar slot))).
+    rewrite locate. cbn [subst_term]. destruct (Nat.eqb slot k). reflexivity.
+    now destruct (Nat.ltb k slot).
+  - change (hfAdd Ty (hfSubstitute Ty k (encode s) (encode x)) (hfSubstitute Ty k (encode s) (encode y)) =
+            hfAdd Ty (encode (subst_term k s x)) (encode (subst_term k s y))).
+    now rewrite IHx, IHy.
+  - change (hfBranch Ty (hfSubstitute Ty k (encode s) (encode test)) (hfSubstitute Ty k (encode s) (encode x)) (hfSubstitute Ty k (encode s) (encode y)) =
+            hfBranch Ty (encode (subst_term k s test)) (encode (subst_term k s x)) (encode (subst_term k s y))).
+    now rewrite IHtest, IHx, IHy.
+  - change (hfCons Ty (hfSubstitute Ty k (encode s) (encode x)) (hfSubstitute Ty k (encode s) (encode y)) =
+            hfCons Ty (encode (subst_term k s x)) (encode (subst_term k s y))).
+    now rewrite IHx, IHy.
+  - change (hfHead Ty (hfSubstitute Ty k (encode s) (encode x)) =
+            hfHead Ty (encode (subst_term k s x))).
+    now rewrite IHx.
+  - change (hfLambda Ty q parameter (hfSubstitute Ty (S k) (hfRename Ty S (encode s)) (encode body)) =
+            hfLambda Ty q parameter (encode (subst_term (S k) (ren_term S s) body))).
+    now rewrite !renaming, IHbody.
+  - change (hfApply Ty (hfSubstitute Ty k (encode s) (encode x)) (hfSubstitute Ty k (encode s) (encode y)) =
+            hfApply Ty (encode (subst_term k s x)) (encode (subst_term k s y))).
+    now rewrite IHx, IHy.
+  - change (hfWrap Ty q (hfSubstitute Ty k (encode s) (encode x)) =
+            hfWrap Ty q (encode (subst_term k s x))).
+    now rewrite IHx.
+  - change (hfOpen Ty q (hfSubstitute Ty k (encode s) (encode x)) (hfSubstitute Ty (S k) (hfRename Ty S (encode s)) (encode body)) =
+            hfOpen Ty q (encode (subst_term k s x)) (encode (subst_term (S k) (ren_term S s) body))).
+    now rewrite !renaming, IHx, IHbody.
+  - change (hfBind Ty q (hfSubstitute Ty k (encode s) (encode x)) (hfSubstitute Ty (S k) (hfRename Ty S (encode s)) (encode body)) =
+            hfBind Ty q (encode (subst_term k s x)) (encode (subst_term (S k) (ren_term S s) body))).
+    now rewrite !renaming, IHx, IHbody.
+  - change (hfFix Ty q parameter resultType (hfSubstitute Ty (S (S k)) (hfRename Ty S (hfRename Ty S (encode s))) (encode body)) =
+            hfFix Ty q parameter resultType (encode (subst_term (S (S k)) (ren_term S (ren_term S s)) body))).
+    now rewrite !renaming, IHbody.
+Qed.
+
+(* Transport the new law through both operations at the original Term type. *)
+Theorem cancel k s t : subst_term k s (ren_term (insert_ren k) t) = t.
+Proof.
+  apply injective. pose proof (hfCancel Ty k (encode s) (encode t)) as law.
+  rewrite renaming, substitution in law.
+  change (encode (subst_term k s (ren_term (hfShift k) t)) = encode t) in law.
+  rewrite (from_ren_term_ext _ _ t (shift k)) in law.
+  exact law.
+Qed.
+
 End TermRenaming.

@@ -134,16 +134,35 @@ def _demands() -> None:
         ensure("demand_vectors.v" in message and "convertible" in message, message)
 
 
-def _renaming() -> None:
+def _term_claims(workspace: Path) -> None:
     _inventory("weakening", {
         **_CONTEXT_EXPORTS,
         "Graded.Renaming": {"Term", "Var", "Number", "Truth", "Add", "Branch", "Nil", "Cons", "Head",
                             "Lambda", "Apply", "Wrap", "Open", "Bind", "Fix", "Up", "ShiftUnder", "Rename",
                             "LiftIdentity", "Identity", "LiftCompose", "Compose", "Pointwise"},
-        "Graded.Weakening": {"Twice", "Recursive", "TwoBinders"},
+        "Graded.Substitution": {"Reference", "Here", "Keep", "Across", "Locate", "LocateShift",
+                                "Lift", "Resolve", "Substitute", "Cancel"},
+        "Graded.Weakening": {"Twice", "Recursive", "TwoBinders", "RestoreTwo", "NoCapture"},
     }, "HoldFastRenamingSubject", "graded_core_closure", "term_renaming", "TermRenaming",
         ("TermRenaming.from_ren_term_ext", "TermRenaming.from_ren_term_id", "TermRenaming.from_ren_term_comp",
-         "TermRenaming.from_ren_insert_up", "hfTwice", "hfTwoBinders"))
+         "TermRenaming.from_ren_insert_up", "TermRenaming.cancel", "hfTwice", "hfTwoBinders",
+         "hfRestoreTwo", "hfNoCapture"), workspace=workspace)
+
+
+def _renaming() -> None:
+    _term_claims(WORKSPACE)
+    with TemporaryDirectory() as directory:
+        workspace = Path(directory) / "packages"
+        for name in ("chunks", "demands", "contexts", "renaming", "substitution", "weakening"):
+            shutil.copytree(WORKSPACE / name, workspace / name)
+        source = workspace / "substitution/v1/Substitution.hf"
+        # Skipping the lift under one binder still cancels a fresh slot,
+        # independently of the replacement, but would capture its variables.
+        source.write_bytes(source.read_bytes().replace(b"Succ(k), Lift<T>(value),", b"Succ(k), value,"))
+        with raises(RuntimeError) as mismatch:
+            _term_claims(workspace)
+        message = str(mismatch.exception)
+        ensure("term_renaming.v" in message and "convertible" in message, message)
 
 
 def _replay_edits(workspace: Path, lock: Path) -> None:
@@ -190,6 +209,8 @@ def _mutations() -> None:
     bindings = (WORKSPACE / "bindings/v1/Bindings.hf").read_bytes()
     vectors = (chunks, demands, contexts)
     renaming = (WORKSPACE / "renaming/v1/Renaming.hf").read_bytes()
+    substitution = (WORKSPACE / "substitution/v1/Substitution.hf").read_bytes()
+    terms = (*vectors, renaming, substitution)
     weakening = (WORKSPACE / "weakening/v1/Weakening.hf").read_bytes()
     with parser.cached_build(ROOT) as compiled:
         def check(*sources: bytes) -> None:
@@ -231,7 +252,10 @@ def _mutations() -> None:
             ((*vectors, renaming), b"LiftIdentity(Up(f))", b"LiftIdentity(f)", "justification"),
             ((*vectors, renaming), b"LiftCompose(Up(f), Up(g), Up(h))", b"LiftCompose(f, g, h)", "justification"),
             ((*vectors, renaming), b"Rename<T>(Up(Up(r)), body)", b"Rename<T>(Up(Up(r)), term)", "structurally smaller"),
-            ((*vectors, renaming, weakening), b"Recursive(4)", b"Recursive(3)", "establish"),
+            (terms, b"Succ(x) => Keep(x)", b"Succ(x) => Keep(Succ(x))", "establish"),
+            (terms, b"Cancel<T>(k, value, test)", b"Cancel<T>(k, value, term)", "structurally smaller"),
+            ((*terms, weakening), b"Recursive(4)", b"Recursive(3)", "establish"),
+            ((*terms, weakening), b"Recursive(5)", b"Recursive(4)", "equal"),
             ((chunks, maps, edits), b"Chunks.Link(change, rest)", b"Link(change, rest)", "unknown constructor"),
             ((chunks, maps, edits), b" && Untouched(rest, hour)", b"", "established"),
             ((chunks, maps, edits), b"change.Start <= hour", b"change.Start < hour", "does not establish"),
@@ -251,7 +275,7 @@ def cases() -> list[Case]:
         Case("reconstruct graded index normalization and conversion", _conversion, lane="toolchain"),
         Case("reconstruct vector laws, unused slots and binder accounting through the graded core", _demands,
              lane="toolchain"),
-        Case("reconstruct the four term renaming laws under binders", _renaming, lane="toolchain"),
+        Case("reconstruct four renaming laws and cancel weakening by substitution", _renaming, lane="toolchain"),
         Case("an arbitrary number of edits preserves size and unrelated entries", _edits, lane="toolchain"),
         Case("reject invalid descent, constructors, proof steps and callers", _mutations, lane="toolchain"),
     ]

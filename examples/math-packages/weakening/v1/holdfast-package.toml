@@ -10,3 +10,4 @@ inputs = []
 
 [dependencies]
 renaming = "v1"
+substitution = "v1"
