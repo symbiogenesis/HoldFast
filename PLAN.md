@@ -75,14 +75,19 @@ The [independent checks](tools/README.md#protected-packet-histories)
 reconstruct the expected claims. The [instruction proof](tools/README.md#linked-packet-execution)
 computes all ten executions from linked words and compares their effects
 with Sail. Prior scratch values preserve the traces and defined output
-bytes. A separate reader checks payload access on the nine returns.
+bytes. For nine returns a [separate reader](docs/assurance/completion-log.md#q25nk-prove-packet-consumer-privacy-for-arbitrary-instruction-prefixes)
+isolates the payload. The [owner routine](docs/assurance/completion-log.md#q25nl-connect-packet-loan-closure-to-register-cleanup-and-owner-writes)
+can write immediately on failure or after the
+[last shared reader closes](docs/assurance/completion-log.md#q25nm-check-shared-packet-readers-through-the-last-close) on success.
 The [path proof](tools/README.md#linked-packet-control-flow) bounds stack
 use by 560 bytes and checks indirect transfers and saved slots across both
 branch directions. Given the external authority inventory, the
 [switcher model](tools/README.md#linked-packet-caller) protects six caller
 capabilities. Permitted callbacks interleaved with validator accesses,
 including spills, preserve caller rights. Two disjoint validators can
-[return into the same memory](tools/rocq/packet_reentry.v#both_calls).
+[return into the same memory](tools/rocq/packet_reentry.v#both_calls). The
+[register proof](docs/assurance/completion-log.md#q25nn-resume-linked-packet-execution-after-register-saves-and-callbacks)
+resumes the linked validator after any finite number of permitted callbacks.
 
 **Still required for deployment.** Establish the entry memory mapping
 and call arguments, bind the observed functions to the qualified compiler
@@ -362,8 +367,8 @@ its shared owner, leaving the concrete Q35 obligations open.
 
 <a id="q25an"></a>
 
-- [ ] **Q25an · Establish concrete byte and scoped-resource laws** · 196 h, range 106–286 · X
-  - Bind the [payload reader](docs/assurance/completion-log.md#q25ni-check-payload-access-through-a-read-only-capability-consumer) to the installed consumer and enforce the owner and view lifetimes on the admitted machine.
+- [ ] **Q25an · Establish concrete byte and scoped-resource laws** · 116 h, range 62–170 · X
+  - Bind the [owner gate](docs/assurance/completion-log.md#q25nl-connect-packet-loan-closure-to-register-cleanup-and-owner-writes) and [shared readers](docs/assurance/completion-log.md#q25nm-check-shared-packet-readers-through-the-last-close) to the installed consumer. Prove isolation of suspended banks, last-close enforcement and exclusion of stale restores on the admitted machine.
   - **Owner** `concrete-resources`
   - **Start** Use the [machine interpretation](#q25am) and the existing byte-instance and scoped-resource producers.
   - **Check** Prove CHERI read, write, frame, initialization, split/join, nested loan, restoration and returned-view laws over the admitted machine carrier. Reuse the source-level `Span` and `Slots` laws from Q25af, Q25ag, Q25ak and Q25al.
@@ -381,8 +386,8 @@ its shared owner, leaving the concrete Q35 obligations open.
 
 <a id="q25ap"></a>
 
-- [ ] **Q25ap · Establish contextual security preservation for the release closure** · 192 h, range 110–274 · X
-  - Establish the [reachable authority inventory](docs/assurance/completion-log.md#q25nf-derive-packet-callback-isolation-and-register-restoration-from-reachable-authority) and [interleaving law](docs/assurance/completion-log.md#q25nj-relate-the-complete-packet-stack-history-to-interrupted-caller-observations) from the actual switcher, including save instructions, trap policy and interrupted register state.
+- [ ] **Q25ap · Establish contextual security preservation for the release closure** · 132 h, range 76–188 · X
+  - Bind the [register save and resume proof](docs/assurance/completion-log.md#q25nn-resume-linked-packet-execution-after-register-saves-and-callbacks) and [consumer privacy proof](docs/assurance/completion-log.md#q25nk-prove-packet-consumer-privacy-for-arbitrary-instruction-prefixes) to the installed switcher. Establish the complete [authority inventory](docs/assurance/completion-log.md#q25nf-derive-packet-callback-isolation-and-register-restoration-from-reachable-authority), trap policy, tag selection and timing observations.
   - Derive the [caller inputs](docs/assurance/completion-log.md#q25mw-derive-packet-arguments-and-initialization-from-linked-caller-words) and [exact accesses](docs/assurance/completion-log.md#q25mz-check-packet-access-coverage-and-preservation-at-every-prefix) from admitted machine steps for arbitrary installed callers. Prove that the switcher isolates the complete [context authority](docs/assurance/completion-log.md#q25mx-prove-context-separation-through-callbacks-and-restoration), including dormant aliases. Relate [re-entry](docs/assurance/completion-log.md#q25my-prove-joint-publication-for-two-interleaved-packet-calls) to the installed policy. Account for timing and register and stack observations.
   - **Owner** `context-preservation`
   - Bind the [result layout and protected framing observations](docs/assurance/completion-log.md#q25ku-check-result-publication-and-protected-framing-observations) to the installed entry and all corresponding caller observations. Prove the guard premises and raw-entry exclusion on that image.
@@ -747,7 +752,7 @@ observation model and executable at its declared endpoint.
 
 <a id="q25be"></a>
 
-- [ ] **Q25be · Qualify the six graded-foundation law packages** · 112 h, range 66–158 · X
+- [ ] **Q25be · Qualify the six graded-foundation law packages** · 92 h, range 54–130 · X
   - **Owner:** `graded-laws`. **Start:** Exercise the pure GF-domain and GF-substitution rules with exact natural grades and a dependent function fixture. Use the qualified synchronous resources and independent graded client as they become available. **Check:** Discharge GF-domain, GF-substitution, GF-elimination, GF-cbv, GF-control-mutation and GF-erasure-source under the [reviewed extension predicates](docs/extensions/full-language-review.md#reviewed-implementation-pricing). Publish the separate law qualification for the [selected first-release fragment](docs/language/first-release.md#default-graded-checking), including source and representation erasure. The combined handler and cell laws retain their wider scope.
 
   - Automate residual target/handler-cell integration proofs with [Q25fp](docs/assurance/completion-log.md#q25fp-stand-up-agentic-rocq-proof-engineering-harness) and [Q25fe](docs/assurance/completion-log.md#q25fe-trial-certificate-producing-smt-on-release-obligations).
@@ -756,7 +761,7 @@ observation model and executable at its declared endpoint.
 
   - Pure Rocq replay covers exact natural demand, dependent value and type telescopes, universe levels, structural laws, symbolic semirings and call-by-value erasure. Target lowering correspondence remains open. [Checked laws](docs/assurance/completion-log.md#q25be-qualify-the-six-graded-foundation-law-packages)
 
-  - [Successive exchanges](docs/assurance/completion-log.md#q25kp-check-graded-byte-exchanges-through-restoration-and-cancellation) check erasure and reuse under cancellation even when the ignored argument writes. General representation and target correspondence, costs and the handler and cell laws remain open.
+  - The [graded client replay](docs/assurance/completion-log.md#q25nq-prove-graded-application-and-erasure-through-represented-byte-histories) reconstructs exact and bounded use and erasure. [Successive exchanges](docs/assurance/completion-log.md#q25kp-check-graded-byte-exchanges-through-restoration-and-cancellation) preserve writeback and owner reuse across finite byte histories. General representation and target correspondence, costs and the handler and cell laws remain open.
 
   - Opt-in bounded inference propagates natural offsets through grade holes and replays source constraints against the inferred assignments. The certificate verifier checks the assignment, original constraints and theorem inventory before Rocq replay. [Inference evidence](docs/assurance/completion-log.md#q25bj-reconstruct-checked-graded-domain-evidence)
 
@@ -1076,8 +1081,8 @@ dependencies. Keep independent expected outcomes and [fault cases](docs/extensio
 
 <a id="q25db"></a>
 
-- [ ] **Q25db · Qualify complete proof authorship for the frozen proof inventory** · 116 h, range 70–162 · X
-  - Extend [structural induction](docs/assurance/completion-log.md#q25mm-check-structural-induction-across-locked-proof-packages) beyond direct uniform recursion. The [45 inventory statements](docs/assurance/completion-log.md#q25nd-check-graded-conversion-unused-slot-substitution-and-binder-laws) use checked handwritten adapters. Qualify the remaining inventory, including typing preservation, evaluation safety and erasure, and remove the need for those adapters.
+- [ ] **Q25db · Qualify complete proof authorship for the frozen proof inventory** · 102 h, range 62–142 · X
+  - Extend [structural induction](docs/assurance/completion-log.md#q25mm-check-structural-induction-across-locked-proof-packages) beyond direct uniform recursion. The [50 inventory statements](docs/assurance/completion-log.md#q25nr-replay-zero-demand-erasure-and-slot-masks-through-a-locked-importer) use checked handwritten adapters. Qualify the remaining inventory, including typing preservation, evaluation safety and erasure, and remove the need for those adapters.
   - **Owner:** `holdfast-proofs`. **Start:** Checked frontend and independently reviewed proof subjects. **Check:** Meet the [proof-authorship boundary](docs/extensions/unified-source-contract.md#software-and-proof-boundary) for the frozen package inventory, including universes, inductive/coinductive reasoning and logical relations; reconstruct/audit kernel terms with no mandatory handwritten fallback. The underlying machine/security theorems retain their shared owners.
   - [Nested induction](docs/assurance/completion-log.md#q25kq-prove-lexicographic-descent-across-locked-mathematical-packages), [guarded quantifier instantiation](docs/assurance/completion-log.md#q25kr-reconstruct-quantified-proofs-from-shared-arguments-and-guarded-rules) and [polymorphic simulation](docs/assurance/completion-log.md#q25ks-specialize-an-imported-simulation-theorem-across-two-representations) now have importing clients. Apply them to matching inventory proofs. Retain the existing proof for each uncovered subject.
   - Accelerate inventory proof synthesis and arithmetic/congruence reconstruction via [Q25fp](docs/assurance/completion-log.md#q25fp-stand-up-agentic-rocq-proof-engineering-harness) and [Q25fe](docs/assurance/completion-log.md#q25fe-trial-certificate-producing-smt-on-release-obligations) clean-room reflective SMT.
@@ -1092,9 +1097,9 @@ dependencies. Keep independent expected outcomes and [fault cases](docs/extensio
 
 <a id="q25dd"></a>
 
-- [ ] **Q25dd · Define and admit the native compiler interpretations** · 2 h, range 1–3 · X
-  - Prove correspondence of the Python projection used for [ordered accesses and frame bounds](docs/assurance/completion-log.md#q25nb-check-stage-0-access-traces-and-frame-bounds-against-independent-records) across all 25 functions. Connect abstract memory and loans to the machine.
-  - The [translation checks](docs/assurance/completion-log.md#q25mi-validate-stage-0-optimizer-translations-against-both-client-interpretations) cover particular Python outputs. General correspondence still requires a checked relation between the implementations.
+- [ ] **Q25dd · Define and admit the native compiler interpretations** · 1 h, range 0.5–1.5 · X
+  - The [checked projection](docs/assurance/completion-log.md#q25no-reconstruct-all-stage-0-client-frames-in-rocq) covers all 25 client functions. Check the JSON transcription against the source export and connect abstract memory and loans to the machine.
+  - The [optimizer proof](docs/assurance/completion-log.md#q25np-preserve-stage-0-access-order-and-frame-budgets-across-scalar-rewrites) covers the selected scalar rewrites. General pass correspondence remains open.
   - **Owner:** `native-ir`. **Start:** Accepted source interpretation, target contract and reviewed replacement duties. **Check:** Define the selected native IRs, source/IR meanings, pass interfaces and admission subjects under the [native compiler contract](docs/extensions/unified-source-contract.md#native-verified-compiler-and-self-hosting); independently review the complete pipeline scope before implementation.
   - Use PLDI 2025 first-class semantic IR dialects, single-copy omnisemantics, and a minimal unoptimized Stage-0 bootstrap IR.
   - FreeHold selected the direct backend for resident distribution. Independent Stage 0 review covered both client exports, static calls, borrow modes and frame slots. The abstract evaluator has eight zero-axiom theorems. [Stage 0 evidence and frozen reports](docs/assurance/completion-log.md#q25dd-define-and-admit-the-native-compiler-interpretations)
@@ -1115,8 +1120,8 @@ dependencies. Keep independent expected outcomes and [fault cases](docs/extensio
 
 <a id="q25dg"></a>
 
-- [ ] **Q25dg · Qualify the selected native optimization families** · 344 h, range 192–496 · X
-  - Extend the [two-client replay](docs/assurance/completion-log.md#q25mi-validate-stage-0-optimizer-translations-against-both-client-interpretations) to the qualified projections and selected passes. Measure resource and target effects separately.
+- [ ] **Q25dg · Qualify the selected native optimization families** · 328 h, range 184–472 · X
+  - Extend the [scalar trace and frame proof](docs/assurance/completion-log.md#q25np-preserve-stage-0-access-order-and-frame-budgets-across-scalar-rewrites) to the remaining passes and control changes. Measure resource and target effects separately.
   - **Owner:** `native-optimization`. **Start:** native-ir, native-representation and frozen held-out workloads, retained-route baselines, thresholds and hard envelopes. **Check:** Meet the [optimization evidence contract](docs/extensions/unified-source-contract.md#optimization-stages-and-evidence) for selected specialization, inlining, redundant-check elimination and scoped loop/layout/vector families where the target supports them; freeze the chosen list before dispatch. Qualify independent behavior, relational/resource preservation and measured applied/missed cases. No LLVM parity or blanket performance saving is assumed.
   - Replace per-pass simulation proofs with a clean-room Apache-2.0 BTL block symbolic-execution validator, OOPSLA 2026 spatial/temporal TV decomposition, and reflective verified e-graphs.
   - Feed applied and missed check eliminations to [verification at a source site](docs/tooling/tooling-protocols.md#verification-at-a-source-site). Include a bound that permits removal and a reachable failure that requires preservation. Bind each observation to the actual transformed operation and track every specialized copy.
@@ -1308,7 +1313,7 @@ platform, general implementation or wider rollout separately.
 
 ### Elapsed time and staffing
 
-The 68 open leaves total **10,588 engineering hours**. This example schedules
+The 68 open leaves total **10,397 engineering hours**. This example schedules
 every leaf once, assuming all conditional work is selected. It gives three
 teams equal capacity of one
 engineering hour per working hour. It assumes independent review is available,
@@ -1317,15 +1322,15 @@ savings from automation.
 
 | Allocation | Included work | Midpoint hours |
 | --- | --- | ---: |
-| Work counted in series | Foundation, supported release, public library, ergonomics and the full estimates for Q25be, Q25fa, Q25dt and Q25dv | 2,262 |
-| Compiler team | Q25dd through Q25dk, native debugging and SMT packaging (Q25cq, Q25ff), and trials Q25hy, Q25id and Q25if | 2,854 |
-| Migration team | Proofs and software (Q25db, Q25dc), machine and hardware (Q25dl, Q25dm), information flow and tag verification (Q25eq, Q25ek), and trials Q25hz, Q25ic and Q25ie | 2,928 |
+| Work counted in series | Foundation, supported release, public library, ergonomics and the full estimates for Q25be, Q25fa, Q25dt and Q25dv | 2,102 |
+| Compiler team | Q25dd through Q25dk, native debugging and SMT packaging (Q25cq, Q25ff), and trials Q25hy, Q25id and Q25if | 2,837 |
+| Migration team | Proofs and software (Q25db, Q25dc), machine and hardware (Q25dl, Q25dm), information flow and tag verification (Q25eq, Q25ek), and trials Q25hz, Q25ic and Q25ie | 2,914 |
 | Applications and extensions team | Remaining [language extensions](#language-extensions), metaprogramming (Q25cz), and trials Q25ia, Q25ib and Q25ig | 2,144 |
 | Final shared step | Model adoption and retirement (Q25dn) | 400 |
 
 Running the three teams concurrently gives
-`2,262 + max(2,854, 2,928, 2,144) + 400 = 5,590` elapsed working hours,
-**47% shorter than fully serial execution**. The serial allowance counts
+`2,102 + max(2,837, 2,914, 2,144) + 400 = 5,416` elapsed working hours,
+**48% shorter than fully serial execution**. The serial allowance counts
 shared work wherever it occurs. It adds no release prerequisites. For example,
 the wider Q25be proofs still follow their clients.
 
