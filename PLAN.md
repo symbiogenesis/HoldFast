@@ -600,6 +600,16 @@ its shared owner, leaving the concrete Q35 obligations open.
   - Use the [evidence-aware package comparison](#q25eg) at the maintenance boundary and measure [replay under change](docs/assurance/workflow-contract.md#proof-search-and-replay-under-change), including failed searches and the first useful diagnosis.
   - `tools/toolchain/maintenance_rehearsal.py` (`holdfast-parser rehearse-maintenance`, [Maintenance rehearsal tests](tools/tests/test_holdfast_release_maintenance.py)) rehearses upstream Rocq advisory triage against `solver_ledger.verify_critical_bug_register`, `rocq_cache` invalidation on lock/source changes, `compare-package-evidence` upgrade attribution, and lock rollback in isolated temp directories; production upgrade telemetry (human/agent hours) remains open. [Partial evidence](docs/assurance/completion-log.md#q25bd-rehearse-one-supported-release-maintenance-cycle)
 
+<a id="q25nc"></a>
+
+- [ ] **Q25nc · Adopt released jsonschema-rs features and retire the local workarounds** · 4 h, range 2–6 · I
+  - **Owner** `release-maintenance`
+  - **Start** Track the three upstream PRs. As each feature ships on PyPI, [audit, pin and lock the release](tools/README.md#dependency-and-version-policy) under the normal cooldown. This work does not block the HoldFast release.
+  - [#2538](https://github.com/Stranger6667/jsonschema/pull/2538) Use `ValidationError.json_path` in place of `_json_path`.
+  - [#2539](https://github.com/Stranger6667/jsonschema/pull/2539) Load schema text with `reject_duplicate_keys=True` and remove the separate JSON parse and string guard.
+  - [#2540](https://github.com/Stranger6667/jsonschema/pull/2540) Replace `_PythonType` with a `type_checks` predicate requiring `type(value) is int` for the integer alternative.
+  - **Check** Retire each workaround in the [schema validator](tools/toolchain/schema.py) only after the [schema tests](tools/tests/test_schema.py) pass on Windows and Linux. Preserve sorted paths, rejection of duplicate keys and string schemas, offline references and strict integers in unions.
+
 ### First-release standard library and developer experience
 
 The first systems release ships a [public standard library](docs/language/first-release.md#public-standard-library)
@@ -1297,7 +1307,7 @@ platform, general implementation or wider rollout separately.
 
 ### Elapsed time and staffing
 
-The 67 open leaves total **10,956 engineering hours**. This example schedules
+The 68 open leaves total **10,960 engineering hours**. This example schedules
 every leaf once, assuming all conditional work is selected. It gives three
 teams equal capacity of one
 engineering hour per working hour. It assumes independent review is available,
@@ -1306,14 +1316,14 @@ savings from automation.
 
 | Allocation | Included work | Midpoint hours |
 | --- | --- | ---: |
-| Work counted in series | Foundation, supported release, public library, ergonomics and the full estimates for Q25be, Q25fa, Q25dt and Q25dv | 2,578 |
+| Work counted in series | Foundation, supported release, public library, ergonomics and the full estimates for Q25be, Q25fa, Q25dt and Q25dv | 2,582 |
 | Compiler team | Q25dd through Q25dk, native debugging and SMT packaging (Q25cq, Q25ff), and trials Q25hy, Q25id and Q25if | 2,854 |
 | Migration team | Proofs and software (Q25db, Q25dc), machine and hardware (Q25dl, Q25dm), information flow and tag verification (Q25eq, Q25ek), and trials Q25hz, Q25ic and Q25ie | 2,980 |
 | Applications and extensions team | Remaining [language extensions](#language-extensions), metaprogramming (Q25cz), and trials Q25ia, Q25ib and Q25ig | 2,144 |
 | Final shared step | Model adoption and retirement (Q25dn) | 400 |
 
 Running the three teams concurrently gives
-`2,578 + max(2,854, 2,980, 2,144) + 400 = 5,958` elapsed working hours,
+`2,582 + max(2,854, 2,980, 2,144) + 400 = 5,962` elapsed working hours,
 **46% shorter than fully serial execution**. The serial allowance counts
 shared work wherever it occurs. It adds no release prerequisites. For example,
 the wider Q25be proofs still follow their clients.
