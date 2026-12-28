@@ -155,6 +155,8 @@ The [controls](../../tools/tests/test_holdfast_native_stage0_ir.py) change the
 checksum seed, copy source and returned write permission independently.
 Each breaks the execution proof. The Python projection and the mapping
 from logical addresses to machine memory remain outside the proof.
+The [ordered replay](#stage-0-ordered-accesses) also checks accesses
+that leave the final bytes unchanged.
 
 ### Stage 0 copy-service slots
 
@@ -319,9 +321,53 @@ starts with both counters at 255 and uses one three-byte scratch buffer.
 It submits two payloads, rejects a duplicate ID, a generation change and
 a short retrieval, drains both items in order and tests the empty queue.
 Controls change the operation offset, refusal signal, staged payload and
-destination suffix. The Python translation of exported instructions,
-independent external observations and machine interpretation remain outside
-these proofs.
+destination suffix. The Python translation of exported instructions and
+machine interpretation remain outside these proofs.
+
+### Stage 0 ordered accesses
+
+Both the packet and service commands check the erased export against the
+digest in FreeHold's [independent execution report](https://github.com/symbiogenesis/FreeHold/blob/bee6b457e0cf9126948124eab4bbc9575acecae6/docs/implementation/retained-evidence/holdfast-native-execution-1c6dced-20261215/verification.json).
+The [traced evaluator](../../tools/rocq/native_stage0_trace.v#traced)
+records the address and value of each successful byte read and write.
+[Removing the log](../../tools/rocq/native_stage0_trace.v#forget_events)
+gives the same result as ordinary Stage 0 evaluation at every depth,
+including exhaustion, error exits and traps. [Replaying the stores](../../tools/rocq/native_stage0_trace.v#trace_memory)
+from the initial memory justifies each read and recovers the complete
+memory on every completed run, including a trap after a partial write.
+
+For the [nine packet cases](../../tools/toolchain/packet_entry.py),
+the [producer](../../tools/toolchain/native_packet_replay.py#_observations)
+reconstructs the expected logs and checks the canonical JSON digest of
+the report's `packet_memory` object. Rocq checks all 118 events against
+execution of the projected functions, including two refusals with no
+access and the second read of each copied payload byte.
+
+For the service, the [comparison](../../tools/toolchain/native_service_observations.py)
+checks the [caller](../../tools/tests/fixtures/q25bb-copy-client.c) and
+[header](../../tools/tests/fixtures/q25bb-copy-client.h) digests. It checks
+the inputs and expected results using the report's `cases_sha256` for each
+campaign. An [OCaml driver](../../tools/toolchain/native_service_driver.ml)
+runs the extracted evaluator on the projected service frames. The next call
+uses the returned counters, generation and arena writes. The driver checks
+each read against prior writes, including caller buffer changes. The
+comparison checks the verdict, ring and scalar outputs per call and hashes
+each call's ordered JSON event list with its terminating newline.
+
+| Campaign | Calls | Arena accesses |
+| --- | ---: | ---: |
+| Snapshot, generation changes, capacity, wrap and payload limits | 1,200 | 153,526 |
+| Wrap, duplicate across wrap and live reader | 6 | 132 |
+
+The [packet](../../tools/tests/test_holdfast_native_stage0_ir.py#_projected_packet_case)
+and [service](../../tools/tests/test_holdfast_native_service.py#_service_case)
+controls insert redundant loads. The service also rejects altered scalar
+responses and an incomplete campaign. These checks compare the pinned
+observations on finite inputs. The service comparison trusts extraction,
+the mappings of naturals to 63-bit OCaml integers for these inputs, the
+driver and the host toolchain. Both comparisons trust the Python
+projection. Wider input correspondence, machine authority and target
+execution need separate evidence.
 
 ### Stage 0 staged payloads
 

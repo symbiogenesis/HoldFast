@@ -10,7 +10,7 @@ the [copy and return](../rocq/native_packet.v) after length validation.
 from pathlib import Path
 from typing import Any, cast
 
-from toolchain import native_stage0_ir, rocq_cache, solver_ledger
+from toolchain import native_stage0_ir, packet_entry, rocq_cache, solver_ledger
 from toolchain.hashing import sha256_bytes
 from toolchain.jsonutil import canonical_bytes
 
@@ -29,6 +29,9 @@ _SIGNATURES = {
 _ERRORS = ("FramingShort", "BadMagicOrFlags", "LengthOutOfBounds", "ChecksumRejected")
 THEOREMS = ("validator_execution", "classifier_agrees", "authored_execution", "destination_bytes",
             "untouched_frame", "packet_unchanged", "view_authority")
+_TRACE_THEOREMS = ("StageTrace.forget_events", "StageTrace.trace_memory", "packet_accesses")
+_FROZEN_IR = "59c5a7dbbdad537f9630a554c459f4d0d2368bf788b6aaee7812f6bd4753283e"
+_FROZEN_EVENTS = "856449c9b35b0f711543b0f1f274133f8e2ee303a99dca6f7a4c080da11ab92d"
 
 
 def _require(condition: bool, detail: str) -> None:
@@ -266,21 +269,64 @@ def project_source(root: Path) -> tuple[Row, bytes]:
     return packet, project(cast("Row", packet["erased_ir"]))
 
 
+def _observations() -> bytes:
+    """Rebuild the pinned consumer's packet_memory from [caller scenarios](packet_entry.py)."""
+    cases = []
+    traces = {}
+    for case in packet_entry.SCENARIOS:
+        pkt, dst = bytes.fromhex(case.packet), bytes.fromhex(case.before)
+        p = case.packet_offset
+        memory = bytearray(packet_entry.ARENA_BYTES)
+        memory[64:64 + len(dst)] = dst
+        memory[p:p + len(pkt)] = pkt
+        _require(memory[64:64 + len(dst)] == dst, "inconsistent overlapping arguments")
+        events = []
+        if case.read_bytes:
+            events.extend(("W", 64 + i, 0) for i in range(8))
+            events.extend(("R", p + i, pkt[i]) for i in range(case.read_bytes))
+        if not case.error:
+            events.extend(("W", 64 + i, pkt[i]) for i in range(4))
+            for i in range(4, 4 + case.copied):
+                events.extend((("R", p + i, pkt[i]), ("W", 64 + i, pkt[i])))
+        traces[case.name] = events
+        log = "; ".join(f"{'Read' if op == 'R' else 'Write'} {a} {v}" for op, a, v in events)
+        arena = "; ".join(map(str, memory))
+        cases.append(f"  run_packet [{arena}] {len(dst)} {p} {len(pkt)} = Some [{log}]")
+    _require(sha256_bytes(canonical_bytes(traces)) == _FROZEN_EVENTS, "ordered caller accesses changed")
+    proof = """(* SPDX-License-Identifier: Apache-2.0 *)
+From Stdlib Require Import Lists.List NArith.NArith.
+Require Import native_stage0_ir native_stage0_trace emitted_packet native_packet.
+Import ListNotations NativeStage0IR StageTrace.
+Definition run_packet (arena : list N) dl p pl :=
+  let st := mkState (fun i => nth i arena 0%N) (fun _ => VInt 0)
+                    (init_frame_slots []) (fun _ => false) in
+  let initial := NativePacket.entry st 64 dl p pl in
+  match traced 48 NativePacket.calls emitted_PrepareAndValidatePacket initial [] with
+  | Some (ResOk _, events) | Some (ResErrExit _ _, events) => Some (rev events)
+  | _ => None
+  end.
+Theorem packet_accesses :
+"""
+    return (proof + " /\\\n".join(cases) + ".\nProof. vm_compute. repeat split. Qed.\n").encode()
+
+
 def verify_projection(root: Path, projection: bytes) -> list[str]:
     units = [
         ("native_stage0_ir.v", native_stage0_ir.NATIVE_STAGE0_IR_V.read_bytes()),
+        ("native_stage0_trace.v", (root / "tools/rocq/native_stage0_trace.v").read_bytes()),
         ("packet_span_layout.v", (root / "tools/rocq/packet_span_layout.v").read_bytes()),
         ("packet_authored_core.v", (root / "tools/rocq/packet_authored_core.v").read_bytes()),
         ("emitted_packet.v", projection),
         ("native_packet.v", (root / "tools/rocq/native_packet.v").read_bytes()),
+        ("observed_packet.v", _observations()),
     ]
     for name, data in units:
         solver_ledger.check_kernel_profile(data.decode())
         if solver_ledger.ledger(data.decode()):
             raise ValueError(f"{name} introduces solver assumptions")
     axioms, _, _ = rocq_cache.verify_gallina_units(
-        units, audit_imports=("native_packet",),
-        theorem_refs=[f"NativePacket.{name}" for name in THEOREMS],
+        units, audit_imports=("native_packet", "native_stage0_trace", "observed_packet"),
+        theorem_refs=[*_TRACE_THEOREMS, *(f"NativePacket.{name}" for name in THEOREMS)],
         module_name="NativePacket", prefix="holdfast-native-packet-",
     )
     if axioms:
@@ -290,10 +336,14 @@ def verify_projection(root: Path, projection: bytes) -> list[str]:
 
 def qualify(root: Path) -> dict[str, object]:
     packet, projection = project_source(root)
+    digest = sha256_bytes(canonical_bytes(packet["erased_ir"]))
+    _require(digest == _FROZEN_IR, "erased module differs from the independent packet replay")
     axioms = verify_projection(root, projection)
     return {
         "accepted": True, "scope": "stage0-schema2-packet-replay",
-        "source_sha256": packet["source_sha256"], "erased_ir_sha256": sha256_bytes(canonical_bytes(packet["erased_ir"])),
+        "source_sha256": packet["source_sha256"], "erased_ir_sha256": digest,
+        "ordered_accesses": {"packet_memory_sha256": _FROZEN_EVENTS, "cases": len(packet_entry.SCENARIOS),
+                             "proof_sha256": sha256_bytes(_observations()), "theorems": list(_TRACE_THEOREMS)},
         "projection_sha256": sha256_bytes(projection), "functions": list(_SIGNATURES),
         "theorems": list(THEOREMS), "axioms": axioms, "production_admission": False,
     }

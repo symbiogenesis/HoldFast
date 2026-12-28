@@ -10,6 +10,7 @@ import re
 from pathlib import Path
 from typing import Any, cast
 
+from toolchain import native_service_observations as observations
 from toolchain import native_slot_replay as slots
 from toolchain import native_stage0_ir, rocq_cache, solver_ledger
 from toolchain.hashing import sha256_bytes
@@ -51,6 +52,7 @@ _PROOFS = {
     )),
 }
 THEOREMS = tuple(name for _, names in _PROOFS.values() for name in names)
+_TRACE_THEOREMS = ("StageTrace.forget_events", "StageTrace.trace_memory")
 
 
 def _require(ok: bool, reason: str) -> None:
@@ -308,11 +310,18 @@ def project(ir: Row) -> bytes:
     return ("\n".join(lines) + "\n").encode()
 
 
+def _trace_units(projection: bytes) -> list[tuple[str, bytes]]:
+    return [
+        ("native_stage0_ir.v", native_stage0_ir.NATIVE_STAGE0_IR_V.read_bytes()),
+        ("native_stage0_trace.v", native_stage0_ir.NATIVE_STAGE0_IR_V.with_name("native_stage0_trace.v").read_bytes()),
+        ("emitted_service.v", projection),
+    ]
+
+
 def verify_projection(root: Path, projection: bytes) -> list[str]:
     units = [
-        ("native_stage0_ir.v", native_stage0_ir.NATIVE_STAGE0_IR_V.read_bytes()),
+        *_trace_units(projection),
         ("copy_service_laws.v", (root / "tools/rocq/copy_service_laws.v").read_bytes()),
-        ("emitted_service.v", projection),
         *((f"{unit}.v", (root / f"tools/rocq/{unit}.v").read_bytes()) for unit in _PROOFS),
     ]
     for name, data in units:
@@ -320,8 +329,8 @@ def verify_projection(root: Path, projection: bytes) -> list[str]:
         if solver_ledger.ledger(data.decode()):
             raise ValueError(f"{name} introduces solver assumptions")
     axioms, _, _ = rocq_cache.verify_gallina_units(
-        units, audit_imports=tuple(_PROOFS),
-        theorem_refs=[f"{module}.{name}" for module, names in _PROOFS.values() for name in names],
+        units, audit_imports=("native_stage0_trace", *_PROOFS),
+        theorem_refs=[*_TRACE_THEOREMS, *(f"{module}.{name}" for module, names in _PROOFS.values() for name in names)],
         module_name="NativeService", prefix="holdfast-native-service-",
     )
     if axioms:
@@ -331,10 +340,14 @@ def verify_projection(root: Path, projection: bytes) -> list[str]:
 
 def qualify(root: Path) -> dict[str, object]:
     service = native_stage0_ir.lower_source_to_stage0_ir(root, Path("examples/copy_service.hf"), schema=2)
+    digest = sha256_bytes(canonical_bytes(service["erased_ir"]))
+    _require(digest == observations.IR_SHA256, "erased module differs from the independent service replay")
     projection = project(cast("Row", service["erased_ir"]))
     return {
         "accepted": True, "scope": "stage0-schema2-service-replay",
-        "source_sha256": service["source_sha256"], "erased_ir_sha256": sha256_bytes(canonical_bytes(service["erased_ir"])),
+        "source_sha256": service["source_sha256"], "erased_ir_sha256": digest,
         "projection_sha256": sha256_bytes(projection), "functions": list(_FUNCTIONS),
         "theorems": list(THEOREMS), "axioms": verify_projection(root, projection), "production_admission": False,
+        "trace_theorems": list(_TRACE_THEOREMS),
+        "ordered_accesses": observations.compare(root, _trace_units(projection)),
     }
