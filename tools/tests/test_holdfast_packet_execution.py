@@ -6,7 +6,7 @@ from pathlib import Path
 
 from tests.harness import TOOLS, Case, ensure, raises
 from tests.test_holdfast_packet_flow import _assembly, _mutate
-from toolchain import packet_execution, packet_flow, packet_history, packet_protected, rocq_cache
+from toolchain import dialect, packet_execution, packet_flow, packet_history, packet_protected, rocq_cache
 
 
 def _transcripts() -> None:
@@ -22,6 +22,7 @@ def _transcripts() -> None:
         ensure(f"ExecutedPacket.execution_{key}" in refs and f"ExecutedPacket.independent_{key}" in refs
                and f"transcript_{key}".encode() in proof,
                f"missing packet retirement evidence for {name}")
+        ensure((f"ExecutedPacket.view_{key}" in refs) == (name != "truncated"), f"wrong client case {name}")
     ensure(b"retired 0x80000058 0x128293 [Load 0x8000c000 1 0 0xff; Register 5 0 0xff]" in proof
            and b"Store 0x80008000 8 0 0x1" in proof, "simulator fields or effect order changed")
     records["full"].append("T 0 2")
@@ -33,6 +34,42 @@ def _transcripts() -> None:
     del records["truncated"]
     with raises(ValueError, msg="omitted descriptor refusal"):
         packet_execution.render(records)
+
+
+def _reader() -> list[str]:
+    frame = 0x8000_C100 - 320
+    case = packet_protected.SCENARIOS["full"]
+    stores: list[tuple[int, int | None]] = [
+        *enumerate(bytes.fromhex(case.after), frame + 64),
+        *enumerate(case.result_bytes(), frame + 136),
+    ]
+    code = packet_execution.reader()
+    mask = dialect.encode("addi", [6, 0, 2], 0)
+    wider = tuple(dialect.encode("addi", [6, 0, 6], 0) if word == mask else word for word in code)
+    ensure(code != wider, "view permission mutation missed its target")
+    return [
+        "Require Import packet_view.",
+        "Import PacketView.",
+        f"Definition reader := {packet_flow._vector(code)}.",
+        f"Definition writable := {packet_flow._vector(wider)}.",
+        f"Definition published : B.Stores := {packet_history._stores(stores)}.",
+        "Definition readback code edits := let s := machine F.base (fun r => match r with",
+        " | 0 => C.Scalar 0 | 10 => C.Data C.frame C.frame (C.frame + 136) 6",
+        " | 11 => C.Data (C.frame + 136) (C.frame + 136) (C.frame + 192) 6 | _ => C.Unknown end)",
+        " (edits ++ published) (fun _ => C.Unknown) [] false in",
+        " match run code (F.base + F.extent code) 32 s with",
+        " | Some (_, t) => Some (bound t (C.frame + 68) (C.frame + 72), map (lookup t) [0;1;2;3;4])",
+        " | None => None end.",
+        "Example bytes : readback reader [] = Some (true, [Some 16; Some 32; Some 48; Some 64; None]).",
+        "Proof. vm_compute. reflexivity. Qed.",
+        "Example leaked_write : readback writable [] = Some (false, [Some 16; Some 32; Some 48; Some 64; None]).",
+        "Proof. vm_compute. reflexivity. Qed.",
+        "Example inconsistent : forallb (fun change => match readback reader [change] with",
+        "  | None => true | Some _ => false end)",
+        "  [(C.frame + 144, Some 3); (C.frame + 160, Some 69); (C.frame + 176, Some 0);",
+        "   (C.frame + 180, Some 0); (C.frame + 184, Some 1)] = true.",
+        "Proof. vm_compute. reflexivity. Qed.",
+    ]
 
 
 def _kernel() -> None:
@@ -61,6 +98,9 @@ def _kernel() -> None:
         "  PacketHistory.Write (C.frame + 64) byte; PacketHistory.Write (C.frame + 64) 0] ++",
         "  expand PacketHistory.Write (C.frame + 136) 4 1 ++ expand PacketHistory.Write (C.frame + 140) 4 0).",
         "Example baseline : outcome good true = expected 128. Proof. vm_compute. reflexivity. Qed.",
+        "Definition initial_effect := option_map (fun r => firstn 1 (rows r)) (project good true).",
+        "Example root : initial_effect = Some [retired F.base 0xfea0825b [Register 4 1 0xc800000000000000]].",
+        "Proof. vm_compute. reflexivity. Qed.",
         "Example refusal : outcome bad false = Some []. Proof. vm_compute. reflexivity. Qed.",
         "Example wrong_path : outcome bad true = None. Proof. vm_compute. reflexivity. Qed.",
         "Definition prior byte := PacketResidue.previous (fun _ => C.Scalar 42)",
@@ -99,8 +139,9 @@ def _kernel() -> None:
         units.extend((name, data) for name, data in packet_flow._units(TOOLS.parent, b"")[:-1] if name not in known)
         units.extend((name, (TOOLS / "rocq" / name).read_bytes()) for name in (
             "packet_caller_words.v", "packet_caller_projection.v", "packet_steps.v", "packet_execution.v",
-            "packet_residue.v",
+            "packet_residue.v", "packet_view.v",
         ))
+        statements.extend(_reader())
         units.append(("ExecutionControls.v", ("\n".join(statements) + "\n").encode()))
         rocq_cache.materialize_units(path, units)
         check = b"""From Stdlib Require Import NArith.NArith.
@@ -111,6 +152,16 @@ Example forged : outcome good true = expected 0. Proof. vm_compute. reflexivity.
         result = rocq_cache.compile_cached_unit(path, "WrongValue.v", check)
         ensure(result.returncode != 0 and "Unable to unify" in result.stderr,
                f"forged access was not rejected at the comparison: {result.stderr[:300]}")
+        changed = b"""From Stdlib Require Import Lists.List NArith.NArith.
+Require Import packet_steps ExecutionControls.
+Import ListNotations PacketSteps.
+Local Open Scope N_scope.
+Example forged : initial_effect = Some [retired F.base 0xfea0825b [Register 4 0 0xc800000000000000]].
+Proof. vm_compute. reflexivity. Qed.
+"""
+        result = rocq_cache.compile_cached_unit(path, "WrongTag.v", changed)
+        ensure(result.returncode != 0 and "Unable to unify" in result.stderr,
+               f"forged root tag was not rejected at the comparison: {result.stderr[:300]}")
 
 
 def cases() -> list[Case]:

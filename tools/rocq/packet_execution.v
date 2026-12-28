@@ -144,7 +144,7 @@ Definition agrees i entered log a m es p :=
 
 Theorem evidence i entered log a m es :
   project i entered = Some (report log a m es (H.effects m es)) ->
-  exists p, agrees i entered log a m es p.
+  exists p, evaluate i entered = Some p /\ agrees i entered log a m es p.
 Proof.
   unfold project. destruct (evaluate i entered) as [p|] eqn:ev; [|discriminate].
   destruct (inputs (entry p)) as [actual|] eqn:args_at; [|discriminate].
@@ -152,7 +152,7 @@ Proof.
   destruct (_ && _) eqn:ok; [|discriminate].
   rewrite !andb_true_iff, Nat.leb_le in ok. destruct ok as [[done result] limit].
   injection 1 as same -> initial reads writes.
-  exists p. unfold agrees. subst log m es.
+  exists p. split; [reflexivity |]. unfold agrees. subst log m es.
   split; [exact (evaluated _ _ _ ev) |].
   split; [reflexivity |]. split; [exact limit |]. split; [exact args_at |].
   split; [reflexivity |]. split; [exact guard |]. split; [reflexivity |]. split.
@@ -169,6 +169,7 @@ Qed.
 Definition delivered model execute i log a m es :=
   P.delivered model execute i es /\
   exists p dst pkt,
+    evaluate i true = Some p /\
     agrees i true log a m es p /\
     H.H.prepare a m = Some (dst, pkt) /\
     PacketHistoryClaim.postcondition execute a m dst pkt (memory (returned p)).
@@ -179,10 +180,10 @@ Theorem to_memory model execute i log a m es :
   delivered model execute i log a m es.
 Proof.
   intros computation ready result. split; [exact result |].
-  destruct (evidence _ _ _ _ _ _ computation) as [p matching].
+  destruct (evidence _ _ _ _ _ _ computation) as [p [ev matching]].
   unfold P.delivered in result. rewrite (proj1 (proj2 ready)) in result.
   destruct result as [_ [[[dst [pkt [prepared [entry_ok [_ [_ post]]]]]] _] _]].
-  exists p, dst, pkt. split; [exact matching |]. split; [exact prepared |].
+  exists p, dst, pkt. split; [exact ev |]. split; [exact matching |]. split; [exact prepared |].
   destruct matching as [_ [_ [_ [_ [_ [_ [_ [same _]]]]]]]].
   rewrite H.effects_initial in same. exact (A.release a _ _ same _ _ _ _ entry_ok post).
 Qed.
@@ -195,7 +196,7 @@ Theorem no_metadata i log a m :
     bank (returned p) 10 = C.Scalar 1.
 Proof.
   intros computation static. split; [exact static |].
-  destruct (evidence i false log a m [] computation) as [p matching].
+  destruct (evidence i false log a m [] computation) as [p [_ matching]].
   exists p. split; [exact matching |].
   destruct matching as [_ [_ [_ [_ [_ [guard [_ [_ [_ reject]]]]]]]]].
   destruct (reject eq_refl) as [empty value]. now rewrite empty, app_nil_r.

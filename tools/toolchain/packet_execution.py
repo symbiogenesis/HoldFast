@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """Compare the [machine derivation](../rocq/packet_execution.v) with every simulator effect."""
 
+import struct
 from itertools import batched
 from pathlib import Path
 
-from toolchain import packet_entry, solver_ledger
+from toolchain import asm, packet_entry, packet_flow, solver_ledger
 
 GENERATED = "ExecutedPacket.v"
 _LAWS = (
@@ -13,7 +14,50 @@ _LAWS = (
     "PacketExecution.no_metadata",
     "PacketResidue.instruction", "PacketResidue.replay", "PacketResidue.continuation",
     "PacketResidue.progress", "PacketResidue.arbitrary_state",
+    "PacketView.no_store", "PacketView.grants", "PacketView.consume",
 )
+
+
+def reader() -> tuple[int, ...]:
+    """Assemble the separate [read-only caller](../rocq/packet_view.v#caller).
+
+    Branch to the end with no grant on a refusal or an empty payload.
+    A disagreement in the success fields takes an unsupported path.
+    """
+    source = """
+.text
+_start:
+    lw x5, 0(c11)
+    beqz x5, done
+    addi x6, x0, 1
+    bne x5, x6, invalid
+    lw x5, 4(c11)
+    bnez x5, invalid
+    ld x5, 16(c11)
+    ld x6, 24(c11)
+    bne x5, x6, invalid
+    ld x7, 8(c11)
+    ld x6, 32(c11)
+    bne x6, x7, invalid
+    lw x8, 40(c11)
+    addi x9, x0, 1
+    bne x8, x9, invalid
+    lw x8, 44(c11)
+    bne x8, x9, invalid
+    lw x8, 48(c11)
+    bnez x8, invalid
+    beqz x7, done
+    cincoffset c14, c10, x5
+    csetbounds c14, c14, x7
+    addi x6, x0, 2
+    candperm c14, c14, x6
+    j done
+invalid:
+    j invalid
+done:
+"""
+    sections, _, _ = asm.Assembler(source).assemble()
+    return tuple(word for word, in struct.iter_unpack("<I", sections[0].data))
 
 
 def _effect(row: str) -> str:
@@ -43,10 +87,11 @@ def render(records: dict[str, list[str]]) -> tuple[bytes, list[str]]:
     refs = list(_LAWS)
     lines = [
         "From Stdlib Require Import Lists.List NArith.NArith.",
-        "Require Import packet_steps packet_execution packet_residue PacketAuthoredBinding.",
+        "Require Import packet_steps packet_execution packet_residue packet_view PacketAuthoredBinding.",
         "Require LinkedPacket ReviewedPacket CallerPacket.",
         "Import ListNotations PacketSteps PacketExecution PacketAuthoredBinding.PacketAuthoredBinding.",
         "Local Open Scope N_scope.",
+        f"Definition reader : list N := {packet_flow._vector(reader())}.",
     ]
     for case in cases:
         key = case.replace("-", "_")
@@ -68,7 +113,8 @@ def render(records: dict[str, list[str]]) -> tuple[bytes, list[str]]:
                 f"Definition execution_{key} := no_metadata _ _ _ _ exact_{key} CallerPacket.supplied_{key}.",
                 f"Theorem independent_{key} : PacketResidue.independent {image} false",
                 f"  transcript_{key} CallerPacket.truncated_args CallerPacket.truncated_stores [].",
-                "Proof. apply PacketResidue.arbitrary_state. apply evidence. exact exact_truncated. Qed.",
+                "Proof. apply PacketResidue.arbitrary_state.",
+                "  destruct (proj2 execution_truncated) as [p [matching _]]. now exists p. Qed.",
             ))
         else:
             args = f"ReviewedPacket.call_{key}"
@@ -84,8 +130,12 @@ def render(records: dict[str, list[str]]) -> tuple[bytes, list[str]]:
                 f"Theorem independent_{key} : PacketResidue.independent {image} true",
                 f"  transcript_{key} {args} {stores} {trace}.",
                 "Proof. apply PacketResidue.arbitrary_state.",
-                f"  destruct (proj2 execution_{key}) as [p [dst [pkt [matching _]]]]. now exists p. Qed.",
+                f"  destruct (proj2 execution_{key}) as [p [dst [pkt [_ [matching _]]]]]. now exists p. Qed.",
+                f"Theorem view_{key} : PacketView.consumer reader erased_run {image}",
+                f"  transcript_{key} {args} {stores} {trace}.",
+                f"Proof. apply (PacketView.consume _ _ _ _ _ _ _ _ execution_{key}); vm_compute; reflexivity. Qed.",
             ))
+            refs.append(f"ExecutedPacket.view_{key}")
         refs.extend((f"ExecutedPacket.execution_{key}", f"ExecutedPacket.independent_{key}"))
     return ("\n".join(lines) + "\n").encode(), refs
 
@@ -95,7 +145,7 @@ def units(
 ) -> tuple[list[tuple[str, bytes]], list[str]]:
     generated, refs = render(records)
     sources = [(name, (root / "tools/rocq" / name).read_bytes())
-               for name in ("packet_steps.v", "packet_execution.v", "packet_residue.v")]
+               for name in ("packet_steps.v", "packet_execution.v", "packet_residue.v", "packet_view.v")]
     sources.append((GENERATED, generated))
     for name, data in sources:
         source = data.decode()
