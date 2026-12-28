@@ -28,7 +28,7 @@ class Certificate:
 
 
 def certificate(ir: dict[str, Any], entries: dict[str, str], env: str, module: str,
-                dispatch: tuple[str, ...]) -> Certificate:
+                dispatch: tuple[str, ...], *, capacity_parameter: str | None = None) -> Certificate:
     slots: dict[str, list[str]] = {}
     calls: dict[str, list[str]] = {}
     for function in ir["functions"]:
@@ -52,23 +52,31 @@ def certificate(ir: dict[str, Any], entries: dict[str, str], env: str, module: s
     if json_digest(table) != _FROZEN[ir["module"]]:
         raise ValueError("Stage 0 frame bounds differ from the independent review")
 
+    if entries.keys() != table.keys():
+        raise ValueError("Stage 0 projection must cover every reviewed function")
+    if capacity_parameter is not None and capacity_parameter not in entries:
+        raise ValueError("Stage 0 capacity parameter has no projected function")
+
     # Keep each projection linked to the actual call destination and its frame.
     checks = []
     for index, name in enumerate(dispatch):
         checks.append(f"  fst (fst ({env} {index})) = []")
         checks.append(f"  snd (fst ({env} {index})) = {entries[name]}")
     for name, term in entries.items():
+        if name == capacity_parameter:
+            term = f"({term} capacity)"
         layout = "; ".join("SlotCap" if kind == "cap" else "SlotInt" for kind in slots[name])
         targets = "; ".join(map(str, sorted(dispatch.index(child) for child in calls[name])))
         peak = table[name]
         checks.append(f"  shape {term} [{layout}] [{targets}]")
         checks.append(f"  bounds {env} {term} {peak['frames']} {peak['slots']} {peak['cap_slots']} {peak['int_slots']}")
+    binder = " forall capacity : nat," if capacity_parameter is not None else ""
     header = f"""(* SPDX-License-Identifier: Apache-2.0 *)
 From Stdlib Require Import Lists.List.
 Require Import native_stage0_ir native_stage0_frames {module}.
 Import ListNotations NativeStage0IR StageFrames.
 Local Open Scope nat_scope.
-Theorem projected_frames :
+Theorem projected_frames :{binder}
 """
     unit = header + " /\\\n".join(checks) + ".\nProof. vm_compute. repeat split. Qed.\n"
     return Certificate(table, tuple(entries), unit.encode())

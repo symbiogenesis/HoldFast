@@ -219,7 +219,16 @@ def _projected_packet_case() -> None:
         report["accepted"] and report["axioms"] == [] and not report["production_admission"]
         and report["erased_ir_sha256"] == sha256_bytes(canonical_bytes(packet))
         and report["projection_sha256"] == sha256_bytes(projection)
-        and report["functions"] == ["ComputePacketChecksum", "CopyPacketToDst", "PrepareAndValidatePacket"]
+        and report["functions"] == [
+            "WritePacket8", "PrepareSliceHeader", "ComputePacketChecksum", "CopyPacketToDst", "PrepareAndValidatePacket",
+        ]
+        and report["helper_probes"] == {
+            "cases": 4, "theorems": ["PacketHelpers.eight_writes", "PacketHelpers.clear_and_narrow"],
+        }
+        and report["frames"]["static_frame_bounds"]["WritePacket8"] ==
+        {"frames": 1, "slots": 9, "cap_slots": 1, "int_slots": 8}
+        and report["frames"]["static_frame_bounds"]["PrepareSliceHeader"] ==
+        {"frames": 1, "slots": 3, "cap_slots": 2, "int_slots": 1}
         and report["frames"]["projected_functions"] == report["functions"]
         and report["frames"]["static_frame_bounds"]["PrepareAndValidatePacket"] ==
         {"frames": 2, "slots": 13, "cap_slots": 6, "int_slots": 10}
@@ -247,7 +256,8 @@ def _projected_packet_case() -> None:
     with raises(RuntimeError, msg="accepted a changed frame") as refusal:
         native_packet_replay.verify_projection(ROOT, damaged, native_packet_replay.frame_certificate(packet))
     ensure("projected_frames.v" in str(refusal.exception), f"wrong frame refusal: {refusal.exception}")
-    for control in ("source mode", "borrow mode", "width", "wrong checksum", "aliased copy", "writable view"):
+    helper_controls = ("wrong byte", "wrong magic")
+    for control in ("source mode", "borrow mode", "width", "wrong checksum", "aliased copy", "writable view", *helper_controls):
         mutant = copy.deepcopy(packet)
         functions = {function["name"]: function for function in mutant["functions"]}
         body = functions["PrepareAndValidatePacket"]["frame"]["body"]["stmts"]
@@ -258,6 +268,10 @@ def _projected_packet_case() -> None:
             body[-2]["expr"]["args"][0]["mode"] = "in"
         elif control == "width":
             copy_body[0]["expr"]["args"][1]["name"] = "pkt"
+        elif control == "wrong byte":
+            functions["WritePacket8"]["frame"]["body"]["stmts"][7]["value"]["name"] = "b6"
+        elif control == "wrong magic":
+            functions["PrepareSliceHeader"]["frame"]["body"]["stmts"][1]["value"]["literal"] = "0x55"
         elif control == "wrong checksum":
             functions["ComputePacketChecksum"]["frame"]["body"]["stmts"][0]["expr"]["left"]["literal"] = "0x5B"
         elif control == "aliased copy":
@@ -274,7 +288,8 @@ def _projected_packet_case() -> None:
         with raises(RuntimeError, msg=f"Rocq accepted {control}") as refusal:
             native_packet_replay.verify_projection(ROOT, changed)
         detail = str(refusal.exception)
-        ensure("native_packet.v" in detail and "Unable to unify" in detail,
+        proof = "native_stage0_packet_helpers.v" if control in helper_controls else "native_packet.v"
+        ensure(proof in detail and "Unable to unify" in detail,
                f"{control} missed the execution theorem: {detail[:700]}")
 
 

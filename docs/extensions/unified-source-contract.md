@@ -128,16 +128,17 @@ compiler correctness and self-hosting alone do not qualify them.
 ### Stage 0 packet validator
 
 Run `python tools/run.py holdfast-parser check-native-ir --packet` for
-the [packet validator](../../examples/first_slice.hf) and both static
-callees. The [projector](../../tools/toolchain/native_packet_replay.py)
+the [packet validator](../../examples/first_slice.hf), both static
+callees and the two [standalone helpers](#stage-0-frame-bounds).
+The [projector](../../tools/toolchain/native_packet_replay.py)
 reads the erased [schema 2 export](../../tools/README.md#stage-0-client-exports).
 It preserves short-circuit branches and expands the fill to eight stores.
 The checksum loop runs four iterations. The copy and return each select
 a slice width from zero to four using the checked payload register.
 The report binds the source, erased module and emitted Rocq terms by digest.
 
-The [execution proof](../../tools/rocq/native_packet.v) runs the projected
-frames in the [Stage 0 evaluator](../../tools/rocq/native_stage0_ir.v)
+The [execution proof](../../tools/rocq/native_packet.v) runs the validator
+and its callees in the [Stage 0 evaluator](../../tools/rocq/native_stage0_ir.v)
 at depth 48. The destination and packet are tagged capabilities with
 their cursors at their bases. Both grant reads and only the destination
 grants writes. For all bases, lengths and initial memories, execution
@@ -379,16 +380,27 @@ the [independent report](#stage-0-ordered-accesses).
 
 | Entry | Active frames | Total slots | Capability slots | Integer slots |
 | --- | ---: | ---: | ---: | ---: |
+| `WritePacket8` | 1 | 9 | 1 | 8 |
+| `PrepareSliceHeader` | 1 | 3 | 2 | 1 |
 | `PrepareAndValidatePacket` | 2 | 13 | 6 | 10 |
 | `Submit` | 4 | 51 | 12 | 39 |
 | `Take` | 3 | 32 | 8 | 24 |
 
-The packet's two helpers have different mixes of slots, so the two
-rightmost maxima need not add up to the total. For the validator and its
-two helpers and all twenty service functions, Rocq checks each projected
+The validator's two callees have different mixes of slots, so the two
+rightmost maxima need not add up to the total. For all five packet
+and twenty service functions, Rocq checks each projected
 frame's [slot order and direct call counts by target](../../tools/rocq/native_stage0_frames.v#shape).
 It checks the dispatch table and recomputes all four bounds on the actual
-terms. `WritePacket8` and `PrepareSliceHeader` have only the raw export check.
+terms. The `PrepareSliceHeader` bound holds for every natural number of
+permitted loop iterations.
+
+The [helper probes](../../tools/rocq/native_stage0_packet_helpers.v) supply
+the actual destination length as the header loop limit. They check every
+write during a nine-byte clear, the magic and flag stores and the read-only
+four-byte result. They also check all eight stores by `WritePacket8`.
+Short buffers of three and seven bytes respectively exercise the failing
+prefixes outside the source preconditions. These four finite probes appear
+in `helper_probes`, separately from the nine validator observations.
 
 Rocq [bounds every static path](../../tools/rocq/native_stage0_frames.v#upper)
 and proves each maximum [has a path](../../tools/rocq/native_stage0_frames.v#attained).
