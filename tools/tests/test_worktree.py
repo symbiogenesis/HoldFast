@@ -15,7 +15,7 @@ from unittest.mock import patch
 from tests.fanout_fixture import committed_sandbox
 from tests.harness import Case, ensure
 from toolchain import proofenv
-from toolchain.cli import worktree
+from toolchain.cli.worktree import worktree
 
 INDEPENDENT_CASES = True
 

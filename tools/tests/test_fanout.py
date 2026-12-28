@@ -10,9 +10,9 @@ from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
+from gitfanout import manager, retire
 from tests.fanout_fixture import commit, finish_args, fixture, git, init, refuses
 from tests.harness import Case, ensure
-from toolchain import fanout_retire
 from toolchain.cli import fanout
 
 INDEPENDENT_CASES = True
@@ -24,8 +24,8 @@ def _roundtrip_and_handoff() -> None:
         git(lane, "add", "--", "worker.txt")
         head = commit(lane, "worker")
         state, path = init(root, lane)
-        ensure(fanout._load(path, root) == state, "journal round-trips")
-        fanout.integrate(root, state, path)
+        ensure(fanout.manager._load(path, root) == state, "journal round-trips")
+        fanout.manager.integrate(root, state, path)
         git(root, "merge-base", "--is-ancestor", head, "HEAD")
         ensure(
             (root / "worker.txt").read_text(encoding="utf-8") == "landed\n",
@@ -36,10 +36,10 @@ def _roundtrip_and_handoff() -> None:
             "the merge subject names the lane and its work",
         )
         revision = git(root, "rev-parse", "HEAD")
-        fanout.integrate(root, state, path)
+        fanout.manager.integrate(root, state, path)
         ensure(git(root, "rev-parse", "HEAD") == revision, "resume does not merge twice")
         commit(lane, "changed handoff")
-        refuses(lambda: fanout.integrate(root, state, path), "handoff changed")
+        refuses(lambda: fanout.manager.integrate(root, state, path), "handoff changed")
 
 
 def _conflict() -> None:
@@ -51,7 +51,7 @@ def _conflict() -> None:
         git(root, "add", "--", "README.md")
         commit(root, "integrator edit")
         state, path = init(root, lane)
-        refuses(lambda: fanout.integrate(root, state, path), "")
+        refuses(lambda: fanout.manager.integrate(root, state, path), "")
         ensure(
             "UU README.md" in git(root, "status", "--porcelain"),
             "conflict left for integrator, never reset",
@@ -60,20 +60,21 @@ def _conflict() -> None:
 
 
 def _lock_again(root: Path) -> None:
-    with fanout._exclusive(root):
+    with manager._exclusive(root):
         raise AssertionError("second lock must be refused")
 
 
 def _paths_and_journal() -> None:
     with fixture() as (root, lane):
-        refuses(lambda: fanout._location(root, "../escape"), "portable")
+        refuses(lambda: manager._location(root, "../escape"), "portable")
         state, path = init(root, lane)
         refuses(lambda: init(root, lane), "already exists")
         value = dict(state)
         value["root"] = str(lane)
         path.write_text(json.dumps(value), encoding="utf-8")
-        refuses(lambda: fanout._load(path, root), "different integration")
+        refuses(lambda: fanout.manager._load(path, root), "different integration")
         for field, bad, fragment in (
+            ("policy", "other", "different validation policy"),
             ("profile", "invalid", "validation profile"),
             ("status", "unknown", "batch status"),
             ("guest_validate", "yes", "guest validation"),
@@ -86,12 +87,16 @@ def _paths_and_journal() -> None:
             corrupted = dict(state)
             corrupted[field] = bad
             path.write_text(json.dumps(corrupted), encoding="utf-8")
-            refuses(lambda: fanout._load(path, root), fragment)
-        fanout._save(path, state)
-        refuses(lambda: fanout._prepare(root, ["../outside"], "bad"), "individual file")
-        refuses(lambda: fanout._prepare(root, ["tools"], "bad"), "individual file")
-        refuses(lambda: fanout._prepare(root, ["README.md"], None), "together")
-        with fanout._exclusive(root):
+            refuses(lambda: fanout.manager._load(path, root), fragment)
+        legacy = dict(state)
+        legacy.pop("policy")
+        path.write_text(json.dumps(legacy), encoding="utf-8")
+        ensure(fanout.manager._load(path, root) == legacy, "HoldFast resumes earlier journals")
+        manager._save(path, state)
+        refuses(lambda: fanout.manager._prepare(root, ["../outside"], "bad"), "individual file")
+        refuses(lambda: fanout.manager._prepare(root, ["tools"], "bad"), "individual file")
+        refuses(lambda: fanout.manager._prepare(root, ["README.md"], None), "together")
+        with manager._exclusive(root):
             refuses(lambda: _lock_again(root), "another fanout")
 
 
@@ -100,7 +105,7 @@ def _explicit_commit() -> None:
         (root / "deliverable.txt").write_text("new\n", encoding="utf-8")
         (root / "unrelated.txt").write_text("other session\n", encoding="utf-8")
         refuses(
-            lambda: fanout._prepare(root, ["deliverable.txt"], "deliver explicit file"),
+            lambda: fanout.manager._prepare(root, ["deliverable.txt"], "deliver explicit file"),
             "uncommitted inputs",
         )
         ensure(git(root, "show", "HEAD:deliverable.txt") == "new", "explicit path committed")
@@ -118,7 +123,7 @@ def _explicit_binary_commit() -> None:
         output = StringIO()
         with redirect_stdout(output):
             refuses(
-                lambda: fanout._prepare(root, ["evidence.gz"], "deliver binary file"),
+                lambda: fanout.manager._prepare(root, ["evidence.gz"], "deliver binary file"),
                 "uncommitted inputs",
             )
         preview = output.getvalue()
@@ -144,7 +149,7 @@ def _explicit_binary_commit() -> None:
 def _validation_commands_and_init_refusals() -> None:
     with fixture() as (root, lane):
         default_state, _ = init(root, lane, jobs=4, qualify=["holdfast generated-tests"])
-        with patch.object(fanout.sys, "platform", "win32"):
+        with patch.object(sys, "platform", "win32"):
             cmds = fanout._validation_commands(root, default_state)
         ensure(
             len(cmds) == 1
@@ -160,7 +165,7 @@ def _validation_commands_and_init_refusals() -> None:
             f"default profile builds single validate --candidate command, got {cmds}",
         )
         guest_state: fanout.Batch = {**default_state, "guest_validate": True}
-        with patch.object(fanout.sys, "platform", "win32"):
+        with patch.object(sys, "platform", "win32"):
             win_cmds = fanout._validation_commands(root, guest_state)
         ensure(
             len(win_cmds) == 2
@@ -169,7 +174,7 @@ def _validation_commands_and_init_refusals() -> None:
             == ["wsl", "-u", "root", "-e", "python3", "-B", "tools/run.py", "validate", "--candidate", "--jobs", "4"],
             f"guest flag appends WSL validate --candidate on Windows, got {win_cmds}",
         )
-        with patch.object(fanout.sys, "platform", "linux"):
+        with patch.object(sys, "platform", "linux"):
             linux_cmds = fanout._validation_commands(root, guest_state)
         ensure(len(linux_cmds) == 1, "Linux does not duplicate candidate validation for --guest")
         full_state: fanout.Batch = {**default_state, "profile": "full", "guest_validate": False}
@@ -185,61 +190,71 @@ def _validation_commands_and_init_refusals() -> None:
 
 def _validation_failure_and_retiring_resume() -> None:
     with fixture() as (root, lane):
-        (lane / "worker.txt").write_text("ready\n", encoding="utf-8")
-        git(lane, "add", "--", "worker.txt")
+        (lane / "tools/run.py").write_text(
+            "import sys\n"
+            "from pathlib import Path\n"
+            "receipt = Path('out/repaired')\n"
+            "if sys.argv[1:] == ['check', '--fix']:\n"
+            "    receipt.touch()\n"
+            "    raise SystemExit(0)\n"
+            "if receipt.exists() and sys.argv[1:] == ['validate', '--candidate', '--jobs', '3']:\n"
+            "    raise SystemExit(19)\n"
+            "raise SystemExit(1)\n",
+            encoding="utf-8",
+        )
+        git(lane, "add", "--", "tools/run.py")
         commit(lane, "worker ready")
-        state, path = init(root, lane)
-        with patch.object(fanout, "_validate", side_effect=ValueError("candidate validation exited 1; lanes were not retired")):
-            refuses(lambda: fanout.finish(root, state, path, finish_args()), "lanes were not retired")
+        state, path = init(root, lane, jobs=3)
+        refuses(lambda: fanout.manager.finish(root, state, path, finish_args()), "candidate validation exited 19")
         ensure(lane.exists(), "failed validation preserves worker worktree")
         ensure(bool(git(root, "branch", "--list", "work/worker")), "failed validation preserves branch")
-        loaded = fanout._load(path, root)
+        loaded = fanout.manager._load(path, root)
         ensure(loaded["status"] == "integrated" and "validated_revision" not in loaded, str(loaded))
 
         # Resume after validation passes, but simulate failure during retirement after validated_revision is saved.
         with (
-            patch.object(fanout, "_validate") as validate_mock,
-            patch.object(fanout_retire, "retire", side_effect=OSError("simulated retirement drop")),
+            patch.object(fanout.manager, "validate") as validate_mock,
+            patch.object(retire, "retire", side_effect=OSError("simulated retirement drop")),
         ):
             try:
-                fanout.finish(root, loaded, path, finish_args())
+                fanout.manager.finish(root, loaded, path, finish_args())
             except OSError:
                 pass
             else:
                 raise AssertionError("expected simulated retirement error")
             ensure(validate_mock.call_count == 1, "validation runs once on settled revision")
-        retiring = fanout._load(path, root)
+        retiring = fanout.manager._load(path, root)
         ensure(
             retiring["status"] == "retiring"
             and retiring.get("validated_revision") == retiring.get("revision")
-            and retiring.get("changed_paths") == ["worker.txt"],
+            and retiring.get("changed_paths") == ["tools/run.py"],
             f"retiring state records validated_revision and changed_paths: {retiring}",
         )
 
-        # Resuming an unchanged retiring batch must skip redundant _prepare and _validate.
+        # An unchanged retirement resumes without another repair or validation.
         with (
-            patch.object(fanout, "_prepare") as prepare_mock,
-            patch.object(fanout, "_validate") as validate_mock,
-            patch.object(fanout_retire, "_guest", return_value={}),
+            patch.object(fanout.manager, "_prepare") as prepare_mock,
+            patch.object(fanout.manager, "validate") as validate_mock,
+            patch.object(retire, "_guest", return_value={}),
         ):
-            ensure(fanout.finish(root, retiring, path, finish_args()) is True, "resume finishes retirement")
+            ensure(fanout.manager.finish(root, retiring, path, finish_args()) is True, "resume finishes retirement")
             prepare_mock.assert_not_called()
             validate_mock.assert_not_called()
         ensure(not lane.exists(), "resumed finish retires worker lane")
-        completed = fanout._load(path, root)
+        completed = fanout.manager._load(path, root)
         ensure(completed["status"] == "complete", "batch transitions to complete")
 
         # Idempotent finish on complete batch succeeds at same revision, refuses after new commit.
-        ensure(fanout.finish(root, completed, path, finish_args()) is True, "idempotent repeat succeeds")
+        ensure(fanout.manager.finish(root, completed, path, finish_args()) is True, "idempotent repeat succeeds")
         commit(root, "later main commit")
-        refuses(lambda: fanout.finish(root, completed, path, finish_args()), "inputs changed")
+        refuses(lambda: fanout.manager.finish(root, completed, path, finish_args()), "inputs changed")
 
 
 def _dirty_handoff() -> None:
     with fixture() as (root, lane):
         state, path = init(root, lane)
         (lane / "uncommitted.txt").write_text("work in progress", encoding="utf-8")
-        refuses(lambda: fanout.integrate(root, state, path), "uncommitted inputs")
+        refuses(lambda: fanout.manager.integrate(root, state, path), "uncommitted inputs")
         ensure(state["status"] == "initialized", "dirty worker never enters integration")
 
 
@@ -250,8 +265,8 @@ def _complete_oneshot_and_status() -> None:
         head = commit(lane, "worker oneshot")
         out = io.StringIO()
         with (
-            patch.object(fanout, "find_root", return_value=root),
-            patch.object(fanout_retire, "_guest", return_value={}),
+            patch.object(fanout.worktree, "find_root", return_value=root),
+            patch.object(retire, "_guest", return_value={}),
             redirect_stdout(out),
         ):
             ensure(
@@ -266,15 +281,15 @@ def _complete_oneshot_and_status() -> None:
         ensure("Local batch complete" in out.getvalue(), out.getvalue())
 
         status_out = io.StringIO()
-        with patch.object(fanout, "find_root", return_value=root), redirect_stdout(status_out):
+        with patch.object(fanout.worktree, "find_root", return_value=root), redirect_stdout(status_out):
             ensure(fanout.main(["status", "oneshot"]) == 0, "status reads completed journal")
         ensure('"status": "complete"' in status_out.getvalue(), status_out.getvalue())
 
     with fixture() as (root, _lane):
         (root / "deliverable.txt").write_text("integrator\n", encoding="utf-8")
         with (
-            patch.object(fanout, "find_root", return_value=root),
-            patch.object(fanout_retire, "_guest", return_value={}),
+            patch.object(fanout.worktree, "find_root", return_value=root),
+            patch.object(retire, "_guest", return_value={}),
             redirect_stdout(io.StringIO()),
         ):
             ensure(
@@ -302,7 +317,7 @@ def _complete_oneshot_and_status() -> None:
         (root / "unrelated.txt").write_text("other session\n", encoding="utf-8")
         err = io.StringIO()
         with (
-            patch.object(fanout, "find_root", return_value=root),
+            patch.object(fanout.worktree, "find_root", return_value=root),
             redirect_stdout(io.StringIO()),
             redirect_stderr(err),
         ):
@@ -331,7 +346,7 @@ def _complete_oneshot_and_status() -> None:
     with fixture() as (root, lane):
         (root / "deliverable.txt").write_text("dirty\n", encoding="utf-8")
         err = io.StringIO()
-        with patch.object(fanout, "find_root", return_value=root), redirect_stderr(err):
+        with patch.object(fanout.worktree, "find_root", return_value=root), redirect_stderr(err):
             ensure(
                 fanout.main(
                     [
@@ -362,7 +377,7 @@ def _complete_oneshot_and_status() -> None:
         git(root, "add", "--", "README.md")
         commit(root, "integrator edit")
         err = io.StringIO()
-        with patch.object(fanout, "find_root", return_value=root), redirect_stderr(err):
+        with patch.object(fanout.worktree, "find_root", return_value=root), redirect_stderr(err):
             ensure(
                 fanout.main(["complete", "conflict-batch", "--worktree", str(lane)]) == 1,
                 "conflict stops one-shot complete",
@@ -378,8 +393,8 @@ def _complete_oneshot_and_status() -> None:
         git(root, "add", "--", "README.md")
         commit(root, "resolve conflict")
         with (
-            patch.object(fanout, "find_root", return_value=root),
-            patch.object(fanout_retire, "_guest", return_value={}),
+            patch.object(fanout.worktree, "find_root", return_value=root),
+            patch.object(retire, "_guest", return_value={}),
             redirect_stdout(io.StringIO()),
         ):
             ensure(
@@ -387,9 +402,6 @@ def _complete_oneshot_and_status() -> None:
                 "finish resumes after conflict resolution",
             )
         ensure(not lane.exists(), "resumed finish retires the lane")
-
-    # Sanity check runner selection in error hint
-    ensure(sys.platform in {"win32", "linux"} or True, "platform check")
 
 
 def cases() -> list[Case]:

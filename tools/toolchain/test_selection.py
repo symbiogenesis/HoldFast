@@ -17,6 +17,8 @@ from toolchain.jsonutil import exceeds_nesting, json_digest, unique_object
 
 _FORMAT = "holdfast-test-baseline-v1"
 _DIGEST = re.compile(r"[0-9a-f]{64}\Z")
+TOOL_PACKAGES = ("toolchain", "gitfanout")
+PYTHON_PACKAGES = (*TOOL_PACKAGES, "tests")
 SHARED_FILES = (
     "tools/run.py", "tools/pyproject.toml", "tools/uv.lock",
     "tools/tests/__init__.py", "tools/tests/harness.py",
@@ -89,8 +91,8 @@ def observe(root: Path) -> Inputs | None:
         root = root.resolve()
         index = corpus.read_index(root)
         prefix_len = len(f"{root}{os.sep}")
-        for directory in (root / "tools" / "toolchain", root / "tools" / "tests"):
-            for path in _scan_py_files(directory):
+        for package in PYTHON_PACKAGES:
+            for path in _scan_py_files(root / "tools" / package):
                 if path[prefix_len:].replace(os.sep, "/") not in index.indexed:
                     return None
         return Inputs(root, index, _runtime_files())
@@ -121,7 +123,8 @@ def capture(inputs: Inputs | None, names: list[str], lanes: frozenset[str], prof
     root, index = inputs.root, inputs.index
     try:
         source = set(SHARED_FILES)
-        source.update(path for path in index.files if path.startswith("tools/toolchain/"))
+        prefixes = tuple(f"tools/{package}/" for package in TOOL_PACKAGES)
+        source.update(path for path in index.files if path.startswith(prefixes))
         with os.scandir(root / "tools") as entries:
             source.update(f"tools/{entry.name}" for entry in entries if entry.name.endswith(".py") and entry.is_file())
         candidate_modules = {name: (f"tools/tests/{name}.py", *_MODULE_INPUTS[name])

@@ -5,6 +5,32 @@
 `main`, repairs derived plan summaries, validates via `validate --candidate`,
 and retires eligible lanes.
 
+## Shared GitFanout manager
+
+The [GitFanout package](gitfanout/) provisions worktrees, merges frozen worker
+commits, journals progress and retires lanes. The [worktree adapter](toolchain/cli/worktree.py)
+supplies the guest build paths. The [batch policy](toolchain/cli/fanout.py)
+selects repair and candidate validation. The [retention adapter](toolchain/fanout_retire.py)
+selects HoldFast's native output locks. Run both commands through the HoldFast
+runner so these policies apply. The package ships in the source tree and
+worktree provisioning needs only Git and the pinned Python standard library.
+
+Make shared changes [upstream](https://github.com/symbiogenesis/GitFanout).
+Review the code, license and notices at the selected revision and follow
+the [incorporation rules](../AGENTS.md#before-incorporating-an-upstream).
+From a HoldFast worktree, use a local GitFanout checkout and the full reviewed
+commit ID to refresh the package and [source pin](gitfanout-pin.json).
+
+```console
+python <GitFanout>/sync.py tools --revision <full-commit>
+python tools/run.py test --only test_gitfanout
+python tools/run.py test --only test_worktree
+python tools/run.py test --only test_fanout
+```
+
+Review and stage the package and pin together. The portable gate compares
+the package files with their pinned digests and Git index membership.
+
 ## Publication and completion invariant
 
 The integrator resolves conflicts, repairs derived summaries, and completes
@@ -26,7 +52,9 @@ python tools/run.py worktree create lane-a lane-b --base HEAD --json
 Use `python3` on Linux or in WSL. Each lane gets `.worktrees/<lane>` on branch
 `work/<lane>` (override with `--branch` for a single lane), relative `.git`
 pointers across Windows and WSL, and its isolated guest build root under
-`lane-<lane>`.
+`lane-<lane>`. Repositories sharing a [guest build root](README.md#wsl-guest-layout)
+also share this namespace. Choose distinct worktree names across projects
+so each retirement moves only its own outputs.
 
 - `worktree list [--json]` reports the primary checkout, `.worktrees` root, and
   all registered worktrees with their `lane` and `lane_root`.

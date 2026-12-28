@@ -12,7 +12,8 @@ from pathlib import Path
 
 from tests.harness import ensure
 from toolchain import proofenv
-from toolchain.cli import fanout, worktree
+from toolchain.cli import fanout
+from toolchain.cli.worktree import worktree
 
 FILES = {
     ".gitignore": "/.worktrees/\n/out/\n",
@@ -215,7 +216,7 @@ def init(
         qualify=[] if qualify is None else qualify,
         defer=["separate review"],
     )
-    return fanout.initialize(root, args), root / f"out/fanout/{batch}/state.json"
+    return fanout.manager.initialize(root, args), root / f"out/fanout/{batch}/state.json"
 
 
 def finish_args(paths: list[str] | None = None, message: str | None = None) -> argparse.Namespace:

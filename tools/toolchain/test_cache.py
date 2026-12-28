@@ -5,6 +5,7 @@ import ast
 import builtins
 import contextlib
 import importlib
+import importlib.util
 import json
 import os
 import platform
@@ -22,7 +23,7 @@ from toolchain import corpus, hashing, proofenv, rocq_cache
 from toolchain.atomic import publish_report
 from toolchain.hashing import file_sha256, file_sha256_many, read_bounded, sha256_bytes
 from toolchain.jsonutil import exceeds_nesting, json_digest, unique_object
-from toolchain.test_selection import SHARED_FILES, Inputs
+from toolchain.test_selection import PYTHON_PACKAGES, SHARED_FILES, Inputs
 
 if TYPE_CHECKING:
     from types import ModuleType
@@ -397,7 +398,7 @@ def _audit_hook(event: str, args: tuple[object, ...]) -> None:
 
 
 def _record_module_name(rec: _ActiveRecorder, name: str) -> None:
-    if name == "toolchain" or name.startswith(("toolchain.", "tests.")):
+    if name.partition(".")[0] in PYTHON_PACKAGES:
         with rec.lock:
             rec.runtime_imports.add(name)
 
@@ -412,13 +413,11 @@ def _wrapped_builtin_import(
     module = _ORIG_BUILTIN_IMPORT(name, globals_dict, locals_dict, fromlist, level)
     rec = _HOOK_STATE.active
     if rec is not None and (
-        name == "toolchain" or name.startswith(("toolchain.", "tests.")) or level > 0
+        name.partition(".")[0] in PYTHON_PACKAGES or level > 0
     ):
         mod_name = getattr(module, "__name__", None)
         if isinstance(mod_name, str):
             _record_module_name(rec, mod_name)
-        if not name.startswith(("toolchain", "tests")) and level == 0:
-            return module
         if name in sys.modules:
             _record_module_name(rec, name)
         if fromlist:
@@ -1038,7 +1037,7 @@ def record_module_provenance(repo_root: Path) -> Generator[ProvenanceHolder]:
     start_cwd = Path.cwd().resolve()
     holder = ProvenanceHolder()
     recorder = _ActiveRecorder()
-    before_mods = frozenset(name for name in sys.modules if name == "toolchain" or name.startswith(("toolchain.", "tests.")))
+    before_mods = frozenset(name for name in sys.modules if name.partition(".")[0] in PYTHON_PACKAGES)
 
     hashed_libraries: set[str] = set()
 
@@ -1056,7 +1055,7 @@ def record_module_provenance(repo_root: Path) -> Generator[ProvenanceHolder]:
         _HOOK_STATE.active = None
         hashing.set_read_observer(prev_observer)
         after_mods = frozenset(
-            name for name in sys.modules if name == "toolchain" or name.startswith(("toolchain.", "tests."))
+            name for name in sys.modules if name.partition(".")[0] in PYTHON_PACKAGES
         )
         runtime_imports = set(recorder.runtime_imports) | (after_mods - before_mods)
         ignored_prefixes = _ignored_external_prefixes(resolved_root)
@@ -1165,7 +1164,7 @@ def record_module_provenance(repo_root: Path) -> Generator[ProvenanceHolder]:
         )
 
 
-def _collect_toplevel_imports(tree: ast.Module) -> set[str]:
+def _collect_toplevel_imports(tree: ast.Module, package: str) -> set[str]:
     """Collect module-level imports excluding ``if TYPE_CHECKING:`` and function/class bodies."""
     imports: set[str] = set()
 
@@ -1195,10 +1194,15 @@ def _collect_toplevel_imports(tree: ast.Module) -> set[str]:
             elif isinstance(node, ast.Import):
                 for alias in node.names:
                     imports.add(alias.name)
-            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module is not None:
-                imports.add(node.module)
+            elif isinstance(node, ast.ImportFrom):
+                target = "." * node.level + (node.module or "")
+                try:
+                    module = importlib.util.resolve_name(target, package)
+                except ImportError:
+                    continue
+                imports.add(module)
                 for alias in node.names:
-                    imports.add(f"{node.module}.{alias.name}")
+                    imports.add(f"{module}.{alias.name}")
 
     visit_stmts(tree.body)
     return imports
@@ -1209,10 +1213,11 @@ def _toplevel_import_graph(
 ) -> tuple[dict[str, str], dict[str, set[str]]]:
     """Read the tracked modules reachable from the test and runtime import seeds."""
     mod_to_path: dict[str, str] = {}
+    prefixes = tuple(f"tools/{package}/" for package in PYTHON_PACKAGES)
     for rel in sorted(tracked_files):
         if not rel.endswith(".py"):
             continue
-        if not rel.startswith(("tools/toolchain/", "tools/tests/")):
+        if not rel.startswith(prefixes):
             continue
         inner = rel.removeprefix("tools/").removesuffix(".py")
         parts = inner.split("/")
@@ -1227,7 +1232,8 @@ def _toplevel_import_graph(
         imports = {mod.rpartition(".")[0]}
         with contextlib.suppress(OSError, UnicodeDecodeError, SyntaxError):
             tree = ast.parse((root / mod_to_path[mod]).read_text(encoding="utf-8"))
-            imports.update(_collect_toplevel_imports(tree))
+            package = mod if mod_to_path[mod].endswith("/__init__.py") else mod.rpartition(".")[0]
+            imports.update(_collect_toplevel_imports(tree, package))
         deps: set[str] = set()
         for imported in imports:
             name = imported
