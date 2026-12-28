@@ -176,6 +176,47 @@ def _scalar_only() -> None:
         ensure(f"{op} requires tagged stack" in str(failure.exception), str(failure.exception))
 
 
+def _guard_census() -> None:
+    # Both register aliases and the tagged spill overlap the arena. A
+    # scalar write clears the spill tag even if most bytes are unchanged.
+    source = _SOURCE.replace("cgetlen x8, c6", "cmove c2, c6")
+    text, records, labels = _fixture(source, changes={7: ["X 2 1 C87C218080008008"]})
+    census: dict[str, object] = {}
+    packet_machine.cross_check(text, records, labels, 32, guard=asm.TEXT_BASE + 9 * 4, census=census)
+    ensure(census["other_overlapping_registers"] == ["c1", "c2", "c4", "c6"]
+           and census["overlapping_spills"] == 1, "lost a register or tagged spill")
+    run = packet_machine._Run(0, range(0x100, 0x900))
+    run.registers = {
+        2: packet_machine._Cap(0x200, base=0x100, top=0x900),
+        4: packet_machine._Cap(0x900),
+        8: packet_machine._Cap(0x200, "code"),
+        10: packet_machine._Cap(0x200, base=0x200, top=0x288, permissions=6),
+        11: packet_machine._Cap(0x288, base=0x288, top=0x2c0, permissions=6),
+        12: packet_machine._Cap(0x2c0, base=0x2c0, top=0x2e8, permissions=6),
+        13: packet_machine._Cap(0x2e8, base=0x2e8, top=0x308, permissions=2),
+        14: packet_machine._Cap(0x210, "entry"),
+        15: packet_machine._Cap(0x310, base=0x310, top=0x320),
+        16: packet_machine._Cap(0x320, base=0x30f, top=0x320),
+        17: 0,
+    }
+    run.spills = {0x100: run.cap(4), 0x108: packet_machine._Cap(0x200, "link")}
+    census = packet_machine.data_authority(run)
+    ensure(census["overlapping_registers"] == 7 and census["other_overlapping_registers"] == ["c2", "c4", "c16"],
+           "full bounds, touching intervals or final byte of padding misclassified")
+    registers = census["registers"]
+    ensure(isinstance(registers, dict) and len(registers) == 8
+           and registers["c13"]["overlaps"] == ["packet_descriptor"]
+           and registers["c4"]["overlaps"] == ["arena", "result", "destination_descriptor", "packet_descriptor"],
+           "misclassified code, truncated packet authority or root cursor")
+    run.transfer("sb", run.cap(2), -255, 17)
+    ensure(census["overlapping_spills"] == 1 and packet_machine.data_authority(run)["spills"] == {},
+           "overwritten or non-data spill counted")
+    missing: dict[str, object] = {}
+    with raises(ValueError, msg="missing guard PC"):
+        packet_machine.cross_check(text, records, labels, 32, guard=asm.TEXT_BASE + 18 * 4, census=missing)
+    ensure(not missing, "failed check published a census")
+
+
 def cases() -> list[Case]:
     return [
         Case("packet execution predicts every PC from entry through HTIF", _execution),
@@ -183,4 +224,5 @@ def cases() -> list[Case]:
         Case("packet execution refuses incorrect semantics on matching linked words", _changed_words),
         Case("packet returns restore links in call order through host exit", _links),
         Case("packet execution refuses tagged transfers with scalar-only permissions", _scalar_only),
+        Case("packet guard counts live register and tagged spill bounds, including padding", _guard_census),
     ]

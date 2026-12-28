@@ -16,6 +16,7 @@ from toolchain import (
     env,
     first_slice,
     packet_bundle,
+    packet_caller_words,
     packet_entry,
     packet_flow,
     packet_history,
@@ -106,7 +107,9 @@ def _execution_scope(elf_digests: Mapping[str, str], *, validation: str, all_exi
             **({"flow": "Sequential scalar instructions fall through. Sentry setup is uninterrupted. "
                          "Returns follow saved continuations, with no trap or asynchronous transfers. "
                          "Argument projections obey the 36-bit address bound."} if all_exits else {}),
-            "caller": "The development caller constructs the aligned capability arguments and initializes the fixtures",
+            "caller": ("Caller replay assumes the harness data and code roots, exact capability operations "
+                       "and uninterrupted execution from startup through the guard." if all_exits else
+                       "The development caller constructs the aligned capability arguments and initializes the fixtures"),
             "linkage": "The development image links the fixture caller, guard and checked packet lowering",
         },
     }
@@ -479,6 +482,26 @@ def _history_image(
     }
 
 
+def _execution_audit(
+    text: memoryview, records: list[str], labels: dict[str, tuple[str, int]],
+) -> dict[str, object]:
+    census: dict[str, object] = {}
+    counts = packet_machine.cross_check(text, records, labels, INSTRUCTION_LIMIT, guard=labels[GUARD][1], census=census)
+    return {"replayed_instructions": counts, "guard_data_authority": census}
+
+
+def _proof(
+    root: Path, directory: Path, images: dict[str, packet_flow.Projection], histories: dict[str, packet_history.Trace],
+    cases: dict[str, dict[str, object]],
+) -> dict[str, object]:
+    linked, flow_refs = packet_flow.render(images)
+    flow_units = packet_flow._units(root, linked)
+    units, refs = packet_caller_words.replay_units(root, directory, flow_units, histories, cases)
+    proof = packet_history.replay(root, directory, histories, caller=(units, [*flow_refs, *refs]))
+    proof["linked_control_flow"] = packet_flow.evidence(directory, images, flow_units, flow_refs)
+    return proof
+
+
 def qualify(root: Path, ccomp: Path, *, all_exits: bool = False) -> dict[str, object]:
     """Retain the compiler subjects and finite compiled development runs."""
     files = _tools(ccomp)
@@ -491,7 +514,7 @@ def qualify(root: Path, ccomp: Path, *, all_exits: bool = False) -> dict[str, ob
     compile_processes: list[dict[str, object]] = []
     compiled, component_stream = _compile(root, directory, files["ccomp"]["path"], source, compile_processes)
     component = directory / "packet_component.c"
-    results = {}
+    results: dict[str, dict[str, object]] = {}
     elf_digests = {}
     histories: dict[str, packet_history.Trace] = {}
     images: dict[str, packet_flow.Projection] = {}
@@ -529,16 +552,15 @@ def qualify(root: Path, ccomp: Path, *, all_exits: bool = False) -> dict[str, ob
         elf_digests[case] = sha256_bytes(linked)
         history = None
         if all_exits:
-            audit["replayed_instructions"] = packet_machine.cross_check(text, records, labels, INSTRUCTION_LIMIT)
+            audit.update(_execution_audit(text, records, labels))
+            images[case] = packet_flow.with_grants(images[case], records, labels["__holdfast_stack_top"][1])
             history = histories[case] = packet_history.Trace()
         results[case] = {**observe(case, records, labels, history=history), **audit,
                          "symbols": {label: labels[label][1] for label in CASE_SYMBOLS},
                          "assembly_sha256": file_sha256(asm_path),
                          "elf_sha256": elf_digests[case], "log_sha256": file_sha256(log),
                          "normalized_trace_digest": commit_trace.digest(records), "process": processes[0]}
-    proof = packet_history.replay(root, directory, histories) if all_exits else None
-    if proof is not None:
-        proof["linked_control_flow"] = packet_flow.replay(root, directory, images)
+    proof = _proof(root, directory, images, histories, results) if all_exits else None
     for file in files.values():
         if file_sha256(Path(file["path"])) != file["sha256"]:
             raise ValueError("packet protected entry producer changed during replay")
@@ -646,7 +668,9 @@ def _replay_case(
     if writes != [(f"I {store_pc:016X} {store:08X}", 8, 0, 1)]:
         raise ValueError(f"protected-entry {case} trace lacks its unique successful HTIF store")
     if history is not None:
-        audit["replayed_instructions"] = packet_machine.cross_check(text, records, labels, INSTRUCTION_LIMIT)
+        audit.update(_execution_audit(text, records, labels))
+        if images is not None:
+            images[case] = packet_flow.with_grants(images[case], records, labels["__holdfast_stack_top"][1])
 
     expected = {
         **observe(case, records, labels, history=history),
@@ -765,9 +789,8 @@ def bind_report(
             and report.get("execution_scope") != _execution_scope(elf_digests, validation="simulator-observed", all_exits=full)):
         raise ValueError("protected-entry execution scope differs from the linked case inventory")
     if review is not None:
-        proof = packet_history.replay(review.root, review.work, histories)
-        proof["linked_control_flow"] = packet_flow.replay(review.root, review.work, images)
-        for name in (*packet_history.GENERATED_UNITS, packet_flow.GENERATED):
+        proof = _proof(review.root, review.work, images, histories, cast("dict[str, dict[str, object]]", cases))
+        for name in (*packet_history.GENERATED_UNITS, packet_flow.GENERATED, packet_caller_words.GENERATED):
             _read_subject(directory, name, file_sha256(review.work / name))
         if canonical_bytes(report.get("rocq")) != canonical_bytes(proof):
             raise ValueError("protected-entry proof or assumption inventory differs from the reconstructed histories")
