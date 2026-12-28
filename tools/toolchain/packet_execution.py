@@ -17,6 +17,8 @@ _LAWS = (
     "PacketGuardExecution.trace", "PacketGuardExecution.raw_inputs",
     "PacketSentry.enter", "PacketSentry.safe", "PacketSentry.prefix", "PacketSentry.dispatch",
     "PacketSentry.stack", "PacketSentry.progress", "PacketSentry.first_exit", "PacketSentry.before_metadata",
+    "PacketSentrySwitch.through_switches", "PacketSentrySwitch.stable", "PacketSentrySwitch.descriptor",
+    "PacketSentrySwitch.restored_metadata", "PacketSentrySwitch.all_cuts",
     "PacketResidue.instruction", "PacketResidue.replay", "PacketResidue.continuation",
     "PacketResidue.progress", "PacketResidue.arbitrary_state",
     "PacketView.no_store", "PacketView.grants", "PacketView.consume",
@@ -163,6 +165,24 @@ def _session() -> list[str]:
     ]
 
 
+def _sentry(key: str, image: str) -> list[str]:
+    """Specialize [both exits](../rocq/packet_sentry.v#exit) to the linked text."""
+    return [
+        f"Lemma checked_sentry_{key} : PacketSentry.check {image} = true.",
+        "Proof. vm_compute. reflexivity. Qed.",
+        f"Theorem sentry_{key} : PacketSentry.guarantee {image}.",
+        f"Proof. exact (PacketSentry.progress _ checked_sentry_{key}). Qed.",
+        f"Definition guard_{key} s args caller := PacketGuardExecution.guard {image} s args caller",
+        f"  (proj1 (PacketSentry.layout _ checked_sentry_{key})).",
+        f"Definition metadata_{key} s args rows last dst pkt :=",
+        f"  PacketSentry.before_metadata {image} s args rows last dst pkt checked_sentry_{key}.",
+        f"Theorem callbacks_{key} : PacketSentrySwitch.interruptible {image}.",
+        f"Proof. exact (PacketSentrySwitch.all_cuts _ checked_sentry_{key}). Qed.",
+        f"Definition resumed_metadata_{key} s args last dst pkt :=",
+        f"  PacketSentrySwitch.restored_metadata {image} s args last dst pkt checked_sentry_{key}.",
+    ]
+
+
 def render(records: dict[str, list[str]]) -> tuple[bytes, list[str]]:
     cases = [case.name for case in packet_entry.SCENARIOS] + ["truncated"]
     if set(records) != set(cases):
@@ -173,6 +193,7 @@ def render(records: dict[str, list[str]]) -> tuple[bytes, list[str]]:
         "Require Import packet_steps packet_execution packet_residue packet_view packet_scratch.",
         "Require Import packet_interruption packet_consumer packet_privacy packet_owner packet_readers.",
         "Require Import packet_dispatch packet_session packet_guard_execution packet_sentry.",
+        "Require Import packet_sentry_switch.",
         "Require PacketAuthoredBinding.",
         "Require LinkedPacket ReviewedPacket CallerPacket.",
         "Import ListNotations PacketSteps PacketExecution PacketAuthoredBinding.PacketAuthoredBinding.",
@@ -192,17 +213,9 @@ def render(records: dict[str, list[str]]) -> tuple[bytes, list[str]]:
         chunks = ["[" + ";\n    ".join(chunk) + "]" for chunk in batched(samples, 64, strict=False)]
         lines.append(f"Definition transcript_{key} : list Sample :=\n    " + " ++\n    ".join(chunks) + ".")
         image = f"LinkedPacket.image_{key}"
-        lines.extend((
-            f"Lemma checked_sentry_{key} : PacketSentry.check {image} = true.",
-            "Proof. vm_compute. reflexivity. Qed.",
-            f"Theorem sentry_{key} : PacketSentry.guarantee {image}.",
-            f"Proof. exact (PacketSentry.progress _ checked_sentry_{key}). Qed.",
-            f"Definition guard_{key} s args caller := PacketGuardExecution.guard {image} s args caller",
-            f"  (proj1 (PacketSentry.layout _ checked_sentry_{key})).",
-            f"Definition metadata_{key} s args rows last dst pkt :=",
-            f"  PacketSentry.before_metadata {image} s args rows last dst pkt checked_sentry_{key}.",
-        ))
+        lines.extend(_sentry(key, image))
         refs.extend((f"ExecutedPacket.guard_{key}", f"ExecutedPacket.sentry_{key}", f"ExecutedPacket.metadata_{key}"))
+        refs.extend((f"ExecutedPacket.callbacks_{key}", f"ExecutedPacket.resumed_metadata_{key}"))
         if case == "truncated":
             lines.extend((
                 f"Lemma exact_{key} : project {image} false =",
@@ -280,7 +293,8 @@ def units(
                             "packet_scratch.v", "packet_registers.v", "packet_scrub.v", "packet_interruption.v",
                             "packet_consumer.v", "packet_privacy.v",
                             "packet_revocation.v", "packet_owner.v", "packet_readers.v", "packet_dispatch.v",
-                            "packet_session.v", "packet_guard_execution.v", "packet_sentry.v")]
+                            "packet_session.v", "packet_guard_execution.v", "packet_sentry.v",
+                            "packet_sentry_switch.v")]
     sources.append((GENERATED, generated))
     for name, data in sources:
         source = data.decode()

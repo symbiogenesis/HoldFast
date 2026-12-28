@@ -838,8 +838,19 @@ Given both successful descriptor decodes from the caller's memory, the
 readability, backing bounds and result writability at the raw validator.
 The [controls](tests/test_holdfast_packet_execution.py#_guard) distinguish
 a truncated capability from a valid capability over missing metadata.
-Only the former causes a guard refusal. Entry through the first sentry
-word and uninterrupted execution remain assumptions.
+Only the former causes a guard refusal. The caller must enter at the
+first sentry word.
+
+Under the [switcher assumptions](#linked-packet-caller), the
+[resumption proof](rocq/packet_sentry_switch.v#all_cuts) allows any
+finite number of permitted callbacks at any instruction boundary from
+sentry creation through the guard's exit. The same decision, return
+stack, sentry and link survive each resumption. The 74 instructions
+exclude callback and switcher work. [Descriptor decoding](rocq/packet_sentry_switch.v#restored_metadata)
+survives when both 40-byte descriptors lie within the active stack,
+above the save window. Moving a descriptor eight bytes into that
+window [breaks its decoding](tests/test_holdfast_packet_registers.py#_blocks)
+when the switcher clears the saved registers.
 
 For these ten images, [every prefix](rocq/packet_residue.v#progress) of a
 modeled run can finish along the same trace. There is no unbounded run.

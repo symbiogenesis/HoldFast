@@ -30,7 +30,8 @@ def _transcripts() -> None:
     for name in records:
         key = name.replace("-", "_")
         ensure(f"ExecutedPacket.guard_{key}" in refs and f"ExecutedPacket.sentry_{key}" in refs
-               and f"ExecutedPacket.metadata_{key}" in refs
+               and f"ExecutedPacket.metadata_{key}" in refs and f"ExecutedPacket.callbacks_{key}" in refs
+               and f"ExecutedPacket.resumed_metadata_{key}" in refs
                and f"ExecutedPacket.execution_{key}" in refs and f"ExecutedPacket.independent_{key}" in refs
                and f"transcript_{key}".encode() in proof,
                f"missing packet retirement evidence for {name}")
@@ -224,11 +225,8 @@ def _guard() -> list[str]:
     # Different argument addresses and tag store from the [compiled caller](../toolchain/packet_protected.py).
     # The last argument reaches the comparison with each earlier extent already checked.
     return [
-        "Require Import packet_guard_execution packet_sentry.",
-        "Lemma checked : PacketSentry.check good = true. Proof. vm_compute. reflexivity. Qed.",
-        "Theorem general : PacketSentry.guarantee good. Proof. exact (PacketSentry.progress _ checked). Qed.",
-        "Definition generic s args caller := PacketGuardExecution.guard good s args caller",
-        "  (proj1 (PacketSentry.layout _ checked)).",
+        "Require Import packet_guard_execution packet_sentry packet_sentry_switch.",
+        *packet_execution._sentry("fixture", "good"),
         "Definition alien pkt := machine (guard good) (fun q => match q with",
         "  | 0 => C.Scalar 0 | 1 => C.Link (resume good)",
         "  | 10 => C.Data 16 16 152 6 | 11 => C.Data 152 152 208 6",
@@ -355,6 +353,8 @@ def _kernel() -> None:
             "packet_residue.v", "packet_view.v", "packet_scratch.v", "packet_consumer.v",
             "packet_privacy.v", "packet_revocation.v", "packet_owner.v", "packet_readers.v", "packet_dispatch.v",
             "packet_session.v", "packet_guard_execution.v", "packet_sentry.v",
+            "packet_caller_switch.v", "packet_registers.v", "packet_scrub.v", "packet_interruption.v",
+            "packet_sentry_switch.v",
         ))
         statements.extend(_guard())
         statements.extend(_reader())
