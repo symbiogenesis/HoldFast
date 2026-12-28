@@ -30,6 +30,7 @@ from toolchain import (
 )
 from toolchain.elaborate_types import _PRELUDE
 from toolchain.hashing import sha256_bytes
+from toolchain.jsonutil import json_digest
 
 TOOLS_DIR: Final = Path(__file__).resolve().parents[1]
 ROCQ_DIR: Final = TOOLS_DIR / "rocq"
@@ -395,13 +396,43 @@ def _check_observation_agreement(
     return {"stdout": out_left, "stdout_sha256": sha256_bytes(out_left.encode("utf-8"))}
 
 
+def _bind_certificate(
+    emission: str,
+    source_sha256: str,
+    declaration: str,
+    domain: graded_source.GradeDomain,
+    report: dict[str, object],
+) -> tuple[bytes, str]:
+    """Require ordinary elaboration and independent demand replay to agree on the derivation."""
+    certificate = report["gallina"]
+    if (
+        not isinstance(certificate, str)
+        or report["status"] != "checked"
+        or report["source_sha256"] != source_sha256
+        or report["declaration"] != declaration
+        or report["domain"] != domain.value
+        or certificate.count(f"(* Source SHA256: {source_sha256} *)") != 1
+    ):
+        raise ValueError(f"{declaration}: stale graded source or demand certificate")
+    solver_ledger.check_kernel_profile(certificate)
+    if solver_ledger.ledger(certificate):
+        raise ValueError(f"{declaration}: graded certificate relies on solver axioms")
+    receipt = json_digest({"certificate": certificate, "support": report["kernel_sha256"]})
+    if emission.count(f"(* Graded replay {declaration} {domain.value}: SHA256 {receipt} *)") != 1:
+        raise ValueError(f"{declaration}: graded replay differs from elaboration")
+    digest = sha256_bytes(certificate.encode())
+    if emission.count(f"(* CBV erasure link for {declaration}: cert {digest[:16]},") != 1:
+        raise ValueError(f"{declaration}: stale erasure link")
+    return certificate.encode(), receipt
+
+
 def _replay_graded_fixture(
     root: Path,
     compiled: parser.Build,
     source: bytes,
     domain: graded_source.GradeDomain,
     declarations: tuple[str, ...],
-) -> dict[str, object]:
+) -> graded_exchange.GradedClient:
     parsed = parser.parse_source(compiled, source, surface=True)
     checked = elaborate.elaborate(source, parsed)
     solver_ledger.check_kernel_profile(checked.gallina)
@@ -413,16 +444,27 @@ def _replay_graded_fixture(
         for line in checked.gallina.splitlines()
         if line.startswith("Theorem ") and "_erased_" in line and "_correspondence" in line
     ]
-    if not correspondence_theorems:
-        raise ValueError(f"{checked.module} produced no _erased_*_correspondence theorems")
+    if correspondence_theorems != [f"holdfast_erased_{name}_correspondence" for name in declarations]:
+        raise ValueError(f"{checked.module}: incomplete or unexpected erasure correspondence inventory")
 
     decl_reports: dict[str, dict[str, object]] = {}
+    certificates: dict[str, bytes] = {}
     with tempfile.TemporaryDirectory(prefix=f"holdfast-gle-{domain.value.lower()}-") as tmp:
         hf_path = Path(tmp) / f"{checked.module}.hf"
         hf_path.write_bytes(source)
         for decl in declarations:
             rep = graded_source.check(root, hf_path, decl, domain=domain)
+            certificates[decl], receipt = _bind_certificate(
+                checked.gallina, checked.source_sha256, decl, domain, rep,
+            )
             decl_reports[decl] = {
+                "replay_sha256": receipt,
+                "certificate_sha256": sha256_bytes(certificates[decl]),
+                "result_type_uses": rep["result_type_uses"],
+                "annotation_type_uses": {
+                    str(b["name"]): b["annotation_type_uses"]
+                    for b in cast("list[dict[str, object]]", rep["binders"])
+                },
                 "binders": [
                     {
                         "name": b["name"],
@@ -436,13 +478,14 @@ def _replay_graded_fixture(
                 ],
             }
 
-    return {
+    return graded_exchange.GradedClient(checked.module, checked.gallina.encode(), certificates, {
         "module": checked.module,
         "domain": domain.value,
+        "source_sha256": checked.source_sha256,
         "gallina_sha256": sha256_bytes(checked.gallina.encode("utf-8")),
         "correspondence_theorems": correspondence_theorems,
         "declarations": decl_reports,
-    }
+    })
 
 
 def _run_negative_controls(
@@ -476,6 +519,14 @@ def _run_negative_controls(
                 b"Vec<Nat, extent> samples @ NatExact(1, 0)",
             ),
             "fails exact type-use demand",
+        ),
+        (
+            "wrong_indexed_motive",
+            EXACT_ERASURE_SOURCE.replace(
+                b"(IndexedFrame(extent, payload).Extent)> same",
+                b"(IndexedFrame(extent + 1, payload).Extent)> same",
+            ),
+            "modal motive specialization mismatch",
         ),
     )
 
@@ -579,14 +630,11 @@ def qualify_graded_lowering_erasure(
         rocq_verified = True
 
     with parser.cached_build(root) as compiled:
-        exchange_report = graded_exchange.qualify(
-            root, compiled, replay=replay_rocq, ccomp_path=resolved_ccomp,
-        )
         fold_report = graded_fold_source.qualify(
             root, compiled, (root / graded_fold_source.FIXTURE).read_bytes(), replay=replay_rocq,
             ccomp_path=resolved_ccomp,
         )
-        exact_report = _replay_graded_fixture(
+        exact = _replay_graded_fixture(
             root,
             compiled,
             EXACT_ERASURE_SOURCE,
@@ -600,7 +648,7 @@ def qualify_graded_lowering_erasure(
                 "BuildAndEraseExtent",
             ),
         )
-        bounded_report = _replay_graded_fixture(
+        bounded = _replay_graded_fixture(
             root,
             compiled,
             BOUNDED_ERASURE_SOURCE,
@@ -615,6 +663,9 @@ def qualify_graded_lowering_erasure(
             ),
         )
 
+        exchange_report = graded_exchange.qualify(
+            root, compiled, clients=(exact, bounded), replay=replay_rocq, ccomp_path=resolved_ccomp,
+        )
         lowered_variants: dict[str, sync_lowering.LoweredModule] = {}
         for variant_name, mapping in WITNESS_VARIANTS:
             rt_source = _instantiate_runtime_source(mapping)
@@ -660,8 +711,8 @@ def qualify_graded_lowering_erasure(
         "rocq_verified": rocq_verified,
         "axioms": axioms,
         "theorems": list(GRADED_LOWERING_ERASURE_THEOREMS),
-        "exact_fixture": exact_report,
-        "bounded_fixture": bounded_report,
+        "exact_fixture": exact.report,
+        "bounded_fixture": bounded.report,
         "strict_fold": fold_report,
         "exchange": exchange_report,
         "c_erasure_projection": c_projection,

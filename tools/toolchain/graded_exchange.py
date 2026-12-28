@@ -1,14 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 """Relate [exchange evaluation](../tests/fixtures/graded-exchange.hf) to graded erasure."""
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 
-from toolchain import elaborate, elaborate_types, parser, rocq_cache, solver_ledger, sync_lowering
+from toolchain import elaborate, elaborate_types, graded_source, parser, rocq_cache, solver_ledger, sync_lowering
 from toolchain.hashing import sha256_bytes
 
 FIXTURE = Path("tools/tests/fixtures/graded-exchange.hf")
-SUPPORT = ("graded_pure", "graded_domains", "graded_cbv", "graded_cbv_span", "graded_cbv_erasure")
+SUPPORT = (*graded_source.SUPPORT_FILES, "graded_cbv.v", "graded_cbv_span.v", "graded_cbv_erasure.v")
+DEMAND_THEOREMS = ("source_symbolic_ok", "source_checks_ok", "source_rows_match", "source_closed_sound")
 THEOREMS = (
     "retained_arguments", "erase_sequence", "ordered_trace", "emitted_writes",
     "last_write", "erased_result", "zero_use_and_reuse",
@@ -59,7 +60,18 @@ def _instrument(lowered: sync_lowering.LoweredModule) -> sync_lowering.LoweredMo
     return replace(lowered, c_source=globals_c + lowered.c_source.replace(site, site + hook))
 
 
-def qualify(root: Path, compiled: parser.Build, *, replay: bool, ccomp_path: Path | None = None) -> dict[str, object]:
+@dataclass(frozen=True)
+class GradedClient:
+    module: str
+    emission: bytes
+    certificates: dict[str, bytes]
+    report: dict[str, object]
+
+
+def qualify(
+    root: Path, compiled: parser.Build, *, clients: tuple[GradedClient, GradedClient],
+    replay: bool, ccomp_path: Path | None = None,
+) -> dict[str, object]:
     source = (root / FIXTURE).read_bytes()
     parsed = parser.parse_source(compiled, source, surface=True)
     checked = elaborate.elaborate(source, parsed)
@@ -72,13 +84,27 @@ def qualify(root: Path, compiled: parser.Build, *, replay: bool, ccomp_path: Pat
         solver_ledger.check_kernel_profile(unit)
         if solver_ledger.ledger(unit):
             raise ValueError("exchange replay requires axiom-free inputs")
+    units: list[tuple[str, bytes]] = [
+        ("graded_cbv_span_carrier.v", emission.encode()),
+        *((name, (root / "tools/rocq" / name).read_bytes()) for name in SUPPORT),
+        ("ExchangeWords.v", words.encode()), ("ExchangeBinding.v", proof.encode()),
+    ]
+    imports = ["ExchangeBinding"]
+    refs = [f"GradedExchange.{name}" for name in THEOREMS]
+    for client in clients:
+        units.append((f"{client.module}.v", client.emission))
+        imports.append(client.module)
+        for name, certificate in client.certificates.items():
+            stem = f"Demand{name}"
+            units.append((f"{stem}.v", certificate))
+            imports.append(stem)
+            refs.extend(f"{stem}.{thm}" for thm in DEMAND_THEOREMS)
+            refs.append(f"HoldFast_{client.module}.holdfast_erased_{name}_correspondence")
     if replay:
         rocq_cache.verify_gallina_units(
-            [("graded_cbv_span_carrier.v", emission.encode()),
-             *((f"{name}.v", (root / "tools/rocq" / f"{name}.v").read_bytes()) for name in SUPPORT),
-             ("ExchangeWords.v", words.encode()), ("ExchangeBinding.v", proof.encode())],
-            audit_imports=("ExchangeBinding",),
-            theorem_refs=[f"GradedExchange.{name}" for name in THEOREMS],
+            units,
+            audit_imports=imports,
+            theorem_refs=refs,
             module_name="GradedExchange",
         )
     lowered = sync_lowering.lower_module(source, parsed, checked=checked)
@@ -88,6 +114,7 @@ def qualify(root: Path, compiled: parser.Build, *, replay: bool, ccomp_path: Pat
         "word_laws_sha256": sha256_bytes(words.encode()),
         "emission_sha256": sha256_bytes(emission.encode()), "driver_sha256": sha256_bytes(_DRIVER.encode()),
         "theorems": list(THEOREMS), "rocq_verified": replay, "cases": 256 * 256 * 2,
+        "source_obligations": refs[len(THEOREMS):],
         "execution": sync_lowering.verify_lowered_c(
             lowered, _DRIVER, ccomp_path=ccomp_path, ccomp_driver_c=_DRIVER,
         ),

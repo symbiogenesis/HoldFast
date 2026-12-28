@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import tempfile
+from pathlib import Path
 from typing import cast
 
 from tests.harness import TOOLS, Case, ensure, raises
@@ -10,6 +12,7 @@ from toolchain import (
     HoldFastError,
     elaborate,
     graded_lowering_erasure,
+    graded_source,
     parser,
     rocq_cache,
     solver_ledger,
@@ -67,6 +70,15 @@ def _qualify_end_to_end_case() -> None:
         "retained_arguments", "erase_sequence", "ordered_trace", "emitted_writes",
         "last_write", "erased_result", "zero_use_and_reuse",
     ], "missing exchange obligation")
+    subjects = cast("list[str]", exchange["source_obligations"])
+    ensure(len(subjects) == len(set(subjects)) == 60, "incomplete graded source replay")
+    for key in ("exact_fixture", "bounded_fixture"):
+        client = cast("dict[str, object]", report[key])
+        declarations = cast("dict[str, object]", client["declarations"])
+        for declaration in declarations:
+            ensure(f"Demand{declaration}.source_closed_sound" in subjects
+                   and f"HoldFast_{client['module']}.holdfast_erased_{declaration}_correspondence" in subjects,
+                   f"missing typed or erased replay of {declaration}")
     for key in ("execution", "trace_execution"):
         run = cast("dict[str, object]", exchange[key])
         passes = cast("dict[str, dict[str, object]]", run["optimizations"])
@@ -79,7 +91,10 @@ def _qualify_end_to_end_case() -> None:
     )
 
     neg = report.get("negative_controls")
-    ensure(isinstance(neg, list) and len(neg) == 5, f"expected 5 negative controls, got {neg!r}")
+    ensure(isinstance(neg, list) and len(neg) == 6, f"expected 6 negative controls, got {neg!r}")
+    motive = next(row for row in cast("list[dict[str, object]]", neg) if row["name"] == "wrong_indexed_motive")
+    ensure(motive["kind"] == "grade" and motive["line"] == 28 and motive["column"] == 1
+           and "ErrMotiveMismatch" in str(motive["message"]), f"wrong refusal for altered motive: {motive}")
 
     exec_rep = cast("dict[str, object]", report["execution"])
     opts = cast("dict[str, dict[str, object]]", exec_rep["optimizations"])
@@ -104,6 +119,12 @@ def _exact_and_bounded_erasure_case() -> None:
 
     exact_decls = cast("dict[str, dict[str, object]]", exact["declarations"])
     bounded_decls = cast("dict[str, dict[str, object]]", bounded["declarations"])
+    for index in (exact_decls["TypeOnlyIndexField"], bounded_decls["BoundedTypeOnlyIndex"]):
+        rows = cast("dict[str, object]", index["annotation_type_uses"])
+        result_row = cast("list[dict[str, object]]", index["result_type_uses"])
+        ensure(rows["samples"] == result_row and len(result_row) == 1
+               and result_row[0]["name"] == "extent" and result_row[0]["uses"] == 2,
+               "zero-computation index lost either its parameter row or its result row")
 
     ensure(
         exact_decls["ExactZeroBinder"]["binders"]
@@ -159,6 +180,36 @@ def _runtime_c11_erasure_case() -> None:
     )
 
 
+def _certificate_controls() -> None:
+    src = graded_lowering_erasure.EXACT_ERASURE_SOURCE
+    domain = graded_source.GradeDomain.EXACT
+    decl = "BuildAndEraseExtent"
+    with parser.cached_build(ROOT) as compiled, tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "Client.hf"
+        path.write_bytes(src)
+        report = graded_source.check(ROOT, path, decl, domain=domain)
+        checked = elaborate.elaborate(src, parser.parse_source(compiled, src, surface=True))
+        bind = graded_lowering_erasure._bind_certificate
+        cert, digest = bind(checked.gallina, checked.source_sha256, decl, domain, report)
+        for change, detail in (
+            ({"source_sha256": "0" * 64}, "stale graded source"),
+            ({"declaration": "OpenZeroBox"}, "stale graded source"),
+            ({"domain": "NatBound"}, "stale graded source"),
+            ({"kernel_sha256": {}}, "differs from elaboration"),
+            ({"gallina": cert.decode().replace("[2; 4]", "[2; 3]")}, "differs from elaboration"),
+        ):
+            with raises(ValueError) as refused:
+                bind(checked.gallina, checked.source_sha256, decl, domain, {**report, **change})
+            ensure(detail in str(refused.exception), str(refused.exception))
+        for emission, detail in (
+            (checked.gallina.replace(digest, "0" * 64), "differs from elaboration"),
+            (checked.gallina.replace(f"erasure link for {decl}:", "erasure link for Other:"), "stale erasure link"),
+        ):
+            with raises(ValueError) as refused:
+                bind(emission, checked.source_sha256, decl, domain, report)
+            ensure(detail in str(refused.exception), str(refused.exception))
+
+
 def _negative_controls_case() -> None:
     with parser.cached_build(ROOT) as compiled:
         for bad_name, bad_src, expected in (
@@ -208,6 +259,7 @@ def _negative_controls_case() -> None:
 
 def cases() -> list[Case]:
     return [
+        Case("Bind reconstructed demand to the emitted graded client", _certificate_controls, lane="toolchain"),
         Case("Q25be Rocq graded lowering erasure proofs (0 axioms under rocqchk)", _rocq_proofs_case, lane="toolchain"),
         Case("Q25be qualify_graded_lowering_erasure end-to-end", _qualify_end_to_end_case, lane="toolchain"),
         Case("Q25be NatExact and NatBound graded fixture erasure and correspondence", _exact_and_bounded_erasure_case, lane="toolchain"),
