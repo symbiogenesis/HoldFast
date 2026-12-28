@@ -1218,6 +1218,10 @@ def _run_check_handlers(_root: Path, args: argparse.Namespace) -> dict[str, obje
         from toolchain import handler_progress
 
         return handler_progress.qualify(_root, args.progress)
+    if args.choice is not None:
+        from toolchain import handler_choice
+
+        return handler_choice.qualify(_root, args.choice)
     checker = handler_laws.HandlerAsyncChecker()
     if args.spec is not None:
         return checker.run_spec(checker.load_spec(args.spec)).as_dict()
@@ -2375,6 +2379,7 @@ def _argument_parser() -> argparse.ArgumentParser:
     handler_input = handlers.add_mutually_exclusive_group()
     handler_input.add_argument("--spec", type=Path, help="optional JSON input specification")
     handler_input.add_argument("--progress", type=Path, help="prove checkpoint progress over a bounded reaction graph")
+    handler_input.add_argument("--choice", type=Path, help="replay graded snapshot callbacks and frame usage in Rocq")
     cells = commands.add_parser(
         "check-cells", help="check interior-mutability cell, borrow, snapshot, share, and CountCell laws",
     )

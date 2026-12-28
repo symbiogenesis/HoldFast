@@ -1,0 +1,16 @@
+{
+  "program": ["call", "call"],
+  "snapshot": [1, 2],
+  "outside": [["packet", 1], ["token", 2]],
+  "capture": [
+    {"kind": "handler", "resources": [["shared", 3]]},
+    {"kind": "closure", "resources": []}
+  ],
+  "scope": [3],
+  "domain": "NatExact",
+  "allowance": 2,
+  "work": 13,
+  "capacity": 2,
+  "first": 4,
+  "last": 6
+}

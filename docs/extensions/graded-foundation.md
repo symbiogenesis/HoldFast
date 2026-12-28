@@ -438,6 +438,39 @@ With `N=4`, immutable `n=2`, buffer `[7,9,0,0]`, entry `Own(r,4,[7,9,0,0])`, and
 
 A pure callback over an immutable 2-byte snapshot runs twice in order (`CallCount=1+1=2`, `NatExact(2)` on callable, `Dup` on env; allowance `1` fails `2=1`; single-call branches must return an indexed count or bound). In [the combined client](full-language-review.md#composed-client-and-inhabited-entry), packet/frame owners and `AddOnce(request,n)` stay in `Delta` outside the handler (`n` represented, overflow bound erased); multi-shot resumptions cannot reuse `AddOnce`, callbacks capturing owners via cells fail `Dup`, Boolean presence `1+1=1` cannot contract `AddOnce`'s spatial split, and dropping verdicts or must-erase data fails `Dispose`.
 
+#### Snapshot choice replay
+
+Run the [two-byte callback](../../tools/tests/fixtures/handler-choice.json)
+through both the [local checker](../../tools/toolchain/handler_choice.py) and
+the [Rocq execution model](../../tools/rocq/handler_choice.v).
+
+```console
+python tools/run.py holdfast-parser check-handlers --choice tools/tests/fixtures/handler-choice.json
+```
+
+A pair in `program` runs both arms in order, first with a false reply and then
+with a true reply. Each `call` sums the immutable snapshot and returns its
+reply history. A `dispose` leaf ends the invocation without a callback.
+Every node charges one entry, one branch, evaluation or disposal, and one
+release. Evaluation also charges one read per byte. The example uses 13
+steps, two calls, three invocation identities and two simultaneous frames.
+Each arm returns 3. A nested choice adds both arms' work. The peak counts
+the parent plus the larger child peak.
+
+The checker accepts at most 31 invocations and 16 snapshot bytes.
+It checks `NatExact` or `NatBound` separately from the duplication rule.
+The `capture` list describes the complete path of retained environments.
+A cell layer contains the fields copied into the immutable closure. Only
+shared capabilities in `scope` can accompany the snapshot. No live mutable
+reference can be cloned. The exclusive packet and allowance in `outside`
+stay below the fresh identity range. The proof covers the union of all
+invocation resources, including distinct identities when the same slot is
+used twice. [Controls](../../tools/tests/test_holdfast_handler_choice.py)
+keep callback demand, hidden owners, work, capacity and incarnation bounds
+independent. This model assumes the supplied environment and a reserved
+identity range. It does not establish machine permissions, interference
+laws or elapsed-time bounds.
+
 ## Inference, specialization and admission
 
 Compile-time availability is independent of grade, phase and representation.
