@@ -29,7 +29,8 @@ def _transcripts() -> None:
         ensure(units[-1] == (packet_execution.GENERATED, proof), "retained execution proof changed")
     for name in records:
         key = name.replace("-", "_")
-        ensure(f"ExecutedPacket.guard_{key}" in refs
+        ensure(f"ExecutedPacket.guard_{key}" in refs and f"ExecutedPacket.sentry_{key}" in refs
+               and f"ExecutedPacket.metadata_{key}" in refs
                and f"ExecutedPacket.execution_{key}" in refs and f"ExecutedPacket.independent_{key}" in refs
                and f"transcript_{key}".encode() in proof,
                f"missing packet retirement evidence for {name}")
@@ -223,9 +224,11 @@ def _guard() -> list[str]:
     # Different argument addresses and tag store from the [compiled caller](../toolchain/packet_protected.py).
     # The last argument reaches the comparison with each earlier extent already checked.
     return [
-        "Require Import packet_guard_execution.",
-        "Lemma checked : PacketGuardExecution.check good = true. Proof. vm_compute. reflexivity. Qed.",
-        "Definition generic s args caller := PacketGuardExecution.guard good s args caller checked.",
+        "Require Import packet_guard_execution packet_sentry.",
+        "Lemma checked : PacketSentry.check good = true. Proof. vm_compute. reflexivity. Qed.",
+        "Theorem general : PacketSentry.guarantee good. Proof. exact (PacketSentry.progress _ checked). Qed.",
+        "Definition generic s args caller := PacketGuardExecution.guard good s args caller",
+        "  (proj1 (PacketSentry.layout _ checked)).",
         "Definition alien pkt := machine (guard good) (fun q => match q with",
         "  | 0 => C.Scalar 0 | 1 => C.Link (resume good)",
         "  | 10 => C.Data 16 16 152 6 | 11 => C.Data 152 152 208 6",
@@ -254,6 +257,24 @@ def _guard() -> list[str]:
         "Proof. vm_compute. repeat split. Qed.",
         "Definition displaced := layout (before good) (after good) (component good) (raw good + 2^20).",
         "Example too_far : PacketGuardExecution.check displaced = false. Proof. vm_compute. reflexivity. Qed.",
+        "Definition wrap := layout (before good) (after good ++ repeat 0x13 512)",
+        "  (component good) (raw good + 2048).",
+        "Example offset_wrap : PacketGuardExecution.check wrap = true /\\ PacketSentry.check wrap = false.",
+        "Proof. vm_compute. split; reflexivity. Qed.",
+        "Definition calling pkt stores := machine (site good) (replace (bank (alien pkt)) 1 (C.Link 256))",
+        "  stores (tags (alien pkt)) [256] false.",
+        "Definition reached pkt stop stores := match run (linked good) stop 74 (calling pkt stores) with",
+        "  | Some (rows, t) => Some (length rows, transfers rows, bank t 1, bank t 14, returns t,",
+        "      B.decode_descriptor (memory t) 248 false)",
+        "  | None => None end.",
+        "Example entry_fields :",
+        "  reached admitted (raw good) B.short_stores = Some (72%nat, [], C.Link (resume good),",
+        "    C.Sentry (guard good), [resume good; 256], Some B.control_short_pkt) /\\",
+        "  reached admitted (raw good) ((283, None) :: B.short_stores) = Some (72%nat, [],",
+        "    C.Link (resume good), C.Sentry (guard good), [resume good; 256], None) /\\",
+        "  reached (C.Data 248 248 280 2) (resume good) [] = Some (68%nat, [], C.Link (resume good),",
+        "    C.Sentry (guard good), [256], None).",
+        "Proof. vm_compute. repeat split. Qed.",
     ]
 
 
@@ -333,7 +354,7 @@ def _kernel() -> None:
             "packet_caller_words.v", "packet_caller_projection.v", "packet_steps.v", "packet_execution.v",
             "packet_residue.v", "packet_view.v", "packet_scratch.v", "packet_consumer.v",
             "packet_privacy.v", "packet_revocation.v", "packet_owner.v", "packet_readers.v", "packet_dispatch.v",
-            "packet_session.v", "packet_guard_execution.v",
+            "packet_session.v", "packet_guard_execution.v", "packet_sentry.v",
         ))
         statements.extend(_guard())
         statements.extend(_reader())

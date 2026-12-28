@@ -826,6 +826,21 @@ fall outside this partial model.
 The guard checks capabilities alone. The caller must still initialize
 the descriptors and supply their contents.
 
+The [sentry proof](rocq/packet_sentry.v#enter) starts four instructions
+earlier. The linked code constructs the sentry in register 14 and supplies
+the return link in register 1, regardless of their previous contents.
+For every [prefix through the first outgoing PC](rocq/packet_sentry.v#progress)
+the memory and tags are unchanged. Each prefix can finish at the same
+exit within 74 instructions in total. The return stack and PC agree with
+the [control-flow projection](rocq/packet_image_flow.v#dispatch).
+Given both successful descriptor decodes from the caller's memory, the
+[entry theorem](rocq/packet_sentry.v#before_metadata) establishes field
+readability, backing bounds and result writability at the raw validator.
+The [controls](tests/test_holdfast_packet_execution.py#_guard) distinguish
+a truncated capability from a valid capability over missing metadata.
+Only the former causes a guard refusal. Entry through the first sentry
+word and uninterrupted execution remain assumptions.
+
 For these ten images, [every prefix](rocq/packet_residue.v#progress) of a
 modeled run can finish along the same trace. There is no unbounded run.
 With zero and the data root fixed, [arbitrary prior contents](rocq/packet_residue.v#arbitrary_state)
