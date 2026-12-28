@@ -86,7 +86,8 @@ def certificate(ir: dict[str, Any], entries: dict[str, str], env: str, module: s
 
     # Keep each projection linked to the actual call destination and its frame.
     terms = {name: f"({entry} capacity)" if name == capacity_parameter else entry for name, entry in entries.items()}
-    raw, loaded = native_stage0_projection.module(ir, "client", terms, "capacity" if capacity_parameter else "0")
+    capacity = "capacity" if capacity_parameter is not None else "0"
+    raw, loaded = native_stage0_projection.module(ir, "client", terms, capacity)
     checks = [loaded]
     for index, name in enumerate(dispatch):
         names = "packet_names" if ir["module"] == "HoldFast.FirstSlice" else "service_names"

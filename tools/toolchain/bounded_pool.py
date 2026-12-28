@@ -11,7 +11,14 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Literal
 
-from toolchain import elaborate, elaborate_types, gallina_module_name, parser, rocq_cache, solver_ledger
+from toolchain import (
+    elaborate,
+    elaborate_types,
+    gallina_module_name,
+    parser,
+    rocq_cache,
+    solver_ledger,
+)
 
 TOOLS_DIR = Path(__file__).resolve().parents[1]
 BOUNDED_POOL_V = TOOLS_DIR / "rocq" / "bounded_pool.v"
