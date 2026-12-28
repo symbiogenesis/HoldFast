@@ -295,7 +295,7 @@ def cross_check(
     *, guard: int | None = None, census: dict[str, object] | None = None,
 ) -> dict[str, int]:
     """Compare a [validated transcript](first_slice.py#validate_simulator_transcript) up to the HTIF store."""
-    if (census is None) != (guard is None) or census:
+    if (census is None) != (guard is None) or (census is not None and len(census) != 0):
         raise ValueError("packet guard census needs a guard address and an empty output")
     snapshot = None
     stack = range(symbols["__holdfast_stack"][1], symbols["__holdfast_stack_top"][1])
@@ -308,10 +308,10 @@ def cross_check(
         word, = struct.unpack_from("<I", text, offset)
         if instruction != f"I {pc:016X} {word:08X}":
             raise ValueError(f"packet retirement {index} expected PC {pc:#x} and word {word:#010x}")
+        if pc == guard and snapshot is not None:
+            raise ValueError(f"packet retirement {index} at {pc:#x}: multiple packet guard entries")
         try:
             if pc == guard:
-                if snapshot is not None:
-                    raise ValueError("multiple packet guard entries")
                 snapshot = data_authority(run)
             run.step(word, effects)
         except (TypeError, ValueError) as error:
