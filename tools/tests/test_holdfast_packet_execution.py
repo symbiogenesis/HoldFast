@@ -6,7 +6,14 @@ from pathlib import Path
 
 from tests.harness import TOOLS, Case, ensure, raises
 from tests.test_holdfast_packet_flow import _assembly, _mutate
-from toolchain import dialect, packet_execution, packet_flow, packet_history, packet_protected, rocq_cache
+from toolchain import (
+    dialect,
+    packet_execution,
+    packet_flow,
+    packet_history,
+    packet_protected,
+    rocq_cache,
+)
 
 
 def _transcripts() -> None:
@@ -16,13 +23,16 @@ def _transcripts() -> None:
         "I 0000000080000058 00128293", "R 000000008000C000 1 0 FF", "X 5 0 00000000000000FF",
         "I 000000008000005C 005FB023", "W 0000000080008000 8 0 0000000000000001",
     ]
-    proof, refs = packet_execution.render(records)
+    with tempfile.TemporaryDirectory(prefix="packet-statements-") as work:
+        units, refs = packet_execution.units(TOOLS.parent, Path(work), records)
+        proof = (Path(work) / packet_execution.GENERATED).read_bytes()
+        ensure(units[-1] == (packet_execution.GENERATED, proof), "retained execution proof changed")
     for name in records:
         key = name.replace("-", "_")
         ensure(f"ExecutedPacket.execution_{key}" in refs and f"ExecutedPacket.independent_{key}" in refs
                and f"transcript_{key}".encode() in proof,
                f"missing packet retirement evidence for {name}")
-        for result in ("view", "scratch", "interrupted"):
+        for result in ("view", "confined", "scratch", "interrupted"):
             ensure((f"ExecutedPacket.{result}_{key}" in refs) == (name != "truncated"),
                    f"wrong {result} case {name}")
     ensure(b"retired 0x80000058 0x128293 [Load 0x8000c000 1 0 0xff; Register 5 0 0xff]" in proof
@@ -50,7 +60,7 @@ def _reader() -> list[str]:
     wider = tuple(dialect.encode("addi", [6, 0, 6], 0) if word == mask else word for word in code)
     ensure(code != wider, "view permission mutation missed its target")
     return [
-        "Require Import packet_view.",
+        "Require Import packet_view packet_consumer.",
         "Import PacketView.",
         f"Definition reader := {packet_flow._vector(code)}.",
         f"Definition writable := {packet_flow._vector(wider)}.",
@@ -70,6 +80,21 @@ def _reader() -> list[str]:
         "  | None => true | Some _ => false end)",
         "  [(C.frame + 144, Some 3); (C.frame + 160, Some 69); (C.frame + 176, Some 0);",
         "   (C.frame + 180, Some 0); (C.frame + 184, Some 1)] = true.",
+        "Proof. vm_compute. reflexivity. Qed.",
+        "Definition probe rights word := let s := machine F.base (fun _ => C.Data C.frame C.frame (C.frame+8) rights)",
+        "  (C.store_bytes 8 C.frame (packed (C.Link F.base)) []) (fun _ => C.Link F.base) [] false in",
+        f"  let copy := {dialect.encode('cmove', [13, 14], 0)} in",
+        "  match run [copy; word] (F.base+8) 2 (PacketConsumer.isolated s 16) with",
+        "  | Some _ => true | _ => false end.",
+        f"Example copy_read : probe 2 {dialect.encode('lbu', [7, 0, 13], 0)} = true.",
+        "Proof. vm_compute. reflexivity. Qed.",
+        f"Example no_tag : probe 2 {dialect.encode('lc', [7, 0, 13], 0)} = false /\\",
+        f"  probe 254 {dialect.encode('lc', [7, 0, 13], 0)} = true.",
+        "Proof. vm_compute. split; reflexivity. Qed.",
+        f"Example no_write : probe 2 {dialect.encode('sb', [9, 0, 13], 0)} = false /\\",
+        f"  probe 6 {dialect.encode('sb', [9, 0, 13], 0)} = true.",
+        "Proof. vm_compute. split; reflexivity. Qed.",
+        f"Example no_growth : probe 2 {dialect.encode('csetbounds', [13, 13, 9], 0)} = false.",
         "Proof. vm_compute. reflexivity. Qed.",
     ]
 
@@ -148,7 +173,7 @@ def _kernel() -> None:
         units.extend((name, data) for name, data in packet_flow._units(TOOLS.parent, b"")[:-1] if name not in known)
         units.extend((name, (TOOLS / "rocq" / name).read_bytes()) for name in (
             "packet_caller_words.v", "packet_caller_projection.v", "packet_steps.v", "packet_execution.v",
-            "packet_residue.v", "packet_view.v", "packet_scratch.v",
+            "packet_residue.v", "packet_view.v", "packet_scratch.v", "packet_consumer.v",
         ))
         statements.extend(_reader())
         units.append(("ExecutionControls.v", ("\n".join(statements) + "\n").encode()))
