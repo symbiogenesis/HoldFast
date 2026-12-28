@@ -1,0 +1,128 @@
+// SPDX-License-Identifier: Apache-2.0
+module Tensor.Equivalence;
+
+import Math.Indices;
+
+import Tensor.Conversion;
+
+import Tensor.Types;
+
+/// Interpret every length in a common environment, keeping grades and type structure.
+public definition Types.Shape Meaning(Fn(Nat) -> Nat env, Types.Shape shape)
+    decreases shape
+=> match (shape)
+{
+    Types.Natural => Types.Natural(), Types.Boolean => Types.Boolean(), Types.Vector(item, length) => Types.Vector(Meaning(env, item), Indices.Literal(Indices.Eval(env, length))), Types.Boxed(q, item) => Types.Boxed(q, Meaning(env, item)), Types.Arrow(q, input, output) => Types.Arrow(q, Meaning(env, input), Meaning(env, output)),
+};
+
+/// Matching normalized dimensions is sufficient for conversion.
+public definition bool Compare(Types.Shape left, Types.Shape right)
+    decreases left
+=> match (left)
+{
+    Types.Natural => match (right)
+    {
+        Types.Natural => true, _ => false,
+    }, Types.Boolean => match (right)
+    {
+        Types.Boolean => true, _ => false,
+    }, Types.Vector(x, n) => match (right)
+    {
+        Types.Vector(y, m) => Compare(x, y) && Indices.Same(Indices.Normalize(n), Indices.Normalize(m)), _ => false,
+    }, Types.Boxed(q, x) => match (right)
+    {
+        Types.Boxed(r, y) => q == r && Compare(x, y), _ => false,
+    }, Types.Arrow(q, x, y) => match (right)
+    {
+        Types.Arrow(r, a, b) => q == r && Compare(x, a) && Compare(y, b), _ => false,
+    },
+};
+
+/// Every successful comparison preserves the entire interpreted shape.
+public theorem Sound(Types.Shape left, Types.Shape right, Fn(Nat) -> Nat env)
+    requires Compare(left, right)
+    decreases left
+    ensures Meaning(env, left) == Meaning(env, right)
+proof
+{
+    match (left)
+    {
+        Types.Natural => match (right)
+        {
+            Types.Natural => assert Types.Natural() == Types.Natural();
+            _ => assert left == right;
+        }
+        Types.Boolean => match (right)
+        {
+            Types.Boolean => assert Types.Boolean() == Types.Boolean();
+            _ => assert left == right;
+        }
+        Types.Vector(x, n) => match (right)
+        {
+            Types.Vector(y, m) =>
+            {
+                assert Compare(x, y);
+                assert Indices.Same(Indices.Normalize(n), Indices.Normalize(m));
+                assert Meaning(env, x) == Meaning(env, y) by Sound(x, y, env);
+                assert Indices.Eval(env, n) == Indices.Eval(env, m) by Conversion.Check(n, m, env);
+            }
+            _ => assert left == right;
+        }
+        Types.Boxed(q, x) => match (right)
+        {
+            Types.Boxed(r, y) =>
+            {
+                assert q == r;
+                assert Compare(x, y);
+                assert Meaning(env, x) == Meaning(env, y) by Sound(x, y, env);
+            }
+            _ => assert left == right;
+        }
+        Types.Arrow(q, x, y) => match (right)
+        {
+            Types.Arrow(r, a, b) =>
+            {
+                assert q == r;
+                assert Compare(x, a);
+                assert Compare(y, b);
+                calc
+                {
+                    Types.Arrow(q, Meaning(env, x), Meaning(env, y));
+                    == Types.Arrow(r, Meaning(env, x), Meaning(env, y));
+                    == Types.Arrow(r, Meaning(env, a), Meaning(env, y)) by Sound(x, a, env);
+                    == Types.Arrow(r, Meaning(env, a), Meaning(env, b)) by Sound(y, b, env);
+                }
+            }
+            _ => assert left == right;
+        }
+    }
+}
+
+/// Equal shapes are convertible in every environment.
+public theorem Reflexive(Types.Shape shape, Types.Shape copy, Fn(Nat) -> Nat env)
+    requires shape == copy
+    ensures Meaning(env, shape) == Meaning(env, copy)
+proof
+{
+    assert shape == copy;
+}
+
+/// Conversion can be used in either direction.
+public theorem Symmetric(Types.Shape left, Types.Shape right, Fn(Nat) -> Nat env)
+    requires Meaning(env, left) == Meaning(env, right)
+    ensures Meaning(env, right) == Meaning(env, left)
+proof
+{
+    assert Meaning(env, left) == Meaning(env, right);
+}
+
+/// Two conversions through a common intermediate type compose.
+public theorem Transitive(Types.Shape left, Types.Shape middle, Types.Shape right, Fn(Nat) -> Nat env)
+    requires Meaning(env, left) == Meaning(env, middle)
+    requires Meaning(env, middle) == Meaning(env, right)
+    ensures Meaning(env, left) == Meaning(env, right)
+proof
+{
+    assert Meaning(env, left) == Meaning(env, middle);
+    assert Meaning(env, middle) == Meaning(env, right);
+}

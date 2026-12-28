@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+name = "shape-conversion"
+revision = "v1"
+edition = "math-2"
+target = "rocq-gallina"
+inputs = []
+
+[modules]
+"Tensor.Equivalence" = "Conversion.hf"
+"Tensor.Rows" = "Rows.hf"
+
+[dependencies]
+conversion = "v1"
+indices = "v1"
+type-usage = "v1"

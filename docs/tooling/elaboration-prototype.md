@@ -716,6 +716,16 @@ Locked examples replay existing Rocq statements.
   uses those laws to compare dimension expressions. The [comparison](../../tools/tests/fixtures/index_conversion.v)
   checks evaluation, normalization and the Boolean test against the
   [graded core](../../tools/rocq/graded_core_closure.v#idx_norm_sound).
+- [Tensor.Equivalence](../../examples/math-packages/shape-conversion/v1/Conversion.hf)
+  compares graded types. Boxes and arrows must agree on the grade. Vector
+  lengths must have matching normal forms. A successful comparison makes
+  both types equal after evaluating every length in any common environment.
+  The [comparison](../../tools/tests/fixtures/index_conversion.v#reflect_shapes)
+  checks both directions between this pointwise equality and the graded
+  core's [conversion relation](../../tools/rocq/graded_core_closure.v#ty_conv).
+  It recovers soundness of the Boolean test and all three equivalence
+  laws. [Tensor.Rows](../../examples/math-packages/shape-conversion/v1/Rows.hf)
+  applies the test to convert a vector of length `1 + 1` to length `2`.
 - [Math.Demands](../../examples/math-packages/demands/v1/Demands.hf)
   builds vectors on imported chains. Addition truncates at the shorter
   vector, so its coordinate and width laws require equal widths.
@@ -743,7 +753,9 @@ Locked examples replay existing Rocq statements.
   [Tensor.Bindings](../../examples/math-packages/bindings/v1/Bindings.hf)
   uses the laws to introduce a length binder, then eliminate it. The
   resulting demand agrees with the original vector type for any length
-  expression and any number of repetitions.
+  expression and any number of repetitions. A separate induction proves
+  that every type has [empty demand](../../tools/rocq/graded_core_closure.v#ty_demand_0)
+  when there are no index slots.
 - [Graded.Renaming](../../examples/math-packages/renaming/v1/Renaming.hf)
   handles all fourteen term constructors with a parameter for annotations.
   Lifting a renaming under a binder keeps slot zero fixed. It maps every

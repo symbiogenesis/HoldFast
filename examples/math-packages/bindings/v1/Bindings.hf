@@ -52,3 +52,19 @@ proof
         == Demands.Scale(q, Types.Demand(n, Types.Vector(item, length))) by BindLength(n, item, length);
     }
 }
+
+/// In an empty index context no type contributes a demand entry.
+public theorem NoSlots(Types.Shape shape)
+    decreases shape
+    ensures Types.Demand(0, shape) == Chunks.Empty<Nat>()
+proof
+{
+    match (shape)
+    {
+        Types.Natural => assert Demands.Zeros(0) == Chunks.Empty<Nat>();
+        Types.Boolean => assert Demands.Zeros(0) == Chunks.Empty<Nat>();
+        Types.Vector(item, length) => assert Types.Demand(0, item) == Chunks.Empty<Nat>() by NoSlots(item);
+        Types.Boxed(q, item) => assert Types.Demand(0, item) == Chunks.Empty<Nat>() by NoSlots(item);
+        Types.Arrow(q, input, output) => assert Types.Demand(0, input) == Chunks.Empty<Nat>() by NoSlots(input);
+    }
+}

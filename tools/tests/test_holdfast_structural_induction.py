@@ -77,20 +77,36 @@ def _digest() -> None:
 
 
 def _conversion() -> None:
-    _inventory("conversion", {
+    _inventory("shape-conversion", {
+        **_TYPE_EXPORTS,
         "Math.Indices": {"Index", "Slot", "Literal", "Plus", "Times", "Eval", "Add", "Multiply", "Normalize",
                          "AddSound", "MultiplySound", "NormalizeSound", "Same", "SameSound"},
         "Tensor.Conversion": {"Convert", "Check", "OneRow"},
+        "Tensor.Equivalence": {"Meaning", "Compare", "Sound", "Reflexive", "Symmetric", "Transitive"},
+        "Tensor.Rows": {"TwoCells"},
     }, "HoldFastIndexSubject", "graded_core_closure", "index_conversion", "IndexConversion",
         ("IndexConversion.normalizer", "IndexConversion.conversion", "IndexConversion.comparator",
-         "IndexConversion.checked_conversion", "hfOneRow"))
+         "IndexConversion.checked_conversion", "IndexConversion.checked_shapes", "IndexConversion.reflexive_shapes",
+         "IndexConversion.symmetric_shapes", "IndexConversion.transitive_shapes", "IndexConversion.equivalent_shapes",
+         "IndexConversion.vector_arithmetic", "hfOneRow", "hfTwoCells"))
 
 
-_CONTEXT_EXPORTS = {
+_CHAIN_EXPORTS = {
     "Math.Chunks": {"Chain", "Empty", "Link", "Append", "Fold", "Flatten", "Resume", "Partition"},
     "Math.Demands": {"Size", "Zeros", "Basis", "Scale", "Sum", "Coordinate", "ZerosSize", "BasisSize",
                      "ScaleSize", "SumSize", "ZeroLeft", "ZeroRight", "ScaleZero", "ScaleOne",
                      "ScaleProduct", "ScaleSum", "BasisAt", "SumAt"},
+}
+
+_TYPE_EXPORTS = {
+    **_CHAIN_EXPORTS,
+    "Tensor.Usage": {"Count", "CountSize", "Substitute", "UnusedParts", "SkipUnused"},
+    "Tensor.Types": {"Shape", "Natural", "Boolean", "Vector", "Boxed", "Arrow",
+                     "Demand", "Replace", "DemandSize", "SkipType", "TypeOnly"},
+}
+
+_CONTEXT_EXPORTS = {
+    **_CHAIN_EXPORTS,
     "Math.Contexts": {"Insert", "Shift", "InsertZeros", "InsertBasis", "InsertSum", "InsertScale",
                       "Splice", "NoCharge", "SpliceZeros", "SpliceHere", "SpliceBefore", "SpliceAfter",
                       "SpliceScale", "SumCharge", "EmptyRight", "SpliceSum"},
@@ -100,18 +116,17 @@ _CONTEXT_EXPORTS = {
 def _demand_claims(workspace: Path) -> None:
     _inventory("bindings", {
         **_CONTEXT_EXPORTS,
-        "Tensor.Bindings": {"WithLength", "BindLength", "RepeatLength"},
+        "Tensor.Bindings": {"WithLength", "BindLength", "RepeatLength", "NoSlots"},
         "Math.Indices": {"Index", "Slot", "Literal", "Plus", "Times", "Eval", "Add", "Multiply", "Normalize",
                          "AddSound", "MultiplySound", "NormalizeSound", "Same", "SameSound"},
-        "Tensor.Usage": {"Count", "CountSize", "Substitute", "UnusedParts", "SkipUnused"},
-        "Tensor.Types": {"Shape", "Natural", "Boolean", "Vector", "Boxed", "Arrow",
-                         "Demand", "Replace", "DemandSize", "SkipType", "TypeOnly"},
+        **_TYPE_EXPORTS,
     }, "HoldFastDemandSubject", "graded_core_closure", "demand_vectors", "DemandVectors", tuple(
         f"DemandVectors.from_{lemma}" for lemma in (
             "zero_vec_length", "unit_vec_length", "scale_vec_length", "add_vec_length", "add_vec_0_l",
             "add_vec_0_r", "scale_vec_0", "scale_vec_1", "scale_vec_add", "scale_vec_mul", "nth_add_vec",
             "nth_unit_vec_eq", "idx_demand_length", "ty_demand_length", "zero_idx_use_irrel",
-            "zero_type_use_irrelevance", "insert_at_unit", "insert_at_zero", "insert_at_add", "insert_at_scale",
+            "zero_type_use_irrelevance", "ty_demand_0", "insert_at_unit", "insert_at_zero", "insert_at_add",
+            "insert_at_scale",
             "subst_demand_zero", "subst_demand_add", "subst_demand_scale", "subst_demand_unit_eq",
             "subst_demand_unit_lt", "subst_demand_unit_gt",
         )
@@ -205,6 +220,9 @@ def _mutations() -> None:
     usage = (WORKSPACE / "usage/v1/Usage.hf").read_bytes()
     types = (WORKSPACE / "type-usage/v1/Types.hf").read_bytes()
     indexed = (chunks, demands, indices, usage)
+    equivalence = (WORKSPACE / "shape-conversion/v1/Conversion.hf").read_bytes()
+    rows = (WORKSPACE / "shape-conversion/v1/Rows.hf").read_bytes()
+    shapes = (*indexed, types, conversion, equivalence)
     contexts = (WORKSPACE / "contexts/v1/Contexts.hf").read_bytes()
     bindings = (WORKSPACE / "bindings/v1/Bindings.hf").read_bytes()
     vectors = (chunks, demands, contexts)
@@ -243,12 +261,16 @@ def _mutations() -> None:
             ((*indexed, types), b"requires k < n", b"requires k <= n", "establish"),
             ((*indexed, types), b"requires Demands.Coordinate(Demand(n, shape), k) == 0", b"", "establish"),
             ((*indexed, types), b"Indices.Slot(1)", b"Indices.Slot(0)", "equal"),
+            (shapes, b"q == r && Compare", b"q <= r && Compare", "establish"),
+            (shapes, b"Compare(x, a) && Compare(y, b)", b"Compare(x, a)", "establish"),
+            ((*shapes, rows), b"Indices.Literal(2)", b"Indices.Literal(3)", "establish"),
             (vectors, b"0 => Succ(i)", b"0 => i", "equal"),
             (vectors, b"requires Demands.Size(u) == Demands.Size(v)", b"", "establish"),
             (vectors, b"requires i < k", b"requires i <= k", "establish"),
             (vectors, b"requires k < Succ(i)", b"requires k <= Succ(i)", "establish"),
             (vectors, b"Demands.Scale(a, s)),", b"Demands.Scale(a + 1, s)),", "equal"),
             ((*indexed, contexts, types, bindings), b"Contexts.Insert(0, Types.Demand", b"Contexts.Insert(1, Types.Demand", "equal"),
+            ((*indexed, contexts, types, bindings), b"NoSlots(input)", b"NoSlots(shape)", "structurally smaller"),
             ((*vectors, renaming), b"LiftIdentity(Up(f))", b"LiftIdentity(f)", "justification"),
             ((*vectors, renaming), b"LiftCompose(Up(f), Up(g), Up(h))", b"LiftCompose(f, g, h)", "justification"),
             ((*vectors, renaming), b"Rename<T>(Up(Up(r)), body)", b"Rename<T>(Up(Up(r)), term)", "structurally smaller"),
@@ -272,7 +294,7 @@ def _mutations() -> None:
 def cases() -> list[Case]:
     return [
         Case("reconstruct all four streaming history laws through the locked fold", _digest, lane="toolchain"),
-        Case("reconstruct graded index normalization and conversion", _conversion, lane="toolchain"),
+        Case("reconstruct graded index normalization and type conversion", _conversion, lane="toolchain"),
         Case("reconstruct vector laws, unused slots and binder accounting through the graded core", _demands,
              lane="toolchain"),
         Case("reconstruct four renaming laws and cancel weakening by substitution", _renaming, lane="toolchain"),

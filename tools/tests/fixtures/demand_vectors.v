@@ -234,6 +234,12 @@ Proof.
   rewrite demand, size in law. exact law.
 Qed.
 
+Definition from_ty_demand_0 : ltac:(let t := type of ty_demand_0 in exact t).
+Proof.
+  intro a. apply injective. pose proof (hfNoSlots (shape a)) as law.
+  rewrite demand in law. exact law.
+Qed.
+
 Definition from_zero_type_use_irrelevance : ltac:(let t := type of zero_type_use_irrelevance in exact t).
 Proof.
   intros n k a j Hk H. apply shape_injective.
