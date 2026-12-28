@@ -58,7 +58,8 @@ Definition landing i :=
 
 Definition entry i := [raw i; resume i; landing i].
 Definition inputs : Facts :=
-  [(Reg 10, Argument); (Reg 11, Argument); (Reg 12, Argument); (Reg 13, Argument)].
+  [(Reg 10, Argument (-320) (-184)); (Reg 11, Argument (-184) (-128));
+   (Reg 12, Argument (-128) (-88)); (Reg 13, Argument (-88) (-48))].
 
 Definition predict rs pc rest w fs (choice : Key) :=
   match choice with
@@ -168,14 +169,16 @@ Proof.
     + rewrite PositiveMap.gso by assumption. intros member. right. now apply ih.
 Qed.
 
-Definition known (t : Table) key b m := exists fs, In (key, fs) t /\ realizes b m fs.
+Definition known (t : Table) key b m :=
+  exists fs, search (index t) key = Some (key, fs) /\ realizes b m fs.
 
 Lemma covers_ok t key b m fs :
   covers (index t) key fs = true -> realizes b m fs -> known t key b m.
 Proof.
-  unfold covers, search. destruct (find _ _) as [[key' old]|] eqn:found; [|discriminate].
-  apply find_some in found as [listed match_key]. apply equal_key in match_key.
-  cbn [fst] in match_key. subst key'. intros entails ok. exists old. split; [eapply indexed_rows; exact listed|].
+  unfold covers. destruct (search _ _) as [[key' old]|] eqn:found; [|discriminate].
+  pose proof found as member. unfold search in member.
+  apply find_some in member as [_ match_key]. apply equal_key in match_key.
+  cbn [fst] in match_key. subst key'. intros entails ok. exists old. split; [exact found|].
   intros p k member. apply forallb_forall with (x := (p, k)) in entails; [|exact member].
   unfold agrees in entails. cbn [fst snd] in entails. apply equal_fact in entails.
   now rewrite <- entails; apply lookup.
@@ -194,7 +197,8 @@ Lemma next_known i rs t b m pc rest w choice :
 Proof.
   intros checks [fs [present ok]] inside_word hit edge_taken.
   unfold closed_table in checks. apply andb_true_iff in checks as [_ all].
-  apply forallb_forall with (x := (pc :: rest, fs)) in all; [|exact present].
+  unfold search in present. apply find_some in present as [listed _].
+  apply forallb_forall with (x := (pc :: rest, fs)) in all; [|eapply indexed_rows; exact listed].
   cbn [row_ok] in all. rewrite (proj2 (N.eqb_neq _ _) inside_word), hit in all.
   destruct (role (owner rs pc)); try discriminate. split; [reflexivity|].
   destruct (successors pc w); [contradiction|].
@@ -440,6 +444,85 @@ Proof.
   exists y. apply Begin; [|apply ok]. unfold dispatch in guard_step.
   rewrite <- (G.guard_decision args scratch limits) in accepted.
   destruct (G.run G.program args scratch); [exact guard_step|discriminate].
+Qed.
+
+(* A recorded address may lie in a live frame and still be impossible
+   for the base register at this call site. Compare with the common
+   object bounds or exact scratch cursor across all incoming paths. *)
+Definition event_key e := location e :: callers e.
+Definition operand e := PacketFrameAlias.left (instruction e).
+
+Definition matches idx e :=
+  match search idx (event_key e) with
+  | Some (_, fs) =>
+    match read fs (Reg (operand e)) with
+    | Argument l h =>
+      let a := displacement (access_depth e) in
+      Z.leb l a && Z.leb (a + Z.of_N (width e)) h
+    | Pointer a => Z.eqb a (displacement (access_depth e))
+    | _ => false
+    end
+  | _ => false
+  end.
+
+Definition table_origin i rs t e :=
+  exists fs,
+    search (index t) (event_key e) = Some (event_key e, fs) /\
+    let k := read fs (Reg (operand e)) in
+    (match k with
+     | Argument l h =>
+       let a := displacement (access_depth e) in (l <= a /\ a + Z.of_N (width e) <= h)%Z
+     | Pointer a => a = displacement (access_depth e)
+     | _ => False
+     end) /\
+    forall s x b, run i rs s x b -> map fst s = event_key e -> holds k (b (operand e)).
+
+Definition origin i rs e := table_origin i rs (infer i rs) e.
+
+Lemma common_origin i rs bound t e :
+  checked i rs bound = true ->
+  closed_table i rs t = true ->
+  matches (index t) e = true -> table_origin i rs t e.
+Proof.
+  intros checked_image closed. unfold matches.
+  destruct (search _ _) as [[key fs]|] eqn:found; [|discriminate].
+  pose proof found as present. unfold search in present.
+  apply find_some in present as [_ eq]. apply equal_key in eq. cbn [fst] in eq. subst key.
+  intro match_result. exists fs. split; [exact found|]. cbv zeta. split.
+  - destruct (read _ _); try discriminate;
+      [now rewrite andb_true_iff, !Z.leb_le in match_result |now rewrite Z.eqb_eq in match_result].
+  - intros s x b path same.
+    destruct (transfer_induction _ _ _ _ _ _ _ checked_image closed path) as [_ [actual [hit ok]]].
+    rewrite same, found in hit. inversion hit; subst. exact (lookup _ _ _ (Reg (operand e)) ok).
+Qed.
+
+Definition joined i rs events :=
+  let t := infer i rs in
+  let idx := index t in
+  closed_table i rs t &&
+  forallb (recorded i rs) events &&
+  forallb (matches idx) events.
+
+Lemma origins i rs bound t events :
+  checked i rs bound = true ->
+  closed_table i rs t = true ->
+  forallb (matches (index t)) events = true ->
+  Forall (table_origin i rs t) events.
+Proof.
+  intros c valid. rewrite forallb_forall, Forall_forall.
+  intros all e listed. exact (common_origin _ _ _ _ _ c valid (all e listed)).
+Qed.
+
+Theorem linked_transfers i rs bound events :
+  checked i rs bound = true ->
+  joined i rs events = true ->
+  protected_paths i rs bound /\
+  Forall (granted i rs) events /\ Forall (origin i rs) events.
+Proof.
+  intros verified ok. unfold joined in ok. rewrite !andb_true_iff in ok.
+  destruct ok as [[table transfer_checks] bindings].
+  split; [exact (all_paths _ _ _ verified table)|].
+  split; [exact (indirect_grants _ _ _ transfer_checks)|exact (origins _ _ _ _ _ verified table bindings)].
 Qed.
 
 End PacketFramePaths.

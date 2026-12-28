@@ -14,7 +14,7 @@ Local Open Scope N_scope.
 
 Definition Bank := N -> Token.
 Inductive Place := Reg (r : N) | Slot (a : Z).
-Inductive Fact := Argument | Pointer (cursor : Z) | Literal (n : Z) | Any.
+Inductive Fact := Argument (low high : Z) | Pointer (cursor : Z) | Literal (n : Z) | Any.
 Definition Facts := list (Place * Fact).
 
 Definition holds k v :=
@@ -22,7 +22,7 @@ Definition holds k v :=
   | Any => True
   | Literal n => v = Scalar n
   | Pointer pos => exists l h, v = Data l pos h
-  | Argument => exists l pos h, v = Data l pos h /\ (-320 <= l /\ h <= -16)%Z
+  | Argument lower upper => exists l pos h, v = Data l pos h /\ (lower <= l /\ h <= upper)%Z
   end.
 
 Definition same x y :=
@@ -39,13 +39,16 @@ Qed.
 
 Definition same_fact x y :=
   match x, y with
-  | Any, Any | Argument, Argument => true
+  | Any, Any => true
+  | Argument a b, Argument c d => Z.eqb a c && Z.eqb b d
   | Pointer a, Pointer b | Literal a, Literal b => Z.eqb a b
   | _, _ => false
   end.
 
 Lemma equal_fact x y : same_fact x y = true -> x = y.
-Proof. destruct x, y; cbn [same_fact]; try rewrite Z.eqb_eq; congruence. Qed.
+Proof.
+  destruct x, y; cbn [same_fact]; try rewrite andb_true_iff; try rewrite !Z.eqb_eq; intuition congruence.
+Qed.
 
 Definition value (b : Bank) (m : Memory) p :=
   match p with Reg r => b r | Slot a => m a end.
@@ -117,7 +120,7 @@ Qed.
    capability keeps its bounds across arbitrary cursor changes. *)
 Definition advance v delta :=
   match v, delta with
-  | Argument, _ => Argument
+  | Argument l h, _ => Argument l h
   | Pointer a, Literal k => Pointer (a + k)
   | _, _ => Any
   end.
@@ -138,7 +141,7 @@ Proof.
 Qed.
 
 Definition token (k : Fact) :=
-  match k with Argument | Pointer _ => true | _ => false end.
+  match k with Argument _ _ | Pointer _ => true | _ => false end.
 
 Lemma tagged k v :
   token k = true -> holds k v -> exists l a h, v = Data l a h.
@@ -150,7 +153,7 @@ Qed.
    even for offsets obtained from untracked scalar calculations. *)
 Definition window (k : Fact) n : option (Z * Z) :=
   match k with
-  | Argument => Some (-320, -16)%Z
+  | Argument l h => Some (l, h)
   | Pointer a => Some (a, a + Z.of_N n)%Z
   | _ => None
   end.

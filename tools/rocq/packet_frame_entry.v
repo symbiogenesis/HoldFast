@@ -24,18 +24,17 @@ Definition incoming args (b : Bank) :=
   b 10 = data (E.ea_arena args) /\ b 11 = data (E.ea_result args) /\
   b 12 = data (E.ea_dst args) /\ b 13 = data (E.ea_pkt args).
 
-Definition fits cap :=
-  (C.frame <=? E.arg_base cap) && (E.arg_base cap + E.arg_len cap <=? C.frame + 304).
+Definition fits cap l h :=
+  Z.leb l (relative (E.arg_base cap)) && Z.leb (relative (E.arg_base cap + E.arg_len cap)) h.
 
 Definition bounded args :=
-  fits (E.ea_arena args) && fits (E.ea_result args) &&
-  fits (E.ea_dst args) && fits (E.ea_pkt args).
+  fits (E.ea_arena args) (-320) (-184) && fits (E.ea_result args) (-184) (-128) &&
+  fits (E.ea_dst args) (-128) (-88) && fits (E.ea_pkt args) (-88) (-48).
 
-Lemma contained cap : fits cap = true -> holds Argument (data cap).
+Lemma contained cap l h : fits cap l h = true -> holds (Argument l h) (data cap).
 Proof.
-  unfold fits, C.frame. rewrite andb_true_iff, !N.leb_le.
-  intros [low high]. unfold data. cbn [holds]. do 3 eexists. split; [reflexivity|].
-  unfold relative. assert (320 <= C.top) by (vm_compute; discriminate). lia.
+  unfold fits. rewrite andb_true_iff, !Z.leb_le.
+  intro bounds. unfold data. cbn [holds]. do 3 eexists. split; [reflexivity|exact bounds].
 Qed.
 
 Lemma initial args b :

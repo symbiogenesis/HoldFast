@@ -120,7 +120,7 @@ def _kernel() -> None:
         proof = packet_flow.replay(TOOLS.parent, directory, images)
         ensure(proof["axioms"] == [] and proof["frame_bound_bytes"] == 560, "guard or frame audit drift")
         text, refs = packet_flow.render(images)
-        ensure(len(refs) == 76 and "LinkedPacket.grants_full" in refs
+        ensure(len(refs) == 78 and {"LinkedPacket.grants_full", "LinkedPacket.origins_full"} <= set(refs)
                and all(f"LinkedPacket.paths_{name.replace('-', '_')}" in refs for name in images)
                and (directory / packet_flow.GENERATED).read_bytes() == text,
                "missing or stale linked statements")
@@ -243,6 +243,19 @@ def _controls() -> None:
         "Proof. vm_compute. reflexivity. Qed.",
     ))
     event, = _sample(p).grants
+    # Equal-depth alternatives pass the older live-data check. The
+    # inferred row must also cover that exact call stack and object.
+    for name, shifted in (
+        ("wrong_live_frame", replace(event, access_depth=384)),
+        ("wrong_argument", replace(event, access_depth=160)),
+        ("wrong_resume", replace(event, callers=(event.callers[0] + 4, *event.callers[1:]))),
+    ):
+        lines.extend((
+            f"Definition shifted_{name} := {packet_flow._grant_rows(replace(p, grants=(shifted,)))}.",
+            f"Example {name}_refused : forallb (PacketFrameIntegrity.recorded original regions) shifted_{name} = true /\\",
+            f"  PacketFramePaths.joined original regions shifted_{name} = false.",
+            "Proof. vm_compute. split; reflexivity. Qed.",
+        ))
     for name, changed_event in (
         ("indirect_saved_sp", replace(event, access_depth=496)),
         ("indirect_saved_parent_link", replace(event, access_depth=472)),

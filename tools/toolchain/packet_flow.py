@@ -26,7 +26,7 @@ _LAWS = (
     "PacketFrameIntegrity.indirect_grants", "PacketFrameIntegrity.recorded_transfer",
     "PacketFrameAlias.tag_available", "PacketFrameAlias.indirect_ok", "PacketFrameAlias.step_ok",
     "PacketFramePaths.transfer_induction", "PacketFramePaths.operands", "PacketFramePaths.all_paths",
-    "PacketFramePaths.entered",
+    "PacketFramePaths.entered", "PacketFramePaths.linked_transfers",
 )
 FRAME_LIMIT = 560
 # Size and maximum simultaneous reservation including all nested calls.
@@ -188,15 +188,21 @@ def render(images: dict[str, Projection]) -> tuple[bytes, list[str]]:
             f"Theorem startup_{key} : PacketFramePaths.startup image_{key} frames_{key}",
             f"  (length (before image_{key})) [base] = true.",
             "Proof. vm_compute. reflexivity. Qed.",
+            f"Definition transfers_{key} : list PacketFrameIntegrity.Observation := {_grant_rows(p)}.",
+            f"Lemma consistent_{key} : PacketFramePaths.joined image_{key} frames_{key} transfers_{key} = true.",
+            "Proof. vm_compute. reflexivity. Qed.",
+            f"Definition audited_{key} := PacketFramePaths.linked_transfers _ _ _ _ checks_{key} consistent_{key}.",
             f"Theorem paths_{key} : PacketFramePaths.protected_paths image_{key} frames_{key} {FRAME_LIMIT}.",
-            f"Proof. apply PacketFramePaths.all_paths; [exact checks_{key} |vm_compute; reflexivity]. Qed.",
+            f"Proof. exact (proj1 audited_{key}). Qed.",
         ))
         if p.grants:
-            refs.append(f"LinkedPacket.grants_{key}")
+            refs.extend((f"LinkedPacket.grants_{key}", f"LinkedPacket.origins_{key}"))
             lines.extend((
                 f"Theorem grants_{key} : Forall (PacketFrameIntegrity.granted image_{key} frames_{key})",
-                f"  {_grant_rows(p)}.",
-                "Proof. apply PacketFrameIntegrity.indirect_grants. vm_compute. reflexivity. Qed.",
+                f"  transfers_{key}.",
+                f"Proof. exact (proj1 (proj2 audited_{key})). Qed.",
+                f"Theorem origins_{key} : Forall (PacketFramePaths.origin image_{key} frames_{key}) transfers_{key}.",
+                f"Proof. exact (proj2 (proj2 audited_{key})). Qed.",
             ))
     return ("\n".join(lines) + "\n").encode(), refs
 
