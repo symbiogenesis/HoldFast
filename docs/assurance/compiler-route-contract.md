@@ -230,7 +230,13 @@ exercise this check on symbolic inputs and individual development traces.
 Their [instruction evaluator](../../tools/README.md#linked-packet-execution)
 derives the effects of the executed words and checks the returned memory
 on the nine entered cases. Its separate consumer uses retained argument
-capabilities. The [path analysis](../../tools/README.md#linked-packet-control-flow)
+capabilities. Its [owner proof](../../tools/rocq/packet_owner.v#release)
+checks the protected write path, including the live-loan refusal and
+restoration after register cleanup. The
+[shared-reader proof](../../tools/rocq/packet_readers.v#last_close)
+requires a trusted dispatcher to isolate every active bank, keep the
+original roots private and exclude stale banks from subsequent dispatch.
+The [path analysis](../../tools/README.md#linked-packet-control-flow)
 also covers untaken successors for stack safety. Both rely on the stated
 instruction projections. The deployed proof must relate those projections
 to the admitted machine and bind the actual view consumer and caller.
@@ -270,10 +276,13 @@ outside bytes. It assumes the supplied registers, suspended banks and
 tagged storage describe all potential grants. The
 [joined proof](../../tools/rocq/packet_interruption.v#joined) includes all
 validator scratch bytes and models six private capability saves at guard
-entry. The installed switcher still has to identify and isolate all
-accessible roots and connect each machine step to the model. Timing,
-interrupted register state, trap handling and any observable stack traffic
-need their own arguments.
+entry. At [instruction cuts](../../tools/rocq/packet_interruption.v#every_cut)
+the model executes the register saves and reloads and checks resumption
+after finitely many callbacks. The installed switcher still has to
+identify and isolate all accessible roots and connect each machine step
+to the model. Trap entry and return, transfer selection, timing,
+progress under repeated interruption and observable stack traffic need
+their own arguments.
 
 For the packet, trace results, view authority and pre-metadata descriptor checks to proofs. Include foreign adapters in the evidence and cost ledger.
 Substituting host execution must reveal missing target evidence.
