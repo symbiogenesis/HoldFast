@@ -11,6 +11,8 @@ _LAWS = (
     "PacketSteps.sound", "PacketSteps.compose", "PacketExecution.evaluated",
     "PacketExecution.object_byte", "PacketExecution.evidence", "PacketExecution.to_memory",
     "PacketExecution.no_metadata",
+    "PacketResidue.instruction", "PacketResidue.replay", "PacketResidue.continuation",
+    "PacketResidue.progress", "PacketResidue.arbitrary_state",
 )
 
 
@@ -41,7 +43,7 @@ def render(records: dict[str, list[str]]) -> tuple[bytes, list[str]]:
     refs = list(_LAWS)
     lines = [
         "From Stdlib Require Import Lists.List NArith.NArith.",
-        "Require Import packet_steps packet_execution PacketAuthoredBinding.",
+        "Require Import packet_steps packet_execution packet_residue PacketAuthoredBinding.",
         "Require LinkedPacket ReviewedPacket CallerPacket.",
         "Import ListNotations PacketSteps PacketExecution PacketAuthoredBinding.PacketAuthoredBinding.",
         "Local Open Scope N_scope.",
@@ -64,6 +66,9 @@ def render(records: dict[str, list[str]]) -> tuple[bytes, list[str]]:
                 "    [] CallerPacket.truncated_stores).",
                 "Proof. vm_compute. reflexivity. Qed.",
                 f"Definition execution_{key} := no_metadata _ _ _ _ exact_{key} CallerPacket.supplied_{key}.",
+                f"Theorem independent_{key} : PacketResidue.independent {image} false",
+                f"  transcript_{key} CallerPacket.truncated_args CallerPacket.truncated_stores [].",
+                "Proof. apply PacketResidue.arbitrary_state. apply evidence. exact exact_truncated. Qed.",
             ))
         else:
             args = f"ReviewedPacket.call_{key}"
@@ -76,8 +81,12 @@ def render(records: dict[str, list[str]]) -> tuple[bytes, list[str]]:
                 f"  apply to_memory; [vm_compute; reflexivity |exact CallerPacket.supplied_{key}",
                 f"    |exact CallerPacket.delivered_{key}].",
                 "Qed.",
+                f"Theorem independent_{key} : PacketResidue.independent {image} true",
+                f"  transcript_{key} {args} {stores} {trace}.",
+                "Proof. apply PacketResidue.arbitrary_state.",
+                f"  destruct (proj2 execution_{key}) as [p [dst [pkt [matching _]]]]. now exists p. Qed.",
             ))
-        refs.append(f"ExecutedPacket.execution_{key}")
+        refs.extend((f"ExecutedPacket.execution_{key}", f"ExecutedPacket.independent_{key}"))
     return ("\n".join(lines) + "\n").encode(), refs
 
 
@@ -86,7 +95,7 @@ def units(
 ) -> tuple[list[tuple[str, bytes]], list[str]]:
     generated, refs = render(records)
     sources = [(name, (root / "tools/rocq" / name).read_bytes())
-               for name in ("packet_steps.v", "packet_execution.v")]
+               for name in ("packet_steps.v", "packet_execution.v", "packet_residue.v")]
     sources.append((GENERATED, generated))
     for name, data in sources:
         source = data.decode()

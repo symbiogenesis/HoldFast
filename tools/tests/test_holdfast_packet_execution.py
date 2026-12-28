@@ -19,7 +19,8 @@ def _transcripts() -> None:
     proof, refs = packet_execution.render(records)
     for name in records:
         key = name.replace("-", "_")
-        ensure(f"ExecutedPacket.execution_{key}" in refs and f"transcript_{key}".encode() in proof,
+        ensure(f"ExecutedPacket.execution_{key}" in refs and f"ExecutedPacket.independent_{key}" in refs
+               and f"transcript_{key}".encode() in proof,
                f"missing packet retirement evidence for {name}")
     ensure(b"retired 0x80000058 0x128293 [Load 0x8000c000 1 0 0xff; Register 5 0 0xff]" in proof
            and b"Store 0x80008000 8 0 0x1" in proof, "simulator fields or effect order changed")
@@ -50,7 +51,7 @@ def _kernel() -> None:
     first = image.procedures[9][0] + 16
     statements = [
         "From Stdlib Require Import Lists.List NArith.NArith.",
-        "Require Import packet_steps packet_execution packet_image_flow packet_history.",
+        "Require Import packet_steps packet_execution packet_image_flow packet_history packet_residue.",
         "Import ListNotations PacketSteps PacketExecution PacketImageFlow.",
         "Local Open Scope N_scope.",
         "Definition outcome i entered := option_map events (project i entered).",
@@ -62,6 +63,12 @@ def _kernel() -> None:
         "Example baseline : outcome good true = expected 128. Proof. vm_compute. reflexivity. Qed.",
         "Example refusal : outcome bad false = Some []. Proof. vm_compute. reflexivity. Qed.",
         "Example wrong_path : outcome bad true = None. Proof. vm_compute. reflexivity. Qed.",
+        "Definition prior byte := PacketResidue.previous (fun _ => C.Scalar 42)",
+        "  [(C.frame + 268, Some byte)] (fun _ => C.Link 0).",
+        "Definition resume_with i byte := match run (linked i) (resume i) 2000 (prior byte) with",
+        "  | Some (_, s) => bank s 7 | None => C.Unknown end.",
+        "Example prior_ignored : resume_with good 71 = C.Scalar 128 /\\ resume_with good 72 = C.Scalar 128.",
+        "Proof. vm_compute. split; reflexivity. Qed.",
     ]
     for name, pc, op, operands, expected in (
         ("transient", first + 4, "sb", [0, 64, 10], "expected 0"),
@@ -78,6 +85,12 @@ def _kernel() -> None:
             f"Example {name} : outcome ({packet_flow._layout(changed)}) true = {expected}.",
             "Proof. vm_compute. reflexivity. Qed.",
         ))
+        if name == "uninitialized":
+            statements.extend((
+                f"Definition depends := {packet_flow._layout(changed)}.",
+                "Example stale_byte : resume_with depends 71 <> resume_with depends 72.",
+                "Proof. vm_compute. discriminate. Qed.",
+            ))
 
     with tempfile.TemporaryDirectory(prefix="packet-execution-") as work:
         path = Path(work)
@@ -86,6 +99,7 @@ def _kernel() -> None:
         units.extend((name, data) for name, data in packet_flow._units(TOOLS.parent, b"")[:-1] if name not in known)
         units.extend((name, (TOOLS / "rocq" / name).read_bytes()) for name in (
             "packet_caller_words.v", "packet_caller_projection.v", "packet_steps.v", "packet_execution.v",
+            "packet_residue.v",
         ))
         units.append(("ExecutionControls.v", ("\n".join(statements) + "\n").encode()))
         rocq_cache.materialize_units(path, units)
