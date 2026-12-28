@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: Apache-2.0
+module Graded.Weakening;
+
+import Graded.Renaming;
+
+/// Two successive weakenings can share one traversal.
+public theorem Twice<T>(Renaming.Term<T> term)
+    ensures Renaming.Rename<T>(i => Succ(i), Renaming.Rename<T>(i => Succ(i), term)) == Renaming.Rename<T>(i => Succ(Succ(i)), term)
+proof
+{
+    assert Renaming.Rename<T>(i => Succ(i), Renaming.Rename<T>(i => Succ(i), term)) == Renaming.Rename<T>(i => Succ(Succ(i)), term) by Renaming.Compose<T>(i => Succ(i), i => Succ(i), i => Succ(Succ(i)), term);
+}
+
+/// Inside a recursive function the first two slots are local.
+public definition Renaming.Term<Nat> Recursive(Nat free) => Renaming.Fix<Nat>(1, 2, 3, Renaming.Branch<Nat>(Renaming.Var<Nat>(0), Renaming.Var<Nat>(1), Renaming.Var<Nat>(free)));
+
+/// Only the captured variable shifts when extending the outer context.
+public theorem TwoBinders()
+    ensures Renaming.Rename<Nat>(i => Succ(i), Renaming.Rename<Nat>(i => Succ(i), Recursive(2))) == Recursive(4)
+proof
+{
+    assert Renaming.Rename<Nat>(i => Succ(i), Renaming.Rename<Nat>(i => Succ(i), Recursive(2))) == Renaming.Rename<Nat>(i => Succ(Succ(i)), Recursive(2)) by Twice<Nat>(Recursive(2));
+    assert Renaming.Rename<Nat>(i => Succ(Succ(i)), Recursive(2)) == Recursive(4);
+}

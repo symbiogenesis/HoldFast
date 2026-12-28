@@ -744,6 +744,17 @@ Locked examples replay existing Rocq statements.
   uses the laws to introduce a length binder, then eliminate it. The
   resulting demand agrees with the original vector type for any length
   expression and any number of repetitions.
+- [Graded.Renaming](../../examples/math-packages/renaming/v1/Renaming.hf)
+  handles all fourteen term constructors with a parameter for annotations.
+  Lifting a renaming under a binder keeps slot zero fixed. It maps every
+  outer slot `Succ(i)` to `Succ(r(i))`. A recursive function binds two
+  slots, so its body requires two lifts. The [comparison](../../tools/tests/fixtures/term_renaming.v)
+  instantiates annotations with the inventory's own types, checks renaming
+  under every constructor and recovers [pointwise equality, identity, composition and lifted insertion](../../tools/rocq/graded_core_closure.v#ren_term_ext).
+  [Graded.Weakening](../../examples/math-packages/weakening/v1/Weakening.hf)
+  uses composition to combine two weakenings into one traversal. Its
+  recursive function example shifts a captured variable from slot two
+  to four and leaves both local variables unchanged.
 
 The [index proof](../../examples/math-packages/usage/v1/Usage.hf)
 uses the fact that a reference to `i` contributes one use at `i`. In
