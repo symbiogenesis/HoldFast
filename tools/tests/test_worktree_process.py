@@ -10,7 +10,7 @@ from pathlib import Path
 from tests.fanout_fixture import committed_sandbox
 from tests.harness import TOOLS, Case, ensure
 from tests.test_worktree import FILES, _commit, _git, _refused
-from toolchain.cli import worktree
+from toolchain.cli.worktree import worktree
 
 INDEPENDENT_CASES = True
 
@@ -26,7 +26,7 @@ def _git_dir_override() -> None:
         before = [_git(where, "show-ref") for where in (root, foreign)]
         script = (
             "import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); "
-            "from toolchain.cli import worktree; worktree.find_root = lambda: Path(sys.argv[2]); "
+            "from toolchain.cli.worktree import worktree; worktree.find_root = lambda: Path(sys.argv[2]); "
             "raise SystemExit(worktree.main(sys.argv[3:]))"
         )
         for args in (

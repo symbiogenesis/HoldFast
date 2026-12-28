@@ -10,10 +10,11 @@ from dataclasses import asdict, replace
 from pathlib import Path
 from unittest.mock import patch
 
+from gitfanout import retire
 from tests.fanout_fixture import committed_sandbox, sandbox_tree
 from tests.harness import Case, ensure
 from tests.test_worktree import _commit, _git
-from toolchain import fanout_retire as retire
+from toolchain import fanout_retire as guest
 
 INDEPENDENT_CASES = True
 
@@ -360,7 +361,7 @@ def _hold(fd: int) -> None:
 def _native_outputs_and_lock() -> None:
     with (
         sandbox_tree(FILES) as root,
-        patch.object(retire.proofenv, "filesystem", return_value="ext4"),
+        patch.object(guest.proofenv, "filesystem", return_value="ext4"),
     ):
         lane = root / "build" / "lane-worker"
         lane.mkdir(parents=True)
@@ -369,16 +370,16 @@ def _native_outputs_and_lock() -> None:
         lock.write_text("", encoding="utf-8")
         with lock.open() as handle:
             _hold(handle.fileno())
-            _refused(lambda: retire.retain_native("worker", str(lane), "a" * 20), "lock is active")
+            _refused(lambda: guest.retain_native("worker", str(lane), "a" * 20), "lock is active")
         ensure((lane / "result.bin").exists(), "locked native lane is unchanged")
-        result = retire.retain_native("worker", str(lane), "a" * 20)
+        result = guest.retain_native("worker", str(lane), "a" * 20)
         archive = Path(str(result["archive"]))
         ensure(
             not lane.exists() and (archive / "lane" / "result.bin").read_bytes() == b"proof",
             "native build retained",
         )
         ensure(
-            retire.retain_native("worker", str(lane), "a" * 20)["retained"] == [],
+            guest.retain_native("worker", str(lane), "a" * 20)["retained"] == [],
             "native retry is idempotent",
         )
 
@@ -386,12 +387,12 @@ def _native_outputs_and_lock() -> None:
 def _native_locks_taken_late() -> None:
     with (
         sandbox_tree(FILES) as root,
-        patch.object(retire.proofenv, "filesystem", return_value="ext4"),
+        patch.object(guest.proofenv, "filesystem", return_value="ext4"),
     ):
         lane = root / "build" / "lane-worker"
         lane.mkdir(parents=True)
         (lane / "result.bin").write_bytes(b"proof")
-        late, walk = lane / "late.lock", retire._tree_safe
+        late, walk = lane / "late.lock", guest._tree_safe
         held: list[int] = []
 
         def racing(path: Path, *, checkout: bool = False) -> list[Path]:
@@ -403,9 +404,9 @@ def _native_locks_taken_late() -> None:
             return found
 
         try:
-            with patch.object(retire, "_tree_safe", side_effect=racing):
+            with patch.object(guest, "_tree_safe", side_effect=racing):
                 _refused(
-                    lambda: retire.retain_native("worker", str(lane), "6" * 20),
+                    lambda: guest.retain_native("worker", str(lane), "6" * 20),
                     f"native output locks changed while retirement took them: {late}",
                 )
         finally:
@@ -417,7 +418,7 @@ def _native_locks_taken_late() -> None:
 def _native_hard_linked_locks() -> None:
     with (
         sandbox_tree(FILES) as root,
-        patch.object(retire.proofenv, "filesystem", return_value="ext4"),
+        patch.object(guest.proofenv, "filesystem", return_value="ext4"),
     ):
         lane = root / "build" / "lane-worker"
         cached = lane / "uv-cache" / "archive-v0" / "entry" / "shared.lock"
@@ -434,14 +435,14 @@ def _native_hard_linked_locks() -> None:
             with link.open() as handle:
                 _hold(handle.fileno())
                 _refused(
-                    lambda: retire.retain_native("worker", str(lane), "7" * 20),
+                    lambda: guest.retain_native("worker", str(lane), "7" * 20),
                     "native output lock is active",
                 )
             ensure(
                 cached.exists() and installed.exists(),
                 f"a lock held through {link} keeps the lane in place",
             )
-        result = retire.retain_native("worker", str(lane), "7" * 20)
+        result = guest.retain_native("worker", str(lane), "7" * 20)
         saved = Path(str(result["archive"])) / "lane"
         ensure(
             not lane.exists()
@@ -454,12 +455,12 @@ def _native_hard_linked_locks() -> None:
 def _native_lock_replaced_late() -> None:
     with (
         sandbox_tree(FILES) as root,
-        patch.object(retire.proofenv, "filesystem", return_value="ext4"),
+        patch.object(guest.proofenv, "filesystem", return_value="ext4"),
     ):
         lane = root / "build" / "lane-worker"
         lane.mkdir(parents=True)
         (lane / "result.bin").write_bytes(b"proof")
-        lock, walk = lane / "qualification.lock", retire._tree_safe
+        lock, walk = lane / "qualification.lock", guest._tree_safe
         lock.write_text("", encoding="utf-8")
         walks: list[Path] = []
         held: list[int] = []
@@ -474,9 +475,9 @@ def _native_lock_replaced_late() -> None:
             return walk(path, checkout=checkout)
 
         try:
-            with patch.object(retire, "_tree_safe", side_effect=racing):
+            with patch.object(guest, "_tree_safe", side_effect=racing):
                 _refused(
-                    lambda: retire.retain_native("worker", str(lane), "9" * 20),
+                    lambda: guest.retain_native("worker", str(lane), "9" * 20),
                     f"native output locks changed while retirement took them: {lock}",
                 )
         finally:
@@ -489,7 +490,7 @@ def _native_lock_replaced_late() -> None:
 def _venv_links_and_target_locks() -> None:
     with (
         sandbox_tree(FILES) as root,
-        patch.object(retire.proofenv, "filesystem", return_value="ext4"),
+        patch.object(guest.proofenv, "filesystem", return_value="ext4"),
     ):
         lane = root / "build" / "lane-worker"
         library = lane / "venv-linux" / "lib"
@@ -499,8 +500,8 @@ def _venv_links_and_target_locks() -> None:
         lock.write_text("", encoding="utf-8")
         with lock.open() as handle:
             _hold(handle.fileno())
-            _refused(lambda: retire.retain_native("worker", str(lane), "c" * 20), "lock is active")
-        result = retire.retain_native("worker", str(lane), "c" * 20)
+            _refused(lambda: guest.retain_native("worker", str(lane), "c" * 20), "lock is active")
+        result = guest.retain_native("worker", str(lane), "c" * 20)
         saved = Path(str(result["archive"])) / "lane" / "venv-linux"
         ensure(
             (saved / "lib64").is_symlink() and (saved / "lib64").resolve() == saved / "lib",
@@ -519,23 +520,23 @@ def _native_filesystem_policy() -> None:
     with sandbox_tree(FILES) as root:
         lane = root / "build" / "lane-worker"
         lane.mkdir(parents=True)
-        _refused(lambda: retire.retain_native("../bad", str(lane), "a" * 20), "invalid native lane")
-        _refused(lambda: retire.retain_native("worker", str(lane), "bad"), "invalid native batch")
+        _refused(lambda: guest.retain_native("../bad", str(lane), "a" * 20), "invalid native lane")
+        _refused(lambda: guest.retain_native("worker", str(lane), "bad"), "invalid native batch")
         _refused(
-            lambda: retire.retain_native("worker", str(root / "build" / "other"), "a" * 20),
+            lambda: guest.retain_native("worker", str(root / "build" / "other"), "a" * 20),
             "does not match",
         )
         for fs in ("9p", "drvfs", "tmpfs", ""):
-            with patch.object(retire.proofenv, "filesystem", return_value=fs):
+            with patch.object(guest.proofenv, "filesystem", return_value=fs):
                 _refused(
-                    lambda: retire.retain_native("worker", str(lane), "a" * 20),
+                    lambda: guest.retain_native("worker", str(lane), "a" * 20),
                     "persistent native filesystem",
                 )
         outside = root / "external"
         outside.mkdir()
         (lane / "escape").symlink_to(outside, target_is_directory=True)
-        with patch.object(retire.proofenv, "filesystem", return_value="ext4"):
-            _refused(lambda: retire.retain_native("worker", str(lane), "a" * 20), "redirects")
+        with patch.object(guest.proofenv, "filesystem", return_value="ext4"):
+            _refused(lambda: guest.retain_native("worker", str(lane), "a" * 20), "redirects")
 
 
 def cases() -> list[Case]:
