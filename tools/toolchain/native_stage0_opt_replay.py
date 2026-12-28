@@ -313,7 +313,7 @@ def _trace_proof(label: str, before: Node, after: Node, frozen: Node) -> tuple[b
     lines = [
         "(* SPDX-License-Identifier: Apache-2.0 *)",
         "From Stdlib Require Import Strings.String Lists.List NArith.NArith.",
-        "Require Import native_stage0_ir native_stage0_projection native_stage0_opt_trace.",
+        "Require Import native_stage0_ir native_stage0_projection native_stage0_export native_stage0_opt_trace.",
         "Require Import native_packet native_stage0_opt_clients.",
         f"Require {old} {new}." if packet else f"Require {old} {new} emitted_slots.",
         "Import ListNotations NativeStage0IR StageProjection.",
@@ -328,14 +328,11 @@ def _trace_proof(label: str, before: Node, after: Node, frozen: Node) -> tuple[b
 
     bindings = []
     for role, ir, unit in (("input", before, old), ("output", after, new), ("frozen", frozen, new)):
-        rows = {row["name"]: row for row in ir["functions"]}
-        if len(rows) != len(ir["functions"]) or rows.keys() != set(functions):
-            raise ValueError(f"unexpected {role} function inventory for {label}")
+        entries = {name: projected(unit, name) for name in functions}
+        raw, loaded = native_stage0_projection.module(ir, role, entries, "capacity" if packet else "0")
+        lines.append(raw)
+        bindings.append(loaded)
         for name in functions:
-            raw = native_stage0_projection.source(rows[name], ir["constants"])
-            capacity = "capacity" if name == "PrepareSliceHeader" else "0"
-            lines.append(f"Definition {role}_{name} := {raw}.")
-            bindings.append(f"  interpret {role}_{name} {capacity} = Some {projected(unit, name)}")
             if not packet and role == "output" and name not in native_service_replay._SERVICE:
                 bindings.append(f"  {projected(unit, name)} = {projected('emitted_slots', name)}")
     for index, name in enumerate(dispatch):

@@ -748,7 +748,8 @@ def qualify_native_stage0_opt(root: Path, *, replay_rocq: bool = True) -> dict[s
         ("native_stage0_ir.v", native_stage0_ir.NATIVE_STAGE0_IR_V.read_bytes()),
         ("native_stage0_opt.v", NATIVE_STAGE0_OPT_V.read_bytes()),
         *((name, NATIVE_STAGE0_OPT_V.with_name(name).read_bytes()) for name in (
-            "native_stage0_trace.v", "native_stage0_frames.v", "native_stage0_projection.v", "native_stage0_opt_trace.v",
+            "native_stage0_trace.v", "native_stage0_frames.v", "native_stage0_projection.v",
+            "native_stage0_export.v", "native_stage0_opt_trace.v",
         )),
         ("native_stage0_opt_cases.v", projection),
         *packet_terms, *slot_terms,
