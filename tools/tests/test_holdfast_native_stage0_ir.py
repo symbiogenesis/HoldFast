@@ -220,12 +220,33 @@ def _projected_packet_case() -> None:
         and report["erased_ir_sha256"] == sha256_bytes(canonical_bytes(packet))
         and report["projection_sha256"] == sha256_bytes(projection)
         and report["functions"] == ["ComputePacketChecksum", "CopyPacketToDst", "PrepareAndValidatePacket"]
+        and report["frames"]["projected_functions"] == report["functions"]
+        and report["frames"]["static_frame_bounds"]["PrepareAndValidatePacket"] ==
+        {"frames": 2, "slots": 13, "cap_slots": 6, "int_slots": 10}
+        and report["ordered_accesses"]["cases"] == 9
+        and report["ordered_accesses"]["theorems"] == ["StageTrace.forget_events", "StageTrace.trace_memory", "packet_accesses"]
+        and report["ordered_accesses"]["packet_memory_sha256"] ==
+        "856449c9b35b0f711543b0f1f274133f8e2ee303a99dca6f7a4c080da11ab92d"
         and report["theorems"] == [
             "validator_execution", "classifier_agrees", "authored_execution", "destination_bytes",
             "untouched_frame", "packet_unchanged", "view_authority",
         ],
         f"incomplete packet replay: {report}",
     )
+    # A redundant read is invisible to the classifier, returned view and final memory.
+    read = b"(IRRead 2 1 (EConst 0))"
+    ensure(projection.count(read) == 1, "ambiguous magic read")
+    extra_read = projection.replace(read, b"(IRSeq " + read + b" " + read + b")")
+    with raises(RuntimeError, msg="packet observations accepted a duplicate read") as refusal:
+        native_packet_replay.verify_projection(ROOT, extra_read)
+    ensure("observed_packet.v" in str(refusal.exception), f"wrong duplicate-read refusal: {refusal.exception}")
+    # Reclassify an unused spill without changing any reads or returned bytes.
+    shape = b"emitted_PrepareAndValidatePacket : IRStmt := IRFrame [SlotCap; SlotCap;"
+    ensure(projection.count(shape) == 1, "ambiguous packet frame")
+    damaged = projection.replace(shape, shape.replace(b"SlotCap", b"SlotInt", 1))
+    with raises(RuntimeError, msg="accepted a changed frame") as refusal:
+        native_packet_replay.verify_projection(ROOT, damaged, native_packet_replay.frame_certificate(packet))
+    ensure("projected_frames.v" in str(refusal.exception), f"wrong frame refusal: {refusal.exception}")
     for control in ("source mode", "borrow mode", "width", "wrong checksum", "aliased copy", "writable view"):
         mutant = copy.deepcopy(packet)
         functions = {function["name"]: function for function in mutant["functions"]}

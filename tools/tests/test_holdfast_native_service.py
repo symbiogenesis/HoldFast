@@ -7,10 +7,12 @@ import json
 import shutil
 import tempfile
 from contextlib import redirect_stdout
+from dataclasses import replace
 from pathlib import Path
 from typing import cast
 
 from tests.harness import TOOLS, Case, ensure, raises
+from toolchain import native_service_observations as observations
 from toolchain import native_service_replay as service
 from toolchain import native_stage0_ir
 from toolchain.cli import holdfast_parser
@@ -30,11 +32,27 @@ def _service_case() -> None:
     lowered = native_stage0_ir.lower_source_to_stage0_ir(ROOT, source, schema=2)
     ir = cast("service.Row", lowered["erased_ir"])
     projected = service.project(ir)
+    trace = report["ordered_accesses"]
+    bounds = report["frames"]["static_frame_bounds"]
     ensure(
         report["accepted"] and report["axioms"] == [] and not report["production_admission"]
         and report["source_sha256"] == sha256_bytes(source.read_bytes())
         and report["erased_ir_sha256"] == sha256_bytes(canonical_bytes(ir))
         and report["projection_sha256"] == sha256_bytes(projected)
+        and set(report["frames"]["projected_functions"]) == set(bounds) == {fn["name"] for fn in ir["functions"]}
+        and bounds["Submit"] == {"frames": 4, "slots": 51, "cap_slots": 12, "int_slots": 39}
+        and bounds["Take"] == {"frames": 3, "slots": 32, "cap_slots": 8, "int_slots": 24}
+        and report["trace_theorems"] == ["StageTrace.forget_events", "StageTrace.trace_memory"]
+        and trace["frozen"] == {
+            "calls": 1200, "arena_accesses": 153526,
+            "cases_sha256": "d38f78a4ccf5581e2d2c2953073dfb44560b6b9a0c3f7196b29ee7f5edc7b82c",
+            "arena_accesses_sha256": "6b1636e746da19527b8ee3deb9cffdfba56ad72cc810602e1c20e70eedf626ac",
+        }
+        and trace["controls"] == {
+            "calls": 6, "arena_accesses": 132,
+            "cases_sha256": "f4848d0d4e27ca9ffe9d8090c0f2dd8c97402a70643d55ea18ee54c7baa2edbc",
+            "arena_accesses_sha256": "fa3e5cfd02af3b658cbed7c8d7173d00feba5fb7455de307d6d2dbd5cd09b9bc",
+        }
         and {"Submit", "Take", "CanSubmit", "CanTake", "HasLiveRequestId", "ReadU32"} <= set(report["functions"])
         and report["theorems"] == [
             "scan_execution", "scan_membership", "scan_wrapped", "service_round_trip", "service_refusals",
@@ -45,6 +63,34 @@ def _service_case() -> None:
             "successive_calls", "wrapped_history",
         ], f"incomplete replay report: {report}",
     )
+    proof = service.frame_certificate(ir)
+    for before, after in (
+        (b"service_Submit 4 51 12 39", b"service_Submit 4 50 12 39"),
+        (b"shape emitted_ViewValid [SlotInt; SlotInt] [3]", b"shape emitted_ViewValid [SlotInt; SlotInt] [2]"),
+    ):
+        ensure(proof.unit.count(before) == 1, "ambiguous frame claim")
+        with raises(RuntimeError, msg="accepted a changed frame claim") as failure:
+            service.verify_projection(ROOT, projected, replace(proof, unit=proof.unit.replace(before, after)))
+        ensure("projected_frames.v" in str(failure.exception), f"wrong frame refusal: {failure.exception}")
+    cyclic = copy.deepcopy(ir)
+    submit, = [fn for fn in cyclic["functions"] if fn["name"] == "Submit"]
+    call = next(row for row in native_stage0_ir._collect_ir_nodes(submit["frame"]) if row["op"] == "call_static")
+    call["callee"] = "Submit"
+    with raises(ValueError, msg="accepted a recursive frame") as recursive:
+        service.frame_certificate(cyclic)
+    ensure("recursive" in str(recursive.exception), f"wrong cycle refusal: {recursive.exception}")
+    # An extra payload load leaves all final scalar outputs and bytes unchanged.
+    read = b"(IRRead 81 src (EBin BAdd start (EVar 80)))"
+    ensure(projected.count(read) == 1, "ambiguous payload read")
+    extra = projected.replace(read, b"(IRSeq " + read + b" " + read + b")")
+    with raises(ValueError, msg="accepted an extra service read") as failure:
+        observations.compare(ROOT, service._trace_units(extra))
+    ensure("ordered arena accesses differ" in str(failure.exception), f"wrong event refusal: {failure.exception}")
+    initial = next(observations._frozen())
+    for row, reason in ((b"[[1,0,0,0],[]]", "scalar response"), (b"[[1,0,0,1],[]]", "case inventory")):
+        with raises(ValueError, msg=f"accepted changed {reason}") as failure:
+            observations._check("frozen", 0, [initial], iter([row]))
+        ensure(reason in str(failure.exception), f"wrong refusal: {failure.exception}")
     # These boundary changes preserve the earlier concrete service cases.
     consumers = {
         "operation limit": "native_service_guards.v",
