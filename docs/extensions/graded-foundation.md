@@ -471,6 +471,27 @@ independent. This model assumes the supplied environment and a reserved
 identity range. It does not establish machine permissions, interference
 laws or elapsed-time bounds.
 
+The [closed source client](../../tools/tests/fixtures/handler-snapshot.hf)
+uses a deep handler to invoke a callback with both Boolean replies and add
+the results. Run it from the repository root.
+
+```console
+python tools/run.py holdfast-parser check-handlers --choice-source tools/tests/fixtures/handler-snapshot.hf
+```
+
+The [projector](../../tools/toolchain/handler_source.py) checks the entire
+development parser tree against the `Snapshot` module shape. It keeps the
+example's names and binding structure, accepts one to four Boolean arguments
+(`bit`, `bit2`, `bit3`, `bit4`) and takes the sum of two natural literals up
+to 255. The grade on `callback` comes from the source. The report locates
+each operation, the two resumptions, the callback body and the grade in
+the original bytes. [Rocq](../../tools/rocq/handler_machine.v#source_execution)
+checks the projected deep choices. With `d` operations, the handler makes
+`2^d` calls, each with its own history. The example returns 6. A
+[nested client](../../tools/tests/test_holdfast_handler_source.py) returns
+60 by summing four calls that each return 15. The parser and projection are
+outside the proof. This fragment does not qualify general handler syntax.
+
 ## Inference, specialization and admission
 
 Compile-time availability is independent of grade, phase and representation.

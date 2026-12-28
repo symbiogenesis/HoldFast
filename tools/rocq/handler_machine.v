@@ -188,4 +188,46 @@ Proof.
   rewrite firstn_all, skipn_all, Nat.sub_diag, app_nil_r, N. exact (conj L R).
 Qed.
 
+(* A deep choice in each callback argument re-enters the remaining
+   arguments twice. The operation clause adds both return values. *)
+Fixpoint expand arity :=
+  match arity with 0 => Call | S n => Choose (expand n) (expand n) end.
+
+Fixpoint source_result arity snapshot :=
+  match arity with
+  | 0 => sum_nat snapshot
+  | S n => source_result n snapshot + source_result n snapshot
+  end.
+
+Definition contribution e := match e with Evaluate _ n => n | _ => 0 end.
+
+Theorem combining_replies arity snapshot depth serial history :
+  total contribution (run (expand arity) snapshot depth serial history) =
+    source_result arity snapshot /\
+  demand (expand arity) = 2 ^ arity.
+Proof.
+  revert depth serial history.
+  induction arity as [|n IH]; intros depth serial history.
+  - cbn [expand run source_result]. rewrite !total_cons.
+    cbn [contribution total sum_nat map fold_right]. split; [lia|reflexivity].
+  - cbn [expand run demand source_result]. rewrite !total_cons, !total_app.
+    destruct (IH (S depth) (S serial) (false :: history)) as [L D].
+    destruct (IH (S depth) (S serial + frames (expand n)) (true :: history)) as [R _].
+    rewrite L, R, D, Nat.pow_succ_r'. split; [|lia].
+    cbn [contribution total sum_nat map fold_right]. lia.
+Qed.
+
+Theorem source_execution arity capacity last snapshot first :
+  height (expand arity) <= capacity ->
+  first + frames (expand arity) <= S last ->
+  exists events,
+    execute capacity last snapshot (regs [] first) (compile (expand arity) None) =
+      Some (regs [] (first + frames (expand arity)), events) /\
+    total contribution events = source_result arity snapshot /\
+    total calls events = 2 ^ arity.
+Proof.
+  intros Space Fresh. eexists. split; [apply lowered; eassumption|].
+  rewrite (proj1 (execution_cost _ _ _ _ _)). apply combining_replies.
+Qed.
+
 End HandlerMachine.

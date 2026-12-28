@@ -3,6 +3,7 @@
 
 from collections.abc import Sequence
 from pathlib import Path
+from typing import cast
 
 from toolchain import handler_certificate as cert
 
@@ -159,9 +160,22 @@ Definition bounds := summary_sound tree snapshot {first} {exact} {allowance} {wo
     }, source
 
 
-def qualify(root: Path, path: Path) -> dict[str, object]:
-    raw, digest = cert.read(path)
+def check(root: Path, raw: object, digest: str, *, arity: int | None = None) -> dict[str, object]:
     report, source = derive(raw)
+    extra: tuple[str, ...] = ()
+    if arity is not None:
+        result = sum(row[1] for row in cast("list[tuple[list[bool], int]]", report["responses"]))
+        source += f"""
+Theorem expansion : HandlerMachine.expand {arity} = tree.
+Proof. reflexivity. Qed.
+Theorem answer : HandlerMachine.source_result {arity} snapshot = {result}.
+Proof. reflexivity. Qed.
+Theorem actual_answer : total HandlerMachine.contribution observed = {result}.
+Proof. rewrite <- matches, <- expansion. rewrite (proj1 (HandlerMachine.combining_replies _ _ _ _ _)). exact answer. Qed.
+"""
+        extra = ("HandlerMachine.source_execution", "HandlerWitness.expansion",
+                 "HandlerWitness.answer", "HandlerWitness.actual_answer")
+        report["result"] = result
     proof = cert.audit(
         root, UNITS,
         ("HandlerChoice.no_exclusive_capture", "HandlerChoice.execution_cost",
@@ -169,7 +183,12 @@ def qualify(root: Path, path: Path) -> dict[str, object]:
          "HandlerWitness.matches", "HandlerWitness.height_and_work", "HandlerWitness.scoped",
          "HandlerMachine.instruction_count", "HandlerMachine.simulate", "HandlerMachine.resume",
          "HandlerWitness.compiled", "HandlerWitness.all_cuts",
-         "HandlerWitness.separated", "HandlerWitness.bounds", "HandlerWitness.lowered"),
+         "HandlerWitness.separated", "HandlerWitness.bounds", "HandlerWitness.lowered", *extra),
         source, digest,
     )
     return report | proof
+
+
+def qualify(root: Path, path: Path) -> dict[str, object]:
+    raw, digest = cert.read(path)
+    return check(root, raw, digest)

@@ -1,0 +1,124 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Bind a closed [snapshot choice](../../docs/extensions/graded-foundation.md#snapshot-choice-replay)
+to its complete surface tree, graded use and reaction stream.
+"""
+
+from pathlib import Path
+from typing import cast
+
+from toolchain import handler_choice, parser
+from toolchain.ast import DECIMAL, HoldFastError, position, source_text
+from toolchain.hashing import sha256_bytes
+
+type Node = dict[str, object]
+
+
+def _error(source: bytes, node: Node, message: str) -> HoldFastError:
+    span = node.get("span")
+    start = span[0] if isinstance(span, list) and span and type(span[0]) is int else 0
+    point = position(source[:start].decode("utf-8"))
+    return HoldFastError("type", point.line, point.column, message)
+
+
+def _at(source: bytes, node: Node, *path: str | int) -> Node:
+    current: object = node
+    for key in path:
+        if isinstance(current, dict) and key in current:
+            node = current
+            current = current[key]
+        elif isinstance(key, int) and isinstance(current, list) and key < len(current):
+            current = current[key]
+        else:
+            raise _error(source, node, f"expected snapshot choice component {key}")
+    if not isinstance(current, dict):
+        raise _error(source, node, "expected snapshot choice expression")
+    return current
+
+
+def _same(source: bytes, actual: object, expected: object, parent: Node) -> None:
+    """Compare every semantic field, including unused contracts and optional arguments."""
+    if isinstance(actual, dict) and isinstance(expected, dict):
+        if actual.keys() != expected.keys():
+            raise _error(source, actual, f"expected snapshot choice {expected.get('kind', 'identifier')}")
+        for key, value in expected.items():
+            if key != "span":
+                _same(source, actual[key], value, actual)
+    elif isinstance(actual, list) and isinstance(expected, list):
+        if len(actual) != len(expected):
+            raise _error(source, parent, f"expected {len(expected)} entries in {parent.get('kind')}")
+        for a, e in zip(actual, expected, strict=True):
+            _same(source, a, e, parent)
+    elif type(actual) is not type(expected) or actual != expected:
+        raise _error(source, parent, f"snapshot choice expects {expected!r}, found {actual!r}")
+
+
+def _literal(source: bytes, node: Node, maximum: int) -> int:
+    text = node.get("value")
+    if (node.get("kind") != "nat" or node.get("suffix") != "" or not isinstance(text, str)
+            or not DECIMAL.fullmatch(text) or len(text) > 8 or int(text) > maximum):
+        raise _error(source, node, f"expected a natural literal up to {maximum}")
+    return int(text)
+
+
+def _shape(arity: int, domain: str, allowance: int, x: int, y: int) -> bytes:
+    params = ", ".join(["bool bit", *(f"bool bit{i}" for i in range(2, arity + 1))])
+    args = ", ".join(["pick.Choose()"] * arity)
+    return f"""module Snapshot;
+public effect Choice {{ bool Choose() resumes(0..2); }}
+public Nat Explore(Fn({params}) -> Nat callback @ {domain}({allowance}))
+{{
+    return handle (callback({args})) as pick
+    {{
+        Choose() with k => resume k(false) + resume k(true),
+        return answer => answer,
+    }};
+}}
+public Nat Trial() {{ return Explore(({params}) => {x} + {y}); }}
+""".encode("ascii")
+
+
+def project(compiled: parser.Build, source: bytes) -> tuple[Node, int, Node]:
+    source_text(source)
+    tree = cast("Node", parser.parse_source(compiled, source, surface=True)["ast"])
+    explore = _at(source, tree, "declarations", 1)
+    grade = _at(source, explore, "parameters", 0, "grade")
+    domain = _at(source, grade, "callee", "name").get("text")
+    if not isinstance(domain, str) or domain not in ("NatExact", "NatBound"):
+        raise _error(source, grade, "callback usage requires NatExact or NatBound")
+    allowance = _literal(source, _at(source, grade, "arguments", 0, "value"), 1024)
+    handler = _at(source, explore, "body", "statements", 0, "value")
+    args = _at(source, handler, "value").get("arguments")
+    if not isinstance(args, list) or not 1 <= len(args) <= 4:
+        raise _error(source, handler, "expected one through four choice arguments")
+    arity = len(args)
+    body = _at(source, tree, "declarations", 2, "body", "statements", 0, "value",
+               "arguments", 0, "value", "body")
+    x = _literal(source, _at(source, body, "left"), 255)
+    y = _literal(source, _at(source, body, "right"), 255)
+    canonical = _shape(arity, domain, allowance, x, y)
+    expected = parser.parse_source(compiled, canonical, surface=True)["ast"]
+    _same(source, tree, expected, tree)
+    calls = 2 ** arity
+    if calls > allowance or (domain == "NatExact" and calls != allowance):
+        raise _error(source, grade, f"{domain} allowance {allowance} cannot justify {calls} callback uses")
+    program: object = "call"
+    for _ in range(arity):
+        program = [program, program]
+    spec = {
+        "program": program, "snapshot": [x, y], "domain": domain, "allowance": allowance,
+        "scope": [0], "outside": [],
+        "capture": [{"kind": "handler", "resources": [["shared", 0]]}, {"kind": "closure", "resources": []}],
+        "capacity": arity + 1, "first": 0, "last": 2 * calls - 2, "work": 3 * (2 * calls - 1) + 2 * calls,
+    }
+    origins = {
+        "handler": handler["span"], "grade": grade["span"], "callback": body["span"],
+        "operations": [_at(source, arg, "value")["span"] for arg in args],
+        "resumptions": [_at(source, handler, "clauses", 0, "body", side)["span"] for side in ("left", "right")],
+    }
+    return spec, arity, origins
+
+
+def qualify(root: Path, compiled: parser.Build, source: bytes) -> dict[str, object]:
+    spec, arity, origins = project(compiled, source)
+    report = handler_choice.check(root, spec, sha256_bytes(source), arity=arity)
+    return report | {"arity": arity, "origins": origins, "parser": compiled.receipt["scope"]}
