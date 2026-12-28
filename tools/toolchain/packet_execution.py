@@ -18,7 +18,11 @@ _LAWS = (
     "PacketConsumer.derived", "PacketConsumer.instruction", "PacketConsumer.confinement", "PacketConsumer.handoff",
     "PacketPrivacy.instruction", "PacketPrivacy.replay", "PacketPrivacy.indistinguishable", "PacketPrivacy.handoff",
     "PacketScratch.loaded_bytes", "PacketScratch.stored_bytes", "PacketScratch.instruction",
-    "PacketScratch.all_transfers", "PacketScratch.coverage", "PacketInterruption.interrupt",
+    "PacketScratch.all_transfers", "PacketScratch.unchanged", "PacketScratch.coverage", "PacketInterruption.interrupt",
+    "PacketRevocation.erased", "PacketRevocation.revoke", "PacketRevocation.cannot_store",
+    "PacketRevocation.terminate", "PacketOwner.write_byte", "PacketOwner.deny", "PacketOwner.select_byte",
+    "PacketOwner.source", "PacketOwner.exact_write", "PacketOwner.restored", "PacketOwner.checked_reader",
+    "PacketOwner.release", "ExecutedPacket.gate_instruction",
 )
 
 
@@ -32,6 +36,7 @@ def reader() -> tuple[int, ...]:
 .text
 _start:
     lw x5, 0(c11)
+    addi x15, x5, 0
     beqz x5, done
     addi x6, x0, 1
     bne x5, x6, invalid
@@ -58,6 +63,23 @@ _start:
     j done
 invalid:
     j invalid
+done:
+"""
+    sections, _, _ = asm.Assembler(source).assemble()
+    return tuple(int(word) for word, in struct.iter_unpack("<I", sections[0].data))
+
+
+def owner() -> tuple[int, ...]:
+    """Reload the destination and select a byte after the [loan closes](../rocq/packet_owner.v#lifecycle)."""
+    source = """
+.text
+_start:
+    bnez x15, done
+    ld x5, 0(c12)
+    ld x6, 16(c12)
+    cincoffset c14, c10, x5
+    csetbounds c14, c14, x6
+    cincoffset c14, c14, x9
 done:
 """
     sections, _, _ = asm.Assembler(source).assemble()
@@ -92,12 +114,14 @@ def render(records: dict[str, list[str]]) -> tuple[bytes, list[str]]:
     lines = [
         "From Stdlib Require Import Lists.List NArith.NArith.",
         "Require Import packet_steps packet_execution packet_residue packet_view packet_scratch.",
-        "Require Import packet_interruption packet_consumer packet_privacy.",
+        "Require Import packet_interruption packet_consumer packet_privacy packet_owner.",
         "Require PacketAuthoredBinding.",
         "Require LinkedPacket ReviewedPacket CallerPacket.",
         "Import ListNotations PacketSteps PacketExecution PacketAuthoredBinding.PacketAuthoredBinding.",
         "Local Open Scope N_scope.",
         f"Definition reader : list N := {packet_flow._vector(reader())}.",
+        f"Definition owner : list N := {packet_flow._vector(owner())}.",
+        "Lemma gate_instruction : owner = PacketOwner.lock :: tl owner. Proof. reflexivity. Qed.",
     ]
     for case in cases:
         key = case.replace("-", "_")
@@ -137,15 +161,21 @@ def render(records: dict[str, list[str]]) -> tuple[bytes, list[str]]:
                 f"  transcript_{key} {args} {stores} {trace}.",
                 "Proof. apply PacketResidue.arbitrary_state.",
                 f"  destruct (proj2 execution_{key}) as [p [dst [pkt [_ [matching _]]]]]. now exists p. Qed.",
+                f"Lemma access_{key} : PacketOwner.check reader (tl owner) {image} {args} {stores} = true.",
+                "Proof. vm_compute. reflexivity. Qed.",
                 f"Theorem view_{key} : PacketView.consumer reader erased_run {image}",
                 f"  transcript_{key} {args} {stores} {trace}.",
-                f"Proof. apply (PacketView.consume _ _ _ _ _ _ _ _ execution_{key}); vm_compute; reflexivity. Qed.",
+                f"Proof. exact (PacketView.consume _ _ _ _ _ _ _ _ execution_{key}",
+                f"  (PacketOwner.checked_reader _ _ _ _ _ access_{key})). Qed.",
                 f"Theorem confined_{key} : PacketConsumer.protected reader erased_run {image}",
                 f"  transcript_{key} {args} {stores} {trace}.",
                 f"Proof. exact (PacketConsumer.handoff _ _ _ _ _ _ _ view_{key}). Qed.",
                 f"Theorem private_{key} : PacketPrivacy.privacy reader erased_run {image}",
                 f"  transcript_{key} {args} {stores} {trace}.",
                 f"Proof. exact (PacketPrivacy.handoff _ _ _ _ _ _ _ confined_{key}). Qed.",
+                f"Theorem reuse_{key} : PacketOwner.qualified reader (tl owner) erased_run {image}",
+                f"  transcript_{key} {args} {stores} {trace}.",
+                f"Proof. exact (PacketOwner.release _ _ _ _ _ _ _ _ _ execution_{key} access_{key}). Qed.",
                 f"Theorem scratch_{key} : PacketScratch.covers {image} transcript_{key} {args} {stores} {trace}.",
                 f"Proof. apply (PacketScratch.coverage _ _ _ _ _ _ _ execution_{key}); vm_compute; reflexivity. Qed.",
                 f"Theorem interrupted_{key} : PacketInterruption.joined erased_run {image}",
@@ -155,7 +185,7 @@ def render(records: dict[str, list[str]]) -> tuple[bytes, list[str]]:
                 f"  scratch_{key}). Qed.",
             ))
             refs.extend((f"ExecutedPacket.view_{key}", f"ExecutedPacket.confined_{key}", f"ExecutedPacket.private_{key}",
-                         f"ExecutedPacket.scratch_{key}",
+                         f"ExecutedPacket.reuse_{key}", f"ExecutedPacket.scratch_{key}",
                          f"ExecutedPacket.interrupted_{key}"))
         refs.extend((f"ExecutedPacket.execution_{key}", f"ExecutedPacket.independent_{key}"))
     return ("\n".join(lines) + "\n").encode(), refs
@@ -167,7 +197,8 @@ def units(
     generated, refs = render(records)
     sources = [(name, (root / "tools/rocq" / name).read_bytes())
                for name in ("packet_steps.v", "packet_execution.v", "packet_residue.v", "packet_view.v",
-                            "packet_scratch.v", "packet_interruption.v", "packet_consumer.v", "packet_privacy.v")]
+                            "packet_scratch.v", "packet_interruption.v", "packet_consumer.v", "packet_privacy.v",
+                            "packet_revocation.v", "packet_owner.v")]
     sources.append((GENERATED, generated))
     for name, data in sources:
         source = data.decode()

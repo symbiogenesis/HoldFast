@@ -32,7 +32,7 @@ def _transcripts() -> None:
         ensure(f"ExecutedPacket.execution_{key}" in refs and f"ExecutedPacket.independent_{key}" in refs
                and f"transcript_{key}".encode() in proof,
                f"missing packet retirement evidence for {name}")
-        for result in ("view", "confined", "private", "scratch", "interrupted"):
+        for result in ("view", "confined", "private", "reuse", "scratch", "interrupted"):
             ensure((f"ExecutedPacket.{result}_{key}" in refs) == (name != "truncated"),
                    f"wrong {result} case {name}")
     ensure(b"retired 0x80000058 0x128293 [Load 0x8000c000 1 0 0xff; Register 5 0 0xff]" in proof
@@ -106,6 +106,40 @@ def _reader() -> list[str]:
         "Proof. vm_compute. split; reflexivity. Qed.",
         "Example wider_discloses : peek 73 [] <> peek 73 outside.",
         "Proof. vm_compute. discriminate. Qed.",
+    ]
+
+
+def _reuse() -> list[str]:
+    code = packet_execution.owner()
+    unsafe = (dialect.encode("addi", [0, 0, 0], 0), *code[1:])
+    clear = tuple(dialect.encode("addi", [reg, 0, 0], 0) for reg in range(1, 32))
+    return [
+        "Require Import packet_owner packet_revocation.",
+        "Module O := PacketOwner. Module V := PacketRevocation.",
+        f"Definition owner := {packet_flow._vector(code)}.",
+        f"Definition unlocked := {packet_flow._vector(unsafe)}.",
+        "Example guard_word : owner = O.lock :: tl owner. Proof. reflexivity. Qed.",
+        f"Example encoded_store : O.store = {dialect.encode('sb', [9, 0, 14], 0)}. Proof. reflexivity. Qed.",
+        f"Example encoded_wipe : V.wipe = {packet_flow._vector(clear)}. Proof. reflexivity. Qed.",
+        "Definition desc := C.frame + 192.",
+        "Definition state := machine F.base (fun r => match r with",
+        " | 10 => C.Data C.frame C.frame (C.frame + 136) 6",
+        " | 12 => C.Data desc desc (desc + 40) 6",
+        " | 31 => C.Data (C.frame+68) (C.frame+68) (C.frame+72) 2 | _ => C.Unknown end)",
+        " (C.store_bytes 8 desc 64 (C.store_bytes 8 (desc+16) 8 published)) (fun _ => C.Unknown) [] false.",
+        "Definition fixture := path [] state [] state [] state [] state.",
+        "Definition update code live i := match run code (F.base+24) 8",
+        "  (O.restore fixture i (C.Scalar live)) with",
+        "  | Some (_,s) => option_map fst (execute (O.writer s 255) O.store) | None => None end.",
+        "Example resumed : update owner 0 7 = Some [Store (C.frame+71) 1 0 255] /\\",
+        "  update owner 0 8 = None /\\ update owner 1 0 = None /\\",
+        "  update unlocked 1 0 = Some [Store (C.frame+64) 1 0 255].",
+        "Proof. vm_compute. repeat split. Qed.",
+        "Definition stale code := match V.clear code state with",
+        f"  | Some (_,s) => option_map fst (execute (V.resume s) {dialect.encode('lbu', [7, 0, 31], 0)})",
+        "  | None => None end.",
+        "Example missed_copy : stale V.wipe = None /\\ stale (firstn 30 V.wipe) <> None.",
+        "Proof. vm_compute. split; [reflexivity|discriminate]. Qed.",
     ]
 
 
@@ -184,9 +218,10 @@ def _kernel() -> None:
         units.extend((name, (TOOLS / "rocq" / name).read_bytes()) for name in (
             "packet_caller_words.v", "packet_caller_projection.v", "packet_steps.v", "packet_execution.v",
             "packet_residue.v", "packet_view.v", "packet_scratch.v", "packet_consumer.v",
-            "packet_privacy.v",
+            "packet_privacy.v", "packet_revocation.v", "packet_owner.v",
         ))
         statements.extend(_reader())
+        statements.extend(_reuse())
         units.append(("ExecutionControls.v", ("\n".join(statements) + "\n").encode()))
         rocq_cache.materialize_units(path, units)
         check = b"""From Stdlib Require Import NArith.NArith.

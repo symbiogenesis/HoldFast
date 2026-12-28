@@ -185,6 +185,18 @@ Definition protected code execute i log a m es :=
       confined lo hi t /\ memory t = memory s /\ tags t = tags s /\
       Forall (fun row => Forall (visible lo hi) (effects row)) observations.
 
+Lemma starts s a d inp :
+  PacketView.reads s a d inp ->
+  let '(lo, hi) := extent a d inp in forall index, confined lo hi (isolated s index).
+Proof.
+  intro grant. destruct (extent a d inp) as [lo hi] eqn:bounds. intro index.
+  intro r. cbn [isolated bank].
+  destruct (r =? 14); [|destruct (r =? 9); [exact I|destruct (r =? 0); exact I]].
+  unfold extent in bounds. unfold PacketView.reads in grant.
+  destruct (classifier_exit inp) as [| | | |[|k]]; try (rewrite grant; exact I).
+  injection bounds as <- <-. rewrite (proj1 grant). cbn [limited]. auto using N.le_refl.
+Qed.
+
 Theorem handoff code execute i log a m es :
   PacketView.consumer code execute i log a m es ->
   protected code execute i log a m es.
@@ -196,10 +208,6 @@ Proof.
   destruct (extent a d inp) as [lo hi] eqn:bounds. split; [exact grant|].
   intros text index observations t run.
   apply (confinement lo hi _ _ _ _ run).
-  intro r. cbn [isolated bank].
-  destruct (r =? 14); [|destruct (r =? 9); [exact I|destruct (r =? 0); exact I]].
-  unfold extent in bounds. unfold PacketView.reads in grant.
-  destruct (classifier_exit inp) as [| | | |[|k]]; try (rewrite grant; exact I).
-  injection bounds as <- <-. rewrite (proj1 grant). cbn [limited]. auto using N.le_refl.
+  pose proof (starts _ _ _ _ grant) as initial. now rewrite bounds in initial.
 Qed.
 End PacketConsumer.
