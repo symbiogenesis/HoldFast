@@ -8,6 +8,7 @@ import io
 import json
 import tempfile
 from contextlib import redirect_stdout
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Final, cast
 
@@ -230,7 +231,9 @@ def _projected_packet_case() -> None:
         and report["frames"]["static_frame_bounds"]["PrepareSliceHeader"] ==
         {"frames": 1, "slots": 3, "cap_slots": 2, "int_slots": 1}
         and report["frames"]["projected_functions"] == report["functions"]
-        and "StageProjection.observations" in report["frames"]["theorems"]
+        and {"StageProjection.observations", "StageJSON.malformed", "StageExport.observations",
+             "StageAuthority.checked_execution", "StageAuthority.history_controls", "client_histories"}
+        <= set(report["frames"]["theorems"])
         and report["frames"]["static_frame_bounds"]["PrepareAndValidatePacket"] ==
         {"frames": 2, "slots": 13, "cap_slots": 6, "int_slots": 10}
         and report["ordered_accesses"]["cases"] == 9
@@ -243,6 +246,19 @@ def _projected_packet_case() -> None:
         ],
         f"incomplete packet replay: {report}",
     )
+    # Reconstruct the literal bytes in the theorem independently. Alter
+    # only the byte stream, keeping every projected instruction intact.
+    proof = native_packet_replay.frame_certificate(packet)
+    _, embedded = proof.unit.split(b'Definition client_json := String.concat "" [\n', 1)
+    chunks, _ = embedded.split(b"].\n", 1)
+    data = b"".join(line[1:-1].replace(b'""', b'"') for line in chunks.split(b";\n"))
+    ensure(data == canonical_bytes(packet), "kernel input diverged from the erased packet export")
+    marker = b'""loan_disciplined"":true'
+    ensure(marker in proof.unit, "missing loan discipline metadata")
+    broken = replace(proof, unit=proof.unit.replace(marker, b'""loan_disciplined"":0', 1))
+    with raises(RuntimeError, msg="accepted a malformed loan flag in the JSON bytes") as refusal:
+        native_packet_replay.verify_projection(ROOT, projection, broken)
+    ensure("projected_frames.v" in str(refusal.exception), f"wrong flag refusal: {refusal.exception}")
     # A redundant read is invisible to the classifier, returned view and final memory.
     read = b"(IRRead 2 1 (EConst 0))"
     ensure(projection.count(read) == 1, "ambiguous magic read")

@@ -14,7 +14,33 @@ _FROZEN = {
     "HoldFast.FirstSlice": "0de079aba9972f34dd2e382e21a028521be131c7cf7764b310d2ac854a4f722e",
 }
 _THEOREMS = ("StageFrames.upper", "StageFrames.attained", "StageFrames.sufficient",
-             "StageProjection.observations", "projected_frames")
+             "StageProjection.observations", "StageJSON.malformed", "StageExport.observations",
+             "StageAuthority.trace_authority", "StageAuthority.frame_trace", "StageAuthority.replay_history",
+             "StageAuthority.checked_execution", "StageAuthority.represented_execution", "StageAuthority.history_controls",
+             "client_histories", "projected_frames")
+
+# Full windows at a nonzero origin, including the bytes beyond the copied prefix.
+_PACKET_CASES = r"""
+Definition packet_trial expected :=
+  StageAuthority.sample NativePacket.calls emitted_PrepareAndValidatePacket
+    (repeat 170%N 9) [86; 2; expected; 1; 17; 34; 222; 173]%N 0 0.
+Theorem client_histories :
+  packet_trial 107 false =
+    Some ((0, 0%N), 22, map (@Some N) [86; 2; 107; 1; 17; 34; 0; 0; 170; 86; 2; 107; 1; 17; 34; 222; 173]%N) /\
+  packet_trial 106 false =
+    Some ((1, 4%N), 14, map (@Some N) [0; 0; 0; 0; 0; 0; 0; 0; 170; 86; 2; 106; 1; 17; 34; 222; 173]%N) /\
+  packet_trial 107 true = None.
+Proof. vm_compute. repeat split. Qed.
+"""
+_SERVICE_CASES = r"""
+Definition service_trial count :=
+  StageAuthority.sample service_calls service_CopyStagedPrefix [90; 91]%N [100; 21; 22; 23]%N 1 count.
+Theorem client_histories :
+  service_trial 2 false = Some ((0, 0%N), 4, map (@Some N) [21; 22; 100; 21; 22; 23]%N) /\
+  service_trial 3 false = Some ((2, 3%N), 5, map (@Some N) [21; 22; 100; 21; 22; 23]%N) /\
+  service_trial 2 true = None.
+Proof. vm_compute. repeat split. Qed.
+"""
 
 
 @dataclass(frozen=True)
@@ -59,31 +85,31 @@ def certificate(ir: dict[str, Any], entries: dict[str, str], env: str, module: s
         raise ValueError("Stage 0 capacity parameter has no projected function")
 
     # Keep each projection linked to the actual call destination and its frame.
-    checks = []
-    sources = {fn["name"]: native_stage0_projection.source(fn, ir["constants"]) for fn in ir["functions"]}
-    raw = "\n".join(f"Definition raw_{name} := {text}." for name, text in sources.items())
+    terms = {name: f"({entry} capacity)" if name == capacity_parameter else entry for name, entry in entries.items()}
+    raw, loaded = native_stage0_projection.module(ir, "client", terms, "capacity" if capacity_parameter else "0")
+    checks = [loaded]
     for index, name in enumerate(dispatch):
         names = "packet_names" if ir["module"] == "HoldFast.FirstSlice" else "service_names"
         checks.append(f'  nth_error {names} {index} = Some "{name}"')
         checks.append(f"  fst (fst ({env} {index})) = []")
         checks.append(f"  snd (fst ({env} {index})) = {entries[name]}")
         checks.append(f'  snd ({env} {index}) = result_register "{name}"')
-    for name, entry in entries.items():
-        term = f"({entry} capacity)" if name == capacity_parameter else entry
+    for name, term in terms.items():
         layout = "; ".join("SlotCap" if kind == "cap" else "SlotInt" for kind in slots[name])
         targets = "; ".join(map(str, sorted(dispatch.index(child) for child in calls[name])))
         peak = table[name]
-        capacity = "capacity" if name == capacity_parameter else "0"
-        checks.append(f"  interpret raw_{name} {capacity} = Some {term}")
         checks.append(f"  shape {term} [{layout}] [{targets}]")
+        checks.append(f"  StageAuthority.framed {term} = true")
         checks.append(f"  bounds {env} {term} {peak['frames']} {peak['slots']} {peak['cap_slots']} {peak['int_slots']}")
     binder = " forall capacity : nat," if capacity_parameter is not None else ""
     header = f"""(* SPDX-License-Identifier: Apache-2.0 *)
 From Stdlib Require Import Strings.String Lists.List NArith.NArith.
-Require Import native_stage0_ir native_stage0_frames native_stage0_projection {module}.
+Require Import native_stage0_ir native_stage0_frames native_stage0_projection native_stage0_export.
+Require Import native_stage0_authority {module}.
 Import ListNotations NativeStage0IR StageFrames StageProjection.
 Local Open Scope string_scope.
 Local Open Scope nat_scope.
+{_PACKET_CASES if ir["module"] == "HoldFast.FirstSlice" else _SERVICE_CASES}
 {raw}
 Theorem projected_frames :{binder}
 """
@@ -94,7 +120,11 @@ Theorem projected_frames :{binder}
 def attach(units: list[tuple[str, bytes]], frames: Certificate | None) -> tuple[list[str], list[str]]:
     if frames is None:
         return [], []
-    source = native_stage0_ir.NATIVE_STAGE0_IR_V.with_name("native_stage0_frames.v")
-    reader = source.with_name("native_stage0_projection.v")
-    units.extend([(source.name, source.read_bytes()), (reader.name, reader.read_bytes()), ("projected_frames.v", frames.unit)])
-    return ["native_stage0_frames", "native_stage0_projection", "projected_frames"], list(_THEOREMS)
+    existing = {name for name, _ in units}
+    imports = ["native_stage0_frames", "native_stage0_projection", "native_stage0_export", "native_stage0_authority"]
+    for module in ("packet_span_layout", "packet_entry_exclusion", "packet_entry_bridge", *imports):
+        path = native_stage0_ir.NATIVE_STAGE0_IR_V.with_name(f"{module}.v")
+        if path.name not in existing:
+            units.append((path.name, path.read_bytes()))
+    units.append(("projected_frames.v", frames.unit))
+    return [*imports, "projected_frames"], list(_THEOREMS)

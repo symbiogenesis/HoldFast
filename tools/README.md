@@ -1576,9 +1576,11 @@ Run `holdfast-parser check-native-ir --packet` to check the
 [packet validator](../docs/extensions/unified-source-contract.md#stage-0-packet-validator)
 against the source classifier and byte effects. The replay uses abstract
 tagged spans. The [schema 2 reader](../docs/extensions/unified-source-contract.md#stage-0-projection)
-reconstructs all five packet and twenty service functions in Rocq and
-checks the Python projections. JSON decoding and the transcription of
-syntax into Gallina remain trusted.
+decodes the canonical erased JSON bytes and checks the Python projections
+of all five packet and twenty service functions in Rocq. The host binds
+these bytes to the reviewed module digest. Both frame reports audit
+[access authority and history replay](../docs/extensions/unified-source-contract.md#stage-0-authority-and-byte-histories)
+through ordinary returns, errors and traps.
 Run `holdfast-parser check-native-ir --payload` to replay the
 [staged payload proofs](../docs/extensions/unified-source-contract.md#stage-0-staged-payloads).
 They check the two copy fragments at a common offset and count, including
