@@ -61,8 +61,10 @@ def _static_audit_and_carrier_digest() -> None:
            f"unexpected FIFO job dependencies: {tree_audit['fifo_jobs_importers']!r}")
     ensure(tree_audit["emitted_slots_importers"] == ["tools/rocq/native_slot_check.v"],
            f"unexpected slot dependencies: {tree_audit['emitted_slots_importers']!r}")
-    ensure(tree_audit["emitted_packet_importers"] == ["tools/rocq/native_packet.v"],
-           f"unexpected packet dependencies: {tree_audit['emitted_packet_importers']!r}")
+    ensure(tree_audit["emitted_packet_importers"] == [
+        "tools/rocq/native_packet.v",
+        "tools/rocq/native_stage0_packet_helpers.v",
+    ], f"unexpected packet dependencies: {tree_audit['emitted_packet_importers']!r}")
     ensure(tree_audit["emitted_payload_importers"] == ["tools/rocq/native_payload.v"],
            f"unexpected payload dependencies: {tree_audit['emitted_payload_importers']!r}")
     ensure(tree_audit["emitted_service_importers"] == [
