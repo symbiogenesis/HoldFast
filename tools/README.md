@@ -809,6 +809,49 @@ checks the erased validator's postcondition in the stack memory at return
 on nine images. The [truncated descriptor](rocq/packet_execution.v#no_metadata)
 returns status 1 without a guard or validator memory access.
 
+For each linked image, the [guard proof](rocq/packet_guard_execution.v#guard)
+also starts directly at the guard with arbitrary valid data capabilities,
+untagged scalars, sentries or sealed links in the four argument registers
+and arbitrary scratch values, memory and tags.
+It assumes register zero and the caller's return link and continuation.
+Rocq checks every guard fetch, branch destination and scratch read against
+the [argument checks](rocq/packet_guard_words.v#guard_decision). Within
+70 instructions it reaches the raw validator with the original arguments
+or returns status 1 to the caller. Neither path accesses memory.
+The [short-circuit proof](rocq/packet_guard_execution.v#program_legal)
+shows that the guard never needs the hidden fields of a scalar or a
+sealed argument. On success [all four arguments](rocq/packet_guard_execution.v#raw_inputs)
+are data capabilities. Uninitialized arguments and unsealed code arguments
+fall outside this partial model.
+The guard checks capabilities alone. The caller must still initialize
+the descriptors and supply their contents.
+
+The [sentry proof](rocq/packet_sentry.v#enter) starts four instructions
+earlier. The linked code constructs the sentry in register 14 and supplies
+the return link in register 1, regardless of their previous contents.
+For every [prefix through the first outgoing PC](rocq/packet_sentry.v#progress)
+the memory and tags are unchanged. Each prefix can finish at the same
+exit within 74 instructions in total. The return stack and PC agree with
+the [control-flow projection](rocq/packet_image_flow.v#dispatch).
+Given both successful descriptor decodes from the caller's memory, the
+[entry theorem](rocq/packet_sentry.v#before_metadata) establishes field
+readability, backing bounds and result writability at the raw validator.
+The [controls](tests/test_holdfast_packet_execution.py#_guard) distinguish
+a truncated capability from a valid capability over missing metadata.
+Only the former causes a guard refusal. The caller must enter at the
+first sentry word.
+
+Under the [switcher assumptions](#linked-packet-caller), the
+[resumption proof](rocq/packet_sentry_switch.v#all_cuts) allows any
+finite number of permitted callbacks at any instruction boundary from
+sentry creation through the guard's exit. The same decision, return
+stack, sentry and link survive each resumption. The 74 instructions
+exclude callback and switcher work. [Descriptor decoding](rocq/packet_sentry_switch.v#restored_metadata)
+survives when both 40-byte descriptors lie within the active stack,
+above the save window. Moving a descriptor eight bytes into that
+window [breaks its decoding](tests/test_holdfast_packet_registers.py#_blocks)
+when the switcher clears the saved registers.
+
 For these ten images, [every prefix](rocq/packet_residue.v#progress) of a
 modeled run can finish along the same trace. There is no unbounded run.
 With zero and the data root fixed, [arbitrary prior contents](rocq/packet_residue.v#arbitrary_state)

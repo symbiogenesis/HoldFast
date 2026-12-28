@@ -65,6 +65,8 @@ Proof.
     destruct (_ && _) eqn:fits; [|easy]. rewrite andb_true_iff, N.leb_le in fits.
     apply restrict; [lia|lia|assumption].
   - destruct (_ =? _); [easy|]. destruct (_ =? _); easy.
+  - destruct (_ || _); easy.
+  - destruct (_ || _); easy.
 Qed.
 
 Section One.

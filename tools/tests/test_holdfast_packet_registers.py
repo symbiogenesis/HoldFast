@@ -13,6 +13,7 @@ def _blocks() -> bytes:
         "From Stdlib Require Import Lists.List NArith.NArith.",
         "Require Import packet_steps packet_registers packet_scrub packet_interruption.",
         "Require Import packet_caller_switch packet_caller_projection.",
+        "Require Import packet_sentry_switch.",
         "Import ListNotations PacketSteps PacketRegisters.",
         "Local Open Scope N_scope.",
     ]
@@ -45,6 +46,19 @@ def _blocks() -> bytes:
         "  negb (PacketCallerSwitch.reserved_slots args (PacketCallerProjection.registers args)).",
         "Example window_limit : rejects (C.stack + 256) = false /\\ rejects (C.stack + 255) = true.",
         "Proof. vm_compute. split; reflexivity. Qed.",
+        "Definition tested_slot base := let code := PacketScrub.code in",
+        "  let stores := B.fixture_stores base 128 3 in",
+        "  let source := machine F.base (bank prior) stores (tags prior) [] false in",
+        "  match run code (F.base + F.extent code) 32 (armed source) with",
+        "  | Some (_, t) => Some (PacketSentrySwitch.in_stack base, B.decode_descriptor stores base false,",
+        "                        B.decode_descriptor (memory t) base false)",
+        "  | None => None end.",
+        "Example descriptor_location :",
+        "  tested_slot (C.stack+256) = Some (true, Some B.control_short_pkt, Some B.control_short_pkt) /\\",
+        "  tested_slot (C.stack+248) = Some (false, Some B.control_short_pkt, None) /\\",
+        "  PacketSentrySwitch.in_stack (C.top-40) = true /\\",
+        "  PacketSentrySwitch.in_stack (C.top-39) = false.",
+        "Proof. vm_compute. repeat split. Qed.",
         "Definition paused := machine F.base (fun _ => C.Scalar 0) []",
         "  (fun r => if r =? slot_index 30 then window else C.Unknown) [] false.",
         "Definition hidden x := let open_cap := C.E.mkCapArg 1 0 x x 1 2 in",
@@ -72,6 +86,7 @@ def _kernel() -> None:
         "packet_caller_words.v", "packet_caller_projection.v", "packet_caller_switch.v",
         "packet_steps.v", "packet_execution.v", "packet_residue.v", "packet_scratch.v",
         "packet_registers.v", "packet_scrub.v", "packet_interruption.v",
+        "packet_guard_execution.v", "packet_sentry.v", "packet_sentry_switch.v",
     ))
     units.append(("RegisterControls.v", _blocks()))
     with tempfile.TemporaryDirectory(prefix="packet-registers-") as work:

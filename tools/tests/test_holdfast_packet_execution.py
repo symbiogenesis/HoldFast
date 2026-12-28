@@ -29,7 +29,10 @@ def _transcripts() -> None:
         ensure(units[-1] == (packet_execution.GENERATED, proof), "retained execution proof changed")
     for name in records:
         key = name.replace("-", "_")
-        ensure(f"ExecutedPacket.execution_{key}" in refs and f"ExecutedPacket.independent_{key}" in refs
+        ensure(f"ExecutedPacket.guard_{key}" in refs and f"ExecutedPacket.sentry_{key}" in refs
+               and f"ExecutedPacket.metadata_{key}" in refs and f"ExecutedPacket.callbacks_{key}" in refs
+               and f"ExecutedPacket.resumed_metadata_{key}" in refs
+               and f"ExecutedPacket.execution_{key}" in refs and f"ExecutedPacket.independent_{key}" in refs
                and f"transcript_{key}".encode() in proof,
                f"missing packet retirement evidence for {name}")
         for result in ("view", "confined", "private", "reuse", "readers", "dispatch", "lifetime", "scratch",
@@ -218,6 +221,61 @@ def _sessions() -> list[str]:
     return statements
 
 
+def _guard() -> list[str]:
+    # Different argument addresses and tag store from the [compiled caller](../toolchain/packet_protected.py).
+    # The last argument reaches the comparison with each earlier extent already checked.
+    return [
+        "Require Import packet_guard_execution packet_sentry packet_sentry_switch.",
+        *packet_execution._sentry("fixture", "good"),
+        "Definition alien pkt := machine (guard good) (fun q => match q with",
+        "  | 0 => C.Scalar 0 | 1 => C.Link (resume good)",
+        "  | 10 => C.Data 16 16 152 6 | 11 => C.Data 152 152 208 6",
+        "  | 12 => C.Data 208 208 248 6 | 13 => pkt | _ => C.Sentry 77 end)",
+        "  [] (fun _ => C.Link 42) [resume good; 256] false.",
+        "Definition admitted := C.Data 248 248 288 2.",
+        "Example supplied : PacketGuardExecution.starts good (alien admitted) (C.E.valid_entry_args 16) [256].",
+        "Proof. repeat split; destruct a; reflexivity. Qed.",
+        "Definition arrives pkt stop := match run (linked good) stop 70 (alien pkt) with",
+        "  | Some (rows, t) => Some (length rows, transfers rows, bank t 10, returns t, tags t 0)",
+        "  | None => None end.",
+        "Definition refused_at pkt n := arrives pkt (resume good) =",
+        "  Some (n, [], C.Scalar 1, [256], C.Link 42).",
+        "Example authorized : arrives admitted (raw good) =",
+        "  Some (68%nat, [], C.Data 16 16 152 6, [resume good; 256], C.Link 42).",
+        "Proof. vm_compute. reflexivity. Qed.",
+        "Example guard_neighbors :",
+        "  refused_at (C.Scalar (packed admitted)) 54%nat /\\",
+        "  refused_at (C.Sentry 248) 56%nat /\\",
+        "  refused_at (C.Link 248) 56%nat /\\",
+        "  refused_at (C.Data 248 249 288 2) 59%nat /\\",
+        "  refused_at (C.Data 249 249 289 2) 61%nat /\\",
+        "  refused_at (C.Data 248 248 280 2) 64%nat /\\",
+        "  refused_at (C.Data 248 248 288 6) 67%nat /\\",
+        "  refused_at (C.Data 240 240 280 2) 68%nat.",
+        "Proof. vm_compute. repeat split. Qed.",
+        "Definition displaced := layout (before good) (after good) (component good) (raw good + 2^20).",
+        "Example too_far : PacketGuardExecution.check displaced = false. Proof. vm_compute. reflexivity. Qed.",
+        "Definition wrap := layout (before good) (after good ++ repeat 0x13 512)",
+        "  (component good) (raw good + 2048).",
+        "Example offset_wrap : PacketGuardExecution.check wrap = true /\\ PacketSentry.check wrap = false.",
+        "Proof. vm_compute. split; reflexivity. Qed.",
+        "Definition calling pkt stores := machine (site good) (replace (bank (alien pkt)) 1 (C.Link 256))",
+        "  stores (tags (alien pkt)) [256] false.",
+        "Definition reached pkt stop stores := match run (linked good) stop 74 (calling pkt stores) with",
+        "  | Some (rows, t) => Some (length rows, transfers rows, bank t 1, bank t 14, returns t,",
+        "      B.decode_descriptor (memory t) 248 false)",
+        "  | None => None end.",
+        "Example entry_fields :",
+        "  reached admitted (raw good) B.short_stores = Some (72%nat, [], C.Link (resume good),",
+        "    C.Sentry (guard good), [resume good; 256], Some B.control_short_pkt) /\\",
+        "  reached admitted (raw good) ((283, None) :: B.short_stores) = Some (72%nat, [],",
+        "    C.Link (resume good), C.Sentry (guard good), [resume good; 256], None) /\\",
+        "  reached (C.Data 248 248 280 2) (resume good) [] = Some (68%nat, [], C.Link (resume good),",
+        "    C.Sentry (guard good), [256], None).",
+        "Proof. vm_compute. repeat split. Qed.",
+    ]
+
+
 def _kernel() -> None:
     # The [caller](../toolchain/packet_protected.py#assembly) checks only
     # status and error. The independent oracle below also checks overwritten
@@ -294,8 +352,11 @@ def _kernel() -> None:
             "packet_caller_words.v", "packet_caller_projection.v", "packet_steps.v", "packet_execution.v",
             "packet_residue.v", "packet_view.v", "packet_scratch.v", "packet_consumer.v",
             "packet_privacy.v", "packet_revocation.v", "packet_owner.v", "packet_readers.v", "packet_dispatch.v",
-            "packet_session.v",
+            "packet_session.v", "packet_guard_execution.v", "packet_sentry.v",
+            "packet_caller_switch.v", "packet_registers.v", "packet_scrub.v", "packet_interruption.v",
+            "packet_sentry_switch.v",
         ))
+        statements.extend(_guard())
         statements.extend(_reader())
         statements.extend(_reuse())
         statements.extend(_dispatch())
