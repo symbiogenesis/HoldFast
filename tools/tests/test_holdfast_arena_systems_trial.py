@@ -112,6 +112,24 @@ def _c11_oracle_and_fault_controls_case() -> None:
 
     rocq = cast("dict[str, object]", report["rocq"])
     ensure(rocq["verified"] is True and rocq["axioms"] == [], f"unexpected Rocq report: {rocq!r}")
+    ensure(rocq["publication_theorems"] == [
+        "issued", "completion_exact", "confirmed_retirement", "stable_until_completion", "blocked",
+        "reissue", "staged_bytes", "joint_reuse", "cancelled_transfer",
+    ], "incomplete publication proof audit")
+    ensure(rocq["inputs_sha256"] == {
+        name: sha256_bytes((TOOLS / "rocq" / name).read_bytes())
+        for name in ("arena_systems_trial.v", "mutation_cell_laws.v", "publication_dma.v")
+    }, "inconsistent arena, publication or device proof source")
+    dma = cast("dict[str, object]", report["publication_dma"])
+    controls = cast("list[dict[str, object]]", dma["fault_controls"])
+    ensure([(c["name"], c["exit_code"]) for c in controls] == [
+        ("ignore_generation", 41), ("ignore_event", 42), ("ignore_view", 43),
+        ("skip_confirmation", 44), ("copy_tail", 45),
+    ], f"wrong device control: {controls!r}")
+    ensure(set(cast("dict[str, object]", dma["optimizations"])) == {"-O0", "-O2"} and
+           dma["freestanding_c11_checked"] is True, "missing device replay")
+    if ccomp is not None:
+        ensure(cast("dict[str, object]", dma["compcert_sail"])["exit_code"] == 0, "device compilation failed")
 
     workload = cast("dict[str, object]", report["workload"])
     ensure(workload["first_alloc_offset"] == 0, f"unexpected first_alloc_offset: {workload!r}")

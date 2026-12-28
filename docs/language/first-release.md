@@ -886,11 +886,30 @@ unrepresentable value leaves the original pool in force. Every layout
 supplies its round-trip law. Run `python tools/run.py holdfast-parser check-pool --replay-rocq`
 to audit these laws and the graph examples.
 
-The caller supplies trustworthy, unique pool identities, current slot and
-loan metadata, and one fixed layout for each pool. Access to a link alone
-cannot establish these premises. The [source and native checks](../../tools/tests/test_holdfast_bounded_pool.py)
-exercise the slot operations. Allocator correspondence, protected metadata
-and concrete storage admission belong to [pool qualification](../../PLAN.md#q25bx).
+`Borrow` adds one reader unless the byte counter has reached 255. `Close`
+requires the same live generation and a positive count. Each caller owns
+one close per successful borrow. A surviving reference sets `Pinned`.
+The [allocator proof](../../tools/toolchain/PoolBinding.v) relates the
+elaborated operations to the first free slot, its four encoded bytes,
+current readers and registered references. It checks redirection, traversal
+and the release and reclamation steps of `Recycle`.
+
+`Reset` takes both slots of one exclusively owned arena, in index order.
+It refuses a pending reader or pin on either slot. Success consumes the
+next pool identity, resets both generations to zero and marks both slots
+free. The old payload bytes may remain in storage. At pool identity 255
+reset refuses. The [lifetime proof](../../tools/rocq/pool_lifetime.v#no_resurrection)
+keeps expired links invalid through any finite sequence of allocator steps
+and replacements, even if the same index and generation recur.
+
+The [C11 checks](../../tools/tests/fixtures/pool_links.c) exercise all
+256 identities. The two slots occupy 40 bytes on the tested host. Eight
+hold node data and links and 32 hold metadata and padding. This compact
+arena uses a single pin bit per slot and no checkpoint table.
+The caller must protect the metadata, keep links within one identity
+sequence, and never restore an earlier copy of that sequence. Device
+quiescence, target layout and release-client admission remain part of
+[pool qualification](../../PLAN.md#q25bx).
 
 ### Scoped cleanup and receiver calls
 

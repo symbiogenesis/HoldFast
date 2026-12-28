@@ -11,11 +11,21 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Literal
 
-from toolchain import rocq_cache, solver_ledger
+from toolchain import elaborate, elaborate_types, gallina_module_name, parser, rocq_cache, solver_ledger
 
 TOOLS_DIR = Path(__file__).resolve().parents[1]
 BOUNDED_POOL_V = TOOLS_DIR / "rocq" / "bounded_pool.v"
 LINKS_V = TOOLS_DIR / "rocq" / "pool_links.v"
+LIFETIME_V = TOOLS_DIR / "rocq" / "pool_lifetime.v"
+LIFETIME_THEOREMS = (
+    "reset_exact", "expiry_persists", "no_resurrection", "replacement_expires",
+    "restore_expires", "reset_controls",
+)
+BINDING_THEOREMS = (
+    "identity_test", "borrow_guard", "close_guard", "borrow_step", "close_step",
+    "recycle_guard", "recycle_step", "allocation_step", "follow_step", "reset_guard", "reset_step",
+    "redirect_step", "stale_close",
+)
 LINK_THEOREMS = (
     "published_initialization", "resolved_origin", "replacement_requires_quiescence",
     "replacement_readback", "graph_reuse", "guarded_publication",
@@ -24,15 +34,31 @@ LINK_THEOREMS = (
 
 def verify_links() -> tuple[str, ...]:
     """Audit typed weak links against the same [pool](../rocq/bounded_pool.v) as trace replay."""
-    units = [(path.name, path.read_bytes()) for path in (BOUNDED_POOL_V, LINKS_V)]
+    units = [(path.name, path.read_bytes()) for path in (BOUNDED_POOL_V, LINKS_V, LIFETIME_V)]
+    source = (TOOLS_DIR.parent / "examples/pool_links.hf").read_bytes()
+    with parser.cached_build(TOOLS_DIR.parent) as compiled:
+        checked = elaborate.elaborate(source, parser.parse_source(compiled, source, surface=True))
+    words = ("Require Import PoolSource.\nImport HoldFast_Examples_PoolLinks.\n"
+             + elaborate_types._EXTENT_PRELUDE + elaborate_types._WORD_REPLAY_PRELUDE
+             + Path(__file__).with_name("GradedByte.v").read_text(encoding="utf-8"))
+    units.extend([
+        ("PoolSource.v", checked.gallina.encode()),
+        ("PoolWords.v", words.encode()),
+        ("PoolBinding.v", Path(__file__).with_name("PoolBinding.v").read_bytes()),
+    ])
     for name, source in units:
         text = source.decode("utf-8")
         solver_ledger.check_kernel_profile(text)
         if solver_ledger.ledger(text):
             raise ValueError(f"{name} must declare zero axioms")
     refs = tuple(f"PoolLinks.{name}" for name in LINK_THEOREMS)
+    refs += tuple(f"PoolLifetime.{name}" for name in LIFETIME_THEOREMS)
+    refs += tuple(f"PoolBinding.{name}" for name in BINDING_THEOREMS)
+    module = gallina_module_name("Examples.PoolLinks")
+    refs += tuple(f"{module}.{name}" for name in solver_ledger.math_exports(checked.gallina))
     axioms, _, _ = rocq_cache.verify_gallina_units(
-        units, audit_imports=("pool_links",), theorem_refs=refs, module_name="PoolLinks",
+        units, audit_imports=("pool_links", "pool_lifetime", "PoolSource", "PoolBinding"),
+        theorem_refs=refs, module_name="PoolLinks",
         audit_filename="AuditPoolLinks.v", prefix="holdfast-pool-links-",
     )
     if axioms:
