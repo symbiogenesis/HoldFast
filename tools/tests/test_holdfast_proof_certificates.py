@@ -130,6 +130,12 @@ public lemma NestedCongruence(Nat a, Nat b, Nat c, Nat d)
         assert StepF(StepF(a)) == StepF(d);
     }
 
+public lemma Separate<T>(Fn(Nat) -> Nat observe, Nat i, Nat j, T fresh, T prior)
+    requires observe(i) == 2
+    requires 3 == observe(j)
+    ensures (if (i == j) fresh else prior) == prior
+    proof {}
+
 public Nat ScopedBranch(Nat a, Nat b, Nat x, Nat y)
 {
     if (a == b && x == y) {
@@ -146,11 +152,11 @@ public Nat ScopedBranch(Nat a, Nat b, Nat x, Nat y)
     checked_exports = [
         name
         for name in solver_ledger.math_exports(gallina)
-        if "_assert_" in name or name.endswith(("_LongChainAndMultiArg", "_NestedCongruence"))
+        if "_assert_" in name or name.endswith(("_LongChainAndMultiArg", "_NestedCongruence", "_Separate"))
     ]
-    ensure(len(checked_exports) == 3, f"expected 3 EGraph exports, got {checked_exports}")
+    ensure(len(checked_exports) == 4, f"expected 4 EGraph exports, got {checked_exports}")
     consumers = "\n".join(f"Print Assumptions {mod}.{name}." for name in checked_exports) + "\n"
-    _replay_gallina("EGraphReplay", gallina, consumers, 3, batch=batch)
+    _replay_gallina("EGraphReplay", gallina, consumers, 4, batch=batch)
 
     # Negative control: equality in `if` branch must not leak into `else` branch.
     leaked = source.replace(b"return 0;", b"assert Combine(a, x) == Combine(b, y);\n        return 0;")
@@ -158,6 +164,14 @@ public Nat ScopedBranch(Nat a, Nat b, Nat x, Nat y)
         with raises(HoldFastError, msg="branch equality leaked into else branch") as raised:
             elaborate.elaborate(leaked, parser.parse_source(compiled, leaked, surface=True))
         ensure(raised.exception.kind == "type", f"unexpected error kind: {raised.exception}")
+        for bad in (
+            source.replace(b"3 == observe(j)", b"2 == observe(j)"),
+            source.replace(b"3 == observe(j)", b"3 == observe(j + 1)"),
+            source.replace(b"fresh else prior", b"prior else fresh"),
+        ):
+            with raises(HoldFastError, msg="unjustified literal conflict") as refusal:
+                elaborate.elaborate(bad, parser.parse_source(compiled, bad, surface=True))
+            ensure(refusal.exception.kind == "type", str(refusal.exception))
 
 
 def _weighted_nat_difference_logic(*, batch: rocq_cache.BatchChecker | None = None) -> None:

@@ -3610,7 +3610,7 @@ class PropositionalPrechecker:
             return _apps(_constant("holdfast_bool_contra"), goal, ct, pt, pf)
 
         # Check Equalizer-coupled equality/disequality contradiction.
-        if can_contra and eq_facts and neg:
+        if can_contra and eq_facts:
             diseqs = [
                 (t, neg_p)
                 for t, neg_p in neg.items()
@@ -3619,15 +3619,28 @@ class PropositionalPrechecker:
                 and len(sp[1]) == 2
                 and (sp[0].value in {"eq_nat", "eq_bool", "<==>"} or sp[0].value.startswith("int_eq_"))
             ]
-            if diseqs:
+            literals = dict.fromkeys(term for ty, u, v, _ in eq_facts if ty == _NAT for term in (u, v) if term.kind == "nat")
+            if diseqs or len(literals) > 1:
                 egraph = VersionedEGraph(self.elab)
                 for eq_ty, u, v, p in eq_facts:
                     egraph.assert_equality(eq_ty, u, v, p)
+                # A guard equating two arguments can force different observations
+                # to coincide. Reconstruct the equality before eliminating it.
+                representatives: dict[int, _Term] = {}
+                for term in literals:
+                    node = egraph.term_to_id.get(term)
+                    if node is None:
+                        continue
+                    other = representatives.setdefault(egraph.find(node), term)
+                    if term != other and (eq_p := egraph.explain(_NAT, term, other)) is not None:
+                        return _apps(_constant("holdfast_nat_eq_contra"), goal, term, other, eq_p,
+                                     _apps(_constant("Refl"), _BOOL, false_t))
                 for t, _ in diseqs:
                     _, args = self.elab.spine(t)
                     egraph.intern(args[0])
                     egraph.intern(args[1])
-                egraph.saturate_equalizer()
+                if diseqs:
+                    egraph.saturate_equalizer()
                 polynomial_prover = NatPolynomialEqualityProver(self.elab)
                 for t, neg_p in diseqs:
                     dh, da = self.elab.spine(t)
