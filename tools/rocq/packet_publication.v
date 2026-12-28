@@ -157,11 +157,37 @@ Lemma read_values args inp pending stores events :
   Valid args inp pending stores events -> consistent stores events.
 Proof. intro valid. induction valid; cbn [consistent]; auto. Qed.
 
-Definition partition args mixed validator context := forall q,
+Definition partition_by (owns : N -> bool) mixed validator context := forall q,
   B.last_write mixed q =
-    if private args q then B.last_write validator q else B.last_write context q.
+    if owns q then B.last_write validator q else B.last_write context q.
+
+Definition partition args := partition_by (private args).
 
 Definition foreign_event args e := private args (address e) = false.
+
+Theorem interleaving_by owns v c both :
+  Shuffle v c both ->
+  Forall (fun e => owns (address e) = true) v -> Forall (fun e => owns (address e) = false) c ->
+  forall m x y, partition_by owns m x y ->
+    (consistent m both <-> consistent x v /\ consistent y c) /\
+    partition_by owns (effects m both) (effects x v) (effects y c).
+Proof.
+  intros shuffle. induction shuffle as [|e v c both sh ih|e v c both sh ih];
+    intros local outside m x y split_mem.
+  - cbn [consistent effects]. tauto.
+  - inversion local as [|? ? here tail]; subst. specialize (ih tail outside).
+    destruct e as [a b|a b]; change (owns a = true) in here; cbn [consistent effects].
+    + destruct (ih m x y split_mem) as [values end_state].
+      rewrite split_mem, here, values. tauto.
+    + apply ih. intros q. cbn [B.last_write]. rewrite split_mem.
+      destruct (N.eqb_spec a q); [subst; now rewrite here |reflexivity].
+  - inversion outside as [|? ? here tail]; subst. specialize (ih local tail).
+    destruct e as [a b|a b]; change (owns a = false) in here; cbn [consistent effects].
+    + destruct (ih m x y split_mem) as [values end_state].
+      rewrite split_mem, here, values. tauto.
+    + apply ih. intros q. cbn [B.last_write]. rewrite split_mem.
+      destruct (N.eqb_spec a q); [subst; now rewrite here |reflexivity].
+Qed.
 
 Theorem interleaving args v c both :
   Shuffle v c both ->
@@ -169,23 +195,7 @@ Theorem interleaving args v c both :
   forall m x y, partition args m x y ->
     (consistent m both <-> consistent x v /\ consistent y c) /\
     partition args (effects m both) (effects x v) (effects y c).
-Proof.
-  intros shuffle. induction shuffle as [|e v c both sh ih|e v c both sh ih];
-    intros local outside m x y split_mem.
-  - cbn [consistent effects]. tauto.
-  - inversion local as [|? ? here tail]; subst. specialize (ih tail outside).
-    destruct e as [a b|a b]; change (private args a = true) in here; cbn [consistent effects].
-    + destruct (ih m x y split_mem) as [values end_state].
-      rewrite split_mem, here, values. tauto.
-    + apply ih. intros q. cbn [B.last_write]. rewrite split_mem.
-      destruct (N.eqb_spec a q); [subst; now rewrite here |reflexivity].
-  - inversion outside as [|? ? here tail]; subst. specialize (ih local tail).
-    destruct e as [a b|a b]; change (private args a = false) in here; cbn [consistent effects].
-    + destruct (ih m x y split_mem) as [values end_state].
-      rewrite split_mem, here, values. tauto.
-    + apply ih. intros q. cbn [B.last_write]. rewrite split_mem.
-      destruct (N.eqb_spec a q); [subst; now rewrite here |reflexivity].
-Qed.
+Proof. exact (interleaving_by (private args) v c both). Qed.
 
 Section Observations.
 Context (args : G.EntryArgs) (x y : B.Stores)
@@ -341,14 +351,16 @@ Proof.
         vm_compute in separated_root; intuition discriminate.
 Qed.
 
-Definition agree_outside args x y := forall q, private args q = false ->
+Definition agree_beyond (owns : N -> bool) x y := forall q, owns q = false ->
   B.last_write x q = B.last_write y q.
 
-Lemma context_frame args context :
-  Forall (foreign_event args) context ->
-  forall x y, agree_outside args x y ->
+Definition agree_outside args := agree_beyond (private args).
+
+Lemma context_frame_by (owns : N -> bool) context :
+  Forall (fun e => owns (address e) = false) context ->
+  forall x y, agree_beyond owns x y ->
     (consistent x context <-> consistent y context) /\
-    agree_outside args (effects x context) (effects y context).
+    agree_beyond owns (effects x context) (effects y context).
 Proof.
   intros outside. induction outside as [|[a v|a v] rest here tail ih];
     intros x y same; cbn [consistent effects].
@@ -356,6 +368,13 @@ Proof.
   - destruct (ih x y same) as [reads final]. rewrite (same a here), reads. tauto.
   - apply ih. intros q apart. cbn [B.last_write]. now rewrite same by exact apart.
 Qed.
+
+Lemma context_frame args context :
+  Forall (foreign_event args) context ->
+  forall x y, agree_outside args x y ->
+    (consistent x context <-> consistent y context) /\
+    agree_outside args (effects x context) (effects y context).
+Proof. exact (context_frame_by (private args) context). Qed.
 
 (* The two calls can have different inputs, paths and numbers of internal
    events. The observation here is the context's own byte accesses before

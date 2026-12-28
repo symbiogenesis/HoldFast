@@ -7,12 +7,14 @@ from pathlib import Path
 from toolchain import packet_entry, packet_history, packet_source_core, solver_ledger
 
 GENERATED = "CallerPacket.v"
-_UNITS = ("packet_caller_words.v", "packet_caller_projection.v")
+_UNITS = ("packet_caller_words.v", "packet_caller_projection.v", "packet_caller_switch.v")
 _LAWS = (
     "PacketCallerWords.drive_reaches_site", "PacketCallerWords.caller_dispatch",
     "PacketCallerWords.caller_enters", "PacketCallerWords.caller_refused",
     "PacketCallerProjection.before_first_read", "PacketCallerProjection.join_history",
     "PacketCallerProjection.truncation", "PacketCallerProjection.retained_alias",
+    "PacketCallerSwitch.suspend", "PacketCallerSwitch.return_from_switch", "PacketCallerSwitch.controls",
+    "PacketCallerSwitch.resume_external", "PacketCallerSwitch.external_read",
 )
 
 
@@ -38,27 +40,33 @@ def render(
         raise ValueError("linked caller proof needs every protected history")
     lines = [
         "From Stdlib Require Import Lists.List NArith.NArith.",
-        "Require Import packet_caller_projection PacketAuthoredBinding.",
+        "Require Import packet_history packet_publication packet_reentry packet_caller_projection packet_caller_switch.",
+        "Require Import PacketAuthoredBinding.",
         "Require LinkedPacket ReviewedPacket.",
         "Import ListNotations PacketCallerProjection PacketAuthoredBinding.PacketAuthoredBinding.",
         "Local Open Scope N_scope.",
     ]
     refs = list(_LAWS)
 
-    def bind_registers(case: str, args: str) -> None:
+    def bind_registers(case: str, args: str, stores: str) -> None:
         name = case.replace("-", "_")
+        words = _words(cases[case])
         lines.extend((
-            f"Theorem roots_{name} : census LinkedPacket.image_{name} {args} {_words(cases[case])}.",
+            f"Theorem roots_{name} : census LinkedPacket.image_{name} {args} {words}.",
             "Proof. apply retained_alias; vm_compute; reflexivity. Qed.",
+            f"Theorem switch_{name} : PacketCallerSwitch.policy LinkedPacket.image_{name} {args} {stores} {words}.",
+            "Proof.",
+            f"  eapply PacketCallerSwitch.suspend; [exact roots_{name} |exact (proj1 (proj2 supplied_{name})) | |];",
+            "    vm_compute; reflexivity.",
+            "Qed.",
         ))
-        refs.append(f"CallerPacket.roots_{name}")
+        refs.extend((f"CallerPacket.roots_{name}", f"CallerPacket.switch_{name}"))
 
     for case in names:
         name = case.replace("-", "_")
         image = f"LinkedPacket.image_{name}"
         args = f"ReviewedPacket.call_{name}"
         stores = f"ReviewedPacket.stores_{name}"
-        bind_registers(case, args)
         lines.extend((
             f"Theorem supplied_{name} : ready {image} {args} {stores}.",
             "Proof.",
@@ -72,7 +80,15 @@ def render(
             f"    ReviewedPacket.reviewed_footprint_{name}).",
             "Qed.",
         ))
-        refs.extend((f"CallerPacket.supplied_{name}", f"CallerPacket.delivered_{name}"))
+        bind_registers(case, args, stores)
+        lines.extend((
+            f"Theorem return_{name} : PacketCallerSwitch.caller_delivery erased_run {image} ReviewedPacket.trace_{name}.",
+            "Proof.",
+            f"  eapply PacketCallerSwitch.return_from_switch; [exact binding_erasure_canonical |exact supplied_{name}",
+            f"    |exact ReviewedPacket.reviewed_{name} |exact switch_{name}].",
+            "Qed.",
+        ))
+        refs.extend((f"CallerPacket.supplied_{name}", f"CallerPacket.delivered_{name}", f"CallerPacket.return_{name}"))
 
     # Sail stops the guard before the last permission read. The linked caller
     # still derives the load-only mask, and the [review](packet_history.py#_review)
@@ -92,7 +108,24 @@ def render(
         "Qed.",
     ))
     refs.append("CallerPacket.supplied_truncated")
-    bind_registers("truncated", "truncated_args")
+    bind_registers("truncated", "truncated_args", "truncated_stores")
+    lines.extend((
+        "Import PacketHistory PacketPublication PacketCallerSwitch.",
+        "Theorem external_full :",
+        "  let initial := example_memory ReviewedPacket.call_full ReviewedPacket.stores_full in",
+        "  let raw := Read (C.stack + 256) 71 :: ReviewedPacket.trace_full in",
+        "  let mixed := Read C.top 37 :: raw in",
+        "  let bank := registers ReviewedPacket.call_full in",
+        "  consistent initial mixed /\\ ~ consistent initial (Read C.top 38 :: raw) /\\",
+        "  ~ consistent initial (Read (C.stack + 256) 72 :: ReviewedPacket.trace_full) /\\",
+        "  recover (remaining bank mixed) = map Some bank /\\",
+        "  PacketReentry.returns erased_run ReviewedPacket.call_full ReviewedPacket.stores_full (effects initial mixed).",
+        "Proof.",
+        "  eapply external_read; [exact binding_erasure_canonical |exact supplied_full",
+        "    |exact ReviewedPacket.reviewed_full |exact switch_full |vm_compute; reflexivity |reflexivity |reflexivity].",
+        "Qed.",
+    ))
+    refs.append("CallerPacket.external_full")
     return ("\n".join(lines) + "\n").encode(), refs
 
 

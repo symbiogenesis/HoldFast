@@ -184,7 +184,7 @@ def _kernel() -> None:
         traces = _traces()
         proof = packet_history.replay(TOOLS.parent, Path(work), traces)
         ensure(proof["rocq_verified"] is True and proof["axioms"] == [], "history proof introduced assumptions")
-        ensure(isinstance(proof["theorems"], list) and len(proof["theorems"]) == 110, "incomplete theorem audit")
+        ensure(isinstance(proof["theorems"], list) and len(proof["theorems"]) == 125, "incomplete theorem audit")
         ensure((Path(work) / "ReviewedPacket.v").read_bytes() == packet_history._review(traces)[0],
                "missing or changed retained statement check")
 
@@ -219,8 +219,17 @@ def _statement_refusals() -> None:
         compile_producer("packet_publication.v", sources["packet_publication.v"])
         compile_producer("packet_publication_review.v", sources["packet_publication_review.v"])
         compile_producer("packet_context.v", sources["packet_context.v"])
+        compile_producer("packet_context_roots.v", sources["packet_context_roots.v"])
         compile_producer("packet_reentry.v", sources["packet_reentry.v"])
         compile_producer("packet_context_review.v", sources["packet_context_review.v"])
+        switcher = sources["packet_switcher.v"]
+        no_spills = switcher.replace(b"Theorem indistinguishable stack s t",
+                                     b"Theorem indistinguishable stack s t (empty : tags s = [] /\\ tags t = [])")
+        ensure(no_spills != switcher, "weakened statement must require empty tag stores")
+        compile_producer("packet_switcher.v", no_spills)
+        refuse("packet_switcher_review.v", "indistinguishable")
+        compile_producer("packet_switcher.v", switcher)
+        compile_producer("packet_switcher_review.v", sources["packet_switcher_review.v"])
         compile_producer("packet_footprint.v", sources["packet_footprint.v"])
         # Replay the histories once. Each control then changes a single exported proof.
         compile_producer("HistoryProofs.v", generated)
