@@ -231,7 +231,8 @@ def _projected_packet_case() -> None:
         and report["frames"]["static_frame_bounds"]["PrepareSliceHeader"] ==
         {"frames": 1, "slots": 3, "cap_slots": 2, "int_slots": 1}
         and report["frames"]["projected_functions"] == report["functions"]
-        and {"StageProjection.observations", "StageJSON.malformed", "StageExport.observations"}
+        and {"StageProjection.observations", "StageJSON.malformed", "StageExport.observations",
+             "StageAuthority.checked_execution", "StageAuthority.history_controls", "client_histories"}
         <= set(report["frames"]["theorems"])
         and report["frames"]["static_frame_bounds"]["PrepareAndValidatePacket"] ==
         {"frames": 2, "slots": 13, "cap_slots": 6, "int_slots": 10}

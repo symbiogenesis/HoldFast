@@ -351,7 +351,8 @@ caller supplies the loop limit.
 The [frame certificate](../../tools/toolchain/native_stage0_frames.py#certificate)
 requires equality of the ordered list of named functions and their complete
 interpreted and emitted terms, for every header loop limit. It also checks
-the dispatch indices, callee bodies and result registers. Given a matching term and static peak, the
+the dispatch indices, callee bodies and result registers. Given a matching
+term and static peak, the
 [observation theorem](../../tools/rocq/native_stage0_export.v#observations)
 applies to every initial state and evaluation depth. Evaluation fits the
 budget, dropping the events recovers ordinary evaluation and replaying a
@@ -363,8 +364,9 @@ The proof starts at the embedded bytes. The host still supplies the
 [canonical encoding](../../tools/toolchain/jsonutil.py#canonical_bytes)
 and checks its digest against the independent export. The frontend owns
 the meaning of source locations and type annotations. The interpretation
-specifies the selected register and slice conventions. Semantic preservation from HoldFast source through those
-conventions and machine-level authority require separate proofs.
+specifies the selected register and slice conventions. Semantic preservation
+from HoldFast source through those conventions and machine-level authority
+require separate proofs.
 
 ### Stage 0 ordered accesses
 
@@ -410,6 +412,36 @@ the mappings of naturals to 63-bit OCaml integers for these inputs, the
 driver and the host toolchain. Both comparisons use the
 [checked projection](#stage-0-projection). Wider input correspondence,
 machine authority and target execution need separate evidence.
+
+### Stage 0 authority and byte histories
+
+For all 25 projected functions, the [frame proof](../../tools/rocq/native_stage0_authority.v#frame_trace)
+relates every successful read and write to a tagged root with matching
+bounds and permission. The caller supplies the authority inventory for
+the entering registers. The fresh frame hides the caller's spill slots.
+All completed outcomes restore these slots and the caller's loan flags,
+including traps with an observable prefix of writes. Returned register
+capabilities stay within the initial authority.
+
+The [history replay](../../tools/rocq/native_stage0_authority.v#checked_execution)
+translates each address by the arena origin into the caller's
+[write history](../../tools/rocq/packet_entry_bridge.v#Stores).
+Assume every root byte initially has the value in Stage 0 memory.
+For a completed execution, replay succeeds exactly when each touched
+address fits 36 bits, every store fits a byte and no store targets an
+owner with an active loan. Each read must match the latest scalar write.
+The [representation proof](../../tools/rocq/native_stage0_authority.v#represented_execution)
+recovers all accessible bytes and preserves every address outside the
+writable roots.
+
+The [client checks](../../tools/toolchain/native_stage0_frames.py)
+compare every byte on validator success and checksum refusal, and after a
+staged copy and a trap on its third store. Replay refuses writes to a
+suspended destination. A tagged overwrite, a stale read, a non-byte store
+and an address past the physical limit also refuse. These are checks on
+the recorded execution. The evaluator itself does not enforce caller
+loans. The installed caller and machine still owe the root inventory,
+initialization, owner mapping and execution correspondence.
 
 ### Stage 0 frame bounds
 
@@ -533,8 +565,9 @@ slot index back to the inputs, including the changed static callees.
 For both client variants the [schema 2 reader](#stage-0-projection)
 decodes the complete JSON modules and reconstructs all 25 frames
 in the input, optimizer output and frozen export. It checks each against its
-projected term, including the service entry points, disjointness checks and nested calls. Shortening the payload
-copy loop in all three Python projections still fails this comparison.
+projected term, including the service entry points, disjointness checks and
+nested calls. Shortening the payload copy loop in all three Python
+projections still fails this comparison.
 
 The [scalar rewrite proof](../../tools/rocq/native_stage0_opt_trace.v#validate)
 normalizes expressions while retaining the control tree. It checks every
