@@ -32,7 +32,7 @@ def _transcripts() -> None:
         ensure(f"ExecutedPacket.execution_{key}" in refs and f"ExecutedPacket.independent_{key}" in refs
                and f"transcript_{key}".encode() in proof,
                f"missing packet retirement evidence for {name}")
-        for result in ("view", "confined", "private", "reuse", "readers", "scratch", "interrupted"):
+        for result in ("view", "confined", "private", "reuse", "readers", "dispatch", "scratch", "interrupted"):
             ensure((f"ExecutedPacket.{result}_{key}" in refs) == (name != "truncated"),
                    f"wrong {result} case {name}")
     ensure(b"retired 0x80000058 0x128293 [Load 0x8000c000 1 0 0xff; Register 5 0 0xff]" in proof
@@ -153,6 +153,48 @@ def _reuse() -> list[str]:
     ]
 
 
+def _dispatch() -> list[str]:
+    copy = dialect.encode("cmove", [31, 14], 0)
+    read = dialect.encode("lbu", [7, 0, 31], 0)
+    write = dialect.encode("sb", [9, 0, 14], 0)
+    return [
+        "Require Import packet_dispatch.",
+        "Module T := PacketDispatch.",
+        "Definition cfg := T.limits 17 2 3.",
+        "Definition ticket := T.handle 17.",
+        f"Definition consumer := T.Resume [{copy}; {read}].",
+        f"Definition denied := T.Resume [{write}].",
+        "Definition grant := C.Data (C.frame+68) (C.frame+68) (C.frame+72) 2.",
+        "Definition trusted changes := machine F.base (fun r => match r with",
+        "  | 14 => grant | 15 => C.Scalar 1 | _ => C.Unknown end)",
+        "  (changes ++ published) (fun _ => C.Unknown) [] false.",
+        "Definition events := [(ticket 0,T.Share 7); (ticket 0,consumer); (ticket 1,denied);",
+        "  (ticket 1,T.Share 4); (T.handle 16 1,T.Close); (ticket 1,T.Close);",
+        "  (ticket 0,T.Share 9); (ticket 1,consumer); (ticket 0,consumer); (ticket 2,T.Close);",
+        "  (ticket 0,T.Share 5); (ticket 0,T.Close); (ticket 0,T.Share 0); (ticket 0,T.Close)].",
+        "Definition observed changes := option_map (fun b => T.replies cfg b events)",
+        "  (T.begin cfg (trusted changes) 0).",
+        "Example schedule : observed [] = Some [Some (T.Issued (ticket 1));",
+        f"  Some (T.Executed (retired F.base {copy} [Register 31 1 (packed grant)]));",
+        "  None; None; None; Some T.Closed; Some (T.Issued (ticket 2)); None;",
+        f"  Some (T.Executed (retired (F.base+4) {read} [Load (C.frame+68) 1 0 16; Register 7 0 16]));",
+        "  Some T.Closed; None; Some T.Closed; None; None].",
+        "Proof. vm_compute. reflexivity. Qed.",
+        "Example private_bytes : observed [] = observed [(C.frame+67,Some 19); (C.frame+72,Some 20)] /\\",
+        "  observed [] <> observed [(C.frame+68,Some 19)].",
+        "Proof. vm_compute. split; [reflexivity|discriminate]. Qed.",
+        "Definition gate requests := option_map (fun b => let t := T.history cfg b requests in",
+        "  (O.status (T.latch t), V.zero (T.latch t), T.delta t)) (T.begin cfg (trusted []) 0).",
+        "Example ownership : gate (firstn 6 events) = Some (Some true,false,PacketCaller.returned) /\\",
+        "  gate (firstn 8 events) = Some (Some true,false,D.state [2%nat;0%nat]) /\\",
+        "  gate events = Some (Some false,true,PacketCaller.restored).",
+        "Proof. vm_compute. repeat split. Qed.",
+        "Example capacity : T.begin (T.limits 17 0 3) (trusted []) 0 = None /\\",
+        "  T.begin (T.limits 17 2 0) (trusted []) 0 = None.",
+        "Proof. vm_compute. repeat split. Qed.",
+    ]
+
+
 def _kernel() -> None:
     # The [caller](../toolchain/packet_protected.py#assembly) checks only
     # status and error. The independent oracle below also checks overwritten
@@ -228,10 +270,11 @@ def _kernel() -> None:
         units.extend((name, (TOOLS / "rocq" / name).read_bytes()) for name in (
             "packet_caller_words.v", "packet_caller_projection.v", "packet_steps.v", "packet_execution.v",
             "packet_residue.v", "packet_view.v", "packet_scratch.v", "packet_consumer.v",
-            "packet_privacy.v", "packet_revocation.v", "packet_owner.v", "packet_readers.v",
+            "packet_privacy.v", "packet_revocation.v", "packet_owner.v", "packet_readers.v", "packet_dispatch.v",
         ))
         statements.extend(_reader())
         statements.extend(_reuse())
+        statements.extend(_dispatch())
         units.append(("ExecutionControls.v", ("\n".join(statements) + "\n").encode()))
         rocq_cache.materialize_units(path, units)
         check = b"""From Stdlib Require Import NArith.NArith.

@@ -852,11 +852,26 @@ The [shared-reader proof](rocq/packet_readers.v#last_close) uses one
 isolated register bank per reader. Readers may run in any order and
 close in [any permutation](rocq/packet_readers.v#finish). The dispatcher
 keeps the owner blocked until all banks have been cleared. Repeating a
-close fails. The dispatcher, reader and owner exercise the ABI separately
-from the linked caller. They assume protected entry, private saved roots
-and status, unique loan identifiers and isolation of suspended banks.
-The installation must enforce those assumptions and prevent restoration
-of retired grants.
+close fails.
+
+The [executable dispatcher](rocq/packet_dispatch.v#step) selects a bank
+from its private table. A reader can share, execute one instruction or
+close. A refused request leaves the table unchanged. The
+[correspondence proof](rocq/packet_dispatch.v#refinement) checks the
+selected instruction, loan command or register wipe and preserves all
+other banks. The table bounds both live readers and the total number
+of identifiers issued per invocation. A [retired identifier](rocq/packet_dispatch.v#retired_forever)
+cannot restore a bank after reuse. Even when the identifier supply
+runs out, [any close order](rocq/packet_dispatch.v#completion) can
+finish. The [owner](rocq/packet_dispatch.v#handoff) receives the last
+wiped bank. With the same grants and payload, changing every other byte
+and every tag preserves the [full sequence of replies](rocq/packet_dispatch.v#privacy),
+including refusals and instruction effects.
+
+The dispatcher, reader and owner exercise the ABI separately from the
+linked caller. They assume protected entry, private table storage and
+saved roots, authenticated handles and a fresh invocation number.
+The installed caller must enforce these assumptions.
 
 #### Linked packet caller
 
