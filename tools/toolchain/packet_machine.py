@@ -202,6 +202,8 @@ class _Run:
             result = _Cap(pc + _signed(word & 0xFFFFF000, 32), "code")
         elif op == "cspecialrw":
             expected = [f"S 28 1 {self.cap(9).bits():016X}"]
+        elif op == "cgettag" and isinstance(self.registers.get(left), int):
+            result = 0
         elif op.startswith("c"):
             cap = self.cap(left)
             if op == "cmove":
@@ -211,6 +213,8 @@ class _Run:
             elif op in {"cincoffsetimm", "cincoffset"} and cap.kind in {"code", "data"}:
                 increment = immediate if op == "cincoffsetimm" else _signed(self.scalar(right), 64)
                 result = replace(cap, cursor=cap.cursor + increment)
+            elif op in {"cgettag", "cgetsealed"} and cap.kind in {"entry", "link"}:
+                result = 1
             elif cap.kind != "data":
                 raise ValueError("expected data capability")
             elif op == "csetaddr":

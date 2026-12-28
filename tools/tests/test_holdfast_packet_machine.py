@@ -2,7 +2,7 @@
 """Controls for [independent packet execution](../toolchain/packet_machine.py)."""
 
 from tests.harness import Case, ensure, raises
-from toolchain import asm, first_slice, packet_machine
+from toolchain import asm, dialect, first_slice, packet_machine
 
 _SOURCE = """
 .text
@@ -176,6 +176,28 @@ def _scalar_only() -> None:
         ensure(f"{op} requires tagged stack" in str(failure.exception), str(failure.exception))
 
 
+def _guard_kinds() -> None:
+    run = packet_machine._Run(0, range(16))
+    get_tag = dialect.encode("cgettag", [5, 13], 0)
+    get_seal = dialect.encode("cgetsealed", [5, 13], 0)
+    one = ["X 5 0 0000000000000001"]
+    zero = ["X 5 0 0000000000000000"]
+    with raises(TypeError, msg="unknown register treated as scalar"):
+        run.step(get_tag, zero)
+    for kind in ("entry", "link"):
+        cap = packet_machine._Cap(32, kind)
+        run.registers[13] = cap
+        run.step(get_tag, one)
+        run.step(get_seal, one)
+        with raises(ValueError, msg="accepted an open capability in place of a sealed argument"):
+            run.step(get_seal, zero)
+        run.registers[13] = cap.bits()
+        run.step(get_tag, zero)
+        with raises(ValueError, msg="recovered a tag from scalar bits"):
+            run.step(get_tag, one)
+    ensure(not run.memory and not run.spills, "guard projections touched memory")
+
+
 def _guard_census() -> None:
     # Both register aliases and the tagged spill overlap the arena. A
     # scalar write clears the spill tag even if most bytes are unchanged.
@@ -224,5 +246,6 @@ def cases() -> list[Case]:
         Case("packet execution refuses incorrect semantics on matching linked words", _changed_words),
         Case("packet returns restore links in call order through host exit", _links),
         Case("packet execution refuses tagged transfers with scalar-only permissions", _scalar_only),
+        Case("packet guard distinguishes initialized scalar bits and sealed arguments", _guard_kinds),
         Case("packet guard counts live register and tagged spill bounds, including padding", _guard_census),
     ]

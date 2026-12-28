@@ -154,7 +154,9 @@ Definition compute w x y :=
   let inc := N.land w 0x707f =? 0x105b in
   let moved := advance (cursor x) (signed 12 (F.bits w 20 12)) in
   match x with
-  | Scalar v => arithmetic w v y
+  | Scalar v => if unary =? 0xfe40005b then Scalar 0 else arithmetic w v y
+  | Sentry _ | Link _ =>
+      if (unary =? 0xfe40005b) || (unary =? 0xfe50005b) then Scalar 1 else Unknown
   | Code pos =>
       if inc then Code moved
       else if unary =? 0xff10005b then Sentry pos else Unknown
@@ -176,7 +178,7 @@ Definition compute w x y :=
           else Unknown
       | _ => Unknown
       end
-  | _ => Unknown
+  | Unknown => Unknown
   end.
 
 Definition branch s w x y : Result :=

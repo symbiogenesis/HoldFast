@@ -810,13 +810,19 @@ on nine images. The [truncated descriptor](rocq/packet_execution.v#no_metadata)
 returns status 1 without a guard or validator memory access.
 
 For each linked image, the [guard proof](rocq/packet_guard_execution.v#guard)
-also starts directly at the guard with arbitrary valid data capabilities
-in the four argument registers, arbitrary scratch values, memory and tags.
+also starts directly at the guard with arbitrary valid data capabilities,
+untagged scalars, sentries or sealed links in the four argument registers
+and arbitrary scratch values, memory and tags.
 It assumes register zero and the caller's return link and continuation.
 Rocq checks every guard fetch, branch destination and scratch read against
 the [argument checks](rocq/packet_guard_words.v#guard_decision). Within
 70 instructions it reaches the raw validator with the original arguments
 or returns status 1 to the caller. Neither path accesses memory.
+The [short-circuit proof](rocq/packet_guard_execution.v#program_legal)
+shows that the guard never needs the hidden fields of a scalar or a
+sealed argument. On success [all four arguments](rocq/packet_guard_execution.v#raw_inputs)
+are data capabilities. Uninitialized arguments and unsealed code arguments
+fall outside this partial model.
 The guard checks capabilities alone. The caller must still initialize
 the descriptors and supply their contents.
 

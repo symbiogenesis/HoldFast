@@ -12,10 +12,32 @@ Import PacketSteps PacketGuardWords.
 Module E := C.E.
 Local Open Scope N_scope.
 
+(* The guard branches before consulting any field hidden by these projections.
+   In particular no decoding of untagged bits as a capability is necessary. *)
+Definition project_input v :=
+  match v with
+  | C.Scalar _ => Some (E.mkCapArg 0 0 0 0 0 0)
+  | C.Sentry _ | C.Link _ => Some (E.mkCapArg 1 1 0 0 0 0)
+  | _ => C.project v
+  end.
+
 Definition supplied s args :=
   bank s 0 = C.Scalar 0 /\
   forall a, let v := bank s (argno a) in
-            C.project v = Some (argument a args) /\ valid v = true.
+            project_input v = Some (argument a args) /\ valid v = true.
+
+Definition readable cap f :=
+  match f with
+  | Tag => True
+  | Sealed => E.arg_tag cap <> 0
+  | _ => E.arg_tag cap <> 0 /\ E.arg_sealed cap = 0
+  end.
+
+Definition permitted args op :=
+  match op with
+  | Inspect a f _ => readable (argument a args) f
+  | _ => True
+  end.
 
 Definition tracks s r (live : list Register) :=
   forall d, In d live -> bank s (regno d) = C.Scalar (PacketGuardWords.fetch d r).
@@ -98,13 +120,20 @@ Proof.
 Qed.
 
 Lemma inspect s args a f d :
-  supplied s args ->
+  supplied s args -> readable (argument a args) f ->
   let v := projection f (argument a args) in
   execute s (encode (Inspect a f d) 0) = Some (changes (SetReg d v), assign s d v).
 Proof.
-  intros [_ supplied_args]. destruct (supplied_args a) as [input ok].
+  intros [_ supplied_args] read. destruct (supplied_args a) as [input ok].
+  assert (decode : execute s (encode (Inspect a f d) 0) =
+      write s (pc s + 4) (returns s) (regno d)
+        (compute (encode (Inspect a f d) 0) (bank s (argno a))
+           (bank s (F.bits (encode (Inspect a f d) 0) 20 5)))).
+  { destruct a, f, d; reflexivity. }
   destruct (bank s (argno a)) as [| |lo pos hi perm| | |] eqn:data; try discriminate.
-  injection input as <-.
+  all: injection input as cap_eq; rewrite <- cap_eq in read |- *.
+  1,3,4: rewrite decode; destruct f; cbn [readable E.arg_tag E.arg_sealed] in read;
+    first [intuition discriminate |destruct a,d; reflexivity].
   assert (small : projection f (E.mkCapArg 1 0 lo pos (hi-lo) perm) < 2^64).
   { cbn [valid] in ok. rewrite !andb_true_iff, existsb_exists in ok.
     destruct ok as [[[[[[[l h] _] limit] _] _] _] [p [member eq]]].
@@ -114,12 +143,7 @@ Proof.
   cbv zeta.
   transitivity (write s (pc s + 4) (returns s) (regno d)
     (C.Scalar (projection f (E.mkCapArg 1 0 lo pos (hi-lo) perm)))).
-  - assert (decode : execute s (encode (Inspect a f d) 0) =
-        write s (pc s + 4) (returns s) (regno d)
-          (compute (encode (Inspect a f d) 0) (bank s (argno a))
-             (bank s (F.bits (encode (Inspect a f d) 0) 20 5)))).
-    { destruct a, f, d; reflexivity. }
-    rewrite decode, data. destruct a, f, d; reflexivity.
+  - rewrite decode. destruct a, f, d; reflexivity.
   - now apply scalar.
 Qed.
 
@@ -148,14 +172,14 @@ Ltac decode_write :=
   end.
 
 Theorem instruction s fail args r live op w :
-  supplied s args -> tracks s r live -> safe live op = true ->
+  supplied s args -> tracks s r live -> permitted args op -> safe live op = true ->
   matches_op (pc s) fail w op = true ->
   let act := action op args r in
   execute s w = Some (changes act, target s fail act).
 Proof.
-  intros supplied_args tracked. pose proof (proj1 supplied_args) as zero.
+  intros supplied_args tracked allowed. pose proof (proj1 supplied_args) as zero.
   destruct op as [a f d|n| |n| | |d|]; cbn [matches_op safe action]; intros ready word.
-  - apply N.eqb_eq in word. subst w. now apply inspect.
+  - apply N.eqb_eq in word. subst w. apply inspect; assumption.
   - apply N.eqb_eq in word. subst w. apply existsb_exists in ready as [v [member eq]].
     apply N.eqb_eq in eq. subst n. cbn in member.
     destruct member as [<- | [<- | [<- | [<- | [<- | []]]]]];
@@ -206,6 +230,34 @@ Definition passed act :=
   | SetReg _ _ => true
   | Continue b => b
   end.
+
+Fixpoint legal ops args r :=
+  match ops with
+  | [] => True
+  | op :: rest => permitted args op /\
+      (passed (action op args r) = true -> legal rest args (update r (action op args r)))
+  end.
+
+Lemma block_legal a size mask previous rest args :
+  (forall r, legal rest args r) -> forall r, legal (block a size mask previous ++ rest) args r.
+Proof.
+  intros tail r. destruct previous;
+    cbn [block app legal action passed permitted readable update put t0 t1 t2 t3 projection];
+    repeat match goal with
+    | |- legal rest _ _ => apply tail
+    | |- _ /\ _ => split
+    | |- True => exact I
+    | |- _ = true -> _ => intro
+    | |- _ <> 0 => apply N.eqb_neq; now apply negb_true_iff
+    | |- _ = 0 => now apply N.eqb_eq
+    end.
+Qed.
+
+Theorem program_legal args r : legal program args r.
+Proof.
+  revert r. unfold program. repeat apply block_legal.
+  rewrite <- (app_nil_r (block Packet 40 2 true)). apply block_legal. exact (fun _ => I).
+Qed.
 
 Lemma decision op ops args r :
   let act := action op args r in
@@ -307,14 +359,14 @@ Definition end_at i success := if success : bool then F.raw i else refusal i.
 Theorem sequence i original args ops :
   supplied original args ->
   forall s r live,
-  tracks s r live -> preserved i original s ->
+  tracks s r live -> preserved i original s -> legal ops args r ->
   checked i (pc s) live ops = true ->
   exists rows last,
     Path i original s rows last /\ preserved i original last /\
     pc last = end_at i (PacketGuardWords.run ops args r) /\
     (length rows <= S (length ops))%nat.
 Proof.
-  intros supplied_args. induction ops as [|op rest ih]; intros s r live available_regs fixed_regs ok;
+  intros supplied_args. induction ops as [|op rest ih]; intros s r live available_regs fixed_regs legal_ops ok;
     cbn [checked] in ok; apply andb_true_iff in ok as [loc fetched];
     destruct (PacketSteps.fetch _ _) as [w|] eqn:word; [|discriminate| |discriminate].
   - unfold matches_jump, ordinary in fetched. rewrite !andb_true_iff, negb_true_iff, !N.eqb_eq in fetched.
@@ -326,17 +378,18 @@ Proof.
     + split; [exact (preserve _ _ _ (F.raw i) (Continue false) fixed_regs) |].
       split; reflexivity.
   - rewrite !andb_true_iff in fetched. destruct fetched as [[ready form] tail].
+    cbn [legal] in legal_ops. destruct legal_ops as [allowed later].
     pose proof (instruction s (refusal i) args r live op w
-      (retained _ _ _ _ supplied_args fixed_regs) available_regs ready form) as executed.
+      (retained _ _ _ _ supplied_args fixed_regs) available_regs allowed ready form) as executed.
     rewrite decision. set (act := action op args r) in *.
     set (t := target s (refusal i) act).
     pose proof (preserve _ _ _ (refusal i) act fixed_regs) as kept.
     assert (no_access : flat_map PacketExecution.access (changes act) = []) by (destruct act; reflexivity).
     assert (next : pc t = if passed act then pc s + 4 else refusal i).
     { unfold t. destruct act; reflexivity. }
-    destruct (passed act).
+    destruct (passed act) eqn:taken.
     + rewrite <- next in tail.
-      destruct (ih t _ _ (remember_step s r live args op (refusal i) available_regs) kept tail)
+      destruct (ih t _ _ (remember_step s r live args op (refusal i) available_regs) kept (later eq_refl) tail)
         as [rows [last [path [held [arrived count]]]]].
       exists (retired (pc s) w (changes act) :: rows), last.
       split; [econstructor; [exact loc|exact (proj1 fixed_regs)|exact word|exact executed|exact no_access|exact path]|].
@@ -420,7 +473,9 @@ Proof.
   assert (every : forall a, B.address_bounded (argument a args)).
   { intro a. destruct (inputs a) as [projected cap].
     destruct (bank s (argno a)) as [| |lo pos hi perm| | |]; try discriminate.
-    injection projected as <-. unfold B.address_bounded. cbn [E.arg_base E.arg_len].
+    all: injection projected as <-.
+    1,3,4: vm_compute; discriminate.
+    unfold B.address_bounded. cbn [E.arg_base E.arg_len].
     cbn [valid] in cap. rewrite !andb_true_iff, !N.ltb_lt, !N.leb_le in cap. lia. }
   exact (conj (every Arena) (conj (every Result) (conj (every Destination) (every Packet)))).
 Qed.
@@ -447,7 +502,8 @@ Proof.
   pose proof (proj1 (checked_image _ ok)) as code. rewrite <- here in code.
   assert (initial : preserved i s s) by (unfold preserved, fixed; auto 10).
   set (r := regs 0 0 0 0).
-  destruct (sequence i s args program grants s r [] ltac:(intros d member; contradiction) initial code)
+  destruct (sequence i s args program grants s r [] ltac:(intros d member; contradiction) initial
+    (program_legal args r) code)
     as [rows [t [path [kept [at_end count]]]]].
   change (length rows <= 68)%nat in count.
   unfold result. rewrite <- (guard_decision args r (bounded _ _ grants)).
@@ -458,6 +514,26 @@ Proof.
       as [rest [last [failed [cost [preserve_regs status]]]]].
     exists (rows ++ rest), last. split; [eapply join; eassumption|].
     split; [rewrite length_app; lia|]. split; [exact preserve_regs|]. auto.
+Qed.
+
+(* On success the abbreviated observations recover all four original data
+   arguments, exactly as in the [execution report](packet_execution.v#inputs). *)
+Theorem raw_inputs s args :
+  supplied s args -> E.run_entry_guard args = E.ReachRaw ->
+  PacketExecution.inputs s = Some args.
+Proof.
+  intros [_ source]. unfold E.run_entry_guard. destruct (_ && _) eqn:accepted; [|discriminate].
+  intros _. rewrite !andb_true_iff in accepted.
+  destruct accepted as [[[[arena result] dst] pkt] _].
+  assert (actual : forall a n p, E.guard_arg_ok n p (argument a args) = true ->
+      C.project (bank s (argno a)) = Some (argument a args)).
+  { intros a n p ok. destruct (source a) as [projected valid_arg].
+    destruct (bank s (argno a)); try discriminate; try exact projected;
+      injection projected as same; rewrite <- same in ok; discriminate. }
+  pose proof (actual Arena _ _ arena) as ar. pose proof (actual Result _ _ result) as res.
+  pose proof (actual Destination _ _ dst) as dest. pose proof (actual Packet _ _ pkt) as packet.
+  cbn [argno argument] in ar, res, dest, packet.
+  unfold PacketExecution.inputs. rewrite ar, res, dest, packet. destruct args; reflexivity.
 Qed.
 
 End PacketGuardExecution.
