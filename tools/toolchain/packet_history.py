@@ -66,7 +66,8 @@ def render(histories: dict[str, Trace]) -> tuple[bytes, list[str]]:
         raise ValueError("packet history proof requires every validator scenario and the truncated control")
     lines = [
         "From Stdlib Require Import Lists.List NArith.NArith Lia.",
-        "Require Import packet_history packet_publication packet_context packet_reentry PacketAuthoredBinding.",
+        "Require Import packet_history packet_publication packet_context packet_reentry packet_footprint.",
+        "Require Import PacketAuthoredBinding.",
         "Import ListNotations PacketHistory PacketAuthoredBinding.PacketAuthoredBinding.",
         "Local Open Scope N_scope.",
     ]
@@ -94,7 +95,7 @@ def render(histories: dict[str, Trace]) -> tuple[bytes, list[str]]:
             continue
         if any(op not in {"R", "W"} for op, _, _ in trace.events):
             raise ValueError(f"unknown packet history event for {case}")
-        theorems.extend((f"isolated_{name}", f"callbacks_{name}"))
+        theorems.extend((f"isolated_{name}", f"callbacks_{name}", f"footprint_{name}"))
         events = ";\n   ".join(f"{'Read' if op == 'R' else 'Write'} {a} {v}" for op, a, v in trace.events)
         lines.extend((
             f"Definition args_{name} := {args}.",
@@ -109,8 +110,11 @@ def render(histories: dict[str, Trace]) -> tuple[bytes, list[str]]:
             f"Theorem callbacks_{name} : PacketContext.protected_call extracted_model erased_run",
             f"    args_{name} input_{name} events_{name}.",
             f"Proof. exact (PacketContext.callbacks _ _ _ _ _ isolated_{name}). Qed.",
+            f"Theorem footprint_{name} : PacketFootprint.guarantee args_{name} input_{name} events_{name}.",
+            "Proof. apply PacketFootprint.sound; vm_compute; reflexivity. Qed.",
         ))
-    theorems.extend(("result_alias_exposed", "changed_histories_refused", "nested_checksum", "same_frame_refused"))
+    theorems.extend(("result_alias_exposed", "changed_histories_refused", "nested_checksum", "same_frame_refused",
+                     "changed_footprints_refused"))
     lines.extend((
         "Theorem result_alias_exposed : PacketPublication.exposed args_full input_full events_full.",
         "Proof.",
@@ -144,6 +148,16 @@ def render(histories: dict[str, Trace]) -> tuple[bytes, list[str]]:
         "Theorem same_frame_refused : forall w, PacketContext.clean args_full w ->",
         "    ~ PacketContext.bounded_by (PacketContext.arguments args_full) (PacketContext.active w).",
         "Proof. intro w. exact (PacketReentry.same_frame_excluded _ _ _ _ _ w observed_full). Qed.",
+        "Definition omitted_load := filter (fun e => match e with",
+        "  | Read q _ => negb (N.eqb q (H.origin args_full + 135)) | _ => true end) events_full.",
+        "Theorem changed_footprints_refused :",
+        "  checked args_full input_full omitted_load = true /\\",
+        "  effects [] omitted_load = writes_full /\\",
+        "  PacketFootprint.check args_full input_full omitted_load = false /\\",
+        "  PacketFootprint.check args_full input_full (Write (P.output args_full + 52) 0 :: events_full) = false /\\",
+        "  PacketFootprint.check args_overlap input_overlap",
+        "    (Write (H.origin args_overlap + 68) 86 :: events_overlap) = false.",
+        "Proof. vm_compute. repeat split. Qed.",
     ))
     return ("\n".join(lines) + "\n").encode(), theorems
 
@@ -155,7 +169,7 @@ def _review(histories: dict[str, Trace]) -> tuple[bytes, list[str]]:
     lines = [
         "From Stdlib Require Import Lists.List NArith.NArith.",
         "Require Import packet_history_review packet_history packet_publication_review packet_context_review.",
-        "Require Import PacketAuthoredBinding.",
+        "Require Import packet_footprint PacketAuthoredBinding.",
         "Require ObservedPacket.",
         "Import ListNotations PacketHistory PacketAuthoredBinding.PacketAuthoredBinding.",
         "Local Open Scope N_scope.",
@@ -182,6 +196,7 @@ def _review(histories: dict[str, Trace]) -> tuple[bytes, list[str]]:
         stores = ";\n    ".join(f"({addr}, None)" if byte is None else f"({addr}, Some {byte})"
                                  for addr, byte in reversed(trace.caller))
         refs.extend((f"ReviewedPacket.reviewed_isolation_{name}", f"ReviewedPacket.reviewed_callbacks_{name}"))
+        refs.append(f"ReviewedPacket.reviewed_footprint_{name}")
         subject = f"call_{name} stores_{name} trace_{name}"
         lines.extend((
             f"Definition call_{name} := G.mkEntryArgs {caps}.",
@@ -196,6 +211,8 @@ def _review(histories: dict[str, Trace]) -> tuple[bytes, list[str]]:
             f"Definition reviewed_callbacks_{name} :",
             f"  PacketContextReview.expected_call extracted_model erased_run {subject}",
             f"  := ObservedPacket.callbacks_{name}.",
+            f"Definition reviewed_footprint_{name} : PacketFootprint.guarantee {subject}",
+            f"  := ObservedPacket.footprint_{name}.",
         ))
     return ("\n".join(lines) + "\n").encode(), refs
 
@@ -215,6 +232,7 @@ def _proof_units(root: Path, generated: bytes, review: bytes) -> list[tuple[str,
         ("packet_context.v", (proofs / "packet_context.v").read_bytes()),
         ("packet_reentry.v", (proofs / "packet_reentry.v").read_bytes()),
         ("packet_context_review.v", (proofs / "packet_context_review.v").read_bytes()),
+        ("packet_footprint.v", (proofs / "packet_footprint.v").read_bytes()),
         *zip(GENERATED_UNITS, (generated, review), strict=True),
     ))
     for name, data in units:
@@ -241,9 +259,11 @@ def replay(
             "PacketContext.dormant_alias", "PacketContext.callback_roundtrip",
             "PacketReentry.overlay_partition", "PacketReentry.disjoint_call", "PacketReentry.both_calls",
             "PacketReentry.same_frame_excluded", "PacketReentry.interpose",
+            "PacketFootprint.checked_access", "PacketFootprint.untouched", "PacketFootprint.sound",
             *theorems, *reviewed]
     imports = ["packet_history", "packet_publication", "packet_context", "packet_reentry", "ObservedPacket",
-               "packet_history_review", "packet_publication_review", "packet_context_review", "ReviewedPacket"]
+               "packet_history_review", "packet_publication_review", "packet_context_review", "packet_footprint",
+               "ReviewedPacket"]
     if caller is not None:
         units.extend(caller[0])
         refs.extend(caller[1])
