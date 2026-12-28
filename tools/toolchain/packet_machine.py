@@ -248,10 +248,56 @@ class _Run:
             raise ValueError(f"{op} expected {expected}, got {effects}")
 
 
+def data_authority(run: _Run) -> dict[str, object]:
+    """Count live sources of data authority at the guard, before it reads any field.
+
+    Compare full object extents, including padding, with capability bounds
+    even if the cursor lies outside. The [separation premise](../rocq/packet_publication.v#separated)
+    concerns an external context. This census only identifies which harness
+    capabilities would break that premise if retained by such a context.
+    """
+    frame = run.cap(2).cursor
+    extents = (
+        ("arena", packet_entry.ARENA_BYTES),
+        ("result", packet_entry.RESULT_OBJECT_BYTES),
+        ("destination_descriptor", packet_entry.SPAN_OBJECT_BYTES),
+        ("packet_descriptor", packet_entry.SPAN_OBJECT_BYTES),
+    )
+    objects = {}
+    for name, width in extents:
+        objects[name] = range(frame, frame + width)
+        frame += width
+
+    def inspect(cap: _Cap) -> dict[str, object]:
+        overlaps = [name for name, extent in objects.items()
+                    if max(cap.base, extent.start) < min(cap.top, extent.stop)]
+        return {
+            "base": cap.base, "top": cap.top, "cursor": cap.cursor, "permissions": cap.permissions,
+            "bits": f"{cap.bits():016x}", "overlaps": overlaps,
+        }
+
+    registers = {f"c{index}": inspect(cap) for index, cap in sorted(run.registers.items())
+                 if isinstance(cap, _Cap) and cap.kind == "data"}
+    spills = {f"{address:#x}": inspect(cap) for address, cap in sorted(run.spills.items()) if cap.kind == "data"}
+    return {
+        "guard_pc": run.pc,
+        "registers": registers,
+        "spills": spills,
+        "overlapping_registers": sum(bool(item["overlaps"]) for item in registers.values()),
+        "overlapping_spills": sum(bool(item["overlaps"]) for item in spills.values()),
+        "other_overlapping_registers": [reg for reg, item in registers.items()
+                                        if reg not in {"c10", "c11", "c12", "c13"} and item["overlaps"]],
+    }
+
+
 def cross_check(
     text: memoryview, records: list[str], symbols: dict[str, tuple[str, int]], limit: int,
+    *, guard: int | None = None, census: dict[str, object] | None = None,
 ) -> dict[str, int]:
     """Compare a [validated transcript](first_slice.py#validate_simulator_transcript) up to the HTIF store."""
+    if (census is None) != (guard is None) or census:
+        raise ValueError("packet guard census needs a guard address and an empty output")
+    snapshot = None
     stack = range(symbols["__holdfast_stack"][1], symbols["__holdfast_stack_top"][1])
     run = _Run(symbols["tohost"][1], stack)
     for index, (instruction, effects) in enumerate(packet_entry._instructions(records)):
@@ -263,6 +309,10 @@ def cross_check(
         if instruction != f"I {pc:016X} {word:08X}":
             raise ValueError(f"packet retirement {index} expected PC {pc:#x} and word {word:#010x}")
         try:
+            if pc == guard:
+                if snapshot is not None:
+                    raise ValueError("multiple packet guard entries")
+                snapshot = data_authority(run)
             run.step(word, effects)
         except (TypeError, ValueError) as error:
             raise ValueError(f"packet retirement {index} at {pc:#x}: {error}") from error
@@ -270,4 +320,8 @@ def cross_check(
         raise ValueError("packet execution ended before the HTIF store")
     if run.continuations:
         raise ValueError("HTIF store with pending packet continuations")
+    if census is not None:
+        if snapshot is None:
+            raise ValueError("packet guard entry missing from execution")
+        census.update(snapshot)
     return dict(run.counts)
