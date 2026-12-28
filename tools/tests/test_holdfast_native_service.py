@@ -41,7 +41,8 @@ def _service_case() -> None:
         and report["projection_sha256"] == sha256_bytes(projected)
         and set(report["frames"]["projected_functions"]) == set(bounds) == {fn["name"] for fn in ir["functions"]}
         and {"StageProjection.observations", "StageExport.observations", "StageAuthority.represented_execution",
-             "StageAuthority.frame_trace", "StageGuard.exact_run", "StageEntry.publication", "client_histories"}
+             "StageAuthority.frame_trace", "StageGuard.exact_run", "StageEntry.publication", "StageDepth.refusal",
+             "client_histories"}
         <= set(report["frames"]["theorems"])
         and bounds["Submit"] == {"frames": 4, "slots": 51, "cap_slots": 12, "int_slots": 39}
         and bounds["Take"] == {"frames": 3, "slots": 32, "cap_slots": 8, "int_slots": 24}
@@ -83,6 +84,7 @@ def _service_case() -> None:
         ensure("projected_frames.v" in str(failure.exception), f"wrong service {control} refusal: {failure.exception}")
     for before, after in (
         (b"service_trial 2 true = None", b"service_trial 2 false = None"),
+        (b"StageDepth.within service_calls service_Submit 4256", b"StageDepth.within service_calls service_Submit 4096"),
         (b"service_Submit 4 51 12 39", b"service_Submit 4 50 12 39"),
         (b"shape emitted_ViewValid [SlotInt; SlotInt] [3]", b"shape emitted_ViewValid [SlotInt; SlotInt] [2]"),
     ):

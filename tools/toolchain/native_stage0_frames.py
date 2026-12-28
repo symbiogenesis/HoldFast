@@ -19,6 +19,7 @@ _THEOREMS = ("StageFrames.upper", "StageFrames.attained", "StageFrames.sufficien
              "StageAuthority.checked_execution", "StageAuthority.represented_execution", "StageAuthority.history_controls",
              "StageGuard.exact_run", "StageGuard.controls", "StageEntry.initialized_roots",
              "StageEntry.correspondence", "StageEntry.publication", "StageEntry.entry_controls",
+             "StageDepth.finite", "StageDepth.completes", "StageDepth.refusal", "StageDepth.controls",
              "client_histories", "projected_frames")
 
 # Full windows at a nonzero origin, including the bytes beyond the copied prefix.
@@ -103,12 +104,18 @@ def certificate(ir: dict[str, Any], entries: dict[str, str], env: str, module: s
         peak = table[name]
         checks.append(f"  shape {term} [{layout}] [{targets}]")
         checks.append(f"  StageAuthority.framed {term} = true")
+        if name == capacity_parameter:
+            for extent in (3, 9):
+                checks.append(f"  StageDepth.within {env} ({entries[name]} {extent}) 48 = true")
+        else:
+            fuel = 48 if ir["module"] == "HoldFast.FirstSlice" else 4256
+            checks.append(f"  StageDepth.within {env} {term} {fuel} = true")
         checks.append(f"  bounds {env} {term} {peak['frames']} {peak['slots']} {peak['cap_slots']} {peak['int_slots']}")
     binder = " forall capacity : nat," if capacity_parameter is not None else ""
     header = f"""(* SPDX-License-Identifier: Apache-2.0 *)
 From Stdlib Require Import Strings.String Lists.List NArith.NArith.
 Require Import native_stage0_ir native_stage0_frames native_stage0_projection native_stage0_export.
-Require Import native_stage0_authority native_stage0_entry {module}.
+Require Import native_stage0_authority native_stage0_entry native_stage0_depth {module}.
 Import ListNotations NativeStage0IR StageFrames StageProjection.
 Local Open Scope string_scope.
 Local Open Scope nat_scope.
@@ -125,7 +132,7 @@ def attach(units: list[tuple[str, bytes]], frames: Certificate | None) -> tuple[
         return [], []
     existing = {name for name, _ in units}
     imports = ["native_stage0_frames", "native_stage0_projection", "native_stage0_export",
-               "native_stage0_authority", "native_stage0_guard", "native_stage0_entry"]
+               "native_stage0_authority", "native_stage0_guard", "native_stage0_entry", "native_stage0_depth"]
     for module in ("packet_span_layout", "packet_entry_exclusion", "packet_entry_bridge", *imports):
         path = native_stage0_ir.NATIVE_STAGE0_IR_V.with_name(f"{module}.v")
         if path.name not in existing:

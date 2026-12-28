@@ -441,7 +441,8 @@ but inherits the same caller policy. A denied access aborts the functional
 call without publishing state. A capability fault keeps its original trap
 and preceding effects. At any depth the guarded run returns exactly the
 ordinary results whose ordered accesses pass the policy. Exhaustion and
-policy denial both return no result. All nine packet observations and
+policy denial both return no result. The [depth check](#stage-0-frame-bounds)
+distinguishes the two for the reviewed runs. All nine packet observations and
 both extracted service campaigns use this interpreter with the input
 buffer protected.
 
@@ -503,6 +504,17 @@ and a changed call target fail the [packet](../../tools/tests/test_holdfast_nati
 or [service](../../tools/tests/test_holdfast_native_service.py) controls.
 These measures count declared slots. Target stack bytes, register spills,
 alignment and tag preservation depend on the [target lowering](../../PLAN.md#q25dh).
+
+The [depth analysis](../../tools/rocq/native_stage0_depth.v#completes)
+charges one level for a call or frame, the larger child depth for a
+sequence or branch plus one, and one level per possible loop back edge.
+A finite frame certificate implies that the analysis produces a bound.
+The frame replay checks 48 levels for the packet functions, including
+header capacities three and nine, and 4,256 for all service functions.
+At a sufficient depth every initial state yields a result, error or trap.
+The guarded interpreter can then return no result only when a
+[specific access violates policy](../../tools/rocq/native_stage0_depth.v#refusal).
+These levels measure evaluator recursion. They do not predict target cycles.
 
 ### Stage 0 staged payloads
 
