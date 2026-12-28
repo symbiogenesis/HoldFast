@@ -34,30 +34,48 @@ Definition ordinary w :=
   (bits w 0 7 =? 0x23) || (bits w 0 7 =? 0x63) ||
   (negb (bits w 7 5 =? 2) && negb (w =? 0x8067)).
 
-Definition frame_word r pc w :=
+Inductive Phase := CopyOld | Reserve | SaveOld | Push | Work | Pop | Restore | Exit.
+Definition phase r pc :=
   let offset := pc - start r in
   let left := stop r - pc in
+  if match role r with Harness => true | _ => false end then Work
+  else if left =? 4 then Exit
+  else if left =? 8 then Restore
+  else if left =? 12 then Pop
+  else match role r with
+       | Compiled => if offset =? 0 then CopyOld else if offset =? 4 then Reserve
+                     else if offset =? 8 then SaveOld else if offset =? 12 then Push else Work
+       | _ => if offset =? 0 then Reserve else if offset =? 4 then Push else Work
+       end.
+
+Definition frame_word r pc w :=
   (pc <? stop r) &&
   match role r with
   | Harness => (size r =? 0) && negb (w =? 0x8067)
   | Caller =>
-    (size r =? 320) &&
-    (if offset =? 0 then w =? 0xec01115b
-     else if offset =? 4 then w =? 0x12114823
-     else if left =? 12 then w =? 0x1301208f
-     else if left =? 8 then w =? 0x1401115b
-     else if left =? 4 then w =? 0x8067
-     else ordinary w)
+    (size r =? 320) && (start r + 20 <=? stop r) &&
+    match phase r pc with
+    | Reserve => w =? 0xec01115b
+    | Push => w =? 0x12114823
+    | Work => ordinary w
+    | Pop => w =? 0x1301208f
+    | Restore => w =? 0x1401115b
+    | Exit => w =? 0x8067
+    | _ => false
+    end
   | Compiled =>
     (16 <=? size r) && (size r <=? 2048) && (size r mod 16 =? 0) &&
-    (if offset =? 0 then w =? 0xfea10f5b
-     else if offset =? 4 then w =? 0x1115b + (4096 - size r) * 2^20
-     else if offset =? 8 then w =? 0x01e14023
-     else if offset =? 12 then w =? 0x00114423
-     else if left =? 12 then w =? 0x0081208f
-     else if left =? 8 then w =? 0x0001210f
-     else if left =? 4 then w =? 0x8067
-     else ordinary w)
+    (start r + 28 <=? stop r) &&
+    match phase r pc with
+    | CopyOld => w =? 0xfea10f5b
+    | Reserve => w =? 0x1115b + (4096 - size r) * 2^20
+    | SaveOld => w =? 0x01e14023
+    | Push => w =? 0x00114423
+    | Work => ordinary w
+    | Pop => w =? 0x0081208f
+    | Restore => w =? 0x0001210f
+    | Exit => w =? 0x8067
+    end
   end.
 
 Definition local_edge rs pc dst :=

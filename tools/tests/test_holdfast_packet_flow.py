@@ -22,7 +22,7 @@ from toolchain import (
 def _assembly() -> str:
     # Independent call tree including a loop and the most expensive nested call.
     procedures = (
-        ("holdfast_span_read", 16, ""),
+        ("holdfast_span_read", 16, "lbu x10, 0(c10)"),
         ("holdfast_span_write", 16, ""),
         ("holdfast_span_fill", 16, "again:\n    bnez t0, again"),
         ("holdfast_span_slice", 16, ""),
@@ -101,13 +101,50 @@ def _peak() -> None:
 
 def _kernel() -> None:
     images = _images()
+    images["full"] = _sample(images["full"])
     with tempfile.TemporaryDirectory(prefix="holdfast-flow-") as work:
         directory = Path(work)
         proof = packet_flow.replay(TOOLS.parent, directory, images)
         ensure(proof["axioms"] == [] and proof["frame_bound_bytes"] == 560, "guard or frame audit drift")
         text, refs = packet_flow.render(images)
-        ensure(len(refs) == 30 and (directory / packet_flow.GENERATED).read_bytes() == text,
+        ensure(len(refs) == 49 and "LinkedPacket.grants_full" in refs
+               and (directory / packet_flow.GENERATED).read_bytes() == text,
                "missing or stale linked statements")
+
+
+def _sample(p: packet_flow.Projection, depth: int = 192) -> packet_flow.Projection:
+    # Project one indirect read nested under the validator and checksum.
+    # Other register effects are checked by the independent instruction replay.
+    start = asm.TEXT_BASE
+    top = start + 0xC100
+    checksum, validator = p.procedures[8][0], p.procedures[9][0]
+    to_main = next(start + index * 4 for index, word in enumerate(p.words) if word & 0xFFF == 0xEF)
+
+    def retirement(pc: int) -> str:
+        return _retired(pc, p.words[(pc - start) // 4])
+
+    cursor = top - (320 + 16 + 80 + 64 + 16)
+    records = [
+        retirement(to_main), retirement(p.resume - 4), retirement(p.raw), retirement(p.raw + 16),
+        retirement(validator + 16), retirement(checksum + 16), retirement(p.body + 4), f"X 2 1 {cursor:016X}",
+        retirement(p.body + 16), f"R {top - depth:016X} 1 0 00",
+        retirement(p.procedures[1][0] - 4), retirement(validator - 4), retirement(p.raw - 4),
+        retirement(p.raw + 28), retirement(p.guard - 4),
+    ]
+    return packet_flow.with_grants(p, records, top)
+
+
+def _indirect() -> None:
+    p = _images()["full"]
+    event, = _sample(p).grants
+    ensure((event.cursor_depth, event.access_depth, event.width) == (496, 192, 1)
+           and len(event.callers) == 5, "lost the call stack or the effective address")
+    with raises(ValueError, msg="below the live stack"):
+        _sample(p, 497)
+    with raises(ValueError, msg="unmatched return"):
+        packet_flow.with_grants(p, [_retired(p.guard - 4, 0x8067)], 0)
+    with raises(ValueError, msg="missing all component accesses"):
+        packet_flow.with_grants(p, [_retired(p.raw, 0xFEA10F5B)], 0)
 
 
 def _controls() -> None:
@@ -115,7 +152,7 @@ def _controls() -> None:
     marker = p.resume + 4
     lines = [
         "From Stdlib Require Import Lists.List NArith.NArith.",
-        "Require Import packet_image_flow packet_frame_bound.",
+        "Require Import packet_image_flow packet_frame_bound packet_frame_integrity.",
         "Import ListNotations PacketImageFlow PacketFrameBound.",
         "Local Open Scope N_scope.",
         f"Definition regions := {packet_flow._frames(p)}.",
@@ -146,6 +183,36 @@ def _controls() -> None:
             "Proof. vm_compute. split; reflexivity. Qed.",
         ))
     for name, changed in (
+        ("sp_byte", _mutate(p, p.raw + 16, "sb", [10, 7, 2])),
+        ("link_byte", _mutate(p, p.raw + 16, "sb", [10, 8, 2])),
+        ("link_read", _mutate(p, p.raw + 16, "lc", [10, 8, 2])),
+        ("caller_link", _mutate(p, marker, "sw", [5, 308, 2])),
+        ("past_frame", _mutate(p, p.raw + 16, "sc", [10, 16, 2])),
+        ("below_frame", _mutate(p, p.raw + 16, "sd", [10, -8, 2])),
+        ("address_of_link", _mutate(p, p.raw + 16, "cincoffsetimm", [10, 2, 8])),
+    ):
+        lines.extend((
+            f"Definition altered_{name} := {packet_flow._layout(changed)}.",
+            f"Example {name}_refused : planned altered_{name} regions 560 = true /\\",
+            f"  PacketFrameIntegrity.checked altered_{name} regions 560 = false.",
+            "Proof. vm_compute. split; reflexivity. Qed.",
+        ))
+    event, = _sample(p).grants
+    for name, changed_event in (
+        ("indirect_saved_sp", replace(event, access_depth=496)),
+        ("indirect_saved_parent_link", replace(event, access_depth=472)),
+        ("indirect_caller_link", replace(event, access_depth=16)),
+        ("indirect_wrong_width", replace(event, width=8)),
+        ("indirect_wrong_cursor", replace(event, cursor_depth=480)),
+        ("indirect_missing_parent", replace(event, callers=event.callers[1:])),
+        ("indirect_wrong_pc", replace(event, pc=event.pc + 4)),
+    ):
+        lines.extend((
+            f"Example {name}_refused : forallb (PacketFrameIntegrity.recorded original regions)",
+            f"  {packet_flow._grant_rows(replace(p, grants=(changed_event,)))} = false.",
+            "Proof. vm_compute. reflexivity. Qed.",
+        ))
+    for name, changed in (
         ("seal", _mutate(p, p.resume - 8, "cmove", [14, 14])),
         ("guard", _mutate(p, p.guard, "cgettag", [5, 11])),
         ("refusal", _mutate(p, p.body - 8, "addiw", [10, 0, 0])),
@@ -162,6 +229,7 @@ def cases() -> list[Case]:
     return [
         Case("linked packet inventory requires distinct symbols, private helpers and all exits", _inventory),
         Case("protected histories retain the deepest stack cursor before restoration", _peak),
+        Case("indirect packet accesses retain every suspended frame and depth", _indirect),
         Case("kernel validates linked packet control flow and frame reservations", _kernel, lane="toolchain"),
         Case("kernel refuses scalar-preserving control-flow and stack changes", _controls, lane="toolchain"),
     ]
