@@ -332,9 +332,11 @@ def _trace_proof(label: str, before: Node, after: Node, frozen: Node) -> tuple[b
         raw, loaded = native_stage0_projection.module(ir, role, entries, "capacity" if packet else "0")
         lines.append(raw)
         bindings.append(loaded)
-        for name in functions:
-            if not packet and role == "output" and name not in native_service_replay._SERVICE:
-                bindings.append(f"  {projected(unit, name)} = {projected('emitted_slots', name)}")
+        if not packet and role == "output":
+            bindings.extend(
+                f"  {projected(unit, name)} = {projected('emitted_slots', name)}"
+                for name in functions if name not in native_service_replay._SERVICE
+            )
     for index, name in enumerate(dispatch):
         bindings.append(f'  nth_error {names} {index} = Some "{name}"')
         for calls, unit in zip(env, (old, new), strict=True):
