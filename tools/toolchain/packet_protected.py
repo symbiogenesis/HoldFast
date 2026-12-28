@@ -18,6 +18,7 @@ from toolchain import (
     packet_bundle,
     packet_caller_words,
     packet_entry,
+    packet_execution,
     packet_flow,
     packet_history,
     packet_machine,
@@ -492,12 +493,13 @@ def _execution_audit(
 
 def _proof(
     root: Path, directory: Path, images: dict[str, packet_flow.Projection], histories: dict[str, packet_history.Trace],
-    cases: dict[str, dict[str, object]],
+    cases: dict[str, dict[str, object]], retirements: dict[str, list[str]],
 ) -> dict[str, object]:
     linked, flow_refs = packet_flow.render(images)
     flow_units = packet_flow._units(root, linked)
     units, refs = packet_caller_words.replay_units(root, directory, flow_units, histories, cases)
-    proof = packet_history.replay(root, directory, histories, caller=(units, [*flow_refs, *refs]))
+    execution, steps = packet_execution.units(root, directory, retirements)
+    proof = packet_history.replay(root, directory, histories, caller=([*units, *execution], [*flow_refs, *refs, *steps]))
     proof["linked_control_flow"] = packet_flow.evidence(directory, images, flow_units, flow_refs)
     return proof
 
@@ -517,6 +519,7 @@ def qualify(root: Path, ccomp: Path, *, all_exits: bool = False) -> dict[str, ob
     results: dict[str, dict[str, object]] = {}
     elf_digests = {}
     histories: dict[str, packet_history.Trace] = {}
+    retirements: dict[str, list[str]] = {}
     images: dict[str, packet_flow.Projection] = {}
     for case in (ALL_CASES if all_exits else CASES):
         elf_path = directory / f"{case}.elf"
@@ -553,6 +556,7 @@ def qualify(root: Path, ccomp: Path, *, all_exits: bool = False) -> dict[str, ob
         history = None
         if all_exits:
             audit.update(_execution_audit(text, records, labels))
+            retirements[case] = records
             images[case] = packet_flow.with_grants(images[case], records, labels["__holdfast_stack_top"][1])
             history = histories[case] = packet_history.Trace()
         results[case] = {**observe(case, records, labels, history=history), **audit,
@@ -560,7 +564,7 @@ def qualify(root: Path, ccomp: Path, *, all_exits: bool = False) -> dict[str, ob
                          "assembly_sha256": file_sha256(asm_path),
                          "elf_sha256": elf_digests[case], "log_sha256": file_sha256(log),
                          "normalized_trace_digest": commit_trace.digest(records), "process": processes[0]}
-    proof = _proof(root, directory, images, histories, results) if all_exits else None
+    proof = _proof(root, directory, images, histories, results, retirements) if all_exits else None
     for file in files.values():
         if file_sha256(Path(file["path"])) != file["sha256"]:
             raise ValueError("packet protected entry producer changed during replay")
@@ -620,6 +624,7 @@ def _replay_case(
     case: str, record: dict[str, object], directory: Path, producer_directory: Path,
     component_assembly: str, simulator: str, profile: str, *, history: packet_history.Trace | None = None,
     images: dict[str, packet_flow.Projection] | None = None,
+    retirements: dict[str, list[str]] | None = None,
 ) -> str:
     audit: dict[str, object] = {}
     if history is not None:
@@ -669,6 +674,8 @@ def _replay_case(
         raise ValueError(f"protected-entry {case} trace lacks its unique successful HTIF store")
     if history is not None:
         audit.update(_execution_audit(text, records, labels))
+        if retirements is not None:
+            retirements[case] = records
         if images is not None:
             images[case] = packet_flow.with_grants(images[case], records, labels["__holdfast_stack_top"][1])
 
@@ -772,6 +779,7 @@ def bind_report(
         first_slice._read_retained_stdout(process, raw=raw_log)
     elf_digests = {}
     histories: dict[str, packet_history.Trace] = {}
+    retirements: dict[str, list[str]] = {}
     images: dict[str, packet_flow.Projection] = {}
     for case in required:
         record = cases[case]
@@ -783,14 +791,15 @@ def bind_report(
         elf_digests[case] = _replay_case(
             case, cast("dict[str, object]", record), directory, Path(producer_directory),
             component_assembly, simulator["path"], profile["path"], history=history,
-            images=images if full else None,
+            images=images if full else None, retirements=retirements if full else None,
         )
     if ((full or "execution_scope" in report)
             and report.get("execution_scope") != _execution_scope(elf_digests, validation="simulator-observed", all_exits=full)):
         raise ValueError("protected-entry execution scope differs from the linked case inventory")
     if review is not None:
-        proof = _proof(review.root, review.work, images, histories, cast("dict[str, dict[str, object]]", cases))
-        for name in (*packet_history.GENERATED_UNITS, packet_flow.GENERATED, packet_caller_words.GENERATED):
+        proof = _proof(review.root, review.work, images, histories, cast("dict[str, dict[str, object]]", cases), retirements)
+        for name in (*packet_history.GENERATED_UNITS, packet_flow.GENERATED, packet_caller_words.GENERATED,
+                     packet_execution.GENERATED):
             _read_subject(directory, name, file_sha256(review.work / name))
         if canonical_bytes(report.get("rocq")) != canonical_bytes(proof):
             raise ValueError("protected-entry proof or assumption inventory differs from the reconstructed histories")
