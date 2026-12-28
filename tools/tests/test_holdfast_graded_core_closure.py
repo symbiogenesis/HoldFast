@@ -203,6 +203,7 @@ def _native_rocq_closure_replay() -> None:
     expected_units = {Path(rel).stem for rel in tracked_files} | {
         gcc.CARRIER_UNIT, "FirstSlice", "Rain", "WordSearchPrelude", "bounded_bytes", "bounded_words", "emitted_slots",
         "emitted_packet", "emitted_payload", "emitted_service", "packet_probe", "slots_probe", "ArenaSource", "fifo_jobs",
+        "packet_effects", "slots_effects",
     }
     ensure(set(unit_names) == expected_units, f"unexpected full-tree unit set: {unit_names!r}")
     ensure(full_tree["arena_source_sha256"] == sha256_bytes(arena_placement.Checker(root).gallina.encode()),
@@ -236,6 +237,8 @@ def _native_rocq_closure_replay() -> None:
         )
         ensure(full_tree[f"{label}_probe_sha256"] == probe["before_projection_sha256"],
                f"full-tree replay checked a different {label} optimizer input")
+        ensure(full_tree[f"{label}_effects_sha256"] == probe["effect_proof_sha256"],
+               f"full-tree replay checked a different {label} trace or resource proof")
     ensure(full_tree["unit_count"] == len(unit_names), f"unit_count mismatch: {full_tree!r}")
     ensure(full_tree["tracked_count"] == len(tracked_files), f"tracked_count mismatch: {full_tree!r}")
     elapsed_s = full_tree["elapsed_s"]

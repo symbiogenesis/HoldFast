@@ -154,8 +154,9 @@ with the canonical erased steps. It proves packet preservation, the frame
 outside the work area and the contents of the returned view.
 The [controls](../../tools/tests/test_holdfast_native_stage0_ir.py) change the
 checksum seed, copy source and returned write permission independently.
-Each breaks the execution proof. The Python projection and the mapping
-from logical addresses to machine memory remain outside the proof.
+Each breaks the execution proof. The [schema 2 reader](#stage-0-projection)
+checks all five projected functions. Mapping logical addresses to machine
+memory requires separate evidence.
 The [ordered replay](#stage-0-ordered-accesses) also checks accesses
 that leave the final bytes unchanged.
 
@@ -240,8 +241,8 @@ callees. The [projection](../../tools/toolchain/native_service_replay.py)
 splits the ring into three scalar registers. It preserves short-circuit
 branches and folds local slices into indexed accesses on the parent span.
 The [separate slice proofs](#stage-0-staged-payloads) retain narrowing
-and spills. This replay trusts the Python translation and assumes cursors
-at the span bases.
+and spills. The [schema 2 reader](#stage-0-projection) checks the translation.
+The replay assumes cursors at the span bases.
 
 At depth 111, the [scan proof](../../tools/rocq/native_service.v#scan_execution)
 checks `HasLiveRequestId` on every readable tagged metadata span with at
@@ -322,8 +323,39 @@ starts with both counters at 255 and uses one three-byte scratch buffer.
 It submits two payloads, rejects a duplicate ID, a generation change and
 a short retrieval, drains both items in order and tests the empty queue.
 Controls change the operation offset, refusal signal, staged payload and
-destination suffix. The Python translation of exported instructions and
-machine interpretation remain outside these proofs.
+destination suffix. The machine interpretation remains outside these proofs.
+
+### Stage 0 projection
+
+For the five packet and twenty service functions, the
+[encoder](../../tools/toolchain/native_stage0_projection.py) retains the
+ordered schema 2 statements, operand trees, names, parameter modes, slot kinds
+and bindings. The [Rocq reader](../../tools/rocq/native_stage0_projection.v#interpret)
+resolves registers and static calls independently of the Python projectors.
+It checks argument modes against the callee signatures, places nested loads
+and calls in evaluation order, and reconstructs the branch continuations,
+packet width cases, loop bounds, slices, spills and returned values.
+For the service, it splits the ring into three registers and folds
+nonescaping slices into parent accesses. For the header helper the
+caller supplies the loop limit.
+
+The [frame certificate](../../tools/toolchain/native_stage0_frames.py#certificate)
+requires equality of the complete interpreted and emitted terms, for every
+header loop limit. It also checks the dispatch indices, callee bodies and
+result registers. Given a matching term and static peak, the
+[observation theorem](../../tools/rocq/native_stage0_projection.v#observations)
+applies to every initial state and evaluation depth. Evaluation fits the
+budget, dropping the events recovers ordinary evaluation and replaying a
+completed trace recovers the final memory. Reordering two disjoint packet
+stores, changing a nested service load offset or changing the borrow mode
+of a metadata argument invalidates the retained projection.
+
+These checks apply to the executable fragment in the two frozen exports.
+They trust the JSON decoder, the encoder's structural transcription and
+literal decoding. Source locations and type annotations remain with the
+frontend. The interpretation specifies the selected register and slice
+conventions. Semantic preservation from HoldFast source through those
+conventions and machine-level authority require separate proofs.
 
 ### Stage 0 ordered accesses
 
@@ -366,9 +398,9 @@ controls insert redundant loads. The service also rejects altered scalar
 responses and an incomplete campaign. These checks compare the pinned
 observations on finite inputs. The service comparison trusts extraction,
 the mappings of naturals to 63-bit OCaml integers for these inputs, the
-driver and the host toolchain. Both comparisons trust the Python
-projection. Wider input correspondence, machine authority and target
-execution need separate evidence.
+driver and the host toolchain. Both comparisons use the
+[checked projection](#stage-0-projection). Wider input correspondence,
+machine authority and target execution need separate evidence.
 
 ### Stage 0 frame bounds
 
@@ -489,11 +521,30 @@ and [slot](#stage-0-copy-service-slots) proofs on these outputs. It carries
 the authored packet outcome and byte effects, the ring validity test and
 slot index back to the inputs, including the changed static callees.
 
-The report binds the projected terms by digest. With `--no-rocq` both
+For both client variants the [schema 2 reader](#stage-0-projection)
+reconstructs all 25 frames in the input, optimizer output and frozen
+export. It checks each against its projected term, including the service
+entry points, disjointness checks and nested calls. Shortening the payload
+copy loop in all three Python projections still fails this comparison.
+
+The [scalar rewrite proof](../../tools/rocq/native_stage0_opt_trace.v#validate)
+normalizes expressions while retaining the control tree. It checks every
+callee and result register under the same rule. For these transformations
+each initial state, event history and evaluation depth yields the same
+complete result and ordered arena accesses. This includes trap and error
+returns. The static peak for any slot charge and the budget check along
+the executed path agree at every depth. The controls distinguish
+[loads in opposite order](../../tools/rocq/native_stage0_opt_trace.v#swapped_loads)
+that return the same state and an
+[extra frame](../../tools/rocq/native_stage0_opt_trace.v#extra_frame)
+that preserves every byte observation.
+
+The report binds the generated proofs and projected terms by digest.
+With `--no-rocq` both
 `differential.rocq_verified` and `translation_validation.rocq_verified` are
-false. The checks trust the Python projections. They cover the replayed
-translations, leaving general Python-to-Rocq correspondence, timing,
-resource costs and machine refinement open.
+false. The synthetic differential cases still trust their Python projection.
+Checks on these translations leave general optimizer correspondence,
+control-changing rewrites, target costs and machine refinement open.
 
 ### Optimization stages and evidence
 

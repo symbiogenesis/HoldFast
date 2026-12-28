@@ -40,6 +40,7 @@ def _service_case() -> None:
         and report["erased_ir_sha256"] == sha256_bytes(canonical_bytes(ir))
         and report["projection_sha256"] == sha256_bytes(projected)
         and set(report["frames"]["projected_functions"]) == set(bounds) == {fn["name"] for fn in ir["functions"]}
+        and "StageProjection.observations" in report["frames"]["theorems"]
         and bounds["Submit"] == {"frames": 4, "slots": 51, "cap_slots": 12, "int_slots": 39}
         and bounds["Take"] == {"frames": 3, "slots": 32, "cap_slots": 8, "int_slots": 24}
         and report["trace_theorems"] == ["StageTrace.forget_events", "StageTrace.trace_memory"]
@@ -64,6 +65,18 @@ def _service_case() -> None:
         ], f"incomplete replay report: {report}",
     )
     proof = service.frame_certificate(ir)
+    # Keep the Python projection, static call graph and observed outputs
+    # fixed. The reader must still bind a nested address and a borrow mode.
+    for control in ("offset", "mode"):
+        stale = copy.deepcopy(ir)
+        rows = {fn["name"]: fn["frame"]["body"]["stmts"] for fn in stale["functions"]}
+        if control == "offset":
+            rows["ReadU32"][2]["expr"]["args"][0]["index"]["literal"] = "1"
+        else:
+            rows["Take"][8]["expr"]["args"][0]["mode"] = "ref"
+        with raises(RuntimeError, msg=f"accepted stale service {control}") as failure:
+            service.verify_projection(ROOT, projected, service.frame_certificate(stale))
+        ensure("projected_frames.v" in str(failure.exception), f"wrong service {control} refusal: {failure.exception}")
     for before, after in (
         (b"service_Submit 4 51 12 39", b"service_Submit 4 50 12 39"),
         (b"shape emitted_ViewValid [SlotInt; SlotInt] [3]", b"shape emitted_ViewValid [SlotInt; SlotInt] [2]"),

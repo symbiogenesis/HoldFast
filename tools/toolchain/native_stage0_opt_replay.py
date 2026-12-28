@@ -9,7 +9,13 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, cast
 
-from toolchain import native_packet_replay, native_slot_replay, native_stage0_ir
+from toolchain import (
+    native_packet_replay,
+    native_service_replay,
+    native_slot_replay,
+    native_stage0_ir,
+    native_stage0_projection,
+)
 from toolchain.hashing import sha256_bytes
 from toolchain.jsonutil import canonical_bytes
 
@@ -22,6 +28,10 @@ CLIENT_THEOREMS = (
 REFERENCE_THEOREMS = (
     *(f"NativePacket.{name}" for name in native_packet_replay.THEOREMS),
     *(f"NativeSlots.{name}" for name in native_slot_replay.THEOREMS),
+)
+TRACE_THEOREMS = (
+    "StageOptTrace.validate", "StageOptTrace.swapped_loads", "StageOptTrace.extra_frame",
+    "packet_bindings", "packet_effects", "slots_bindings", "slots_effects",
 )
 _PACKET_EDITS = {
     "ComputePacketChecksum": ("acc ^ pkt[4 + i]", "acc ^ pkt[(2usize + 2usize) + (i + 0usize)]"),
@@ -289,6 +299,70 @@ def _sites(before: Node, after: Node, edits: dict[str, tuple[str, str]]) -> list
     return rows
 
 
+def _trace_proof(label: str, before: Node, after: Node, frozen: Node) -> tuple[bytes, list[str]]:
+    """Bind both sides and the frozen export, then compare observations under the actual call maps."""
+    packet = label == "packet"
+    old, new = f"{label}_probe", "emitted_packet" if packet else "emitted_service"
+    env = ("NativeOptClients.packet_calls", "NativePacket.calls") if packet else (
+        f"{old}.service_calls", f"{new}.service_calls",
+    )
+    functions = list(native_packet_replay._SIGNATURES) if packet else [*native_service_replay._FUNCTIONS, "ViewValid"]
+    dispatch = ("ComputePacketChecksum", "CopyPacketToDst") if packet else native_service_replay._FUNCTIONS
+    names = "packet_names" if packet else "service_names"
+    binder = " forall capacity : nat," if packet else ""
+    lines = [
+        "(* SPDX-License-Identifier: Apache-2.0 *)",
+        "From Stdlib Require Import Strings.String Lists.List NArith.NArith.",
+        "Require Import native_stage0_ir native_stage0_projection native_stage0_opt_trace.",
+        "Require Import native_packet native_stage0_opt_clients.",
+        f"Require {old} {new}." if packet else f"Require {old} {new} emitted_slots.",
+        "Import ListNotations NativeStage0IR StageProjection.",
+        "Local Open Scope string_scope.",
+        "Local Open Scope nat_scope.",
+    ]
+
+    def projected(unit: str, name: str) -> str:
+        prefix = "service" if name in native_service_replay._SERVICE else "emitted"
+        term = f"{unit}.{prefix}_{name}"
+        return f"({term} capacity)" if name == "PrepareSliceHeader" else term
+
+    bindings = []
+    for role, ir, unit in (("input", before, old), ("output", after, new), ("frozen", frozen, new)):
+        rows = {row["name"]: row for row in ir["functions"]}
+        if len(rows) != len(ir["functions"]) or rows.keys() != set(functions):
+            raise ValueError(f"unexpected {role} function inventory for {label}")
+        for name in functions:
+            raw = native_stage0_projection.source(rows[name], ir["constants"])
+            capacity = "capacity" if name == "PrepareSliceHeader" else "0"
+            lines.append(f"Definition {role}_{name} := {raw}.")
+            bindings.append(f"  interpret {role}_{name} {capacity} = Some {projected(unit, name)}")
+            if not packet and role == "output" and name not in native_service_replay._SERVICE:
+                bindings.append(f"  {projected(unit, name)} = {projected('emitted_slots', name)}")
+    for index, name in enumerate(dispatch):
+        bindings.append(f'  nth_error {names} {index} = Some "{name}"')
+        for calls, unit in zip(env, (old, new), strict=True):
+            bindings.append(f'  {calls} {index} = ([], {projected(unit, name)}, result_register "{name}")')
+    effects = [
+        f"  StageOptTrace.equivalent {env[0]} {env[1]} {projected(old, fn)} {projected(new, fn)}"
+        for fn in functions
+    ]
+    linked = f"forall id, StageOptTrace.calls {env[0]} id = StageOptTrace.calls {env[1]} id"
+    lines.extend((
+        f"Theorem {label}_bindings :{binder}",
+        " /\\\n".join(bindings) + ".",
+        "Proof. vm_compute. repeat split. Qed.",
+        f"Theorem {label}_effects :{binder}",
+        " /\\\n".join(effects) + f" /\\\n  ({linked}).",
+        "Proof.",
+        "  intros.",
+        f"  assert (dispatch : {linked}).",
+        f"  {{ intro id. do {len(dispatch)} (destruct id as [|id]; [reflexivity|]). reflexivity. }}",
+        "  repeat (split; [apply StageOptTrace.validate; [exact dispatch|reflexivity]|]). exact dispatch.",
+        "Qed.",
+    ))
+    return ("\n".join(lines) + "\n").encode(), functions
+
+
 def project_client(
     root: Path,
     path: Path,
@@ -298,7 +372,7 @@ def project_client(
     if path.name == "first_slice.hf":
         label, edits, project = "packet", _PACKET_EDITS, native_packet_replay.project
     elif path.name == "copy_service.hf":
-        label, edits, project = "slots", _SLOT_EDITS, native_slot_replay.project
+        label, edits, project = "slots", _SLOT_EDITS, native_service_replay.project
     else:
         raise ValueError(f"unknown optimizer client: {path}")
     lowered = native_stage0_ir.lower_source_to_stage0_ir(root, path, schema=2)
@@ -316,7 +390,15 @@ def project_client(
     counts = probe["rewrites_by_pass"]
     if any(sum(row["decision"] == key for row in sites) != count for key, count in counts.items()):
         raise ValueError(f"{label} probe rewrite counts disagree with sites")
-    return report, [(f"{label}_probe.v", source), (f"emitted_{label}.v", target)], {
+    proof, functions = _trace_proof(label, before, after, report["optimized_ir"])
+    units = [(f"{label}_probe.v", source)]
+    if label == "slots":
+        units.extend([("emitted_slots.v", native_slot_replay.project(after)), ("emitted_service.v", target)])
+    else:
+        units.append(("emitted_packet.v", target))
+    units.append((f"{label}_effects.v", proof))
+    return report, units, {
+        "effect_proof_sha256": sha256_bytes(proof), "projected_functions": functions,
         "source_sha256": before["source_sha256"],
         "input_ir_sha256": probe["input_ir_sha256"], "optimized_ir_sha256": probe["optimized_ir_sha256"],
         "before_projection_sha256": sha256_bytes(source), "after_projection_sha256": sha256_bytes(target),

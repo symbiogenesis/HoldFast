@@ -742,16 +742,22 @@ def qualify_native_stage0_opt(root: Path, *, replay_rocq: bool = True) -> dict[s
         root, _COPY_SERVICE_PATH, optimize_stage0_ir,
     )
     client_proof = NATIVE_STAGE0_OPT_V.with_name("native_stage0_opt_clients.v").read_bytes()
+    *packet_terms, packet_effects = packet_units
+    *slot_terms, slot_effects = slot_units
     units = [
         ("native_stage0_ir.v", native_stage0_ir.NATIVE_STAGE0_IR_V.read_bytes()),
         ("native_stage0_opt.v", NATIVE_STAGE0_OPT_V.read_bytes()),
+        *((name, NATIVE_STAGE0_OPT_V.with_name(name).read_bytes()) for name in (
+            "native_stage0_trace.v", "native_stage0_frames.v", "native_stage0_projection.v", "native_stage0_opt_trace.v",
+        )),
         ("native_stage0_opt_cases.v", projection),
-        *packet_units, *slot_units,
+        *packet_terms, *slot_terms,
         *((name, NATIVE_STAGE0_OPT_V.with_name(name).read_bytes()) for name in (
             "packet_span_layout.v", "packet_authored_core.v", "native_packet.v",
             "copy_service_laws.v", "native_slot_check.v",
         )),
         ("native_stage0_opt_clients.v", client_proof),
+        packet_effects, slot_effects,
     ]
     for name, data in units:
         solver_ledger.check_kernel_profile(data.decode())
@@ -764,9 +770,11 @@ def qualify_native_stage0_opt(root: Path, *, replay_rocq: bool = True) -> dict[s
         reported_axioms, _, _ = rocq_cache.verify_gallina_units(
             units,
             audit_imports=("native_stage0_ir", "native_stage0_opt", "native_stage0_opt_cases", "native_packet",
-                           "native_slot_check", "native_stage0_opt_clients"),
+                           "native_slot_check", "native_stage0_opt_clients", "native_stage0_opt_trace",
+                           "packet_effects", "slots_effects"),
             theorem_refs=[f"NativeStage0Opt.{name}" for name in NATIVE_STAGE0_OPT_THEOREMS] + replay_refs
             + list(native_stage0_opt_replay.REFERENCE_THEOREMS)
+            + list(native_stage0_opt_replay.TRACE_THEOREMS)
             + [f"NativeOptClients.{name}" for name in native_stage0_opt_replay.CLIENT_THEOREMS],
             module_name="NativeStage0Opt",
             audit_filename="AuditNativeStage0Opt.v",
@@ -807,6 +815,7 @@ def qualify_native_stage0_opt(root: Path, *, replay_rocq: bool = True) -> dict[s
             "projection_sha256": differential["projection_sha256"],
             "proof_sha256": sha256_bytes(client_proof),
             "theorems": list(native_stage0_opt_replay.CLIENT_THEOREMS),
+            "effect_theorems": list(native_stage0_opt_replay.TRACE_THEOREMS),
             "reference_theorems": list(native_stage0_opt_replay.REFERENCE_THEOREMS),
             "probes": {"first_slice": packet, "copy_service": slots},
         },
