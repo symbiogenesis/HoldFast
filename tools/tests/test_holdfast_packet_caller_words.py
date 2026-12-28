@@ -39,12 +39,13 @@ def _inventory() -> None:
     traces = _linked_traces()
     reports = _cases(traces)
     _, refs = packet_caller_words.render(traces, reports)
-    ensure(len(refs) == len(set(refs)) == 37, "caller theorem coverage")
+    ensure(len(refs) == len(set(refs)) == 47, "caller theorem coverage")
     for case in traces:
         key = case.replace("-", "_")
         ensure(f"CallerPacket.roots_{key}" in refs, f"unbound live registers {key}")
         ensure(f"CallerPacket.supplied_{key}" in refs, f"unbound caller {key}")
         if case != "truncated":
+            ensure(f"CallerPacket.aliases_{key}" in refs, f"unbound argument capabilities {key}")
             ensure(f"CallerPacket.delivered_{key}" in refs, f"unbound return {key}")
     traces["truncated"].arguments.append(2)
     with raises(ValueError, msg="invented permission observation"):

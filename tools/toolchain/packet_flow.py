@@ -13,6 +13,7 @@ GENERATED = "LinkedPacket.v"
 _UNITS = (
     "packet_span_layout.v", "packet_entry_exclusion.v", "packet_entry_bridge.v",
     "packet_guard_words.v", "packet_image_flow.v", "packet_frame_bound.v", "packet_frame_integrity.v",
+    "packet_frame_alias.v", "packet_frame_paths.v",
 )
 _LAWS = (
     "PacketGuardWords.guard_decision", "PacketGuardWords.metadata_before_entry",
@@ -23,6 +24,9 @@ _LAWS = (
     "PacketFrameIntegrity.restored", "PacketFrameIntegrity.integrity",
     "PacketFrameIntegrity.direct_range", "PacketFrameIntegrity.reload_available",
     "PacketFrameIntegrity.indirect_grants", "PacketFrameIntegrity.recorded_transfer",
+    "PacketFrameAlias.tag_available", "PacketFrameAlias.indirect_ok", "PacketFrameAlias.step_ok",
+    "PacketFramePaths.transfer_induction", "PacketFramePaths.operands", "PacketFramePaths.all_paths",
+    "PacketFramePaths.entered",
 )
 FRAME_LIMIT = 560
 # Size and maximum simultaneous reservation including all nested calls.
@@ -157,6 +161,7 @@ def render(images: dict[str, Projection]) -> tuple[bytes, list[str]]:
     lines = [
         "From Stdlib Require Import Lists.List NArith.NArith.",
         "Require Import packet_image_flow packet_frame_bound packet_frame_integrity.",
+        "Require Import packet_frame_paths.",
         "Import ListNotations PacketImageFlow PacketFrameBound.",
         "Local Open Scope N_scope.",
     ]
@@ -165,6 +170,7 @@ def render(images: dict[str, Projection]) -> tuple[bytes, list[str]]:
         p = images[case]
         key = case.replace("-", "_")
         refs.extend((f"LinkedPacket.certified_{key}", f"LinkedPacket.bounded_{key}", f"LinkedPacket.stack_{key}"))
+        refs.extend((f"LinkedPacket.startup_{key}", f"LinkedPacket.paths_{key}"))
         lines.extend((
             f"Definition image_{key} := {_layout(p)}.",
             f"Definition frames_{key} := {_frames(p)}.",
@@ -179,6 +185,11 @@ def render(images: dict[str, Projection]) -> tuple[bytes, list[str]]:
             f"Proof. intro stack. apply frame_bound. exact (proj1 (proj2 verified_{key})). Qed.",
             f"Theorem stack_{key} : PacketFrameIntegrity.protected_stack image_{key} frames_{key} {FRAME_LIMIT}.",
             f"Proof. exact (proj2 (proj2 verified_{key})). Qed.",
+            f"Theorem startup_{key} : PacketFramePaths.startup image_{key} frames_{key}",
+            f"  (length (before image_{key})) [base] = true.",
+            "Proof. vm_compute. reflexivity. Qed.",
+            f"Theorem paths_{key} : PacketFramePaths.protected_paths image_{key} frames_{key} {FRAME_LIMIT}.",
+            f"Proof. apply PacketFramePaths.all_paths; [exact checks_{key} |vm_compute; reflexivity]. Qed.",
         ))
         if p.grants:
             refs.append(f"LinkedPacket.grants_{key}")
@@ -206,7 +217,7 @@ def replay(root: Path, directory: Path, images: dict[str, Projection]) -> dict[s
     units = _units(root, generated)
     axioms, _, _ = rocq_cache.verify_gallina_units(
         units, audit_imports=("packet_guard_words", "packet_image_flow", "packet_frame_bound",
-                              "packet_frame_integrity", "LinkedPacket"),
+                              "packet_frame_integrity", "packet_frame_alias", "packet_frame_paths", "LinkedPacket"),
         theorem_refs=refs, module_name="LinkedPacket", prefix="holdfast-packet-flow-",
     )
     if axioms:

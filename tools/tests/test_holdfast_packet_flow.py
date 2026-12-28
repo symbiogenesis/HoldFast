@@ -28,9 +28,22 @@ def _assembly() -> str:
         ("holdfast_span_slice", 16, ""),
         ("holdfast_span_invalidate", 16, ""),
         ("holdfast_span_disjoint", 16, ""),
-        ("holdfast_span_copy_prefix", 16, ""),
-        ("CopyPacketToDst", 128, "call holdfast_span_copy_prefix"),
-        ("ComputePacketChecksum", 64, "call holdfast_span_read"),
+        ("holdfast_span_copy_prefix", 16, """copy_loop:
+    beqz x5, copy_done
+    sb x10, 0(c12)
+    cmove c12, c12
+    addi x5, x5, -1
+    j copy_loop
+copy_done:"""),
+        ("CopyPacketToDst", 128, """sc c11, 24(c2)
+    cincoffsetimm c12, c2, 40
+    addi x5, x0, 8
+    cincoffset c12, c12, x5
+    call holdfast_span_copy_prefix
+    lc c11, 24(c2)
+    cincoffset c13, c11, x7
+    lbu x9, 0(c13)"""),
+        ("ComputePacketChecksum", 64, "call holdfast_span_read\n    sc c11, 32(c2)"),
         ("PrepareAndValidatePacket", 80, "call ComputePacketChecksum\n    call CopyPacketToDst"),
         (packet_protected.RAW, 16, "call PrepareAndValidatePacket"),
     )
@@ -107,7 +120,8 @@ def _kernel() -> None:
         proof = packet_flow.replay(TOOLS.parent, directory, images)
         ensure(proof["axioms"] == [] and proof["frame_bound_bytes"] == 560, "guard or frame audit drift")
         text, refs = packet_flow.render(images)
-        ensure(len(refs) == 49 and "LinkedPacket.grants_full" in refs
+        ensure(len(refs) == 76 and "LinkedPacket.grants_full" in refs
+               and all(f"LinkedPacket.paths_{name.replace('-', '_')}" in refs for name in images)
                and (directory / packet_flow.GENERATED).read_bytes() == text,
                "missing or stale linked statements")
 
@@ -153,6 +167,7 @@ def _controls() -> None:
     lines = [
         "From Stdlib Require Import Lists.List NArith.NArith.",
         "Require Import packet_image_flow packet_frame_bound packet_frame_integrity.",
+        "Require Import packet_frame_paths.",
         "Import ListNotations PacketImageFlow PacketFrameBound.",
         "Local Open Scope N_scope.",
         f"Definition regions := {packet_flow._frames(p)}.",
@@ -197,6 +212,36 @@ def _controls() -> None:
             f"  PacketFrameIntegrity.checked altered_{name} regions 560 = false.",
             "Proof. vm_compute. split; reflexivity. Qed.",
         ))
+    # Mutations leave control flow and the older direct-access checks
+    # intact. Exercise a conditional loop body, the adjacent suspended
+    # frame and the final byte of a tag loaded after the callee returns.
+    callee, caller = (p.procedures[index][0] for index in (6, 7))
+    for name, changed in (
+        ("live_link", _mutate(p, caller + 24, "addi", [5, 0, -32])),
+        ("parent_sp", _mutate(p, caller + 24, "addi", [5, 0, 88])),
+        ("parent_link", _mutate(p, caller + 24, "addi", [5, 0, 96])),
+        ("cleared_tag", _mutate(p, caller + 24, "addi", [5, 0, -9])),
+        ("lost_offset", _mutate(p, caller + 28, "cincoffset", [12, 12, 7])),
+        ("untracked_root", _mutate(p, callee + 20, "sb", [10, 0, 4])),
+        ("second_iteration", _mutate(p, callee + 24, "cmove", [12, 4])),
+        ("unexpected_offset", _mutate(p, callee + 20, "sb", [10, 1, 12])),
+        ("missing_spill", _mutate(p, caller + 16, "sd", [11, 24, 2])),
+        ("missing_tag", _mutate(p, caller + 36, "lc", [11, 32, 2])),
+        # A checksum spill remains at this address from the previous invocation.
+        ("retired_spill", _mutate(p, caller + 36, "lc", [11, 96, 2])),
+    ):
+        lines.extend((
+            f"Definition altered_{name} := {packet_flow._layout(changed)}.",
+            f"Example {name}_refused : PacketFrameIntegrity.checked altered_{name} regions 560 = true /\\",
+            f"  PacketFramePaths.check altered_{name} regions = false.",
+            "Proof. vm_compute. split; reflexivity. Qed.",
+        ))
+    lines.extend((
+        "Example incomplete_table : PacketFramePaths.closed_table original regions",
+        "  (PacketFramePaths.collect original regions 4",
+        "    [(PacketFramePaths.entry original, PacketFramePaths.inputs)] []) = false.",
+        "Proof. vm_compute. reflexivity. Qed.",
+    ))
     event, = _sample(p).grants
     for name, changed_event in (
         ("indirect_saved_sp", replace(event, access_depth=496)),
