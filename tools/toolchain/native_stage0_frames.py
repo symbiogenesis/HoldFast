@@ -62,9 +62,8 @@ def certificate(ir: dict[str, Any], entries: dict[str, str], env: str, module: s
     for index, name in enumerate(dispatch):
         checks.append(f"  fst (fst ({env} {index})) = []")
         checks.append(f"  snd (fst ({env} {index})) = {entries[name]}")
-    for name, term in entries.items():
-        if name == capacity_parameter:
-            term = f"({term} capacity)"
+    for name, entry in entries.items():
+        term = f"({entry} capacity)" if name == capacity_parameter else entry
         layout = "; ".join("SlotCap" if kind == "cap" else "SlotInt" for kind in slots[name])
         targets = "; ".join(map(str, sorted(dispatch.index(child) for child in calls[name])))
         peak = table[name]

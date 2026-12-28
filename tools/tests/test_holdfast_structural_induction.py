@@ -120,8 +120,8 @@ def _demand_claims(workspace: Path) -> None:
         "Math.Indices": {"Index", "Slot", "Literal", "Plus", "Times", "Eval", "Add", "Multiply", "Normalize",
                          "AddSound", "MultiplySound", "NormalizeSound", "Same", "SameSound"},
         **_TYPE_EXPORTS,
-    }, "HoldFastDemandSubject", "graded_core_closure", "demand_vectors", "DemandVectors", tuple(
-        f"DemandVectors.from_{lemma}" for lemma in (
+    }, "HoldFastDemandSubject", "graded_core_closure", "demand_vectors", "DemandVectors", (
+        *(f"DemandVectors.from_{lemma}" for lemma in (
             "zero_vec_length", "unit_vec_length", "scale_vec_length", "add_vec_length", "add_vec_0_l",
             "add_vec_0_r", "scale_vec_0", "scale_vec_1", "scale_vec_add", "scale_vec_mul", "nth_add_vec",
             "nth_unit_vec_eq", "idx_demand_length", "ty_demand_length", "zero_idx_use_irrel",
@@ -129,8 +129,9 @@ def _demand_claims(workspace: Path) -> None:
             "insert_at_scale",
             "subst_demand_zero", "subst_demand_add", "subst_demand_scale", "subst_demand_unit_eq",
             "subst_demand_unit_lt", "subst_demand_unit_gt",
-        )
-    ) + ("hfTypeOnly", "hfBindLength", "hfRepeatLength"), workspace=workspace)
+        )),
+        "hfTypeOnly", "hfBindLength", "hfRepeatLength",
+    ), workspace=workspace)
 
 
 def _demands() -> None:

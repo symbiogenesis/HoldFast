@@ -60,7 +60,7 @@ invalid:
 done:
 """
     sections, _, _ = asm.Assembler(source).assemble()
-    return tuple(word for word, in struct.iter_unpack("<I", sections[0].data))
+    return tuple(int(word) for word, in struct.iter_unpack("<I", sections[0].data))
 
 
 def _effect(row: str) -> str:
