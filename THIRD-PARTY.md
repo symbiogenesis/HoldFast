@@ -33,11 +33,12 @@ in the build environment. [markdown-it-py license](https://github.com/executable
 ## Offline JSON Schema validation
 
 The [schema validator](tools/toolchain/schema.py) and [SARIF producer](tools/toolchain/sarif.py)
-use `jsonschema` 4.26.0 and `referencing` 0.37.0. Both are MIT. The registry
-resolves references from local specifications. Exact wheel hashes and the
-transitive resolution live in the [Python lock](tools/uv.lock).
-[jsonschema license](https://github.com/python-jsonschema/jsonschema/blob/v4.26.0/COPYING)
-· [referencing license](https://github.com/python-jsonschema/referencing/blob/v0.37.0/COPYING)
+use `jsonschema-rs` 0.68.0 under the
+[MIT license](https://github.com/Stranger6667/jsonschema/blob/python-v0.68.0/LICENSE),
+copyright 2020–2026 Dmitry Dygalo. Both disable external reference retrieval.
+The [Python lock](tools/uv.lock) pins the wheels, whose CycloneDX inventories
+list the bundled Rust dependencies and their licenses. The native extension
+stays in the tools environment. HoldFast distributes no validator source or binaries.
 
 ## Model and compiler inspection
 
@@ -131,8 +132,8 @@ The [standard's notices](https://docs.oasis-open.org/sarif/sarif/v2.1.0/os/sarif
 and [repository license](https://github.com/oasis-tcs/sarif-spec/blob/main/LICENSE.md)
 give copyright 2020 OASIS Open, with its stated document,
 computer-language-definition and IPR policies. The schema remains an external
-development input checked by the existing locked `jsonschema` library; its
-contents are not relicensed or vendored into this tree. No upstream schema,
+development input checked by the [offline validator](#offline-json-schema-validation).
+Its contents are not relicensed or vendored into this tree. No upstream schema,
 reader, dependency source, wheel or native binary is copied into the tracked
 tree, compiler runtime, or a HoldFast/FreeHold image. Retained reports contain
 HoldFast-authored fixtures, observed records and tool identities. This use is

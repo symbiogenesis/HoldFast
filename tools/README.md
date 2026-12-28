@@ -1599,6 +1599,8 @@ and [isolated Rocq experiments](../docs/tooling/rocq-experiments.md).
 
 - Use the exact Python release pinned by `project.requires-python` in [tools/pyproject.toml](pyproject.toml). The checkers and wheel selectors derive the minor version from that pin.
 - The [tool manifest](pyproject.toml) pins `ty`, `ruff` and `rumdl`, disables source builds and Python downloads, and sets a three-day release cooldown. The [lockfile](uv.lock) records the resolved packages and wheel hashes.
+  The [schema validator](../THIRD-PARTY.md#offline-json-schema-validation) has a one-release exception.
+  Remove its fixed upload cutoff and refresh the lock once the pinned release is three days old so later upgrades use the standard cooldown.
 - **Reviewed checker schemas**: [tools/ty.toml](ty.toml), [tools/ruff.toml](ruff.toml), and [tools/rumdl.toml](rumdl.toml) are validated against [tools/ty-config.schema.json](ty-config.schema.json), [tools/ruff-config.schema.json](ruff-config.schema.json), and [tools/rumdl-config.schema.json](rumdl-config.schema.json) before any checker runs.
 
 To provision that interpreter with uv, run `uv python install <major.minor.patch> --default`.

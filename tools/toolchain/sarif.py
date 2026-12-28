@@ -164,19 +164,17 @@ def check_schema_current(schema_path: Path) -> None:
 
 def schema_validator(schema_path: Path) -> Callable[[object], None]:
     """Load the offline schema and SARIF coordinate codec before sampling the producer."""
-    from jsonschema import Draft4Validator
-    from referencing import Registry
+    from jsonschema_rs import Draft4Validator
 
     codecs.lookup("utf-16-le")
     raw = _schema_bytes(schema_path)
     schema = decode_message(raw)
-    Draft4Validator.check_schema(schema)
-    validator = Draft4Validator(schema, registry=Registry())
+    validator = Draft4Validator(schema, offline=True, validate_formats=False)
 
     def check(document: object) -> None:
         errors = list(islice(validator.iter_errors(document), 8))
         if errors:
-            raise ValueError("SARIF schema: " + "; ".join(error.message for error in errors[:8]))
+            raise ValueError("SARIF schema: " + "; ".join(error.message for error in errors))
 
     return check
 

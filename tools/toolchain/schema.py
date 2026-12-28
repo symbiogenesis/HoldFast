@@ -3,9 +3,9 @@
 
 import json
 import os
+import re
 import threading
 import time
-from functools import cache
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -13,24 +13,45 @@ from toolchain.hashing import is_racily_clean, notify_path_read
 from toolchain.jsonutil import unique_object
 
 if TYPE_CHECKING:
-    from jsonschema.protocols import Validator
+    from jsonschema_rs import Validator
 
 _VALIDATOR_CACHE_MAX = 256
 _VALIDATOR_CACHE_LOCK = threading.Lock()
 _VALIDATOR_CACHE: dict[tuple[str, int, int, int, int, int], Validator] = {}
 
 
-def _is_integer(_checker: object, value: object) -> bool:
-    return type(value) is int
+class _PythonType:
+    """Keep Python integer semantics for the type keyword, including unions."""
+
+    def __init__(self, _parent: object, value: str | list[str], _path: object) -> None:
+        from jsonschema_rs import Draft202012Validator
+
+        # Draft 2020-12 also accepts 1.0 as an integer. Check that alternative
+        # here and leave every other type, including number, to the engine.
+        names = [value] if isinstance(value, str) else value
+        self._integer = "integer" in names
+        self._expected = " or ".join(names)
+        others = [name for name in names if name != "integer"]
+        self._other = Draft202012Validator({"type": others}, offline=True) if others else None
+
+    def validate(self, instance: object) -> None:
+        if self._integer and type(instance) is int:
+            return
+        if self._other is None or not self._other.is_valid(instance):
+            raise ValueError(f"expected {self._expected}")
 
 
-@cache
-def _validator_class() -> type[Validator]:
-    # Defer importing jsonschema until validation is requested.
-    from jsonschema import Draft202012Validator, validators
-
-    checker = Draft202012Validator.TYPE_CHECKER.redefine("integer", _is_integer)
-    return validators.extend(Draft202012Validator, type_checker=checker)
+def _json_path(parts: list[str | int]) -> str:
+    path = "$"
+    for part in parts:
+        if isinstance(part, int):
+            path += f"[{part}]"
+        elif re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", part):
+            path += f".{part}"
+        else:
+            escaped = part.replace("\\", "\\\\").replace("'", "\\'")
+            path += f"['{escaped}']"
+    return path
 
 
 def _schema_cache_key(schema_path: Path, info: os.stat_result) -> tuple[str, int, int, int, int, int]:
@@ -46,7 +67,7 @@ def _schema_cache_key(schema_path: Path, info: os.stat_result) -> tuple[str, int
 
 
 def _compiled_validator(schema_path: Path) -> Validator:
-    from referencing import Registry
+    from jsonschema_rs import validator_for
 
     notify_path_read(schema_path)
     before = schema_path.stat()
@@ -60,9 +81,11 @@ def _compiled_validator(schema_path: Path) -> Validator:
 
     schema = json.loads(schema_path.read_text(encoding="utf-8"),
                         object_pairs_hook=unique_object)
-    validator_cls = _validator_class()
-    validator_cls.check_schema(schema)
-    compiled = validator_cls(schema, registry=Registry())
+    # The binding also accepts JSON text. Never parse a string-valued schema twice.
+    if not isinstance(schema, dict | bool):
+        raise TypeError("expected an object or boolean schema")
+    compiled = validator_for(schema, offline=True, validate_formats=False,
+                             keywords={"type": _PythonType})
     after = schema_path.stat()
     if (
         is_racily_clean(after, time.time_ns())
@@ -80,15 +103,14 @@ def _compiled_validator(schema_path: Path) -> Validator:
 
 def validate(schema_path: Path, value: object) -> None:
     """Validate `value` against the JSON Schema at `schema_path` with offline reference resolution."""
-    from jsonschema.exceptions import SchemaError
-    from referencing.exceptions import Unresolvable
+    from jsonschema_rs import ReferencingError
 
     try:
         validator = _compiled_validator(schema_path)
-        errors = sorted(validator.iter_errors(value),
-                        key=lambda error: error.json_path)
-    except (OSError, ValueError, SchemaError, Unresolvable) as error:
+        errors = sorted((_json_path(error.instance_path), error.message)
+                        for error in validator.iter_errors(value))
+    except (OSError, TypeError, ValueError, ReferencingError) as error:
         raise ValueError(f"{schema_path}: cannot read a valid schema: {error}") from error
     if errors:
         raise ValueError(f"{schema_path}: " + "; ".join(
-            f"{error.json_path}: {error.message}" for error in errors))
+            f"{path}: {message}" for path, message in errors))
