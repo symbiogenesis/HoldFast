@@ -852,11 +852,37 @@ The [shared-reader proof](rocq/packet_readers.v#last_close) uses one
 isolated register bank per reader. Readers may run in any order and
 close in [any permutation](rocq/packet_readers.v#finish). The dispatcher
 keeps the owner blocked until all banks have been cleared. Repeating a
-close fails. The dispatcher, reader and owner exercise the ABI separately
-from the linked caller. They assume protected entry, private saved roots
-and status, unique loan identifiers and isolation of suspended banks.
-The installation must enforce those assumptions and prevent restoration
-of retired grants.
+close fails.
+
+The [executable dispatcher](rocq/packet_dispatch.v#step) selects a bank
+from its private table. A reader can share, execute one instruction or
+close. A refused request leaves the table unchanged. The
+[correspondence proof](rocq/packet_dispatch.v#refinement) checks the
+selected instruction, loan command or register wipe and preserves all
+other banks. The table bounds both live readers and the total number
+of identifiers issued per invocation. A [retired identifier](rocq/packet_dispatch.v#retired_forever)
+cannot restore a bank after reuse. Even when the identifier supply
+runs out, [any close order](rocq/packet_dispatch.v#completion) can
+finish. The [owner](rocq/packet_dispatch.v#handoff) receives the last
+wiped bank. With the same grants and payload, changing every other byte
+and every tag preserves the [full sequence of replies](rocq/packet_dispatch.v#privacy),
+including refusals and instruction effects.
+
+The [caller](rocq/packet_session.v#invocation) reserves a fresh number
+for each completed call. It refuses to replace a live table or wrap
+the counter. After the last close, [every previously issued handle](rocq/packet_session.v#all_retired)
+fails on all later requests. The [replay](toolchain/packet_execution.py#_session)
+uses 41 actions across the ten images. It checks the truncated entry,
+opens a sibling reader on each success, closes the original reader,
+tries a second call while the sibling is live and then attempts to read
+the first payload byte. An empty view still blocks the call and denies
+the read. An error grants no reader.
+
+Each image starts with its own memory. Only the caller's allocation
+state and handles cross calls. The dispatcher, reader and owner exercise
+the ABI separately from the linked caller. Installation must ensure
+protected entry, authenticated handles, private saved roots and table
+storage, and a persistent counter for as long as handles can survive.
 
 #### Linked packet caller
 
@@ -902,9 +928,14 @@ objects.
 
 At an [instruction boundary](rocq/packet_interruption.v#every_cut)
 the [switcher](rocq/packet_registers.v#round_trip) executes 61 save
-and clear instructions and 30 reloads. The proof admits any finite
-number of permitted callbacks and preserves the remaining instruction
-effects, registers and active stack. It assumes representable initial
+and clear instructions and 30 reloads. After reloading, it
+[clears all 32 slots](rocq/packet_scrub.v#scrub) with scalar stores,
+including both unused granules. A tagged reload from any saved slot
+[then fails](rocq/packet_scrub.v#stale). Every byte remains zero and
+every tag remains clear through the resumed validator's return.
+The proof admits any finite number of permitted callbacks and preserves
+the remaining instruction effects, registers and active stack.
+It assumes representable initial
 registers and an atomic trap that banks the PC, control state and
 `c31`, supplies the save window and selects the scalar or tagged
 transfer for each register.

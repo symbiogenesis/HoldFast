@@ -5,7 +5,7 @@ import struct
 from itertools import batched
 from pathlib import Path
 
-from toolchain import asm, packet_entry, packet_flow, solver_ledger
+from toolchain import asm, dialect, packet_entry, packet_flow, solver_ledger
 
 GENERATED = "ExecutedPacket.v"
 _LAWS = (
@@ -25,7 +25,15 @@ _LAWS = (
     "PacketOwner.release", "ExecutedPacket.gate_instruction",
     "PacketReaders.endpoints", "PacketReaders.invariant", "PacketReaders.share", "PacketReaders.stale",
     "PacketReaders.close_any", "PacketReaders.last_close", "PacketReaders.finish",
+    "PacketDispatch.initial", "PacketDispatch.refinement", "PacketDispatch.histories",
+    "PacketDispatch.wrong_invocation", "PacketDispatch.retired_forever", "PacketDispatch.completion",
+    "PacketDispatch.indistinguishable", "PacketDispatch.privacy", "PacketDispatch.handoff",
+    "PacketSession.unavailable", "PacketSession.stale", "PacketSession.transition",
+    "PacketSession.monotone", "PacketSession.no_revival", "PacketSession.route",
+    "PacketSession.drain", "PacketSession.invocation", "PacketSession.issued_bound",
+    "PacketSession.all_retired", "ExecutedPacket.successive_calls",
     "PacketRegisters.round_trip", "PacketRegisters.controls",
+    "PacketScrub.scrub", "PacketScrub.stale",
     "PacketInterruption.suspend_prefix", "PacketInterruption.every_cut",
 )
 
@@ -110,6 +118,46 @@ def _sample(instruction: str, effects: list[str]) -> str:
     return f"retired {int(pc, 16):#x} {int(word, 16):#x} [{changes}]"
 
 
+def _session() -> list[str]:
+    """One [caller](../rocq/packet_session.v#advance) visits all nine independently initialized images."""
+    actions = ["Invoke LinkedPacket.image_truncated 0"]
+    expected = ["None"]
+    load = dialect.encode("lbu", [7, 0, 14], 0)
+    for serial, case in enumerate(packet_entry.SCENARIOS, 1):
+        call = f"Invoke LinkedPacket.image_{case.name.replace('-', '_')} 0"
+        root = f"(handle {serial} 0)"
+        sibling = f"(handle {serial} 1)"
+        actions.extend((call, f"Ask (handle {serial - 1} 0) Close"))
+        if case.error:
+            expected.extend(("Some Rejected", "None"))
+            actions.append(f"Ask {root} Close")
+            expected.append("None")
+            continue
+        expected.extend((f"Some (Borrowed {root})", "None"))
+        actions.extend((f"Ask {root} (Share 0)", f"Ask {root} Close", call,
+                        f"Ask {sibling} (Resume [{load}])", f"Ask {sibling} Close"))
+        expected.extend((f"Some (Answer (Issued {sibling}))", "Some (Answer Closed)", "None"))
+        if case.copied:
+            first = bytes.fromhex(case.packet)[4]
+            expected.append(f"Some (Answer (Executed (retired F.base {load} "
+                            f"[Load (C.frame+68) 1 0 {first}; Register 7 0 {first}])))")
+        else:
+            expected.append("None")
+        expected.append("Some (Answer Closed)")
+    actions.append("Invoke LinkedPacket.image_full 0")
+    expected.append("None")
+    limit = len(packet_entry.SCENARIOS)
+    return [
+        "Import PacketDispatch PacketSession.",
+        f"Definition calls_run := run_session reader (budget {limit} 2 2) PacketSession.initial",
+        "  [" + ";\n   ".join(actions) + "].",
+        "Theorem successive_calls : fst calls_run =",
+        "  [" + ";\n   ".join(expected) + "] /\\",
+        f"  serial (snd calls_run) = {limit}%nat /\\ idle (snd calls_run) = true.",
+        "Proof. vm_compute. repeat split. Qed.",
+    ]
+
+
 def render(records: dict[str, list[str]]) -> tuple[bytes, list[str]]:
     cases = [case.name for case in packet_entry.SCENARIOS] + ["truncated"]
     if set(records) != set(cases):
@@ -119,6 +167,7 @@ def render(records: dict[str, list[str]]) -> tuple[bytes, list[str]]:
         "From Stdlib Require Import Lists.List NArith.NArith.",
         "Require Import packet_steps packet_execution packet_residue packet_view packet_scratch.",
         "Require Import packet_interruption packet_consumer packet_privacy packet_owner packet_readers.",
+        "Require Import packet_dispatch packet_session.",
         "Require PacketAuthoredBinding.",
         "Require LinkedPacket ReviewedPacket CallerPacket.",
         "Import ListNotations PacketSteps PacketExecution PacketAuthoredBinding.PacketAuthoredBinding.",
@@ -183,6 +232,12 @@ def render(records: dict[str, list[str]]) -> tuple[bytes, list[str]]:
                 f"Theorem readers_{key} : PacketReaders.shared reader (tl owner) erased_run {image}",
                 f"  transcript_{key} {args} {stores} {trace}.",
                 f"Proof. exact (PacketReaders.last_close _ _ _ _ _ _ _ _ reuse_{key}). Qed.",
+                f"Theorem dispatch_{key} : PacketDispatch.dispatched reader (tl owner) erased_run {image}",
+                f"  transcript_{key} {args} {stores} {trace}.",
+                f"Proof. exact (PacketDispatch.handoff _ _ _ _ _ _ _ _ reuse_{key}). Qed.",
+                f"Theorem lifetime_{key} : PacketSession.lifetime reader (tl owner) erased_run {image}",
+                f"  transcript_{key} {args} {stores} {trace}.",
+                f"Proof. exact (PacketSession.invocation _ _ _ _ _ _ _ _ dispatch_{key}). Qed.",
                 f"Theorem scratch_{key} : PacketScratch.covers {image} transcript_{key} {args} {stores} {trace}.",
                 f"Proof. apply (PacketScratch.coverage _ _ _ _ _ _ _ execution_{key}); vm_compute; reflexivity. Qed.",
                 f"Theorem interrupted_{key} : PacketInterruption.joined erased_run {image}",
@@ -192,9 +247,11 @@ def render(records: dict[str, list[str]]) -> tuple[bytes, list[str]]:
                 f"  scratch_{key}). Qed.",
             ))
             refs.extend((f"ExecutedPacket.view_{key}", f"ExecutedPacket.confined_{key}", f"ExecutedPacket.private_{key}",
-                         f"ExecutedPacket.reuse_{key}", f"ExecutedPacket.readers_{key}", f"ExecutedPacket.scratch_{key}",
-                         f"ExecutedPacket.interrupted_{key}"))
+                         f"ExecutedPacket.reuse_{key}", f"ExecutedPacket.readers_{key}",
+                         f"ExecutedPacket.dispatch_{key}", f"ExecutedPacket.lifetime_{key}",
+                         f"ExecutedPacket.scratch_{key}", f"ExecutedPacket.interrupted_{key}"))
         refs.extend((f"ExecutedPacket.execution_{key}", f"ExecutedPacket.independent_{key}"))
+    lines.extend(_session())
     return ("\n".join(lines) + "\n").encode(), refs
 
 
@@ -204,9 +261,10 @@ def units(
     generated, refs = render(records)
     sources = [(name, (root / "tools/rocq" / name).read_bytes())
                for name in ("packet_steps.v", "packet_execution.v", "packet_residue.v", "packet_view.v",
-                            "packet_scratch.v", "packet_registers.v", "packet_interruption.v",
+                            "packet_scratch.v", "packet_registers.v", "packet_scrub.v", "packet_interruption.v",
                             "packet_consumer.v", "packet_privacy.v",
-                            "packet_revocation.v", "packet_owner.v", "packet_readers.v")]
+                            "packet_revocation.v", "packet_owner.v", "packet_readers.v", "packet_dispatch.v",
+                            "packet_session.v")]
     sources.append((GENERATED, generated))
     for name, data in sources:
         source = data.decode()

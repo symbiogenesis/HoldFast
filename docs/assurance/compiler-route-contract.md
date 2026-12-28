@@ -233,9 +233,13 @@ on the nine entered cases. Its separate consumer uses retained argument
 capabilities. Its [owner proof](../../tools/rocq/packet_owner.v#release)
 checks the protected write path, including the live-loan refusal and
 restoration after register cleanup. The
-[shared-reader proof](../../tools/rocq/packet_readers.v#last_close)
-requires a trusted dispatcher to isolate every active bank, keep the
-original roots private and exclude stale banks from subsequent dispatch.
+[shared-reader dispatcher](../../tools/rocq/packet_dispatch.v#refinement)
+checks loan commands and isolated steps over a bounded table. A
+[caller](../../tools/rocq/packet_session.v#all_retired) that retains
+the counter across returns excludes every retired invocation, including
+when a later call assigns the same local key. The installed implementation
+must protect the counter and table, authenticate handles and keep the
+original roots private.
 The [path analysis](../../tools/README.md#linked-packet-control-flow)
 also covers untaken successors for stack safety. Both rely on the stated
 instruction projections. The deployed proof must relate those projections

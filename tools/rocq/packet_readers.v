@@ -226,7 +226,7 @@ Proof.
   intros [p [d [pkt [rows [s [agree [prepared [post [steps [mem [saved [ready claims]]]]]]]]]]]].
   exists p, d, pkt, rows, s. split; [exact agree|]. split; [exact prepared|].
   split; [exact post|]. split; [exact steps|]. cbv zeta in claims |- *.
-  destruct claims as [reads [[_ [_ reuse]] lifecycle]]. split; [exact reads|].
+  destruct claims as [_ [reads [[_ [_ reuse]] lifecycle]]]. split; [exact reads|].
   unfold O.lifecycle in lifecycle. destruct (O.live _); [|exact lifecycle].
   destruct lifecycle as [blocked _]. pose proof (U.starts _ _ _ _ reads) as start.
   destruct (U.extent _ _ _) as [lo hi].

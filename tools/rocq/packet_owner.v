@@ -244,6 +244,10 @@ Proof.
   rewrite !andb_true_iff. tauto.
 Qed.
 
+Definition observed reader i p rows s inp :=
+  evaluate i true = Some p /\ PacketView.inspect reader p = Some (rows,s) /\
+  status s = Some (live inp).
+
 Definition qualified reader code execute i log a m es :=
   exists p d pkt rows s,
     agrees i true log a m es p /\ G.prepare a m = Some (d,pkt) /\
@@ -252,6 +256,7 @@ Definition qualified reader code execute i log a m es :=
     memory s = memory (returned p) /\ tags s = tags (returned p) /\
     ready (lock :: code) p a d = true /\
     let inp := G.snapshot a m d pkt in
+    observed reader i p rows s inp /\
     PacketView.reads s a d inp /\ source_law a d (memory s) inp /\ lifecycle code p a d inp s.
 
 Lemma flag_correct s b : status s = Some b ->
@@ -271,7 +276,8 @@ Proof.
   destruct (run _ _ _ _) as [[rows s]|] eqn:ran; [|discriminate].
   rewrite !andb_true_iff, Nat.eqb_eq. intros [[[[[size reads] _] view] bit] ready_now].
   destruct (status s) as [flag|] eqn:status_bit; [|discriminate].
-  apply Bool.eqb_prop in bit. subst flag. apply flag_correct in status_bit.
+  apply Bool.eqb_prop in bit. subst flag. pose proof status_bit as observed_status.
+  apply flag_correct in status_bit.
   pose proof (proj1 (sound _ _ _ _ _ _ ran)) as path.
   destruct (S.unchanged _ _ _ _ path reads) as [mem saved].
   cbn [PacketView.caller memory tags] in mem, saved.
@@ -279,7 +285,8 @@ Proof.
   pose proof (source _ _ _ _ _ _ post) as laws.
   exists p, d, pkt, rows, s. split; [exact agree|]. split; [exact prep|].
   split; [exact post|]. split; [exact path|]. split; [exact mem|]. split; [exact saved|].
-  split; [exact ready_now|]. cbv zeta. split; [exact grant_view|]. split; [now rewrite mem|].
+  split; [exact ready_now|]. cbv zeta. split; [exact (conj ev (conj ran observed_status))|].
+  split; [exact grant_view|]. split; [now rewrite mem|].
   destruct laws as [_ [_ reuse]]. unfold lifecycle.
   destruct (live _) eqn:outcome.
   - split; [intro index; rewrite status_bit; exact (deny _ _ _ size)|].
