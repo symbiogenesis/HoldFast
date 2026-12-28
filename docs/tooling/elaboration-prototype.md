@@ -794,6 +794,12 @@ one round of instances from the other rules. Those instances must establish
 their own guards from ordinary facts alone. An unresolved guard supplies
 no evidence. [Scope and search controls](../../tools/tests/test_holdfast_quantifiers.py)
 
+An explicit `by` can prove a universal claim using a lemma with its own
+premises. The elaborator first checks whether the lemma already has the
+required type. Otherwise it tries to prove each leading premise from the
+local facts, preserving the quantified value binders for the conclusion.
+A wrong conclusion or an unproved premise rejects the justification.
+
 ## Finite-domain case splitting
 
 For Booleans and monomorphic nullary unions (up to 16 constructors, 4 variables,

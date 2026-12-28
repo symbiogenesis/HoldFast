@@ -31,6 +31,18 @@ public lemma Measure(Nat n, Vec<Nat, n> values, Fn(Nat k, Vec<Nat, k> xs) -> Nat
     requires forall (Nat k, Vec<Nat, k> xs) => length(k, xs) == k
     ensures length(n, values) == n
 proof { assert length(n, values) == n; }
+public lemma WithPremises(Fn(Nat) -> Nat f, Nat n)
+    requires n == 0
+    requires forall (Nat i) => f(i) == i
+    ensures forall (Nat i) => f(f(i)) == i
+proof { assert f(i) == i; assert f(f(i)) == f(i); }
+public lemma Instantiate(Fn(Nat) -> Nat f, Nat n)
+    requires forall (Nat i) => f(i) == i
+    ensures f(f(n)) == n
+proof {
+    assert forall (Nat j) => f(f(j)) == j by WithPremises(f, 0);
+    assert f(f(n)) == n;
+}
 """
 
 
@@ -65,7 +77,7 @@ def _replay() -> None:
         checked = elaborate.elaborate(source, parser.parse_source(compiled, source, surface=True))
     module = elaborate.gallina_module_name(checked.module)
     names = solver_ledger.math_exports(checked.gallina)
-    ensure(len(names) == 8, str(names))
+    ensure(len(names) == 10, str(names))
     price = next(name for name in names if name.endswith("_PairBudget"))
     consumer = f"""
 Import {module}.
@@ -96,6 +108,12 @@ def _refusals() -> None:
             with raises(HoldFastError, msg=f"accepted {after!r}") as failure:
                 elaborate.elaborate(changed, parsed)
             ensure("assertion could not be established" in failure.exception.message, failure.exception.message)
+        for after in (b"f(f(j)) == j by WithPremises(f, 1)", b"f(j) == j by WithPremises(f, 0)"):
+            changed = source.replace(b"f(f(j)) == j by WithPremises(f, 0)", after)
+            parsed = parser.parse_source(compiled, changed, surface=True)
+            with raises(HoldFastError, msg=f"accepted {after!r}") as failure:
+                elaborate.elaborate(changed, parsed)
+            ensure("justification" in failure.exception.message, failure.exception.message)
         parsed = parser.parse_source(compiled, source, surface=True)
         with patch("toolchain.elaborate_quantifiers._MAX_CANDIDATES", 1):
             with raises(HoldFastError, msg="pair bound needs two price instances") as failure:
