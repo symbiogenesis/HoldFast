@@ -17,12 +17,15 @@ _THEOREMS = ("StageFrames.upper", "StageFrames.attained", "StageFrames.sufficien
              "StageProjection.observations", "StageJSON.malformed", "StageExport.observations",
              "StageAuthority.trace_authority", "StageAuthority.frame_trace", "StageAuthority.replay_history",
              "StageAuthority.checked_execution", "StageAuthority.represented_execution", "StageAuthority.history_controls",
+             "StageGuard.exact_run", "StageGuard.controls", "StageEntry.initialized_roots",
+             "StageEntry.correspondence", "StageEntry.publication", "StageEntry.entry_controls",
+             "StageDepth.finite", "StageDepth.completes", "StageDepth.refusal", "StageDepth.controls",
              "client_histories", "projected_frames")
 
 # Full windows at a nonzero origin, including the bytes beyond the copied prefix.
 _PACKET_CASES = r"""
 Definition packet_trial expected :=
-  StageAuthority.sample NativePacket.calls emitted_PrepareAndValidatePacket
+  StageEntry.sample NativePacket.calls emitted_PrepareAndValidatePacket
     (repeat 170%N 9) [86; 2; expected; 1; 17; 34; 222; 173]%N 0 0.
 Theorem client_histories :
   packet_trial 107 false =
@@ -34,7 +37,7 @@ Proof. vm_compute. repeat split. Qed.
 """
 _SERVICE_CASES = r"""
 Definition service_trial count :=
-  StageAuthority.sample service_calls service_CopyStagedPrefix [90; 91]%N [100; 21; 22; 23]%N 1 count.
+  StageEntry.sample service_calls service_CopyStagedPrefix [90; 91]%N [100; 21; 22; 23]%N 1 count.
 Theorem client_histories :
   service_trial 2 false = Some ((0, 0%N), 4, map (@Some N) [21; 22; 100; 21; 22; 23]%N) /\
   service_trial 3 false = Some ((2, 3%N), 5, map (@Some N) [21; 22; 100; 21; 22; 23]%N) /\
@@ -48,14 +51,23 @@ class Certificate:
     table: dict[str, dict[str, int]]
     roots: tuple[str, ...]
     unit: bytes
+    annotated_sha256: str | None = None
+
+    def theorems(self) -> list[str]:
+        if self.annotated_sha256 is None:
+            return list(_THEOREMS)
+        return [*_THEOREMS, "StageErasure.ordered", "StageErasure.projection",
+                "StageErasure.execution", "StageErasure.controls", "client_erasure"]
 
     def report(self) -> dict[str, object]:
         return {"static_frame_bounds": self.table, "projected_functions": list(self.roots),
-                "theorems": list(_THEOREMS), "proof_sha256": sha256_bytes(self.unit)}
+                "theorems": self.theorems(), "proof_sha256": sha256_bytes(self.unit),
+                "annotated_sha256": self.annotated_sha256}
 
 
 def certificate(ir: dict[str, Any], entries: dict[str, str], env: str, module: str,
-                dispatch: tuple[str, ...], *, capacity_parameter: str | None = None) -> Certificate:
+                dispatch: tuple[str, ...], *, capacity_parameter: str | None = None,
+                source: dict[str, Any] | None = None) -> Certificate:
     slots: dict[str, list[str]] = {}
     calls: dict[str, list[str]] = {}
     for function in ir["functions"]:
@@ -101,12 +113,18 @@ def certificate(ir: dict[str, Any], entries: dict[str, str], env: str, module: s
         peak = table[name]
         checks.append(f"  shape {term} [{layout}] [{targets}]")
         checks.append(f"  StageAuthority.framed {term} = true")
+        if name == capacity_parameter:
+            for extent in (3, 9):
+                checks.append(f"  StageDepth.within {env} ({entries[name]} {extent}) 48 = true")
+        else:
+            fuel = 48 if ir["module"] == "HoldFast.FirstSlice" else 4256
+            checks.append(f"  StageDepth.within {env} {term} {fuel} = true")
         checks.append(f"  bounds {env} {term} {peak['frames']} {peak['slots']} {peak['cap_slots']} {peak['int_slots']}")
     binder = " forall capacity : nat," if capacity_parameter is not None else ""
     header = f"""(* SPDX-License-Identifier: Apache-2.0 *)
 From Stdlib Require Import Strings.String Lists.List NArith.NArith.
 Require Import native_stage0_ir native_stage0_frames native_stage0_projection native_stage0_export.
-Require Import native_stage0_authority {module}.
+Require Import native_stage0_authority native_stage0_entry native_stage0_depth {module}.
 Import ListNotations NativeStage0IR StageFrames StageProjection.
 Local Open Scope string_scope.
 Local Open Scope nat_scope.
@@ -115,17 +133,23 @@ Local Open Scope nat_scope.
 Theorem projected_frames :{binder}
 """
     unit = header + " /\\\n".join(checks) + ".\nProof. vm_compute. repeat split. Qed.\n"
-    return Certificate(table, tuple(entries), unit.encode())
+    if source is None:
+        return Certificate(table, tuple(entries), unit.encode())
+    unit += "Require Import native_stage0_erasure.\n" + native_stage0_projection.erasure(source)
+    return Certificate(table, tuple(entries), unit.encode(), json_digest(source["pre_erasure_ir"]))
 
 
 def attach(units: list[tuple[str, bytes]], frames: Certificate | None) -> tuple[list[str], list[str]]:
     if frames is None:
         return [], []
     existing = {name for name, _ in units}
-    imports = ["native_stage0_frames", "native_stage0_projection", "native_stage0_export", "native_stage0_authority"]
+    imports = ["native_stage0_frames", "native_stage0_projection", "native_stage0_export",
+               "native_stage0_authority", "native_stage0_guard", "native_stage0_entry", "native_stage0_depth"]
+    if frames.annotated_sha256 is not None:
+        imports.append("native_stage0_erasure")
     for module in ("packet_span_layout", "packet_entry_exclusion", "packet_entry_bridge", *imports):
         path = native_stage0_ir.NATIVE_STAGE0_IR_V.with_name(f"{module}.v")
         if path.name not in existing:
             units.append((path.name, path.read_bytes()))
     units.append(("projected_frames.v", frames.unit))
-    return [*imports, "projected_frames"], list(_THEOREMS)
+    return [*imports, "projected_frames"], frames.theorems()

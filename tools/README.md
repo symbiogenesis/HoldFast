@@ -1621,7 +1621,10 @@ against the source classifier and byte effects. The replay uses abstract
 tagged spans. The [schema 2 reader](../docs/extensions/unified-source-contract.md#stage-0-projection)
 decodes the canonical erased JSON bytes and checks the Python projections
 of all five packet and twenty service functions in Rocq. The host binds
-these bytes to the reviewed module digest. Both frame reports audit
+these bytes to the reviewed module digest. The frame reports also identify
+the annotated exports and check the removed proof sites in Rocq. They
+check [recursion limits](../docs/extensions/unified-source-contract.md#stage-0-frame-bounds),
+enforce the caller's loan restrictions and audit
 [access authority and history replay](../docs/extensions/unified-source-contract.md#stage-0-authority-and-byte-histories)
 through ordinary returns, errors and traps.
 Run `holdfast-parser check-native-ir --payload` to replay the
@@ -1645,6 +1648,8 @@ It replays the packet and slot proofs on the optimizer outputs and checks
 agreement for every initial state of each projected pair. For the selected
 scalar rewrites the [trace proof](rocq/native_stage0_opt_trace.v#validate)
 preserves ordered accesses, results and frame budgets at each evaluation
+depth. The [control-flow proof](rocq/native_stage0_control.v#validate)
+checks guarded results and access order when rewrites change the required
 depth. The synthetic differential cases still trust the Python projection.
 With `--no-rocq` the report supplies no proof verdict.
 The [native compiler contract](../docs/extensions/unified-source-contract.md#native-verified-compiler-and-self-hosting)

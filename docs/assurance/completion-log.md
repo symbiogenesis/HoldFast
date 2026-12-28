@@ -300,6 +300,25 @@ carry no completed hours.
 | Q25nz | X | 12 | 8–16 | n/a | n/a |
 | Q25oa | X | 16 | 9–23 | n/a | n/a |
 | Q25ob | X | 8 | 4–12 | n/a | n/a |
+| Q25oc | X | 48 | 26–70 | n/a | n/a |
+| Q25od | X | 12 | 7–17 | n/a | n/a |
+| Q25oe | X | 20 | 12–28 | n/a | n/a |
+| Q25of | X | 14 | 8–20 | n/a | n/a |
+| Q25og | X | 30 | 16–44 | n/a | n/a |
+| Q25oh | X | 32 | 18–46 | n/a | n/a |
+| Q25oi | X | 32 | 18–46 | n/a | n/a |
+| Q25oj | X | 12 | 7–17 | n/a | n/a |
+| Q25ok | X | 30 | 16–44 | n/a | n/a |
+| Q25ol | X | 22 | 12–32 | n/a | n/a |
+| Q25om | X | 32 | 18–46 | n/a | n/a |
+| Q25on | X | 18 | 10–26 | n/a | n/a |
+| Q25oo | X | 18 | 10–26 | n/a | n/a |
+| Q25op | X | 22 | 12–32 | n/a | n/a |
+| Q25oq | X | 26 | 14–38 | n/a | n/a |
+| Q25or | X | 16 | 9–23 | n/a | n/a |
+| Q25os | X | 12 | 7–17 | n/a | n/a |
+| Q25ot | X | 12 | 6–18 | n/a | n/a |
+| Q25ou | X | 10 | 6–14 | n/a | n/a |
 
 <a id="q19-qualify-existing-proof-tooling-and-one-reusable-component"></a>
 
@@ -9871,3 +9890,226 @@ Rocq proofs. The [dependency control](../../tools/tests/test_holdfast_structural
 rejects reuse of the original weakening proof. The [inventory](../tooling/elaboration-prototype.md#structural-induction)
 counts these 54 laws and four streaming laws once.
 [Q25db](../../PLAN.md#q25db) retains the other proof scripts and adapter removal.
+
+<a id="q25oc-derive-both-packet-entry-outcomes-from-linked-guard-instructions"></a>
+
+## Q25oc · Derive both packet entry outcomes from linked guard instructions
+
+The [guard proof](../../tools/rocq/packet_guard_execution.v#guard)
+checks the fetched words, branch targets and scratch reads in the local
+instruction model. From a valid entry and return link it reaches the
+validator or returns a refusal within 70 instructions without accessing
+memory. The [controls](../../tools/tests/test_holdfast_packet_execution.py#_guard)
+include relocation and a displaced jump. [Q25ao](../../PLAN.md#q25ao)
+retains the compiler and canonical machine correspondence.
+
+<a id="q25od-refuse-scalar-and-sealed-packet-arguments-before-inspecting-hidden-fields"></a>
+
+## Q25od · Refuse scalar and sealed packet arguments before inspecting hidden fields
+
+The [inspection proof](../../tools/rocq/packet_guard_execution.v#program_legal)
+checks that every projection follows the tag and seal tests it requires.
+[Success](../../tools/rocq/packet_guard_execution.v#raw_inputs) recovers
+all four original data capabilities. The local model excludes uninitialized
+arguments and unsealed code capabilities. [Q25ap](../../PLAN.md#q25ap)
+retains the installed entry policy.
+
+<a id="q25oe-prove-packet-sentry-progress-through-the-first-outgoing-instruction-address"></a>
+
+## Q25oe · Prove packet sentry progress through the first outgoing instruction address
+
+The [sentry proof](../../tools/rocq/packet_sentry.v#progress)
+includes the four setup instructions. Every prefix can finish at the
+same exit within 74 instructions in total, preserving memory and tags.
+The [metadata proof](../../tools/rocq/packet_sentry.v#before_metadata)
+requires successful descriptor decodes. A truncated capability refuses
+where an uninitialized buffer with sufficient bounds passes the guard.
+[Q25ap](../../PLAN.md#q25ap) retains initialization and raw-entry exclusion.
+
+<a id="q25of-preserve-packet-entry-decisions-through-repeated-callbacks"></a>
+
+## Q25of · Preserve packet entry decisions through repeated callbacks
+
+The [switcher replay](../../tools/rocq/packet_sentry_switch.v#all_cuts)
+permits finite interruptions at each sentry and guard instruction boundary.
+[Descriptor decoding](../../tools/rocq/packet_sentry_switch.v#restored_metadata)
+survives above the private save window. Moving one descriptor eight bytes
+into that window [breaks decoding](../../tools/tests/test_holdfast_packet_registers.py#_blocks)
+after cleanup. [Q25ap](../../PLAN.md#q25ap) retains switcher installation,
+authority coverage and interruption costs.
+
+<a id="q25og-check-represented-counter-updates-against-a-compiled-rv64-atomic-add"></a>
+
+## Q25og · Check represented counter updates against a compiled RV64 atomic add
+
+The [commit proof](../../tools/rocq/counter_word.v#commit_refines)
+relates the old value and allowance to an initialized eight-byte update
+without wrap. It preserves disjoint bytes and tags. The [object probe](../../tools/toolchain/counter_probe.py#qualify)
+binds the relaxed doubleword instruction in a Clang RV64IA LP64 function
+and distinguishes four compiled neighbors. [Q25bt](../../PLAN.md#q25bt)
+retains purecap, indivisibility and canonical Sail correspondence.
+
+<a id="q25oh-relate-finite-counter-histories-to-returned-values-and-joined-reset"></a>
+
+## Q25oh · Relate finite counter histories to returned values and joined reset
+
+The [history proof](../../tools/rocq/counter_history.v#from_zero)
+checks old values and samples against the sum of earlier commits at each
+prefix. Cancellation releases credit while reserving the request identity.
+[Reset](../../tools/rocq/counter_history.v#joined_reset) requires all
+completions and excludes generation wrap. [Stale handles](../../tools/rocq/counter_history.v#no_revival)
+stay invalid. [Q25bt](../../PLAN.md#q25bt) retains the protected ledger,
+atomic order and exclusive collection premises.
+
+<a id="q25oi-prove-packet-visibility-and-reuse-under-ordered-store-buffering"></a>
+
+## Q25oi · Prove packet visibility and reuse under ordered store buffering
+
+The [store-buffer proof](../../tools/rocq/publication_order.v)
+checks the visible length, separate payload loads, preserved frame and
+retirement of reader and device tickets before reuse. The
+[ordering contract](../extensions/interior-mutability.md#visibility-through-fifo-store-buffers)
+requires FIFO propagation, ordered loads and a fresh acknowledgment.
+[Q25bt](../../PLAN.md#q25bt) retains machine order, real device completion
+and transport through the compiler.
+
+<a id="q25oj-compose-a-published-packet-with-counter-credit-and-completion"></a>
+
+## Q25oj · Compose a published packet with counter credit and completion
+
+The [service proof](../../tools/rocq/counter_publication.v#service)
+charges the observed payload length to the same request and reader ticket.
+[Every pending prefix](../../tools/rocq/counter_publication.v#while_pending)
+of a successful collection excludes replay and reset during intervening
+commits. The two-worker
+example and [twelve controls](../../tools/rocq/counter_publication.v#refused_compositions)
+exercise visibility, grants, cancellation and joins. [Q25bh](../../PLAN.md#q25bh)
+retains concrete protection of pending requests and loan ownership.
+
+<a id="q25ok-enforce-caller-loans-before-stage-0-accesses-through-nested-calls"></a>
+
+## Q25ok · Enforce caller loans before Stage 0 accesses through nested calls
+
+For every policy and depth the [guarded interpreter](../../tools/rocq/native_stage0_guard.v#exact_run)
+returns exactly the ordinary outcomes with permitted ordered accesses.
+A fresh callee loan vector cannot override caller restrictions.
+[Replay](../extensions/unified-source-contract.md#stage-0-ordered-accesses)
+checks nine packet cases and 1,206 service calls with protected inputs.
+[Q25df](../../PLAN.md#q25df) retains target enforcement and authority provenance.
+
+<a id="q25ol-construct-stage-0-entries-and-preserve-loaned-bytes-through-publication"></a>
+
+## Q25ol · Construct Stage 0 entries and preserve loaned bytes through publication
+
+The [entry checks](../../tools/rocq/native_stage0_entry.v#initialized_roots)
+derive roots and initialized memory from arguments and last writes.
+The [publication proof](../../tools/rocq/native_stage0_entry.v#publication)
+preserves loaned ranges across aliases, errors and traps. Both clients
+exercise a suspended destination. [Controls](../../tools/rocq/native_stage0_entry.v#entry_controls)
+also reject missing, tagged, wide and out-of-range bytes. [Q25df](../../PLAN.md#q25df)
+retains authenticity of the caller inventory.
+
+<a id="q25om-preserve-guarded-traces-and-bound-frames-through-stage-0-control-rewrites"></a>
+
+## Q25om · Preserve guarded traces and bound frames through Stage 0 control rewrites
+
+The [simulation](../../tools/rocq/native_stage0_control.v#traces)
+covers the eight selected passes, including changes to loops and branches.
+The [frame bound](../../tools/rocq/native_stage0_control.v#budget)
+cannot grow under the proved optimizer. The [110 Python pairs](../extensions/unified-source-contract.md#stage-0-optimizer-replay)
+check guarded observations and peak agreement. Adding an unreachable
+frame fails the separate peak check. [Q25dg](../../PLAN.md#q25dg) retains
+wider passes and measured target effects.
+
+<a id="q25on-distinguish-stage-0-policy-denial-from-evaluation-depth-exhaustion"></a>
+
+## Q25on · Distinguish Stage 0 policy denial from evaluation depth exhaustion
+
+The [depth proof](../../tools/rocq/native_stage0_depth.v#completes)
+bounds execution through calls, both arms and every permitted back edge.
+At sufficient depth, [denial](../../tools/rocq/native_stage0_depth.v#refusal)
+requires a specific forbidden access. The [frame checks](../../tools/toolchain/native_stage0_frames.py#certificate)
+verify the packet and service replay limits. Lowering the submission
+limit to 4,096 fails. [Q25di](../../PLAN.md#q25di) retains target progress
+and resource transport.
+
+<a id="q25oo-check-annotated-stage-0-erasure-against-complete-client-exports"></a>
+
+## Q25oo · Check annotated Stage 0 erasure against complete client exports
+
+The [erasure reader](../../tools/rocq/native_stage0_erasure.v#matches)
+checks the retained document and the source-site list for all 25 functions.
+[Guarded execution](../../tools/rocq/native_stage0_erasure.v#execution)
+agrees at every depth. Changing a marker kind or reordering stores only
+in the [annotated packet](../../tools/tests/test_holdfast_native_stage0_ir.py#_projected_packet_case)
+fails replay. [Q25df](../../PLAN.md#q25df) retains source classification
+and transport to the target.
+
+<a id="q25op-certify-cancellation-checkpoint-distances-and-terminal-bounds"></a>
+
+## Q25op · Certify cancellation checkpoint distances and terminal bounds
+
+The [graph checker](../../tools/rocq/handler_progress.v)
+establishes a decreasing rank and an attained worst segment under the
+declared site costs. The [example](../../tools/tests/fixtures/handler-progress.json)
+takes seven units to a checkpoint, ten to a decision and at most 32 to
+finish. A bypass and a masked cycle [fail](../../tools/tests/test_holdfast_handler_progress.py).
+[Q25bf](../../PLAN.md#q25bf) retains actual call, wait and scheduling bounds.
+
+<a id="q25oq-relate-callback-grades-to-nested-choice-execution-and-private-frames"></a>
+
+## Q25oq · Relate callback grades to nested choice execution and private frames
+
+The [choice proof](../../tools/rocq/handler_choice.v)
+checks exact and bounded call demand, distinct invocation identities,
+disposal, slot reuse and separation from outside resources.
+The [snapshot example](../extensions/graded-foundation.md#snapshot-choice-replay)
+charges 13 steps and two live frames. The checks distinguish capture
+rights from call count. [Q25be](../../PLAN.md#q25be) retains resource
+interpretation and general source correspondence.
+
+<a id="q25or-simulate-lowered-snapshot-choices-at-every-instruction-boundary"></a>
+
+## Q25or · Simulate lowered snapshot choices at every instruction boundary
+
+The [simulation](../../tools/rocq/handler_machine.v#simulate)
+preserves callback events and restores parent slots before continuing
+with arbitrary suffix code. [Every cut](../../tools/rocq/handler_machine.v#every_cut)
+can resume with exactly the remaining observations. Changing a reply
+fails even when both arms return the same value. [Q25bk](../../PLAN.md#q25bk)
+retains wider control graphs and runtime lowering.
+
+<a id="q25os-bind-parsed-snapshot-handlers-and-grades-to-the-choice-machine"></a>
+
+## Q25os · Bind parsed snapshot handlers and grades to the choice machine
+
+The [projector](../../tools/toolchain/handler_source.py)
+checks the closed client shape, source spans, grade and one to four
+Boolean operations. [Rocq](../../tools/rocq/handler_machine.v#source_execution)
+checks the exponential callback count and sum. The [clients and controls](../../tools/tests/test_holdfast_handler_source.py)
+exercise answers 6 and 60 and ten refusals. [Q25bm](../../PLAN.md#q25bm)
+retains parser correspondence and the combined extension client.
+
+<a id="q25ot-replay-compiled-snapshot-handlers-from-every-saved-machine-state"></a>
+
+## Q25ot · Replay compiled snapshot handlers from every saved machine state
+
+The [freestanding interpreter](../../tools/toolchain/handler_machine.c)
+runs checked instructions at two C optimization levels. The
+[driver](../../tools/toolchain/handler_native.py) checks 10, 22 and 94
+stop points for one, two and four operations against independent traversals.
+Five controls alter replies, release, ownership, count or identity supply.
+CompCert emits assembly. [Q25bk](../../PLAN.md#q25bk) retains general
+lowering and the correspondence between machine states and compiled storage.
+
+<a id="q25ou-enforce-continuation-lifetimes-in-interleaved-handler-traces"></a>
+
+## Q25ou · Enforce continuation lifetimes in interleaved handler traces
+
+The [trace checker](../../tools/rocq/handler_async_laws.v#replay_controls)
+processes each action against the current state of its capture.
+[Consumption](../../tools/rocq/handler_async_laws.v#ha_consumption_persists)
+persists through later accepted actions. [Controls](../../tools/tests/test_holdfast_handler_laws.py)
+reject duplication before capture, during an argument loan and after
+resumption or disposal. [Q25bf](../../PLAN.md#q25bf) retains the link
+to the service graph and the terminal resource proof.

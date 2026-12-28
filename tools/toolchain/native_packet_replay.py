@@ -337,14 +337,14 @@ def _observations() -> bytes:
         cases.append(f"  run_packet [{arena}] {len(dst)} {p} {len(pkt)} = Some [{log}]")
     _require(sha256_bytes(canonical_bytes(traces)) == _FROZEN_EVENTS, "ordered caller accesses changed")
     proof = """(* SPDX-License-Identifier: Apache-2.0 *)
-From Stdlib Require Import Lists.List NArith.NArith.
-Require Import native_stage0_ir native_stage0_trace emitted_packet native_packet.
+From Stdlib Require Import Lists.List NArith.NArith Arith.PeanoNat Bool.Bool.
+Require Import native_stage0_ir native_stage0_trace native_stage0_guard emitted_packet native_packet.
 Import ListNotations NativeStage0IR StageTrace.
 Definition run_packet (arena : list N) dl p pl :=
   let st := mkState (fun i => nth i arena 0%N) (fun _ => VInt 0)
-                    (init_frame_slots []) (fun _ => false) in
+                    (init_frame_slots []) (fun i => (p <=? i)%nat && (i <? p + pl)%nat) in
   let initial := NativePacket.entry st 64 dl p pl in
-  match traced 48 NativePacket.calls emitted_PrepareAndValidatePacket initial [] with
+  match StageGuard.execute 4096%N (fun i => i) 48 NativePacket.calls emitted_PrepareAndValidatePacket initial with
   | Some (ResOk _, events) | Some (ResErrExit _ _, events) => Some (rev events)
   | _ => None
   end.
@@ -353,16 +353,18 @@ Theorem packet_accesses :
     return (proof + " /\\\n".join(cases) + ".\nProof. vm_compute. repeat split. Qed.\n").encode()
 
 
-def frame_certificate(ir: Row) -> frames.Certificate:
+def frame_certificate(ir: Row, source: Row | None = None) -> frames.Certificate:
     return frames.certificate(ir, {name: f"emitted_{name}" for name in _SIGNATURES},
                               "NativePacket.calls", "emitted_packet native_packet",
-                              ("ComputePacketChecksum", "CopyPacketToDst"), capacity_parameter="PrepareSliceHeader")
+                              ("ComputePacketChecksum", "CopyPacketToDst"), capacity_parameter="PrepareSliceHeader",
+                              source=source)
 
 
 def verify_projection(root: Path, projection: bytes, bounds: frames.Certificate | None = None) -> list[str]:
     units = [
         ("native_stage0_ir.v", native_stage0_ir.NATIVE_STAGE0_IR_V.read_bytes()),
         ("native_stage0_trace.v", (root / "tools/rocq/native_stage0_trace.v").read_bytes()),
+        ("native_stage0_guard.v", (root / "tools/rocq/native_stage0_guard.v").read_bytes()),
         ("packet_span_layout.v", (root / "tools/rocq/packet_span_layout.v").read_bytes()),
         ("packet_authored_core.v", (root / "tools/rocq/packet_authored_core.v").read_bytes()),
         ("emitted_packet.v", projection),
@@ -389,7 +391,7 @@ def qualify(root: Path) -> dict[str, object]:
     packet, projection = project_source(root)
     digest = sha256_bytes(canonical_bytes(packet["erased_ir"]))
     _require(digest == _FROZEN_IR, "erased module differs from the independent packet replay")
-    bounds = frame_certificate(packet["erased_ir"])
+    bounds = frame_certificate(packet["erased_ir"], packet)
     axioms = verify_projection(root, projection, bounds)
     return {
         "accepted": True, "scope": "stage0-schema2-packet-replay",

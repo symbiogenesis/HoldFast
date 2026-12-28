@@ -317,36 +317,6 @@ Proof.
     exact (conj limit (conj octets (free eq_refl))).
 Qed.
 
-(* A caller places two initialized spans next to one another. Loan one
-   protects the input, loan zero protects the output when requested.
-   Caller slots deliberately contain a capability outside these spans. *)
-Definition sample env code (dst src : list N) off count block :=
-  let bytes := dst ++ src in
-  let p := length dst in
-  let extent := length bytes in
-  let span b n wr := VCap (mkCapVal true b n b true wr) in
-  let regs i := nth i [span 0 p true; span p (length src) false; VInt off; VInt count] (VInt 0) in
-  let m i := nth i bytes 0%N in
-  let owner i := if i <? p then 0 else 1 in
-  let loans i := if i =? 0 then block else true in
-  let st := mkState m regs (fun _ => (SlotCap, span extent 1 true)) loans in
-  let places := seq 0 extent in
-  let history := map (fun i => (address 4096 i, Some (m i))) places in
-  match traced 48 env code st [] with
-  | Some (r, log) =>
-    let status := match r with
-                  | ResOk _ => (0, 0%N)
-                  | ResErrExit _ n => (1, n)
-                  | ResTrap _ n => (2, n)
-                  end in
-    match record 4096 owner loans history log with
-    | Some after =>
-      Some (status, length log, map (fun i => B.last_write after (address 4096 i)) places)
-    | _ => None
-    end
-  | None => None
-  end.
-
 Definition trial := [Read 1 21; Write 1 21; Read 1 9].
 Definition old : B.Stores := [(101%N, Some 9%N)].
 

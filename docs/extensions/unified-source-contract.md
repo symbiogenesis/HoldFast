@@ -339,6 +339,18 @@ declarations. It checks the parameter slots, bindings, frame layout,
 instruction families and loan and capability flags. Duplicate keys,
 unexpected fields and stale constant uses fail the replay.
 
+For both clients, the [erasure check](../../tools/rocq/native_stage0_erasure.v#matches)
+also reads the annotated export. It removes only well-formed proof
+markers inside statement lists. It checks the entire remaining document
+against the erased export and compares the ordered markers with the
+[source-site inventory](../../tools/toolchain/native_stage0_projection.py#erasure).
+Each marker must match its declaration, kind, span and sequence number.
+The packet contains loop annotations. The service has no such removals.
+The [execution theorem](../../tools/rocq/native_stage0_erasure.v#execution)
+relates lookup and guarded execution through that erasure to the exported
+terms at every depth. The frontend still supplies the annotated module
+and the classification of source sites as proofs.
+
 The [Rocq reader](../../tools/rocq/native_stage0_projection.v#interpret)
 resolves registers and static calls independently of the Python projectors.
 It checks argument modes against the callee signatures, places nested loads
@@ -434,14 +446,31 @@ The [representation proof](../../tools/rocq/native_stage0_authority.v#represente
 recovers all accessible bytes and preserves every address outside the
 writable roots.
 
+The [guarded interpreter](../../tools/rocq/native_stage0_guard.v#exact_run)
+checks the physical address before accessing memory and the byte and
+caller loan before a store. A callee starts with fresh local loan flags
+but inherits the same caller policy. A denied access aborts the functional
+call without publishing state. A capability fault keeps its original trap
+and preceding effects. At any depth the guarded run returns exactly the
+ordinary results whose ordered accesses pass the policy. Exhaustion and
+policy denial both return no result. The [depth check](#stage-0-frame-bounds)
+distinguishes the two for the reviewed runs. All nine packet observations and
+both extracted service campaigns use this interpreter with the input
+buffer protected.
+
+For a [history-backed call](../../tools/rocq/native_stage0_entry.v#publication)
+the caller supplies a finite argument vector, address origin, latest writes
+and active loan ranges. Entry derives the register roots and checks every
+byte of each tagged argument against those writes. Missing, tagged,
+over-wide and out-of-range bytes fail entry. Overlapping capabilities
+cannot bypass a loan because the check uses the arena address. Every
+returned history preserves the loaned bytes, including on error and trap.
 The [client checks](../../tools/toolchain/native_stage0_frames.py)
 compare every byte on validator success and checksum refusal, and after a
-staged copy and a trap on its third store. Replay refuses writes to a
-suspended destination. A tagged overwrite, a stale read, a non-byte store
-and an address past the physical limit also refuse. These are checks on
-the recorded execution. The evaluator itself does not enforce caller
-loans. The installed caller and machine still owe the root inventory,
-initialization, owner mapping and execution correspondence.
+staged copy and a trap on its third store. Both clients refuse a suspended
+destination. The installed caller still owes the authenticity of the
+arguments, stores and complete loan inventory, and the machine must realize
+the checks and publication behavior.
 
 ### Stage 0 frame bounds
 
@@ -487,6 +516,17 @@ and a changed call target fail the [packet](../../tools/tests/test_holdfast_nati
 or [service](../../tools/tests/test_holdfast_native_service.py) controls.
 These measures count declared slots. Target stack bytes, register spills,
 alignment and tag preservation depend on the [target lowering](../../PLAN.md#q25dh).
+
+The [depth analysis](../../tools/rocq/native_stage0_depth.v#completes)
+charges one level for a call or frame, the larger child depth for a
+sequence or branch plus one, and one level per possible loop back edge.
+A finite frame certificate implies that the analysis produces a bound.
+The frame replay checks 48 levels for the packet functions, including
+header capacities three and nine, and 4,256 for all service functions.
+At a sufficient depth every initial state yields a result, error or trap.
+The guarded interpreter can then return no result only when a
+[specific access violates policy](../../tools/rocq/native_stage0_depth.v#refusal).
+These levels measure evaluator recursion. They do not predict target cycles.
 
 ### Stage 0 staged payloads
 
@@ -581,12 +621,25 @@ that return the same state and an
 [extra frame](../../tools/rocq/native_stage0_opt_trace.v#extra_frame)
 that preserves every byte observation.
 
+The [control-flow proof](../../tools/rocq/native_stage0_control.v#traces)
+covers all eight passes, including removing zero-trip loops, constant
+branches and statements after failure. It compares completed runs in both
+directions, allowing the required depth to change. The result and every
+successful read and write agree through nested calls. This gives the same
+[guarded results](../../tools/rocq/native_stage0_control.v#validate) under
+any fixed caller policy. The [static peak](../../tools/rocq/native_stage0_control.v#budget)
+of the Rocq optimizer output cannot increase for any slot charge. Dropping
+an unreachable frame can reduce it. For each of the 110 projected Python
+pairs, Rocq checks the guarded equivalence and exact static peak agreement
+at analysis depth 32. An [inserted dead frame](../../tools/tests/test_holdfast_native_stage0_opt.py#_dead_reservation_case)
+passes ordinary normalization but fails the separate peak check.
+
 The report binds the generated proofs and projected terms by digest.
 With `--no-rocq` both
 `differential.rocq_verified` and `translation_validation.rocq_verified` are
 false. The synthetic differential cases still trust their Python projection.
-Checks on these translations leave general optimizer correspondence,
-control-changing rewrites, target costs and machine refinement open.
+Checks on these translations leave wider optimization families, general
+optimizer correspondence, target costs and machine refinement open.
 
 ### Optimization stages and evidence
 
