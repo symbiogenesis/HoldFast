@@ -6,10 +6,10 @@ import shutil
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from tests import graded_replay
 from tests.harness import TOOLS, Case, ensure, raises
-from toolchain import assurance_presets, elaborate, packages, parser, rocq_cache, solver_ledger
+from toolchain import assurance_presets, elaborate, packages, parser, solver_ledger
 from toolchain.ast import HoldFastError
-from toolchain.elaborate_types import PROOF_PRELUDE
 
 ROOT = TOOLS.parent
 WORKSPACE = ROOT / "examples/math-packages"
@@ -18,12 +18,12 @@ WORKSPACE = ROOT / "examples/math-packages"
 def _inventory(
     package: str, names: dict[str, set[str]], aliases_unit: str, inventory: str,
     bridge: str, module_name: str, theorem_refs: tuple[str, ...], *, workspace: Path = WORKSPACE,
-) -> None:
+) -> graded_replay.Subject:
     with TemporaryDirectory() as directory:
         lock = Path(directory) / f"{package}.lock"
         packages.lock_package(ROOT, workspace, package, "v1", lock)
         _, _, modules = packages.checked_modules(ROOT, workspace, lock, linked_proofs=True)
-    units = [(f"{PROOF_PRELUDE}.v", rocq_cache.prelude_source())]
+    units = [(name, source.encode()) for name, source in packages.proof_sources(modules).items()]
     aliases: list[str] = []
     ensure(modules.keys() == names.keys(), "changed source closure")
     for module, required in names.items():
@@ -32,7 +32,6 @@ def _inventory(
         if unit is None:
             raise AssertionError("missing linked proof unit")
         ensure(not solver_ledger.ledger(output.gallina), f"unproved {module} obligation")
-        units.append((f"{unit.name}.v", output.gallina.encode()))
         aliases.append(f"Require {unit.name}.")
         exports = solver_ledger.math_exports(output.gallina)
         exports.extend(re.findall(r"^Inductive (holdfast_m\w+) ", output.gallina, re.MULTILINE))
@@ -45,10 +44,7 @@ def _inventory(
         (f"{inventory}.v", (TOOLS / "rocq" / f"{inventory}.v").read_bytes()),
         (f"{bridge}.v", (TOOLS / "tests" / "fixtures" / f"{bridge}.v").read_bytes()),
     ])
-    axioms, _, _ = rocq_cache.verify_gallina_units(
-        units, audit_imports=(bridge, aliases_unit), module_name=module_name, theorem_refs=theorem_refs,
-    )
-    ensure(not axioms, str(axioms))
+    return graded_replay.Subject(units, bridge, aliases_unit, module_name, theorem_refs)
 
 
 def _digest_claims(workspace: Path) -> None:
@@ -57,7 +53,7 @@ def _digest_claims(workspace: Path) -> None:
         "Stream.Digest": {"Step", "Update", "EmptyUpdate", "PreserveHistory", "OrderedSample"},
     }, "HoldFastDigestSubject", "streaming_checksum", "chunk_history", "ChunkHistory",
         ("ChunkHistory.from_empty", "ChunkHistory.from_resume", "ChunkHistory.from_partition",
-         "ChunkHistory.from_history", "hfOrderedSample"), workspace=workspace)
+         "ChunkHistory.from_history", "hfOrderedSample"), workspace=workspace).verify()
 
 
 def _digest() -> None:
@@ -76,8 +72,8 @@ def _digest() -> None:
         ensure("chunk_history.v" in message and "Unable to unify" in message and "hfStep" in message, message)
 
 
-def _conversion() -> None:
-    _inventory("shape-conversion", {
+def _conversion() -> graded_replay.Subject:
+    return _inventory("shape-conversion", {
         **_TYPE_EXPORTS,
         "Math.Indices": {"Index", "Slot", "Literal", "Plus", "Times", "Eval", "Add", "Multiply", "Normalize",
                          "AddSound", "MultiplySound", "NormalizeSound", "Same", "SameSound"},
@@ -113,10 +109,13 @@ _CONTEXT_EXPORTS = {
 }
 
 
-def _demand_claims(workspace: Path) -> None:
-    _inventory("bindings", {
+def _demand_claims(workspace: Path) -> graded_replay.Subject:
+    return _inventory("bindings", {
         **_CONTEXT_EXPORTS,
-        "Tensor.Bindings": {"WithLength", "BindLength", "RepeatLength", "NoSlots"},
+        "Tensor.Typing": {"Cost", "Free", "Read", "Both", "Repeat", "Abstract", "Outer", "Compute",
+                          "Shorter", "OuterWidth", "Width", "ConsDemand", "EqualRows", "EqualSound",
+                          "EqualRefl", "CheckRows", "PreserveRows"},
+        "Tensor.Bindings": {"WithLength", "BindLength", "RepeatLength", "NoSlots", "CapturedTwice", "TwoCellsDemand"},
         "Math.Indices": {"Index", "Slot", "Literal", "Plus", "Times", "Eval", "Add", "Multiply", "Normalize",
                          "AddSound", "MultiplySound", "NormalizeSound", "Same", "SameSound"},
         **_TYPE_EXPORTS,
@@ -129,13 +128,13 @@ def _demand_claims(workspace: Path) -> None:
             "insert_at_scale",
             "subst_demand_zero", "subst_demand_add", "subst_demand_scale", "subst_demand_unit_eq",
             "subst_demand_unit_lt", "subst_demand_unit_gt",
+            "HasType_u_len", "HasType_v_eq", "nat_list_eqb_eq", "demand_changing_conv_refused",
         )),
-        "hfTypeOnly", "hfBindLength", "hfRepeatLength",
+        "hfTypeOnly", "hfBindLength", "hfRepeatLength", "hfCapturedTwice", "hfTwoCellsDemand",
     ), workspace=workspace)
 
 
 def _demands() -> None:
-    _demand_claims(WORKSPACE)
     with TemporaryDirectory() as directory:
         workspace = Path(directory) / "packages"
         for name in ("chunks", "demands", "contexts", "indices", "usage", "type-usage", "bindings"):
@@ -145,13 +144,22 @@ def _demands() -> None:
         # theorem and the parameter example but changes substitution.
         client.write_bytes(client.read_bytes().replace(b"Replace(k, value, output)),", b"output),"))
         with raises(RuntimeError) as mismatch:
-            _demand_claims(workspace)
+            _demand_claims(workspace).verify()
         message = str(mismatch.exception)
         ensure("demand_vectors.v" in message and "convertible" in message, message)
+        shutil.copyfile(WORKSPACE / "type-usage/v1/Types.hf", client)
+        # The row law alone does not prove that an unrelated shape conversion
+        # failed. Compare the complete decision with the original checker.
+        checker = workspace / "bindings/v1/Typing.hf"
+        checker.write_bytes(checker.read_bytes().replace(b"&& compatible &&", b"&& true &&"))
+        with raises(RuntimeError) as mismatch:
+            _demand_claims(workspace).verify()
+        message = str(mismatch.exception)
+        ensure("demand_vectors.v" in message and "Unable to unify" in message and "hfCheckRows" in message, message)
 
 
-def _term_claims(workspace: Path) -> None:
-    _inventory("weakening", {
+def _term_claims(workspace: Path) -> graded_replay.Subject:
+    return _inventory("evaluation", {
         **_CONTEXT_EXPORTS,
         "Graded.Renaming": {"Term", "Var", "Number", "Truth", "Add", "Branch", "Nil", "Cons", "Head",
                             "Lambda", "Apply", "Wrap", "Open", "Bind", "Fix", "Up", "ShiftUnder", "Rename",
@@ -162,27 +170,40 @@ def _term_claims(workspace: Path) -> None:
                            "EmptyVector", "Cell", "First", "Closure", "Call", "Local", "RecursiveClosure",
                            "Erase", "EraseUnused", "Extend", "Initial", "EmptyMask", "KeepSlot", "DropSlot"},
         "Graded.Weakening": {"Twice", "Recursive", "TwoBinders", "RestoreTwo", "NoCapture", "Discard", "Retain"},
+        "Graded.Evaluation": {"Value", "Scalar", "Bit", "End", "Push", "Packed", "Function", "Self", "Outcome",
+                              "Done", "Timeout", "Fault", "Lookup", "PlusValues", "Select", "Prepend", "Project",
+                              "Pack", "Invoke", "Unpack", "LocalValue", "Visit", "Run", "Finished",
+                              "PrependFinished", "PackFinished", "PureFinished",
+                              "Formed", "Produced", "CellProgress", "BoxProgress", "Progress"},
+        "Graded.Observations": {"EmptyHead", "PairHead", "NoTimeout", "Recur", "Frame", "Exhaust", "Loop",
+                                "BadTail", "Capture"},
     }, "HoldFastRenamingSubject", "graded_core_closure", "term_renaming", "TermRenaming",
         ("TermRenaming.from_ren_term_ext", "TermRenaming.from_ren_term_id", "TermRenaming.from_ren_term_comp",
          "TermRenaming.from_ren_insert_up", "TermRenaming.cancel", "hfTwice", "hfTwoBinders",
          "hfRestoreTwo", "hfNoCapture", "hfDiscard", "hfRetain", "TermRenaming.erasure",
          "TermRenaming.from_unused_mask_bind", "TermRenaming.from_unused_mask_bind_true",
          "TermRenaming.from_closed_unused_mask", "TermRenaming.from_zero_demand_pure_binder_erased",
-         "TermRenaming.from_zero_demand_pure_binder_accounting"), workspace=workspace)
+         "TermRenaming.from_zero_demand_pure_binder_accounting", "TermRenaming.evaluation",
+         "TermRenaming.from_pure_val_no_timeout", "TermRenaming.pure_progress", "hfBadTail", "hfCapture",
+         "TermRenaming.from_seeded_fault_is_stuck_not_timeout",
+         "TermRenaming.from_vec_conv_head_witness", "TermRenaming.from_divergent_loop_witness"), workspace=workspace)
+
+
+def _composed() -> None:
+    graded_replay.replay(_conversion(), _demand_claims(WORKSPACE), _term_claims(WORKSPACE))
 
 
 def _renaming() -> None:
-    _term_claims(WORKSPACE)
     with TemporaryDirectory() as directory:
         workspace = Path(directory) / "packages"
-        for name in ("chunks", "demands", "contexts", "renaming", "substitution", "weakening"):
+        for name in ("chunks", "demands", "contexts", "renaming", "substitution", "weakening", "evaluation"):
             shutil.copytree(WORKSPACE / name, workspace / name)
         source = workspace / "substitution/v1/Substitution.hf"
         # Skipping the lift under one binder still cancels a fresh slot,
         # independently of the replacement, but would capture its variables.
         source.write_bytes(source.read_bytes().replace(b"Succ(k), Lift<T>(value),", b"Succ(k), value,"))
         with raises(RuntimeError) as mismatch:
-            _term_claims(workspace)
+            _term_claims(workspace).verify()
         message = str(mismatch.exception)
         ensure("term_renaming.v" in message and "convertible" in message, message)
         shutil.copyfile(WORKSPACE / "substitution/v1/Substitution.hf", source)
@@ -191,9 +212,20 @@ def _renaming() -> None:
         erasure = workspace / "weakening/v1/Erasure.hf"
         erasure.write_bytes(erasure.read_bytes().replace(b"q == 0 && Pure", b"true && Pure"))
         with raises(RuntimeError) as mismatch:
-            _term_claims(workspace)
+            _term_claims(workspace).verify()
         message = str(mismatch.exception)
         ensure("term_renaming.v" in message and "convertible" in message, message)
+        shutil.copyfile(WORKSPACE / "weakening/v1/Erasure.hf", erasure)
+        # The examples never open a box. Dropping the captured environment
+        # there must still fail the comparison over arbitrary terms.
+        evaluator = workspace / "evaluation/v1/Evaluation.hf"
+        evaluator.write_bytes(evaluator.read_bytes().replace(
+            b"Done(Packed(x)) => next(Push<T>(x, env)", b"Done(Packed(x)) => next(Push<T>(x, End<T>())",
+        ))
+        with raises(RuntimeError) as mismatch:
+            _term_claims(workspace).verify()
+        message = str(mismatch.exception)
+        ensure("term_renaming.v" in message and "hfUnpack" in message and "expected to have type" in message, message)
 
 
 def _replay_edits(workspace: Path, lock: Path) -> None:
@@ -240,7 +272,9 @@ def _mutations() -> None:
     rows = (WORKSPACE / "shape-conversion/v1/Rows.hf").read_bytes()
     shapes = (*indexed, types, conversion, equivalence)
     contexts = (WORKSPACE / "contexts/v1/Contexts.hf").read_bytes()
+    typing = (WORKSPACE / "bindings/v1/Typing.hf").read_bytes()
     bindings = (WORKSPACE / "bindings/v1/Bindings.hf").read_bytes()
+    rules = (*indexed, contexts, types, typing)
     vectors = (chunks, demands, contexts)
     renaming = (WORKSPACE / "renaming/v1/Renaming.hf").read_bytes()
     substitution = (WORKSPACE / "substitution/v1/Substitution.hf").read_bytes()
@@ -248,6 +282,9 @@ def _mutations() -> None:
     erasure = (WORKSPACE / "weakening/v1/Erasure.hf").read_bytes()
     client = (*terms, erasure)
     weakening = (WORKSPACE / "weakening/v1/Weakening.hf").read_bytes()
+    evaluation = (WORKSPACE / "evaluation/v1/Evaluation.hf").read_bytes()
+    observations = (WORKSPACE / "evaluation/v1/Observations.hf").read_bytes()
+    evaluator = (*client, evaluation)
     with parser.cached_build(ROOT) as compiled:
         def check(*sources: bytes) -> None:
             elaborate.elaborate_package([(source, parser.parse_source(compiled, source, surface=True))
@@ -287,8 +324,11 @@ def _mutations() -> None:
             (vectors, b"requires i < k", b"requires i <= k", "establish"),
             (vectors, b"requires k < Succ(i)", b"requires k <= Succ(i)", "establish"),
             (vectors, b"Demands.Scale(a, s)),", b"Demands.Scale(a + 1, s)),", "equal"),
-            ((*indexed, contexts, types, bindings), b"Contexts.Insert(0, Types.Demand", b"Contexts.Insert(1, Types.Demand", "equal"),
-            ((*indexed, contexts, types, bindings), b"NoSlots(input)", b"NoSlots(shape)", "structurally smaller"),
+            (rules, b"Outer(Compute(Succ(width), x)),", b"Outer(Compute(width, x)),", "establish"),
+            (rules, b"a == b && EqualRows(xs, ys)", b"EqualRows(xs, ys)", "establish"),
+            (rules, b"EqualRows(v, nextV) && compatible", b"compatible", "establish"),
+            ((*rules, bindings), b"Contexts.Insert(0, Types.Demand", b"Contexts.Insert(1, Types.Demand", "equal"),
+            ((*rules, bindings), b"NoSlots(input)", b"NoSlots(shape)", "structurally smaller"),
             ((*vectors, renaming), b"LiftIdentity(Up(f))", b"LiftIdentity(f)", "justification"),
             ((*vectors, renaming), b"LiftCompose(Up(f), Up(g), Up(h))", b"LiftCompose(f, g, h)", "justification"),
             ((*vectors, renaming), b"Rename<T>(Up(Up(r)), body)", b"Rename<T>(Up(Up(r)), term)", "structurally smaller"),
@@ -298,6 +338,11 @@ def _mutations() -> None:
             ((*client, weakening), b"Recursive(4)", b"Recursive(3)", "establish"),
             ((*client, weakening), b"Recursive(5)", b"Recursive(4)", "equal"),
             ((*client, weakening), b"Recursive(3)", b"Recursive(2)", "establish"),
+            (evaluator, b"Formed<T>(true, y),", b"Formed<T>(false, y),", "establish"),
+            (evaluator, b"PureFinished<T>(next, env, x)", b"PureFinished<T>(next, env, term)", "structurally smaller"),
+            ((*evaluator, observations), b"Exhaust<T>(k);", b"Exhaust<T>(fuel);", "strictly decreases"),
+            ((*evaluator, observations), b"(saved + argument)", b"(argument + argument)", "equal"),
+            ((*evaluator, observations), b"Scalar<T>(first)", b"Scalar<T>(second)", "equal"),
             ((chunks, maps, edits), b"Chunks.Link(change, rest)", b"Link(change, rest)", "unknown constructor"),
             ((chunks, maps, edits), b" && Untouched(rest, hour)", b"", "established"),
             ((chunks, maps, edits), b"change.Start <= hour", b"change.Start < hour", "does not establish"),
@@ -314,10 +359,10 @@ def _mutations() -> None:
 def cases() -> list[Case]:
     return [
         Case("reconstruct all four streaming history laws through the locked fold", _digest, lane="toolchain"),
-        Case("reconstruct graded index normalization and type conversion", _conversion, lane="toolchain"),
-        Case("reconstruct vector laws, unused slots and binder accounting through the graded core", _demands,
-             lane="toolchain"),
-        Case("reconstruct renaming, substitution cancellation and zero-demand erasure", _renaming, lane="toolchain"),
+        Case("replay the entire graded core with authored replacements and no original proof fallback",
+             _composed, lane="toolchain"),
+        Case("reject changes to typed substitution and demand conversion", _demands, lane="toolchain"),
+        Case("reject changes to binder scope, erasure and evaluation", _renaming, lane="toolchain"),
         Case("an arbitrary number of edits preserves size and unrelated entries", _edits, lane="toolchain"),
         Case("reject invalid descent, constructors, proof steps and callers", _mutations, lane="toolchain"),
     ]

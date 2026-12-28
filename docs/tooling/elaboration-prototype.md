@@ -756,6 +756,17 @@ Locked examples replay existing Rocq statements.
   expression and any number of repetitions. A separate induction proves
   that every type has [empty demand](../../tools/rocq/graded_core_closure.v#ty_demand_0)
   when there are no index slots.
+- [Tensor.Typing](../../examples/math-packages/bindings/v1/Typing.hf)
+  reconstructs the computation demand of a typing derivation from reads,
+  sums, grade multiplication and binder removal. The [projection](../../tools/tests/fixtures/demand_vectors.v#projection)
+  supplies such a tree for every typing rule, including the two nested
+  binders of a recursive function. Its width always equals the number of
+  term variables. Adding one to a vector length preserves type demand.
+  A [conversion check](../../tools/tests/fixtures/demand_vectors.v#check_rows)
+  compares every entry and both row lengths. A shape match still requires
+  unchanged term and type demand and agreement with the target type.
+  The [importer](../../examples/math-packages/bindings/v1/Bindings.hf)
+  exercises a recursive closure and two successive vector constructors.
 - [Graded.Renaming](../../examples/math-packages/renaming/v1/Renaming.hf)
   handles all fourteen term constructors with a parameter for annotations.
   Lifting a renaming under a binder keeps slot zero fixed. It maps every
@@ -785,8 +796,22 @@ Locked examples replay existing Rocq statements.
   laws and uses the authored erasure equation in the original zero-demand
   [simulation](../../tools/rocq/graded_core_closure.v#zero_demand_pure_binder_erased)
   and [accounting](../../tools/rocq/graded_core_closure.v#zero_demand_pure_binder_accounting)
-  statements. The adapter still uses the Rocq proofs of general typed
-  simulation, evaluation safety and absence of timeouts for pure values.
+  statements. The adapter still uses the Rocq proof of general typed
+  simulation.
+- [Graded.Evaluation](../../examples/math-packages/evaluation/v1/Evaluation.hf)
+  traverses a term at one fuel level. Entering a function, a recursive
+  call, a local binding or an unboxed body consumes a step. The
+  [comparison](../../tools/tests/fixtures/term_renaming.v#evaluation)
+  relates the full result to [graded evaluation](../../tools/rocq/graded_core_closure.v#eval)
+  for any environment and fuel, including closures saved in vectors.
+  Purity excludes a timeout with positive fuel. A malformed vector tail
+  can still cause a fault. Typing ensures that every pure tail is a
+  vector, so [pure value progress](../../tools/tests/fixtures/term_renaming.v#pure_progress)
+  supplies the result of the discarded argument in the accounting proof.
+  The [importer](../../examples/math-packages/evaluation/v1/Observations.hf)
+  checks a captured variable, two vector faults, successful projection and
+  a recursive call that exhausts every finite fuel bound. The adapter
+  supplies the typing derivations for the projection and recursion examples.
 
 The [index proof](../../examples/math-packages/usage/v1/Usage.hf)
 uses the fact that a reference to `i` contributes one use at `i`. In
@@ -806,9 +831,22 @@ Skipping every substitution in the return type of an arrow also preserves
 the omission law but fails the comparison of substitution functions.
 Omitting the lift under single binders preserves the cancellation law
 because a weakened term never uses the new slot. The comparison with
-the original substitution catches that error.
-The projections connecting the different data representations use
-handwritten Rocq.
+the original substitution catches that error. The controls also drop
+the saved environment when opening a box and ignore the shape decision
+when comparing two demand rows. Both changes pass the local examples
+but fail correspondence.
+
+The [combined replay](../../tools/tests/graded_replay.py) builds the
+three graded package closures from scratch in dependency order and
+shares identical units. Of the [graded core's](../../tools/rocq/graded_core_closure.v)
+78 lemmas and theorems, 54 use HoldFast results through handwritten
+Rocq adapters. The other 24 reuse their original Rocq declarations and
+proof scripts, including those for weakening, substitution, evaluation
+safety and typed erasure. Each result must inhabit the original statement.
+Rocq reports the transitive dependencies of the combined proof. A control
+includes the original proof of [iterated weakening](../../tools/rocq/graded_core_closure.v#weakening_n)
+with the same statement and assumptions. The dependency check must reject
+that fallback.
 
 ## Using universal premises
 

@@ -7,6 +7,7 @@ inputs = []
 
 [modules]
 "Tensor.Bindings" = "Bindings.hf"
+"Tensor.Typing" = "Typing.hf"
 
 [dependencies]
 chunks = "v1"
