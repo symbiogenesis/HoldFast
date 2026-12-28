@@ -788,13 +788,40 @@ constructs the expected types directly from the ten histories, including
 the truncated guard for every value of the unread permission.
 
 Verification recompiles the checked component, reassembles each ELF, checks
-the retained Sail records and rebuilds `ObservedPacket.v`, `ReviewedPacket.v`
-and [`LinkedPacket.v`](#linked-packet-control-flow).
+the retained Sail records and rebuilds `ObservedPacket.v`, `ReviewedPacket.v`,
+[`CallerPacket.v`](#linked-packet-caller) and [`LinkedPacket.v`](#linked-packet-control-flow).
 It repeats the kernel and assumption checks. It never executes a command
 from the report or reruns Sail. Use `--all-exits` for fresh simulations.
 These histories have their own report scope. Use the default three-case
 report with `freehold-handoff`. The [deployed claims](../docs/assurance/compiler-route-contract.md#evidence-for-each-deployed-claim)
 still require the installed caller, machine interpretation and admitted image.
+
+#### Linked packet caller
+
+For all ten images, Rocq [executes the startup and caller words](rocq/packet_caller_words.v#drive)
+from a tagged data root in `c1` and privileged code authority. It computes the
+stack bounds, return link, every scalar store in the four objects and the
+argument capabilities at the sentry. For each ordinary call, the
+[entry proof](rocq/packet_caller_projection.v#before_first_read) checks that
+all descriptor fields are readable, both spans are initialized and the
+result fields are writable before any metadata read. The
+[return proof](rocq/packet_caller_projection.v#join_history) uses the same
+arguments and stores for the reviewed result and publication guarantees.
+On the truncated call the packet bound excludes its permission field.
+The guard returns directly to the caller for any starting scratch values.
+
+Each case's [`guard_data_authority`](toolchain/packet_machine.py#data_authority)
+lists every live tagged data register and tagged data spill on arrival
+at the guard. Rocq checks the [six register encodings](rocq/packet_caller_projection.v#retained_alias)
+against the replay, including the packet permission on the truncated call.
+The stack in `c2` and root in `c4` each span all four objects. Registers
+`c10` through `c13` each overlap their own object. The only spill holds
+a return link. Retaining any one of those six data capabilities in an
+external context would violate the [separation premise](rocq/packet_publication.v#separated).
+The census does not establish which capabilities an external context can
+obtain. These development proofs assume exact capability operations and
+uninterrupted execution. [Deployed entry](../docs/language/first-release.md#foreign-entry)
+requires the installed caller and machine semantics.
 
 #### Linked packet control flow
 
