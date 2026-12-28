@@ -93,3 +93,71 @@ public bool Recycle(ref Slot slot, Link<Node> key)
     };
     return true;
 }
+
+/// Each successful borrow gives the caller one close duty.
+public bool Borrow(ref Slot slot, Link<Node> key)
+    ensures result == !(!old(Resolves(in slot, key)) || old(slot).Readers == 255u8)
+    ensures !result ==> slot == old(slot)
+    ensures result ==> slot == (old(slot) with
+{
+    Readers = old(slot).Readers.WrappingAdd(1u8)
+})
+{
+    if (!Resolves(in slot, key) || slot.Readers == 255u8)
+    {
+        return false;
+    }
+    slot = slot with
+    {
+        Readers = slot.Readers.WrappingAdd(1u8)
+    };
+    return true;
+}
+
+public bool Close(ref Slot slot, Link<Node> key)
+    ensures result == !(!old(Resolves(in slot, key)) || old(slot).Readers == 0u8)
+    ensures !result ==> slot == old(slot)
+    ensures result ==> slot == (old(slot) with
+{
+    Readers = old(slot).Readers.WrappingSub(1u8)
+})
+{
+    if (!Resolves(in slot, key) || slot.Readers == 0u8)
+    {
+        return false;
+    }
+    slot = slot with
+    {
+        Readers = slot.Readers.WrappingSub(1u8)
+    };
+    return true;
+}
+
+/// Replace both slots of one exclusive two-node arena in the same identity sequence.
+public bool Reset(ref Slot first, ref Slot second)
+    ensures result == !(old(first).Pool != old(second).Pool || old(first).Index != 0u8 || old(second).Index != 1u8 || old(first).Pool == 255u8 || old(first).Readers != 0u8 || old(second).Readers != 0u8 || old(first).Pinned || old(second).Pinned)
+    ensures !result ==> first == old(first)
+    ensures !result ==> second == old(second)
+    ensures result ==> first == (old(first) with
+{
+    Pool = old(first).Pool.WrappingAdd(1u8), Generation = 0u8, Live = false
+})
+    ensures result ==> second == (old(second) with
+{
+    Pool = old(second).Pool.WrappingAdd(1u8), Generation = 0u8, Live = false
+})
+{
+    if (first.Pool != second.Pool || first.Index != 0u8 || second.Index != 1u8 || first.Pool == 255u8 || first.Readers != 0u8 || second.Readers != 0u8 || first.Pinned || second.Pinned)
+    {
+        return false;
+    }
+    first = first with
+    {
+        Pool = first.Pool.WrappingAdd(1u8), Generation = 0u8, Live = false
+    };
+    second = second with
+    {
+        Pool = second.Pool.WrappingAdd(1u8), Generation = 0u8, Live = false
+    };
+    return true;
+}

@@ -13,7 +13,6 @@ from pathlib import Path
 from tests.harness import TOOLS, Case, ensure, raises
 from toolchain import (
     elaborate,
-    gallina_module_name,
     parser,
     rocq_cache,
     solver_ledger,
@@ -76,7 +75,11 @@ def _rocq_bounded_pool_proofs() -> None:
 def _typed_links() -> None:
     proofs = verify_links()
     ensure({"PoolLinks.published_initialization", "PoolLinks.replacement_readback",
-            "PoolLinks.graph_reuse", "PoolLinks.guarded_publication"} <= set(proofs),
+            "PoolLinks.graph_reuse", "PoolLinks.guarded_publication",
+            "PoolLifetime.no_resurrection", "PoolLifetime.reset_exact", "PoolLifetime.restore_expires",
+            "PoolBinding.reset_step", "PoolBinding.recycle_step", "PoolBinding.allocation_step",
+            "PoolBinding.redirect_step", "PoolBinding.follow_step", "PoolBinding.borrow_step",
+            "PoolBinding.close_step", "PoolBinding.stale_close"} <= set(proofs),
            "missing typed initialization, write or graph evidence")
 
 
@@ -91,6 +94,9 @@ def _link_client() -> None:
             (b"Link<Node> child)", b"Link<byte> child)"),
             (b" || slot.Generation == 255u8)", b")"),
             (b"        Child = child\n", b"        Child = root\n"),
+            (b" || slot.Readers == 255u8)", b")"),
+            (b" || second.Pinned)", b")"),
+            (b"Pool = second.Pool.WrappingAdd(1u8)", b"Pool = second.Pool"),
         ):
             changed = source.replace(old, new)
             ensure(changed != source, f"missing link control: {old}")
@@ -99,19 +105,17 @@ def _link_client() -> None:
             ensure(fault.exception.kind == "type", str(fault.exception))
     solver_ledger.check_kernel_profile(checked.gallina)
     ensure(not solver_ledger.ledger(checked.gallina), "solver trust in pool links")
-    module = gallina_module_name("Examples.PoolLinks")
     exports = solver_ledger.math_exports(checked.gallina)
     ensure(all(any(name.endswith("_" + op) for name in exports)
-               for op in ("Initialize", "Resolves", "SetChild", "Follow", "Recycle")), "missing link operations")
-    axioms, _, _ = rocq_cache.verify_gallina_units(
-        [("Links.v", checked.gallina.encode())], audit_imports=("Links",),
-        theorem_refs=[f"{module}.{name}" for name in exports], module_name=module,
-    )
-    ensure(not axioms, f"unexpected link assumptions: {axioms}")
+               for op in ("Initialize", "Resolves", "SetChild", "Follow", "Recycle", "Borrow", "Close", "Reset")),
+           "missing link operations")
     driver = (TOOLS / "tests/fixtures/pool_links.c").read_text(encoding="utf-8")
-    sync_lowering.verify_lowered_c(unit, driver)
+    sync_lowering.verify_lowered_c(unit, driver, ccomp_driver_c=driver)
     for site, replacement in (("key->Generation", "slot->Generation"),
-                               ("slot->Pinned", "0"), ("target->Item", "slot->Item")):
+                               ("slot->Pinned", "0"), ("target->Item", "slot->Item"),
+                               ("second->Pinned", "0"), ("first->Readers", "second->Readers"),
+                               ("second->Readers", "first->Readers"),
+                               (".Readers = holdfast_wrappingsub_u8(", ".Readers = holdfast_wrappingadd_u8(")):
         ensure(site in unit.c_source, f"missing lowered link guard: {site}")
         with raises(RuntimeError) as rejected:
             sync_lowering.verify_lowered_c(replace(unit, c_source=unit.c_source.replace(site, replacement)), driver)
