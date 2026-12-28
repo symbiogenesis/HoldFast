@@ -95,11 +95,12 @@ def _all_exits() -> None:
     ensure([v for a, v in traces["overlap"].caller if a == FRAME + 68] == [86, 86], "overlap stores merged")
     ensure([v for a, v in traces["full"].return_stores if a == FRAME + 64] == [0, 86], "scrub store lost")
     generated, refs = packet_history.render(traces)
-    ensure(len(refs) == 21 and all(f"Theorem {ref} :".encode() in generated for ref in refs), "audit inventory")
+    ensure(len(refs) == 32 and all(f"Theorem {ref} :".encode() in generated for ref in refs), "audit inventory")
     ensure("result_alias_exposed" in refs, "missing transient permission control")
     review, expected = packet_history._review(traces)
-    ensure(len(expected) == 21 and expected[:2] == [
+    ensure(len(expected) == 32 and expected[:4] == [
         "PacketHistoryReview.reviewed_history", "PacketPublicationReview.reviewed_isolation",
+        "PacketContextReview.reviewed_callbacks", "PacketContextReview.reviewed_reentry",
     ], "review inventory")
     for case in packet_protected.ALL_CASES:
         name = case.replace("-", "_")
@@ -108,6 +109,8 @@ def _all_exits() -> None:
         if case != "truncated":
             ensure(f"ReviewedPacket.reviewed_isolation_{name}" in expected and
                    f":= ObservedPacket.isolated_{name}.".encode() in review, f"missing isolation for {name}")
+            ensure(f"ReviewedPacket.reviewed_callbacks_{name}" in expected and
+                   f":= ObservedPacket.callbacks_{name}.".encode() in review, f"missing callbacks for {name}")
     ensure(b"args_full" not in review and b"input_full" not in review and b"events_full" not in review,
            "expected subject must be reconstructed independently of the proof's local definitions")
     ensure(packet_history._stores([(1, None), (1, 9)]) == "[(1, Some 9);\n   (1, None)]", "store chronology")
@@ -179,7 +182,7 @@ def _kernel() -> None:
         traces = _traces()
         proof = packet_history.replay(TOOLS.parent, Path(work), traces)
         ensure(proof["rocq_verified"] is True and proof["axioms"] == [], "history proof introduced assumptions")
-        ensure(isinstance(proof["theorems"], list) and len(proof["theorems"]) == 53, "incomplete theorem audit")
+        ensure(isinstance(proof["theorems"], list) and len(proof["theorems"]) == 87, "incomplete theorem audit")
         ensure((Path(work) / "ReviewedPacket.v").read_bytes() == packet_history._review(traces)[0],
                "missing or changed retained statement check")
 
@@ -213,6 +216,9 @@ def _statement_refusals() -> None:
         compile_producer("packet_history_review.v", sources["packet_history_review.v"])
         compile_producer("packet_publication.v", sources["packet_publication.v"])
         compile_producer("packet_publication_review.v", sources["packet_publication_review.v"])
+        compile_producer("packet_context.v", sources["packet_context.v"])
+        compile_producer("packet_reentry.v", sources["packet_reentry.v"])
+        compile_producer("packet_context_review.v", sources["packet_context_review.v"])
         # Replay the histories once. Each control then changes a single exported proof.
         compile_producer("HistoryProofs.v", generated)
 
@@ -229,6 +235,7 @@ def _statement_refusals() -> None:
             ("observed_full", "Definition observed_full := observed_empty."),
             ("observed_truncated", "Definition observed_truncated := HistoryProofs.observed_truncated 0%N."),
             ("isolated_full", "Definition isolated_full := isolated_empty."),
+            ("callbacks_full", "Definition callbacks_full := callbacks_checksum."),
         ):
             publish(symbol, replacement)
             refuse("ReviewedPacket.v", symbol)
