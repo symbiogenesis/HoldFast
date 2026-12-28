@@ -214,6 +214,166 @@ Proof.
   - exact (IHbody (S (S k))).
 Qed.
 
+(* Encode every captured environment, including closures stored in vectors. *)
+Definition chain := fold_right (hfPush Ty) (hfEnd Ty tt).
+
+Fixpoint value (v : CVal) : hfValue Ty :=
+  match v with
+  | VNat n => hfScalar Ty n
+  | VBool b => hfBit Ty b
+  | VVec xs => chain (map value xs)
+  | VBox x => hfPacked Ty (value x)
+  | VLam env body => hfFunction Ty (chain (map value env)) (encode body)
+  | VFix env body => hfSelf Ty (chain (map value env)) (encode body)
+  end.
+
+Definition stack (env : Env) := chain (map value env).
+
+Definition outcome (o : EvalOutcome) :=
+  match o with
+  | EvalVal v => hfDone Ty (value v)
+  | EvalOutOfFuel => hfTimeout Ty tt
+  | EvalStuck => hfFault Ty tt
+  end.
+
+Lemma lookup i env :
+  hfLookup Ty i (stack env) =
+  outcome (match nth_error env i with Some v => EvalVal v | None => EvalStuck end).
+Proof.
+  revert env. induction i; intros [|x xs]; try reflexivity. exact (IHi xs).
+Qed.
+
+(* Open just the outer fuel step. The inventory evaluator uses a local
+   structural traversal, so the equations for children need the same step. *)
+Local Ltac observe k env t :=
+  let E := fresh "observed" in
+  destruct (eval (S k) env t) eqn:E; cbn [eval] in E; rewrite ?E.
+
+Lemma evaluation k env t :
+  hfRun Ty k (stack env) (encode t) = outcome (eval k env t).
+Proof.
+  revert env t. induction k as [|k smaller]; intros env t. reflexivity.
+  induction t as
+    [slot|amount|flag|x IHx y IHy|test IHtest x IHx y IHy|element|x IHx y IHy|
+     x IHx|q parameter body IHbody|x IHx y IHy|q x IHx|q x IHx body IHbody|
+     q x IHx body IHbody|q parameter resultType body IHbody]; try reflexivity.
+  - exact (lookup slot env).
+  - change (hfPlusValues Ty (hfRun Ty (S k) (stack env) (encode x))
+              (hfRun Ty (S k) (stack env) (encode y)) = outcome (eval (S k) env (TmAdd x y))).
+    rewrite IHx, IHy. cbn [eval].
+    observe k env x; try reflexivity. observe k env y; try reflexivity.
+    all: destruct v as [| |[|a xs]| | |]; try reflexivity;
+      destruct v0 as [| |[|c ys]| | |]; reflexivity.
+  - change (hfSelect Ty (hfRun Ty (S k) (stack env) (encode test))
+              (hfRun Ty (S k) (stack env) (encode x)) (hfRun Ty (S k) (stack env) (encode y)) =
+            outcome (eval (S k) env (TmIf test x y))).
+    rewrite IHtest, IHx, IHy. cbn [eval].
+    observe k env test; try reflexivity. destruct v as [|[]|[|a xs]| | |]; reflexivity.
+  - change (hfPrepend Ty (hfRun Ty (S k) (stack env) (encode x))
+              (hfRun Ty (S k) (stack env) (encode y)) = outcome (eval (S k) env (TmVCons x y))).
+    rewrite IHx, IHy. cbn [eval].
+    observe k env x; try reflexivity. observe k env y; try reflexivity.
+    destruct v0 as [| |[|a xs]| | |]; reflexivity.
+  - change (hfProject Ty (hfRun Ty (S k) (stack env) (encode x)) = outcome (eval (S k) env (TmVHead x))).
+    rewrite IHx. cbn [eval].
+    observe k env x; try reflexivity. destruct v as [| |[|a xs]| | |]; reflexivity.
+  - change (hfInvoke Ty (hfRun Ty k) (hfRun Ty (S k) (stack env) (encode x))
+              (hfRun Ty (S k) (stack env) (encode y)) = outcome (eval (S k) env (TmApp x y))).
+    rewrite IHx, IHy. cbn [eval]. observe k env x; try reflexivity.
+    destruct v as [| |[|a xs]| |fe body|fe body]; try reflexivity;
+      observe k env y; try reflexivity.
+    + exact (smaller (v :: fe) body).
+    + exact (smaller (VFix fe body :: v :: fe) body).
+  - change (hfPack Ty (hfRun Ty (S k) (stack env) (encode x)) = outcome (eval (S k) env (TmBox q x))).
+    rewrite IHx. cbn [eval]. observe k env x; reflexivity.
+  - change (hfUnpack Ty (hfRun Ty k) (stack env) (hfRun Ty (S k) (stack env) (encode x)) (encode body) =
+            outcome (eval (S k) env (TmUnbox q x body))).
+    rewrite IHx. cbn [eval]. observe k env x; try reflexivity.
+    destruct v as [| |[|a xs]|v| |]; try reflexivity. exact (smaller (v :: env) body).
+  - change (hfLocalValue Ty (hfRun Ty k) (stack env) (hfRun Ty (S k) (stack env) (encode x)) (encode body) =
+            outcome (eval (S k) env (TmLet q x body))).
+    rewrite IHx. cbn [eval]. observe k env x; try reflexivity. exact (smaller (v :: env) body).
+Qed.
+
+Definition from_pure_val_no_timeout : ltac:(let t := type of pure_val_no_timeout in exact t).
+Proof.
+  intros k env t H E. rewrite <- pure in H.
+  pose proof (hfNoTimeout Ty k (stack env) (encode t) H) as law.
+  rewrite evaluation, E in law. discriminate.
+Qed.
+
+Definition is_vector (a : Ty) : bool :=
+  match a with TVec _ _ => true | _ => false end.
+
+(* Project the only part of typing that a pure term needs to avoid faults.
+   Conversion cannot turn a non-vector into a vector. *)
+Lemma formed ic gamma u v t a (H : HasType ic gamma u v t a) :
+  is_pure_val t = true -> forall vector, (vector = true -> is_vector a = true) ->
+  hfFormed Ty vector (encode t) = true.
+Proof.
+  induction H; intro P; try discriminate; intros vector V.
+  - destruct vector; [discriminate (V eq_refl) | reflexivity].
+  - destruct vector; [discriminate (V eq_refl) | reflexivity].
+  - reflexivity.
+  - apply andb_prop in P as [Ph Pt].
+    change (andb (hfFormed Ty false (encode hd)) (hfFormed Ty true (encode tl)) = true).
+    rewrite (IHHasType1 Ph false), (IHHasType2 Pt true); auto; discriminate.
+  - destruct vector; [discriminate (V eq_refl) | reflexivity].
+  - destruct vector; [discriminate (V eq_refl) |]. apply (IHHasType P false). discriminate.
+  - destruct vector; [discriminate (V eq_refl) | reflexivity].
+  - apply (IHHasType P vector). intro E. specialize (V E).
+    inversion H1; subst; exact V.
+Qed.
+
+Lemma pure_progress k gamma env u v t a :
+  HasType 0 gamma u v t a -> is_pure_val t = true -> exists x, eval (S k) env t = EvalVal x.
+Proof.
+  intros H P.
+  pose proof (hfProgress Ty (hfRun Ty k) (stack env) false (encode t)
+               (formed _ _ _ _ _ _ H P false ltac:(discriminate))) as law.
+  change (hfProduced Ty false (hfRun Ty (S k) (stack env) (encode t)) = true) in law.
+  rewrite evaluation in law.
+  destruct (eval (S k) env t); try discriminate. eauto.
+Qed.
+
+Definition from_seeded_fault_is_stuck_not_timeout :
+    ltac:(let t := type of seeded_fault_is_stuck_not_timeout in exact t).
+Proof.
+  intros [|k] H. inversion H.
+  pose proof (hfEmptyHead Ty k TNat) as law.
+  change (hfRun Ty (S k) (stack []) (encode seeded_fault_term) = hfFault Ty tt) in law.
+  rewrite evaluation in law.
+  destruct (eval (S k) [] seeded_fault_term); try discriminate. split; discriminate || reflexivity.
+Qed.
+
+Definition from_vec_conv_head_witness : ltac:(let t := type of vec_conv_head_witness in exact t).
+Proof.
+  intro pair. split.
+  - unfold pair. eapply HT_Conv with (A := TVec TNat (IAdd (INat 1) (IAdd (INat 1) (INat 0)))).
+    + apply (HT_VCons 0 [] [] [] _ [] []); [constructor |].
+      apply (HT_VCons 0 [] [] [] _ [] []); [constructor | exact (HT_VNil 0 [] TNat I)].
+    + cbn. auto.
+    + apply ty_convb_sound. reflexivity.
+    + reflexivity.
+  - pose proof (hfPairHead Ty TNat 10 20) as law.
+    change (hfRun Ty 2 (stack []) (encode (TmVHead pair)) = hfDone Ty (hfScalar Ty 10)) in law.
+    rewrite evaluation in law. destruct (eval 2 [] (TmVHead pair)) as [v | |]; try discriminate.
+    destruct v as [n| |[|x xs]| | |]; try discriminate. now injection law as ->.
+Qed.
+
+Definition from_divergent_loop_witness : ltac:(let t := type of divergent_loop_witness in exact t).
+Proof.
+  intros k loop. split.
+  - unfold loop. apply (HT_App 0 [] [] [] _ [] [] _ 0 TNat TNat); [|constructor].
+    apply (HT_Fix 0 [] 1 0 TNat TNat [] _ I I).
+    apply (HT_App 0 _ [1; 0] [] _ [0; 0] [] _ 0 TNat TNat).
+    + exact (HT_Var 0 [(1, 0, TFun 0 TNat TNat); (0, 0, TNat)] 0 1 0 (TFun 0 TNat TNat) eq_refl).
+    + constructor.
+  - pose proof (hfLoop Ty k TNat) as law.
+    change (hfRun Ty k (stack []) (encode loop) = hfTimeout Ty tt) in law.
+    rewrite evaluation in law. destruct (eval k [] loop); discriminate || reflexivity.
+Qed.
+
 Fixpoint code (e : ETerm) : hfCode :=
   match e with
   | EUnit => hfSkip tt
@@ -296,8 +456,7 @@ Proof.
   destruct i; exact Hi.
 Qed.
 
-(* Only the erasure equation and mask facts come from the authored package.
-   The general typed simulation and evaluation safety still belong to Rocq. *)
+(* The general typed simulation still belongs to Rocq. *)
 Definition from_zero_demand_pure_binder_erased :
     ltac:(let t := type of zero_demand_pure_binder_erased in exact t).
 Proof.
@@ -322,10 +481,8 @@ Proof.
   pose proof (from_zero_demand_pure_binder_erased (S k) rhs body A B Hrhs Hpv Hun Hbd' Hwf)
     as [Heq Hrel].
   split; [exact Heq |]. split; [| exact Hrel].
-  pose proof (eval_safe (S k) [] [] [] [] rhs A Hrhs EHT_Nil) as Hs.
-  pose proof (pure_val_no_timeout k [] rhs Hpv) as Hnot.
-  destruct (eval (S k) [] rhs) as [vr | |] eqn:Er; [| contradiction | contradiction].
-  exists vr. split; [reflexivity |]. cbn in Er |- *. now rewrite Er.
+  destruct (pure_progress k [] [] [] [] rhs A Hrhs Hpv) as [vr Er].
+  exists vr. split; [exact Er |]. cbn in Er |- *. now rewrite Er.
 Qed.
 
 End TermRenaming.

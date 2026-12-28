@@ -785,8 +785,22 @@ Locked examples replay existing Rocq statements.
   laws and uses the authored erasure equation in the original zero-demand
   [simulation](../../tools/rocq/graded_core_closure.v#zero_demand_pure_binder_erased)
   and [accounting](../../tools/rocq/graded_core_closure.v#zero_demand_pure_binder_accounting)
-  statements. The adapter still uses the Rocq proofs of general typed
-  simulation, evaluation safety and absence of timeouts for pure values.
+  statements. The adapter still uses the Rocq proof of general typed
+  simulation.
+- [Graded.Evaluation](../../examples/math-packages/evaluation/v1/Evaluation.hf)
+  traverses a term at one fuel level. Entering a function, a recursive
+  call, a local binding or an unboxed body consumes a step. The
+  [comparison](../../tools/tests/fixtures/term_renaming.v#evaluation)
+  relates the full result to [graded evaluation](../../tools/rocq/graded_core_closure.v#eval)
+  for any environment and fuel, including closures saved in vectors.
+  Purity excludes a timeout with positive fuel. A malformed vector tail
+  can still cause a fault. Typing ensures that every pure tail is a
+  vector, so [pure value progress](../../tools/tests/fixtures/term_renaming.v#pure_progress)
+  supplies the result of the discarded argument in the accounting proof.
+  The [importer](../../examples/math-packages/evaluation/v1/Observations.hf)
+  checks a captured variable, two vector faults, successful projection and
+  a recursive call that exhausts every finite fuel bound. The adapter
+  supplies the typing derivations for the projection and recursion examples.
 
 The [index proof](../../examples/math-packages/usage/v1/Usage.hf)
 uses the fact that a reference to `i` contributes one use at `i`. In

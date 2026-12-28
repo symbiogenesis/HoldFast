@@ -151,7 +151,7 @@ def _demands() -> None:
 
 
 def _term_claims(workspace: Path) -> None:
-    _inventory("weakening", {
+    _inventory("evaluation", {
         **_CONTEXT_EXPORTS,
         "Graded.Renaming": {"Term", "Var", "Number", "Truth", "Add", "Branch", "Nil", "Cons", "Head",
                             "Lambda", "Apply", "Wrap", "Open", "Bind", "Fix", "Up", "ShiftUnder", "Rename",
@@ -162,20 +162,30 @@ def _term_claims(workspace: Path) -> None:
                            "EmptyVector", "Cell", "First", "Closure", "Call", "Local", "RecursiveClosure",
                            "Erase", "EraseUnused", "Extend", "Initial", "EmptyMask", "KeepSlot", "DropSlot"},
         "Graded.Weakening": {"Twice", "Recursive", "TwoBinders", "RestoreTwo", "NoCapture", "Discard", "Retain"},
+        "Graded.Evaluation": {"Value", "Scalar", "Bit", "End", "Push", "Packed", "Function", "Self", "Outcome",
+                              "Done", "Timeout", "Fault", "Lookup", "PlusValues", "Select", "Prepend", "Project",
+                              "Pack", "Invoke", "Unpack", "LocalValue", "Visit", "Run", "Finished",
+                              "PrependFinished", "PackFinished", "PureFinished",
+                              "Formed", "Produced", "CellProgress", "BoxProgress", "Progress"},
+        "Graded.Observations": {"EmptyHead", "PairHead", "NoTimeout", "Recur", "Frame", "Exhaust", "Loop",
+                                "BadTail", "Capture"},
     }, "HoldFastRenamingSubject", "graded_core_closure", "term_renaming", "TermRenaming",
         ("TermRenaming.from_ren_term_ext", "TermRenaming.from_ren_term_id", "TermRenaming.from_ren_term_comp",
          "TermRenaming.from_ren_insert_up", "TermRenaming.cancel", "hfTwice", "hfTwoBinders",
          "hfRestoreTwo", "hfNoCapture", "hfDiscard", "hfRetain", "TermRenaming.erasure",
          "TermRenaming.from_unused_mask_bind", "TermRenaming.from_unused_mask_bind_true",
          "TermRenaming.from_closed_unused_mask", "TermRenaming.from_zero_demand_pure_binder_erased",
-         "TermRenaming.from_zero_demand_pure_binder_accounting"), workspace=workspace)
+         "TermRenaming.from_zero_demand_pure_binder_accounting", "TermRenaming.evaluation",
+         "TermRenaming.from_pure_val_no_timeout", "TermRenaming.pure_progress", "hfBadTail", "hfCapture",
+         "TermRenaming.from_seeded_fault_is_stuck_not_timeout",
+         "TermRenaming.from_vec_conv_head_witness", "TermRenaming.from_divergent_loop_witness"), workspace=workspace)
 
 
 def _renaming() -> None:
     _term_claims(WORKSPACE)
     with TemporaryDirectory() as directory:
         workspace = Path(directory) / "packages"
-        for name in ("chunks", "demands", "contexts", "renaming", "substitution", "weakening"):
+        for name in ("chunks", "demands", "contexts", "renaming", "substitution", "weakening", "evaluation"):
             shutil.copytree(WORKSPACE / name, workspace / name)
         source = workspace / "substitution/v1/Substitution.hf"
         # Skipping the lift under one binder still cancels a fresh slot,
@@ -194,6 +204,17 @@ def _renaming() -> None:
             _term_claims(workspace)
         message = str(mismatch.exception)
         ensure("term_renaming.v" in message and "convertible" in message, message)
+        shutil.copyfile(WORKSPACE / "weakening/v1/Erasure.hf", erasure)
+        # The examples never open a box. Dropping the captured environment
+        # there must still fail the comparison over arbitrary terms.
+        evaluator = workspace / "evaluation/v1/Evaluation.hf"
+        evaluator.write_bytes(evaluator.read_bytes().replace(
+            b"Done(Packed(x)) => next(Push<T>(x, env)", b"Done(Packed(x)) => next(Push<T>(x, End<T>())",
+        ))
+        with raises(RuntimeError) as mismatch:
+            _term_claims(workspace)
+        message = str(mismatch.exception)
+        ensure("term_renaming.v" in message and "hfUnpack" in message and "expected to have type" in message, message)
 
 
 def _replay_edits(workspace: Path, lock: Path) -> None:
@@ -248,6 +269,9 @@ def _mutations() -> None:
     erasure = (WORKSPACE / "weakening/v1/Erasure.hf").read_bytes()
     client = (*terms, erasure)
     weakening = (WORKSPACE / "weakening/v1/Weakening.hf").read_bytes()
+    evaluation = (WORKSPACE / "evaluation/v1/Evaluation.hf").read_bytes()
+    observations = (WORKSPACE / "evaluation/v1/Observations.hf").read_bytes()
+    evaluator = (*client, evaluation)
     with parser.cached_build(ROOT) as compiled:
         def check(*sources: bytes) -> None:
             elaborate.elaborate_package([(source, parser.parse_source(compiled, source, surface=True))
@@ -298,6 +322,11 @@ def _mutations() -> None:
             ((*client, weakening), b"Recursive(4)", b"Recursive(3)", "establish"),
             ((*client, weakening), b"Recursive(5)", b"Recursive(4)", "equal"),
             ((*client, weakening), b"Recursive(3)", b"Recursive(2)", "establish"),
+            (evaluator, b"Formed<T>(true, y),", b"Formed<T>(false, y),", "establish"),
+            (evaluator, b"PureFinished<T>(next, env, x)", b"PureFinished<T>(next, env, term)", "structurally smaller"),
+            ((*evaluator, observations), b"Exhaust<T>(k);", b"Exhaust<T>(fuel);", "strictly decreases"),
+            ((*evaluator, observations), b"(saved + argument)", b"(argument + argument)", "equal"),
+            ((*evaluator, observations), b"Scalar<T>(first)", b"Scalar<T>(second)", "equal"),
             ((chunks, maps, edits), b"Chunks.Link(change, rest)", b"Link(change, rest)", "unknown constructor"),
             ((chunks, maps, edits), b" && Untouched(rest, hour)", b"", "established"),
             ((chunks, maps, edits), b"change.Start <= hour", b"change.Start < hour", "does not establish"),

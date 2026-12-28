@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+name = "evaluation"
+revision = "v1"
+edition = "math-2"
+target = "rocq-gallina"
+inputs = []
+
+[modules]
+"Graded.Evaluation" = "Evaluation.hf"
+"Graded.Observations" = "Observations.hf"
+
+[dependencies]
+renaming = "v1"
+weakening = "v1"

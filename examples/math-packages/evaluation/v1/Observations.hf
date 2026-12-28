@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: Apache-2.0
+module Graded.Observations;
+
+import Graded.Erasure;
+
+import Graded.Evaluation;
+
+import Graded.Renaming;
+
+/// Selecting from the empty vector faults even with one step left.
+public theorem EmptyHead<T>(Nat k, T element)
+    ensures Evaluation.Run<T>(Succ(k), Evaluation.End<T>(), Renaming.Head<T>(Renaming.Nil<T>(element))) == Evaluation.Fault<T>()
+proof {}
+
+/// Vector construction and projection do not need separate body calls.
+public theorem PairHead<T>(T element, Nat first, Nat second)
+    ensures Evaluation.Run<T>(2, Evaluation.End<T>(), Renaming.Head<T>(Renaming.Cons<T>(Renaming.Number<T>(first), Renaming.Cons<T>(Renaming.Number<T>(second), Renaming.Nil<T>(element))))) == Evaluation.Done<T>(Evaluation.Scalar<T>(first))
+proof {}
+
+/// The grading erasure test needs progress on a value with any remaining fuel.
+public theorem NoTimeout<T>(Nat k, Evaluation.Value<T> env, Renaming.Term<T> term)
+    requires Erasure.Pure<T>(term)
+    ensures Evaluation.Finished<T>(Evaluation.Run<T>(Succ(k), env, term))
+proof
+{
+    assert Evaluation.Finished<T>(Evaluation.Visit<T>((saved, body) => Evaluation.Run<T>(k, saved, body), env, term)) by Evaluation.PureFinished<T>((saved, body) => Evaluation.Run<T>(k, saved, body), env, term);
+}
+
+/// A self-call always reinstalls its own closure at slot zero.
+public definition Renaming.Term<T> Recur<T>() => Renaming.Apply<T>(Renaming.Var<T>(0), Renaming.Number<T>(0));
+
+/// Purity excludes timeouts but cannot rule out malformed vector tails.
+public theorem BadTail()
+    ensures Evaluation.Run<Nat>(1, Evaluation.End<Nat>(), Renaming.Cons<Nat>(Renaming.Number<Nat>(2), Renaming.Truth<Nat>(true))) == Evaluation.Fault<Nat>()
+proof {}
+
+/// The closure adds its argument to a number saved before the intervening call.
+public theorem Capture(Nat saved, Nat argument)
+    ensures Evaluation.Run<Nat>(3, Evaluation.End<Nat>(), Renaming.Bind<Nat>(1, Renaming.Number<Nat>(saved), Renaming.Apply<Nat>(Renaming.Lambda<Nat>(1, 0, Renaming.Add<Nat>(Renaming.Var<Nat>(1), Renaming.Var<Nat>(0))), Renaming.Number<Nat>(argument)))) == Evaluation.Done<Nat>(Evaluation.Scalar<Nat>(saved + argument))
+proof {}
+
+/// The argument is ignored, but its slot is still occupied.
+public definition Evaluation.Value<T> Frame<T>() => Evaluation.Push<T>(Evaluation.Self<T>(Evaluation.End<T>(), Recur<T>()), Evaluation.Push<T>(Evaluation.Scalar<T>(0), Evaluation.End<T>()));
+
+/// Each self-call consumes one step and re-enters the same frame.
+public theorem Exhaust<T>(Nat fuel)
+    decreases fuel
+    ensures Evaluation.Run<T>(fuel, Frame<T>(), Recur<T>()) == Evaluation.Timeout<T>()
+proof
+{
+    match (fuel)
+    {
+        0 => assert Evaluation.Timeout<T>() == Evaluation.Timeout<T>();
+        Succ(k) => assert Evaluation.Run<T>(k, Frame<T>(), Recur<T>()) == Evaluation.Timeout<T>() by Exhaust<T>(k);
+    }
+}
+
+/// Unlike an empty head, a divergent well-formed call only runs out of fuel.
+public theorem Loop<T>(Nat fuel, T annotation)
+    ensures Evaluation.Run<T>(fuel, Evaluation.End<T>(), Renaming.Apply<T>(Renaming.Fix<T>(0, annotation, annotation, Recur<T>()), Renaming.Number<T>(0))) == Evaluation.Timeout<T>()
+proof
+{
+    match (fuel)
+    {
+        0 => assert Evaluation.Timeout<T>() == Evaluation.Timeout<T>();
+        Succ(k) => assert Evaluation.Run<T>(k, Frame<T>(), Recur<T>()) == Evaluation.Timeout<T>() by Exhaust<T>(k);
+    }
+}
