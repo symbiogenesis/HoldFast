@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 module Graded.Weakening;
 
+import Graded.Erasure;
+
 import Graded.Renaming;
 
 import Graded.Substitution;
@@ -45,4 +47,20 @@ public theorem NoCapture()
 proof
 {
     assert Substitution.Lift<Nat>(Substitution.Lift<Nat>(Renaming.Var<Nat>(3))) == Renaming.Var<Nat>(5);
+}
+
+/// The two local variables in a recursive function do not use the outer slot.
+public theorem Discard()
+    ensures Erasure.Erase<Nat>(Renaming.Bind<Nat>(0, Renaming.Number<Nat>(7), Recursive(3))) == Erasure.Local(Erasure.Skip(), Erasure.Erase<Nat>(Recursive(3)))
+proof
+{
+    assert Erasure.Erase<Nat>(Renaming.Bind<Nat>(0, Renaming.Number<Nat>(7), Recursive(3))) == Erasure.Local(Erasure.Skip(), Erasure.Erase<Nat>(Recursive(3))) by Erasure.EraseUnused<Nat>(Renaming.Number<Nat>(7), Recursive(3));
+}
+
+/// Slot two captures the outer binder even when its grade is zero.
+public theorem Retain()
+    ensures Erasure.Erase<Nat>(Renaming.Bind<Nat>(0, Renaming.Number<Nat>(7), Recursive(2))) == Erasure.Local(Erasure.Literal(7), Erasure.Erase<Nat>(Recursive(2)))
+proof
+{
+    assert Erasure.Erase<Nat>(Renaming.Bind<Nat>(0, Renaming.Number<Nat>(7), Recursive(2))) == Erasure.Local(Erasure.Literal(7), Erasure.Erase<Nat>(Recursive(2)));
 }

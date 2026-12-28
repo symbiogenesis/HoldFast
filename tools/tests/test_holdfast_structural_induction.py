@@ -158,11 +158,17 @@ def _term_claims(workspace: Path) -> None:
                             "LiftIdentity", "Identity", "LiftCompose", "Compose", "Pointwise"},
         "Graded.Substitution": {"Reference", "Here", "Keep", "Across", "Locate", "LocateShift",
                                 "Lift", "Resolve", "Substitute", "Cancel"},
-        "Graded.Weakening": {"Twice", "Recursive", "TwoBinders", "RestoreTwo", "NoCapture"},
+        "Graded.Erasure": {"Pure", "Unused", "Code", "Skip", "Slot", "Literal", "Flag", "Plus", "Choose",
+                           "EmptyVector", "Cell", "First", "Closure", "Call", "Local", "RecursiveClosure",
+                           "Erase", "EraseUnused", "Extend", "Initial", "EmptyMask", "KeepSlot", "DropSlot"},
+        "Graded.Weakening": {"Twice", "Recursive", "TwoBinders", "RestoreTwo", "NoCapture", "Discard", "Retain"},
     }, "HoldFastRenamingSubject", "graded_core_closure", "term_renaming", "TermRenaming",
         ("TermRenaming.from_ren_term_ext", "TermRenaming.from_ren_term_id", "TermRenaming.from_ren_term_comp",
          "TermRenaming.from_ren_insert_up", "TermRenaming.cancel", "hfTwice", "hfTwoBinders",
-         "hfRestoreTwo", "hfNoCapture"), workspace=workspace)
+         "hfRestoreTwo", "hfNoCapture", "hfDiscard", "hfRetain", "TermRenaming.erasure",
+         "TermRenaming.from_unused_mask_bind", "TermRenaming.from_unused_mask_bind_true",
+         "TermRenaming.from_closed_unused_mask", "TermRenaming.from_zero_demand_pure_binder_erased",
+         "TermRenaming.from_zero_demand_pure_binder_accounting"), workspace=workspace)
 
 
 def _renaming() -> None:
@@ -175,6 +181,15 @@ def _renaming() -> None:
         # Skipping the lift under one binder still cancels a fresh slot,
         # independently of the replacement, but would capture its variables.
         source.write_bytes(source.read_bytes().replace(b"Succ(k), Lift<T>(value),", b"Succ(k), value,"))
+        with raises(RuntimeError) as mismatch:
+            _term_claims(workspace)
+        message = str(mismatch.exception)
+        ensure("term_renaming.v" in message and "convertible" in message, message)
+        shutil.copyfile(WORKSPACE / "substitution/v1/Substitution.hf", source)
+        # The drop theorem and both clients still pass when the guard ignores
+        # positive grades. The comparison must reject that larger rewrite.
+        erasure = workspace / "weakening/v1/Erasure.hf"
+        erasure.write_bytes(erasure.read_bytes().replace(b"q == 0 && Pure", b"true && Pure"))
         with raises(RuntimeError) as mismatch:
             _term_claims(workspace)
         message = str(mismatch.exception)
@@ -230,6 +245,8 @@ def _mutations() -> None:
     renaming = (WORKSPACE / "renaming/v1/Renaming.hf").read_bytes()
     substitution = (WORKSPACE / "substitution/v1/Substitution.hf").read_bytes()
     terms = (*vectors, renaming, substitution)
+    erasure = (WORKSPACE / "weakening/v1/Erasure.hf").read_bytes()
+    client = (*terms, erasure)
     weakening = (WORKSPACE / "weakening/v1/Weakening.hf").read_bytes()
     with parser.cached_build(ROOT) as compiled:
         def check(*sources: bytes) -> None:
@@ -277,8 +294,10 @@ def _mutations() -> None:
             ((*vectors, renaming), b"Rename<T>(Up(Up(r)), body)", b"Rename<T>(Up(Up(r)), term)", "structurally smaller"),
             (terms, b"Succ(x) => Keep(x)", b"Succ(x) => Keep(Succ(x))", "establish"),
             (terms, b"Cancel<T>(k, value, test)", b"Cancel<T>(k, value, term)", "structurally smaller"),
-            ((*terms, weakening), b"Recursive(4)", b"Recursive(3)", "establish"),
-            ((*terms, weakening), b"Recursive(5)", b"Recursive(4)", "equal"),
+            (client, b"requires Unused<T>(0, body)", b"requires Unused<T>(1, body)", "establish"),
+            ((*client, weakening), b"Recursive(4)", b"Recursive(3)", "establish"),
+            ((*client, weakening), b"Recursive(5)", b"Recursive(4)", "equal"),
+            ((*client, weakening), b"Recursive(3)", b"Recursive(2)", "establish"),
             ((chunks, maps, edits), b"Chunks.Link(change, rest)", b"Link(change, rest)", "unknown constructor"),
             ((chunks, maps, edits), b" && Untouched(rest, hour)", b"", "established"),
             ((chunks, maps, edits), b"change.Start <= hour", b"change.Start < hour", "does not establish"),
@@ -298,7 +317,7 @@ def cases() -> list[Case]:
         Case("reconstruct graded index normalization and type conversion", _conversion, lane="toolchain"),
         Case("reconstruct vector laws, unused slots and binder accounting through the graded core", _demands,
              lane="toolchain"),
-        Case("reconstruct four renaming laws and cancel weakening by substitution", _renaming, lane="toolchain"),
+        Case("reconstruct renaming, substitution cancellation and zero-demand erasure", _renaming, lane="toolchain"),
         Case("an arbitrary number of edits preserves size and unrelated entries", _edits, lane="toolchain"),
         Case("reject invalid descent, constructors, proof steps and callers", _mutations, lane="toolchain"),
     ]
