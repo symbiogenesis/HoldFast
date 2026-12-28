@@ -266,7 +266,8 @@ def _real_stdio_documentation() -> None:
             replies[cast("int", reply["id"])] = reply
         else:
             publication = cast("dict[str, object]", reply["params"])
-            ensure(publication["diagnostics"] == [], "comment edit changed checking result")
+            ensure(publication["diagnostics"] == [],
+                   f"unexpected diagnostics on version {publication['version']}: {publication['diagnostics']!r}")
             versions.append(publication["version"])
     ensure(set(replies) == {1, 2, 3, 4} and versions == [1, 2],
            "documentation wire session lost requests or overlay versions")
