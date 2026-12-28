@@ -158,4 +158,87 @@ Proof.
   rewrite count, size in law. exact law.
 Qed.
 
+Lemma expr_injective x y : expr x = expr y -> x = y.
+Proof.
+  revert y. induction x; destruct y; cbn [expr]; unfold hfSlot, hfLiteral, hfPlus, hfTimes;
+    intro E; inversion E; f_equal; auto.
+Qed.
+
+Lemma substitute k j i :
+  hfSubstitute k (expr j) (expr i) = expr (subst_idx k j i).
+Proof.
+  induction i as [x | x | x IHx y IHy | x IHx y IHy].
+  - change ((if Nat.eqb x k then expr j else hfSlot x) = expr (if Nat.eqb x k then j else IVar x)).
+    now destruct (Nat.eqb x k).
+  - reflexivity.
+  - change (hfPlus (hfSubstitute k (expr j) (expr x)) (hfSubstitute k (expr j) (expr y)) =
+            hfPlus (expr (subst_idx k j x)) (expr (subst_idx k j y))).
+    now rewrite IHx, IHy.
+  - change (hfTimes (hfSubstitute k (expr j) (expr x)) (hfSubstitute k (expr j) (expr y)) =
+            hfTimes (expr (subst_idx k j x)) (expr (subst_idx k j y))).
+    now rewrite IHx, IHy.
+Qed.
+
+Definition from_zero_idx_use_irrel : ltac:(let t := type of zero_idx_use_irrel in exact t).
+Proof.
+  intros n k i j Hk H. apply expr_injective.
+  pose proof (hfSkipUnused n k (expr i) (expr j)) as law.
+  rewrite count, point, substitute in law. apply law; [apply Nat.ltb_lt |]; assumption.
+Qed.
+
+Fixpoint shape (a : Ty) : hfShape :=
+  match a with
+  | TNat => hfNatural tt
+  | TBool => hfBoolean tt
+  | TVec e l => hfVector (shape e) (expr l)
+  | TBox q e => hfBoxed q (shape e)
+  | TFun q x y => hfArrow q (shape x) (shape y)
+  end.
+
+Lemma shape_injective a b : shape a = shape b -> a = b.
+Proof.
+  revert b. induction a; destruct b; cbn [shape]; unfold hfNatural, hfBoolean, hfVector, hfBoxed, hfArrow;
+    intro E; inversion E; f_equal; auto using expr_injective.
+Qed.
+
+Lemma demand n a : hfDemand n (shape a) = encode (ty_demand n a).
+Proof.
+  induction a as [| |e IHe l|q e IHe|q x IHx y IHy].
+  - exact (zeros n).
+  - exact (zeros n).
+  - change (hfSum (hfDemand n (shape e)) (hfCount n (expr l)) =
+            encode (add_vec (ty_demand n e) (idx_demand n l))).
+    now rewrite IHe, count, addition.
+  - exact IHe.
+  - change (hfSum (hfDemand n (shape x)) (hfDemand n (shape y)) =
+            encode (add_vec (ty_demand n x) (ty_demand n y))).
+    now rewrite IHx, IHy, addition.
+Qed.
+
+Lemma replace_shape k j a : hfReplace k (expr j) (shape a) = shape (subst_ty k j a).
+Proof.
+  induction a as [| |e IHe l|q e IHe|q x IHx y IHy]; try reflexivity.
+  - change (hfVector (hfReplace k (expr j) (shape e)) (hfSubstitute k (expr j) (expr l)) =
+            hfVector (shape (subst_ty k j e)) (expr (subst_idx k j l))).
+    now rewrite IHe, substitute.
+  - change (hfBoxed q (hfReplace k (expr j) (shape e)) = hfBoxed q (shape (subst_ty k j e))).
+    now rewrite IHe.
+  - change (hfArrow q (hfReplace k (expr j) (shape x)) (hfReplace k (expr j) (shape y)) =
+            hfArrow q (shape (subst_ty k j x)) (shape (subst_ty k j y))).
+    now rewrite IHx, IHy.
+Qed.
+
+Definition from_ty_demand_length : ltac:(let t := type of ty_demand_length in exact t).
+Proof.
+  intros n a. pose proof (hfDemandSize n (shape a)) as law.
+  rewrite demand, size in law. exact law.
+Qed.
+
+Definition from_zero_type_use_irrelevance : ltac:(let t := type of zero_type_use_irrelevance in exact t).
+Proof.
+  intros n k a j Hk H. apply shape_injective.
+  pose proof (hfSkipType n k (shape a) (expr j)) as law.
+  rewrite demand, point, replace_shape in law. apply law; [apply Nat.ltb_lt |]; assumption.
+Qed.
+
 End DemandVectors.

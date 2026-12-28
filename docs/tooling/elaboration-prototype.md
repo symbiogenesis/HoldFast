@@ -701,7 +701,7 @@ with unchanged parameters. Nested patterns can expose deeper children.
 The declaration can omit `decreases` if all calls descend on one common
 parameter. Indexed families retain their [separate rules](#general-modal-domains-sums-and-type-grade-replay).
 
-Three locked examples replay existing Rocq statements.
+Locked examples replay existing Rocq statements.
 
 - [Math.Chunks](../../examples/math-packages/chunks/v1/Chunks.hf) proves
   that a left fold can resume after any prefix. A second induction removes
@@ -724,12 +724,31 @@ Three locked examples replay existing Rocq statements.
   tracked slot. The [comparison](../../tools/tests/fixtures/demand_vectors.v) checks
   twelve [vector laws](../../tools/rocq/graded_core_closure.v#zero_vec_length)
   and the [index demand length](../../tools/rocq/graded_core_closure.v#idx_demand_length).
+- [Tensor.Types](../../examples/math-packages/type-usage/v1/Types.hf)
+  counts references in vector lengths, boxes and both sides of a function
+  type. If slot `k` is tracked and has zero demand, substituting any index
+  tree for `k` preserves the entire type. A missing coordinate also reads
+  as zero, so the proof needs `k < n`. A zero computation grade still
+  allows a type dependency. The [comparison](../../tools/tests/fixtures/demand_vectors.v#from_zero_type_use_irrelevance)
+  checks both substitution functions, both omission laws and type demand
+  width against the [graded core](../../tools/rocq/graded_core_closure.v#zero_type_use_irrelevance).
+
+The [index proof](../../examples/math-packages/usage/v1/Usage.hf#SkipUnused)
+uses the fact that a reference to `i` contributes one use at `i`. In
+the equality branch `i == k`, the same coordinate would have to be
+both zero and one. For such branches the [prover](../../tools/toolchain/proof_certificates.py#PropositionalPrechecker)
+reconstructs an equality between distinct natural literals by congruence.
+Rocq checks that equality and eliminates the contradiction. The
+[branch tests](../../tools/tests/test_holdfast_proof_certificates.py#_egraph_congruence_and_branch_isolation)
+keep the other branch reachable and reject identical observations.
 
 Run `python3 tools/run.py test --only holdfast_structural_induction --require-toolchain`
 in Linux or WSL. The [tests](../../tools/tests/test_holdfast_structural_induction.py)
 lock the packages, replay the generated units and comparisons in Rocq and
 audit their assumptions. Changing 31 to 30 and updating the checksum example
 still gives a valid history proof. It fails the comparison at the byte step.
+Skipping every substitution in the return type of an arrow also preserves
+the omission law but fails the comparison of substitution functions.
 The projections connecting the different data representations use
 handwritten Rocq.
 

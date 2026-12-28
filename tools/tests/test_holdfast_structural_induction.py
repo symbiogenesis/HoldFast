@@ -86,11 +86,13 @@ def _conversion() -> None:
          "IndexConversion.checked_conversion", "hfOneRow"))
 
 
-def _demands() -> None:
-    _inventory("usage", {
+def _demand_claims(workspace: Path) -> None:
+    _inventory("type-usage", {
         "Math.Indices": {"Index", "Slot", "Literal", "Plus", "Times", "Eval", "Add", "Multiply", "Normalize",
                          "AddSound", "MultiplySound", "NormalizeSound", "Same", "SameSound"},
-        "Tensor.Usage": {"Count", "CountSize"},
+        "Tensor.Usage": {"Count", "CountSize", "Substitute", "UnusedParts", "SkipUnused"},
+        "Tensor.Types": {"Shape", "Natural", "Boolean", "Vector", "Boxed", "Arrow",
+                         "Demand", "Replace", "DemandSize", "SkipType", "TypeOnly"},
         "Math.Chunks": {"Chain", "Empty", "Link", "Append", "Fold", "Flatten", "Resume", "Partition"},
         "Math.Demands": {"Size", "Zeros", "Basis", "Scale", "Sum", "Coordinate", "ZerosSize", "BasisSize",
                          "ScaleSize", "SumSize", "ZeroLeft", "ZeroRight", "ScaleZero", "ScaleOne",
@@ -99,9 +101,26 @@ def _demands() -> None:
         f"DemandVectors.from_{lemma}" for lemma in (
             "zero_vec_length", "unit_vec_length", "scale_vec_length", "add_vec_length", "add_vec_0_l",
             "add_vec_0_r", "scale_vec_0", "scale_vec_1", "scale_vec_add", "scale_vec_mul", "nth_add_vec",
-            "nth_unit_vec_eq", "idx_demand_length",
+            "nth_unit_vec_eq", "idx_demand_length", "ty_demand_length", "zero_idx_use_irrel",
+            "zero_type_use_irrelevance",
         )
-    ))
+    ) + ("hfTypeOnly",), workspace=workspace)
+
+
+def _demands() -> None:
+    _demand_claims(WORKSPACE)
+    with TemporaryDirectory() as directory:
+        workspace = Path(directory) / "packages"
+        for name in ("chunks", "demands", "indices", "usage", "type-usage"):
+            shutil.copytree(WORKSPACE / name, workspace / name)
+        client = workspace / "type-usage/v1/Types.hf"
+        # Silently keeping the result of an arrow satisfies the omission
+        # theorem and the parameter example but changes substitution.
+        client.write_bytes(client.read_bytes().replace(b"Replace(k, value, output)),", b"output),"))
+        with raises(RuntimeError) as mismatch:
+            _demand_claims(workspace)
+        message = str(mismatch.exception)
+        ensure("demand_vectors.v" in message and "convertible" in message, message)
 
 
 def _replay_edits(workspace: Path, lock: Path) -> None:
@@ -142,6 +161,8 @@ def _mutations() -> None:
     conversion = (WORKSPACE / "conversion/v1/Conversion.hf").read_bytes()
     demands = (WORKSPACE / "demands/v1/Demands.hf").read_bytes()
     usage = (WORKSPACE / "usage/v1/Usage.hf").read_bytes()
+    types = (WORKSPACE / "type-usage/v1/Types.hf").read_bytes()
+    indexed = (chunks, demands, indices, usage)
     with parser.cached_build(ROOT) as compiled:
         def check(*sources: bytes) -> None:
             elaborate.elaborate_package([(source, parser.parse_source(compiled, source, surface=True))
@@ -166,7 +187,13 @@ def _mutations() -> None:
             ((indices, conversion), b"Indices.Literal(1)", b"Indices.Literal(2)", "established"),
             ((chunks, demands), b"requires Size(u) == Size(v)", b"", "established"),
             ((chunks, demands), b"requires i < n", b"requires i <= n", "established"),
-            ((chunks, demands, indices, usage), b"Demands.Zeros(n)", b"Demands.Zeros(0)", "does not establish"),
+            (indexed, b"Demands.Zeros(n)", b"Demands.Zeros(0)", "does not establish"),
+            (indexed, b"requires k < n", b"requires k <= n", "establish"),
+            (indexed, b"requires Demands.Coordinate(Count(n, term), k) == 0", b"", "established"),
+            (indexed, b"if (i == k) value", b"if (i != k) value", "established"),
+            ((*indexed, types), b"requires k < n", b"requires k <= n", "establish"),
+            ((*indexed, types), b"requires Demands.Coordinate(Demand(n, shape), k) == 0", b"", "establish"),
+            ((*indexed, types), b"Indices.Slot(1)", b"Indices.Slot(0)", "equal"),
             ((chunks, maps, edits), b"Chunks.Link(change, rest)", b"Link(change, rest)", "unknown constructor"),
             ((chunks, maps, edits), b" && Untouched(rest, hour)", b"", "established"),
             ((chunks, maps, edits), b"change.Start <= hour", b"change.Start < hour", "does not establish"),
@@ -184,7 +211,7 @@ def cases() -> list[Case]:
     return [
         Case("reconstruct all four streaming history laws through the locked fold", _digest, lane="toolchain"),
         Case("reconstruct graded index normalization and conversion", _conversion, lane="toolchain"),
-        Case("reconstruct twelve vector laws and index demand length over imported chains", _demands, lane="toolchain"),
+        Case("reconstruct vector laws and unused-slot substitution for indices and types", _demands, lane="toolchain"),
         Case("an arbitrary number of edits preserves size and unrelated entries", _edits, lane="toolchain"),
         Case("reject invalid descent, constructors, proof steps and callers", _mutations, lane="toolchain"),
     ]
