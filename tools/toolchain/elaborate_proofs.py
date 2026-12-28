@@ -1793,9 +1793,14 @@ class _ProofsMixin:
     ) -> _Binding:
         # Check once before inserting any implicit arguments that could hide a bare self-reference.
         inserting_arguments = False
-        while self.whnf(justification.type).kind == "pi" and goal_whnf.kind != "pi":
-            pi_type = self.whnf(justification.type)
+        while (pi_type := self.whnf(justification.type)).kind == "pi":
             if cast("int", pi_type.value) in self.nullary_parameters:
+                break
+            # A theorem with premises can itself conclude a universal claim.
+            # Preserve its quantified arguments when the goal is still a product.
+            if goal_whnf.kind == "pi" and (
+                not self._is_prop_type(pi_type.args[0]) or self._try_unify(pi_type, goal_whnf)
+            ):
                 break
             if not inserting_arguments:
                 self._check_proof_recursion(justification.term, by_node)

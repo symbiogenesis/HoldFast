@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: Apache-2.0
+module Tensor.Rows;
+
+import Math.Indices;
+
+import Tensor.Equivalence;
+
+import Tensor.Types;
+
+/// Two adjacent cells make a row of length two.
+public theorem TwoCells()
+    ensures forall (Fn(Nat) -> Nat env) => Equivalence.Meaning(env, Types.Vector(Types.Natural(), Indices.Plus(Indices.Literal(1), Indices.Literal(1)))) == Equivalence.Meaning(env, Types.Vector(Types.Natural(), Indices.Literal(2)))
+proof
+{
+    let pair = Types.Vector(Types.Natural(), Indices.Plus(Indices.Literal(1), Indices.Literal(1)));
+    let row = Types.Vector(Types.Natural(), Indices.Literal(2));
+    assert Equivalence.Compare(pair, row);
+    assert Equivalence.Meaning(env, pair) == Equivalence.Meaning(env, row) by Equivalence.Sound(pair, row, env);
+}

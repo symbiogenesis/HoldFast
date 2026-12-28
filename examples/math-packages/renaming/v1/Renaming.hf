@@ -1,0 +1,221 @@
+// SPDX-License-Identifier: Apache-2.0
+module Graded.Renaming;
+
+import Math.Contexts;
+
+/// Terms with de Bruijn indices. A recursive function binds both itself and its argument.
+public inductive Term<T>
+{
+    Var(Nat slot);
+    Number(Nat amount);
+    Truth(bool flag);
+    Add(Term<T> x, Term<T> y);
+    Branch(Term<T> test, Term<T> x, Term<T> y);
+    Nil(T element);
+    Cons(Term<T> x, Term<T> y);
+    Head(Term<T> x);
+    Lambda(Nat q, T parameter, Term<T> body);
+    Apply(Term<T> x, Term<T> y);
+    Wrap(Nat q, Term<T> x);
+    Open(Nat q, Term<T> x, Term<T> body);
+    Bind(Nat q, Term<T> x, Term<T> body);
+    Fix(Nat q, T parameter, T resultType, Term<T> body);
+}
+
+/// Keep the newly bound slot fixed and shift all renamed outer references.
+public definition Fn(Nat) -> Nat Up(Fn(Nat) -> Nat r) => i => match (i)
+{
+    0 => 0, Succ(j) => Succ(r(j)),
+};
+
+/// Weakening under a binder inserts the new slot one position deeper.
+public theorem ShiftUnder(Nat k, Nat i)
+    ensures Up(j => Contexts.Shift(k, j))(i) == Contexts.Shift(Succ(k), i)
+proof
+{
+    match (i)
+    {
+        0 => assert 0 == 0;
+        Succ(x) => assert Succ(Contexts.Shift(k, x)) == Succ(Contexts.Shift(k, x));
+    }
+}
+
+/// Rename free references throughout a term, preserving its binders and annotations.
+public definition Term<T> Rename<T>(Fn(Nat) -> Nat r, Term<T> term)
+    decreases term
+=> match (term)
+{
+    Var(slot) => Var<T>(r(slot)), Number(amount) => Number<T>(amount), Truth(flag) => Truth<T>(flag), Add(x, y) => Add<T>(Rename<T>(r, x), Rename<T>(r, y)), Branch(test, x, y) => Branch<T>(Rename<T>(r, test), Rename<T>(r, x), Rename<T>(r, y)), Nil(element) => Nil<T>(element), Cons(x, y) => Cons<T>(Rename<T>(r, x), Rename<T>(r, y)), Head(x) => Head<T>(Rename<T>(r, x)), Lambda(q, parameter, body) => Lambda<T>(q, parameter, Rename<T>(Up(r), body)), Apply(x, y) => Apply<T>(Rename<T>(r, x), Rename<T>(r, y)), Wrap(q, x) => Wrap<T>(q, Rename<T>(r, x)), Open(q, x, body) => Open<T>(q, Rename<T>(r, x), Rename<T>(Up(r), body)), Bind(q, x, body) => Bind<T>(q, Rename<T>(r, x), Rename<T>(Up(r), body)), Fix(q, parameter, resultType, body) => Fix<T>(q, parameter, resultType, Rename<T>(Up(Up(r)), body)),
+};
+
+/// Lift the pointwise premise across a new binder.
+public lemma LiftIdentity(Fn(Nat) -> Nat f)
+    requires forall (Nat i) => f(i) == i
+    ensures forall (Nat i) => Up(f)(i) == i
+proof
+{
+    match (i)
+    {
+        0 => assert 0 == 0;
+        Succ(j) => assert f(j) == j;
+    }
+}
+
+/// A renaming fixing every index leaves the term unchanged.
+public theorem Identity<T>(Fn(Nat) -> Nat f, Term<T> term)
+    requires forall (Nat i) => f(i) == i
+    decreases term
+    ensures Rename<T>(f, term) == term
+proof
+{
+    match (term)
+    {
+        Var(slot) => assert f(slot) == slot;
+        Number(amount) => assert Number(amount) == Number(amount);
+        Truth(flag) => assert Truth(flag) == Truth(flag);
+        Add(x, y) =>
+        {
+            assert Rename<T>(f, x) == x by Identity<T>(f, x);
+            assert Rename<T>(f, y) == y by Identity<T>(f, y);
+        }
+        Branch(test, x, y) =>
+        {
+            calc
+            {
+                Branch<T>(Rename<T>(f, test), Rename<T>(f, x), Rename<T>(f, y));
+                == Branch<T>(test, Rename<T>(f, x), Rename<T>(f, y)) by Identity<T>(f, test);
+                == Branch<T>(test, x, Rename<T>(f, y)) by Identity<T>(f, x);
+                == Branch<T>(test, x, y) by Identity<T>(f, y);
+            }
+        }
+        Nil(element) => assert Nil(element) == Nil(element);
+        Cons(x, y) =>
+        {
+            assert Rename<T>(f, x) == x by Identity<T>(f, x);
+            assert Rename<T>(f, y) == y by Identity<T>(f, y);
+        }
+        Head(x) => assert Rename<T>(f, x) == x by Identity<T>(f, x);
+        Lambda(q, parameter, body) =>
+        {
+            assert forall (Nat i) => Up(f)(i) == i by LiftIdentity(f);
+            assert Rename<T>(Up(f), body) == body by Identity<T>(Up(f), body);
+        }
+        Apply(x, y) =>
+        {
+            assert Rename<T>(f, x) == x by Identity<T>(f, x);
+            assert Rename<T>(f, y) == y by Identity<T>(f, y);
+        }
+        Wrap(q, x) => assert Rename<T>(f, x) == x by Identity<T>(f, x);
+        Open(q, x, body) =>
+        {
+            assert Rename<T>(f, x) == x by Identity<T>(f, x);
+            assert forall (Nat i) => Up(f)(i) == i by LiftIdentity(f);
+            assert Rename<T>(Up(f), body) == body by Identity<T>(Up(f), body);
+        }
+        Bind(q, x, body) =>
+        {
+            assert Rename<T>(f, x) == x by Identity<T>(f, x);
+            assert forall (Nat i) => Up(f)(i) == i by LiftIdentity(f);
+            assert Rename<T>(Up(f), body) == body by Identity<T>(Up(f), body);
+        }
+        Fix(q, parameter, resultType, body) =>
+        {
+            assert forall (Nat i) => Up(f)(i) == i by LiftIdentity(f);
+            assert forall (Nat i) => Up(Up(f))(i) == i by LiftIdentity(Up(f));
+            assert Rename<T>(Up(Up(f)), body) == body by Identity<T>(Up(Up(f)), body);
+        }
+    }
+}
+
+/// Lift the pointwise premise across a new binder.
+public lemma LiftCompose(Fn(Nat) -> Nat f, Fn(Nat) -> Nat g, Fn(Nat) -> Nat h)
+    requires forall (Nat i) => f(g(i)) == h(i)
+    ensures forall (Nat i) => Up(f)(Up(g)(i)) == Up(h)(i)
+proof
+{
+    match (i)
+    {
+        0 => assert 0 == 0;
+        Succ(j) => assert f(g(j)) == h(j);
+    }
+}
+
+/// A single traversal realizes the composition of two renamings.
+public theorem Compose<T>(Fn(Nat) -> Nat f, Fn(Nat) -> Nat g, Fn(Nat) -> Nat h, Term<T> term)
+    requires forall (Nat i) => f(g(i)) == h(i)
+    decreases term
+    ensures Rename<T>(f, Rename<T>(g, term)) == Rename<T>(h, term)
+proof
+{
+    match (term)
+    {
+        Var(slot) => assert f(g(slot)) == h(slot);
+        Number(amount) => assert Number(amount) == Number(amount);
+        Truth(flag) => assert Truth(flag) == Truth(flag);
+        Add(x, y) =>
+        {
+            assert Rename<T>(f, Rename<T>(g, x)) == Rename<T>(h, x) by Compose<T>(f, g, h, x);
+            assert Rename<T>(f, Rename<T>(g, y)) == Rename<T>(h, y) by Compose<T>(f, g, h, y);
+        }
+        Branch(test, x, y) =>
+        {
+            calc
+            {
+                Branch<T>(Rename<T>(f, Rename<T>(g, test)), Rename<T>(f, Rename<T>(g, x)), Rename<T>(f, Rename<T>(g, y)));
+                == Branch<T>(Rename<T>(h, test), Rename<T>(f, Rename<T>(g, x)), Rename<T>(f, Rename<T>(g, y))) by Compose<T>(f, g, h, test);
+                == Branch<T>(Rename<T>(h, test), Rename<T>(h, x), Rename<T>(f, Rename<T>(g, y))) by Compose<T>(f, g, h, x);
+                == Branch<T>(Rename<T>(h, test), Rename<T>(h, x), Rename<T>(h, y)) by Compose<T>(f, g, h, y);
+            }
+        }
+        Nil(element) => assert Nil(element) == Nil(element);
+        Cons(x, y) =>
+        {
+            assert Rename<T>(f, Rename<T>(g, x)) == Rename<T>(h, x) by Compose<T>(f, g, h, x);
+            assert Rename<T>(f, Rename<T>(g, y)) == Rename<T>(h, y) by Compose<T>(f, g, h, y);
+        }
+        Head(x) => assert Rename<T>(f, Rename<T>(g, x)) == Rename<T>(h, x) by Compose<T>(f, g, h, x);
+        Lambda(q, parameter, body) =>
+        {
+            assert forall (Nat i) => Up(f)(Up(g)(i)) == Up(h)(i) by LiftCompose(f, g, h);
+            assert Rename<T>(Up(f), Rename<T>(Up(g), body)) == Rename<T>(Up(h), body) by Compose<T>(Up(f), Up(g), Up(h), body);
+        }
+        Apply(x, y) =>
+        {
+            assert Rename<T>(f, Rename<T>(g, x)) == Rename<T>(h, x) by Compose<T>(f, g, h, x);
+            assert Rename<T>(f, Rename<T>(g, y)) == Rename<T>(h, y) by Compose<T>(f, g, h, y);
+        }
+        Wrap(q, x) => assert Rename<T>(f, Rename<T>(g, x)) == Rename<T>(h, x) by Compose<T>(f, g, h, x);
+        Open(q, x, body) =>
+        {
+            assert Rename<T>(f, Rename<T>(g, x)) == Rename<T>(h, x) by Compose<T>(f, g, h, x);
+            assert forall (Nat i) => Up(f)(Up(g)(i)) == Up(h)(i) by LiftCompose(f, g, h);
+            assert Rename<T>(Up(f), Rename<T>(Up(g), body)) == Rename<T>(Up(h), body) by Compose<T>(Up(f), Up(g), Up(h), body);
+        }
+        Bind(q, x, body) =>
+        {
+            assert Rename<T>(f, Rename<T>(g, x)) == Rename<T>(h, x) by Compose<T>(f, g, h, x);
+            assert forall (Nat i) => Up(f)(Up(g)(i)) == Up(h)(i) by LiftCompose(f, g, h);
+            assert Rename<T>(Up(f), Rename<T>(Up(g), body)) == Rename<T>(Up(h), body) by Compose<T>(Up(f), Up(g), Up(h), body);
+        }
+        Fix(q, parameter, resultType, body) =>
+        {
+            assert forall (Nat i) => Up(f)(Up(g)(i)) == Up(h)(i) by LiftCompose(f, g, h);
+            assert forall (Nat i) => Up(Up(f))(Up(Up(g))(i)) == Up(Up(h))(i) by LiftCompose(Up(f), Up(g), Up(h));
+            assert Rename<T>(Up(Up(f)), Rename<T>(Up(Up(g)), body)) == Rename<T>(Up(Up(h)), body) by Compose<T>(Up(Up(f)), Up(Up(g)), Up(Up(h)), body);
+        }
+    }
+}
+
+/// Pointwise equal renamings give identical terms.
+public theorem Pointwise<T>(Fn(Nat) -> Nat f, Fn(Nat) -> Nat g, Term<T> term)
+    requires forall (Nat i) => f(i) == g(i)
+    ensures Rename<T>(f, term) == Rename<T>(g, term)
+proof
+{
+    calc
+    {
+        Rename<T>(f, term);
+        == Rename<T>(f, Rename<T>(j => j, term)) by Identity<T>(j => j, term);
+        == Rename<T>(g, term) by Compose<T>(f, j => j, g, term);
+    }
+}

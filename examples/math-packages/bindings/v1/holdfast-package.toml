@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+name = "bindings"
+revision = "v1"
+edition = "math-2"
+target = "rocq-gallina"
+inputs = []
+
+[modules]
+"Tensor.Bindings" = "Bindings.hf"
+
+[dependencies]
+chunks = "v1"
+contexts = "v1"
+demands = "v1"
+indices = "v1"
+type-usage = "v1"
+usage = "v1"

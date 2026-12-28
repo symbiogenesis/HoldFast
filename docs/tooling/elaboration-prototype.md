@@ -701,7 +701,7 @@ with unchanged parameters. Nested patterns can expose deeper children.
 The declaration can omit `decreases` if all calls descend on one common
 parameter. Indexed families retain their [separate rules](#general-modal-domains-sums-and-type-grade-replay).
 
-Three locked examples replay existing Rocq statements.
+Locked examples replay existing Rocq statements.
 
 - [Math.Chunks](../../examples/math-packages/chunks/v1/Chunks.hf) proves
   that a left fold can resume after any prefix. A second induction removes
@@ -716,6 +716,16 @@ Three locked examples replay existing Rocq statements.
   uses those laws to compare dimension expressions. The [comparison](../../tools/tests/fixtures/index_conversion.v)
   checks evaluation, normalization and the Boolean test against the
   [graded core](../../tools/rocq/graded_core_closure.v#idx_norm_sound).
+- [Tensor.Equivalence](../../examples/math-packages/shape-conversion/v1/Conversion.hf)
+  compares graded types. Boxes and arrows must agree on the grade. Vector
+  lengths must have matching normal forms. A successful comparison makes
+  both types equal after evaluating every length in any common environment.
+  The [comparison](../../tools/tests/fixtures/index_conversion.v#reflect_shapes)
+  checks both directions between this pointwise equality and the graded
+  core's [conversion relation](../../tools/rocq/graded_core_closure.v#ty_conv).
+  It recovers soundness of the Boolean test and all three equivalence
+  laws. [Tensor.Rows](../../examples/math-packages/shape-conversion/v1/Rows.hf)
+  applies the test to convert a vector of length `1 + 1` to length `2`.
 - [Math.Demands](../../examples/math-packages/demands/v1/Demands.hf)
   builds vectors on imported chains. Addition truncates at the shorter
   vector, so its coordinate and width laws require equal widths.
@@ -724,12 +734,66 @@ Three locked examples replay existing Rocq statements.
   tracked slot. The [comparison](../../tools/tests/fixtures/demand_vectors.v) checks
   twelve [vector laws](../../tools/rocq/graded_core_closure.v#zero_vec_length)
   and the [index demand length](../../tools/rocq/graded_core_closure.v#idx_demand_length).
+- [Tensor.Types](../../examples/math-packages/type-usage/v1/Types.hf)
+  counts references in vector lengths, boxes and both sides of a function
+  type. If slot `k` is tracked and has zero demand, substituting any index
+  tree for `k` preserves the entire type. A missing coordinate also reads
+  as zero, so the proof needs `k < n`. A zero computation grade still
+  allows a type dependency. The [comparison](../../tools/tests/fixtures/demand_vectors.v#from_zero_type_use_irrelevance)
+  checks both substitution functions, both omission laws and type demand
+  width against the [graded core](../../tools/rocq/graded_core_closure.v#zero_type_use_irrelevance).
+- [Math.Contexts](../../examples/math-packages/contexts/v1/Contexts.hf)
+  inserts an unused slot and shifts existing uses. Removing a binder
+  adds the replacement's demand to the older slots, multiplied by the
+  number of uses. For example, removing the second slot from `[1, 3, 4]`
+  with replacement demand `[2]` gives `[1, 10]`. The first entry stays
+  fixed and the last becomes `4 + 3 * 2`. The [comparison](../../tools/tests/fixtures/demand_vectors.v#splice)
+  recovers all four [insertion laws](../../tools/rocq/graded_core_closure.v#insert_at_unit)
+  and six [substitution laws](../../tools/rocq/graded_core_closure.v#subst_demand_zero).
+  [Tensor.Bindings](../../examples/math-packages/bindings/v1/Bindings.hf)
+  uses the laws to introduce a length binder, then eliminate it. The
+  resulting demand agrees with the original vector type for any length
+  expression and any number of repetitions. A separate induction proves
+  that every type has [empty demand](../../tools/rocq/graded_core_closure.v#ty_demand_0)
+  when there are no index slots.
+- [Graded.Renaming](../../examples/math-packages/renaming/v1/Renaming.hf)
+  handles all fourteen term constructors with a parameter for annotations.
+  Lifting a renaming under a binder keeps slot zero fixed. It maps every
+  outer slot `Succ(i)` to `Succ(r(i))`. A recursive function binds two
+  slots, so its body requires two lifts. The [comparison](../../tools/tests/fixtures/term_renaming.v)
+  instantiates annotations with the inventory's own types, checks renaming
+  under every constructor and recovers [pointwise equality, identity, composition and lifted insertion](../../tools/rocq/graded_core_closure.v#ren_term_ext).
+  [Graded.Weakening](../../examples/math-packages/weakening/v1/Weakening.hf)
+  uses composition to combine two weakenings into one traversal. Its
+  recursive function example shifts a captured variable from slot two
+  to four and leaves both local variables unchanged.
+- [Graded.Substitution](../../examples/math-packages/substitution/v1/Substitution.hf)
+  removes a slot, lifting the replacement past each local binder to avoid
+  capture. Substituting for a fresh slot after weakening recovers the
+  original term for every replacement. The [comparison](../../tools/tests/fixtures/term_renaming.v#cancel)
+  checks this law with the graded core's [substitution](../../tools/rocq/graded_core_closure.v#subst_term)
+  and renaming functions. The client eliminates two fresh slots and
+  exercises capture avoidance under a recursive function.
+
+The [index proof](../../examples/math-packages/usage/v1/Usage.hf)
+uses the fact that a reference to `i` contributes one use at `i`. In
+the equality branch `i == k`, the same coordinate would have to be
+both zero and one. For such branches the [prover](../../tools/toolchain/proof_certificates.py#PropositionalPrechecker)
+reconstructs an equality between distinct natural literals by congruence.
+Rocq checks that equality and eliminates the contradiction. The
+[branch tests](../../tools/tests/test_holdfast_proof_certificates.py#_egraph_congruence_and_branch_isolation)
+keep the other branch reachable and reject identical observations.
 
 Run `python3 tools/run.py test --only holdfast_structural_induction --require-toolchain`
 in Linux or WSL. The [tests](../../tools/tests/test_holdfast_structural_induction.py)
 lock the packages, replay the generated units and comparisons in Rocq and
 audit their assumptions. Changing 31 to 30 and updating the checksum example
 still gives a valid history proof. It fails the comparison at the byte step.
+Skipping every substitution in the return type of an arrow also preserves
+the omission law but fails the comparison of substitution functions.
+Omitting the lift under single binders preserves the cancellation law
+because a weakened term never uses the new slot. The comparison with
+the original substitution catches that error.
 The projections connecting the different data representations use
 handwritten Rocq.
 
@@ -762,6 +826,12 @@ try 128 combinations. If ordinary facts fall short, guard proofs can use
 one round of instances from the other rules. Those instances must establish
 their own guards from ordinary facts alone. An unresolved guard supplies
 no evidence. [Scope and search controls](../../tools/tests/test_holdfast_quantifiers.py)
+
+An explicit `by` can prove a universal claim using a lemma with its own
+premises. The elaborator first checks whether the lemma already has the
+required type. Otherwise it tries to prove each leading premise from the
+local facts, preserving the quantified value binders for the conclusion.
+A wrong conclusion or an unproved premise rejects the justification.
 
 ## Finite-domain case splitting
 
