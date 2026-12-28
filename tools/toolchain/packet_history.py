@@ -199,7 +199,10 @@ def _proof_units(root: Path, generated: bytes, review: bytes) -> list[tuple[str,
     return units
 
 
-def replay(root: Path, directory: Path, histories: dict[str, Trace]) -> dict[str, object]:
+def replay(
+    root: Path, directory: Path, histories: dict[str, Trace], *,
+    caller: tuple[list[tuple[str, bytes]], list[str]] | None = None,
+) -> dict[str, object]:
     generated, theorems = render(histories)
     review, reviewed = _review(histories)
     units = _proof_units(root, generated, review)
@@ -208,9 +211,14 @@ def replay(root: Path, directory: Path, histories: dict[str, Trace]) -> dict[str
             "PacketPublication.interleaving", "PacketPublication.release", "PacketPublication.isolation",
             "PacketPublication.root_separation", "PacketPublication.root_controls",
             "PacketPublication.noninterference", *theorems, *reviewed]
+    imports = ["packet_history", "packet_publication", "ObservedPacket", "packet_history_review",
+               "packet_publication_review", "ReviewedPacket"]
+    if caller is not None:
+        units.extend(caller[0])
+        refs.extend(caller[1])
+        imports.extend(("packet_caller_words", "CallerPacket"))
     axioms, _, _ = rocq_cache.verify_gallina_units(
-        units, audit_imports=("packet_history", "packet_publication", "ObservedPacket", "packet_history_review",
-                              "packet_publication_review", "ReviewedPacket"),
+        units, audit_imports=imports,
         theorem_refs=refs,
         module_name="ObservedPacket", prefix="holdfast-packet-history-",
     )
