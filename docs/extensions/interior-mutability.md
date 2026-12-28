@@ -472,6 +472,21 @@ Under [R-12-097](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.m
 
 DMA quiescence is `n/a` here (task/reader quiescence and pool release still apply; DMA extensions keep packet loans until HAL completion/quiescence—`too_late`, dropped handles, or seen increments prove none). Completion uses private records or immutable SPSC publication; reset requires joining all terminals and retiring old-generation rights; live loads require single-copy width/alignment atomicity laws (not multi-field snapshots). [Task outcome policy](handlers-async.md#task-completion-and-scope-failure) leaves `Err(BorrowConflict)` / `Err(CapacityExhausted(...))` as ordinary completed values rather than implicit `Failed` outcomes.
 
+The [counter history checker](../../tools/rocq/counter_history.v#from_zero)
+accepts finite interleavings of issues, commits, cancellations, scalar
+observations and joins. It takes an order of indivisible actions as input.
+For each prefix starting at zero, every returned old value and sample must
+equal the sum of earlier commits. The final bytes represent that sum.
+Live allowances fit in the remaining budget. A cancellation frees the
+budget while keeping its request identity reserved in the eight-slot
+ledger. Commit and cancellation are mutually exclusive for each key.
+The [reset proof](../../tools/rocq/counter_history.v#joined_reset) requires
+all issued requests to reach terminal states and all completions to be
+collected. Reset clears the counter, preserves disjoint memory and refuses
+generation wrap. A stale handle [remains invalid](../../tools/rocq/counter_history.v#no_revival)
+across later generations. The model assumes an exclusive reset and a
+protected ledger. A join represents actual collection by the owner.
+
 ## Exit closure and bounded progress
 
 Ordinary outcome-indexed exits restore invariants and end guards without unproved destructors:

@@ -29,11 +29,41 @@ def _exact_lowering() -> None:
             ensure(result.diagnostics[0].code == "atomic-unsupported-lowering", "wrong counter refusal")
 
 
+def _reservation_history() -> None:
+    checker = MutationCellChecker()
+    initial = MutationStep("init_count_cell")
+    retire = MutationStep("retire_generation")
+    issue = MutationStep("issue_allowance", {"req": 1, "amount": 5})
+    cancel = MutationStep("cancel_precommit", {"req": 1, "expect_cancelled": True})
+    occupied = tuple(
+        step for request in range(2, 10)
+        for step in (MutationStep("issue_allowance", {"req": request}), MutationStep("cancel_precommit", {"req": request}))
+    )
+    for steps, failure in (
+        ((initial, issue, cancel, issue), "count-duplicate-request"),
+        ((initial, issue, cancel, cancel), "count-request-not-live"),
+        ((initial, issue, cancel, initial), "count-duplicate-cell"),
+        ((initial, issue, cancel, retire, issue), None),
+        ((initial, *occupied, issue), "count-request-capacity"),
+        ((initial, *occupied, retire, issue), None),
+        ((MutationStep("init_count_cell", {"generation": 0xFFFFFFFF}), retire), "count-generation-exhausted"),
+        ((MutationStep("init_count_cell", {"committed": 2**64}),), "count-invalid-representation"),
+        ((initial, MutationStep("issue_allowance", {"req": -1})), "count-invalid-request"),
+    ):
+        result = checker.verify(MutationScenario("Retirement", steps))
+        if failure is None:
+            ensure(result.accepted, f"fresh generation could not reuse a slot: {result.diagnostics}")
+        else:
+            ensure(not result.accepted and result.diagnostics[0].code == failure, f"missing refusal {failure}")
+
+
 def _counter_replay() -> None:
     report = counter_probe.qualify(replay_rocq=True)
     ensure(report["rocq_verified"] is True, "missing counter audit")
     refs = cast("list[str]", report["theorems"])
     ensure({"CounterWord.commit_refines", "CounterWord.access_required"} <= set(refs), "missing memory laws")
+    ensure({"CounterHistory.from_zero", "CounterHistory.joined_reset", "CounterHistory.refused_histories"} <= set(refs),
+           "missing receipt and reset audit")
     if shutil.which("clang") is not None:
         probe = cast("dict[str, object]", report["rv64_object"])
         ensure("counter_object.object_words" in refs, "missing object binding")
@@ -46,5 +76,6 @@ def _counter_replay() -> None:
 def cases() -> list[Case]:
     return [
         Case("counter only accepts the exact doubleword operation", _exact_lowering),
+        Case("counter cancellation releases budget while retaining the request slot", _reservation_history),
         Case("counter representation, frame and RV64 object replay", _counter_replay, lane="toolchain"),
     ]

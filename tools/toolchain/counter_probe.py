@@ -26,6 +26,7 @@ _SOURCE: Final = b"""unsigned long commit_add(unsigned long *p, unsigned long n)
 _WORD_LAWS: Final = (
     "access_required", "put_exact", "exact_add", "commit_refines", "carries_across_seven_bytes", "rejects_bad_footprints",
 )
+_HISTORY_LAWS: Final = ("one_step", "history", "from_zero", "joined_reset", "no_revival", "interleaved", "refused_histories")
 
 
 def _operation(obj: bytes) -> int:
@@ -100,10 +101,11 @@ Proof. repeat split; reflexivity. Qed.
 
 def qualify(*, replay_rocq: bool) -> dict[str, object]:
     """Replay the memory laws, binding available development object words in the same audit."""
-    names = ("mutation_cell_laws", "counter_word")
+    names = ("mutation_cell_laws", "counter_word", "counter_history")
     units = [(f"{name}.v", (_ROCQ / f"{name}.v").read_bytes()) for name in names]
     references = [f"CounterWord.{name}" for name in _WORD_LAWS]
-    imports = ["counter_word"]
+    references.extend(f"CounterHistory.{name}" for name in _HISTORY_LAWS)
+    imports = ["counter_word", "counter_history"]
     probe = None
     if clang := shutil.which("clang"):
         probe, unit = _probe(clang)
