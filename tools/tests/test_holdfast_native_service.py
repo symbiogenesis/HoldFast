@@ -4,7 +4,10 @@
 import copy
 import io
 import json
+import shutil
+import tempfile
 from contextlib import redirect_stdout
+from pathlib import Path
 from typing import cast
 
 from tests.harness import TOOLS, Case, ensure, raises
@@ -38,6 +41,8 @@ def _service_case() -> None:
             "generation_execution", "generation_exits", "service_counter_wrap",
             "can_take", "can_submit", "submission_law", "retrieval_law", "submit_refused", "take_refused",
             "transfer", "take_success", "submit_success", "submit_queue", "take_queue", "staged_round_trip",
+            "reconstruct", "submit_preserves", "take_preserves", "empty_ring", "projection_exact",
+            "successive_calls", "wrapped_history",
         ], f"incomplete replay report: {report}",
     )
     # These boundary changes preserve the earlier concrete service cases.
@@ -91,5 +96,32 @@ def _service_case() -> None:
         ensure(expected in str(refused.exception), f"missed consumer proof for {control}: {refused.exception}")
 
 
+def _history_case() -> None:
+    lowered = native_stage0_ir.lower_source_to_stage0_ir(ROOT, Path("examples/copy_service.hf"), schema=2)
+    projected = service.project(cast("service.Row", lowered["erased_ir"]))
+    with tempfile.TemporaryDirectory(prefix="holdfast-service-history-") as tmp:
+        root = Path(tmp)
+        units = root / "tools/rocq"
+        units.mkdir(parents=True)
+        for unit in ("copy_service_laws", *service._PROOFS):
+            shutil.copyfile(ROOT / f"tools/rocq/{unit}.v", units / f"{unit}.v")
+        path = units / "native_service_history.v"
+        original = path.read_bytes()
+        for label, before, after in (
+            ("operation read from length", b"(field_at (off + 4)%N)", b"(field_at (off + 8)%N)"),
+            ("duplicate overwrites signal", b"false both [46]%N", b"false both [0]%N"),
+            ("stale payload", b"[21;22;73]%N", b"[37;38;73]%N"),
+            ("clobbered suffix", b"[37;82;83]%N", b"[37;82;0]%N"),
+        ):
+            ensure(original.count(before) == 1, f"ambiguous history control: {label}")
+            path.write_bytes(original.replace(before, after))
+            with raises(RuntimeError, msg=f"proof accepted {label}") as refusal:
+                service.verify_projection(root, projected)
+            ensure(path.name in str(refusal.exception), f"wrong consumer for {label}: {refusal.exception}")
+
+
 def cases() -> list[Case]:
-    return [Case("Q25dd Stage 0 live ID membership and service paths", _service_case, lane="toolchain")]
+    return [
+        Case("Q25dd Stage 0 live ID membership and service paths", _service_case, lane="toolchain"),
+        Case("Q25dd Stage 0 queue decoding and ordered responses", _history_case, lane="toolchain"),
+    ]
