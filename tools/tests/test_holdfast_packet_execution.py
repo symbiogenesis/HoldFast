@@ -32,7 +32,7 @@ def _transcripts() -> None:
         ensure(f"ExecutedPacket.execution_{key}" in refs and f"ExecutedPacket.independent_{key}" in refs
                and f"transcript_{key}".encode() in proof,
                f"missing packet retirement evidence for {name}")
-        for result in ("view", "confined", "scratch", "interrupted"):
+        for result in ("view", "confined", "private", "reuse", "readers", "scratch", "interrupted"):
             ensure((f"ExecutedPacket.{result}_{key}" in refs) == (name != "truncated"),
                    f"wrong {result} case {name}")
     ensure(b"retired 0x80000058 0x128293 [Load 0x8000c000 1 0 0xff; Register 5 0 0xff]" in proof
@@ -60,7 +60,7 @@ def _reader() -> list[str]:
     wider = tuple(dialect.encode("addi", [6, 0, 6], 0) if word == mask else word for word in code)
     ensure(code != wider, "view permission mutation missed its target")
     return [
-        "Require Import packet_view packet_consumer.",
+        "Require Import packet_view packet_consumer packet_privacy.",
         "Import PacketView.",
         f"Definition reader := {packet_flow._vector(code)}.",
         f"Definition writable := {packet_flow._vector(wider)}.",
@@ -96,6 +96,60 @@ def _reader() -> list[str]:
         "Proof. vm_compute. split; reflexivity. Qed.",
         f"Example no_growth : probe 2 {dialect.encode('csetbounds', [13, 13, 9], 0)} = false.",
         "Proof. vm_compute. reflexivity. Qed.",
+        "Definition peek limit changes := let mem := changes ++ published in",
+        "  let s := machine F.base (fun _ => C.Data (C.frame+68) (C.frame+68) (C.frame+limit) 2)",
+        "    mem (fun _ => C.Unknown) [] false in",
+        f"  option_map fst (run [{dialect.encode('lbu', [7, 4, 14], 0)}] (F.base+4) 1",
+        "    (PacketConsumer.isolated s 0)).",
+        "Definition outside := [(C.frame+72, Some 41)].",
+        "Example hidden : peek 72 [] = None /\\ peek 72 outside = None.",
+        "Proof. vm_compute. split; reflexivity. Qed.",
+        "Example wider_discloses : peek 73 [] <> peek 73 outside.",
+        "Proof. vm_compute. discriminate. Qed.",
+    ]
+
+
+def _reuse() -> list[str]:
+    code = packet_execution.owner()
+    unsafe = (dialect.encode("addi", [0, 0, 0], 0), *code[1:])
+    clear = tuple(dialect.encode("addi", [reg, 0, 0], 0) for reg in range(1, 32))
+    return [
+        "Require Import packet_owner packet_revocation packet_readers sync_core packet_caller.",
+        "Module O := PacketOwner. Module V := PacketRevocation.",
+        f"Definition owner := {packet_flow._vector(code)}.",
+        f"Definition unlocked := {packet_flow._vector(unsafe)}.",
+        "Example guard_word : owner = O.lock :: tl owner. Proof. reflexivity. Qed.",
+        f"Example encoded_store : O.store = {dialect.encode('sb', [9, 0, 14], 0)}. Proof. reflexivity. Qed.",
+        f"Example encoded_wipe : V.wipe = {packet_flow._vector(clear)}. Proof. reflexivity. Qed.",
+        "Definition desc := C.frame + 192.",
+        "Definition state := machine F.base (fun r => match r with",
+        " | 10 => C.Data C.frame C.frame (C.frame + 136) 6",
+        " | 12 => C.Data desc desc (desc + 40) 6",
+        " | 31 => C.Data (C.frame+68) (C.frame+68) (C.frame+72) 2 | _ => C.Unknown end)",
+        " (C.store_bytes 8 desc 64 (C.store_bytes 8 (desc+16) 8 published)) (fun _ => C.Unknown) [] false.",
+        "Definition fixture := path [] state [] state [] state [] state.",
+        "Definition update code live i := match run code (F.base+24) 8",
+        "  (O.restore fixture i (C.Scalar live)) with",
+        "  | Some (_,s) => option_map fst (execute (O.writer s 255) O.store) | None => None end.",
+        "Example resumed : update owner 0 7 = Some [Store (C.frame+71) 1 0 255] /\\",
+        "  update owner 0 8 = None /\\ update owner 1 0 = None /\\",
+        "  update unlocked 1 0 = Some [Store (C.frame+64) 1 0 255].",
+        "Proof. vm_compute. repeat split. Qed.",
+        "Definition stale code := match V.clear code state with",
+        f"  | Some (_,s) => option_map fst (execute (V.resume s) {dialect.encode('lbu', [7, 0, 31], 0)})",
+        "  | None => None end.",
+        "Example missed_copy : stale V.wipe = None /\\ stale (firstn 30 V.wipe) <> None.",
+        "Proof. vm_compute. split; [reflexivity|discriminate]. Qed.",
+        "Module D := PacketReaders.",
+        "Definition loans := D.state [2%nat;1%nat;0%nat].",
+        "Example arbitrary_close : D.cleanup [0%nat;2%nat;1%nat] loans = Some PacketCaller.restored /\\",
+        "  D.cleanup [1%nat;0%nat;2%nat] loans = Some PacketCaller.restored /\\",
+        "  D.cleanup [0%nat;2%nat;0%nat] loans = None /\\",
+        "  D.cleanup [3%nat] loans = None /\\ SyncCore.can_acquire (D.loan 1) loans = false.",
+        "Proof. vm_compute. repeat split. Qed.",
+        "Example sibling_live : forall sig st, D.cleanup [0%nat;1%nat] loans = Some (D.state [2%nat]) /\\",
+        "  SyncCore.eval_cmd sig st (D.state [2%nat]) (SyncCore.CWrite 1%nat (SyncCore.VNat 42)) = None.",
+        "Proof. intros. now split. Qed.",
     ]
 
 
@@ -174,8 +228,10 @@ def _kernel() -> None:
         units.extend((name, (TOOLS / "rocq" / name).read_bytes()) for name in (
             "packet_caller_words.v", "packet_caller_projection.v", "packet_steps.v", "packet_execution.v",
             "packet_residue.v", "packet_view.v", "packet_scratch.v", "packet_consumer.v",
+            "packet_privacy.v", "packet_revocation.v", "packet_owner.v", "packet_readers.v",
         ))
         statements.extend(_reader())
+        statements.extend(_reuse())
         units.append(("ExecutionControls.v", ("\n".join(statements) + "\n").encode()))
         rocq_cache.materialize_units(path, units)
         check = b"""From Stdlib Require Import NArith.NArith.

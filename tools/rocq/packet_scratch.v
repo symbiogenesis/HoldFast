@@ -36,9 +36,13 @@ Proof.
   exact (ih ((addr, Some (bits mod 256)) :: m) (addr+1) (bits/256)).
 Qed.
 
+Definition nonwriting e := match e with Store _ _ _ _ => false | _ => true end.
+Definition read_only rows := forallb (fun row => forallb nonwriting (effects row)) rows.
+
 Definition represents s (r : Result) :=
   forall changes t, r = Some (changes,t) ->
-    reflects (memory s) (flat_map access changes) (memory t).
+    reflects (memory s) (flat_map access changes) (memory t) /\
+    (forallb nonwriting changes = true -> memory t = memory s /\ tags t = tags s).
 
 Lemma refused s : represents s None.
 Proof. intros changes t. discriminate. Qed.
@@ -46,7 +50,7 @@ Proof. intros changes t. discriminate. Qed.
 Lemma written s next stack rd v : represents s (write s next stack rd v).
 Proof.
   unfold write. destruct (valid v); [|apply refused].
-  destruct (rd =? 0); intros changes t eq; injection eq as <- <-; now split.
+  destruct (rd =? 0); intros changes t eq; injection eq as <- <-; repeat split.
 Qed.
 
 Lemma read_result s rd addr width bits v :
@@ -54,7 +58,7 @@ Lemma read_result s rd addr width bits v :
   represents s (loaded s rd addr width bits v).
 Proof.
   intros read. unfold loaded, write. destruct (valid v); [|apply refused].
-  destruct (rd =? 0); intros changes t eq; injection eq as <- <-;
+  destruct (rd =? 0); intros changes t eq; injection eq as <- <-; split; try solve [repeat split];
     cbn [flat_map access memory jump]; rewrite app_nil_r; now apply loaded_bytes.
 Qed.
 
@@ -66,7 +70,7 @@ Qed.
 
 Lemma storing s addr width src : represents s (store_value s addr width src).
 Proof.
-  intros changes t eq. unfold store_value in eq. injection eq as <- <-.
+  intros changes t eq. unfold store_value in eq. injection eq as <- <-. split; [|discriminate].
   cbn [flat_map access memory]. rewrite app_nil_r. apply stored_bytes.
 Qed.
 
@@ -83,11 +87,11 @@ Lemma branching s w x y : represents s (branch s w x y).
 Proof.
   unfold branch. destruct x, y; try apply refused.
   match goal with |- represents _ (match ?b with Some _ => _ | _ => _ end) => destruct b end;
-    [|apply refused]. intros changes t eq. injection eq as <- <-. now split.
+    [|apply refused]. intros changes t eq. injection eq as <- <-. repeat split.
 Qed.
 
 Lemma special s next bits : represents s (Some ([Special 28 1 bits], jump s next)).
-Proof. intros es t eq. injection eq as <- <-. now split. Qed.
+Proof. intros es t eq. injection eq as <- <-. repeat split. Qed.
 
 Lemma instruction s w : represents s (execute s w).
 Proof.
@@ -96,12 +100,12 @@ Proof.
   destruct (F.bits w 0 7 =? 0x63); [apply branching|].
   destruct (F.bits w 0 7 =? 0x6f).
   - destruct (F.bits w 7 5 =? 1); [apply written |].
-    destruct (F.bits w 7 5 =? 0); [|apply refused]. intros es t eq. injection eq as <- <-. now split.
+    destruct (F.bits w 7 5 =? 0); [|apply refused]. intros es t eq. injection eq as <- <-. repeat split.
   - destruct (w =? 0x700e7).
     + destruct (bank s _); first [apply refused |apply written].
     + destruct (w =? 0x8067).
       * destruct (bank s _); try apply refused. destruct (returns s); [apply refused |].
-        destruct (_ =? _); [|apply refused]. intros es t eq. injection eq as <- <-. now split.
+        destruct (_ =? _); [|apply refused]. intros es t eq. injection eq as <- <-. repeat split.
       * destruct (F.bits w 0 7 =? 0x37); [apply written |].
         destruct (F.bits w 0 7 =? 0x17); [apply written |].
         destruct (w =? 0x03c4805b); [|apply written].
@@ -124,7 +128,17 @@ Theorem all_transfers text s rows t :
 Proof.
   intros trace. induction trace as [s|s w changes t tail final running word step path ih].
   - now split.
-  - exact (join _ _ _ _ _ (instruction _ _ _ _ step) ih).
+  - exact (join _ _ _ _ _ (proj1 (instruction _ _ _ _ step)) ih).
+Qed.
+
+Theorem unchanged text s rows t :
+  Steps text s rows t -> read_only rows = true -> memory t = memory s /\ tags t = tags s.
+Proof.
+  intros trace. induction trace as [s|s w changes t tail final running word step path ih].
+  - now split.
+  - cbn [read_only forallb effects]. rewrite andb_true_iff. intros [here later].
+    destruct (proj2 (instruction _ _ _ _ step) here) as [mem saved].
+    now rewrite <- mem, <- saved; apply ih.
 Qed.
 
 Definition outside a q := negb (A.private a (A.address q)).

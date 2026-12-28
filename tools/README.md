@@ -831,8 +831,32 @@ For any program starting with only the view, zero and a scalar index,
 and tags. It can load only untagged data within the payload extent,
 even after copying or narrowing the grant. With no view it cannot load
 any data.
-The reader exercises the ABI in the model. It is separate from the
-linked caller and makes no claim about installed loan enforcement.
+The [privacy proof](rocq/packet_privacy.v#indistinguishable) allows
+arbitrary changes to every memory tag and to bytes outside that extent.
+For fixed consumer text and initial registers the same prefixes execute
+in both directions. The next instruction agrees even on refusal.
+
+The reader retains the success bit in a private register. The
+[owner routine](toolchain/packet_execution.py#owner) checks that bit
+before recovering any destination grant. On success, even with an empty
+view, the owner must wait. On error it can write immediately. The
+[return gate](rocq/packet_revocation.v#revoke) clears all 31 writable
+registers after any consumer prefix. A restarted consumer can no
+longer load or store. For all nine returns the
+[write proof](rocq/packet_owner.v#release) reloads the original destination
+cursor and length, checks the narrowed grant at each index and shows
+that storing any byte produces the source write and clears exactly the
+containing granule's tag.
+
+The [shared-reader proof](rocq/packet_readers.v#last_close) uses one
+isolated register bank per reader. Readers may run in any order and
+close in [any permutation](rocq/packet_readers.v#finish). The dispatcher
+keeps the owner blocked until all banks have been cleared. Repeating a
+close fails. The dispatcher, reader and owner exercise the ABI separately
+from the linked caller. They assume protected entry, private saved roots
+and status, unique loan identifiers and isolation of suspended banks.
+The installation must enforce those assumptions and prevent restoration
+of retired grants.
 
 #### Linked packet caller
 
@@ -874,7 +898,16 @@ For each of the nine validator histories, [interleaving](rocq/packet_interruptio
 with a permitted callback preserves context byte observations, the
 caller result and loan rights. The six saved guard capabilities are
 recoverable at every byte cut. Initial memory need only agree on the four
-objects. This models interleaved byte accesses and private saves.
+objects.
+
+At an [instruction boundary](rocq/packet_interruption.v#every_cut)
+the [switcher](rocq/packet_registers.v#round_trip) executes 61 save
+and clear instructions and 30 reloads. The proof admits any finite
+number of permitted callbacks and preserves the remaining instruction
+effects, registers and active stack. It assumes representable initial
+registers and an atomic trap that banks the PC, control state and
+`c31`, supplies the save window and selects the scalar or tagged
+transfer for each register.
 [Deployed entry](../docs/language/first-release.md#foreign-entry) requires
 the actual root inventory, switcher instructions and machine semantics.
 
@@ -1511,7 +1544,10 @@ exports, the six slot transitions and the conversion branches.
 Run `holdfast-parser check-native-ir --packet` to check the
 [packet validator](../docs/extensions/unified-source-contract.md#stage-0-packet-validator)
 against the source classifier and byte effects. The replay uses abstract
-tagged spans and trusts the Python projection of the exported terms.
+tagged spans. The [schema 2 reader](../docs/extensions/unified-source-contract.md#stage-0-projection)
+reconstructs all five packet and twenty service functions in Rocq and
+checks the Python projections. JSON decoding and the transcription of
+syntax into Gallina remain trusted.
 Run `holdfast-parser check-native-ir --payload` to replay the
 [staged payload proofs](../docs/extensions/unified-source-contract.md#stage-0-staged-payloads).
 They check the two copy fragments at a common offset and count, including
@@ -1530,9 +1566,11 @@ keeps the slices and spills explicit.
 Run `holdfast-parser check-native-opt` for
 [translation validation](../docs/extensions/unified-source-contract.md#stage-0-optimizer-replay).
 It replays the packet and slot proofs on the optimizer outputs and checks
-agreement for every initial state of each projected pair. The untrusted
-optimizer may change the evaluation depth. The Python projections remain
-trusted. With `--no-rocq` the report supplies no proof verdict.
+agreement for every initial state of each projected pair. For the selected
+scalar rewrites the [trace proof](rocq/native_stage0_opt_trace.v#validate)
+preserves ordered accesses, results and frame budgets at each evaluation
+depth. The synthetic differential cases still trust the Python projection.
+With `--no-rocq` the report supplies no proof verdict.
 The [native compiler contract](../docs/extensions/unified-source-contract.md#native-verified-compiler-and-self-hosting)
 governs execution and qualification.
 

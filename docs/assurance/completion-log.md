@@ -282,6 +282,14 @@ carry no completed hours.
 | Q25nh | X | 40 | 22–58 | n/a | n/a |
 | Q25ni | X | 24 | 14–34 | n/a | n/a |
 | Q25nj | X | 32 | 18–46 | n/a | n/a |
+| Q25nk | X | 24 | 14–34 | n/a | n/a |
+| Q25nl | X | 48 | 26–70 | n/a | n/a |
+| Q25nm | X | 32 | 18–46 | n/a | n/a |
+| Q25nn | X | 36 | 20–52 | n/a | n/a |
+| Q25no | X | 1 | 0.5–1.5 | n/a | n/a |
+| Q25np | X | 16 | 8–24 | n/a | n/a |
+| Q25nq | X | 20 | 12–28 | n/a | n/a |
+| Q25nr | X | 14 | 8–20 | n/a | n/a |
 
 <a id="q19-qualify-existing-proof-tooling-and-one-reusable-component"></a>
 
@@ -9622,3 +9630,108 @@ uses bounded indices to reorder or repeat values. The
 each output position and the two-byte round trip. The
 [offline reference](../../tools/tests/test_holdfast_offline_reference.py)
 links the reversal to its proof and the caller-buffer wire example.
+
+<a id="q25nk-prove-packet-consumer-privacy-for-arbitrary-instruction-prefixes"></a>
+
+## Q25nk · Prove packet consumer privacy for arbitrary instruction prefixes
+
+The [two-run proof](../../tools/rocq/packet_privacy.v#indistinguishable)
+allows arbitrary memory tags and arbitrary changes outside the payload.
+With the same initial consumer registers and code, each prefix has the
+same PCs, instructions and effects in either memory. The next step also
+agrees on refusal. The [extra-byte control](../../tools/tests/test_holdfast_packet_execution.py#_reader)
+distinguishes the two memories after widening the grant.
+[Q25ap](../../PLAN.md#q25ap) retains timing and installed isolation.
+
+<a id="q25nl-connect-packet-loan-closure-to-register-cleanup-and-owner-writes"></a>
+
+## Q25nl · Connect packet loan closure to register cleanup and owner writes
+
+On nine [development returns](../../tools/README.md#linked-packet-execution)
+the trusted reader preserves the success bit even for an empty view.
+The [gate](../../tools/rocq/packet_revocation.v#revoke) clears all 31 writable
+registers. The [owner proof](../../tools/rocq/packet_owner.v#release)
+checks the live refusal and the first permitted write at every destination
+index for every byte. The resulting memory agrees with the source write
+and only the containing granule loses its tag. The
+[controls](../../tools/tests/test_holdfast_packet_execution.py#_reuse)
+omit the gate branch or the last register clear and attempt a one-past
+write. [Q25an](../../PLAN.md#q25an) retains enforcement by the installed caller.
+
+<a id="q25nm-check-shared-packet-readers-through-the-last-close"></a>
+
+## Q25nm · Check shared packet readers through the last close
+
+The [reader model](../../tools/rocq/packet_readers.v#last_close)
+interleaves isolated register banks and relates their fresh keys to core
+loans and duties. The trusted dispatcher keeps the owner blocked while
+any reader remains. Every [close order](../../tools/rocq/packet_readers.v#finish)
+can clear the banks and restore the source owner. Repeated and unknown
+closes fail. [Q25an](../../PLAN.md#q25an) retains the actual dispatcher,
+including isolation of suspended banks and exclusion of stale restores.
+
+<a id="q25nn-resume-linked-packet-execution-after-register-saves-and-callbacks"></a>
+
+## Q25nn · Resume linked packet execution after register saves and callbacks
+
+The [switcher proof](../../tools/rocq/packet_registers.v#round_trip)
+executes 61 save and clear instructions and 30 reloads. The
+[interruption theorem](../../tools/rocq/packet_interruption.v#every_cut)
+preserves the validator suffix at every instruction boundary through any
+finite number of permitted callbacks. The
+[controls](../../tools/tests/test_holdfast_packet_registers.py) check
+encodings, overwritten tags and save slots. [Q25ap](../../PLAN.md#q25ap)
+retains the installed trap, banking of control state and `c31`, tag mask
+selection, authority inventory and progress under interruption.
+
+<a id="q25no-reconstruct-all-stage-0-client-frames-in-rocq"></a>
+
+## Q25no · Reconstruct all Stage 0 client frames in Rocq
+
+The [schema 2 reader](../extensions/unified-source-contract.md#stage-0-projection)
+checks the executable terms and dispatch of five packet and twenty service
+functions against an independent interpretation. The
+[observation proof](../../tools/rocq/native_stage0_projection.v#observations)
+connects evaluation, access replay and frame budgets. Changed store
+order, a shifted service load and a changed borrow mode refuse.
+[Q25dd](../../PLAN.md#q25dd) retains the source transcription and the
+connection to machine memory and loans.
+
+<a id="q25np-preserve-stage-0-access-order-and-frame-budgets-across-scalar-rewrites"></a>
+
+## Q25np · Preserve Stage 0 access order and frame budgets across scalar rewrites
+
+The [optimizer replay](../extensions/unified-source-contract.md#stage-0-optimizer-replay)
+checks all 25 functions against the frozen export, input and output.
+[Scalar validation](../../tools/rocq/native_stage0_opt_trace.v#validate)
+preserves results, ordered accesses and frame charges for every initial
+state, log and evaluation depth. The [controls](../../tools/tests/test_holdfast_native_stage0_opt.py)
+distinguish swapped loads, an extra frame and matching shortened loops
+in the projections. [Q25dg](../../PLAN.md#q25dg) retains general pass
+qualification and measured target costs.
+
+<a id="q25nq-prove-graded-application-and-erasure-through-represented-byte-histories"></a>
+
+## Q25nq · Prove graded application and erasure through represented byte histories
+
+The [graded replay](../extensions/graded-foundation.md#graded-calls-on-represented-bytes)
+checks 70 source and erasure obligations for 14 declarations. The
+[caller proof](../../tools/toolchain/GradedRelease.v#caller_reuse)
+covers exact and bounded demand, dependent calls, cancellation and
+owner reuse across finite byte histories. The two C11 optimization
+levels exercise 131,072 exchange cases. CompCert emits assembly.
+[Q25be](../../PLAN.md#q25be) retains general representation, target costs
+and the wider handler and cell laws.
+
+<a id="q25nr-replay-zero-demand-erasure-and-slot-masks-through-a-locked-importer"></a>
+
+## Q25nr · Replay zero-demand erasure and slot masks through a locked importer
+
+The [HoldFast definitions](../../examples/math-packages/weakening/v1/Erasure.hf)
+cover purity, slot use and erasure for all 14 constructors. The
+[importer](../../examples/math-packages/weakening/v1/Weakening.hf)
+distinguishes discarded values from captures under two binders.
+The [adapter](../../tools/tests/fixtures/term_renaming.v#erasure) checks
+five more inventory statements. Two still use Rocq results for typed
+simulation, safety and termination of pure values.
+[Q25db](../../PLAN.md#q25db) retains those proofs and adapter removal.
