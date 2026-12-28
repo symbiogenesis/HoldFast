@@ -30,6 +30,9 @@ _HISTORY_LAWS: Final = ("one_step", "history", "from_zero", "joined_reset", "no_
 _PUBLICATION_LAWS: Final = (
     "visibility", "coherent", "represented", "through_reader", "reuse_iff", "reuse_exact", "shortened", "ordering_matters",
 )
+_SERVICE_LAWS: Final = (
+    "delivered", "charged", "collected", "while_pending", "service", "combined_client", "refused_compositions",
+)
 
 
 def _operation(obj: bytes) -> int:
@@ -104,11 +107,12 @@ Proof. repeat split; reflexivity. Qed.
 
 def qualify(*, replay_rocq: bool) -> dict[str, object]:
     """Replay the memory laws, binding available development object words in the same audit."""
-    names = ("mutation_cell_laws", "counter_word", "counter_history", "publication_order")
+    names = ("mutation_cell_laws", "counter_word", "counter_history", "publication_order", "counter_publication")
     units = [(f"{name}.v", (_ROCQ / f"{name}.v").read_bytes()) for name in names]
     references = [f"CounterWord.{name}" for name in _WORD_LAWS]
     references.extend(f"CounterHistory.{name}" for name in _HISTORY_LAWS)
     references.extend(f"PublicationOrder.{name}" for name in _PUBLICATION_LAWS)
+    references.extend(f"CounterPublication.{name}" for name in _SERVICE_LAWS)
     imports = list(names[1:])
     probe = None
     if clang := shutil.which("clang"):

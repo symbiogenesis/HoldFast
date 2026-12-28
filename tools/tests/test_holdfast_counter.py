@@ -66,6 +66,10 @@ def _counter_replay() -> None:
            "missing receipt and reset audit")
     ensure({"PublicationOrder.through_reader", "PublicationOrder.reuse_exact", "PublicationOrder.ordering_matters"} <= set(refs),
            "missing ordered publication and completion audit")
+    ensure({
+        "CounterPublication.service", "CounterPublication.while_pending",
+        "CounterPublication.combined_client", "CounterPublication.refused_compositions",
+    } <= set(refs), "missing packet charge, delayed collection or refusal audit")
     if shutil.which("clang") is not None:
         probe = cast("dict[str, object]", report["rv64_object"])
         ensure("counter_object.object_words" in refs, "missing object binding")

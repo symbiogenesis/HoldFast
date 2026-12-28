@@ -509,6 +509,28 @@ generation wrap. A stale handle [remains invalid](../../tools/rocq/counter_histo
 across later generations. The model assumes an exclusive reset and a
 protected ledger. A join represents actual collection by the owner.
 
+### Counting a published packet
+
+The [composed replay](../../tools/rocq/counter_publication.v#service)
+uses the same even number for the packet's reader ticket and the counter
+request. It charges the length recovered by the consumer and checks the
+returned old value. The packet remains on loan until the owner collects
+the reply. Other requests can commit and other readers or device holders
+can arrive and depart. At [every prefix](../../tools/rocq/counter_publication.v#while_pending)
+of a successful collection, the original charge cannot repeat and the
+counter cannot reset. Collection joins the request and returns the writer.
+The new total includes exactly the original charge and the intervening
+commits.
+
+The [two-worker example](../../tools/rocq/counter_publication.v#combined_client)
+charges two bytes in a four-byte allocation, adds three from a second
+worker, retires a device ticket and checks that both completions permit
+reset. Twelve [controls](../../tools/rocq/counter_publication.v#refused_compositions)
+change visibility, lengths, observations, a cancellation, grants or joins.
+The model assumes protected pending records and linear access to the
+ledger. It excludes device and task scheduling, compiler transport and
+the timing of real completion.
+
 ## Exit closure and bounded progress
 
 Ordinary outcome-indexed exits restore invariants and end guards without unproved destructors:
