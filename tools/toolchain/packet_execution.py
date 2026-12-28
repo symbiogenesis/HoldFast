@@ -1,0 +1,173 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Compare the [machine derivation](../rocq/packet_execution.v) with every simulator effect."""
+
+import struct
+from itertools import batched
+from pathlib import Path
+
+from toolchain import asm, packet_entry, packet_flow, solver_ledger
+
+GENERATED = "ExecutedPacket.v"
+_LAWS = (
+    "PacketSteps.sound", "PacketSteps.compose", "PacketExecution.evaluated",
+    "PacketExecution.object_byte", "PacketExecution.evidence", "PacketExecution.to_memory",
+    "PacketExecution.no_metadata",
+    "PacketResidue.instruction", "PacketResidue.replay", "PacketResidue.continuation",
+    "PacketResidue.progress", "PacketResidue.arbitrary_state",
+    "PacketView.no_store", "PacketView.grants", "PacketView.consume",
+    "PacketConsumer.derived", "PacketConsumer.instruction", "PacketConsumer.confinement", "PacketConsumer.handoff",
+    "PacketScratch.loaded_bytes", "PacketScratch.stored_bytes", "PacketScratch.instruction",
+    "PacketScratch.all_transfers", "PacketScratch.coverage", "PacketInterruption.interrupt",
+)
+
+
+def reader() -> tuple[int, ...]:
+    """Assemble the separate [read-only caller](../rocq/packet_view.v#caller).
+
+    Branch to the end with no grant on a refusal or an empty payload.
+    A disagreement in the success fields takes an unsupported path.
+    """
+    source = """
+.text
+_start:
+    lw x5, 0(c11)
+    beqz x5, done
+    addi x6, x0, 1
+    bne x5, x6, invalid
+    lw x5, 4(c11)
+    bnez x5, invalid
+    ld x5, 16(c11)
+    ld x6, 24(c11)
+    bne x5, x6, invalid
+    ld x7, 8(c11)
+    ld x6, 32(c11)
+    bne x6, x7, invalid
+    lw x8, 40(c11)
+    addi x9, x0, 1
+    bne x8, x9, invalid
+    lw x8, 44(c11)
+    bne x8, x9, invalid
+    lw x8, 48(c11)
+    bnez x8, invalid
+    beqz x7, done
+    cincoffset c14, c10, x5
+    csetbounds c14, c14, x7
+    addi x6, x0, 2
+    candperm c14, c14, x6
+    j done
+invalid:
+    j invalid
+done:
+"""
+    sections, _, _ = asm.Assembler(source).assemble()
+    return tuple(word for word, in struct.iter_unpack("<I", sections[0].data))
+
+
+def _effect(row: str) -> str:
+    match row.split():
+        case ["X" | "S" as kind, reg, tag, bits]:
+            op = "Register" if kind == "X" else "Special"
+            return f"{op} {int(reg)} {int(tag)} {int(bits, 16):#x}"
+        case ["R" | "W" as kind, address, width, tag, bits]:
+            op = "Load" if kind == "R" else "Store"
+            return f"{op} {int(address, 16):#x} {int(width)} {int(tag)} {int(bits, 16):#x}"
+        case _:
+            raise ValueError("unsupported packet retirement effect")
+
+
+def _sample(instruction: str, effects: list[str]) -> str:
+    kind, pc, word = instruction.split()
+    if kind != "I":
+        raise ValueError("expected retired packet instruction")
+    changes = "; ".join(map(_effect, effects))
+    return f"retired {int(pc, 16):#x} {int(word, 16):#x} [{changes}]"
+
+
+def render(records: dict[str, list[str]]) -> tuple[bytes, list[str]]:
+    cases = [case.name for case in packet_entry.SCENARIOS] + ["truncated"]
+    if set(records) != set(cases):
+        raise ValueError("incomplete packet retirement inventory")
+    refs = list(_LAWS)
+    lines = [
+        "From Stdlib Require Import Lists.List NArith.NArith.",
+        "Require Import packet_steps packet_execution packet_residue packet_view packet_scratch.",
+        "Require Import packet_interruption packet_consumer.",
+        "Require PacketAuthoredBinding.",
+        "Require LinkedPacket ReviewedPacket CallerPacket.",
+        "Import ListNotations PacketSteps PacketExecution PacketAuthoredBinding.PacketAuthoredBinding.",
+        "Local Open Scope N_scope.",
+        f"Definition reader : list N := {packet_flow._vector(reader())}.",
+    ]
+    for case in cases:
+        key = case.replace("-", "_")
+        # Chunk the literal lists to keep elaboration stack depth independent
+        # of long instruction sequences. All fields come from the normalized
+        # simulator output. No machine state is passed to the evaluator.
+        samples = [_sample(*step) for step in packet_entry._instructions(records[case])]
+        if not samples:
+            raise ValueError(f"empty packet retirement sequence for {case}")
+        chunks = ["[" + ";\n    ".join(chunk) + "]" for chunk in batched(samples, 64, strict=False)]
+        lines.append(f"Definition transcript_{key} : list Sample :=\n    " + " ++\n    ".join(chunks) + ".")
+        image = f"LinkedPacket.image_{key}"
+        if case == "truncated":
+            lines.extend((
+                f"Lemma exact_{key} : project {image} false =",
+                f"  Some (report transcript_{key} CallerPacket.truncated_args CallerPacket.truncated_stores",
+                "    [] CallerPacket.truncated_stores).",
+                "Proof. vm_compute. reflexivity. Qed.",
+                f"Definition execution_{key} := no_metadata _ _ _ _ exact_{key} CallerPacket.supplied_{key}.",
+                f"Theorem independent_{key} : PacketResidue.independent {image} false",
+                f"  transcript_{key} CallerPacket.truncated_args CallerPacket.truncated_stores [].",
+                "Proof. apply PacketResidue.arbitrary_state.",
+                "  destruct (proj2 execution_truncated) as [p [matching _]]. now exists p. Qed.",
+            ))
+        else:
+            args = f"ReviewedPacket.call_{key}"
+            stores = f"ReviewedPacket.stores_{key}"
+            trace = f"ReviewedPacket.trace_{key}"
+            lines.extend((
+                f"Theorem execution_{key} : delivered extracted_model erased_run {image}",
+                f"  transcript_{key} {args} {stores} {trace}.",
+                "Proof.",
+                f"  apply to_memory; [vm_compute; reflexivity |exact CallerPacket.supplied_{key}",
+                f"    |exact CallerPacket.delivered_{key}].",
+                "Qed.",
+                f"Theorem independent_{key} : PacketResidue.independent {image} true",
+                f"  transcript_{key} {args} {stores} {trace}.",
+                "Proof. apply PacketResidue.arbitrary_state.",
+                f"  destruct (proj2 execution_{key}) as [p [dst [pkt [_ [matching _]]]]]. now exists p. Qed.",
+                f"Theorem view_{key} : PacketView.consumer reader erased_run {image}",
+                f"  transcript_{key} {args} {stores} {trace}.",
+                f"Proof. apply (PacketView.consume _ _ _ _ _ _ _ _ execution_{key}); vm_compute; reflexivity. Qed.",
+                f"Theorem confined_{key} : PacketConsumer.protected reader erased_run {image}",
+                f"  transcript_{key} {args} {stores} {trace}.",
+                f"Proof. exact (PacketConsumer.handoff _ _ _ _ _ _ _ view_{key}). Qed.",
+                f"Theorem scratch_{key} : PacketScratch.covers {image} transcript_{key} {args} {stores} {trace}.",
+                f"Proof. apply (PacketScratch.coverage _ _ _ _ _ _ _ execution_{key}); vm_compute; reflexivity. Qed.",
+                f"Theorem interrupted_{key} : PacketInterruption.joined erased_run {image}",
+                f"  transcript_{key} {args} {stores} {trace}.",
+                "Proof. exact (PacketInterruption.interrupt _ _ _ _ _ _ _ _ binding_erasure_canonical",
+                f"  CallerPacket.supplied_{key} ReviewedPacket.reviewed_{key} CallerPacket.switch_{key}",
+                f"  scratch_{key}). Qed.",
+            ))
+            refs.extend((f"ExecutedPacket.view_{key}", f"ExecutedPacket.confined_{key}", f"ExecutedPacket.scratch_{key}",
+                         f"ExecutedPacket.interrupted_{key}"))
+        refs.extend((f"ExecutedPacket.execution_{key}", f"ExecutedPacket.independent_{key}"))
+    return ("\n".join(lines) + "\n").encode(), refs
+
+
+def units(
+    root: Path, directory: Path, records: dict[str, list[str]],
+) -> tuple[list[tuple[str, bytes]], list[str]]:
+    generated, refs = render(records)
+    sources = [(name, (root / "tools/rocq" / name).read_bytes())
+               for name in ("packet_steps.v", "packet_execution.v", "packet_residue.v", "packet_view.v",
+                            "packet_scratch.v", "packet_interruption.v", "packet_consumer.v")]
+    sources.append((GENERATED, generated))
+    for name, data in sources:
+        source = data.decode()
+        solver_ledger.check_kernel_profile(source)
+        if solver_ledger.ledger(source):
+            raise ValueError(f"unexpected assumptions in packet execution proof {name}")
+    (directory / GENERATED).write_bytes(generated)
+    return sources, refs

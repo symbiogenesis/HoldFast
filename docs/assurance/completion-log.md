@@ -275,6 +275,13 @@ carry no completed hours.
 | Q25mz | X | 24 | 14–34 | n/a | n/a |
 | Q25na | X | 64 | 32–96 | n/a | n/a |
 | Q25nb | X | 2 | 1–3 | n/a | n/a |
+| Q25nd | X | 52 | 30–74 | n/a | n/a |
+| Q25ne | X | 72 | 40–104 | n/a | n/a |
+| Q25nf | X | 64 | 36–92 | n/a | n/a |
+| Q25ng | X | 88 | 48–128 | n/a | n/a |
+| Q25nh | X | 40 | 22–58 | n/a | n/a |
+| Q25ni | X | 24 | 14–34 | n/a | n/a |
+| Q25nj | X | 32 | 18–46 | n/a | n/a |
 
 <a id="q19-qualify-existing-proof-tooling-and-one-reusable-component"></a>
 
@@ -9475,9 +9482,120 @@ recovers reads and the final memory from the ordered writes. The
 matches 118 packet accesses and 153,658 service accesses across 1,206
 service calls. The service run relies on extraction and the host driver.
 The [frame checks](../extensions/unified-source-contract.md#stage-0-frame-bounds)
-cover 25 raw exports and 23 projected functions. Rocq proves that
-evaluation stays within the declared slot budgets. [Q25dd](../../PLAN.md#q25dd)
+cover all 25 raw exports and their projected functions. Rocq proves that
+evaluation stays within the declared slot budgets for every header loop
+limit. The [standalone helper checks](../../tools/rocq/native_stage0_packet_helpers.v)
+cover success and a short buffer for both the eight writes and header
+initialization. They check ordered writes, the returned value, the caller
+slot and the loan flag. [Q25dd](../../PLAN.md#q25dd)
 retains the general projection and machine interpretation obligations.
+
+<a id="q25nd-check-graded-conversion-unused-slot-substitution-and-binder-laws"></a>
+
+## Q25nd · Check graded conversion, unused-slot substitution and binder laws
+
+The [locked proof packages](../tooling/elaboration-prototype.md#structural-induction)
+add 24 graded-core statements to the [previous 21](#q25mn-replay-inventory-proofs-for-streaming-and-graded-indices).
+Six concern type conversion, four concern type demand and unused slots,
+ten concern insertion and substitution accounting, and four concern term
+renaming. The [comparison](../../tools/tests/fixtures/term_renaming.v#cancel)
+also checks a new cancellation law across all fourteen constructors,
+counted separately from the inventory. The [tests](../../tools/tests/test_holdfast_structural_induction.py)
+reject an omitted lift that preserves cancellation but captures variables.
+The prover reconstructs contradictory natural observations by congruence
+and can discharge the leading premises of a universal justification.
+[Q25db](../../PLAN.md#q25db) retains the handwritten adapters and remaining
+inventory as qualification work.
+
+<a id="q25ne-prove-indirect-stack-access-and-spill-integrity-on-every-linked-packet-path"></a>
+
+## Q25ne · Prove indirect stack access and spill integrity on every linked packet path
+
+The [stack analysis](../../tools/rocq/packet_frame_paths.v#all_paths)
+checks closure of 1,249 inferred states per image under the projected
+branch and loop choices. It derives bounds for nontrapping indirect
+accesses and availability of tagged saves before reload. The
+[entry proof](../../tools/rocq/packet_frame_entry.v#from_caller) supplies
+the initial grants on the nine calls. The [record check](../../tools/rocq/packet_frame_paths.v#linked_transfers)
+matches all 501 indirect transfers across ten images. The
+[controls](../../tools/tests/test_holdfast_packet_flow.py) include changed
+instructions, incomplete discovery and substitutions at equal stack depth.
+[Q25aq](../../PLAN.md#q25aq) retains machine correspondence, trap behavior
+and installed authority.
+
+<a id="q25nf-derive-packet-callback-isolation-and-register-restoration-from-reachable-authority"></a>
+
+## Q25nf · Derive packet callback isolation and register restoration from reachable authority
+
+The [root check](../../tools/rocq/packet_context_roots.v#decision) follows
+tagged cells reachable from active and suspended register banks. It treats
+coverage of the first byte as sufficient to follow a tag. Under this
+conservative check, [callbacks](../../tools/rocq/packet_switcher.v#indistinguishable)
+cannot distinguish two private histories through their own bytes or grants
+given the same public state. [Nested calls](../../tools/rocq/packet_switcher.v#nested)
+require reachable grants. The [save policy](../../tools/rocq/packet_caller_switch.v#suspend)
+checks six guard capabilities and reserved slots on each image.
+[Q25ap](../../PLAN.md#q25ap) retains the complete installed inventory
+and switcher implementation.
+
+<a id="q25ng-derive-linked-packet-execution-and-returned-memory-from-instruction-words"></a>
+
+## Q25ng · Derive linked packet execution and returned memory from instruction words
+
+The [instruction evaluator](../../tools/rocq/packet_steps.v#sound)
+computes startup, the guard, calls, returns and the host store from linked
+words and the initial roots. [ExecutedPacket.v](../../tools/toolchain/packet_execution.py#render)
+compares the resulting PCs, words, register effects, tags and memory events
+with all ten normalized Sail histories. The [return proof](../../tools/rocq/packet_execution.v#to_memory)
+establishes the caller postcondition on the actual modeled return memory.
+The [refusal](../../tools/rocq/packet_execution.v#no_metadata) performs
+no guard or body memory access. [Controls](../../tools/tests/test_holdfast_packet_execution.py#_kernel)
+alter transient writes, root tags, links, alignment, bounds and permissions.
+[Q25ao](../../PLAN.md#q25ao) retains general compiler and Sail refinement.
+
+<a id="q25nh-prove-packet-progress-and-independence-from-prior-register-and-stack-contents"></a>
+
+## Q25nh · Prove packet progress and independence from prior register and stack contents
+
+The [continuation proof](../../tools/rocq/packet_residue.v#progress)
+extends each proper prefix to the same final state for a given start
+and rules out arbitrarily long executions. On all ten images,
+[arbitrary initial contents](../../tools/rocq/packet_residue.v#arbitrary_state)
+outside the two reset registers preserve the retired effects and defined
+object bytes. The [stale byte control](../../tools/tests/test_holdfast_packet_execution.py#_kernel)
+makes a load depend on prior stack contents. Extra tags can change the
+authority inventory. [Q25ao](../../PLAN.md#q25ao) retains progress under
+the admitted machine semantics.
+
+<a id="q25ni-check-payload-access-through-a-read-only-capability-consumer"></a>
+
+## Q25ni · Check payload access through a read-only capability consumer
+
+The [reader](../../tools/toolchain/packet_execution.py#reader) runs
+separately on the nine modeled returns. The [consumer](../../tools/rocq/packet_view.v#consume)
+receives only the narrowed payload capability on nonempty success.
+It reads every copied byte, rejects a one-past load and cannot store
+through the capability. Empty and failed calls supply no capability.
+For arbitrary consumer words the [handoff proof](../../tools/rocq/packet_consumer.v#handoff)
+restricts every data load to that extent and preserves memory and tags.
+The [controls](../../tools/tests/test_holdfast_packet_execution.py#_reader)
+alter the permission mask, length, cursor and status fields.
+[Q25an](../../PLAN.md#q25an) retains the deployed consumer and loan laws.
+
+<a id="q25nj-relate-the-complete-packet-stack-history-to-interrupted-caller-observations"></a>
+
+## Q25nj · Relate the complete packet stack history to interrupted caller observations
+
+The [transfer proof](../../tools/rocq/packet_scratch.v#all_transfers)
+relates the evaluator's little-endian accesses to its memory. On each
+entered image the [scratch proof](../../tools/rocq/packet_scratch.v#coverage)
+checks that every read follows from the initial objects or earlier writes
+and every scratch access avoids the reserved saves. The
+[interleaving proof](../../tools/rocq/packet_interruption.v#interrupt)
+preserves the result and loans in combined memory, admits exactly the
+isolated context's byte observations and recovers all six saved guard
+capabilities at each prefix. Initial bytes outside the objects may vary.
+[Q25ap](../../PLAN.md#q25ap) retains interruption of live machine execution.
 
 ## Playground argument controls and counterexample replay
 
