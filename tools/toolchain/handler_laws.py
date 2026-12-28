@@ -544,6 +544,9 @@ class HandlerAsyncChecker:
                 if rt is None:
                     errors.append(f"{ev.cont_id}: unknown continuation for end_arg_loans")
                     continue
+                if rt.consumed or not rt.arg_loans_active:
+                    errors.append(f"{ev.cont_id}: no live argument loan to end")
+                    continue
                 rt.arg_loans_active = False
             elif ev.kind == "resume":
                 rt = conts.get(ev.cont_id)
@@ -608,9 +611,13 @@ class HandlerAsyncChecker:
             else:
                 # ev.kind == "dup"
                 rt = conts.get(ev.cont_id)
-                all_res = list(ev.resources)
-                if rt is not None:
-                    all_res.extend(rt.resources)
+                if rt is None or rt.consumed:
+                    errors.append(f"{ev.cont_id}: Dup requires a live continuation")
+                    continue
+                if rt.arg_loans_active:
+                    errors.append(f"{ev.cont_id}: Dup requires ending argument loans first")
+                    continue
+                all_res = [*ev.resources, *rt.resources]
                 non_dup = [res for res in all_res if res.kind != "shared_cap"]
                 if non_dup:
                     kinds = [f"{r.kind}({r.res_id})" for r in non_dup]
@@ -831,6 +838,36 @@ class HandlerAsyncChecker:
             )
         return computed
 
+    def _control_trace(self, events: tuple[ContEventSpec, ...]) -> str:
+        def ids(values: tuple[int, ...]) -> str:
+            return "[" + "; ".join(map(str, values)) + "]"
+
+        names: dict[str, int] = {}
+        trace: list[str] = []
+        for event in events:
+            identifier = names.setdefault(event.cont_id, len(names))
+            resources = "[" + "; ".join(self._render_resource(r) for r in event.resources) + "]"
+            if event.kind == "capture":
+                frame = f"(HandlerAsyncLaws.mkHandle {event.inv_slot} {event.inv_incarnation})"
+                step = f"ActCapture {resources} {frame} {str(event.arg_loans_active).lower()}"
+            elif event.kind == "end_arg_loans":
+                step = "ActRelease"
+            elif event.kind == "resume":
+                step = f"ActResume {resources}"
+            elif event.kind == "dup":
+                step = f"ActDup {resources}"
+            else:
+                step = (f"ActDispose {ids(event.erased_packet_ids)} {ids(event.eliminated_verdict_ids)} "
+                        f"{ids(event.closed_loan_ids)}")
+            trace.append(f"({identifier}, HandlerAsyncLaws.{step})")
+        return (
+            "Definition controls : list (nat * HandlerAsyncLaws.ControlAction) :=\n"
+            f"  [{'; '.join(trace)}].\n"
+            "Theorem spec_control_trace : exists final,\n"
+            "  HandlerAsyncLaws.replay_controls (fun _ => None) controls = Some final.\n"
+            "Proof. eexists. reflexivity. Qed.\n"
+        )
+
     def _emit_gallina(
         self,
         spec: HandlerAsyncSpec,
@@ -857,7 +894,7 @@ class HandlerAsyncChecker:
         )
         captures = {ev.cont_id: ev for ev in spec.cont_events if ev.kind == "capture"}
         actions = (ev for ev in spec.cont_events if ev.kind in ("resume", "dispose"))
-        extra_theorems: list[str] = []
+        extra_theorems = [self._control_trace(spec.cont_events)]
         for index, action in enumerate(actions):
             capture = captures[action.cont_id]
             suffix = f"_{index}" if index else ""

@@ -113,6 +113,13 @@ Interpret(handle_shallow E[perform op(a)] with H)
 
 Result types/resources may change across branches only if they entail a common predicate or return a represented indexed sum (disposed vs resumed-loan packets cannot join as writable owners). Disposal follows its own bounded graph under the same judgment. Specialization/loop derivations bound nesting, forwarding, and resumptions (recursive forwarding needs a decreasing bound); capture either binds complete capacity or returns uncaptured resources via `CapacityExhausted(pool)` (without that branch, capacity must be proved; partial moves forbidden).
 
+The [continuation replay](../../tools/rocq/handler_async_laws.v#replay_controls)
+processes interleaved actions in order. A duplication check requires a live
+capture and closed argument loans. The [lifetime law](../../tools/rocq/handler_async_laws.v#ha_consumption_persists)
+keeps a consumed identity retired across all later accepted actions.
+The [trace controls](../../tools/tests/test_holdfast_handler_laws.py) include
+duplication before capture, during a loan and after resumption or disposal.
+
 ## Frames, child ownership and reaction execution
 
 Live frames occupy preassigned immovable slots holding finite PC state, incarnation, represented environment, handler links, child membership, cancellation latch, bounded mask state, and indexed result slot. Validity restricts reads to initialized variant fields; erasure removes proof obligations while preserving executable bases, extents, tags, and identities. Checked incarnation exhaustion detects stale handles without kernel epochs.

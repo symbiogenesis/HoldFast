@@ -153,9 +153,12 @@ Qed.
 Theorem no_exclusive_capture g :
   dup_admissible g = true -> exclusive_ids (captured g) = [].
 Proof.
-  induction g; cbn; [apply shared_only|..];
-    intro H; apply andb_true_iff in H as [A B];
-    rewrite exclusive_ids_app, (shared_only _ A); cbn; auto.
+  induction g; cbn; [apply shared_only|..]; intro H;
+    apply andb_true_iff in H as [A B].
+  - rewrite exclusive_ids_app, (shared_only _ A). cbn. auto.
+  - rewrite exclusive_ids_app, (shared_only _ A). cbn. auto.
+  - apply andb_true_iff in A as [Outer Inner].
+    rewrite exclusive_ids_app, (shared_only _ Outer). cbn. auto.
 Qed.
 
 Definition opened (events : list Event) :=
