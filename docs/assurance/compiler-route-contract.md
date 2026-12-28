@@ -229,6 +229,26 @@ under the same name or a valid proof for another image must fail. The
 exercise this check on symbolic inputs and individual development traces.
 Their independent instruction replay covers only executed words.
 
+The [publication proof](../../tools/rocq/packet_publication.v#isolation)
+allows other code to read and write memory between any two validator byte
+events. Its accesses must stay outside all four argument objects, including
+padding. Under this condition the context reads the same bytes as it would
+alone. At return, every byte inside those objects agrees with atomic result
+publication. The [caller guarantees](../../tools/rocq/packet_history_claim.v#postcondition)
+hold in the combined memory, including the context's own writes. Across
+two calls that start with the same outside bytes, the context admits the
+same byte observations before return even if the validators take different
+paths. This comparison excludes timing, registers, stack traffic and the
+reply itself.
+
+For the [bounds argument](../../tools/rocq/packet_publication.v#root_separation),
+each context root must be disjoint from the four objects. Cursor moves and
+narrowing stay within those bounds. Deployment must show that these roots
+cover every context access throughout the call, including any callbacks or
+re-entry. An [intervening read](../../tools/rocq/packet_publication.v#exposed)
+through a retained result alias can observe a writable descriptor before
+the final permission clear while leaving the returned bytes unchanged.
+
 For the packet, trace results, view authority and pre-metadata descriptor checks to proofs. Include foreign adapters in the evidence and cost ledger.
 Substituting host execution must reveal missing target evidence.
 

@@ -95,13 +95,19 @@ def _all_exits() -> None:
     ensure([v for a, v in traces["overlap"].caller if a == FRAME + 68] == [86, 86], "overlap stores merged")
     ensure([v for a, v in traces["full"].return_stores if a == FRAME + 64] == [0, 86], "scrub store lost")
     generated, refs = packet_history.render(traces)
-    ensure(len(refs) == 11 and all(f"Theorem {ref} :".encode() in generated for ref in refs), "audit inventory")
+    ensure(len(refs) == 21 and all(f"Theorem {ref} :".encode() in generated for ref in refs), "audit inventory")
+    ensure("result_alias_exposed" in refs, "missing transient permission control")
     review, expected = packet_history._review(traces)
-    ensure(len(expected) == 11 and expected[0] == "PacketHistoryReview.reviewed_history", "review inventory")
+    ensure(len(expected) == 21 and expected[:2] == [
+        "PacketHistoryReview.reviewed_history", "PacketPublicationReview.reviewed_isolation",
+    ], "review inventory")
     for case in packet_protected.ALL_CASES:
         name = case.replace("-", "_")
         ensure(f"ReviewedPacket.reviewed_{name}" in expected and
                f":= ObservedPacket.observed_{name}.".encode() in review, f"missing reviewed binding for {name}")
+        if case != "truncated":
+            ensure(f"ReviewedPacket.reviewed_isolation_{name}" in expected and
+                   f":= ObservedPacket.isolated_{name}.".encode() in review, f"missing isolation for {name}")
     ensure(b"args_full" not in review and b"input_full" not in review and b"events_full" not in review,
            "expected subject must be reconstructed independently of the proof's local definitions")
     ensure(packet_history._stores([(1, None), (1, 9)]) == "[(1, Some 9);\n   (1, None)]", "store chronology")
@@ -173,14 +179,14 @@ def _kernel() -> None:
         traces = _traces()
         proof = packet_history.replay(TOOLS.parent, Path(work), traces)
         ensure(proof["rocq_verified"] is True and proof["axioms"] == [], "history proof introduced assumptions")
-        ensure(isinstance(proof["theorems"], list) and len(proof["theorems"]) == 26, "incomplete theorem audit")
+        ensure(isinstance(proof["theorems"], list) and len(proof["theorems"]) == 53, "incomplete theorem audit")
         ensure((Path(work) / "ReviewedPacket.v").read_bytes() == packet_history._review(traces)[0],
                "missing or changed retained statement check")
 
 
 def _statement_refusals() -> None:
     traces = _traces()
-    generated, _ = packet_history.render(traces)
+    generated, exports = packet_history.render(traces)
     review, _ = packet_history._review(traces)
     units = packet_history._proof_units(TOOLS.parent, generated, review)
     sources = dict(units)
@@ -205,14 +211,27 @@ def _statement_refusals() -> None:
         refuse("packet_history_review.v", "observed_sound")
         compile_producer("packet_history.v", history)
         compile_producer("packet_history_review.v", sources["packet_history_review.v"])
-        missing = generated.replace(b"Theorem observed_full :", b"Theorem original_full :")
-        for replacement in (b"", b"Definition observed_full : True := I.\n",
-                            b"Definition observed_full := observed_empty.\n"):
-            compile_producer("ObservedPacket.v", missing + replacement)
-            refuse("ReviewedPacket.v", "observed_full")
-        fixed = generated.replace(b"Theorem observed_truncated :", b"Theorem original_truncated :")
-        compile_producer("ObservedPacket.v", fixed + b"Definition observed_truncated := original_truncated 0.\n")
-        refuse("ReviewedPacket.v", "observed_truncated")
+        compile_producer("packet_publication.v", sources["packet_publication.v"])
+        compile_producer("packet_publication_review.v", sources["packet_publication_review.v"])
+        # Replay the histories once. Each control then changes a single exported proof.
+        compile_producer("HistoryProofs.v", generated)
+
+        def publish(symbol: str = "", replacement: str = "") -> None:
+            declarations = ["From Stdlib Require Import NArith.NArith.", "Require HistoryProofs."]
+            declarations.extend(f"Definition {name} := HistoryProofs.{name}." for name in exports if name != symbol)
+            compile_producer("ObservedPacket.v", ("\n".join([*declarations, replacement, ""])).encode())
+
+        publish()
+        compile_producer("ReviewedPacket.v", review)
+        for symbol, replacement in (
+            ("observed_full", ""),
+            ("observed_full", "Definition observed_full : True := I."),
+            ("observed_full", "Definition observed_full := observed_empty."),
+            ("observed_truncated", "Definition observed_truncated := HistoryProofs.observed_truncated 0%N."),
+            ("isolated_full", "Definition isolated_full := isolated_empty."),
+        ):
+            publish(symbol, replacement)
+            refuse("ReviewedPacket.v", symbol)
 
 
 def cases() -> list[Case]:
