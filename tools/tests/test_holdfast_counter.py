@@ -1,0 +1,87 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Regression controls for the [atomic counter](../rocq/counter_word.v#exact_add)."""
+
+from __future__ import annotations
+
+import shutil
+from typing import cast
+
+from tests.harness import Case, ensure
+from toolchain import counter_probe
+from toolchain.mutation_laws import MutationCellChecker, MutationScenario, MutationStep
+
+
+def _exact_lowering() -> None:
+    checker = MutationCellChecker()
+    for args, expected in (
+        ({"instruction": "AMOADD.d"}, True),
+        ({"instruction": "AMOADD.d", "aq": False, "rl": False}, True),
+        ({}, False),
+        ({"instruction": "AMOADD.w"}, False),
+        ({"instruction": "AMOADD.d", "aq": True}, False),
+        ({"instruction": "AMOADD.d", "rl": True}, False),
+        ({"instruction": "AMOADD.d", "aq": "false"}, False),
+    ):
+        scenario = MutationScenario("Lowering", (MutationStep("lower_atomic", args),))
+        result = checker.verify(scenario)
+        ensure(result.accepted == expected, f"wrong doubleword lowering verdict for {args}")
+        if not expected:
+            ensure(result.diagnostics[0].code == "atomic-unsupported-lowering", "wrong counter refusal")
+
+
+def _reservation_history() -> None:
+    checker = MutationCellChecker()
+    initial = MutationStep("init_count_cell")
+    retire = MutationStep("retire_generation")
+    issue = MutationStep("issue_allowance", {"req": 1, "amount": 5})
+    cancel = MutationStep("cancel_precommit", {"req": 1, "expect_cancelled": True})
+    occupied = tuple(
+        step for request in range(2, 10)
+        for step in (MutationStep("issue_allowance", {"req": request}), MutationStep("cancel_precommit", {"req": request}))
+    )
+    for steps, failure in (
+        ((initial, issue, cancel, issue), "count-duplicate-request"),
+        ((initial, issue, cancel, cancel), "count-request-not-live"),
+        ((initial, issue, cancel, initial), "count-duplicate-cell"),
+        ((initial, issue, cancel, retire, issue), None),
+        ((initial, *occupied, issue), "count-request-capacity"),
+        ((initial, *occupied, retire, issue), None),
+        ((MutationStep("init_count_cell", {"generation": 0xFFFFFFFF}), retire), "count-generation-exhausted"),
+        ((MutationStep("init_count_cell", {"committed": 2**64}),), "count-invalid-representation"),
+        ((initial, MutationStep("issue_allowance", {"req": -1})), "count-invalid-request"),
+    ):
+        result = checker.verify(MutationScenario("Retirement", steps))
+        if failure is None:
+            ensure(result.accepted, f"fresh generation could not reuse a slot: {result.diagnostics}")
+        else:
+            ensure(not result.accepted and result.diagnostics[0].code == failure, f"missing refusal {failure}")
+
+
+def _counter_replay() -> None:
+    report = counter_probe.qualify(replay_rocq=True)
+    ensure(report["rocq_verified"] is True, "missing counter audit")
+    refs = cast("list[str]", report["theorems"])
+    ensure({"CounterWord.commit_refines", "CounterWord.access_required"} <= set(refs), "missing memory laws")
+    ensure({"CounterHistory.from_zero", "CounterHistory.joined_reset", "CounterHistory.refused_histories"} <= set(refs),
+           "missing receipt and reset audit")
+    ensure({"PublicationOrder.through_reader", "PublicationOrder.reuse_exact", "PublicationOrder.ordering_matters"} <= set(refs),
+           "missing ordered publication and completion audit")
+    ensure({
+        "CounterPublication.service", "CounterPublication.while_pending",
+        "CounterPublication.combined_client", "CounterPublication.refused_compositions",
+    } <= set(refs), "missing packet charge, delayed collection or refusal audit")
+    if shutil.which("clang") is not None:
+        probe = cast("dict[str, object]", report["rv64_object"])
+        ensure("counter_object.object_words" in refs, "missing object binding")
+        ensure(probe["word"] == int.from_bytes(bytes.fromhex("2f35b500"), "little"), "wrong commit opcode")
+        ensure(probe["controls"] == {
+            "acquire": 0x04B5352F, "release": 0x02B5352F, "swap": 0x08B5352F, "word_width": 0x00B5252F,
+        }, "missing compiled counter controls")
+
+
+def cases() -> list[Case]:
+    return [
+        Case("counter only accepts the exact doubleword operation", _exact_lowering),
+        Case("counter cancellation releases budget while retaining the request slot", _reservation_history),
+        Case("counter representation, frame and RV64 object replay", _counter_replay, lane="toolchain"),
+    ]

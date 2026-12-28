@@ -379,6 +379,7 @@ class _CountCellState:
     committed: int
     allowances: dict[int, int] = field(default_factory=dict)
     committed_reqs: set[int] = field(default_factory=set)
+    cancelled_reqs: set[int] = field(default_factory=set)
     retired_gens: set[int] = field(default_factory=set)
     initial_generation: int = 0
     commit_order: list[tuple[int, int, int]] = field(default_factory=list)
@@ -1438,11 +1439,19 @@ class MutationCellChecker:
             elif op == "init_count_cell":
                 cname = str(args.get("cell", "cc0"))
                 gen = _as_int(args.get("generation"), 1)
+                cid = _as_int(args.get("cell_id"), len(count_cells) + 1)
+                amount = _as_int(args.get("committed"), 0)
+                if cname in count_cells or any(c.cell_id == cid for c in count_cells.values()):
+                    fail("count-duplicate-cell", "a live counter cannot be reinitialized", "MUT-ATOMIC")
+                    continue
+                if not (0 <= gen < 1 << 32 and 0 <= cid < 1 << 32 and 0 <= amount <= U64_MAX):
+                    fail("count-invalid-representation", "expected u32 identity and generation with u64 total", "MUT-ATOMIC")
+                    continue
                 count_cells[cname] = _CountCellState(
                     name=cname,
-                    cell_id=_as_int(args.get("cell_id"), len(count_cells) + 1),
+                    cell_id=cid,
                     generation=gen,
-                    committed=_as_int(args.get("committed"), 0),
+                    committed=amount,
                     initial_generation=gen,
                 )
 
@@ -1471,8 +1480,14 @@ class MutationCellChecker:
                 if amount < 0:
                     fail("count-negative-allowance", "allowance must be nonnegative", "MUT-ATOMIC")
                     continue
-                if req in cc.allowances or req in cc.committed_reqs:
+                if not 0 <= req < 1 << 32:
+                    fail("count-invalid-request", "expected u32 request identity", "MUT-ATOMIC")
+                    continue
+                if req in cc.allowances or req in cc.committed_reqs or req in cc.cancelled_reqs:
                     fail("count-duplicate-request", f"duplicate request id {req}", "MUT-ATOMIC")
+                    continue
+                if len(cc.allowances) + len(cc.committed_reqs) + len(cc.cancelled_reqs) >= 8:
+                    fail("count-request-capacity", "all eight request slots are reserved", "MUT-ATOMIC")
                     continue
                 outstanding = sum(cc.allowances.values())
                 if cc.committed + outstanding + amount > U64_MAX:
@@ -1540,7 +1555,11 @@ class MutationCellChecker:
                             "MUT-EXIT / R-12-097 postcommit too_late",
                         )
                     continue
-                cc.allowances.pop(req, None)
+                if req in cc.allowances:
+                    del cc.allowances[req]
+                    cc.cancelled_reqs.add(req)
+                elif _as_bool(args.get("expect_cancelled"), False):
+                    fail("count-request-not-live", "no pending allowance to cancel", "MUT-EXIT")
 
             elif op == "retire_generation":
                 cname = str(args.get("cell", "cc0"))
@@ -1555,17 +1574,21 @@ class MutationCellChecker:
                         "MUT-PUBLISH generation quiescence",
                     )
                     continue
+                if cc.generation == (1 << 32) - 1:
+                    fail("count-generation-exhausted", "counter generation cannot wrap", "MUT-PUBLISH")
+                    continue
                 cc.retired_gens.add(cc.generation)
                 cc.generation += 1
                 cc.committed = 0
                 cc.committed_reqs.clear()
+                cc.cancelled_reqs.clear()
 
             elif op == "lower_atomic":
-                inst = str(args.get("instruction", "AMOADD.d"))
-                if inst not in ("AMOADD.d", "AMOADD.w"):
+                inst = args.get("instruction")
+                if inst != "AMOADD.d" or args.get("aq", False) is not False or args.get("rl", False) is not False:
                     fail(
                         "atomic-unsupported-lowering",
-                        f"unsupported atomic lowering {inst!r}; target requires exact admitted Zaamo/Zabha op",
+                        f"unsupported counter lowering {inst!r}, requires AMOADD.d with aq and rl clear",
                         "MUT-ATOMIC exact-op lowering",
                     )
 

@@ -406,6 +406,28 @@ Publication orders payload stores and producer loads before the publication-inde
 
 Ztso lacks general store-to-later-load ordering. Reclamation needs terminal acknowledgments and ownership transitions; local store-then-load proves no peer stop. A protocol needing that edge must prove a legal drain fence's semantics/bound or use another protocol. Fences cannot repair overlapping non-atomic authority. Guard release, publication, cancel acceptance, terminal completion and reuse remain distinct.
 
+#### Visibility through FIFO store buffers
+
+The [publication model](../../tools/rocq/publication_order.v#visibility)
+uses separate ranges for packet data and completion. Each peer sees a
+prefix of the sender's FIFO store buffer. The producer enqueues each byte,
+then the new length, then a fresh event. A poll can observe the event
+exactly when all these writes have drained. The consumer loads the length
+after the poll and each byte after the length. Each load may see a
+different prefix. The [reader proof](../../tools/rocq/publication_order.v#through_reader)
+relates the result to the live packet ticket, the logical copy and its
+capacity check. A shorter publication preserves unused backing bytes.
+
+The consumer retires its ticket and posts a completion on the reverse
+channel. The [reuse proof](../../tools/rocq/publication_order.v#reuse_iff)
+requires the completion byte, length and new event to reach the producer
+and every other ticket to retire. The [controls](../../tools/rocq/publication_order.v#ordering_matters)
+exhibit stale bytes when the marker arrives first, either consumer load
+is hoisted, or a marker is reused. The [local audit](#counter-representation-and-operation)
+checks these cases. Event freshness, store order, ordered consumer loads,
+the physical address map and authentic device quiescence still need proofs
+for the actual compiler and fabric.
+
 [R-12-099](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-12-099) changes generation before restart/revocation reuse, invalidating old handles/queued indices. Equal indices/counts prove no freshness: retire all old-generation rights. [R-08-046](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-08-046) also retains quarantine, revocation and sweep where applicable.
 
 ## Concrete scalar service and composed client
@@ -428,6 +450,33 @@ target candidate: one aligned AMOADD.d, aq = false, rl = false
 
 The AMO commits counter arithmetic only (no payload publication, stable current value, or cross-client old-value ordering; `aq`/`rl` bits must be proved; callback grades prove neither AMO execution nor allowance consumption). In [the combined client](full-language-review.md#composed-client-and-inhabited-entry), `commit_add` is a child action excluding packet/frame owners and `AddOnce` from handler capture (witness: `N=4`, `n=2`, backing `[1,2,0,0]`, prefix `[1,2]`, immutable 2-use callback env, free slots, live grants, zero counter, allowance 2; or two children with allowances 3 and 2 yielding 5 with intermediate 3 or 2—requiring checked [resource carrier](full-language-review.md#the-representation-the-composed-duties-are-stated-over) inhabitants and grant/atomicity/publication/schedule proofs).
 
+### Counter representation and operation
+
+In the [byte model](../../tools/rocq/counter_word.v#commit_refines), an
+authorized operation requires an unsealed tagged handle, a suitably aligned
+eight-byte extent, read and write rights and ordinary memory with doubleword
+atomic support. The counter occupies one untagged granule. The load checks
+initialization and byte bounds. The model computes the modular add, writes
+little-endian bytes and returns the old value. For any checked allowance
+commit, Rocq derives the absence of wrap from the outstanding sum, proves
+the new representation, preserves every disjoint byte and tag, and rejects
+immediate replay.
+
+Run `python tools/run.py holdfast-parser check-extension-clients` to replay
+the [counter audit](../../tools/toolchain/counter_probe.py#qualify). When
+Clang is installed the probe compiles a freestanding relaxed fetch-add for
+RV64IA at `-O2`. It requires the whole function to consist of
+`amoadd.d a0,a1,(a0)` and a return, with no code relocations. The kernel
+checks the extracted instruction against the model and refuses four separately
+compiled neighbors changing width, ordering or operation. Without Clang,
+`rv64_object` is null and supplies no object evidence.
+
+This development object uses the scalar LP64 ABI. The proof assumes the
+machine executes the modeled memory update indivisibly. The purecap ABI,
+installed authority and address map, absence of overlapping non-atomic
+access, register effects, and correspondence to the pinned Sail step remain
+outside this check.
+
 ### Cancellation, completion and reset
 
 Under [R-12-097](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-12-097), final checkpoint, AMO, and private committed-receipt store form one bounded no-suspend/no-capture/no-reentry/no-source-failure region with sticky cancellation (arrivals between checkpoint and AMO decide postcommit).
@@ -444,6 +493,43 @@ Under [R-12-097](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.m
 | Generation restart or environmental fault | Fail-stop, revocation, and quiescence (no assumed source cleanup, normal completion, cross-generation counter preservation, or replay). |
 
 DMA quiescence is `n/a` here (task/reader quiescence and pool release still apply; DMA extensions keep packet loans until HAL completion/quiescence—`too_late`, dropped handles, or seen increments prove none). Completion uses private records or immutable SPSC publication; reset requires joining all terminals and retiring old-generation rights; live loads require single-copy width/alignment atomicity laws (not multi-field snapshots). [Task outcome policy](handlers-async.md#task-completion-and-scope-failure) leaves `Err(BorrowConflict)` / `Err(CapacityExhausted(...))` as ordinary completed values rather than implicit `Failed` outcomes.
+
+The [counter history checker](../../tools/rocq/counter_history.v#from_zero)
+accepts finite interleavings of issues, commits, cancellations, scalar
+observations and joins. It takes an order of indivisible actions as input.
+For each prefix starting at zero, every returned old value and sample must
+equal the sum of earlier commits. The final bytes represent that sum.
+Live allowances fit in the remaining budget. A cancellation frees the
+budget while keeping its request identity reserved in the eight-slot
+ledger. Commit and cancellation are mutually exclusive for each key.
+The [reset proof](../../tools/rocq/counter_history.v#joined_reset) requires
+all issued requests to reach terminal states and all completions to be
+collected. Reset clears the counter, preserves disjoint memory and refuses
+generation wrap. A stale handle [remains invalid](../../tools/rocq/counter_history.v#no_revival)
+across later generations. The model assumes an exclusive reset and a
+protected ledger. A join represents actual collection by the owner.
+
+### Counting a published packet
+
+The [composed replay](../../tools/rocq/counter_publication.v#service)
+uses the same even number for the packet's reader ticket and the counter
+request. It charges the length recovered by the consumer and checks the
+returned old value. The packet remains on loan until the owner collects
+the reply. Other requests can commit and other readers or device holders
+can arrive and depart. At [every prefix](../../tools/rocq/counter_publication.v#while_pending)
+of a successful collection, the original charge cannot repeat and the
+counter cannot reset. Collection joins the request and returns the writer.
+The new total includes exactly the original charge and the intervening
+commits.
+
+The [two-worker example](../../tools/rocq/counter_publication.v#combined_client)
+charges two bytes in a four-byte allocation, adds three from a second
+worker, retires a device ticket and checks that both completions permit
+reset. Twelve [controls](../../tools/rocq/counter_publication.v#refused_compositions)
+change visibility, lengths, observations, a cancellation, grants or joins.
+The model assumes protected pending records and linear access to the
+ledger. It excludes device and task scheduling, compiler transport and
+the timing of real completion.
 
 ## Exit closure and bounded progress
 
