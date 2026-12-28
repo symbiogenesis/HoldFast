@@ -376,7 +376,9 @@ Fixpoint dup_admissible (g : CaptureGraph) : bool :=
   | CGLeaf res => delta_dup_admissible res
   | CGClosure env inner => delta_dup_admissible env && dup_admissible inner
   | CGHandler env body => delta_dup_admissible env && dup_admissible body
-  | CGCont k nested => delta_dup_admissible (k_delta k) && dup_admissible nested
+  | CGCont k nested =>
+      delta_dup_admissible (k_delta k) && dup_admissible nested &&
+      negb (k_consumed k || k_arg_loans_active k)
   end.
 
 Fixpoint delta_has_unique_token (tok : nat) (d : list ResItem) : bool :=
@@ -424,6 +426,86 @@ Proof.
   - apply orb_prop in Hhas. destruct Hhas as [Hk | Hnested].
     + rewrite (delta_has_unique_token_rejects_dup tok (k_delta k) Hk). reflexivity.
     + rewrite (IH Hnested), andb_false_r. reflexivity.
+Qed.
+
+(* [Resumption and disposal](../../docs/extensions/handlers-async.md#handler-lookup-capture-and-return)
+   are checked in their original interleaving. Dup tests the template
+   before a clone can be allocated. *)
+Inductive ControlAction :=
+| ActCapture (env : list ResItem) (inv : Handle) (borrowed : bool)
+| ActRelease
+| ActResume (reply : list ResItem)
+| ActDispose (erased examined closed : list nat)
+| ActDup (nested : list ResItem).
+
+Definition discharged erased examined closed r :=
+  match r with
+  | RKOwnedPacket id true => existsb (Nat.eqb id) erased
+  | RKMandatoryVerdict id => existsb (Nat.eqb id) examined
+  | RKPinnedLoan id => existsb (Nat.eqb id) closed
+  | _ => true
+  end.
+
+Definition control_step (previous : option ContState) a : option ContState :=
+  match previous, a with
+  | None, ActCapture env inv borrowed => Some (capture_cont env inv borrowed)
+  | Some k, ActRelease =>
+      if negb (k_consumed k) && k_arg_loans_active k then Some (end_arg_loans k) else None
+  | Some k, ActResume reply => option_map fst (resume_cont k reply)
+  | Some k, ActDispose erased examined closed =>
+      if forallb (discharged erased examined closed) (k_delta k)
+      then option_map fst (dispose_cont k) else None
+  | Some k, ActDup nested =>
+      if dup_admissible (CGCont k (CGLeaf nested)) then Some k else None
+  | _, _ => None
+  end.
+
+Definition Registry := nat -> option ContState.
+
+Fixpoint replay_controls (registry : Registry) (events : list (nat * ControlAction)) :=
+  match events with
+  | [] => Some registry
+  | (id, a) :: tail =>
+      match control_step (registry id) a with
+      | None => None
+      | Some k => replay_controls (fun i => if i =? id then Some k else registry i) tail
+      end
+  end.
+
+Theorem ha_no_dup_outside_lifetime k nested :
+  k_consumed k = true \/ k_arg_loans_active k = true ->
+  control_step (Some k) (ActDup nested) = None.
+Proof.
+  intros E. cbn [control_step dup_admissible].
+  assert (H : k_consumed k || k_arg_loans_active k = true).
+  { now apply orb_true_iff. }
+  rewrite H, andb_false_r. reflexivity.
+Qed.
+
+Lemma consumed_blocks_actions k a :
+  k_consumed k = true -> control_step (Some k) a = None.
+Proof.
+  intro C. destruct a; cbn [control_step].
+  - reflexivity.
+  - now rewrite C.
+  - unfold resume_cont. now rewrite C.
+  - unfold dispose_cont. rewrite C. now destruct (forallb _ _).
+  - apply ha_no_dup_outside_lifetime. now left.
+Qed.
+
+Theorem ha_consumption_persists events registry final id k :
+  registry id = Some k -> k_consumed k = true ->
+  replay_controls registry events = Some final ->
+  final id = Some k.
+Proof.
+  revert registry. induction events as [|[name a] tail IH]; intros registry At C E.
+  - inversion E. subst final. exact At.
+  - cbn [replay_controls] in E.
+    destruct (control_step (registry name) a) as [new|] eqn:Step; [|discriminate].
+    eapply IH; [|exact C|exact E]. cbn beta.
+    destruct (id =? name) eqn:Same; [|exact At].
+    apply Nat.eqb_eq in Same. subst name.
+    rewrite At, (consumed_blocks_actions _ _ C) in Step. discriminate.
 Qed.
 
 (* ================================================================= *)

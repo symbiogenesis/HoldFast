@@ -34,6 +34,8 @@ _HANDLER_ASYNC_PROOFS = (
     "ha_oneshot_consumes_once",
     "ha_zero_shot_dispose_clears_duties",
     "ha_dup_rejects_unique_token",
+    "ha_no_dup_outside_lifetime",
+    "ha_consumption_persists",
     "ha_incarnation_exhaustion_preserves_inputs",
     "ha_stale_incarnation_cannot_observe",
     "ha_commit_cancel_arbitration",
@@ -95,7 +97,7 @@ def _emitted_handler_async_rocq_replay() -> None:
         audit_imports=unit_names,
         theorem_refs=[f"{stem}.{module}.{name}"
                       for stem, (module, names) in zip(unit_names, audit_targets, strict=True)
-                      for name in names],
+                      for name in (*names, "spec_control_trace")],
         module_name="HandlerAsyncSpec",
         audit_filename="AuditSpecs.v",
         prefix="holdfast-handler-emit-",
@@ -398,8 +400,11 @@ def _adversarial_negative_neighbors() -> None:
 
 def _interleaved_continuations() -> HandlerAsyncSpec:
     return HandlerAsyncSpec("Interleaved", cont_events=(
+        ContEventSpec("capture", "shared", (ResourceSpec("shared_cap", 10),), arg_loans_active=True),
         ContEventSpec("capture", "a", (ResourceSpec("unique_token", 1),), inv_slot=4),
+        ContEventSpec("end_arg_loans", "shared"),
         ContEventSpec("capture", "b", (ResourceSpec("unique_token", 2),), inv_slot=5, arg_loans_active=True),
+        ContEventSpec("dup", "shared"),
         ContEventSpec("end_arg_loans", "b"),
         ContEventSpec("resume", "b", (ResourceSpec("unique_token", 3),)),
         ContEventSpec("dispose", "a"),
@@ -408,6 +413,19 @@ def _interleaved_continuations() -> HandlerAsyncSpec:
 
 def _continuation_replay_and_separation() -> None:
     checker = HandlerAsyncChecker()
+    borrowed = ContEventSpec("capture", "k", arg_loans_active=True)
+    end = ContEventSpec("end_arg_loans", "k")
+    dup = ContEventSpec("dup", "k")
+    for actions, reason in (
+        ((dup,), "live continuation"),
+        ((borrowed, dup), "ending argument loans"),
+        ((borrowed, end, end), "no live argument loan"),
+        ((borrowed, end, ContEventSpec("resume", "k"), dup), "live continuation"),
+        ((borrowed, end, ContEventSpec("dispose", "k"), dup), "live continuation"),
+    ):
+        failed = checker.run_spec(HandlerAsyncSpec("InvalidDup", cont_events=actions))
+        ensure(not failed.accepted and not failed.emitted_gallina and reason in " ".join(failed.errors),
+               f"wrong lifetime verdict {failed.errors}")
     verdict = checker.run_spec(_interleaved_continuations())
     ensure(verdict.accepted, f"interleaved actions rejected: {verdict.errors}")
     for fragment in (

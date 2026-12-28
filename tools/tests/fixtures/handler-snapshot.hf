@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: Apache-2.0
+module Snapshot;
+
+public effect Choice
+{
+    bool Choose() resumes(0..2);
+}
+
+public Nat Explore(Fn(bool bit) -> Nat callback @ NatExact(2))
+{
+    return handle (callback(pick.Choose())) as pick
+    {
+        Choose() with k => resume k(false) + resume k(true),
+        return answer => answer,
+    };
+}
+
+public Nat Trial()
+{
+    return Explore((bool bit) => 1 + 2);
+}
