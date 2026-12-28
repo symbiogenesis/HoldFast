@@ -12,6 +12,7 @@ from typing import Any, cast
 
 from toolchain import native_service_observations as observations
 from toolchain import native_slot_replay as slots
+from toolchain import native_stage0_frames as frames
 from toolchain import native_stage0_ir, rocq_cache, solver_ledger
 from toolchain.hashing import sha256_bytes
 from toolchain.jsonutil import canonical_bytes
@@ -318,19 +319,26 @@ def _trace_units(projection: bytes) -> list[tuple[str, bytes]]:
     ]
 
 
-def verify_projection(root: Path, projection: bytes) -> list[str]:
+def frame_certificate(ir: Row) -> frames.Certificate:
+    entries = {name: f"emitted_{name}" for name in (*_SCALARS, "ViewValid")}
+    entries.update({name: f"service_{name}" for name in _SERVICE})
+    return frames.certificate(ir, entries, "service_calls", "emitted_service", _FUNCTIONS)
+
+
+def verify_projection(root: Path, projection: bytes, bounds: frames.Certificate | None = None) -> list[str]:
     units = [
         *_trace_units(projection),
         ("copy_service_laws.v", (root / "tools/rocq/copy_service_laws.v").read_bytes()),
         *((f"{unit}.v", (root / f"tools/rocq/{unit}.v").read_bytes()) for unit in _PROOFS),
     ]
+    imports, refs = frames.attach(units, bounds)
     for name, data in units:
         solver_ledger.check_kernel_profile(data.decode())
         if solver_ledger.ledger(data.decode()):
             raise ValueError(f"{name} introduces solver assumptions")
     axioms, _, _ = rocq_cache.verify_gallina_units(
-        units, audit_imports=("native_stage0_trace", *_PROOFS),
-        theorem_refs=[*_TRACE_THEOREMS, *(f"{module}.{name}" for module, names in _PROOFS.values() for name in names)],
+        units, audit_imports=("native_stage0_trace", *_PROOFS, *imports),
+        theorem_refs=[*refs, *_TRACE_THEOREMS, *(f"{module}.{name}" for module, names in _PROOFS.values() for name in names)],
         module_name="NativeService", prefix="holdfast-native-service-",
     )
     if axioms:
@@ -343,11 +351,13 @@ def qualify(root: Path) -> dict[str, object]:
     digest = sha256_bytes(canonical_bytes(service["erased_ir"]))
     _require(digest == observations.IR_SHA256, "erased module differs from the independent service replay")
     projection = project(cast("Row", service["erased_ir"]))
+    bounds = frame_certificate(cast("Row", service["erased_ir"]))
     return {
         "accepted": True, "scope": "stage0-schema2-service-replay",
         "source_sha256": service["source_sha256"], "erased_ir_sha256": digest,
         "projection_sha256": sha256_bytes(projection), "functions": list(_FUNCTIONS),
-        "theorems": list(THEOREMS), "axioms": verify_projection(root, projection), "production_admission": False,
+        "theorems": list(THEOREMS), "axioms": verify_projection(root, projection, bounds), "production_admission": False,
+        "frames": bounds.report(),
         "trace_theorems": list(_TRACE_THEOREMS),
         "ordered_accesses": observations.compare(root, _trace_units(projection)),
     }

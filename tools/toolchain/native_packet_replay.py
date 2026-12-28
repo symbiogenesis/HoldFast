@@ -10,6 +10,7 @@ the [copy and return](../rocq/native_packet.v) after length validation.
 from pathlib import Path
 from typing import Any, cast
 
+from toolchain import native_stage0_frames as frames
 from toolchain import native_stage0_ir, packet_entry, rocq_cache, solver_ledger
 from toolchain.hashing import sha256_bytes
 from toolchain.jsonutil import canonical_bytes
@@ -310,7 +311,13 @@ Theorem packet_accesses :
     return (proof + " /\\\n".join(cases) + ".\nProof. vm_compute. repeat split. Qed.\n").encode()
 
 
-def verify_projection(root: Path, projection: bytes) -> list[str]:
+def frame_certificate(ir: Row) -> frames.Certificate:
+    return frames.certificate(ir, {name: f"emitted_{name}" for name in _SIGNATURES},
+                              "NativePacket.calls", "emitted_packet native_packet",
+                              ("ComputePacketChecksum", "CopyPacketToDst"))
+
+
+def verify_projection(root: Path, projection: bytes, bounds: frames.Certificate | None = None) -> list[str]:
     units = [
         ("native_stage0_ir.v", native_stage0_ir.NATIVE_STAGE0_IR_V.read_bytes()),
         ("native_stage0_trace.v", (root / "tools/rocq/native_stage0_trace.v").read_bytes()),
@@ -320,13 +327,14 @@ def verify_projection(root: Path, projection: bytes) -> list[str]:
         ("native_packet.v", (root / "tools/rocq/native_packet.v").read_bytes()),
         ("observed_packet.v", _observations()),
     ]
+    imports, refs = frames.attach(units, bounds)
     for name, data in units:
         solver_ledger.check_kernel_profile(data.decode())
         if solver_ledger.ledger(data.decode()):
             raise ValueError(f"{name} introduces solver assumptions")
     axioms, _, _ = rocq_cache.verify_gallina_units(
-        units, audit_imports=("native_packet", "native_stage0_trace", "observed_packet"),
-        theorem_refs=[*_TRACE_THEOREMS, *(f"NativePacket.{name}" for name in THEOREMS)],
+        units, audit_imports=("native_packet", "native_stage0_trace", "observed_packet", *imports),
+        theorem_refs=[*refs, *_TRACE_THEOREMS, *(f"NativePacket.{name}" for name in THEOREMS)],
         module_name="NativePacket", prefix="holdfast-native-packet-",
     )
     if axioms:
@@ -338,10 +346,12 @@ def qualify(root: Path) -> dict[str, object]:
     packet, projection = project_source(root)
     digest = sha256_bytes(canonical_bytes(packet["erased_ir"]))
     _require(digest == _FROZEN_IR, "erased module differs from the independent packet replay")
-    axioms = verify_projection(root, projection)
+    bounds = frame_certificate(packet["erased_ir"])
+    axioms = verify_projection(root, projection, bounds)
     return {
         "accepted": True, "scope": "stage0-schema2-packet-replay",
         "source_sha256": packet["source_sha256"], "erased_ir_sha256": digest,
+        "frames": bounds.report(),
         "ordered_accesses": {"packet_memory_sha256": _FROZEN_EVENTS, "cases": len(packet_entry.SCENARIOS),
                              "proof_sha256": sha256_bytes(_observations()), "theorems": list(_TRACE_THEOREMS)},
         "projection_sha256": sha256_bytes(projection), "functions": list(_SIGNATURES),

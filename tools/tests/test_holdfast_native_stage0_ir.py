@@ -220,6 +220,9 @@ def _projected_packet_case() -> None:
         and report["erased_ir_sha256"] == sha256_bytes(canonical_bytes(packet))
         and report["projection_sha256"] == sha256_bytes(projection)
         and report["functions"] == ["ComputePacketChecksum", "CopyPacketToDst", "PrepareAndValidatePacket"]
+        and report["frames"]["projected_functions"] == report["functions"]
+        and report["frames"]["static_frame_bounds"]["PrepareAndValidatePacket"] ==
+        {"frames": 2, "slots": 13, "cap_slots": 6, "int_slots": 10}
         and report["ordered_accesses"]["cases"] == 9
         and report["ordered_accesses"]["theorems"] == ["StageTrace.forget_events", "StageTrace.trace_memory", "packet_accesses"]
         and report["ordered_accesses"]["packet_memory_sha256"] ==
@@ -237,6 +240,13 @@ def _projected_packet_case() -> None:
     with raises(RuntimeError, msg="packet observations accepted a duplicate read") as refusal:
         native_packet_replay.verify_projection(ROOT, extra_read)
     ensure("observed_packet.v" in str(refusal.exception), f"wrong duplicate-read refusal: {refusal.exception}")
+    # Reclassify an unused spill without changing any reads or returned bytes.
+    shape = b"emitted_PrepareAndValidatePacket : IRStmt := IRFrame [SlotCap; SlotCap;"
+    ensure(projection.count(shape) == 1, "ambiguous packet frame")
+    damaged = projection.replace(shape, shape.replace(b"SlotCap", b"SlotInt", 1))
+    with raises(RuntimeError, msg="accepted a changed frame") as refusal:
+        native_packet_replay.verify_projection(ROOT, damaged, native_packet_replay.frame_certificate(packet))
+    ensure("projected_frames.v" in str(refusal.exception), f"wrong frame refusal: {refusal.exception}")
     for control in ("source mode", "borrow mode", "width", "wrong checksum", "aliased copy", "writable view"):
         mutant = copy.deepcopy(packet)
         functions = {function["name"]: function for function in mutant["functions"]}

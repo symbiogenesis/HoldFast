@@ -7,6 +7,7 @@ import json
 import shutil
 import tempfile
 from contextlib import redirect_stdout
+from dataclasses import replace
 from pathlib import Path
 from typing import cast
 
@@ -32,11 +33,15 @@ def _service_case() -> None:
     ir = cast("service.Row", lowered["erased_ir"])
     projected = service.project(ir)
     trace = report["ordered_accesses"]
+    bounds = report["frames"]["static_frame_bounds"]
     ensure(
         report["accepted"] and report["axioms"] == [] and not report["production_admission"]
         and report["source_sha256"] == sha256_bytes(source.read_bytes())
         and report["erased_ir_sha256"] == sha256_bytes(canonical_bytes(ir))
         and report["projection_sha256"] == sha256_bytes(projected)
+        and set(report["frames"]["projected_functions"]) == set(bounds) == {fn["name"] for fn in ir["functions"]}
+        and bounds["Submit"] == {"frames": 4, "slots": 51, "cap_slots": 12, "int_slots": 39}
+        and bounds["Take"] == {"frames": 3, "slots": 32, "cap_slots": 8, "int_slots": 24}
         and report["trace_theorems"] == ["StageTrace.forget_events", "StageTrace.trace_memory"]
         and trace["frozen"] == {
             "calls": 1200, "arena_accesses": 153526,
@@ -58,6 +63,22 @@ def _service_case() -> None:
             "successive_calls", "wrapped_history",
         ], f"incomplete replay report: {report}",
     )
+    proof = service.frame_certificate(ir)
+    for before, after in (
+        (b"service_Submit 4 51 12 39", b"service_Submit 4 50 12 39"),
+        (b"shape emitted_ViewValid [SlotInt; SlotInt] [3]", b"shape emitted_ViewValid [SlotInt; SlotInt] [2]"),
+    ):
+        ensure(proof.unit.count(before) == 1, "ambiguous frame claim")
+        with raises(RuntimeError, msg="accepted a changed frame claim") as failure:
+            service.verify_projection(ROOT, projected, replace(proof, unit=proof.unit.replace(before, after)))
+        ensure("projected_frames.v" in str(failure.exception), f"wrong frame refusal: {failure.exception}")
+    cyclic = copy.deepcopy(ir)
+    submit, = [fn for fn in cyclic["functions"] if fn["name"] == "Submit"]
+    call = next(row for row in native_stage0_ir._collect_ir_nodes(submit["frame"]) if row["op"] == "call_static")
+    call["callee"] = "Submit"
+    with raises(ValueError, msg="accepted a recursive frame") as recursive:
+        service.frame_certificate(cyclic)
+    ensure("recursive" in str(recursive.exception), f"wrong cycle refusal: {recursive.exception}")
     # An extra payload load leaves all final scalar outputs and bytes unchanged.
     read = b"(IRRead 81 src (EBin BAdd start (EVar 80)))"
     ensure(projected.count(read) == 1, "ambiguous payload read")

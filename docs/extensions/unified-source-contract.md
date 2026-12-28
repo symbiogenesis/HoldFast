@@ -369,6 +369,40 @@ driver and the host toolchain. Both comparisons trust the Python
 projection. Wider input correspondence, machine authority and target
 execution need separate evidence.
 
+### Stage 0 frame bounds
+
+The [frame checker](../../tools/toolchain/native_stage0_frames.py) reads the
+static callees and local spill kinds of every erased function. It computes
+four independent maxima over the acyclic call graph. Each of the five packet
+and twenty service functions must match the `static_frame_bounds` table in
+the [independent report](#stage-0-ordered-accesses).
+
+| Entry | Active frames | Total slots | Capability slots | Integer slots |
+| --- | ---: | ---: | ---: | ---: |
+| `PrepareAndValidatePacket` | 2 | 13 | 6 | 10 |
+| `Submit` | 4 | 51 | 12 | 39 |
+| `Take` | 3 | 32 | 8 | 24 |
+
+The packet's two helpers have different mixes of slots, so the two
+rightmost maxima need not add up to the total. For the validator and its
+two helpers and all twenty service functions, Rocq checks each projected
+frame's [slot order and direct call counts by target](../../tools/rocq/native_stage0_frames.v#shape).
+It checks the dispatch table and recomputes all four bounds on the actual
+terms. `WritePacket8` and `PrepareSliceHeader` have only the raw export check.
+
+Rocq [bounds every static path](../../tools/rocq/native_stage0_frames.v#upper)
+and proves each maximum [has a path](../../tools/rocq/native_stage0_frames.v#attained).
+The analysis includes both arms even when one cannot run. It charges
+nested calls while the caller is suspended and reuses reservations across
+loop iterations. The [execution proof](../../tools/rocq/native_stage0_frames.v#sufficient)
+shows that the bound covers the reservations along evaluation at every
+depth and from every initial state, including failing prefixes. Recursive
+or unresolved callees, an altered spill kind, a missing slot in the budget
+and a changed call target fail the [packet](../../tools/tests/test_holdfast_native_stage0_ir.py)
+or [service](../../tools/tests/test_holdfast_native_service.py) controls.
+These measures count declared slots. Target stack bytes, register spills,
+alignment and tag preservation depend on the [target lowering](../../PLAN.md#q25dh).
+
 ### Stage 0 staged payloads
 
 Run `python tools/run.py holdfast-parser check-native-ir --payload` for
