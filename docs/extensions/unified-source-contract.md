@@ -434,14 +434,30 @@ The [representation proof](../../tools/rocq/native_stage0_authority.v#represente
 recovers all accessible bytes and preserves every address outside the
 writable roots.
 
+The [guarded interpreter](../../tools/rocq/native_stage0_guard.v#exact_run)
+checks the physical address before accessing memory and the byte and
+caller loan before a store. A callee starts with fresh local loan flags
+but inherits the same caller policy. A denied access aborts the functional
+call without publishing state. A capability fault keeps its original trap
+and preceding effects. At any depth the guarded run returns exactly the
+ordinary results whose ordered accesses pass the policy. Exhaustion and
+policy denial both return no result. All nine packet observations and
+both extracted service campaigns use this interpreter with the input
+buffer protected.
+
+For a [history-backed call](../../tools/rocq/native_stage0_entry.v#publication)
+the caller supplies a finite argument vector, address origin, latest writes
+and active loan ranges. Entry derives the register roots and checks every
+byte of each tagged argument against those writes. Missing, tagged,
+over-wide and out-of-range bytes fail entry. Overlapping capabilities
+cannot bypass a loan because the check uses the arena address. Every
+returned history preserves the loaned bytes, including on error and trap.
 The [client checks](../../tools/toolchain/native_stage0_frames.py)
 compare every byte on validator success and checksum refusal, and after a
-staged copy and a trap on its third store. Replay refuses writes to a
-suspended destination. A tagged overwrite, a stale read, a non-byte store
-and an address past the physical limit also refuse. These are checks on
-the recorded execution. The evaluator itself does not enforce caller
-loans. The installed caller and machine still owe the root inventory,
-initialization, owner mapping and execution correspondence.
+staged copy and a trap on its third store. Both clients refuse a suspended
+destination. The installed caller still owes the authenticity of the
+arguments, stores and complete loan inventory, and the machine must realize
+the checks and publication behavior.
 
 ### Stage 0 frame bounds
 

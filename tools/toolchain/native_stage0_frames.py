@@ -17,12 +17,14 @@ _THEOREMS = ("StageFrames.upper", "StageFrames.attained", "StageFrames.sufficien
              "StageProjection.observations", "StageJSON.malformed", "StageExport.observations",
              "StageAuthority.trace_authority", "StageAuthority.frame_trace", "StageAuthority.replay_history",
              "StageAuthority.checked_execution", "StageAuthority.represented_execution", "StageAuthority.history_controls",
+             "StageGuard.exact_run", "StageGuard.controls", "StageEntry.initialized_roots",
+             "StageEntry.correspondence", "StageEntry.publication", "StageEntry.entry_controls",
              "client_histories", "projected_frames")
 
 # Full windows at a nonzero origin, including the bytes beyond the copied prefix.
 _PACKET_CASES = r"""
 Definition packet_trial expected :=
-  StageAuthority.sample NativePacket.calls emitted_PrepareAndValidatePacket
+  StageEntry.sample NativePacket.calls emitted_PrepareAndValidatePacket
     (repeat 170%N 9) [86; 2; expected; 1; 17; 34; 222; 173]%N 0 0.
 Theorem client_histories :
   packet_trial 107 false =
@@ -34,7 +36,7 @@ Proof. vm_compute. repeat split. Qed.
 """
 _SERVICE_CASES = r"""
 Definition service_trial count :=
-  StageAuthority.sample service_calls service_CopyStagedPrefix [90; 91]%N [100; 21; 22; 23]%N 1 count.
+  StageEntry.sample service_calls service_CopyStagedPrefix [90; 91]%N [100; 21; 22; 23]%N 1 count.
 Theorem client_histories :
   service_trial 2 false = Some ((0, 0%N), 4, map (@Some N) [21; 22; 100; 21; 22; 23]%N) /\
   service_trial 3 false = Some ((2, 3%N), 5, map (@Some N) [21; 22; 100; 21; 22; 23]%N) /\
@@ -106,7 +108,7 @@ def certificate(ir: dict[str, Any], entries: dict[str, str], env: str, module: s
     header = f"""(* SPDX-License-Identifier: Apache-2.0 *)
 From Stdlib Require Import Strings.String Lists.List NArith.NArith.
 Require Import native_stage0_ir native_stage0_frames native_stage0_projection native_stage0_export.
-Require Import native_stage0_authority {module}.
+Require Import native_stage0_authority native_stage0_entry {module}.
 Import ListNotations NativeStage0IR StageFrames StageProjection.
 Local Open Scope string_scope.
 Local Open Scope nat_scope.
@@ -122,7 +124,8 @@ def attach(units: list[tuple[str, bytes]], frames: Certificate | None) -> tuple[
     if frames is None:
         return [], []
     existing = {name for name, _ in units}
-    imports = ["native_stage0_frames", "native_stage0_projection", "native_stage0_export", "native_stage0_authority"]
+    imports = ["native_stage0_frames", "native_stage0_projection", "native_stage0_export",
+               "native_stage0_authority", "native_stage0_guard", "native_stage0_entry"]
     for module in ("packet_span_layout", "packet_entry_exclusion", "packet_entry_bridge", *imports):
         path = native_stage0_ir.NATIVE_STAGE0_IR_V.with_name(f"{module}.v")
         if path.name not in existing:

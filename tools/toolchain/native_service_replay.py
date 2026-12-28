@@ -315,6 +315,7 @@ def _trace_units(projection: bytes) -> list[tuple[str, bytes]]:
     return [
         ("native_stage0_ir.v", native_stage0_ir.NATIVE_STAGE0_IR_V.read_bytes()),
         ("native_stage0_trace.v", native_stage0_ir.NATIVE_STAGE0_IR_V.with_name("native_stage0_trace.v").read_bytes()),
+        ("native_stage0_guard.v", native_stage0_ir.NATIVE_STAGE0_IR_V.with_name("native_stage0_guard.v").read_bytes()),
         ("emitted_service.v", projection),
     ]
 

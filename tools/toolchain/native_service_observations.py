@@ -36,8 +36,8 @@ _EXPECTED = {
 # These extraction mappings are used only for the finite differential replay.
 _EXTRACT = b"""(* SPDX-License-Identifier: Apache-2.0 *)
 From Stdlib Require Import Extraction ExtrOcamlBasic ExtrOcamlNatInt ExtrOcamlZInt
-  Lists.List NArith.NArith.
-Require Import native_stage0_ir native_stage0_trace emitted_service.
+  Lists.List NArith.NArith Bool.Bool Arith.PeanoNat.
+Require Import native_stage0_ir native_stage0_trace native_stage0_guard emitted_service.
 Import NativeStage0IR StageTrace ListNotations.
 Local Open Scope nat_scope.
 Definition run_call m command g p c gen id op extent n :=
@@ -53,8 +53,9 @@ Definition run_call m command g p c gen id op extent n :=
     | _ => (service_Take, [meta;stage;dst;VInt extent;VInt 93;VInt 91], [7;8])
     end in
   let regs i := nth i (VInt g :: VInt p :: VInt c :: args) (VInt 0) in
-  let initial := mkState m regs (init_frame_slots []) (fun _ => false) in
-  match traced 4256 service_calls frame initial [] with
+  let protected i := (N.to_nat 263169 <=? i) && (i <? N.to_nat 267266) in
+  let initial := mkState m regs (init_frame_slots []) protected in
+  match StageGuard.execute 4096%N (fun i => i) 4256 service_calls frame initial with
   | Some (ResOk t, log) =>
     let read r := match st_regs t r with VInt v => v | VCap _ => 4294967296%N end in
     Some (map read (0 :: 1 :: 2 :: 22 :: outputs), log)
