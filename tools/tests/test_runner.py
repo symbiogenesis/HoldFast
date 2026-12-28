@@ -209,7 +209,8 @@ def _affected_input_capture() -> None:
     module = "tools/tests/test_holdfast_elaboration_protocol.py"
     fixture = "tools/tests/test_holdfast_elaborate.py"
     compiler = "tools/toolchain/example.py"
-    files = (*test_selection.SHARED_FILES, module, fixture, "tools/tests/test_estimates.py", compiler)
+    manager = "tools/gitfanout/manager.py"
+    files = (*test_selection.SHARED_FILES, module, fixture, "tools/tests/test_estimates.py", compiler, manager)
     with tempfile.TemporaryDirectory(prefix="holdfast-test-inputs-") as directory:
         root = Path(directory)
         for name in files:
@@ -244,6 +245,13 @@ def _affected_input_capture() -> None:
             ensure(selected(capture()) == names,
                    "a changed runtime reused the baseline")
             runtime.return_value = "runtime"
+            extra = root / "tools/gitfanout/untracked.py"
+            extra.write_text("# additional module\n", encoding="utf-8")
+            ensure(capture() is None, "an untracked GitFanout module was admitted")
+            extra.unlink()
+            (root / manager).write_text("updated manager\n", encoding="utf-8")
+            ensure(selected(capture()) == names, "a changed GitFanout input reused the baseline")
+            (root / manager).write_text(f"original {manager}\n", encoding="utf-8")
             (root / compiler).write_text("updated compiler\n", encoding="utf-8")
             ensure(selected(capture()) == names,
                    "a changed shared compiler input reused the baseline")
