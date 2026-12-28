@@ -428,6 +428,33 @@ target candidate: one aligned AMOADD.d, aq = false, rl = false
 
 The AMO commits counter arithmetic only (no payload publication, stable current value, or cross-client old-value ordering; `aq`/`rl` bits must be proved; callback grades prove neither AMO execution nor allowance consumption). In [the combined client](full-language-review.md#composed-client-and-inhabited-entry), `commit_add` is a child action excluding packet/frame owners and `AddOnce` from handler capture (witness: `N=4`, `n=2`, backing `[1,2,0,0]`, prefix `[1,2]`, immutable 2-use callback env, free slots, live grants, zero counter, allowance 2; or two children with allowances 3 and 2 yielding 5 with intermediate 3 or 2—requiring checked [resource carrier](full-language-review.md#the-representation-the-composed-duties-are-stated-over) inhabitants and grant/atomicity/publication/schedule proofs).
 
+### Counter representation and operation
+
+In the [byte model](../../tools/rocq/counter_word.v#commit_refines), an
+authorized operation requires an unsealed tagged handle, a suitably aligned
+eight-byte extent, read and write rights and ordinary memory with doubleword
+atomic support. The counter occupies one untagged granule. The load checks
+initialization and byte bounds. The model computes the modular add, writes
+little-endian bytes and returns the old value. For any checked allowance
+commit, Rocq derives the absence of wrap from the outstanding sum, proves
+the new representation, preserves every disjoint byte and tag, and rejects
+immediate replay.
+
+Run `python tools/run.py holdfast-parser check-extension-clients` to replay
+the [counter audit](../../tools/toolchain/counter_probe.py#qualify). When
+Clang is installed the probe compiles a freestanding relaxed fetch-add for
+RV64IA at `-O2`. It requires the whole function to consist of
+`amoadd.d a0,a1,(a0)` and a return, with no code relocations. The kernel
+checks the extracted instruction against the model and refuses four separately
+compiled neighbors changing width, ordering or operation. Without Clang,
+`rv64_object` is null and supplies no object evidence.
+
+This development object uses the scalar LP64 ABI. The proof assumes the
+machine executes the modeled memory update indivisibly. The purecap ABI,
+installed authority and address map, absence of overlapping non-atomic
+access, register effects, and correspondence to the pinned Sail step remain
+outside this check.
+
 ### Cancellation, completion and reset
 
 Under [R-12-097](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-12-097), final checkpoint, AMO, and private committed-receipt store form one bounded no-suspend/no-capture/no-reentry/no-source-failure region with sticky cancellation (arrivals between checkpoint and AMO decide postcommit).

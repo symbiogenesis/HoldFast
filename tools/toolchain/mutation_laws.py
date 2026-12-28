@@ -1561,11 +1561,11 @@ class MutationCellChecker:
                 cc.committed_reqs.clear()
 
             elif op == "lower_atomic":
-                inst = str(args.get("instruction", "AMOADD.d"))
-                if inst not in ("AMOADD.d", "AMOADD.w"):
+                inst = args.get("instruction")
+                if inst != "AMOADD.d" or args.get("aq", False) is not False or args.get("rl", False) is not False:
                     fail(
                         "atomic-unsupported-lowering",
-                        f"unsupported atomic lowering {inst!r}; target requires exact admitted Zaamo/Zabha op",
+                        f"unsupported counter lowering {inst!r}, requires AMOADD.d with aq and rl clear",
                         "MUT-ATOMIC exact-op lowering",
                     )
 
