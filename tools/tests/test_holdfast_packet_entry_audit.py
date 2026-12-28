@@ -196,8 +196,12 @@ def _raw_entry_export_refusal_case() -> None:
         with raises(ValueError, msg="exported RAW (.globl) must be refused") as failure:
             packet_entry_audit.audit_raw_entry_exclusion(bad_elf)
         ensure("raw_entry_exported" in str(failure.exception), f"unexpected refusal: {failure.exception}")
+        inline = good_stream + f"another_label: .GLOBAL {packet_protected.RAW}\n"
+        exported, _ = packet_entry_audit.assemble_protected_bytes(inline, "inline_export")
+        with raises(ValueError, msg="exported RAW after an inline label must be refused"):
+            packet_entry_audit.audit_raw_entry_exclusion(exported)
 
-        # compiler_diff.assemble writes all symbols via image.write_elf as STB_GLOBAL, which must also refuse.
+        # The ordinary harness exports all symbols, which must also refuse.
         all_global_elf = workdir / "all_global.elf"
         refusals, _ = cd.assemble(good_stream, "all_global", all_global_elf)
         ensure(not refusals, f"assembly failed: {refusals}")

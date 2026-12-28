@@ -17,16 +17,15 @@ import struct
 import sys
 import tempfile
 from dataclasses import dataclass
-from math import gcd
 from pathlib import Path
 from typing import Final
 
+from cheriasm import image
 from toolchain import (
     commit_trace,
     dialect,
     env,
     first_slice,
-    image,
     packet_entry,
     packet_protected,
     rocq_cache,
@@ -40,7 +39,6 @@ TOOLS_DIR: Final = Path(__file__).resolve().parents[1]
 PACKET_ENTRY_EXCLUSION_V: Final = TOOLS_DIR / "rocq" / "packet_entry_exclusion.v"
 PACKET_ENTRY_BRIDGE_V: Final = TOOLS_DIR / "rocq" / "packet_entry_bridge.v"
 PACKET_SPAN_LAYOUT_V: Final = TOOLS_DIR / "rocq" / "packet_span_layout.v"
-STB_LOCAL: Final = 0
 
 PACKET_ENTRY_EXCLUSION_THEOREMS: Final[tuple[str, ...]] = (
     "sealed_sentry_excludes_raw_entry",
@@ -89,7 +87,7 @@ SCALAR_COMPILER_ROWS: Final[tuple[dialect.Row, ...]] = tuple(
     if name not in _PRIVILEGED_MNEMONICS and any(f"/{ext}/" in row.site for ext in _SCALAR_SITE_FOLDERS)
 )
 
-_GLOBL_RE: Final = re.compile(r"^\s*\.(?:globl|global)\s+(.+)$")
+_GLOBL_RE: Final = re.compile(r"^\s*\.(?:globl|global)\s+(.+)$", re.IGNORECASE)
 
 
 @dataclass(frozen=True, slots=True)
@@ -358,113 +356,6 @@ def raw_stub_assembly(*, export_raw_entry: bool = False) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _extract_global_symbols(composite_stream: str) -> set[str]:
-    globals_set: set[str] = set()
-    for raw in composite_stream.splitlines():
-        text = raw.split("#", 1)[0].split("//", 1)[0].strip()
-        matched = _GLOBL_RE.match(text)
-        if matched is None:
-            continue
-        for token in matched.group(1).split(","):
-            sym = token.strip()
-            if sym:
-                globals_set.add(sym)
-    return globals_set
-
-
-def _align_up(value: int, alignment: int) -> int:
-    return (value + alignment - 1) // alignment * alignment
-
-
-def _visibility_elf(
-    sections: list[image.Section],
-    symbols: dict[str, tuple[str, int]],
-    entry: int,
-    global_symbols: set[str],
-) -> bytes:
-    """Emit an ELF64 executable preserving STB_LOCAL vs STB_GLOBAL symbol bindings."""
-    named = {section for section, _ in symbols.values()}
-    sections = [s for s in sections if s.data or s.name in named]
-    index_of = {s.name: i + 1 for i, s in enumerate(sections)}
-
-    shstrtab, strtab = image._Strtab(), image._Strtab()
-    sh_names = [shstrtab.add("")] + [shstrtab.add(s.name) for s in sections]
-    sh_names += [shstrtab.add(n) for n in (".symtab", ".strtab", ".shstrtab")]
-
-    local_syms = sorted((name, loc) for name, loc in symbols.items() if name not in global_symbols)
-    global_syms = sorted((name, loc) for name, loc in symbols.items() if name in global_symbols)
-
-    symtab = bytearray(image.SYM_SIZE)  # null symbol at index 0
-    for name, (section, value) in local_syms:
-        symtab += struct.pack(
-            "<IBBHQQ", strtab.add(name), (STB_LOCAL << 4) | image.STT_NOTYPE, 0, index_of[section], value, 0,
-        )
-    for name, (section, value) in global_syms:
-        symtab += struct.pack(
-            "<IBBHQQ", strtab.add(name), (image.STB_GLOBAL << 4) | image.STT_NOTYPE, 0, index_of[section], value, 0,
-        )
-    sh_info = 1 + len(local_syms)
-
-    offset = image.EHDR_SIZE + image.PHDR_SIZE * len(sections)
-    blobs: list[tuple[int, bytes]] = []
-    sh_offsets: list[int] = []
-    for section in sections:
-        offset = _align_up(offset, 16)
-        sh_offsets.append(offset)
-        blobs.append((offset, bytes(section.data)))
-        offset += len(section.data)
-
-    tables: list[tuple[int, bytes]] = []
-    for blob in (bytes(symtab), bytes(strtab.blob), bytes(shstrtab.blob)):
-        offset = _align_up(offset, 8)
-        tables.append((offset, blob))
-        blobs.append((offset, blob))
-        offset += len(blob)
-
-    shoff = _align_up(offset, 8)
-    out = bytearray()
-    out += struct.pack(
-        "<4sBBBBB7xHHIQQQIHHHHHH",
-        b"\x7fELF", 2, 1, 1, 0, 0,
-        image.ET_EXEC, image.EM_RISCV, 1,
-        entry, image.EHDR_SIZE, shoff, 0,
-        image.EHDR_SIZE, image.PHDR_SIZE, len(sections),
-        image.SHDR_SIZE, len(sections) + 4, len(sections) + 3,
-    )
-    for section, file_offset in zip(sections, sh_offsets, strict=True):
-        out += struct.pack(
-            "<IIQQQQQQ", image.PT_LOAD, section.p_flags, file_offset,
-            section.addr, section.addr, len(section.data), len(section.data), gcd(section.addr, 16),
-        )
-    for at, blob in blobs:
-        out += b"\0" * (at - len(out))
-        out += blob
-    out += b"\0" * (shoff - len(out))
-
-    out += bytes(image.SHDR_SIZE)
-    for i, (section, file_offset) in enumerate(zip(sections, sh_offsets, strict=True)):
-        out += struct.pack(
-            "<IIQQQQIIQQ", sh_names[i + 1], image.SHT_PROGBITS,
-            section.flags, section.addr, file_offset, len(section.data), 0, 0, gcd(section.addr, 16), 0,
-        )
-    symtab_off, symtab_blob = tables[0]
-    strtab_off, strtab_blob = tables[1]
-    shstrtab_off, shstrtab_blob = tables[2]
-    out += struct.pack(
-        "<IIQQQQIIQQ", sh_names[-3], image.SHT_SYMTAB, 0, 0, symtab_off,
-        len(symtab_blob), len(sections) + 2, sh_info, 8, image.SYM_SIZE,
-    )
-    out += struct.pack(
-        "<IIQQQQIIQQ", sh_names[-2], image.SHT_STRTAB, 0, 0, strtab_off,
-        len(strtab_blob), 0, 0, 1, 0,
-    )
-    out += struct.pack(
-        "<IIQQQQIIQQ", sh_names[-1], image.SHT_STRTAB, 0, 0, shstrtab_off,
-        len(shstrtab_blob), 0, 0, 1, 0,
-    )
-    return bytes(out)
-
-
 def assemble_protected_bytes(
     stream: str,
     name: str,
@@ -476,8 +367,7 @@ def assemble_protected_bytes(
     composite = cd.compose(stream)
     assembler = cd.asm.Assembler(composite, name, section_limit=packet_protected.SUBJECT_BYTES)
     sections, symbols, entry = assembler.assemble()
-    global_symbols = _extract_global_symbols(composite)
-    return _visibility_elf(sections, symbols, entry, global_symbols), symbols
+    return image.elf_bytes(sections, symbols, entry, global_symbols=assembler.global_symbols), symbols
 
 
 def assemble_protected_elf(
@@ -541,9 +431,9 @@ def parse_elf_symtab(elf_bytes: bytes) -> dict[str, tuple[int, int, int]]:
         name = strtab[st_name:end].decode("utf-8")
         st_bind = st_info >> 4
         if sym_index > 0:
-            if sym_index < sym_info and st_bind != STB_LOCAL:
+            if sym_index < sym_info and st_bind != image.STB_LOCAL:
                 raise ValueError(f"non-local ELF symbol {name} precedes sh_info={sym_info}")
-            if sym_index >= sym_info and st_bind == STB_LOCAL:
+            if sym_index >= sym_info and st_bind == image.STB_LOCAL:
                 raise ValueError(f"local ELF symbol {name} appears at or after sh_info={sym_info}")
         if name:
             if name in parsed:
@@ -568,7 +458,7 @@ def audit_raw_entry_exclusion(elf_bytes: bytes) -> dict[str, object]:
     if raw_entry is None:
         raise ValueError(f"protected-entry ELF omits {packet_protected.RAW}")
     raw_bind, _, raw_pc = raw_entry
-    if raw_bind != STB_LOCAL:
+    if raw_bind != image.STB_LOCAL:
         raise ValueError(
             f"raw_entry_exported: {packet_protected.RAW} has binding {raw_bind} (STB_GLOBAL), expected STB_LOCAL",
         )
@@ -760,7 +650,7 @@ def localize_component_exports(stream: str) -> tuple[str, tuple[str, ...]]:
     localized: set[str] = set()
     kept_lines: list[str] = []
     for raw in stream.splitlines(keepends=True):
-        text = raw.split("#", 1)[0].split("//", 1)[0].strip()
+        text = cd.asm.without_comment(raw).strip()
         matched = _GLOBL_RE.match(text)
         if matched is not None:
             for token in matched.group(1).split(","):

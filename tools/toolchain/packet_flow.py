@@ -6,7 +6,8 @@ from dataclasses import dataclass, replace
 from itertools import batched, pairwise
 from pathlib import Path
 
-from toolchain import asm, first_slice, image, packet_entry, rocq_cache, solver_ledger
+from cheriasm import image
+from toolchain import asm, first_slice, packet_entry, rocq_cache, solver_ledger
 from toolchain.hashing import sha256_bytes
 
 GENERATED = "LinkedPacket.v"
@@ -100,7 +101,7 @@ def project(elf: bytes) -> Projection:
 
     text = first_slice._linked_text(elf)
     symbols = packet_entry_audit.parse_elf_symtab(elf)
-    exports = {name for name, (binding, _, _) in symbols.items() if binding != packet_entry_audit.STB_LOCAL}
+    exports = {name for name, (binding, _, _) in symbols.items() if binding != image.STB_LOCAL}
     if exports != {"_start", "main", packet_protected.GUARD}:
         raise ValueError(f"unexpected protected packet export set: {sorted(exports)}")
 

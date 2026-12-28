@@ -13,8 +13,9 @@ from io import BytesIO
 from pathlib import Path
 from typing import cast
 
+from cheriasm import image
 from tests.harness import TOOLS, Case, ensure, raises
-from toolchain import dap_server, dwarf_debug, env, image
+from toolchain import dap_server, dwarf_debug, env
 from toolchain.dap_server import DapClient, DapServer
 from toolchain.protocol_json import FrameError
 

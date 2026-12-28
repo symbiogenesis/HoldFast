@@ -4,6 +4,22 @@ This file records the selected revisions, licensing terms, and uses of
 HoldFast's third-party dependencies and development tools. It also identifies
 references evaluated for possible reuse. [Repository licensing](COPYRIGHT.md)
 
+## CheriAsm
+
+HoldFast redistributes [CheriAsm](https://github.com/symbiogenesis/CheriAsm)
+under [Apache-2.0](LICENSES/Apache-2.0.txt) in the source tree and the
+[offline starter](tools/README.md#offline-release-closure).
+The [source pin](tools/cheriasm-pin.json) identifies the reviewed commit and
+file digests for the [Python package](tools/cheriasm/). HoldFast supplies
+the [encoding table](tools/generated/dialect-table.json) and checks the
+[packet images](tools/README.md#shared-cheri-assembler) it builds.
+
+```text
+CheriAsm
+Copyright 2026 Edward Miller
+Adapted from FreeHold and HoldFast.
+```
+
 ## GitFanout
 
 HoldFast redistributes the [Python package](tools/gitfanout/) from
