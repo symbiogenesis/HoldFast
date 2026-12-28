@@ -256,7 +256,7 @@ def replay(
             "PacketPublication.root_separation", "PacketPublication.root_controls",
             "PacketPublication.noninterference", "PacketContext.initial", "PacketContext.no_amplification",
             "PacketContext.confinement", "PacketContext.callbacks", "PacketContext.prefixes",
-            "PacketContext.dormant_alias", "PacketContext.callback_roundtrip",
+            "PacketContext.clean_root", "PacketContext.dormant_alias", "PacketContext.callback_roundtrip",
             "PacketReentry.overlay_partition", "PacketReentry.disjoint_call", "PacketReentry.both_calls",
             "PacketReentry.same_frame_excluded", "PacketReentry.interpose",
             "PacketFootprint.checked_access", "PacketFootprint.untouched", "PacketFootprint.sound",

@@ -43,6 +43,27 @@ Proof.
   exact (Forall_inv safe).
 Qed.
 
+(* A capability overlapping a protected object cannot be hidden by
+   moving it out of the active register bank. An empty interval has
+   no accessible point, so this converse needs a positive length. *)
+Theorem clean_root args w c :
+  clean args w -> In c (roots w) -> (0 < G.arg_len c)%N -> separated args [c].
+Proof.
+  intros safe member nonempty cap [<-|bad]; [|contradiction].
+  assert (gap : forall base size,
+    (0 < size)%N ->
+    (forall q, (base <= q < base + size)%N -> private args q = true) ->
+    away (G.arg_base c) (G.arg_base c + G.arg_len c) base size).
+  { intros b n positive protected. unfold away.
+    destruct (N.le_gt_cases (G.arg_base c + G.arg_len c) b); [now left |].
+    destruct (N.le_gt_cases (b + n) (G.arg_base c)); [now right |].
+    pose (q := N.max b (G.arg_base c)).
+    assert (hit : covers (roots w) q) by (exists c; split; [exact member |unfold q; lia]).
+    pose proof (safe q hit). specialize (protected q ltac:(unfold q; lia)). congruence. }
+  cbv zeta. repeat split; (apply gap; [reflexivity |intros q bounds; apply region;
+    unfold G.RESULT_SIZE, G.DST_DESC_SIZE, G.PKT_DESC_SIZE in *; tauto]).
+Qed.
+
 Lemma guarded_cover args q :
   G.run_entry_guard args = G.ReachRaw -> private args q = true -> covers (arguments args) q.
 Proof.
@@ -217,13 +238,13 @@ Proof.
 Qed.
 
 Theorem callback_roundtrip q v :
-  let cap := alias_at q in
+  let cap := G.mkCapArg 1 0 q q 1 G.PERM_LOAD_STORE in
   let w := world [cap] [] [] in
   Path w [Write q v; Read q v] (world [cap] [] [cap]).
 Proof.
   intros c w.
   assert (hit : covers [c] q).
-  { exists c. split; [now left |]. unfold c, alias_at. cbn [G.arg_base G.arg_len]. lia. }
+  { exists c. split; [now left |]. unfold c. cbn [G.arg_base G.arg_len]. lia. }
   assert (empty : bounded_by [] [c]).
   { intros a [k [bad _]]. contradiction. }
   unfold w.
