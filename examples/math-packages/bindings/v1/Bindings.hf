@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: Apache-2.0
+module Tensor.Bindings;
+
+import Math.Chunks;
+
+import Math.Contexts;
+
+import Math.Demands;
+
+import Math.Indices;
+
+import Tensor.Types;
+
+import Tensor.Usage;
+
+/// Introduce a fresh variable for the length, leaving the element type independent.
+public definition Chunks.Chain<Nat> WithLength(Nat n, Types.Shape item) => Demands.Sum(Contexts.Insert(0, Types.Demand(n, item)), Demands.Basis(Succ(n), 0));
+
+/// Eliminating the length binder gives the same demand as a direct vector type.
+public theorem BindLength(Nat n, Types.Shape item, Indices.Index length)
+    ensures Contexts.Splice(0, Usage.Count(n, length), WithLength(n, item)) == Types.Demand(n, Types.Vector(item, length))
+proof
+{
+    let u = Types.Demand(n, item);
+    let s = Usage.Count(n, length);
+    let body = Contexts.Insert(0, u);
+    let slot = Demands.Basis(Succ(n), 0);
+    assert Demands.Size(u) == n by Types.DemandSize(n, item);
+    assert Demands.Size(s) == n by Usage.CountSize(n, length);
+    assert Contexts.Splice(0, s, body) == u by Contexts.NoCharge(u, s);
+    assert Contexts.Splice(0, s, slot) == s by Contexts.SpliceHere(0, n, s);
+    calc
+    {
+        Contexts.Splice(0, s, Demands.Sum(body, slot));
+        == Demands.Sum(Contexts.Splice(0, s, body), Contexts.Splice(0, s, slot)) by Contexts.SpliceSum(0, s, body, slot);
+        == Demands.Sum(u, Contexts.Splice(0, s, slot));
+        == Demands.Sum(u, s);
+    }
+}
+
+/// Repeating the binding q times gives the scaled direct demand.
+public theorem RepeatLength(Nat n, Nat q, Types.Shape item, Indices.Index length)
+    ensures Contexts.Splice(0, Usage.Count(n, length), Demands.Scale(q, WithLength(n, item))) == Demands.Scale(q, Types.Demand(n, Types.Vector(item, length)))
+proof
+{
+    let s = Usage.Count(n, length);
+    let body = WithLength(n, item);
+    calc
+    {
+        Contexts.Splice(0, s, Demands.Scale(q, body));
+        == Demands.Scale(q, Contexts.Splice(0, s, body)) by Contexts.SpliceScale(0, q, s, body);
+        == Demands.Scale(q, Types.Demand(n, Types.Vector(item, length))) by BindLength(n, item, length);
+    }
+}

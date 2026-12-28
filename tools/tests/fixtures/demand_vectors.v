@@ -241,4 +241,97 @@ Proof.
   rewrite demand, point, replace_shape in law. apply law; [apply Nat.ltb_lt |]; assumption.
 Qed.
 
+(* Interpret the context operations at every width, including truncation. *)
+
+Lemma append u v : hfAppend nat (encode u) (encode v) = encode (u ++ v).
+Proof.
+  induction u as [|x xs IH]. reflexivity.
+  change (hfLink nat x (hfAppend nat (encode xs) (encode v)) = hfLink nat x (encode (xs ++ v))).
+  now rewrite IH.
+Qed.
+
+Lemma shift k i : hfShift k i = insert_ren k i.
+Proof.
+  revert i. induction k as [|k IH]; intros [|i]; try reflexivity.
+  change (S (hfShift k i) = (if Nat.ltb i k then S i else S (S i))).
+  rewrite IH. unfold insert_ren. now destruct (Nat.ltb i k).
+Qed.
+
+Lemma insert k u : hfInsert k (encode u) = encode (insert_at k 0 u).
+Proof.
+  revert u. induction k as [|k IH]; intros [|x xs]; try reflexivity.
+  change (hfLink nat x (hfInsert k (encode xs)) = hfLink nat x (encode (insert_at k 0 xs))).
+  now rewrite IH.
+Qed.
+
+Lemma splice k s u : hfSplice k (encode s) (encode u) = encode (subst_demand k s u).
+Proof.
+  revert u. induction k as [|k IH]; intros [|x xs]; try reflexivity.
+  - change (hfSum (encode xs) (hfScale x (encode s)) = encode (add_vec xs (scale_vec x s))).
+    now rewrite scale, addition.
+  - change (hfLink nat x (hfSplice k (encode s) (encode xs)) = hfLink nat x (encode (subst_demand k s xs))).
+    now rewrite IH.
+Qed.
+
+Definition from_insert_at_unit : ltac:(let t := type of insert_at_unit in exact t).
+Proof.
+  intros k n x. apply injective. pose proof (hfInsertBasis k n x) as law.
+  rewrite shift, !basis, insert in law. exact law.
+Qed.
+
+Definition from_insert_at_zero : ltac:(let t := type of insert_at_zero in exact t).
+Proof.
+  intros k n. apply injective. pose proof (hfInsertZeros k n) as law.
+  rewrite !zeros, insert in law. exact law.
+Qed.
+
+Definition from_insert_at_add : ltac:(let t := type of insert_at_add in exact t).
+Proof.
+  intros k u v H E. apply injective. pose proof (hfInsertSum k (encode u) (encode v)) as law.
+  rewrite !size, !insert, !addition, insert in law. apply law; [exact H | now apply Nat.leb_le].
+Qed.
+
+Definition from_insert_at_scale : ltac:(let t := type of insert_at_scale in exact t).
+Proof.
+  intros k q u. apply injective. pose proof (hfInsertScale k q (encode u)) as law.
+  rewrite insert, !scale, insert in law. exact law.
+Qed.
+
+Definition from_subst_demand_zero : ltac:(let t := type of subst_demand_zero in exact t).
+Proof.
+  intros k n s H. apply injective. pose proof (hfSpliceZeros k n (encode s)) as law.
+  rewrite size, !zeros, splice in law. exact (law H).
+Qed.
+
+Definition from_subst_demand_add : ltac:(let t := type of subst_demand_add in exact t).
+Proof.
+  intros k s u v _ _. apply injective. pose proof (hfSpliceSum k (encode s) (encode u) (encode v)) as law.
+  rewrite addition, !splice, addition in law. exact law.
+Qed.
+
+Definition from_subst_demand_scale : ltac:(let t := type of subst_demand_scale in exact t).
+Proof.
+  intros k q s u _. apply injective. pose proof (hfSpliceScale k q (encode s) (encode u)) as law.
+  rewrite scale, !splice, scale in law. exact law.
+Qed.
+
+Definition from_subst_demand_unit_eq : ltac:(let t := type of subst_demand_unit_eq in exact t).
+Proof.
+  intros k n s H. apply injective. pose proof (hfSpliceHere k n (encode s)) as law.
+  rewrite size, basis, splice, zeros, append in law. exact (law H).
+Qed.
+
+Definition from_subst_demand_unit_lt : ltac:(let t := type of subst_demand_unit_lt in exact t).
+Proof.
+  intros k n i s H E. apply injective. pose proof (hfSpliceBefore k n i (encode s)) as law.
+  rewrite size, !basis, splice in law. apply law; [now apply Nat.ltb_lt | exact E].
+Qed.
+
+Definition from_subst_demand_unit_gt : ltac:(let t := type of subst_demand_unit_gt in exact t).
+Proof.
+  intros k n [|i] s H E. inversion H.
+  apply injective. pose proof (hfSpliceAfter k n i (encode s)) as law.
+  rewrite size, !basis, splice in law. apply law; [now apply Nat.ltb_lt | exact E].
+Qed.
+
 End DemandVectors.

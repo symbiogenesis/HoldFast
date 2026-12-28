@@ -87,7 +87,11 @@ def _conversion() -> None:
 
 
 def _demand_claims(workspace: Path) -> None:
-    _inventory("type-usage", {
+    _inventory("bindings", {
+        "Math.Contexts": {"Insert", "Shift", "InsertZeros", "InsertBasis", "InsertSum", "InsertScale",
+                          "Splice", "NoCharge", "SpliceZeros", "SpliceHere", "SpliceBefore", "SpliceAfter",
+                          "SpliceScale", "SumCharge", "EmptyRight", "SpliceSum"},
+        "Tensor.Bindings": {"WithLength", "BindLength", "RepeatLength"},
         "Math.Indices": {"Index", "Slot", "Literal", "Plus", "Times", "Eval", "Add", "Multiply", "Normalize",
                          "AddSound", "MultiplySound", "NormalizeSound", "Same", "SameSound"},
         "Tensor.Usage": {"Count", "CountSize", "Substitute", "UnusedParts", "SkipUnused"},
@@ -102,16 +106,18 @@ def _demand_claims(workspace: Path) -> None:
             "zero_vec_length", "unit_vec_length", "scale_vec_length", "add_vec_length", "add_vec_0_l",
             "add_vec_0_r", "scale_vec_0", "scale_vec_1", "scale_vec_add", "scale_vec_mul", "nth_add_vec",
             "nth_unit_vec_eq", "idx_demand_length", "ty_demand_length", "zero_idx_use_irrel",
-            "zero_type_use_irrelevance",
+            "zero_type_use_irrelevance", "insert_at_unit", "insert_at_zero", "insert_at_add", "insert_at_scale",
+            "subst_demand_zero", "subst_demand_add", "subst_demand_scale", "subst_demand_unit_eq",
+            "subst_demand_unit_lt", "subst_demand_unit_gt",
         )
-    ) + ("hfTypeOnly",), workspace=workspace)
+    ) + ("hfTypeOnly", "hfBindLength", "hfRepeatLength"), workspace=workspace)
 
 
 def _demands() -> None:
     _demand_claims(WORKSPACE)
     with TemporaryDirectory() as directory:
         workspace = Path(directory) / "packages"
-        for name in ("chunks", "demands", "indices", "usage", "type-usage"):
+        for name in ("chunks", "demands", "contexts", "indices", "usage", "type-usage", "bindings"):
             shutil.copytree(WORKSPACE / name, workspace / name)
         client = workspace / "type-usage/v1/Types.hf"
         # Silently keeping the result of an arrow satisfies the omission
@@ -163,6 +169,9 @@ def _mutations() -> None:
     usage = (WORKSPACE / "usage/v1/Usage.hf").read_bytes()
     types = (WORKSPACE / "type-usage/v1/Types.hf").read_bytes()
     indexed = (chunks, demands, indices, usage)
+    contexts = (WORKSPACE / "contexts/v1/Contexts.hf").read_bytes()
+    bindings = (WORKSPACE / "bindings/v1/Bindings.hf").read_bytes()
+    vectors = (chunks, demands, contexts)
     with parser.cached_build(ROOT) as compiled:
         def check(*sources: bytes) -> None:
             elaborate.elaborate_package([(source, parser.parse_source(compiled, source, surface=True))
@@ -194,6 +203,12 @@ def _mutations() -> None:
             ((*indexed, types), b"requires k < n", b"requires k <= n", "establish"),
             ((*indexed, types), b"requires Demands.Coordinate(Demand(n, shape), k) == 0", b"", "establish"),
             ((*indexed, types), b"Indices.Slot(1)", b"Indices.Slot(0)", "equal"),
+            (vectors, b"0 => Succ(i)", b"0 => i", "equal"),
+            (vectors, b"requires Demands.Size(u) == Demands.Size(v)", b"", "establish"),
+            (vectors, b"requires i < k", b"requires i <= k", "establish"),
+            (vectors, b"requires k < Succ(i)", b"requires k <= Succ(i)", "establish"),
+            (vectors, b"Demands.Scale(a, s)),", b"Demands.Scale(a + 1, s)),", "equal"),
+            ((*indexed, contexts, types, bindings), b"Contexts.Insert(0, Types.Demand", b"Contexts.Insert(1, Types.Demand", "equal"),
             ((chunks, maps, edits), b"Chunks.Link(change, rest)", b"Link(change, rest)", "unknown constructor"),
             ((chunks, maps, edits), b" && Untouched(rest, hour)", b"", "established"),
             ((chunks, maps, edits), b"change.Start <= hour", b"change.Start < hour", "does not establish"),
@@ -211,7 +226,8 @@ def cases() -> list[Case]:
     return [
         Case("reconstruct all four streaming history laws through the locked fold", _digest, lane="toolchain"),
         Case("reconstruct graded index normalization and conversion", _conversion, lane="toolchain"),
-        Case("reconstruct vector laws and unused-slot substitution for indices and types", _demands, lane="toolchain"),
+        Case("reconstruct vector laws, unused slots and binder accounting through the graded core", _demands,
+             lane="toolchain"),
         Case("an arbitrary number of edits preserves size and unrelated entries", _edits, lane="toolchain"),
         Case("reject invalid descent, constructors, proof steps and callers", _mutations, lane="toolchain"),
     ]

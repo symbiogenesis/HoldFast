@@ -732,8 +732,20 @@ Locked examples replay existing Rocq statements.
   allows a type dependency. The [comparison](../../tools/tests/fixtures/demand_vectors.v#from_zero_type_use_irrelevance)
   checks both substitution functions, both omission laws and type demand
   width against the [graded core](../../tools/rocq/graded_core_closure.v#zero_type_use_irrelevance).
+- [Math.Contexts](../../examples/math-packages/contexts/v1/Contexts.hf)
+  inserts an unused slot and shifts existing uses. Removing a binder
+  adds the replacement's demand to the older slots, multiplied by the
+  number of uses. For example, removing the second slot from `[1, 3, 4]`
+  with replacement demand `[2]` gives `[1, 10]`. The first entry stays
+  fixed and the last becomes `4 + 3 * 2`. The [comparison](../../tools/tests/fixtures/demand_vectors.v#splice)
+  recovers all four [insertion laws](../../tools/rocq/graded_core_closure.v#insert_at_unit)
+  and six [substitution laws](../../tools/rocq/graded_core_closure.v#subst_demand_zero).
+  [Tensor.Bindings](../../examples/math-packages/bindings/v1/Bindings.hf)
+  uses the laws to introduce a length binder, then eliminate it. The
+  resulting demand agrees with the original vector type for any length
+  expression and any number of repetitions.
 
-The [index proof](../../examples/math-packages/usage/v1/Usage.hf#SkipUnused)
+The [index proof](../../examples/math-packages/usage/v1/Usage.hf)
 uses the fact that a reference to `i` contributes one use at `i`. In
 the equality branch `i == k`, the same coordinate would have to be
 both zero and one. For such branches the [prover](../../tools/toolchain/proof_certificates.py#PropositionalPrechecker)

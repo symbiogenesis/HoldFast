@@ -1,0 +1,322 @@
+// SPDX-License-Identifier: Apache-2.0
+module Math.Contexts;
+
+import Math.Chunks;
+
+import Math.Demands;
+
+/// Insert a fresh unused binder at position k, clipping k to the context width.
+public definition Chunks.Chain<Nat> Insert(Nat k, Chunks.Chain<Nat> u)
+    decreases k
+=> match (k)
+{
+    0 => Chunks.Link<Nat>(0, u), Succ(m) => match (u)
+    {
+        Chunks.Empty => Chunks.Link<Nat>(0, Chunks.Empty<Nat>()), Chunks.Link(a, xs) => Chunks.Link<Nat>(a, Insert(m, xs)),
+    },
+};
+
+/// Shift the position of a use past the fresh binder.
+public definition Nat Shift(Nat k, Nat i)
+    decreases k
+=> match (k)
+{
+    0 => Succ(i), Succ(m) => match (i)
+    {
+        0 => 0, Succ(x) => Succ(Shift(m, x)),
+    },
+};
+
+/// A weakened closed term stays closed.
+public theorem InsertZeros(Nat k, Nat n)
+    decreases k
+    ensures Demands.Zeros(k + Succ(n)) == Insert(k, Demands.Zeros(k + n))
+proof
+{
+    match (k)
+    {
+        0 => assert Demands.Zeros(Succ(n)) == Chunks.Link<Nat>(0, Demands.Zeros(n));
+        Succ(m) => assert Demands.Zeros(m + Succ(n)) == Insert(m, Demands.Zeros(m + n)) by InsertZeros(m, n);
+    }
+}
+
+/// Moving the reference is equivalent to weakening its demand.
+public theorem InsertBasis(Nat k, Nat n, Nat i)
+    decreases k
+    ensures Demands.Basis(k + Succ(n), Shift(k, i)) == Insert(k, Demands.Basis(k + n, i))
+proof
+{
+    match (k)
+    {
+        0 => assert Shift(0, i) == Succ(i);
+        Succ(m) => match (i)
+        {
+            0 => assert Demands.Zeros(m + Succ(n)) == Insert(m, Demands.Zeros(m + n)) by InsertZeros(m, n);
+            Succ(x) => assert Demands.Basis(m + Succ(n), Shift(m, x)) == Insert(m, Demands.Basis(m + n, x)) by InsertBasis(m, n, x);
+        }
+    }
+}
+
+/// Adding demands commutes with weakening in a common context.
+public theorem InsertSum(Nat k, Chunks.Chain<Nat> u, Chunks.Chain<Nat> v)
+    requires Demands.Size(u) == Demands.Size(v)
+    requires k <= Demands.Size(u)
+    decreases k
+    ensures Demands.Sum(Insert(k, u), Insert(k, v)) == Insert(k, Demands.Sum(u, v))
+proof
+{
+    match (k)
+    {
+        0 => assert 0 + 0 == 0;
+        Succ(m) => match (u)
+        {
+            Chunks.Empty =>
+            {
+                assert 0 == 1;
+                assert Demands.Sum(Insert(k, u), Insert(k, v)) == Insert(k, Demands.Sum(u, v));
+            }
+            Chunks.Link(a, xs) => match (v)
+            {
+                Chunks.Empty =>
+                {
+                    assert 0 == 1;
+                    assert Demands.Sum(Insert(k, u), Insert(k, v)) == Insert(k, Demands.Sum(u, v));
+                }
+                Chunks.Link(b, ys) =>
+                {
+                    assert m <= Demands.Size(xs);
+                    assert Demands.Size(xs) == Demands.Size(ys);
+                    assert Demands.Sum(Insert(m, xs), Insert(m, ys)) == Insert(m, Demands.Sum(xs, ys)) by InsertSum(m, xs, ys);
+                }
+            }
+        }
+    }
+}
+
+/// Scaling leaves the fresh binder unused.
+public theorem InsertScale(Nat k, Nat q, Chunks.Chain<Nat> u)
+    decreases k
+    ensures Demands.Scale(q, Insert(k, u)) == Insert(k, Demands.Scale(q, u))
+proof
+{
+    match (k)
+    {
+        0 => assert q * 0 == 0;
+        Succ(m) => match (u)
+        {
+            Chunks.Empty => assert q * 0 == 0;
+            Chunks.Link(a, xs) => assert Demands.Scale(q, Insert(m, xs)) == Insert(m, Demands.Scale(q, xs)) by InsertScale(m, q, xs);
+        }
+    }
+}
+
+/// Replace slot k by s, charging its scaled demand to older binders.
+public definition Chunks.Chain<Nat> Splice(Nat k, Chunks.Chain<Nat> s, Chunks.Chain<Nat> u)
+    decreases k
+=> match (k)
+{
+    0 => match (u)
+    {
+        Chunks.Empty => Chunks.Empty<Nat>(), Chunks.Link(a, xs) => Demands.Sum(xs, Demands.Scale(a, s)),
+    }, Succ(m) => match (u)
+    {
+        Chunks.Empty => Chunks.Empty<Nat>(), Chunks.Link(a, xs) => Chunks.Link<Nat>(a, Splice(m, s, xs)),
+    },
+};
+
+/// A zero-use binder adds no demand at matching width.
+public lemma NoCharge(Chunks.Chain<Nat> u, Chunks.Chain<Nat> s)
+    requires Demands.Size(u) == Demands.Size(s)
+    ensures Demands.Sum(u, Demands.Scale(0, s)) == u
+proof
+{
+    calc
+    {
+        Demands.Sum(u, Demands.Scale(0, s));
+        == Demands.Sum(u, Demands.Zeros(Demands.Size(s))) by Demands.ScaleZero(s);
+        == Demands.Sum(u, Demands.Zeros(Demands.Size(u)));
+        == u by Demands.ZeroRight(u);
+    }
+}
+
+/// Substituting into a zero demand removes a single zero.
+public theorem SpliceZeros(Nat k, Nat n, Chunks.Chain<Nat> s)
+    requires Demands.Size(s) == n
+    decreases k
+    ensures Splice(k, s, Demands.Zeros(k + Succ(n))) == Demands.Zeros(k + n)
+proof
+{
+    match (k)
+    {
+        0 =>
+        {
+            assert Demands.Size(Demands.Zeros(n)) == n by Demands.ZerosSize(n);
+            assert Demands.Sum(Demands.Zeros(n), Demands.Scale(0, s)) == Demands.Zeros(n) by NoCharge(Demands.Zeros(n), s);
+        }
+        Succ(m) => assert Splice(m, s, Demands.Zeros(m + Succ(n))) == Demands.Zeros(m + n) by SpliceZeros(m, n, s);
+    }
+}
+
+/// One use of the replaced slot incurs s exactly once.
+public theorem SpliceHere(Nat k, Nat n, Chunks.Chain<Nat> s)
+    requires Demands.Size(s) == n
+    decreases k
+    ensures Splice(k, s, Demands.Basis(k + Succ(n), k)) == Chunks.Append<Nat>(Demands.Zeros(k), s)
+proof
+{
+    match (k)
+    {
+        0 =>
+        {
+            calc
+            {
+                Demands.Sum(Demands.Zeros(n), Demands.Scale(1, s));
+                == Demands.Sum(Demands.Zeros(n), s) by Demands.ScaleOne(s);
+                == Demands.Sum(Demands.Zeros(Demands.Size(s)), s);
+                == s by Demands.ZeroLeft(s);
+            }
+        }
+        Succ(m) => assert Splice(m, s, Demands.Basis(m + Succ(n), m)) == Chunks.Append<Nat>(Demands.Zeros(m), s) by SpliceHere(m, n, s);
+    }
+}
+
+/// A reference before the removed slot stays in place.
+public theorem SpliceBefore(Nat k, Nat n, Nat i, Chunks.Chain<Nat> s)
+    requires i < k
+    requires Demands.Size(s) == n
+    decreases k
+    ensures Splice(k, s, Demands.Basis(k + Succ(n), i)) == Demands.Basis(k + n, i)
+proof
+{
+    match (k)
+    {
+        0 => assert Splice(0, s, Demands.Basis(Succ(n), i)) == Demands.Basis(n, i);
+        Succ(m) => match (i)
+        {
+            0 => assert Splice(m, s, Demands.Zeros(m + Succ(n))) == Demands.Zeros(m + n) by SpliceZeros(m, n, s);
+            Succ(x) => assert Splice(m, s, Demands.Basis(m + Succ(n), x)) == Demands.Basis(m + n, x) by SpliceBefore(m, n, x, s);
+        }
+    }
+}
+
+/// A reference after the removed slot shifts back one position.
+public theorem SpliceAfter(Nat k, Nat n, Nat i, Chunks.Chain<Nat> s)
+    requires k < Succ(i)
+    requires Demands.Size(s) == n
+    decreases k
+    ensures Splice(k, s, Demands.Basis(k + Succ(n), Succ(i))) == Demands.Basis(k + n, i)
+proof
+{
+    match (k)
+    {
+        0 =>
+        {
+            assert Demands.Size(Demands.Basis(n, i)) == n by Demands.BasisSize(n, i);
+            assert Demands.Sum(Demands.Basis(n, i), Demands.Scale(0, s)) == Demands.Basis(n, i) by NoCharge(Demands.Basis(n, i), s);
+        }
+        Succ(m) => match (i)
+        {
+            0 => assert Splice(k, s, Demands.Basis(k + Succ(n), 1)) == Demands.Basis(k + n, 0);
+            Succ(x) => assert Splice(m, s, Demands.Basis(m + Succ(n), Succ(x))) == Demands.Basis(m + n, x) by SpliceAfter(m, n, x, s);
+        }
+    }
+}
+
+/// Scaling before substitution changes every charge by the same factor.
+public theorem SpliceScale(Nat k, Nat q, Chunks.Chain<Nat> s, Chunks.Chain<Nat> u)
+    decreases k
+    ensures Splice(k, s, Demands.Scale(q, u)) == Demands.Scale(q, Splice(k, s, u))
+proof
+{
+    match (k)
+    {
+        0 => match (u)
+        {
+            Chunks.Empty => assert Chunks.Empty<Nat>() == Chunks.Empty<Nat>();
+            Chunks.Link(a, xs) =>
+            {
+                calc
+                {
+                    Demands.Sum(Demands.Scale(q, xs), Demands.Scale(q * a, s));
+                    == Demands.Sum(Demands.Scale(q, xs), Demands.Scale(q, Demands.Scale(a, s))) by Demands.ScaleProduct(q, a, s);
+                    == Demands.Scale(q, Demands.Sum(xs, Demands.Scale(a, s))) by Demands.ScaleSum(q, xs, Demands.Scale(a, s));
+                }
+            }
+        }
+        Succ(m) => match (u)
+        {
+            Chunks.Empty => assert Chunks.Empty<Nat>() == Chunks.Empty<Nat>();
+            Chunks.Link(a, xs) => assert Splice(m, s, Demands.Scale(q, xs)) == Demands.Scale(q, Splice(m, s, xs)) by SpliceScale(m, q, s, xs);
+        }
+    }
+}
+
+/// Combining the uses before or after charging gives the same totals.
+public lemma SumCharge(Nat a, Nat b, Chunks.Chain<Nat> s, Chunks.Chain<Nat> u, Chunks.Chain<Nat> v)
+    decreases u
+    ensures Demands.Sum(Demands.Sum(u, v), Demands.Scale(a + b, s)) == Demands.Sum(Demands.Sum(u, Demands.Scale(a, s)), Demands.Sum(v, Demands.Scale(b, s)))
+proof
+{
+    match (u)
+    {
+        Chunks.Empty => assert Chunks.Empty<Nat>() == Chunks.Empty<Nat>();
+        Chunks.Link(x, xs) => match (v)
+        {
+            Chunks.Empty => match (s)
+            {
+                Chunks.Empty => assert Chunks.Empty<Nat>() == Chunks.Empty<Nat>();
+                Chunks.Link(z, zs) => assert Chunks.Empty<Nat>() == Chunks.Empty<Nat>();
+            }
+            Chunks.Link(y, ys) => match (s)
+            {
+                Chunks.Empty => assert Chunks.Empty<Nat>() == Chunks.Empty<Nat>();
+                Chunks.Link(z, zs) =>
+                {
+                    assert x + y + (a + b) * z == x + a * z + (y + b * z);
+                    assert Demands.Sum(Demands.Sum(xs, ys), Demands.Scale(a + b, zs)) == Demands.Sum(Demands.Sum(xs, Demands.Scale(a, zs)), Demands.Sum(ys, Demands.Scale(b, zs))) by SumCharge(a, b, zs, xs, ys);
+                }
+            }
+        }
+    }
+}
+
+/// No pair of coordinates remains if the right vector is empty.
+public lemma EmptyRight(Chunks.Chain<Nat> u)
+    ensures Demands.Sum(u, Chunks.Empty<Nat>()) == Chunks.Empty<Nat>()
+proof
+{
+    match (u)
+    {
+        Chunks.Empty => assert Chunks.Empty<Nat>() == Chunks.Empty<Nat>();
+        Chunks.Link(_, _) => assert Chunks.Empty<Nat>() == Chunks.Empty<Nat>();
+    }
+}
+
+/// Substitution distributes over addition even when the sum truncates.
+public theorem SpliceSum(Nat k, Chunks.Chain<Nat> s, Chunks.Chain<Nat> u, Chunks.Chain<Nat> v)
+    decreases k
+    ensures Splice(k, s, Demands.Sum(u, v)) == Demands.Sum(Splice(k, s, u), Splice(k, s, v))
+proof
+{
+    match (k)
+    {
+        0 => match (u)
+        {
+            Chunks.Empty => assert Chunks.Empty<Nat>() == Chunks.Empty<Nat>();
+            Chunks.Link(a, xs) => match (v)
+            {
+                Chunks.Empty => assert Demands.Sum(Demands.Sum(xs, Demands.Scale(a, s)), Chunks.Empty<Nat>()) == Chunks.Empty<Nat>() by EmptyRight(Demands.Sum(xs, Demands.Scale(a, s)));
+                Chunks.Link(b, ys) => assert Demands.Sum(Demands.Sum(xs, ys), Demands.Scale(a + b, s)) == Demands.Sum(Demands.Sum(xs, Demands.Scale(a, s)), Demands.Sum(ys, Demands.Scale(b, s))) by SumCharge(a, b, s, xs, ys);
+            }
+        }
+        Succ(m) => match (u)
+        {
+            Chunks.Empty => assert Chunks.Empty<Nat>() == Chunks.Empty<Nat>();
+            Chunks.Link(a, xs) => match (v)
+            {
+                Chunks.Empty => assert Chunks.Empty<Nat>() == Chunks.Empty<Nat>();
+                Chunks.Link(b, ys) => assert Splice(m, s, Demands.Sum(xs, ys)) == Demands.Sum(Splice(m, s, xs), Splice(m, s, ys)) by SpliceSum(m, s, xs, ys);
+            }
+        }
+    }
+}
