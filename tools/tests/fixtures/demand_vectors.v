@@ -340,4 +340,95 @@ Proof.
   rewrite size, !basis, splice in law. apply law; [now apply Nat.ltb_lt | exact E].
 Qed.
 
+(* Project each typing constructor to the term-variable demand it carries. *)
+Definition projects (width : nat) (u : list nat) :=
+  exists c, hfCompute width c = encode u.
+
+Lemma free_projection n : projects n (zero_vec n).
+Proof. exists (hfFree tt). exact (zeros n). Qed.
+
+Lemma read_projection n i : projects n (unit_vec n i).
+Proof. exists (hfRead i). exact (basis n i). Qed.
+
+Lemma sum_projection n u v : projects n u -> projects n v -> projects n (add_vec u v).
+Proof.
+  intros [x H] [y K]. exists (hfBoth x y).
+  change (hfSum (hfCompute n x) (hfCompute n y) = encode (add_vec u v)).
+  now rewrite H, K, addition.
+Qed.
+
+Lemma repeat_projection n q u : projects n u -> projects n (scale_vec q u).
+Proof.
+  intros [x H]. exists (hfRepeat q x).
+  change (hfScale q (hfCompute n x) = encode (scale_vec q u)).
+  now rewrite H, scale.
+Qed.
+
+Lemma abstract_projection n q u : projects (S n) (q :: u) -> projects n u.
+Proof.
+  intros [x H]. exists (hfAbstract x).
+  change (hfOuter (hfCompute (S n) x) = encode u). now rewrite H.
+Qed.
+
+Lemma projection ic gamma u v t a :
+  HasType ic gamma u v t a -> projects (length gamma) u.
+Proof.
+  induction 1; cbn [length] in *;
+    eauto using free_projection, read_projection, sum_projection, repeat_projection, abstract_projection.
+Qed.
+
+Definition from_HasType_u_len : ltac:(let t := type of HasType_u_len in exact t).
+Proof.
+  intros ic gamma u v t a H. destruct (projection _ _ _ _ _ _ H) as [c Hc].
+  rewrite <- size, <- Hc. exact (hfWidth (length gamma) c).
+Qed.
+
+Lemma cons_demand n item len :
+  ty_demand n (TVec item (IAdd (INat 1) len)) = ty_demand n (TVec item len).
+Proof.
+  apply injective. rewrite <- !demand. exact (hfConsDemand n (shape item) (expr len)).
+Qed.
+
+Definition from_HasType_v_eq : ltac:(let t := type of HasType_v_eq in exact t).
+Proof.
+  induction 1; try reflexivity; auto.
+  now rewrite cons_demand.
+Qed.
+
+Lemma equal_rows u v : hfEqualRows (encode u) (encode v) = nat_list_eqb u v.
+Proof.
+  revert v. induction u as [|x xs IH]; intros [|y ys]; try reflexivity.
+  change (andb (Nat.eqb x y) (hfEqualRows (encode xs) (encode ys)) =
+          andb (Nat.eqb x y) (nat_list_eqb xs ys)).
+  now rewrite IH.
+Qed.
+
+Definition from_nat_list_eqb_eq : ltac:(let t := type of nat_list_eqb_eq in exact t).
+Proof.
+  intros u v. rewrite <- equal_rows. split.
+  - intro H. now apply injective, hfEqualSound.
+  - intros ->. apply hfEqualRefl.
+Qed.
+
+Lemma check_rows ic u u' v v' a b :
+  hfCheckRows ic (encode u) (encode u') (encode v) (encode v') (ty_convb a b) (shape b) =
+  check_conv_demands ic u u' v v' a b.
+Proof.
+  unfold check_conv_demands. rewrite <- !equal_rows, <- demand. reflexivity.
+Qed.
+
+Definition from_demand_changing_conv_refused :
+    ltac:(let t := type of demand_changing_conv_refused in exact t).
+Proof.
+  split.
+  - intros ic u u' v v' a b changed. rewrite <- check_rows.
+    destruct (hfCheckRows ic (encode u) (encode u') (encode v) (encode v') (ty_convb a b) (shape b))
+      eqn:E; [|reflexivity].
+    pose proof (hfPreserveRows ic (encode u) (encode u') (encode v) (encode v')
+                 (ty_convb a b) (shape b) E) as law.
+    injection law as Hu Hv _. apply injective in Hu. apply injective in Hv. destruct changed; contradiction.
+  - intros ic gamma u u' v v' t a b H K E changed. apply changed.
+    now rewrite (from_HasType_v_eq _ _ _ _ _ _ H), (from_HasType_v_eq _ _ _ _ _ _ K).
+Qed.
+
 End DemandVectors.

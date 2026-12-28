@@ -11,6 +11,8 @@ import Math.Indices;
 
 import Tensor.Types;
 
+import Tensor.Typing;
+
 import Tensor.Usage;
 
 /// Introduce a fresh variable for the length, leaving the element type independent.
@@ -66,5 +68,26 @@ proof
         Types.Vector(item, length) => assert Types.Demand(0, item) == Chunks.Empty<Nat>() by NoSlots(item);
         Types.Boxed(q, item) => assert Types.Demand(0, item) == Chunks.Empty<Nat>() by NoSlots(item);
         Types.Arrow(q, input, output) => assert Types.Demand(0, input) == Chunks.Empty<Nat>() by NoSlots(input);
+    }
+}
+
+/// A recursive function removes its own slot and the argument from the outer row.
+public theorem CapturedTwice(Nat width)
+    ensures Demands.Size(Typing.Compute(width, Typing.Abstract(Typing.Abstract(Typing.Both(Typing.Read(0), Typing.Repeat(2, Typing.Read(2))))))) == width
+proof
+{
+    assert Demands.Size(Typing.Compute(width, Typing.Abstract(Typing.Abstract(Typing.Both(Typing.Read(0), Typing.Repeat(2, Typing.Read(2))))))) == width by Typing.Width(width, Typing.Abstract(Typing.Abstract(Typing.Both(Typing.Read(0), Typing.Repeat(2, Typing.Read(2))))));
+}
+
+/// The constant cell added by a constructor introduces no references to index variables.
+public theorem TwoCellsDemand(Nat n, Types.Shape item, Indices.Index length)
+    ensures Types.Demand(n, Types.Vector(item, Indices.Plus(Indices.Literal(1), Indices.Plus(Indices.Literal(1), length)))) == Types.Demand(n, Types.Vector(item, length))
+proof
+{
+    calc
+    {
+        Types.Demand(n, Types.Vector(item, Indices.Plus(Indices.Literal(1), Indices.Plus(Indices.Literal(1), length))));
+        == Types.Demand(n, Types.Vector(item, Indices.Plus(Indices.Literal(1), length))) by Typing.ConsDemand(n, item, Indices.Plus(Indices.Literal(1), length));
+        == Types.Demand(n, Types.Vector(item, length)) by Typing.ConsDemand(n, item, length);
     }
 }

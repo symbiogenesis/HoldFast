@@ -116,7 +116,10 @@ _CONTEXT_EXPORTS = {
 def _demand_claims(workspace: Path) -> None:
     _inventory("bindings", {
         **_CONTEXT_EXPORTS,
-        "Tensor.Bindings": {"WithLength", "BindLength", "RepeatLength", "NoSlots"},
+        "Tensor.Typing": {"Cost", "Free", "Read", "Both", "Repeat", "Abstract", "Outer", "Compute",
+                          "Shorter", "OuterWidth", "Width", "ConsDemand", "EqualRows", "EqualSound",
+                          "EqualRefl", "CheckRows", "PreserveRows"},
+        "Tensor.Bindings": {"WithLength", "BindLength", "RepeatLength", "NoSlots", "CapturedTwice", "TwoCellsDemand"},
         "Math.Indices": {"Index", "Slot", "Literal", "Plus", "Times", "Eval", "Add", "Multiply", "Normalize",
                          "AddSound", "MultiplySound", "NormalizeSound", "Same", "SameSound"},
         **_TYPE_EXPORTS,
@@ -129,8 +132,9 @@ def _demand_claims(workspace: Path) -> None:
             "insert_at_scale",
             "subst_demand_zero", "subst_demand_add", "subst_demand_scale", "subst_demand_unit_eq",
             "subst_demand_unit_lt", "subst_demand_unit_gt",
+            "HasType_u_len", "HasType_v_eq", "nat_list_eqb_eq", "demand_changing_conv_refused",
         )),
-        "hfTypeOnly", "hfBindLength", "hfRepeatLength",
+        "hfTypeOnly", "hfBindLength", "hfRepeatLength", "hfCapturedTwice", "hfTwoCellsDemand",
     ), workspace=workspace)
 
 
@@ -148,6 +152,15 @@ def _demands() -> None:
             _demand_claims(workspace)
         message = str(mismatch.exception)
         ensure("demand_vectors.v" in message and "convertible" in message, message)
+        shutil.copyfile(WORKSPACE / "type-usage/v1/Types.hf", client)
+        # The row law alone does not prove that an unrelated shape conversion
+        # failed. Compare the complete decision with the original checker.
+        checker = workspace / "bindings/v1/Typing.hf"
+        checker.write_bytes(checker.read_bytes().replace(b"&& compatible &&", b"&& true &&"))
+        with raises(RuntimeError) as mismatch:
+            _demand_claims(workspace)
+        message = str(mismatch.exception)
+        ensure("demand_vectors.v" in message and "Unable to unify" in message and "hfCheckRows" in message, message)
 
 
 def _term_claims(workspace: Path) -> None:
@@ -261,7 +274,9 @@ def _mutations() -> None:
     rows = (WORKSPACE / "shape-conversion/v1/Rows.hf").read_bytes()
     shapes = (*indexed, types, conversion, equivalence)
     contexts = (WORKSPACE / "contexts/v1/Contexts.hf").read_bytes()
+    typing = (WORKSPACE / "bindings/v1/Typing.hf").read_bytes()
     bindings = (WORKSPACE / "bindings/v1/Bindings.hf").read_bytes()
+    rules = (*indexed, contexts, types, typing)
     vectors = (chunks, demands, contexts)
     renaming = (WORKSPACE / "renaming/v1/Renaming.hf").read_bytes()
     substitution = (WORKSPACE / "substitution/v1/Substitution.hf").read_bytes()
@@ -311,8 +326,11 @@ def _mutations() -> None:
             (vectors, b"requires i < k", b"requires i <= k", "establish"),
             (vectors, b"requires k < Succ(i)", b"requires k <= Succ(i)", "establish"),
             (vectors, b"Demands.Scale(a, s)),", b"Demands.Scale(a + 1, s)),", "equal"),
-            ((*indexed, contexts, types, bindings), b"Contexts.Insert(0, Types.Demand", b"Contexts.Insert(1, Types.Demand", "equal"),
-            ((*indexed, contexts, types, bindings), b"NoSlots(input)", b"NoSlots(shape)", "structurally smaller"),
+            (rules, b"Outer(Compute(Succ(width), x)),", b"Outer(Compute(width, x)),", "establish"),
+            (rules, b"a == b && EqualRows(xs, ys)", b"EqualRows(xs, ys)", "establish"),
+            (rules, b"EqualRows(v, nextV) && compatible", b"compatible", "establish"),
+            ((*rules, bindings), b"Contexts.Insert(0, Types.Demand", b"Contexts.Insert(1, Types.Demand", "equal"),
+            ((*rules, bindings), b"NoSlots(input)", b"NoSlots(shape)", "structurally smaller"),
             ((*vectors, renaming), b"LiftIdentity(Up(f))", b"LiftIdentity(f)", "justification"),
             ((*vectors, renaming), b"LiftCompose(Up(f), Up(g), Up(h))", b"LiftCompose(f, g, h)", "justification"),
             ((*vectors, renaming), b"Rename<T>(Up(Up(r)), body)", b"Rename<T>(Up(Up(r)), term)", "structurally smaller"),

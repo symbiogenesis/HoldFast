@@ -756,6 +756,17 @@ Locked examples replay existing Rocq statements.
   expression and any number of repetitions. A separate induction proves
   that every type has [empty demand](../../tools/rocq/graded_core_closure.v#ty_demand_0)
   when there are no index slots.
+- [Tensor.Typing](../../examples/math-packages/bindings/v1/Typing.hf)
+  reconstructs the computation demand of a typing derivation from reads,
+  sums, grade multiplication and binder removal. The [projection](../../tools/tests/fixtures/demand_vectors.v#projection)
+  supplies such a tree for every typing rule, including the two nested
+  binders of a recursive function. Its width always equals the number of
+  term variables. Adding one to a vector length preserves type demand.
+  A [conversion check](../../tools/tests/fixtures/demand_vectors.v#check_rows)
+  compares every entry and both row lengths. A shape match still requires
+  unchanged term and type demand and agreement with the target type.
+  The [importer](../../examples/math-packages/bindings/v1/Bindings.hf)
+  exercises a recursive closure and two successive vector constructors.
 - [Graded.Renaming](../../examples/math-packages/renaming/v1/Renaming.hf)
   handles all fourteen term constructors with a parameter for annotations.
   Lifting a renaming under a binder keeps slot zero fixed. It maps every
