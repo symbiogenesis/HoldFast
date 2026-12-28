@@ -269,6 +269,12 @@ carry no completed hours.
 | Q25mt | X | 32 | 18–46 | n/a | n/a |
 | Q25mu | X | 48 | 26–70 | n/a | n/a |
 | Q25mv | X | 32 | 18–46 | n/a | n/a |
+| Q25mw | X | 48 | 26–70 | n/a | n/a |
+| Q25mx | X | 48 | 28–68 | n/a | n/a |
+| Q25my | X | 32 | 18–46 | n/a | n/a |
+| Q25mz | X | 24 | 14–34 | n/a | n/a |
+| Q25na | X | 64 | 32–96 | n/a | n/a |
+| Q25nb | X | 2 | 1–3 | n/a | n/a |
 
 <a id="q19-qualify-existing-proof-tooling-and-one-reusable-component"></a>
 
@@ -9386,6 +9392,92 @@ reject a smaller budget, a recursive call, a larger frame, changed link
 restoration and excess transient stack movement. Saved-slot integrity,
 machine transport and installed allocation remain with
 [Q25aq](../../PLAN.md#q25aq).
+
+<a id="q25mw-derive-packet-arguments-and-initialization-from-linked-caller-words"></a>
+
+## Q25mw · Derive packet arguments and initialization from linked caller words
+
+The [caller evaluator](../../tools/rocq/packet_caller_words.v#drive)
+reconstructs the argument capabilities and ordered scalar stores from the
+ten linked startup sequences. On nine calls the [entry theorem](../../tools/rocq/packet_caller_projection.v#before_first_read)
+establishes both descriptors and initialized spans before the first read.
+The tenth call rejects a truncated descriptor. The [register census](../../tools/README.md#linked-packet-caller)
+checks the six overlapping data capabilities against their encodings.
+[Controls](../../tools/tests/test_holdfast_packet_caller_words.py) change
+caller instructions, stores, a register mask and the image binding.
+The starting roots, exact instruction effects and installed caller still
+need qualification under [Q25ap](../../PLAN.md#q25ap).
+
+<a id="q25mx-prove-context-separation-through-callbacks-and-restoration"></a>
+
+## Q25mx · Prove context separation through callbacks and restoration
+
+The [authority proof](../../tools/rocq/packet_context.v#confinement)
+derives separation from initial bounds, even when a callback spills,
+reloads or returns capabilities. [Prefix comparison](../../tools/rocq/packet_context.v#prefixes)
+checks feasibility of the same context byte trace at arbitrary interruption
+points. A [saved alias](../../tools/rocq/packet_context.v#dormant_alias)
+permits a read with initially empty registers. A [separate statement](../../tools/rocq/packet_context_review.v#reviewed_callbacks)
+checks that suspended and dormant roots and the publication guarantees
+remain in the proof. Deployment must isolate all these roots and account
+for non-byte observations under [Q25ap](../../PLAN.md#q25ap).
+
+<a id="q25my-prove-joint-publication-for-two-interleaved-packet-calls"></a>
+
+## Q25my · Prove joint publication for two interleaved packet calls
+
+The [joint proof](../../tools/rocq/packet_reentry.v#both_calls)
+combines two histories on separate argument objects. Every interleaving
+preserves their reads and both caller postconditions, including loan
+restoration and the result views. The [replay](../../tools/toolchain/packet_history.py#render)
+relocates a checksum refusal and inserts it immediately before the
+successful call clears the write bit. Same-frame re-entry is incompatible
+with separation. This example uses the byte model. The installed machine
+and re-entry policy remain with [Q25ap](../../PLAN.md#q25ap).
+
+<a id="q25mz-check-packet-access-coverage-and-preservation-at-every-prefix"></a>
+
+## Q25mz · Check packet access coverage and preservation at every prefix
+
+The [footprint proof](../../tools/rocq/packet_footprint.v#sound)
+identifies the exact sets of arena bytes read and argument bytes written
+on each of the nine validator histories. It proves that the packet,
+descriptor objects, result padding and untouched arena bytes survive every
+prefix. Omitting the final payload byte's reads preserves the write log
+and passes the read bounds check alone. The new check rejects the omission,
+a result-padding write and an overlap write. [Statement controls](../../tools/tests/test_holdfast_packet_history.py#_statement_refusals)
+reject evidence for a different history. [Q25ap](../../PLAN.md#q25ap)
+retains coverage of arbitrary admitted executions.
+
+<a id="q25na-prove-saved-links-and-stack-restoration-through-nested-packet-calls"></a>
+
+## Q25na · Prove saved links and stack restoration through nested packet calls
+
+The [stack simulation](../../tools/rocq/packet_frame_integrity.v#simulation)
+tracks the stack cursor, return register and saved values. The
+[return proof](../../tools/rocq/packet_frame_integrity.v#restored) recovers
+the innermost continuation and caller cursor. Direct transfers exclude
+saved slots. The [indirect transfer check](../../tools/rocq/packet_frame_integrity.v#recorded_transfer)
+covers 501 recorded accesses on the ten development images.
+[Controls](../../tools/tests/test_holdfast_packet_flow.py#_controls)
+alter direct transfers and indirect observations. Arbitrary indirect
+paths, trap behavior, installed storage and machine correspondence remain
+with [Q25aq](../../PLAN.md#q25aq).
+
+<a id="q25nb-check-stage-0-access-traces-and-frame-bounds-against-independent-records"></a>
+
+## Q25nb · Check Stage 0 access traces and frame bounds against independent records
+
+The [traced evaluator](../../tools/rocq/native_stage0_trace.v#forget_events)
+preserves ordinary evaluation. Its [memory proof](../../tools/rocq/native_stage0_trace.v#trace_memory)
+recovers reads and the final memory from the ordered writes. The
+[independent comparison](../extensions/unified-source-contract.md#stage-0-ordered-accesses)
+matches 118 packet accesses and 153,658 service accesses across 1,206
+service calls. The service run relies on extraction and the host driver.
+The [frame checks](../extensions/unified-source-contract.md#stage-0-frame-bounds)
+cover 25 raw exports and 23 projected functions. Rocq proves that
+evaluation stays within the declared slot budgets. [Q25dd](../../PLAN.md#q25dd)
+retains the general projection and machine interpretation obligations.
 
 ## Playground argument controls and counterexample replay
 

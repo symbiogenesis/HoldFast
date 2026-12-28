@@ -241,13 +241,27 @@ same byte observations before return even if the validators take different
 paths. This comparison excludes timing, registers, stack traffic and the
 reply itself.
 
-For the [bounds argument](../../tools/rocq/packet_publication.v#root_separation),
-each context root must be disjoint from the four objects. Cursor moves and
-narrowing stay within those bounds. Deployment must show that these roots
-cover every context access throughout the call, including any callbacks or
-re-entry. An [intervening read](../../tools/rocq/packet_publication.v#exposed)
-through a retained result alias can observe a writable descriptor before
-the final permission clear while leaving the returned bytes unchanged.
+The [context proof](../../tools/rocq/packet_context.v#confinement) starts
+with all the bounds available to the context in registers, suspended calls
+and storage. These must exclude all four objects. A callback can copy or
+narrow its grants, reload saved capabilities and return grants to its caller.
+The proof allows any access within those bounds, even if permission checks
+would deny it. It derives separation for every such step. At
+[any interruption](../../tools/rocq/packet_context.v#prefixes), two runs
+that agree outside the objects admit the same context byte observations.
+An empty register set alone is insufficient. Restoring a saved frame or
+reloading a [dormant alias](../../tools/rocq/packet_context.v#dormant_alias)
+can expose the temporary write permission
+[before the final clear](../../tools/rocq/packet_publication.v#exposed).
+
+For [two disjoint validator calls](../../tools/rocq/packet_reentry.v#both_calls),
+Rocq combines their initial memories and checks both caller postconditions
+in the same final memory for every interleaving. The replay inserts a
+relocated checksum rejection just before a successful call clears the write
+permission. This exercises the byte model. The installed switcher still
+has to identify and isolate all accessible roots and connect each machine
+step to the model. Timing, register contents and stack observations still
+need their own arguments.
 
 For the packet, trace results, view authority and pre-metadata descriptor checks to proofs. Include foreign adapters in the evidence and cost ledger.
 Substituting host execution must reveal missing target evidence.

@@ -1415,6 +1415,16 @@ requires reads of both descriptors' base and length fields before the first
 backing access. It refuses any write to the shared packet descriptor, including
 a write followed by restoration before return.
 
+For [protected histories](../../tools/README.md#protected-packet-histories),
+the [Rocq footprint check](../../tools/rocq/packet_footprint.v#sound)
+also requires each expected arena byte to be read. Framing failure reads
+none. Header and extent failures read the four header bytes. A checksum
+decision reads the header and exactly the declared payload. Repeated reads
+cannot substitute for a missing byte. The writes cover exactly the 52
+result bytes and, if framing passed, the first eight destination bytes.
+Every prefix preserves the packet, both descriptors, result padding and
+the rest of the arena.
+
 During each observed call, each read must fit within the live callee stack or
 within one argument. Each store must fit within the live stack or one writable
 argument. The live stack lies between the current tagged stack cursor and its
