@@ -749,7 +749,7 @@ def qualify_native_stage0_opt(root: Path, *, replay_rocq: bool = True) -> dict[s
         ("native_stage0_opt.v", NATIVE_STAGE0_OPT_V.read_bytes()),
         *((name, NATIVE_STAGE0_OPT_V.with_name(name).read_bytes()) for name in (
             "native_stage0_trace.v", "native_stage0_frames.v", "native_stage0_projection.v",
-            "native_stage0_export.v", "native_stage0_opt_trace.v",
+            "native_stage0_export.v", "native_stage0_opt_trace.v", "native_stage0_guard.v", "native_stage0_control.v",
         )),
         ("native_stage0_opt_cases.v", projection),
         *packet_terms, *slot_terms,
@@ -772,7 +772,7 @@ def qualify_native_stage0_opt(root: Path, *, replay_rocq: bool = True) -> dict[s
             units,
             audit_imports=("native_stage0_ir", "native_stage0_opt", "native_stage0_opt_cases", "native_packet",
                            "native_slot_check", "native_stage0_opt_clients", "native_stage0_opt_trace",
-                           "packet_effects", "slots_effects"),
+                           "native_stage0_control", "packet_effects", "slots_effects"),
             theorem_refs=[f"NativeStage0Opt.{name}" for name in NATIVE_STAGE0_OPT_THEOREMS] + replay_refs
             + list(native_stage0_opt_replay.REFERENCE_THEOREMS)
             + list(native_stage0_opt_replay.TRACE_THEOREMS)

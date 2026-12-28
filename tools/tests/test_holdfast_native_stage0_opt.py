@@ -180,6 +180,7 @@ def _differential_projection_case() -> None:
     ensure(0 < cast("int", summary["changed_cases"]) < 110, "need rewrites and retained expressions")
     ensure(projection.count(b"Example ") == len(refs), "missing differential proof")
     ensure(projection.count(b"apply validate_statement") == 110, "each pair needs all-state replay")
+    ensure(projection.count(b"apply StageControl.validate") == 110, "each pair needs guarded trace replay")
     ensure(all(f"Example {name} :".encode() in projection for name in refs), "unaudited differential proof")
     buf = {"op": "var", "name": "buf"}
     for node in ({"op": "cap_attenuate", "cap": buf, "keep_read": True, "keep_write": False},
@@ -196,6 +197,9 @@ def _rejected_pair(optimize: Callable[[dict[str, Any]], dict[str, Any]]) -> str:
             [
                 ("native_stage0_ir.v", native_stage0_ir.NATIVE_STAGE0_IR_V.read_bytes()),
                 ("native_stage0_opt.v", native_stage0_opt.NATIVE_STAGE0_OPT_V.read_bytes()),
+                *((name, native_stage0_opt.NATIVE_STAGE0_OPT_V.with_name(name).read_bytes()) for name in (
+                    "native_stage0_trace.v", "native_stage0_frames.v", "native_stage0_guard.v", "native_stage0_control.v",
+                )),
                 ("native_stage0_opt_cases.v", projection),
             ],
             audit_imports=("native_stage0_opt_cases",), theorem_refs=refs, module_name="NativeStage0Opt",
@@ -248,6 +252,23 @@ def _masked_arithmetic_case() -> None:
         detail = _rejected_pair(wrong_operator)
     ensure("opt_stmt" in detail,
            f"expected the common-term check to reject the masked fault: {detail[:700]}")
+
+
+def _dead_reservation_case() -> None:
+    """The new reservation is unreachable and normalizes away, but increases the static peak."""
+    replay = native_stage0_opt_replay
+
+    def inflate(program: dict[str, Any]) -> dict[str, Any]:
+        result: dict[str, Any] = native_stage0_opt.optimize_stage0_ir(program)
+        body = result["optimized_ir"]["functions"][0]["frame"]["body"]
+        unused = replay._node("frame", "frame", spill_slots=[], body=replay._node("nop"))
+        body["stmts"].append(replay._node("branch", "branch", cond=replay._value(0), then=unused,
+                                          **{"else": replay._node("nop")}))
+        return result
+
+    with patch.object(replay, "_cases", return_value=iter([[replay._write(0)]])):
+        detail = _rejected_pair(inflate)
+    ensure("peak" in detail, f"expected a frame peak refusal: {detail[:700]}")
 
 
 def _probe_sites_case() -> None:
@@ -312,6 +333,8 @@ def _clients_and_cli_case() -> None:
     }, "missing local or static-call preservation proof")
     ensure(set(checked["effect_theorems"]) == {
         "StageOptTrace.validate", "StageOptTrace.swapped_loads", "StageOptTrace.extra_frame",
+        "StageControl.traces", "StageControl.validate", "StageControl.budget",
+        "StageControl.fits_after", "StageControl.eliminated",
         "packet_bindings", "packet_effects", "slots_bindings", "slots_effects",
     }, "missing trace or frame preservation proof")
     ensure(len(checked["reference_theorems"]) == 40
@@ -368,6 +391,7 @@ def cases() -> list[Case]:
              _wrong_destination_case, lane="toolchain"),
         Case("NativeStage0Opt rejects a rewrite masked by the initial register", _masked_arithmetic_case,
              lane="toolchain"),
+        Case("NativeStage0Opt rejects a hidden reservation in dead code", _dead_reservation_case, lane="toolchain"),
         Case("NativeStage0Opt real clients and CLI subcommands", _clients_and_cli_case, lane="toolchain"),
         Case("NativeStage0Opt refuses matching projection errors on both sides", _stale_projection_case, lane="toolchain"),
     ]

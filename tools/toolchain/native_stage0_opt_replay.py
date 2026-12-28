@@ -31,6 +31,8 @@ REFERENCE_THEOREMS = (
 )
 TRACE_THEOREMS = (
     "StageOptTrace.validate", "StageOptTrace.swapped_loads", "StageOptTrace.extra_frame",
+    "StageControl.traces", "StageControl.validate", "StageControl.budget",
+    "StageControl.fits_after", "StageControl.eliminated",
     "packet_bindings", "packet_effects", "slots_bindings", "slots_effects",
 )
 _PACKET_EDITS = {
@@ -50,7 +52,7 @@ _BINOPS = {
 _REGS = {"x": 0, "buf": 1}
 _HEADER = """(* SPDX-License-Identifier: Apache-2.0 *)
 From Stdlib Require Import Lists.List NArith.NArith.
-Require Import native_stage0_ir native_stage0_opt.
+Require Import native_stage0_ir native_stage0_opt native_stage0_frames native_stage0_control.
 Import NativeStage0IR NativeStage0Opt ListNotations.
 Open Scope N_scope.
 
@@ -64,6 +66,10 @@ Definition agrees (before after : IRStmt) : Prop :=
   | Some r => run after = Some r
   | None => False
   end.
+
+Definition effects before after :=
+  forall env, StageControl.equivalent env before env after /\\
+    forall charge, StageFrames.peak env charge 32 before = StageFrames.peak env charge 32 after.
 
 Definition observe (s : IRStmt) :=
   match run s with
@@ -221,8 +227,11 @@ def generate(optimize: Callable[[Node], Node]) -> tuple[bytes, list[str], dict[s
         name = f"rewrite_{i}"
         refs.append(name)
         lines.extend((
-            f"Example {name} : agrees {before} {after} /\\ checked_translation {before} {after}.",
-            "Proof. split. - vm_compute. reflexivity. - apply validate_statement; reflexivity. Qed.",
+            f"Example {name} : agrees {before} {after} /\\ checked_translation {before} {after}",
+            f"  /\\ effects {before} {after}.",
+            "Proof. split. - vm_compute. reflexivity. - split.",
+            "  + apply validate_statement; reflexivity.",
+            "  + intro env. split; [apply StageControl.validate|intro charge]; reflexivity. Qed.",
         ))
         changed += before != after
     count = len(refs)

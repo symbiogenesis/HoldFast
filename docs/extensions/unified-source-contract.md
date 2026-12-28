@@ -597,12 +597,25 @@ that return the same state and an
 [extra frame](../../tools/rocq/native_stage0_opt_trace.v#extra_frame)
 that preserves every byte observation.
 
+The [control-flow proof](../../tools/rocq/native_stage0_control.v#traces)
+covers all eight passes, including removing zero-trip loops, constant
+branches and statements after failure. It compares completed runs in both
+directions, allowing the required depth to change. The result and every
+successful read and write agree through nested calls. This gives the same
+[guarded results](../../tools/rocq/native_stage0_control.v#validate) under
+any fixed caller policy. The [static peak](../../tools/rocq/native_stage0_control.v#budget)
+of the Rocq optimizer output cannot increase for any slot charge. Dropping
+an unreachable frame can reduce it. For each of the 110 projected Python
+pairs, Rocq checks the guarded equivalence and exact static peak agreement
+at analysis depth 32. An [inserted dead frame](../../tools/tests/test_holdfast_native_stage0_opt.py#_dead_reservation_case)
+passes ordinary normalization but fails the separate peak check.
+
 The report binds the generated proofs and projected terms by digest.
 With `--no-rocq` both
 `differential.rocq_verified` and `translation_validation.rocq_verified` are
 false. The synthetic differential cases still trust their Python projection.
-Checks on these translations leave general optimizer correspondence,
-control-changing rewrites, target costs and machine refinement open.
+Checks on these translations leave wider optimization families, general
+optimizer correspondence, target costs and machine refinement open.
 
 ### Optimization stages and evidence
 
