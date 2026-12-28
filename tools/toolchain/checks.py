@@ -14,6 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path, PurePosixPath
 
 import toolchain as holdfast
+from gitfanout import pin as gitfanout_pin
 from toolchain import (
     authoring,
     corpus,
@@ -789,6 +790,19 @@ def _load_tracked_caches(root: Path, loaded: corpus.Corpus) -> tuple[dict[str, b
     return raw_cache, text_cache
 
 
+def gitfanout_findings(root: Path, indexed: frozenset[str]) -> list[str]:
+    """Check both the offline source digests and the files a clone receives."""
+    tools = root / "tools"
+    try:
+        gitfanout_pin.verify(tools)
+        files = {f"tools/gitfanout/{p.name}" for p in (tools / "gitfanout").iterdir() if p.suffix == ".py"}
+    except (OSError, ValueError) as error:
+        return [str(error)]
+    files.add("tools/gitfanout-pin.json")
+    tracked = {name for name in indexed if name.startswith("tools/gitfanout/") or name == "tools/gitfanout-pin.json"}
+    return [f"GitFanout index membership differs from the snapshot for {name}" for name in sorted(files ^ tracked)]
+
+
 def run(root: Path, *, loaded: corpus.Corpus | RuntimeError | None = None, native_examples: bool = True,
         docstrings: Mapping[str, _Docstrings] | None = None) -> Reporter:
     """Run all repository hygiene, licensing, source-reference, and plan-summary checks."""
@@ -857,6 +871,12 @@ def run(root: Path, *, loaded: corpus.Corpus | RuntimeError | None = None, nativ
             "plan-summary finding(s):",
             estimate_findings,
             "the plan summary matches open and completed calibration",
+        )
+        reporter.report(
+            "gitfanout",
+            "GitFanout snapshot finding(s):",
+            gitfanout_findings(root, loaded.indexed),
+            "the tracked GitFanout package matches its reviewed source pin",
         )
         reporter.report(
             "licensing",

@@ -4,6 +4,22 @@ This file records the selected revisions, licensing terms, and uses of
 HoldFast's third-party dependencies and development tools. It also identifies
 references evaluated for possible reuse. [Repository licensing](COPYRIGHT.md)
 
+## GitFanout
+
+HoldFast redistributes the [Python package](tools/gitfanout/) from
+[GitFanout](https://github.com/symbiogenesis/GitFanout) under
+[Apache-2.0](LICENSES/Apache-2.0.txt). The [source pin](tools/gitfanout-pin.json)
+records the reviewed commit and file digests. The
+[worktree and batch commands](tools/fanout.md#shared-gitfanout-manager)
+use these files during development. The starter and compiler runtime omit
+the package.
+
+```text
+GitFanout
+Copyright 2026 Edward Miller
+Adapted from FreeHold and HoldFast.
+```
+
 ## ArenaPlan placement cases
 
 The [shared placement cases](examples/arena_placement_expanded.json) are a
