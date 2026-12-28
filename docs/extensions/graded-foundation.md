@@ -314,6 +314,21 @@ input pairs in [lowered C](../../tools/toolchain/graded_fold_source.py) at
 describe source operands. Optimized instruction counts and machine costs
 require the [target interpretation](#proof-and-qualification-obligations).
 
+### Graded calls on represented bytes
+
+Run `holdfast-parser check-graded-erasure` for the
+[first-release natural domains](../language/first-release.md#default-graded-checking).
+The [qualifier](../../tools/toolchain/graded_lowering_erasure.py) checks
+the exact and bounded versions of six declarations and the two exchange
+bodies. For each it compares the independently reconstructed demand
+certificate and support digests with the ordinary elaborator's receipt.
+Rocq checks the closed derivation, demand rows, grade constraints and
+emitted erasure equation. The report separates later parameters' type
+dependencies from those of the result. For example, the index in
+`TypeOnlyIndexField` has no runtime uses and two uses each in the samples'
+type and the return type. A changed motive or stale certificate
+[fails the replay](../../tools/tests/test_holdfast_graded_lowering_erasure.py).
+
 The [exchange fixture](../../tools/tests/fixtures/graded-exchange.hf) uses
 three successive loans of the same two-byte slice. Each exchange reads and
 overwrites its first byte, then restores the owner. The caller discards the
@@ -328,15 +343,35 @@ the cancellation test with the second argument. Both erasures agree with
 the elaborated owner poststate and with the represented result modulo 256.
 The descriptor and all other indices survive both exits.
 
+The [consumer proof](../../tools/toolchain/GradedRelease.v#checked_application)
+applies each checked core term to three results. It compares erased
+evaluation with a consumer that opens a grade-zero box and passes two
+values through an indexed record's callback. Changing the ignored value
+leaves the result unchanged. At successful return the
+[body reads](../../tools/toolchain/GradedRelease.v#body_demand) give the
+computation row reconstructed from both sources. Cancellation performs no
+body reads.
+
+For an initialized span in a bounded byte array, the
+[representation proof](../../tools/toolchain/GradedRelease.v#represented_sequence)
+checks the byte result, all ordered stores and preservation of every
+other address. The backing cursor can differ from the logical base. The
+[reuse theorem](../../tools/toolchain/GradedRelease.v#caller_reuse) checks
+any finite series of these calls on the same memory and descriptor,
+including calls after cancellation. A missing byte at the exchange site,
+a short array or a read-only owner violates the entry requirements.
+
 The same command [runs the lowered C](../../tools/toolchain/graded_exchange.py)
 for every prior byte and second replacement on both exits. The first and last
 replacements are the respective successors modulo 256. At both optimization
 levels the driver checks the result, framed bytes, descriptor and caller
-reuse. A separate instrumented build checks the writes in order. The
-[duplicate middle call](../../tools/tests/test_holdfast_graded_exchange.py)
-preserves the final bytes and result but fails that trace check. This is a
-finite execution comparison. The Rocq agreement concerns the emitted
-mathematical definitions.
+reuse. A separate instrumented build checks the slice, address, order and
+value of each read and write through the span helpers. The
+[extra read, wider slice and duplicate middle call](../../tools/tests/test_holdfast_graded_exchange.py)
+preserve the final bytes and result but fail that trace check. This is a
+finite execution comparison. The Rocq proof relates the emitted mathematical
+definitions and checked core terms to a byte array model. Compiler refinement
+and machine authority require the [target laws](#proof-and-qualification-obligations).
 
 ## Resource and computation interface
 

@@ -11,6 +11,7 @@ from tests.harness import TOOLS, Case, ensure, raises
 from toolchain import (
     HoldFastError,
     elaborate,
+    graded_exchange,
     graded_lowering_erasure,
     graded_source,
     parser,
@@ -71,7 +72,13 @@ def _qualify_end_to_end_case() -> None:
         "last_write", "erased_result", "zero_use_and_reuse",
     ], "missing exchange obligation")
     subjects = cast("list[str]", exchange["source_obligations"])
-    ensure(len(subjects) == len(set(subjects)) == 60, "incomplete graded source replay")
+    ensure(len(subjects) == len(set(subjects)) == 70, "incomplete graded source replay")
+    representation = cast("dict[str, object]", exchange["representation"])
+    ensure(representation["rocq_verified"] is True and representation["theorems"] == [
+        "exact_callback", "bounded_callback", "promote", "project_erases",
+        "store_preserves", "represented_sequence", "caller_reuse",
+        "valid_transfer", "inhabited_entry", "refused_entries", "body_demand", "checked_application",
+    ], "missing represented client theorem")
     for key in ("exact_fixture", "bounded_fixture"):
         client = cast("dict[str, object]", report[key])
         declarations = cast("dict[str, object]", client["declarations"])
@@ -114,6 +121,9 @@ def _qualify_end_to_end_case() -> None:
 
 def _exact_and_bounded_erasure_case() -> None:
     report = graded_lowering_erasure.qualify_graded_lowering_erasure(ROOT, replay_rocq=False)
+    exchange = cast("dict[str, object]", report["exchange"])
+    model = cast("dict[str, object]", exchange["representation"])
+    ensure(model["rocq_verified"] is False, "skipped representation proof reported as verified")
     exact = cast("dict[str, object]", report["exact_fixture"])
     bounded = cast("dict[str, object]", report["bounded_fixture"])
 
@@ -189,7 +199,7 @@ def _certificate_controls() -> None:
         path.write_bytes(src)
         report = graded_source.check(ROOT, path, decl, domain=domain)
         checked = elaborate.elaborate(src, parser.parse_source(compiled, src, surface=True))
-        bind = graded_lowering_erasure._bind_certificate
+        bind = graded_exchange.bind_certificate
         cert, digest = bind(checked.gallina, checked.source_sha256, decl, domain, report)
         for change, detail in (
             ({"source_sha256": "0" * 64}, "stale graded source"),

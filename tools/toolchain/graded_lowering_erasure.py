@@ -30,7 +30,6 @@ from toolchain import (
 )
 from toolchain.elaborate_types import _PRELUDE
 from toolchain.hashing import sha256_bytes
-from toolchain.jsonutil import json_digest
 
 TOOLS_DIR: Final = Path(__file__).resolve().parents[1]
 ROCQ_DIR: Final = TOOLS_DIR / "rocq"
@@ -396,36 +395,6 @@ def _check_observation_agreement(
     return {"stdout": out_left, "stdout_sha256": sha256_bytes(out_left.encode("utf-8"))}
 
 
-def _bind_certificate(
-    emission: str,
-    source_sha256: str,
-    declaration: str,
-    domain: graded_source.GradeDomain,
-    report: dict[str, object],
-) -> tuple[bytes, str]:
-    """Require ordinary elaboration and independent demand replay to agree on the derivation."""
-    certificate = report["gallina"]
-    if (
-        not isinstance(certificate, str)
-        or report["status"] != "checked"
-        or report["source_sha256"] != source_sha256
-        or report["declaration"] != declaration
-        or report["domain"] != domain.value
-        or certificate.count(f"(* Source SHA256: {source_sha256} *)") != 1
-    ):
-        raise ValueError(f"{declaration}: stale graded source or demand certificate")
-    solver_ledger.check_kernel_profile(certificate)
-    if solver_ledger.ledger(certificate):
-        raise ValueError(f"{declaration}: graded certificate relies on solver axioms")
-    receipt = json_digest({"certificate": certificate, "support": report["kernel_sha256"]})
-    if emission.count(f"(* Graded replay {declaration} {domain.value}: SHA256 {receipt} *)") != 1:
-        raise ValueError(f"{declaration}: graded replay differs from elaboration")
-    digest = sha256_bytes(certificate.encode())
-    if emission.count(f"(* CBV erasure link for {declaration}: cert {digest[:16]},") != 1:
-        raise ValueError(f"{declaration}: stale erasure link")
-    return certificate.encode(), receipt
-
-
 def _replay_graded_fixture(
     root: Path,
     compiled: parser.Build,
@@ -454,7 +423,7 @@ def _replay_graded_fixture(
         hf_path.write_bytes(source)
         for decl in declarations:
             rep = graded_source.check(root, hf_path, decl, domain=domain)
-            certificates[decl], receipt = _bind_certificate(
+            certificates[decl], receipt = graded_exchange.bind_certificate(
                 checked.gallina, checked.source_sha256, decl, domain, rep,
             )
             decl_reports[decl] = {
