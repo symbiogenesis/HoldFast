@@ -1,6 +1,6 @@
 (* SPDX-License-Identifier: Apache-2.0 *)
 
-From Stdlib Require Import Lists.List Arith.PeanoNat Bool.Bool NArith.BinNat Lia.
+From Stdlib Require Import Lists.List Arith.PeanoNat Bool.Bool NArith.BinNat NArith.Nnat Lia.
 Import ListNotations.
 
 (* Five cell and interference law packages for [interior-mutability](../../docs/extensions/interior-mutability.md#qualification-cases-and-rejection-neighbors). *)
@@ -797,6 +797,454 @@ Proof.
   - lia.
   - apply nth_error_None. exact Hi1.
   - intros [_ [Hev _]]. lia.
+Qed.
+
+(* Immutable publication in a fixed allocation. The occupied prefix is
+   separate from the backing. A write can shorten the packet without
+   making the unused suffix observable through its descriptor.
+   [Lifecycle](../../docs/extensions/interior-mutability.md#immutable-publication-and-reclamation) *)
+
+Record PacketStorage := mkPacketStorage {
+  storage_event : nat;
+  storage_length : nat;
+  storage_bytes : list nat;
+}.
+
+Definition stored_packet (id : nat) (b : PacketStorage) :=
+  mkCurrentPacket id (storage_event b) (firstn (storage_length b) (storage_bytes b)).
+
+Definition bytes_valid (xs : list nat) := forallb (fun x => x <=? 255) xs.
+
+Definition storage_valid (b : PacketStorage) :=
+  storage_length b <= length (storage_bytes b) /\ bytes_valid (storage_bytes b) = true.
+
+Definition store_payload (b : PacketStorage) (xs : list nat) : option PacketStorage :=
+  if (length xs <=? length (storage_bytes b)) && bytes_valid xs
+  then Some (mkPacketStorage (S (storage_event b)) (length xs)
+                (xs ++ skipn (length xs) (storage_bytes b)))
+  else None.
+
+Theorem mut_storage_frame : forall b xs b',
+  storage_valid b -> store_payload b xs = Some b' ->
+  storage_valid b' /\
+  length (storage_bytes b') = length (storage_bytes b) /\
+  skipn (length xs) (storage_bytes b') = skipn (length xs) (storage_bytes b) /\
+  forall id, stored_packet id b' = mkCurrentPacket id (S (storage_event b)) xs.
+Proof.
+  intros b xs b' [_ Hbytes] H.
+  unfold store_payload in H.
+  destruct ((length xs <=? length (storage_bytes b)) && bytes_valid xs) eqn:E; [|discriminate].
+  apply Bool.andb_true_iff in E as [Hfit Hxs]. apply Nat.leb_le in Hfit.
+  inversion H; subst. unfold storage_valid, stored_packet. cbn.
+  rewrite length_app, length_skipn, skipn_app, skipn_all, firstn_app, firstn_all,
+    Nat.sub_diag, firstn_O, app_nil_r. cbn.
+  repeat split; try lia.
+  unfold bytes_valid in *. rewrite forallb_app, Hxs. cbn.
+  rewrite <- (firstn_skipn (length xs) (storage_bytes b)), forallb_app in Hbytes.
+  now apply Bool.andb_true_iff in Hbytes as [_ ?].
+Qed.
+
+Inductive PacketMode :=
+| PrivatePacket (writer_live : bool)
+| PublishedPacket (holders : list nat).
+
+Record PacketSlot := mkPacketSlot {
+  slot_data : PacketStorage;
+  slot_mode : PacketMode;
+  slot_retired : list nat;
+}.
+
+Inductive PublicationAction :=
+| StorePayload (xs : list nat)
+| PublishPayload
+| AcquirePayload (ticket : nat)
+| ReleasePayload (ticket : nat)
+| ReclaimPayload
+| InspectPayload (reader : option nat) (event : nat) (xs : list nat).
+
+(* Even tickets grant CPU reads. Odd tickets keep a device loan live
+   without granting the CPU access. Ticket identities are local to a slot. *)
+Definition packet_readable (m : PacketMode) (reader : option nat) : bool :=
+  match m, reader with
+  | PrivatePacket false, None => true
+  | PublishedPacket holders, Some r => Nat.even r && mem_nat r holders
+  | _, _ => false
+  end.
+
+Definition publication_step (s : PacketSlot) (a : PublicationAction) : option PacketSlot :=
+  let b := slot_data s in
+  let m := slot_mode s in
+  let retired := slot_retired s in
+  match a, m with
+  | StorePayload xs, PrivatePacket _ =>
+      option_map (fun b' => mkPacketSlot b' m retired) (store_payload b xs)
+  | PublishPayload, PrivatePacket _ =>
+      Some (mkPacketSlot b (PublishedPacket []) retired)
+  | AcquirePayload t, PublishedPacket hs =>
+      if mem_nat t hs || mem_nat t retired then None
+      else Some (mkPacketSlot b (PublishedPacket (t :: hs)) retired)
+  | ReleasePayload t, PublishedPacket hs =>
+      if mem_nat t hs
+      then Some (mkPacketSlot b (PublishedPacket (remove Nat.eq_dec t hs)) (t :: retired))
+      else None
+  | ReclaimPayload, PublishedPacket [] =>
+      Some (mkPacketSlot b (PrivatePacket true) retired)
+  | InspectPayload r event xs, _ =>
+      if packet_readable m r && (storage_event b =? event)
+      then if list_eq_dec Nat.eq_dec (firstn (storage_length b) (storage_bytes b)) xs
+           then Some s else None
+      else None
+  | _, _ => None
+  end.
+
+Fixpoint publication_run (s : PacketSlot) (trace : list PublicationAction) : option PacketSlot :=
+  match trace with
+  | [] => Some s
+  | a :: rest =>
+      match publication_step s a with
+      | None => None
+      | Some next => publication_run next rest
+      end
+  end.
+
+Fixpoint publication_edits (id : nat) (trace : list PublicationAction) : list PacketEdit :=
+  match trace with
+  | [] => []
+  | StorePayload xs :: rest => (id, xs) :: publication_edits id rest
+  | _ :: rest => publication_edits id rest
+  end.
+
+Theorem mut_publication_observation : forall s reader event xs s',
+  publication_step s (InspectPayload reader event xs) = Some s' ->
+  s' = s /\ packet_readable (slot_mode s) reader = true /\
+  forall id, stored_packet id (slot_data s) = mkCurrentPacket id event xs.
+Proof.
+  intros s r event xs s' H. cbn in H.
+  destruct (_ && _) eqn:E in H; [|discriminate].
+  destruct (list_eq_dec _ _ _) as [Heq |] in H; [|discriminate].
+  apply Bool.andb_true_iff in E as [Hr Ev]. apply Nat.eqb_eq in Ev.
+  inversion H; subst s'. split; [reflexivity|]. split; [exact Hr|].
+  intro id. unfold stored_packet. now rewrite Ev, Heq.
+Qed.
+
+Theorem mut_publication_replay : forall id trace s s',
+  publication_run s trace = Some s' ->
+  storage_valid (slot_data s) ->
+  storage_valid (slot_data s') /\
+  length (storage_bytes (slot_data s')) = length (storage_bytes (slot_data s)) /\
+  stored_packet id (slot_data s') =
+    packet_after (stored_packet id (slot_data s)) (publication_edits id trace).
+Proof.
+  intros id trace. induction trace as [| a rest IH]; intros s s' Hrun Hv.
+  - cbn in Hrun. inversion Hrun; subst. auto.
+  - cbn in Hrun. destruct (publication_step s a) as [next|] eqn:E; [|discriminate].
+    destruct a as [xs| |ticket|ticket| |r event xs].
+    + destruct s as [b [w|hs] retired]; cbn in E; [|discriminate].
+      destruct (store_payload b xs) as [b'|] eqn:Hstore; [|discriminate].
+      inversion E; subst next.
+      destruct (mut_storage_frame b xs b' Hv Hstore) as [Hv' [Hlen [_ Hp]]].
+      destruct (IH _ _ Hrun Hv') as [Hvalid [Hcap Hlogical]].
+      cbn in *. rewrite Nat.eqb_refl. rewrite Hp in Hlogical.
+      split; [assumption|]. split; [lia|assumption].
+    + destruct s as [b [w|hs] retired]; cbn in E; [|discriminate].
+      inversion E; subst. exact (IH _ _ Hrun Hv).
+    + destruct s as [b [w|hs] retired]; cbn in E; [discriminate|].
+      destruct (_ || _) in E; [discriminate|]. inversion E; subst. exact (IH _ _ Hrun Hv).
+    + destruct s as [b [w|hs] retired]; cbn in E; [discriminate|].
+      destruct (mem_nat ticket hs) in E; [|discriminate]. inversion E; subst. exact (IH _ _ Hrun Hv).
+    + destruct s as [b [w|[|x hs]] retired]; cbn in E; try discriminate.
+      inversion E; subst. exact (IH _ _ Hrun Hv).
+    + apply mut_publication_observation in E as [-> _]. exact (IH _ _ Hrun Hv).
+Qed.
+
+Definition ticket_live (s : PacketSlot) (ticket : nat) : Prop :=
+  match slot_mode s with
+  | PublishedPacket hs => In ticket hs
+  | PrivatePacket _ => False
+  end.
+
+Theorem mut_reclaim_quiescent : forall s s',
+  publication_step s ReclaimPayload = Some s' <->
+  slot_mode s = PublishedPacket [] /\
+  s' = mkPacketSlot (slot_data s) (PrivatePacket true) (slot_retired s).
+Proof.
+  intros [b [w|[|x hs]] retired] s'; cbn; split; try discriminate.
+  all: try (intros [H _]; discriminate).
+  - intro H. inversion H. auto.
+  - intros [_ ->]. reflexivity.
+Qed.
+
+Theorem mut_hold_stability : forall ticket trace s s',
+  publication_run s trace = Some s' ->
+  ticket_live s ticket -> ~ In (ReleasePayload ticket) trace ->
+  ticket_live s' ticket /\ slot_data s' = slot_data s /\
+  (forall id, publication_edits id trace = []) /\
+  publication_step s' ReclaimPayload = None /\
+  (forall xs, publication_step s' (StorePayload xs) = None).
+Proof.
+  intros t trace. induction trace as [|a rest IH]; intros [b [w|hs] retired] s' Hrun Hlive Hno;
+    cbn in Hlive; try contradiction.
+  - cbn in Hrun. inversion Hrun; subst s'. destruct hs; [contradiction|].
+    repeat split; assumption.
+  - cbn in Hno. apply Decidable.not_or in Hno as [Hne Hrest].
+    cbn in Hrun. destruct (publication_step _ a) as [next|] eqn:E; [|discriminate].
+    destruct a as [xs| |g|g| |r e xs]; try discriminate.
+    + cbn in E. destruct (_ || _) in E; [discriminate|]. inversion E; subst next.
+      apply (IH _ _ Hrun); [cbn; right; exact Hlive|exact Hrest].
+    + cbn in E. destruct (mem_nat g hs) in E; [|discriminate]. inversion E; subst next.
+      apply (IH _ _ Hrun); [|exact Hrest].
+      cbn. apply in_in_remove; [intro; subst; contradiction|exact Hlive].
+    + destruct hs; [contradiction|discriminate].
+    + apply mut_publication_observation in E as [-> _].
+      apply (IH _ _ Hrun); assumption.
+Qed.
+
+Lemma retired_preserved : forall t trace s s',
+  publication_run s trace = Some s' -> In t (slot_retired s) -> ~ ticket_live s t ->
+  In t (slot_retired s') /\ ~ ticket_live s' t.
+Proof.
+  intros t trace. induction trace as [|a rest IH]; intros s s' Hrun Hret Hdead.
+  - cbn in Hrun. inversion Hrun; subst. auto.
+  - cbn in Hrun. destruct (publication_step s a) as [next|] eqn:E; [|discriminate].
+    destruct a as [xs| |g|g| |r e xs].
+    + destruct s as [b [w|hs] retired]; cbn in E; [|discriminate].
+      destruct (store_payload b xs) in E; [|discriminate].
+      inversion E; subst. apply (IH _ _ Hrun); assumption.
+    + destruct s as [b [w|hs] retired]; cbn in E; [|discriminate].
+      inversion E; subst. apply (IH _ _ Hrun); [exact Hret|cbn; auto].
+    + destruct s as [b [w|hs] retired]; cbn in E; [discriminate|].
+      destruct (_ || _) eqn:Hbusy in E; [discriminate|].
+      inversion E; subst. apply (IH _ _ Hrun); [exact Hret|].
+      cbn in *. intros [Heq|Hin]; [|contradiction]. subst g.
+      rewrite (proj2 (mem_nat_In _ _) Hret), Bool.orb_true_r in Hbusy. discriminate.
+    + destruct s as [b [w|hs] retired]; cbn in E; [discriminate|].
+      destruct (mem_nat g hs) in E; [|discriminate].
+      inversion E; subst. apply (IH _ _ Hrun); [cbn; right; exact Hret|].
+      cbn in *. intro H. apply in_remove in H as [Hin _]. contradiction.
+    + apply mut_reclaim_quiescent in E as [_ ->]. apply (IH _ _ Hrun); [exact Hret|cbn; auto].
+    + apply mut_publication_observation in E as [-> _]. apply (IH _ _ Hrun); assumption.
+Qed.
+
+Theorem mut_ticket_retirement : forall t trace s s',
+  publication_run s (ReleasePayload t :: trace) = Some s' ->
+  ~ ticket_live s' t /\ publication_step s' (AcquirePayload t) = None /\
+  publication_step s' (ReleasePayload t) = None /\
+  packet_readable (slot_mode s') (Some t) = false.
+Proof.
+  intros t trace [b [w|hs] retired] s' Hrun; cbn in Hrun; [discriminate|].
+  destruct (mem_nat t hs) in Hrun; [|discriminate].
+  destruct (retired_preserved t _ _ _ Hrun) as [Hin Hdead].
+  - cbn. auto.
+  - cbn. apply remove_In.
+  - destruct s' as [b' [w'|hs'] retired']; cbn in *; [destruct w'; auto|].
+    rewrite (proj2 (mem_nat_In _ _) Hin).
+    destruct (mem_nat t hs') eqn:E.
+    + apply mem_nat_In in E. contradiction.
+    + rewrite Bool.andb_false_r. auto.
+Qed.
+
+(* Each byte may come from a different reachable state. There is no
+   assumption that a non-atomic multi-byte load happens all at once. *)
+Definition sampled_prefix (states : nat -> PacketSlot) (n : nat) :=
+  map (fun i => nth i (storage_bytes (slot_data (states i))) 0) (seq 0 n).
+
+Lemma prefix_by_index : forall n (xs : list nat), n <= length xs ->
+  map (fun i => nth i xs 0) (seq 0 n) = firstn n xs.
+Proof.
+  induction n as [|n IH]; intros xs H; [reflexivity|].
+  destruct xs as [|x xs]; cbn in H; [lia|].
+  cbn. f_equal. rewrite <- seq_shift, map_map. apply IH. lia.
+Qed.
+
+Theorem mut_publication_copy : forall id s t states dst,
+  storage_valid (slot_data s) ->
+  packet_readable (slot_mode s) (Some t) = true ->
+  let n := storage_length (slot_data s) in
+  let bytes := sampled_prefix states n in
+  (forall i, i < n -> exists trace, ~ In (ReleasePayload t) trace /\
+    publication_run s trace = Some (states i)) ->
+  (forall i, i < n -> packet_readable (slot_mode (states i)) (Some t) = true /\
+    i < length (storage_bytes (slot_data (states i)))) /\
+  bytes = cur_payload (stored_packet id (slot_data s)) /\
+  copy_packet (stored_packet id (slot_data s)) dst =
+    if n <=? length dst then Some (bytes ++ skipn n dst) else None.
+Proof.
+  intros id s t states dst [Hsize _] Hread n bytes Hreach.
+  assert (Hlive : ticket_live s t /\ Nat.even t = true).
+  { unfold ticket_live. destruct (slot_mode s) as [[|]|hs]; try discriminate.
+    cbn in Hread. apply Bool.andb_true_iff in Hread as [He Hm].
+    apply mem_nat_In in Hm. auto. }
+  destruct Hlive as [Hlive He].
+  assert (Hstable : forall i, i < n ->
+    slot_data (states i) = slot_data s /\ packet_readable (slot_mode (states i)) (Some t) = true).
+  { intros i Hi. destruct (Hreach _ Hi) as [trace [Hno Hr]].
+    destruct (mut_hold_stability _ _ _ _ Hr Hlive Hno) as [Hl [Hb _]].
+    split; [assumption|]. unfold ticket_live in Hl.
+    destruct (slot_mode (states i)) as [w|hs]; [contradiction|].
+    cbn. rewrite He. now apply mem_nat_In. }
+  split.
+  - intros i Hi. destruct (Hstable _ Hi) as [-> Hr]. split; [assumption|]. unfold n in Hi. lia.
+  - assert (Hprefix : bytes = firstn n (storage_bytes (slot_data s))).
+    { unfold bytes, sampled_prefix. rewrite <- prefix_by_index by exact Hsize.
+      apply map_ext_in. intros i Hin. apply in_seq in Hin as [_ Hi].
+      now rewrite (proj1 (Hstable i Hi)). }
+    rewrite Hprefix. split; [reflexivity|].
+    unfold copy_packet, stored_packet. cbn. unfold n.
+    now rewrite length_firstn, Nat.min_l by assumption.
+Qed.
+
+Lemma packet_filter : forall edits id e xs,
+  let p := mkCurrentPacket id e xs in
+  packet_after p (filter (fun w => Nat.eqb id (fst w)) edits) = packet_after p edits.
+Proof.
+  induction edits as [|[c ys] rest IH]; intros id e xs; [reflexivity|].
+  cbn. destruct (id =? c) eqn:E.
+  - apply Nat.eqb_eq in E. subst c. cbn. rewrite Nat.eqb_refl. apply IH.
+  - apply IH.
+Qed.
+
+Theorem mut_storage_history : forall id edits trace s s',
+  publication_run s trace = Some s' ->
+  storage_valid (slot_data s) ->
+  publication_edits id trace = filter (fun w => Nat.eqb id (fst w)) edits ->
+  let initial := stored_packet id (slot_data s) in
+  let final := stored_packet id (slot_data s') in
+  storage_valid (slot_data s') /\
+  length (storage_bytes (slot_data s')) = length (storage_bytes (slot_data s)) /\
+  final = packet_after initial edits /\
+  (snapshot_matches_current (observe_packet initial) final <-> packet_touched id edits = false).
+Proof.
+  intros id edits trace s s' Hr Hv He initial final.
+  destruct (mut_publication_replay id _ _ _ Hr Hv) as [Hvalid [Hlen Hp]].
+  split; [exact Hvalid|]. split; [exact Hlen|].
+  rewrite He in Hp. unfold stored_packet in Hp. rewrite packet_filter in Hp.
+  change (final = packet_after initial edits) in Hp.
+  rewrite Hp. split; [reflexivity|]. apply mut_snapshot_exact_frame.
+Qed.
+
+Theorem mut_publication_grant : forall s s' t,
+  publication_step s (AcquirePayload t) = Some s' ->
+  slot_data s' = slot_data s /\ ticket_live s' t /\
+  (exists hs, slot_mode s = PublishedPacket hs /\ ~ In t hs /\ ~ In t (slot_retired s)) /\
+  packet_readable (slot_mode s') (Some t) = Nat.even t.
+Proof.
+  intros [b [w|hs] retired] s' t H; cbn in H; [discriminate|].
+  destruct (_ || _) eqn:E in H; [discriminate|].
+  inversion H; subst. apply Bool.orb_false_iff in E as [Hl Hr].
+  cbn. rewrite Nat.eqb_refl, Bool.andb_true_r.
+  split; [reflexivity|]. split; [auto|]. split; [|reflexivity].
+  exists hs. split; [reflexivity|]. split; intro Hin; apply mem_nat_In in Hin; congruence.
+Qed.
+
+(* The bounded C driver represents both the live and retired lists with
+   bit masks. These equations concern the unsigned operations on them. *)
+Definition ticket_bit (t : nat) := N.shiftl 1 (N.of_nat t).
+
+Fixpoint ticket_mask (tickets : list nat) : N :=
+  match tickets with
+  | [] => 0%N
+  | t :: rest => N.lor (ticket_mask rest) (ticket_bit t)
+  end.
+
+Lemma ticket_bit_at : forall t i,
+  N.testbit (ticket_bit t) i = N.eqb (N.of_nat t) i.
+Proof. intros. unfold ticket_bit. rewrite N.shiftl_1_l. apply N.pow2_bits_eqb. Qed.
+
+Lemma ticket_mask_at : forall tickets t,
+  N.testbit (ticket_mask tickets) (N.of_nat t) = mem_nat t tickets.
+Proof.
+  induction tickets as [|x rest IH]; intros t; [apply N.bits_0|].
+  cbn [ticket_mask mem_nat]. rewrite N.lor_spec, IH, ticket_bit_at.
+  destruct (t =? x) eqn:E.
+  - apply Nat.eqb_eq in E. subst x. now rewrite N.eqb_refl, Bool.orb_true_r.
+  - apply Nat.eqb_neq in E. rewrite (proj2 (N.eqb_neq _ _)) by lia.
+    now rewrite Bool.orb_false_r.
+Qed.
+
+Theorem mut_ticket_mask_test : forall tickets t,
+  N.land (ticket_mask tickets) (ticket_bit t) =
+    if mem_nat t tickets then ticket_bit t else 0%N.
+Proof.
+  intros tickets t. apply N.bits_inj. intro i.
+  rewrite N.land_spec, ticket_bit_at.
+  destruct (N.eqb (N.of_nat t) i) eqn:E.
+  - apply N.eqb_eq in E. subst i. rewrite ticket_mask_at, Bool.andb_true_r.
+    destruct (mem_nat t tickets); [rewrite ticket_bit_at, N.eqb_refl|apply eq_sym, N.bits_0].
+    reflexivity.
+  - rewrite Bool.andb_false_r. destruct (mem_nat t tickets).
+    + now rewrite ticket_bit_at, E.
+    + apply eq_sym, N.bits_0.
+Qed.
+
+Theorem mut_ticket_mask_bound : forall tickets,
+  Forall (fun t => t < 8) tickets -> (ticket_mask tickets < 256)%N.
+Proof.
+  intros tickets Hbounded.
+  destruct (N.eq_dec (ticket_mask tickets) 0) as [->|Hne]; [reflexivity|].
+  change (ticket_mask tickets < 2^8)%N. apply N.log2_lt_pow2; [lia|].
+  pose proof (N.bit_log2 _ Hne) as Hbit.
+  rewrite <- (N2Nat.id (N.log2 _)), ticket_mask_at in Hbit.
+  apply mem_nat_In in Hbit. apply Forall_forall with (x := N.to_nat (N.log2 (ticket_mask tickets))) in Hbounded;
+    [lia|assumption].
+Qed.
+
+Theorem mut_ticket_mask_release : forall tickets t,
+  ticket_mask (remove Nat.eq_dec t tickets) =
+    N.ldiff (ticket_mask tickets) (ticket_bit t).
+Proof.
+  intros tickets t. apply N.bits_inj. intro i.
+  rewrite N.ldiff_spec, ticket_bit_at.
+  replace i with (N.of_nat (N.to_nat i)) by apply N2Nat.id.
+  rewrite !ticket_mask_at. apply Bool.eq_true_iff_eq.
+  rewrite Bool.andb_true_iff, Bool.negb_true_iff, N.eqb_neq, !mem_nat_In.
+  split.
+  - intro H. apply in_remove in H as [Hin Hne]. split; [assumption|lia].
+  - intros [Hin Hne]. apply in_in_remove; [lia|assumption].
+Qed.
+
+Theorem mut_ticket_mask_reclaim : forall b hs retired,
+  ticket_mask hs = 0%N <->
+  publication_step (mkPacketSlot b (PublishedPacket hs) retired) ReclaimPayload =
+    Some (mkPacketSlot b (PrivatePacket true) retired).
+Proof.
+  intros b [|t hs] retired; [split; reflexivity|].
+  split; [|discriminate]. intro H.
+  pose proof (ticket_mask_at (t :: hs) t) as E. rewrite H, N.bits_0 in E.
+  cbn in E. rewrite Nat.eqb_refl in E. discriminate.
+Qed.
+
+(* Reuse is constructive, including an empty payload or a replacement
+   identical to the previous prefix. The old event never agrees again. *)
+Theorem mut_publication_reuse : forall id b retired xs t,
+  storage_valid b ->
+  length xs <= length (storage_bytes b) ->
+  bytes_valid xs = true ->
+  Nat.even t = true -> ~ In t retired ->
+  let start := mkPacketSlot b (PublishedPacket []) retired in
+  let event := S (storage_event b) in
+  exists final,
+    publication_run start [ReclaimPayload; StorePayload xs; PublishPayload;
+      AcquirePayload t; InspectPayload (Some t) event xs] = Some final /\
+    ticket_live final t /\
+    storage_valid (slot_data final) /\
+    length (storage_bytes (slot_data final)) = length (storage_bytes b) /\
+    skipn (length xs) (storage_bytes (slot_data final)) = skipn (length xs) (storage_bytes b) /\
+    stored_packet id (slot_data final) = mkCurrentPacket id event xs /\
+    ~ snapshot_matches_current (observe_packet (stored_packet id b)) (stored_packet id (slot_data final)).
+Proof.
+  intros id b retired xs t Hv Hlen Hvalid He Hfresh start event.
+  set (next := mkPacketStorage event (length xs) (xs ++ skipn (length xs) (storage_bytes b))).
+  assert (Hstore : store_payload b xs = Some next).
+  { unfold store_payload. rewrite (proj2 (Nat.leb_le _ _) Hlen), Hvalid. reflexivity. }
+  destruct (mut_storage_frame b xs next Hv Hstore) as [Hgood [Hcap [Hsuffix Hpacket]]].
+  exists (mkPacketSlot next (PublishedPacket [t]) retired). split.
+  - unfold start. cbn. rewrite Hstore. cbn.
+    destruct (mem_nat t retired) eqn:Hmem; [apply mem_nat_In in Hmem; contradiction|].
+    cbn -[list_eq_dec]. rewrite He, !Nat.eqb_refl, firstn_app, firstn_all, Nat.sub_diag, firstn_O, app_nil_r.
+    destruct (list_eq_dec Nat.eq_dec xs xs); [reflexivity|contradiction].
+  - split; [cbn; auto|]. split; [exact Hgood|]. split; [exact Hcap|].
+    split; [exact Hsuffix|]. split; [apply Hpacket|].
+    intros [_ [E _]]. unfold next, event in E. cbn in E. lia.
 Qed.
 
 (* ================================================================= *)
