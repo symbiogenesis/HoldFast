@@ -263,6 +263,12 @@ carry no completed hours.
 | Q25mn | X | 40 | 24–56 | n/a | n/a |
 | Q25mo | X | 16 | 10–22 | n/a | n/a |
 | Q25mp | X | 16 | 9–23 | n/a | n/a |
+| Q25mq | X | 56 | 32–80 | n/a | n/a |
+| Q25mr | X | 8 | 4–12 | n/a | n/a |
+| Q25ms | X | 32 | 18–46 | n/a | n/a |
+| Q25mt | X | 32 | 18–46 | n/a | n/a |
+| Q25mu | X | 48 | 26–70 | n/a | n/a |
+| Q25mv | X | 32 | 18–46 | n/a | n/a |
 
 <a id="q19-qualify-existing-proof-tooling-and-one-reusable-component"></a>
 
@@ -9286,6 +9292,100 @@ The tests cover 63 histories through five replacements and 19 adversarial
 cases. This part of [Q25bh](../../PLAN.md#q25bh) carries 16 h (9–23).
 The checker enforces reader exclusion and publication at the protocol
 boundary. Concrete memory and machine publication remain open.
+
+<a id="q25mq-prove-packet-publication-isolation-under-disjoint-context-access"></a>
+
+## Q25mq · Prove packet publication isolation under disjoint context access
+
+The [interleaving proof](../../tools/rocq/packet_publication.v#isolation)
+preserves read consistency, partitions final memory and transports the
+caller postcondition across arbitrary context actions outside the four
+argument objects. [Narrowing](../../tools/rocq/packet_publication.v#root_separation)
+preserves that separation. For a fixed context stream, two calls with
+the same outside bytes agree on the possible outside reads and final
+outside bytes. The [alias witness](../../tools/rocq/packet_publication.v#exposed)
+observes a writable four-byte view before the final clear without changing
+the result bytes. The [statement checks](../../tools/rocq/packet_publication_review.v#reviewed_isolation)
+cover all nine validator histories. The history audit checks 53 exports
+without axioms. [Q25ap](../../PLAN.md#q25ap) retains installed separation,
+machine agreement and wider observations.
+
+<a id="q25mr-prove-successive-stage-0-calls-preserve-the-represented-queue"></a>
+
+## Q25mr · Prove successive Stage 0 calls preserve the represented queue
+
+The [ring invariant](../../tools/rocq/native_service_history.v#invariant)
+covers all 64 slots. The [projection](../../tools/rocq/native_service_history.v#projection_exact)
+recovers the logical queue from memory and three registers after each
+call. [Finite sequences](../../tools/rocq/native_service_history.v#successive_calls)
+of initialization, submission and retrieval preserve that representation
+under the layout, caller buffer and request premises. The nine-call example
+crosses both counter wraps, replaces scratch bytes and checks refusal paths.
+The [service replay](../extensions/unified-source-contract.md#stage-0-service-control-flow)
+audits 27 theorems without axioms. Four changed inputs fail the
+[new controls](../../tools/tests/test_holdfast_native_service.py).
+The trusted export projection, independent observations and machine
+interpretation remain with [Q25dd](../../PLAN.md#q25dd).
+
+<a id="q25ms-prove-fixed-packet-backing-immutable-publication-and-quiescent-reuse"></a>
+
+## Q25ms · Prove fixed packet backing, immutable publication and quiescent reuse
+
+The [storage proof](../../tools/rocq/mutation_cell_laws.v#mut_storage_history)
+relates each slot to an interleaved replacement history. One live reader
+ticket keeps each [sampled byte](../../tools/rocq/mutation_cell_laws.v#mut_publication_copy)
+stable even when the samples come from different reachable states. Reuse
+requires the last reader and device holder to release their grants. The
+[republication proof](../../tools/rocq/mutation_cell_laws.v#mut_publication_reuse)
+constructs the next successful read with a fresh ticket. The
+[protocol replay](../extensions/interior-mutability.md#fixed-packet-backing-and-publication)
+adds 14 audited theorems without axioms. [Controls](../../tools/tests/test_holdfast_mutation_laws.py#_publication_history)
+cover 24 release orders, 20 invalid protocols, four changed Rocq replays
+and five C faults. [Q25bh](../../PLAN.md#q25bh) retains integration with
+the machine and device laws.
+
+<a id="q25mt-check-the-linked-packet-guard-against-the-entry-predicate"></a>
+
+## Q25mt · Check the linked packet guard against the entry predicate
+
+Rocq [interprets the guard](../../tools/rocq/packet_guard_words.v#guard_decision)
+with arbitrary starting temporaries and argument projections within the
+36-bit address limit. Its refusals and transfers to the raw entry agree
+with the abstract predicate. [Decoding both descriptors](../../tools/rocq/packet_guard_words.v#metadata_before_entry)
+from caller stores then establishes protected entry on success.
+The independent encoder checks the 70 words, including the refusal return,
+against each [linked image](../../tools/README.md#linked-packet-control-flow).
+[Q25ap](../../PLAN.md#q25ap) retains the machine projection and installed
+caller's obligations.
+
+<a id="q25mu-prove-control-flow-confinement-in-the-linked-packet-images"></a>
+
+## Q25mu · Prove control-flow confinement in the linked packet images
+
+The [proof](../../tools/rocq/packet_image_flow.v#no_bypass) covers every
+reachable frame from startup in the projected control flow. Direct jumps,
+both branch targets and saved continuations stay on the correct side of
+the guard. Entry requires the exact sentry sequence and a passing guard.
+The [controls](../../tools/tests/test_holdfast_packet_flow.py#_controls)
+change scalar instructions, including a branch into sentry setup and a
+call into the caller. The [return replay](../../tools/tests/test_holdfast_packet_machine.py#_links)
+rejects use of an outer link during a nested call.
+[Q25aq](../../PLAN.md#q25aq) retains the link to machine execution and
+admission of each installed image.
+
+<a id="q25mv-bound-simultaneous-packet-stack-frame-reservations"></a>
+
+## Q25mv · Bound simultaneous packet stack frame reservations
+
+The [reservation invariant](../../tools/rocq/packet_frame_bound.v#frame_bound)
+charges active and suspended procedures on every projected path. The
+[ten image bindings](../../tools/toolchain/packet_flow.py#render) check
+560 bytes including the caller. The combined guard, flow and frame audit
+checks 30 exports without axioms. The [tests](../../tools/tests/test_holdfast_packet_flow.py)
+reject a smaller budget, a recursive call, a larger frame, changed link
+restoration and excess transient stack movement. Saved-slot integrity,
+machine transport and installed allocation remain with
+[Q25aq](../../PLAN.md#q25aq).
 
 ## Playground argument controls and counterexample replay
 

@@ -138,6 +138,32 @@ def _changed_words() -> None:
         ensure(reason in str(failure.exception), str(failure.exception))
 
 
+def _links() -> None:
+    nested = _SOURCE.replace("body:\n", """body:
+    cmove c8, c1
+    cjal c1, leaf
+    cmove c1, c8
+    ret
+leaf:
+""")
+    prefix = (*_PATH[:-2], 19, 20)
+    effects = {
+        19: ["X 8 1 E900000080000044"], 20: ["X 1 1 E900000080000054"],
+        21: ["X 1 1 E900000080000044"],
+    }
+    counts = packet_machine.cross_check(*_fixture(nested, (*prefix, 23, 21, 22, 17), effects), 32)
+    ensure(counts["cjalr"] == 2, "both links must be restored")
+    # A real outer link still has the correct tag, type, address and final effect.
+    skipped = nested.replace("leaf:\n", "leaf:\n    cmove c1, c8\n")
+    with raises(ValueError, msg="skipped inner return") as failure:
+        packet_machine.cross_check(*_fixture(skipped, (*prefix, 23, 24, 17), {**effects, 23: effects[21]}), 32)
+    ensure("innermost saved continuation" in str(failure.exception), str(failure.exception))
+    unfinished = _SOURCE.replace("cjalr c0, c1, 0", "j exit_store").replace("sd x5", "exit_store:\n    sd x5")
+    with raises(ValueError, msg="unfinished call at host exit") as failure:
+        packet_machine.cross_check(*_fixture(unfinished), 32)
+    ensure("pending packet continuations" in str(failure.exception), str(failure.exception))
+
+
 def _scalar_only() -> None:
     # Keep the exact cursor, spill bytes and tag. Change only the meaning of c6.
     restricted = (_SOURCE.replace("addi x7, x0, 16", "addi x7, x0, 6")
@@ -155,5 +181,6 @@ def cases() -> list[Case]:
         Case("packet execution predicts every PC from entry through HTIF", _execution),
         Case("packet execution refuses altered effects including consistent fake reloads", _changed_effects),
         Case("packet execution refuses incorrect semantics on matching linked words", _changed_words),
+        Case("packet returns restore links in call order through host exit", _links),
         Case("packet execution refuses tagged transfers with scalar-only permissions", _scalar_only),
     ]
