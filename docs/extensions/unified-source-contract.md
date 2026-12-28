@@ -521,11 +521,30 @@ and [slot](#stage-0-copy-service-slots) proofs on these outputs. It carries
 the authored packet outcome and byte effects, the ring validity test and
 slot index back to the inputs, including the changed static callees.
 
-The report binds the projected terms by digest. With `--no-rocq` both
+For both client variants the [schema 2 reader](#stage-0-projection)
+reconstructs all 25 frames in the input, optimizer output and frozen
+export. It checks each against its projected term, including the service
+entry points, disjointness checks and nested calls. Shortening the payload
+copy loop in all three Python projections still fails this comparison.
+
+The [scalar rewrite proof](../../tools/rocq/native_stage0_opt_trace.v#validate)
+normalizes expressions while retaining the control tree. It checks every
+callee and result register under the same rule. For these transformations
+each initial state, event history and evaluation depth yields the same
+complete result and ordered arena accesses. This includes trap and error
+returns. The static peak for any slot charge and the budget check along
+the executed path agree at every depth. The controls distinguish
+[loads in opposite order](../../tools/rocq/native_stage0_opt_trace.v#swapped_loads)
+that return the same state and an
+[extra frame](../../tools/rocq/native_stage0_opt_trace.v#extra_frame)
+that preserves every byte observation.
+
+The report binds the generated proofs and projected terms by digest.
+With `--no-rocq` both
 `differential.rocq_verified` and `translation_validation.rocq_verified` are
-false. The checks trust the Python projections. They cover the replayed
-translations, leaving general Python-to-Rocq correspondence, timing,
-resource costs and machine refinement open.
+false. The synthetic differential cases still trust their Python projection.
+Checks on these translations leave general optimizer correspondence,
+control-changing rewrites, target costs and machine refinement open.
 
 ### Optimization stages and evidence
 

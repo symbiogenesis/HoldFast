@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure
 from toolchain import (
+    native_service_replay,
     native_stage0_ir,
     native_stage0_opt,
     native_stage0_opt_replay,
@@ -309,12 +310,24 @@ def _clients_and_cli_case() -> None:
         "packet_translation", "view_translation", "slot_translation", "occupancy_translation",
         "checksum_translation", "validator_translation", "packet_execution", "view_execution", "slot_execution",
     }, "missing local or static-call preservation proof")
+    ensure(set(checked["effect_theorems"]) == {
+        "StageOptTrace.validate", "StageOptTrace.swapped_loads", "StageOptTrace.extra_frame",
+        "packet_bindings", "packet_effects", "slots_bindings", "slots_effects",
+    }, "missing trace or frame preservation proof")
     ensure(len(checked["reference_theorems"]) == 40
            and {"NativePacket.authored_execution", "NativeSlots.view_valid_total", "NativeSlots.slot_index_total"}
            <= set(checked["reference_theorems"]), "missing independent observations")
     for key, functions in (("first_slice", {"ComputePacketChecksum", "PrepareAndValidatePacket"}),
                            ("copy_service", {"RingOccupancy", "SlotIndex"})):
         probe = checked["probes"][key]
+        expected = ({"WritePacket8", "PrepareSliceHeader", "ComputePacketChecksum", "CopyPacketToDst",
+                     "PrepareAndValidatePacket"} if key == "first_slice" else {
+            "RingOccupancy", "SlotIndex", "ViewValid", "PayloadLimit", "CanTransitionSlot", "StepSlotTransition",
+            "SlotStateCode", "DecodeSlotState", "LowByte", "ReadU32", "WriteU32", "UsizeToU32", "WriteSlotStateBytes",
+            "CopyStagedPrefix", "InitGeneration", "HasLiveRequestId", "CanSubmit", "CanTake", "Submit", "Take",
+        })
+        ensure(set(probe["projected_functions"]) == expected and len(probe["effect_proof_sha256"]) == 64,
+               f"incomplete {key} proof subject")
         ensure(probe["input_ir_sha256"] != probe["optimized_ir_sha256"]
                and probe["before_projection_sha256"] != probe["after_projection_sha256"],
                f"expected executed rewrites in {key}")
@@ -325,6 +338,20 @@ def _clients_and_cli_case() -> None:
         for decision in ("const_fold", "algebraic_identity"):
             ensure(sum(row["decision"] == decision for row in rows) == probe["rewrites_by_pass"][decision],
                    f"unaccounted {decision} site in {key}")
+
+
+def _stale_projection_case() -> None:
+    """Both Python projections omit one iteration of the payload copy."""
+    project = native_service_replay.project
+
+    def missing_tail(ir: dict[str, Any]) -> bytes:
+        unit = project(ir)
+        ensure(unit.count(b"IRLoop 4096") == 1, "missing service copy loop")
+        return unit.replace(b"IRLoop 4096", b"IRLoop 4095")
+
+    with patch.object(native_service_replay, "project", missing_tail), TestCase().assertRaises(RuntimeError) as refused:
+        native_stage0_opt.qualify_native_stage0_opt(ROOT)
+    ensure("slots_effects.v" in str(refused.exception), f"wrong service projection refusal: {refused.exception}")
 
 
 def cases() -> list[Case]:
@@ -342,4 +369,5 @@ def cases() -> list[Case]:
         Case("NativeStage0Opt rejects a rewrite masked by the initial register", _masked_arithmetic_case,
              lane="toolchain"),
         Case("NativeStage0Opt real clients and CLI subcommands", _clients_and_cli_case, lane="toolchain"),
+        Case("NativeStage0Opt refuses matching projection errors on both sides", _stale_projection_case, lane="toolchain"),
     ]

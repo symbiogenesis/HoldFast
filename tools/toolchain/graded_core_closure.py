@@ -289,6 +289,8 @@ def replay_full_rocq_tree(root: Path) -> dict[str, object]:
         "emitted_service_sha256": sha256_bytes(service_src),
         "packet_probe_sha256": sha256_bytes(generated["packet_probe.v"]),
         "slots_probe_sha256": sha256_bytes(generated["slots_probe.v"]),
+        "packet_effects_sha256": sha256_bytes(generated["packet_effects.v"]),
+        "slots_effects_sha256": sha256_bytes(generated["slots_effects.v"]),
         "rocqchk_axioms": rocqchk_axioms,
         "elapsed_s": elapsed_s,
     }
