@@ -39,13 +39,15 @@ def _inventory() -> None:
     traces = _linked_traces()
     reports = _cases(traces)
     _, refs = packet_caller_words.render(traces, reports)
-    ensure(len(refs) == len(set(refs)) == 37, "caller theorem coverage")
+    ensure(len(refs) == len(set(refs)) == 59, "caller theorem coverage")
     for case in traces:
         key = case.replace("-", "_")
         ensure(f"CallerPacket.roots_{key}" in refs, f"unbound live registers {key}")
         ensure(f"CallerPacket.supplied_{key}" in refs, f"unbound caller {key}")
+        ensure(f"CallerPacket.switch_{key}" in refs, f"unbound switch {key}")
         if case != "truncated":
             ensure(f"CallerPacket.delivered_{key}" in refs, f"unbound return {key}")
+            ensure(f"CallerPacket.return_{key}" in refs, f"unbound switched return {key}")
     traces["truncated"].arguments.append(2)
     with raises(ValueError, msg="invented permission observation"):
         packet_caller_words.render(traces, reports)
@@ -82,6 +84,13 @@ def _kernel() -> None:
             report = rocq_cache.compile_cached_unit(path, "ChangedBinding.v", altered)
             ensure(report.returncode != 0 and "Unable to unify" in report.stderr,
                    f"mismatched caller history must fail conversion: {report.stderr[:300]}")
+        # Both switches hide the same data registers. A policy for an
+        # unrelated image cannot supply the [return proof](../rocq/packet_caller_switch.v#return_from_switch).
+        wrong = binding.replace(b"exact switch_full", b"exact switch_empty")
+        ensure(wrong != binding, "switch substitution no longer changes the binding")
+        report = rocq_cache.compile_cached_unit(path, "WrongSwitch.v", wrong)
+        ensure(report.returncode != 0 and "switch_empty" in report.stderr and "has type" in report.stderr,
+               f"wrong switcher policy must fail at the return: {report.stderr[:300]}")
 
 
 def _controls() -> None:
