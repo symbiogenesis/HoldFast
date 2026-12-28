@@ -12,11 +12,38 @@ def _literal(text: str) -> str:
     return '"' + text.replace('"', '""') + '"'
 
 
-def module(ir: dict[str, Any], label: str, entries: dict[str, str], capacity: str) -> tuple[str, str]:
-    """Embed bytes without tokenizing. The theorem compares the ordered function list."""
+def embed(ir: dict[str, Any], label: str) -> str:
     data = canonical_bytes(ir).decode("ascii")
     chunks = ";\n".join(_literal(data[i:i + 256]) for i in range(0, len(data), 256))
-    definition = f'Definition {label}_json := String.concat "" [\n{chunks}].'
+    return f'Definition {label}_json := String.concat "" [\n{chunks}].'
+
+
+def erasure(source: dict[str, Any]) -> str:
+    """Reconstruct the marker inventory from source spans, independently of the IR statements."""
+    sites = []
+    counters: dict[str, int] = {}
+    for row in source["erased_proof_sites"]:
+        fn, kind = row["declaration"], row["kind"]
+        start, stop = row["span"]
+        counters[fn] = counters.get(fn, 0) + 1
+        site = f"{source['module']}.{fn}@{start}:{stop}#ghost_{kind}:g{counters[fn]}"
+        sites.append(f'Object [("ghost_kind", Text {_literal(kind)}); ("op", Text "proof_ghost"); '
+                     f'("rule_family", Text "sequence"); ("site_id", Text {_literal(site)}); '
+                     f'("span", Array [Number {start}; Number {stop}])]')
+    if len(sites) != source["proof_erasure"]["ghost_nodes_removed"]:
+        raise ValueError("Stage 0 erasure count disagrees with the source-site inventory")
+    before = embed(source["pre_erasure_ir"], "annotated")
+    return f"""{before}
+Import StageJSON.
+Theorem client_erasure :
+  StageErasure.matches annotated_json client_json [{'; '.join(sites)}].
+Proof. vm_compute. reflexivity. Qed.
+"""
+
+
+def module(ir: dict[str, Any], label: str, entries: dict[str, str], capacity: str) -> tuple[str, str]:
+    """Embed bytes without tokenizing. The theorem compares the ordered function list."""
+    definition = embed(ir, label)
     identity = " ".join(_literal(ir[key]) for key in ("module", "source_path", "source_sha256"))
     names = [row["name"] for row in ir["functions"]]
     if len(names) != len(entries) or set(names) != entries.keys():

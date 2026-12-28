@@ -353,10 +353,11 @@ Theorem packet_accesses :
     return (proof + " /\\\n".join(cases) + ".\nProof. vm_compute. repeat split. Qed.\n").encode()
 
 
-def frame_certificate(ir: Row) -> frames.Certificate:
+def frame_certificate(ir: Row, source: Row | None = None) -> frames.Certificate:
     return frames.certificate(ir, {name: f"emitted_{name}" for name in _SIGNATURES},
                               "NativePacket.calls", "emitted_packet native_packet",
-                              ("ComputePacketChecksum", "CopyPacketToDst"), capacity_parameter="PrepareSliceHeader")
+                              ("ComputePacketChecksum", "CopyPacketToDst"), capacity_parameter="PrepareSliceHeader",
+                              source=source)
 
 
 def verify_projection(root: Path, projection: bytes, bounds: frames.Certificate | None = None) -> list[str]:
@@ -390,7 +391,7 @@ def qualify(root: Path) -> dict[str, object]:
     packet, projection = project_source(root)
     digest = sha256_bytes(canonical_bytes(packet["erased_ir"]))
     _require(digest == _FROZEN_IR, "erased module differs from the independent packet replay")
-    bounds = frame_certificate(packet["erased_ir"])
+    bounds = frame_certificate(packet["erased_ir"], packet)
     axioms = verify_projection(root, projection, bounds)
     return {
         "accepted": True, "scope": "stage0-schema2-packet-replay",

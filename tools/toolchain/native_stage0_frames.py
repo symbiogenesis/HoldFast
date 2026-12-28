@@ -51,14 +51,23 @@ class Certificate:
     table: dict[str, dict[str, int]]
     roots: tuple[str, ...]
     unit: bytes
+    annotated_sha256: str | None = None
+
+    def theorems(self) -> list[str]:
+        if self.annotated_sha256 is None:
+            return list(_THEOREMS)
+        return [*_THEOREMS, "StageErasure.ordered", "StageErasure.projection",
+                "StageErasure.execution", "StageErasure.controls", "client_erasure"]
 
     def report(self) -> dict[str, object]:
         return {"static_frame_bounds": self.table, "projected_functions": list(self.roots),
-                "theorems": list(_THEOREMS), "proof_sha256": sha256_bytes(self.unit)}
+                "theorems": self.theorems(), "proof_sha256": sha256_bytes(self.unit),
+                "annotated_sha256": self.annotated_sha256}
 
 
 def certificate(ir: dict[str, Any], entries: dict[str, str], env: str, module: str,
-                dispatch: tuple[str, ...], *, capacity_parameter: str | None = None) -> Certificate:
+                dispatch: tuple[str, ...], *, capacity_parameter: str | None = None,
+                source: dict[str, Any] | None = None) -> Certificate:
     slots: dict[str, list[str]] = {}
     calls: dict[str, list[str]] = {}
     for function in ir["functions"]:
@@ -124,7 +133,10 @@ Local Open Scope nat_scope.
 Theorem projected_frames :{binder}
 """
     unit = header + " /\\\n".join(checks) + ".\nProof. vm_compute. repeat split. Qed.\n"
-    return Certificate(table, tuple(entries), unit.encode())
+    if source is None:
+        return Certificate(table, tuple(entries), unit.encode())
+    unit += "Require Import native_stage0_erasure.\n" + native_stage0_projection.erasure(source)
+    return Certificate(table, tuple(entries), unit.encode(), json_digest(source["pre_erasure_ir"]))
 
 
 def attach(units: list[tuple[str, bytes]], frames: Certificate | None) -> tuple[list[str], list[str]]:
@@ -133,9 +145,11 @@ def attach(units: list[tuple[str, bytes]], frames: Certificate | None) -> tuple[
     existing = {name for name, _ in units}
     imports = ["native_stage0_frames", "native_stage0_projection", "native_stage0_export",
                "native_stage0_authority", "native_stage0_guard", "native_stage0_entry", "native_stage0_depth"]
+    if frames.annotated_sha256 is not None:
+        imports.append("native_stage0_erasure")
     for module in ("packet_span_layout", "packet_entry_exclusion", "packet_entry_bridge", *imports):
         path = native_stage0_ir.NATIVE_STAGE0_IR_V.with_name(f"{module}.v")
         if path.name not in existing:
             units.append((path.name, path.read_bytes()))
     units.append(("projected_frames.v", frames.unit))
-    return [*imports, "projected_frames"], list(_THEOREMS)
+    return [*imports, "projected_frames"], frames.theorems()

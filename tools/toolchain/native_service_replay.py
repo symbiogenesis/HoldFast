@@ -320,10 +320,10 @@ def _trace_units(projection: bytes) -> list[tuple[str, bytes]]:
     ]
 
 
-def frame_certificate(ir: Row) -> frames.Certificate:
+def frame_certificate(ir: Row, source: Row | None = None) -> frames.Certificate:
     entries = {name: f"emitted_{name}" for name in (*_SCALARS, "ViewValid")}
     entries.update({name: f"service_{name}" for name in _SERVICE})
-    return frames.certificate(ir, entries, "service_calls", "emitted_service", _FUNCTIONS)
+    return frames.certificate(ir, entries, "service_calls", "emitted_service", _FUNCTIONS, source=source)
 
 
 def verify_projection(root: Path, projection: bytes, bounds: frames.Certificate | None = None) -> list[str]:
@@ -352,7 +352,7 @@ def qualify(root: Path) -> dict[str, object]:
     digest = sha256_bytes(canonical_bytes(service["erased_ir"]))
     _require(digest == observations.IR_SHA256, "erased module differs from the independent service replay")
     projection = project(cast("Row", service["erased_ir"]))
-    bounds = frame_certificate(cast("Row", service["erased_ir"]))
+    bounds = frame_certificate(cast("Row", service["erased_ir"]), service)
     return {
         "accepted": True, "scope": "stage0-schema2-service-replay",
         "source_sha256": service["source_sha256"], "erased_ir_sha256": digest,

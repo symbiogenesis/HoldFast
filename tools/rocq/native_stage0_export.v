@@ -426,14 +426,16 @@ Fixpoint unique fs :=
   | f :: rest => if existsb (fun g => String.eqb (name f) (name g)) rest then false else unique rest
   end.
 
-Definition decode bytes client path digest :=
-  do (Object fields) <- document bytes;
+Definition decode_document input client path digest :=
+  do (Object fields) <- input;
   do [Object data; Array entries; Text m; Number 2; Text "holdfast-native-stage0-ir-v2"; Text p; Text d]
     <- values fields ["constants"; "functions"; "module"; "schema"; "scope"; "source_path"; "source_sha256"];
   do constants <- collect constant data;
   do functions <- collect (function constants) entries;
   if (String.eqb m client && String.eqb p path && String.eqb d digest && unique functions)%bool
   then Some functions else None.
+
+Definition decode bytes := decode_document (document bytes).
 
 Definition limit capacity f :=
   if String.eqb (name f) "PrepareSliceHeader" then capacity else O.

@@ -339,6 +339,18 @@ declarations. It checks the parameter slots, bindings, frame layout,
 instruction families and loan and capability flags. Duplicate keys,
 unexpected fields and stale constant uses fail the replay.
 
+For both clients, the [erasure check](../../tools/rocq/native_stage0_erasure.v#matches)
+also reads the annotated export. It removes only well-formed proof
+markers inside statement lists. It checks the entire remaining document
+against the erased export and compares the ordered markers with the
+[source-site inventory](../../tools/toolchain/native_stage0_projection.py#erasure).
+Each marker must match its declaration, kind, span and sequence number.
+The packet contains loop annotations. The service has no such removals.
+The [execution theorem](../../tools/rocq/native_stage0_erasure.v#execution)
+relates lookup and guarded execution through that erasure to the exported
+terms at every depth. The frontend still supplies the annotated module
+and the classification of source sites as proofs.
+
 The [Rocq reader](../../tools/rocq/native_stage0_projection.v#interpret)
 resolves registers and static calls independently of the Python projectors.
 It checks argument modes against the callee signatures, places nested loads

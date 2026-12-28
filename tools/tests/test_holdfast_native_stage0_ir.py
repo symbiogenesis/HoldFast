@@ -216,10 +216,12 @@ def _projected_packet_case() -> None:
     report = json.loads(output.getvalue())
     packet = _export("first_slice.hf")
     projection = native_packet_replay.project(packet)
+    annotated = native_stage0_ir.lower_source_to_stage0_ir(ROOT, Path("examples/first_slice.hf"), schema=2)
     ensure(
         report["accepted"] and report["axioms"] == [] and not report["production_admission"]
         and report["erased_ir_sha256"] == sha256_bytes(canonical_bytes(packet))
         and report["projection_sha256"] == sha256_bytes(projection)
+        and report["frames"]["annotated_sha256"] == sha256_bytes(canonical_bytes(annotated["pre_erasure_ir"]))
         and report["functions"] == [
             "WritePacket8", "PrepareSliceHeader", "ComputePacketChecksum", "CopyPacketToDst", "PrepareAndValidatePacket",
         ]
@@ -233,7 +235,7 @@ def _projected_packet_case() -> None:
         and report["frames"]["projected_functions"] == report["functions"]
         and {"StageProjection.observations", "StageJSON.malformed", "StageExport.observations",
              "StageAuthority.checked_execution", "StageAuthority.history_controls", "StageGuard.exact_run",
-             "StageEntry.publication", "StageDepth.refusal", "client_histories"}
+             "StageEntry.publication", "StageDepth.refusal", "StageErasure.execution", "client_erasure", "client_histories"}
         <= set(report["frames"]["theorems"])
         and report["frames"]["static_frame_bounds"]["PrepareAndValidatePacket"] ==
         {"frames": 2, "slots": 13, "cap_slots": 6, "int_slots": 10}
@@ -247,6 +249,20 @@ def _projected_packet_case() -> None:
         ],
         f"incomplete packet replay: {report}",
     )
+    # Hold the executable projection fixed while changing only the annotated module.
+    for change in ("ghost kind", "runtime store"):
+        altered = copy.deepcopy(annotated)
+        full = cast("Row", altered["pre_erasure_ir"])
+        statements = {fn["name"]: fn["frame"]["body"]["stmts"] for fn in full["functions"]}
+        if change == "ghost kind":
+            marker = next(node for node in statements["PrepareSliceHeader"] if node["op"] == "proof_ghost")
+            marker["ghost_kind"] = "assert"
+        else:
+            writes = statements["WritePacket8"]
+            writes[0], writes[1] = writes[1], writes[0]
+        with raises(RuntimeError, msg=f"accepted annotated {change} drift") as drift:
+            native_packet_replay.verify_projection(ROOT, projection, native_packet_replay.frame_certificate(packet, altered))
+        ensure("projected_frames.v" in str(drift.exception), f"wrong erasure refusal: {drift.exception}")
     # Reconstruct the literal bytes in the theorem independently. Alter
     # only the byte stream, keeping every projected instruction intact.
     proof = native_packet_replay.frame_certificate(packet)
