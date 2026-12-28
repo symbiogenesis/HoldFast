@@ -22,7 +22,9 @@ def _transcripts() -> None:
         ensure(f"ExecutedPacket.execution_{key}" in refs and f"ExecutedPacket.independent_{key}" in refs
                and f"transcript_{key}".encode() in proof,
                f"missing packet retirement evidence for {name}")
-        ensure((f"ExecutedPacket.view_{key}" in refs) == (name != "truncated"), f"wrong client case {name}")
+        for result in ("view", "scratch", "interrupted"):
+            ensure((f"ExecutedPacket.{result}_{key}" in refs) == (name != "truncated"),
+                   f"wrong {result} case {name}")
     ensure(b"retired 0x80000058 0x128293 [Load 0x8000c000 1 0 0xff; Register 5 0 0xff]" in proof
            and b"Store 0x80008000 8 0 0x1" in proof, "simulator fields or effect order changed")
     records["full"].append("T 0 2")
@@ -89,6 +91,7 @@ def _kernel() -> None:
     statements = [
         "From Stdlib Require Import Lists.List NArith.NArith.",
         "Require Import packet_steps packet_execution packet_image_flow packet_history packet_residue.",
+        "Require Import packet_scratch.",
         "Import ListNotations PacketSteps PacketExecution PacketImageFlow.",
         "Local Open Scope N_scope.",
         "Definition outcome i entered := option_map events (project i entered).",
@@ -103,6 +106,12 @@ def _kernel() -> None:
         "Proof. vm_compute. reflexivity. Qed.",
         "Example refusal : outcome bad false = Some []. Proof. vm_compute. reflexivity. Qed.",
         "Example wrong_path : outcome bad true = None. Proof. vm_compute. reflexivity. Qed.",
+        "Example spills : let store := PacketHistory.Write C.stack 1 in",
+        "  let load := PacketHistory.Read C.stack in",
+        "  PacketScratch.initialized [] [store; load 1] = true /\\",
+        "  PacketScratch.initialized [] [load 1; store] = false /\\",
+        "  PacketScratch.initialized [] [store; load 0] = false.",
+        "Proof. repeat split. Qed.",
         "Definition prior byte := PacketResidue.previous (fun _ => C.Scalar 42)",
         "  [(C.frame + 268, Some byte)] (fun _ => C.Link 0).",
         "Definition resume_with i byte := match run (linked i) (resume i) 2000 (prior byte) with",
@@ -139,7 +148,7 @@ def _kernel() -> None:
         units.extend((name, data) for name, data in packet_flow._units(TOOLS.parent, b"")[:-1] if name not in known)
         units.extend((name, (TOOLS / "rocq" / name).read_bytes()) for name in (
             "packet_caller_words.v", "packet_caller_projection.v", "packet_steps.v", "packet_execution.v",
-            "packet_residue.v", "packet_view.v",
+            "packet_residue.v", "packet_view.v", "packet_scratch.v",
         ))
         statements.extend(_reader())
         units.append(("ExecutionControls.v", ("\n".join(statements) + "\n").encode()))

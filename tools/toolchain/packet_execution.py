@@ -15,6 +15,8 @@ _LAWS = (
     "PacketResidue.instruction", "PacketResidue.replay", "PacketResidue.continuation",
     "PacketResidue.progress", "PacketResidue.arbitrary_state",
     "PacketView.no_store", "PacketView.grants", "PacketView.consume",
+    "PacketScratch.loaded_bytes", "PacketScratch.stored_bytes", "PacketScratch.instruction",
+    "PacketScratch.all_transfers", "PacketScratch.coverage", "PacketInterruption.interrupt",
 )
 
 
@@ -87,7 +89,9 @@ def render(records: dict[str, list[str]]) -> tuple[bytes, list[str]]:
     refs = list(_LAWS)
     lines = [
         "From Stdlib Require Import Lists.List NArith.NArith.",
-        "Require Import packet_steps packet_execution packet_residue packet_view PacketAuthoredBinding.",
+        "Require Import packet_steps packet_execution packet_residue packet_view packet_scratch.",
+        "Require Import packet_interruption.",
+        "Require PacketAuthoredBinding.",
         "Require LinkedPacket ReviewedPacket CallerPacket.",
         "Import ListNotations PacketSteps PacketExecution PacketAuthoredBinding.PacketAuthoredBinding.",
         "Local Open Scope N_scope.",
@@ -134,8 +138,16 @@ def render(records: dict[str, list[str]]) -> tuple[bytes, list[str]]:
                 f"Theorem view_{key} : PacketView.consumer reader erased_run {image}",
                 f"  transcript_{key} {args} {stores} {trace}.",
                 f"Proof. apply (PacketView.consume _ _ _ _ _ _ _ _ execution_{key}); vm_compute; reflexivity. Qed.",
+                f"Theorem scratch_{key} : PacketScratch.covers {image} transcript_{key} {args} {stores} {trace}.",
+                f"Proof. apply (PacketScratch.coverage _ _ _ _ _ _ _ execution_{key}); vm_compute; reflexivity. Qed.",
+                f"Theorem interrupted_{key} : PacketInterruption.joined erased_run {image}",
+                f"  transcript_{key} {args} {stores} {trace}.",
+                "Proof. exact (PacketInterruption.interrupt _ _ _ _ _ _ _ _ binding_erasure_canonical",
+                f"  CallerPacket.supplied_{key} ReviewedPacket.reviewed_{key} CallerPacket.switch_{key}",
+                f"  scratch_{key}). Qed.",
             ))
-            refs.append(f"ExecutedPacket.view_{key}")
+            refs.extend((f"ExecutedPacket.view_{key}", f"ExecutedPacket.scratch_{key}",
+                         f"ExecutedPacket.interrupted_{key}"))
         refs.extend((f"ExecutedPacket.execution_{key}", f"ExecutedPacket.independent_{key}"))
     return ("\n".join(lines) + "\n").encode(), refs
 
@@ -145,7 +157,8 @@ def units(
 ) -> tuple[list[tuple[str, bytes]], list[str]]:
     generated, refs = render(records)
     sources = [(name, (root / "tools/rocq" / name).read_bytes())
-               for name in ("packet_steps.v", "packet_execution.v", "packet_residue.v", "packet_view.v")]
+               for name in ("packet_steps.v", "packet_execution.v", "packet_residue.v", "packet_view.v",
+                            "packet_scratch.v", "packet_interruption.v")]
     sources.append((GENERATED, generated))
     for name, data in sources:
         source = data.decode()
