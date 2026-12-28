@@ -1,0 +1,17 @@
+{
+  "graph": [
+    {"op": "Work", "cost": 2, "next": [1]},
+    {"op": "Work", "cost": 2, "next": [2]},
+    {"op": "Masked", "cost": 1, "next": [3, 4]},
+    {"op": "AwaitReady", "cost": 1, "next": [5]},
+    {"op": "AwaitPending", "cost": 1, "next": [5]},
+    {"op": "Wait", "cost": 6, "next": [6]},
+    {"op": "Checkpoint", "cost": 1, "next": [5, 7]},
+    {"op": "Exit", "cost": 2, "next": []}
+  ],
+  "bounds": {
+    "delivery": 3, "children": [2, 3], "collect": 1, "cleanup": 3,
+    "quiesce": 2, "publish": 1, "remaining": 10, "unstarted": 2,
+    "normal": 16, "terminal": 32
+  }
+}

@@ -303,6 +303,33 @@ where one feasible back edge can bypass every checkpoint indefinitely. Include
 an opaque blocking helper with no admitted bound. The proof still carries the
 scheduler, quiescence and terminal requirements of the enclosing scope.
 
+Run this [reaction graph](../../tools/tests/fixtures/handler-progress.json)
+with the local checker.
+
+```console
+python tools/run.py holdfast-parser check-handlers --progress tools/tests/fixtures/handler-progress.json
+```
+
+Start at PC 0. Expand bounded loops and inline calls into the graph, preserving
+every feasible successor. Each site supplies its operation, worst elapsed
+`cost` including waits and activation gaps, and `next` PCs. A request may arrive
+at any PC. `Work`, `Wait` and `Masked` continue the segment. `Checkpoint`,
+`AwaitReady`, `AwaitPending` and `Exit` end it, including the site's own cost.
+Only `Exit` has no successor. The [checker](../../tools/toolchain/handler_progress.py)
+accepts up to 64 reachable sites with individual costs up to 1,024 and
+distances and terminal bounds up to 4,096. Use `null` for an unknown helper
+cost to obtain a refusal at its PC.
+
+[Rocq](../../tools/rocq/handler_progress.v) checks a decreasing rank even on
+zero-cost edges between decisions. It bounds every segment and proves that
+one path attains the maximum under the declared charges. In this graph the
+wait and checkpoint cost seven units. Delivery adds three. The committed
+suffix adds ten plus a twelve-unit tail, so 32 covers all three cancellation
+paths. The [controls](../../tools/tests/test_holdfast_handler_progress.py)
+exercise a bypass on just one edge and a masked cycle. The result assumes
+the supplied graph, site costs and suffix limits. A target timing claim also
+needs correspondence with the executable, scheduling and quiescence evidence.
+
 <a id="qualification"></a>
 
 ## First async service qualification
