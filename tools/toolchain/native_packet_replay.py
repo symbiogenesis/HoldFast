@@ -23,6 +23,8 @@ _PKT = ("pkt", "Span", "in")
 _COUNT = ("payloadLen", "usize", "byval")
 _META = (("magic", "u8"), ("rawLen", "u8"), ("expectedChecksum", "u8"), ("flags", "u8"))
 _SIGNATURES = {
+    "WritePacket8": ("Unit", (("pkt", "Span", "ref"), *((f"b{i}", "u8", "byval") for i in range(8))), ()),
+    "PrepareSliceHeader": ("Span", (_DST,), (("i", "usize"), ("roView", "Span"))),
     "ComputePacketChecksum": ("u8", (_PKT, ("rawLen", "u8", "byval"), _COUNT), (("acc", "u8"), ("i", "usize"))),
     "CopyPacketToDst": ("Unit", (_DST, _PKT, _COUNT), (("payloadView", "Span"), ("pktPayload", "Span"))),
     "PrepareAndValidatePacket": ("Result", (_DST, _PKT), (*_META, ("payloadLen", "usize"), ("actualChecksum", "u8"))),
@@ -30,6 +32,7 @@ _SIGNATURES = {
 _ERRORS = ("FramingShort", "BadMagicOrFlags", "LengthOutOfBounds", "ChecksumRejected")
 THEOREMS = ("validator_execution", "classifier_agrees", "authored_execution", "destination_bytes",
             "untouched_frame", "packet_unchanged", "view_authority")
+_HELPER_THEOREMS = ("PacketHelpers.eight_writes", "PacketHelpers.clear_and_narrow")
 _TRACE_THEOREMS = ("StageTrace.forget_events", "StageTrace.trace_memory", "packet_accesses")
 _FROZEN_IR = "59c5a7dbbdad537f9630a554c459f4d0d2368bf788b6aaee7812f6bd4753283e"
 _FROZEN_EVENTS = "856449c9b35b0f711543b0f1f274133f8e2ee303a99dca6f7a4c080da11ab92d"
@@ -195,6 +198,45 @@ def _guard(node: Row, slots: Slots) -> str:
     return branch(node["cond"], "IRNop")
 
 
+def _write(node: Row, slots: Slots) -> str:
+    _require(node["op"] == "mem_write", "expected byte write")
+    return f"(IRWrite {_reg(node['cap'], slots)} {_expr(node['index'], slots)} {_expr(node['value'], slots)})"
+
+
+def _writer(body: list[Row], slots: Slots) -> str:
+    _require(len(body) == 8, "expected eight packet writes")
+    return _seq([_write(row, slots) for row in body])
+
+
+def _header(body: list[Row], slots: Slots) -> str:
+    loop, magic, flags, move, spill, ret = body
+    _require(loop["op"] == "loop_bounded" and loop["bound_kind"] == "finite_range" and loop["bounded"] is True
+             and loop["loans_restored_per_iter"] is True and _literal(loop["start"]) == 0
+             and loop["iter"] == "i" and _expr(loop["end"], slots) == "(ECapLen 0)", "wrong header loop")
+    i, view = slots["i"], slots["roView"]
+    step = _seq([_write(_single(loop["body"]), slots), f"(IRValAssign {i} (EBin BAdd (EVar {i}) (EConst 1)))"])
+    _require(move["op"] == "cap_move" and spill["op"] == "cap_spill"
+             and move["dst"] == spill["src"] == "roView" and move["slot"] == spill["slot"] == view
+             and move["slot_kind"] == spill["slot_kind"] == "cap", "wrong header spill")
+    attenuate = move["expr"]
+    _require(attenuate["op"] == "cap_attenuate" and attenuate["raises_perms"] is False
+             and attenuate["keep_read"] is True and attenuate["keep_write"] is False, "wrong header permissions")
+    narrow = attenuate["cap"]
+    _require(narrow["op"] == "cap_narrow" and narrow["bounds_checked"] is True
+             and narrow["widens_bounds"] is False, "wrong header slice")
+    offset, size = narrow["args"]
+    _require(ret["op"] == "ret" and ret["loans_restored"] is True
+             and _reg(ret["value"], slots) == view, "wrong header return")
+    return _seq([
+        f"(IRValAssign {i} (EConst 0))",
+        f"(IRLoop capacity (EBin BLt (EVar {i}) {_expr(loop['end'], slots)}) {step})",
+        _write(magic, slots), _write(flags, slots),
+        f"(IRCap {view} {_reg(narrow['cap'], slots)} (CapNarrow {_literal(offset)} {_literal(size)}))",
+        f"(IRCap {view} {view} (CapAttenuate true false))",
+        f"(IRSpillCap {view} {view})",
+    ])
+
+
 def _validator(body: list[Row], slots: Slots) -> str:
     (framing, scrub, magic, raw_length, expected_checksum, flags, widen_length,
      header, extent, compute_checksum, check_checksum, *writes, copy, ret) = body
@@ -208,9 +250,7 @@ def _validator(body: list[Row], slots: Slots) -> str:
         *(_assign(row, slots) for row in (magic, raw_length, expected_checksum, flags, widen_length)),
         _guard(header, slots), _guard(extent, slots), _assign(compute_checksum, slots), _guard(check_checksum, slots),
     ]
-    for store in writes:
-        _require(store["op"] == "mem_write", "expected header write")
-        actions.append(f"(IRWrite {_reg(store['cap'], slots)} {_expr(store['index'], slots)} {_expr(store['value'], slots)})")
+    actions.extend(_write(store, slots) for store in writes)
     _require(copy["op"] == "eval_stmt", "missing copy")
     actions.append(_call(copy["expr"], slots, "CopyPacketToDst", 8))
     ok = ret["value"]
@@ -229,7 +269,7 @@ def _validator(body: list[Row], slots: Slots) -> str:
 
 
 def project(ir: Row) -> bytes:
-    """Emit the complete validator and its two static callees from the erased module."""
+    """Emit every packet function. Header register 2 is its read-only result."""
     _require(ir["schema"] == 2 and ir["module"] == "HoldFast.FirstSlice", "expected schema 2 packet")
     native_stage0_ir._validate_stage0_ir(ir)
     lines = [
@@ -257,11 +297,13 @@ def project(ir: Row) -> bytes:
             {**expected[slot_index], "mode": mode} for slot_index, (_, _, mode) in enumerate(params)
         ], f"wrong {name} slots or parameter modes")
         kinds = "; ".join("SlotCap" if slot_type == "Span" else "SlotInt" for _, slot_type in shape)
-        emit = {"ComputePacketChecksum": _checksum, "CopyPacketToDst": _copy, "PrepareAndValidatePacket": _validator}[name]
+        emit = {"WritePacket8": _writer, "PrepareSliceHeader": _header, "ComputePacketChecksum": _checksum,
+                "CopyPacketToDst": _copy, "PrepareAndValidatePacket": _validator}[name]
         body = emit(frame["body"]["stmts"], slots)
         if name == "CopyPacketToDst":
             body = f"(width_case {slots['payloadLen']} (fun n => {body}))"
-        lines.append(f"Definition emitted_{name} : IRStmt := IRFrame [{kinds}] {body}.")
+        binder = " (capacity : nat)" if name == "PrepareSliceHeader" else ""
+        lines.append(f"Definition emitted_{name}{binder} : IRStmt := IRFrame [{kinds}] {body}.")
     return ("\n".join(lines) + "\n").encode()
 
 
@@ -314,7 +356,7 @@ Theorem packet_accesses :
 def frame_certificate(ir: Row) -> frames.Certificate:
     return frames.certificate(ir, {name: f"emitted_{name}" for name in _SIGNATURES},
                               "NativePacket.calls", "emitted_packet native_packet",
-                              ("ComputePacketChecksum", "CopyPacketToDst"))
+                              ("ComputePacketChecksum", "CopyPacketToDst"), capacity_parameter="PrepareSliceHeader")
 
 
 def verify_projection(root: Path, projection: bytes, bounds: frames.Certificate | None = None) -> list[str]:
@@ -326,6 +368,7 @@ def verify_projection(root: Path, projection: bytes, bounds: frames.Certificate 
         ("emitted_packet.v", projection),
         ("native_packet.v", (root / "tools/rocq/native_packet.v").read_bytes()),
         ("observed_packet.v", _observations()),
+        ("native_stage0_packet_helpers.v", (root / "tools/rocq/native_stage0_packet_helpers.v").read_bytes()),
     ]
     imports, refs = frames.attach(units, bounds)
     for name, data in units:
@@ -333,8 +376,8 @@ def verify_projection(root: Path, projection: bytes, bounds: frames.Certificate 
         if solver_ledger.ledger(data.decode()):
             raise ValueError(f"{name} introduces solver assumptions")
     axioms, _, _ = rocq_cache.verify_gallina_units(
-        units, audit_imports=("native_packet", "native_stage0_trace", "observed_packet", *imports),
-        theorem_refs=[*refs, *_TRACE_THEOREMS, *(f"NativePacket.{name}" for name in THEOREMS)],
+        units, audit_imports=("native_packet", "native_stage0_trace", "observed_packet", "native_stage0_packet_helpers", *imports),
+        theorem_refs=[*refs, *_HELPER_THEOREMS, *_TRACE_THEOREMS, *(f"NativePacket.{name}" for name in THEOREMS)],
         module_name="NativePacket", prefix="holdfast-native-packet-",
     )
     if axioms:
@@ -352,6 +395,7 @@ def qualify(root: Path) -> dict[str, object]:
         "accepted": True, "scope": "stage0-schema2-packet-replay",
         "source_sha256": packet["source_sha256"], "erased_ir_sha256": digest,
         "frames": bounds.report(),
+        "helper_probes": {"theorems": list(_HELPER_THEOREMS), "cases": 4},
         "ordered_accesses": {"packet_memory_sha256": _FROZEN_EVENTS, "cases": len(packet_entry.SCENARIOS),
                              "proof_sha256": sha256_bytes(_observations()), "theorems": list(_TRACE_THEOREMS)},
         "projection_sha256": sha256_bytes(projection), "functions": list(_SIGNATURES),

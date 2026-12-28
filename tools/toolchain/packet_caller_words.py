@@ -4,10 +4,10 @@
 from itertools import batched
 from pathlib import Path
 
-from toolchain import packet_entry, packet_history, packet_source_core, solver_ledger
+from toolchain import packet_entry, packet_flow, packet_history, packet_source_core, solver_ledger
 
 GENERATED = "CallerPacket.v"
-_UNITS = ("packet_caller_words.v", "packet_caller_projection.v", "packet_caller_switch.v")
+_UNITS = ("packet_caller_words.v", "packet_caller_projection.v", "packet_caller_switch.v", "packet_frame_entry.v")
 _LAWS = (
     "PacketCallerWords.drive_reaches_site", "PacketCallerWords.caller_dispatch",
     "PacketCallerWords.caller_enters", "PacketCallerWords.caller_refused",
@@ -15,6 +15,7 @@ _LAWS = (
     "PacketCallerProjection.truncation", "PacketCallerProjection.retained_alias",
     "PacketCallerSwitch.suspend", "PacketCallerSwitch.return_from_switch", "PacketCallerSwitch.controls",
     "PacketCallerSwitch.resume_external", "PacketCallerSwitch.external_read",
+    "PacketFrameEntry.from_caller",
 )
 
 
@@ -41,7 +42,7 @@ def render(
     lines = [
         "From Stdlib Require Import Lists.List NArith.NArith.",
         "Require Import packet_history packet_publication packet_reentry packet_caller_projection packet_caller_switch.",
-        "Require Import PacketAuthoredBinding.",
+        "Require Import packet_frame_entry PacketAuthoredBinding.",
         "Require LinkedPacket ReviewedPacket.",
         "Import ListNotations PacketCallerProjection PacketAuthoredBinding.PacketAuthoredBinding.",
         "Local Open Scope N_scope.",
@@ -73,6 +74,12 @@ def render(
             f"  eapply before_first_read; [exact LinkedPacket.certified_{name} |vm_compute; reflexivity |].",
             "  vm_compute. reflexivity.",
             "Qed.",
+            f"Theorem aliases_{name} : PacketFrameEntry.bound_call {image}",
+            f"  LinkedPacket.frames_{name} {packet_flow.FRAME_LIMIT} {args}.",
+            "Proof.",
+            f"  eapply PacketFrameEntry.from_caller; [exact supplied_{name} |vm_compute; reflexivity",
+            f"    |exact LinkedPacket.startup_{name} |exact LinkedPacket.paths_{name}].",
+            "Qed.",
             f"Theorem delivered_{name} : delivered extracted_model erased_run {image} ReviewedPacket.trace_{name}.",
             "Proof.",
             f"  exact (join_history _ _ _ _ _ _ supplied_{name} ReviewedPacket.reviewed_{name}",
@@ -88,7 +95,8 @@ def render(
             f"    |exact ReviewedPacket.reviewed_{name} |exact switch_{name}].",
             "Qed.",
         ))
-        refs.extend((f"CallerPacket.supplied_{name}", f"CallerPacket.delivered_{name}", f"CallerPacket.return_{name}"))
+        refs.extend((f"CallerPacket.supplied_{name}", f"CallerPacket.aliases_{name}",
+                     f"CallerPacket.delivered_{name}", f"CallerPacket.return_{name}"))
 
     # Sail stops the guard before the last permission read. The linked caller
     # still derives the load-only mask, and the [review](packet_history.py#_review)

@@ -112,7 +112,12 @@ Qed.
 
 (* An eight-byte tagged transfer replaces the token stored at its address.
    A scalar or data-capability access may change any overlapping token. *)
-Inductive Token := SavedLink (pc : N) | SavedPointer (sp : Z) | Untagged.
+Inductive Token :=
+| SavedLink (pc : N)
+| SavedPointer (sp : Z)
+| Data (low cursor high : Z)
+| Scalar (value : Z)
+| Untagged.
 Definition Memory := Z -> Token.
 Definition store (m : Memory) a value : Memory := fun b =>
   if Z.eqb b a then value else if (Z.leb (a+8) b || Z.leb (b+8) a) then m b else Untagged.

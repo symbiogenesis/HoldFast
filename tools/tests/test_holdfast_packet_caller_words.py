@@ -39,7 +39,7 @@ def _inventory() -> None:
     traces = _linked_traces()
     reports = _cases(traces)
     _, refs = packet_caller_words.render(traces, reports)
-    ensure(len(refs) == len(set(refs)) == 62, "caller theorem coverage")
+    ensure(len(refs) == len(set(refs)) == 72, "caller theorem coverage")
     ensure("CallerPacket.external_full" in refs, "missing external and scratch read controls")
     for case in traces:
         key = case.replace("-", "_")
@@ -47,6 +47,7 @@ def _inventory() -> None:
         ensure(f"CallerPacket.supplied_{key}" in refs, f"unbound caller {key}")
         ensure(f"CallerPacket.switch_{key}" in refs, f"unbound switch {key}")
         if case != "truncated":
+            ensure(f"CallerPacket.aliases_{key}" in refs, f"unbound argument capabilities {key}")
             ensure(f"CallerPacket.delivered_{key}" in refs, f"unbound return {key}")
             ensure(f"CallerPacket.return_{key}" in refs, f"unbound switched return {key}")
     traces["truncated"].arguments.append(2)
