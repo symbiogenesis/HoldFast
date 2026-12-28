@@ -200,6 +200,28 @@ def _bounds() -> None:
             sarif.decode(raw)
 
 
+def _schema() -> None:
+    raw = json.dumps({
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "definitions": {"run": {"type": "object"}},
+        "properties": {"runs": {"items": {"$ref": "#/definitions/run"}}},
+    }).encode()
+    with (tempfile.TemporaryDirectory(prefix="holdfast-sarif-") as temporary,
+          patch.object(sarif, "SCHEMA_SHA256", hashlib.sha256(raw).hexdigest())):
+        path = Path(temporary) / "schema.json"
+        path.write_bytes(raw)
+        check = sarif.schema_validator(path)
+        check({"runs": [{}]})
+        with raises(ValueError) as caught:
+            check({"runs": [None] * 10})
+        message = str(caught.exception)
+        ensure(message.startswith("SARIF schema: ") and len(message.split("; ")) == 8,
+               f"expected exactly eight SARIF schema errors, got {message!r}")
+        path.write_bytes(raw + b" ")
+        with raises(ValueError, msg="accepted schema bytes outside the pin"):
+            sarif.schema_validator(path)
+
+
 def _command() -> None:
     with tempfile.TemporaryDirectory(prefix="holdfast-sarif-") as temporary:
         root = Path(temporary)
@@ -242,4 +264,4 @@ def cases() -> list[Case]:
             Case("sarif-format-fixes", _fixes), Case("sarif-format-freshness", _format_freshness),
             Case("sarif-incomplete-status", _incomplete),
             Case("sarif-corrupt-and-stale", _corruptions), Case("sarif-resource-bounds", _bounds),
-            Case("sarif-batch-command", _command)]
+            Case("sarif-schema", _schema), Case("sarif-batch-command", _command)]
