@@ -227,7 +227,13 @@ at that type and audit its dependencies. A missing theorem, a weaker claim
 under the same name or a valid proof for another image must fail. The
 [protected packet histories](../../tools/README.md#protected-packet-histories)
 exercise this check on symbolic inputs and individual development traces.
-Their independent instruction replay covers only executed words.
+Their [instruction evaluator](../../tools/README.md#linked-packet-execution)
+derives the effects of the executed words and checks the returned memory
+on the nine entered cases. Its separate consumer uses retained argument
+capabilities. The [path analysis](../../tools/README.md#linked-packet-control-flow)
+also covers untaken successors for stack safety. Both rely on the stated
+instruction projections. The deployed proof must relate those projections
+to the admitted machine and bind the actual view consumer and caller.
 
 The [publication proof](../../tools/rocq/packet_publication.v#isolation)
 allows other code to read and write memory between any two validator byte
@@ -258,9 +264,15 @@ For [two disjoint validator calls](../../tools/rocq/packet_reentry.v#both_calls)
 Rocq combines their initial memories and checks both caller postconditions
 in the same final memory for every interleaving. The replay inserts a
 relocated checksum rejection just before a successful call clears the write
-permission. This exercises the byte model. The installed switcher still
-has to identify and isolate all accessible roots and connect each machine
-step to the model. Timing, register contents and stack observations still
+permission. The [switcher proof](../../tools/rocq/packet_switcher.v#indistinguishable)
+compares private stack histories given the same public authority and
+outside bytes. It assumes the supplied registers, suspended banks and
+tagged storage describe all potential grants. The
+[joined proof](../../tools/rocq/packet_interruption.v#joined) includes all
+validator scratch bytes and models six private capability saves at guard
+entry. The installed switcher still has to identify and isolate all
+accessible roots and connect each machine step to the model. Timing,
+interrupted register state, trap handling and any observable stack traffic
 need their own arguments.
 
 For the packet, trace results, view authority and pre-metadata descriptor checks to proofs. Include foreign adapters in the evidence and cost ledger.

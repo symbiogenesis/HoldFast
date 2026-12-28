@@ -789,12 +789,50 @@ the truncated guard for every value of the unread permission.
 
 Verification recompiles the checked component, reassembles each ELF, checks
 the retained Sail records and rebuilds `ObservedPacket.v`, `ReviewedPacket.v`,
-[`CallerPacket.v`](#linked-packet-caller) and [`LinkedPacket.v`](#linked-packet-control-flow).
+[`CallerPacket.v`](#linked-packet-caller), [`LinkedPacket.v`](#linked-packet-control-flow)
+and [`ExecutedPacket.v`](#linked-packet-execution).
 It repeats the kernel and assumption checks. It never executes a command
 from the report or reruns Sail. Use `--all-exits` for fresh simulations.
 These histories have their own report scope. Use the default three-case
 report with `freehold-handoff`. The [deployed claims](../docs/assurance/compiler-route-contract.md#evidence-for-each-deployed-claim)
 still require the installed caller, machine interpretation and admitted image.
+
+#### Linked packet execution
+
+The [Rocq evaluator](rocq/packet_steps.v#execute) fetches the linked words
+from startup through the final host store. It computes register changes,
+capability tags, saved links, memory traffic and control flow. The
+[comparison](toolchain/packet_execution.py#render) checks each retired PC,
+instruction and ordered effect against the normalized Sail transcript.
+The transcript supplies no operands. The [return proof](rocq/packet_execution.v#to_memory)
+checks the erased validator's postcondition in the stack memory at return
+on nine images. The [truncated descriptor](rocq/packet_execution.v#no_metadata)
+returns status 1 without a guard or validator memory access.
+
+For these ten images, [every prefix](rocq/packet_residue.v#progress) of a
+modeled run can finish along the same trace. There is no unbounded run.
+With zero and the data root fixed, [arbitrary prior contents](rocq/packet_residue.v#arbitrary_state)
+of the other registers, memory and spill tags preserve the trace and
+every defined byte of the four objects at return. Extra dormant tags
+can change the authority census. This partial model assumes privileged
+code authority and exactly representable bounds. It excludes traps and
+machine interrupts. Agreement on these transcripts does not establish
+general correspondence to the canonical Sail semantics.
+
+A [separate reader](toolchain/packet_execution.py#reader) runs on the
+returned memory with the entry arena and result capabilities. It checks
+the scalar success fields and passes only `c14` to a [consumer](rocq/packet_view.v#consume).
+On nonempty success this capability covers exactly the copied payload.
+The consumer can read each payload byte. A one-past load fails and
+[every store through the view fails](rocq/packet_view.v#no_store).
+On failure and empty success the reader supplies no capability.
+For any program starting with only the view, zero and a scalar index,
+[each modeled prefix](rocq/packet_consumer.v#handoff) preserves memory
+and tags. It can load only untagged data within the payload extent,
+even after copying or narrowing the grant. With no view it cannot load
+any data.
+The reader exercises the ABI in the model. It is separate from the
+linked caller and makes no claim about installed loan enforcement.
 
 #### Linked packet caller
 
@@ -822,10 +860,23 @@ The stack in `c2` and root in `c4` each span all four objects. Registers
 a return link. Retaining any one of those six data capabilities in an
 external context would violate the [separation premise](rocq/packet_publication.v#separated),
 even if the capability were [saved or dormant](rocq/packet_context.v#clean_root).
-The census does not establish which capabilities an external context can
-obtain. These development proofs assume exact capability operations and
-uninterrupted execution. [Deployed entry](../docs/language/first-release.md#foreign-entry)
-requires the installed caller and machine semantics.
+
+The [switcher model](rocq/packet_caller_switch.v#suspend) reserves the
+lowest 256 bytes of the 16 KiB stack for eight-byte register saves.
+Given the external register banks and tagged cells, the
+[authority check](rocq/packet_context_roots.v#decision) follows reachable
+grants and rejects access to any of the stack. The
+[scratch check](rocq/packet_scratch.v#coverage) reconstructs all helper
+loads and stores, including spills, starting with just the four objects.
+The remaining accesses lie in the top 560 bytes.
+
+For each of the nine validator histories, [interleaving](rocq/packet_interruption.v#interrupt)
+with a permitted callback preserves context byte observations, the
+caller result and loan rights. The six saved guard capabilities are
+recoverable at every byte cut. Initial memory need only agree on the four
+objects. This models interleaved byte accesses and private saves.
+[Deployed entry](../docs/language/first-release.md#foreign-entry) requires
+the actual root inventory, switcher instructions and machine semantics.
 
 #### Linked packet control flow
 
@@ -872,9 +923,17 @@ cursor depth, access depth and width after the [instruction replay](toolchain/pa
 The [kernel check](rocq/packet_frame_integrity.v#indirect_grants) verifies
 the linked instruction and the data range for each recorded transfer.
 Compare the counts in `rocq.linked_control_flow.indirect_accesses`.
-The [admitted image](../PLAN.md#q25aq) still requires proof of indirect
-access bounds on arbitrary paths, the link to machine execution, installed
-stack and executable authority, and trap behavior.
+
+The [path proof](rocq/packet_frame_paths.v#all_paths) checks a finite
+table of register and spill facts for closure under every projected
+successor, including both branch directions and repeated loop iterations.
+It derives operand bounds for every nontrapping indirect transfer and
+checks saved tags before reload. The [entry proof](rocq/packet_frame_entry.v#from_caller)
+binds initial bounds to the linked caller. The [record check](rocq/packet_frame_paths.v#linked_transfers)
+also matches indirect accesses with inferred bounds and suspended return
+PCs, distinguishing calls at the same depth. The [admitted image](../PLAN.md#q25aq)
+still requires machine correspondence, installed stack and executable
+authority, and trap behavior.
 
 ### Packet Clight additions
 
