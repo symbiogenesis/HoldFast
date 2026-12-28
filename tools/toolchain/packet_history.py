@@ -230,8 +230,11 @@ def _proof_units(root: Path, generated: bytes, review: bytes) -> list[tuple[str,
         ("packet_publication.v", (proofs / "packet_publication.v").read_bytes()),
         ("packet_publication_review.v", (proofs / "packet_publication_review.v").read_bytes()),
         ("packet_context.v", (proofs / "packet_context.v").read_bytes()),
+        ("packet_context_roots.v", (proofs / "packet_context_roots.v").read_bytes()),
         ("packet_reentry.v", (proofs / "packet_reentry.v").read_bytes()),
         ("packet_context_review.v", (proofs / "packet_context_review.v").read_bytes()),
+        ("packet_switcher.v", (proofs / "packet_switcher.v").read_bytes()),
+        ("packet_switcher_review.v", (proofs / "packet_switcher_review.v").read_bytes()),
         ("packet_footprint.v", (proofs / "packet_footprint.v").read_bytes()),
         *zip(GENERATED_UNITS, (generated, review), strict=True),
     ))
@@ -257,13 +260,19 @@ def replay(
             "PacketPublication.noninterference", "PacketContext.initial", "PacketContext.no_amplification",
             "PacketContext.confinement", "PacketContext.callbacks", "PacketContext.prefixes",
             "PacketContext.clean_root", "PacketContext.dormant_alias", "PacketContext.callback_roundtrip",
+            "PacketContextRoots.exact_closure", "PacketContextRoots.decision",
+            "PacketContextRoots.private_tags", "PacketContextRoots.controls",
+            "PacketSwitcher.suspended", "PacketSwitcher.match_path", "PacketSwitcher.indistinguishable",
+            "PacketSwitcher.deliver", "PacketSwitcher.nested", "PacketSwitcherReview.reviewed_decision",
+            "PacketSwitcherReview.reviewed_paths", "PacketSwitcherReview.reviewed_switch",
+            "PacketSwitcherReview.reviewed_nested",
             "PacketReentry.overlay_partition", "PacketReentry.disjoint_call", "PacketReentry.both_calls",
             "PacketReentry.same_frame_excluded", "PacketReentry.interpose",
             "PacketFootprint.checked_access", "PacketFootprint.untouched", "PacketFootprint.sound",
             *theorems, *reviewed]
     imports = ["packet_history", "packet_publication", "packet_context", "packet_reentry", "ObservedPacket",
                "packet_history_review", "packet_publication_review", "packet_context_review", "packet_footprint",
-               "ReviewedPacket"]
+               "packet_context_roots", "packet_switcher", "packet_switcher_review", "ReviewedPacket"]
     if caller is not None:
         units.extend(caller[0])
         refs.extend(caller[1])
