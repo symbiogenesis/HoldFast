@@ -64,6 +64,8 @@ def _counter_replay() -> None:
     ensure({"CounterWord.commit_refines", "CounterWord.access_required"} <= set(refs), "missing memory laws")
     ensure({"CounterHistory.from_zero", "CounterHistory.joined_reset", "CounterHistory.refused_histories"} <= set(refs),
            "missing receipt and reset audit")
+    ensure({"PublicationOrder.through_reader", "PublicationOrder.reuse_exact", "PublicationOrder.ordering_matters"} <= set(refs),
+           "missing ordered publication and completion audit")
     if shutil.which("clang") is not None:
         probe = cast("dict[str, object]", report["rv64_object"])
         ensure("counter_object.object_words" in refs, "missing object binding")

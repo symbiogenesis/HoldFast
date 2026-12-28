@@ -406,6 +406,28 @@ Publication orders payload stores and producer loads before the publication-inde
 
 Ztso lacks general store-to-later-load ordering. Reclamation needs terminal acknowledgments and ownership transitions; local store-then-load proves no peer stop. A protocol needing that edge must prove a legal drain fence's semantics/bound or use another protocol. Fences cannot repair overlapping non-atomic authority. Guard release, publication, cancel acceptance, terminal completion and reuse remain distinct.
 
+#### Visibility through FIFO store buffers
+
+The [publication model](../../tools/rocq/publication_order.v#visibility)
+uses separate ranges for packet data and completion. Each peer sees a
+prefix of the sender's FIFO store buffer. The producer enqueues each byte,
+then the new length, then a fresh event. A poll can observe the event
+exactly when all these writes have drained. The consumer loads the length
+after the poll and each byte after the length. Each load may see a
+different prefix. The [reader proof](../../tools/rocq/publication_order.v#through_reader)
+relates the result to the live packet ticket, the logical copy and its
+capacity check. A shorter publication preserves unused backing bytes.
+
+The consumer retires its ticket and posts a completion on the reverse
+channel. The [reuse proof](../../tools/rocq/publication_order.v#reuse_iff)
+requires the completion byte, length and new event to reach the producer
+and every other ticket to retire. The [controls](../../tools/rocq/publication_order.v#ordering_matters)
+exhibit stale bytes when the marker arrives first, either consumer load
+is hoisted, or a marker is reused. The [local audit](#counter-representation-and-operation)
+checks these cases. Event freshness, store order, ordered consumer loads,
+the physical address map and authentic device quiescence still need proofs
+for the actual compiler and fabric.
+
 [R-12-099](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-12-099) changes generation before restart/revocation reuse, invalidating old handles/queued indices. Equal indices/counts prove no freshness: retire all old-generation rights. [R-08-046](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-08-046) also retains quarantine, revocation and sweep where applicable.
 
 ## Concrete scalar service and composed client
