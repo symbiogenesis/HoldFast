@@ -47,7 +47,7 @@ def _operation(obj: bytes) -> int:
     index, section = code[0]
     symbols = tables[0].get_symbol_by_name("commit_add")
     if (
-        not symbols or len(symbols) != 1 or symbols[0]["st_info"]["type"] != "STT_FUNC"
+        symbols is None or len(symbols) != 1 or symbols[0]["st_info"]["type"] != "STT_FUNC"
         or symbols[0]["st_shndx"] != index or symbols[0]["st_value"] != 0 or symbols[0]["st_size"] != 8
         or section["sh_size"] != 8 or section["sh_type"] != "SHT_PROGBITS"
         or any(s["sh_type"] in ("SHT_RELA", "SHT_REL") and s["sh_info"] == index for s in elf.iter_sections())
@@ -115,7 +115,7 @@ def qualify(*, replay_rocq: bool) -> dict[str, object]:
     references.extend(f"CounterPublication.{name}" for name in _SERVICE_LAWS)
     imports = list(names[1:])
     probe = None
-    if clang := shutil.which("clang"):
+    if (clang := shutil.which("clang")) is not None:
         probe, unit = _probe(clang)
         units.append(("counter_object.v", unit))
         references.append("counter_object.object_words")

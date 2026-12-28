@@ -114,8 +114,7 @@ def certificate(ir: dict[str, Any], entries: dict[str, str], env: str, module: s
         checks.append(f"  shape {term} [{layout}] [{targets}]")
         checks.append(f"  StageAuthority.framed {term} = true")
         if name == capacity_parameter:
-            for extent in (3, 9):
-                checks.append(f"  StageDepth.within {env} ({entries[name]} {extent}) 48 = true")
+            checks.extend(f"  StageDepth.within {env} ({entries[name]} {extent}) 48 = true" for extent in (3, 9))
         else:
             fuel = 48 if ir["module"] == "HoldFast.FirstSlice" else 4256
             checks.append(f"  StageDepth.within {env} {term} {fuel} = true")

@@ -770,6 +770,7 @@ observation model and executable at its declared endpoint.
 
 - [ ] **Q25be · Qualify the six graded-foundation law packages** · 66 h, range 40–92 · X
   - Carry [nested choice demand and frame costs](docs/assurance/completion-log.md#q25oq-relate-callback-grades-to-nested-choice-execution-and-private-frames) through the general handler and mutation interpretations.
+
   - **Owner:** `graded-laws`. **Start:** Exercise the pure GF-domain and GF-substitution rules with exact natural grades and a dependent function fixture. Use the qualified synchronous resources and independent graded client as they become available. **Check:** Discharge GF-domain, GF-substitution, GF-elimination, GF-cbv, GF-control-mutation and GF-erasure-source under the [reviewed extension predicates](docs/extensions/full-language-review.md#reviewed-implementation-pricing). Publish the separate law qualification for the [selected first-release fragment](docs/language/first-release.md#default-graded-checking), including source and representation erasure. The combined handler and cell laws retain their wider scope.
 
   - Automate residual target/handler-cell integration proofs with [Q25fp](docs/assurance/completion-log.md#q25fp-stand-up-agentic-rocq-proof-engineering-harness) and [Q25fe](docs/assurance/completion-log.md#q25fe-trial-certificate-producing-smt-on-release-obligations).

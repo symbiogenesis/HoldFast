@@ -4,6 +4,7 @@
 import json
 import subprocess
 from pathlib import Path
+from typing import cast
 
 from toolchain import jsonutil, rocq_cache, solver_ledger
 from toolchain.hashing import sha256_bytes
@@ -12,7 +13,7 @@ from toolchain.hashing import sha256_bytes
 def fields(value: object, keys: set[str], label: str) -> dict[str, object]:
     if not isinstance(value, dict) or set(value) != keys:
         raise ValueError(f"{label} requires exactly {sorted(keys)}")
-    return value
+    return cast("dict[str, object]", value)
 
 
 def natural(value: object, label: str, maximum: int = 1024) -> int:
@@ -24,7 +25,7 @@ def natural(value: object, label: str, maximum: int = 1024) -> int:
 def sequence(value: object, label: str, maximum: int = 64) -> list[object]:
     if not isinstance(value, list) or len(value) > maximum:
         raise ValueError(f"{label} requires a list with at most {maximum} entries")
-    return value
+    return cast("list[object]", value)
 
 
 def read(path: Path) -> tuple[object, str]:

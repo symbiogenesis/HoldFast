@@ -10,7 +10,7 @@ from toolchain import handler_choice, handler_native, parser
 from toolchain.ast import DECIMAL, HoldFastError, position, source_text
 from toolchain.hashing import sha256_bytes
 
-type Node = dict[str, object]
+type Node = dict[str, parser.Json]
 
 
 def _error(source: bytes, node: Node, message: str) -> HoldFastError:
@@ -21,9 +21,9 @@ def _error(source: bytes, node: Node, message: str) -> HoldFastError:
 
 
 def _at(source: bytes, node: Node, *path: str | int) -> Node:
-    current: object = node
+    current: parser.Json = node
     for key in path:
-        if isinstance(current, dict) and key in current:
+        if isinstance(key, str) and isinstance(current, dict) and key in current:
             node = current
             current = current[key]
         elif isinstance(key, int) and isinstance(current, list) and key < len(current):
@@ -35,7 +35,7 @@ def _at(source: bytes, node: Node, *path: str | int) -> Node:
     return current
 
 
-def _same(source: bytes, actual: object, expected: object, parent: Node) -> None:
+def _same(source: bytes, actual: parser.Json, expected: parser.Json, parent: Node) -> None:
     """Compare every semantic field, including unused contracts and optional arguments."""
     if isinstance(actual, dict) and isinstance(expected, dict):
         if actual.keys() != expected.keys():
@@ -77,9 +77,11 @@ public Nat Trial() {{ return Explore(({params}) => {x} + {y}); }}
 """.encode("ascii")
 
 
-def project(compiled: parser.Build, source: bytes) -> tuple[Node, int, Node]:
+def project(compiled: parser.Build, source: bytes) -> tuple[dict[str, object], int, dict[str, object]]:
     source_text(source)
-    tree = cast("Node", parser.parse_source(compiled, source, surface=True)["ast"])
+    tree = parser.parse_source(compiled, source, surface=True)["ast"]
+    if not isinstance(tree, dict):
+        raise _error(source, {}, "expected a snapshot choice module")
     explore = _at(source, tree, "declarations", 1)
     grade = _at(source, explore, "parameters", 0, "grade")
     domain = _at(source, grade, "callee", "name").get("text")
@@ -104,15 +106,15 @@ def project(compiled: parser.Build, source: bytes) -> tuple[Node, int, Node]:
     program: object = "call"
     for _ in range(arity):
         program = [program, program]
-    spec = {
+    spec: dict[str, object] = {
         "program": program, "snapshot": [x, y], "domain": domain, "allowance": allowance,
         "scope": [0], "outside": [],
         "capture": [{"kind": "handler", "resources": [["shared", 0]]}, {"kind": "closure", "resources": []}],
         "capacity": arity + 1, "first": 0, "last": 2 * calls - 2, "work": 3 * (2 * calls - 1) + 2 * calls,
     }
-    origins = {
+    origins: dict[str, object] = {
         "handler": handler["span"], "grade": grade["span"], "callback": body["span"],
-        "operations": [_at(source, arg, "value")["span"] for arg in args],
+        "operations": [_at(source, handler, "value", "arguments", i, "value")["span"] for i in range(arity)],
         "resumptions": [_at(source, handler, "clauses", 0, "body", side)["span"] for side in ("left", "right")],
     }
     return spec, arity, origins
