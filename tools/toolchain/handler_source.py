@@ -6,7 +6,7 @@ to its complete surface tree, graded use and reaction stream.
 from pathlib import Path
 from typing import cast
 
-from toolchain import handler_choice, parser
+from toolchain import handler_choice, handler_native, parser
 from toolchain.ast import DECIMAL, HoldFastError, position, source_text
 from toolchain.hashing import sha256_bytes
 
@@ -121,4 +121,7 @@ def project(compiled: parser.Build, source: bytes) -> tuple[Node, int, Node]:
 def qualify(root: Path, compiled: parser.Build, source: bytes) -> dict[str, object]:
     spec, arity, origins = project(compiled, source)
     report = handler_choice.check(root, spec, sha256_bytes(source), arity=arity)
+    report["native"] = handler_native.replay(
+        root, arity, cast("list[int]", spec["snapshot"]), cast("list[int]", report["code"]),
+    )
     return report | {"arity": arity, "origins": origins, "parser": compiled.receipt["scope"]}

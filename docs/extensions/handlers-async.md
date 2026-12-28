@@ -270,6 +270,18 @@ even though the two answers are equal. These boundaries describe the
 interpreter's state. They do not grant permission to suspend, cancel or
 expose the frames at those sites.
 
+For [closed source clients](graded-foundation.md#snapshot-choice-replay)
+the [freestanding interpreter](../../tools/toolchain/handler_machine.c)
+uses the checked instruction bytes. At each possible stop, the
+[driver](../../tools/toolchain/handler_native.py) copies the registers
+and live frame array, runs the remaining instructions and compares each
+operation, slot, identity, reply path, call count and running sum against
+an independent preorder traversal. It runs at `-O0` and `-O2` and reports
+CompCert assembly when the compiler is installed. Five controls change one
+reply, omit a release, change an owner, lose the call count or exhaust
+the incarnation range. These are C execution tests. The simulation theorem
+ends at the instruction model.
+
 ## Bounds and progress premises
 
 Specialization bounds nesting, children, resumptions, checkpoint distance, masks, cleanup, control delivery, quiescence, and publication via acyclic measures (requests may repeat indefinitely; each request/cancel cleanup has a finite terminal bound; no cyclic join-release waits). For finite path `p`, `L(p) = sum(C(v)) + sum(G(e)) + sum(D(e))` sums work, activation gaps, and uncharged waits (coefficients come from artifacts, not grades; R-05-102/R-08-017/R-11-006 charge polls, checks, failed visits):
