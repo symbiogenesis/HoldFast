@@ -902,9 +902,14 @@ objects.
 
 At an [instruction boundary](rocq/packet_interruption.v#every_cut)
 the [switcher](rocq/packet_registers.v#round_trip) executes 61 save
-and clear instructions and 30 reloads. The proof admits any finite
-number of permitted callbacks and preserves the remaining instruction
-effects, registers and active stack. It assumes representable initial
+and clear instructions and 30 reloads. After reloading, it
+[clears all 32 slots](rocq/packet_scrub.v#scrub) with scalar stores,
+including both unused granules. A tagged reload from any saved slot
+[then fails](rocq/packet_scrub.v#stale). Every byte remains zero and
+every tag remains clear through the resumed validator's return.
+The proof admits any finite number of permitted callbacks and preserves
+the remaining instruction effects, registers and active stack.
+It assumes representable initial
 registers and an atomic trap that banks the PC, control state and
 `c31`, supplies the save window and selects the scalar or tagged
 transfer for each register.

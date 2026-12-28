@@ -26,6 +26,7 @@ _LAWS = (
     "PacketReaders.endpoints", "PacketReaders.invariant", "PacketReaders.share", "PacketReaders.stale",
     "PacketReaders.close_any", "PacketReaders.last_close", "PacketReaders.finish",
     "PacketRegisters.round_trip", "PacketRegisters.controls",
+    "PacketScrub.scrub", "PacketScrub.stale",
     "PacketInterruption.suspend_prefix", "PacketInterruption.every_cut",
 )
 
@@ -204,7 +205,7 @@ def units(
     generated, refs = render(records)
     sources = [(name, (root / "tools/rocq" / name).read_bytes())
                for name in ("packet_steps.v", "packet_execution.v", "packet_residue.v", "packet_view.v",
-                            "packet_scratch.v", "packet_registers.v", "packet_interruption.v",
+                            "packet_scratch.v", "packet_registers.v", "packet_scrub.v", "packet_interruption.v",
                             "packet_consumer.v", "packet_privacy.v",
                             "packet_revocation.v", "packet_owner.v", "packet_readers.v")]
     sources.append((GENERATED, generated))

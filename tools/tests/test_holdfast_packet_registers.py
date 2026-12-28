@@ -11,7 +11,7 @@ from toolchain import dialect, packet_flow, packet_history, rocq_cache
 def _blocks() -> bytes:
     statements = [
         "From Stdlib Require Import Lists.List NArith.NArith.",
-        "Require Import packet_steps packet_registers packet_interruption.",
+        "Require Import packet_steps packet_registers packet_scrub packet_interruption.",
         "Require Import packet_caller_switch packet_caller_projection.",
         "Import ListNotations PacketSteps PacketRegisters.",
         "Local Open Scope N_scope.",
@@ -27,7 +27,20 @@ def _blocks() -> bytes:
             f"  load_code (fun _ => {tagged}) = {packet_flow._vector(tuple(loads))}.",
             "Proof. vm_compute. split; reflexivity. Qed.",
         ))
+    scrub = [dialect.encode("sd", [0, 8 * r, 31], 0) for r in range(32)]
     statements.extend((
+        f"Example erase_words : PacketScrub.code = {packet_flow._vector(tuple(scrub))}.",
+        "Proof. vm_compute. reflexivity. Qed.",
+        "Definition prior := machine F.base (fun _ => C.Scalar 0)",
+        "  [(C.stack+255, Some 42); (C.stack+256, Some 7)] (fun _ => window) [] false.",
+        "Definition after sweep q := match run sweep (F.base + F.extent sweep) 32 (armed prior) with",
+        "  | Some (_, t) => Some (B.last_write (memory t) q, tags t (q / 8)) | None => None end.",
+        "Example endpoints : after PacketScrub.code C.stack = Some (Some 0, C.Unknown) /\\",
+        "  after PacketScrub.code (C.stack+255) = Some (Some 0, C.Unknown) /\\",
+        "  after PacketScrub.code (C.stack+256) = Some (Some 7, window) /\\",
+        "  after (tl PacketScrub.code) C.stack = Some (None, window) /\\",
+        "  after (firstn 31 PacketScrub.code) (C.stack+255) = Some (Some 42, window).",
+        "Proof. vm_compute. repeat split. Qed.",
         "Definition rejects window_base := let args := C.E.valid_entry_args window_base in",
         "  negb (PacketCallerSwitch.reserved_slots args (PacketCallerProjection.registers args)).",
         "Example window_limit : rejects (C.stack + 256) = false /\\ rejects (C.stack + 255) = true.",
@@ -58,7 +71,7 @@ def _kernel() -> None:
     units.extend((name, (TOOLS / "rocq" / name).read_bytes()) for name in (
         "packet_caller_words.v", "packet_caller_projection.v", "packet_caller_switch.v",
         "packet_steps.v", "packet_execution.v", "packet_residue.v", "packet_scratch.v",
-        "packet_registers.v", "packet_interruption.v",
+        "packet_registers.v", "packet_scrub.v", "packet_interruption.v",
     ))
     units.append(("RegisterControls.v", _blocks()))
     with tempfile.TemporaryDirectory(prefix="packet-registers-") as work:
