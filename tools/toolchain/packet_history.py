@@ -264,6 +264,7 @@ def replay(
             "PacketContextRoots.private_tags", "PacketContextRoots.controls",
             "PacketSwitcher.suspended", "PacketSwitcher.match_path", "PacketSwitcher.indistinguishable",
             "PacketSwitcher.deliver", "PacketSwitcher.nested", "PacketSwitcherReview.reviewed_decision",
+            "PacketSwitcher.deliver_from", "PacketSwitcherReview.reviewed_external",
             "PacketSwitcherReview.reviewed_paths", "PacketSwitcherReview.reviewed_switch",
             "PacketSwitcherReview.reviewed_nested",
             "PacketReentry.overlay_partition", "PacketReentry.disjoint_call", "PacketReentry.both_calls",

@@ -134,15 +134,17 @@ Qed.
 
 (* A caller can be resumed after the protected byte history and its
    scratch accesses. Restrict scratch to the rest of the stack. *)
-Definition resumed run args stores bank events :=
+Definition resumed_from run args stores bank events initial :=
   forall s extra raw ctx w mixed,
     permit stack s = true -> Path (expose (switched bank s)) ctx w ->
     Forall (PacketSwitcher.scratch stack args) extra ->
     Forall (fun e => C.stack + 256 <= address e) extra ->
-    Shuffle events extra raw -> consistent stores raw -> Shuffle raw ctx mixed ->
-    (consistent stores mixed <-> consistent stores ctx) /\
+    Shuffle events extra raw -> consistent initial raw -> Shuffle raw ctx mixed ->
+    (consistent initial mixed <-> consistent initial ctx) /\
     (forall pre post, mixed = pre ++ post -> recover (remaining bank pre) = map Some bank) /\
-    PacketReentry.returns run args stores (effects stores mixed).
+    PacketReentry.returns run args stores (effects initial mixed).
+
+Definition resumed run args stores bank events := resumed_from run args stores bank events stores.
 
 Definition caller_delivery run i events :=
   match C.evaluate i with
@@ -163,20 +165,19 @@ Proof.
   - inversion scratch; subst. constructor; [now right |auto].
 Qed.
 
-Theorem return_from_switch model run i args stores events words :
+Theorem resume_external model run i args stores events words bank initial :
   erase_proof_steps (core_steps model) = canonical_runtime_steps ->
   ready i args stores ->
   PacketHistoryReview.conclusion model run args stores events ->
   policy i args stores words ->
-  caller_delivery run i events.
+  C.evaluate i = Some ((args, stores), bank) ->
+  (forall q, private args q = true -> B.last_write initial q = B.last_write stores q) ->
+  resumed_from run args stores bank events initial.
 Proof.
-  intros canonical [_ [execution _]] observed_call [policy_ok].
-  unfold caller_delivery, C.run in *.
-  destruct (C.evaluate i) as [[[actual memory] bank]|]; [|discriminate].
-  cbn [option_map] in execution. injection execution as -> ->.
+  intros canonical _ observed_call [policy_ok] execution same.
+  rewrite execution in policy_ok.
   destruct policy_ok as [_ [_ [_ [frame allowed]]]].
-  pose proof (PacketSwitcherReview.reviewed_switch _ _ _ _ _ _ frame canonical observed_call) as deliver.
-  split; [exact deliver |].
+  pose proof (PacketSwitcherReview.reviewed_external _ _ _ _ _ _ _ frame canonical observed_call same) as deliver.
   intros s extra raw ctx w mixed permit_s path scratch above decorated reads shuffle.
   destruct (allowed _ permit_s) as [approved [_ reach]].
   destruct (reach _ _ path) as [_ [_ [_ recoverable]]].
@@ -185,6 +186,78 @@ Proof.
   split; [exact consistent |]. split; [|exact result].
   apply (recoverable raw mixed); [|exact shuffle].
   exact (protects_slots _ _ _ _ (confined _ _ _ _ _ canonical observed_call) above decorated).
+Qed.
+
+Theorem return_from_switch model run i args stores events words :
+  erase_proof_steps (core_steps model) = canonical_runtime_steps ->
+  ready i args stores ->
+  PacketHistoryReview.conclusion model run args stores events ->
+  policy i args stores words ->
+  caller_delivery run i events.
+Proof.
+  intros canonical supply observed_call ok.
+  pose proof (proj1 (proj2 supply)) as execution.
+  pose proof (checked_policy _ _ _ _ ok) as checked.
+  unfold caller_delivery. unfold C.run in execution.
+  destruct (C.evaluate i) as [[[actual memory] bank]|] eqn:start; [|discriminate].
+  cbn [option_map] in execution. injection execution as -> ->.
+  split.
+  - destruct checked as [_ [_ [_ [frame _]]]].
+    exact (PacketSwitcherReview.reviewed_switch _ _ _ _ _ _ frame canonical observed_call).
+  - exact (resume_external _ _ _ _ _ _ _ _ _ canonical supply observed_call ok start (fun _ _ => eq_refl)).
+Qed.
+
+(* A callback reads a byte just beyond the stack before either party
+   writes it. Scratch also begins initialized, immediately after the save
+   area. Both reads would fail with just the four caller objects. *)
+Definition example_memory args stores := PacketReentry.overlay args stores
+  [(C.top, Some 37); (C.stack + 256, Some 71)].
+
+Theorem external_read model run i args stores events words bank :
+  erase_proof_steps (core_steps model) = canonical_runtime_steps ->
+  ready i args stores ->
+  PacketHistoryReview.conclusion model run args stores events ->
+  policy i args stores words ->
+  C.evaluate i = Some ((args, stores), bank) ->
+  private args C.top = false -> private args (C.stack + 256) = false ->
+  let initial := example_memory args stores in
+  let raw := Read (C.stack + 256) 71 :: events in
+  let mixed := Read C.top 37 :: raw in
+  consistent initial mixed /\ ~ consistent initial (Read C.top 38 :: raw) /\
+  ~ consistent initial (Read (C.stack + 256) 72 :: events) /\
+  recover (remaining bank mixed) = map Some bank /\
+  PacketReentry.returns run args stores (effects initial mixed).
+Proof.
+  intros canonical supply observed_call ok execution public scratch initial raw mixed.
+  pose proof (PacketReentry.overlay_partition args stores
+    [(C.top, Some 37); (C.stack + 256, Some 71)]) as bytes.
+  fold initial in bytes.
+  assert (agree : forall q, private args q = true -> B.last_write initial q = B.last_write stores q).
+  { intros q hit. now rewrite bytes, hit. }
+  assert (public_value : B.last_write initial C.top = Some 37) by (now rewrite bytes, public).
+  assert (scratch_value : B.last_write initial (C.stack + 256) = Some 71) by (now rewrite bytes, scratch).
+  assert (alone : forall es, Shuffle es [] es) by (intro es; induction es; now constructor).
+  assert (valid : consistent initial raw).
+  { split; [exact scratch_value |].
+    destruct (interleaving _ _ _ _ (alone events) (confined _ _ _ _ _ canonical observed_call)
+      (Forall_nil _) _ _ _ bytes) as [reads _].
+    apply reads. split; [exact (proj1 (PacketReentry.single _ _ _ _ _ observed_call)) |exact I]. }
+  pose (s := snapshot [alias_at C.top] [] []).
+  pose (w := expose (switched bank s)).
+  assert (callback : Path w [Read C.top 37] w).
+  { eapply (Next _ [Read C.top 37] _ []); [|constructor].
+    apply Access. exists (alias_at C.top). split; [now left |vm_compute; split; [discriminate |reflexivity]]. }
+  destruct (resume_external _ _ _ _ _ _ _ _ _ canonical supply observed_call ok execution agree
+    s [Read (C.stack + 256) 71] raw [Read C.top 37] w mixed eq_refl callback)
+    as [possible [restored reply]].
+  - constructor; [split; [reflexivity |exact scratch] |constructor].
+  - constructor; [apply N.le_refl |constructor].
+  - apply ContextStep, alone.
+  - exact valid.
+  - apply ContextStep, alone.
+  - split; [apply possible; now split |].
+    split; [intros [bad _]; congruence |]. split; [intros [bad _]; congruence |].
+    split; [apply (restored mixed []); now rewrite app_nil_r |exact reply].
 Qed.
 
 Theorem controls :

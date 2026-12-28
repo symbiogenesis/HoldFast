@@ -39,7 +39,8 @@ def _inventory() -> None:
     traces = _linked_traces()
     reports = _cases(traces)
     _, refs = packet_caller_words.render(traces, reports)
-    ensure(len(refs) == len(set(refs)) == 59, "caller theorem coverage")
+    ensure(len(refs) == len(set(refs)) == 62, "caller theorem coverage")
+    ensure("CallerPacket.external_full" in refs, "missing external and scratch read controls")
     for case in traces:
         key = case.replace("-", "_")
         ensure(f"CallerPacket.roots_{key}" in refs, f"unbound live registers {key}")

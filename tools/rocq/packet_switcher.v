@@ -121,15 +121,17 @@ Qed.
    history before relating the mixed state to the erased validator. *)
 Definition scratch stack args e := local stack e /\ foreign_event args e.
 
-Definition delivery stack run args stores events s :=
+Definition delivery_from stack run args stores events initial s :=
   forall extra raw ctx w' mixed,
     permit stack s = true -> Path (expose s) ctx w' ->
     Forall (scratch stack args) extra -> Shuffle events extra raw ->
-    consistent stores raw -> Shuffle raw ctx mixed ->
+    consistent initial raw -> Shuffle raw ctx mixed ->
     isolated stack w' /\
-    (consistent stores mixed <-> consistent stores ctx) /\
-    partition_by (owns stack) (effects stores mixed) (effects stores raw) (effects stores ctx) /\
-    PacketReentry.returns run args stores (effects stores mixed).
+    (consistent initial mixed <-> consistent initial ctx) /\
+    partition_by (owns stack) (effects initial mixed) (effects initial raw) (effects initial ctx) /\
+    PacketReentry.returns run args stores (effects initial mixed).
+
+Definition delivery stack run args stores events := delivery_from stack run args stores events stores.
 
 Lemma merge_local stack es extra raw :
   Shuffle es extra raw -> Forall (local stack) es -> Forall (local stack) extra ->
@@ -140,13 +142,16 @@ Proof.
   - inversion two; subst. now constructor; auto.
 Qed.
 
-Theorem deliver stack model run args stores events :
+(* Only the four argument objects have to agree with the checked caller
+   history. Context and scratch reads use the complete initial memory. *)
+Theorem deliver_from stack model run args stores events initial :
   fits stack args ->
   erase_proof_steps (core_steps model) = canonical_runtime_steps ->
   observed model run args stores events ->
-  forall s, delivery stack run args stores events s.
+  (forall q, private args q = true -> B.last_write initial q = B.last_write stores q) ->
+  forall s, delivery_from stack run args stores events initial s.
 Proof.
-  intros contains canonical checked s extra raw ctx w' mixed safe path stack_only sh reads schedule.
+  intros contains canonical checked agree s extra raw ctx w' mixed safe path stack_only sh reads schedule.
   destruct (suspended _ _ _ _ (check _ _ safe) path) as [still external].
   pose proof (confined _ _ _ _ _ canonical checked) as accesses.
   assert (internal : Forall (local stack) raw).
@@ -157,12 +162,22 @@ Proof.
   split; [exact still |]. split; [exact allowed |]. split; [exact final |].
   assert (away : Forall (foreign_event args) extra).
   { eapply Forall_impl; [|exact stack_only]. intros e hit. exact (proj2 hit). }
-  destruct (interleaving _ _ _ _ sh accesses away stores stores stores) as [_ atomic].
-  { intro q. now destruct (private args q). }
+  destruct (interleaving _ _ _ _ sh accesses away initial stores initial) as [_ atomic].
+  { intro q. destruct (private args q) eqn:here; [now apply agree |reflexivity]. }
   destruct (PacketReentry.single _ _ _ _ _ checked) as [_ reply].
-  apply (PacketReentry.transfer _ _ _ _ _ checked reply _ (effects stores mixed)).
+  apply (PacketReentry.transfer _ _ _ _ _ checked reply _ (effects initial mixed)).
   intro q. destruct (private args q) eqn:hit; [|reflexivity].
   now rewrite final, (contains _ hit), atomic, hit.
+Qed.
+
+Theorem deliver stack model run args stores events :
+  fits stack args ->
+  erase_proof_steps (core_steps model) = canonical_runtime_steps ->
+  observed model run args stores events ->
+  forall s, delivery stack run args stores events s.
+Proof.
+  intros frame canonical seen.
+  exact (deliver_from _ _ _ _ _ _ stores frame canonical seen (fun _ _ => eq_refl)).
 Qed.
 
 (* Authorize re-entry from a reachable callback bank. Requiring a grant

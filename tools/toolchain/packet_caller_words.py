@@ -14,6 +14,7 @@ _LAWS = (
     "PacketCallerProjection.before_first_read", "PacketCallerProjection.join_history",
     "PacketCallerProjection.truncation", "PacketCallerProjection.retained_alias",
     "PacketCallerSwitch.suspend", "PacketCallerSwitch.return_from_switch", "PacketCallerSwitch.controls",
+    "PacketCallerSwitch.resume_external", "PacketCallerSwitch.external_read",
 )
 
 
@@ -39,7 +40,8 @@ def render(
         raise ValueError("linked caller proof needs every protected history")
     lines = [
         "From Stdlib Require Import Lists.List NArith.NArith.",
-        "Require Import packet_caller_projection packet_caller_switch PacketAuthoredBinding.",
+        "Require Import packet_history packet_publication packet_reentry packet_caller_projection packet_caller_switch.",
+        "Require Import PacketAuthoredBinding.",
         "Require LinkedPacket ReviewedPacket.",
         "Import ListNotations PacketCallerProjection PacketAuthoredBinding.PacketAuthoredBinding.",
         "Local Open Scope N_scope.",
@@ -107,6 +109,23 @@ def render(
     ))
     refs.append("CallerPacket.supplied_truncated")
     bind_registers("truncated", "truncated_args", "truncated_stores")
+    lines.extend((
+        "Import PacketHistory PacketPublication PacketCallerSwitch.",
+        "Theorem external_full :",
+        "  let initial := example_memory ReviewedPacket.call_full ReviewedPacket.stores_full in",
+        "  let raw := Read (C.stack + 256) 71 :: ReviewedPacket.trace_full in",
+        "  let mixed := Read C.top 37 :: raw in",
+        "  let bank := registers ReviewedPacket.call_full in",
+        "  consistent initial mixed /\\ ~ consistent initial (Read C.top 38 :: raw) /\\",
+        "  ~ consistent initial (Read (C.stack + 256) 72 :: ReviewedPacket.trace_full) /\\",
+        "  recover (remaining bank mixed) = map Some bank /\\",
+        "  PacketReentry.returns erased_run ReviewedPacket.call_full ReviewedPacket.stores_full (effects initial mixed).",
+        "Proof.",
+        "  eapply external_read; [exact binding_erasure_canonical |exact supplied_full",
+        "    |exact ReviewedPacket.reviewed_full |exact switch_full |vm_compute; reflexivity |reflexivity |reflexivity].",
+        "Qed.",
+    ))
+    refs.append("CallerPacket.external_full")
     return ("\n".join(lines) + "\n").encode(), refs
 
 
