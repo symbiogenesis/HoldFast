@@ -22,6 +22,7 @@ from typing import Final, cast
 
 from filelock import FileLock
 
+from cheriasm import image
 from toolchain import (
     HoldFastError,
     commit_trace,
@@ -30,7 +31,6 @@ from toolchain import (
     env,
     gallina_module_name,
     graded_source,
-    image,
     packet_bundle,
     packet_entry,
     packet_runtime,
@@ -492,7 +492,7 @@ def _inputs(root: Path) -> dict[str, str]:
     """Bind the local producer implementation, syntax, locks and encoding data."""
     paths = {EXAMPLE, *(proof.source for proof in PACKET_PROOFS), "tools/run.py", "tools/pyproject.toml", "tools/uv.lock",
              "tools/opam/rocq.lock", "tools/opam/menhir.lock",
-             "tools/generated/dialect-table.json"}
+             *dialect.assembly_inputs(root)}
     paths.update(f"tools/toolchain/parser/{name}" for name in holdfast_parser.SOURCES)
     paths.update(f"tools/rocq/{name}" for name in graded_source.SUPPORT_FILES)
     paths.update(path.relative_to(root).as_posix()

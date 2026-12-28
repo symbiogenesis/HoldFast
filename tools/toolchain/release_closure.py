@@ -28,6 +28,7 @@ from filelock import FileLock
 
 from toolchain import (
     assurance_presets,
+    dialect,
     elaborate,
     first_slice,
     gallina_module_name,
@@ -85,7 +86,7 @@ CONFORMANCE_FIXTURES: Final[tuple[str, ...]] = (
 _STARTER_MODULES = (
     "asm", "assurance_presets", "clause_diagnostics", "clause_models", "cli/holdfast_lsp",
     "commit_trace", "compiler_diff", "compiler_services", "compiler_worker", "completion",
-    "contract_diff", "dialect", "elaboration_check", "first_slice", "image", "inspection",
+    "contract_diff", "dialect", "elaboration_check", "first_slice", "inspection",
     "inspection_facts", "inspection_reader", "inspection_scopes", "inspection_syntax",
     "inspection_types", "lower_bound", "lsp", "lsp_action_clients", "lsp_actions", "lsp_clients",
     "lsp_discovery", "lsp_format", "lsp_package_proof_clients", "lsp_proof_clients", "lsp_proofs",
@@ -98,9 +99,9 @@ _STARTER_MODULES = (
 )
 
 
-def _starter_paths() -> list[str]:
+def _starter_paths(root: Path) -> list[str]:
     inputs = {
-        "tools/starter.py", "tools/generated/dialect-table.json",
+        "tools/starter.py", *dialect.assembly_inputs(root),
         "LICENSES/Apache-2.0.txt", "LICENSES/CC-BY-4.0.txt", "REUSE.toml",
         *parser.INPUT_PATHS, *(posixpath.normpath(f"tools/{name}") for name in packages.PRODUCER_INPUTS),
         *(f"tools/toolchain/{name}.py" for name in _STARTER_MODULES),
@@ -219,7 +220,7 @@ def _collect_closure_paths(root: Path) -> dict[str, list[str]]:
         "conformance_fixtures": sorted(CONFORMANCE_FIXTURES),
         "notices": sorted({*REQUIRED_NOTICES, *ADDITIONAL_DOCS}),
         "toolchain_locks": sorted(TOOLCHAIN_LOCK_PATHS),
-        "starter": _starter_paths(),
+        "starter": _starter_paths(root),
     }
     first_for_parent: dict[Path, str] = {}
     for category, rel_paths in categories.items():

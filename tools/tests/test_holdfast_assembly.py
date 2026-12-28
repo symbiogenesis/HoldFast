@@ -82,7 +82,23 @@ def _constant_bindings() -> None:
             ensure(target.read_bytes() == original, "failed constant resolution replaced a valid image")
 
 
+def _shared_syntax() -> None:
+    stream = (
+        ".text\nmain: li a0, 0x12345\nret\n"
+        '.data\nmessage: .asciz "#1, //2" // trailing comment\n'
+    )
+    refusals, _, _, _ = compiler_diff.assemble_bytes(stream, "quoted")
+    ensure(not refusals, f"compiler preflight misread a quoted comment: {refusals}")
+    assembly = asm.Assembler(stream)
+    sections, _, _ = assembly.assemble()
+    ensure(sections[1].data == b"#1, //2\0", "quoted data changed during assembly")
+    ensure([site.source for site in assembly.sites] == [2, 2, 3], "incorrect instruction expansion sites")
+    ensure(b"".join(site.word.to_bytes(4, "little") for site in assembly.sites) == sections[0].data,
+           "instruction sites disagree with the executable bytes")
+
+
 def cases() -> list[Case]:
     return [Case("unique-labels-across-composed-sections", _symbol_collisions),
+            Case("compiler preflight, quoted data and instruction sites", _shared_syntax),
             Case("main-resolves-to-complete-executable-word", _main_target),
             Case("resolved-and-versioned-constant-definitions", _constant_bindings)]

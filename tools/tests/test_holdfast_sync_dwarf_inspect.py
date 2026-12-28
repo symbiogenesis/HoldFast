@@ -17,12 +17,12 @@ from pathlib import Path
 from typing import cast
 from unittest.mock import patch
 
+from cheriasm import image
 from tests.harness import TOOLS, Case, ensure, raises
 from toolchain import (
     dwarf_debug,
     elaborate,
     first_slice,
-    image,
     lowering_inspection,
     parser,
     sync_dwarf,

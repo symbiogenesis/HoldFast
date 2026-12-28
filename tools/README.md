@@ -17,7 +17,7 @@ dispatches guest commands to WSL, so pass paths the guest can read.
 | `python tools/run.py fanout` | host / guest | Integrate worker lanes onto local `main`, repair, run `validate --candidate`, and safely retire lanes ([fan-out contract](fanout.md#fan-out-usage)) |
 | `python tools/run.py gate` | host / guest | Run `check`, `markdown`, and `typecheck` in one verdict |
 | `python tools/run.py gate --portable` | host / guest | Run the static gate with the checks that can run without the native HoldFast parser |
-| `python tools/run.py check` | host / guest | Check the [GitFanout snapshot](fanout.md#shared-gitfanout-manager), [licensing](../COPYRIGHT.md#file-markings), encoding and whitespace, source-comment links, pure source and Markdown examples, JavaScript and editor assets, and plan-summary arithmetic |
+| `python tools/run.py check` | host / guest | Check the [GitFanout](fanout.md#shared-gitfanout-manager) and [CheriAsm](#shared-cheri-assembler) snapshots, [licensing](../COPYRIGHT.md#file-markings), encoding and whitespace, source-comment links, pure source and Markdown examples, JavaScript and editor assets, and plan-summary arithmetic |
 | `python tools/run.py check --fix` | host / guest | Refresh only the generated estimate table in [PLAN.md](../PLAN.md#current-summary), then run all `check` rules |
 | `python tools/run.py markdown` | host / guest | Validate `tools/rumdl.toml` and run closed-world `rumdl` Markdown linting across the corpus |
 | `python tools/run.py typecheck` | host / guest | Typecheck and lint `tools/` under pinned `ty` (`linux` + `win32`) and `ruff` |
@@ -444,6 +444,34 @@ a diagnostic-only source endpoint. Verify them with `--no-rocq`. Regenerate
 older diagnostic bundles that claimed a source proof verdict for skipped replay.
 [Claim inventory contract](../docs/extensions/assurance-profiles.md#evidence-beside-the-declaration) ·
 [Release acceptance](../PLAN.md#q25bc)
+
+### Shared CHERI assembler
+
+The [assembler adapter](toolchain/asm.py) binds [CheriAsm](cheriasm/) to
+HoldFast's [encoding table](generated/dialect-table.json). The
+[compiler harness](toolchain/compiler_diff.py) exports every symbol in its
+development images. The [protected caller](toolchain/packet_entry_audit.py)
+exports only symbols declared global and independently reads the ELF symbol
+table to check the guard and raw entry bindings. The
+[exact-image requirements](../docs/assurance/compiler-route-contract.md#evidence-for-each-deployed-claim)
+still apply to each deployed executable.
+
+The portable gate checks the [source pin](cheriasm-pin.json), file digests
+and Git index membership offline. First-slice receipts and the
+[starter bundle](#offline-release-closure) include the pin, package and
+encoding table. Make shared changes [upstream](https://github.com/symbiogenesis/CheriAsm).
+Review the selected commit, [license and notices](../THIRD-PARTY.md#cheriasm)
+under the [incorporation rules](../AGENTS.md#before-incorporating-an-upstream).
+From a HoldFast worktree, refresh the package and pin together using a local
+checkout of CheriAsm and the full commit ID.
+
+```console
+python <CheriAsm>/sync.py tools --revision <full-commit>
+python <CheriAsm>/sync.py tools --revision <full-commit> --check
+python tools/run.py test --only test_cheriasm
+python tools/run.py test --only test_holdfast_assembly
+python tools/run.py test --only test_holdfast_packet_entry_audit
+```
 
 ### FreeHold packet pilot replay
 

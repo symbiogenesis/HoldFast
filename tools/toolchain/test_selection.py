@@ -17,7 +17,8 @@ from toolchain.jsonutil import exceeds_nesting, json_digest, unique_object
 
 _FORMAT = "holdfast-test-baseline-v1"
 _DIGEST = re.compile(r"[0-9a-f]{64}\Z")
-TOOL_PACKAGES = ("toolchain", "gitfanout")
+TOOL_PACKAGES = ("toolchain", "gitfanout", "cheriasm")
+ASSEMBLY_DATA = ("tools/cheriasm-pin.json", "tools/generated/dialect-table.json")
 PYTHON_PACKAGES = (*TOOL_PACKAGES, "tests")
 SHARED_FILES = (
     "tools/run.py", "tools/pyproject.toml", "tools/uv.lock",
@@ -124,7 +125,7 @@ def capture(inputs: Inputs | None, names: list[str], lanes: frozenset[str], prof
     try:
         source = set(SHARED_FILES)
         prefixes = tuple(f"tools/{package}/" for package in TOOL_PACKAGES)
-        source.update(path for path in index.files if path.startswith(prefixes))
+        source.update(path for path in index.files if path.startswith(prefixes) or path in ASSEMBLY_DATA)
         with os.scandir(root / "tools") as entries:
             source.update(f"tools/{entry.name}" for entry in entries if entry.name.endswith(".py") and entry.is_file())
         candidate_modules = {name: (f"tools/tests/{name}.py", *_MODULE_INPUTS[name])

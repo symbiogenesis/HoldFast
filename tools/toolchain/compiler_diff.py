@@ -13,7 +13,8 @@ from typing import Final
 
 from filelock import FileLock
 
-from toolchain import asm, commit_trace, dialect, image, proofenv
+from cheriasm import image
+from toolchain import asm, commit_trace, dialect, proofenv
 from toolchain.atomic import atomic_path, publish_report
 from toolchain.dialect import AsmError
 from toolchain.hashing import file_sha256, sha256_bytes
@@ -72,7 +73,7 @@ def normalize(stream: str) -> str:
 
 def _split(raw: str) -> tuple[list[str], str]:
     """Isolate the instruction. Keep numeric label colons for refusals."""
-    text = raw.split("#", 1)[0].split("//", 1)[0].strip()
+    text = asm.without_comment(raw).strip()
     labels: list[str] = []
     while text:
         label = asm.LABEL_RE.match(text) or _NUMERIC_LABEL_RE.match(text)
@@ -230,7 +231,7 @@ def assemble_bytes(
         return [Refusal("layout", ".text", 0,
                         f"{len(text.data)} bytes of text reach the data section at "
                         f"{asm.DATA_BASE:#x}")], b"", {}, 0
-    return [], image.build_elf_bytes(sections, symbols, entry), symbols, sum(len(s.data) for s in sections)
+    return [], image.elf_bytes(sections, symbols, entry), symbols, sum(len(s.data) for s in sections)
 
 
 @lru_cache(maxsize=64)

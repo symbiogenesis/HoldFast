@@ -21,7 +21,8 @@ from elftools.elf.constants import SH_FLAGS
 from elftools.elf.elffile import ELFFile
 from elftools.elf.sections import NoteSection
 
-from toolchain import asm, compiler_diff, dialect, first_slice, image, simulator_debug
+from cheriasm import image
+from toolchain import asm, compiler_diff, dialect, first_slice, simulator_debug
 from toolchain.atomic import publish_report
 from toolchain.hashing import file_sha256, read_bounded, sha256_bytes
 from toolchain.jsonutil import exceeds_nesting, finite_float, unique_object
@@ -257,7 +258,7 @@ def _decode_sleb128(data: bytes, offset: int) -> tuple[int, int]:
 
 def _instruction_column(raw_line: str) -> int:
     """Return 1-based column of the instruction mnemonic on an assembly line."""
-    without_comment = raw_line.split("#", 1)[0].split("//", 1)[0]
+    without_comment = asm.without_comment(raw_line)
     pos = 0
     while pos < len(without_comment):
         while pos < len(without_comment) and without_comment[pos] in " \t":

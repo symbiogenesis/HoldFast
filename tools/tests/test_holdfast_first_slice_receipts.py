@@ -432,6 +432,8 @@ def _proof_fixture(root: Path, outputs: Path, *, trusted: bool = False,
 def _source_inventory() -> None:
     inputs = slice_harness._inputs(TOOLS.parent)
     expected = {slice_harness.EXAMPLE, "tools/generated/dialect-table.json",
+                "tools/cheriasm-pin.json", "tools/cheriasm/asm.py", "tools/cheriasm/dialect.py",
+                "tools/cheriasm/image.py", "tools/cheriasm/__init__.py", "tools/cheriasm/pin.py",
                 "tools/toolchain/elaborate.py", "tools/toolchain/solver_ledger.py",
                 "tools/toolchain/first_slice.py", "tools/toolchain/jsonutil.py",
                 "tools/rocq/graded_core.v", "tools/rocq/graded_core_source.v", "tools/rocq/packet_span_layout.v",
@@ -443,7 +445,7 @@ def _source_inventory() -> None:
         for name in inputs:
             path = root / name
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(name.encode())
+            path.write_bytes((TOOLS.parent / name).read_bytes() if name.startswith("tools/cheriasm") else name.encode())
         before = slice_harness._inputs(root)
         (root / "tools/toolchain/solver_ledger.py").write_bytes(b"changed audit")
         after = slice_harness._inputs(root)
@@ -453,6 +455,10 @@ def _source_inventory() -> None:
                "new producer module escaped the input inventory")
         (root / slice_harness.EXAMPLE).unlink()
         with raises(OSError, msg="missing source produced a complete inventory"):
+            slice_harness._inputs(root)
+        (root / slice_harness.EXAMPLE).write_bytes(b"restored")
+        (root / "tools/cheriasm/asm.py").write_bytes(b"changed assembler")
+        with raises(ValueError, msg="receipt accepted an assembler outside its pin"):
             slice_harness._inputs(root)
 
 

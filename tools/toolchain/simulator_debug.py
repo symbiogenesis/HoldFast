@@ -8,7 +8,8 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
-from toolchain import asm, commit_trace, compiler_diff, dialect, first_slice, image
+from cheriasm import image
+from toolchain import asm, commit_trace, compiler_diff, dialect, first_slice
 from toolchain.hashing import file_sha256
 
 CONTROLS = ("pass", "bounds-trap", "tag-trap", "perm-trap")

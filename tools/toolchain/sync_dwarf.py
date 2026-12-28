@@ -18,12 +18,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, cast
 
+from cheriasm import image
 from toolchain import (
     asm,
     compiler_diff,
     dwarf_debug,
     first_slice,
-    image,
     solver_ledger,
     sync_lowering,
 )
@@ -892,7 +892,7 @@ def _build_artifacts(root: Path, source_name: str, source_bytes: bytes) -> _Arti
     ) = _build_sync_asm_and_metadata(index, lowered)
 
     stem = re.sub(r"[^A-Za-z0-9_.-]", "_", lowered.module_name)
-    exe_bytes = image.build_elf_bytes(sections, symbols, entry)
+    exe_bytes = image.elf_bytes(sections, symbols, entry)
     first_slice._check_purecap_control_image(exe_bytes)
 
     exe_sha256 = sha256_bytes(exe_bytes)
