@@ -2,7 +2,7 @@
 
 From Stdlib Require Import Bool.Bool Lists.List NArith.NArith Lia.
 Require Import packet_caller_words packet_guarded_resources packet_result_storage packet_history_review
-  packet_publication packet_publication_review.
+  packet_publication packet_publication_review packet_context packet_context_review packet_footprint.
 Import ListNotations.
 
 Module PacketCallerProjection.
@@ -48,21 +48,27 @@ Definition encoded cap :=
 Definition census i args words :=
   option_map snd (C.evaluate i) = Some (registers args) /\
   map (fun pair => encoded (snd pair)) (registers args) = words /\
-  forall reg cap, In (reg, cap) (registers args) -> ~ PacketPublication.separated args [cap].
+  forall reg cap, In (reg, cap) (registers args) ->
+    ~ PacketPublication.separated args [cap] /\
+    forall w, In cap (PacketContext.roots w) -> ~ PacketContext.clean args w.
 
 Theorem retained_alias i args words :
   option_map snd (C.evaluate i) = Some (registers args) ->
   map (fun pair => encoded (snd pair)) (registers args) = words ->
-  forallb (fun pair => overlaps args (snd pair)) (registers args) = true ->
+  forallb (fun pair => (0 <? E.arg_len (snd pair)) && overlaps args (snd pair)) (registers args) = true ->
   census i args words.
 Proof.
   intros exact_values raw all. split; [exact exact_values |]. split; [exact raw |].
-  intros reg cap register apart.
+  intros reg cap register.
   apply forallb_forall with (x := (reg, cap)) in all; [|exact register].
-  specialize (apart _ (or_introl eq_refl)).
-  cbn [snd] in all. unfold overlaps in all.
-  rewrite !orb_true_iff, !andb_true_iff, !N.ltb_lt in all.
-  unfold PacketPublication.away in apart. cbv zeta in apart. lia.
+  cbn [snd] in all. apply andb_true_iff in all as [nonempty hit].
+  apply N.ltb_lt in nonempty.
+  assert (conflict : ~ PacketPublication.separated args [cap]).
+  { intro apart. specialize (apart _ (or_introl eq_refl)). unfold overlaps in hit.
+    rewrite !orb_true_iff, !andb_true_iff, !N.ltb_lt in hit.
+    unfold PacketPublication.away in apart. cbv zeta in apart. lia. }
+  split; [exact conflict |]. intros w member safe.
+  exact (conflict (PacketContext.clean_root args w cap safe member nonempty)).
 Qed.
 
 (* No observation after entry supplies any of these premises. Even the
@@ -118,17 +124,22 @@ Definition delivered model execute i events :=
   | Some (args, stores) =>
     ready i args stores /\
     PacketHistoryReview.conclusion model execute args stores events /\
-    PacketPublicationReview.expected model execute args stores events
+    PacketPublicationReview.expected model execute args stores events /\
+    PacketContextReview.expected_call model execute args stores events /\
+    PacketFootprint.guarantee args stores events
   end.
 
 Theorem join_history model execute i args stores events :
   ready i args stores ->
   PacketHistoryReview.conclusion model execute args stores events ->
   PacketPublicationReview.expected model execute args stores events ->
+  PacketContextReview.expected_call model execute args stores events ->
+  PacketFootprint.guarantee args stores events ->
   delivered model execute i events.
 Proof.
-  intros supply result isolation. unfold delivered.
-  rewrite (proj1 (proj2 supply)). exact (conj supply (conj result isolation)).
+  intros supply result isolation callbacks footprint. unfold delivered.
+  rewrite (proj1 (proj2 supply)).
+  exact (conj supply (conj result (conj isolation (conj callbacks footprint)))).
 Qed.
 
 Definition refused i args stores :=

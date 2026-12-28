@@ -806,7 +806,10 @@ argument capabilities at the sentry. For each ordinary call, the
 all descriptor fields are readable, both spans are initialized and the
 result fields are writable before any metadata read. The
 [return proof](rocq/packet_caller_projection.v#join_history) uses the same
-arguments and stores for the reviewed result and publication guarantees.
+arguments and stores for the reviewed result, publication, and
+[callback guarantees](rocq/packet_context_review.v#expected_call). It also binds the
+[exact accesses and byte preservation at every prefix](rocq/packet_footprint.v#sound)
+to the caller's initial memory.
 On the truncated call the packet bound excludes its permission field.
 The guard returns directly to the caller for any starting scratch values.
 
@@ -817,7 +820,8 @@ against the replay, including the packet permission on the truncated call.
 The stack in `c2` and root in `c4` each span all four objects. Registers
 `c10` through `c13` each overlap their own object. The only spill holds
 a return link. Retaining any one of those six data capabilities in an
-external context would violate the [separation premise](rocq/packet_publication.v#separated).
+external context would violate the [separation premise](rocq/packet_publication.v#separated),
+even if the capability were [saved or dormant](rocq/packet_context.v#clean_root).
 The census does not establish which capabilities an external context can
 obtain. These development proofs assume exact capability operations and
 uninterrupted execution. [Deployed entry](../docs/language/first-release.md#foreign-entry)

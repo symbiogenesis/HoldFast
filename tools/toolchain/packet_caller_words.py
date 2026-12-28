@@ -68,7 +68,8 @@ def render(
             f"Theorem delivered_{name} : delivered extracted_model erased_run {image} ReviewedPacket.trace_{name}.",
             "Proof.",
             f"  exact (join_history _ _ _ _ _ _ supplied_{name} ReviewedPacket.reviewed_{name}",
-            f"    ReviewedPacket.reviewed_isolation_{name}).",
+            f"    ReviewedPacket.reviewed_isolation_{name} ReviewedPacket.reviewed_callbacks_{name}",
+            f"    ReviewedPacket.reviewed_footprint_{name}).",
             "Qed.",
         ))
         refs.extend((f"CallerPacket.supplied_{name}", f"CallerPacket.delivered_{name}"))
