@@ -77,7 +77,7 @@ def project(elf: bytes) -> Projection:
 
 
 def _vector(words: tuple[int, ...]) -> str:
-    rows = ["; ".join(f"0x{w:08x}" for w in row) for row in batched(words, 8)]
+    rows = ["; ".join(f"0x{w:08x}" for w in row) for row in batched(words, 8, strict=False)]
     return "[" + ";\n    ".join(rows) + "]"
 
 
