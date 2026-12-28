@@ -290,6 +290,16 @@ carry no completed hours.
 | Q25np | X | 16 | 8–24 | n/a | n/a |
 | Q25nq | X | 20 | 12–28 | n/a | n/a |
 | Q25nr | X | 14 | 8–20 | n/a | n/a |
+| Q25ns | X | 12 | 7–17 | n/a | n/a |
+| Q25nt | X | 22 | 12–32 | n/a | n/a |
+| Q25nu | X | 12 | 6–18 | n/a | n/a |
+| Q25nv | X | 24 | 14–34 | n/a | n/a |
+| Q25nw | I | 24 | 12–36 | n/a | n/a |
+| Q25nx | X | 22 | 14–30 | n/a | n/a |
+| Q25ny | X | 20 | 12–28 | n/a | n/a |
+| Q25nz | X | 12 | 8–16 | n/a | n/a |
+| Q25oa | X | 16 | 9–23 | n/a | n/a |
+| Q25ob | X | 8 | 4–12 | n/a | n/a |
 
 <a id="q19-qualify-existing-proof-tooling-and-one-reusable-component"></a>
 
@@ -9735,3 +9745,129 @@ The [adapter](../../tools/tests/fixtures/term_renaming.v#erasure) checks
 five more inventory statements. Two still use Rocq results for typed
 simulation, safety and termination of pure values.
 [Q25db](../../PLAN.md#q25db) retains those proofs and adapter removal.
+
+<a id="q25ns-erase-saved-packet-capabilities-before-resuming-each-interrupted-validator"></a>
+
+## Q25ns · Erase saved packet capabilities before resuming each interrupted validator
+
+The [cleanup proof](../../tools/rocq/packet_scrub.v#scrub) decodes 32
+stores, clearing all 256 private bytes and their tags, including unused
+slots. Outside bytes survive. The [resumption proof](../../tools/rocq/packet_interruption.v#suspend_prefix)
+keeps the area clear through return at every interruption point after
+permitted callbacks. The [controls](../../tools/tests/test_holdfast_packet_registers.py)
+omit the first or last store and check the adjacent byte.
+[Q25ap](../../PLAN.md#q25ap) retains installed switcher and trap behavior.
+
+<a id="q25nt-enforce-packet-reader-retirement-and-isolation-across-bounded-schedules"></a>
+
+## Q25nt · Enforce packet reader retirement and isolation across bounded schedules
+
+The [dispatcher](../../tools/rocq/packet_dispatch.v#refinement) relates
+reader actions to the source loans and register cleanup. A
+[retired identity](../../tools/rocq/packet_dispatch.v#retired_forever)
+cannot resume, share or close a replacement reader. The
+[drain proof](../../tools/rocq/packet_dispatch.v#completion) covers every
+close order after identifier exhaustion. The [privacy theorem](../../tools/rocq/packet_dispatch.v#privacy)
+includes transient effects and refusals. The [handoff](../../tools/rocq/packet_dispatch.v#handoff)
+ties owner reuse to the last cleared bank on nine entered images.
+[Q25an](../../PLAN.md#q25an) retains protected storage and authenticated handles.
+
+<a id="q25nu-check-stage-0-client-and-optimizer-projections-from-canonical-json-bytes"></a>
+
+## Q25nu · Check Stage 0 client and optimizer projections from canonical JSON bytes
+
+The [Rocq decoder](../../tools/rocq/native_stage0_export.v#observations)
+reads complete canonical schema 2 exports for five packet and twenty
+service functions. The [frame and optimizer checks](../extensions/unified-source-contract.md#stage-0-projection)
+reconstruct their declarations and operations. Reordering disjoint stores,
+changing a nested load offset or changing an argument mode invalidates
+the projection. The host binds the bytes to the retained digest.
+[Q25dd](../../PLAN.md#q25dd) retains frontend correspondence and
+[Q25dg](../../PLAN.md#q25dg) retains the remaining passes and measurements.
+
+<a id="q25nv-prove-stage-0-access-authority-and-byte-history-replay-across-frame-exits"></a>
+
+## Q25nv · Prove Stage 0 access authority and byte-history replay across frame exits
+
+The [authority proof](../../tools/rocq/native_stage0_authority.v#checked_execution)
+relates every access to a tagged entry root and preserves the caller's
+spills and loan flags through traps. The [history checks](../extensions/unified-source-contract.md#stage-0-authority-and-byte-histories)
+compare the packet and copy-service bytes, including a trap on the third
+store. They refuse stale reads, suspended writes, tagged overwrites,
+non-byte values and addresses outside 36 bits. [Q25df](../../PLAN.md#q25df)
+retains entry premises and enforcement of loans during execution.
+
+<a id="q25nw-bind-typed-node-loans-to-allocator-steps-and-prove-expiry-across-pool-replacement"></a>
+
+## Q25nw · Bind typed node loans to allocator steps and prove expiry across pool replacement
+
+The [source proof](../../tools/toolchain/PoolBinding.v#allocation_step)
+links eight elaborated operations to allocator slots, readers, pins and
+encoded nodes. The [lifetime proof](../../tools/rocq/pool_lifetime.v#no_resurrection)
+excludes expired links after arbitrary allocator steps and pool replacements.
+The [driver](../../tools/tests/fixtures/pool_links.c) exercises all 256
+identities and generations, reader saturation and stale closes in C11
+at both optimization levels. CompCert compiles the driver. The
+[compact host layout](../language/first-release.md#typed-links-in-a-bounded-pool)
+uses 40 bytes. [Q25bx](../../PLAN.md#q25bx) retains target admission.
+
+<a id="q25nx-compose-packet-publication-and-arena-grants-through-confirmed-completion"></a>
+
+## Q25nx · Compose packet publication and arena grants through confirmed completion
+
+The [joint protocol](../extensions/interior-mutability.md#packet-transfers-through-the-arena)
+binds an arena generation to the packet event, ticket and exact extent.
+Nine [audited results](../../tools/rocq/publication_dma.v#joint_reuse)
+cover the staged bytes, cancellation, interleaved readers, stale
+completion and reuse. The [C11 replay](../../tools/toolchain/publication_dma.c)
+runs four transfers in both release orders. CompCert emits assembly.
+Five faults distinguish missing checks and copying beyond the new payload.
+[Q25bh](../../PLAN.md#q25bh) retains device confirmation and hardware ordering.
+
+<a id="q25ny-replay-graded-evaluation-and-pure-value-progress-through-a-locked-importer"></a>
+
+## Q25ny · Replay graded evaluation and pure value progress through a locked importer
+
+The [HoldFast evaluator](../../examples/math-packages/evaluation/v1/Evaluation.hf)
+covers all 14 constructors for arbitrary environments and fuel. Its
+[importer](../../examples/math-packages/evaluation/v1/Observations.hf)
+checks pure value progress, divergence and vector outcomes. The
+[correspondence proof](../../tools/tests/fixtures/term_renaming.v#evaluation)
+adds four inventory statements. [Zero-demand accounting](../../tools/tests/fixtures/term_renaming.v#pure_progress)
+uses the authored progress proof. [Q25db](../../PLAN.md#q25db) retains
+typed simulation and the adapters for the executable witnesses.
+
+<a id="q25nz-check-typing-demand-widths-and-conversion-refusal-through-a-locked-importer"></a>
+
+## Q25nz · Check typing demand widths and conversion refusal through a locked importer
+
+The [typing package](../../examples/math-packages/bindings/v1/Typing.hf)
+and [locked importer](../../examples/math-packages/bindings/v1/Bindings.hf)
+add four inventory statements. The [projection](../../tools/tests/fixtures/demand_vectors.v#projection)
+and [row check](../../tools/tests/fixtures/demand_vectors.v#check_rows)
+cover both demand vectors of a typing derivation and exclude a conversion
+that changes demand. [Q25db](../../PLAN.md#q25db) retains general preservation.
+
+<a id="q25oa-enforce-fresh-packet-reader-identities-across-successive-calls"></a>
+
+## Q25oa · Enforce fresh packet reader identities across successive calls
+
+The [invocation proof](../../tools/rocq/packet_session.v#invocation)
+checks grants and owner rights on errors and success, including an empty
+payload. [Prior generations](../../tools/rocq/packet_session.v#no_revival)
+stay invalid through later calls. Any close order can
+[drain readers](../../tools/rocq/packet_session.v#drain) after exhaustion.
+The [41-action replay](../../tools/toolchain/packet_execution.py#_session)
+uses ten development images with separate initial memories.
+[Q25an](../../PLAN.md#q25an) retains persistent protected state.
+
+<a id="q25ob-replay-the-graded-core-with-the-authored-laws-and-check-proof-dependencies"></a>
+
+## Q25ob · Replay the graded core with the authored laws and check proof dependencies
+
+The [combined replay](../../tools/tests/graded_replay.py) checks 78 graded
+statements together. It uses 54 HoldFast-backed laws and 24 retained
+Rocq proofs. The [dependency control](../../tools/tests/test_holdfast_structural_induction.py)
+rejects reuse of the original weakening proof. The [inventory](../tooling/elaboration-prototype.md#structural-induction)
+counts these 54 laws and four streaming laws once.
+[Q25db](../../PLAN.md#q25db) retains the other proof scripts and adapter removal.
