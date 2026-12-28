@@ -831,9 +831,22 @@ Skipping every substitution in the return type of an arrow also preserves
 the omission law but fails the comparison of substitution functions.
 Omitting the lift under single binders preserves the cancellation law
 because a weakened term never uses the new slot. The comparison with
-the original substitution catches that error.
-The projections connecting the different data representations use
-handwritten Rocq.
+the original substitution catches that error. The controls also drop
+the saved environment when opening a box and ignore the shape decision
+when comparing two demand rows. Both changes pass the local examples
+but fail correspondence.
+
+The [combined replay](../../tools/tests/graded_replay.py) builds the
+three graded package closures from scratch in dependency order and
+shares identical units. Of the [graded core's](../../tools/rocq/graded_core_closure.v)
+78 lemmas and theorems, 54 use HoldFast results through handwritten
+Rocq adapters. The other 24 reuse their original Rocq declarations and
+proof scripts, including those for weakening, substitution, evaluation
+safety and typed erasure. Each result must inhabit the original statement.
+Rocq reports the transitive dependencies of the combined proof. A control
+includes the original proof of [iterated weakening](../../tools/rocq/graded_core_closure.v#weakening_n)
+with the same statement and assumptions. The dependency check must reject
+that fallback.
 
 ## Using universal premises
 

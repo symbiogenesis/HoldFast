@@ -346,6 +346,9 @@ Proof.
   destruct (eval (S k) [] seeded_fault_term); try discriminate. split; discriminate || reflexivity.
 Qed.
 
+Section VectorWitness.
+Variable checked_conversion : ltac:(let t := type of ty_convb_sound in exact t).
+
 Definition from_vec_conv_head_witness : ltac:(let t := type of vec_conv_head_witness in exact t).
 Proof.
   intro pair. split.
@@ -353,13 +356,15 @@ Proof.
     + apply (HT_VCons 0 [] [] [] _ [] []); [constructor |].
       apply (HT_VCons 0 [] [] [] _ [] []); [constructor | exact (HT_VNil 0 [] TNat I)].
     + cbn. auto.
-    + apply ty_convb_sound. reflexivity.
+    + apply checked_conversion. reflexivity.
     + reflexivity.
   - pose proof (hfPairHead Ty TNat 10 20) as law.
     change (hfRun Ty 2 (stack []) (encode (TmVHead pair)) = hfDone Ty (hfScalar Ty 10)) in law.
     rewrite evaluation in law. destruct (eval 2 [] (TmVHead pair)) as [v | |]; try discriminate.
     destruct v as [n| |[|x xs]| | |]; try discriminate. now injection law as ->.
 Qed.
+
+End VectorWitness.
 
 Definition from_divergent_loop_witness : ltac:(let t := type of divergent_loop_witness in exact t).
 Proof.
@@ -456,7 +461,12 @@ Proof.
   destruct i; exact Hi.
 Qed.
 
-(* The general typed simulation still belongs to Rocq. *)
+(* The [composed replay](../graded_replay.py) supplies the earlier laws.
+   The general typed simulation still belongs to Rocq. *)
+Section Binders.
+Variable no_slots : ltac:(let t := type of ty_demand_0 in exact t).
+Variable simulation : ltac:(let t := type of erasure_simulates_typed in exact t).
+
 Definition from_zero_demand_pure_binder_erased :
     ltac:(let t := type of zero_demand_pure_binder_erased in exact t).
 Proof.
@@ -469,20 +479,22 @@ Proof.
   split; [exact Heq |]. rewrite <- Heq.
   assert (Hlet : HasType 0 [] (add_vec (scale_vec 0 []) []) (ty_demand 0 B) (TmLet 0 rhs body) B)
     by (eapply HT_Let; eauto).
-  cbn in Hlet. rewrite ty_demand_0 in Hlet.
-  exact (erasure_simulates_typed k [] [] [] [] [] [] _ B Hlet EHT_Nil ER_Nil (from_closed_unused_mask _)).
+  cbn in Hlet. rewrite no_slots in Hlet.
+  exact (simulation k [] [] [] [] [] [] _ B Hlet EHT_Nil ER_Nil (from_closed_unused_mask _)).
 Qed.
 
 Definition from_zero_demand_pure_binder_accounting :
     ltac:(let t := type of zero_demand_pure_binder_accounting in exact t).
 Proof.
   intros k rhs body A B Hrhs Hpv Hun Hbd Hwf.
-  assert (Hbd' : HasType 0 [(0, 0, A)] [0] (ty_demand 0 B) body B) by now rewrite ty_demand_0.
+  assert (Hbd' : HasType 0 [(0, 0, A)] [0] (ty_demand 0 B) body B) by now rewrite no_slots.
   pose proof (from_zero_demand_pure_binder_erased (S k) rhs body A B Hrhs Hpv Hun Hbd' Hwf)
     as [Heq Hrel].
   split; [exact Heq |]. split; [| exact Hrel].
   destruct (pure_progress k [] [] [] [] rhs A Hrhs Hpv) as [vr Er].
   exists vr. split; [exact Er |]. cbn in Er |- *. now rewrite Er.
 Qed.
+
+End Binders.
 
 End TermRenaming.

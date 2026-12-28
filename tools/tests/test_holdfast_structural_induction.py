@@ -6,10 +6,10 @@ import shutil
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from tests import graded_replay
 from tests.harness import TOOLS, Case, ensure, raises
-from toolchain import assurance_presets, elaborate, packages, parser, rocq_cache, solver_ledger
+from toolchain import assurance_presets, elaborate, packages, parser, solver_ledger
 from toolchain.ast import HoldFastError
-from toolchain.elaborate_types import PROOF_PRELUDE
 
 ROOT = TOOLS.parent
 WORKSPACE = ROOT / "examples/math-packages"
@@ -18,12 +18,12 @@ WORKSPACE = ROOT / "examples/math-packages"
 def _inventory(
     package: str, names: dict[str, set[str]], aliases_unit: str, inventory: str,
     bridge: str, module_name: str, theorem_refs: tuple[str, ...], *, workspace: Path = WORKSPACE,
-) -> None:
+) -> graded_replay.Subject:
     with TemporaryDirectory() as directory:
         lock = Path(directory) / f"{package}.lock"
         packages.lock_package(ROOT, workspace, package, "v1", lock)
         _, _, modules = packages.checked_modules(ROOT, workspace, lock, linked_proofs=True)
-    units = [(f"{PROOF_PRELUDE}.v", rocq_cache.prelude_source())]
+    units = [(name, source.encode()) for name, source in packages.proof_sources(modules).items()]
     aliases: list[str] = []
     ensure(modules.keys() == names.keys(), "changed source closure")
     for module, required in names.items():
@@ -32,7 +32,6 @@ def _inventory(
         if unit is None:
             raise AssertionError("missing linked proof unit")
         ensure(not solver_ledger.ledger(output.gallina), f"unproved {module} obligation")
-        units.append((f"{unit.name}.v", output.gallina.encode()))
         aliases.append(f"Require {unit.name}.")
         exports = solver_ledger.math_exports(output.gallina)
         exports.extend(re.findall(r"^Inductive (holdfast_m\w+) ", output.gallina, re.MULTILINE))
@@ -45,10 +44,7 @@ def _inventory(
         (f"{inventory}.v", (TOOLS / "rocq" / f"{inventory}.v").read_bytes()),
         (f"{bridge}.v", (TOOLS / "tests" / "fixtures" / f"{bridge}.v").read_bytes()),
     ])
-    axioms, _, _ = rocq_cache.verify_gallina_units(
-        units, audit_imports=(bridge, aliases_unit), module_name=module_name, theorem_refs=theorem_refs,
-    )
-    ensure(not axioms, str(axioms))
+    return graded_replay.Subject(units, bridge, aliases_unit, module_name, theorem_refs)
 
 
 def _digest_claims(workspace: Path) -> None:
@@ -57,7 +53,7 @@ def _digest_claims(workspace: Path) -> None:
         "Stream.Digest": {"Step", "Update", "EmptyUpdate", "PreserveHistory", "OrderedSample"},
     }, "HoldFastDigestSubject", "streaming_checksum", "chunk_history", "ChunkHistory",
         ("ChunkHistory.from_empty", "ChunkHistory.from_resume", "ChunkHistory.from_partition",
-         "ChunkHistory.from_history", "hfOrderedSample"), workspace=workspace)
+         "ChunkHistory.from_history", "hfOrderedSample"), workspace=workspace).verify()
 
 
 def _digest() -> None:
@@ -76,8 +72,8 @@ def _digest() -> None:
         ensure("chunk_history.v" in message and "Unable to unify" in message and "hfStep" in message, message)
 
 
-def _conversion() -> None:
-    _inventory("shape-conversion", {
+def _conversion() -> graded_replay.Subject:
+    return _inventory("shape-conversion", {
         **_TYPE_EXPORTS,
         "Math.Indices": {"Index", "Slot", "Literal", "Plus", "Times", "Eval", "Add", "Multiply", "Normalize",
                          "AddSound", "MultiplySound", "NormalizeSound", "Same", "SameSound"},
@@ -113,8 +109,8 @@ _CONTEXT_EXPORTS = {
 }
 
 
-def _demand_claims(workspace: Path) -> None:
-    _inventory("bindings", {
+def _demand_claims(workspace: Path) -> graded_replay.Subject:
+    return _inventory("bindings", {
         **_CONTEXT_EXPORTS,
         "Tensor.Typing": {"Cost", "Free", "Read", "Both", "Repeat", "Abstract", "Outer", "Compute",
                           "Shorter", "OuterWidth", "Width", "ConsDemand", "EqualRows", "EqualSound",
@@ -139,7 +135,6 @@ def _demand_claims(workspace: Path) -> None:
 
 
 def _demands() -> None:
-    _demand_claims(WORKSPACE)
     with TemporaryDirectory() as directory:
         workspace = Path(directory) / "packages"
         for name in ("chunks", "demands", "contexts", "indices", "usage", "type-usage", "bindings"):
@@ -149,7 +144,7 @@ def _demands() -> None:
         # theorem and the parameter example but changes substitution.
         client.write_bytes(client.read_bytes().replace(b"Replace(k, value, output)),", b"output),"))
         with raises(RuntimeError) as mismatch:
-            _demand_claims(workspace)
+            _demand_claims(workspace).verify()
         message = str(mismatch.exception)
         ensure("demand_vectors.v" in message and "convertible" in message, message)
         shutil.copyfile(WORKSPACE / "type-usage/v1/Types.hf", client)
@@ -158,13 +153,13 @@ def _demands() -> None:
         checker = workspace / "bindings/v1/Typing.hf"
         checker.write_bytes(checker.read_bytes().replace(b"&& compatible &&", b"&& true &&"))
         with raises(RuntimeError) as mismatch:
-            _demand_claims(workspace)
+            _demand_claims(workspace).verify()
         message = str(mismatch.exception)
         ensure("demand_vectors.v" in message and "Unable to unify" in message and "hfCheckRows" in message, message)
 
 
-def _term_claims(workspace: Path) -> None:
-    _inventory("evaluation", {
+def _term_claims(workspace: Path) -> graded_replay.Subject:
+    return _inventory("evaluation", {
         **_CONTEXT_EXPORTS,
         "Graded.Renaming": {"Term", "Var", "Number", "Truth", "Add", "Branch", "Nil", "Cons", "Head",
                             "Lambda", "Apply", "Wrap", "Open", "Bind", "Fix", "Up", "ShiftUnder", "Rename",
@@ -194,8 +189,11 @@ def _term_claims(workspace: Path) -> None:
          "TermRenaming.from_vec_conv_head_witness", "TermRenaming.from_divergent_loop_witness"), workspace=workspace)
 
 
+def _composed() -> None:
+    graded_replay.replay(_conversion(), _demand_claims(WORKSPACE), _term_claims(WORKSPACE))
+
+
 def _renaming() -> None:
-    _term_claims(WORKSPACE)
     with TemporaryDirectory() as directory:
         workspace = Path(directory) / "packages"
         for name in ("chunks", "demands", "contexts", "renaming", "substitution", "weakening", "evaluation"):
@@ -205,7 +203,7 @@ def _renaming() -> None:
         # independently of the replacement, but would capture its variables.
         source.write_bytes(source.read_bytes().replace(b"Succ(k), Lift<T>(value),", b"Succ(k), value,"))
         with raises(RuntimeError) as mismatch:
-            _term_claims(workspace)
+            _term_claims(workspace).verify()
         message = str(mismatch.exception)
         ensure("term_renaming.v" in message and "convertible" in message, message)
         shutil.copyfile(WORKSPACE / "substitution/v1/Substitution.hf", source)
@@ -214,7 +212,7 @@ def _renaming() -> None:
         erasure = workspace / "weakening/v1/Erasure.hf"
         erasure.write_bytes(erasure.read_bytes().replace(b"q == 0 && Pure", b"true && Pure"))
         with raises(RuntimeError) as mismatch:
-            _term_claims(workspace)
+            _term_claims(workspace).verify()
         message = str(mismatch.exception)
         ensure("term_renaming.v" in message and "convertible" in message, message)
         shutil.copyfile(WORKSPACE / "weakening/v1/Erasure.hf", erasure)
@@ -225,7 +223,7 @@ def _renaming() -> None:
             b"Done(Packed(x)) => next(Push<T>(x, env)", b"Done(Packed(x)) => next(Push<T>(x, End<T>())",
         ))
         with raises(RuntimeError) as mismatch:
-            _term_claims(workspace)
+            _term_claims(workspace).verify()
         message = str(mismatch.exception)
         ensure("term_renaming.v" in message and "hfUnpack" in message and "expected to have type" in message, message)
 
@@ -361,10 +359,10 @@ def _mutations() -> None:
 def cases() -> list[Case]:
     return [
         Case("reconstruct all four streaming history laws through the locked fold", _digest, lane="toolchain"),
-        Case("reconstruct graded index normalization and type conversion", _conversion, lane="toolchain"),
-        Case("reconstruct vector laws, unused slots and binder accounting through the graded core", _demands,
-             lane="toolchain"),
-        Case("reconstruct renaming, substitution cancellation and zero-demand erasure", _renaming, lane="toolchain"),
+        Case("replay the entire graded core with authored replacements and no original proof fallback",
+             _composed, lane="toolchain"),
+        Case("reject changes to typed substitution and demand conversion", _demands, lane="toolchain"),
+        Case("reject changes to binder scope, erasure and evaluation", _renaming, lane="toolchain"),
         Case("an arbitrary number of edits preserves size and unrelated entries", _edits, lane="toolchain"),
         Case("reject invalid descent, constructors, proof steps and callers", _mutations, lane="toolchain"),
     ]
