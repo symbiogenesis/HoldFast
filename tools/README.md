@@ -812,9 +812,7 @@ whole text with the linked words. The [control-flow proof](rocq/packet_image_flo
 starts at the harness entry and considers both directions of every
 conditional outside the guard. Every reachable component frame belongs
 to a call whose guard succeeded. The projection assumes uninterrupted
-sentry and guard execution, ordinary scalar fallthrough, and returns through
-saved continuations. The [instruction replay](toolchain/packet_machine.py#cross_check)
-checks return order through the host store on each recorded run.
+sentry and guard execution and ordinary scalar fallthrough.
 
 The [frame proof](rocq/packet_frame_bound.v#frame_bound) checks frame
 setup, teardown, branch targets, call destinations and budgets. Simultaneous
@@ -822,9 +820,30 @@ reservations reach at most 560 bytes. The longest chain charges 320 bytes
 for the caller, 16 for the wrapper, 80 for the validator, 128 for the
 copy procedure and 16 for a leaf. Compare `observed_peak_frame_bytes` in
 each case with `rocq.linked_control_flow.frame_bound_bytes`. The development
-harness still reserves 16,384 bytes. Proofs of saved-slot integrity,
-trap behavior, executable authority and machine correspondence are
-required for [admission](../PLAN.md#q25aq).
+harness still reserves 16,384 bytes.
+
+The [stack execution](rocq/packet_frame_integrity.v#execution) tracks the
+stack cursor, link register and tagged saves. The [simulation](rocq/packet_frame_integrity.v#simulation)
+derives the continuation discipline used by the control-flow proof. A
+return jumps to the reloaded register. The [return theorem](rocq/packet_frame_integrity.v#restored)
+identifies its value with the innermost caller's continuation and proves
+that the stack pointer is back at that caller's frame. The
+[reload proof](rocq/packet_frame_integrity.v#reload_available) shows that
+both reloads can find their saved values. These proofs abstract harness
+setup, traps and capability encoding and assume tag-preserving transfers.
+
+Every [direct stack access](rocq/packet_frame_integrity.v#direct_range)
+in a procedure body fits its data area and excludes the saved slots.
+Indirect accesses must stay in the data area of a live frame. This allows a
+callee to fill scratch spans in its caller. The [trace reader](toolchain/packet_flow.py#with_grants)
+keeps each indirect transfer's instruction, suspended return addresses,
+cursor depth, access depth and width after the [instruction replay](toolchain/packet_machine.py#cross_check).
+The [kernel check](rocq/packet_frame_integrity.v#indirect_grants) verifies
+the linked instruction and the data range for each recorded transfer.
+Compare the counts in `rocq.linked_control_flow.indirect_accesses`.
+The [admitted image](../PLAN.md#q25aq) still requires proof of indirect
+access bounds on arbitrary paths, the link to machine execution, installed
+stack and executable authority, and trap behavior.
 
 ### Packet Clight additions
 

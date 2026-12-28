@@ -2,7 +2,7 @@
 """Bind the [control-flow proof](../rocq/packet_image_flow.v) to every executable word."""
 
 import struct
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import batched, pairwise
 from pathlib import Path
 
@@ -12,13 +12,17 @@ from toolchain.hashing import sha256_bytes
 GENERATED = "LinkedPacket.v"
 _UNITS = (
     "packet_span_layout.v", "packet_entry_exclusion.v", "packet_entry_bridge.v",
-    "packet_guard_words.v", "packet_image_flow.v", "packet_frame_bound.v",
+    "packet_guard_words.v", "packet_image_flow.v", "packet_frame_bound.v", "packet_frame_integrity.v",
 )
 _LAWS = (
     "PacketGuardWords.guard_decision", "PacketGuardWords.metadata_before_entry",
     "PacketImageFlow.targets_closed", "PacketImageFlow.frame_preservation",
     "PacketImageFlow.stack_safety", "PacketImageFlow.no_bypass", "PacketImageFlow.refused_call",
     "PacketImageFlow.certify", "PacketFrameBound.funding_preserved", "PacketFrameBound.frame_bound",
+    "PacketFrameIntegrity.data_preserved", "PacketFrameIntegrity.simulation",
+    "PacketFrameIntegrity.restored", "PacketFrameIntegrity.integrity",
+    "PacketFrameIntegrity.direct_range", "PacketFrameIntegrity.reload_available",
+    "PacketFrameIntegrity.indirect_grants", "PacketFrameIntegrity.recorded_transfer",
 )
 FRAME_LIMIT = 560
 # Size and maximum simultaneous reservation including all nested calls.
@@ -33,6 +37,16 @@ _FRAMES = {
 
 
 @dataclass(frozen=True)
+class Grant:
+    pc: int
+    callers: tuple[int, ...]
+    word: int
+    cursor_depth: int
+    access_depth: int
+    width: int
+
+
+@dataclass(frozen=True)
 class Projection:
     words: tuple[int, ...]
     resume: int
@@ -41,6 +55,39 @@ class Projection:
     raw: int
     main: int
     procedures: tuple[tuple[int, int, int], ...]
+    grants: tuple[Grant, ...] = ()
+
+
+def with_grants(p: Projection, records: list[str], stack_top: int) -> Projection:
+    """Project indirect accesses after [instruction replay](packet_machine.py#cross_check)."""
+    returns: list[int] = []
+    grants: list[Grant] = []
+    cursor = None
+    entered = False
+    for row, effects in packet_entry._instructions(records):
+        _, location, encoding = row.split()
+        pc, word = int(location, 16), int(encoding, 16)
+        entered |= pc == p.raw
+        if word & 0xFFF in (0xEF, 0xE7):
+            returns.append(pc + 4)
+        elif word == 0x8067:
+            if not returns:
+                raise ValueError("packet return without an active frame")
+            returns.pop()
+        for effect in effects:
+            kind, *parts = effect.split()
+            if kind == "X" and parts[0] == "2":
+                cursor = int(parts[2], 16) & packet_entry.CURSOR_MASK if parts[1] == "1" else None
+            if kind not in {"R", "W"} or pc < p.main or (word >> 15) & 31 == 2:
+                continue
+            address, width = int(parts[0], 16), int(parts[1])
+            if (cursor is None or not stack_top - FRAME_LIMIT <= cursor <= address
+                    or not 0 < width <= 8 or address + width > stack_top):
+                raise ValueError(f"indirect access outside the active packet stack at {pc:#x}")
+            grants.append(Grant(pc, tuple(reversed(returns)), word, stack_top - cursor, stack_top - address, width))
+    if returns or entered != bool(grants):
+        raise ValueError("incomplete indirect packet access history")
+    return replace(p, grants=tuple(grants))
 
 
 def project(elf: bytes) -> Projection:
@@ -96,13 +143,20 @@ def _frames(p: Projection) -> str:
     return "[" + ";\n    ".join(regions) + "]"
 
 
+def _grant_rows(p: Projection) -> str:
+    return "[" + ";\n    ".join(
+        f"PacketFrameIntegrity.observation {g.pc} {_vector(g.callers)} 0x{g.word:08x}"
+        f" {g.cursor_depth} {g.access_depth} {g.width}" for g in p.grants
+    ) + "]"
+
+
 def render(images: dict[str, Projection]) -> tuple[bytes, list[str]]:
     cases = [case.name for case in packet_entry.SCENARIOS] + ["truncated"]
     if set(images) != set(cases):
         raise ValueError("incomplete linked packet image inventory")
     lines = [
         "From Stdlib Require Import Lists.List NArith.NArith.",
-        "Require Import packet_image_flow packet_frame_bound.",
+        "Require Import packet_image_flow packet_frame_bound packet_frame_integrity.",
         "Import ListNotations PacketImageFlow PacketFrameBound.",
         "Local Open Scope N_scope.",
     ]
@@ -110,17 +164,29 @@ def render(images: dict[str, Projection]) -> tuple[bytes, list[str]]:
     for case in cases:
         p = images[case]
         key = case.replace("-", "_")
-        refs.extend((f"LinkedPacket.certified_{key}", f"LinkedPacket.bounded_{key}"))
+        refs.extend((f"LinkedPacket.certified_{key}", f"LinkedPacket.bounded_{key}", f"LinkedPacket.stack_{key}"))
         lines.extend((
             f"Definition image_{key} := {_layout(p)}.",
+            f"Definition frames_{key} := {_frames(p)}.",
+            f"Lemma checks_{key} : PacketFrameIntegrity.checked image_{key} frames_{key} {FRAME_LIMIT} = true.",
+            "Proof. vm_compute. reflexivity. Qed.",
+            f"Definition verified_{key} := PacketFrameIntegrity.checked_components _ _ _ checks_{key}.",
             f"Theorem certified_{key} : certified image_{key}",
             f"  {_vector(p.words)} {p.guard} {p.resume} {p.raw}.",
-            "Proof. apply certify; vm_compute; reflexivity. Qed.",
-            f"Definition frames_{key} := {_frames(p)}.",
+            f"Proof. apply certify; [ | | | | exact (proj1 verified_{key})]; vm_compute; reflexivity. Qed.",
             f"Theorem bounded_{key} : forall stack, reachable image_{key} stack ->",
             f"  reserved frames_{key} stack <= {FRAME_LIMIT}.",
-            "Proof. intro stack. apply frame_bound. vm_compute. reflexivity. Qed.",
+            f"Proof. intro stack. apply frame_bound. exact (proj1 (proj2 verified_{key})). Qed.",
+            f"Theorem stack_{key} : PacketFrameIntegrity.protected_stack image_{key} frames_{key} {FRAME_LIMIT}.",
+            f"Proof. exact (proj2 (proj2 verified_{key})). Qed.",
         ))
+        if p.grants:
+            refs.append(f"LinkedPacket.grants_{key}")
+            lines.extend((
+                f"Theorem grants_{key} : Forall (PacketFrameIntegrity.granted image_{key} frames_{key})",
+                f"  {_grant_rows(p)}.",
+                "Proof. apply PacketFrameIntegrity.indirect_grants. vm_compute. reflexivity. Qed.",
+            ))
     return ("\n".join(lines) + "\n").encode(), refs
 
 
@@ -139,15 +205,24 @@ def replay(root: Path, directory: Path, images: dict[str, Projection]) -> dict[s
     generated, refs = render(images)
     units = _units(root, generated)
     axioms, _, _ = rocq_cache.verify_gallina_units(
-        units, audit_imports=("packet_guard_words", "packet_image_flow", "packet_frame_bound", "LinkedPacket"),
+        units, audit_imports=("packet_guard_words", "packet_image_flow", "packet_frame_bound",
+                              "packet_frame_integrity", "LinkedPacket"),
         theorem_refs=refs, module_name="LinkedPacket", prefix="holdfast-packet-flow-",
     )
     if axioms:
         raise ValueError(f"unexpected linked packet assumptions: {axioms}")
-    (directory / GENERATED).write_bytes(generated)
+    return evidence(directory, images, units, refs)
+
+
+def evidence(
+    directory: Path, images: dict[str, Projection], units: list[tuple[str, bytes]], refs: list[str],
+) -> dict[str, object]:
+    """Retain the linked proof after a standalone or combined kernel audit."""
+    (directory / GENERATED).write_bytes(dict(units)[GENERATED])
     return {
         "unit_sha256": {name: sha256_bytes(data) for name, data in units},
         "theorems": refs, "axioms": [], "rocq_verified": True,
         "executable_words": {case: len(p.words) for case, p in images.items()},
+        "indirect_accesses": {case: len(p.grants) for case, p in images.items()},
         "frame_bound_bytes": FRAME_LIMIT,
     }
