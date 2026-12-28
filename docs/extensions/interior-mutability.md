@@ -308,6 +308,35 @@ Hardware ordering, capability separation, authentic device completion
 and the correspondence from compiled operations to the model require the
 [machine publication laws](#immutable-publication-and-reclamation).
 
+#### Packet transfers through the arena
+
+Run `python tools/run.py holdfast-parser check-arena-trial` to exercise
+the [joint protocol](../../tools/rocq/publication_dma.v) with a fixed
+[device arena](../language/systems-profile.md#fixed-capacity-arena-trial).
+One queue stages the published prefix in a disjoint device range.
+The arena generation selects an odd ticket in the packet's eight-bit
+mask. A busy arena, an unpublished packet or exhaustion of the four
+device tickets refuses the transfer. The ticket gives no CPU read access.
+
+A completion must match the generation, packet event, offset and length
+and carry confirmation of quiescence. Cancellation leaves both grants
+live. The [stability proof](../../tools/rocq/publication_dma.v#stable_until_completion)
+covers any finite interleaving of cancellations, refused completions and
+other packet actions that leave the device ticket outstanding. The
+[staging proof](../../tools/rocq/publication_dma.v#staged_bytes) identifies
+every copied byte and preserves all bytes outside the requested extent.
+After confirmation, a remaining CPU reader still prevents packet reuse.
+Resetting the arena through its release gate preserves the generation.
+
+The [C11 replay](../../tools/toolchain/publication_dma.c) runs four
+transfers. It alternates the order of CPU release and device completion,
+shortens the packet, checks the old tail, and tries the previous completion
+after reissue. The tests run the sequential operations on private copies
+before committing both states. The queue owner must serialize these
+changes, protect the receipt and ticket table, and obtain confirmation
+from the real device. Neither a matching receipt nor a local store
+followed by a load establishes quiescence.
+
 ### Ante as a candidate for static invalidation
 
 [Ante's place-and-mutation design](https://antelang.org/blog/safe_cyclic_mutability/) could infer local-view invalidation. Distinguish address validity from current-content refinements: stable scalar overwrite may preserve a view while invalidating `current(c) = x`. Accept disjoint stable-field updates preserving view/invariant; reject use after invalidating replacement, container mutation or destruction. Hidden callback writes and handler capture need the same analysis.

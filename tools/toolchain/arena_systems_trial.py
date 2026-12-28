@@ -19,6 +19,7 @@ from toolchain import (
     c11_oracle,
     first_slice,
     model_check,
+    mutation_laws,
     parser,
     rocq_cache,
     solver_ledger,
@@ -29,6 +30,10 @@ TOOLS_DIR: Final = Path(__file__).resolve().parents[1]
 ROCQ_DIR: Final = TOOLS_DIR / "rocq"
 ARENA_SYSTEMS_TRIAL_V: Final = ROCQ_DIR / "arena_systems_trial.v"
 FREEHOLD_CCOMP_PATH: Final = first_slice.default_freehold_ccomp() or first_slice.QUALIFIED_Q39_CCOMP
+DMA_THEOREMS: Final = (
+    "issued", "completion_exact", "confirmed_retirement", "stable_until_completion", "blocked", "reissue",
+    "staged_bytes", "joint_reuse", "cancelled_transfer",
+)
 
 ARENA_SYSTEMS_THEOREMS: Final[tuple[str, ...]] = (
     "alloc_aligned_disjoint_and_bounded",
@@ -882,17 +887,19 @@ def _run_model_check(root: Path) -> dict[str, object]:
 
 
 def _run_rocq_replay(root: Path, *, replay_rocq: bool) -> dict[str, object]:
-    rocq_path = root / "tools" / "rocq" / "arena_systems_trial.v"
-    rocq_source = rocq_path.read_text(encoding="utf-8")
-    solver_ledger.check_kernel_profile(rocq_source)
-    if solver_ledger.ledger(rocq_source):
-        raise ValueError("arena_systems_trial.v must declare zero axioms")
+    units = [(name, (root / "tools" / "rocq" / name).read_bytes())
+             for name in ("arena_systems_trial.v", "mutation_cell_laws.v", "publication_dma.v")]
+    for name, data in units:
+        text = data.decode()
+        solver_ledger.check_kernel_profile(text)
+        if solver_ledger.ledger(text):
+            raise ValueError(f"{name} must declare zero axioms")
     reported_axioms: list[str] = []
     if replay_rocq:
         reported, _, _ = rocq_cache.verify_gallina_units(
-            [("arena_systems_trial.v", rocq_source.encode("utf-8"))],
-            audit_imports=("arena_systems_trial",),
-            theorem_refs=[f"ArenaSystemsTrial.{name}" for name in ARENA_SYSTEMS_THEOREMS],
+            units, audit_imports=("arena_systems_trial", "publication_dma"),
+            theorem_refs=[*(f"ArenaSystemsTrial.{name}" for name in ARENA_SYSTEMS_THEOREMS),
+                          *(f"PublicationDma.{name}" for name in DMA_THEOREMS)],
             module_name="ArenaSystemsTrial",
             audit_filename="AuditArenaSystemsTrial.v",
             prefix="holdfast-arena-trial-rocq-",
@@ -906,7 +913,9 @@ def _run_rocq_replay(root: Path, *, replay_rocq: bool) -> dict[str, object]:
         "theorems": list(ARENA_SYSTEMS_THEOREMS),
         "verified": replay_rocq,
         "axioms": reported_axioms,
-        "source_sha256": sha256_bytes(rocq_source.encode("utf-8")),
+        "source_sha256": sha256_bytes(units[0][1]),
+        "inputs_sha256": {name: sha256_bytes(data) for name, data in units},
+        "publication_theorems": list(DMA_THEOREMS),
     }
 
 
@@ -925,6 +934,28 @@ def _run_c_arena_oracle(*, ccomp_path: Path | None = None) -> dict[str, object]:
         ccomp_driver=_ARENA_CCOMP_DRIVER_C,
         include_macro=False,
     )
+
+
+def _publication_replay(root: Path, ccomp_path: Path | None) -> dict[str, object]:
+    driver = "int main(void) { return hf_run_dma(0); }"
+    combined = "\n".join((
+        _ARENA_ORACLE_C, mutation_laws._MUTATION_ORACLE_C,
+        (root / "tools/toolchain/publication_dma.c").read_text(encoding="utf-8"),
+    ))
+    report = c11_oracle.replay(
+        label="packet DMA", stem="publication", prefix="holdfast-dma-", oracle=combined,
+        positive_driver=driver, expected_stdout="", ccomp_driver=driver,
+        ccomp=_resolve_optional_ccomp(ccomp_path),
+        controls=(
+            ("ignore_generation", "HF_DMA_IGNORE_GENERATION", 41),
+            ("ignore_event", "HF_DMA_IGNORE_EVENT", 42),
+            ("ignore_view", "HF_DMA_IGNORE_VIEW", 43),
+            ("skip_confirmation", "HF_DMA_SKIP_CONFIRMATION", 44),
+            ("copy_tail", "HF_DMA_COPY_TAIL", 45),
+        ),
+        fault_body=lambda macro: f"return hf_run_dma({macro});",
+    )
+    return {"source_sha256": sha256_bytes(combined.encode()), **report}
 
 
 def _device_usage(observation: str) -> dict[str, int]:
@@ -1002,6 +1033,7 @@ def qualify_arena_trial(
             "right_boundary_usage": _device_usage(observed["usage_right_boundary"]),
         },
         "c11_oracle": c11_report,
+        "publication_dma": _publication_replay(resolved_root, ccomp_path),
     }
 
 
