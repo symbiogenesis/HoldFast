@@ -250,6 +250,26 @@ Retained for the deferred multi-shot search extension (not needed by first async
 
 `Work` counts callback/handler steps, resumptions, cloning, and disposal (adding sequentially, taking worst case across alternatives; `d` binary choices can reach `2^d` leaves despite local `resumes(0..2)`). `PeakFrames` counts max simultaneous live source frames/continuations/envs (not total resumptions). Source summaries confer no pool capacity: lowering connects to layouts/slots/metadata ([R-08-045](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-08-045), [R-08-047](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-08-047), [R-05-102](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-05-102), [R-08-017](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-08-017); source step ≠ target cycle). `HA-resume-dispose`, `HA-suspend-scope`, and `HA-lowering-erasure` test nested choice, sequential frame reuse, and simultaneous clones, rejecting single-branch-max summaries, omitted callback/disposal work, stale summaries, and live-frame counts used as byte/time evidence.
 
+### Lowered snapshot choices
+
+The [choice replay](graded-foundation.md#snapshot-choice-replay) also emits
+a linear instruction stream. Each node uses three instructions. The first
+enters the root, false arm or true arm. The second begins a branch, calls
+the callback or disposes of the invocation. The final instruction releases
+its slot after both arms have returned. Registers hold the next identity
+and the stack of live handles and replies.
+
+The [simulation](../../tools/rocq/handler_machine.v#simulate) proves that
+the compiled subtree restores the enclosing slots and emits exactly its
+source events before continuing with any remaining code. At
+[every instruction boundary](../../tools/rocq/handler_machine.v#every_cut)
+the prefix reaches a state from which the suffix produces precisely the
+remaining observations. Changing the false reply to true fails the
+[instruction comparison](../../tools/tests/test_holdfast_handler_choice.py)
+even though the two answers are equal. These boundaries describe the
+interpreter's state. They do not grant permission to suspend, cancel or
+expose the frames at those sites.
+
 ## Bounds and progress premises
 
 Specialization bounds nesting, children, resumptions, checkpoint distance, masks, cleanup, control delivery, quiescence, and publication via acyclic measures (requests may repeat indefinitely; each request/cancel cleanup has a finite terminal bound; no cyclic join-release waits). For finite path `p`, `L(p) = sum(C(v)) + sum(G(e)) + sum(D(e))` sums work, activation gaps, and uncharged waits (coefficients come from artifacts, not grades; R-05-102/R-08-017/R-11-006 charge polls, checks, failed visits):

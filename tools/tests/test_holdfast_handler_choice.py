@@ -4,7 +4,7 @@
 import json
 
 from tests.harness import TOOLS, Case, ensure, raises
-from toolchain import handler_choice
+from toolchain import handler_certificate, handler_choice
 
 _FIXTURE = TOOLS / "tests" / "fixtures" / "handler-choice.json"
 
@@ -15,6 +15,7 @@ def _snapshots() -> None:
     ensure(simple == {
         "calls": 2, "responses": [([False], 3), ([True], 3)],
         "handles": [(0, 4), (1, 5), (1, 6)], "peak": 2, "work": 13,
+        "code": [0, 3, 1, 4, 6, 2, 4, 6, 6],
     }, f"wrong packet callback projection {simple}")
     spec.update(domain="NatBound", allowance=4)
     widened, weaker = handler_choice.derive(spec)
@@ -25,6 +26,7 @@ def _snapshots() -> None:
         "calls": 3, "responses": [([False, False], 3), ([True, False], 3), ([True, True], 3)],
         "handles": [(0, 4), (1, 5), (2, 6), (2, 7), (1, 8), (2, 9), (2, 10)],
         "peak": 3, "work": 27,
+        "code": [0, 3, 1, 3, 1, 4, 6, 2, 5, 6, 6, 2, 3, 1, 4, 6, 2, 4, 6, 6, 6],
     }, f"nested choices lost an arm or clone identity {nested}")
     spec.update(program="dispose", domain="NatExact", allowance=0, work=3, capacity=1, last=4)
     dropped, _ = handler_choice.derive(spec)
@@ -54,6 +56,13 @@ def _refusals() -> None:
 def _replay() -> None:
     report = handler_choice.qualify(TOOLS.parent, _FIXTURE)
     ensure(report["rocqchk_axioms"] == [] and report["calls"] == 2, f"wrong replay {report}")
+    raw, digest = handler_certificate.read(_FIXTURE)
+    _, witness = handler_choice.derive(raw)
+    changed = witness.replace("0; 3; 1; 4", "0; 3; 2; 4")
+    ensure(changed != witness, "missing false-arm instruction")
+    with raises(RuntimeError) as rejected:
+        handler_certificate.audit(TOOLS.parent, handler_choice.UNITS, ("HandlerWitness.compiled",), changed, digest)
+    ensure("HandlerWitness.v failed" in str(rejected.exception), f"unexpected control failure {rejected.exception}")
 
 
 def cases() -> list[Case]:

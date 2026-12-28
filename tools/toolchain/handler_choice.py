@@ -8,6 +8,7 @@ from toolchain import handler_certificate as cert
 
 _KEYS = {"program", "snapshot", "outside", "capture", "scope", "domain",
          "allowance", "work", "capacity", "first", "last"}
+UNITS = ("handler_async_laws", "graded_pure", "graded_domains", "handler_choice", "handler_machine")
 _KINDS = {"packet": "RKOwnedPacket", "loan": "RKPinnedLoan", "token": "RKUniqueToken",
           "verdict": "RKMandatoryVerdict", "shared": "RKSharedCap"}
 
@@ -68,6 +69,7 @@ def derive(raw: object) -> tuple[dict[str, object], str]:
     work = cert.natural(spec["work"], "work")
     capacity = cert.natural(spec["capacity"], "capacity")
     events: list[str] = []
+    code: list[int] = []
     answers: list[tuple[list[bool], int]] = []
     handles: list[tuple[int, int]] = []
 
@@ -82,16 +84,20 @@ def derive(raw: object) -> tuple[dict[str, object], str]:
             raise ValueError(f"incarnation exhausted before invocation {serial}")
         handles.append((slot, serial))
         handle = f"(mkHandle {slot} {serial})"
+        code.append(1 + int(path[-1]) if path else 0)
         events.append(f"Enter {handle}")
         if node == "call":
+            code.append(4)
             answer = sum(snapshot)
             answers.append((path, answer))
             events.append(f"Evaluate {_list([str(bit).lower() for bit in path])} {answer}")
             term = "Call"
         elif node == "dispose":
+            code.append(5)
             events.append("Drop")
             term = "Dispose"
         elif isinstance(node, list) and len(node) == 2:
+            code.append(3)
             events.append("Branch")
             on_false = visit(node[0], [*path, False])
             on_true = visit(node[1], [*path, True])
@@ -99,6 +105,7 @@ def derive(raw: object) -> tuple[dict[str, object], str]:
         else:
             raise ValueError("expected call, dispose or a pair of choice arms")
         events.append(f"Leave {handle}")
+        code.append(6)
         return term
 
     program = visit(spec["program"], [])
@@ -112,13 +119,22 @@ def derive(raw: object) -> tuple[dict[str, object], str]:
     exact = str(domain == "NatExact").lower()
     source = f"""(* SPDX-License-Identifier: Apache-2.0 *)
 From Stdlib Require Import Lists.List Arith.PeanoNat.
-Require Import handler_async_laws handler_choice.
+Require Import handler_async_laws handler_choice handler_machine.
 Import ListNotations HandlerAsyncLaws HandlerChoice.
 Definition tree := {program}.
 Definition snapshot : list nat := {_list(snapshot)}.
 Definition outer : list ResItem := {outside}.
 Definition env := {graph}.
 Definition observed := {_list(events)}.
+Definition code := {_list(code)}.
+Theorem compiled : HandlerMachine.compile tree None = code.
+Proof. reflexivity. Qed.
+Definition all_cuts := fun cut => HandlerMachine.every_cut tree {capacity} {last} snapshot {first} cut
+  (proj1 (Nat.leb_le (height tree) {capacity}) eq_refl)
+  (proj1 (Nat.leb_le ({first} + frames tree) (S {last})) eq_refl).
+Definition lowered := HandlerMachine.lowered tree {capacity} {last} snapshot {first}
+  (proj1 (Nat.leb_le (height tree) {capacity}) eq_refl)
+  (proj1 (Nat.leb_le ({first} + frames tree) (S {last})) eq_refl).
 Theorem matches : run tree snapshot 0 {first} [] = observed.
 Proof. reflexivity. Qed.
 Theorem height_and_work : peak observed = {peak} /\\ total (charge (length snapshot)) observed = {used}
@@ -137,18 +153,23 @@ Definition bounds := summary_sound tree snapshot {first} {exact} {allowance} {wo
   (proj1 (Nat.leb_le (height tree) {capacity}) eq_refl)
   (proj1 (Nat.leb_le ({first} + frames tree) (S {last})) eq_refl).
 """
-    return {"calls": calls, "responses": answers, "handles": handles, "peak": peak, "work": used}, source
+    return {
+        "calls": calls, "responses": answers, "handles": handles, "peak": peak, "work": used,
+        "code": code,
+    }, source
 
 
 def qualify(root: Path, path: Path) -> dict[str, object]:
     raw, digest = cert.read(path)
     report, source = derive(raw)
     proof = cert.audit(
-        root, ("handler_async_laws", "graded_pure", "graded_domains", "handler_choice"),
+        root, UNITS,
         ("HandlerChoice.no_exclusive_capture", "HandlerChoice.execution_cost",
          "HandlerChoice.peak_is_height", "HandlerChoice.stable_slots", "HandlerChoice.ordered_invocations",
          "HandlerWitness.matches", "HandlerWitness.height_and_work", "HandlerWitness.scoped",
-         "HandlerWitness.separated", "HandlerWitness.bounds"),
+         "HandlerMachine.instruction_count", "HandlerMachine.simulate", "HandlerMachine.resume",
+         "HandlerWitness.compiled", "HandlerWitness.all_cuts",
+         "HandlerWitness.separated", "HandlerWitness.bounds", "HandlerWitness.lowered"),
         source, digest,
     )
     return report | proof
