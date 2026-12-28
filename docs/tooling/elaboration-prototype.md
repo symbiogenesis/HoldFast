@@ -774,6 +774,19 @@ Locked examples replay existing Rocq statements.
   checks this law with the graded core's [substitution](../../tools/rocq/graded_core_closure.v#subst_term)
   and renaming functions. The client eliminates two fresh slots and
   exercises capture avoidance under a recursive function.
+- [Graded.Erasure](../../examples/math-packages/weakening/v1/Erasure.hf)
+  erases annotations and boxes. A zero-grade binding with a pure value
+  and an unused slot keeps its evaluation step and substitutes a unit
+  placeholder for the value. The [client](../../examples/math-packages/weakening/v1/Weakening.hf)
+  checks both outcomes when a recursive closure introduces two local slots.
+  The [comparison](../../tools/tests/fixtures/term_renaming.v#erasure)
+  checks purity, slot use and [erasure](../../tools/rocq/graded_core_closure.v#erase)
+  over every term constructor. It transports the empty and extended mask
+  laws and uses the authored erasure equation in the original zero-demand
+  [simulation](../../tools/rocq/graded_core_closure.v#zero_demand_pure_binder_erased)
+  and [accounting](../../tools/rocq/graded_core_closure.v#zero_demand_pure_binder_accounting)
+  statements. The adapter still uses the Rocq proofs of general typed
+  simulation, evaluation safety and absence of timeouts for pure values.
 
 The [index proof](../../examples/math-packages/usage/v1/Usage.hf)
 uses the fact that a reference to `i` contributes one use at `i`. In
