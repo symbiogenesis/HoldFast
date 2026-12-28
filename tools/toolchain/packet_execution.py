@@ -12,6 +12,8 @@ _LAWS = (
     "PacketSteps.sound", "PacketSteps.compose", "PacketExecution.evaluated",
     "PacketExecution.object_byte", "PacketExecution.evidence", "PacketExecution.to_memory",
     "PacketExecution.no_metadata",
+    "PacketGuardExecution.instruction", "PacketGuardExecution.sequence", "PacketGuardExecution.reject",
+    "PacketGuardExecution.bounded", "PacketGuardExecution.guard", "PacketGuardExecution.trace",
     "PacketResidue.instruction", "PacketResidue.replay", "PacketResidue.continuation",
     "PacketResidue.progress", "PacketResidue.arbitrary_state",
     "PacketView.no_store", "PacketView.grants", "PacketView.consume",
@@ -167,7 +169,7 @@ def render(records: dict[str, list[str]]) -> tuple[bytes, list[str]]:
         "From Stdlib Require Import Lists.List NArith.NArith.",
         "Require Import packet_steps packet_execution packet_residue packet_view packet_scratch.",
         "Require Import packet_interruption packet_consumer packet_privacy packet_owner packet_readers.",
-        "Require Import packet_dispatch packet_session.",
+        "Require Import packet_dispatch packet_session packet_guard_execution.",
         "Require PacketAuthoredBinding.",
         "Require LinkedPacket ReviewedPacket CallerPacket.",
         "Import ListNotations PacketSteps PacketExecution PacketAuthoredBinding.PacketAuthoredBinding.",
@@ -187,6 +189,13 @@ def render(records: dict[str, list[str]]) -> tuple[bytes, list[str]]:
         chunks = ["[" + ";\n    ".join(chunk) + "]" for chunk in batched(samples, 64, strict=False)]
         lines.append(f"Definition transcript_{key} : list Sample :=\n    " + " ++\n    ".join(chunks) + ".")
         image = f"LinkedPacket.image_{key}"
+        lines.extend((
+            f"Lemma checked_guard_{key} : PacketGuardExecution.check {image} = true.",
+            "Proof. vm_compute. reflexivity. Qed.",
+            f"Definition guard_{key} s args caller := PacketGuardExecution.guard {image} s args caller",
+            f"  checked_guard_{key}.",
+        ))
+        refs.append(f"ExecutedPacket.guard_{key}")
         if case == "truncated":
             lines.extend((
                 f"Lemma exact_{key} : project {image} false =",
@@ -264,7 +273,7 @@ def units(
                             "packet_scratch.v", "packet_registers.v", "packet_scrub.v", "packet_interruption.v",
                             "packet_consumer.v", "packet_privacy.v",
                             "packet_revocation.v", "packet_owner.v", "packet_readers.v", "packet_dispatch.v",
-                            "packet_session.v")]
+                            "packet_session.v", "packet_guard_execution.v")]
     sources.append((GENERATED, generated))
     for name, data in sources:
         source = data.decode()
