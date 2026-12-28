@@ -868,10 +868,21 @@ wiped bank. With the same grants and payload, changing every other byte
 and every tag preserves the [full sequence of replies](rocq/packet_dispatch.v#privacy),
 including refusals and instruction effects.
 
-The dispatcher, reader and owner exercise the ABI separately from the
-linked caller. They assume protected entry, private table storage and
-saved roots, authenticated handles and a fresh invocation number.
-The installed caller must enforce these assumptions.
+The [caller](rocq/packet_session.v#invocation) reserves a fresh number
+for each completed call. It refuses to replace a live table or wrap
+the counter. After the last close, [every previously issued handle](rocq/packet_session.v#all_retired)
+fails on all later requests. The [replay](toolchain/packet_execution.py#_session)
+uses 41 actions across the ten images. It checks the truncated entry,
+opens a sibling reader on each success, closes the original reader,
+tries a second call while the sibling is live and then attempts to read
+the first payload byte. An empty view still blocks the call and denies
+the read. An error grants no reader.
+
+Each image starts with its own memory. Only the caller's allocation
+state and handles cross calls. The dispatcher, reader and owner exercise
+the ABI separately from the linked caller. Installation must ensure
+protected entry, authenticated handles, private saved roots and table
+storage, and a persistent counter for as long as handles can survive.
 
 #### Linked packet caller
 

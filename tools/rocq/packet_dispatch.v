@@ -397,7 +397,7 @@ Definition dispatched reader code execute i log a m es :=
     PacketHistoryClaim.postcondition execute a m d pkt (memory (returned p)) /\
     Steps reader (PacketView.caller p) rows s /\
     let inp := O.G.snapshot a m d pkt in
-    PacketView.reads s a d inp /\
+    O.observed reader i p rows s inp /\ PacketView.reads s a d inp /\
     if O.live inp then
       let '(lo,hi) := U.extent a d inp in
       forall cfg index b, begin cfg s index = Some b ->
@@ -416,7 +416,8 @@ Proof.
   intros [p [d [pkt [rows [s [agree [prepared [post [steps [mem [saved [ready claims]]]]]]]]]]]].
   exists p, d, pkt, rows, s. split; [exact agree|]. split; [exact prepared|].
   split; [exact post|]. split; [exact steps|]. cbv zeta in claims |- *.
-  destruct claims as [reads [[_ [_ reuse]] lifecycle]]. split; [exact reads|].
+  destruct claims as [observed [reads [[_ [_ reuse]] lifecycle]]].
+  split; [exact observed|]. split; [exact reads|].
   unfold O.lifecycle in lifecycle. destruct (O.live _); [|exact lifecycle].
   destruct lifecycle as [blocked _]. pose proof (U.starts _ _ _ _ reads) as start.
   destruct (U.extent _ _ _) as [lo hi].

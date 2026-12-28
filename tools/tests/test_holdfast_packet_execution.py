@@ -32,7 +32,8 @@ def _transcripts() -> None:
         ensure(f"ExecutedPacket.execution_{key}" in refs and f"ExecutedPacket.independent_{key}" in refs
                and f"transcript_{key}".encode() in proof,
                f"missing packet retirement evidence for {name}")
-        for result in ("view", "confined", "private", "reuse", "readers", "dispatch", "scratch", "interrupted"):
+        for result in ("view", "confined", "private", "reuse", "readers", "dispatch", "lifetime", "scratch",
+                       "interrupted"):
             ensure((f"ExecutedPacket.{result}_{key}" in refs) == (name != "truncated"),
                    f"wrong {result} case {name}")
     ensure(b"retired 0x80000058 0x128293 [Load 0x8000c000 1 0 0xff; Register 5 0 0xff]" in proof
@@ -195,6 +196,28 @@ def _dispatch() -> list[str]:
     ]
 
 
+def _sessions() -> list[str]:
+    # Link independent return stubs for the [session oracle](../toolchain/packet_execution.py#_session).
+    # Each store comes from the frozen ABI fixture. The expected loads come from the input packet.
+    statements = [
+        "Require Import packet_session.",
+        "Module LinkedPacket.",
+        "Definition image_truncated := bad.",
+    ]
+    for name, case in packet_protected.SCENARIOS.items():
+        writes = [
+            f"li x5, {value}\n    sb x5, {offset}(c{register})"
+            for register, start, data in ((10, 64, bytes.fromhex(case.after)), (11, 0, case.result_bytes()))
+            for offset, value in enumerate(data, start)
+        ]
+        stub = _assembly().replace("call ComputePacketChecksum\n    call CopyPacketToDst", "\n    ".join(writes))
+        image = packet_flow.project(packet_protected._history_image(name, stub)[1])
+        statements.append(f"Definition image_{name.replace('-', '_')} := {packet_flow._layout(image)}.")
+    statements.append("End LinkedPacket.")
+    statements.extend(packet_execution._session())
+    return statements
+
+
 def _kernel() -> None:
     # The [caller](../toolchain/packet_protected.py#assembly) checks only
     # status and error. The independent oracle below also checks overwritten
@@ -271,10 +294,12 @@ def _kernel() -> None:
             "packet_caller_words.v", "packet_caller_projection.v", "packet_steps.v", "packet_execution.v",
             "packet_residue.v", "packet_view.v", "packet_scratch.v", "packet_consumer.v",
             "packet_privacy.v", "packet_revocation.v", "packet_owner.v", "packet_readers.v", "packet_dispatch.v",
+            "packet_session.v",
         ))
         statements.extend(_reader())
         statements.extend(_reuse())
         statements.extend(_dispatch())
+        statements.extend(_sessions())
         units.append(("ExecutionControls.v", ("\n".join(statements) + "\n").encode()))
         rocq_cache.materialize_units(path, units)
         check = b"""From Stdlib Require Import NArith.NArith.
