@@ -11,8 +11,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 import gitfanout_bootstrap as bootstrap
-from tests.fanout_fixture import committed_sandbox, refuses
+from tests.fanout_fixture import commit, committed_sandbox, git, refuses
 from tests.harness import TOOLS, Case, ensure
+from toolchain import git_source
 from toolchain.checks import gitfanout_findings
 from toolchain.fanout_api import manager
 from toolchain.hashing import sha256_bytes
@@ -45,6 +46,18 @@ def _worktree_imports() -> None:
     ensure("gitfanout.worktree" in loaded, "worktree did not load the shared command")
     ensure(loaded.isdisjoint({"gitfanout.manager", "gitfanout.native", "gitfanout.retire"}),
            f"worktree loaded batch modules: {loaded}")
+
+
+def _exact_clone() -> None:
+    with committed_sandbox({"subject": "fixture"}, configured=True) as (repo, _), tempfile.TemporaryDirectory() as tmp:
+        revision = commit(repo, "pin")
+        git(repo, "tag", "unwanted")
+        commit(repo, "later")
+        source = git_source.repository(repo.as_uri(), revision, Path(tmp))
+        ensure(git(source, "rev-parse", "HEAD") == revision, "clone followed the current branch")
+        ensure(git(source, "rev-parse", "--is-bare-repository") == "true", "clone made a checkout")
+        ensure(git(source, "rev-list", "--count", "HEAD") == "1", "clone retained history")
+        ensure(not git(source, "for-each-ref"), "clone retained unrelated refs")
 
 
 def _provision() -> None:
@@ -93,5 +106,6 @@ def cases() -> list[Case]:
     return [
         Case("GitFanout dependency and tracked inputs", _dependency),
         Case("GitFanout worktree imports only provisioning modules", _worktree_imports),
+        Case("GitFanout shallow clone of the pinned commit", _exact_clone),
         Case("GitFanout committed blobs, offline reuse and tamper refusal", _provision),
     ]
