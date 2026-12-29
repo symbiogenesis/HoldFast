@@ -627,6 +627,21 @@ same initial public inputs and scheduling policy. They exclude elapsed
 machine time, caches, speculative behavior and any observer with direct
 access to the private packet contents.
 
+### Device completion after a charge
+
+The [transfer proof](../../tools/rocq/counter_dma.v#from_instructions)
+submits the returned packet to a device using the same bank and pending
+counter receipt. The device holds an odd ticket, while the worker
+retains its even reader ticket. Cancellation, refused completions and
+other permitted activity [keep both grants live](../../tools/rocq/counter_dma.v#withheld).
+The arena cannot reset and the counter owner cannot collect the charge.
+A [matching confirmed completion](../../tools/rocq/counter_dma.v#confirmed)
+retires the device ticket once. Collection still requires the final
+reader and a visible acknowledgment. The controller serializes these
+steps and must protect the device ticket from ordinary release. The
+device supplies the quiescence confirmation. The arena and packet use
+separate storage.
+
 ## Exit closure and bounded progress
 
 Ordinary outcome-indexed exits restore invariants and end guards without unproved destructors:

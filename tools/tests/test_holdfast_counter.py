@@ -102,6 +102,10 @@ def _counter_replay() -> None:
         "CounterInventory.mapped_atomic", "CounterInventory.scatter", "CounterInventory.translated_refusals",
         "CounterInventory.projected", "CounterInventory.scattered_bytes",
     } <= set(refs), "missing translated grant or scattered write audit")
+    ensure({
+        "CounterDma.submitted", "CounterDma.paired", "CounterDma.withheld", "CounterDma.confirmed",
+        "CounterDma.history", "CounterDma.from_instructions", "CounterDma.cancellation_and_reuse",
+    } <= set(refs), "missing joint device and counter collection audit")
     if shutil.which("clang") is not None:
         probe = cast("dict[str, object]", report["rv64_object"])
         ensure({
