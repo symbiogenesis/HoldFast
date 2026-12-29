@@ -44,6 +44,8 @@ def marks_findings(
     strict: bool = True,
 ) -> list[str]:
     """Check declarations against the same text snapshot used by the hygiene checks."""
+    if drift := loaded.indexed.symmetric_difference(loaded.tracked):
+        return [f"{path}: missing or unmerged licensing input" for path in sorted(drift)]
     try:
         policy = _policy(root, loaded)
     except (OSError, ValueError) as exc:

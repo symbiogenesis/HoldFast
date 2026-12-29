@@ -126,12 +126,16 @@ def _spdx_marks_controls() -> None:
 
         ensure(any("unused exempt ruling" in item for item in licensing.marks_findings(root, clean_corpus)),
                "strict checking must reject unused exemptions")
+        missing = corpus.Corpus(root, clean_corpus.docs, {}, clean_corpus.tracked,
+                                set(clean_corpus.tracked) | {"missing.py"})
+        ensure(any("missing.py:" in item for item in licensing.marks_findings(root, missing)),
+               "a missing indexed file must fail licensing")
 
         icon.write_text(f"<!-- {tag} -->\n<svg/>\n", encoding="utf-8")
         (root / "docs/index.html").write_text(f"<!-- {tag} -->\n<!-- {bad_tag} -->\n", encoding="utf-8")
         (root / "bad.py").write_text(f"# {bad_tag}\n", encoding="utf-8")
         (root / "unknown.xyz").write_text(f"# {tag}\n", encoding="utf-8")
-        (root / "conflict.py").write_text(f"# {tag}\n# {bad_tag}\n", encoding="utf-8")
+        (root / "conflict.py").write_text(f"# {tag}\n## {bad_tag}\n", encoding="utf-8")
         conflicting_prose = corpus.from_text(f"# Heading\n\n<!-- {tag} -->\n", "conflict.md")
         bad_corpus = corpus.Corpus(
             root, [copyright_doc, conflicting_prose], {},
