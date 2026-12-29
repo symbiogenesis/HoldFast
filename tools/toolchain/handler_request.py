@@ -11,7 +11,7 @@ from toolchain.hashing import sha256_bytes
 
 type Code = list[tuple[int, int, int]]
 UNITS = ("handler_async_laws", "handler_scope", "handler_request", "handler_reactions", "handler_storage", "handler_delivery",
-         "handler_rounds", "handler_rotation")
+         "handler_rounds", "handler_rotation", "handler_visitor", "handler_cadence", "handler_lease")
 AUDIT = (
     "HandlerScope.at_index", "HandlerScope.every_ticket", "HandlerScope.tail_cost",
     "HandlerScope.release", "HandlerScope.withheld", "HandlerScope.mixed",
@@ -24,6 +24,12 @@ AUDIT = (
     "HandlerRotation.isolated", "HandlerRotation.complete", "HandlerRotation.tight", "HandlerWitness.rotation",
     "HandlerWitness.image", "HandlerWitness.cuts", "HandlerWitness.capacity",
     "HandlerWitness.exits", "HandlerWitness.duration_bound",
+    "HandlerVisitor.simulation", "HandlerVisitor.store_law", "HandlerVisitor.bad_rows",
+    "HandlerCadence.projection", "HandlerCadence.accounting", "HandlerCadence.exact_bound",
+    "HandlerLease.healthy", "HandlerLease.receipt", "HandlerLease.stale", "HandlerLease.quarantined",
+    "HandlerLease.exhausted", "HandlerLease.gate_controls", "HandlerWitness.machine",
+    "HandlerWitness.schedule", "HandlerWitness.lease", "HandlerWitness.protected",
+    "HandlerWitness.machine_bounds",
 )
 
 
@@ -104,10 +110,19 @@ def witness(code: Code, x: int, y: int, ticks: int) -> str:
     return f"""(* SPDX-License-Identifier: Apache-2.0 *)
 From Stdlib Require Import Lists.List Arith.PeanoNat.
 Require Import handler_request handler_reactions handler_storage handler_delivery handler_rotation.
+Require Import handler_visitor handler_cadence handler_lease.
 Import ListNotations HandlerRequest HandlerReactions HandlerStorage.
 Definition table := [{table}].
 Theorem image : map encode (lower request) = table.
 Proof. reflexivity. Qed.
+Definition exact_image : table = HandlerVisitor.binary request := eq_sym image.
+Definition machine := fun ms => HandlerVisitor.terminal_state table {x} {y} ms exact_image.
+Definition machine_bounds := fun ms => HandlerVisitor.bounds table {x} {y} ms exact_image
+  (proj1 (Nat.leb_le {x} 255) eq_refl) (proj1 (Nat.leb_le {y} 255) eq_refl).
+Definition schedule := fun slots jobs limit =>
+  HandlerCadence.rotation table {x} {y} slots jobs limit exact_image.
+Definition lease := fun i n ms => HandlerLease.lifecycle table {x} {y} i n ms exact_image.
+Definition protected := fun i acts => HandlerLease.invariant table {x} {y} i acts exact_image.
 Definition cuts := fun a => every_cut a request.
 Definition capacity := fun p => bounded {x} {y} p
   (proj1 (Nat.leb_le {x} 255) eq_refl) (proj1 (Nat.leb_le {y} 255) eq_refl).
