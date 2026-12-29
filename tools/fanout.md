@@ -13,17 +13,20 @@ HoldFast runner for the project-specific [guest build paths](toolchain/cli/workt
 [repair and validation policy](toolchain/cli/fanout.py) and
 [native output locks](toolchain/fanout_retire.py).
 
-Worktree provisioning needs Git and the pinned Python standard library.
+Worktree provisioning uses Git 2.48 or newer and the pinned Python standard
+library. It runs before any uv sync and loads the batch modules only when
+a command needs them.
 HoldFast's [entry point](gitfanout_bootstrap.py) checks the [pinned commit
 and SHA-256 digest](gitfanout-pin.json) of GitFanout's standalone loader
 before running those bytes. GitFanout verifies the module inventory and
 digests on every use. It publishes the complete package under
 `out/gitfanout/<commit>/`. Each checkout has its own ignored cache.
-On first use the [Git source helper](toolchain/git_source.py) locates
-the commit in a sibling GitFanout checkout or fetches it from GitHub.
-Set `GITFANOUT_REPO` to use a specific local clone.
-Set `GITFANOUT_OFFLINE=1` to disable the GitHub fallback. Run
-`python tools/run.py worktree list` to prepare a checkout for offline use.
+On a cache miss the [Git source helper](toolchain/git_source.py) uses the
+clone named by `GITFANOUT_REPO` if set. Otherwise it looks for the commit in
+a GitFanout clone beside the primary HoldFast checkout, even when invoked
+from a worker. If the commit is unavailable locally, the helper fetches it
+from GitHub unless `GITFANOUT_OFFLINE=1`. Run
+`python tools/run.py worktree list` in each checkout to prepare it for offline use.
 If a cache fails verification, inspect it and move the affected commit
 directory aside before retrying.
 
@@ -53,11 +56,13 @@ before running the batch. [Tool setup](README.md#native-tooling) ·
 
 ## Provisioning worktrees
 
-From any checkout of the repository, provision one or more fresh worker lanes
-at an explicit committed base revision:
+From any checkout, preview the paths, branches and resolved base for one or
+more lanes. The preview reserves no names. Copy the full `base` commit ID
+from the preview into the second command to create the lanes at that revision.
 
 ```console
-python tools/run.py worktree create lane-a lane-b --base HEAD --json
+python tools/run.py worktree create hf-a hf-b --base HEAD --dry-run --json
+python tools/run.py worktree create hf-a hf-b --base <full-commit> --json
 ```
 
 Use `python3` on Linux or in WSL. Each lane gets `.worktrees/<lane>` on branch
@@ -68,7 +73,8 @@ also share this namespace. Choose distinct worktree names across projects
 so each retirement moves only its own outputs.
 
 - `worktree list [--json]` reports the primary checkout, `.worktrees` root, and
-  all registered worktrees with their `lane` and `lane_root`.
+  all registered worktrees with their `lane` and `lane_root`. Use `--json`
+  for full commit IDs, lock and pruning flags, and reasons when available.
 - `worktree verify PATH --base REV [--branch NAME] [--exact] [--json]` checks
   that the worktree is registered, each enclosing checkout ignores its
   directory, and its HEAD contains REV. Use `--exact` to require HEAD to equal REV.
@@ -93,12 +99,13 @@ Stepped subcommands remain available when integrating incrementally:
 python tools/run.py fanout init batch-name --worktree <absolute-worker-path>
 python tools/run.py fanout integrate batch-name
 python tools/run.py fanout finish batch-name
-python tools/run.py fanout status batch-name
+python tools/run.py fanout status batch-name --json
+python tools/run.py worktree list --json
 ```
 
 Repeat `--worktree` for each batch-owned lane. Use `--host-worktree` to merge a
-lane whose checkout and branch the host retains. Omit both for an
-integrator-only batch.
+lane whose checkout and branch the host retains. A locked checkout requires
+`--host-worktree`. Omit both options for an integrator-only batch.
 
 - `--full` runs `validate --candidate --full` (which includes the WSL guest
   suite on Windows).
@@ -129,7 +136,9 @@ The command prints status, diffs, new UTF-8 contents, and new binary sizes and
 SHA-256 digests, stages the named files for `check --fix`, and commits only
 those paths after repair.
 
-`status` reads `out/fanout/<batch>/state.json`, which records the local `main`
+`status` reads the last saved journal even while a batch is active. Add `--json`
+for the journal alone. Compare its retirement receipts with `worktree list --json`.
+The journal at `out/fanout/<batch>/state.json` records the local `main`
 checkout, base, validation options, lane ownership, settled revision,
 `validated_revision`, `changed_paths`, retirement receipts, and batch status. A
 completed batch at the same revision returns without rerunning validation or
