@@ -136,15 +136,19 @@ law blocks the dependent claim even when the conditional proof passes.
    and protected-entry replay for that commit. Reuse the paired emulator check
    at its recorded inputs and regenerate the pair if a model, toolchain or
    generator input changes. FreeHold recorded independent replay of both clients
-   at [`36bfa91`](https://github.com/symbiogenesis/FreeHold/blob/470e0ae672cce63d1b3ab638255f1fca1ea823a7/tools/holdfast-pin.json).
+   at [`c010e0b`](https://github.com/symbiogenesis/FreeHold/blob/1010f9ba64be3507c91483b39e83319b6f0a8729/tools/holdfast-pin.json).
    Run [`prepare-freehold --with-replays`](tools/README.md#freehold-packet-pilot-replay)
-   with the full commit ID from the last complete packet replay.
-   Before selecting a new pin, FreeHold must review changes to the CLI,
-   pilot producer, handoff, first slice, packages and solver ledger. Its
-   [producer census](https://github.com/symbiogenesis/FreeHold/blob/470e0ae672cce63d1b3ab638255f1fca1ea823a7/tools/vos/holdfast_handoff_census.py#L558)
-   must distinguish the new [Q25fd proof producer](tools/toolchain/graded_core_closure.py)
-   from the retired conversion trial in earlier receipts.
-   Recheck the [slot projection](https://github.com/symbiogenesis/FreeHold/blob/470e0ae672cce63d1b3ab638255f1fca1ea823a7/tools/vos/holdfast_native_slots.py)
+   with the full commit ID from the last complete packet replay. Retain
+   the SHA-256 of `replays.json` for FreeHold's independent review.
+   Before selecting a new pin, FreeHold must reconcile its
+   [producer census](https://github.com/symbiogenesis/FreeHold/blob/1010f9ba64be3507c91483b39e83319b6f0a8729/tools/vos/holdfast_handoff_census.py#L874)
+   with the changed source inventory. Check the [shared assembler](tools/README.md#shared-cheri-assembler)
+   and its encoding table against the linked bytes. Reconstruct the
+   [entry and switcher proofs](tools/rocq/packet_sentry_switch.v)
+   in the [history reader](https://github.com/symbiogenesis/FreeHold/blob/1010f9ba64be3507c91483b39e83319b6f0a8729/tools/vos/holdfast_packet_execution.py).
+   Compare both [frame proofs](tools/README.md#stage-0-client-exports)
+   against the annotated and erased exports. Recheck the
+   [slot projection](https://github.com/symbiogenesis/FreeHold/blob/1010f9ba64be3507c91483b39e83319b6f0a8729/tools/vos/holdfast_native_slots.py)
    of thirteen helpers, both metadata updates and all 33 theorems.
    Keep the [typed Clight replay](tools/README.md#packet-clight-additions),
    [representation report](tools/README.md#packet-clight-representation),
@@ -156,8 +160,8 @@ law blocks the dependent claim even when the conditional proof passes.
    and [all ten protected histories](tools/README.md#protected-packet-histories)
    with the handoff. Preserve the original guest runs for independent replay.
    [Packet replay handoff](tools/README.md#freehold-packet-pilot-replay) ·
-   [FreeHold packet replay](https://github.com/symbiogenesis/FreeHold/blob/470e0ae672cce63d1b3ab638255f1fca1ea823a7/docs/implementation/retained-evidence/holdfast-q25ba-36bfa91-20261227/manifest.json) ·
-   [FreeHold copy-service replay](https://github.com/symbiogenesis/FreeHold/blob/470e0ae672cce63d1b3ab638255f1fca1ea823a7/docs/implementation/retained-evidence/holdfast-q25bb-pin-36bfa91-20261227/manifest.json) ·
+   [FreeHold packet replay](https://github.com/symbiogenesis/FreeHold/blob/1010f9ba64be3507c91483b39e83319b6f0a8729/docs/implementation/retained-evidence/holdfast-q25ba-c010e0b-20261228/manifest.json) ·
+   [FreeHold copy-service replay](https://github.com/symbiogenesis/FreeHold/blob/1010f9ba64be3507c91483b39e83319b6f0a8729/docs/implementation/retained-evidence/holdfast-q25bb-pin-c010e0b-20261228/manifest.json) ·
    [Producer receipts](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts) ·
    [Emulator isolation](https://github.com/symbiogenesis/FreeHold/blob/314bd47d6e5ab398afe9f4af636a54b1a58502dd/docs/implementation/contracts/canonical-tag-outcomes.md#emulator-isolation-check) ·
    [First-slice qualification](docs/language/first-release.md#first-slice-qualification)

@@ -168,6 +168,7 @@ dispatches guest commands to WSL, so pass paths the guest can read.
 | `python tools/run.py holdfast-parser check-opaque-loans [--no-rocq]` | guest | Compare independent and joint summaries of [paired views](../docs/language/loan-analysis.md#opaque-loan-interfaces) under two package locks and replay their cleanup schedules in C11. `--no-rocq` skips the kernel audits. |
 | `python tools/run.py holdfast-parser check-native-ir [--no-rocq]` | guest | Lower the validator and copy service to stage-0 capability IR. Check coverage of nine rule families and report proof erasure and Rocq replay. [Native backend acceptance](../PLAN.md#q25dd) |
 | `python tools/run.py holdfast-parser check-native-ir --slots` | guest | Run the [schema 2 slot replay](../docs/extensions/unified-source-contract.md#stage-0-copy-service-slots) in Rocq and audit its assumptions. |
+| `python tools/run.py holdfast-parser check-native-ir --packet [--frames-output FILE]` | guest | Replay the [Stage 0 packet validator](#stage-0-client-exports) and optionally save the exact Rocq frame proof input. Use `--service` in place of `--packet` for the copy service. |
 | `python tools/run.py holdfast-parser emit-native-ir SOURCE` | guest | Export [Stage 0 schema 2](#stage-0-client-exports) with constants and executable match arms for consumer review |
 | `python tools/run.py holdfast-parser check-grades SOURCE DEFINITION [--domain DOMAIN] [--infer-grades]` | guest | Report [graded computation and type demand](../docs/tooling/elaboration-prototype.md#pure-graded-source-replay). The default domain is `NatExact`. |
 | `python tools/run.py holdfast-parser emit-web SOURCE FUNCTION --output MODULE.mjs [--node PATH]` | guest | Export one [Boolean function](../docs/tooling/pure-prototype.md#boolean-web-output) after exhaustive Node execution and kernel replay |
@@ -494,10 +495,10 @@ in its `comparison.json`. Use the [Q39 observer prerequisites](#packet-clight-re
 Choose one of the following commands and a new output directory.
 
 **Prepare the review and both supplemental replays.** For reuse in
-[FreeHold's replay lane](https://github.com/symbiogenesis/FreeHold/blob/470e0ae672cce63d1b3ab638255f1fca1ea823a7/tools/README.md#holdfast-development-clients),
+[FreeHold's replay lane](https://github.com/symbiogenesis/FreeHold/blob/1010f9ba64be3507c91483b39e83319b6f0a8729/tools/README.md#holdfast-development-clients),
 set `lane` to its absolute guest directory and `output` to a new directory.
 Run from a clean standalone HoldFast clone at `$lane/source`. FreeHold
-[uses this path](https://github.com/symbiogenesis/FreeHold/blob/470e0ae672cce63d1b3ab638255f1fca1ea823a7/tools/vos/holdfast_pin_replay.py#L946)
+[uses this path](https://github.com/symbiogenesis/FreeHold/blob/1010f9ba64be3507c91483b39e83319b6f0a8729/tools/vos/holdfast_pin_replay.py#L951)
 when [rechecking the source path in the original receipt](toolchain/first_slice.py#_verify_retained_proof).
 A linked worktree adds a subdirectory to the expected build path. Set
 `HOLDFAST_Q39_SWITCH` to the reviewed switch if it lives outside the lane's
@@ -508,24 +509,34 @@ export VOS_BUILD_ROOT="$lane/build"
 python3 tools/run.py holdfast-parser prepare-freehold --with-replays \
     --base "$base" --output "$output" --ccomp "$ccomp"
 review="$output/review"
+sha256sum "$output/replays.json"
 ```
 
-The output contains the usual review under `review/` and three adjacent files.
-The command writes the index to `replays.json` and standard output. Check its
-digests against the files before passing the reviewed values to FreeHold's
-`holdfast-pin replay`.
+Check the following files against the index in `replays.json`. Record the
+SHA-256 of that file as `index_sha`. FreeHold's [index reader](https://github.com/symbiogenesis/FreeHold/blob/1010f9ba64be3507c91483b39e83319b6f0a8729/tools/vos/holdfast_pilot.py#L23)
+checks the exact bytes, both revisions, the absolute review path, all three
+digests and the pending deployment claims.
 
-| File | SHA-256 field | FreeHold replay argument |
-| --- | --- | --- |
-| `review/review.json` | `review_sha256` | `--prepared-pilot` takes `prepared_pilot`, the absolute path to the review directory |
-| `packet-header.json` from [`check-packet-instance`](#packet-compiler-instance) | `prepared_header_sha256` | `--prepared-header-sha256` takes the digest |
-| `protected-history.json` from [`packet-protected-entry --all-exits`](#protected-packet-histories) | `prepared_history_sha256` | `--prepared-history-sha256` takes the digest |
+| File in the output directory | SHA-256 field in the index |
+| --- | --- |
+| `review/review.json` | `review_sha256` |
+| `packet-header.json` from [`check-packet-instance`](#packet-compiler-instance) | `prepared_header_sha256` |
+| `protected-history.json` from [`packet-protected-entry --all-exits`](#protected-packet-histories) | `prepared_history_sha256` |
 
-Use the same `--lane "$lane"` in FreeHold. Its [reader](https://github.com/symbiogenesis/FreeHold/blob/470e0ae672cce63d1b3ab638255f1fca1ea823a7/tools/vos/holdfast_pin_replay.py#L2019-L2042)
+After independent review, run the following from FreeHold's integration
+worktree. Use the same lane, the original HoldFast repository path and
+the full candidate commit ID. Leave both individual digest options unset.
+
+```sh
+python3 tools/run.py holdfast-pin replay --holdfast "$holdfast" \
+    --revision "$revision" --lane "$lane" \
+    --prepared-pilot "$review" --prepared-replays-sha256 "$index_sha"
+```
+
+FreeHold's [receipt reader](https://github.com/symbiogenesis/FreeHold/blob/1010f9ba64be3507c91483b39e83319b6f0a8729/tools/vos/holdfast_pin_replay.py#L2023)
 requires the original run directories under `$lane/build/holdfast-first-slice`,
 including the proof input, assembly, ELFs and simulator logs. Keep these runs in place.
-Omitting either digest reruns that producer. For a fresh FreeHold replay,
-use `--fresh` alone in place of the three prepared inputs.
+For a fresh FreeHold replay, use `--fresh` in place of both prepared options.
 
 **Prepare just the review.** This form writes the review directly to
 `$review`. Omit `--base` to skip source comparison for a local check.
@@ -559,7 +570,7 @@ and after erasure, the slot proof inventory, the live producer verdicts and
 the decision's compiler and proof identities. It rereads the staged reports,
 projection and receipts to detect changes during replay.
 The schema 1 verifier checks the `handoff/` directory. FreeHold's
-[pilot reader](https://github.com/symbiogenesis/FreeHold/blob/470e0ae672cce63d1b3ab638255f1fca1ea823a7/tools/vos/holdfast_pilot.py#L112)
+[pilot reader](https://github.com/symbiogenesis/FreeHold/blob/1010f9ba64be3507c91483b39e83319b6f0a8729/tools/vos/holdfast_pilot.py#L141)
 checks the index and adjacent reports against the prior handoff.
 The supplemental reports leave the schema 1 review index and the
 three-case handoff unchanged. FreeHold independently checks changed producer inputs,
@@ -1669,6 +1680,24 @@ and retrieval on represented rings. The [nine-call example](rocq/native_service_
 wraps both counters and replaces caller bytes between calls.
 The projection folds local slices into parent accesses. The payload command
 keeps the slices and spills explicit.
+
+For independent review, save each client's `projected_frames.v` under a
+distinct name in an existing evidence directory.
+
+```sh
+python3 tools/run.py holdfast-parser check-native-ir --packet \
+    --frames-output "$evidence/first_slice-frames.v" > "$evidence/native-packet.json"
+python3 tools/run.py holdfast-parser check-native-ir --service \
+    --frames-output "$evidence/copy_service-frames.v" > "$evidence/native-service.json"
+```
+
+Each command writes the exact [frame proof input](toolchain/native_stage0_frames.py#attach)
+after successful replay. Check its SHA-256 against `frames.proof_sha256`.
+Compare `frames.annotated_sha256` and `erased_ir_sha256` with the canonical
+JSON digests of `pre_erasure_ir` and `erased_ir` in the corresponding
+[pilot export](#freehold-packet-pilot-replay). Reconstructing the proof
+from the erased program alone omits the erasure check. Keep the two proof
+files and reports alongside the pilot, outside its six-file review index.
 
 Run `holdfast-parser check-native-opt` for
 [translation validation](../docs/extensions/unified-source-contract.md#stage-0-optimizer-replay).
