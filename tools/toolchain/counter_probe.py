@@ -63,6 +63,21 @@ _INSTRUCTION_LAWS: Final = ("decoded", "addresses_fit", "executed", "bound_to_ch
 _CHECKPOINT_LAWS: Final = (
     "sticky", "masked_run", "every_boundary", "cancellation_race", "live_last", "all_arrivals", "marker_controls",
 )
+_INTERFERENCE_LAWS: Final = (
+    "peer_agreement", "simulate", "dispatched", "prefix", "visible", "concurrent_return",
+    "all_cuts", "all_refusals", "held_device",
+)
+_OBSERVATION_LAWS: Final = (
+    "start_pair", "paired_steps", "paired_run", "paired_collection", "public_trace", "adaptive",
+    "private_reads", "public_controls", "different_public_input",
+)
+_INVENTORY_LAWS: Final = (
+    "exact_coverage", "physical_access", "mapped_write", "mapped_atomic", "scatter",
+    "projected", "translated_refusals", "scattered_bytes",
+)
+_DMA_LAWS: Final = (
+    "submitted", "paired", "withheld", "confirmed", "history", "from_instructions", "cancellation_and_reuse",
+)
 
 
 def _function(obj: bytes, name: str) -> bytes:
@@ -205,7 +220,8 @@ def qualify(*, replay_rocq: bool) -> dict[str, object]:
     names = (
         "mutation_cell_laws", "counter_word", "counter_history", "publication_order", "counter_publication",
         "counter_footprint", "counter_receipt", "counter_pending", "counter_collection",
-        "counter_instructions", "counter_checkpoint",
+        "counter_instructions", "counter_checkpoint", "counter_interference", "counter_observation",
+        "counter_inventory", "arena_systems_trial", "publication_dma", "counter_dma",
     )
     units = [(f"{name}.v", (_ROCQ / f"{name}.v").read_bytes()) for name in names]
     references = [f"CounterWord.{name}" for name in _WORD_LAWS]
@@ -218,6 +234,10 @@ def qualify(*, replay_rocq: bool) -> dict[str, object]:
     references.extend(f"CounterCollection.{name}" for name in _COLLECTION_LAWS)
     references.extend(f"CounterInstructions.{name}" for name in _INSTRUCTION_LAWS)
     references.extend(f"CounterCheckpoint.{name}" for name in _CHECKPOINT_LAWS)
+    references.extend(f"CounterInterference.{name}" for name in _INTERFERENCE_LAWS)
+    references.extend(f"CounterObservation.{name}" for name in _OBSERVATION_LAWS)
+    references.extend(f"CounterInventory.{name}" for name in _INVENTORY_LAWS)
+    references.extend(f"CounterDma.{name}" for name in _DMA_LAWS)
     imports = list(names[1:])
     probe = None
     if (clang := shutil.which("clang")) is not None:

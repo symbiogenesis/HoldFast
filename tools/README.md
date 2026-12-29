@@ -1120,9 +1120,14 @@ tries a second call while the sibling is live and then attempts to read
 the first payload byte. An empty view still blocks the call and denies
 the read. An error grants no reader.
 
-Each image starts with its own memory. Only the caller's allocation
-state and handles cross calls. The dispatcher, reader and owner exercise
-the ABI separately from the linked caller. Installation must ensure
+In the 41-action replay each image starts with its own memory. Only the
+caller's allocation state and handles cross calls. The
+[handoff proof](rocq/packet_handoff.v#through_close) also runs the reader
+and owner on the memory left by the interrupted validator. After the
+last reader closes, the [restart proof](rocq/packet_restart.v#after_drain)
+uses the bytes and tags left by the owner's write for a new call.
+The dispatcher, reader and owner exercise the ABI separately from
+the linked caller. Installation must ensure
 protected entry, authenticated handles, private saved roots and table
 storage, and a persistent counter for as long as handles can survive.
 
