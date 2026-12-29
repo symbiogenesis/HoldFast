@@ -30,13 +30,15 @@ def _starter() -> None:
             shutil.copyfile(TOOLS.parent / name, target)
         ensure(not checks.snapshot_findings(root, starter, "CheriAsm"), "clean starter rejected")
         subprocess.run([sys.executable, "-I", "-B", "-c", _PROBE], cwd=root, check=True, timeout=30)
-        for missing in ("tools/cheriasm-pin.json", "tools/cheriasm/image.py"):
+        for missing in ("tools/cheriasm-pin.json", "tools/cheriasm/image.py", "tools/cheriasm/py.typed"):
             ensure(bool(checks.snapshot_findings(root, starter - {missing}, "CheriAsm")),
                    f"untracked {missing} accepted")
-        (root / "tools/cheriasm/image.py").write_bytes(b"# local edit\n")
-        ensure(bool(checks.snapshot_findings(root, starter, "CheriAsm")), "changed ELF writer accepted")
-        with raises(ValueError, msg="starter selected an unpinned ELF writer"):
-            release_closure._starter_paths(root)
+        for name in ("tools/cheriasm/image.py", "tools/cheriasm/py.typed"):
+            (root / name).write_bytes(b"# local edit\n")
+            ensure(bool(checks.snapshot_findings(root, starter, "CheriAsm")), f"changed {name} accepted")
+            with raises(ValueError, msg=f"starter selected unpinned {name}"):
+                release_closure._starter_paths(root)
+            shutil.copyfile(TOOLS.parent / name, root / name)
 
 
 def cases() -> list[Case]:

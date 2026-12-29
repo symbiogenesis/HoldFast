@@ -792,7 +792,7 @@ def _load_tracked_caches(root: Path, loaded: corpus.Corpus) -> tuple[dict[str, b
     return raw_cache, text_cache
 
 
-_SOURCE_PINS = {"GitFanout": gitfanout_pin.verify, "CheriAsm": cheriasm_pin.verify,
+_SOURCE_PINS = {"GitFanout": gitfanout_pin.verify, "CheriAsm": cheriasm_pin.verified_paths,
                 "MarkGuard": markguard_pin.verify}
 
 
@@ -802,11 +802,12 @@ def snapshot_findings(root: Path, indexed: frozenset[str], project: str) -> list
     package = project.lower()
     manifest = f"tools/{package}-pin.json"
     try:
-        _SOURCE_PINS[project](tools)
-        files = {f"tools/{package}/{p.name}" for p in (tools / package).iterdir() if p.suffix == ".py"}
+        paths = _SOURCE_PINS[project](tools)
+        if paths is None:
+            paths = (root / manifest, *(p for p in (tools / package).iterdir() if p.suffix == ".py"))
+        files = {path.relative_to(root).as_posix() for path in paths}
     except (OSError, ValueError) as error:
         return [str(error)]
-    files.add(manifest)
     tracked = {name for name in indexed if name.startswith(f"tools/{package}/") or name == manifest}
     return [f"{project} index membership differs from the snapshot for {name}" for name in sorted(files ^ tracked)]
 

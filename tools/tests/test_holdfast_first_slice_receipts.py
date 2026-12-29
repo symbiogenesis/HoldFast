@@ -434,6 +434,7 @@ def _source_inventory() -> None:
     expected = {slice_harness.EXAMPLE, "tools/generated/dialect-table.json",
                 "tools/cheriasm-pin.json", "tools/cheriasm/asm.py", "tools/cheriasm/dialect.py",
                 "tools/cheriasm/image.py", "tools/cheriasm/__init__.py", "tools/cheriasm/pin.py",
+                "tools/cheriasm/__main__.py", "tools/cheriasm/py.typed",
                 "tools/toolchain/elaborate.py", "tools/toolchain/solver_ledger.py",
                 "tools/toolchain/first_slice.py", "tools/toolchain/jsonutil.py",
                 "tools/rocq/graded_core.v", "tools/rocq/graded_core_source.v", "tools/rocq/packet_span_layout.v",

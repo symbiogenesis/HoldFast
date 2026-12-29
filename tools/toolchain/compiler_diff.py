@@ -63,7 +63,6 @@ class Refusal:
 
 _NUMERIC_LABEL_RE = re.compile(r"(\d+)\s*:")
 _RELOCATION_RE = re.compile(r"%[A-Za-z_]+\(")
-_ASM_ERROR_RE = re.compile(r"^(.*?):(\d+): (.*)$", re.DOTALL)
 
 
 def normalize(stream: str) -> str:
@@ -98,7 +97,7 @@ def _directive_refusal(head: str, rest: str, number: int) -> Refusal | None:
     try:
         asm.Assembler(f"{head} {rest}".strip(), "stream")
     except AsmError as exc:
-        message = str(exc).partition(": ")[2] or str(exc)
+        message = exc.detail
         if message.startswith("no directive"):
             return Refusal("directive", head, number)
         if message.startswith("no section"):
@@ -111,7 +110,11 @@ def refusals(stream: str) -> list[Refusal]:
     """Refuse unknown mnemonics or directives before layout. Assemble checks operands."""
     found: list[Refusal] = []
     for number, raw in enumerate(normalize(stream).splitlines(), 1):
-        labels, text = _split(raw)
+        try:
+            labels, text = _split(raw)
+        except ValueError as exc:
+            found.append(Refusal("operand", "?", number, str(exc)))
+            continue
         found += [Refusal("label", label, number) for label in labels if label[0].isdigit()]
         found += [Refusal("relocation", found_at.group()[:-1], number)
                   for found_at in _RELOCATION_RE.finditer(text)]
@@ -267,19 +270,15 @@ def assemble(stream: str, name: str, elf: Path, prologue: str = PROLOGUE, *,
 
 def _layout_refusal(exc: AsmError, stream: str, offset: int) -> Refusal:
     """Report a composite diagnostic at its stream-relative line, excluding offset prologue lines."""
-    message = str(exc)
-    matched = _ASM_ERROR_RE.match(message)
-    if matched is None:
-        return Refusal("operand", "?", 0, message)
-    number = int(matched.group(2)) - offset
-    message = matched.group(3)
+    if exc.line is None:
+        return Refusal("operand", "?", 0, exc.detail)
+    number = exc.line - offset
     lines = normalize(stream).splitlines()
     if 1 <= number <= len(lines):
         parsed = _head(lines[number - 1])
-        return Refusal("operand", parsed[0] if parsed else "?", number, message)
+        return Refusal("operand", parsed[0] if parsed else "?", number, exc.detail)
     # Report errors outside the stream against the harness's composite line number.
-    return Refusal("operand", "harness", 0, f"line {matched.group(2)} of the composite: "
-                                            f"{message}")
+    return Refusal("operand", "harness", 0, f"line {exc.line} of the composite: {exc.detail}")
 
 
 # =====================================================================================

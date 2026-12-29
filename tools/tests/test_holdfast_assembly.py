@@ -82,6 +82,18 @@ def _constant_bindings() -> None:
             ensure(target.read_bytes() == original, "failed constant resolution replaced a valid image")
 
 
+def _source_diagnostics() -> None:
+    for instruction, reason in (
+        ('.asciz "unfinished', "unterminated quoted literal"),
+        ("li a0, missing", "no symbol missing"),
+    ):
+        stream = f".text\nmain: ret\n{instruction}\n"
+        refusals, elf, symbols, size = compiler_diff.assemble_bytes(stream, "unit:1: example")
+        ensure(len(refusals) == 1 and refusals[0].kind == "operand" and refusals[0].line == 3
+               and reason in refusals[0].detail, f"wrong source diagnostic: {refusals}")
+        ensure(not elf and not symbols and size == 0, "refused assembly produced output")
+
+
 def _shared_syntax() -> None:
     stream = (
         ".text\nmain: li a0, 0x12345\nret\n"
@@ -99,6 +111,7 @@ def _shared_syntax() -> None:
 
 def cases() -> list[Case]:
     return [Case("unique-labels-across-composed-sections", _symbol_collisions),
+            Case("stream-relative syntax and layout refusals", _source_diagnostics),
             Case("compiler preflight, quoted data and instruction sites", _shared_syntax),
             Case("main-resolves-to-complete-executable-word", _main_target),
             Case("resolved-and-versioned-constant-definitions", _constant_bindings)]

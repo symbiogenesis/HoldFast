@@ -19,7 +19,8 @@ records upstream terms and the scope of HoldFast's use.
 
 Begin original source, configuration, and comment-bearing site assets with
 the SPDX license identifier in that format's comment syntax. Markdown, JSON,
-lock files, and binary assets use the path assignments in [REUSE.toml](REUSE.toml).
+lock files, `py.typed` markers and binary assets use the path assignments
+in [REUSE.toml](REUSE.toml).
 
 <!-- REUSE-IgnoreStart -->
 

@@ -18,7 +18,7 @@ from toolchain.jsonutil import exceeds_nesting, json_digest, unique_object
 _FORMAT = "holdfast-test-baseline-v1"
 _DIGEST = re.compile(r"[0-9a-f]{64}\Z")
 TOOL_PACKAGES = ("toolchain", "gitfanout", "cheriasm", "markguard")
-ASSEMBLY_DATA = ("tools/cheriasm-pin.json", "tools/generated/dialect-table.json")
+ASSEMBLY_DATA = ("tools/cheriasm-pin.json", "tools/cheriasm/py.typed", "tools/generated/dialect-table.json")
 LICENSING_DATA = ("tools/markguard-pin.json", "licensing.toml", "REUSE.toml", "COPYRIGHT.md")
 PYTHON_PACKAGES = (*TOOL_PACKAGES, "tests")
 SHARED_FILES = (
