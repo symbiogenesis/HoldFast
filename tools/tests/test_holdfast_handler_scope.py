@@ -1,0 +1,85 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Ordered child completion, fixed frames and independently replayed request schedules."""
+
+from collections import Counter
+from typing import cast
+
+from tests.harness import TOOLS, Case, ensure, raises
+from toolchain import handler_certificate, handler_request, handler_request_native, parser
+from toolchain.ast import HoldFastError
+
+_FIXTURE = TOOLS / "tests" / "fixtures" / "handler-request.hf"
+
+
+def _decisions() -> None:
+    runs = handler_request_native.trials()
+    ensure(len(set(runs)) == 128 and len(runs) == 4096, "incomplete control paths")
+    counts = Counter(row.status for row in runs)
+    ensure(counts == {0: 48, 1: 760, 2: 48, 3: 384, 4: 2856}, f"wrong exits {counts}")
+
+    def events(*bits: int) -> list[int]:
+        row = runs[sum(1 << bit for bit in bits)]
+        return [step[0] for step in row.steps if step[0] < 16]
+
+    ensure(events(0) == [3, 10, 13, 15], "cancelled helper began work")
+    ensure(events(1, 2, 7, 10) == [0, 1, 3, 10, 13, 14], "failed cleanup released or restarted")
+    ensure(events(3) == [0, 2, 4, 15], "exhaustion registered a child")
+    ensure(events(5) == [0, 2, 5, 7, 10, 13, 15], "cancellation lost the ready result")
+    ensure(events(4, 5, 6) == [0, 2, 5, 6, 8, 10, 13, 15], "cancellation hid the failure")
+    ensure(events(4, 5) == [0, 2, 5, 6, 9, 10, 13, 15], "pending child continued")
+    ensure(events(9, 11) == [0, 2, 5, 7, 11, 12], "late request lost the commit or released storage")
+    longest = runs[sum(1 << bit for bit in (1, 4, 7, 8))]
+    ensure(longest.ticks == max(row.ticks for row in runs) == 34, "wrong pending and cleanup costs")
+
+
+def _replay() -> None:
+    source = _FIXTURE.read_bytes()
+    with parser.cached_build(TOOLS.parent) as compiled:
+        report = handler_request.qualify(TOOLS.parent, compiled, source)
+        ensure(report["rocqchk_axioms"] == [] and report["max_ticks"] == 34, "missing checked bound")
+        ensure((report["rows"], report["committed_result"]) == (387, 42), "changed request image")
+        origins = cast("dict[str, list[int]]", report["origins"])
+        texts = {key: source[a:b] for key, (a, b) in origins.items()}
+        ensure(texts["helper"] == b"await Read(17)" and texts["join"] == b"await work"
+               and texts["commit"] == b"commit (first + second)", f"wrong source sites {texts}")
+        native = cast("dict[str, object]", report["native"])
+        ensure(native["cuts"] == 47560 and native["freestanding_c11_checked"] is True, "missing states")
+        ensure(set(cast("dict[str, object]", native["optimizations"])) == {"-O0", "-O2"}, "missing build")
+        ensure(native["paired_rotations"] == 4096 and native["visits"] == 22, "missing paired visits")
+        faults = cast("list[dict[str, object]]", native["fault_controls"])
+        ensure([f["exit_code"] for f in faults] == list(range(11, 19)), "wrong native refusal")
+        boundary = source.replace(b"17", b"0").replace(b"25", b"255")
+        ensure(handler_request.project(compiled, boundary)[:2] == (0, 255), "wrong byte inputs")
+        for before, after, reason in (
+            (b"17", b"256", "up to 255"),
+            (b"spawn Check", b"await Check", "'spawn'"),
+            (b"await work", b"await first", "'work'"),
+            (b"commit (", b"await (", "'commit'"),
+            (b"first + second", b"first + first", "'second'"),
+            (b"return ();", b"spawn Check(0); return ();", "expected 1 entries"),
+        ):
+            with raises(HoldFastError) as rejected:
+                handler_request.project(compiled, source.replace(before, after))
+            error = rejected.exception
+            ensure(error.kind == "type" and error.line > 1 and reason in error.message, f"{before}: {error}")
+
+
+def _altered_image() -> None:
+    code = handler_request.lower()
+    # Alter the displacement of a branch that the ordinary ready path skips.
+    pc = next(i for i, row in enumerate(code) if row[:2] == (0, 2))
+    code[pc] = (0, 2, code[pc][2] - 1)
+    with raises(RuntimeError) as rejected:
+        handler_certificate.audit(
+            TOOLS.parent, handler_request.UNITS, ("HandlerWitness.image",),
+            handler_request.witness(code, 17, 25, 34), "",
+        )
+    ensure("HandlerWitness.v failed" in str(rejected.exception), f"wrong image refusal {rejected.exception}")
+
+
+def cases() -> list[Case]:
+    return [
+        Case("all request decisions preserve simultaneous outcomes and cleanup duties", _decisions),
+        Case("ordered child collection, frame layouts and every native request cut", _replay, lane="toolchain"),
+        Case("Rocq rejects a changed pending-only displacement", _altered_image, lane="toolchain"),
+    ]

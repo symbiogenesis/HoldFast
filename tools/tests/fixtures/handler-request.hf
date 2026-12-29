@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: Apache-2.0
+module Request;
+
+async Nat Read(Nat input);
+async Nat Check(Nat input);
+
+public async Nat Submit()
+{
+    let first = await Read(17);
+    scope () {
+        let work = spawn Check(25);
+        let second = await work;
+        return commit (first + second);
+    }
+}
+on cancel
+{
+    return ();
+}

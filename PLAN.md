@@ -90,8 +90,12 @@ including spills, preserve caller rights. Two disjoint validators can
 resumes the linked validator after any finite number of permitted callbacks.
 The [sentry and guard](tools/rocq/packet_sentry.v#progress) reach the raw
 validator or a refusal within 74 modeled instructions, excluding callback
-and switcher work. The [metadata proof](tools/rocq/packet_sentry.v#before_metadata)
-requires the caller to initialize both descriptors.
+and switcher work. The [linked caller proof](tools/rocq/packet_startup.v#before_metadata)
+establishes both descriptor decodes and span initialization before the
+validator reads metadata. For the nine ordinary entries the
+[return proof](tools/rocq/packet_roundtrip.v#through_validator)
+uses this same resumed state and preserves the result and caller rights
+across further permitted interruptions.
 The [cleanup proof](tools/rocq/packet_scrub.v#scrub) clears the private
 save area before resumption. The [reader dispatcher](tools/rocq/packet_dispatch.v#refinement)
 rejects stale handles even when it reuses a register bank.
@@ -239,7 +243,10 @@ and [byte histories](docs/extensions/unified-source-contract.md#stage-0-authorit
 of both clients. The [erasure replay](docs/extensions/unified-source-contract.md#stage-0-projection)
 checks annotated exports against the retained executable terms. The
 [guarded evaluator](docs/extensions/unified-source-contract.md#stage-0-authority-and-byte-histories)
-enforces caller loans across nested calls. Establish source correspondence
+enforces caller loans across nested calls. The
+[optimization proof](docs/extensions/unified-source-contract.md#stage-0-specialization-and-inlining)
+connects the annotated exports to transformed calls at checked evaluation
+depths in both clients. Establish source correspondence
 and obtain the root capabilities, loan ownership and initial memory from
 the installed caller.
 Resident rebuilding also requires [verified self-hosting](#q25dk).
@@ -405,7 +412,8 @@ its shared owner, leaving the concrete Q35 obligations open.
 
 <a id="q25ap"></a>
 
-- [ ] **Q25ap · Establish contextual security preservation for the release closure** · 74 h, range 42–106 · X
+- [ ] **Q25ap · Establish contextual security preservation for the release closure** · 42 h, range 24–60 · X
+  - Connect the [startup proof](docs/assurance/completion-log.md#q25oy-derive-packet-descriptors-at-the-first-validator-instruction) and [interrupted return](docs/assurance/completion-log.md#q25oz-compose-interrupted-packet-startup-and-validator-return) to the installed caller. Supply the actual switcher policy and exclude every route around the sentry.
   - Bind the [argument checks](docs/assurance/completion-log.md#q25od-refuse-scalar-and-sealed-packet-arguments-before-inspecting-hidden-fields), [sentry setup](docs/assurance/completion-log.md#q25oe-prove-packet-sentry-progress-through-the-first-outgoing-instruction-address) and [interrupted entry](docs/assurance/completion-log.md#q25of-preserve-packet-entry-decisions-through-repeated-callbacks) to the installed sentry. Establish both descriptor decodes and exclude bypasses of the first sentry word.
   - Bind the [register save, cleanup and resume proof](docs/assurance/completion-log.md#q25ns-erase-saved-packet-capabilities-before-resuming-each-interrupted-validator) and [consumer privacy proof](docs/assurance/completion-log.md#q25nk-prove-packet-consumer-privacy-for-arbitrary-instruction-prefixes) to the installed switcher. Establish the complete [authority inventory](docs/assurance/completion-log.md#q25nf-derive-packet-callback-isolation-and-register-restoration-from-reachable-authority), trap policy, tag selection and timing observations.
   - Derive the [caller inputs](docs/assurance/completion-log.md#q25mw-derive-packet-arguments-and-initialization-from-linked-caller-words) and [exact accesses](docs/assurance/completion-log.md#q25mz-check-packet-access-coverage-and-preservation-at-every-prefix) from admitted machine steps for arbitrary installed callers. Prove that the switcher isolates the complete [context authority](docs/assurance/completion-log.md#q25mx-prove-context-separation-through-callbacks-and-restoration), including dormant aliases. Relate [re-entry](docs/assurance/completion-log.md#q25my-prove-joint-publication-for-two-interleaved-packet-calls) to the installed policy. Account for timing and register and stack observations.
@@ -810,7 +818,8 @@ observation model and executable at its declared endpoint.
 
 <a id="q25bf"></a>
 
-- [ ] **Q25bf · Qualify capture, resumption, suspension and cancellation laws** · 64 h, range 37–91 · X
+- [ ] **Q25bf · Qualify capture, resumption, suspension and cancellation laws** · 24 h, range 15–33 · X
+  - Use the [ordered scope proof](docs/assurance/completion-log.md#q25pd-prove-ordered-child-collection-and-release-across-scope-failures) and [helper and child protocol](docs/assurance/completion-log.md#q25pe-check-direct-helper-and-child-exits-through-cancellation-and-commit) to check the service's own progress and terminal resources. Supply bounds for every pending visit.
   - Bind [checkpoint distances](docs/assurance/completion-log.md#q25op-certify-cancellation-checkpoint-distances-and-terminal-bounds) and [ordered continuation lifetimes](docs/assurance/completion-log.md#q25ou-enforce-continuation-lifetimes-in-interleaved-handler-traces) to the selected service graph, helper costs, scheduling bounds and terminal resources.
   - **Owner:** `handler-laws`. **Start:** Concrete scoped resources and a named control/service client. **Check:** Discharge HA-capture-substitution, HA-resume-dispose, HA-suspend-scope and HA-cancel-progress under the [control contract](docs/extensions/handlers-async.md), including fresh clone frames, typed incarnation exhaustion, terminal resources, cancellation at an immediately ready helper's entry and finite masked distance. This aggregates four existing review rows.
   - Automate concrete frame/continuation separation-logic joins using `Diaframe` and [Q25fp](docs/assurance/completion-log.md#q25fp-stand-up-agentic-rocq-proof-engineering-harness).
@@ -820,15 +829,16 @@ observation model and executable at its declared endpoint.
 
 <a id="q25bg"></a>
 
-- [ ] **Q25bg · Qualify the combined handler embedding** · 40 h, range 22–58 · X
+- [ ] **Q25bg · Qualify the combined handler embedding** · 22 h, range 12–32 · X
+  - Connect [child retirement and exhaustion](docs/assurance/completion-log.md#q25pn-check-completion-identities-and-prevent-reuse-of-retired-child-tickets) to the protected slot and completion inventories, including across teardown.
   - **Owner:** `handler-embedding`. **Start:** handler-laws and its selected frontend/lowering. **Check:** Discharge HA-combined-embedding over the actual carrier and returned resources; reject adapter-only capture checks and unsupported-feature substitutes. Preserve the existing reviewed range.
   - `tools/rocq/extension_clients.v` (`ExtensionClients`, 4 handler-embedding zero-axiom theorems under `rocqchk`) and `tools/toolchain/extension_clients.py` (`holdfast-parser check-extension-clients`, [Extension client controls](tools/tests/test_holdfast_extension_clients.py)) check `HA-combined-embedding` over the carrier and returned resources and refuse adapter-only capture and unsupported-substitute controls locally; CHERI target lowering ([Q25bu](#q25bu)) remains open. [Partial evidence](docs/assurance/completion-log.md#q25bg-qualify-the-combined-handler-embedding).
   - The local checker binds the claimed capture, resumption or disposal, and reply resources to the checked service trace. Rocq replay audits the fixture continuation laws. A bounded production service and its lowering remain pending. [Trace evidence](docs/assurance/completion-log.md#q25bg-qualify-the-combined-handler-embedding)
 
 <a id="q25bh"></a>
 
-- [ ] **Q25bh · Qualify the five cell and interference law packages** · 22 h, range 13–31 · X
-  - Bind the [joint packet and counter proof](docs/assurance/completion-log.md#q25oj-compose-a-published-packet-with-counter-credit-and-completion) to protected pending records and the actual collection protocol.
+- [ ] **Q25bh · Qualify the five cell and interference law packages** · 12 h, range 7–17 · X
+  - Apply the [collection protocol](docs/assurance/completion-log.md#q25pc-collect-a-charged-packet-through-its-private-receipt-and-last-reader) to the protected pending ledger. Establish ownership of the actual receipt and final reader.
   - Bind the [packet and device protocol](docs/assurance/completion-log.md#q25nx-compose-packet-publication-and-arena-grants-through-confirmed-completion) to machine ordering, capability separation and authentic device confirmation. Discharge the five packages on the shared resource interpretation.
   - **Owner:** `mutation-laws`. **Start:** Concrete resources, supplied atomic/publication laws, interference/observation contract and a named mutation client. **Check:** Discharge MUT-CELL, MUT-BORROW, MUT-SNAPSHOT, MUT-SHARE and MUT-EXIT under the [mutation contract](docs/extensions/interior-mutability.md), using the supplied atomic commit laws for snapshot validity, scoped invariant opening and safe backing reuse. Aggregate the five existing review rows once; machine atomicity/publication construction has a separate extension-machine-laws allocation.
   - Automate invariant-opening and atomic-commit bi-abduction with `Diaframe` and [Q25fp](docs/assurance/completion-log.md#q25fp-stand-up-agentic-rocq-proof-engineering-harness).
@@ -847,13 +857,15 @@ observation model and executable at its declared endpoint.
 
 <a id="q25bk"></a>
 
-- [ ] **Q25bk · Check and lower the selected handler and async constructs** · 36 h, range 21–51 · X
+- [ ] **Q25bk · Check and lower the selected handler and async constructs** · 18 h, range 11–25 · X
+  - Extend the [branching reaction proof](docs/assurance/completion-log.md#q25pf-simulate-branching-request-tables-from-every-instruction-boundary) to the selected runtime graph and its actual poll and cleanup sites.
   - Extend the [snapshot bytecode simulation](docs/assurance/completion-log.md#q25or-simulate-lowered-snapshot-choices-at-every-instruction-boundary) and [C replay](docs/assurance/completion-log.md#q25ot-replay-compiled-snapshot-handlers-from-every-saved-machine-state) to the selected service, including pending and failure exits. Relate the compiled frame storage to the simulated slots.
   - **Owner:** `handler-lowering`. **Start:** handler-laws, core-frontend and a supplied runtime graph interpretation. **Check:** Complete the existing reviewed handler/async frontend row and selected HA-lowering-erasure join with checked capture boundaries, frame/state/reaction graphs and indexed exits. Retained/native backend producers supply their target theorem once.
 
 <a id="q25bm"></a>
 
-- [ ] **Q25bm · Prove correspondence for the selected extension combination** · 36 h, range 19–53 · X
+- [ ] **Q25bm · Prove correspondence for the selected extension combination** · 26 h, range 13–39 · X
+  - Connect the [parsed async request](docs/assurance/completion-log.md#q25ph-bind-direct-await-scoped-spawn-and-commit-to-a-parsed-request) to the checked frontend and the actual helper and child contracts.
   - Extend the [closed handler client](docs/assurance/completion-log.md#q25os-bind-parsed-snapshot-handlers-and-grades-to-the-choice-machine) beyond its checked source shape and prove parser correspondence for the combined extension terms.
   - **Owner:** `extension-correspondence`. **Start:** Selected graded/handler/cell frontend rows and their interpretation laws. **Check:** Complete the reviewed extension SourcePackage row across source binding, insertion, erasure and combined terms; no generated term is accepted solely because it kernel-checks.
 
@@ -880,20 +892,23 @@ observation model and executable at its declared endpoint.
 
 <a id="q25bt"></a>
 
-- [ ] **Q25bt · Establish concrete resource laws required by selected extensions** · 126 h, range 68–184 · X
+- [ ] **Q25bt · Establish concrete resource laws required by selected extensions** · 76 h, range 42–110 · X
+  - Derive the [physical grant inventory](docs/assurance/completion-log.md#q25pa-exclude-overlapping-physical-grants-from-the-counter-and-private-completion-slot) from protected capabilities. Relate the [pending record](docs/assurance/completion-log.md#q25pb-preserve-represented-completion-records-throughout-pending-packet-histories) and [compiled charge](docs/assurance/completion-log.md#q25pj-execute-the-compiled-rv64-charge-and-private-receipt-stores) to the admitted machine, its ordering rules and authentic device observations.
   - Establish the [atomic step](docs/assurance/completion-log.md#q25og-check-represented-counter-updates-against-a-compiled-rv64-atomic-add), [counter order and ledger](docs/assurance/completion-log.md#q25oh-relate-finite-counter-histories-to-returned-values-and-joined-reset) and [publication order](docs/assurance/completion-log.md#q25oi-prove-packet-visibility-and-reuse-under-ordered-store-buffering) on the admitted machine, including purecap authority, overlapping aliases and device completion.
   - **Owner:** `extension-machine-laws`. **Start:** Shared machine/resource interfaces and frozen selected grade/control/mutation clients. **Check:** Supply additional GF-resource, MUT-ATOMIC and MUT-PUBLISH machine-connected laws, including atomic counter linearization, publication ordering, frame/address stability, capability invariants and service backing reuse. These are beyond the synchronous concrete-resources baseline and outside the 27 parameterized review ranges.
   - Discharge machine-connected atomic/publication VCs using `Katamaran`, `Diaframe`, and [Q25fp](docs/assurance/completion-log.md#q25fp-stand-up-agentic-rocq-proof-engineering-harness).
 
 <a id="q25bu"></a>
 
-- [ ] **Q25bu · Prove target transport for the selected language extensions** · 200 h, range 110–290 · X
+- [ ] **Q25bu · Prove target transport for the selected language extensions** · 154 h, range 84–224 · X
+  - Connect the [request frame layout](docs/assurance/completion-log.md#q25pg-preserve-request-frame-contents-through-pending-visits-and-held-exits) and [C11 execution](docs/assurance/completion-log.md#q25pl-replay-the-compiled-request-at-every-saved-state-against-independent-outcomes) to the target. Prove that the [masked charge and receipt stores](docs/assurance/completion-log.md#q25pk-check-cancellation-and-the-private-marker-at-every-charge-instruction-boundary) use the admitted calling convention and commit protocol.
   - **Owner:** `extension-target-transport`. **Start:** Selected extension interpretations/frontend and extension-machine-laws. **Check:** Close GF-target, HA-lowering-erasure and added source/IR representation-to-target simulation for the chosen graded/handler/cell/service constructs. Reuse shared retained-compiler and native interfaces; this is incremental extension transport, separate from source graph reconstruction and original synchronous compilation.
   - Use verified translation validation, single-copy omnisemantics, and [Q25fp](docs/assurance/completion-log.md#q25fp-stand-up-agentic-rocq-proof-engineering-harness).
 
 <a id="q25bv"></a>
 
-- [ ] **Q25bv · Qualify extension security, cost and admission joins** · 136 h, range 76–196 · X
+- [ ] **Q25bv · Qualify extension security, cost and admission joins** · 90 h, range 50–130 · X
+  - Bind the [decision costs](docs/assurance/completion-log.md#q25pm-cover-adaptive-delivery-and-elapsed-charges-for-bounded-request-paths) and [per-slot rotation bound](docs/assurance/completion-log.md#q25po-isolate-interleaved-request-slots-and-prove-a-tight-rotation-bound) to the installed service's timing and separation guarantees. Account for actual gaps between activations.
   - **Owner:** `extension-security-admission`. **Start:** extension-target-transport and shared contextual-security/admission laws. **Check:** Close MUT-OBSERVE and selected extension leakage, cost/schedule, attribute/TAL and exact-artifact admission joins over real clients. Prove added premises and counterexamples without rebuilding the shared base theorems or inventing new attribute authority.
   - Combine single-copy omnisemantics, `Cerisier` capability logical relations, Octal TAL rules, and [Q25fp](docs/assurance/completion-log.md#q25fp-stand-up-agentic-rocq-proof-engineering-harness).
 
@@ -1141,14 +1156,16 @@ dependencies. Keep independent expected outcomes and [fault cases](docs/extensio
 
 <a id="q25df"></a>
 
-- [ ] **Q25df · Prove native representation and erasure preservation** · 306 h, range 168–444 · X
+- [ ] **Q25df · Prove native representation and erasure preservation** · 280 h, range 154–406 · X
+  - Supply source and target correspondence for the [checked optimization and erasure pipeline](docs/assurance/completion-log.md#q25pi-compose-stage-0-erasure-dispatch-and-guarded-invocation-at-checked-depths) across all 25 exported functions.
   - Carry the [guarded execution](docs/assurance/completion-log.md#q25ok-enforce-caller-loans-before-stage-0-accesses-through-nested-calls), [entry checks](docs/assurance/completion-log.md#q25ol-construct-stage-0-entries-and-preserve-loaned-bytes-through-publication) and [erasure checks](docs/assurance/completion-log.md#q25oo-check-annotated-stage-0-erasure-against-complete-client-exports) to source lowering and the target. Establish the authenticity of the root capabilities, address origin, initialization and complete loan inventory.
   - **Owner:** `native-representation`. **Start:** native-ir, native-implementation and concrete target resource laws. **Check:** Prove each selected source/IR representation and erasure pass, including ownership, dependent/static information and authority; compose checked pass theorems over actual emitted terms.
   - Use POPL 2027 reflective verified e-graphs inside Rocq, first-class semantic IR dialects, and [Q25fp](docs/assurance/completion-log.md#q25fp-stand-up-agentic-rocq-proof-engineering-harness).
 
 <a id="q25dg"></a>
 
-- [ ] **Q25dg · Qualify the selected native optimization families** · 284 h, range 160–408 · X
+- [ ] **Q25dg · Qualify the selected native optimization families** · 196 h, range 111–281 · X
+  - Extend [short loop expansion](docs/assurance/completion-log.md#q25ov-expand-short-stage-0-loops-with-checked-frame-and-access-bounds), [scalar specialization](docs/assurance/completion-log.md#q25ow-propagate-scalar-facts-and-remove-proved-stage-0-bounds-checks) and [static inlining](docs/assurance/completion-log.md#q25ox-inline-checked-scalar-stage-0-calls-through-static-dispatch) to the selected workload families. Measure the held-out cases and missed transformations at the target.
   - Extend the [control-flow proof](docs/assurance/completion-log.md#q25om-preserve-guarded-traces-and-bound-frames-through-stage-0-control-rewrites) to the remaining pass families. Measure resource and target effects separately.
   - **Owner:** `native-optimization`. **Start:** native-ir, native-representation and frozen held-out workloads, retained-route baselines, thresholds and hard envelopes. **Check:** Meet the [optimization evidence contract](docs/extensions/unified-source-contract.md#optimization-stages-and-evidence) for selected specialization, inlining, redundant-check elimination and scoped loop/layout/vector families where the target supports them; freeze the chosen list before dispatch. Qualify independent behavior, relational/resource preservation and measured applied/missed cases. No LLVM parity or blanket performance saving is assumed.
   - Replace per-pass simulation proofs with a clean-room Apache-2.0 BTL block symbolic-execution validator, OOPSLA 2026 spatial/temporal TV decomposition, and reflective verified e-graphs.
@@ -1342,7 +1359,7 @@ platform, general implementation or wider rollout separately.
 
 ### Elapsed time and staffing
 
-The 68 open leaves total **9,807 engineering hours**. This example schedules
+The 68 open leaves total **9,423 engineering hours**. This example schedules
 every leaf once, assuming all conditional work is selected. It gives three
 teams equal capacity of one
 engineering hour per working hour. It assumes independent review is available,
@@ -1351,15 +1368,15 @@ savings from automation.
 
 | Allocation | Included work | Midpoint hours |
 | --- | --- | ---: |
-| Work counted in series | Foundation, supported release, public library, ergonomics and the full estimates for Q25be, Q25fa, Q25dt and Q25dv | 1,932 |
-| Compiler team | Q25dd through Q25dk, native debugging and SMT packaging (Q25cq, Q25ff), and trials Q25hy, Q25id and Q25if | 2,681 |
+| Work counted in series | Foundation, supported release, public library, ergonomics and the full estimates for Q25be, Q25fa, Q25dt and Q25dv | 1,900 |
+| Compiler team | Q25dd through Q25dk, native debugging and SMT packaging (Q25cq, Q25ff), and trials Q25hy, Q25id and Q25if | 2,567 |
 | Migration team | Proofs and software (Q25db, Q25dc), machine and hardware (Q25dl, Q25dm), information flow and tag verification (Q25eq, Q25ek), and trials Q25hz, Q25ic and Q25ie | 2,874 |
-| Applications and extensions team | Remaining [language extensions](#language-extensions), metaprogramming (Q25cz), and trials Q25ia, Q25ib and Q25ig | 1,920 |
+| Applications and extensions team | Remaining [language extensions](#language-extensions), metaprogramming (Q25cz), and trials Q25ia, Q25ib and Q25ig | 1,682 |
 | Final shared step | Model adoption and retirement (Q25dn) | 400 |
 
 Running the three teams concurrently gives
-`1,932 + max(2,681, 2,874, 1,920) + 400 = 5,206` elapsed working hours,
-**47% shorter than fully serial execution**. The serial allowance counts
+`1,900 + max(2,567, 2,874, 1,682) + 400 = 5,174` elapsed working hours,
+**45% shorter than fully serial execution**. The serial allowance counts
 shared work wherever it occurs. It adds no release prerequisites. For example,
 the wider Q25be proofs still follow their clients.
 
