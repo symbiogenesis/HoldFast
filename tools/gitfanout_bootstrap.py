@@ -45,7 +45,7 @@ def prepare(root: Path, repo: Path | None = None, *, offline: bool = False,
 
     primary = root.parent.parent if root.parent.name == ".worktrees" else root
     candidates = [root]
-    if primary != root and repo is None and not os.environ.get("GITFANOUT_REPO"):
+    if primary != root and repo is None and not os.environ.get("GITFANOUT_REPO", ""):
         candidates.append(primary)
     for checkout in candidates:
         if (checkout / cache).exists():
