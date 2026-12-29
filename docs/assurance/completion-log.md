@@ -1743,6 +1743,14 @@ and exact-image admission remain open (`production_admission: false`).
 
 #### Q25ar · Integrate and recheck prerequisite producer receipts
 
+FreeHold's [`c010e0b` comparison](https://github.com/symbiogenesis/FreeHold/blob/1010f9ba64be3507c91483b39e83319b6f0a8729/docs/implementation/retained-evidence/holdfast-q25ba-c010e0b-20261228/comparison.json)
+bound 1,323 paths and 39 producers. The 14 packet images, 34 call
+observations and three assumption logs matched `36bfa91`. The ten
+protected histories covered 7,411 retired instructions and 468 theorem
+references with no axioms. The [fixed package](https://github.com/symbiogenesis/FreeHold/blob/1010f9ba64be3507c91483b39e83319b6f0a8729/docs/implementation/retained-evidence/holdfast-packet-package-c010e0b-20261228/verification.json)
+matched the 3,248 executable bytes at all three checked addresses.
+Installed caller wiring remains open.
+
 FreeHold's [`36bfa91` replay](https://github.com/symbiogenesis/FreeHold/blob/470e0ae672cce63d1b3ab638255f1fca1ea823a7/docs/implementation/retained-evidence/holdfast-q25ba-36bfa91-20261227/manifest.json)
 bound 1,241 paths and 39 producers. All 14 packet images and 34 call
 observations matched `aa48543`. The independent reader checked ten protected
@@ -1924,6 +1932,13 @@ destination on every exit and authority over the returned view.
 <a id="q25bb-run-the-independent-package-and-developer-value-trial"></a>
 
 #### Q25bb · Run the independent package and developer-value trial
+
+FreeHold's [`c010e0b` comparison](https://github.com/symbiogenesis/FreeHold/blob/1010f9ba64be3507c91483b39e83319b6f0a8729/docs/implementation/retained-evidence/holdfast-q25bb-pin-c010e0b-20261228/comparison.json)
+reproduced all nine preparation outputs. The 16 development images and
+normalized traces and the five native exit comparisons matched `36bfa91`.
+The package replay checked 111 claims without kernel assumptions.
+The [independent trial](../../PLAN.md#independent-copy-service-trial)
+still needs the installed service.
 
 FreeHold's [`36bfa91` replay](https://github.com/symbiogenesis/FreeHold/blob/470e0ae672cce63d1b3ab638255f1fca1ea823a7/docs/implementation/retained-evidence/holdfast-q25bb-pin-36bfa91-20261227/manifest.json)
 reproduced all nine preparation outputs from the
@@ -6627,6 +6642,13 @@ replace the current result. The repaired source replays in Rocq.
 <a id="q25dd-define-and-admit-the-native-compiler-interpretations"></a>
 
 ## Q25dd · Define and admit the native compiler interpretations
+
+At `c010e0b`, FreeHold bound both [schema 2 exports](https://github.com/symbiogenesis/FreeHold/blob/1010f9ba64be3507c91483b39e83319b6f0a8729/docs/implementation/retained-evidence/holdfast-native-ir-c010e0b-20261228/input-bindings.json)
+and the slot projection to the packet replay. The [bounded execution](https://github.com/symbiogenesis/FreeHold/blob/1010f9ba64be3507c91483b39e83319b6f0a8729/docs/implementation/retained-evidence/holdfast-native-execution-c010e0b-20261228/manifest.json)
+uses those same clients. For subsequent reviews the
+[packet and service commands](../../tools/README.md#stage-0-client-exports)
+can retain the exact Rocq frame inputs, including the proof sites
+removed during erasure.
 
 At `1c6dced`, FreeHold's [schema 2 review](https://github.com/symbiogenesis/FreeHold/blob/bee6b457e0cf9126948124eab4bbc9575acecae6/docs/implementation/retained-evidence/holdfast-native-ir-1c6dced-20261215/manifest.json)
 and [bounded execution](https://github.com/symbiogenesis/FreeHold/blob/bee6b457e0cf9126948124eab4bbc9575acecae6/docs/implementation/retained-evidence/holdfast-native-execution-1c6dced-20261215/manifest.json)
