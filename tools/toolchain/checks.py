@@ -16,9 +16,9 @@ from pathlib import Path, PurePosixPath
 
 import gitfanout_bootstrap
 import toolchain as holdfast
-from cheriasm import pin as cheriasm_pin
 from toolchain import (
     authoring,
+    cheriasm_pin,
     corpus,
     estimates,
     hashing,
@@ -806,9 +806,6 @@ def markguard_findings(root: Path, indexed: frozenset[str]) -> list[str]:
     return []
 
 
-_SOURCE_PINS = {"CheriAsm": cheriasm_pin.verify}
-
-
 def gitfanout_findings(root: Path, indexed: frozenset[str]) -> list[str]:
     """Only the verified dependency pin and its loader belong in the index."""
     required = {"tools/gitfanout-pin.json", "tools/gitfanout_bootstrap.py"}
@@ -824,19 +821,18 @@ def gitfanout_findings(root: Path, indexed: frozenset[str]) -> list[str]:
     return []
 
 
-def snapshot_findings(root: Path, indexed: frozenset[str], project: str) -> list[str]:
-    """Check both the offline source digests and the files a clone receives."""
-    tools = root / "tools"
-    package = project.lower()
-    manifest = f"tools/{package}-pin.json"
+def cheriasm_findings(root: Path, indexed: frozenset[str]) -> list[str]:
+    """Verify the offline assembler package and require only its pin in the index."""
+    manifest = "tools/cheriasm-pin.json"
+    if manifest not in indexed:
+        return [f"{manifest} must be tracked"]
+    if any(path.startswith("tools/cheriasm/") for path in indexed):
+        return ["keep CheriAsm sources out of the index"]
     try:
-        _SOURCE_PINS[project](tools)
-        files = {f"tools/{package}/{p.name}" for p in (tools / package).iterdir() if p.suffix == ".py"}
+        cheriasm_pin.verify(root / "tools")
     except (OSError, ValueError) as error:
         return [str(error)]
-    files.add(manifest)
-    tracked = {name for name in indexed if name.startswith(f"tools/{package}/") or name == manifest}
-    return [f"{project} index membership differs from the snapshot for {name}" for name in sorted(files ^ tracked)]
+    return []
 
 
 def run(root: Path, *, loaded: corpus.Corpus | RuntimeError | None = None, native_examples: bool = True,
@@ -916,13 +912,10 @@ def run(root: Path, *, loaded: corpus.Corpus | RuntimeError | None = None, nativ
             "gitfanout", "GitFanout pin finding(s):", gitfanout_findings(root, loaded.indexed),
             "GitFanout matches its tracked revision and file digests",
         )
-        for project in _SOURCE_PINS:
-            reporter.report(
-                project.lower(),
-                f"{project} snapshot finding(s):",
-                snapshot_findings(root, loaded.indexed, project),
-                f"the tracked {project} package matches its reviewed source pin",
-            )
+        reporter.report(
+            "cheriasm", "CheriAsm pin finding(s):", cheriasm_findings(root, loaded.indexed),
+            "the CheriAsm package matches its tracked source pin",
+        )
         reporter.report(
             "licensing",
             "license policy finding(s):",

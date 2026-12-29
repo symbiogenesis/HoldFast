@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Use the [HoldFast table](../generated/dialect-table.json) with [CheriAsm](../cheriasm/dialect.py)."""
+"""Use the [HoldFast table](../generated/dialect-table.json) with [CheriAsm](../README.md#shared-cheri-assembler)."""
 
 from pathlib import Path
 from typing import Final
@@ -20,8 +20,5 @@ encode = ISA.encode
 
 def assembly_inputs(root: Path) -> tuple[str, ...]:
     """Bind the verified source snapshot and encoding table in packet receipts and starter bundles."""
-    tools = root / "tools"
-    pin.verify(tools)
-    modules = sorted(path.relative_to(root).as_posix() for path in (tools / "cheriasm").iterdir()
-                     if path.suffix == ".py")
-    return (TABLE_PATH, "tools/cheriasm-pin.json", *modules)
+    paths = pin.verified_paths(root / "tools")
+    return (TABLE_PATH, *(path.relative_to(root).as_posix() for path in paths))

@@ -10,6 +10,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
+from cheriasm import pin
 from toolchain import corpus, hashing, markguard_pin, trace_runtime
 from toolchain.atomic import publish_report
 from toolchain.hashing import file_sha256_many, read_bounded
@@ -44,6 +45,7 @@ class Inputs:
     root: Path
     index: corpus.Index
     runtime_files: str
+    assembler_files: frozenset[str]
 
 
 @dataclass(frozen=True)
@@ -87,18 +89,23 @@ def _scan_py_files(directory: Path) -> list[str]:
 
 
 def observe(root: Path) -> Inputs | None:
-    """Reject extra import paths and untracked Python modules for both reuse policies."""
+    """Accept only tracked or pin-verified Python modules for both reuse policies."""
     if os.environ.get("PYTHONPATH", ""):
         return None
     try:
         root = root.resolve()
         index = corpus.read_index(root)
         prefix_len = len(f"{root}{os.sep}")
+        assembler_files: frozenset[str] = frozenset()
         for package in PYTHON_PACKAGES:
+            if package == "cheriasm" and "tools/cheriasm-pin.json" in index.indexed:
+                assembler_files = frozenset(path.relative_to(root).as_posix()
+                                            for path in pin.verified_paths(root / "tools"))
+                continue
             for path in _scan_py_files(root / "tools" / package):
                 if path[prefix_len:].replace(os.sep, "/") not in index.indexed:
                     return None
-        return Inputs(root, index, _runtime_files())
+        return Inputs(root, index, _runtime_files(), assembler_files)
     except (OSError, RuntimeError, ValueError):
         return None
 

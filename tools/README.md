@@ -17,7 +17,7 @@ dispatches guest commands to WSL, so pass paths the guest can read.
 | `python tools/run.py fanout` | host / guest | Integrate worker lanes onto local `main`, repair, run `validate --candidate`, and safely retire lanes ([fan-out contract](fanout.md#fan-out-usage)) |
 | `python tools/run.py gate` | host / guest | Run `check`, `markdown`, and `typecheck` in one verdict |
 | `python tools/run.py gate --portable` | host / guest | Run the static gate with the checks that can run without the native HoldFast parser |
-| `python tools/run.py check` | host / guest | Check the [GitFanout pin](fanout.md#shared-gitfanout-manager), [CheriAsm snapshot](#shared-cheri-assembler), [MarkGuard pin](#shared-licensing-checks), [licensing](../COPYRIGHT.md#file-markings), encoding and whitespace, source-comment links, pure source and Markdown examples, JavaScript and editor assets, and plan-summary arithmetic |
+| `python tools/run.py check` | host / guest | Check the [GitFanout pin](fanout.md#shared-gitfanout-manager), [CheriAsm pin](#shared-cheri-assembler), [MarkGuard pin](#shared-licensing-checks), [licensing](../COPYRIGHT.md#file-markings), encoding and whitespace, source-comment links, pure source and Markdown examples, JavaScript and editor assets, and plan-summary arithmetic |
 | `python tools/run.py licensing` | host / guest | Inspect SPDX markings and assignments or run the [independent REUSE audit](#shared-licensing-checks) |
 | `python tools/run.py check --fix` | host / guest | Refresh only the generated estimate table in [PLAN.md](../PLAN.md#current-summary), then run all `check` rules |
 | `python tools/run.py markdown` | host / guest | Validate `tools/rumdl.toml` and run closed-world `rumdl` Markdown linting across the corpus |
@@ -498,7 +498,7 @@ python tools/run.py test --only holdfast_checks
 
 ### Shared CHERI assembler
 
-The [assembler adapter](toolchain/asm.py) binds [CheriAsm](cheriasm/) to
+The [assembler adapter](toolchain/asm.py) binds [CheriAsm](https://github.com/symbiogenesis/CheriAsm) to
 HoldFast's [encoding table](generated/dialect-table.json). The
 [compiler harness](toolchain/compiler_diff.py) exports every symbol in its
 development images. The [protected caller](toolchain/packet_entry_audit.py)
@@ -507,18 +507,29 @@ table to check the guard and raw entry bindings. The
 [exact-image requirements](../docs/assurance/compiler-route-contract.md#evidence-for-each-deployed-claim)
 still apply to each deployed executable.
 
-The portable gate checks the [source pin](cheriasm-pin.json), file digests
-and Git index membership offline. First-slice receipts and the
-[starter bundle](#offline-release-closure) include the pin, package and
-encoding table. Make shared changes [upstream](https://github.com/symbiogenesis/CheriAsm).
-Review the selected commit, [license and notices](../THIRD-PARTY.md#cheriasm)
-under the [incorporation rules](../AGENTS.md#before-incorporating-an-upstream).
-From a HoldFast worktree, refresh the package and pin together using a local
-checkout of CheriAsm and the full commit ID.
+HoldFast tracks the [source pin](cheriasm-pin.json). Before importing the
+assembler, the [runner](run.py) uses the [bootstrap](toolchain/cheriasm_pin.py)
+to read that commit from a sibling CheriAsm Git clone or fetch it from GitHub.
+Set `CHERIASM_REPO` to select another local Git clone. Set `CHERIASM_OFFLINE=1`
+to disable the GitHub fallback. The runner verifies file membership and SHA-256
+digests in the ignored `tools/cheriasm/` directory on every use. A warm cache
+needs no network or sibling clone.
+
+The portable gate rejects tracked assembler sources. First-slice receipts,
+the [offline starter](#offline-release-closure) and the test cache use
+CheriAsm's `verified_paths()` to include the pin and all package files,
+including `py.typed`, alongside HoldFast's encoding table.
+
+Review the selected commit and its
+[license and notices](../THIRD-PARTY.md#cheriasm) under the
+[incorporation rules](../AGENTS.md#before-incorporating-an-upstream).
+Update the pin from a local CheriAsm clone in a fresh HoldFast worktree.
+If the package has already been prepared, move the old ignored directory
+aside before using a pin with different file digests.
 
 ```console
-python <CheriAsm>/sync.py tools --revision <full-commit>
-python <CheriAsm>/sync.py tools --revision <full-commit> --check
+python <CheriAsm>/scripts/sync.py tools --revision <full-commit> --pin-only
+python <CheriAsm>/scripts/sync.py tools --revision <full-commit> --pin-only --check
 python tools/run.py test --only test_cheriasm
 python tools/run.py test --only test_holdfast_assembly
 python tools/run.py test --only test_holdfast_packet_entry_audit

@@ -84,7 +84,7 @@ invalid:
     j invalid
 done:
 """
-    sections, _, _ = asm.Assembler(source).assemble()
+    sections, _, _ = asm.Assembler(source).assemble(record_sites=False)
     return tuple(int(word) for word, in struct.iter_unpack("<I", sections[0].data))
 
 
@@ -101,7 +101,7 @@ _start:
     cincoffset c14, c14, x9
 done:
 """
-    sections, _, _ = asm.Assembler(source).assemble()
+    sections, _, _ = asm.Assembler(source).assemble(record_sites=False)
     return tuple(int(word) for word, in struct.iter_unpack("<I", sections[0].data))
 
 

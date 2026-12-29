@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Bind the [shared assembler](../cheriasm/asm.py) to HoldFast's [dialect](dialect.py)."""
+"""Bind the [shared assembler](../README.md#shared-cheri-assembler) to HoldFast's [dialect](dialect.py)."""
 
 from cheriasm.asm import (
     DATA_BASE,

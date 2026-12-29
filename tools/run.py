@@ -25,7 +25,7 @@ if __name__ == "__main__":
     except (OSError, ValueError) as error:
         raise SystemExit(str(error)) from error
 
-from toolchain import corpus, toolenv
+from toolchain import cheriasm_pin, corpus, toolenv
 from toolchain.commands import BY_NAME, COMMANDS, Command
 
 type CommandHandler = Callable[[list[str]], int]
@@ -96,6 +96,12 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     root = corpus.find_root()
+    if command.environment != "stdlib":
+        try:
+            cheriasm_pin.prepare(root / "tools")
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            print(f"cannot prepare pinned CheriAsm: {error}", file=sys.stderr)
+            return 1
     if command.guest_only(command_args) and sys.platform == "win32":
         return _run_in_wsl(root, command, command_args)
 

@@ -84,7 +84,7 @@ CONFORMANCE_FIXTURES: Final[tuple[str, ...]] = (
 # The package lock binds the frontend. The installed commands additionally
 # need the case runner, diagnostic, editor and native execution modules.
 _STARTER_MODULES = (
-    "asm", "assurance_presets", "clause_diagnostics", "clause_models", "cli/holdfast_lsp",
+    "asm", "assurance_presets", "cheriasm_pin", "clause_diagnostics", "clause_models", "cli/holdfast_lsp",
     "commit_trace", "compiler_diff", "compiler_services", "compiler_worker", "completion",
     "contract_diff", "dialect", "elaboration_check", "first_slice", "inspection",
     "inspection_facts", "inspection_reader", "inspection_scopes", "inspection_syntax",

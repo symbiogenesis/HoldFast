@@ -3,11 +3,12 @@
 
 import json
 import os
+import shutil
 import tempfile
 from pathlib import Path
 from unittest.mock import patch
 
-from tests.harness import Case, Lane, ensure
+from tests.harness import TOOLS, Case, Lane, ensure
 from toolchain import corpus, hashing, test_selection
 from toolchain.cli import test as runner
 from toolchain.sharding import Shard
@@ -211,13 +212,15 @@ def _affected_input_capture() -> None:
     compiler = "tools/toolchain/example.py"
     assembler = "tools/cheriasm/asm.py"
     files = (*test_selection.SHARED_FILES, module, fixture, "tools/tests/test_estimates.py", compiler,
-             assembler, *test_selection.ASSEMBLY_DATA, *test_selection.FANOUT_DATA)
+             *test_selection.ASSEMBLY_DATA, *test_selection.FANOUT_DATA)
     with tempfile.TemporaryDirectory(prefix="holdfast-test-inputs-") as directory:
         root = Path(directory)
         for name in files:
             path = root / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(f"original {name}\n", encoding="utf-8")
+        shutil.copyfile(TOOLS / "cheriasm-pin.json", root / "tools/cheriasm-pin.json")
+        shutil.copytree(TOOLS / "cheriasm", root / "tools/cheriasm", ignore=shutil.ignore_patterns("__pycache__"))
         with (patch.object(corpus, "read_index", return_value=corpus.Index(files, {}, frozenset(files))),
               patch.object(test_selection, "_runtime_files", return_value="runtime") as runtime):
             def capture(profile: str = "default", lanes: frozenset[str] = _LANES) -> test_selection.Snapshot | None:
@@ -246,10 +249,12 @@ def _affected_input_capture() -> None:
             ensure(selected(capture()) == names,
                    "a changed runtime reused the baseline")
             runtime.return_value = "runtime"
-            for source in (assembler, *test_selection.ASSEMBLY_DATA, *test_selection.FANOUT_DATA):
+            for source in (assembler, "tools/cheriasm/py.typed", *test_selection.ASSEMBLY_DATA, *test_selection.FANOUT_DATA):
+                saved = (root / source).read_bytes()
                 (root / source).write_text("changed\n", encoding="utf-8")
                 ensure(selected(capture()) == names, f"a change to {source} reused the baseline")
-                (root / source).write_text(f"original {source}\n", encoding="utf-8")
+                (root / source).write_bytes(saved)
+                ensure(capture() is not None, f"restoring {source} did not restore cache eligibility")
             (root / compiler).write_text("updated compiler\n", encoding="utf-8")
             ensure(selected(capture()) == names,
                    "a changed shared compiler input reused the baseline")
