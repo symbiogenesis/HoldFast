@@ -320,7 +320,9 @@ def _trace_proof(label: str, before: Node, after: Node, frozen: Node) -> tuple[b
     names = "packet_names" if packet else "service_names"
     binder = " forall capacity : nat," if packet else ""
     lines = [
+        # REUSE-IgnoreStart
         "(* SPDX-License-Identifier: Apache-2.0 *)",
+        # REUSE-IgnoreEnd
         "From Stdlib Require Import Strings.String Lists.List NArith.NArith.",
         "Require Import native_stage0_ir native_stage0_projection native_stage0_export native_stage0_opt_trace.",
         "Require Import native_packet native_stage0_opt_clients.",

@@ -1348,7 +1348,9 @@ def _emit_holdfast_codec_source(
 
     source_text = "\n".join(
         [
+            # REUSE-IgnoreStart
             "// SPDX-License-Identifier: Apache-2.0",
+            # REUSE-IgnoreEnd
             f"// descriptor-sha256: {descriptor.descriptor_sha256}",
             f"// wire-format-sha256: {wire_format.wire_format_sha256()}",
             f"module {codec_module};",
@@ -1507,7 +1509,9 @@ def emit_codec_c11(derivation: CodecDerivation) -> str:
     endian = wf_obj.endianness
 
     lines: list[str] = [
+        # REUSE-IgnoreStart
         "/* SPDX-License-Identifier: Apache-2.0 */",
+        # REUSE-IgnoreEnd
         f"/* HoldFast derived freestanding C11 codec for {derivation.type_id} */",
         f"/* descriptor-sha256: {derivation.descriptor.descriptor_sha256} */",
         f"/* wire-format-sha256: {wf_obj.wire_format_sha256()} */",

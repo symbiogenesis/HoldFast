@@ -956,7 +956,9 @@ class CoreSoundnessChecker:
             extra_post += " /\\ SyncCore.NoActiveLocalLoans d_out"
 
         return "\n".join([
+            # REUSE-IgnoreStart
             "(* SPDX-License-Identifier: Apache-2.0 *)",
+            # REUSE-IgnoreEnd
             "From Stdlib Require Import Lists.List Arith.PeanoNat Bool.Bool.",
             "Require Import sync_core.",
             "Import ListNotations.",

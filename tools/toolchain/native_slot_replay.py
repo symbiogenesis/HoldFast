@@ -391,7 +391,9 @@ def project(ir: Row) -> bytes:
     native_stage0_ir.verify_branch_loan_restoration(ir)
     native_stage0_ir.verify_capability_discipline(ir)
     lines = [
+        # REUSE-IgnoreStart
         "(* SPDX-License-Identifier: Apache-2.0 *)",
+        # REUSE-IgnoreEnd
         "From Stdlib Require Import Lists.List NArith.NArith.",
         "Require Import native_stage0_ir.",
         "Import ListNotations NativeStage0IR.",

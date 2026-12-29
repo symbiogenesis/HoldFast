@@ -16,6 +16,7 @@ from pathlib import Path, PurePosixPath
 import toolchain as holdfast
 from cheriasm import pin as cheriasm_pin
 from gitfanout import pin as gitfanout_pin
+from markguard import pin as markguard_pin
 from toolchain import (
     authoring,
     corpus,
@@ -791,7 +792,8 @@ def _load_tracked_caches(root: Path, loaded: corpus.Corpus) -> tuple[dict[str, b
     return raw_cache, text_cache
 
 
-_SOURCE_PINS = {"GitFanout": gitfanout_pin.verify, "CheriAsm": cheriasm_pin.verify}
+_SOURCE_PINS = {"GitFanout": gitfanout_pin.verify, "CheriAsm": cheriasm_pin.verify,
+                "MarkGuard": markguard_pin.verify}
 
 
 def snapshot_findings(root: Path, indexed: frozenset[str], project: str) -> list[str]:

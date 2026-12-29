@@ -436,7 +436,9 @@ def _comparison_fixture_contracts() -> None:
             fixture_path = fixtures / trial.fixture
             ensure(fixture_path.is_file(), f"missing Rust comparison fixture: {fixture_path}")
             source = fixture_path.read_text(encoding="utf-8")
+            # REUSE-IgnoreStart
             ensure(source.startswith("// SPDX-License-Identifier: Apache-2.0\n"),
+            # REUSE-IgnoreEnd
                    f"missing SPDX header in {trial.fixture}")
             for code, marker in trial.expected:
                 ensure(bool(re.fullmatch(r"E\d{4}", code)), f"unexpected Rust diagnostic code {code!r}")
@@ -501,7 +503,9 @@ def _comparison_fixture_contracts() -> None:
         for required in (trial.direct, trial.rewrite, *((trial.companion_hf,) if trial.companion_hf is not None else ())):
             ensure((fixtures / required).is_file(), f"missing Ante comparison fixture: {required}")
         direct_source = (fixtures / trial.direct).read_text(encoding="utf-8")
+        # REUSE-IgnoreStart
         ensure(direct_source.startswith("// SPDX-License-Identifier: Apache-2.0\n"),
+        # REUSE-IgnoreEnd
                f"missing SPDX header in {trial.direct}")
         selected_lines = [line for line in direct_source.splitlines() if line == trial.invalidation_line]
         ensure(len(selected_lines) == 1,
@@ -514,7 +518,9 @@ def _comparison_fixture_contracts() -> None:
         ensure(trial.invalidation_line in coincident_source.splitlines(),
                f"{trial.coincident} synthesis must preserve {trial.invalidation_line!r}")
         rewrite_source = (fixtures / trial.rewrite).read_text(encoding="utf-8")
+        # REUSE-IgnoreStart
         ensure(rewrite_source.startswith("// SPDX-License-Identifier: Apache-2.0\n"),
+        # REUSE-IgnoreEnd
                f"missing SPDX header in {trial.rewrite}")
         ensure(f'println "{trial.rewrite_output}"' in rewrite_source,
                f"{trial.rewrite} must print {trial.rewrite_output!r}")
@@ -525,7 +531,9 @@ def _comparison_fixture_contracts() -> None:
         ("capacity_preserving_push.an", "Vec.push buf item"),
     ):
         modeled_source = (fixtures / modeled_an).read_text(encoding="utf-8")
+        # REUSE-IgnoreStart
         ensure(modeled_source.startswith("// SPDX-License-Identifier: Apache-2.0\n"),
+        # REUSE-IgnoreEnd
                f"missing SPDX header in {modeled_an}")
         ensure(snippet in modeled_source, f"{modeled_an} missing expected snippet {snippet!r}")
 
@@ -589,7 +597,9 @@ def _holdfast_comparison_fixtures_elaborate() -> None:
     with parser.cached_build(TOOLS.parent) as compiled:
         for fname in hf_fixtures:
             source = (fixtures / fname).read_bytes()
+            # REUSE-IgnoreStart
             ensure(source.startswith(b"// SPDX-License-Identifier: Apache-2.0\n"), f"missing SPDX in {fname}")
+            # REUSE-IgnoreEnd
             elaborate(source, parser.parse_source(compiled, source, surface=True))
 
 

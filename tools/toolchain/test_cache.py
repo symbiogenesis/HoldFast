@@ -23,7 +23,13 @@ from toolchain import corpus, hashing, proofenv, rocq_cache
 from toolchain.atomic import publish_report
 from toolchain.hashing import file_sha256, file_sha256_many, read_bounded, sha256_bytes
 from toolchain.jsonutil import exceeds_nesting, json_digest, unique_object
-from toolchain.test_selection import ASSEMBLY_DATA, PYTHON_PACKAGES, SHARED_FILES, Inputs
+from toolchain.test_selection import (
+    ASSEMBLY_DATA,
+    LICENSING_DATA,
+    PYTHON_PACKAGES,
+    SHARED_FILES,
+    Inputs,
+)
 
 if TYPE_CHECKING:
     from types import ModuleType
@@ -1545,6 +1551,8 @@ def store_many(
         rf = set(prov.repo_files) | _expand_flag_repo_files(ctx, adjusted_prov)
         if "cheriasm" in closed_mods:
             rf.update(ASSEMBLY_DATA)
+        if "markguard" in closed_mods:
+            rf.update(LICENSING_DATA)
         expanded_repo_files[name] = rf
         all_repo_files.update(py_files)
         all_repo_files.update(rf)

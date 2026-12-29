@@ -36,6 +36,22 @@ Copyright 2026 Edward Miller
 Adapted from FreeHold and HoldFast.
 ```
 
+## MarkGuard
+
+HoldFast redistributes [MarkGuard](tools/markguard/) as a development
+tool under [Apache-2.0](LICENSES/Apache-2.0.txt). The
+[source pin](tools/markguard-pin.json) records the reviewed Git commit and
+file digests. The compiler runtime and offline starter omit this package.
+The [optional audit](tools/README.md#shared-licensing-checks) invokes
+[FSFE REUSE](https://reuse.software/dev/) as a separately installed
+development command. HoldFast does not redistribute that executable.
+
+```text
+MarkGuard
+Copyright 2026 Edward Miller
+Adapted from HoldFast and FreeHold.
+```
+
 ## ArenaPlan placement cases
 
 The [shared placement cases](examples/arena_placement_expanded.json) are a

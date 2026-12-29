@@ -1,0 +1,60 @@
+# SPDX-License-Identifier: Apache-2.0
+version = 1
+mode = "reuse"
+default = "Apache-2.0"
+copyright = "2026 Edward Miller"
+declaration = "COPYRIGHT.md"
+
+[texts]
+"Apache-2.0" = "2ac0b2fc0b42ffbebd3ccf0b5635479dd3fe20acf095b65c7fd8e4ec14633b97"
+"CC-BY-4.0" = "9e5f1b3c610b9c2da5c313bf81d577a7d1acec686bdb0384edefa6df0f90cd94"
+MIT = "da259c8bd0de62713ccdcf88910aebca810644f98c2c912bad814fc79ea778df"
+
+[[assignments]]
+path = "**/*.md"
+license = "CC-BY-4.0"
+
+[[assignments]]
+path = "docs/evidence/*.json"
+license = "CC-BY-4.0"
+allow_empty = true
+
+[[assignments]]
+path = "docs/github.svg"
+license = "MIT"
+copyright = "2026 GitHub Inc."
+
+[binary]
+"docs/playground-preview.png" = "PNG image covered by path"
+
+[syntax]
+".editorconfig" = ["# {}"]
+".gitattributes" = ["# {}"]
+".gitignore" = ["# {}"]
+".py" = ["# {}"]
+".toml" = ["# {}"]
+".yml" = ["# {}"]
+".ml" = ["(* {} *)"]
+".mll" = ["(* {} *)"]
+".v" = ["(* {} *)"]
+".mly" = ["/* {} */"]
+".c" = ["/* {} */"]
+".h" = ["/* {} */"]
+".rs" = ["// {}"]
+".swift" = ["// {}"]
+".an" = ["// {}"]
+".el" = [";; {}"]
+".lua" = ["-- {}"]
+".scm" = ["; {}"]
+".css" = ["/* {} */"]
+".mjs" = ["// {}"]
+".mts" = ["// {}"]
+".js" = ["// {}"]
+".hf" = ["/* {} */", "// {}"]
+".html" = ["<!-- {} -->"]
+".svg" = ["<!-- {} -->"]
+
+[exempt]
+".md" = "Markdown uses path assignments"
+".json" = "JSON does not admit comments"
+".lock" = "Resolver-generated metadata"

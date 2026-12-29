@@ -30,15 +30,16 @@ lock files, and binary assets use the path assignments in [REUSE.toml](REUSE.tom
 <!-- REUSE-IgnoreEnd -->
 
 [REUSE.toml](REUSE.toml) supplies copyright and license assignments by path.
-`python tools/run.py check` verifies assignments and opening marks for tracked
-files, checks additional SPDX license declarations against those assignments,
-and verifies the MIT notice in the SVG asset and the tracked license texts.
+`python tools/run.py check` uses [MarkGuard](tools/README.md#shared-licensing-checks)
+to compare tracked assignments, opening marks, copyright declarations and
+license text digests with the [repository policy](licensing.toml).
+It also verifies the full MIT notice embedded in the SVG asset.
 Paths in the manifest's `closest` annotations are relative to the repository
 root. `*` matches within a path component and `**` matches recursively. The last
 matching annotation supplies the assignment. [Validation commands](tools/README.md#commands)
 
-Run `reuse lint` from the repository root for a full REUSE specification audit.
-[FSFE REUSE tool](https://reuse.software/dev/)
+For an independent audit, run `python tools/run.py licensing audit` with the
+[reference tool](tools/README.md#shared-licensing-checks) on the search path.
 
 ## Terms this tree does not carry
 

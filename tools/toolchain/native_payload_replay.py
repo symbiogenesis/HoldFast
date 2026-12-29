@@ -104,7 +104,9 @@ def project(ir: Row) -> bytes:
             _require(arg["op"] == "cap_borrow" and arg["mode"] == mode, "wrong borrow mode")
         args.append(f"{take[_var(arg['expr'] if mode else arg)][0]}%nat")
     lines = [
+        # REUSE-IgnoreStart
         "(* SPDX-License-Identifier: Apache-2.0 *)",
+        # REUSE-IgnoreEnd
         "From Stdlib Require Import Lists.List NArith.NArith.",
         "Require Import native_stage0_ir.",
         "Import ListNotations NativeStage0IR.",

@@ -40,6 +40,8 @@ COMMANDS: tuple[Command, ...] = (
             "run check, markdown, and typecheck in one static verdict"),
     Command("check", "toolchain.cli.check",
             "repository hygiene, licensing, source-comment links, and plan-summary arithmetic"),
+    Command("licensing", "toolchain.cli.licensing",
+            "inspect tracked SPDX policy or run the independent REUSE audit", environment="stdlib"),
     Command("markdown", "toolchain.cli.markdown",
             "closed-world Markdown linting and link validation under pinned rumdl"),
     Command("typecheck", "toolchain.cli.typecheck",

@@ -2269,7 +2269,9 @@ def _emit_replay_gallina(
     module_name: str = "SmtReplay",
 ) -> tuple[str, list[str]]:
     lines = [
+        # REUSE-IgnoreStart
         "(* SPDX-License-Identifier: Apache-2.0 *)",
+        # REUSE-IgnoreEnd
         "From Stdlib Require Import Lists.List ZArith.ZArith NArith.NArith.",
         "Import ListNotations.",
         "Require Import smt_reflect.",

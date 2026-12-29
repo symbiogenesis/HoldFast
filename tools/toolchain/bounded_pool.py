@@ -1150,7 +1150,9 @@ class BoundedPoolChecker:
         ops_expr = "[\n    " + ";\n    ".join(compiled_ops) + "\n  ]" if compiled_ops else "[]"
 
         lines: list[str] = [
+            # REUSE-IgnoreStart
             "(* SPDX-License-Identifier: Apache-2.0 *)",
+            # REUSE-IgnoreEnd
             "From Stdlib Require Import Lists.List Arith.PeanoNat.",
             "Import ListNotations.",
             "Require Import bounded_pool.",

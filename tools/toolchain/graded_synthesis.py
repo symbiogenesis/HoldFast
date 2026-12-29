@@ -821,7 +821,9 @@ def synthesize(
                 for v in context
             )
             holdfast_source = "\n".join([
+                # REUSE-IgnoreStart
                 "// SPDX-License-Identifier: Apache-2.0",
+                # REUSE-IgnoreEnd
                 "module Synthesized;",
                 f"public definition {gc._format_type_hf(goal_type)} Synth({params_hf}) =>",
                 f"    {_format_sterm_hf(candidate, resolved_domain)};",

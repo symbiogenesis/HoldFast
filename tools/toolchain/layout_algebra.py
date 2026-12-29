@@ -101,7 +101,9 @@ class LayoutValidator:
             for f in spec.fields
         )
         gallina = (
+            # REUSE-IgnoreStart
             "(* SPDX-License-Identifier: Apache-2.0 *)\n"
+            # REUSE-IgnoreEnd
             "From Stdlib Require Import Lists.List Arith.PeanoNat.\n"
             "Require Import layout_lenses.\n"
             "Import ListNotations.\n"

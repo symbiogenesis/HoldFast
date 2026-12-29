@@ -354,7 +354,9 @@ class QuotientElaborator:
         ops_section = f"\n{ops_text}" if ops_text else ""
 
         gallina = (
+            # REUSE-IgnoreStart
             "(* SPDX-License-Identifier: Apache-2.0 *)\n"
+            # REUSE-IgnoreEnd
             "From Stdlib Require Import Arith.PeanoNat Bool.Bool.\n"
             "Require Import quotient_transfer.\n"
             f"Module {mod_name}.\n"

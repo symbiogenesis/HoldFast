@@ -203,7 +203,9 @@ def minify_assets(root: Path, assets: dict[str, bytes]) -> dict[str, bytes]:
             if loader == "js":
                 command.append("--format=esm")
             done = subprocess.run(command, cwd=directory, check=True, timeout=120, input=body, stdout=subprocess.PIPE)
+            # REUSE-IgnoreStart
             output[name] = b"/* SPDX-License-Identifier: Apache-2.0 */\n" + done.stdout
+            # REUSE-IgnoreEnd
     return output
 
 

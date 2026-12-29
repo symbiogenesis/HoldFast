@@ -592,7 +592,9 @@ class SlottedEGraph:
 
         rules_list = "; ".join(f"({rl}, {rr})" for rl, rr in collected_rules)
         gallina = (
+            # REUSE-IgnoreStart
             "(* SPDX-License-Identifier: Apache-2.0 *)\n"
+            # REUSE-IgnoreEnd
             "From Stdlib Require Import Lists.List Arith.PeanoNat.\n"
             "Require Import slotted_egraph_soundness.\n"
             "Import ListNotations.\n"

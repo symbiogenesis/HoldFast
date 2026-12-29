@@ -522,6 +522,7 @@ def _invalidation_across_all_dependency_surfaces() -> None:
         "tools/toolchain/__init__.py": "",
         "tools/toolchain/helper_top.py": (
             "from toolchain.nested.child import VALUE\nfrom gitfanout import manager\nfrom cheriasm import asm\n"
+            "from markguard import policy\n"
         ),
         "tools/gitfanout/__init__.py": "from . import manager\n",
         "tools/gitfanout/manager.py": "from .retire import MODE\n",
@@ -529,6 +530,12 @@ def _invalidation_across_all_dependency_surfaces() -> None:
         "tools/cheriasm/__init__.py": "",
         "tools/cheriasm/asm.py": "BITS = 32\n",
         "tools/cheriasm-pin.json": "{}\n",
+        "tools/markguard/__init__.py": "",
+        "tools/markguard/policy.py": "DEPTH = 1\n",
+        "tools/markguard-pin.json": "{}\n",
+        "licensing.toml": "version = 1\n",
+        "REUSE.toml": "version = 1\n",
+        "COPYRIGHT.md": "Terms\n",
         "tools/generated/dialect-table.json": "{}\n",
         "tools/toolchain/nested/__init__.py": "from toolchain import helper_top\n",
         "tools/toolchain/nested/child.py": "VALUE = 1\n",
@@ -620,6 +627,10 @@ def _invalidation_across_all_dependency_surfaces() -> None:
                  files["tools/gitfanout/retire.py"]),
                 ("assembler", repo / "tools/cheriasm/asm.py", "BITS = 64\n", files["tools/cheriasm/asm.py"]),
                 ("assembler pin", repo / "tools/cheriasm-pin.json", "null\n", files["tools/cheriasm-pin.json"]),
+                ("mark checker", repo / "tools/markguard/policy.py", "DEPTH = 5\n", files["tools/markguard/policy.py"]),
+                ("mark pin", repo / "tools/markguard-pin.json", "null\n", files["tools/markguard-pin.json"]),
+                ("mark policy", repo / "licensing.toml", "version = 2\n", files["licensing.toml"]),
+                ("annotations", repo / "REUSE.toml", "version = 2\n", files["REUSE.toml"]),
                 ("encoding table", repo / "tools/generated/dialect-table.json", "null\n",
                  files["tools/generated/dialect-table.json"]),
                 ("lazy import", repo / "tools/toolchain/helper_lazy.py", "LAZY = 99\n",
