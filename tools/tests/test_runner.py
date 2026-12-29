@@ -257,7 +257,7 @@ def _affected_input_capture() -> None:
             (root / manager).write_text("updated manager\n", encoding="utf-8")
             ensure(selected(capture()) == names, "a changed GitFanout input reused the baseline")
             (root / manager).write_text(f"original {manager}\n", encoding="utf-8")
-            for source in (assembler, *test_selection.ASSEMBLY_DATA):
+            for source in (assembler, "tools/cheriasm/py.typed", *test_selection.ASSEMBLY_DATA):
                 saved = (root / source).read_bytes()
                 (root / source).write_text("changed\n", encoding="utf-8")
                 ensure(selected(capture()) == names, f"a change to {source} reused the baseline")

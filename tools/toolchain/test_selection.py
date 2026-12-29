@@ -10,7 +10,8 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
-from toolchain import cheriasm_pin, corpus, hashing, trace_runtime
+from cheriasm import pin
+from toolchain import corpus, hashing, trace_runtime
 from toolchain.atomic import publish_report
 from toolchain.hashing import file_sha256_many, read_bounded
 from toolchain.jsonutil import exceeds_nesting, json_digest, unique_object
@@ -43,6 +44,7 @@ class Inputs:
     root: Path
     index: corpus.Index
     runtime_files: str
+    assembler_files: frozenset[str]
 
 
 @dataclass(frozen=True)
@@ -93,14 +95,16 @@ def observe(root: Path) -> Inputs | None:
         root = root.resolve()
         index = corpus.read_index(root)
         prefix_len = len(f"{root}{os.sep}")
+        assembler_files: frozenset[str] = frozenset()
         for package in PYTHON_PACKAGES:
             if package == "cheriasm" and "tools/cheriasm-pin.json" in index.indexed:
-                cheriasm_pin.verify(root / "tools")
+                assembler_files = frozenset(path.relative_to(root).as_posix()
+                                            for path in pin.verified_paths(root / "tools"))
                 continue
             for path in _scan_py_files(root / "tools" / package):
                 if path[prefix_len:].replace(os.sep, "/") not in index.indexed:
                     return None
-        return Inputs(root, index, _runtime_files())
+        return Inputs(root, index, _runtime_files(), assembler_files)
     except (OSError, RuntimeError, ValueError):
         return None
 

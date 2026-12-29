@@ -123,6 +123,7 @@ class ContextSnapshot:
     root: Path
     context_key: str
     tracked_files: frozenset[str]
+    assembler_files: frozenset[str]
     git_index_digest: str
     git_head: str | None
     lanes: tuple[str, ...]
@@ -332,6 +333,7 @@ def capture_context(
             root=resolved_root,
             context_key=context_key,
             tracked_files=frozenset(index.files),
+            assembler_files=inputs.assembler_files,
             git_index_digest=git_index_digest,
             git_head=git_head,
             lanes=sorted_lanes,
@@ -1532,10 +1534,7 @@ def store_many(
 
     seeds_by_test = {name: [f"tests.{name}", *item[4].runtime_imports] for name, item in cacheable.items()}
     all_seeds = {seed for seeds in seeds_by_test.values() for seed in seeds}
-    # The import graph includes the ignored package verified by [observe](test_selection.py).
-    assembler = {path.relative_to(ctx.root).as_posix()
-                 for path in (ctx.root / "tools/cheriasm").glob("*") if path.is_file()}
-    mod_to_path, adj = _toplevel_import_graph(ctx.root, ctx.tracked_files | assembler, all_seeds)
+    mod_to_path, adj = _toplevel_import_graph(ctx.root, ctx.tracked_files | ctx.assembler_files, all_seeds)
     expanded_python: dict[str, list[str]] = {}
     expanded_repo_files: dict[str, set[str]] = {}
     all_repo_files: set[str] = set()
@@ -1553,7 +1552,7 @@ def store_many(
         adjusted_prov = replace(prov, uses_parser_sources=parser_flag, uses_parser_checked=checked_flag)
         rf = set(prov.repo_files) | _expand_flag_repo_files(ctx, adjusted_prov)
         if "cheriasm" in closed_mods:
-            rf.update(ASSEMBLY_DATA, assembler)
+            rf.update(ASSEMBLY_DATA, ctx.assembler_files)
         if "markguard" in closed_mods:
             rf.update(LICENSING_DATA)
         expanded_repo_files[name] = rf
