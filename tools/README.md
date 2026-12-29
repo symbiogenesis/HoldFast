@@ -2040,9 +2040,10 @@ is kept in the model source, set `VOS_MODEL` to that source directory.
 The [runner](run.py) provisions [commands](toolchain/commands.py) from one
 lock. Compiler, language server, site, playground and ArenaPlan commands use
 a separate environment without development groups. This keeps `ruff`, `ty`
-and `rumdl` available to development checks during a runtime sync. Worktree
-provisioning uses the pinned Python standard library and Git to load the
-[verified GitFanout dependency](fanout.md#shared-gitfanout-manager) before any uv sync.
+and `rumdl` available to development checks during a runtime sync. Both
+`worktree` and `fanout` use the pinned Python standard library and Git to load
+[GitFanout](fanout.md#shared-gitfanout-manager) before any uv sync. Repair and
+candidate validation provision the locked tools in their own processes.
 
 The [CI bootstrap](../.github/actions/setup-toolchain/action.yml) and the
 [isolated test generator](../docs/tooling/tooling-protocols.md#generated-development-tests)

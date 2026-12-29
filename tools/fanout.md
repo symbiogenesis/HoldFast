@@ -13,22 +13,31 @@ HoldFast runner for the project-specific [guest build paths](toolchain/cli/workt
 [repair and validation policy](toolchain/cli/fanout.py) and
 [native output locks](toolchain/fanout_retire.py).
 
-Worktree provisioning uses Git 2.48 or newer and the pinned Python standard
-library. It runs before any uv sync and loads the batch modules only when
-a command needs them.
+Use Git 2.53 or newer on every host and guest running GitFanout.
+The `worktree` and `fanout` commands need only Git and the pinned Python
+standard library. You can provision workers and inspect a batch without uv.
+Repair and validation run the [locked tools](README.md#dependency-and-version-policy)
+on the merged checkout.
+
 HoldFast's [entry point](gitfanout_bootstrap.py) checks the [pinned commit
 and SHA-256 digest](gitfanout-pin.json) of GitFanout's standalone loader
 before running those bytes. GitFanout verifies the module inventory and
 digests on every use. It publishes the complete package under
 `out/gitfanout/<commit>/`. Each checkout has its own ignored cache.
-On a cache miss the [Git source helper](toolchain/git_source.py) uses the
-clone named by `GITFANOUT_REPO` if set. Otherwise it looks for the commit in
-a GitFanout clone beside the primary HoldFast checkout, even when invoked
-from a worker. If the commit is unavailable locally, the helper fetches it
-from GitHub unless `GITFANOUT_OFFLINE=1`. Run
-`python tools/run.py worktree list` in each checkout to prepare it for offline use.
-If a cache fails verification, inspect it and move the affected commit
-directory aside before retrying.
+
+Run `python tools/run.py worktree list --json` once in the primary checkout
+to prepare for offline work. A new worker can copy that revision from the
+primary cache. GitFanout checks the files against the worker's own pin and
+publishes independent copies. No Git source access is needed for this step.
+
+On a cache miss, `GITFANOUT_REPO` selects a local clone and takes precedence
+over copying from the primary cache. Without either source, the
+[Git source helper](toolchain/git_source.py) looks for a GitFanout clone
+beside the primary HoldFast checkout. If the commit is unavailable locally,
+it makes a shallow bare clone of that commit using `git clone --revision`.
+Set `GITFANOUT_OFFLINE=1` to disable the network fallback. If verification
+fails, inspect the affected cache and move its commit directory aside
+before retrying.
 
 Make shared changes upstream. Review the code, license and notices at the
 selected revision under the [incorporation rules](../AGENTS.md#before-incorporating-an-upstream).

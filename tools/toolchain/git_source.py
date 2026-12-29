@@ -5,7 +5,9 @@ import json
 import ntpath
 import os
 import re
+import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 from toolchain.jsonutil import unique_object
@@ -41,7 +43,10 @@ def git(*args: str) -> bytes:
                 "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES"):
         env.pop(key, None)
     env.update(GIT_NO_LAZY_FETCH="1", GIT_TERMINAL_PROMPT="0")
-    return subprocess.run(["git", "--no-replace-objects", *args], check=True, env=env,
+    executable = shutil.which("git.exe" if sys.platform == "win32" else "git")
+    if executable is None or not Path(executable).is_absolute():
+        raise ValueError("Git executable must be available on an absolute PATH entry")
+    return subprocess.run([executable, "--no-replace-objects", *args], check=True, env=env,
                           capture_output=True, stdin=subprocess.DEVNULL, timeout=120).stdout
 
 
@@ -62,6 +67,5 @@ def repository(url: str, revision: str, scratch: Path, *, sibling: Path | None =
     if offline or os.environ.get(f"{key}_OFFLINE") == "1":
         raise ValueError(f"missing {project} cache, set {key}_REPO to a clone with the pinned commit")
     repo = scratch / "git"
-    git("init", "--bare", str(repo))
-    git("-C", str(repo), "fetch", "--depth=1", "--no-tags", url, revision)
+    git("clone", "--bare", "--depth=1", "--no-tags", f"--revision={revision}", "--", url, str(repo))
     return repo

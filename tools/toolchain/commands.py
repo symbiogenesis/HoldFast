@@ -35,7 +35,7 @@ COMMANDS: tuple[Command, ...] = (
     Command("worktree", "toolchain.cli.worktree",
             "provision, list, and verify isolated Git worktrees under .worktrees/", environment="stdlib"),
     Command("fanout", "toolchain.cli.fanout",
-            "integrate worktree lanes onto local main, validate, and safely retire them"),
+            "integrate worktree lanes onto local main, validate, and safely retire them", environment="stdlib"),
     Command("gate", "toolchain.cli.gate",
             "run check, markdown, and typecheck in one static verdict"),
     Command("check", "toolchain.cli.check",

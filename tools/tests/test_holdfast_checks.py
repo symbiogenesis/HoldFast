@@ -89,9 +89,9 @@ def _markguard_source() -> None:
         os.environ.pop("MARKGUARD_REPO", None)
         os.environ.pop("MARKGUARD_OFFLINE", None)
         markguard_pin._archive(scratch, revision)
-        fetches = [call.args[0][-2:] for call in run.call_args_list if "fetch" in call.args[0]]
-        ensure(fetches == [["https://github.com/symbiogenesis/MarkGuard", revision]],
-               "a cache miss must fetch the exact commit from GitHub")
+        clones = [call.args[0][-4:] for call in run.call_args_list if "clone" in call.args[0]]
+        ensure(clones == [[f"--revision={revision}", "--", markguard_pin.REPOSITORY, str(scratch / "git")]],
+               "a cache miss must clone the exact commit from GitHub")
 
         run.reset_mock()
         os.environ["MARKGUARD_OFFLINE"] = "1"
@@ -106,7 +106,7 @@ def _markguard_source() -> None:
         local = str(scratch / "local")
         os.environ["MARKGUARD_REPO"] = local
         markguard_pin._archive(scratch, revision)
-        ensure(all(local in call.args[0] and "fetch" not in call.args[0] for call in run.call_args_list),
+        ensure(all(local in call.args[0] and "clone" not in call.args[0] for call in run.call_args_list),
                "an explicit checkout must supply the commit without fetching")
 
 
