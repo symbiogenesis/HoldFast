@@ -7,6 +7,7 @@ from pathlib import Path
 from tests.harness import TOOLS, Case, ensure, raises
 from tests.test_holdfast_packet_flow import _assembly, _mutate
 from toolchain import (
+    asm,
     dialect,
     packet_execution,
     packet_flow,
@@ -32,6 +33,7 @@ def _transcripts() -> None:
         ensure(f"ExecutedPacket.guard_{key}" in refs and f"ExecutedPacket.sentry_{key}" in refs
                and f"ExecutedPacket.metadata_{key}" in refs and f"ExecutedPacket.callbacks_{key}" in refs
                and f"ExecutedPacket.resumed_metadata_{key}" in refs
+               and f"ExecutedPacket.startup_{key}" in refs and f"ExecutedPacket.boundary_{key}" in refs
                and f"ExecutedPacket.execution_{key}" in refs and f"ExecutedPacket.independent_{key}" in refs
                and f"transcript_{key}".encode() in proof,
                f"missing packet retirement evidence for {name}")
@@ -225,8 +227,12 @@ def _guard() -> list[str]:
     # Different argument addresses and tag store from the [compiled caller](../toolchain/packet_protected.py).
     # The last argument reaches the comparison with each earlier extent already checked.
     return [
-        "Require Import packet_guard_execution packet_sentry packet_sentry_switch.",
+        "Require Import packet_guard_execution packet_sentry packet_sentry_switch packet_startup.",
         *packet_execution._sentry("fixture", "good"),
+        "Definition from_image i := match C.run i with",
+        "  | Some (a, _) => a | None => B.control_args end.",
+        *packet_execution._bootstrap("fixture", "good", "(from_image good)"),
+        *packet_execution._bootstrap("short", "bad", "(from_image bad)"),
         "Definition alien pkt := machine (guard good) (fun q => match q with",
         "  | 0 => C.Scalar 0 | 1 => C.Link (resume good)",
         "  | 10 => C.Data 16 16 152 6 | 11 => C.Data 152 152 208 6",
@@ -273,6 +279,37 @@ def _guard() -> list[str]:
         "  reached (C.Data 248 248 280 2) (resume good) [] = Some (68%nat, [], C.Link (resume good),",
         "    C.Sentry (guard good), [256], None).",
         "Proof. vm_compute. repeat split. Qed.",
+    ]
+
+
+def _startup(image: packet_flow.Projection) -> list[str]:
+    # Remove only the last permission store or one packet byte. Both
+    # still pass the bound checks. A premature load of an initialized
+    # field instead violates the write-only setup policy.
+    def changed(store: str, offset: int, op: str, operands: list[int]) -> str:
+        word = dialect.encode(store, [5, offset, 2], 0)
+        pc = asm.TEXT_BASE + 4 * image.words.index(word)
+        return packet_flow._layout(_mutate(image, pc, op, operands))
+
+    return [
+        f"Definition lost_field := {changed('sw', 264, 'addi', [0, 0, 0])}.",
+        f"Definition lost_data := {changed('sb', 128, 'addi', [0, 0, 0])}.",
+        f"Definition premature := {changed('sw', 264, 'lw', [5, 260, 2])}.",
+        "Module U := PacketStartup.",
+        "Definition prepared i := let a := from_image good in",
+        "  match U.before i a with Some m => U.R.prepare a m | None => None end.",
+        "Example initialized_spans : prepared good = Some (B.L.span 64 64 8, B.L.span 128 128 8).",
+        "Proof. vm_compute. reflexivity. Qed.",
+        "Example incomplete : U.witness lost_field = U.witness good /\\ prepared lost_field = None /\\",
+        "  U.witness lost_data = U.witness good /\\ prepared lost_data = None /\\",
+        "  U.before lost_field (from_image good) <> None /\\ U.before lost_data (from_image good) <> None.",
+        "Proof. vm_compute. repeat split; discriminate. Qed.",
+        "Example pre_guard_read : U.before premature (from_image good) <> None /\\ U.witness premature = None.",
+        "Proof. vm_compute. split; [discriminate|reflexivity]. Qed.",
+        "Definition truncated_log := match project bad false with Some r => rows r | _ => [] end.",
+        "Definition truncated_mem := match C.run bad with Some (_,m) => m | _ => [] end.",
+        "Example untrusted : U.refused bad truncated_log (from_image bad) truncated_mem.",
+        "Proof. apply U.refusal; vm_compute; reflexivity. Qed.",
     ]
 
 
@@ -354,9 +391,10 @@ def _kernel() -> None:
             "packet_privacy.v", "packet_revocation.v", "packet_owner.v", "packet_readers.v", "packet_dispatch.v",
             "packet_session.v", "packet_guard_execution.v", "packet_sentry.v",
             "packet_caller_switch.v", "packet_registers.v", "packet_scrub.v", "packet_interruption.v",
-            "packet_sentry_switch.v",
+            "packet_sentry_switch.v", "packet_startup.v",
         ))
         statements.extend(_guard())
+        statements.extend(_startup(image))
         statements.extend(_reader())
         statements.extend(_reuse())
         statements.extend(_dispatch())

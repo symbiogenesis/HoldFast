@@ -19,6 +19,10 @@ _LAWS = (
     "PacketSentry.stack", "PacketSentry.progress", "PacketSentry.first_exit", "PacketSentry.before_metadata",
     "PacketSentrySwitch.through_switches", "PacketSentrySwitch.stable", "PacketSentrySwitch.descriptor",
     "PacketSentrySwitch.restored_metadata", "PacketSentrySwitch.all_cuts",
+    "PacketStartup.boot", "PacketStartup.stack_writes", "PacketStartup.first", "PacketStartup.cross",
+    "PacketStartup.description", "PacketStartup.complete", "PacketStartup.initialized",
+    "PacketStartup.switches", "PacketStartup.at_entry", "PacketStartup.at_raw",
+    "PacketStartup.before_metadata", "PacketStartup.refusal",
     "PacketResidue.instruction", "PacketResidue.replay", "PacketResidue.continuation",
     "PacketResidue.progress", "PacketResidue.arbitrary_state",
     "PacketView.no_store", "PacketView.grants", "PacketView.consume",
@@ -183,6 +187,14 @@ def _sentry(key: str, image: str) -> list[str]:
     ]
 
 
+def _bootstrap(key: str, image: str, args: str) -> list[str]:
+    """Check [setup and register arguments](../rocq/packet_startup.v#witness) before the guard."""
+    return [
+        f"Lemma startup_{key} : PacketStartup.witness {image} = Some {args}.",
+        "Proof. vm_compute. reflexivity. Qed.",
+    ]
+
+
 def render(records: dict[str, list[str]]) -> tuple[bytes, list[str]]:
     cases = [case.name for case in packet_entry.SCENARIOS] + ["truncated"]
     if set(records) != set(cases):
@@ -193,7 +205,7 @@ def render(records: dict[str, list[str]]) -> tuple[bytes, list[str]]:
         "Require Import packet_steps packet_execution packet_residue packet_view packet_scratch.",
         "Require Import packet_interruption packet_consumer packet_privacy packet_owner packet_readers.",
         "Require Import packet_dispatch packet_session packet_guard_execution packet_sentry.",
-        "Require Import packet_sentry_switch.",
+        "Require Import packet_sentry_switch packet_startup.",
         "Require PacketAuthoredBinding.",
         "Require LinkedPacket ReviewedPacket CallerPacket.",
         "Import ListNotations PacketSteps PacketExecution PacketAuthoredBinding.PacketAuthoredBinding.",
@@ -216,13 +228,19 @@ def render(records: dict[str, list[str]]) -> tuple[bytes, list[str]]:
         lines.extend(_sentry(key, image))
         refs.extend((f"ExecutedPacket.guard_{key}", f"ExecutedPacket.sentry_{key}", f"ExecutedPacket.metadata_{key}"))
         refs.extend((f"ExecutedPacket.callbacks_{key}", f"ExecutedPacket.resumed_metadata_{key}"))
+        refs.extend((f"ExecutedPacket.startup_{key}", f"ExecutedPacket.boundary_{key}"))
         if case == "truncated":
+            lines.extend(_bootstrap(key, image, "CallerPacket.truncated_args"))
             lines.extend((
                 f"Lemma exact_{key} : project {image} false =",
                 f"  Some (report transcript_{key} CallerPacket.truncated_args CallerPacket.truncated_stores",
                 "    [] CallerPacket.truncated_stores).",
                 "Proof. vm_compute. reflexivity. Qed.",
                 f"Definition execution_{key} := no_metadata _ _ _ _ exact_{key} CallerPacket.supplied_{key}.",
+                f"Theorem boundary_{key} : PacketStartup.refused {image} transcript_{key}",
+                "  CallerPacket.truncated_args CallerPacket.truncated_stores.",
+                f"Proof. exact (PacketStartup.refusal _ _ _ _ checked_sentry_{key} startup_{key}",
+                f"  eq_refl exact_{key}). Qed.",
                 f"Theorem independent_{key} : PacketResidue.independent {image} false",
                 f"  transcript_{key} CallerPacket.truncated_args CallerPacket.truncated_stores [].",
                 "Proof. apply PacketResidue.arbitrary_state.",
@@ -232,6 +250,7 @@ def render(records: dict[str, list[str]]) -> tuple[bytes, list[str]]:
             args = f"ReviewedPacket.call_{key}"
             stores = f"ReviewedPacket.stores_{key}"
             trace = f"ReviewedPacket.trace_{key}"
+            lines.extend(_bootstrap(key, image, args))
             lines.extend((
                 f"Theorem execution_{key} : delivered extracted_model erased_run {image}",
                 f"  transcript_{key} {args} {stores} {trace}.",
@@ -239,6 +258,10 @@ def render(records: dict[str, list[str]]) -> tuple[bytes, list[str]]:
                 f"  apply to_memory; [vm_compute; reflexivity |exact CallerPacket.supplied_{key}",
                 f"    |exact CallerPacket.delivered_{key}].",
                 "Qed.",
+                f"Theorem boundary_{key} : PacketStartup.ready {image} {args} {stores}.",
+                f"Proof. apply (PacketStartup.before_metadata _ _ _ _ checked_sentry_{key}",
+                f"  startup_{key} CallerPacket.switch_{key} CallerPacket.supplied_{key}).",
+                "  vm_compute. reflexivity. Qed.",
                 f"Theorem independent_{key} : PacketResidue.independent {image} true",
                 f"  transcript_{key} {args} {stores} {trace}.",
                 "Proof. apply PacketResidue.arbitrary_state.",
@@ -294,7 +317,7 @@ def units(
                             "packet_consumer.v", "packet_privacy.v",
                             "packet_revocation.v", "packet_owner.v", "packet_readers.v", "packet_dispatch.v",
                             "packet_session.v", "packet_guard_execution.v", "packet_sentry.v",
-                            "packet_sentry_switch.v")]
+                            "packet_sentry_switch.v", "packet_startup.v")]
     sources.append((GENERATED, generated))
     for name, data in sources:
         source = data.decode()
