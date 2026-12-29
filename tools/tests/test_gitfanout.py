@@ -3,6 +3,9 @@
 
 import json
 import os
+import shutil
+import subprocess
+import sys
 import tempfile
 from pathlib import Path
 from unittest.mock import patch
@@ -28,6 +31,22 @@ def _dependency() -> None:
            "tracked package copy accepted")
 
 
+def _worktree_imports() -> None:
+    probe = (
+        "import sys; sys.path.insert(0, 'tools'); "
+        "import toolchain.cli.worktree; "
+        "print(*(name for name in sys.modules if name.startswith('gitfanout.')))"
+    )
+    result = subprocess.run(
+        [sys.executable, "-I", "-S", "-B", "-c", probe], cwd=TOOLS.parent,
+        env={**os.environ, "GITFANOUT_OFFLINE": "1"}, capture_output=True, text=True, check=True, timeout=30,
+    )
+    loaded = set(result.stdout.split())
+    ensure("gitfanout.worktree" in loaded, "worktree did not load the shared command")
+    ensure(loaded.isdisjoint({"gitfanout.manager", "gitfanout.native", "gitfanout.retire"}),
+           f"worktree loaded batch modules: {loaded}")
+
+
 def _provision() -> None:
     code = Path(manager.__file__).with_name("bootstrap.py").read_bytes()
     tracked = {
@@ -49,8 +68,14 @@ def _provision() -> None:
         (repo / "src/gitfanout/bootstrap.py").write_bytes(changed)
         with patch.dict(os.environ, GITFANOUT_OFFLINE="1", GITFANOUT_REPO=""):
             refuses(lambda: bootstrap.prepare(root), "GITFANOUT_REPO")
-            os.environ["GITFANOUT_REPO"] = str(repo)
-            directory = bootstrap.prepare(root)
+            with patch.dict(os.environ, GITFANOUT_REPO=str(repo)):
+                directory = bootstrap.prepare(root)
+            shutil.copytree(repo, root.parent / "GitFanout")
+            worker = root / ".worktrees" / "lane"
+            (worker / "tools").mkdir(parents=True)
+            shutil.copyfile(pin, worker / "tools" / pin.name)
+            ensure(bootstrap.prepare(worker) == worker / "out" / "gitfanout" / revision,
+                   "offline worker did not use the primary checkout's sibling clone")
         loader = directory / "gitfanout" / "bootstrap.py"
         ensure(loader.read_bytes() == code, "loader used uncommitted bytes")
         with patch("subprocess.run", side_effect=AssertionError("cache hit called Git")):
@@ -67,5 +92,6 @@ def _provision() -> None:
 def cases() -> list[Case]:
     return [
         Case("GitFanout dependency and tracked inputs", _dependency),
+        Case("GitFanout worktree imports only provisioning modules", _worktree_imports),
         Case("GitFanout committed blobs, offline reuse and tamper refusal", _provision),
     ]

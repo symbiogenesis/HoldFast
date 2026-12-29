@@ -5,6 +5,6 @@ import gitfanout_bootstrap
 
 gitfanout_bootstrap.activate()
 
-from gitfanout import manager, native, retire, worktree  # noqa: E402
+lazy from gitfanout import manager, native, retire, worktree  # noqa: E402
 
 __all__ = ["manager", "native", "retire", "worktree"]
