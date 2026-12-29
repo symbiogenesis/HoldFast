@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from toolchain import corpus as corpus_mod
-from toolchain import hashing, pyversion, toolenv
+from toolchain import hashing, markguard_pin, pyversion, toolenv
 from toolchain.report import Reporter
 from toolchain.schema import validate
 
@@ -353,11 +353,18 @@ def _run_ty(reporter: Reporter, root: Path, tracked: frozenset[str] | None) -> N
                         [f"PYTHONPATH is set to {search!r}, and ty searches each directory it "
                          "names ahead of the standard library in the gate's run"])
         held = " under the settings refused above"
+    extra: list[str] = []
+    if (root / markguard_pin.MANIFEST).is_file():
+        try:
+            extra = ["--extra-search-path", str(markguard_pin.prepare(root))]
+        except (OSError, ValueError) as error:
+            reporter.report("ty", "cannot resolve the MarkGuard pin:", [error])
+            return
     _run_checker(
         reporter, "ty", TY_VERSION,
         [CheckerPass(["check", "--config-file", str(tools / "ty.toml"), "--error", "all",
                       "--python", sys.executable, "--python-version", PYTHON_VERSION,
-                      "--python-platform", platform,
+                      "--python-platform", platform, *extra,
                       "--output-format", "concise", "--color", "never"],
                      f"ty under python-platform {platform}",
                      f"type error(s) under python-platform {platform}:",

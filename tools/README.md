@@ -17,7 +17,7 @@ dispatches guest commands to WSL, so pass paths the guest can read.
 | `python tools/run.py fanout` | host / guest | Integrate worker lanes onto local `main`, repair, run `validate --candidate`, and safely retire lanes ([fan-out contract](fanout.md#fan-out-usage)) |
 | `python tools/run.py gate` | host / guest | Run `check`, `markdown`, and `typecheck` in one verdict |
 | `python tools/run.py gate --portable` | host / guest | Run the static gate with the checks that can run without the native HoldFast parser |
-| `python tools/run.py check` | host / guest | Check the [GitFanout](fanout.md#shared-gitfanout-manager), [MarkGuard](#shared-licensing-checks) and [CheriAsm](#shared-cheri-assembler) snapshots, [licensing](../COPYRIGHT.md#file-markings), encoding and whitespace, source-comment links, pure source and Markdown examples, JavaScript and editor assets, and plan-summary arithmetic |
+| `python tools/run.py check` | host / guest | Check the [GitFanout](fanout.md#shared-gitfanout-manager) and [CheriAsm](#shared-cheri-assembler) snapshots, [MarkGuard pin](#shared-licensing-checks), [licensing](../COPYRIGHT.md#file-markings), encoding and whitespace, source-comment links, pure source and Markdown examples, JavaScript and editor assets, and plan-summary arithmetic |
 | `python tools/run.py licensing` | host / guest | Inspect SPDX markings and assignments or run the [independent REUSE audit](#shared-licensing-checks) |
 | `python tools/run.py check --fix` | host / guest | Refresh only the generated estimate table in [PLAN.md](../PLAN.md#current-summary), then run all `check` rules |
 | `python tools/run.py markdown` | host / guest | Validate `tools/rumdl.toml` and run closed-world `rumdl` Markdown linting across the corpus |
@@ -450,7 +450,7 @@ older diagnostic bundles that claimed a source proof verdict for skipped replay.
 ### Shared licensing checks
 
 The [HoldFast adapter](toolchain/licensing.py) runs the pinned
-[MarkGuard package](markguard/) with the tracked corpus and its cached
+[MarkGuard package](https://github.com/symbiogenesis/MarkGuard) with the tracked corpus and its cached
 text. The [local policy](../licensing.toml) specifies the expected
 license, holder, opening comment and reviewed text digests independently
 of the [REUSE manifest](../REUSE.toml). The check rejects unsupported
@@ -468,23 +468,31 @@ python tools/run.py licensing inventory --json
 python tools/run.py licensing audit --json
 ```
 
-The first four commands run offline with Git and the standard library.
-The last also runs [FSFE REUSE](https://reuse.software/dev/) 6.3.0 and
+The [loader](toolchain/markguard_pin.py) checks the [pinned Git revision
+and module digests](markguard.json) before importing MarkGuard. It caches
+the package outside the checkout under `~/.cache/markguard/<revision>`.
+Set `MARKGUARD_CACHE` to choose another cache directory. On first use,
+supply a local checkout with `MARKGUARD_REPO`, keep a sibling `MarkGuard`
+checkout, or allow Git to fetch the pinned commit from GitHub. Set
+`MARKGUARD_OFFLINE=1` to require a local checkout or a populated cache.
+The first four commands then need only Git and the Python standard library.
+
+The audit also runs [FSFE REUSE](https://reuse.software/dev/) 6.3.0 and
 compares its effective metadata with the local expectations. Use a clean
 checkout and put the separate audit environment's executable directory
 on PATH. From a trusted MarkGuard checkout at the
-[pinned revision](markguard-pin.json), `uv sync --locked --group audit`
+[pinned revision](markguard.json), `uv sync --locked --group audit`
 provisions that environment. It stays outside HoldFast's runtime and
 [starter](#offline-release-closure).
 
 Review the upstream [license and notices](../THIRD-PARTY.md#markguard)
-before changing the snapshot. From a HoldFast worktree, use the full
-commit ID to export the package and verify it against the same local Git
-objects. Commit the modules and pin together.
+before updating the pin. From a HoldFast worktree, generate the pin from
+a trusted MarkGuard checkout and compare it with the same Git objects.
+Commit only the updated pin.
 
 ```console
-python <MarkGuard>/scripts/sync.py tools --revision <full-commit>
-python <MarkGuard>/scripts/sync.py tools --revision <full-commit> --check
+python <MarkGuard>/scripts/sync.py tools --revision <full-commit> --pin-only
+python <MarkGuard>/scripts/sync.py tools --revision <full-commit> --pin-only --check
 python tools/run.py test --only holdfast_checks
 ```
 

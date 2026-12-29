@@ -4,19 +4,16 @@
 import re
 from collections.abc import Mapping
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-import markguard
-from markguard.policy import HOLDER, TAG
-from toolchain import corpus
+from toolchain import corpus, markguard_pin
+
+if TYPE_CHECKING:
+    import markguard
 
 _ICON_FILE = "docs/github.svg"
 _MIT_PREFIX = "Copyright" + " (c) "
 BINARY_ASSETS = frozenset({"docs/playground-preview.png"})
-_OPENING_MARK_EXAMPLE = (
-    "<!-- REUSE-IgnoreStart -->\n\n```text\n"
-    f"# {TAG}: Apache-2.0\n"
-    "```\n\n<!-- REUSE-IgnoreEnd -->"
-)
 
 
 def validate(policy: markguard.Policy) -> None:
@@ -31,6 +28,9 @@ def validate(policy: markguard.Policy) -> None:
 def _policy(root: Path, loaded: corpus.Corpus) -> markguard.Policy:
     if "licensing.toml" not in loaded.indexed:
         raise ValueError("the repository policy must be tracked")
+    markguard_pin.activate()
+    import markguard
+
     policy = markguard.load(root)
     validate(policy)
     return policy
@@ -50,16 +50,21 @@ def marks_findings(
         policy = _policy(root, loaded)
     except (OSError, ValueError) as exc:
         return [f"licensing.toml: {exc}"]
+    import markguard.policy
+
     docs = {doc.name: doc.raw for doc in loaded.docs}
     cache = {**text_cache, **docs} if text_cache is not None else docs
     result = markguard.scan_marks(root, policy, loaded.tracked, cache=cache, strict=strict)
     problems = result.faults + result.rulings
-    if _OPENING_MARK_EXAMPLE not in docs.get("COPYRIGHT.md", ""):
+    example = f"<!-- REUSE-IgnoreStart -->\n\n```text\n# {markguard.policy.TAG}: Apache-2.0\n```\n\n<!-- REUSE-IgnoreEnd -->"
+    if example not in docs.get("COPYRIGHT.md", ""):
         problems.append("COPYRIGHT.md: missing the canonical Apache-2.0 example in a REUSE ignore block")
     return problems
 
 
 def _octicon_findings(root: Path, mit_text: str) -> list[str]:
+    from markguard.policy import HOLDER, TAG
+
     try:
         svg = (root / _ICON_FILE).read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as err:
@@ -95,6 +100,8 @@ def findings(root: Path, loaded: corpus.Corpus, *, strict: bool = True) -> list[
         policy = _policy(root, loaded)
     except (OSError, ValueError) as exc:
         return [f"licensing.toml: {exc}"]
+    import markguard
+
     result = markguard.scan_manifest(root, policy, loaded.tracked, indexed=loaded.indexed, strict=strict)
     if _ICON_FILE not in loaded.indexed:
         result.faults.append(f"{_ICON_FILE}: MIT-licensed SVG must be in a tracked file")
