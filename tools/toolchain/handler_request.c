@@ -56,3 +56,63 @@ static int hf_visit(struct hf_request *s, unsigned answers, unsigned *event) {
     } else return 4;
     return 0;
 }
+
+/* [One preassigned slot](../rocq/handler_lease.v#route). The owner serializes
+   access. Copies of tickets never grant a right to restart an incarnation. */
+struct hf_slot {
+    unsigned next, active, locked;
+    struct hf_request request;
+};
+struct hf_pool { struct hf_slot slots[2]; };
+struct hf_ticket { unsigned index, generation; };
+struct hf_receipt { unsigned status, published, result; };
+
+enum hf_reply {
+    HF_ISSUED, HF_VISITED, HF_RECEIPT, HF_CAPACITY, HF_EXHAUSTED,
+    HF_STALE, HF_PENDING, HF_COMPLETE, HF_FAULT
+};
+
+static enum hf_reply hf_bind(struct hf_pool *pool, unsigned index, struct hf_ticket *out) {
+    struct hf_slot *s;
+    if (index >= 2u) return HF_CAPACITY;
+    s = &pool->slots[index];
+    if (s->active || s->locked) return HF_CAPACITY;
+    if (s->next > 255u) return HF_EXHAUSTED;
+    out->index = index;
+    out->generation = s->next++;
+    s->active = 1u;
+    return HF_ISSUED;
+}
+
+static unsigned hf_matches(const struct hf_slot *s, unsigned index, const struct hf_ticket *h) {
+    return s->active && index == h->index && h->generation < s->next &&
+           h->generation + 1u == s->next;
+}
+
+static enum hf_reply hf_poll(struct hf_pool *pool, unsigned index, const struct hf_ticket *h,
+                             unsigned answers, unsigned *event) {
+    struct hf_slot *s;
+    if (index >= 2u) return HF_STALE;
+    s = &pool->slots[index];
+    if (!hf_matches(s, index, h)) return HF_STALE;
+    if (s->request.done) return HF_COMPLETE;
+    if (hf_visit(&s->request, answers, event)) return HF_FAULT;
+    return HF_VISITED;
+}
+
+static enum hf_reply hf_take(struct hf_pool *pool, unsigned index, const struct hf_ticket *h,
+                             struct hf_receipt *out) {
+    const struct hf_request empty = {0};
+    struct hf_slot *s;
+    if (index >= 2u) return HF_STALE;
+    s = &pool->slots[index];
+    if (!hf_matches(s, index, h)) return HF_STALE;
+    if (!s->request.done) return HF_PENDING;
+    out->status = s->request.status;
+    out->published = s->request.data.published;
+    out->result = s->request.data.result;
+    s->active = 0u;
+    if (s->request.data.reusable) s->request = empty;
+    else s->locked = 1u;
+    return HF_RECEIPT;
+}

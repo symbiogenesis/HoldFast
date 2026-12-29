@@ -118,29 +118,139 @@ static int hf_compare(const struct hf_request *s, unsigned event, const unsigned
     return 0;
 }
 
-static int hf_pairs(unsigned fault) {
-    unsigned mask, round, i, j, event;
-    for (mask = 0u; mask < 4096u; ++mask) {
-        struct hf_request slots[2] = {0};
-        for (round = 0u; round < 22u; ++round) {
-            for (i = 0u; i < 2u; ++i) {
-                const struct hf_expected *expected;
-                struct hf_request *s;
-                unsigned answers = i ? 4095u - mask : mask;
-                expected = &hf_paths[hf_cases[answers]];
-                j = fault == 18u ? 0u : i;
-                s = &slots[j];
-                if (round >= expected->length) {
-                    if (!s->done || s->status != expected->status) return 18;
-                    continue;
-                }
-                if (hf_visit(s, answers, &event)) return 18;
-                if (hf_compare(s, event, expected->steps[round])) return 18;
+/* Vary all unobserved answers between visits. The expected path is
+   independent of the code table and determines only the sampled bit. */
+static unsigned hf_answers(unsigned mask, unsigned round, unsigned event) {
+    unsigned unrelated = round % 2u ? 4095u : 0u;
+    if (event >= 16u && event < 40u) unrelated &= ~(1u << ((event - 16u) / 2u));
+    return mask ^ unrelated;
+}
+
+static int hf_pair(unsigned a, unsigned b, unsigned fault) {
+    struct hf_pool pool = {0};
+    struct hf_ticket tickets[2];
+    struct hf_ticket refused = {9, 9};
+    struct hf_receipt receipt = {9, 9, 9};
+    unsigned round, i, event = 0u, elapsed = 0u;
+    unsigned answers[2] = {a, b};
+    if (hf_bind(&pool, 2u, &refused) != HF_CAPACITY) return 28;
+    for (i = 0u; i < 2u; ++i) {
+        if (hf_bind(&pool, i, &tickets[i]) != HF_ISSUED) return 28;
+        if (tickets[i].index != i || tickets[i].generation != 0u) return 28;
+    }
+    for (round = 0u; round < 22u; ++round) {
+        for (i = 0u; i < 2u; ++i) {
+            const struct hf_expected *path = &hf_paths[hf_cases[answers[i]]];
+            struct hf_request *s = &pool.slots[fault == 18u ? 0u : i].request;
+            unsigned prior = s->ticks;
+            if (fault != 23u) elapsed += 3u;
+            if (hf_bind(&pool, i, &refused) != HF_CAPACITY) return 28;
+            if (refused.index != 9u || refused.generation != 9u) return 28;
+            if (round >= path->length) {
+                if (hf_poll(&pool, i, &tickets[i], 0u, &event) != HF_COMPLETE) return 28;
+                continue;
             }
+            if (fault == 20u && s->data.reusable) s->done = 1u;
+            if (hf_take(&pool, i, &tickets[i], &receipt) != HF_PENDING) return 20;
+            if (receipt.status != 9u || receipt.published != 9u || receipt.result != 9u) return 20;
+            if (hf_poll(&pool, i, &tickets[fault == 25u ? i : 1u-i], 0u, &event) != HF_STALE) return 25;
+            if (hf_poll(&pool, i, &tickets[i],
+                        hf_answers(answers[i], round, path->steps[round][0]), &event) != HF_VISITED) return 28;
+            if (hf_compare(s, event, path->steps[round])) return 18;
+            elapsed += s->ticks - prior;
         }
-        if (!slots[0].done || !slots[1].done) return 18;
+    }
+    if (elapsed != 132u + hf_paths[hf_cases[a]].ticks + hf_paths[hf_cases[b]].ticks) return 23;
+    if (elapsed > 200u || (a == 402u && b == 402u && elapsed != 200u)) return 23;
+    for (i = 0u; i < 2u; ++i) {
+        const struct hf_expected *path = &hf_paths[hf_cases[answers[i]]];
+        const struct hf_slot *s = &pool.slots[i];
+        unsigned committed = path->steps[path->length - 1u][6];
+        if (hf_take(&pool, i, &tickets[i], &receipt) != HF_RECEIPT) return 28;
+        if (fault == 24u && committed) receipt.published = 0u;
+        if (receipt.status != path->status || receipt.published != committed ||
+            receipt.result != committed * (HF_X + HF_Y)) return 24;
+        if (hf_take(&pool, i, &tickets[i], &receipt) != HF_STALE) return 19;
+        if (path->status == 4u) {
+            if (fault == 21u) pool.slots[i].locked = 0u;
+            if (hf_bind(&pool, i, &refused) != HF_CAPACITY) return 21;
+            if (!s->locked || s->request.status != 4u ||
+                hf_compare(&s->request, 44u, path->steps[path->length - 1u])) return 21;
+        } else {
+            struct hf_ticket next;
+            if (hf_bind(&pool, i, &next) != HF_ISSUED || next.generation != 1u) return 28;
+            if (s->request.pc || s->request.ticks || s->request.done || s->request.status ||
+                s->request.data.reusable || s->request.data.published || s->request.data.result) return 28;
+            if (fault == 19u) tickets[i].generation = 1u;
+            if (hf_poll(&pool, i, &tickets[i], 0u, &event) != HF_STALE) return 19;
+            if (hf_take(&pool, i, &tickets[i], &receipt) != HF_STALE) return 19;
+        }
     }
     return 0;
+}
+
+static int hf_exhaust(unsigned fault) {
+    struct hf_pool pool = {0};
+    struct hf_ticket h;
+    struct hf_receipt receipt;
+    unsigned n, step, event;
+    for (n = 0u; n < 256u; ++n) {
+        if (hf_bind(&pool, 1u, &h) != HF_ISSUED || h.generation != n) return 22;
+        for (step = 0u; step < 16u; ++step) {
+            if (hf_poll(&pool, 1u, &h, 0u, &event) != HF_VISITED) return 22;
+        }
+        if (hf_take(&pool, 1u, &h, &receipt) != HF_RECEIPT) return 22;
+        if (receipt.status || !receipt.published || receipt.result != HF_X + HF_Y) return 22;
+    }
+    if (fault == 22u) pool.slots[1].next = 0u;
+    if (hf_bind(&pool, 1u, &h) != HF_EXHAUSTED || h.generation != 255u) return 22;
+    if (pool.slots[1].next != 256u || pool.slots[1].active) return 22;
+    return 0;
+}
+
+/* Each exit reaches both its row and charge ceiling. Hold comes last
+   because no later incarnation can follow quarantine. */
+static int hf_mixed(unsigned fault) {
+    struct hf_pool pool = {0};
+    struct hf_ticket h;
+    struct hf_receipt receipt;
+    static const unsigned masks[5] = {530u, 402u, 210u, 10u, 2450u};
+    static const unsigned costs[5] = {31u, 34u, 32u, 15u, 33u};
+    static const unsigned lengths[5] = {20u, 22u, 20u, 11u, 21u};
+    unsigned n, step, event, work = 0u, rows = 0u;
+    for (n = 0u; n < 5u; ++n) {
+        const struct hf_expected *path = &hf_paths[hf_cases[masks[n]]];
+        const struct hf_request *r = &pool.slots[0].request;
+        if (hf_bind(&pool, 0u, &h) != HF_ISSUED || h.generation != n) return 28;
+        for (step = 0u; step < 22u; ++step) {
+            enum hf_reply reply = hf_poll(&pool, 0u, &h, masks[n], &event);
+            if (step >= path->length) {
+                if (reply != HF_COMPLETE) return 28;
+                continue;
+            }
+            if (reply != HF_VISITED || hf_compare(r, event, path->steps[step])) return 28;
+            ++rows;
+        }
+        if (r->ticks != costs[n] || path->length != lengths[n]) return 28;
+        if (fault != 26u || n != 4u) work += r->ticks;
+        if (hf_take(&pool, 0u, &h, &receipt) != HF_RECEIPT || receipt.status != n) return 28;
+    }
+    if (hf_bind(&pool, 0u, &h) != HF_CAPACITY || rows != 94u || work != 145u) return 26;
+    return 0;
+}
+
+static int hf_pairs(unsigned fault) {
+    unsigned mask;
+    int rc;
+    for (mask = 0u; mask < 4096u; ++mask) {
+        rc = hf_pair(mask, 4095u - mask, fault);
+        if (rc) return rc;
+    }
+    rc = hf_pair(402u, 402u, fault);
+    if (rc) return rc;
+    rc = hf_exhaust(fault);
+    if (rc) return rc;
+    return hf_mixed(fault);
 }
 
 int hf_trial(unsigned fault) {
@@ -223,7 +333,8 @@ static const struct hf_expected hf_paths[] = {{
 {_DRIVER}"""
     driver = "int main(void) { return hf_trial(0u); }"
     ccomp = first_slice.default_freehold_ccomp() or first_slice.QUALIFIED_Q39_CCOMP
-    controls = ("helper", "child", "commit", "gate", "checkpoint", "elapsed", "result", "alias")
+    controls = ("helper", "child", "commit", "gate", "checkpoint", "elapsed", "result", "alias",
+                "stale", "pending", "held", "exhausted", "gap", "receipt", "index", "mixed")
     result = c11_oracle.replay(
         label="structured request", stem="request", prefix="holdfast-request-",
         oracle=oracle, positive_driver=driver, expected_stdout="",
@@ -234,6 +345,7 @@ static const struct hf_expected hf_paths[] = {{
     return result | {
         "image_sha256": sha256_bytes(image.encode()), "oracle_sha256": sha256_bytes(oracle.encode()),
         "paired_rotations": len(cases), "visits": max(len(c.steps) for c in cases),
+        "incarnations": 256, "gap": 3, "tight_pair_ticks": 200, "mixed_ticks": 145, "mixed_rows": 94,
         "assignments": len(cases), "paths": len(indices), "cuts": sum(1 + len(c.steps) for c in cases),
         "exits": [sum(c.status == i for c in cases) for i in range(5)],
     }
