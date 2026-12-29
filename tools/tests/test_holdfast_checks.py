@@ -80,6 +80,36 @@ def _markdown_suppression_and_batch_controls() -> None:
            f"closed-world batch must refuse missing heading fragments: {frag_findings!r}")
 
 
+def _markguard_source() -> None:
+    revision = "a" * 40
+    with tempfile.TemporaryDirectory(prefix="holdfast-source-") as temp, \
+            patch.dict(os.environ), patch("subprocess.run") as run:
+        scratch = Path(temp)
+        run.return_value.stdout = b"commit"
+        os.environ.pop("MARKGUARD_REPO", None)
+        os.environ.pop("MARKGUARD_OFFLINE", None)
+        markguard_pin._archive(scratch, revision)
+        fetches = [call.args[0][-2:] for call in run.call_args_list if "fetch" in call.args[0]]
+        ensure(fetches == [["https://github.com/symbiogenesis/MarkGuard", revision]],
+               "a cache miss must fetch the exact commit from GitHub")
+
+        run.reset_mock()
+        os.environ["MARKGUARD_OFFLINE"] = "1"
+        try:
+            markguard_pin._archive(scratch, revision)
+        except ValueError as error:
+            ensure("MARKGUARD_REPO" in str(error), "missing offline checkout guidance")
+        else:
+            raise AssertionError("accepted an offline cache miss without a local checkout")
+        run.assert_not_called()
+
+        local = str(scratch / "local")
+        os.environ["MARKGUARD_REPO"] = local
+        markguard_pin._archive(scratch, revision)
+        ensure(all(local in call.args[0] and "fetch" not in call.args[0] for call in run.call_args_list),
+               "an explicit checkout must supply the commit without fetching")
+
+
 def _external_markguard() -> None:
     repo = corpus.find_root()
     manifest = markguard_pin.MANIFEST
@@ -500,6 +530,7 @@ def cases() -> list[Case]:
         Case("rumdl-settings-schema-and-policy", _rumdl_settings_policy),
         Case("markdown-suppression-and-closed-world-batch", _markdown_suppression_and_batch_controls),
         Case("spdx-marks-across-file-kinds", _spdx_marks_controls),
+        Case("markguard-source-selection", _markguard_source),
         Case("markguard-offline-external-pin", _external_markguard),
         Case("license-policy-paths-texts-and-snippet", _license_policy_controls),
         Case("editorconfig-and-glyph-hygiene", _editorconfig_and_glyph_controls),

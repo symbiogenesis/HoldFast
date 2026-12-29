@@ -471,10 +471,10 @@ python tools/run.py licensing audit --json
 The [loader](toolchain/markguard_pin.py) checks the [pinned Git revision
 and module digests](markguard.json) before importing MarkGuard. It caches
 the package outside the checkout under `~/.cache/markguard/<revision>`.
-Set `MARKGUARD_CACHE` to choose another cache directory. On first use,
-supply a local checkout with `MARKGUARD_REPO`, keep a sibling `MarkGuard`
-checkout, or allow Git to fetch the pinned commit from GitHub. Set
-`MARKGUARD_OFFLINE=1` to require a local checkout or a populated cache.
+Set `MARKGUARD_CACHE` to choose another cache directory. On a cache miss,
+Git fetches the pinned commit from GitHub by default. To use a local
+checkout, set `MARKGUARD_REPO` to its path. Set `MARKGUARD_OFFLINE=1`
+to require a populated cache or an explicit local checkout.
 The first four commands then need only Git and the Python standard library.
 
 The audit also runs [FSFE REUSE](https://reuse.software/dev/) 6.3.0 and
