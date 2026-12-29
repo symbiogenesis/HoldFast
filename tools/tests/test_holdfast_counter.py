@@ -92,6 +92,11 @@ def _counter_replay() -> None:
         "CounterInterference.prefix", "CounterInterference.visible", "CounterInterference.concurrent_return",
         "CounterInterference.all_cuts", "CounterInterference.all_refusals", "CounterInterference.held_device",
     } <= set(refs), "missing physical interleaving or collection audit")
+    ensure({
+        "CounterObservation.start_pair", "CounterObservation.paired_steps", "CounterObservation.paired_run",
+        "CounterObservation.paired_collection", "CounterObservation.public_trace", "CounterObservation.adaptive",
+        "CounterObservation.private_reads", "CounterObservation.public_controls", "CounterObservation.different_public_input",
+    } <= set(refs), "missing paired packet, schedule or public observation audit")
     if shutil.which("clang") is not None:
         probe = cast("dict[str, object]", report["rv64_object"])
         ensure({
