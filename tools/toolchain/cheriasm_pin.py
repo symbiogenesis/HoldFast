@@ -113,7 +113,7 @@ def prepare(tools: Path) -> str:
         raise ValueError(f"redirected CheriAsm package: {package}")
     # Removing a formerly tracked package can leave just its bytecode directory.
     if not package.exists() or all(p.name == "__pycache__" for p in package.iterdir()):
-        with tempfile.TemporaryDirectory(dir=tools) as tmp:
+        with tempfile.TemporaryDirectory(prefix=".cheriasm-", dir=tools) as tmp:
             scratch = Path(tmp)
             staging = scratch / "package"
             _export(_repository(tools, revision, scratch), revision, staging)
