@@ -570,6 +570,29 @@ A grant names an entire physical interval. Installed translation,
 capability provenance and the ordering and atomicity of the deployed
 machine require separate evidence.
 
+### Compiled charge and cancellation
+
+With Clang present, the [counter audit](../../tools/toolchain/counter_probe.py#qualify)
+also compiles a complete RV64IA LP64 charge. The [instruction proof](../../tools/rocq/counter_instructions.v#bound_to_charge)
+executes its eleven words given an accepted charge and the declared
+register inputs. One relaxed atomic add returns the old value. Eight
+stores install the exact private receipt, with the live flag last.
+The audit rejects six compiled changes. Moving the flag one store earlier
+keeps the final bytes identical and exposes an incomplete live record.
+
+The [cancellation proof](../../tools/rocq/counter_checkpoint.v#cancellation_race)
+checks a request that could commit. Cancellation at the final checkpoint
+retires the allowance and preserves memory. A later arrival, including
+one just before the atomic add, latches until the region ends and gets
+`too_late`. The proof splits execution at
+[every boundary](../../tools/rocq/counter_checkpoint.v#every_boundary)
+and checks the [marker](../../tools/rocq/counter_checkpoint.v#live_last)
+before and after the last store. It assumes an uninterrupted region,
+indivisible addition and sticky delivery. The instruction count excludes
+checkpoint handling and scheduling. This local model covers the register
+inputs, scalar effects and return of the development object. The deployed
+ABI, instruction semantics and elapsed bounds need independent evidence.
+
 ## Exit closure and bounded progress
 
 Ordinary outcome-indexed exits restore invariants and end guards without unproved destructors:
