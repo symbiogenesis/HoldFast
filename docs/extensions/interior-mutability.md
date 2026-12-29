@@ -531,6 +531,45 @@ The model assumes protected pending records and linear access to the
 ledger. It excludes device and task scheduling, compiler transport and
 the timing of real completion.
 
+### Private completion records
+
+The [physical grant check](../../tools/rocq/counter_footprint.v#alias_exclusion)
+takes the peer ranges after address translation. The aligned counter and
+the owner's 64-byte completion slot occupy disjoint ranges of ordinary
+memory. A peer CPU or device grant must miss both ranges. An atomic peer
+can hold exactly the same counter word for the same cell and generation.
+The [narrowed access](../../tools/rocq/counter_footprint.v#peer_execution)
+gives the same result and memory as the owner's operation. Adjacent
+writes are allowed, including one ending immediately before the counter
+and one starting immediately after the record.
+
+The [charge](../../tools/rocq/counter_pending.v#begin_charge) checks an
+empty record and field widths before committing. It saves eight
+little-endian words on the same byte and tag bank as the counter. These
+hold the live flag, cell, generation, worker index, ticket, packet event,
+observed length and returned old value. The [reader](../../tools/rocq/counter_receipt.v#exact_record)
+requires untagged, initialized words. Across any finite interleaving of
+peer writes, other counter operations and packet actions, the
+[pending record](../../tools/rocq/counter_pending.v#pending_history)
+keeps every byte and tag. Even if collection never succeeds, the live
+request [blocks](../../tools/rocq/counter_pending.v#protected) repeat
+charges, cancellation, reset, packet reuse and record replacement.
+
+[Collection](../../tools/rocq/counter_collection.v#take_exactly) matches
+every field, requires the fresh acknowledgment and retires the last
+ticket. It joins the charge, restores private writing and clears the
+record. A second collection fails. The [reset proof](../../tools/rocq/counter_collection.v#reset_after_take)
+keeps the record vacant and excludes the old handle through later
+generations. The [two-worker replay](../../tools/rocq/counter_collection.v#joined_service)
+checks the final count, adjacent writes and the packet's untouched tail.
+
+This model assumes a complete physical grant inventory, serialized
+operations on a protected ledger and packet slot, truthful device
+releases and the [ordered store buffers](#visibility-through-fifo-store-buffers).
+A grant names an entire physical interval. Installed translation,
+capability provenance and the ordering and atomicity of the deployed
+machine require separate evidence.
+
 ## Exit closure and bounded progress
 
 Ordinary outcome-indexed exits restore invariants and end guards without unproved destructors:

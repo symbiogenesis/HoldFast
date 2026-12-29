@@ -33,6 +33,14 @@ _PUBLICATION_LAWS: Final = (
 _SERVICE_LAWS: Final = (
     "delivered", "charged", "collected", "while_pending", "service", "combined_client", "refused_compositions",
 )
+_FOOTPRINT_LAWS: Final = ("regions", "alias_exclusion", "peer_execution", "isolated_store", "touching", "alias_controls")
+_RECEIPT_LAWS: Final = (
+    "same_words", "exact_record", "record_frame", "distinct", "installed", "record_bytes", "record_controls",
+)
+_PENDING_LAWS: Final = ("only_owner", "reserved", "survives", "pending_history", "protected")
+_COLLECTION_LAWS: Final = (
+    "take_exactly", "taken", "reset_after_take", "packet_to_collection", "joined_service", "collection_controls",
+)
 
 
 def _operation(obj: bytes) -> int:
@@ -107,12 +115,19 @@ Proof. repeat split; reflexivity. Qed.
 
 def qualify(*, replay_rocq: bool) -> dict[str, object]:
     """Replay the memory laws, binding available development object words in the same audit."""
-    names = ("mutation_cell_laws", "counter_word", "counter_history", "publication_order", "counter_publication")
+    names = (
+        "mutation_cell_laws", "counter_word", "counter_history", "publication_order", "counter_publication",
+        "counter_footprint", "counter_receipt", "counter_pending", "counter_collection",
+    )
     units = [(f"{name}.v", (_ROCQ / f"{name}.v").read_bytes()) for name in names]
     references = [f"CounterWord.{name}" for name in _WORD_LAWS]
     references.extend(f"CounterHistory.{name}" for name in _HISTORY_LAWS)
     references.extend(f"PublicationOrder.{name}" for name in _PUBLICATION_LAWS)
     references.extend(f"CounterPublication.{name}" for name in _SERVICE_LAWS)
+    references.extend(f"CounterFootprint.{name}" for name in _FOOTPRINT_LAWS)
+    references.extend(f"CounterReceipt.{name}" for name in _RECEIPT_LAWS)
+    references.extend(f"CounterPending.{name}" for name in _PENDING_LAWS)
+    references.extend(f"CounterCollection.{name}" for name in _COLLECTION_LAWS)
     imports = list(names[1:])
     probe = None
     if (clang := shutil.which("clang")) is not None:

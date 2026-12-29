@@ -70,6 +70,16 @@ def _counter_replay() -> None:
         "CounterPublication.service", "CounterPublication.while_pending",
         "CounterPublication.combined_client", "CounterPublication.refused_compositions",
     } <= set(refs), "missing packet charge, delayed collection or refusal audit")
+    ensure({
+        "CounterFootprint.alias_exclusion", "CounterFootprint.peer_execution", "CounterFootprint.isolated_store",
+        "CounterFootprint.alias_controls", "CounterReceipt.exact_record", "CounterReceipt.record_frame",
+        "CounterReceipt.record_bytes", "CounterReceipt.record_controls",
+    } <= set(refs), "missing physical grant and receipt layout checks")
+    ensure({
+        "CounterPending.only_owner", "CounterPending.reserved", "CounterPending.pending_history", "CounterPending.protected",
+        "CounterCollection.take_exactly", "CounterCollection.taken", "CounterCollection.reset_after_take",
+        "CounterCollection.packet_to_collection", "CounterCollection.joined_service", "CounterCollection.collection_controls",
+    } <= set(refs), "missing pending record, interleaving or collection audit")
     if shutil.which("clang") is not None:
         probe = cast("dict[str, object]", report["rv64_object"])
         ensure("counter_object.object_words" in refs, "missing object binding")
