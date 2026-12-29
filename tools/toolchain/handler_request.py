@@ -1,0 +1,132 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Project the [bounded request](../../docs/extensions/handlers-async.md#bounded-request-replay)
+and check the exact reaction table before compiling it.
+"""
+
+from pathlib import Path
+
+from toolchain import handler_certificate, handler_request_native, handler_source, parser
+from toolchain.ast import source_text
+from toolchain.hashing import sha256_bytes
+
+type Code = list[tuple[int, int, int]]
+UNITS = ("handler_async_laws", "handler_scope", "handler_request", "handler_reactions", "handler_storage", "handler_delivery",
+         "handler_rounds", "handler_rotation")
+AUDIT = (
+    "HandlerScope.at_index", "HandlerScope.every_ticket", "HandlerScope.tail_cost",
+    "HandlerScope.release", "HandlerScope.withheld", "HandlerScope.mixed",
+    "HandlerRequest.protocol", "HandlerRequest.commit_once", "HandlerRequest.early",
+    "HandlerRequest.child_result", "HandlerRequest.cleanup_trace", "HandlerReactions.attained",
+    "HandlerReactions.resource_exits", "HandlerReactions.unambiguous", "HandlerStorage.every_prefix",
+    "HandlerDelivery.all_prefixes", "HandlerDelivery.duplicate_site", "HandlerWitness.online",
+    "HandlerRounds.exact_completion", "HandlerRounds.once", "HandlerRounds.stale", "HandlerRounds.exhausted",
+    "HandlerRounds.reachable", "HandlerRounds.protected_exit", "HandlerRounds.controls",
+    "HandlerRotation.isolated", "HandlerRotation.complete", "HandlerRotation.tight", "HandlerWitness.rotation",
+    "HandlerWitness.image", "HandlerWitness.cuts", "HandlerWitness.capacity",
+    "HandlerWitness.exits", "HandlerWitness.duration_bound",
+)
+
+
+def project(compiled: parser.Build, source: bytes) -> tuple[int, int, dict[str, object]]:
+    source_text(source)
+    tree = parser.parse_source(compiled, source, surface=True)["ast"]
+    if not isinstance(tree, dict):
+        raise TypeError("expected request module")
+    at = handler_source.node_at
+    submit = at(source, tree, "declarations", 2)
+    helper = at(source, submit, "body", "statements", 0, "value")
+    scope = at(source, submit, "body", "statements", 1)
+    child = at(source, scope, "body", "statements", 0, "value")
+    x, y = (handler_source.literal(source, at(source, call, "value", "arguments", 0, "value"), 255)
+            for call in (helper, child))
+    shape = f"""module Request;
+async Nat Read(Nat input);
+async Nat Check(Nat input);
+public async Nat Submit() {{
+    let first = await Read({x});
+    scope () {{
+        let work = spawn Check({y});
+        let second = await work;
+        return commit (first + second);
+    }}
+}}
+on cancel {{ return (); }}
+""".encode("ascii")
+    expected = parser.parse_source(compiled, shape, surface=True)["ast"]
+    handler_source.match_tree(source, tree, expected, tree, "bounded request")
+    origins = {
+        "helper": helper["span"], "spawn": child["span"],
+        "join": at(source, scope, "body", "statements", 1, "value")["span"],
+        "commit": at(source, scope, "body", "statements", 2, "value")["span"],
+        "cleanup": at(source, submit, "cancel")["span"],
+    }
+    return x, y, origins
+
+
+def lower() -> Code:
+    """Lay out the true arm first. A false test jumps over the entire arm."""
+    events = ("enter", "park_helper", "take", "drop", "full", "spawn", "park_child", "ok",
+              "failed", "cancelled", "accept", "commit", "late", "cleanup", "repeat", "release")
+    charges = {"park_helper": 5, "park_child": 7, "cleanup": 3, "commit": 2}
+
+    def act(name: str, tail: Code) -> Code:
+        return [(1, events.index(name), charges.get(name, 1)), *tail]
+
+    def ask(site: int, yes: Code, no: Code) -> Code:
+        return [(0, site, len(yes)), *yes, *no]
+
+    held = [(2, 4, 0)]
+
+    def gate(status: int) -> Code:
+        return ask(11, held, act("release", [(2, status, 0)]))
+
+    def cleanup(status: int) -> Code:
+        tail = ask(10, held, gate(status))
+        return act("cleanup", ask(7, act("repeat", tail), tail))
+
+    cancel = act("accept", cleanup(1))
+    final = ask(8, cancel, act("commit", ask(9, act("late", gate(0)), gate(0))))
+
+    def join(pending: bool) -> Code:
+        stopped = ask(6, act("failed", cancel), act("cancelled" if pending else "ok", cancel))
+        completed = ask(6, act("failed", cleanup(2)), act("ok", final))
+        return ask(5, stopped, completed)
+
+    child = act("spawn", ask(4, act("park_child", join(True)), join(False)))
+    ready = act("take", ask(3, act("full", gate(3)), child))
+    drop = act("drop", cancel)
+    delayed = act("park_helper", ask(2, drop, ready))
+    return ask(0, drop, act("enter", ask(1, delayed, ready)))
+
+
+def witness(code: Code, x: int, y: int, ticks: int) -> str:
+    table = ";\n  ".join(f"({op}, {arg}, {delta})" for op, arg, delta in code)
+    return f"""(* SPDX-License-Identifier: Apache-2.0 *)
+From Stdlib Require Import Lists.List Arith.PeanoNat.
+Require Import handler_request handler_reactions handler_storage handler_delivery handler_rotation.
+Import ListNotations HandlerRequest HandlerReactions HandlerStorage.
+Definition table := [{table}].
+Theorem image : map encode (lower request) = table.
+Proof. reflexivity. Qed.
+Definition cuts := fun a => every_cut a request.
+Definition capacity := fun p => bounded {x} {y} p
+  (proj1 (Nat.leb_le {x} 255) eq_refl) (proj1 (Nat.leb_le {y} 255) eq_refl).
+Definition rotation := fun o slots => HandlerRotation.rotation o slots {x} {y}.
+Definition online := HandlerDelivery.adaptive_exits {x} {y}.
+Definition exits := lowered_result {x} {y}.
+Theorem duration_bound : bound request = {ticks}.
+Proof. reflexivity. Qed.
+"""
+
+
+def qualify(root: Path, compiled: parser.Build, source: bytes) -> dict[str, object]:
+    x, y, origins = project(compiled, source)
+    code = lower()
+    trials = handler_request_native.trials()
+    ticks = max(row.ticks for row in trials)
+    proof = handler_certificate.audit(root, UNITS, AUDIT, witness(code, x, y, ticks), sha256_bytes(source))
+    native = handler_request_native.replay(root, code, trials, x, y)
+    return proof | {
+        "parser": compiled.receipt["scope"], "origins": origins, "inputs": [x, y],
+        "committed_result": x + y, "rows": len(code), "max_ticks": ticks, "native": native,
+    }

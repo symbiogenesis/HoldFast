@@ -1222,6 +1222,11 @@ def _run_check_handlers(_root: Path, args: argparse.Namespace) -> dict[str, obje
         from toolchain import handler_choice
 
         return handler_choice.qualify(_root, args.choice)
+    if args.request_source is not None:
+        from toolchain import handler_request
+
+        with holdfast_parser.cached_build(_root) as compiled:
+            return handler_request.qualify(_root, compiled, holdfast_parser.read_source(args.request_source))
     if args.choice_source is not None:
         from toolchain import handler_source
 
@@ -2393,6 +2398,7 @@ def _argument_parser() -> argparse.ArgumentParser:
     handler_input.add_argument("--progress", type=Path, help="prove checkpoint progress over a bounded reaction graph")
     handler_input.add_argument("--choice", type=Path, help="replay graded snapshot callbacks and frame usage in Rocq")
     handler_input.add_argument("--choice-source", type=Path, help="check and lower a closed graded choice client")
+    handler_input.add_argument("--request-source", type=Path, help="replay a bounded helper and child through C11")
     cells = commands.add_parser(
         "check-cells", help="check interior-mutability cell, borrow, snapshot, share, and CountCell laws",
     )

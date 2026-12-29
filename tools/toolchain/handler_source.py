@@ -20,7 +20,7 @@ def _error(source: bytes, node: Node, message: str) -> HoldFastError:
     return HoldFastError("type", point.line, point.column, message)
 
 
-def _at(source: bytes, node: Node, *path: str | int) -> Node:
+def node_at(source: bytes, node: Node, *path: str | int) -> Node:
     current: parser.Json = node
     for key in path:
         if isinstance(key, str) and isinstance(current, dict) and key in current:
@@ -29,30 +29,30 @@ def _at(source: bytes, node: Node, *path: str | int) -> Node:
         elif isinstance(key, int) and isinstance(current, list) and key < len(current):
             current = current[key]
         else:
-            raise _error(source, node, f"expected snapshot choice component {key}")
+            raise _error(source, node, f"expected handler component {key}")
     if not isinstance(current, dict):
-        raise _error(source, node, "expected snapshot choice expression")
+        raise _error(source, node, "expected a handler expression")
     return current
 
 
-def _same(source: bytes, actual: parser.Json, expected: parser.Json, parent: Node) -> None:
+def match_tree(source: bytes, actual: parser.Json, expected: parser.Json, parent: Node, label: str) -> None:
     """Compare every semantic field, including unused contracts and optional arguments."""
     if isinstance(actual, dict) and isinstance(expected, dict):
         if actual.keys() != expected.keys():
-            raise _error(source, actual, f"expected snapshot choice {expected.get('kind', 'identifier')}")
+            raise _error(source, actual, f"expected {label} {expected.get('kind', 'identifier')}")
         for key, value in expected.items():
             if key != "span":
-                _same(source, actual[key], value, actual)
+                match_tree(source, actual[key], value, actual, label)
     elif isinstance(actual, list) and isinstance(expected, list):
         if len(actual) != len(expected):
             raise _error(source, parent, f"expected {len(expected)} entries in {parent.get('kind')}")
         for a, e in zip(actual, expected, strict=True):
-            _same(source, a, e, parent)
+            match_tree(source, a, e, parent, label)
     elif type(actual) is not type(expected) or actual != expected:
-        raise _error(source, parent, f"snapshot choice expects {expected!r}, found {actual!r}")
+        raise _error(source, parent, f"{label} expects {expected!r}, found {actual!r}")
 
 
-def _literal(source: bytes, node: Node, maximum: int) -> int:
+def literal(source: bytes, node: Node, maximum: int) -> int:
     text = node.get("value")
     if (node.get("kind") != "nat" or node.get("suffix") != "" or not isinstance(text, str)
             or not DECIMAL.fullmatch(text) or len(text) > 8 or int(text) > maximum):
@@ -82,24 +82,24 @@ def project(compiled: parser.Build, source: bytes) -> tuple[dict[str, object], i
     tree = parser.parse_source(compiled, source, surface=True)["ast"]
     if not isinstance(tree, dict):
         raise _error(source, {}, "expected a snapshot choice module")
-    explore = _at(source, tree, "declarations", 1)
-    grade = _at(source, explore, "parameters", 0, "grade")
-    domain = _at(source, grade, "callee", "name").get("text")
+    explore = node_at(source, tree, "declarations", 1)
+    grade = node_at(source, explore, "parameters", 0, "grade")
+    domain = node_at(source, grade, "callee", "name").get("text")
     if not isinstance(domain, str) or domain not in ("NatExact", "NatBound"):
         raise _error(source, grade, "callback usage requires NatExact or NatBound")
-    allowance = _literal(source, _at(source, grade, "arguments", 0, "value"), 1024)
-    handler = _at(source, explore, "body", "statements", 0, "value")
-    args = _at(source, handler, "value").get("arguments")
+    allowance = literal(source, node_at(source, grade, "arguments", 0, "value"), 1024)
+    handler = node_at(source, explore, "body", "statements", 0, "value")
+    args = node_at(source, handler, "value").get("arguments")
     if not isinstance(args, list) or not 1 <= len(args) <= 4:
         raise _error(source, handler, "expected one through four choice arguments")
     arity = len(args)
-    body = _at(source, tree, "declarations", 2, "body", "statements", 0, "value",
+    body = node_at(source, tree, "declarations", 2, "body", "statements", 0, "value",
                "arguments", 0, "value", "body")
-    x = _literal(source, _at(source, body, "left"), 255)
-    y = _literal(source, _at(source, body, "right"), 255)
+    x = literal(source, node_at(source, body, "left"), 255)
+    y = literal(source, node_at(source, body, "right"), 255)
     canonical = _shape(arity, domain, allowance, x, y)
     expected = parser.parse_source(compiled, canonical, surface=True)["ast"]
-    _same(source, tree, expected, tree)
+    match_tree(source, tree, expected, tree, "snapshot choice")
     calls = 2 ** arity
     if calls > allowance or (domain == "NatExact" and calls != allowance):
         raise _error(source, grade, f"{domain} allowance {allowance} cannot justify {calls} callback uses")
@@ -114,8 +114,8 @@ def project(compiled: parser.Build, source: bytes) -> tuple[dict[str, object], i
     }
     origins: dict[str, object] = {
         "handler": handler["span"], "grade": grade["span"], "callback": body["span"],
-        "operations": [_at(source, handler, "value", "arguments", i, "value")["span"] for i in range(arity)],
-        "resumptions": [_at(source, handler, "clauses", 0, "body", side)["span"] for side in ("left", "right")],
+        "operations": [node_at(source, handler, "value", "arguments", i, "value")["span"] for i in range(arity)],
+        "resumptions": [node_at(source, handler, "clauses", 0, "body", side)["span"] for side in ("left", "right")],
     }
     return spec, arity, origins
 

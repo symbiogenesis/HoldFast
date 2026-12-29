@@ -369,6 +369,70 @@ exercise a bypass on just one edge and a masked cycle. The result assumes
 the supplied graph, site costs and suffix limits. A target timing claim also
 needs correspondence with the executable, scheduling and quiescence evidence.
 
+### Bounded request replay
+
+Run the [request example](../../tools/tests/fixtures/handler-request.hf)
+with the checked reaction table.
+
+```console
+python tools/run.py holdfast-parser check-handlers --request-source tools/tests/fixtures/handler-request.hf
+```
+
+`Submit` first awaits `Read(17)` in its own frame. It spawns one
+`Check(25)`, collects the result and commits the sum, 42. The two
+declared operations return their byte-sized arguments on success.
+This is a supplied contract. Each pending visit has one bounded wait.
+The [projector](../../tools/toolchain/handler_request.py#project)
+checks the entire development parser tree for this shape, allows both
+literals to vary from 0 through 255 and reports the authored byte ranges.
+
+The [request](../../tools/rocq/handler_request.v#request) samples twelve
+decisions. A set bit has the following meaning when the path reaches it.
+
+| Bit | Observation |
+| --- | --- |
+| 0 | Cancellation at helper entry, before any body work |
+| 1, 2 | A pending helper, then cancellation on its return |
+| 3 | No child slot available |
+| 4 | A pending child |
+| 5, 6 | Cancellation at collection and a child failure, respectively |
+| 7 | Another delivery during cleanup |
+| 8, 9 | Cancellation before the commit or a late request after it |
+| 10, 11 | Cleanup failure or missing permission to reuse storage |
+
+A ready result or child failure stays visible during cancellation.
+The [protocol proof](../../tools/rocq/handler_request.v#protocol) checks
+every branch against the resource transitions. A held exit preserves
+any commit and withholds reuse. In the separate
+[scope model](../../tools/rocq/handler_scope.v#at_index), a failure marks
+later siblings and an ordinary error value leaves them alone.
+[Reclamation](../../tools/rocq/handler_rounds.v#protected_exit) requires
+distinct live slots, disjoint exclusive resources, the complete ordered
+receipts and release gates. After reuse, an old incarnation can neither
+collect nor cancel the new occupant. These checks assume protected scope
+records and truthful reader, quiescence and sweep observations.
+
+Rocq checks the [387 encoded rows](../../tools/rocq/handler_reactions.v#lower),
+the [frame fields at every event](../../tools/rocq/handler_storage.v#every_prefix)
+and [delivery during execution](../../tools/rocq/handler_delivery.v#all_prefixes).
+Each path tests a site at most once. A single assignment therefore describes
+every prefix even when a decision depends on earlier work. With independent
+slots and local decisions, [22 visits](../../tools/rocq/handler_rotation.v#rotation)
+per request suffice. One path needs all 22. The maximum charge is 34 units.
+Helper and child waits cost five and seven, cleanup costs three and commit
+costs two. All other visits cost one. Actual waiting and scheduling bounds
+require a target timing contract.
+
+The [independent oracle](../../tools/toolchain/handler_request_native.py)
+checks the [C11 interpreter](../../tools/toolchain/handler_request.c)
+at two optimization levels. It covers 4,096 assignments, 128 distinct
+paths, 47,560 saved states including both endpoints and 4,096 paired
+rotations. The [controls](../../tools/tests/test_holdfast_handler_scope.py)
+include a changed pending jump and two requests sharing a slot.
+CompCert assembly emission is reported separately. The local replay
+assumes the parser projection and supplied operations. It does not
+establish production service qualification or target execution.
+
 <a id="qualification"></a>
 
 ## First async service qualification
