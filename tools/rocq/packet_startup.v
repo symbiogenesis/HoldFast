@@ -138,7 +138,7 @@ Definition crossed i a entered p :=
   memory (checked p) = memory (entry p) /\ tags (checked p) = tags (entry p) /\
   bank (checked p) 1 = C.Link (F.resume i) /\
   bank (checked p) 14 = C.Sentry (F.guard i) /\
-  if entered : bool then inputs (checked p) = Some a /\ returns (checked p) = returns (entry p)
+  if entered : bool then inputs (checked p) = Some a /\ G.preserved i (entry p) (checked p)
   else bank (checked p) 10 = C.Scalar 1 /\ returns (checked p) = tl (returns (entry p)).
 
 Theorem cross i a entered p :
@@ -163,7 +163,7 @@ Proof.
   split; [exact mem|]. split; [exact tags_ok|]. split; [exact link|].
   split; [rewrite same by discriminate; exact sentry|].
   destruct entered.
-  - destruct out as [_ [[_ [_ stack]] grants]]. split; [exact (G.raw_inputs _ _ grants expected)|exact stack].
+  - destruct out as [_ [kept grants]]. split; [exact (G.raw_inputs _ _ grants expected)|exact kept].
   - destruct out as [_ [_ [stack status]]]. auto.
 Qed.
 

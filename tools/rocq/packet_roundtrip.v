@@ -164,35 +164,58 @@ Qed.
 (* The same raw state that supplies the initial spans also starts the
    validator. Its return memory, after every permitted resumption, carries
    the [reviewed result and loan claims](packet_history_claim.v#postcondition). *)
-Definition finishes execute i a m dst pkt p u :=
+Definition finishes execute i a m dst pkt p u (next : Machine -> Prop) :=
   exists v, Steps (F.linked i) u (body p) v /\
     forall n, T.resumed n (F.linked i) u (body p) v
       (fun w => I.aligned v w /\ pc w = F.resume i /\
-        Q.postcondition execute a m dst pkt (memory w)).
+        Q.postcondition execute a m dst pkt (memory w) /\ next w).
 
-Theorem validator execute i a m dst pkt p words old t u :
+Theorem validator execute i a m dst pkt p words old t u (next : Machine -> Prop) :
   W.policy i a m words ->
   Steps (F.linked i) (checked p) (body p) (returned p) ->
   pc (returned p) = F.resume i ->
   Forall I.local_access (transfers (body p)) ->
   Q.postcondition execute a m dst pkt (memory (returned p)) ->
   V.legal t -> D.MoreState old (checked p) t -> I.aligned t u ->
-  finishes execute i a m dst pkt p u.
+  (forall w, U.includes a (memory (returned p)) (memory w) ->
+    Q.postcondition execute a m dst pkt (memory w) -> next w) ->
+  finishes execute i a m dst pkt p u next.
 Proof.
-  intros policy run done local post ok prior same.
+  intros policy run done local post ok prior same resume.
   destruct (D.replay _ _ _ _ _ run _ prior) as [returned_t [body_t extension]].
   destruct (I.replay _ _ _ _ body_t local _ same) as [v [path [agreement _]]].
   exists v. split; [exact path|].
   apply U.switches; [exact (legal _ _ ok same)|exact path|exact local|].
   intros w restored. pose proof (U.trans _ _ _ agreement restored) as final.
   split; [now rewrite (I.position _ _ final), (D.at_pc _ _ _ extension)|].
-  eapply extend; [|exact post].
-  intros q value inside defined.
-  rewrite (proj1 (I.bytes_and_tags _ _ final q (W.disjoint_window _ _ _ _ policy q inside))).
-  rewrite (D.bytes _ _ _ extension). now apply D.byte.
+  assert (kept : U.includes a (memory (returned p)) (memory w)).
+  { intros q value inside defined.
+    rewrite (proj1 (I.bytes_and_tags _ _ final q (W.disjoint_window _ _ _ _ policy q inside))).
+    rewrite (D.bytes _ _ _ extension). now apply D.byte. }
+  pose proof (extend _ _ _ _ _ _ _ kept post) as result. split; [exact result|now apply resume].
 Qed.
 
-Definition roundtrip execute i log a m es :=
+(* These are the actual four argument registers that the trusted caller
+   can retain when entering the raw validator. *)
+Definition held p u := forall r, 10 <= r <= 13 -> bank u r = bank (entry p) r.
+
+Lemma arguments i a p old t u :
+  inputs (entry p) = Some a -> U.crossed i a true p ->
+  D.MoreState old (checked p) t -> I.aligned t u -> held p u.
+Proof.
+  intros args [_ [_ [_ [_ [_ [_ [_ [_ [_ [[_ [_ [_ [_ keep]]]] [arena _]]]]]]]]]]] prior same r bound.
+  rewrite (I.registers _ _ same) by lia.
+  assert (eq : bank (checked p) r = bank (entry p) r).
+  { destruct (N.eq_dec r 10) as [->|ne]; [exact arena|apply keep; lia]. }
+  destruct (D.registers _ _ _ prior r) as [missing|known]; [|congruence].
+  rewrite eq in missing. unfold inputs in args.
+  assert (r = 10 \/ r = 11 \/ r = 12 \/ r = 13) as arg by lia.
+  destruct arg as [->|[->|[->| ->]]]; rewrite missing in args;
+    repeat (destruct (C.project (bank (entry p) _)) in args; try discriminate); discriminate.
+Qed.
+
+Definition journey execute i log a m es
+    (next : Path -> B.L.Span -> B.L.Span -> Machine -> Prop) :=
   exists p dst pkt,
     agrees i true log a m es p /\ U.crossed i a true p /\
     M.prepare a m = Some (dst,pkt) /\
@@ -201,14 +224,20 @@ Definition roundtrip execute i log a m es :=
       let rows := prefix p ++ checks p in
       exists t, Steps (F.linked i) initial rows t /\
         forall n, T.resumed n (F.linked i) initial rows t
-          (fun u => I.aligned t u /\ U.metadata i a m dst pkt u /\ finishes execute i a m dst pkt p u).
+          (fun u => I.aligned t u /\ U.metadata i a m dst pkt u /\ held p u /\
+                    finishes execute i a m dst pkt p u (next p dst pkt)).
 
-Theorem through_validator i a m log es model execute words :
+Theorem through i a m log es model execute words
+    (next : Path -> B.L.Span -> B.L.Span -> Machine -> Prop) :
   U.S.check i = true -> U.witness i = Some a -> W.policy i a m words ->
   delivered model execute i log a m es -> PacketScratch.funded i a m = true ->
-  roundtrip execute i log a m es.
+  (forall p d pkt, evaluate i true = Some p -> M.prepare a m = Some (d,pkt) ->
+    Q.postcondition execute a m d pkt (memory (returned p)) ->
+    forall w, U.includes a (memory (returned p)) (memory w) ->
+      Q.postcondition execute a m d pkt (memory w) -> next p d pkt w) ->
+  journey execute i log a m es next.
 Proof.
-  intros layout supplied policy [_ [p [dst [pkt [ev [matching [prep post]]]]]]] funded.
+  intros layout supplied policy [_ [p [dst [pkt [ev [matching [prep post]]]]]]] funded resume.
   assert (decision_ok : U.decision a true).
   { unfold M.prepare, M.describe in prep. unfold U.decision.
     destruct (E.run_entry_guard a); [reflexivity|discriminate]. }
@@ -220,10 +249,23 @@ Proof.
     as [t [path [extension [ok local]]]].
   exists t. split; [exact path|].
   apply U.switches; [exact (V.init _ _ _ valid_regs)|exact path|exact local|].
-  intros u same. destruct matching as [[_ [_ [_ [_ [run [done _]]]]]] [_ [_ [_ [stores _]]]]].
+  intros u same. destruct matching as [[_ [_ [_ [_ [run [done _]]]]]] [_ [_ [args [stores _]]]]].
   split; [exact (U.at_raw _ _ _ _ _ _ _ _ _ _ init stores guard policy prep extension same)|].
-  exact (validator _ _ _ _ _ _ _ _ _ _ _ policy run done
-    (body_local _ _ _ _ _ policy ev funded) post ok extension same).
+  split; [exact (arguments _ _ _ _ _ _ args guard extension same)|].
+  exact (validator _ _ _ _ _ _ _ _ _ _ _ _ policy run done
+    (body_local _ _ _ _ _ policy ev funded) post ok extension same (resume p dst pkt ev prep post)).
+Qed.
+
+Definition roundtrip execute i log a m es :=
+  journey execute i log a m es (fun _ _ _ _ => True).
+
+Theorem through_validator i a m log es model execute words :
+  U.S.check i = true -> U.witness i = Some a -> W.policy i a m words ->
+  delivered model execute i log a m es -> PacketScratch.funded i a m = true ->
+  roundtrip execute i log a m es.
+Proof.
+  intros layout supplied policy call funded.
+  exact (through _ _ _ _ _ _ _ _ _ layout supplied policy call funded (fun _ _ _ _ _ _ _ _ _ => I)).
 Qed.
 
 End PacketRoundtrip.

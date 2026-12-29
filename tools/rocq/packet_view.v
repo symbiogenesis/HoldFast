@@ -21,11 +21,13 @@ Definition inspect code p := run code (F.base + F.extent code) 32 (caller p).
 (* The isolated consumer gets the view and an unsigned index. Its words are
    cincoffset c8,c14,x9 and lbu x7,0(c8). A one-past cursor is legal, but
    an access there must still fail. *)
+Definition probe s i :=
+  machine F.base
+    (fun r => if r =? 14 then bank s 14 else if r =? 9 then C.Scalar i else C.Unknown)
+    (memory s) (tags s) [] false.
+
 Definition lookup s i :=
-  let consumer := machine F.base
-    (fun r => match r with 14 => bank s 14 | 9 => C.Scalar i | _ => C.Unknown end)
-    (memory s) (tags s) [] false in
-  match run [0x2297045b; 0x44383] (F.base + 8) 2 consumer with
+  match run [0x2297045b; 0x44383] (F.base + 8) 2 (probe s i) with
   | Some (_, t) => match bank t 7 with C.Scalar v => Some v | _ => None end
   | None => None end.
 

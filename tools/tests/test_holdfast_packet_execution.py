@@ -38,7 +38,7 @@ def _transcripts() -> None:
                and f"transcript_{key}".encode() in proof,
                f"missing packet retirement evidence for {name}")
         for result in ("view", "confined", "private", "reuse", "readers", "dispatch", "lifetime", "scratch",
-                       "interrupted", "funded", "roundtrip"):
+                       "interrupted", "funded", "roundtrip", "footprint", "handoff"):
             ensure((f"ExecutedPacket.{result}_{key}" in refs) == (name != "truncated"),
                    f"wrong {result} case {name}")
     ensure(b"retired 0x80000058 0x128293 [Load 0x8000c000 1 0 0xff; Register 5 0 0xff]" in proof
@@ -130,6 +130,7 @@ def _reuse() -> list[str]:
         "Definition desc := C.frame + 192.",
         "Definition state := machine F.base (fun r => match r with",
         " | 10 => C.Data C.frame C.frame (C.frame + 136) 6",
+        " | 11 => C.Data (C.frame+136) (C.frame+136) (C.frame+192) 6",
         " | 12 => C.Data desc desc (desc + 40) 6",
         " | 31 => C.Data (C.frame+68) (C.frame+68) (C.frame+72) 2 | _ => C.Unknown end)",
         " (C.store_bytes 8 desc 64 (C.store_bytes 8 (desc+16) 8 published)) (fun _ => C.Unknown) [] false.",
@@ -156,6 +157,48 @@ def _reuse() -> list[str]:
         "Example sibling_live : forall sig st, D.cleanup [0%nat;1%nat] loans = Some (D.state [2%nat]) /\\",
         "  SyncCore.eval_cmd sig st (D.state [2%nat]) (SyncCore.CWrite 1%nat (SyncCore.VNat 42)) = None.",
         "Proof. intros. now split. Qed.",
+    ]
+
+
+def _handoff() -> list[str]:
+    return [
+        "Require Import packet_abi packet_handoff.",
+        "Module J := PacketHandoff.",
+        "Example footprint : J.footprint reader owner fixture call_args destination = true.",
+        "Proof. vm_compute. reflexivity. Qed.",
+        "Definition sample e := PacketABI.allowed call_args e.",
+        "Example forbidden_access : sample (Load (C.frame+136) 8 0 1) = true /\\",
+        "  sample (Load (C.frame+136) 8 1 1) = false /\\",
+        "  sample (Store (C.frame+136) 8 0 1) = false /\\",
+        "  sample (Load (C.frame+264) 16 0 1) = false.",
+        "Proof. vm_compute. repeat split. Qed.",
+        "Definition edit q v := PacketPrivacy.install ((C.frame+q,Some v) :: memory state)",
+        "  (fun _ => C.Link 42) state.",
+        "Definition inspect_again w := match inspect reader (J.resume fixture w) with",
+        "  | Some (_,t) => Some (O.status t,lookup t 0,tags t 0) | _ => None end.",
+        "Example retained : inspect_again (edit 42 255) = Some (Some true,Some 16,C.Link 42) /\\",
+        "  inspect_again (edit 68 255) = Some (Some true,Some 255,C.Link 42) /\\",
+        "  inspect_again (edit 184 1) = None /\\",
+        "  O.ready owner (J.resume fixture (edit 42 255)) call_args destination = true /\\",
+        "  O.ready owner (J.resume fixture (edit 192 65)) call_args destination = false.",
+        "Proof. vm_compute. repeat split. Qed.",
+        "Require Import packet_session packet_dispatch.",
+        "Module Sessions := PacketSession.",
+        "Definition session_budget := Sessions.budget 2 1 1.",
+        "Definition old := PacketDispatch.handle 1 0.",
+        "Definition fresh := PacketDispatch.handle 2 0.",
+        "Definition acquire previous byte := Sessions.publish reader session_budget previous 0",
+        "  (J.resume fixture (edit 42 byte)).",
+        "Definition first_bank := snd (acquire Sessions.initial 255).",
+        "Definition close_bank s h := Sessions.advance reader session_budget s (Sessions.Ask h PacketDispatch.Close).",
+        "Definition empty_bank := snd (close_bank first_bank old).",
+        "Definition next_bank := snd (acquire empty_bank 1).",
+        "Example attempts : Sessions.ready session_budget first_bank = false /\\",
+        "  Sessions.ready session_budget empty_bank = true /\\",
+        "  fst (close_bank next_bank old) = None /\\",
+        "  fst (close_bank next_bank fresh) = Some (Sessions.Answer PacketDispatch.Closed) /\\",
+        "  fst (close_bank (snd (acquire Sessions.initial 1)) old) = Some (Sessions.Answer PacketDispatch.Closed).",
+        "Proof. vm_compute. repeat split. Qed.",
     ]
 
 
@@ -417,13 +460,15 @@ def _kernel() -> None:
             "packet_privacy.v", "packet_revocation.v", "packet_owner.v", "packet_readers.v", "packet_dispatch.v",
             "packet_session.v", "packet_guard_execution.v", "packet_sentry.v",
             "packet_caller_switch.v", "packet_registers.v", "packet_scrub.v", "packet_interruption.v",
-            "packet_sentry_switch.v", "packet_startup.v", "packet_roundtrip.v",
+            "packet_sentry_switch.v", "packet_startup.v", "packet_roundtrip.v", "packet_abi.v", "packet_handoff.v",
+            "packet_restart.v",
         ))
         statements.extend(_guard())
         statements.extend(_startup(image))
         statements.extend(_reader())
         statements.extend(_roundtrip())
         statements.extend(_reuse())
+        statements.extend(_handoff())
         statements.extend(_dispatch())
         statements.extend(_sessions())
         units.append(("ExecutionControls.v", ("\n".join(statements) + "\n").encode()))
