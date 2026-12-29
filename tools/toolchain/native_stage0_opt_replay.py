@@ -14,6 +14,7 @@ from toolchain import (
     native_service_replay,
     native_slot_replay,
     native_stage0_ir,
+    native_stage0_pipeline,
     native_stage0_projection,
 )
 from toolchain.hashing import sha256_bytes
@@ -308,7 +309,9 @@ def _sites(before: Node, after: Node, edits: dict[str, tuple[str, str]]) -> list
     return rows
 
 
-def _trace_proof(label: str, before: Node, after: Node, frozen: Node) -> tuple[bytes, list[str]]:
+def _trace_proof(
+    label: str, before: Node, after: Node, source: Node, neighbor: Node | None, authored: bytes,
+) -> tuple[bytes, list[str], Node]:
     """Bind both sides and the frozen export, then compare observations under the actual call maps."""
     packet = label == "packet"
     old, new = f"{label}_probe", "emitted_packet" if packet else "emitted_service"
@@ -338,7 +341,7 @@ def _trace_proof(label: str, before: Node, after: Node, frozen: Node) -> tuple[b
         return f"({term} capacity)" if name == "PrepareSliceHeader" else term
 
     bindings = []
-    for role, ir, unit in (("input", before, old), ("output", after, new), ("frozen", frozen, new)):
+    for role, ir, unit in (("input", before, old), ("output", after, new), ("frozen", source["erased_ir"], new)):
         entries = {name: projected(unit, name) for name in functions}
         raw, loaded = native_stage0_projection.module(ir, role, entries, "capacity" if packet else "0")
         lines.append(raw)
@@ -348,6 +351,10 @@ def _trace_proof(label: str, before: Node, after: Node, frozen: Node) -> tuple[b
                 f"  {projected(unit, name)} = {projected('emitted_slots', name)}"
                 for name in functions if name not in native_service_replay._SERVICE
             )
+    frozen_proof = f"{label}_bindings"
+    for _ in bindings[:-1]:
+        frozen_proof = f"(proj2 {frozen_proof})"
+    frozen_proof = f"(proj1 {frozen_proof})"
     for index, name in enumerate(dispatch):
         bindings.append(f'  nth_error {names} {index} = Some "{name}"')
         for calls, unit in zip(env, (old, new), strict=True):
@@ -370,7 +377,11 @@ def _trace_proof(label: str, before: Node, after: Node, frozen: Node) -> tuple[b
         "  repeat (split; [apply StageOptTrace.validate; [exact dispatch|reflexivity]|]). exact dispatch.",
         "Qed.",
     ))
-    return ("\n".join(lines) + "\n").encode(), functions
+    proof, pipeline = native_stage0_pipeline.proof(
+        source, env[1], {name: projected(new, name) for name in functions}, neighbor, frozen_proof, authored,
+    )
+    lines.extend(proof)
+    return ("\n".join(lines) + "\n").encode(), functions, pipeline
 
 
 def project_client(
@@ -400,7 +411,8 @@ def project_client(
     counts = probe["rewrites_by_pass"]
     if any(sum(row["decision"] == key for row in sites) != count for key, count in counts.items()):
         raise ValueError(f"{label} probe rewrite counts disagree with sites")
-    proof, functions = _trace_proof(label, before, after, report["optimized_ir"])
+    neighbor = _probe(root, path, {"SlotIndex": ("index & 63u32", "index & 127u32")}) if label == "slots" else None
+    proof, functions, pipeline = _trace_proof(label, before, after, lowered, neighbor, (root / path).read_bytes())
     units = [(f"{label}_probe.v", source)]
     if label == "slots":
         units.extend([("emitted_slots.v", native_slot_replay.project(after)), ("emitted_service.v", target)])
@@ -408,7 +420,7 @@ def project_client(
         units.append(("emitted_packet.v", target))
     units.append((f"{label}_effects.v", proof))
     return report, units, {
-        "effect_proof_sha256": sha256_bytes(proof), "projected_functions": functions,
+        "effect_proof_sha256": sha256_bytes(proof), "projected_functions": functions, "pipeline": pipeline,
         "source_sha256": before["source_sha256"],
         "input_ir_sha256": probe["input_ir_sha256"], "optimized_ir_sha256": probe["optimized_ir_sha256"],
         "before_projection_sha256": sha256_bytes(source), "after_projection_sha256": sha256_bytes(target),
