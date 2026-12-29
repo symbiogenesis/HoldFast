@@ -10,10 +10,10 @@ from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
-from gitfanout import manager, retire
 from tests.fanout_fixture import commit, finish_args, fixture, git, init, refuses
 from tests.harness import Case, ensure
 from toolchain.cli import fanout
+from toolchain.fanout_api import manager, retire
 
 INDEPENDENT_CASES = True
 

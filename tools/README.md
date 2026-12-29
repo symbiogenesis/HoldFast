@@ -17,7 +17,7 @@ dispatches guest commands to WSL, so pass paths the guest can read.
 | `python tools/run.py fanout` | host / guest | Integrate worker lanes onto local `main`, repair, run `validate --candidate`, and safely retire lanes ([fan-out contract](fanout.md#fan-out-usage)) |
 | `python tools/run.py gate` | host / guest | Run `check`, `markdown`, and `typecheck` in one verdict |
 | `python tools/run.py gate --portable` | host / guest | Run the static gate with the checks that can run without the native HoldFast parser |
-| `python tools/run.py check` | host / guest | Check the [GitFanout](fanout.md#shared-gitfanout-manager), [MarkGuard](#shared-licensing-checks) and [CheriAsm](#shared-cheri-assembler) snapshots, [licensing](../COPYRIGHT.md#file-markings), encoding and whitespace, source-comment links, pure source and Markdown examples, JavaScript and editor assets, and plan-summary arithmetic |
+| `python tools/run.py check` | host / guest | Check the [GitFanout pin](fanout.md#shared-gitfanout-manager), [MarkGuard](#shared-licensing-checks) and [CheriAsm](#shared-cheri-assembler) snapshots, [licensing](../COPYRIGHT.md#file-markings), encoding and whitespace, source-comment links, pure source and Markdown examples, JavaScript and editor assets, and plan-summary arithmetic |
 | `python tools/run.py licensing` | host / guest | Inspect SPDX markings and assignments or run the [independent REUSE audit](#shared-licensing-checks) |
 | `python tools/run.py check --fix` | host / guest | Refresh only the generated estimate table in [PLAN.md](../PLAN.md#current-summary), then run all `check` rules |
 | `python tools/run.py markdown` | host / guest | Validate `tools/rumdl.toml` and run closed-world `rumdl` Markdown linting across the corpus |
@@ -1907,7 +1907,8 @@ The [runner](run.py) provisions [commands](toolchain/commands.py) from one
 lock. Compiler, language server, site, playground and ArenaPlan commands use
 a separate environment without development groups. This keeps `ruff`, `ty`
 and `rumdl` available to development checks during a runtime sync. Worktree
-provisioning uses the pinned Python standard library and Git before any sync.
+provisioning uses the pinned Python standard library and Git to load the
+[verified GitFanout dependency](fanout.md#shared-gitfanout-manager) before any uv sync.
 
 The [CI bootstrap](../.github/actions/setup-toolchain/action.yml) and the
 [isolated test generator](../docs/tooling/tooling-protocols.md#generated-development-tests)

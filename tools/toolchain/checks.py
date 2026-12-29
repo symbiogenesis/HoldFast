@@ -7,15 +7,16 @@ import contextlib
 import io
 import posixpath
 import re
+import subprocess
 import tokenize
 from collections import deque
 from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path, PurePosixPath
 
+import gitfanout_bootstrap
 import toolchain as holdfast
 from cheriasm import pin as cheriasm_pin
-from gitfanout import pin as gitfanout_pin
 from markguard import pin as markguard_pin
 from toolchain import (
     authoring,
@@ -792,8 +793,22 @@ def _load_tracked_caches(root: Path, loaded: corpus.Corpus) -> tuple[dict[str, b
     return raw_cache, text_cache
 
 
-_SOURCE_PINS = {"GitFanout": gitfanout_pin.verify, "CheriAsm": cheriasm_pin.verify,
-                "MarkGuard": markguard_pin.verify}
+_SOURCE_PINS = {"CheriAsm": cheriasm_pin.verify, "MarkGuard": markguard_pin.verify}
+
+
+def gitfanout_findings(root: Path, indexed: frozenset[str]) -> list[str]:
+    """Only the verified dependency pin and its loader belong in the index."""
+    required = {"tools/gitfanout-pin.json", "tools/gitfanout_bootstrap.py"}
+    vendored = {path for path in indexed if path.startswith("tools/gitfanout/")}
+    if missing := required - indexed:
+        return [f"missing tracked GitFanout input: {path}" for path in sorted(missing)]
+    if vendored:
+        return ["keep GitFanout sources out of the index: " + ", ".join(sorted(vendored))]
+    try:
+        gitfanout_bootstrap.prepare(root)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        return [str(error)]
+    return []
 
 
 def snapshot_findings(root: Path, indexed: frozenset[str], project: str) -> list[str]:
@@ -879,6 +894,10 @@ def run(root: Path, *, loaded: corpus.Corpus | RuntimeError | None = None, nativ
             "plan-summary finding(s):",
             estimate_findings,
             "the plan summary matches open and completed calibration",
+        )
+        reporter.report(
+            "gitfanout", "GitFanout pin finding(s):", gitfanout_findings(root, loaded.indexed),
+            "GitFanout matches its tracked revision and file digests",
         )
         for project in _SOURCE_PINS:
             reporter.report(

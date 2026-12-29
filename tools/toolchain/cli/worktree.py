@@ -3,9 +3,9 @@
 
 from pathlib import Path
 
-from gitfanout import worktree
 from toolchain import proofenv
 from toolchain.corpus import find_root
+from toolchain.fanout_api import worktree
 
 
 def _lane_fields(path: Path) -> tuple[str | None, str | None]:

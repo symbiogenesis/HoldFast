@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Real Git fixtures shared by worktree, retirement, and fanout test modules."""
 
-import argparse
 import stat
 import subprocess
 import tempfile
@@ -14,6 +13,7 @@ from tests.harness import ensure
 from toolchain import proofenv
 from toolchain.cli import fanout
 from toolchain.cli.worktree import worktree
+from toolchain.fanout_api import manager
 
 FILES = {
     ".gitignore": "/.worktrees/\n/out/\n",
@@ -206,7 +206,7 @@ def init(
     jobs: int | None = None,
     qualify: list[str] | None = None,
 ) -> tuple[fanout.Batch, Path]:
-    args = argparse.Namespace(
+    args = manager.BatchArgs(
         batch=batch,
         worktree=[] if lane is None else [lane],
         host_worktree=[],
@@ -219,8 +219,8 @@ def init(
     return fanout.manager.initialize(root, args), root / f"out/fanout/{batch}/state.json"
 
 
-def finish_args(paths: list[str] | None = None, message: str | None = None) -> argparse.Namespace:
-    return argparse.Namespace(path=[] if paths is None else paths, message=message)
+def finish_args(paths: list[str] | None = None, message: str | None = None) -> manager.BatchArgs:
+    return manager.BatchArgs(path=[] if paths is None else paths, message=message)
 
 
 def refuses(action: Callable[[], object], fragment: str) -> None:

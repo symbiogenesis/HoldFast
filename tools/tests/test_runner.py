@@ -209,10 +209,9 @@ def _affected_input_capture() -> None:
     module = "tools/tests/test_holdfast_elaboration_protocol.py"
     fixture = "tools/tests/test_holdfast_elaborate.py"
     compiler = "tools/toolchain/example.py"
-    manager = "tools/gitfanout/manager.py"
     assembler = "tools/cheriasm/asm.py"
     files = (*test_selection.SHARED_FILES, module, fixture, "tools/tests/test_estimates.py", compiler,
-             manager, assembler, *test_selection.ASSEMBLY_DATA)
+             assembler, *test_selection.ASSEMBLY_DATA, *test_selection.FANOUT_DATA)
     with tempfile.TemporaryDirectory(prefix="holdfast-test-inputs-") as directory:
         root = Path(directory)
         for name in files:
@@ -247,14 +246,7 @@ def _affected_input_capture() -> None:
             ensure(selected(capture()) == names,
                    "a changed runtime reused the baseline")
             runtime.return_value = "runtime"
-            extra = root / "tools/gitfanout/untracked.py"
-            extra.write_text("# additional module\n", encoding="utf-8")
-            ensure(capture() is None, "an untracked GitFanout module was admitted")
-            extra.unlink()
-            (root / manager).write_text("updated manager\n", encoding="utf-8")
-            ensure(selected(capture()) == names, "a changed GitFanout input reused the baseline")
-            (root / manager).write_text(f"original {manager}\n", encoding="utf-8")
-            for source in (assembler, *test_selection.ASSEMBLY_DATA):
+            for source in (assembler, *test_selection.ASSEMBLY_DATA, *test_selection.FANOUT_DATA):
                 (root / source).write_text("changed\n", encoding="utf-8")
                 ensure(selected(capture()) == names, f"a change to {source} reused the baseline")
                 (root / source).write_text(f"original {source}\n", encoding="utf-8")

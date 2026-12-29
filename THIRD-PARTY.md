@@ -22,13 +22,12 @@ Adapted from FreeHold and HoldFast.
 
 ## GitFanout
 
-HoldFast redistributes the [Python package](tools/gitfanout/) from
-[GitFanout](https://github.com/symbiogenesis/GitFanout) under
-[Apache-2.0](LICENSES/Apache-2.0.txt). The [source pin](tools/gitfanout-pin.json)
-records the reviewed commit and file digests. The
-[worktree and batch commands](tools/fanout.md#shared-gitfanout-manager)
-use these files during development. The starter and compiler runtime omit
-the package.
+The [worktree and batch commands](tools/fanout.md#shared-gitfanout-manager)
+use [GitFanout](https://github.com/symbiogenesis/GitFanout) under
+[Apache-2.0](LICENSES/Apache-2.0.txt). HoldFast records the reviewed
+commit and module digests in a [pin](tools/gitfanout-pin.json).
+Developers and CI load the package into an ignored cache. HoldFast does
+not redistribute it in the source tree, starter or compiler runtime.
 
 ```text
 GitFanout

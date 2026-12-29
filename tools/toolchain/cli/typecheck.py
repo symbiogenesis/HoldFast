@@ -21,6 +21,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import NamedTuple
 
+import gitfanout_bootstrap
 from toolchain import corpus as corpus_mod
 from toolchain import hashing, pyversion, toolenv
 from toolchain.report import Reporter
@@ -353,11 +354,16 @@ def _run_ty(reporter: Reporter, root: Path, tracked: frozenset[str] | None) -> N
                         [f"PYTHONPATH is set to {search!r}, and ty searches each directory it "
                          "names ahead of the standard library in the gate's run"])
         held = " under the settings refused above"
+    try:
+        dependency = gitfanout_bootstrap.prepare(_PROJECT_ROOT)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        reporter.report("ty", "GitFanout dependency error(s):", [str(error)])
+        return
     _run_checker(
         reporter, "ty", TY_VERSION,
         [CheckerPass(["check", "--config-file", str(tools / "ty.toml"), "--error", "all",
                       "--python", sys.executable, "--python-version", PYTHON_VERSION,
-                      "--python-platform", platform,
+                      "--python-platform", platform, "--extra-search-path", str(dependency),
                       "--output-format", "concise", "--color", "never"],
                      f"ty under python-platform {platform}",
                      f"type error(s) under python-platform {platform}:",
