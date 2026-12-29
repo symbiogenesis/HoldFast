@@ -549,6 +549,24 @@ python tools/run.py test --only test_holdfast_packet_entry_audit
 
 ### FreeHold packet pilot replay
 
+**Check the existing pin first.** Run these commands from FreeHold with
+`holdfast` set to the absolute HoldFast repository path. For a retained
+pilot, set `review` to its original review directory.
+
+```sh
+python3 tools/run.py holdfast-pin check
+python3 tools/run.py holdfast-pin status --holdfast "$holdfast" --json
+python3 tools/run.py holdfast-pin readiness --portable-bundle "$review/handoff" --json
+```
+
+If `already_current` is true, use the readiness result for that revision.
+If the revisions differ, inspect `impact` for changed packet, copy-service
+and machine inputs. Readiness checks the selected pin. It cannot qualify
+a newer checkout. Without the bundle, omit `--portable-bundle` and its
+argument to check only the retained evidence. The [FreeHold scorecard](https://github.com/symbiogenesis/FreeHold/blob/6901213b75c42be3e61d5db8530f79ff9a4cc3e6/tools/vos/holdfast_readiness.py)
+lists the remaining dependencies separately from the local results.
+
+**Prepare a new pilot.**
 Use the candidate HoldFast checkout in Linux or WSL with the [native toolchain](#native-tooling)
 and the [contained FreeHold compiler](https://github.com/symbiogenesis/FreeHold/blob/main/docs/implementation/contracts/contained-compiler-reuse.md).
 The [FreeHold target settings](https://github.com/symbiogenesis/FreeHold/blob/main/tools/holdfast-target.json)
@@ -568,10 +586,10 @@ in its `comparison.json`. Use the [Q39 observer prerequisites](#packet-clight-re
 Choose one of the following commands and a new output directory.
 
 **Prepare the review and both supplemental replays.** For reuse in
-[FreeHold's replay lane](https://github.com/symbiogenesis/FreeHold/blob/3a8a11ae34bb1e30714e6ffd669316bf3194c66d/tools/README.md#holdfast-development-clients),
+[FreeHold's replay lane](https://github.com/symbiogenesis/FreeHold/blob/6901213b75c42be3e61d5db8530f79ff9a4cc3e6/tools/README.md#holdfast-development-clients),
 set `lane` to its absolute guest directory and `output` to a new directory.
 Run from a clean standalone HoldFast clone at `$lane/source`. FreeHold
-[uses this path](https://github.com/symbiogenesis/FreeHold/blob/3a8a11ae34bb1e30714e6ffd669316bf3194c66d/tools/vos/holdfast_pin_replay.py#L951)
+[uses this path](https://github.com/symbiogenesis/FreeHold/blob/6901213b75c42be3e61d5db8530f79ff9a4cc3e6/tools/vos/holdfast_pin_replay.py#L957)
 when [rechecking the source path in the original receipt](toolchain/first_slice.py#_verify_retained_proof).
 A linked worktree adds a subdirectory to the expected build path. Set
 `HOLDFAST_Q39_SWITCH` to the reviewed switch if it lives outside the lane's
@@ -588,7 +606,7 @@ sha256sum "$output/replays.json"
 ```
 
 Check the following files against the index in `replays.json`. Record the
-SHA-256 of that file as `index_sha`. FreeHold's [index reader](https://github.com/symbiogenesis/FreeHold/blob/3a8a11ae34bb1e30714e6ffd669316bf3194c66d/tools/vos/holdfast_pilot.py#L48)
+SHA-256 of that file as `index_sha`. FreeHold's [index reader](https://github.com/symbiogenesis/FreeHold/blob/6901213b75c42be3e61d5db8530f79ff9a4cc3e6/tools/vos/holdfast_pilot.py#L48)
 checks the exact bytes, both revisions, the absolute review path, all three
 digests and the pending deployment claims.
 
@@ -598,7 +616,8 @@ digests and the pending deployment claims.
 | `packet-header.json` from [`check-packet-instance`](#packet-compiler-instance) | `prepared_header_sha256` |
 | `protected-history.json` from [`packet-protected-entry --all-exits`](#protected-packet-histories) | `prepared_history_sha256` |
 
-After independent review, run the following from FreeHold's integration
+To reuse additional proof reports, [prepare them](#freehold-supplemental-reports)
+before starting the consumer replay. After independent review, run the following from FreeHold's integration
 worktree. Use the same lane, the original HoldFast repository path and
 the full candidate commit ID. Leave both individual digest options unset.
 
@@ -608,7 +627,7 @@ python3 tools/run.py holdfast-pin replay --holdfast "$holdfast" \
     --prepared-pilot "$review" --prepared-replays-sha256 "$index_sha"
 ```
 
-FreeHold's [receipt reader](https://github.com/symbiogenesis/FreeHold/blob/3a8a11ae34bb1e30714e6ffd669316bf3194c66d/tools/vos/holdfast_pin_replay.py#L2032)
+FreeHold's [receipt reader](https://github.com/symbiogenesis/FreeHold/blob/6901213b75c42be3e61d5db8530f79ff9a4cc3e6/tools/vos/holdfast_pin_replay.py#L2034)
 requires the original run directories under `$lane/build/holdfast-first-slice`,
 including the proof input, assembly, ELFs and simulator logs. Keep these runs in place.
 For a fresh FreeHold replay, use `--fresh` in place of both prepared options.
@@ -645,13 +664,79 @@ and after erasure, the slot proof inventory, the live producer verdicts and
 the decision's compiler and proof identities. It rereads the staged reports,
 projection and receipts to detect changes during replay.
 The schema 1 verifier checks the `handoff/` directory. FreeHold's
-[pilot reader](https://github.com/symbiogenesis/FreeHold/blob/3a8a11ae34bb1e30714e6ffd669316bf3194c66d/tools/vos/holdfast_pilot.py#L166)
+[pilot reader](https://github.com/symbiogenesis/FreeHold/blob/6901213b75c42be3e61d5db8530f79ff9a4cc3e6/tools/vos/holdfast_pilot.py#L184)
 checks the index and adjacent reports against the prior handoff.
 The supplemental reports leave the schema 1 review index and the
 three-case handoff unchanged. FreeHold independently checks changed producer inputs,
 proof inventories and target observations before selecting a pin.
 The [deployed claims](../docs/assurance/compiler-route-contract.md#evidence-for-each-deployed-claim)
 remain open.
+
+#### FreeHold supplemental reports
+
+FreeHold can reuse two groups of reports independently. Run the commands
+for each group you need from the same clean `$lane/source` that produced
+the combined replay. Use a fresh evidence directory and stop on any error.
+Keep these files outside the review and replay indexes.
+
+```sh
+set -e
+revision=$(git rev-parse HEAD)
+evidence="$lane/evidence"
+mkdir "$evidence"
+```
+
+**Clight.** Use the pilot's exported packet receipt and compiler. Check
+each report's revision, receipt and compiler digests against the decision.
+The [Clight reader](https://github.com/symbiogenesis/FreeHold/blob/6901213b75c42be3e61d5db8530f79ff9a4cc3e6/tools/vos/holdfast_pilot.py#L77)
+looks in `$lane/evidence`. Add `--prepared-clight-sha256` with the resulting
+digest to the [replay command](#freehold-packet-pilot-replay) alongside
+`--prepared-replays-sha256`.
+
+```sh
+for kind in caller clight loop read representation; do
+    python3 tools/run.py holdfast-parser "check-packet-$kind" \
+        "$review/handoff/packet" --ccomp "$ccomp" > "$evidence/packet-$kind.json"
+done
+(
+    cd "$evidence"
+    sha256sum packet-caller.json packet-clight.json packet-loop.json \
+        packet-read.json packet-representation.json > clight.sha256
+    { echo "$revision"; cat clight.sha256; } | sha256sum
+)
+```
+
+**Native clients.** Run the [two frame commands](#stage-0-client-exports)
+with the same `evidence` directory. Check the frame digests against the
+proof files and both exports. Keep the exact pilot bytes when copying
+the exports. The [native reader](https://github.com/symbiogenesis/FreeHold/blob/6901213b75c42be3e61d5db8530f79ff9a4cc3e6/tools/vos/holdfast_native_replay.py#L88)
+compares them with the active packet review.
+
+```sh
+cp "$review/copy-ir.json" "$review/packet-ir.json" "$evidence/"
+python3 tools/run.py holdfast-parser check-native-ir > "$evidence/native-stage0-ir.json"
+python3 tools/run.py holdfast-parser check-native-ir --payload > "$evidence/native-payload.json"
+python3 tools/run.py holdfast-parser check-native-opt > "$evidence/native-opt.json"
+(
+    cd "$evidence"
+    sha256sum copy-ir.json copy_service-frames.v first_slice-frames.v \
+        native-opt.json native-packet.json native-payload.json native-service.json \
+        native-stage0-ir.json packet-ir.json > native.sha256
+    { echo "$revision"; cat native.sha256; } | sha256sum
+)
+```
+
+After FreeHold selects this packet replay, set `native_sha` to the reviewed
+digest and run the following from FreeHold. The consumer regenerates the
+projections and checks bounded execution. Reuse supplies no new proof run.
+
+```sh
+python3 tools/run.py holdfast-pin native-ir --holdfast "$holdfast" \
+    --prepared-pilot "$review" --prepared-native "$evidence" \
+    --prepared-native-sha256 "$native_sha"
+```
+
+#### Individual packet checks
 
 To run individual checks, use an existing directory for redirected reports.
 
