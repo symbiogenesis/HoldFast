@@ -97,6 +97,11 @@ def _counter_replay() -> None:
         "CounterObservation.paired_collection", "CounterObservation.public_trace", "CounterObservation.adaptive",
         "CounterObservation.private_reads", "CounterObservation.public_controls", "CounterObservation.different_public_input",
     } <= set(refs), "missing paired packet, schedule or public observation audit")
+    ensure({
+        "CounterInventory.exact_coverage", "CounterInventory.physical_access", "CounterInventory.mapped_write",
+        "CounterInventory.mapped_atomic", "CounterInventory.scatter", "CounterInventory.translated_refusals",
+        "CounterInventory.projected", "CounterInventory.scattered_bytes",
+    } <= set(refs), "missing translated grant or scattered write audit")
     if shutil.which("clang") is not None:
         probe = cast("dict[str, object]", report["rv64_object"])
         ensure({

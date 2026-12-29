@@ -593,6 +593,40 @@ checkpoint handling and scheduling. This local model covers the register
 inputs, scalar effects and return of the development object. The deployed
 ABI, instruction semantics and elapsed bounds need independent evidence.
 
+### Interference during receipt stores
+
+The [inventory](../../tools/rocq/counter_inventory.v#exact_coverage)
+intersects each root's bounds with every translation window in its
+address space. It includes multiple mappings of the same virtual byte.
+The resulting physical intervals cover exactly the mapped bytes for each
+operation class. Narrowing a root preserves separation. An atomic grant
+must still identify the exact counter word and generation. For a transfer
+across windows, the [scatter proof](../../tools/rocq/counter_inventory.v#scatter)
+checks each contiguous piece and the order of its writes. The caller must
+supply all reachable roots and mappings and keep them stable.
+
+After the atomic add, the worker may pause between any two instructions.
+While the scheduler protects the reservation, other workers can update the
+counter, access the packet through their own tickets and store through
+disjoint grants. The [prefix proof](../../tools/rocq/counter_interference.v#prefix)
+compares the physical execution with two simpler runs. The registers and
+private bytes agree with the worker running alone. The ledger and memory
+outside the receipt agree with replaying peer actions after the charge.
+The runs agree on peer refusal. The [live flag](../../tools/rocq/counter_interference.v#visible)
+stays clear until the last field is present. On return, the
+[collection invariant](../../tools/rocq/counter_interference.v#concurrent_return) holds
+on the actual bank, including any intervening peer additions.
+
+For two valid packets of equal length the [observation proof](../../tools/rocq/counter_observation.v#public_trace)
+compares the modeled registers, counter and receipt bank, next addresses,
+holder lists, cancellation latch, refusals and collection outcomes at
+every cut. An authorized reader's bytes are private outputs. The reader
+identity and revision are public. A bounded [scheduler](../../tools/rocq/counter_observation.v#adaptive)
+can choose each action from the public history. These checks assume the
+same initial public inputs and scheduling policy. They exclude elapsed
+machine time, caches, speculative behavior and any observer with direct
+access to the private packet contents.
+
 ## Exit closure and bounded progress
 
 Ordinary outcome-indexed exits restore invariants and end guards without unproved destructors:
