@@ -347,13 +347,13 @@ def verify_projection(root: Path, projection: bytes, bounds: frames.Certificate 
     return axioms
 
 
-def qualify(root: Path) -> dict[str, object]:
+def qualify_with_frames(root: Path) -> tuple[bytes, dict[str, object]]:
     service = native_stage0_ir.lower_source_to_stage0_ir(root, Path("examples/copy_service.hf"), schema=2)
     digest = sha256_bytes(canonical_bytes(service["erased_ir"]))
     _require(digest == observations.IR_SHA256, "erased module differs from the independent service replay")
     projection = project(cast("Row", service["erased_ir"]))
     bounds = frame_certificate(cast("Row", service["erased_ir"]), service)
-    return {
+    return bounds.unit, {
         "accepted": True, "scope": "stage0-schema2-service-replay",
         "source_sha256": service["source_sha256"], "erased_ir_sha256": digest,
         "projection_sha256": sha256_bytes(projection), "functions": list(_FUNCTIONS),
@@ -362,3 +362,8 @@ def qualify(root: Path) -> dict[str, object]:
         "trace_theorems": list(_TRACE_THEOREMS),
         "ordered_accesses": observations.compare(root, _trace_units(projection)),
     }
+
+
+def qualify(root: Path) -> dict[str, object]:
+    _, report = qualify_with_frames(root)
+    return report

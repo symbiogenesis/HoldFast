@@ -24,9 +24,11 @@ ROOT = TOOLS.parent
 
 def _service_case() -> None:
     output = io.StringIO()
-    with redirect_stdout(output):
-        status = holdfast_parser.main(["check-native-ir", "--service"])
-    ensure(status == 0, "service replay failed")
+    with tempfile.TemporaryDirectory() as work, redirect_stdout(output):
+        path = Path(work) / "service-frames.v"
+        status = holdfast_parser.main(["check-native-ir", "--service", "--frames-output", str(path)])
+        ensure(status == 0, "service replay failed")
+        frames = path.read_bytes()
     report = json.loads(output.getvalue())
     source = ROOT / "examples/copy_service.hf"
     lowered = native_stage0_ir.lower_source_to_stage0_ir(ROOT, source, schema=2)
@@ -39,6 +41,8 @@ def _service_case() -> None:
         and report["source_sha256"] == sha256_bytes(source.read_bytes())
         and report["erased_ir_sha256"] == sha256_bytes(canonical_bytes(ir))
         and report["projection_sha256"] == sha256_bytes(projected)
+        and report["frames"]["proof_sha256"] == sha256_bytes(frames)
+        and frames == service.frame_certificate(ir, lowered).unit
         and report["frames"]["annotated_sha256"] == sha256_bytes(canonical_bytes(lowered["pre_erasure_ir"]))
         and set(report["frames"]["projected_functions"]) == set(bounds) == {fn["name"] for fn in ir["functions"]}
         and {"StageProjection.observations", "StageExport.observations", "StageAuthority.represented_execution",
