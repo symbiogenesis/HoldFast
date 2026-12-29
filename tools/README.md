@@ -17,7 +17,8 @@ dispatches guest commands to WSL, so pass paths the guest can read.
 | `python tools/run.py fanout` | host / guest | Integrate worker lanes onto local `main`, repair, run `validate --candidate`, and safely retire lanes ([fan-out contract](fanout.md#fan-out-usage)) |
 | `python tools/run.py gate` | host / guest | Run `check`, `markdown`, and `typecheck` in one verdict |
 | `python tools/run.py gate --portable` | host / guest | Run the static gate with the checks that can run without the native HoldFast parser |
-| `python tools/run.py check` | host / guest | Check the [GitFanout](fanout.md#shared-gitfanout-manager) and [CheriAsm](#shared-cheri-assembler) snapshots, [licensing](../COPYRIGHT.md#file-markings), encoding and whitespace, source-comment links, pure source and Markdown examples, JavaScript and editor assets, and plan-summary arithmetic |
+| `python tools/run.py check` | host / guest | Check the [GitFanout](fanout.md#shared-gitfanout-manager), [MarkGuard](#shared-licensing-checks) and [CheriAsm](#shared-cheri-assembler) snapshots, [licensing](../COPYRIGHT.md#file-markings), encoding and whitespace, source-comment links, pure source and Markdown examples, JavaScript and editor assets, and plan-summary arithmetic |
+| `python tools/run.py licensing` | host / guest | Inspect SPDX markings and assignments or run the [independent REUSE audit](#shared-licensing-checks) |
 | `python tools/run.py check --fix` | host / guest | Refresh only the generated estimate table in [PLAN.md](../PLAN.md#current-summary), then run all `check` rules |
 | `python tools/run.py markdown` | host / guest | Validate `tools/rumdl.toml` and run closed-world `rumdl` Markdown linting across the corpus |
 | `python tools/run.py typecheck` | host / guest | Typecheck and lint `tools/` under pinned `ty` (`linux` + `win32`) and `ruff` |
@@ -445,6 +446,47 @@ a diagnostic-only source endpoint. Verify them with `--no-rocq`. Regenerate
 older diagnostic bundles that claimed a source proof verdict for skipped replay.
 [Claim inventory contract](../docs/extensions/assurance-profiles.md#evidence-beside-the-declaration) ·
 [Release acceptance](../PLAN.md#q25bc)
+
+### Shared licensing checks
+
+The [HoldFast adapter](toolchain/licensing.py) runs the pinned
+[MarkGuard package](markguard/) with the tracked corpus and its cached
+text. The [local policy](../licensing.toml) specifies the expected
+license, holder, opening comment and reviewed text digests independently
+of the [REUSE manifest](../REUSE.toml). The check rejects unsupported
+manifest features, unclassified file kinds, obsolete exemptions and
+conflicting declarations. The evidence JSON rule reserves a path that
+can be empty. HoldFast also verifies the [Octicons notice](../docs/github.svg)
+and the canonical example in the [licensing rules](../COPYRIGHT.md#file-markings)
+in the repository gate.
+
+```console
+python tools/run.py licensing check
+python tools/run.py licensing check --path tools/run.py
+python tools/run.py licensing explain docs/github.svg
+python tools/run.py licensing inventory --json
+python tools/run.py licensing audit --json
+```
+
+The first four commands run offline with Git and the standard library.
+The last also runs [FSFE REUSE](https://reuse.software/dev/) 6.3.0 and
+compares its effective metadata with the local expectations. Use a clean
+checkout and put the separate audit environment's executable directory
+on PATH. From a trusted MarkGuard checkout at the
+[pinned revision](markguard-pin.json), `uv sync --locked --group audit`
+provisions that environment. It stays outside HoldFast's runtime and
+[starter](#offline-release-closure).
+
+Review the upstream [license and notices](../THIRD-PARTY.md#markguard)
+before changing the snapshot. From a HoldFast worktree, use the full
+commit ID to export the package and verify it against the same local Git
+objects. Commit the modules and pin together.
+
+```console
+python <MarkGuard>/scripts/sync.py tools --revision <full-commit>
+python <MarkGuard>/scripts/sync.py tools --revision <full-commit> --check
+python tools/run.py test --only holdfast_checks
+```
 
 ### Shared CHERI assembler
 

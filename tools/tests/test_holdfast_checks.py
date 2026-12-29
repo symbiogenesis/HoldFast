@@ -78,6 +78,25 @@ def _markdown_suppression_and_batch_controls() -> None:
            f"closed-world batch must refuse missing heading fragments: {frag_findings!r}")
 
 
+def _markguard_snapshot() -> None:
+    repo = corpus.find_root()
+    with tempfile.TemporaryDirectory(prefix="holdfast-markguard-") as temp:
+        root = Path(temp)
+        target = root / "tools/markguard"
+        target.mkdir(parents=True)
+        for path in (repo / "tools/markguard").glob("*.py"):
+            shutil.copyfile(path, target / path.name)
+        pin = "tools/markguard-pin.json"
+        shutil.copyfile(repo / pin, root / pin)
+        indexed = frozenset(p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file())
+        ensure(not checks.snapshot_findings(root, indexed, "MarkGuard"), "rejected the reviewed source")
+        for missing in (pin, "tools/markguard/policy.py"):
+            ensure(bool(checks.snapshot_findings(root, indexed - {missing}, "MarkGuard")),
+                   f"accepted untracked {missing}")
+        (target / "policy.py").write_bytes(b"changed")
+        ensure(bool(checks.snapshot_findings(root, indexed, "MarkGuard")), "accepted source pin drift")
+
+
 def _spdx_marks_controls() -> None:
     tag = "SPDX-License-" + "Identifier: Apache-2.0"
     bad_tag = "SPDX-License-" + "Identifier: MIT"
@@ -87,6 +106,7 @@ def _spdx_marks_controls() -> None:
     )
     with tempfile.TemporaryDirectory(prefix="holdfast-marks-") as td:
         root = Path(td)
+        shutil.copyfile(corpus.find_root() / "licensing.toml", root / "licensing.toml")
         (root / "ok.py").write_text(f"# {tag}\nx = 1\n", encoding="utf-8")
         (root / "script.py").write_text(f"#!/usr/bin/env python3\n# {tag}\n", encoding="utf-8")
         (root / "ok.yml").write_text(f"# {tag}\nname: pages\n", encoding="utf-8")
@@ -99,10 +119,13 @@ def _spdx_marks_controls() -> None:
         icon.write_text(f"<!-- {bad_tag} -->\n<svg/>\n", encoding="utf-8")
         clean_corpus = corpus.Corpus(
             root, [copyright_doc], {},
-            ["COPYRIGHT.md", "data.json", "docs/github.svg", "ok.ml", "ok.py", "ok.hf", "ok.mts", "ok.yml", "script.py"],
+            ["COPYRIGHT.md", "licensing.toml", "data.json", "docs/github.svg", "ok.ml", "ok.py", "ok.hf", "ok.mts", "ok.yml", "script.py"],
         )
-        ensure(licensing.marks_findings(root, clean_corpus) == [],
+        ensure(licensing.marks_findings(root, clean_corpus, strict=False) == [],
                "valid SPDX marks across file kinds must pass")
+
+        ensure(any("unused exempt ruling" in item for item in licensing.marks_findings(root, clean_corpus)),
+               "strict checking must reject unused exemptions")
 
         icon.write_text(f"<!-- {tag} -->\n<svg/>\n", encoding="utf-8")
         (root / "docs/index.html").write_text(f"<!-- {tag} -->\n<!-- {bad_tag} -->\n", encoding="utf-8")
@@ -112,9 +135,9 @@ def _spdx_marks_controls() -> None:
         conflicting_prose = corpus.from_text(f"# Heading\n\n<!-- {tag} -->\n", "conflict.md")
         bad_corpus = corpus.Corpus(
             root, [copyright_doc, conflicting_prose], {},
-            ["COPYRIGHT.md", "bad.py", "unknown.xyz", "conflict.py", "conflict.md", "docs/github.svg", "docs/index.html"],
+            ["COPYRIGHT.md", "licensing.toml", "bad.py", "unknown.xyz", "conflict.py", "conflict.md", "docs/github.svg", "docs/index.html"],
         )
-        found = licensing.marks_findings(root, bad_corpus)
+        found = licensing.marks_findings(root, bad_corpus, strict=False)
         ensure(len(found) == 6, f"wrong or conflicting identifiers and unknown suffix must refuse: {found!r}")
         ensure(any("conflict.py:2: expected Apache-2.0" in item for item in found),
                "a later conflicting code mark was accepted")
@@ -129,7 +152,7 @@ def _spdx_marks_controls() -> None:
 def _license_policy_controls() -> None:
     repo = corpus.find_root()
     license_names = ["LICENSES/Apache-2.0.txt", "LICENSES/CC-BY-4.0.txt", "LICENSES/MIT.txt"]
-    files = ["REUSE.toml", "docs/index.html", "docs/github.svg", *license_names]
+    files = ["REUSE.toml", "licensing.toml", "docs/index.html", "docs/github.svg", *license_names]
     with tempfile.TemporaryDirectory(prefix="holdfast-licensing-") as td:
         root = Path(td)
         for name in files:
@@ -138,13 +161,14 @@ def _license_policy_controls() -> None:
             target.write_bytes((repo / name).read_bytes())
         tracked = [*files, "README.md", "tools/README.md", "tools/uv.lock", "docs/evidence/sample.json"]
         loaded = corpus.Corpus(root, [], {}, tracked)
-        ensure(licensing.findings(root, loaded) == [], "the existing annotations and SVG MIT notice must pass")
+        ensure(licensing.findings(root, loaded, strict=False) == [], "the existing annotations and SVG MIT notice must pass")
 
         manifest = root / "REUSE.toml"
         original = manifest.read_text(encoding="utf-8")
         prefix, apache, prose, mit = original.split("[[annotations]]")
         for changed, expected in (
             ("[broken", "REUSE.toml"),
+            (original.replace("2026 Edward Miller", "2026 Another"), "expected copyright"),
             (original.replace("2026 Edward Miller", ""), "requires nonempty copyright"),
             (original.replace('"CC-BY-4.0"', '"False-License"'), "unsupported SPDX license"),
             (original.replace('"tools/**",', ""), "tools/uv.lock: no copyright and license assignment"),
@@ -158,6 +182,16 @@ def _license_policy_controls() -> None:
             ensure(any(expected in item for item in found), f"missing annotation finding {expected}: {found}")
         manifest.write_text(original, encoding="utf-8")
 
+        index = set(tracked) - {"licensing.toml"}
+        found = licensing.findings(root, corpus.Corpus(root, [], {}, tracked, index))
+        ensure(any("repository policy must be tracked" in item for item in found),
+               "an untracked marking policy was accepted")
+        apache_text = root / license_names[0]
+        saved = apache_text.read_bytes()
+        apache_text.write_bytes(saved + b"changed")
+        ensure(any("reviewed SHA-256" in item for item in licensing.findings(root, loaded)),
+               "a nonempty but altered license text was accepted")
+        apache_text.write_bytes(saved)
         index = set(tracked) - {"LICENSES/MIT.txt"}
         found = licensing.findings(root, corpus.Corpus(root, [], {}, tracked, index))
         ensure(any("MIT.txt: required license text must be tracked" in item for item in found),
@@ -453,6 +487,7 @@ def cases() -> list[Case]:
         Case("rumdl-settings-schema-and-policy", _rumdl_settings_policy),
         Case("markdown-suppression-and-closed-world-batch", _markdown_suppression_and_batch_controls),
         Case("spdx-marks-across-file-kinds", _spdx_marks_controls),
+        Case("markguard-offline-source-pin", _markguard_snapshot),
         Case("license-policy-paths-texts-and-snippet", _license_policy_controls),
         Case("editorconfig-and-glyph-hygiene", _editorconfig_and_glyph_controls),
         Case("source-comment-and-docstring-references", _source_reference_controls),

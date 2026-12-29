@@ -15,6 +15,7 @@ path = [
     ".gitattributes",
     ".gitignore",
     ".oxlintrc.json",
+    "licensing.toml",
     "REUSE.toml",
 ]
 precedence = "closest"

@@ -1,90 +1,39 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Validate tracked files against HoldFast's licensing policy."""
+"""Bind MarkGuard to HoldFast's tracked corpus and embedded Octicons notice."""
 
-import glob
 import re
-import tomllib
 from collections.abc import Mapping
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
+import markguard
+from markguard.policy import HOLDER, TAG
 from toolchain import corpus
 
-_MANIFEST = "REUSE.toml"
-_CODE_LICENSE = "Apache-2.0"
-_PROSE_LICENSE = "CC-BY-4.0"
-_ICON_LICENSE = "MIT"
 _ICON_FILE = "docs/github.svg"
+_MIT_PREFIX = "Copyright" + " (c) "
 BINARY_ASSETS = frozenset({"docs/playground-preview.png"})
-_SPDX_TAG = "SPDX-License-" + "Identifier"
-_COMMENT_PREFIX = r"(?:[#*]|;+|--|//|/\*|\(\*|<!--)"
-_DECLARATION = re.compile(
-    rf"(?m)^[ \t]*(?:{_COMMENT_PREFIX}[ \t]*)?{_SPDX_TAG}:"
-    r"[ \t]*(.*?)[ \t]*(?:\*/|\*\)|-->)?[ \t]*$",
-)
-_IGNORE_BLOCK = re.compile(
-    rf"(?ms)^[ \t]*{_COMMENT_PREFIX}[ \t]*REUSE-IgnoreStart\b[^\n]*\n"
-    rf".*?^[ \t]*{_COMMENT_PREFIX}[ \t]*REUSE-IgnoreEnd\b[^\n]*",
-)
 _OPENING_MARK_EXAMPLE = (
     "<!-- REUSE-IgnoreStart -->\n\n```text\n"
-    f"# {_SPDX_TAG}: {_CODE_LICENSE}\n"
+    f"# {TAG}: Apache-2.0\n"
     "```\n\n<!-- REUSE-IgnoreEnd -->"
 )
-_HASH_NAMES = frozenset({".editorconfig", ".gitattributes", ".gitignore", _MANIFEST})
-_NO_MARK_SUFFIXES = frozenset({".md", ".json", ".lock"})
-_COMMENT_SYNTAX = {
-    ".py": ("# {}",),
-    ".toml": ("# {}",),
-    ".yml": ("# {}",),
-    ".yaml": ("# {}",),
-    ".ml": ("(* {} *)",),
-    ".mli": ("(* {} *)",),
-    ".mll": ("(* {} *)",),
-    ".v": ("(* {} *)",),
-    ".mly": ("/* {} */",),
-    ".c": ("/* {} */",),
-    ".h": ("/* {} */",),
-    ".rs": ("// {}",),
-    ".swift": ("// {}",),
-    ".an": ("// {}",),
-    ".el": (";; {}",),
-    ".lua": ("-- {}",),
-    ".scm": ("; {}",),
-    ".css": ("/* {} */",),
-    ".mjs": ("// {}",),
-    ".mts": ("// {}",),
-    ".js": ("// {}",),
-    ".hf": ("/* {} */", "// {}"),
-    ".html": ("<!-- {} -->",),
-    ".svg": ("<!-- {} -->",),
-    ".xml": ("<!-- {} -->",),
-}
 
 
-def _path_license(path: PurePosixPath) -> str:
-    if path.as_posix() == _ICON_FILE:
-        return _ICON_LICENSE
-    if path.suffix == ".md" or (path.parent == PurePosixPath("docs/evidence") and path.suffix == ".json"):
-        return _PROSE_LICENSE
-    return _CODE_LICENSE
+def validate(policy: markguard.Policy) -> None:
+    """Keep the required HoldFast profile and the corpus's binary scope in sync."""
+    if (policy.mode != "reuse" or policy.declaration != "COPYRIGHT.md"
+            or policy.default != "Apache-2.0" or set(policy.binary) != BINARY_ASSETS
+            or set(policy.texts) != {"Apache-2.0", "CC-BY-4.0", "MIT"}
+            or policy.expected(_ICON_FILE).license != "MIT"):
+        raise ValueError("expected HoldFast's root REUSE policy, license texts and binary assets")
 
 
-def _declaration_findings(path: PurePosixPath, text: str) -> list[str]:
-    """Check license declarations that can override the path annotation."""
-    expected = _path_license(path)
-    if _SPDX_TAG not in text:
-        return []
-    ignored = [match.span() for match in _IGNORE_BLOCK.finditer(text)] if "REUSE-IgnoreStart" in text else []
-    problems: list[str] = []
-    for match in _DECLARATION.finditer(text):
-        offset = match.start()
-        if any(start <= offset < end for start, end in ignored):
-            continue
-        actual = match.group(1)
-        if actual != expected:
-            line = text.count("\n", 0, offset) + 1
-            problems.append(f"{path}:{line}: expected {expected} in SPDX declaration, found {actual!r}")
-    return problems
+def _policy(root: Path, loaded: corpus.Corpus) -> markguard.Policy:
+    if "licensing.toml" not in loaded.indexed:
+        raise ValueError("the repository policy must be tracked")
+    policy = markguard.load(root)
+    validate(policy)
+    return policy
 
 
 def marks_findings(
@@ -92,81 +41,20 @@ def marks_findings(
     loaded: corpus.Corpus,
     *,
     text_cache: Mapping[str, str] | None = None,
+    strict: bool = True,
 ) -> list[str]:
-    """Check opening marks and any additional SPDX license declarations."""
-    findings: list[str] = []
-    policy = loaded.get("COPYRIGHT.md")
-    if policy is None or _OPENING_MARK_EXAMPLE not in policy.raw:
-        findings.append("COPYRIGHT.md: missing the canonical Apache-2.0 example in a REUSE ignore block")
-
-    for rel in loaded.tracked:
-        path = PurePosixPath(rel)
-        if rel.startswith("LICENSES/") or rel in BINARY_ASSETS:
-            continue
-        formats = ("# {}",) if path.name in _HASH_NAMES else _COMMENT_SYNTAX.get(path.suffix)
-        if formats is None and path.suffix not in _NO_MARK_SUFFIXES:
-            findings.append(f"{rel}: file kind has no SPDX comment syntax ruling")
-            continue
-        doc = loaded.get(rel)
-        try:
-            text = (
-                doc.raw
-                if doc is not None
-                else text_cache[rel]
-                if text_cache is not None and rel in text_cache
-                else (root / rel).read_text(encoding="utf-8")
-            )
-        except (OSError, UnicodeDecodeError) as err:
-            findings.append(f"{rel}: cannot read SPDX declarations: {err}")
-            continue
-        if formats is None:
-            findings.extend(_declaration_findings(path, text))
-            continue
-        first, _, rest = text.partition("\n")
-        if first.startswith("#!"):
-            first = rest.partition("\n")[0]
-        tag = f"{_SPDX_TAG}: {_path_license(path)}"
-        expected = tuple(style.format(tag) for style in formats)
-        if first not in expected:
-            findings.append(f"{rel}: expected opening mark {expected[0]!r}, found {first!r}")
-        elif text.count(_SPDX_TAG) > 1:
-            findings.extend(_declaration_findings(path, text))
-    return findings
-
-
-def _pattern(path: str) -> re.Pattern[str]:
-    if any(char in path for char in "\\?[]") or any(
-        part in {"", ".", ".."} or ("**" in part and part != "**") for part in path.split("/")
-    ):
-        raise ValueError(f"unsupported annotation path {path!r}")
-    return re.compile(glob.translate(path, recursive=True, include_hidden=True, seps="/"))
-
-
-def _annotations(root: Path) -> list[tuple[re.Pattern[str], str]]:
-    data = tomllib.loads((root / _MANIFEST).read_text(encoding="utf-8"))
-    tables = data.get("annotations")
-    version = data.get("version")
-    if type(version) is not int or version != 1 or not isinstance(tables, list) or not tables:
-        raise ValueError("expected version 1 and at least one annotation table")
-    rules: list[tuple[re.Pattern[str], str]] = []
-    for number, table in enumerate(tables, 1):
-        if not isinstance(table, dict) or table.get("precedence", "closest") != "closest":
-            raise ValueError(f"annotation {number} must be a table with closest precedence")
-        paths = table.get("path")
-        paths = [paths] if isinstance(paths, str) else paths
-        if not isinstance(paths, list) or not paths or not all(isinstance(path, str) for path in paths):
-            raise ValueError(f"annotation {number} requires a path or a nonempty list of paths")
-        notice = table.get("SPDX-FileCopyrightText")
-        notices = [notice] if isinstance(notice, str) else notice
-        if not isinstance(notices, list) or not notices or not all(
-            isinstance(item, str) and item.strip() for item in notices
-        ):
-            raise ValueError(f"annotation {number} requires nonempty copyright text")
-        license_id = table.get(_SPDX_TAG)
-        if license_id not in (_CODE_LICENSE, _PROSE_LICENSE, _ICON_LICENSE):
-            raise ValueError(f"annotation {number} has unsupported SPDX license {license_id!r}")
-        rules.extend((_pattern(path), license_id) for path in paths)
-    return rules
+    """Check declarations against the same text snapshot used by the hygiene checks."""
+    try:
+        policy = _policy(root, loaded)
+    except (OSError, ValueError) as exc:
+        return [f"licensing.toml: {exc}"]
+    docs = {doc.name: doc.raw for doc in loaded.docs}
+    cache = {**text_cache, **docs} if text_cache is not None else docs
+    result = markguard.scan_marks(root, policy, loaded.tracked, cache=cache, strict=strict)
+    problems = result.faults + result.rulings
+    if _OPENING_MARK_EXAMPLE not in docs.get("COPYRIGHT.md", ""):
+        problems.append("COPYRIGHT.md: missing the canonical Apache-2.0 example in a REUSE ignore block")
+    return problems
 
 
 def _octicon_findings(root: Path, mit_text: str) -> list[str]:
@@ -185,63 +73,29 @@ def _octicon_findings(root: Path, mit_text: str) -> list[str]:
         return [f"{_ICON_FILE}: expected MIT notice comment before the SVG artwork"]
     title, _, body = mit_text.partition("\n\n")
     copyright_line, _, terms = body.partition("\n\n")
-    holder = copyright_line.removeprefix("Copyright (c) ")
+    holder = copyright_line.removeprefix(_MIT_PREFIX)
     if (
         title != "MIT License"
-        or not copyright_line.startswith("Copyright (c) ")
+        or not copyright_line.startswith(_MIT_PREFIX)
         or not holder
         or not terms.strip()
-        or f"<!-- {_SPDX_TAG}: {_ICON_LICENSE} -->" not in header.splitlines()
-        or f"<!-- SPDX-FileCopyrightText: {holder} -->" not in header.splitlines()
+        or f"<!-- {TAG}: MIT -->" not in header.splitlines()
+        or f"<!-- {HOLDER}: {holder} -->" not in header.splitlines()
         or license_notice.split() != mit_text.split()
     ):
         return [f"{_ICON_FILE}: SVG MIT copyright and license notice must match LICENSES/MIT.txt"]
     return []
 
 
-def findings(root: Path, loaded: corpus.Corpus) -> list[str]:
-    """Check path assignments, tracked license texts, and the SVG MIT notice."""
-    problems: list[str] = []
-    if _MANIFEST not in loaded.indexed:
-        return [f"{_MANIFEST}: the root license manifest must be tracked"]
+def findings(root: Path, loaded: corpus.Corpus, *, strict: bool = True) -> list[str]:
+    """Check assignments and bind the tracked MIT text to the distributed SVG."""
     try:
-        rules = _annotations(root)
-    except (OSError, ValueError) as err:
-        return [f"{_MANIFEST}: {err}"]
-
-    licenses = {f"LICENSES/{ident}.txt" for ident in (_CODE_LICENSE, _PROSE_LICENSE, _ICON_LICENSE)}
-    for rel in loaded.tracked:
-        path = PurePosixPath(rel)
-        if rel.startswith("LICENSES/"):
-            if rel not in licenses:
-                problems.append(f"{rel}: license text is outside the repository license policy")
-            continue
-        if path.name == _MANIFEST and rel != _MANIFEST:
-            problems.append(f"{rel}: license annotations belong in the root {_MANIFEST}")
-            continue
-        expected = _path_license(path)
-        actual = next((ident for pattern, ident in reversed(rules) if pattern.fullmatch(rel)), None)
-        if actual is None:
-            problems.append(f"{rel}: no copyright and license assignment in {_MANIFEST}")
-        elif actual != expected:
-            problems.append(f"{rel}: expected {expected} in {_MANIFEST}, found {actual}")
-
-    texts: dict[str, str] = {}
-    for rel in sorted(licenses):
-        if rel not in loaded.indexed:
-            problems.append(f"{rel}: required license text must be tracked")
-            continue
-        try:
-            text = (root / rel).read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError) as err:
-            problems.append(f"{rel}: cannot read license text: {err}")
-            continue
-        if text.strip():
-            texts[rel] = text
-        else:
-            problems.append(f"{rel}: required license text is empty")
+        policy = _policy(root, loaded)
+    except (OSError, ValueError) as exc:
+        return [f"licensing.toml: {exc}"]
+    result = markguard.scan_manifest(root, policy, loaded.tracked, indexed=loaded.indexed, strict=strict)
     if _ICON_FILE not in loaded.indexed:
-        problems.append(f"{_ICON_FILE}: MIT-licensed SVG must be in a tracked file")
-    elif "LICENSES/MIT.txt" in texts:
-        problems.extend(_octicon_findings(root, texts["LICENSES/MIT.txt"]))
-    return problems
+        result.faults.append(f"{_ICON_FILE}: MIT-licensed SVG must be in a tracked file")
+    elif "MIT" in result.texts:
+        result.faults.extend(_octicon_findings(root, result.texts["MIT"]))
+    return result.faults
