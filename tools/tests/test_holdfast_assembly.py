@@ -43,7 +43,7 @@ def _main_target() -> None:
         stream = ".text\nmain: .word 0x00000013\n"
         refused, size = compiler_diff.assemble(stream, "entry", target)
         ensure(not refused and size > 0, "complete aligned last instruction was refused")
-        sections, symbols, _ = asm.Assembler(compiler_diff.compose(stream)).assemble()
+        sections, symbols, _ = asm.Assembler(compiler_diff.compose(stream)).assemble(record_sites=False)
         text = next(section for section in sections if section.name == ".text")
         ensure(symbols["main"] == (".text", text.addr + len(text.data) - 4),
                "positive boundary did not identify the last executable word")
@@ -57,7 +57,7 @@ def _constant_bindings() -> None:
         ".set version, 3\n.word version\n.set version, version + 4\n.word version\n"
         ".equ location, .\n.dword location, later_label - location\nlater_label:\n"
     )
-    sections, _, _ = asm.Assembler(stream).assemble()
+    sections, _, _ = asm.Assembler(stream).assemble(record_sites=False)
     data = next(section for section in sections if section.name == ".data")
     expected = b"".join(n.to_bytes(4, "little") for n in (41, 3, 3, 7))
     expected += (asm.DATA_BASE + 16).to_bytes(8, "little") + (16).to_bytes(8, "little")
@@ -102,11 +102,14 @@ def _shared_syntax() -> None:
     refusals, _, _, _ = compiler_diff.assemble_bytes(stream, "quoted")
     ensure(not refusals, f"compiler preflight misread a quoted comment: {refusals}")
     assembly = asm.Assembler(stream)
-    sections, _, _ = assembly.assemble()
+    sections, symbols, entry = assembly.assemble(record_sites=True)
     ensure(sections[1].data == b"#1, //2\0", "quoted data changed during assembly")
     ensure([site.source for site in assembly.sites] == [2, 2, 3], "incorrect instruction expansion sites")
     ensure(b"".join(site.word.to_bytes(4, "little") for site in assembly.sites) == sections[0].data,
            "instruction sites disagree with the executable bytes")
+    ensure(assembly.assemble(record_sites=False) == (sections, symbols, entry),
+           "omitting instruction sites changed the assembled image")
+    ensure(not assembly.sites, "assembly without a source map retained instruction sites")
 
 
 def cases() -> list[Case]:

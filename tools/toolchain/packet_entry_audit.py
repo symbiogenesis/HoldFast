@@ -366,7 +366,7 @@ def assemble_protected_bytes(
         raise ValueError(f"assembly refused for {name}: {found}")
     composite = cd.compose(stream)
     assembler = cd.asm.Assembler(composite, name, section_limit=packet_protected.SUBJECT_BYTES)
-    sections, symbols, entry = assembler.assemble()
+    sections, symbols, entry = assembler.assemble(record_sites=False)
     return image.elf_bytes(sections, symbols, entry, global_symbols=assembler.global_symbols), symbols
 
 

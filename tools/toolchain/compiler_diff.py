@@ -221,7 +221,7 @@ def assemble_bytes(
         return [Refusal("symbol", "main", 0, "the stream defines no `main`")], b"", {}, 0
     try:
         assembler = asm.Assembler(compose(stream, prologue), name, section_limit=section_limit)
-        sections, symbols, entry = assembler.assemble()
+        sections, symbols, entry = assembler.assemble(record_sites=False)
     except AsmError as exc:
         return [_layout_refusal(exc, stream, prologue.count("\n"))], b"", {}, 0
     text = next(s for s in sections if s.name == ".text")

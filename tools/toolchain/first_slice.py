@@ -2623,7 +2623,7 @@ __slice_ret:
 def _cold_branch_image(original: bytes, word: int) -> tuple[bytes, int]:
     """Replace the passing control's error return instruction, preserving its layout."""
     stream = cd.compose(_purecap_cheri_asm_stream("pass"))
-    _, symbols, _ = cd.asm.Assembler(stream).assemble()
+    _, symbols, _ = cd.asm.Assembler(stream).assemble(record_sites=False)
     _, pc = symbols["__slice_fail"]
     start, = struct.unpack_from("<Q", original, image.EHDR_SIZE + 8)
     site = start + pc - cd.asm.TEXT_BASE

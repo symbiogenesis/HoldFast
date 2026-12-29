@@ -68,7 +68,7 @@ class Session:
             raise ValueError("unsupported assembly control")
         self.source = compiler_diff.compose(first_slice._purecap_cheri_asm_stream(control))
         assembly = asm.Assembler(self.source)
-        sections, self.symbols, entry = assembly.assemble()
+        sections, self.symbols, entry = assembly.assemble(record_sites=False)
         self.elf = directory / f"packet-{control}.elf"
         image.write_elf(self.elf, sections, self.symbols, entry)
         first_slice._check_purecap_control_image(self.elf.read_bytes())

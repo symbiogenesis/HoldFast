@@ -63,7 +63,7 @@ _PATH = (*range(15), 16, 19, 17)
 def _fixture(
     source: str = _SOURCE, path: tuple[int, ...] = _PATH, changes: dict[int, list[str]] | None = None,
 ) -> tuple[memoryview, list[str], dict[str, tuple[str, int]]]:
-    sections, symbols, entry = asm.Assembler(source).assemble()
+    sections, symbols, entry = asm.Assembler(source).assemble(record_sites=False)
     text = memoryview(sections[0].data)
     lines = []
     effects = {**_EFFECTS, **(changes or {})}

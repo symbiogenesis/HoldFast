@@ -219,7 +219,7 @@ def _build_sync_asm_and_metadata(
     stream = "\n".join(stream_lines) + "\n"
     full_asm = compiler_diff.compose(stream)
     assembly = asm.Assembler(full_asm)
-    sections, symbols, entry = assembly.assemble()
+    sections, symbols, entry = assembly.assemble(record_sites=False)
     text_sec = next(sec for sec in sections if sec.name == ".text")
     text_end = text_sec.addr + len(text_sec.data)
 

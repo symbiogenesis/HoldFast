@@ -297,7 +297,7 @@ def _collect_assembly_metadata(
         raise ValueError(f"unsupported assembly control: {control!r}")
     source = compiler_diff.compose(first_slice._purecap_cheri_asm_stream(control))
     assembly = asm.Assembler(source)
-    sections, symbols, entry = assembly.assemble()
+    sections, symbols, entry = assembly.assemble(record_sites=False)
     text = next(section for section in sections if section.name == ".text")
     text_addr = text.addr
     text_end = text_addr + len(text.data)
