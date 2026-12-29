@@ -16,7 +16,6 @@ from pathlib import Path, PurePosixPath
 import toolchain as holdfast
 from cheriasm import pin as cheriasm_pin
 from gitfanout import pin as gitfanout_pin
-from markguard import pin as markguard_pin
 from toolchain import (
     authoring,
     corpus,
@@ -26,6 +25,7 @@ from toolchain import (
     javascript,
     licensing,
     markdown,
+    markguard_pin,
     solver_ledger,
 )
 from toolchain.cli import typecheck
@@ -792,8 +792,20 @@ def _load_tracked_caches(root: Path, loaded: corpus.Corpus) -> tuple[dict[str, b
     return raw_cache, text_cache
 
 
-_SOURCE_PINS = {"GitFanout": gitfanout_pin.verify, "CheriAsm": cheriasm_pin.verify,
-                "MarkGuard": markguard_pin.verify}
+def markguard_findings(root: Path, indexed: frozenset[str]) -> list[str]:
+    """Require the external MarkGuard pin and exclude legacy snapshots from the index."""
+    if markguard_pin.MANIFEST not in indexed:
+        return [f"{markguard_pin.MANIFEST} must be tracked"]
+    if any(path.startswith("tools/markguard/") or path == "tools/markguard-pin.json" for path in indexed):
+        return ["remove the legacy MarkGuard snapshot and keep only the external pin"]
+    try:
+        markguard_pin.prepare(root)
+    except (OSError, ValueError) as error:
+        return [str(error)]
+    return []
+
+
+_SOURCE_PINS = {"GitFanout": gitfanout_pin.verify, "CheriAsm": cheriasm_pin.verify}
 
 
 def snapshot_findings(root: Path, indexed: frozenset[str], project: str) -> list[str]:
@@ -832,6 +844,10 @@ def run(root: Path, *, loaded: corpus.Corpus | RuntimeError | None = None, nativ
         if doc is None
     ]
     has_editor_syntax = "tools/editor/tree-sitter/grammar.js" in loaded.tracked
+    reporter.report(
+        "markguard", "MarkGuard pin finding(s):", markguard_findings(root, loaded.indexed),
+        "the external MarkGuard package matches its tracked pin",
+    )
     with ThreadPoolExecutor(max_workers=4) as pool:
         # Start independent checks, including external tools, while reading the files.
         js_future = pool.submit(javascript_findings, root, loaded, native_examples=native_examples)

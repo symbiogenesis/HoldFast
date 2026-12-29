@@ -38,10 +38,11 @@ Adapted from FreeHold and HoldFast.
 
 ## MarkGuard
 
-HoldFast redistributes [MarkGuard](tools/markguard/) as a development
-tool under [Apache-2.0](LICENSES/Apache-2.0.txt). The
-[source pin](tools/markguard-pin.json) records the reviewed Git commit and
-file digests. The compiler runtime and offline starter omit this package.
+HoldFast uses [MarkGuard](https://github.com/symbiogenesis/MarkGuard)
+as an external development tool under [Apache-2.0](LICENSES/Apache-2.0.txt).
+The [pin](tools/markguard.json) records the reviewed Git commit and module
+digests. HoldFast does not redistribute MarkGuard in its source tree,
+compiler runtime or offline starter.
 The [optional audit](tools/README.md#shared-licensing-checks) invokes
 [FSFE REUSE](https://reuse.software/dev/) as a separately installed
 development command. HoldFast does not redistribute that executable.

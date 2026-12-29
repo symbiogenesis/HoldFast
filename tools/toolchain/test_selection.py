@@ -10,16 +10,16 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
-from toolchain import corpus, hashing, trace_runtime
+from toolchain import corpus, hashing, markguard_pin, trace_runtime
 from toolchain.atomic import publish_report
 from toolchain.hashing import file_sha256_many, read_bounded
 from toolchain.jsonutil import exceeds_nesting, json_digest, unique_object
 
 _FORMAT = "holdfast-test-baseline-v1"
 _DIGEST = re.compile(r"[0-9a-f]{64}\Z")
-TOOL_PACKAGES = ("toolchain", "gitfanout", "cheriasm", "markguard")
+TOOL_PACKAGES = ("toolchain", "gitfanout", "cheriasm")
 ASSEMBLY_DATA = ("tools/cheriasm-pin.json", "tools/generated/dialect-table.json")
-LICENSING_DATA = ("tools/markguard-pin.json", "licensing.toml", "REUSE.toml", "COPYRIGHT.md")
+LICENSING_DATA = (markguard_pin.MANIFEST, "licensing.toml", "REUSE.toml", "COPYRIGHT.md")
 PYTHON_PACKAGES = (*TOOL_PACKAGES, "tests")
 SHARED_FILES = (
     "tools/run.py", "tools/pyproject.toml", "tools/uv.lock",

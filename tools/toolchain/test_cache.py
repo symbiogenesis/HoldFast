@@ -1551,7 +1551,7 @@ def store_many(
         rf = set(prov.repo_files) | _expand_flag_repo_files(ctx, adjusted_prov)
         if "cheriasm" in closed_mods:
             rf.update(ASSEMBLY_DATA)
-        if "markguard" in closed_mods:
+        if "toolchain.markguard_pin" in closed_mods:
             rf.update(LICENSING_DATA)
         expanded_repo_files[name] = rf
         all_repo_files.update(py_files)

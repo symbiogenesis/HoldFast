@@ -1,13 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 """Behavioral controls for Markdown, licensing, EditorConfig, glyph, and source-reference gates."""
 
+import json
+import os
 import shutil
 import tempfile
 from pathlib import Path
 from unittest.mock import patch
 
 from tests.harness import Case, ensure
-from toolchain import checks, corpus, javascript, licensing, markdown
+from toolchain import checks, corpus, javascript, licensing, markdown, markguard_pin
 from toolchain.cli import prepare
 
 INDEPENDENT_CASES = True
@@ -78,23 +80,30 @@ def _markdown_suppression_and_batch_controls() -> None:
            f"closed-world batch must refuse missing heading fragments: {frag_findings!r}")
 
 
-def _markguard_snapshot() -> None:
+def _external_markguard() -> None:
     repo = corpus.find_root()
-    with tempfile.TemporaryDirectory(prefix="holdfast-markguard-") as temp:
+    manifest = markguard_pin.MANIFEST
+    package = markguard_pin.prepare(repo)
+    markguard_pin.activate()
+    import markguard
+
+    ensure(Path(markguard.__file__).resolve().parent == (package / "markguard").resolve(),
+           "licensing must load the verified external package")
+    with tempfile.TemporaryDirectory(prefix="holdfast-markguard-") as temp, \
+            patch.dict(os.environ, {"MARKGUARD_OFFLINE": "1"}):
         root = Path(temp)
-        target = root / "tools/markguard"
-        target.mkdir(parents=True)
-        for path in (repo / "tools/markguard").glob("*.py"):
-            shutil.copyfile(path, target / path.name)
-        pin = "tools/markguard-pin.json"
-        shutil.copyfile(repo / pin, root / pin)
-        indexed = frozenset(p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file())
-        ensure(not checks.snapshot_findings(root, indexed, "MarkGuard"), "rejected the reviewed source")
-        for missing in (pin, "tools/markguard/policy.py"):
-            ensure(bool(checks.snapshot_findings(root, indexed - {missing}, "MarkGuard")),
-                   f"accepted untracked {missing}")
-        (target / "policy.py").write_bytes(b"changed")
-        ensure(bool(checks.snapshot_findings(root, indexed, "MarkGuard")), "accepted source pin drift")
+        pin = root / manifest
+        pin.parent.mkdir()
+        shutil.copyfile(repo / manifest, pin)
+        indexed = frozenset({manifest})
+        ensure(not checks.markguard_findings(root, indexed), "rejected the verified cache offline")
+        ensure(bool(checks.markguard_findings(root, frozenset())), "accepted an untracked pin")
+        for old in ("tools/markguard/policy.py", "tools/markguard-pin.json"):
+            ensure(bool(checks.markguard_findings(root, indexed | {old})), f"accepted a vendored file: {old}")
+        changed = json.loads(pin.read_bytes())
+        changed["files"]["policy.py"] = "0" * 64
+        pin.write_text(json.dumps(changed), encoding="utf-8")
+        ensure(bool(checks.markguard_findings(root, indexed)), "accepted a different module digest")
 
 
 def _spdx_marks_controls() -> None:
@@ -491,7 +500,7 @@ def cases() -> list[Case]:
         Case("rumdl-settings-schema-and-policy", _rumdl_settings_policy),
         Case("markdown-suppression-and-closed-world-batch", _markdown_suppression_and_batch_controls),
         Case("spdx-marks-across-file-kinds", _spdx_marks_controls),
-        Case("markguard-offline-source-pin", _markguard_snapshot),
+        Case("markguard-offline-external-pin", _external_markguard),
         Case("license-policy-paths-texts-and-snippet", _license_policy_controls),
         Case("editorconfig-and-glyph-hygiene", _editorconfig_and_glyph_controls),
         Case("source-comment-and-docstring-references", _source_reference_controls),
