@@ -9,7 +9,11 @@ from toolchain.jsonutil import json_digest
 
 type Node = dict[str, Any]
 
-PASSES = ("native_stage0_loops", "native_stage0_specialize", "native_stage0_inline", "native_stage0_pipeline")
+PASSES = (
+    "native_stage0_loops", "native_stage0_specialize", "native_stage0_inline", "native_stage0_pipeline",
+    "native_stage0_layout", "native_stage0_stack", "native_stage0_work", "native_stage0_delivery",
+    "native_stage0_fault", "native_stage0_placement",
+)
 THEOREMS = (
     "StagePass.guarded", "StagePass.budget",
     "StageLoops.traces", "StageLoops.verified", "StageLoops.controls",
@@ -17,10 +21,94 @@ THEOREMS = (
     "StageInline.arguments", "StageInline.call", "StageInline.traces", "StageInline.bound", "StageInline.verified",
     "StagePipeline.linked", "StagePipeline.verified", "StagePipeline.guarded_at", "StagePipeline.invoke",
     "StagePipeline.publication", "StagePipeline.exports", "StagePipeline.controls",
+    "StageLayout.footprint", "StageLayout.geometry", "StageLayout.separate", "StageLayout.suspended",
+    "StageLayout.storage", "StageLayout.typed", "StageLayout.peak_bytes",
+    "StageStack.init", "StageStack.spill", "StageStack.simulation", "StageStack.guarded", "StageStack.controls",
+    "StageWork.exact", "StageWork.bound", "StageWork.controls",
+    "StageDelivery.individual", "StageDelivery.resources", "StageDelivery.execution", "StageDelivery.invoke",
+    "StageDelivery.publication", "StageDelivery.exports",
+    "StageFault.legal", "StageFault.earliest", "StageFault.same_trace", "StageFault.refusal",
+    "StageFault.no_publication", "StageFault.controls",
+    "StagePlacement.assigned", "StagePlacement.no_padding", "StagePlacement.reserved", "StagePlacement.controls",
+    "packet_effects.placement_3", "packet_effects.placement_9", "slots_effects.placement_0",
+    "packet_effects.budgets_3", "packet_effects.budgets_9", "slots_effects.budgets_0",
+    "packet_effects.allocated_3", "packet_effects.allocated_9", "slots_effects.allocated_0",
     "packet_effects.client_erasure", "packet_effects.pipeline_checks",
     "packet_effects.pipeline_execution_3", "packet_effects.pipeline_execution_9",
     "slots_effects.client_erasure", "slots_effects.pipeline_checks", "slots_effects.pipeline_execution_0",
 )
+
+
+# Frozen checks against both programs. Each row gives the peak spill bytes before
+# and after the passes, then the two upper bounds on statement visits.
+_PACKET = {
+    "WritePacket8": (80, 80, 16, 16),
+    "CopyPacketToDst": (80, 80, 41, 39),
+    "ComputePacketChecksum": (48, 48, 36, 34),
+    "PrepareAndValidatePacket": (160, 160, 143, 139),
+}
+_SERVICE = {
+    "RingOccupancy": (32, 32, 5, 4),
+    "ViewValid": (48, 16, 9, 4),
+    "SlotIndex": (16, 16, 5, 4),
+    "PayloadLimit": (16, 16, 7, 7),
+    "CanTransitionSlot": (32, 32, 8, 8),
+    "StepSlotTransition": (64, 64, 13, 13),
+    "SlotStateCode": (16, 16, 8, 8),
+    "DecodeSlotState": (16, 16, 7, 7),
+    "LowByte": (16, 16, 7, 6),
+    "WriteU32": (64, 64, 52, 48),
+    "ReadU32": (80, 80, 18, 18),
+    "UsizeToU32": (16, 16, 7, 7),
+    "WriteSlotStateBytes": (64, 64, 6, 6),
+    "InitGeneration": (48, 16, 13, 8),
+    "HasLiveRequestId": (192, 192, 3664, 2955),
+    "CanSubmit": (304, 304, 3715, 2996),
+    "Submit": (512, 512, 28624, 27888),
+    "CanTake": (160, 160, 61, 51),
+    "CopyStagedPrefix": (80, 80, 24582, 24582),
+    "Take": (336, 336, 24991, 24964),
+}
+
+
+def _budgets(ir: Node, capacity: int) -> tuple[str, Node]:
+    """Make the reported numbers the exact subject of the Rocq equality."""
+    visits = 14 + 4 * capacity
+    table = _SERVICE if capacity == 0 else {**_PACKET, "PrepareSliceHeader": (48, 48, visits, visits)}
+    names = [row["name"] for row in ir["functions"]]
+    if len(names) != len(table) or set(names) != table.keys():
+        raise ValueError("unexpected Stage 0 budget inventory")
+    rows = []
+    report = {}
+    for name in names:
+        a, b, i, j = table[name]
+        rows.append(f'("{name}", Some (StageDelivery.Bounds {a} {b} {i}%N {j}%N))')
+        report[name] = {"peak_spill_bytes": [a, b], "statement_visit_bound": [i, j]}
+    return "[\n    " + ";\n    ".join(rows) + "]", report
+
+
+def _placements(ir: Node) -> tuple[str, Node]:
+    """Allocate two contiguous banks in slot order for comparison with the transformed frames."""
+    rows = []
+    report = {}
+    for function in ir["functions"]:
+        name = function["name"]
+        slots = function["frame"]["spill_slots"]
+        cursors = {"cap": 0, "int": 16 * sum(row["slot_kind"] == "cap" for row in slots)}
+        positions = []
+        terms = []
+        for i, row in enumerate(slots):
+            kind = row["slot_kind"]
+            if row["slot"] != i or kind not in cursors:
+                raise ValueError(f"invalid spill layout in {name} at slot {i}")
+            offset = cursors[kind]
+            positions.append({"kind": kind, "byte_offset": offset})
+            terms.append(f"({'SlotCap' if kind == 'cap' else 'SlotInt'}, {offset})")
+            cursors[kind] += 16 if kind == "cap" else 8
+        size = ((cursors["int"] + 15) // 16) * 16
+        report[name] = {"local_spill_bytes": size, "slots": positions}
+        rows.append(f'("{name}", Some ({size}, [{"; ".join(terms)}]))')
+    return "[\n    " + ";\n    ".join(rows) + "]", report
 
 
 def _site(node: Node) -> Node:
@@ -115,6 +203,7 @@ def proof(
     limit = 48 if packet else 4256
     lines = [
         "Require Import native_stage0_pipeline native_stage0_erasure native_stage0_frames native_stage0_depth.",
+        "Require Import native_stage0_delivery native_stage0_placement.",
         "Import StagePipeline.",
         native_stage0_projection.erasure(source, after="frozen_json"),
     ]
@@ -130,12 +219,29 @@ def proof(
         checks, report = _service(ir, neighbor, env, entries, authored)
         lines.extend(checks)
     lines.append("Proof. vm_compute. repeat split. Qed.")
+    layout, placements = _placements(ir)
+    budgets = {}
     for capacity in ((3, 9) if packet else (0,)):
+        expected, budgets[str(capacity)] = _budgets(ir, capacity)
         terms = {fn: t.replace(" capacity)", f" {capacity})") for fn, t in entries.items()}
         rows = native_stage0_projection.rows(ir, "frozen", terms)
         bound = frozen_proof.replace("packet_bindings", f"(packet_bindings {capacity})")
         lines.extend((
             f"Definition inputs_{capacity} := {rows}.",
+            f"Theorem placement_{capacity} : StagePlacement.manifest {env} inputs_{capacity} = {layout}.",
+            "Proof. vm_compute. reflexivity. Qed.",
+            f"Theorem budgets_{capacity} : StageDelivery.report {env} {limit} inputs_{capacity} = {expected}.",
+            "Proof. vm_compute. reflexivity. Qed.",
+            f"Theorem allocated_{capacity} name p st :",
+            f"  StageErasure.observe (StageErasure.load_before annotated_json {native_stage0_projection.identity(ir)}",
+            f"    {capacity}) name p {limit} {env} st =",
+            f"  StageErasure.observe (Some (StageDelivery.image {env} inputs_{capacity}))",
+            f"    name p {limit} (StageDelivery.target {env}) st.",
+            "Proof.",
+            "  eapply StageDelivery.exports; [exact client_erasure| |].",
+            f"  - exact {bound}.",
+            f"  - apply StageDelivery.accepted. rewrite budgets_{capacity}. repeat constructor; discriminate.",
+            "Qed.",
             f"Theorem pipeline_execution_{capacity} name p st :",
             f"  StageErasure.observe (StageErasure.load_before annotated_json {native_stage0_projection.identity(ir)}",
             f"    {capacity}) name p {limit} {env} st =",
@@ -147,4 +253,5 @@ def proof(
             "  - vm_compute. reflexivity.",
             "Qed.",
         ))
-    return lines, {**report, "annotated_sha256": json_digest(source["pre_erasure_ir"]), "depth": limit}
+    return lines, {**report, "annotated_sha256": json_digest(source["pre_erasure_ir"]), "depth": limit,
+                   "ir_budgets": budgets, "spill_layouts": placements}

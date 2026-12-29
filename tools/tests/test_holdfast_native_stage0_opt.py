@@ -371,7 +371,14 @@ def _pipeline_results(checked: dict[str, Any]) -> None:
             "StagePipeline.publication", "StagePipeline.exports", "packet_effects.pipeline_execution_3",
             "packet_effects.pipeline_execution_9", "slots_effects.pipeline_execution_0"}
            <= set(checked["pipeline_theorems"]), "missing pass or client proof")
-    for name in ("loops", "specialize", "inline", "pipeline"):
+    ensure({"StageLayout.geometry", "StageLayout.separate", "StageLayout.suspended",
+            "StageStack.simulation", "StageStack.guarded", "StageWork.exact", "StageWork.bound",
+            "StageDelivery.resources", "StageDelivery.publication", "StageDelivery.exports",
+            "StageFault.earliest", "StageFault.no_publication", "StagePlacement.no_padding",
+            "packet_effects.allocated_3", "packet_effects.allocated_9", "slots_effects.allocated_0"}
+           <= set(checked["pipeline_theorems"]), "missing allocated call or resource proof")
+    for name in ("loops", "specialize", "inline", "pipeline", "layout", "stack", "work", "delivery",
+                 "fault", "placement"):
         filename = f"native_stage0_{name}.v"
         ensure(checked["pipeline_sha256"][filename] == sha256_bytes((TOOLS / "rocq" / filename).read_bytes()),
                f"wrong proof identity for {filename}")
@@ -381,6 +388,34 @@ def _pipeline_results(checked: dict[str, Any]) -> None:
     service = checked["probes"]["copy_service"]["pipeline"]
     ensure(service["depth"] == 4256 and service["view_valid_frame_peak"] == [2, 1],
            "unexpected service limit or frame peak")
+    for client, capacities in (("first_slice", {"3", "9"}), ("copy_service", {"0"})):
+        probe = checked["probes"][client]
+        pipeline = probe["pipeline"]
+        placements = pipeline["spill_layouts"]
+        ensure(set(placements) == set(probe["projected_functions"]) and set(pipeline["ir_budgets"]) == capacities,
+               f"incomplete allocation report for {client}")
+        for function, layout in placements.items():
+            occupied: set[int] = set()
+            size = layout["local_spill_bytes"]
+            for slot in layout["slots"]:
+                width = 8 if slot["kind"] == "int" else 16
+                offset = slot["byte_offset"]
+                span = range(offset, offset + width)
+                ensure(0 <= offset <= size - width and offset % width == 0 and occupied.isdisjoint(span),
+                       f"overlapping or misaligned spill in {function}")
+                occupied.update(span)
+            ensure(size % 16 == 0 and size - len(occupied) in (0, 8), f"unexpected padding in {function}")
+            for table in pipeline["ir_budgets"].values():
+                a, b = table[function]["peak_spill_bytes"]
+                i, j = table[function]["statement_visit_bound"]
+                ensure(a >= b >= size and i >= j > 0, f"missing resource preservation for {function}")
+    ensure(packet["ir_budgets"]["3"]["PrepareSliceHeader"]["statement_visit_bound"] == [26, 26]
+           and packet["ir_budgets"]["9"]["PrepareSliceHeader"]["statement_visit_bound"] == [50, 50],
+           "header loop was not charged per iteration")
+    nominal = service["ir_budgets"]["0"]
+    ensure(nominal["Submit"] == {"peak_spill_bytes": [512, 512], "statement_visit_bound": [28624, 27888]}
+           and nominal["ViewValid"]["peak_spill_bytes"] == [48, 16],
+           "changed call chain or static cost")
     before, after = service["slot_index"]
     ensure((before["decision"], before["call_decision"]) == ("eliminated", "inlined")
            and (after["decision"], after["call_decision"]) == ("retained", "retained"),
@@ -408,6 +443,27 @@ def _stale_caller_case() -> None:
         native_stage0_pipeline._index(ir, 63, source)
     with patch.dict(call, {"callee": "Other"}), TestCase().assertRaisesRegex(ValueError, "caller inventory"):
         native_stage0_pipeline._index(ir, 63, source)
+
+
+def _allocation_refusals_case() -> None:
+    slot = {"slot": 0, "slot_kind": "cap"}
+    ir = {"functions": [{"name": "Test", "frame": {"spill_slots": [slot]}}]}
+    for change in ({"slot": 1}, {"slot_kind": "tag"}):
+        with patch.dict(slot, change), TestCase().assertRaisesRegex(ValueError, "invalid spill layout"):
+            native_stage0_pipeline._placements(ir)
+    with TestCase().assertRaisesRegex(ValueError, "budget inventory"):
+        native_stage0_pipeline._budgets(ir, 0)
+
+
+def _undercharged_stack_case() -> None:
+    """Preserve all offsets and final values but understate the peak by one aligned cell pair."""
+    name = "PrepareAndValidatePacket"
+    with patch.dict(native_stage0_pipeline._PACKET, {name: (160, 144, 143, 139)}), \
+            TestCase().assertRaises(RuntimeError) as refused:
+        native_stage0_opt.qualify_native_stage0_opt(ROOT)
+    detail = str(refused.exception)
+    ensure("packet_effects.v" in detail and "Unable to unify" in detail,
+           f"wrong understated reservation refusal: {detail[:700]}")
 
 
 def _stale_projection_case() -> None:
@@ -441,5 +497,7 @@ def cases() -> list[Case]:
         Case("NativeStage0Opt rejects a hidden reservation in dead code", _dead_reservation_case, lane="toolchain"),
         Case("NativeStage0Opt real clients and CLI subcommands", _clients_and_cli_case, lane="toolchain"),
         Case("NativeStage0Opt binds every specialized call to source", _stale_caller_case, lane="toolchain"),
+        Case("NativeStage0Opt rejects invalid spill indices and kinds", _allocation_refusals_case),
+        Case("NativeStage0Opt refuses an understated stack peak", _undercharged_stack_case, lane="toolchain"),
         Case("NativeStage0Opt refuses matching projection errors on both sides", _stale_projection_case, lane="toolchain"),
     ]

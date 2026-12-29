@@ -692,6 +692,78 @@ unchanged loaned bytes. These results concern the IR interpreter. They do
 not establish the origin of installed capabilities, machine costs or
 exact-image behavior.
 
+### Stage 0 spill allocation and work bounds
+
+`check-native-opt` checks the [allocated program](../../tools/rocq/native_stage0_delivery.v#exports)
+against both annotated client exports. For each named lookup and initial
+state the policy interpreter gives the same result and ordered arena
+accesses. The [publication theorem](../../tools/rocq/native_stage0_delivery.v#publication)
+also covers caller slots, returned authority, loan flags and protected
+bytes. As in the [entry proof](#stage-0-authority-and-byte-histories), the
+caller must supply the original arguments, write history and loan ranges.
+
+The [host allocator](../../tools/toolchain/native_stage0_pipeline.py#_placements)
+reads the original JSON slot declarations in order. It assigns sixteen
+bytes per capability, then eight per integer. It pads each local frame
+to a multiple of sixteen bytes. For example, the two capabilities in
+`PrepareAndValidatePacket` occupy offsets 0 and 16. Its six scalars occupy
+offsets 32 through 72. The local frame reserves 80 bytes.
+
+The [Rocq pass](../../tools/rocq/native_stage0_layout.v#lower) computes
+locations from the number of earlier slots of each kind. It rewrites
+spills and reloads in the optimized entry and every static callee.
+The [manifest](../../tools/rocq/native_stage0_placement.v#manifest) must
+match the host's local sizes, slot kinds and offsets. For an aligned
+stack base, [nested frames](../../tools/rocq/native_stage0_layout.v#suspended)
+keep their alignment and avoid the suspended caller's storage. A
+[kind check alone](../../tools/rocq/native_stage0_placement.v#controls)
+would let a reload start halfway through a capability or use the padding
+after an odd number of scalars. The
+[placement proof](../../tools/rocq/native_stage0_placement.v#no_padding)
+excludes both cases. The [execution proof](../../tools/rocq/native_stage0_stack.v#simulation)
+relates each logical slot to the value at its assigned offset, including
+tags, permissions and bounds. It checks calls, errors and traps even
+when the two programs start with different contents in unused cells.
+
+The [meter](../../tools/rocq/native_stage0_work.v#exact) counts each visited
+statement once, including each loop test and any operation the policy
+denies. The [static bound](../../tools/rocq/native_stage0_work.v#bound)
+adds both parts of a sequence, takes the larger branch and charges every
+possible iteration and nested call. For example, nine iterations of
+two calls with one store each cost at most 55 visits. Denial at the
+first store costs four. The [refusal proof](../../tools/rocq/native_stage0_fault.v#no_publication)
+distinguishes an invalid initial history from a policy violation. The
+[earliest violation](../../tools/rocq/native_stage0_fault.v#earliest)
+has the same legal prefix and denied access before and after the passes.
+The explanation of a denied read contains its address and omits its value.
+
+Each pair below gives the static bound before and after optimization and
+spill allocation. A smaller bound need not imply fewer visits on a given
+input. The stack bound includes calls on both feasible and infeasible paths.
+
+| Entry | Peak spill bytes | Statement visits |
+| --- | ---: | ---: |
+| `PrepareAndValidatePacket` | 160 → 160 | 143 → 139 |
+| `ViewValid` | 48 → 16 | 9 → 4 |
+| `HasLiveRequestId` | 192 → 192 | 3,664 → 2,955 |
+| `Submit` | 512 → 512 | 28,624 → 27,888 |
+| `Take` | 336 → 336 | 24,991 → 24,964 |
+
+Under each `translation_validation.probes` client, `pipeline.spill_layouts`
+lists the local assignments and `pipeline.ir_budgets` gives both bounds
+for every projected function. Packet keys `3` and `9` give the header
+loop limits. The service key `0` marks a projection without that
+parameter. Rocq [checks the bounds](../../tools/rocq/native_stage0_delivery.v#resources)
+against both terms and rejects an increase. The
+[understatement control](../../tools/tests/test_holdfast_native_stage0_opt.py#_undercharged_stack_case)
+changes only the validator peak from 160 to 144. Use these claims only
+when `translation_validation.rocq_verified` is true.
+
+The interpreter retains abstract scalar and capability values. These
+reservations cover the declared spills. Target instructions, byte
+encodings, machine tag behavior, ABI saves, extra register spills and
+cycles require the [native target proof](../../PLAN.md#q25dh).
+
 ### Optimization stages and evidence
 
 Native compilation uses intermediate representations suited to each optimization
