@@ -1763,6 +1763,16 @@ and exact-image admission remain open (`production_admission: false`).
 
 #### Q25ar · Integrate and recheck prerequisite producer receipts
 
+FreeHold's [full replay of `64253b0c`](https://github.com/symbiogenesis/FreeHold/blob/6901213b75c42be3e61d5db8530f79ff9a4cc3e6/docs/implementation/retained-evidence/holdfast-q25ba-64253b0-20261229/comparison.json)
+bound 1,387 paths and 39 producers. All 14 packet images and 34 target
+calls matched `b8b4875e`. The ten protected histories covered 7,411
+retired instructions and 600 theorem references with no axioms, including
+caller startup and return. The [fixed package check](https://github.com/symbiogenesis/FreeHold/blob/6901213b75c42be3e61d5db8530f79ff9a4cc3e6/docs/implementation/retained-evidence/holdfast-packet-package-64253b0-20261229/verification.json)
+matched all 812 instructions across the two encoding tables.
+The [machine inputs](https://github.com/symbiogenesis/FreeHold/blob/6901213b75c42be3e61d5db8530f79ff9a4cc3e6/docs/implementation/retained-evidence/holdfast-q35-64253b0-20261229/manifest.json)
+and [copy-service replay](https://github.com/symbiogenesis/FreeHold/blob/6901213b75c42be3e61d5db8530f79ff9a4cc3e6/docs/implementation/retained-evidence/holdfast-q25bb-pin-64253b0-20261229/manifest.json)
+use the same revision. Both clients still require installed-image evidence.
+
 FreeHold's [`b8b4875e` comparison](https://github.com/symbiogenesis/FreeHold/blob/3a8a11ae34bb1e30714e6ffd669316bf3194c66d/docs/implementation/retained-evidence/holdfast-q25ba-b8b4875-20261229/comparison.json)
 bound 1,369 paths and 39 producers. The nine original and 25 perturbed
 target calls matched `c010e0b`. The [packet checks](../../tools/tests/test_holdfast_first_slice_receipts.py#_source_inventory)
@@ -6669,6 +6679,12 @@ replace the current result. The repaired source replays in Rocq.
 <a id="q25dd-define-and-admit-the-native-compiler-interpretations"></a>
 
 ## Q25dd · Define and admit the native compiler interpretations
+
+At `64253b0c`, FreeHold checked [both annotated and erased clients](https://github.com/symbiogenesis/FreeHold/blob/6901213b75c42be3e61d5db8530f79ff9a4cc3e6/docs/implementation/retained-evidence/holdfast-native-ir-64253b0-20261229/native-observations.json),
+their frame proofs and the optimizer translations. The [bounded execution](https://github.com/symbiogenesis/FreeHold/blob/6901213b75c42be3e61d5db8530f79ff9a4cc3e6/docs/implementation/retained-evidence/holdfast-native-execution-64253b0-20261229/verification.json)
+compared ordered packet accesses with Sail and exercised submission,
+retrieval and refusal on the frozen copy caller. These checks cover
+Stage 0. Native code generation and linkage remain open.
 
 At `c010e0b`, FreeHold bound both [schema 2 exports](https://github.com/symbiogenesis/FreeHold/blob/1010f9ba64be3507c91483b39e83319b6f0a8729/docs/implementation/retained-evidence/holdfast-native-ir-c010e0b-20261228/input-bindings.json)
 and the slot projection to the packet replay. The [bounded execution](https://github.com/symbiogenesis/FreeHold/blob/1010f9ba64be3507c91483b39e83319b6f0a8729/docs/implementation/retained-evidence/holdfast-native-execution-c010e0b-20261228/manifest.json)
