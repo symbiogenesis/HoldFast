@@ -18,7 +18,7 @@ def embed(ir: dict[str, Any], label: str) -> str:
     return f'Definition {label}_json := String.concat "" [\n{chunks}].'
 
 
-def erasure(source: dict[str, Any]) -> str:
+def erasure(source: dict[str, Any], *, after: str = "client_json") -> str:
     """Reconstruct the marker inventory from source spans, independently of the IR statements."""
     sites = []
     counters: dict[str, int] = {}
@@ -36,17 +36,25 @@ def erasure(source: dict[str, Any]) -> str:
     return f"""{before}
 Import StageJSON.
 Theorem client_erasure :
-  StageErasure.matches annotated_json client_json [{'; '.join(sites)}].
+  StageErasure.matches annotated_json {after} [{'; '.join(sites)}].
 Proof. vm_compute. reflexivity. Qed.
 """
+
+
+def identity(ir: dict[str, Any]) -> str:
+    return " ".join(_literal(ir[key]) for key in ("module", "source_path", "source_sha256"))
+
+
+def rows(ir: dict[str, Any], label: str, entries: dict[str, str]) -> str:
+    names = [row["name"] for row in ir["functions"]]
+    if len(names) != len(entries) or set(names) != entries.keys():
+        raise ValueError(f"unexpected {label} function inventory")
+    expected = ";\n    ".join(f"({_literal(name)}, {entries[name]})" for name in names)
+    return f"[\n    {expected}]"
 
 
 def module(ir: dict[str, Any], label: str, entries: dict[str, str], capacity: str) -> tuple[str, str]:
     """Embed bytes without tokenizing. The theorem compares the ordered function list."""
     definition = embed(ir, label)
-    identity = " ".join(_literal(ir[key]) for key in ("module", "source_path", "source_sha256"))
-    names = [row["name"] for row in ir["functions"]]
-    if len(names) != len(entries) or set(names) != entries.keys():
-        raise ValueError(f"unexpected {label} function inventory")
-    expected = ";\n    ".join(f"({_literal(name)}, {entries[name]})" for name in names)
-    return definition, f"  StageExport.load {label}_json {identity} {capacity} = Some [\n    {expected}]"
+    expected = rows(ir, label, entries)
+    return definition, f"  StageExport.load {label}_json {identity(ir)} {capacity} = Some {expected}"

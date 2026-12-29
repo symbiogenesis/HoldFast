@@ -19,7 +19,13 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Final, cast
 
-from toolchain import native_stage0_ir, native_stage0_opt_replay, rocq_cache, solver_ledger
+from toolchain import (
+    native_stage0_ir,
+    native_stage0_opt_replay,
+    native_stage0_pipeline,
+    rocq_cache,
+    solver_ledger,
+)
 from toolchain.hashing import sha256_bytes
 from toolchain.jsonutil import canonical_bytes
 
@@ -744,6 +750,8 @@ def qualify_native_stage0_opt(root: Path, *, replay_rocq: bool = True) -> dict[s
     client_proof = NATIVE_STAGE0_OPT_V.with_name("native_stage0_opt_clients.v").read_bytes()
     *packet_terms, packet_effects = packet_units
     *slot_terms, slot_effects = slot_units
+    pipeline = [(name + ".v", NATIVE_STAGE0_OPT_V.with_name(name + ".v").read_bytes())
+                for name in native_stage0_pipeline.PASSES]
     units = [
         ("native_stage0_ir.v", native_stage0_ir.NATIVE_STAGE0_IR_V.read_bytes()),
         ("native_stage0_opt.v", NATIVE_STAGE0_OPT_V.read_bytes()),
@@ -758,6 +766,11 @@ def qualify_native_stage0_opt(root: Path, *, replay_rocq: bool = True) -> dict[s
             "copy_service_laws.v", "native_slot_check.v",
         )),
         ("native_stage0_opt_clients.v", client_proof),
+        *((name, NATIVE_STAGE0_OPT_V.with_name(name).read_bytes()) for name in (
+            "packet_entry_exclusion.v", "packet_entry_bridge.v", "native_stage0_authority.v",
+            "native_stage0_entry.v", "native_stage0_depth.v", "native_stage0_erasure.v",
+        )),
+        *pipeline,
         packet_effects, slot_effects,
     ]
     for name, data in units:
@@ -772,10 +785,11 @@ def qualify_native_stage0_opt(root: Path, *, replay_rocq: bool = True) -> dict[s
             units,
             audit_imports=("native_stage0_ir", "native_stage0_opt", "native_stage0_opt_cases", "native_packet",
                            "native_slot_check", "native_stage0_opt_clients", "native_stage0_opt_trace",
-                           "native_stage0_control", "packet_effects", "slots_effects"),
+                           "native_stage0_control", *native_stage0_pipeline.PASSES, "packet_effects", "slots_effects"),
             theorem_refs=[f"NativeStage0Opt.{name}" for name in NATIVE_STAGE0_OPT_THEOREMS] + replay_refs
             + list(native_stage0_opt_replay.REFERENCE_THEOREMS)
             + list(native_stage0_opt_replay.TRACE_THEOREMS)
+            + list(native_stage0_pipeline.THEOREMS)
             + [f"NativeOptClients.{name}" for name in native_stage0_opt_replay.CLIENT_THEOREMS],
             module_name="NativeStage0Opt",
             audit_filename="AuditNativeStage0Opt.v",
@@ -817,6 +831,8 @@ def qualify_native_stage0_opt(root: Path, *, replay_rocq: bool = True) -> dict[s
             "proof_sha256": sha256_bytes(client_proof),
             "theorems": list(native_stage0_opt_replay.CLIENT_THEOREMS),
             "effect_theorems": list(native_stage0_opt_replay.TRACE_THEOREMS),
+            "pipeline_theorems": list(native_stage0_pipeline.THEOREMS),
+            "pipeline_sha256": {name: sha256_bytes(data) for name, data in pipeline},
             "reference_theorems": list(native_stage0_opt_replay.REFERENCE_THEOREMS),
             "probes": {"first_slice": packet, "copy_service": slots},
         },

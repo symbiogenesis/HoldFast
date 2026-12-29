@@ -17,10 +17,12 @@ from toolchain import (
     native_stage0_ir,
     native_stage0_opt,
     native_stage0_opt_replay,
+    native_stage0_pipeline,
     rocq_cache,
     solver_ledger,
 )
 from toolchain.cli import holdfast_parser
+from toolchain.hashing import sha256_bytes
 
 INDEPENDENT_CASES = True
 ROOT = TOOLS.parent
@@ -337,6 +339,7 @@ def _clients_and_cli_case() -> None:
         "StageControl.fits_after", "StageControl.eliminated",
         "packet_bindings", "packet_effects", "slots_bindings", "slots_effects",
     }, "missing trace or frame preservation proof")
+    _pipeline_results(checked)
     ensure(len(checked["reference_theorems"]) == 40
            and {"NativePacket.authored_execution", "NativeSlots.view_valid_total", "NativeSlots.slot_index_total"}
            <= set(checked["reference_theorems"]), "missing independent observations")
@@ -361,6 +364,50 @@ def _clients_and_cli_case() -> None:
         for decision in ("const_fold", "algebraic_identity"):
             ensure(sum(row["decision"] == decision for row in rows) == probe["rewrites_by_pass"][decision],
                    f"unaccounted {decision} site in {key}")
+
+
+def _pipeline_results(checked: dict[str, Any]) -> None:
+    ensure({"StageLoops.verified", "StageSpecialize.verified", "StageInline.verified", "StagePipeline.linked",
+            "StagePipeline.publication", "StagePipeline.exports", "packet_effects.pipeline_execution_3",
+            "packet_effects.pipeline_execution_9", "slots_effects.pipeline_execution_0"}
+           <= set(checked["pipeline_theorems"]), "missing pass or client proof")
+    for name in ("loops", "specialize", "inline", "pipeline"):
+        filename = f"native_stage0_{name}.v"
+        ensure(checked["pipeline_sha256"][filename] == sha256_bytes((TOOLS / "rocq" / filename).read_bytes()),
+               f"wrong proof identity for {filename}")
+    packet = checked["probes"]["first_slice"]["pipeline"]
+    ensure(packet["depth"] == 48 and packet["checksum_offsets"] == list(range(4, 8))
+           and packet["checksum_guards"] == 4, "lost a guarded checksum iteration")
+    service = checked["probes"]["copy_service"]["pipeline"]
+    ensure(service["depth"] == 4256 and service["view_valid_frame_peak"] == [2, 1],
+           "unexpected service limit or frame peak")
+    before, after = service["slot_index"]
+    ensure((before["decision"], before["call_decision"]) == ("eliminated", "inlined")
+           and (after["decision"], after["call_decision"]) == ("retained", "retained"),
+           "eliminated and retained service guards must be distinct")
+    for probe in (before, after):
+        mask = probe["mask"]
+        source = (ROOT / "examples/copy_service.hf").read_bytes().replace(b"index & 63u32", f"index & {mask}u32".encode())
+        ensure(probe["source_sha256"] == sha256_bytes(source)
+               and source[slice(*probe["guard"]["span"])] == b"raw < CAPACITY"
+               and probe["index_64"] == {"raw": 64 & mask, "guard": mask == 63, "result": 0},
+               "incorrect mask observation or guard span")
+        calls = [source[slice(*site["span"])] for site in probe["calls"]]
+        ensure(sorted(calls) == [b"SlotIndex(ring.Consumed)"] * 2 + [b"SlotIndex(ring.Produced)"] * 2
+               + [b"SlotIndex(wireIdx)"], "missing or stale specialized call")
+
+
+def _stale_caller_case() -> None:
+    path = ROOT / "examples/copy_service.hf"
+    ir = cast("dict[str, Any]", native_stage0_ir.lower_source_to_stage0_ir(ROOT, path, schema=2)["erased_ir"])
+    source = path.read_bytes()
+    native_stage0_pipeline._index(ir, 63, source)
+    caller = next(row for row in ir["functions"] if row["name"] == "Take")
+    call, = [node for node in native_stage0_ir._collect_ir_nodes(caller["frame"]) if node.get("callee") == "SlotIndex"]
+    with patch.dict(call, {"span": [1, 2]}), TestCase().assertRaisesRegex(ValueError, "stale SlotIndex operation"):
+        native_stage0_pipeline._index(ir, 63, source)
+    with patch.dict(call, {"callee": "Other"}), TestCase().assertRaisesRegex(ValueError, "caller inventory"):
+        native_stage0_pipeline._index(ir, 63, source)
 
 
 def _stale_projection_case() -> None:
@@ -393,5 +440,6 @@ def cases() -> list[Case]:
              lane="toolchain"),
         Case("NativeStage0Opt rejects a hidden reservation in dead code", _dead_reservation_case, lane="toolchain"),
         Case("NativeStage0Opt real clients and CLI subcommands", _clients_and_cli_case, lane="toolchain"),
+        Case("NativeStage0Opt binds every specialized call to source", _stale_caller_case, lane="toolchain"),
         Case("NativeStage0Opt refuses matching projection errors on both sides", _stale_projection_case, lane="toolchain"),
     ]

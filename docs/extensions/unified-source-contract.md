@@ -641,6 +641,57 @@ false. The synthetic differential cases still trust their Python projection.
 Checks on these translations leave wider optimization families, general
 optimizer correspondence, target costs and machine refinement open.
 
+### Stage 0 specialization and inlining
+
+`check-native-opt` also transforms the projected Rocq terms from the two
+frozen exports. The [composition](../../tools/rocq/native_stage0_pipeline.v#verified)
+applies the same passes to every static callee and preserves the complete
+result and ordered accesses in both directions. A [frame budget](../../tools/rocq/native_stage0_loops.v#budget)
+that covers the original term covers the transformed term for any charge
+per frame. The passes operate on the projected terms. The Python optimizer
+and frozen JSON format remain separate.
+
+1. [Loop expansion](../../tools/rocq/native_stage0_loops.v#expand)
+   replaces a loop with copies of its body when its condition is a nonzero
+   constant, it has at most eight iterations and the transformed body
+   has at most 32 statement nodes. Sequences stop on a trap or error.
+2. [Register specialization](../../tools/rocq/native_stage0_specialize.v#learned)
+   propagates scalar values and mask bounds after successful assignments.
+   A load, capability operation, reload or call invalidates its destination.
+   Branches keep common facts or the weaker of two upper bounds. Unexpanded
+   loops discard the facts. The control pass removes resolved tests.
+   In the [packet checksum](../../examples/first_slice.hf), this yields
+   four reads with constant offsets 4 through 7. All four guards remain.
+3. [Inlining](../../tools/rocq/native_stage0_inline.v#call) checks the actual
+   callee frame for a scalar assignment followed by a copy to the declared
+   result register. It substitutes argument registers and preserves a trap
+   on a capability used as a scalar. The control pass removes the temporary
+   no-ops that model call depth. For `ViewValid` the static peak drops
+   from two IR frames to one.
+
+The [service replay](../../tools/toolchain/native_stage0_pipeline.py#_service)
+checks both masks in the [verification example](../tooling/tooling-protocols.md#verification-at-a-source-site).
+With mask 63 the assignment makes `raw < CAPACITY` true. The pass removes
+the check and inlines all five calls to `SlotIndex`. With mask 127 the
+fallback runs at index 64. The pass retains the guard and all five calls.
+Rocq compares the argument and destination registers at the transformed
+sites. The host checks their UTF-8 byte spans against the respective
+sources. The report records the decisions under
+`translation_validation.probes.copy_service.pipeline.slot_index`. Use
+them as evidence only when `translation_validation.rocq_verified` is true.
+
+The [export theorem](../../tools/rocq/native_stage0_pipeline.v#exports)
+compares every named lookup from the annotated JSON with its optimized
+counterpart, including policy denial. The [replay](../../tools/toolchain/native_stage0_pipeline.py#proof)
+checks the five packet functions with header capacities 3 and 9 at depth
+48 and all twenty service functions at depth 4,256. Both sides must pass
+the depth, frame, instruction and loan checks. At depth 4,096 the optimized
+`Submit` fails the depth check. The [publication theorem](../../tools/rocq/native_stage0_pipeline.v#publication)
+relates optimized calls to the original evaluation, latest writes and
+unchanged loaned bytes. These results concern the IR interpreter. They do
+not establish the origin of installed capabilities, machine costs or
+exact-image behavior.
+
 ### Optimization stages and evidence
 
 Native compilation uses intermediate representations suited to each optimization
