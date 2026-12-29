@@ -39,7 +39,7 @@ def _bootstrap() -> None:
             return subprocess.check_output(["git", "-C", str(source), *args], text=True, timeout=30).strip()
 
         git("init", "--quiet")
-        git("-c", "core.autocrlf=false", "add", "src/cheriasm")
+        git("-c", "core.autocrlf=false", "add", "--chmod=-x", "src/cheriasm")
         git("-c", "user.name=HoldFast Test", "-c", "user.email=test@example.invalid",
             "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "fixture")
         pin = json.loads((TOOLS / "cheriasm-pin.json").read_bytes())
