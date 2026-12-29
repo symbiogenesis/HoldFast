@@ -135,6 +135,13 @@ the placement and access rules. The device still has to obey that schedule.
 | [Mathematical elaborator](docs/tooling/elaboration-prototype.md) | Translates supported definitions and proofs into Gallina for Rocq to check. |
 | [Model checker](tools/README.md#finite-state-model-checking) | Explores finite state machines and shows the shortest path to a rule violation if it finds one. |
 
+### GitFanout
+
+Use `python tools/run.py worktree` to provision checkouts and
+`python tools/run.py fanout` to integrate them. Use `python3` on Linux and
+in WSL. The [workflow guide](tools/fanout.md) covers the pin, guest outputs,
+candidate validation and recovery.
+
 ## Release status
 
 Rocq has checked proofs that the packet validator's source code meets

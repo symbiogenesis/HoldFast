@@ -25,6 +25,7 @@ from toolchain.hashing import file_sha256, file_sha256_many, read_bounded, sha25
 from toolchain.jsonutil import exceeds_nesting, json_digest, unique_object
 from toolchain.test_selection import (
     ASSEMBLY_DATA,
+    FANOUT_DATA,
     LICENSING_DATA,
     PYTHON_PACKAGES,
     SHARED_FILES,
@@ -1549,6 +1550,8 @@ def store_many(
         checked_flag = prov.uses_parser_checked or "toolchain.parser_checked" in closed_mods
         adjusted_prov = replace(prov, uses_parser_sources=parser_flag, uses_parser_checked=checked_flag)
         rf = set(prov.repo_files) | _expand_flag_repo_files(ctx, adjusted_prov)
+        if "toolchain.fanout_api" in closed_mods:
+            rf.update(FANOUT_DATA)
         if "cheriasm" in closed_mods:
             rf.update(ASSEMBLY_DATA)
         if "toolchain.markguard_pin" in closed_mods:

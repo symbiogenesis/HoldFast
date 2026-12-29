@@ -17,7 +17,8 @@ from toolchain.jsonutil import exceeds_nesting, json_digest, unique_object
 
 _FORMAT = "holdfast-test-baseline-v1"
 _DIGEST = re.compile(r"[0-9a-f]{64}\Z")
-TOOL_PACKAGES = ("toolchain", "gitfanout", "cheriasm")
+TOOL_PACKAGES = ("toolchain", "cheriasm")
+FANOUT_DATA = ("tools/gitfanout-pin.json", "tools/gitfanout_bootstrap.py")
 ASSEMBLY_DATA = ("tools/cheriasm-pin.json", "tools/generated/dialect-table.json")
 LICENSING_DATA = (markguard_pin.MANIFEST, "licensing.toml", "REUSE.toml", "COPYRIGHT.md")
 PYTHON_PACKAGES = (*TOOL_PACKAGES, "tests")
@@ -124,7 +125,7 @@ def capture(inputs: Inputs | None, names: list[str], lanes: frozenset[str], prof
         return None
     root, index = inputs.root, inputs.index
     try:
-        source = set(SHARED_FILES)
+        source = set(SHARED_FILES + FANOUT_DATA)
         prefixes = tuple(f"tools/{package}/" for package in TOOL_PACKAGES)
         source.update(path for path in index.files
                       if path.startswith(prefixes) or path in ASSEMBLY_DATA or path in LICENSING_DATA)

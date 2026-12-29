@@ -21,6 +21,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import NamedTuple
 
+import gitfanout_bootstrap
 from toolchain import corpus as corpus_mod
 from toolchain import hashing, markguard_pin, pyversion, toolenv
 from toolchain.report import Reporter
@@ -359,6 +360,12 @@ def _run_ty(reporter: Reporter, root: Path, tracked: frozenset[str] | None) -> N
             extra = ["--extra-search-path", str(markguard_pin.prepare(root))]
         except (OSError, ValueError) as error:
             reporter.report("ty", "cannot resolve the MarkGuard pin:", [error])
+            return
+    if (root / "tools/gitfanout-pin.json").is_file():
+        try:
+            extra.extend(["--extra-search-path", str(gitfanout_bootstrap.prepare(root))])
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            reporter.report("ty", "cannot resolve the GitFanout pin:", [str(error)])
             return
     _run_checker(
         reporter, "ty", TY_VERSION,

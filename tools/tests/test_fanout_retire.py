@@ -10,11 +10,11 @@ from dataclasses import asdict, replace
 from pathlib import Path
 from unittest.mock import patch
 
-from gitfanout import retire
 from tests.fanout_fixture import committed_sandbox, sandbox_tree
 from tests.harness import Case, ensure
 from tests.test_worktree import _commit, _git
 from toolchain import fanout_retire as guest
+from toolchain.fanout_api import retire
 
 INDEPENDENT_CASES = True
 
@@ -392,7 +392,7 @@ def _native_locks_taken_late() -> None:
         lane = root / "build" / "lane-worker"
         lane.mkdir(parents=True)
         (lane / "result.bin").write_bytes(b"proof")
-        late, walk = lane / "late.lock", guest._tree_safe
+        late, walk = lane / "late.lock", retire._tree_safe
         held: list[int] = []
 
         def racing(path: Path, *, checkout: bool = False) -> list[Path]:
@@ -404,7 +404,7 @@ def _native_locks_taken_late() -> None:
             return found
 
         try:
-            with patch.object(guest, "_tree_safe", side_effect=racing):
+            with patch.object(retire, "_tree_safe", side_effect=racing):
                 _refused(
                     lambda: guest.retain_native("worker", str(lane), "6" * 20),
                     f"native output locks changed while retirement took them: {late}",
@@ -460,7 +460,7 @@ def _native_lock_replaced_late() -> None:
         lane = root / "build" / "lane-worker"
         lane.mkdir(parents=True)
         (lane / "result.bin").write_bytes(b"proof")
-        lock, walk = lane / "qualification.lock", guest._tree_safe
+        lock, walk = lane / "qualification.lock", retire._tree_safe
         lock.write_text("", encoding="utf-8")
         walks: list[Path] = []
         held: list[int] = []
@@ -475,7 +475,7 @@ def _native_lock_replaced_late() -> None:
             return walk(path, checkout=checkout)
 
         try:
-            with patch.object(guest, "_tree_safe", side_effect=racing):
+            with patch.object(retire, "_tree_safe", side_effect=racing):
                 _refused(
                     lambda: guest.retain_native("worker", str(lane), "9" * 20),
                     f"native output locks changed while retirement took them: {lock}",

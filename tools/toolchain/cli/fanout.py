@@ -8,15 +8,14 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import override
 
-from gitfanout import retire
-from gitfanout.manager import Batch as BaseBatch
-from gitfanout.manager import Manager
 from toolchain import fanout_retire
 from toolchain.cli import validate as candidate
 from toolchain.cli.worktree import worktree
+from toolchain.fanout_api import manager as shared
+from toolchain.fanout_api import retire
 
 
-class Batch(BaseBatch):
+class Batch(shared.Batch):
     """HoldFast options retained in the shared integration journal."""
 
     profile: str
@@ -52,7 +51,7 @@ def _validation_commands(root: Path, state: Batch) -> list[tuple[str, list[str]]
     return commands
 
 
-class HoldFast(Manager[Batch]):
+class HoldFast(shared.Manager[Batch]):
     policy = "holdfast"
     completion = "Local batch complete. Remote pushes and hosted CI remain user-owned."
 

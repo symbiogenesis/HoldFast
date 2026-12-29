@@ -7,29 +7,38 @@ and retires eligible lanes.
 
 ## Shared GitFanout manager
 
-The [GitFanout package](gitfanout/) provisions worktrees, merges frozen worker
-commits, journals progress and retires lanes. The [worktree adapter](toolchain/cli/worktree.py)
-supplies the guest build paths. The [batch policy](toolchain/cli/fanout.py)
-selects repair and candidate validation. The [retention adapter](toolchain/fanout_retire.py)
-selects HoldFast's native output locks. Run both commands through the HoldFast
-runner so these policies apply. The package ships in the source tree and
-worktree provisioning needs only Git and the pinned Python standard library.
+[GitFanout](https://github.com/symbiogenesis/GitFanout) provisions worktrees,
+merges frozen worker commits, journals progress and retires lanes. Use the
+HoldFast runner for the project-specific [guest build paths](toolchain/cli/worktree.py),
+[repair and validation policy](toolchain/cli/fanout.py) and
+[native output locks](toolchain/fanout_retire.py).
 
-Make shared changes [upstream](https://github.com/symbiogenesis/GitFanout).
-Review the code, license and notices at the selected revision and follow
-the [incorporation rules](../AGENTS.md#before-incorporating-an-upstream).
-From a HoldFast worktree, use a local GitFanout checkout and the full reviewed
-commit ID to refresh the package and [source pin](gitfanout-pin.json).
+Worktree provisioning needs Git and the pinned Python standard library.
+The [loader](gitfanout_bootstrap.py) checks the [full commit ID and module
+digests](gitfanout-pin.json) and caches the verified package under
+`out/gitfanout/<commit>/`. Each checkout has its own ignored cache.
+On first use the loader reads committed files from a sibling GitFanout
+checkout, or fetches the exact commit from GitHub if it is missing.
+Set `GITFANOUT_REPO` to use a specific local clone.
+Set `GITFANOUT_OFFLINE=1` to disable the GitHub fallback. Run
+`python tools/run.py worktree list` to prepare a checkout for offline use.
+If a cache fails verification, inspect it and move the affected commit
+directory aside before retrying.
+
+Make shared changes upstream. Review the code, license and notices at the
+selected revision under the [incorporation rules](../AGENTS.md#before-incorporating-an-upstream).
+From a HoldFast worktree, update the pin using a local GitFanout checkout.
 
 ```console
-python <GitFanout>/sync.py tools --revision <full-commit>
+python <GitFanout>/scripts/sync.py tools --pin-only --revision <full-commit>
+python <GitFanout>/scripts/sync.py tools --pin-only --revision <full-commit> --check
 python tools/run.py test --only test_gitfanout
 python tools/run.py test --only test_worktree
 python tools/run.py test --only test_fanout
 ```
 
-Review and stage the package and pin together. The portable gate compares
-the package files with their pinned digests and Git index membership.
+Review and commit the pin. The portable gate verifies the cached package
+and rejects tracked copies under `tools/gitfanout/`.
 
 ## Publication and completion invariant
 
