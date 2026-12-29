@@ -38,7 +38,7 @@ def _transcripts() -> None:
                and f"transcript_{key}".encode() in proof,
                f"missing packet retirement evidence for {name}")
         for result in ("view", "confined", "private", "reuse", "readers", "dispatch", "lifetime", "scratch",
-                       "interrupted"):
+                       "interrupted", "funded", "roundtrip"):
             ensure((f"ExecutedPacket.{result}_{key}" in refs) == (name != "truncated"),
                    f"wrong {result} case {name}")
     ensure(b"retired 0x80000058 0x128293 [Load 0x8000c000 1 0 0xff; Register 5 0 0xff]" in proof
@@ -227,7 +227,7 @@ def _guard() -> list[str]:
     # Different argument addresses and tag store from the [compiled caller](../toolchain/packet_protected.py).
     # The last argument reaches the comparison with each earlier extent already checked.
     return [
-        "Require Import packet_guard_execution packet_sentry packet_sentry_switch packet_startup.",
+        "Require Import packet_guard_execution packet_sentry packet_sentry_switch packet_startup packet_roundtrip.",
         *packet_execution._sentry("fixture", "good"),
         "Definition from_image i := match C.run i with",
         "  | Some (a, _) => a | None => B.control_args end.",
@@ -313,6 +313,32 @@ def _startup(image: packet_flow.Projection) -> list[str]:
     ]
 
 
+def _roundtrip() -> list[str]:
+    return [
+        "Require Import packet_authored_core.",
+        "Import PacketAuthoredCore.",
+        "Local Open Scope N_scope.",
+        "Module Trip := PacketRoundtrip.",
+        "Definition call_args := from_image good.",
+        "Definition accepted := ExitAccepted 4.",
+        "Definition destination := B.L.span 64 64 8.",
+        "Definition fields := Trip.Q.fields call_args destination accepted.",
+        "Definition result := H.P.publish call_args [] destination accepted.",
+        "Lemma correct : fields result.",
+        "Proof. apply H.P.published_fields. vm_compute. repeat split; reflexivity || discriminate. Qed.",
+        "Example old_output old : fields (result ++ old).",
+        "Proof. assert (same : U.includes call_args result (result ++ old)).",
+        "  { intros q value _ defined. now apply PacketResidue.byte. }",
+        "  exact (proj1 (Trip.result_fields _ _ _ same _ _ correct)). Qed.",
+        "Example clobbered_permission : ~ fields ((C.frame+184, Some 1) :: result).",
+        "Proof. intros [values _]. specialize (values (B.L.ResultViewField B.L.WritePermissionField)).",
+        "  vm_compute in values. discriminate. Qed.",
+        "Example clobbered_payload : ~ U.includes call_args published ((C.frame+68,None) :: published).",
+        "Proof. intro preserved. specialize (preserved (C.frame+68) 16 eq_refl eq_refl).",
+        "  vm_compute in preserved. discriminate. Qed.",
+    ]
+
+
 def _kernel() -> None:
     # The [caller](../toolchain/packet_protected.py#assembly) checks only
     # status and error. The independent oracle below also checks overwritten
@@ -391,11 +417,12 @@ def _kernel() -> None:
             "packet_privacy.v", "packet_revocation.v", "packet_owner.v", "packet_readers.v", "packet_dispatch.v",
             "packet_session.v", "packet_guard_execution.v", "packet_sentry.v",
             "packet_caller_switch.v", "packet_registers.v", "packet_scrub.v", "packet_interruption.v",
-            "packet_sentry_switch.v", "packet_startup.v",
+            "packet_sentry_switch.v", "packet_startup.v", "packet_roundtrip.v",
         ))
         statements.extend(_guard())
         statements.extend(_startup(image))
         statements.extend(_reader())
+        statements.extend(_roundtrip())
         statements.extend(_reuse())
         statements.extend(_dispatch())
         statements.extend(_sessions())

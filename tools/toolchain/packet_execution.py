@@ -23,6 +23,10 @@ _LAWS = (
     "PacketStartup.description", "PacketStartup.complete", "PacketStartup.initialized",
     "PacketStartup.switches", "PacketStartup.at_entry", "PacketStartup.at_raw",
     "PacketStartup.before_metadata", "PacketStartup.refusal",
+    "PacketStartup.scalar", "PacketStartup.opened", "PacketRoundtrip.read", "PacketRoundtrip.backed",
+    "PacketRoundtrip.reuse", "PacketRoundtrip.access", "PacketRoundtrip.result_fields",
+    "PacketRoundtrip.extend", "PacketRoundtrip.body_local", "PacketRoundtrip.validator",
+    "PacketRoundtrip.through_validator",
     "PacketResidue.instruction", "PacketResidue.replay", "PacketResidue.continuation",
     "PacketResidue.progress", "PacketResidue.arbitrary_state",
     "PacketView.no_store", "PacketView.grants", "PacketView.consume",
@@ -205,7 +209,7 @@ def render(records: dict[str, list[str]]) -> tuple[bytes, list[str]]:
         "Require Import packet_steps packet_execution packet_residue packet_view packet_scratch.",
         "Require Import packet_interruption packet_consumer packet_privacy packet_owner packet_readers.",
         "Require Import packet_dispatch packet_session packet_guard_execution packet_sentry.",
-        "Require Import packet_sentry_switch packet_startup.",
+        "Require Import packet_sentry_switch packet_startup packet_roundtrip.",
         "Require PacketAuthoredBinding.",
         "Require LinkedPacket ReviewedPacket CallerPacket.",
         "Import ListNotations PacketSteps PacketExecution PacketAuthoredBinding.PacketAuthoredBinding.",
@@ -290,8 +294,14 @@ def render(records: dict[str, list[str]]) -> tuple[bytes, list[str]]:
                 f"Theorem lifetime_{key} : PacketSession.lifetime reader (tl owner) erased_run {image}",
                 f"  transcript_{key} {args} {stores} {trace}.",
                 f"Proof. exact (PacketSession.invocation _ _ _ _ _ _ _ _ dispatch_{key}). Qed.",
+                f"Lemma funded_{key} : PacketScratch.funded {image} {args} {stores} = true.",
+                "Proof. vm_compute. reflexivity. Qed.",
                 f"Theorem scratch_{key} : PacketScratch.covers {image} transcript_{key} {args} {stores} {trace}.",
-                f"Proof. apply (PacketScratch.coverage _ _ _ _ _ _ _ execution_{key}); vm_compute; reflexivity. Qed.",
+                f"Proof. exact (PacketScratch.coverage _ _ _ _ _ _ _ execution_{key} funded_{key}). Qed.",
+                f"Theorem roundtrip_{key} : PacketRoundtrip.roundtrip erased_run {image}",
+                f"  transcript_{key} {args} {stores} {trace}.",
+                f"Proof. exact (PacketRoundtrip.through_validator _ _ _ _ _ _ _ _ checked_sentry_{key}",
+                f"  startup_{key} CallerPacket.switch_{key} execution_{key} funded_{key}). Qed.",
                 f"Theorem interrupted_{key} : PacketInterruption.joined erased_run {image}",
                 f"  transcript_{key} {args} {stores} {trace}.",
                 "Proof. exact (PacketInterruption.interrupt _ _ _ _ _ _ _ _ binding_erasure_canonical",
@@ -301,7 +311,8 @@ def render(records: dict[str, list[str]]) -> tuple[bytes, list[str]]:
             refs.extend((f"ExecutedPacket.view_{key}", f"ExecutedPacket.confined_{key}", f"ExecutedPacket.private_{key}",
                          f"ExecutedPacket.reuse_{key}", f"ExecutedPacket.readers_{key}",
                          f"ExecutedPacket.dispatch_{key}", f"ExecutedPacket.lifetime_{key}",
-                         f"ExecutedPacket.scratch_{key}", f"ExecutedPacket.interrupted_{key}"))
+                         f"ExecutedPacket.scratch_{key}", f"ExecutedPacket.interrupted_{key}",
+                         f"ExecutedPacket.funded_{key}", f"ExecutedPacket.roundtrip_{key}"))
         refs.extend((f"ExecutedPacket.execution_{key}", f"ExecutedPacket.independent_{key}"))
     lines.extend(_session())
     return ("\n".join(lines) + "\n").encode(), refs
@@ -317,7 +328,7 @@ def units(
                             "packet_consumer.v", "packet_privacy.v",
                             "packet_revocation.v", "packet_owner.v", "packet_readers.v", "packet_dispatch.v",
                             "packet_session.v", "packet_guard_execution.v", "packet_sentry.v",
-                            "packet_sentry_switch.v", "packet_startup.v")]
+                            "packet_sentry_switch.v", "packet_startup.v", "packet_roundtrip.v")]
     sources.append((GENERATED, generated))
     for name, data in sources:
         source = data.decode()
