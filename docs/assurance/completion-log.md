@@ -1763,6 +1763,13 @@ and exact-image admission remain open (`production_admission: false`).
 
 #### Q25ar · Integrate and recheck prerequisite producer receipts
 
+FreeHold's [`b8b4875e` comparison](https://github.com/symbiogenesis/FreeHold/blob/3a8a11ae34bb1e30714e6ffd669316bf3194c66d/docs/implementation/retained-evidence/holdfast-q25ba-b8b4875-20261229/comparison.json)
+bound 1,369 paths and 39 producers. The nine original and 25 perturbed
+target calls matched `c010e0b`. The [packet checks](../../tools/tests/test_holdfast_first_slice_receipts.py#_source_inventory)
+now cover the transition to an [external assembler](../../tools/README.md#shared-cheri-assembler).
+They reject missing, added or substituted package inputs, changed pin bytes,
+modified cached files and tracked copies of the package.
+
 FreeHold's [`c010e0b` comparison](https://github.com/symbiogenesis/FreeHold/blob/1010f9ba64be3507c91483b39e83319b6f0a8729/docs/implementation/retained-evidence/holdfast-q25ba-c010e0b-20261228/comparison.json)
 bound 1,323 paths and 39 producers. The 14 packet images, 34 call
 observations and three assumption logs matched `36bfa91`. The ten

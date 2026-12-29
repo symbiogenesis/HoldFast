@@ -17,11 +17,14 @@ _PACKAGE_FILE = re.compile(r"[a-z_][a-z_0-9]*\.py|py\.typed")
 _REQUIRED = {"__init__.py", "__main__.py", "asm.py", "dialect.py", "image.py", "pin.py"}
 
 
-def _read(tools: Path) -> tuple[str, dict[str, str]]:
+def _read(tools: Path, *, expected_sha256: str | None = None) -> tuple[str, dict[str, str]]:
     manifest = tools / "cheriasm-pin.json"
     if manifest.is_symlink() or manifest.is_junction():
         raise ValueError("redirected CheriAsm pin")
-    data = json.loads(manifest.read_bytes(), object_pairs_hook=unique_object)
+    raw = manifest.read_bytes()
+    if expected_sha256 is not None and hashlib.sha256(raw).hexdigest() != expected_sha256:
+        raise ValueError("CheriAsm pin differs from the committed source")
+    data = json.loads(raw, object_pairs_hook=unique_object)
     if (not isinstance(data, dict) or set(data) != {"repository", "revision", "files"}
             or data["repository"] != _REPOSITORY):
         raise ValueError("invalid CheriAsm source identity")
@@ -58,6 +61,13 @@ def verify(tools: Path) -> str:
     revision, files = _read(tools)
     _check(tools / "cheriasm", files)
     return revision
+
+
+def verified_files(tools: Path, pin_sha256: str) -> dict[str, str]:
+    """Recover the offline package inventory from the exact pin bytes in a committed checkout."""
+    _, files = _read(tools, expected_sha256=pin_sha256)
+    _check(tools / "cheriasm", files)
+    return files
 
 
 def _git_env() -> dict[str, str]:

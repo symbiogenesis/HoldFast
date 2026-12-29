@@ -140,19 +140,22 @@ law blocks the dependent claim even when the conditional proof passes.
    and protected-entry replay for that commit. Reuse the paired emulator check
    at its recorded inputs and regenerate the pair if a model, toolchain or
    generator input changes. FreeHold recorded independent replay of both clients
-   at [`c010e0b`](https://github.com/symbiogenesis/FreeHold/blob/1010f9ba64be3507c91483b39e83319b6f0a8729/tools/holdfast-pin.json).
+   at [`b8b4875e`](https://github.com/symbiogenesis/FreeHold/blob/3a8a11ae34bb1e30714e6ffd669316bf3194c66d/tools/holdfast-pin.json).
    Run [`prepare-freehold --with-replays`](tools/README.md#freehold-packet-pilot-replay)
    with the full commit ID from the last complete packet replay. Retain
    the SHA-256 of `replays.json` for FreeHold's independent review.
    Before selecting a new pin, FreeHold must reconcile its
-   [producer census](https://github.com/symbiogenesis/FreeHold/blob/1010f9ba64be3507c91483b39e83319b6f0a8729/tools/vos/holdfast_handoff_census.py#L874)
-   with the changed source inventory. Check the [shared assembler](tools/README.md#shared-cheri-assembler)
-   and its encoding table against the linked bytes. Reconstruct the
-   [entry and switcher proofs](tools/rocq/packet_sentry_switch.v)
-   in the [history reader](https://github.com/symbiogenesis/FreeHold/blob/1010f9ba64be3507c91483b39e83319b6f0a8729/tools/vos/holdfast_packet_execution.py).
+   [producer census](https://github.com/symbiogenesis/FreeHold/blob/3a8a11ae34bb1e30714e6ffd669316bf3194c66d/tools/vos/holdfast_handoff_census.py#L904)
+   with the changed source inventory and review the [licensing changes](REUSE.toml).
+   Its [packet reader](https://github.com/symbiogenesis/FreeHold/blob/3a8a11ae34bb1e30714e6ffd669316bf3194c66d/tools/vos/holdfast_q25ba.py#L167)
+   must check all seven [external assembler inputs](tools/README.md#shared-cheri-assembler)
+   against the committed pin and compare the encoding table with the linked bytes.
+   Reconstruct the [caller startup](tools/rocq/packet_startup.v) and
+   [return proofs](tools/rocq/packet_roundtrip.v) in the
+   [history reader](https://github.com/symbiogenesis/FreeHold/blob/3a8a11ae34bb1e30714e6ffd669316bf3194c66d/tools/vos/holdfast_packet_execution.py).
    Compare both [frame proofs](tools/README.md#stage-0-client-exports)
    against the annotated and erased exports. Recheck the
-   [slot projection](https://github.com/symbiogenesis/FreeHold/blob/1010f9ba64be3507c91483b39e83319b6f0a8729/tools/vos/holdfast_native_slots.py)
+   [slot projection](https://github.com/symbiogenesis/FreeHold/blob/3a8a11ae34bb1e30714e6ffd669316bf3194c66d/tools/vos/holdfast_native_slots.py)
    of thirteen helpers, both metadata updates and all 33 theorems.
    Keep the [typed Clight replay](tools/README.md#packet-clight-additions),
    [representation report](tools/README.md#packet-clight-representation),
@@ -164,8 +167,8 @@ law blocks the dependent claim even when the conditional proof passes.
    and [all ten protected histories](tools/README.md#protected-packet-histories)
    with the handoff. Preserve the original guest runs for independent replay.
    [Packet replay handoff](tools/README.md#freehold-packet-pilot-replay) ·
-   [FreeHold packet replay](https://github.com/symbiogenesis/FreeHold/blob/1010f9ba64be3507c91483b39e83319b6f0a8729/docs/implementation/retained-evidence/holdfast-q25ba-c010e0b-20261228/manifest.json) ·
-   [FreeHold copy-service replay](https://github.com/symbiogenesis/FreeHold/blob/1010f9ba64be3507c91483b39e83319b6f0a8729/docs/implementation/retained-evidence/holdfast-q25bb-pin-c010e0b-20261228/manifest.json) ·
+   [FreeHold packet replay](https://github.com/symbiogenesis/FreeHold/blob/3a8a11ae34bb1e30714e6ffd669316bf3194c66d/docs/implementation/retained-evidence/holdfast-q25ba-b8b4875-20261229/manifest.json) ·
+   [FreeHold copy-service replay](https://github.com/symbiogenesis/FreeHold/blob/3a8a11ae34bb1e30714e6ffd669316bf3194c66d/docs/implementation/retained-evidence/holdfast-q25bb-pin-b8b4875-20261229/manifest.json) ·
    [Producer receipts](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts) ·
    [Emulator isolation](https://github.com/symbiogenesis/FreeHold/blob/314bd47d6e5ab398afe9f4af636a54b1a58502dd/docs/implementation/contracts/canonical-tag-outcomes.md#emulator-isolation-check) ·
    [First-slice qualification](docs/language/first-release.md#first-slice-qualification)

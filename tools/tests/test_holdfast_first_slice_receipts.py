@@ -448,6 +448,27 @@ def _source_inventory() -> None:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes((TOOLS.parent / name).read_bytes() if name.startswith("tools/cheriasm") else name.encode())
         before = slice_harness._inputs(root)
+        pin, table = "tools/cheriasm-pin.json", "tools/generated/dialect-table.json"
+        package = {f"tools/cheriasm/{name}": sha for name, sha in json.loads((root / pin).read_bytes())["files"].items()}
+        closure = {path: sha for path, sha in before.items() if not path.startswith("tools/cheriasm/")}
+        ensure(before == closure | package, "receipt did not map exactly the external files in the committed pin")
+        slice_harness.verify_committed_inputs(root, before, closure)
+        for name in (*package, pin, table):
+            omitted = before.copy()
+            del omitted[name]
+            for changed in (omitted, {**before, name: "0" * 64}):
+                with raises(ValueError, msg=f"accepted missing or stale packet input {name}"):
+                    slice_harness.verify_committed_inputs(root, changed, closure)
+        for name in ("tools/cheriasm/other.py", "tools/cheriasm/../asm.py", "tools/toolchain/untracked.py"):
+            with raises(ValueError, msg=f"accepted unexpected packet input {name}"):
+                slice_harness.verify_committed_inputs(root, {**before, name: "0" * 64}, closure)
+        with raises(ValueError, msg="accepted a tracked copy of the external assembler"):
+            slice_harness.verify_committed_inputs(root, before, closure | package)
+        raw = (root / pin).read_bytes()
+        (root / pin).write_bytes(raw + b"\n")
+        with raises(ValueError, msg="accepted changed pin bytes with the same parsed inventory"):
+            slice_harness.verify_committed_inputs(root, before, closure)
+        (root / pin).write_bytes(raw)
         (root / "tools/toolchain/solver_ledger.py").write_bytes(b"changed audit")
         after = slice_harness._inputs(root)
         ensure(before != after, "changed assumption audit preserved receipt identity")
@@ -459,6 +480,8 @@ def _source_inventory() -> None:
             slice_harness._inputs(root)
         (root / slice_harness.EXAMPLE).write_bytes(b"restored")
         (root / "tools/cheriasm/asm.py").write_bytes(b"changed assembler")
+        with raises(ValueError, msg="accepted cache drift after receipt verification"):
+            slice_harness.verify_committed_inputs(root, before, closure)
         with raises(ValueError, msg="receipt accepted an assembler outside its pin"):
             slice_harness._inputs(root)
 

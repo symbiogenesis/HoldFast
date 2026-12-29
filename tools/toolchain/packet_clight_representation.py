@@ -417,8 +417,7 @@ def qualify(root: Path, receipt: Path, ccomp: Path, *, read: bool = False,
     revision = cast("str", report["producer_revision"])
     closure = corpus.committed_source_closure(root, revision)
     inputs = cast("dict[str, str]", binding["inputs"])
-    if any(closure.get(name) != sha for name, sha in inputs.items()):
-        raise ValueError("packet representation receipt has uncommitted inputs")
+    first_slice.verify_committed_inputs(root, inputs, closure)
     observer = _committed(root, closure, _OBSERVER)
     memory = _committed(root, closure, _MEMORY)
     header = header or instantiate
@@ -567,6 +566,7 @@ def qualify(root: Path, receipt: Path, ccomp: Path, *, read: bool = False,
             or packet_clight._retained_dump(directory, target) != dump
             or first_slice._revision(root) != revision or corpus.committed_source_closure(root, revision) != closure):
         raise ValueError("packet representation inputs changed during replay")
+    first_slice.verify_committed_inputs(root, inputs, closure)
     result: Record = {
         "schema": 1, "scope": "holdfast-packet-clight-representation", "producer_revision": revision,
         "source_closure_sha256": json_digest(closure), "receipt_sha256": digest, "source_package": core["source_package"],
