@@ -110,7 +110,13 @@ def main(argv: list[str] | None = None) -> int:
         if exit_code is not None:
             return exit_code
 
-    module = import_module(command.handler_module)
+    try:
+        module = import_module(command.handler_module)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        if command.name not in {"worktree", "fanout"}:
+            raise
+        print(f"cannot prepare pinned GitFanout: {error}", file=sys.stderr)
+        return 1
     return cast("CommandHandler", module.main)(command_args)
 
 

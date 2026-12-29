@@ -137,10 +137,12 @@ the placement and access rules. The device still has to obey that schedule.
 
 ### GitFanout
 
-Use `python tools/run.py worktree` to provision checkouts and
-`python tools/run.py fanout` to integrate them. Use `python3` on Linux and
-in WSL. The [workflow guide](tools/fanout.md) covers the pin, guest outputs,
-candidate validation and recovery.
+Use Git 2.53 or newer and the [pinned Python](tools/pyproject.toml).
+Run `python tools/run.py worktree list --json` to prepare the verified
+cache for offline workers. Use `python tools/run.py worktree` to provision
+checkouts and `python tools/run.py fanout` to integrate them. Use `python3`
+on Linux and in WSL. The [workflow guide](tools/fanout.md) covers the pin,
+guest outputs, candidate validation and recovery.
 
 ## Release status
 

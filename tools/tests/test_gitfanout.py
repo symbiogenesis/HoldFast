@@ -48,6 +48,22 @@ def _worktree_imports() -> None:
            f"worktree loaded batch modules: {loaded}")
 
 
+def _git_floor() -> None:
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        (root / "tools").mkdir()
+        shutil.copyfile(TOOLS / "gitfanout-pin.json", root / "tools" / "gitfanout-pin.json")
+        with patch.object(git_source, "repository", side_effect=AssertionError("premature source lookup")):
+            for version in (b"2.52.9.windows.1", b"2.53.0-rc1", b"unrecognized"):
+                with patch.object(git_source, "git", return_value=b"git version " + version) as probe:
+                    refuses(lambda: bootstrap.prepare(root), "Git 2.53 or newer")
+                    probe.assert_called_once_with("version")
+        ensure(not (root / "out").exists(), "old Git left cache files behind")
+    for version in (b"2.53.0", b"2.56.1.windows.2", b"3.0.0"):
+        with patch.object(git_source, "git", return_value=b"git version " + version):
+            bootstrap._require_git()
+
+
 def _exact_clone() -> None:
     with committed_sandbox({"subject": "fixture"}, configured=True) as (repo, _), tempfile.TemporaryDirectory() as tmp:
         revision = commit(repo, "pin")
@@ -58,6 +74,13 @@ def _exact_clone() -> None:
         ensure(git(source, "rev-parse", "--is-bare-repository") == "true", "clone made a checkout")
         ensure(git(source, "rev-list", "--count", "HEAD") == "1", "clone retained history")
         ensure(not git(source, "for-each-ref"), "clone retained unrelated refs")
+
+
+def _worker(root: Path, pin: Path, lane: str) -> Path:
+    worker = root / ".worktrees" / lane
+    (worker / "tools").mkdir(parents=True)
+    shutil.copyfile(pin, worker / "tools" / pin.name)
+    return worker
 
 
 def _provision() -> None:
@@ -83,14 +106,31 @@ def _provision() -> None:
             refuses(lambda: bootstrap.prepare(root), "GITFANOUT_REPO")
             with patch.dict(os.environ, GITFANOUT_REPO=str(repo)):
                 directory = bootstrap.prepare(root)
+            loader = directory / "gitfanout" / "bootstrap.py"
+            ensure(loader.read_bytes() == code, "loader used uncommitted bytes")
+            worker = _worker(root, pin, "lane")
+            worker_pin = worker / "tools" / pin.name
+            with patch("subprocess.run", side_effect=AssertionError("worker cache seed called Git")):
+                loader.write_bytes(changed)
+                refuses(lambda: bootstrap.prepare(worker), "loader differs")
+                loader.write_bytes(code)
+                files = {"__init__.py": sha256_bytes(changed), "bootstrap.py": sha256_bytes(code)}
+                worker_pin.write_text(json.dumps({**data, "files": files}), encoding="utf-8")
+                refuses(lambda: bootstrap.prepare(worker), "differs")
+                ensure(not (worker / "out" / "gitfanout" / revision).exists(), "bad seed published")
+                shutil.copyfile(pin, worker_pin)
+                seeded = bootstrap.prepare(worker)
+                ensure(seeded == worker / "out" / "gitfanout" / revision, "worker imported from primary")
+                ensure(not loader.samefile(seeded / "gitfanout" / "bootstrap.py"), "worker shared primary files")
+            other = _worker(root, pin, "other")
+            loader.write_bytes(changed)
+            with patch.dict(os.environ, GITFANOUT_REPO=str(repo)):
+                bootstrap.prepare(other)
+            loader.write_bytes(code)
             shutil.copytree(repo, root.parent / "GitFanout")
-            worker = root / ".worktrees" / "lane"
-            (worker / "tools").mkdir(parents=True)
-            shutil.copyfile(pin, worker / "tools" / pin.name)
-            ensure(bootstrap.prepare(worker) == worker / "out" / "gitfanout" / revision,
+            fresh = _worker(root.parent / "fresh", pin, "lane")
+            ensure(bootstrap.prepare(fresh) == fresh / "out" / "gitfanout" / revision,
                    "offline worker did not use the primary checkout's sibling clone")
-        loader = directory / "gitfanout" / "bootstrap.py"
-        ensure(loader.read_bytes() == code, "loader used uncommitted bytes")
         with patch("subprocess.run", side_effect=AssertionError("cache hit called Git")):
             ensure(bootstrap.prepare(root, offline=True) == directory, "cache was not reused")
             loader.write_bytes(changed)
@@ -106,6 +146,7 @@ def cases() -> list[Case]:
     return [
         Case("GitFanout dependency and tracked inputs", _dependency),
         Case("GitFanout worktree imports only provisioning modules", _worktree_imports),
+        Case("GitFanout requires Git 2.53 before any source lookup", _git_floor),
         Case("GitFanout shallow clone of the pinned commit", _exact_clone),
         Case("GitFanout committed blobs, offline reuse and tamper refusal", _provision),
     ]
