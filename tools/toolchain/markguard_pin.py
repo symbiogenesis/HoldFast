@@ -73,7 +73,7 @@ def _archive(scratch: Path, revision: str) -> bytes:
                               capture_output=True, timeout=90).stdout
 
     try:
-        if configured := env.get("MARKGUARD_REPO"):
+        if configured := env.get("MARKGUARD_REPO", ""):
             repo = Path(configured)
         else:
             if env.get("MARKGUARD_OFFLINE") == "1":
