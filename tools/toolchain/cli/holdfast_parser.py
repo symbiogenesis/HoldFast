@@ -1870,25 +1870,32 @@ def _run_emit_native_ir(root: Path, args: argparse.Namespace) -> dict[str, objec
 def _run_check_native_ir(root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import native_stage0_ir
 
+    if args.packet or args.service:
+        from toolchain import native_packet_replay, native_service_replay
+
+        source = root / (_FIRST_SLICE_EXAMPLE if args.packet else "examples/copy_service.hf")
+        if args.frames_output is not None:
+            check_destination(source, args.frames_output)
+        producer = native_packet_replay if args.packet else native_service_replay
+        frames, report = producer.qualify_with_frames(root)
+        if args.frames_output is not None and report["accepted"] is True:
+            with atomic_path(args.frames_output) as pending:
+                pending.write_bytes(frames)
+                check_destination(source, args.frames_output)
+        return report
+
+    if args.frames_output is not None:
+        raise ValueError("--frames-output requires --packet or --service")
+
     if args.slots:
         from toolchain import native_slot_replay
 
         return native_slot_replay.qualify(root)
 
-    if args.packet:
-        from toolchain import native_packet_replay
-
-        return native_packet_replay.qualify(root)
-
     if args.payload:
         from toolchain import native_payload_replay
 
         return native_payload_replay.qualify(root)
-
-    if args.service:
-        from toolchain import native_service_replay
-
-        return native_service_replay.qualify(root)
 
     return native_stage0_ir.qualify_native_stage0_ir(
         root,
@@ -2651,6 +2658,8 @@ def _argument_parser() -> argparse.ArgumentParser:
         help="qualify Q25dd Stage-0 explicit-memory capability IR, 9-family census, and Rocq proofs",
     )
     native_ir.set_defaults(report_handler=_run_check_native_ir)
+    native_ir.add_argument("--frames-output", type=Path, metavar="FILE",
+                           help="save the checked Rocq frame input for --packet or --service")
     native_checks = native_ir.add_mutually_exclusive_group()
     native_checks.add_argument("--no-rocq", dest="replay_rocq", action="store_false",
                                help="skip Rocq and rocqchk theorem replay")

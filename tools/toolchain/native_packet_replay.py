@@ -387,13 +387,13 @@ def verify_projection(root: Path, projection: bytes, bounds: frames.Certificate 
     return axioms
 
 
-def qualify(root: Path) -> dict[str, object]:
+def qualify_with_frames(root: Path) -> tuple[bytes, dict[str, object]]:
     packet, projection = project_source(root)
     digest = sha256_bytes(canonical_bytes(packet["erased_ir"]))
     _require(digest == _FROZEN_IR, "erased module differs from the independent packet replay")
     bounds = frame_certificate(packet["erased_ir"], packet)
     axioms = verify_projection(root, projection, bounds)
-    return {
+    return bounds.unit, {
         "accepted": True, "scope": "stage0-schema2-packet-replay",
         "source_sha256": packet["source_sha256"], "erased_ir_sha256": digest,
         "frames": bounds.report(),
@@ -403,3 +403,8 @@ def qualify(root: Path) -> dict[str, object]:
         "projection_sha256": sha256_bytes(projection), "functions": list(_SIGNATURES),
         "theorems": list(THEOREMS), "axioms": axioms, "production_admission": False,
     }
+
+
+def qualify(root: Path) -> dict[str, object]:
+    _, report = qualify_with_frames(root)
+    return report

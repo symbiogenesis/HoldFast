@@ -7,10 +7,11 @@ import copy
 import io
 import json
 import tempfile
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, Final, cast
+from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure, raises
 from toolchain import (
@@ -208,11 +209,43 @@ def _copy_export_case() -> None:
         ensure(err["bindings"] == [None] and returned(err)["literal"] == "0", f"wrong {name} fallback")
 
 
+def _frame_output_case() -> None:
+    with tempfile.TemporaryDirectory() as work:
+        path = Path(work) / "frames.v"
+        path.write_bytes(b"previous")
+        command = ["check-native-ir", "--frames-output", str(path)]
+        for mode in ([], ["--slots"], ["--payload"], ["--no-rocq"]):
+            with redirect_stderr(io.StringIO()) as error:
+                status = holdfast_parser.main([*command, *mode])
+            ensure(status == 1 and "--frames-output requires --packet or --service" in error.getvalue(),
+                   f"unexpected frame output handling for {mode}")
+        with (
+            patch.object(native_packet_replay, "qualify_with_frames", side_effect=RuntimeError("proof failed")),
+            redirect_stderr(io.StringIO()) as error,
+        ):
+            status = holdfast_parser.main([*command, "--packet"])
+        ensure(status == 1 and "proof failed" in error.getvalue() and path.read_bytes() == b"previous",
+               "failed frame check replaced the previous output")
+        frames = b"Definition checked := true.\n"
+        for accepted in (False, True):
+            report = {"accepted": accepted, "frames": {"proof_sha256": sha256_bytes(frames)}}
+            with (
+                patch.object(native_packet_replay, "qualify_with_frames", return_value=(frames, report)),
+                redirect_stdout(io.StringIO()) as output,
+            ):
+                status = holdfast_parser.main([*command, "--packet"])
+            ensure(status == int(not accepted) and json.loads(output.getvalue()) == report,
+                   "frame export changed the proof verdict or report")
+            ensure(path.read_bytes() == (frames if accepted else b"previous"), "wrong frame export bytes")
+
+
 def _projected_packet_case() -> None:
     output = io.StringIO()
-    with redirect_stdout(output):
-        status = holdfast_parser.main(["check-native-ir", "--packet"])
-    ensure(status == 0, "packet replay failed")
+    with tempfile.TemporaryDirectory() as work, redirect_stdout(output):
+        path = Path(work) / "packet-frames.v"
+        status = holdfast_parser.main(["check-native-ir", "--packet", "--frames-output", str(path)])
+        ensure(status == 0, "packet replay failed")
+        frames = path.read_bytes()
     report = json.loads(output.getvalue())
     packet = _export("first_slice.hf")
     projection = native_packet_replay.project(packet)
@@ -221,6 +254,8 @@ def _projected_packet_case() -> None:
         report["accepted"] and report["axioms"] == [] and not report["production_admission"]
         and report["erased_ir_sha256"] == sha256_bytes(canonical_bytes(packet))
         and report["projection_sha256"] == sha256_bytes(projection)
+        and report["frames"]["proof_sha256"] == sha256_bytes(frames)
+        and frames == native_packet_replay.frame_certificate(packet, annotated).unit
         and report["frames"]["annotated_sha256"] == sha256_bytes(canonical_bytes(annotated["pre_erasure_ir"]))
         and report["functions"] == [
             "WritePacket8", "PrepareSliceHeader", "ComputePacketChecksum", "CopyPacketToDst", "PrepareAndValidatePacket",
@@ -660,6 +695,7 @@ def _qualify_end_to_end_case() -> None:
 
 def cases() -> list[Case]:
     return [
+        Case("Stage 0 frame export requires a successful packet or service check", _frame_output_case),
         Case("Q25dd Rocq Stage-0 IR proofs (8 theorems, 0 axioms under rocqchk)", _rocq_proofs_case, lane="toolchain"),
         Case("Q25dd Stage-0 IR lowering, closed 9-family census, and proof erasure", _clients_lowering_and_erasure_case, lane="toolchain"),
         Case("Q25dd schema 2 copy constants, slot transitions and conversion arms", _copy_export_case, lane="toolchain"),
