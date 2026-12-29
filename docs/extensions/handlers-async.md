@@ -426,8 +426,8 @@ require a target timing contract.
 The [numerical visitor](../../tools/rocq/handler_visitor.v#simulation)
 fetches triples at a row index, checks the displacement and performs the
 partial field updates used in C. Rocq proves that no prefix faults, the
-counter fits the 387-row image including its end position and the sum
-fits 510. After 22 visits one source assignment explains the transcript,
+program counter stays within the 387-row image or at its end and the
+sum never exceeds 510. After 22 visits one source assignment explains the transcript,
 status, charge and returned fields even if the mask changes between
 visits. These statements apply to the image reconstructed by the checker.
 
@@ -442,12 +442,31 @@ Collection copies the receipt once and permanently quarantines a held
 slot. It rejects the old ticket across all later operations. The ready
 path uses all 256 incarnations before the next binding refuses.
 
+For [successive calls](../../tools/rocq/handler_budget.v#campaign), the
+collected incarnations form a consecutive sequence. Each receipt obeys
+the row and charge limits below. One assignment per exit attains both
+limits. The [row count](../../tools/rocq/handler_budget.v#conservation)
+includes the current uncollected request and counts a quarantined receipt
+once, even if more calls follow. Refused polls and visits to a finished
+slot still incur dispatch costs.
+
+| Exit | Maximum executed rows | Maximum row charges |
+| --- | ---: | ---: |
+| Success | 20 | 31 |
+| Cancelled | 22 | 34 |
+| Failure | 20 | 32 |
+| No space | 11 | 15 |
+| Held | 21 | 33 |
+
 The [independent oracle](../../tools/toolchain/handler_request_native.py)
 checks the [C11 interpreter](../../tools/toolchain/handler_request.c)
 at two optimization levels. It covers 4,096 assignments, 128 distinct
 paths, 47,560 saved states including both endpoints and 4,096 paired
 rotations with changing masks. The two longest requests together attain
-200 units. Separate ready calls drive a slot to exhaustion. The [controls](../../tools/tests/test_holdfast_handler_scope.py)
+200 units. Separate ready calls drive a slot to exhaustion. A mixed
+sequence on one slot reaches all five limits in order, executing 94 rows
+for 145 units before dispatch costs. The
+[controls](../../tools/tests/test_holdfast_handler_scope.py)
 include a changed pending jump, a mismatched slot, premature collection,
 a reused ticket, a lost receipt, a missing gap and a reopened quarantine.
 CompCert assembly emission is reported separately. The local replay
