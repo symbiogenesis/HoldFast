@@ -86,7 +86,11 @@ The local `freehold-handoff` readiness manifest hashes the checkout bytes for
 every tracked file named by the recorded HoldFast revision. This includes
 parser and proof-tool support, locked dependencies and replay inputs. Creation
 and offline verification require those bytes to match the Git blobs at that
-revision. Offline verification also checks the file set and digests, declared
+revision. The [packet receipt](../../tools/README.md#shared-cheri-assembler)
+also names each external assembler file. The handoff and Clight replays
+check those files against the full inventory in the committed CheriAsm pin.
+Only tracked paths contribute to the HoldFast source closure and its digest.
+Offline verification also checks the file set and digests, declared
 producer statuses and any recorded target tool identities. Each present
 producer and optional sibling module must occur with the same digest in the
 committed source closure. A staged-only or untracked producer refuses even when

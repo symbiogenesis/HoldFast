@@ -521,6 +521,17 @@ the [offline starter](#offline-release-closure) and the test cache use
 CheriAsm's `verified_paths()` to include the pin and all package files,
 including `py.typed`, alongside HoldFast's encoding table.
 
+For the [packet handoff](#freehold-packet-pilot-replay), check the receipt's
+`inputs` against the manifest's `source_closure`. Both must contain the
+digests of `tools/cheriasm-pin.json` and `tools/generated/dialect-table.json`.
+Read the pin at the recorded HoldFast revision. Each `files[name]` must
+equal `inputs["tools/cheriasm/" + name]`. These are the only external paths.
+The [receipt check](toolchain/first_slice.py#verify_committed_inputs) verifies
+the complete cached package against those pin bytes and rejects tracked
+copies. Every other input must match the HoldFast Git inventory directly.
+When comparing with a revision that tracked the assembler, the old paths
+appear as deletions in `changed_sources`.
+
 Review the selected commit and its
 [license and notices](../THIRD-PARTY.md#cheriasm) under the
 [incorporation rules](../AGENTS.md#before-incorporating-an-upstream).
@@ -557,14 +568,16 @@ in its `comparison.json`. Use the [Q39 observer prerequisites](#packet-clight-re
 Choose one of the following commands and a new output directory.
 
 **Prepare the review and both supplemental replays.** For reuse in
-[FreeHold's replay lane](https://github.com/symbiogenesis/FreeHold/blob/1010f9ba64be3507c91483b39e83319b6f0a8729/tools/README.md#holdfast-development-clients),
+[FreeHold's replay lane](https://github.com/symbiogenesis/FreeHold/blob/3a8a11ae34bb1e30714e6ffd669316bf3194c66d/tools/README.md#holdfast-development-clients),
 set `lane` to its absolute guest directory and `output` to a new directory.
 Run from a clean standalone HoldFast clone at `$lane/source`. FreeHold
-[uses this path](https://github.com/symbiogenesis/FreeHold/blob/1010f9ba64be3507c91483b39e83319b6f0a8729/tools/vos/holdfast_pin_replay.py#L951)
+[uses this path](https://github.com/symbiogenesis/FreeHold/blob/3a8a11ae34bb1e30714e6ffd669316bf3194c66d/tools/vos/holdfast_pin_replay.py#L951)
 when [rechecking the source path in the original receipt](toolchain/first_slice.py#_verify_retained_proof).
 A linked worktree adds a subdirectory to the expected build path. Set
 `HOLDFAST_Q39_SWITCH` to the reviewed switch if it lives outside the lane's
-build root. `--with-replays` requires `--base`.
+build root. For an offline clone set `CHERIASM_REPO` to the absolute guest
+path of the [assembler repository](#shared-cheri-assembler) and set
+`CHERIASM_OFFLINE=1`. `--with-replays` requires `--base`.
 
 ```sh
 export VOS_BUILD_ROOT="$lane/build"
@@ -575,7 +588,7 @@ sha256sum "$output/replays.json"
 ```
 
 Check the following files against the index in `replays.json`. Record the
-SHA-256 of that file as `index_sha`. FreeHold's [index reader](https://github.com/symbiogenesis/FreeHold/blob/1010f9ba64be3507c91483b39e83319b6f0a8729/tools/vos/holdfast_pilot.py#L23)
+SHA-256 of that file as `index_sha`. FreeHold's [index reader](https://github.com/symbiogenesis/FreeHold/blob/3a8a11ae34bb1e30714e6ffd669316bf3194c66d/tools/vos/holdfast_pilot.py#L48)
 checks the exact bytes, both revisions, the absolute review path, all three
 digests and the pending deployment claims.
 
@@ -595,7 +608,7 @@ python3 tools/run.py holdfast-pin replay --holdfast "$holdfast" \
     --prepared-pilot "$review" --prepared-replays-sha256 "$index_sha"
 ```
 
-FreeHold's [receipt reader](https://github.com/symbiogenesis/FreeHold/blob/1010f9ba64be3507c91483b39e83319b6f0a8729/tools/vos/holdfast_pin_replay.py#L2023)
+FreeHold's [receipt reader](https://github.com/symbiogenesis/FreeHold/blob/3a8a11ae34bb1e30714e6ffd669316bf3194c66d/tools/vos/holdfast_pin_replay.py#L2032)
 requires the original run directories under `$lane/build/holdfast-first-slice`,
 including the proof input, assembly, ELFs and simulator logs. Keep these runs in place.
 For a fresh FreeHold replay, use `--fresh` in place of both prepared options.
@@ -632,7 +645,7 @@ and after erasure, the slot proof inventory, the live producer verdicts and
 the decision's compiler and proof identities. It rereads the staged reports,
 projection and receipts to detect changes during replay.
 The schema 1 verifier checks the `handoff/` directory. FreeHold's
-[pilot reader](https://github.com/symbiogenesis/FreeHold/blob/1010f9ba64be3507c91483b39e83319b6f0a8729/tools/vos/holdfast_pilot.py#L141)
+[pilot reader](https://github.com/symbiogenesis/FreeHold/blob/3a8a11ae34bb1e30714e6ffd669316bf3194c66d/tools/vos/holdfast_pilot.py#L166)
 checks the index and adjacent reports against the prior handoff.
 The supplemental reports leave the schema 1 review index and the
 three-case handoff unchanged. FreeHold independently checks changed producer inputs,

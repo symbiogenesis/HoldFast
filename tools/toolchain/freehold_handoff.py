@@ -460,10 +460,7 @@ def _bind_packet_replay(
 ) -> _PacketReplay:
     binding = (first_slice.verify_bindings(root, receipt_path) if bundle is None
                else first_slice.verify_bindings(root, bundle / "packet", ccomp_path=ccomp_path))
-    inputs = cast("dict[str, str]", binding["inputs"])
-    for path, digest in inputs.items():
-        if source_closure.get(path) != digest:
-            raise ValueError(f"packet replay input differs from the committed HoldFast source closure: {path}")
+    first_slice.verify_committed_inputs(root, cast("dict[str, str]", binding["inputs"]), source_closure)
     execution = cast("dict[str, object]", binding["execution_inputs"])
     if execution["compcert_available"] is not True:
         raise ValueError("FreeHold packet replay requires a first-slice receipt with CompCert execution")

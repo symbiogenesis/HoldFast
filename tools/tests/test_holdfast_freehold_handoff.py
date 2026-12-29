@@ -26,6 +26,7 @@ from toolchain import (
     copy_service_trial,
     core_soundness,
     corpus,
+    dialect,
     elaborate,
     first_slice,
     frontend_correspondence,
@@ -88,6 +89,8 @@ EXPECTED_HOLDFAST_ITEMS: tuple[str, ...] = (
 )
 
 EXPECTED_SOURCE_CLOSURE_PATHS: tuple[str, ...] = (
+    "tools/cheriasm-pin.json",
+    "tools/generated/dialect-table.json",
     "examples/first_slice.hf",
     "examples/copy_service.hf",
     "examples/word_count.hf",
@@ -133,6 +136,10 @@ EXPECTED_SOURCE_CLOSURE_PATHS: tuple[str, ...] = (
     "tools/rocq/native_stage0_ir.v",
     "tools/rocq/smt_reflect.v",
 )
+
+
+def _assembly_inputs(root: Path) -> dict[str, str]:
+    return {name: file_sha256(root / name) for name in dialect.assembly_inputs(root)}
 
 
 def _resign(manifest: dict[str, object]) -> dict[str, object]:
@@ -515,7 +522,7 @@ def _packet_receipt_bindings() -> None:
             "artifact_accepted": False,
             "production_admission": False,
             "missing_deployed_evidence": first_slice._unqualified_deployed_claims(),
-            "inputs": {source: source_digest},
+            "inputs": {source: source_digest, **_assembly_inputs(ROOT)},
             "execution_inputs": execution,
             "protected_component_sha256": component_digest,
         }
@@ -574,7 +581,8 @@ def _packet_receipt_bindings() -> None:
             _expect_refusal(
                 lambda: handoff.build_handoff(ROOT, packet_receipt_path=receipt), "CompCert",
             )
-        with patch.object(first_slice, "verify_bindings", return_value={**binding, "inputs": {source: "0" * 64}}):
+        changed = {source: "0" * 64, **_assembly_inputs(ROOT)}
+        with patch.object(first_slice, "verify_bindings", return_value={**binding, "inputs": changed}):
             _expect_refusal(
                 lambda: handoff.build_handoff(ROOT, packet_receipt_path=receipt), source,
             )
@@ -1313,7 +1321,8 @@ def _frontend_coverage_binding() -> None:
             "packet_entry_exclusion.v", "packet_entry_bridge.v", "packet_guarded_resources.v", "packet_result_storage.v",
         )
         examples = ("examples/first_slice.hf", "examples/copy_service.hf", "examples/word_count.hf")
-        sources = (frontend, source_core, *examples)
+        sources = (frontend, source_core, *examples, "tools/cheriasm-pin.json", dialect.TABLE_PATH)
+        shutil.copytree(TOOLS / "cheriasm", root / "tools/cheriasm", ignore=shutil.ignore_patterns("__pycache__"))
         for relative in sources:
             source = root / relative
             source.parent.mkdir(parents=True, exist_ok=True)
@@ -1849,7 +1858,8 @@ def _check_frontend_receipt_attachment(
             ensure(ccomp_path == root / "ccomp", "portable verification did not receive the selected compiler")
             path /= "qualification.json"
         return {
-            "receipt": str(path), "receipt_sha256": file_sha256(path), "inputs": {source: source_digest},
+            "receipt": str(path), "receipt_sha256": file_sha256(path),
+            "inputs": {source: source_digest, **_assembly_inputs(root)},
             "execution_inputs": execution, "protected_component_sha256": "c" * 64, "source_proof_audit": {},
         }
 
@@ -2145,7 +2155,7 @@ def _portable_handoff_bundle() -> None:
             "artifact_accepted": False,
             "production_admission": False,
             "missing_deployed_evidence": first_slice._unqualified_deployed_claims(),
-            "inputs": {source: source_digest},
+            "inputs": {source: source_digest, **_assembly_inputs(ROOT)},
             "execution_inputs": execution,
             "protected_component_sha256": component_digest,
         }

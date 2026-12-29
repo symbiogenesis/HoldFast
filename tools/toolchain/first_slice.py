@@ -13,7 +13,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractContextManager, ExitStack, nullcontext
 from dataclasses import dataclass
@@ -25,6 +25,7 @@ from filelock import FileLock
 from cheriasm import image
 from toolchain import (
     HoldFastError,
+    cheriasm_pin,
     commit_trace,
     corpus,
     dialect,
@@ -504,6 +505,25 @@ def _inputs(root: Path) -> dict[str, str]:
         return {name: file_sha256(path) for name, path in authored.items()}
     digests = file_sha256_many(files)
     return {name: digests[path] for name, path in authored.items()}
+
+
+def verify_committed_inputs(root: Path, inputs: Mapping[str, str], closure: Mapping[str, str]) -> None:
+    """Bind a checked receipt to Git and the [external assembler](../README.md#shared-cheri-assembler)."""
+    pin = "tools/cheriasm-pin.json"
+    pin_sha = closure.get(pin)
+    if pin_sha is None or inputs.get(pin) != pin_sha:
+        raise ValueError(f"packet receipt requires the committed {pin}")
+    if dialect.TABLE_PATH not in inputs:
+        raise ValueError(f"packet receipt lacks {dialect.TABLE_PATH}")
+    prefix = "tools/cheriasm/"
+    if any(path.startswith(prefix) for path in closure):
+        raise ValueError("packet source closure contains tracked CheriAsm files")
+    files = cheriasm_pin.verified_files(root / "tools", pin_sha)
+    external = {prefix + name: digest for name, digest in files.items()}
+    for path in sorted(inputs.keys() | external.keys()):
+        expected = external.get(path) if path.startswith(prefix) else closure.get(path)
+        if expected is None or inputs.get(path) != expected:
+            raise ValueError(f"packet replay input differs from the committed source or CheriAsm pin: {path}")
 
 
 def _revision(root: Path) -> str:

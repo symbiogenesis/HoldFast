@@ -631,8 +631,8 @@ def qualify(root: Path, receipt: Path, ccomp: Path) -> Record:
         raise ValueError("packet Clight needs a receipt from the reviewed Q39 compiler")
     revision = cast("str", report["producer_revision"])
     closure = corpus.committed_source_closure(root, revision)
-    if any(closure.get(path) != sha for path, sha in cast("dict[str, str]", binding["inputs"]).items()):
-        raise ValueError("packet Clight receipt has inputs outside the committed source closure")
+    inputs = cast("dict[str, str]", binding["inputs"])
+    first_slice.verify_committed_inputs(root, inputs, closure)
     directory = report_path.parent / "artifacts" if portable else Path(cast("str", report["directory"]))
     dump = _retained_dump(directory, target)
     emitted = packet_clight_dump.addition_sites(dump)
@@ -652,6 +652,7 @@ def qualify(root: Path, receipt: Path, ccomp: Path) -> Record:
             or file_sha256(directory / "first_slice/first_slice.light.c") != target["clight_sha256"]
             or first_slice._revision(root) != revision or corpus.committed_source_closure(root, revision) != closure):
         raise ValueError("packet Clight inputs changed during replay")
+    first_slice.verify_committed_inputs(root, inputs, closure)
     return {
         "schema": 1, "scope": "holdfast-packet-clight-additions", "producer_revision": revision,
         "source_closure_sha256": json_digest(closure),
