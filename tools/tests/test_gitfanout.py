@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Check the GitFanout pin, offline provisioning and cache integrity."""
 
-import hashlib
 import json
+import os
 import tempfile
 from pathlib import Path
 from unittest.mock import patch
@@ -12,6 +12,7 @@ from tests.fanout_fixture import committed_sandbox, refuses
 from tests.harness import TOOLS, Case, ensure
 from toolchain.checks import gitfanout_findings
 from toolchain.fanout_api import manager
+from toolchain.hashing import sha256_bytes
 from toolchain.test_selection import FANOUT_DATA
 
 
@@ -28,30 +29,37 @@ def _dependency() -> None:
 
 
 def _provision() -> None:
-    original = "VALUE = 1\n"
-    source = "src/gitfanout/__init__.py"
-    tracked = {source: original, "src/gitfanout/py.typed": "", ".gitattributes": "*.py text eol=lf\n"}
+    code = Path(manager.__file__).with_name("bootstrap.py").read_bytes()
+    tracked = {
+        ".gitattributes": "*.py text eol=lf\n",
+        "src/gitfanout/__init__.py": "",
+        "src/gitfanout/bootstrap.py": code.decode(),
+    }
     with committed_sandbox(tracked) as (repo, revision), tempfile.TemporaryDirectory() as folder:
-        root = Path(folder).resolve()
+        root = Path(folder).resolve() / "consumer"
         pin = root / "tools" / "gitfanout-pin.json"
-        pin.parent.mkdir()
+        pin.parent.mkdir(parents=True)
         data = {
             "repository": "https://github.com/symbiogenesis/GitFanout",
             "revision": revision,
-            "files": {"__init__.py": hashlib.sha256(original.encode()).hexdigest()},
+            "files": {"__init__.py": sha256_bytes(b""), "bootstrap.py": sha256_bytes(code)},
         }
         pin.write_text(json.dumps(data), encoding="utf-8")
-        (repo / source).write_text("uncommitted\n", encoding="utf-8")
-        directory = bootstrap.prepare(root, repo, offline=True)
-        module = directory / "gitfanout" / "__init__.py"
-        ensure(module.read_bytes() == original.encode(), "loader used uncommitted bytes")
-        with patch.object(bootstrap, "_git", side_effect=AssertionError("cache hit called Git")):
+        changed = b"raise AssertionError('ran unverified code')\n"
+        (repo / "src/gitfanout/bootstrap.py").write_bytes(changed)
+        with patch.dict(os.environ, GITFANOUT_OFFLINE="1", GITFANOUT_REPO=""):
+            refuses(lambda: bootstrap.prepare(root), "GITFANOUT_REPO")
+            os.environ["GITFANOUT_REPO"] = str(repo)
+            directory = bootstrap.prepare(root)
+        loader = directory / "gitfanout" / "bootstrap.py"
+        ensure(loader.read_bytes() == code, "loader used uncommitted bytes")
+        with patch("subprocess.run", side_effect=AssertionError("cache hit called Git")):
             ensure(bootstrap.prepare(root, offline=True) == directory, "cache was not reused")
-            module.write_bytes(b"changed\n")
-            refuses(lambda: bootstrap.prepare(root, offline=True), "differs")
-            module.write_bytes(original.encode())
-            (module.parent / "extra.py").touch()
-            refuses(lambda: bootstrap.verify(root), "unexpected")
+            loader.write_bytes(changed)
+            refuses(lambda: bootstrap.prepare(root), "loader differs")
+            loader.write_bytes(code)
+            (loader.parent / "__init__.py").write_bytes(changed)
+            refuses(lambda: bootstrap.prepare(root), "package differs")
             pin.write_text(json.dumps({**data, "revision": "main"}), encoding="utf-8")
             refuses(lambda: bootstrap.prepare(root), "full GitFanout commit")
 
