@@ -125,10 +125,9 @@ def run(root: Path, steps: tuple[ValidationStep, ...], profile: str, *, candidat
     revision = _candidate_commit(root) if candidate else None
     log_root = root
     if candidate:
-        primary = corpus._git(root, "worktree", "list", "--porcelain", "-z")[0]
-        log_root = Path(primary.removeprefix("worktree "))
-        if not primary.startswith("worktree ") or not log_root.is_absolute() or not log_root.is_dir():
-            raise ValueError("could not locate the primary checkout for the candidate logs")
+        from toolchain.cli.worktree import worktree
+
+        log_root = worktree.primary(root)
     logs = log_root / "out" / "validation"
     logs.mkdir(parents=True, exist_ok=True)
     digest_cache = (
@@ -220,6 +219,6 @@ def main(argv: list[str] | None = None) -> int:
         steps = plan(sys.platform, args.jobs, full=args.full, static=args.static, no_cache=args.no_cache)
         return run(corpus.find_root(), steps + tuple(map(_qualification, args.qualify)), name,
                    candidate=args.candidate, no_cache=args.no_cache)
-    except (OSError, RuntimeError, ValueError) as error:
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
         print(f"FAIL validate: {error}", file=sys.stderr)
         return 1

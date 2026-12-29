@@ -72,16 +72,22 @@ def _exact_checker_pins() -> None:
 
 
 def _command_environments() -> None:
-    ensure(commands.BY_NAME["worktree"].environment == "stdlib", "worktree provisioning must run before sync")
+    for name in ("worktree", "fanout"):
+        ensure(commands.BY_NAME[name].environment == "stdlib", f"{name} must run before sync")
     for name in ("holdfast", "holdfast-parser", "holdfast-lsp", "holdfast-site"):
         ensure(commands.BY_NAME[name].environment == "runtime", f"{name} still installs development checkers")
     for name in ("gate", "prepare", "test", "validate"):
         ensure(commands.BY_NAME[name].environment == "dev", f"{name} lost its development checkers")
     root = corpus.find_root()
-    done = subprocess.run([sys.executable, "-I", "-S", "tools/run.py", "worktree", "list", "--json"],
-                          cwd=root, capture_output=True, text=True, check=False, timeout=30)
-    ensure(done.returncode == 0 and '"worktrees"' in done.stdout,
-           f"worktree listing failed without site packages: {done.stderr}")
+    probes = (
+        (("worktree", "list", "--json"), '"worktrees"'),
+        (("fanout", "status", "--help"), "--json"),
+    )
+    for args, expected in probes:
+        done = subprocess.run([sys.executable, "-I", "-S", "tools/run.py", *args],
+                              cwd=root, capture_output=True, text=True, check=False, timeout=30)
+        ensure(done.returncode == 0 and expected in done.stdout,
+               f"{args} failed without site packages: {done.stderr}")
 
 
 def _guest_native_cache_and_warm_bootstrap() -> None:

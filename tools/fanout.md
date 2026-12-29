@@ -13,9 +13,10 @@ HoldFast runner for the project-specific [guest build paths](toolchain/cli/workt
 [repair and validation policy](toolchain/cli/fanout.py) and
 [native output locks](toolchain/fanout_retire.py).
 
-Worktree provisioning uses Git 2.48 or newer and the pinned Python standard
-library. It runs before any uv sync and loads the batch modules only when
-a command needs them.
+The `worktree` and `fanout` commands start with Git 2.48 or newer and the
+pinned Python standard library. You can provision workers and inspect a
+batch without uv. Repair and validation run the [locked tools](README.md#dependency-and-version-policy)
+on the merged checkout.
 HoldFast's [entry point](gitfanout_bootstrap.py) checks the [pinned commit
 and SHA-256 digest](gitfanout-pin.json) of GitFanout's standalone loader
 before running those bytes. GitFanout verifies the module inventory and
