@@ -94,7 +94,7 @@ def _paths_and_journal() -> None:
         ensure(fanout.manager._load(path, root) == legacy, "HoldFast resumes earlier journals")
         manager._save(path, state)
         refuses(lambda: fanout.manager._prepare(root, ["../outside"], "bad"), "individual file")
-        refuses(lambda: fanout.manager._prepare(root, ["tools"], "bad"), "individual file")
+        refuses(lambda: fanout.manager._prepare(root, ["tools"], "bad"), "regular file")
         refuses(lambda: fanout.manager._prepare(root, ["README.md"], None), "together")
         with manager._exclusive(root):
             refuses(lambda: _lock_again(root), "another fanout")

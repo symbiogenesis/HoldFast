@@ -710,6 +710,7 @@ def _runner_cache_lifecycle() -> None:
         "tools/tests/__init__.py": "",
         "tools/tests/harness.py": "# harness\n",
         "tools/toolchain/__init__.py": "",
+        **dict.fromkeys(test_selection.FANOUT_DATA, "{}\n"),
         "tools/tests/test_alpha.py": "# alpha\n",
         "tools/tests/test_beta.py": "# beta\n",
     }
