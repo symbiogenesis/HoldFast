@@ -5,7 +5,6 @@ import hashlib
 import json
 import re
 import tempfile
-import time
 import tomllib
 from pathlib import Path
 from typing import Literal, cast
@@ -163,18 +162,15 @@ def _compare_domain(
     preview_source: str,
     edits: tuple[tuple[Edit, str, str, int, str, str], ...],
     domain: Domain | None,
-) -> dict[str, float | int]:
+) -> dict[str, int]:
     label = domain or "Fixed"
     provider = _write(workspace, "layout", "v1", {}, "PrintLayout") / "module.hf"
     client = _write(workspace, "preview", "v1", {"layout": "v1"}, "PrintPreview") / "module.hf"
     lock = workspace / "preview.lock.json"
     bundle = workspace / "preview.json"
-    timings: dict[str, float | int] = {}
 
-    def command(name: str, arguments: list[str], reason: str = "", binder: str = "") -> None:
-        started = time.perf_counter()
+    def command(arguments: list[str], reason: str = "", binder: str = "") -> None:
         result, output, error = _parser_command(arguments)
-        timings[name] = time.perf_counter() - started
         if reason:
             ensure(result == 1 and not output and reason in error and binder in error, error)
             if binder:
@@ -190,75 +186,69 @@ def _compare_domain(
         path.write_text(text, encoding="utf-8")
         _fmt(path)
 
-    def relock(phase: str) -> None:
-        command(f"{phase}_lock_s", ["lock-package", str(workspace), "preview", "v1", "--output", str(lock)])
+    def relock() -> None:
+        command(["lock-package", str(workspace), "preview", "v1", "--output", str(lock)])
 
-    def build(phase: str, reason: str = "", binder: str = "") -> None:
-        command(f"{phase}_build_s", ["build-package", str(workspace), str(lock), "--output", str(bundle)], reason, binder)
+    def build(reason: str = "", binder: str = "") -> None:
+        command(["build-package", str(workspace), str(lock), "--output", str(bundle)], reason, binder)
 
-    def replay(phase: str, refusal: Edit | None = None) -> None:
+    def replay(phase: str, refusal: Edit | None = None) -> int:
         result = json.loads(bundle.read_bytes())
         exact_lock = lock.read_bytes()
         ensure(result["lock_sha256"] == hashlib.sha256(exact_lock).hexdigest(), "replay did not use the trial lock")
         bound_source = json.loads(exact_lock)["packages"]["layout"]["files"]["module.hf"]
-        trace_started = time.perf_counter()
         trace = _charge_trace(provider, bound_source)
-        timings[f"{phase}_trace_projection_s"] = time.perf_counter() - trace_started
         modules = result["modules"]
         if domain is not None:
             for module, name in (("PrintLayout", "PlateCharge"), ("PrintLayout", "Deliver"),
                                  ("PrintPreview", "Charge"), ("PrintPreview", "Preview")):
                 ensure(f"Graded replay {name} {domain}: SHA256" in modules[module],
                        f"locked source did not retain {domain} evidence for {name}")
-        started = time.perf_counter()
-        declarations = _replay(modules["PrintPreview"], label + phase.title(), trace, refusal)
-        timings[f"{phase}_replay_s"] = time.perf_counter() - started
-        if phase == "initial":
-            timings["contract_declarations"] = declarations
+        return _replay(modules["PrintPreview"], label + phase.title(), trace, refusal)
 
     candidate_layout = _grades(layout_source, domain) if domain else layout_source
     candidate_preview = _grades(preview_source, domain) if domain else preview_source
     ensure(_DOMAIN.sub("", candidate_layout) == layout_source and _DOMAIN.sub("", candidate_preview) == preview_source,
            "comparison changed the implementation or interface")
-    timings["annotations"] = len(_DOMAIN.findall(candidate_layout + candidate_preview))
     write(provider, candidate_layout)
     write(client, candidate_preview)
-    relock("initial")
-    build("initial")
-    replay("initial")
+    relock()
+    build()
+    declarations = replay("initial")
     if domain:
-        started = time.perf_counter()
         _check_demands(workspace, provider, domain)
-        timings["certificate_replay_s"] = time.perf_counter() - started
     initial = bundle.read_bytes()
     source_refusals = 0
     repair_edits = 0
     for edit, old, new, occurrences, reason, binder in edits:
         write(provider, _replace(candidate_layout, old, new, occurrences))
-        build(f"{edit}_stale", "stale")
+        build("stale")
         ensure(bundle.read_bytes() == initial, "stale source replaced the accepted bundle")
-        relock(edit)
+        relock()
         if domain:
-            build(edit, reason, binder)
+            build(reason, binder)
             ensure(bundle.read_bytes() == initial, "invalid graded source replaced the accepted bundle")
             source_refusals += 1
         else:
-            build(edit)
+            build()
             replay(edit, edit)
         write(provider, candidate_layout)
-        relock(f"{edit}_repair")
-        build(f"{edit}_repair")
+        relock()
+        build()
         ensure(bundle.read_bytes() == initial, "restored source did not restore the accepted bundle")
         replay(f"{edit}_repair")
         repair_edits += occurrences
     if domain is None:
         write(provider, _replace(layout_source, edits[0][1], "marks * 3"))
-        relock("same_value")
-        build("same_value")
+        relock()
+        build()
         replay("same_value", "same_value")
-    timings["source_refusals"] = source_refusals
-    timings["repair_edits"] = repair_edits
-    return timings
+    return {
+        "annotations": len(_DOMAIN.findall(candidate_layout + candidate_preview)),
+        "contract_declarations": declarations,
+        "source_refusals": source_refusals,
+        "repair_edits": repair_edits,
+    }
 
 
 def _print_preview_grading() -> None:
@@ -271,7 +261,7 @@ def _print_preview_grading() -> None:
         ("computation", controls["computation_old"], controls["computation_new"], 1, "computation demand", "marks"),
         ("dependency", controls["dependency_old"], controls["dependency_new"], 2, "type-use demand", "inkColumns"),
     )
-    metrics: dict[str, dict[str, float | int]] = {}
+    metrics: dict[str, dict[str, int]] = {}
     domains: tuple[Domain, ...] = ("NatExact", "NatBound")
     ensure(list(domains) == config["domains"], "trial changed the frozen grade domains")
     ensure(config["locked_prover"] == proofenv.ROCQ_VERSION, "trial changed the frozen prover")
