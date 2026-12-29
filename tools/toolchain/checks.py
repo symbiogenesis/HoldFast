@@ -14,11 +14,11 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path, PurePosixPath
 
 import toolchain as holdfast
-from cheriasm import pin as cheriasm_pin
 from gitfanout import pin as gitfanout_pin
 from markguard import pin as markguard_pin
 from toolchain import (
     authoring,
+    cheriasm_pin,
     corpus,
     estimates,
     hashing,
@@ -792,7 +792,7 @@ def _load_tracked_caches(root: Path, loaded: corpus.Corpus) -> tuple[dict[str, b
     return raw_cache, text_cache
 
 
-_SOURCE_PINS = {"GitFanout": gitfanout_pin.verify, "CheriAsm": cheriasm_pin.verified_paths,
+_SOURCE_PINS = {"GitFanout": gitfanout_pin.verify, "CheriAsm": cheriasm_pin.verify,
                 "MarkGuard": markguard_pin.verify}
 
 
@@ -802,10 +802,10 @@ def snapshot_findings(root: Path, indexed: frozenset[str], project: str) -> list
     package = project.lower()
     manifest = f"tools/{package}-pin.json"
     try:
-        paths = _SOURCE_PINS[project](tools)
-        if paths is None:
-            paths = (root / manifest, *(p for p in (tools / package).iterdir() if p.suffix == ".py"))
-        files = {path.relative_to(root).as_posix() for path in paths}
+        _SOURCE_PINS[project](tools)
+        files = {manifest}
+        if project != "CheriAsm":
+            files.update(f"tools/{package}/{p.name}" for p in (tools / package).iterdir() if p.suffix == ".py")
     except (OSError, ValueError) as error:
         return [str(error)]
     tracked = {name for name in indexed if name.startswith(f"tools/{package}/") or name == manifest}
@@ -886,7 +886,7 @@ def run(root: Path, *, loaded: corpus.Corpus | RuntimeError | None = None, nativ
                 project.lower(),
                 f"{project} snapshot finding(s):",
                 snapshot_findings(root, loaded.indexed, project),
-                f"the tracked {project} package matches its reviewed source pin",
+                f"the {project} package matches its tracked source pin",
             )
         reporter.report(
             "licensing",

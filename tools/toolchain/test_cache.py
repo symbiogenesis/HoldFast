@@ -1217,7 +1217,7 @@ def _collect_toplevel_imports(tree: ast.Module, package: str) -> set[str]:
 def _toplevel_import_graph(
     root: Path, tracked_files: frozenset[str], seeds: set[str],
 ) -> tuple[dict[str, str], dict[str, set[str]]]:
-    """Read the tracked modules reachable from the test and runtime import seeds."""
+    """Read the tracked or pin-verified modules reachable from the test and runtime import seeds."""
     mod_to_path: dict[str, str] = {}
     prefixes = tuple(f"tools/{package}/" for package in PYTHON_PACKAGES)
     for rel in sorted(tracked_files):
@@ -1532,7 +1532,10 @@ def store_many(
 
     seeds_by_test = {name: [f"tests.{name}", *item[4].runtime_imports] for name, item in cacheable.items()}
     all_seeds = {seed for seeds in seeds_by_test.values() for seed in seeds}
-    mod_to_path, adj = _toplevel_import_graph(ctx.root, ctx.tracked_files, all_seeds)
+    # The import graph includes the ignored package verified by [observe](test_selection.py).
+    assembler = {path.relative_to(ctx.root).as_posix()
+                 for path in (ctx.root / "tools/cheriasm").glob("*") if path.is_file()}
+    mod_to_path, adj = _toplevel_import_graph(ctx.root, ctx.tracked_files | assembler, all_seeds)
     expanded_python: dict[str, list[str]] = {}
     expanded_repo_files: dict[str, set[str]] = {}
     all_repo_files: set[str] = set()
@@ -1550,7 +1553,7 @@ def store_many(
         adjusted_prov = replace(prov, uses_parser_sources=parser_flag, uses_parser_checked=checked_flag)
         rf = set(prov.repo_files) | _expand_flag_repo_files(ctx, adjusted_prov)
         if "cheriasm" in closed_mods:
-            rf.update(ASSEMBLY_DATA)
+            rf.update(ASSEMBLY_DATA, assembler)
         if "markguard" in closed_mods:
             rf.update(LICENSING_DATA)
         expanded_repo_files[name] = rf

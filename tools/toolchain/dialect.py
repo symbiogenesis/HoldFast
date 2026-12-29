@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Use the [HoldFast table](../generated/dialect-table.json) with [CheriAsm](../cheriasm/dialect.py)."""
+"""Use the [HoldFast table](../generated/dialect-table.json) with [CheriAsm](../README.md#shared-cheri-assembler)."""
 
 from pathlib import Path
 from typing import Final

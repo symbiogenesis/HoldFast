@@ -10,7 +10,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
-from toolchain import corpus, hashing, trace_runtime
+from toolchain import cheriasm_pin, corpus, hashing, trace_runtime
 from toolchain.atomic import publish_report
 from toolchain.hashing import file_sha256_many, read_bounded
 from toolchain.jsonutil import exceeds_nesting, json_digest, unique_object
@@ -18,7 +18,7 @@ from toolchain.jsonutil import exceeds_nesting, json_digest, unique_object
 _FORMAT = "holdfast-test-baseline-v1"
 _DIGEST = re.compile(r"[0-9a-f]{64}\Z")
 TOOL_PACKAGES = ("toolchain", "gitfanout", "cheriasm", "markguard")
-ASSEMBLY_DATA = ("tools/cheriasm-pin.json", "tools/cheriasm/py.typed", "tools/generated/dialect-table.json")
+ASSEMBLY_DATA = ("tools/cheriasm-pin.json", "tools/generated/dialect-table.json")
 LICENSING_DATA = ("tools/markguard-pin.json", "licensing.toml", "REUSE.toml", "COPYRIGHT.md")
 PYTHON_PACKAGES = (*TOOL_PACKAGES, "tests")
 SHARED_FILES = (
@@ -86,7 +86,7 @@ def _scan_py_files(directory: Path) -> list[str]:
 
 
 def observe(root: Path) -> Inputs | None:
-    """Reject extra import paths and untracked Python modules for both reuse policies."""
+    """Accept only tracked or pin-verified Python modules for both reuse policies."""
     if os.environ.get("PYTHONPATH", ""):
         return None
     try:
@@ -94,6 +94,9 @@ def observe(root: Path) -> Inputs | None:
         index = corpus.read_index(root)
         prefix_len = len(f"{root}{os.sep}")
         for package in PYTHON_PACKAGES:
+            if package == "cheriasm" and "tools/cheriasm-pin.json" in index.indexed:
+                cheriasm_pin.verify(root / "tools")
+                continue
             for path in _scan_py_files(root / "tools" / package):
                 if path[prefix_len:].replace(os.sep, "/") not in index.indexed:
                     return None

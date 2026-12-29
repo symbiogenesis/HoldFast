@@ -6,11 +6,12 @@ references evaluated for possible reuse. [Repository licensing](COPYRIGHT.md)
 
 ## CheriAsm
 
-HoldFast redistributes [CheriAsm](https://github.com/symbiogenesis/CheriAsm)
-under [Apache-2.0](LICENSES/Apache-2.0.txt) in the source tree and the
-[offline starter](tools/README.md#offline-release-closure).
-The [source pin](tools/cheriasm-pin.json) identifies the reviewed commit and
-file digests for the [Python package](tools/cheriasm/). HoldFast supplies
+HoldFast tracks a [source pin](tools/cheriasm-pin.json) for
+[CheriAsm](https://github.com/symbiogenesis/CheriAsm). The
+[runner](tools/run.py) prepares the Python package from that commit and
+verifies its file digests. HoldFast redistributes the package under
+[Apache-2.0](LICENSES/Apache-2.0.txt) in the
+[offline starter](tools/README.md#offline-release-closure). HoldFast supplies
 the [encoding table](tools/generated/dialect-table.json) and checks the
 [packet images](tools/README.md#shared-cheri-assembler) it builds.
 

@@ -3,6 +3,7 @@
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -10,7 +11,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-from tests.harness import Case, ensure
+from tests.harness import TOOLS, Case, ensure
 from toolchain import hashing, test_cache, test_selection
 from toolchain.cli import test as runner
 
@@ -527,10 +528,7 @@ def _invalidation_across_all_dependency_surfaces() -> None:
         "tools/gitfanout/__init__.py": "from . import manager\n",
         "tools/gitfanout/manager.py": "from .retire import MODE\n",
         "tools/gitfanout/retire.py": "MODE = 1\n",
-        "tools/cheriasm/__init__.py": "",
-        "tools/cheriasm/asm.py": "BITS = 32\n",
-        "tools/cheriasm/py.typed": "\n",
-        "tools/cheriasm-pin.json": "{}\n",
+        "tools/cheriasm-pin.json": (TOOLS / "cheriasm-pin.json").read_text(encoding="utf-8"),
         "tools/markguard/__init__.py": "",
         "tools/markguard/policy.py": "DEPTH = 1\n",
         "tools/markguard-pin.json": "{}\n",
@@ -556,7 +554,9 @@ def _invalidation_across_all_dependency_surfaces() -> None:
         cache_dir = tmp_dir / "verdict-cache"
         ext_file = tmp_dir / "external.txt"
         ext_file.write_text("ext-1\n", encoding="utf-8", newline="\n")
+        files[".gitignore"] += "/tools/cheriasm/\n"
         _init_fixture_repo(repo, files)
+        shutil.copytree(TOOLS / "cheriasm", repo / "tools/cheriasm", ignore=shutil.ignore_patterns("__pycache__"))
         try:
             os.chdir(repo)
             ctx = test_cache.capture_context(test_selection.observe(repo), _LANES, slow=False, require_toolchain=False)
@@ -626,8 +626,10 @@ def _invalidation_across_all_dependency_surfaces() -> None:
                  files["tools/toolchain/nested/__init__.py"]),
                 ("relative package import", repo / "tools/gitfanout/retire.py", "MODE = 2\n",
                  files["tools/gitfanout/retire.py"]),
-                ("assembler", repo / "tools/cheriasm/asm.py", "BITS = 64\n", files["tools/cheriasm/asm.py"]),
-                ("typing marker", repo / "tools/cheriasm/py.typed", "partial\n", files["tools/cheriasm/py.typed"]),
+                ("assembler", repo / "tools/cheriasm/asm.py", "BITS = 64\n",
+                 (TOOLS / "cheriasm/asm.py").read_text(encoding="utf-8")),
+                ("typing marker", repo / "tools/cheriasm/py.typed", "partial\n",
+                 (TOOLS / "cheriasm/py.typed").read_text(encoding="utf-8")),
                 ("assembler pin", repo / "tools/cheriasm-pin.json", "null\n", files["tools/cheriasm-pin.json"]),
                 ("mark checker", repo / "tools/markguard/policy.py", "DEPTH = 5\n", files["tools/markguard/policy.py"]),
                 ("mark pin", repo / "tools/markguard-pin.json", "null\n", files["tools/markguard-pin.json"]),

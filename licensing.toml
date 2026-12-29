@@ -55,7 +55,6 @@ copyright = "2026 GitHub Inc."
 ".svg" = ["<!-- {} -->"]
 
 [exempt]
-"py.typed" = "Keep the pinned Python typing marker empty"
 ".md" = "Markdown uses path assignments"
 ".json" = "JSON does not admit comments"
 ".lock" = "Resolver-generated metadata"
