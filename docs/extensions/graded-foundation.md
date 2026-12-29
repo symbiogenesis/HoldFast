@@ -280,7 +280,7 @@ second vector with an ordinary dependent motive in Rocq. The common
 observation model checks ordered evaluation and applies a separately
 checked callback on nonempty inputs.
 [Proxy-based small inversions](https://www.floc-conference.org/publications/paper/xHSb5) ·
-[Trial and measurements](../assurance/completion-log.md#q25fc-complete-checked-graded-frontend-correspondence)
+[Proxy match results](../assurance/completion-log.md#q25fc-complete-checked-graded-frontend-correspondence)
 
 For the strict natural fold trial, the base runs once and the step receives
 the evaluated prior result. For stable captures and a depth `n`, the model

@@ -383,7 +383,7 @@ require separate proofs.
 ### Stage 0 ordered accesses
 
 Both the packet and service commands check the erased export against the
-digest in FreeHold's [independent execution report](https://github.com/symbiogenesis/FreeHold/blob/bee6b457e0cf9126948124eab4bbc9575acecae6/docs/implementation/retained-evidence/holdfast-native-execution-1c6dced-20261215/verification.json).
+digest from [FreeHold's independent replay](../assurance/completion-log.md#q25dd-define-and-admit-the-native-compiler-interpretations).
 The [traced evaluator](../../tools/rocq/native_stage0_trace.v#traced)
 records the address and value of each successful byte read and write.
 [Removing the log](../../tools/rocq/native_stage0_trace.v#forget_events)

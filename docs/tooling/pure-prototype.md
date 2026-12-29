@@ -300,7 +300,8 @@ compiler and proof executables, loader dependencies, plugins and load roots.
 [First-slice qualification](../language/first-release.md#first-slice-qualification) · [Trace format](tooling-protocols.md#compiler-decisions-and-performance-traces)
 
 Run `python tools/run.py holdfast trace-qualify-packet-viewer --trace-processor PATH --output out/packet-viewer.json`
-to import the deterministic packet fixture in pinned Perfetto 58.2. The
+to import the deterministic packet fixture with the
+[pinned Perfetto reader](../../THIRD-PARTY.md#independent-trace-importer). The
 qualifier checks 11 nanosecond spans, track nesting, source byte counts and
 three proof process IDs. Use
 `holdfast trace-packet-viewer-validate out/packet-viewer.json --trace-processor PATH`
@@ -347,7 +348,7 @@ overhead above that budget. The published qualification tests the pure and
 expression examples with a 250,000 ppm budget.
 [Benchmark controls](../../tools/tests/test_holdfast_trace_benchmark.py)
 
-`trace-qualify-viewer` checks the provisioned Perfetto 58.2 executable
+`trace-qualify-viewer` checks the provisioned Perfetto executable
 against the pinned digest for its platform. It runs two SQL queries and
 checks six expected spans, depths, worker IDs and counters. It also exercises
 seven controls for stale, malformed or incomplete recordings. The reader has
