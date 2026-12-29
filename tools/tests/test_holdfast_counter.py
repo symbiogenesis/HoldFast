@@ -70,13 +70,41 @@ def _counter_replay() -> None:
         "CounterPublication.service", "CounterPublication.while_pending",
         "CounterPublication.combined_client", "CounterPublication.refused_compositions",
     } <= set(refs), "missing packet charge, delayed collection or refusal audit")
+    ensure({
+        "CounterFootprint.alias_exclusion", "CounterFootprint.peer_execution", "CounterFootprint.isolated_store",
+        "CounterFootprint.alias_controls", "CounterReceipt.exact_record", "CounterReceipt.record_frame",
+        "CounterReceipt.record_bytes", "CounterReceipt.record_controls",
+    } <= set(refs), "missing physical grant and receipt layout checks")
+    ensure({
+        "CounterPending.only_owner", "CounterPending.reserved", "CounterPending.pending_history", "CounterPending.protected",
+        "CounterCollection.take_exactly", "CounterCollection.taken", "CounterCollection.reset_after_take",
+        "CounterCollection.packet_to_collection", "CounterCollection.joined_service", "CounterCollection.collection_controls",
+    } <= set(refs), "missing pending record, interleaving or collection audit")
+    ensure({
+        "CounterInstructions.decoded", "CounterInstructions.addresses_fit", "CounterInstructions.bound_to_charge",
+    } <= set(refs), "missing instruction replay from accepted charge to saved receipt")
+    ensure({
+        "CounterCheckpoint.every_boundary", "CounterCheckpoint.cancellation_race", "CounterCheckpoint.live_last",
+        "CounterCheckpoint.all_arrivals", "CounterCheckpoint.marker_controls",
+    } <= set(refs), "missing cancellation replay at receipt instruction boundaries")
     if shutil.which("clang") is not None:
         probe = cast("dict[str, object]", report["rv64_object"])
-        ensure("counter_object.object_words" in refs, "missing object binding")
+        ensure({
+            "counter_object.object_words", "counter_object.charge_body", "counter_object.charge_controls",
+        } <= set(refs), "missing object binding")
         ensure(probe["word"] == int.from_bytes(bytes.fromhex("2f35b500"), "little"), "wrong commit opcode")
         ensure(probe["controls"] == {
             "acquire": 0x04B5352F, "release": 0x02B5352F, "swap": 0x08B5352F, "word_width": 0x00B5252F,
         }, "missing compiled counter controls")
+        charge = cast("dict[str, object]", probe["charge"])
+        words = cast("list[int]", charge["words"])
+        ensure(words[0] == probe["word"] and words[-1] == 0x8067 and len(words) == 11, "wrong charge body")
+        controls = cast("dict[str, list[int]]", charge["controls"])
+        ensure(set(controls) == {
+            "wrong_old", "wrong_generation", "lost_key", "early_live", "second_commit", "missing_event",
+        } and all(changed != words for changed in controls.values()), "missing compiled receipt controls")
+        ensure(controls["early_live"][-3:-1] == words[-3:-1][::-1], "live marker did not move before the cell")
+        ensure(sum(word & 0x7F == 0x2F for word in controls["second_commit"]) == 2, "second AMO missing")
 
 
 def cases() -> list[Case]:
