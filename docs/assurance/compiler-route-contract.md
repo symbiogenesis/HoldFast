@@ -241,7 +241,22 @@ restoration after register cleanup. The
 checks loan commands and isolated steps over a bounded table. A
 [caller](../../tools/rocq/packet_session.v#all_retired) that retains
 the counter across returns excludes every retired invocation, including
-when a later call assigns the same local key. The installed implementation
+when a later call assigns the same local key.
+
+The [interrupted return proof](../../tools/rocq/packet_handoff.v#through_close)
+uses the argument capabilities present at the first validator instruction
+and the memory and tags left after its last resumption. The trusted reader
+and owner run as separate routines. Their [scalar loads](../../tools/rocq/packet_abi.v#replay)
+depend only on initialized bytes of the four argument objects.
+The [payload proof](../../tools/rocq/packet_handoff.v#payload) derives byte
+agreement from the source loan. The dispatcher produces the same replies
+for every sequence of requests. An error permits an immediate owner write.
+On success, including an empty view, all readers must close first.
+
+After any order of closes the [next call](../../tools/rocq/packet_restart.v#after_drain)
+can start with the bytes and tags left by the owner's store and fresh
+legal registers. [Retired handles](../../tools/rocq/packet_session.v#retired_across_returns)
+stay invalid across ordinary and resumed calls. The installed implementation
 must protect the counter and table, authenticate handles and keep the
 original roots private.
 The [path analysis](../../tools/README.md#linked-packet-control-flow)

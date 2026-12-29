@@ -30,6 +30,22 @@ Definition ready cfg s :=
 Inductive Action := Invoke (image : F.Layout) (index : N) | Ask (h : T.Handle) (r : T.Request).
 Inductive Response := Rejected | Borrowed (h : T.Handle) | Answer (r : T.Reply).
 
+(* An ordinary call and a [resumed return](packet_handoff.v#complete)
+   both enter the same reader and table allocator after the ready check. *)
+Definition publish reader cfg s index p : option Response * State :=
+  let refusal := (None,s) in
+  match PacketView.inspect reader p with
+  | Some (_,t) =>
+    let n := S (serial s) in
+    match O.status t with
+    | Some true =>
+      match T.begin (limits cfg n) t index with
+      | Some b => (Some (Borrowed (T.handle n 0)),state n (Some b))
+      | None => refusal end
+    | Some false => (Some Rejected,state n None)
+    | None => refusal end
+  | None => refusal end.
+
 (* Refuse before evaluating the next image if any prior bank remains.
    A validator error consumes a serial number and yields no reader.
    Failure to execute the checked image or read its status yields no handle. *)
@@ -39,18 +55,7 @@ Definition advance reader cfg s action : option Response * State :=
   | Invoke i index =>
     if ready cfg s then
       match evaluate i true with
-      | Some p =>
-        match PacketView.inspect reader p with
-        | Some (_,t) =>
-          let n := S (serial s) in
-          match O.status t with
-          | Some true =>
-            match T.begin (limits cfg n) t index with
-            | Some b => (Some (Borrowed (T.handle n 0)),state n (Some b))
-            | None => refusal end
-          | Some false => (Some Rejected,state n None)
-          | None => refusal end
-        | None => refusal end
+      | Some p => publish reader cfg s index p
       | None => refusal end
     else refusal
   | Ask h r =>
@@ -99,7 +104,7 @@ Proof.
   - destruct (ready cfg s) eqn:open; [|now left].
     unfold ready in open. rewrite !andb_true_iff, !Nat.ltb_lt in open.
     destruct (evaluate i true) as [p|]; [|now left].
-    destruct (PacketView.inspect reader p) as [[rows t]|]; [|now left].
+    unfold publish. destruct (PacketView.inspect reader p) as [[rows t]|]; [|now left].
     destruct (O.status t) as [[|]|]; [|right; cbn; tauto|now left].
     destruct (T.begin _ _ _); [right; cbn; tauto|now left].
   - unfold idle. destruct (current s) as [b|]; [|now left].
@@ -158,11 +163,14 @@ Theorem drain reader cfg n b s past order :
     run_session reader cfg (state n (Some b))
       (map (fun k => Ask (T.handle n k) T.Close) order) =
       (map (fun _ => Some (Answer T.Closed)) order,state n (Some final)) /\
-    idle (state n (Some final)) = true /\ T.delta final = PacketCaller.restored.
+    idle (state n (Some final)) = true /\ T.delta final = PacketCaller.restored /\
+    exists dead, T.Valid (limits cfg n) s final dead.
 Proof.
   intros valid perm.
-  destruct (T.completion _ _ _ _ _ valid perm) as [final [dead [done [_ [empty restored]]]]].
-  exists final. split; [|split; [unfold idle; cbn [current]; now rewrite empty|exact restored]].
+  destruct (T.completion _ _ _ _ _ valid perm) as [final [dead [done [last [empty restored]]]]].
+  exists final. split.
+  2: { split; [unfold idle; cbn [current]; now rewrite empty|]. split; [exact restored|now exists dead]. }
+  clear last.
   clear valid perm. revert b done. induction order as [|k rest ih]; intros b done.
   - injection done as ->. reflexivity.
   - cbn [T.drain limits T.invocation] in done.
@@ -200,7 +208,7 @@ Proof.
   split; [exact post|]. split; [exact steps|].
   destruct claims as [observed [reads entered]]. split; [exact observed|]. split; [exact reads|].
   intros cfg previous index open n. destruct observed as [evaluated [inspected flag]].
-  cbn [advance]. rewrite open, evaluated, inspected, flag.
+  cbn [advance]. rewrite open, evaluated. unfold publish. rewrite inspected, flag.
   destruct (O.live _) eqn:success; [|now split].
   unfold ready in open. rewrite !andb_true_iff in open.
   destruct open as [[[_ _] room] ids].
@@ -226,7 +234,7 @@ Proof.
   destruct action as [i index|ticket r]; cbn [advance]; unfold grants.
   - destruct (ready cfg s); [|intros [bad|bad]; discriminate].
     destruct (evaluate i true) as [p|]; [|intros [bad|bad]; discriminate].
-    destruct (PacketView.inspect reader p) as [[rows t]|]; [|intros [bad|bad]; discriminate].
+    unfold publish. destruct (PacketView.inspect reader p) as [[rows t]|]; [|intros [bad|bad]; discriminate].
     destruct (O.status t) as [[|]|]; try (intros [bad|bad]; discriminate).
     destruct (T.begin _ _ _); intros [bad|bad]; try discriminate.
     now injection bad as <-.
@@ -266,6 +274,74 @@ Proof.
   pose proof (issued_bound reader cfg s prefix h) as bounded.
   destruct (run_session _ _ _ _) as [responses last].
   intros grant free. now apply no_revival; [|apply bounded].
+Qed.
+
+(* For freshness alone, allow the trusted side to present *any* path at
+   each ready return. The [handoff proof](packet_handoff.v#through_close)
+   separately establishes authority for the particular resumed path.
+   Ordinary actions include all requests while the table is live. *)
+Inductive Chain reader cfg : State -> list (option Response) -> State -> Prop :=
+| Empty s : Chain reader cfg s [] s
+| Segment s requests replies t tail u :
+    run_session reader cfg s requests = (replies,t) ->
+    Chain reader cfg t tail u -> Chain reader cfg s (replies ++ tail) u
+| Return s index p reply t tail u :
+    ready cfg s = true -> publish reader cfg s index p = (reply,t) ->
+    Chain reader cfg t tail u -> Chain reader cfg s (reply :: tail) u.
+
+Lemma publish_bound reader cfg s index p reply t :
+  ready cfg s = true -> publish reader cfg s index p = (reply,t) ->
+  (t = s \/ (serial t = S (serial s) /\ serial s < calls cfg)) /\
+  (forall h, grants reply h -> T.epoch h = serial t).
+Proof.
+  unfold ready, publish, grants. rewrite !andb_true_iff, !Nat.ltb_lt. intros [[[_ room] _] _].
+  destruct (PacketView.inspect reader p) as [[rows u]|];
+    [destruct (O.status u) as [[|]|]; [destruct (T.begin _ _ _)| |]|];
+    injection 1 as <- <-; cbn [serial];
+    (split; [auto|intros h [issued|issued]; try discriminate; now injection issued as <-]).
+Qed.
+
+Theorem chain_bound reader cfg s answers t :
+  Chain reader cfg s answers t ->
+  serial s <= serial t <= Nat.max (serial s) (calls cfg) /\
+  (serial s = serial t -> idle s = true -> t = s) /\
+  (forall h, Exists (fun r => grants r h) answers -> T.epoch h <= serial t).
+Proof.
+  induction 1 as [s|s requests replies t tail u run _ [bound [fixed issued]]
+                   |s index p reply t tail u ready_now published _ [bound [fixed issued]]].
+  - split; [lia|]. split; [auto|intros h never; inversion never].
+  - pose proof (monotone reader cfg s requests) as segment.
+    rewrite run in segment. cbn [snd] in segment. destruct segment as [range keep].
+    split; [lia|]. split.
+    + intros eq free. assert (same : t = s) by (apply keep; [lia|exact free]).
+      subst t. now apply fixed.
+    + intros h member. apply Exists_app in member as [early|late]; [|now apply issued].
+      pose proof (issued_bound reader cfg s requests h) as before.
+      rewrite run in before. specialize (before early). lia.
+  - destruct (publish_bound _ _ _ _ _ _ _ ready_now published) as [change fresh].
+    split; [destruct change as [->|step]; lia|]. split.
+    + intros eq free. destruct change as [->|step]; [now apply fixed|lia].
+    + intros h member. inversion member as [|? ? late]; [rewrite (fresh h) by assumption; lia|now apply issued].
+Qed.
+
+Theorem chain_stale reader cfg s h :
+  idle s = true -> T.epoch h <= serial s ->
+  forall answers t, Chain reader cfg s answers t ->
+    forall r, advance reader cfg t (Ask h r) = (None,t).
+Proof.
+  intros free old answers t run r.
+  destruct (chain_bound _ _ _ _ _ run) as [bound [keep _]]. apply stale.
+  destruct (Nat.eq_dec (serial s) (serial t)) as [same|ne]; [|left; lia].
+  rewrite (keep same free). destruct (Nat.eq_dec (T.epoch h) (serial s)); [right; auto|left; lia].
+Qed.
+
+Theorem retired_across_returns reader cfg s replies t h :
+  Chain reader cfg s replies t -> Exists (fun r => grants r h) replies -> idle t = true ->
+  forall answers u, Chain reader cfg t answers u ->
+    forall r, advance reader cfg u (Ask h r) = (None,u).
+Proof.
+  intros run issued free. apply chain_stale; [exact free|].
+  exact (proj2 (proj2 (chain_bound _ _ _ _ _ run)) h issued).
 Qed.
 
 End PacketSession.

@@ -407,6 +407,33 @@ Definition dispatched reader code execute i log a m es :=
           rights code p a d u /\ exists past, Valid cfg s u past /\ R.safe lo hi s (active u) past
     else O.available (O.lock :: code) p a d s.
 
+(* The owner may recover a destination grant after draining any reachable
+   table, including one initialized on an interrupted return. *)
+Theorem owner_rights cfg s b past code p a m d pkt :
+  O.ready (O.lock :: code) p a d = true ->
+  @O.R.reuse (O.G.bank a d) (memory s) (O.G.origin a) (O.G.snapshot a m d pkt)
+    O.R.Caller.restored ->
+  memory s = memory (returned p) -> tags s = tags (returned p) ->
+  PacketView.reads s a d (O.G.snapshot a m d pkt) ->
+  O.blocked code p s -> Valid cfg s b past -> rights code p a d b.
+Proof.
+  intros ready reuse mem saved reads blocked final.
+  pose proof (U.starts _ _ _ _ reads) as start.
+  destruct (U.extent _ _ _) as [lo hi].
+  pose proof (R.invariant _ _ _ _ _ start (reached _ _ _ _ final)) as checked.
+  pose proof (status _ _ _ _ final) as gate.
+  unfold rights, terminal, delta in *. destruct (active b) as [|pair rest].
+  - destruct gate as [k member]. destruct checked as [_ [_ [closed _]]].
+    rewrite Forall_forall in closed. specialize (closed (k,latch b) member).
+    destruct closed as [t [[empty [same [tags_same _]]] [bytes kept]]].
+    split; [|reflexivity]. rewrite mem in reuse. cbn [snd] in *.
+    apply (O.restored _ _ _ _ _ _ _ ready reuse).
+    + apply empty. reflexivity.
+    + now rewrite same, bytes.
+    + now rewrite tags_same, kept.
+  - rewrite gate. split; [exact blocked|reflexivity].
+Qed.
+
 (* The gate gets the actual last wiped bank, including on empty success.
    Error returns bypass the reader table and permit immediate reuse. *)
 Theorem handoff reader code execute i log a m es :
@@ -428,17 +455,7 @@ Proof.
     destruct (histories _ _ _ _ requests valid) as [past [final _]].
     pose proof (R.invariant _ _ _ _ _ start (reached _ _ _ _ final)) as checked.
     split; [|now exists past].
-    pose proof (status _ _ _ _ final) as gate. fold u in gate, checked, final.
-    unfold rights, terminal, delta in *. destruct (active u) as [|pair rest].
-    + destruct gate as [k member]. destruct checked as [_ [_ [closed _]]].
-      rewrite Forall_forall in closed. specialize (closed (k,latch u) member).
-      destruct closed as [t [[empty [same [tags_same _]]] [bytes kept]]].
-      split; [|reflexivity]. rewrite mem in reuse. cbn [snd] in *.
-      apply (O.restored _ _ _ _ _ _ _ ready reuse).
-      * apply empty. reflexivity.
-      * now rewrite same, bytes.
-      * now rewrite tags_same, kept.
-    + rewrite gate. split; [exact blocked|reflexivity].
+    exact (owner_rights _ _ _ _ _ _ _ _ _ _ ready reuse mem saved reads blocked final).
 Qed.
 
 End PacketDispatch.
