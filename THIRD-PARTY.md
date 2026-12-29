@@ -251,7 +251,7 @@ separate notices for bundled dependencies.
 
 ## CI environment setup and audits
 
-The static checks, Pages build, dependency audit and graded-core benchmark use the shared
+The static checks, Pages build and dependency audit use the shared
 [tool setup action](.github/actions/setup-toolchain/action.yml). It invokes
 `actions/setup-python` v7.1.0 at `6d4fd22b20465ccc0f7354476588e8df7c9ca0e0`.
 The action is MIT, copyright 2018 GitHub, Inc. and contributors. Its upstream

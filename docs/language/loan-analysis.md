@@ -264,7 +264,7 @@ The [Rust controls](../../tools/tests/fixtures/sample_rack.rs) isolate each
 invalid edit from the rejected direct rotation. The
 [Ante rewrite](../../tools/tests/fixtures/sample_rack_rewrite.an) dispatches
 on the two indices and gives the helper separate owners.
-See the [results and checking costs](../assurance/completion-log.md#q25cc-compare-borrow-checking-alternatives-on-held-out-clients).
+See the [sample rack results](../assurance/completion-log.md#q25cc-compare-borrow-checking-alternatives-on-held-out-clients).
 
 ### Nested row invalidation
 
