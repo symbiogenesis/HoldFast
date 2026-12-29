@@ -329,7 +329,9 @@ def emit_session_gallina(name: str, choreo: GlobalChoreography) -> str:
     role_ids = {r: i for i, r in enumerate(sorted_roles)}
     proto_term = _render_global_protocol(choreo, role_ids)
     return (
+        # REUSE-IgnoreStart
         "(* SPDX-License-Identifier: Apache-2.0 *)\n"
+        # REUSE-IgnoreEnd
         "From Stdlib Require Import Arith.PeanoNat.\n"
         "Require Import session_choreography.\n"
         f"Module Session_{name}.\n"

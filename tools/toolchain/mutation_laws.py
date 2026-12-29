@@ -1772,7 +1772,9 @@ class MutationCellChecker:
     ) -> str:
         mod_name = _sanitize_gallina_identifier(scenario_name)
         lines: list[str] = [
+            # REUSE-IgnoreStart
             "(* SPDX-License-Identifier: Apache-2.0 *)",
+            # REUSE-IgnoreEnd
             "From Stdlib Require Import Lists.List Arith.PeanoNat Bool.Bool NArith.BinNat Lia.",
             "Import ListNotations.",
             "Require Import mutation_cell_laws.",

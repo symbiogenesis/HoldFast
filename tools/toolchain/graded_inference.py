@@ -980,7 +980,9 @@ def _emit_certificate(
         if v in assignments
     )
     lines = [
+        # REUSE-IgnoreStart
         "(* SPDX-License-Identifier: Apache-2.0 *)",
+        # REUSE-IgnoreEnd
         f"(* Grade inference claims SHA-256: {claims_digest} *)",
         "From Stdlib Require Import List Arith.PeanoNat Bool.Bool.",
         "Require Import graded_pure graded_domains graded_semiring.",

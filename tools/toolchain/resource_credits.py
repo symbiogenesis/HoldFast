@@ -64,7 +64,9 @@ def emit_potential_certificate(transitions: tuple[PotentialTransition, ...]) -> 
         for row in transitions
     )
     return coefficient, (
+        # REUSE-IgnoreStart
         "(* SPDX-License-Identifier: Apache-2.0 *)\n"
+        # REUSE-IgnoreEnd
         "From Stdlib Require Import Lists.List.\n"
         "Require Import resource_credits.\n"
         "Import ListNotations ResourceCredits.\n"
@@ -179,7 +181,9 @@ class CreditChecker:
 
         op_expr, proof_expr = self._render_credit_derivation(steps, initial_credits, initial_potential)
         gallina = (
+            # REUSE-IgnoreStart
             "(* SPDX-License-Identifier: Apache-2.0 *)\n"
+            # REUSE-IgnoreEnd
             "From Stdlib Require Import Arith.PeanoNat.\n"
             "Require Import resource_credits.\n"
             f"Module CreditBudget_{name}.\n"

@@ -855,7 +855,9 @@ def _compile_semantic_change_rocq(capacity: int, bound_delta: int) -> tuple[str,
         "semantic_change_repaired_bound_ok",
     )
     gallina = (
+        # REUSE-IgnoreStart
         "(* SPDX-License-Identifier: Apache-2.0 *)\n"
+        # REUSE-IgnoreEnd
         "From Stdlib Require Import Lists.List Arith.PeanoNat Bool.Bool.\n"
         "Require Import prepare_and_inspect.\n"
         "Import ListNotations.\n"
@@ -909,7 +911,9 @@ def _compile_semantic_change_rocq(capacity: int, bound_delta: int) -> tuple[str,
 def _compile_preserving_refactor_rocq() -> tuple[str, tuple[str, ...]]:
     theorems = ("preserving_refactor_equiv",)
     gallina = (
+        # REUSE-IgnoreStart
         "(* SPDX-License-Identifier: Apache-2.0 *)\n"
+        # REUSE-IgnoreEnd
         "From Stdlib Require Import Lists.List Arith.PeanoNat Bool.Bool.\n"
         "Require Import prepare_and_inspect.\n"
         "Module Scenario_PreservingRefactor.\n"
@@ -937,7 +941,9 @@ def _compile_representation_change_rocq() -> tuple[str, tuple[str, ...]]:
         "representation_change_preserves_relation",
     )
     gallina = (
+        # REUSE-IgnoreStart
         "(* SPDX-License-Identifier: Apache-2.0 *)\n"
+        # REUSE-IgnoreEnd
         "From Stdlib Require Import Lists.List Arith.PeanoNat Bool.Bool.\n"
         "Require Import prepare_and_inspect.\n"
         "Module Scenario_RepresentationChange.\n"

@@ -1727,7 +1727,9 @@ class _ModuleLowerer:
 
         # Assemble final C source
         lines: list[str] = [
+            # REUSE-IgnoreStart
             "/* SPDX-License-Identifier: Apache-2.0 */",
+            # REUSE-IgnoreEnd
             f"/* Lowered from module {self.module_name} */",
             "",
             *runtime_primitives.RUNTIME_PRIMITIVES_C_PREAMBLE.rstrip().splitlines(),

@@ -546,7 +546,9 @@ class IfcChecker:
         if decls:
             declass_proof = self._emit_ct_typing_proof(body, "Public", var_ids, allow_declass=True)
             product_gallina = (
+                # REUSE-IgnoreStart
                 "(* SPDX-License-Identifier: Apache-2.0 *)\n"
+                # REUSE-IgnoreEnd
                 "From Stdlib Require Import Arith.PeanoNat Bool.Bool.\n"
                 "Require Import graded_pure graded_domains relational_ifc.\n"
                 f"Module Product_{contract.name}.\n"
@@ -563,7 +565,9 @@ class IfcChecker:
         else:
             ct_proof = self._emit_ct_typing_proof(body, "Public", var_ids)
             product_gallina = (
+                # REUSE-IgnoreStart
                 "(* SPDX-License-Identifier: Apache-2.0 *)\n"
+                # REUSE-IgnoreEnd
                 "From Stdlib Require Import Arith.PeanoNat Bool.Bool.\n"
                 "Require Import graded_pure graded_domains relational_ifc.\n"
                 f"Module Product_{contract.name}.\n"

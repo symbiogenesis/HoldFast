@@ -978,7 +978,9 @@ class HandlerAsyncChecker:
             extra_block += "\n"
 
         return (
+            # REUSE-IgnoreStart
             "(* SPDX-License-Identifier: Apache-2.0 *)\n"
+            # REUSE-IgnoreEnd
             "From Stdlib Require Import Lists.List Arith.PeanoNat Bool.Bool.\n"
             "Import ListNotations.\n"
             "Require Import handler_async_laws.\n"

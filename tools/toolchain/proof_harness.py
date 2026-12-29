@@ -2117,7 +2117,9 @@ def qualify_proof_harness(root: Path, *, replay_rocq: bool = True) -> dict[str, 
             f"End {fixture_a_mod}.\n"
         ),
         "reciprocal_dependency": (
+            # REUSE-IgnoreStart
             "(* SPDX-License-Identifier: GPL-3.0-only *)\n"
+            # REUSE-IgnoreEnd
             "From AutoRocq Require Import Auto.\n"
             f"Module {fixture_a_mod}.\n"
             f"Theorem {fixture_a_thm} : {fixture_a_stmt}.\n"

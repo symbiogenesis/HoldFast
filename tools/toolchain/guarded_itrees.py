@@ -145,7 +145,9 @@ def _emit_itree_gallina(steps: list[CopatternNode], repeats: bool, events: list[
     arms_text = "\n".join(match_arms)
 
     return (
+        # REUSE-IgnoreStart
         "(* SPDX-License-Identifier: Apache-2.0 *)\n"
+        # REUSE-IgnoreEnd
         "From Stdlib Require Import Lists.List Arith.PeanoNat.\n"
         "Require Import guarded_itrees.\n"
         "Module EmittedReactiveService.\n"

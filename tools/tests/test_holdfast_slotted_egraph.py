@@ -232,7 +232,9 @@ def _slotted_scaling_and_perf() -> None:
 def _default_elaborator_slotted_wiring() -> None:
     root = TOOLS.parent
     src = (
+        # REUSE-IgnoreStart
         b"// SPDX-License-Identifier: Apache-2.0\n"
+        # REUSE-IgnoreEnd
         b"module SlottedWiring;\n"
         b"public lemma AlphaBetaCongr(Fn(Nat) -> Nat f, Nat a, Nat b)\n"
         b"    requires a == b\n"
@@ -249,7 +251,9 @@ def _default_elaborator_slotted_wiring() -> None:
         b"    }\n"
     )
     bad_capture = (
+        # REUSE-IgnoreStart
         b"// SPDX-License-Identifier: Apache-2.0\n"
+        # REUSE-IgnoreEnd
         b"module SlottedBadCapture;\n"
         b"public lemma BadCapture(Nat y)\n"
         b"    ensures ((Nat x) => x) == ((Nat x) => y)\n"

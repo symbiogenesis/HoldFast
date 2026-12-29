@@ -174,7 +174,9 @@ def _license_policy_controls() -> None:
         svg = icon.read_text(encoding="utf-8")
         for old, new, expected in (
             ("<!--\nPrimer Octicons", "<!-- Primer Octicons", "expected MIT notice comment"),
+            # REUSE-IgnoreStart
             ("SPDX-FileCopyrightText: 2026 GitHub Inc.", "missing copyright", "must match LICENSES/MIT.txt"),
+            # REUSE-IgnoreEnd
             ("Permission is hereby granted", "Permission is withheld", "must match LICENSES/MIT.txt"),
         ):
             icon.write_text(svg.replace(old, new), encoding="utf-8")

@@ -156,7 +156,9 @@ def _obligations_cache_and_premises() -> None:
 
 def _dependency_license_boundary() -> None:
     accepted = proof_harness.check_dependency_licenses([
+        # REUSE-IgnoreStart
         "(* SPDX-License-Identifier: Apache-2.0 *)",
+        # REUSE-IgnoreEnd
         "From Stdlib Require Import Arith Lia.",
         {"name": "Katamaran", "license": "BSD-2-Clause"},
         {"name": "Diaframe", "license": "BSD-3-Clause"},
@@ -172,7 +174,9 @@ def _dependency_license_boundary() -> None:
     )
 
     for bad in (
+        # REUSE-IgnoreStart
         "(* SPDX-License-Identifier: GPL-3.0-only *)",
+        # REUSE-IgnoreEnd
         "(* License: LGPL-2.1 *)",
         "(* License: AGPL-3.0 *)",
         "(* License: CeCILL-C *)",

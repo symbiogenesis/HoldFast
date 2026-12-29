@@ -273,7 +273,9 @@ def project(ir: Row) -> bytes:
     _require(ir["schema"] == 2 and ir["module"] == "HoldFast.FirstSlice", "expected schema 2 packet")
     native_stage0_ir._validate_stage0_ir(ir)
     lines = [
+        # REUSE-IgnoreStart
         "(* SPDX-License-Identifier: Apache-2.0 *)",
+        # REUSE-IgnoreEnd
         "From Stdlib Require Import Lists.List NArith.NArith.",
         "Require Import native_stage0_ir.",
         "Import ListNotations NativeStage0IR.",

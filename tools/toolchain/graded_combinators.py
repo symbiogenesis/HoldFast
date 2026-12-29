@@ -1055,7 +1055,9 @@ def emit_kernel_module_gallina(
     """Build a replayable Rocq verification unit backed by ``CombinatorKernel``."""
     allows_prop, allowsb_fn, sound_lemma, zero_lemma = rocq_domain_config(domain)
     lines = [
+        # REUSE-IgnoreStart
         "(* SPDX-License-Identifier: Apache-2.0 *)",
+        # REUSE-IgnoreEnd
         "From Stdlib Require Import List Arith.PeanoNat Bool.Bool.",
         "Require Import graded_pure graded_domains graded_semiring.",
         "Import ListNotations GradedDomains GradedSemiring.",
@@ -1129,7 +1131,9 @@ def _emit_mode_crossing_gallina(
     module_name = "Derived_cross_mode"
     theorem_name = "cross_mode_sound"
     lines = [
+        # REUSE-IgnoreStart
         "(* SPDX-License-Identifier: Apache-2.0 *)",
+        # REUSE-IgnoreEnd
         "From Stdlib Require Import List Arith.PeanoNat Bool.Bool.",
         "Require Import graded_pure graded_domains graded_semiring.",
         "Import ListNotations GradedDomains GradedSemiring.",
@@ -1223,7 +1227,9 @@ def try_derive_combinator(
         return plan
     sig, body_hf, term_gallina = plan
     holdfast_source = "\n".join([
+        # REUSE-IgnoreStart
         "// SPDX-License-Identifier: Apache-2.0",
+        # REUSE-IgnoreEnd
         "module DerivedCombinators;",
         f"public record Box<T, grade q : {resolved_rules.domain.value}>(T Value @ q);",
         body_hf,

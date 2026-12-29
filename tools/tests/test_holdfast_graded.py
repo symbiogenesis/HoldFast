@@ -1150,7 +1150,9 @@ def _zero_type_use_skip_agreement() -> None:
 def _q25cb_package_scale_study() -> None:
     root = TOOLS.parent
     provider_src = (
+        # REUSE-IgnoreStart
         b"// SPDX-License-Identifier: Apache-2.0\n"
+        # REUSE-IgnoreEnd
         b"module Q25cbProvider;\n"
         b"public definition Vec<Nat, (n + n)> PreservePair(\n"
         b"    Nat n @ NatExact(0, 4),\n"
@@ -1164,7 +1166,9 @@ def _q25cb_package_scale_study() -> None:
         b") => x + 1;\n"
     )
     relay_src = (
+        # REUSE-IgnoreStart
         b"// SPDX-License-Identifier: Apache-2.0\n"
+        # REUSE-IgnoreEnd
         b"module Q25cbRelay;\n"
         b"import Q25cbProvider { PreservePair, MixProvider };\n"
         b"public definition Vec<Nat, (m + m)> RelayPair(\n"
@@ -1179,7 +1183,9 @@ def _q25cb_package_scale_study() -> None:
         b") => MixProvider(y, dead_r) + MixProvider(y, 0);\n"
     )
     client_src = (
+        # REUSE-IgnoreStart
         b"// SPDX-License-Identifier: Apache-2.0\n"
+        # REUSE-IgnoreEnd
         b"module Q25cbClient;\n"
         b"import Q25cbRelay { RelayPair, RelayMix };\n"
         b"public definition Vec<Nat, (k + k)> RouteClient(\n"
