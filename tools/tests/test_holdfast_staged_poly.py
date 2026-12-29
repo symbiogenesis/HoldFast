@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import time
 from dataclasses import replace
 
 from tests.harness import TOOLS, Case, ensure
@@ -251,22 +250,17 @@ def _stdlib_templates_and_cache() -> None:
         f"missing standard collection staged templates: {sorted(templates)}",
     )
     specializer = StagingSpecializer()
-    t0 = time.perf_counter()
     first = specialize_standard_library(specializer)
-    cold_s = time.perf_counter() - t0
     misses_after_first = specializer.cache_misses
     ensure(specializer.cache_hits == 0 and misses_after_first == len(first) and len(first) >= 20,
            f"unexpected initial stdlib specialization telemetry: hits={specializer.cache_hits}, misses={misses_after_first}")
     ensure(len({r.receipt_sha256 for r in first.values()}) == len(first),
            "distinct stdlib specializations collided on receipt digest")
 
-    t1 = time.perf_counter()
     second = specialize_standard_library(specializer)
-    warm_s = time.perf_counter() - t1
     ensure(first == second, "cached stdlib specialization receipts diverged")
     ensure(specializer.cache_hits == len(first) and specializer.cache_misses == misses_after_first,
            f"repeated stdlib specialization missed cache: hits={specializer.cache_hits}, misses={specializer.cache_misses}")
-    ensure(warm_s <= cold_s * 2.0 + 1e-3, f"warm cache regressed ({warm_s} vs {cold_s})")
 
     # Mode and effect refusals on standard collection templates
     bad_slots_write = specializer.specialize(

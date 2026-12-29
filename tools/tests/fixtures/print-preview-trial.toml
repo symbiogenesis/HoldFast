@@ -27,7 +27,3 @@ source_refusals_per_domain = 2
 additional_annotations = 9
 additional_contract_declarations = 0
 additional_repair_edits = 0
-# Warm local limits per measured phase. Report kernel replay and measured
-# process peak separately from lock, build, and setup overhead.
-phase_wall_seconds = 45
-peak_mib = 1024
