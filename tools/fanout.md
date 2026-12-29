@@ -14,11 +14,13 @@ HoldFast runner for the project-specific [guest build paths](toolchain/cli/workt
 [native output locks](toolchain/fanout_retire.py).
 
 Worktree provisioning needs Git and the pinned Python standard library.
-The [loader](gitfanout_bootstrap.py) checks the [full commit ID and module
-digests](gitfanout-pin.json) and caches the verified package under
+HoldFast's [entry point](gitfanout_bootstrap.py) checks the [pinned commit
+and SHA-256 digest](gitfanout-pin.json) of GitFanout's standalone loader
+before running those bytes. GitFanout verifies the module inventory and
+digests on every use. It publishes the complete package under
 `out/gitfanout/<commit>/`. Each checkout has its own ignored cache.
-On first use the loader reads committed files from a sibling GitFanout
-checkout, or fetches the exact commit from GitHub if it is missing.
+On first use the [Git source helper](toolchain/git_source.py) locates
+the commit in a sibling GitFanout checkout or fetches it from GitHub.
 Set `GITFANOUT_REPO` to use a specific local clone.
 Set `GITFANOUT_OFFLINE=1` to disable the GitHub fallback. Run
 `python tools/run.py worktree list` to prepare a checkout for offline use.
