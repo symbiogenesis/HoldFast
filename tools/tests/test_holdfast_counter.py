@@ -87,6 +87,11 @@ def _counter_replay() -> None:
         "CounterCheckpoint.every_boundary", "CounterCheckpoint.cancellation_race", "CounterCheckpoint.live_last",
         "CounterCheckpoint.all_arrivals", "CounterCheckpoint.marker_controls",
     } <= set(refs), "missing cancellation replay at receipt instruction boundaries")
+    ensure({
+        "CounterInterference.peer_agreement", "CounterInterference.simulate", "CounterInterference.dispatched",
+        "CounterInterference.prefix", "CounterInterference.visible", "CounterInterference.concurrent_return",
+        "CounterInterference.all_cuts", "CounterInterference.all_refusals", "CounterInterference.held_device",
+    } <= set(refs), "missing physical interleaving or collection audit")
     if shutil.which("clang") is not None:
         probe = cast("dict[str, object]", report["rv64_object"])
         ensure({

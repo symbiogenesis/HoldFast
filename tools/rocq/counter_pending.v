@@ -126,23 +126,27 @@ Definition uses_atomic l index :=
   | None => false
   end.
 
-Definition advance l c t event :=
+(* The scheduler holds the reservation while the worker fills in the
+   receipt. Once the worker returns, [advance](counter_pending.v#advance)
+   additionally checks the complete record before each interaction. *)
+Definition peer l c t event :=
   let s := counter t in
   let held := packet_slot t in
-  if has l s (fields c) then
-    match event with
-    | AccessPacket op =>
-        if other_packet (ticket c) op
-        then option_map (fun p => service_state p s) (publication_step held op)
-        else None
-    | AccessCount index h op =>
-        if uses_atomic l index && other_request (ticket c) op
-        then option_map (service_state held) (step (count l) h s op)
-        else None
-    | ExternalWrite i p w v =>
-        option_map (fun m => service_state held (on_bank s m)) (interfere l (bank s) i p w v)
-    end
-  else None.
+  match event with
+  | AccessPacket op =>
+      if other_packet (ticket c) op
+      then option_map (fun p => service_state p s) (publication_step held op)
+      else None
+  | AccessCount index h op =>
+      if uses_atomic l index && other_request (ticket c) op
+      then option_map (service_state held) (step (count l) h s op)
+      else None
+  | ExternalWrite i p w v =>
+      option_map (fun m => service_state held (on_bank s m)) (interfere l (bank s) i p w v)
+  end.
+
+Definition advance l c t event :=
+  if has l (counter t) (fields c) then peer l c t event else None.
 
 Lemma unjoined_step d s t op h k :
   ~ In k (joined s) -> other_request k op = true -> step d h s op = Some t -> ~ In k (joined t).
@@ -169,7 +173,7 @@ Theorem survives l c t e t' :
   cc_committed (cell (counter t')) = (cc_committed (cell (counter t)) + credits (command e))%N.
 Proof.
   intros [safe ok read live done wait loan current]. unfold advance.
-  destruct (has _ _ _); [|discriminate]. destruct e as [op|i h op|i p w v].
+  destruct (has _ _ _); [|discriminate]. unfold peer. destruct e as [op|i h op|i p w v].
   - destruct (other_packet _ _) eqn:other; [|discriminate].
     destruct (publication_step _ _) as [p|] eqn:moved; [|discriminate].
     intro next. inversion next; subst t'. cbn [counter packet_slot command credits linearized].
