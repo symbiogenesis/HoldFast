@@ -339,6 +339,24 @@ carry no completed hours.
 | Q25pm | X | 22 | 12–32 | n/a | n/a |
 | Q25pn | X | 18 | 10–26 | n/a | n/a |
 | Q25po | X | 24 | 14–34 | n/a | n/a |
+| Q25pp | X | 18 | 10–26 | n/a | n/a |
+| Q25pq | X | 20 | 12–28 | n/a | n/a |
+| Q25pr | X | 8 | 4–12 | n/a | n/a |
+| Q25ps | X | 20 | 10–30 | n/a | n/a |
+| Q25pt | X | 24 | 14–34 | n/a | n/a |
+| Q25pu | X | 20 | 10–30 | n/a | n/a |
+| Q25pv | X | 16 | 10–22 | n/a | n/a |
+| Q25pw | X | 30 | 16–44 | n/a | n/a |
+| Q25px | X | 22 | 12–32 | n/a | n/a |
+| Q25py | X | 18 | 10–26 | n/a | n/a |
+| Q25pz | I | 20 | 10–30 | n/a | n/a |
+| Q25qa | X | 14 | 8–20 | n/a | n/a |
+| Q25qb | X | 16 | 8–24 | n/a | n/a |
+| Q25qc | X | 24 | 14–34 | n/a | n/a |
+| Q25qd | X | 18 | 10–26 | n/a | n/a |
+| Q25qe | X | 20 | 10–30 | n/a | n/a |
+| Q25qf | X | 12 | 6–18 | n/a | n/a |
+| Q25qg | X | 12 | 6–18 | n/a | n/a |
 
 <a id="q19-qualify-existing-proof-tooling-and-one-reusable-component"></a>
 
@@ -10402,3 +10420,196 @@ each slot in every visit schedule to its own execution. The
 22 visits in the worst case. The [native replay](../extensions/handlers-async.md#bounded-request-replay)
 checks 4,096 pairs with complementary answers and catches an aliased slot.
 [Q25bv](../../PLAN.md#q25bv) retains target separation and cadence.
+
+<a id="q25pp-replay-packet-abi-loads-and-owner-selection-on-resumed-memory"></a>
+
+## Q25pp · Replay packet ABI loads and owner selection on resumed memory
+
+The [load proof](../../tools/rocq/packet_abi.v#replay) checks each
+scalar access against the four private objects. The caller keeps the
+[four argument registers](../../tools/rocq/packet_roundtrip.v#arguments).
+The [owner check](../../tools/rocq/packet_handoff.v#owner) works with
+arbitrary tags and prior contents outside the defined bytes.
+[Q25ao](../../PLAN.md#q25ao) retains the deployed ABI and compiler correspondence.
+
+<a id="q25pq-carry-interrupted-packet-returns-through-shared-reads-and-owner-reuse"></a>
+
+## Q25pq · Carry interrupted packet returns through shared reads and owner reuse
+
+The [handoff](../../tools/rocq/packet_handoff.v#through_close) relates
+the resumed memory to the source payload and the replies on every
+reader schedule. It covers one-past refusal and the empty view. Errors
+restore the owner immediately. Success keeps the owner waiting for the
+last close in any order. [Q25an](../../PLAN.md#q25an) retains the installed loan and
+capability checks.
+
+<a id="q25pr-retire-packet-handles-across-ordinary-and-resumed-calls"></a>
+
+## Q25pr · Retire packet handles across ordinary and resumed calls
+
+The [session proof](../../tools/rocq/packet_session.v#retired_across_returns)
+keeps earlier handles stale across ordinary requests and new return
+publications. The [restart proof](../../tools/rocq/packet_restart.v#after_drain)
+starts another protected call with the bytes and tags left by the owner
+write. [Q25ap](../../PLAN.md#q25ap) retains authentication, protected registers and
+the installed switcher policy.
+
+<a id="q25ps-derive-physical-counter-grants-from-mapped-cpu-and-device-ranges"></a>
+
+## Q25ps · Derive physical counter grants from mapped CPU and device ranges
+
+The [coverage proof](../../tools/rocq/counter_inventory.v#exact_coverage)
+identifies all mapped bytes by operation class. It includes overlapping
+translations and narrowed rights. [Scattered writes](../../tools/rocq/counter_inventory.v#scatter)
+preserve the count and partial receipt. Seven refusals exercise aliases,
+atomic bounds, generation and the address limit. [Q25bt](../../PLAN.md#q25bt) retains the
+authentic roots, complete mappings and stability of translations.
+
+<a id="q25pt-interleave-peer-traffic-with-every-compiled-charge-instruction-after-the-atomic-add"></a>
+
+## Q25pt · Interleave peer traffic with every compiled charge instruction after the atomic add
+
+The [prefix proof](../../tools/rocq/counter_interference.v#prefix)
+matches each worker cut to its private bytes and each peer event to the
+ledger, including refusal. [Return](../../tools/rocq/counter_interference.v#concurrent_return)
+establishes the pending receipt on the actual bank with the original
+count and all later credits. The tests move one burst and ten refusal
+cases across eleven cuts. [Q25bu](../../PLAN.md#q25bu) retains instruction correspondence,
+protected reservation and delivery on the target.
+
+<a id="q25pu-prove-public-counter-observations-independent-of-private-packet-contents"></a>
+
+## Q25pu · Prove public counter observations independent of private packet contents
+
+For valid packets of equal length the [paired runs](../../tools/rocq/counter_observation.v#public_trace)
+agree on registers, addresses, the ledger, holder lists, refusal and
+collection. Authorized payload reads remain private. A bounded
+[scheduler](../../tools/rocq/counter_observation.v#adaptive) can use
+the entire public history. [Q25bv](../../PLAN.md#q25bv) retains the target observation
+model and timing evidence.
+
+<a id="q25pv-keep-charged-packet-and-arena-grants-live-until-confirmed-device-completion"></a>
+
+## Q25pv · Keep charged packet and arena grants live until confirmed device completion
+
+The [transfer](../../tools/rocq/counter_dma.v#from_instructions)
+uses the pending receipt from the interleaved charge. During cancellation,
+refused completions and peer activity the packet stays immutable, the
+arena cannot reset and the owner cannot collect. [Confirmation](../../tools/rocq/counter_dma.v#confirmed)
+retires the matching device ticket once. [Q25bt](../../PLAN.md#q25bt) retains actual device
+quiescence, authority and ordering.
+
+<a id="q25pw-simulate-the-numerical-request-visitor-from-its-encoded-rows"></a>
+
+## Q25pw · Simulate the numerical request visitor from its encoded rows
+
+The [visitor proof](../../tools/rocq/handler_visitor.v#simulation)
+checks the 387 encoded rows, partial frame stores and changing answers.
+It relates terminal traces to the source request and bounds the program
+counter, charges and arithmetic at every prefix. [Q25bu](../../PLAN.md#q25bu) retains
+correspondence to the compiled visitor and its target layout.
+
+<a id="q25px-account-for-interleaved-request-work-and-activation-gaps"></a>
+
+## Q25px · Account for interleaved request work and activation gaps
+
+The [accounting proof](../../tools/rocq/handler_cadence.v#accounting)
+adds the actual work of each slot and all gaps. For a maximum gap of
+`g`, [22 complete rotations](../../tools/rocq/handler_cadence.v#rotation)
+of `N` distinct slots cost at most `N × (34 + 22g)` units. A witness
+attains 100 for one slot and a gap of three. [Q25bv](../../PLAN.md#q25bv) retains measured
+execution and activation limits.
+
+<a id="q25py-prove-generation-and-receipt-isolation-through-numerical-request-reuse"></a>
+
+## Q25py · Prove generation and receipt isolation through numerical request reuse
+
+The [receipt proof](../../tools/rocq/handler_lease.v#receipt)
+checks the terminal state, published sum and one-time collection.
+[Retired tickets](../../tools/rocq/handler_lease.v#stale) stay invalid.
+A held slot remains quarantined. The [exhaustion witness](../../tools/rocq/handler_lease.v#exhausted)
+completes 256 cycles. [Q25bt](../../PLAN.md#q25bt) retains protected metadata and restart
+on the admitted machine.
+
+<a id="q25pz-exercise-paired-request-slots-through-exhaustion-and-held-exits"></a>
+
+## Q25pz · Exercise paired request slots through exhaustion and held exits
+
+The [C11 visitor](../../tools/toolchain/handler_request.c) uses two
+fixed slots with generation checks for polling and collection.
+The [native replay](../../tools/toolchain/handler_request_native.py)
+exercises 4,096 complementary pairs, held exits, generation exhaustion
+and refusal controls. [Q25bw](../../PLAN.md#q25bw) retains the selected production service,
+its manifest, register obligations and runtime qualification.
+
+<a id="q25qa-bound-completed-and-quarantined-request-batches-by-their-actual-exits"></a>
+
+## Q25qa · Bound completed and quarantined request batches by their actual exits
+
+The [batch proof](../../tools/rocq/handler_budget.v#campaign)
+charges each terminal request by its exit. The [tight bounds](../../tools/rocq/handler_budget.v#tight)
+are 31 units for success, 34 for cancellation, 32 for failure, 15 for
+capacity refusal and 33 for a held exit. [Q25bv](../../PLAN.md#q25bv) retains dispatch,
+activation and target costs.
+
+<a id="q25qb-allocate-aligned-stage-0-spill-banks-and-separate-suspended-frames"></a>
+
+## Q25qb · Allocate aligned Stage 0 spill banks and separate suspended frames
+
+The [layout](../../tools/rocq/native_stage0_layout.v#geometry)
+assigns capability and scalar slots with separate alignments. The
+[frame proof](../../tools/rocq/native_stage0_layout.v#suspended)
+separates suspended callers from the active callee and bounds peak
+storage. [Q25dh](../../PLAN.md#q25dh) retains physical stack allocation and the target ABI.
+
+<a id="q25qc-preserve-stage-0-capabilities-and-traces-across-spill-allocation-and-static-calls"></a>
+
+## Q25qc · Preserve Stage 0 capabilities and traces across spill allocation and static calls
+
+The [simulation](../../tools/rocq/native_stage0_stack.v#simulation)
+covers spill and reload, nested calls, traps and errors. The
+[guarded execution](../../tools/rocq/native_stage0_stack.v#guarded)
+preserves access checks and denial. [Q25dh](../../PLAN.md#q25dh) retains target stores,
+loads, calling convention and tag behavior.
+
+<a id="q25qd-bound-guarded-stage-0-statement-visits-through-loops-and-nested-calls"></a>
+
+## Q25qd · Bound guarded Stage 0 statement visits through loops and nested calls
+
+The [work counter](../../tools/rocq/native_stage0_work.v#exact)
+charges both siblings, loop iterations and nested calls. The
+[bound](../../tools/rocq/native_stage0_work.v#bound) covers denied
+prefixes as well as full evaluations. [Q25di](../../PLAN.md#q25di) retains machine resource
+and time bounds.
+
+<a id="q25qe-carry-annotated-stage-0-exports-through-optimized-stack-allocation-and-publication"></a>
+
+## Q25qe · Carry annotated Stage 0 exports through optimized stack allocation and publication
+
+The [export proof](../../tools/rocq/native_stage0_delivery.v#exports)
+checks the 25 functions across both clients. The [publication proof](../../tools/rocq/native_stage0_delivery.v#publication)
+keeps the caller's slots, loans and protected bytes. The
+[report](../../tools/toolchain/native_stage0_pipeline.py#proof) checks
+resource bounds before and after transformation. [Q25df](../../PLAN.md#q25df) retains actual
+source and target representations.
+
+<a id="q25qf-identify-the-first-denied-access-across-both-stage-0-pipelines"></a>
+
+## Q25qf · Identify the first denied access across both Stage 0 pipelines
+
+The [diagnosis](../../tools/rocq/native_stage0_fault.v#refusal)
+distinguishes entry refusal from the first denied read or write after a
+legal prefix. It withholds the denied read value. A failed invocation
+[cannot publish](../../tools/rocq/native_stage0_fault.v#no_publication).
+[Q25di](../../PLAN.md#q25di) retains transport to target observations and resource handling.
+
+<a id="q25qg-check-every-stage-0-spill-placement-and-exclude-accesses-to-padding"></a>
+
+## Q25qg · Check every Stage 0 spill placement and exclude accesses to padding
+
+The [host projection](../../tools/toolchain/native_stage0_pipeline.py#_placements)
+computes offsets from the exported functions. Rocq reconstructs the
+manifest and [excludes padding](../../tools/rocq/native_stage0_placement.v#no_padding)
+and [reserved halves](../../tools/rocq/native_stage0_placement.v#reserved)
+from translated spill accesses. [Q25dh](../../PLAN.md#q25dh) retains the emitted instructions
+and linked image.
