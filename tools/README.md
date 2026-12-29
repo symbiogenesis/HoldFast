@@ -112,6 +112,7 @@ dispatches guest commands to WSL, so pass paths the guest can read.
 | `python tools/run.py holdfast-parser check-core-soundness [--spec FILE \| --packet-validator]` | guest | Check synchronous core judgments, inline proof isolation, kinded authority, and all-exit loan restoration. `--packet-validator` replays the packet exit models in Rocq. [Core obligations](../docs/language/core-design.md#proof-obligations-and-proposed-work-packages) |
 | `python tools/run.py holdfast-parser run-repair-trial [--spec FILE] [--replay-rocq]` | guest | Run the `PrepareAndInspect` positive oracle, intended negative neighbors, and 3-scenario repair trial ([composed fixture](../docs/language/core-design.md#composed-qualification-fixture)) |
 | `python tools/run.py holdfast-parser check-handlers [--spec FILE \| --progress FILE \| --choice FILE \| --choice-source SOURCE]` | guest | Check [handler laws](../docs/extensions/handlers-async.md#proof-and-admission-obligations), prove [checkpoint distances](../docs/extensions/handlers-async.md#checkpoint-progress) or replay [graded snapshot choices](../docs/extensions/graded-foundation.md#snapshot-choice-replay) from a JSON tree or a closed source module |
+| `python tools/run.py holdfast-parser check-handlers --request-source tools/tests/fixtures/handler-request.hf` | guest | Check the [bounded request](../docs/extensions/handlers-async.md#bounded-request-replay), prove its reaction table and replay saved states and paired requests in C11 |
 | `python tools/run.py holdfast-parser check-cells [--spec FILE]` | guest | Check `LocalCell`, `BorrowCell`, `Snapshot`, `Share`, and `CountCell` interference laws ([mutation contract](../docs/extensions/interior-mutability.md#qualification-cases-and-rejection-neighbors)) |
 | `python tools/run.py holdfast-parser check-cells --source tools/tests/fixtures/borrow_cell.hf --max-readers 2` | guest | Replay [scoped byte-cell callbacks](../docs/extensions/interior-mutability.md#scoped-byte-cell-replay) and their outcomes in Rocq |
 | `python tools/run.py holdfast-parser check-pool [--spec FILE] [--replay-rocq]` | guest | Check explicit bounded-pool allocation, quiescence and checkpoint reclamation. Built-in Rocq replay includes [typed links](../docs/language/first-release.md#typed-links-in-a-bounded-pool). |
@@ -1044,6 +1045,16 @@ to the caller's initial memory.
 On the truncated call the packet bound excludes its permission field.
 The guard returns directly to the caller for any starting scratch values.
 
+The [startup proof](rocq/packet_startup.v#before_metadata) stops at the
+first validator PC. It derives the descriptor fields and span bytes from
+the linked caller stores, even after permitted callbacks. The
+[truncated path](rocq/packet_startup.v#refusal) returns status 1 without
+entering the validator. The [combined replay](rocq/packet_roundtrip.v#through_validator)
+continues the nine ordinary entries through the validator and relates
+the result fields, packet bytes, destination and returned rights to the
+source. These claims use the development images and the switcher and
+authority assumptions below.
+
 Each case's [`guard_data_authority`](toolchain/packet_machine.py#data_authority)
 lists every live tagged data register and tagged data spill on arrival
 at the guard. Rocq checks the [six register encodings](rocq/packet_caller_projection.v#retained_alias)
@@ -1768,7 +1779,13 @@ scalar rewrites the [trace proof](rocq/native_stage0_opt_trace.v#validate)
 preserves ordered accesses, results and frame budgets at each evaluation
 depth. The [control-flow proof](rocq/native_stage0_control.v#validate)
 checks guarded results and access order when rewrites change the required
-depth. The synthetic differential cases still trust the Python projection.
+depth. The [composed passes](rocq/native_stage0_pipeline.v#verified)
+also check short constant loops, scalar specialization and selected
+helper inlining. The [invocation proof](rocq/native_stage0_pipeline.v#invoke)
+requires sufficient evaluation depth for both programs. The
+[publication proof](rocq/native_stage0_pipeline.v#publication) carries
+active loan protections through the transformed calls.
+The synthetic differential cases still trust the Python projection.
 With `--no-rocq` the report supplies no proof verdict.
 The [native compiler contract](../docs/extensions/unified-source-contract.md#native-verified-compiler-and-self-hosting)
 governs execution and qualification.
