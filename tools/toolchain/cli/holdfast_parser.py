@@ -1802,6 +1802,12 @@ def _run_check_packet_source_core(root: Path, args: argparse.Namespace) -> dict[
     )
 
 
+def _run_check_streaming_scan(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import streaming_schedule
+
+    return streaming_schedule.qualify(root, measure=args.measure)
+
+
 def _run_check_find_byte(root: Path, _args: argparse.Namespace) -> dict[str, object]:
     from toolchain import find_byte
 
@@ -2610,6 +2616,9 @@ def _argument_parser() -> argparse.ArgumentParser:
     _add_rocq_opt_out(packet_source)
     search = commands.add_parser("check-find-byte", help="check bounded scalar and SIMD search on AArch64 Linux")
     search.set_defaults(report_handler=_run_check_find_byte)
+    scan = commands.add_parser("check-streaming-scan", help="check generated checksum schedules and C11 worker joins")
+    scan.add_argument("--measure", action="store_true", help="also sample forced and automatic host routes")
+    scan.set_defaults(report_handler=_run_check_streaming_scan)
     rust = commands.add_parser("check-packet-rust", help="check the safe Rust packet binding on AArch64 Linux")
     rust.add_argument("--receipt", type=Path, help="bind the trial to this local compiler-backed first-slice receipt")
     rust.set_defaults(report_handler=_run_check_packet_rust)
