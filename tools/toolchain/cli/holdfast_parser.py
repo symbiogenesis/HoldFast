@@ -1952,6 +1952,12 @@ def _run_check_extension_clients(root: Path, args: argparse.Namespace) -> dict[s
     )
 
 
+def _run_build_reference(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import offline_reference
+
+    return offline_reference.build(root, args.output, replay_rocq=args.replay_rocq)
+
+
 def _run_qualify_release_closure(root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import release_closure
 
@@ -2722,6 +2728,10 @@ def _argument_parser() -> argparse.ArgumentParser:
     extension_clients.set_defaults(report_handler=_run_check_extension_clients)
     extension_clients.add_argument("--ccomp", type=Path, help="optional FreeHold ccomp executable")
     _add_rocq_opt_out(extension_clients)
+    reference = commands.add_parser("build-reference", help="build the offline library reference and search index")
+    reference.set_defaults(report_handler=_run_build_reference)
+    reference.add_argument("output", metavar="OUTPUT", type=Path, help="new directory for the reference and examples")
+    reference.add_argument("--replay-rocq", action="store_true", help="also check the proof units with Rocq and rocqchk")
     release_closure = commands.add_parser(
         "qualify-release-closure",
         help="qualify Q25bc deterministic offline release closure build, verification, and negative controls",

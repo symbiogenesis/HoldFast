@@ -81,17 +81,20 @@ failures as replayable regressions in the owning tests.
 
 ## Offline library reference
 
-Build the [offline bundle](../../tools/README.md#offline-release-closure)
-with the pinned native tools. On Windows, run the command from the checkout.
-On Linux use `python3`.
+Build a searchable copy from the checkout with the
+[native tools](../../tools/README.md#native-tooling). Choose a new output
+directory. On Linux use `python3`.
 
 ```console
-python tools/run.py holdfast-parser qualify-release-closure --output out/library
+python tools/run.py holdfast-parser build-reference out/library
 ```
 
-Open `out/library/artifacts/reference/index.html` in a browser. You can move
-the entire bundle to another directory. Search and navigation work without
-a server, network connection or compiler.
+Open `out/library/reference/index.html` in a browser. You can move the entire
+output directory. Search and navigation work without a server, network
+connection or compiler. The default build checks the examples and marks
+the page as diagnostic. Add `--replay-rocq` to check the proof units with
+Rocq and `rocqchk`. The [release bundle](../../tools/README.md#offline-release-closure)
+includes the installer and publishes the reference under `artifacts/reference`.
 
 - Choose **Look up a key** to find `Sequences.Search.BinarySearch`.
   Follow `LowerBound` for the sorted input requirement and
@@ -168,8 +171,8 @@ It does not infer that one contract implies another or check the caller.
 The query limit is 2,048 UTF-16 code units.
 
 For a JSON result in PowerShell or a Linux shell, run this command with
-Node.js in the bundle's `artifacts/reference` directory or the installed
-`reference` directory.
+Node.js in the directory containing `index.html`, such as
+`out/library/reference`.
 
 ```console
 node search.mjs 'module:Sequences.Search sig:"(in Span<byte>, byte) -> usize" requires:forall'

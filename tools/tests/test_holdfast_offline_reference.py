@@ -5,14 +5,18 @@ import json
 import re
 import shutil
 import subprocess
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import cast
+from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure, raises
 from toolchain import offline_reference as reference
 from toolchain import package_cases, packages
 from toolchain.ast import HoldFastError
+from toolchain.cli import holdfast_parser
 from toolchain.hashing import file_sha256
 
 ROOT = TOOLS.parent
@@ -79,6 +83,34 @@ def _search(bundle: Path, page: str, ids: list[str]) -> None:
         path.write_bytes(original)
 
 
+def _build() -> None:
+    with TemporaryDirectory() as directory:
+        parent = Path(directory)
+        output = parent / "guide"
+        with redirect_stdout(report := StringIO()):
+            ensure(holdfast_parser.main(["build-reference", str(output)]) == 0, "reference build failed")
+        result = json.loads(report.getvalue())
+        ensure(result["kernel_replayed"] is False and result["endpoint"] == "diagnostic-only"
+               and Path(result["page"]) == output / reference.PAGE
+               and Path(result["search"]) == output / reference.SEARCH, "incorrect publication report")
+        for path in (*reference.FILES, "examples/lookup.md", "examples/lookup.c", "examples/lookup.cases.toml"):
+            ensure((output / path).is_file(), f"missing reference file: {path}")
+        ensure(not (output / reference.WORKSPACE / "bindings").exists(), "copied unrelated package")
+        page = (output / reference.PAGE).read_text(encoding="utf-8")
+        _search(output, page, re.findall(r'<article id="([^"]+)">', page))
+        with raises(ValueError):
+            reference.build(ROOT, output, replay_rocq=False)
+        alias = parent / "alias"
+        alias.symlink_to(output, target_is_directory=True)
+        with raises(ValueError):
+            reference.build(ROOT, alias / "new", replay_rocq=False)
+        with patch.object(reference, "publish", side_effect=ValueError("replay failed")) as publish:
+            with raises(ValueError):
+                reference.build(ROOT, parent / "failed", replay_rocq=True)
+            ensure(publish.call_args.kwargs["replay_rocq"] is True, "kernel replay was not requested")
+        ensure(set(parent.iterdir()) == {output, alias}, "failed build left a partial reference")
+
+
 def _reference() -> None:
     with TemporaryDirectory() as directory:
         bundle = Path(directory)
@@ -117,7 +149,7 @@ def _reference() -> None:
         names = {f"{module}.{name}" for module, item in api["modules"].items() for name in item["declarations"]}
         ensure(names == set(ids) and api["lock_sha256"] == file_sha256(lock),
                "offline signatures and reference entries disagree")
-        _search(bundle, page, ids)
+        ensure(page.count("</script>") == 1, "documentation escaped the data embedded in the reader")
         example = json.loads((bundle / reference.UPGRADE / "api-diff.json").read_bytes())
         ensure(example["endpoint"] == "diagnostic-only" and not example["kernel_replayed"]
                and "Kernel replay was skipped" in (bundle / reference.UPGRADE / "UPGRADE.md").read_text(encoding="utf-8"),
@@ -184,6 +216,7 @@ def _starter() -> None:
 
 def cases() -> list[Case]:
     return [
+        Case("standalone reference CLI, structured search and safe publication", _build, lane="toolchain"),
         Case("offline locked library reference and stale catalog controls", _reference, lane="toolchain"),
         Case("lookup exercise in a clean directory and a breaking provider change", _starter, lane="toolchain"),
     ]

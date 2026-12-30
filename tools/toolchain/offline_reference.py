@@ -8,11 +8,13 @@ from dataclasses import dataclass
 from html import escape
 from pathlib import Path
 from string import Template
+from tempfile import TemporaryDirectory
 from typing import cast
 
 from toolchain import (
     assurance_presets,
     contract_diff,
+    corpus,
     package_evidence,
     packages,
     parser,
@@ -26,6 +28,7 @@ from toolchain.elaborate import elaborate_package
 from toolchain.elaborate_types import CheckedElaboration
 from toolchain.hashing import sha256_bytes
 from toolchain.jsonutil import canonical_bytes
+from toolchain.source_file import ensure_unchanged, read_source
 
 WORKSPACE = "examples/math-packages"
 LOCK = "reference/guide.lock.json"
@@ -285,3 +288,41 @@ def publish(
     for path, data in render(root, artifacts, replay_rocq=replay_rocq, release_locks=release_locks).items():
         with atomic_path(artifacts / path) as pending:
             pending.write_bytes(data)
+
+
+def build(root: Path, destination: Path, *, replay_rocq: bool) -> dict[str, object]:
+    """Publish just the checked reference, its example closures and the lookup lesson."""
+    target = destination.absolute()
+
+    def check_target() -> None:
+        if target.exists() or target.is_symlink() or target.resolve() != target:
+            raise ValueError("reference output requires a new directory and an unaliased path")
+
+    check_target()
+    inputs = {root / "examples" / name for name in ("lookup.md", "lookup.c", "lookup.cases.toml")}
+    for package, revision in (("guide", "v1"), ("roster", "v1"), ("finite-maps", "v2")):
+        inputs.update(packages.resolve(root / WORKSPACE, package, revision, {}).files)
+    tracked = corpus.read_index(root).indexed
+    sources = {}
+    for path in sorted(inputs):
+        name = path.relative_to(root).as_posix()
+        if name not in tracked or path.resolve() != path:
+            raise ValueError(f"reference needs an unaliased, tracked example: {name}")
+        sources[name] = read_source(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=target.parent) as directory:
+        staging = Path(directory) / "library"
+        for name, source in sources.items():
+            copied = staging / name
+            copied.parent.mkdir(parents=True, exist_ok=True)
+            copied.write_bytes(source.data)
+        publish(root, staging, replay_rocq=replay_rocq)
+        for source in sources.values():
+            ensure_unchanged(source)
+        check_target()
+        staging.rename(target)
+    return {
+        "status": "published", "kernel_replayed": replay_rocq,
+        "endpoint": "source-verified" if replay_rocq else "diagnostic-only",
+        "page": str(destination / PAGE), "search": str(destination / SEARCH),
+    }
