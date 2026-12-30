@@ -20,7 +20,7 @@ public bool Prepare(ref Span<byte> keys, ref Span<byte> values)
     return PairedSort.Sort(ref keys, ref values);
 }
 
-/// Return the first key at or above the query, or the length.
+/// Return the first index where the key meets or exceeds the query, or the length if none do.
 /// One lower bound with logarithmic comparisons and constant scratch.
 public usize Locate(in Span<byte> keys, byte query)
     ~> reads(keys)

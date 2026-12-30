@@ -252,7 +252,7 @@ public Nat Joined(Nat n, Nat m, Nat k) {
     ensure(checked.rediscovered_count == 1 and checked.replayed_count == 0, f"unexpected counts: {checked}")
     cert = checked.certificates[0]
 
-    # Prove replay_saved_certificate never invokes elaboration/proof search.
+    # Fail if replaying the saved certificate calls the elaborator.
     with patch.object(elaborate, "elaborate", side_effect=AssertionError("proof search ran during replay")):
         ok, msg = session.replay_saved_certificate(cert, source)
     ensure(ok, f"search-off replay failed: {msg}")

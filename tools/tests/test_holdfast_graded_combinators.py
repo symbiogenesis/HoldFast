@@ -242,7 +242,7 @@ def _test_rocq_combinator_replay_and_tamper() -> None:
     ]
     ensure(len(derivations) == 12, "missing expected combinator derivations")
 
-    # Tampered Rocq proof (e.g. changing GMul to GAdd in flatten_box) MUST fail Rocq kernel replay!
+    # Flattening nested boxes multiplies their grades. Addition gives the wrong proof.
     flat = derivations[4]
     tampered_gallina = flat.gallina.replace("(GMul (GVar 0) (GVar 1))", "(GAdd (GVar 0) (GVar 1))", 1)
     ensure(tampered_gallina != flat.gallina, "tamper did not alter flatten_box Gallina")
@@ -259,7 +259,7 @@ def _test_rocq_combinator_replay_and_tamper() -> None:
     with raises(ValueError):
         gc.verify_combinator(tampered)
 
-    # Tampering cross_mode payload to reference an uncertified base id (CBase 99) MUST fail Rocq replay!
+    # The certificate covers base 0 only. Replay must reject base 99.
     cross = derivations[10]
     tampered_cross_gallina = cross.gallina.replace("(CBase 0)", "(CBase 99)", 1)
     ensure(tampered_cross_gallina != cross.gallina, "tamper did not alter cross_mode Gallina")

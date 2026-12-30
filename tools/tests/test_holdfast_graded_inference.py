@@ -28,7 +28,7 @@ def _test_exact_and_linear_propagation() -> None:
     ensure(res.certificate is not None and gi.parse_rocq_assumptions_count(res.certificate.gallina) == 0,
            "exact certificate must declare zero axioms")
 
-    # NatExact must NEVER weaken `le` into `<=`!
+    # NatExact requires equality even for a constraint tagged `le`.
     le_mismatch = gi.solve_constraints(
         [gi.GradeConstraint(gi.GradeLit(1), "le", gi.GradeLit(2), (3, 0), "attempt weakening")],
         gi.InferenceDomain.NAT_EXACT,
@@ -122,7 +122,7 @@ def _test_bounded_presence_and_affine() -> None:
 
 
 def _test_symbolic_polynomials_and_joins() -> None:
-    # Semiring distributivity (q + r) * s == q * s + r * s in NatExact without guessing q, r, s
+    # Check distributivity without assigning concrete grades to q, r or s.
     poly_eq = gi.solve_constraints(
         [
             gi.GradeConstraint(
@@ -341,7 +341,7 @@ def _test_residuals_and_negative_controls() -> None:
         metas=(x,),
         max_steps=1,
     )
-    # Step 1 resolves x=1, then loop checks active (empty) unless multi-step chain:
+    # The chain needs more than one step to propagate the value of a.
     chain_a = gi.GradeMeta("a", gi.InferenceDomain.NAT_EXACT)
     chain_b = gi.GradeMeta("b", gi.InferenceDomain.NAT_EXACT)
     chain_c = gi.GradeMeta("c", gi.InferenceDomain.NAT_EXACT)

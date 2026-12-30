@@ -63,7 +63,6 @@ def _provenance_tags_and_digest_binding() -> None:
         md = vs.format_markdown(stmt)
         ensure("[sidecar-bound]" in md and "[sidecar-unbound][UNBOUND]" in md, f"bad markdown provenance: {md}")
 
-        # Digest mismatch on bound sidecar MUST fail closed
         spec_path.write_bytes(b'{"module":"Demo","tampered":true}')
         with raises(ValueError, msg="bound sidecar digest mismatch did not fail closed"):
             vs.render_statement(receipt_path, spec_closure_path=spec_path)

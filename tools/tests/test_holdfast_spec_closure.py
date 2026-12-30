@@ -39,7 +39,7 @@ public lemma ClampLemma(Nat x)
         assert x <= 10;
     }
 """
-    # 1. Pure implementation body + proof body + trivia edits MUST preserve zero diff.
+    # The public specification ignores changes to implementation bodies, proofs and comments.
     pure_impl_edit = b"""// harmless comment
 module SpecClosureDemo;
 import Base as B;
@@ -62,9 +62,9 @@ public lemma ClampLemma(Nat x)
         assert x <= PrivateLimit;
     }
 """
-    # 2. Tampering with a private helper referenced transitively by a public contract MUST drift!
+    # PrivateLimit belongs to the specification because the public contract uses HelperBound.
     helper_tampered = baseline.replace(b"const Nat PrivateLimit = 10;", b"const Nat PrivateLimit = 99;")
-    # 3. Weakening a public contract MUST drift!
+    # A weaker postcondition must also change the specification.
     contract_weakened = baseline.replace(b"ensures result <= PrivateLimit", b"ensures result >= 0")
 
     with holdfast_parser.cached_build(ROOT) as compiled, tempfile.TemporaryDirectory() as tmp:

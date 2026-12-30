@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 module Sequences.Search;
 
-/// Return the first index at or above key, or the length when all keys are smaller.
+/// Return the first index whose byte is at least key, or the length if all bytes are smaller.
 /// At most ceil(log2(n + 1)) comparisons on n keys, with constant scratch.
 public usize LowerBound(in Span<byte> keys, byte key)
     ~> reads(keys)
@@ -32,7 +32,7 @@ public usize LowerBound(in Span<byte> keys, byte key)
     return lo;
 }
 
-/// Return the first equal index in sorted keys, or the length on a miss.
+/// Return the first index whose byte equals key, or the length if there is no match.
 /// One lower bound and at most one equality check, with constant scratch.
 public usize BinarySearch(in Span<byte> keys, byte key)
     ~> reads(keys)
@@ -49,7 +49,7 @@ else keys.Length)))
     return keys.Length;
 }
 
-/// Scan in order for the first match, returning the length on exhaustion.
+/// Scan keys in any order. Return the first matching index or the length if none match.
 /// At most one comparison per byte and constant scratch.
 public usize Find(in Span<byte> keys, byte key)
     ~> reads(keys)
