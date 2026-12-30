@@ -12,7 +12,7 @@ from tests.harness import Case, ensure, raises
 from tests.lsp_wire import run_server
 from toolchain import HoldFastError, inspect_source
 from toolchain.lsp import Server
-from toolchain.lsp_discovery import project_discovery
+from toolchain.lsp_discovery import index_calls, project_discovery
 from toolchain.lsp_services import InspectionError, validate_inspection
 from toolchain.protocol_json import MAX_BODY_BYTES, encode_message, read_frame
 from toolchain.source import SourceSnapshot
@@ -147,6 +147,43 @@ def _zero_static_and_trailing_parameters() -> None:
         f"required-static or trailing-comma signature differs: {scale!r}")
 
 
+def _indexed_cursor_boundaries() -> None:
+    # Each character names the expected signature immediately before that character.
+    outer, inner = _signature("Apply", 0), _signature("Add", 0)
+    outer_next, inner_next = _signature("Apply", 1), _signature("Add", 1)
+    regions = (("    return Apply(", None), ("(Add(", outer), ("x,", inner), (" 1)", inner_next),
+               ("),", outer), (" Add(", outer_next), ("x,", inner), (" Apply(", inner_next),
+               ("x,", outer), (" 2)", outer_next), (")", inner_next), (")", outer_next), (";", None))
+    line = "".join(text for text, _ in regions)
+    server = _server(_SOURCE.replace(_SOURCE.splitlines()[8], line))
+    expected = [signature for text, signature in regions for _ in text]
+    for column, signature in reversed(list(enumerate(expected))):
+        ensure(_result(server, "textDocument/signatureHelp", 8, column) == signature,
+               f"indexed signature differs at {line[:column]}|{line[column:]}")
+
+
+def _lazy_index_per_inspection() -> None:
+    server = _server()
+    method = "textDocument/signatureHelp"
+    with patch("toolchain.lsp_discovery.index_calls", wraps=index_calls) as build:
+        _result(server, "textDocument/completion", 8, 12)
+        ensure(build.call_count == 0, "completion eagerly indexed calls")
+        ensure(_result(server, method, 8, 30) == _signature("Add", 1), "initial signature differs")
+        with patch("toolchain.concrete.parts", side_effect=AssertionError("repeated tokenization")):
+            ensure(_result(server, method, 8, 11) is None and _result(server, method, 8, 42) == _signature("Apply", 1),
+                   "moving the cursor lost the current call context")
+        ensure(build.call_count == 1, "unchanged inspection rebuilt the call index")
+        server.handle(_message("textDocument/didSave", {"textDocument": {"uri": _URI}}, None))
+        _result(server, method, 8, 30)
+        ensure(build.call_count == 2, "save retained the previous call index")
+        server.inspector = inspect_source
+        _result(server, method, 8, 30)
+        ensure(build.call_count == 3, "replacement producer reused the previous call index")
+        server.invalidate_inspections()
+        _result(server, method, 8, 30)
+        ensure(build.call_count == 4, "new generation reused the previous call index")
+
+
 def _lifecycle_edits_and_invalidated_facts() -> None:
     server = Server(checker=lambda _: None, inspector=_inspect)
     for method in ("textDocument/completion", "textDocument/signatureHelp"):
@@ -205,6 +242,11 @@ def _malformed_coordinates_failures_and_stale_producer() -> None:
     facts = validate_inspection(snapshot, inspect_source(snapshot.source))
     with raises(InspectionError, msg="stale callable facts were accepted"):
         project_discovery(SourceSnapshot(_URI, 2, _SOURCE, 2), facts, "textDocument/signatureHelp", (8, 30))
+    if facts is None:
+        raise AssertionError("missing checked facts for index binding")
+    current = validate_inspection(snapshot, inspect_source(snapshot.source))
+    with raises(InspectionError, msg="call index accepted a different inspection of the same source"):
+        project_discovery(snapshot, current, "textDocument/signatureHelp", (8, 30), calls=index_calls(snapshot, facts))
 
 
 def _candidate_visibility_static_and_parameter_names() -> None:
@@ -287,6 +329,8 @@ def cases() -> list[Case]:
     return [Case("callable-completion-candidates-prefixes-and-explicit-edits", _completion_candidates_and_explicit_edits),
             Case("nested-signatures-named-arguments-and-comment-delimiters", _nested_arguments_labels_and_trivia),
             Case("zero-static-and-trailing-parameter-signatures", _zero_static_and_trailing_parameters),
+            Case("signature-index-all-cursors-in-nested-and-sibling-calls", _indexed_cursor_boundaries),
+            Case("signature-index-lazy-inspection-lifetime", _lazy_index_per_inspection),
             Case("callable-lifecycle-edits-and-invalidation", _lifecycle_edits_and_invalidated_facts),
             Case("callable-malformed-coordinates-producer-and-stale-facts", _malformed_coordinates_failures_and_stale_producer),
             Case("callable-candidate-visibility-static-modes-and-parameter-names", _candidate_visibility_static_and_parameter_names),
