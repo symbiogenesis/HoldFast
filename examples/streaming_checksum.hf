@@ -3,7 +3,7 @@ module StreamingChecksum;
 
 public definition Seq<byte> AcceptedBytes(Seq<byte> accepted, in Span<byte> chunk)
     requires chunk.CanRead
-    => accepted.Append(chunk.Model);
+=> accepted.Append(chunk.Model);
 
 public byte Update(byte state, in Span<byte> chunk)
     ~> reads(chunk)
@@ -14,11 +14,46 @@ public byte Update(byte state, in Span<byte> chunk)
         assert AcceptedBytes(Seq.Empty<byte>(), in chunk) == chunk.Model;
     }
     var byte digest = state;
-    foreach (let i in 0..chunk.Length)
+    foreach (let i in 0 .. chunk.Length)
         invariant i <= chunk.Length
         invariant chunk.CanRead && chunk.Length == old(chunk.Length)
     {
         digest = digest.WrappingMul(31u8).WrappingAdd(chunk[i]);
     }
     return digest;
+}
+
+/// Compute a chunk's effect on any starting byte, returning the offset.
+public byte Summarize(in Span<byte> chunk, ref byte weight)
+    ~> reads(chunk), writes(weight)
+    requires chunk.CanRead
+{
+    var byte scale = 1u8;
+    var byte offset = 0u8;
+    foreach (let i in 0 .. chunk.Length)
+        invariant i <= chunk.Length
+        invariant chunk.CanRead && chunk.Length == old(chunk.Length)
+    {
+        scale = scale.WrappingMul(31u8);
+        offset = offset.WrappingMul(31u8).WrappingAdd(chunk[i]);
+    }
+    weight = scale;
+    return offset;
+}
+
+/// Advance through a summarized chunk, preserving byte wraparound.
+public byte Advance(byte state, byte weight, byte offset)
+    ensures result == state.WrappingMul(weight).WrappingAdd(offset)
+{
+    return state.WrappingMul(weight).WrappingAdd(offset);
+}
+
+/// Combine adjacent chunks in source order. Return the new offset.
+public byte Compose(byte leftWeight, byte leftOffset, byte rightWeight, byte rightOffset, ref byte weight)
+    ~> writes(weight), calls(Advance)
+    ensures weight == leftWeight.WrappingMul(rightWeight)
+    ensures result == leftOffset.WrappingMul(rightWeight).WrappingAdd(rightOffset)
+{
+    weight = leftWeight.WrappingMul(rightWeight);
+    return Advance(leftOffset, rightWeight, rightOffset);
 }

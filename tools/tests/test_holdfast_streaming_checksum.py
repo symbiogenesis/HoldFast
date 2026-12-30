@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Replay the partition law and exercise the emitted streaming checksum."""
+"""Check the streaming laws and replay the emitted helpers in an ordered prefix scan."""
 
 from __future__ import annotations
 
 from typing import cast
 
-from tests.harness import TOOLS, Case, ensure
+from tests.harness import TOOLS, Case, ensure, raises
 from toolchain import elaborate, parser, rocq_cache, solver_ledger, sync_lowering
 
 INDEPENDENT_CASES = True
@@ -23,6 +23,16 @@ def _check_partition_theorem() -> None:
             "StreamingChecksumModel.update_app",
             "StreamingChecksumModel.update_partition",
             "StreamingChecksumModel.update_preserves_history",
+            "StreamingChecksumModel.compose_identity",
+            "StreamingChecksumModel.compose_assoc",
+            "StreamingChecksumModel.advance_compose",
+            "StreamingChecksumModel.summarize_bytes",
+            "StreamingChecksumModel.chunk_correct",
+            "StreamingChecksumModel.sweep_bytes",
+            "StreamingChecksumModel.reduction_correct",
+            "StreamingChecksumModel.scan_correct",
+            "StreamingChecksumModel.scan_prefix",
+            "StreamingChecksumModel.balanced_correct",
         ),
         module_name="StreamingChecksumModel",
         prefix="holdfast-streaming-partition-",
@@ -45,7 +55,18 @@ def _check_erasure_and_native_partitions() -> None:
     axioms, _, _ = rocq_cache.verify_gallina_units(
         [("StreamingChecksum.v", checked.gallina.encode("utf-8"))],
         audit_imports=("StreamingChecksum",),
-        theorem_refs=("HoldFast_StreamingChecksum.holdfast_d0_AcceptedBytes", "HoldFast_StreamingChecksum.holdfast_d1_Update"),
+        theorem_refs=(
+            "HoldFast_StreamingChecksum.holdfast_d0_AcceptedBytes",
+            "HoldFast_StreamingChecksum.holdfast_d1_Update",
+            "HoldFast_StreamingChecksum.holdfast_d2_Summarize",
+            "HoldFast_StreamingChecksum.holdfast_d2_Summarize_post_weight",
+            "HoldFast_StreamingChecksum.holdfast_d4_Advance",
+            "HoldFast_StreamingChecksum.holdfast_d4_Advance_ensures_0",
+            "HoldFast_StreamingChecksum.holdfast_d6_Compose",
+            "HoldFast_StreamingChecksum.holdfast_d6_Compose_post_weight",
+            "HoldFast_StreamingChecksum.holdfast_d6_Compose_ensures_0",
+            "HoldFast_StreamingChecksum.holdfast_d6_Compose_ensures_1",
+        ),
         module_name="HoldFast_StreamingChecksum",
         prefix="holdfast-streaming-source-",
     )
@@ -60,17 +81,42 @@ def _check_erasure_and_native_partitions() -> None:
             "name": "Update",
             "parameters": [["state", "u8"], ["chunk", "Span"]],
             "result": "u8",
+        }, {
+            "name": "Summarize",
+            "parameters": [["chunk", "Span"], ["weight", "u8"]],
+            "result": "u8",
+        }, {
+            "name": "Advance",
+            "parameters": [["state", "u8"], ["weight", "u8"], ["offset", "u8"]],
+            "result": "u8",
+        }, {
+            "name": "Compose",
+            "parameters": [["leftWeight", "u8"], ["leftOffset", "u8"], ["rightWeight", "u8"],
+                           ["rightOffset", "u8"], ["weight", "u8"]],
+            "result": "u8",
         }],
         "streaming checksum grew a represented history or changed its public signature",
     )
     driver = (TOOLS / "tests" / "fixtures" / "streaming_checksum.c").read_text(encoding="utf-8")
     result = sync_lowering.verify_lowered_c(lowered, driver)
-    ensure(result["stdout"] == "65536 partitions\n", f"unexpected native partition report: {result}")
+    # Each seed sees 256 partitions with 1,024 nonempty chunks in total.
+    # Repeating each partition with empties adds 2,048 + 256 prefixes per seed.
+    ensure(result["stdout"] == "65536 partitions, 851968 prefixes\n", f"unexpected native partition report: {result}")
+    for before, after, code in (
+        ("Compose(a.weight, a.offset, b.weight, b.offset", "Compose(b.weight, b.offset, a.weight, a.offset", 2),
+        ("chunk = parts[lo];", "chunk = parts[lo]; if (chunk.length) --chunk.length;", 2),
+        ("Advance(seed, a.weight, a.offset)", "Advance(seed, a.weight, 0)", 4),
+    ):
+        ensure(driver.count(before) == 1, f"lost scan mutation site: {before}")
+        with raises(RuntimeError) as failure:
+            sync_lowering.verify_lowered_c(lowered, driver.replace(before, after))
+        ensure(f"C11 execution exited {code} at -O0:" in str(failure.exception), str(failure.exception))
 
 
 def cases() -> list[Case]:
     return [
-        Case("Rocq checksum partition and accepted history laws", _check_partition_theorem, lane="toolchain"),
-        Case("streaming checksum history erasure and native partition observations", _check_erasure_and_native_partitions,
+        Case("Rocq checksum partition, history, ordered reduction and prefix scan",
+             _check_partition_theorem, lane="toolchain"),
+        Case("streaming checksum history erasure and native prefix observations", _check_erasure_and_native_partitions,
              lane="toolchain"),
     ]
