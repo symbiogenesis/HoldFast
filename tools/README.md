@@ -253,6 +253,9 @@ budget reports `incomplete` (exit 2) with its reason. The checker accepts up
 to 256 packed state bits. Source and evaluation errors exit 1 with located
 diagnostics.
 
+Add `--profile-frontier` to a search to measure [layer widths and search cost](../docs/tooling/model-checking.md#profiling-reachability).
+This also works with `--leads-to`. The timings exclude the progress analysis.
+
 Use `--trace FILE` to check a [recording](../docs/tooling/model-checking.md#checking-every-event).
 Replay returns `prefix-checked` (exit 0), `mismatch` for a disabled action or
 incorrect snapshot, `counterexample` for a failed property (both exit 1), or

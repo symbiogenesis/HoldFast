@@ -12,7 +12,7 @@ import selectors
 import subprocess
 import tempfile
 import time
-from collections import deque
+from array import array
 from dataclasses import dataclass
 from io import BytesIO
 from itertools import combinations
@@ -36,6 +36,7 @@ type _Observer = Callable[[tuple[str, ...], int], bytes]
 DEFAULT_MAX_STATES = 100_000
 MAX_STATES = 1_000_000
 MAX_STATE_BITS = 256
+MAX_DIRECT_STATES = 65_536
 MAX_WORK = 20_000_000
 MAX_TRACE_BYTES = 4 * 1024 * 1024
 MAX_PROGRESS_EDGES = 100_000
@@ -354,8 +355,16 @@ class _Compiler:
 
 
 type _Edge = tuple[int, _Action]
-type _History = dict[int, _Edge | None]
 type _Graph = dict[int, tuple[tuple[str, int], ...]]
+
+
+class _History:
+    """Discovery order doubles as the queue. Parent and action IDs are local to this search."""
+
+    def __init__(self, initial: int, bits: int) -> None:
+        self.states: array[int] | list[int] = array("I", [initial]) if bits <= 32 else [initial]
+        self.parents: array[int] = array("I", [0])
+        self.actions: array[int] = array("I", [0])
 
 
 @dataclass(frozen=True)
@@ -394,7 +403,7 @@ class Progress:
 
 def _path(
     model: _Model,
-    state: int,
+    index: int,
     history: _History,
     final_edge: _Edge | None,
 ) -> list[_Edge] | None:
@@ -408,25 +417,25 @@ def _path(
         size += step_size + len(final_edge[1].name)
     if size > MAX_TRACE_BYTES:
         return None
-    while (parent := history[state]) is not None:
-        previous, action = parent
+    while index:
+        action = model.actions[history.actions[index]]
         size += step_size + len(action.name)
         if size > MAX_TRACE_BYTES:
             return None
-        steps.append((state, action))
-        state = previous
+        steps.append((history.states[index], action))
+        index = int(history.parents[index])
     steps.reverse()
     return steps
 
 
 def _counterexample(
     model: _Model,
-    state: int,
+    index: int,
     name: str,
     history: _History,
     final_edge: _Edge | None = None,
 ) -> dict[str, Json] | None:
-    steps = _path(model, state, history, final_edge)
+    steps = _path(model, index, history, final_edge)
     if steps is None:
         return None
     state = model.initial
@@ -450,10 +459,12 @@ def _counterexample(
 
 
 def check(source: bytes, tree: Json, machine: str, *, max_states: int = DEFAULT_MAX_STATES,
-          observer: _Observer | None = None, progress: Progress | None = None) -> dict[str, Json]:
+          observer: _Observer | None = None, progress: Progress | None = None,
+          profile_frontier: bool = False) -> dict[str, Json]:
     """Explore the machine before any optional observation or progress analysis."""
     if type(max_states) is not int or not 1 <= max_states <= MAX_STATES:
         raise ValueError(f"max_states must be between 1 and {MAX_STATES}")
+    started = time.perf_counter_ns() if profile_frontier else 0
     digest = hashlib.sha256(source).hexdigest()
     compiler = _Compiler(source)
     model = compiler.compile(compiler.declaration(tree, digest, machine))
@@ -461,11 +472,22 @@ def check(source: bytes, tree: Json, machine: str, *, max_states: int = DEFAULT_
         raise ValueError("select either observation or progress checking")
     predicates = progress.bind(model) if progress is not None else None
     edges: _Graph = {}
-    history: _History = {model.initial: None}
-    queue = deque([model.initial])
-    enabled: set[str] = set()
+    bits = sum(field.mask.bit_length() for field in model.fields.values())
+    history = _History(model.initial, bits)
+    states = history.states
+    # Direct addressing costs at most 64 KiB and four bytes per admitted state.
+    dense = bytearray(1 << bits) if (1 << bits) <= min(MAX_DIRECT_STATES, 4 * max_states) else None
+    seen: set[int] = set()
+    if dense is None:
+        seen.add(model.initial)
+    else:
+        dense[model.initial] = 1
+    enabled = bytearray(len(model.actions))
     transitions = 0
     work = 0
+    completed = expanded = 0
+    widest = 1
+    ready = time.perf_counter_ns() if profile_frontier else 0
 
     def report(status: str, *, reason: str | None = None, counterexample: Json = None) -> dict[str, Json]:
         result: dict[str, Json] = {
@@ -473,13 +495,19 @@ def check(source: bytes, tree: Json, machine: str, *, max_states: int = DEFAULT_
             "source_sha256": digest,
             "machine": machine,
             "status": status,
-            "states": len(history),
+            "states": len(states),
             "transitions": transitions,
             "max_states": max_states,
             "counterexample": counterexample,
         }
         if reason is not None:
             result["reason"] = reason
+        if profile_frontier:
+            result["frontier"] = {
+                "state_bits": bits, "membership": "direct" if dense is not None else "set",
+                "completed_layers": completed, "peak_width": widest, "expanded_states": expanded,
+                "work_requested": work, "setup_ns": ready - started, "search_ns": time.perf_counter_ns() - ready,
+            }
         return result
 
     invariant_work = sum(invariant.work for _, invariant in model.invariants)
@@ -491,7 +519,7 @@ def check(source: bytes, tree: Json, machine: str, *, max_states: int = DEFAULT_
             return report("incomplete", reason="work-limit")
         for name, invariant in model.invariants:
             if not invariant.evaluate(state):
-                witness = _counterexample(model, state, name, history)
+                witness = _counterexample(model, len(states) - 1, name, history)
                 if witness is None:
                     return report("incomplete", reason="trace-limit")
                 return report("counterexample", counterexample=witness)
@@ -499,7 +527,7 @@ def check(source: bytes, tree: Json, machine: str, *, max_states: int = DEFAULT_
 
     step_work = sum(clause.work for _, clause in model.always)
 
-    def inspect_step(state: int, edge: tuple[int, _Action] | None = None) -> dict[str, Json] | None:
+    def inspect_step(index: int, state: int, edge: _Edge | None = None) -> dict[str, Json] | None:
         nonlocal work
         work += step_work
         if work > MAX_WORK:
@@ -507,48 +535,60 @@ def check(source: bytes, tree: Json, machine: str, *, max_states: int = DEFAULT_
         name = model.broken_step(state, state if edge is None else edge[0])
         if name is None:
             return None
-        witness = _counterexample(model, state, name, history, edge)
+        witness = _counterexample(model, index, name, history, edge)
         return report("incomplete", reason="trace-limit") if witness is None else report(
             "counterexample", counterexample=witness)
 
-    if model.always and (result := inspect_step(model.initial)) is not None:
+    if model.always and (result := inspect_step(0, model.initial)) is not None:
         return result
     if (result := inspect(model.initial)) is not None:
         return result
-    action_work = [(action, action.guard.work + sum(value.work for _, value in action.writes))
-                   for action in model.actions]
+    action_work = [(i, action, action.guard.work + sum(value.work for _, value in action.writes))
+                   for i, action in enumerate(model.actions)]
     outgoing: list[tuple[str, int]] = []
-    while queue:
-        state = queue.popleft()
-        for action, cost in action_work:
+    end = 1
+    while expanded < len(states):
+        state = states[expanded]
+        for action_id, action, cost in action_work:
             work += cost
             if work > MAX_WORK:
                 return report("incomplete", reason="work-limit")
             successor = action.successor(state)
             if successor is None:
                 continue
-            enabled.add(action.name)
+            enabled[action_id] = 1
             transitions += 1
             if progress is not None:
                 if transitions > MAX_PROGRESS_EDGES:
                     return report("incomplete", reason="progress-edge-limit")
                 outgoing.append((action.name, successor))
-            if model.always and (result := inspect_step(state, (successor, action))) is not None:
+            if model.always and (result := inspect_step(expanded, state, (successor, action))) is not None:
                 return result
-            if successor in history:
+            duplicate = dense[successor] if dense is not None else successor in seen
+            if duplicate:
                 continue
-            if len(history) == max_states:
+            if len(states) == max_states:
                 return report("incomplete", reason="state-limit")
-            history[successor] = (state, action)
+            if dense is None:
+                seen.add(successor)
+            else:
+                dense[successor] = 1
+            states.append(successor)
+            history.parents.append(expanded)
+            history.actions.append(action_id)
             if (result := inspect(successor)) is not None:
                 return result
-            queue.append(successor)
         if progress is not None:
             edges[state] = tuple(outgoing)
             outgoing.clear()
+        expanded += 1
+        if expanded == end:
+            completed += 1
+            end = len(states)
+            widest = max(widest, end - expanded)
     unreachable: list[Json] = []
-    for action in model.actions:
-        if action.name not in enabled:
+    for action_id, action in enumerate(model.actions):
+        if not enabled[action_id]:
             site = compiler.site(action.name_node)
             unreachable.append({"name": action.name, "line": site.line, "column": site.column})
     if unreachable:
@@ -750,11 +790,11 @@ def _paths(model: _Model, history: _History) -> Iterator[list[_Edge] | None]:
     if not model.actions:
         yield []
     # Discovery order is breadth-first. Recompute outgoing edges instead of retaining a second graph.
-    for state in history:
+    for index, state in enumerate(history.states):
         for action in model.actions:
             successor = action.successor(state)
             if successor is not None:
-                yield _path(model, state, history, (successor, action))
+                yield _path(model, index, history, (successor, action))
 
 
 def _observe_edges(

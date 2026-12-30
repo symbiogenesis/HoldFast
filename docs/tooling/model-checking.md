@@ -6,6 +6,40 @@ shortest invariant counterexample from the initial state.
 [Machine semantics](../language/reference.md#finite-state-model-checking) ·
 [Command and verdicts](../../tools/README.md#finite-state-model-checking)
 
+## Profiling reachability
+
+```text
+python tools/run.py holdfast-parser model-check examples/arena_lifecycle.hf ArenaLifecycle --profile-frontier
+python tools/run.py holdfast-parser model-check examples/copy_history.hf CopyHistory --profile-frontier
+```
+
+The [checker](../../tools/toolchain/model_check.py#check) stores states in
+discovery order. Each breadth-first layer occupies a contiguous range of that
+array. Parallel arrays of parent and action indices reconstruct a shortest
+path. The indices are private to one search. Tests of `always` still precede
+membership checks on every edge, including duplicates. Membership uses a
+byte per possible state if the domain fits in 64 KiB and in four bytes per
+permitted state. Larger domains use a set of exact packed integers.
+
+The flag adds `parse_ns` for acquiring and running the surface parser, and
+a `frontier` object. Its `setup_ns` covers compilation and search setup.
+`search_ns` includes safety checks and any counterexample reconstruction.
+Both end before progress analysis or JSON output. The flag excludes trace
+and observer modes. Compare these process-local timings on repeated runs
+with the same inputs and cache conditions.
+
+| Field | Meaning |
+| --- | --- |
+| `state_bits`, `membership` | Packed width and the selected `direct` or `set` membership table |
+| `peak_width` | Largest fully discovered layer, starting with the initial state |
+| `completed_layers`, `expanded_states` | Whole layers and individual states whose outgoing actions finished |
+| `work_requested` | Evaluation budget charged, including the first request that exceeded the limit |
+
+An incomplete search can discover part of the next layer. Its states count
+toward the state limit immediately. Only finishing the current layer makes
+the next width eligible for the peak.
+[Search controls](../../tools/tests/test_holdfast_model_check.py#_frontiers)
+
 ## Checking every event
 
 The [copy history example](../../examples/copy_history.hf) tracks two requests.
