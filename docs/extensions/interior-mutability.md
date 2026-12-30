@@ -719,10 +719,10 @@ from satisfiable entry states, parse and reach the intended failing premise.
 | Progress and release | Normal/accepted-cancel traces reach declared terminal predicates within bounds and reusable regions quiesce (needs bounded activations, total local close/release, reserved terminal capacity, external bounds; race freedom ≠ progress). |
 | Leakage and policy | Related initial states preserve public observations over architectural leakage model and final artifact (needs security labels, allowed releases, address/branch/AMO observations, schedule/resource accounting, relational compiler preservation). |
 
-The example publishes lengths, schedules and count while keeping contents
-private. It grants no permission to reveal secret lengths, failures,
-occupancy, atomic operation order or completion time. Security grades
-alone cannot establish noninterference.
+The example exposes public lengths, schedules and the count while keeping
+packet contents private. It grants no permission to reveal secret lengths,
+failures, occupancy, atomic operation order or completion time. Security
+grades alone cannot establish noninterference.
 
 The [sharing and disposal survey](../assurance/verification-strategy.md#effect-handlers-sharing-and-protocol-logics)
 covers temporary guarding and resource leaks. See also the
@@ -753,11 +753,14 @@ use [17 theorems](../../tools/rocq/extension_clients.v) checked by Rocq and
 `rocqchk` without axioms or an import of `graded_cbv_span_carrier`.
 
 - **Counter client (`Q25bi`).** Rocq checks linearization and refuses a
-  second addition or reuse before the join. A freestanding C11 oracle
-  at `-O0` and `-O2` and FreeHold CompCert 3.17 check conservation of
-  `AddOnce`, both linearization orders, precommit cancellation, postcommit
-  `too_late` and stale-generation `not_live`.
-  C11 controls exercise double commit, unbudgeted increment, and pre-join reuse.
+  second addition or reuse before the join. The [counter test](../../tools/toolchain/extension_clients.py#_run_c_mut_client_oracle)
+  builds and runs the C11 oracle with the system compiler at `-O0` and
+  `-O2`. It checks conservation of `AddOnce`, both linearization orders,
+  precommit cancellation, postcommit `too_late` and stale-generation
+  `not_live`. The optional FreeHold CompCert check only compiles the
+  oracle with a separate driver.
+  C11 controls at `-O2` exercise double commit, unbudgeted increment and
+  pre-join reuse.
   Further controls change a live request's amount within the aggregate budget
   and attempt cancellation with a wrong amount, cell, request or generation,
   a spent token, or no token. The refusals preserve the cell and supplied token

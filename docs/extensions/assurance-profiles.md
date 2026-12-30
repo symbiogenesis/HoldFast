@@ -26,7 +26,7 @@ platform's assurance tiers and certification rules. [Assurance tiers](https://gi
 | Authoring experience | Which concepts does the developer manipulate? | Application, systems and optional proof interfaces within [one language](../assurance/verification-strategy.md#feature-decisions) |
 | Assurance policy | Which properties must this build establish? | The preset's explicit obligation set below |
 | Execution profile | Which operations and resource behavior are permitted? | A target profile and its [required guarantee theorems](../assurance/verification-strategy.md#required-guarantees-not-feature-flags); FreeHold's bounded profile is the first instance. A preset cannot introduce excluded GC, threads, exceptions or dynamic allocation. A hosted target is a separate deliverable. |
-| Evidence endpoint | Which representation does the claim concern? | [Source-verified, artifact-connected or production-qualified](../assurance/verification-strategy.md#expected-developer-experience), with explicit assumptions |
+| Evidence endpoint | Which representation does the claim concern? | [Source-verified, artifact-connected or production-qualified](../assurance/workflow-contract.md#review-and-evidence-endpoints), with explicit assumptions |
 
 Report each property, its scope, assumptions and evidence endpoint.
 Complete at the source level leaves machine-code claims open. A safety
@@ -358,6 +358,7 @@ replay = "pinned-toolchain"
 ```
 
 Complete requires a specification and evidence for each mandatory property.
+Reject trivial substitutes for missing specifications.
 Code written under Safe can enter a Complete release when the libraries
 and automation discharge the additional obligations.
 
