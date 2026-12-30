@@ -716,6 +716,7 @@ def _workspace_rename() -> None:
         }
         ensure(session.lookup(request) == expected, "worker did not check the complete rename")
         reference = lsp_workspace.Navigation.reference
+        ambiguous = False
 
         def rebind(nav: lsp_workspace.Navigation, module: str, name: object, binding: str | int) -> None:
             reference(nav, module, name, binding)
@@ -723,7 +724,8 @@ def _workspace_rename() -> None:
             if module == "Scale.App" and binding in nav.bindings and nav.bindings[binding].module == "Other.Core":
                 use = lsp_workspace.Site.at(module, cast("dict[str, object]", name))
                 local = next(site for site, decl in nav.declarations.items() if site.module == module and decl.name == "Count")
-                nav.references.remove((use, nav.bindings[binding]))
+                if not ambiguous:
+                    nav.references.remove((use, nav.bindings[binding]))
                 nav.references.add((use, local))
 
         with patch.object(lsp_workspace.Navigation, "reference", rebind), raises(
@@ -731,6 +733,12 @@ def _workspace_rename() -> None:
         ) as refusal:
             session.lookup(request)
         ensure("captured or rebound" in str(refusal.exception), "wrong refusal for changed reference")
+        ambiguous = True
+        with patch.object(lsp_workspace.Navigation, "reference", rebind), raises(
+            InspectionError, msg="rename accepted one use bound to two targets"
+        ) as refusal:
+            session.lookup(request)
+        ensure("lost complete package coverage" in str(refusal.exception), "ambiguous use escaped coverage checks")
         other.write_bytes((_OTHER + "// stale").encode())
         stale = _session(workspace, lock, prefix, edits=True)
         ensure(cast("dict[str, object]", stale[2]["error"])["code"] == -32803,
@@ -757,7 +765,15 @@ def _navigation_reuse() -> None:
         overlay = {provider.as_uri(): hashlib.sha256(_PROVIDER.encode()).hexdigest()}
         expected = _expected(provider, _PROVIDER, 1)
         with patch.object(packages, "checked_modules", wraps=packages.checked_modules) as build:
-            ensure(session.lookup(definition) == expected, "missing initial definition")
+            with (patch.object(lsp_workspace, "covers_scalar_uses", wraps=lsp_workspace.covers_scalar_uses) as coverage,
+                  patch.object(lsp_workspace, "_scalar_discovery", wraps=lsp_workspace._scalar_discovery) as discovery,
+                  patch.object(lsp_workspace.lsp_symbol_search, "extract", wraps=lsp_workspace.lsp_symbol_search.extract) as search):
+                ensure(session.lookup(definition) == expected, "missing initial definition")
+                trees = {call.args[0]: call.args[1]["declarations"] for call in coverage.call_args_list}
+                ensure(len(trees) == discovery.call_count == search.call_count == 2
+                       and all(call.args[1] is trees[call.args[0]] for call in discovery.call_args_list)
+                       and all(call.args[3] is trees[call.args[1]][-1] for call in search.call_args_list),
+                       "coverage, scalar discovery and symbol search decoded separate trees")
             ensure(session.lookup({**definition, "method": "textDocument/references", "include_declaration": False})
                    == [_location(client, 0, source.index("Count"))], "wrong cached reference")
             for method in ("hover", "signatureHelp", "documentSymbol"):

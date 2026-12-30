@@ -2,7 +2,7 @@
 """Source-bound navigation decisions recorded by the locked mathematical elaborator."""
 
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Set
 from dataclasses import dataclass, field
 from typing import cast
 
@@ -57,11 +57,16 @@ class Navigation:
 def has_complete_reference_coverage(module: str, output: CheckedElaboration, nav: Navigation, *,
                                     qualified_imports: bool = False) -> bool:
     """Check authored value-use coverage for scalar expression-bodied definitions."""
-    ast = cast("Node", json.loads(output.syntax)["ast"])
     uses = [use for use, _ in nav.references if use.module == module]
     referenced = set(uses)
     if len(uses) != len(referenced):
         return False
+    return covers_scalar_uses(module, json.loads(output.syntax)["ast"], referenced, qualified_imports=qualified_imports)
+
+
+def covers_scalar_uses(module: str, ast: Mapping[str, object], referenced: Set[Site], *,
+                       qualified_imports: bool) -> bool:
+    """Check scalar syntax against uniquely resolved uses, keyed by module and span."""
     aliases = {
         cast("Node", declaration["alias"])["text"]
         for declaration in cast("list[Node]", ast.get("declarations", []))
