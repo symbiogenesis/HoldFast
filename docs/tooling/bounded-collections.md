@@ -220,5 +220,10 @@ On refusal the table, including its key bytes, stays unchanged.
 The [native comparison](../../tools/tests/test_holdfast_word_count_spans.py)
 checks each call against a dictionary, including the offsets, bytes copied
 and unused capacity. It overwrites the input after every operation.
+Its [caller](../../tools/tests/fixtures/word_count_spans.c) checks
+[UTF-8 in two parts](../language/first-release.md#ordered-utf-8-validation),
+including a split inside `é`. A malformed word fails before entry, leaving
+the table, both descriptors and arena bytes unchanged. The benchmark
+validates its contiguous inputs during setup, outside the timed update.
 Run it in Linux or WSL with
 `python3 tools/run.py test --only holdfast_word_count_spans --require-toolchain`.

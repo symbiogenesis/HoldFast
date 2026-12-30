@@ -13,6 +13,7 @@ from toolchain import (
     rocq_cache,
     solver_ledger,
     sync_lowering,
+    utf8_scan,
     word_benchmark,
 )
 from toolchain.ast import HoldFastError
@@ -95,7 +96,7 @@ def _check_native_updates() -> None:
     code = "static unsigned long copied;\n" + unit.c_source.replace(site, "++copied; " + site)
     rows = ", ".join("{" + (", ".join(map(str, word)) or "0") + "}" for word in _WORDS)
     sizes = ", ".join(str(len(word)) for word in _WORDS)
-    driver = (f"#define WORDS {len(_WORDS)}UL\n"
+    driver = (utf8_scan.tables().c_preamble() + f"#define WORDS {len(_WORDS)}UL\n"
               f"static const unsigned char words[WORDS][4] = {{{rows}}};\n"
               f"static const unsigned long sizes[WORDS] = {{{sizes}}};\n"
               + (TOOLS / "tests/fixtures/word_count_spans.c").read_text(encoding="utf-8"))

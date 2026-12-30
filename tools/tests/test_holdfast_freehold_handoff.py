@@ -119,6 +119,8 @@ EXPECTED_SOURCE_CLOSURE_PATHS: tuple[str, ...] = (
     "tools/rocq/packet_result_storage.v",
     "tools/rocq/copy_service_laws.v",
     "tools/rocq/runtime_primitives.v",
+    "tools/toolchain/utf8_scan.py",
+    "tools/toolchain/utf8_scan.c",
     "tools/rocq/runtime_ownership.v",
     "tools/rocq/two_phase_lowering.v",
     "tools/rocq/release_effects.v",

@@ -79,6 +79,7 @@ TOOLCHAIN_LOCK_PATHS: Final[tuple[str, ...]] = (
 )
 CONFORMANCE_FIXTURES: Final[tuple[str, ...]] = (
     "tools/toolchain/packet_example.c",
+    "tools/toolchain/utf8_scan.c",
 )
 
 # The package lock binds the frontend. The installed commands additionally
@@ -95,7 +96,7 @@ _STARTER_MODULES = (
     "package_cases", "package_diagnostics", "package_evidence", "package_selection", "packet_bundle", "packet_entry",
     "packet_runtime", "packet_trace", "parser_checked", "proof_probe", "protocol_json", "pure_session",
     "runtime_ownership", "runtime_primitives", "sarif", "sarif_reader", "schema", "smt_trial",
-    "solver_ledger", "sync_lowering", "theorem_matching",
+    "solver_ledger", "sync_lowering", "theorem_matching", "utf8_scan",
 )
 
 
