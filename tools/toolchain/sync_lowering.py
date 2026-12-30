@@ -25,7 +25,6 @@ from typing import Final, Literal, cast
 from toolchain import (
     compiler_diff,
     env,
-    first_slice,
     runtime_ownership,
     runtime_primitives,
     solver_ledger,
@@ -4890,42 +4889,3 @@ def lower_file(
             write_report(pending, receipt)
 
     return receipt
-
-
-def qualify_sync_lowering(root: Path, *, ccomp_path: Path | None = None) -> dict[str, object]:
-    """Qualify Q25az general synchronous lowering against examples/first_slice.hf and represented libs."""
-    packet_path = root / first_slice.EXAMPLE
-    source = holdfast_parser.read_source(packet_path)
-    with holdfast_parser.cached_build(root) as compiled:
-        parsed = holdfast_parser.parse_source(compiled, source, surface=True)
-    checked = holdfast_elaborate.elaborate(source, parsed)
-    if ledger := solver_ledger.ledger(checked.gallina):
-        raise ValueError(f"first_slice.hf relies on solver axioms: {ledger}")
-
-    lowered = lower_module(source, parsed, checked=checked)
-    driver_c = """\
-#include <stdio.h>
-int main(void) {
-    unsigned char backing[64] = {0};
-    struct holdfast_span_byte dst = {0UL, 0UL, 16UL, 1, 1, 1};
-    struct holdfast_span_byte pkt = {32UL, 32UL, 6UL, 1, 1, 0};
-    struct holdfast_Result_ValidatedPacket_ValidationError res = {0};
-    backing[32] = 0x56U; backing[33] = 0x02U; backing[34] = (0x5AU ^ 0x02U ^ 0xAAU ^ 0xBBU);
-    backing[35] = 0x01U; backing[36] = 0xAAU; backing[37] = 0xBBU;
-    PrepareAndValidatePacket(backing, &res, &dst, &pkt);
-    printf("ok=%d copied=%lu len=%lu ro=%d b=%02x,%02x\\n",
-           res.is_ok, res.ok.CopiedBytes, res.ok.PayloadView.length,
-           res.ok.PayloadView.perm_write, backing[4], backing[5]);
-    return 0;
-}
-"""
-    exec_report = verify_lowered_c(lowered, driver_c, ccomp_path=ccomp_path)
-    return {
-        "schema": 1,
-        "item": "Q25az",
-        "accepted": True,
-        "module": lowered.module_name,
-        "receipt": lowered.receipt,
-        "first_slice_execution": exec_report,
-        "pending_external_producers": dict(PENDING_EXTERNAL_PRODUCERS),
-    }

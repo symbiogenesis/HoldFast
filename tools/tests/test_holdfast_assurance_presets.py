@@ -471,6 +471,12 @@ public definition Nat Identity(Nat n)
                and claim.reason in report.violations, f"missing located refusal for the public export: {report.violations}")
         ensure(not assurance_presets.licenses_optimization(claim, claim.binding_sha256),
                "an empty-domain claim cannot license optimization")
+        module = workspace / "domains/v2/mod_0.hf"
+        module.write_bytes(module.read_bytes().replace(b"\n", b"\r"))
+        _lock_root(workspace, "domains", "v2", lock, format_root=False)
+        with_cr = assurance_presets.evaluate_package_assurance(ROOT, workspace, lock, complete)
+        ensure(_find_claim(with_cr, "Domains", "Identity", "ensures").reason == claim.reason,
+               "bare CR changed the location of the contradictory requirement")
 
 
 def _all_four_statuses_and_evidence_formatting() -> None:

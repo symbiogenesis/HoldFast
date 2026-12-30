@@ -14,6 +14,7 @@ import re
 import tempfile
 from collections import Counter
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, cast
 
@@ -29,6 +30,7 @@ from toolchain.ast import HoldFastError
 from toolchain.elaborate_types import runtime_site
 from toolchain.hashing import sha256_bytes
 from toolchain.jsonutil import canonical_bytes, exceeds_nesting, unique_object
+from toolchain.source import SourceIndex
 from toolchain.surface_syntax import nodes
 
 if TYPE_CHECKING:
@@ -58,15 +60,6 @@ PENDING_EXTERNAL_PRODUCERS: Final[dict[str, str]] = {
 }
 
 _MODULE_HEADER_RE = re.compile(r"^Module ([^\s.]+)\.$", re.MULTILINE)
-
-
-def _line_col(source: bytes, offset: int) -> tuple[int, int]:
-    clamped = max(0, min(offset, len(source)))
-    prefix = source[:clamped]
-    line = prefix.count(b"\n") + 1
-    last_nl = prefix.rfind(b"\n")
-    col = len(prefix[last_nl + 1 :].decode("utf-8", errors="replace")) + 1
-    return line, col
 
 
 def _module_owners(closure: packages.Closure) -> dict[str, str]:
@@ -340,6 +333,17 @@ def _replay_closure_in_rocq(outputs: Mapping[str, CheckedElaboration]) -> list[s
     return []
 
 
+@dataclass(frozen=True)
+class CheckedRelease:
+    """The receipt and its exact in-memory inputs for the current build or verification."""
+
+    receipt: JsonObject
+    raw_lock: bytes
+    closure: packages.Closure
+    outputs: dict[str, CheckedElaboration]
+    lowerings: dict[str, sync_lowering.LoweredModule]
+
+
 def check_locked_release_effects(
     root: Path,
     workspace: Path,
@@ -351,6 +355,17 @@ def check_locked_release_effects(
     bundle_path: Path | None = None,
 ) -> dict[str, object]:
     """Check release effect bounds, replay correspondence, and optionally publish the checked Gallina."""
+    return checked_release(
+        root, workspace, lock_path, lower_modules=lower_modules, replay_rocq=replay_rocq,
+        receipt_path=receipt_path, bundle_path=bundle_path,
+    ).receipt
+
+
+def checked_release(
+    root: Path, workspace: Path, lock_path: Path, *, lower_modules: bool, replay_rocq: bool,
+    receipt_path: Path | None = None, bundle_path: Path | None = None,
+) -> CheckedRelease:
+    """Retain checked modules for signature publication and qualification after validating the lock."""
     if bundle_path is not None and not replay_rocq:
         raise ValueError("publishing a release effect bundle requires Rocq replay")
     inspection = packages.Inspection(module=None)
@@ -371,6 +386,7 @@ def check_locked_release_effects(
     }
 
     modules_table: dict[str, JsonObject] = {}
+    lowerings: dict[str, sync_lowering.LoweredModule] = {}
     cross_module_call_targets: list[JsonObject] = []
 
     for mod_name, checked in outputs.items():
@@ -379,6 +395,7 @@ def check_locked_release_effects(
         pkg_name = owners.get(mod_name, "<unknown>")
         pkg_instance = closure.scopes[mod_name].instance
         source_bytes = closure.sources[mod_name]
+        index = SourceIndex(source_bytes)
         gallina_sha256 = sha256_bytes(checked.gallina.encode("utf-8"))
 
         if ledger := solver_ledger.ledger(checked.gallina):
@@ -412,7 +429,7 @@ def check_locked_release_effects(
                 name_node = cast("dict[str, object]", decl["name"])
                 decl_name = cast("str", name_node["text"])
                 span = [int(x) for x in cast("Sequence[int]", decl["span"])]
-                line, col = _line_col(source_bytes, span[0])
+                line, col = index.line_col(span[0])
                 visibility = _visibility(decl.get("modifiers"))
                 has_explicit = _has_explicit_effects_clause(decl)
                 binding = elab.globals.get(decl_name)
@@ -471,7 +488,7 @@ def check_locked_release_effects(
                     if method_obj is None:
                         continue
                     m_span = [int(x) for x in cast("Sequence[int]", member["span"])]
-                    line, col = _line_col(source_bytes, m_span[0])
+                    line, col = index.line_col(m_span[0])
                     m_vis = _visibility(member.get("modifiers"))
                     m_has_explicit = _has_explicit_effects_clause(member)
                     m_emitted = method_obj.method_const
@@ -530,13 +547,14 @@ def check_locked_release_effects(
         if lower_modules:
             parsed = json.loads(checked.syntax)
             try:
-                lowered = sync_lowering.lower_module(source_bytes, parsed, checked=checked)
+                lowered = sync_lowering.lower_module(index, parsed, checked=checked)
             except ValueError as err:
                 module_entry["lowering_scope"] = (
                     "cross-module-refused" if has_imports else "sync-lowering-refused"
                 )
                 module_entry["lowering_reason"] = str(err)
             else:
+                lowerings[mod_name] = lowered
                 module_entry["lowering_scope"] = "standalone-sync-c11"
                 module_entry["lowered_c_sha256"] = lowered.receipt["lowered_c_sha256"]
                 module_entry["source_map_sha256"] = lowered.receipt["source_map_sha256"]
@@ -582,7 +600,7 @@ def check_locked_release_effects(
         if receipt_path is not None:
             protected.add(receipt_path.resolve())
         packages.publish_gallina_bundle(bundle_path, lock_sha256, outputs, protected, release_receipt=receipt)
-    return receipt
+    return CheckedRelease(receipt, raw_lock, closure, outputs, lowerings)
 
 
 def verify_release_effects_rocq(proof_path: Path = RELEASE_EFFECTS_V) -> dict[str, object]:
@@ -764,9 +782,10 @@ public bool Receive(ref Service.RingHeader header, ref Span<byte> slots, in Span
     with parser.cached_build(root) as compiled:
         parsed = parser.parse_source(compiled, source, surface=True)
     frontend = frontend_correspondence._verify_source_package(source, parsed, checked[service_module])
-    lowered = sync_lowering.lower_module(source, parsed, checked=checked[service_module])
+    index = SourceIndex(source)
+    lowered = sync_lowering.lower_module(index, parsed, checked=checked[service_module])
     ast = cast("Mapping[str, object]", parsed["ast"])
-    verified = frontend_correspondence._verify_lowered_module_receipt(source, ast, checked[service_module], lowered)
+    verified = frontend_correspondence._verify_lowered_module_receipt(index, ast, checked[service_module], lowered)
     for key in ("source_sha256", "syntax_sha256", "gallina_sha256"):
         if frontend[key] != provider[key]:
             raise ValueError(f"copy-service release receipt differs from the checked frontend {key}")
@@ -823,18 +842,13 @@ public bool Receive(ref Service.RingHeader header, ref Span<byte> slots, in Span
 
 
 def _replay_opaque_client(
-    root: Path,
-    workspace: Path,
-    lock_path: Path,
+    gallina: str,
     *,
-    client_module: str,
     provider_def_suffix: str,
     client_def_suffix: str,
     post_suffix: str,
     span_post_suffix: str,
 ) -> None:
-    _, _, outputs = packages.checked_modules(root, workspace, lock_path)
-    gallina = outputs[client_module].gallina
     provider_matches = re.findall(rf"^Definition (\w+_{re.escape(provider_def_suffix)}) :", gallina, re.MULTILINE)
     client_matches = re.findall(rf"^Definition (\w+_{re.escape(client_def_suffix)}) :", gallina, re.MULTILINE)
     post_matches = re.findall(rf"^Definition (\w+_{re.escape(post_suffix)})\b", gallina, re.MULTILINE)
@@ -937,23 +951,20 @@ public bool ObserveSpan(ref Span<byte> input) ~> reads(input) => API.ReadSpan(re
         lock_path = workspace / "lock.json"
         receipt_path = workspace / "effects.json"
 
+        def check_client() -> JsonObject:
+            release = checked_release(root, workspace, lock_path, lower_modules=False, replay_rocq=replay_rocq)
+            if replay_rocq:
+                _replay_opaque_client(
+                    release.outputs["Client"].gallina, provider_def_suffix="Copy", client_def_suffix="Observe",
+                    post_suffix="Copy_ensures_0", span_post_suffix="ObserveSpan_post_input",
+                )
+                packages.recheck_locked_inputs(root, workspace, lock_path, release.raw_lock)
+            return release.receipt
+
         # 1. Direct provider + opaque client
         packages.lock_package(root, workspace, "client", "v1", lock_path)
-        initial_report = check_locked_release_effects(
-            root, workspace, lock_path, lower_modules=False, replay_rocq=replay_rocq,
-        )
+        initial_report = check_client()
         receipt_path.write_bytes(canonical_bytes(initial_report))
-        if replay_rocq:
-            _replay_opaque_client(
-                root,
-                workspace,
-                lock_path,
-                client_module="Client",
-                provider_def_suffix="Copy",
-                client_def_suffix="Observe",
-                post_suffix="Copy_ensures_0",
-                span_post_suffix="ObserveSpan_post_input",
-            )
 
         # 2. Helper refactor preserves export bound, invalidates stale lock, replays after relock
         api_path.write_text(refactored_api, encoding="utf-8")
@@ -979,22 +990,9 @@ public bool ObserveSpan(ref Span<byte> input) ~> reads(input) => API.ReadSpan(re
             stale_receipt_refusal = str(err)
         else:
             raise AssertionError("stale release effect receipt unexpectedly matched the revised lock")
-        refactored_report = check_locked_release_effects(
-            root, workspace, lock_path, lower_modules=False, replay_rocq=replay_rocq,
-        )
+        refactored_report = check_client()
         if refactored_report["lock_sha256"] == initial_report["lock_sha256"]:
             raise AssertionError("refactored package lock digest did not change")
-        if replay_rocq:
-            _replay_opaque_client(
-                root,
-                workspace,
-                lock_path,
-                client_module="Client",
-                provider_def_suffix="Copy",
-                client_def_suffix="Observe",
-                post_suffix="Copy_ensures_0",
-                span_post_suffix="ObserveSpan_post_input",
-            )
 
         # 3. Write-and-restore on reads-only parameter refuses under old bound
         helpers_path.write_text(
@@ -1037,20 +1035,7 @@ public bool ObserveSpan(ref Span<byte> input) ~> reads(input) => API.ReadSpan(re
             encoding="utf-8",
         )
         packages.lock_package(root, workspace, "client", "v1", lock_path)
-        widened_updated_report = check_locked_release_effects(
-            root, workspace, lock_path, lower_modules=False, replay_rocq=replay_rocq,
-        )
-        if replay_rocq:
-            _replay_opaque_client(
-                root,
-                workspace,
-                lock_path,
-                client_module="Client",
-                provider_def_suffix="Copy",
-                client_def_suffix="Observe",
-                post_suffix="Copy_ensures_0",
-                span_post_suffix="ObserveSpan_post_input",
-            )
+        widened_updated_report = check_client()
 
         # 5a. Omitted export bound refuses under mandatory release policy (even without policy table)
         helpers_path.write_text(helpers_src, encoding="utf-8")
@@ -1213,9 +1198,10 @@ public bool CopyValue(ref u32 input, ref u32 destination)
         )
         sync_lock = sync_ws / "lock.json"
         packages.lock_package(root, sync_ws, "standalone", "v1", sync_lock)
-        sync_report = check_locked_release_effects(
+        release = checked_release(
             root, sync_ws, sync_lock, lower_modules=True, replay_rocq=replay_rocq,
         )
+        sync_report = release.receipt
         sync_corr = cast("JsonObject", sync_report["effect_correspondence"])
         sync_mod = cast("JsonObject", cast("JsonObject", sync_corr["modules"])["StandaloneRelease"])
         if sync_mod.get("lowering_scope") != "standalone-sync-c11":
@@ -1224,13 +1210,8 @@ public bool CopyValue(ref u32 input, ref u32 destination)
             if key not in sync_mod:
                 raise AssertionError(f"missing {key!r} on lowered release correspondence entry")
 
-        # Execute the lowered C module under -O0/-O2
-        sync_parsed = json.loads(
-            packages.checked_modules(root, sync_ws, sync_lock)[2]["StandaloneRelease"].syntax
-        )
-        lowered_mod = sync_lowering.lower_module(standalone_src.encode("utf-8"), sync_parsed)
         c_exec = sync_lowering.verify_lowered_c(
-            lowered_mod,
+            release.lowerings["StandaloneRelease"],
             """#include <stdio.h>
 int main(void) {
     unsigned int inp = 42U;
@@ -1243,6 +1224,7 @@ int main(void) {
         )
         if c_exec["stdout"] != "ok=1 inp=42 dst=42\n":
             raise AssertionError(f"unexpected standalone lowered C output: {c_exec['stdout']!r}")
+        packages.recheck_locked_inputs(root, sync_ws, sync_lock, release.raw_lock)
 
         copy_service = _qualify_copy_service_client(root, workspace / "independent", replay_rocq=replay_rocq)
 

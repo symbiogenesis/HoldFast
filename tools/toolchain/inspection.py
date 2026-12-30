@@ -9,6 +9,7 @@ from typing import cast
 
 from toolchain import (
     HoldFastError,
+    ast,
     concrete,
     inspection_reader,
     inspection_scopes,
@@ -124,7 +125,14 @@ def inspect(source: bytes, *, uri: str = "memory:holdfast", configuration: str =
     """Build a source-preserving snapshot with the isolated pure fact producer.
     [Inspection API scope](../../docs/tooling/tooling-protocols.md#compiler-inspection-api)
     """
+    return inspect_with_module(source, uri=uri, configuration=configuration, target=target)[0]
+
+
+def inspect_with_module(source: bytes, *, uri: str = "memory:holdfast", configuration: str = CONFIGURATION,
+                        target: str = TARGET) -> tuple[Snapshot, ast.Module | None]:
+    """Return the decoded tree only when all views pass validation for this exact binding."""
     document = SourceSnapshot(uri, 1, source.decode("utf-8"), 1)
+    module = None
     binding = _binding(document, configuration, target)
     identity = sha256_bytes(_encoded(binding))
     publication: dict[str, object] = {
@@ -150,7 +158,7 @@ def inspect(source: bytes, *, uri: str = "memory:holdfast", configuration: str =
             else:
                 symbols, occurrences = _facts(facts, identity)
                 pieces = concrete.validate(source, raw_concrete)
-                nodes = inspection_syntax.nodes(source, raw_syntax, identity)
+                module, nodes = inspection_syntax.decode_nodes(source, raw_syntax, identity)
                 inspection_syntax.validate_inventory(nodes, symbols, occurrences)
                 expressions = inspection_types.expressions(document, raw_expressions, nodes, symbols, occurrences)
                 scopes = inspection_scopes.scopes(document, raw_scopes, nodes, symbols, occurrences, identity)
@@ -175,4 +183,4 @@ def inspect(source: bytes, *, uri: str = "memory:holdfast", configuration: str =
         encoded = _encoded(publication)
         if len(encoded) > MAX_EXPORT_BYTES:
             raise ValueError("inspection source and provenance exceed export limit")
-    return Snapshot(document, encoded)
+    return Snapshot(document, encoded), module if publication.get("status") == "checked" else None

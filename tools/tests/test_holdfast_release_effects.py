@@ -16,6 +16,7 @@ from toolchain.ast import HoldFastError
 from toolchain.elaborate_types import CheckedElaboration
 from toolchain.hashing import sha256_bytes
 from toolchain.jsonutil import json_digest
+from toolchain.source import SourceIndex
 
 INDEPENDENT_CASES = True
 ROOT = TOOLS.parent
@@ -94,12 +95,14 @@ def _omitted_export_bound_refused() -> None:
             ensure("stale package lock: inputs for pkg@v1 changed" in str(edited.exception), str(edited.exception))
             ensure(bundle.read_bytes() == retained, "a stale input replaced the replayed bundle")
 
-        source_path.write_text(source.replace(" ~> reads(x)", ""), encoding="utf-8", newline="\n")
+        source_path.write_bytes(source.replace(" ~> reads(x)", "").replace("\n", "\r").encode())
         packages.lock_package(ROOT, workspace, "pkg", "v1", lock)
         with raises(HoldFastError) as raised:
             release_effects.check_locked_release_effects(
                 ROOT, workspace, lock, lower_modules=False, bundle_path=bundle,
             )
+        ensure((raised.exception.line, raised.exception.column) == (3, 1),
+               "bare CR changed the location of the exported function")
         ensure(
             "release policy requires an explicit effects clause on public callable 'Exported'"
             in raised.exception.message,
@@ -229,19 +232,15 @@ public bool ObserveSpan(ref Span<byte> input) ~> reads(input) => API.ReadSpan(re
         lock = workspace / "lock.json"
         receipt = workspace / "effects.json"
         packages.lock_package(ROOT, workspace, "client", "v1", lock)
-        first = release_effects.check_locked_release_effects(
-            ROOT, workspace, lock,
-        )
+        direct_build = release_effects.checked_release(ROOT, workspace, lock, lower_modules=True, replay_rocq=True)
+        first = direct_build.receipt
         receipt.write_text(json.dumps(first, indent=2, sort_keys=True), encoding="utf-8")
         ensure(
             release_effects.check_locked_release_effects(ROOT, workspace, lock, receipt_path=receipt) == first,
             "fresh release effect receipt did not replay",
         )
         release_effects._replay_opaque_client(
-            ROOT,
-            workspace,
-            lock,
-            client_module="Client",
+            direct_build.outputs["Client"].gallina,
             provider_def_suffix="Copy",
             client_def_suffix="Observe",
             post_suffix="Copy_ensures_0",
@@ -263,9 +262,8 @@ public bool ObserveSpan(ref Span<byte> input) ~> reads(input) => API.ReadSpan(re
                 ROOT, workspace, lock, replay_rocq=False, receipt_path=receipt,
             )
         ensure("stale release effect receipt" in str(stale_receipt.exception), str(stale_receipt.exception))
-        second = release_effects.check_locked_release_effects(
-            ROOT, workspace, lock, replay_rocq=False,
-        )
+        refactored_build = release_effects.checked_release(ROOT, workspace, lock, lower_modules=True, replay_rocq=False)
+        second = refactored_build.receipt
         ensure(second["lock_sha256"] != first["lock_sha256"], "relocked digest did not change")
         ensure(
             second["correspondence_sha256"] != first["correspondence_sha256"],
@@ -292,10 +290,7 @@ public bool ObserveSpan(ref Span<byte> input) ~> reads(input) => API.ReadSpan(re
             )
         ensure("does not match the checked correspondence" in str(changed_receipt.exception), str(changed_receipt.exception))
         release_effects._replay_opaque_client(
-            ROOT,
-            workspace,
-            lock,
-            client_module="Client",
+            refactored_build.outputs["Client"].gallina,
             provider_def_suffix="Copy",
             client_def_suffix="Observe",
             post_suffix="Copy_ensures_0",
@@ -693,7 +688,23 @@ int main(void) {
 
 
 def _qualify_release_effects_end_to_end() -> None:
-    report = release_effects.qualify_release_effects(ROOT, replay_rocq=True)
+    lowered: list[sync_lowering.LoweredModule] = []
+    lower = sync_lowering.lower_module
+
+    def record_lowering(source: bytes | SourceIndex, parsed: object, *,
+                        checked: CheckedElaboration | None = None) -> sync_lowering.LoweredModule:
+        result = lower(source, parsed, checked=checked)
+        if result.module_name == "StandaloneRelease":
+            lowered.append(result)
+        return result
+
+    with (
+        patch.object(sync_lowering, "lower_module", side_effect=record_lowering),
+        patch.object(sync_lowering, "verify_lowered_c", wraps=sync_lowering.verify_lowered_c) as execute,
+    ):
+        report = release_effects.qualify_release_effects(ROOT, replay_rocq=True)
+    ensure(len(lowered) == 1 and execute.call_args.args[0] is lowered[0],
+           "standalone release must execute the exact lowering used for its receipt")
     ensure(report["schema"] == 1 and report["item"] == "Q25ey", f"unexpected header: {report}")
     ensure(report["accepted"] is True and report["rocq_verified"] is True, f"qualification failed: {report}")
     rocq = cast("dict[str, object]", report["rocq"])

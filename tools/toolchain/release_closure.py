@@ -33,6 +33,7 @@ from toolchain import (
     first_slice,
     gallina_module_name,
     offline_reference,
+    package_evidence,
     packages,
     parser,
     proofenv,
@@ -456,13 +457,19 @@ def _package_lock_path(name: str, revision: str) -> str:
     return f"package-locks/{name}/{revision}.json"
 
 
+def _release_signatures(root: Path, workspace: Path, lock_path: Path) -> offline_reference.ReleaseSignatures:
+    release = release_effects.checked_release(root, workspace, lock_path, lower_modules=False, replay_rocq=False)
+    signatures = package_evidence.public_signatures(release.raw_lock, release.closure, release.outputs)
+    return offline_reference.ReleaseSignatures(PACKAGE_WORKSPACE, release.raw_lock, signatures)
+
+
 def _publish_package_claims(
     root: Path, artifacts_root: Path, *, replay_rocq: bool,
-) -> tuple[JsonObject, list[str]]:
+) -> tuple[JsonObject, dict[str, offline_reference.ReleaseSignatures]]:
     workspace = artifacts_root / PACKAGE_WORKSPACE
     policy = assurance_presets.parse_policy({"preset": PACKAGE_PRESET})
     claims: JsonObject = {}
-    locks: list[str] = []
+    releases: dict[str, offline_reference.ReleaseSignatures] = {}
     for name, revision in _package_selections(root):
         rel = _package_lock_path(name, revision)
         lock_path = artifacts_root / rel
@@ -470,8 +477,7 @@ def _publish_package_claims(
             raise ValueError(f"release package lock follows a filesystem alias: {rel}")
         lock_path.parent.mkdir(parents=True, exist_ok=True)
         packages.lock_package(root, workspace, name, revision, lock_path)
-        release_effects.check_locked_release_effects(root, workspace, lock_path, lower_modules=False, replay_rocq=False)
-        locks.append(rel)
+        releases[rel] = _release_signatures(root, workspace, lock_path)
         publication = None
         if replay_rocq:
             report = assurance_presets.evaluate_package_assurance(
@@ -481,7 +487,7 @@ def _publish_package_claims(
                 raise ValueError(f"release package {name}@{revision} refused: " + "; ".join(report.violations))
             publication = report.to_dict()
         claims[f"{name}@{revision}"] = publication
-    return claims, locks
+    return claims, releases
 
 
 def _guarantee_endpoints(*, replay_rocq: bool) -> dict[str, dict[str, object]]:
@@ -525,11 +531,10 @@ def build_release_closure(
             dst.write_bytes(data)
         artifact_sha256[rel] = sha256_bytes(data)
 
-    package_claims, package_locks = _publish_package_claims(resolved_root, artifacts_root, replay_rocq=replay_rocq)
-    categories["package_locks"] = package_locks
-    artifact_sha256.update({rel: file_sha256(artifacts_root / rel) for rel in package_locks})
-    offline_reference.publish(resolved_root, artifacts_root, replay_rocq=replay_rocq,
-                              release_locks=dict.fromkeys(package_locks, PACKAGE_WORKSPACE))
+    package_claims, releases = _publish_package_claims(resolved_root, artifacts_root, replay_rocq=replay_rocq)
+    categories["package_locks"] = list(releases)
+    artifact_sha256.update({rel: file_sha256(artifacts_root / rel) for rel in releases})
+    offline_reference.publish(resolved_root, artifacts_root, replay_rocq=replay_rocq, releases=releases)
     categories["library_reference"] = list(offline_reference.FILES)
     artifact_sha256.update({rel: file_sha256(artifacts_root / rel) for rel in offline_reference.FILES})
 
@@ -608,13 +613,14 @@ def _check_claim_boundary(manifest: Mapping[str, object], *, replay_rocq: bool) 
 def _verify_package_claims(
     root: Path, artifacts_root: Path, manifest: Mapping[str, object],
     artifact_sha256: Mapping[str, str], selections: Sequence[tuple[str, str]], *, replay_rocq: bool,
-) -> JsonObject:
+) -> tuple[JsonObject, dict[str, offline_reference.ReleaseSignatures]]:
     claims = _as_object(manifest.get("package_claims"), "package_claims")
     if set(claims) != {f"{name}@{revision}" for name, revision in selections}:
         raise ValueError("release package claim inventory does not cover the published packages")
 
     workspace = artifacts_root / PACKAGE_WORKSPACE
     policy = assurance_presets.parse_policy({"preset": PACKAGE_PRESET})
+    releases: dict[str, offline_reference.ReleaseSignatures] = {}
     for name, revision in selections:
         rel = _package_lock_path(name, revision)
         lock_path = artifacts_root / rel
@@ -626,7 +632,9 @@ def _verify_package_claims(
         if missing := sorted(input_paths - artifact_sha256.keys()):
             raise ValueError(f"release package {name}@{revision} missing input digests: {missing}")
 
-        release_effects.check_locked_release_effects(root, workspace, lock_path, lower_modules=False, replay_rocq=False)
+        releases[rel] = _release_signatures(root, workspace, lock_path)
+        if releases[rel].raw_lock != raw:
+            raise ValueError(f"release package lock changed during verification: {rel}")
         publication = claims[f"{name}@{revision}"]
         if replay_rocq:
             if publication is None:
@@ -635,7 +643,7 @@ def _verify_package_claims(
             assurance_presets.verify_package_assurance(root, workspace, lock_path, policy, report)
         elif publication is not None:
             raise ValueError("release package claims require Rocq verification")
-    return claims
+    return claims, releases
 
 
 def verify_release_closure(root: Path, bundle_dir: Path, *, replay_rocq: bool = True) -> JsonObject:
@@ -722,7 +730,7 @@ def verify_release_closure(root: Path, bundle_dir: Path, *, replay_rocq: bool = 
     if manifest.get("negative_control_fixtures") != _negative_control_inventory():
         raise ValueError("release conformance fixture inventory differs from the producer checkout")
 
-    claims = _verify_package_claims(
+    claims, releases = _verify_package_claims(
         resolved_root, artifacts_root, manifest, artifact_sha256, selections, replay_rocq=replay_rocq,
     )
     rocq_and_tcb = _verify_rocq_and_tcb(
@@ -733,8 +741,7 @@ def verify_release_closure(root: Path, bundle_dir: Path, *, replay_rocq: bool = 
     walkthrough = _run_walkthrough_qualification(resolved_root, artifacts_root)
     if canonical_bytes(manifest.get("walkthrough")) != canonical_bytes(walkthrough):
         raise ValueError("release walkthrough evidence differs from bundled replay")
-    reference = offline_reference.render(resolved_root, artifacts_root, replay_rocq=replay_rocq,
-                                         release_locks=dict.fromkeys(categories["package_locks"], PACKAGE_WORKSPACE))
+    reference = offline_reference.render(resolved_root, artifacts_root, replay_rocq=replay_rocq, releases=releases)
     for path, data in reference.items():
         if data != (artifacts_root / path).read_bytes():
             raise ValueError(f"library reference differs from the locked exports and examples: {path}")
