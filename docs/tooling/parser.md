@@ -38,6 +38,23 @@ Stack exhaustion is a limit refusal. The pure decoder caps expression and
 block/binding depth at 64. The wrapper bounds file reads and runtime. Successful
 parses emit complete, deterministic located JSON.
 
+### Parentheses in surface expressions
+
+To distinguish `(x) => x` from `(x) + x`, the [lexer](../../tools/toolchain/parser/lexer.mll)
+looks for an arrow after the matching parenthesis and any comments or spaces.
+As it scans, it records the byte offsets of nested parenthesis pairs. When the
+parser reaches an inner opening, the lexer can inspect the text after its
+closing match directly. For example, in `Call((x) => x, (y))`, the outer
+scan finds both pairs. Each opening still consumes the usual nesting budget.
+
+Only balanced pairs enter the index. Unmatched delimiters and possible
+type annotations such as `(Nat) x` keep the full annotation check.
+The index belongs to one parse and its input bounds. Speculative grammar
+probes share it, while each interpolation hole gets its own bounded view.
+[Parser tests](../../tools/tests/test_holdfast_parser.py) check roles and
+byte spans across edits, nested comments and literals, and the first reported
+error when delimiters or limits fail.
+
 ## Acceptance and commands
 
 `python tools/run.py holdfast-parser build` generates and compiles the parser in

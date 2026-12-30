@@ -7,11 +7,12 @@ type state = {
   surface : bool;
   probe_tokens : int ref;
   generic_probes : (int, bool) Hashtbl.t;
+  paren_ends : (int, int) Hashtbl.t;
   probe_depth : int;
 }
 let create ?(surface=false) () = {
   delimiters = 0; surface; probe_tokens = ref 0;
-  generic_probes = Hashtbl.create 32; probe_depth = 0;
+  generic_probes = Hashtbl.create 32; paren_ends = Hashtbl.create 16; probe_depth = 0;
 }
 let refuse kind lexbuf message =
   raise (Ast.Refusal (kind, Lexing.lexeme_start lexbuf, message))
@@ -62,12 +63,12 @@ let pure_unsupported word =
   | _, Some requested -> "'" ^ word ^ "' requests " ^ requested ^ "; the pure Nat/bool prototype cannot check ownership, borrowing or resource lifetimes"
   | _ -> "'" ^ word ^ "' is outside the pure prototype"
 (* Skip whitespace and comments from [index] without advancing [lexbuf]. *)
-let skip_trivia lexbuf index =
+let skip_trivia ?(limit="annotation comment nesting exceeds 256") lexbuf =
   let source = lexbuf.Lexing.lex_buffer in
   let length = lexbuf.Lexing.lex_buffer_len in
   let at i = Bytes.get source i in
   let rec comment depth i =
-    if depth > Ast.max_delimiter_depth then refuse "limit" lexbuf "annotation comment nesting exceeds 256"
+    if depth > Ast.max_delimiter_depth then refuse "limit" lexbuf limit
     else if i + 1 >= length then length
     else if at i = '/' && at (i + 1) = '*' then comment (depth + 1) (i + 2)
     else if at i = '*' && at (i + 1) = '/' then
@@ -86,7 +87,7 @@ let skip_trivia lexbuf index =
           walk (line (i + 2))
       | _ -> i
   in
-  walk index
+  walk
 
 let followed_by_ref lexbuf =
   let source = lexbuf.Lexing.lex_buffer in
@@ -97,19 +98,14 @@ let followed_by_ref lexbuf =
   && Bytes.sub_string source index 3 = "ref"
   && (index + 3 = length || not (is_subsequent (Bytes.get source (index + 3))))
 
-(* Classify annotations from binder shape and trailing tokens (driver uses Lexing.from_string). *)
-let annotation lexbuf parenthesized =
+let skip_double_quoted lexbuf =
   let source = lexbuf.Lexing.lex_buffer in
   let length = lexbuf.Lexing.lex_buffer_len in
   let at index = Bytes.get source index in
-  let initial = function 'A'..'Z' | 'a'..'z' | '_' -> true | _ -> false in
-  let subsequent value = initial value || (value >= '0' && value <= '9') in
-  let rec word index = if index < length && subsequent (at index) then word (index + 1) else index in
-  let trivia index = skip_trivia lexbuf index in
+  let rec run cursor = if cursor < length && at cursor = '"' then 1 + run (cursor + 1) else 0 in
   let rec skip_raw quotes index =
     if index >= length then length
     else if at index = '"' then
-      let rec run cursor = if cursor < length && at cursor = '"' then 1 + run (cursor + 1) else 0 in
       let count = run index in
       if count >= quotes then index + count else skip_raw quotes (index + count)
     else skip_raw quotes (index + 1)
@@ -122,13 +118,23 @@ let annotation lexbuf parenthesized =
       | '\r' | '\n' -> length
       | _ -> quoted (index + 1)
   in
-  let skip_double_quoted start_quote =
-    let rec run cursor = if cursor < length && at cursor = '"' then 1 + run (cursor + 1) else 0 in
+  fun start_quote ->
     let quotes = run start_quote in
     if quotes >= 3 then skip_raw quotes (start_quote + quotes)
     else if quotes = 2 then start_quote + 2
     else quoted (start_quote + 1)
-  in
+
+let initial = function 'A'..'Z' | 'a'..'z' | '_' -> true | _ -> false
+
+(* Classify annotations from binder shape and trailing tokens (driver uses Lexing.from_string). *)
+let annotation lexbuf parenthesized =
+  let source = lexbuf.Lexing.lex_buffer in
+  let length = lexbuf.Lexing.lex_buffer_len in
+  let at index = Bytes.get source index in
+  let subsequent value = initial value || (value >= '0' && value <= '9') in
+  let rec word index = if index < length && subsequent (at index) then word (index + 1) else index in
+  let trivia = skip_trivia lexbuf in
+  let skip_double_quoted = skip_double_quoted lexbuf in
   (* Skip balanced callback delimiters in grades/generics without executing statements or mutating positions. *)
   let rec block closing depth index =
     if depth > Ast.max_delimiter_depth then refuse "limit" lexbuf "annotation block nesting exceeds 256"
@@ -238,73 +244,56 @@ let annotation lexbuf parenthesized =
       | ',' -> binder_tail 0 0 false (after_binder + 1)
       | '@' -> binder_tail 0 0 true (after_binder + 1)
       | _ -> false)
-(* Peek for '=>' past matching ')' without advancing; grammar also accepts LAMBDA_OPEN in param/pattern positions. *)
-let lambda_open lexbuf =
+(* Index only pairs that the bounded lookahead has already balanced. A
+   nested pair can only be shallower when visited from its own opening.
+   Main token consumption still charges every delimiter. *)
+let match_parenthesis state lexbuf trivia start =
   let source = lexbuf.Lexing.lex_buffer in
   let length = lexbuf.Lexing.lex_buffer_len in
   let at index = Bytes.get source index in
-  let rec comment depth index =
-    if depth > Ast.max_delimiter_depth then refuse "limit" lexbuf "lambda comment nesting exceeds 256"
-    else if index + 1 >= length then length
-    else if at index = '/' && at (index + 1) = '*' then comment (depth + 1) (index + 2)
-    else if at index = '*' && at (index + 1) = '/' then
-      if depth = 1 then index + 2 else comment (depth - 1) (index + 2)
-    else comment depth (index + 1)
-  in
-  let rec trivia index =
-    if index >= length then length else match at index with
-      | ' ' | '\t' | '\r' | '\n' -> trivia (index + 1)
-      | '/' when index + 1 < length && at (index + 1) = '*' -> trivia (comment 1 (index + 2))
-      | '/' when index + 1 < length && at (index + 1) = '/' ->
-          let rec line current = if current < length && at current <> '\r' && at current <> '\n' then line (current + 1) else current in
-          trivia (line (index + 2))
-      | _ -> index
-  in
-  let rec skip_raw quotes index =
-    if index >= length then length
-    else if at index = '"' then
-      let rec run cursor = if cursor < length && at cursor = '"' then 1 + run (cursor + 1) else 0 in
-      let count = run index in
-      if count >= quotes then index + count else skip_raw quotes (index + count)
-    else skip_raw quotes (index + 1)
-  in
-  let rec quoted quote index =
-    if index >= length then length else match at index with
-      | '\\' -> quoted quote (min length (index + 2))
-      | value when value = quote -> index + 1
-      | '\r' | '\n' -> length
-      | _ -> quoted quote (index + 1)
-  in
-  let skip_double_quoted start_quote =
-    let rec run cursor = if cursor < length && at cursor = '"' then 1 + run (cursor + 1) else 0 in
-    let quotes = run start_quote in
-    if quotes >= 3 then skip_raw quotes (start_quote + quotes)
-    else if quotes = 2 then start_quote + 2
-    else quoted '"' (start_quote + 1)
-  in
+  let skip_double_quoted = skip_double_quoted lexbuf in
   let rec balanced stack depth index =
     if depth > Ast.max_delimiter_depth then refuse "limit" lexbuf "lambda delimiter nesting exceeds 256"
     else let index = trivia index in
-      if index >= length then false else match at index with
+      if index >= length then None else match at index with
         | '"' -> balanced stack depth (skip_double_quoted index)
         | '\'' when index + 2 < length && at (index + 2) = '\'' ->
             balanced stack depth (index + 3)
         | '\'' when index + 3 < length && at (index + 1) = '\\' && at (index + 3) = '\'' ->
             balanced stack depth (index + 4)
-        | '(' -> balanced (')' :: stack) (depth + 1) (index + 1)
-        | '[' -> balanced (']' :: stack) (depth + 1) (index + 1)
-        | '{' -> balanced ('}' :: stack) (depth + 1) (index + 1)
+        | '(' -> balanced ((')', index) :: stack) (depth + 1) (index + 1)
+        | '[' -> balanced ((']', index) :: stack) (depth + 1) (index + 1)
+        | '{' -> balanced (('}', index) :: stack) (depth + 1) (index + 1)
         | (')' | ']' | '}') as closing ->
             (match stack with
-             | expected :: rest when expected = closing ->
-                 if rest = [] then
-                   let after = trivia (index + 1) in
-                   after + 1 < length && at after = '=' && at (after + 1) = '>'
-                 else balanced rest (depth - 1) (index + 1)
-             | _ -> false)
+             | (expected, first) :: rest when expected = closing ->
+                 if closing = ')' && (rest <> [] || state.probe_depth > 0) then
+                   Hashtbl.replace state.paren_ends first index;
+                 if rest = [] then Some index else balanced rest (depth - 1) (index + 1)
+             | _ -> None)
         | _ -> balanced stack depth (index + 1)
   in
-  balanced [')'] 1 lexbuf.Lexing.lex_curr_pos
+  balanced [(')', start)] 1 lexbuf.Lexing.lex_curr_pos
+
+let parenthesis state lexbuf =
+  let trivia = skip_trivia ~limit:"lambda comment nesting exceeds 256" lexbuf in
+  let start = Lexing.lexeme_start lexbuf in
+  let closing = match Hashtbl.find_opt state.paren_ends start with
+    | Some _ as cached -> cached
+    | None -> match_parenthesis state lexbuf trivia start
+  in
+  let annotation_or_group () = if annotation lexbuf true then ANNOTATION_OPEN else LPAREN in
+  match closing with
+  | None -> annotation_or_group ()
+  | Some last ->
+      (* A balanced type must end here. Keep the annotation scan for a
+         possible binder, since it also checks statement boundaries. *)
+      let after = trivia (last + 1) in
+      let length = lexbuf.Lexing.lex_buffer_len in
+      let at index = Bytes.get lexbuf.Lexing.lex_buffer index in
+      if after + 1 < length && at after = '=' && at (after + 1) = '>' then LAMBDA_OPEN
+      else if after < length && initial (at after) then annotation_or_group ()
+      else LPAREN
 
 let annotation_name lexbuf = annotation lexbuf false
 let identifier state lexbuf =
@@ -529,7 +518,8 @@ let interpolated_string next state lexbuf =
     let input = { lexbuf with Lexing.lex_curr_pos = first; lex_start_pos = first;
       lex_last_pos = first; lex_buffer_len = limit; lex_eof_reached = true;
       lex_curr_p = position; lex_start_p = position; lex_mem = Array.copy lexbuf.Lexing.lex_mem } in
-    let nested = { state with delimiters = state.delimiters + 1 } in
+    (* An interpolation hole has a shorter input window than its enclosing source. *)
+    let nested = { state with delimiters = state.delimiters + 1; paren_ends = Hashtbl.create 8 } in
     if nested.delimiters > Ast.max_delimiter_depth then
       raise (Ast.Refusal ("limit", first, "delimiter nesting exceeds 256"));
     try
@@ -581,8 +571,8 @@ rule token state = parse
   | '\'' ([^ '\'' '\\' '\r' '\n'] | escape) '\'' { CHARACTER (Lexing.lexeme lexbuf) }
   | '\'' identifier ('.' identifier)* { LIFETIME (Lexing.lexeme lexbuf) }
   | '?' identifier { HOLE (Lexing.lexeme lexbuf) }
-  | '(' { opening state lexbuf (if state.surface && lambda_open lexbuf then LAMBDA_OPEN
-      else if state.surface && annotation lexbuf true then ANNOTATION_OPEN else LPAREN) } | ')' { closing state RPAREN }
+  | '(' { opening state lexbuf (if state.surface then parenthesis state lexbuf else LPAREN) }
+  | ')' { closing state RPAREN }
   | '{' { opening state lexbuf LBRACE } | '}' { closing state RBRACE }
   | '[' { opening state lexbuf LBRACKET } | ']' { closing state RBRACKET }
   | ';' { SEMICOLON } | ',' { COMMA } | '.' { DOT } | ':' { COLON }
