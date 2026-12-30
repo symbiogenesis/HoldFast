@@ -10,25 +10,25 @@ other foreign dependencies each contribute their own assumptions.
 
 ## Shared language and hosted libraries
 
-The execution profile selects available runtime services. Independently, the
-[assurance preset](../extensions/assurance-profiles.md#the-three-presets) selects
-which claims need evidence. Choose both at package composition. A library that
-declares an allocator or event loop as a dependency can enter a composition
-only if the profile supplies it. A change from Safe to Contracted can require
-additional properties while retaining the same executable operations. Authored
-exported contracts require evidence under either preset.
-Ordinary arithmetic, evaluation order, loan and move semantics, observable
-failure and authored contracts have the same meaning in shared code. Compare
-the two profiles on admitted inputs with the same represented widths.
+Choose an execution profile and an [assurance preset](../extensions/assurance-profiles.md#the-three-presets)
+when composing packages. The profile supplies runtime services. A library
+that depends on an allocator or event loop needs a profile that supplies it.
+The preset determines which claims require evidence. Moving from Safe to
+Contracted can add proof obligations without changing executable operations.
+All presets require evidence for exported contracts.
+
+Hosted and systems code share arithmetic, evaluation order, loan and move
+rules, observable failure and authored contracts. Compare the two profiles
+on admitted inputs with the same represented widths.
 
 The first hosted implementation selects one host and its ABI. One candidate
 uses WebAssembly GC for immutable records and unions and the Component Model
 canonical ABI for calls across the host boundary. Qualification must establish
-how nominal `distinct` wrappers and value passing map to that target. Hosted
-target lowering maps HoldFast fixed-width scalars (`u8`–`u64`, `i8`–`i64`,
-`usize`) directly to native host primitive types with zero implicit `BigInt` or
-arbitrary-precision leakage of mathematical `Nat` into runtime code, and exposes
-idiomatic host-facing ABI signatures without mangled wrappers.
+how nominal `distinct` wrappers and value passing map to that target. Map
+`u8`–`u64`, `i8`–`i64` and `usize` directly to host primitive types.
+Keep the [representation rules for `Nat`](first-release.md#primitive-semantics)
+and avoid implicit conversion to arbitrary-precision types such as `BigInt`.
+Expose idiomatic host signatures without mangled wrappers.
 [Hosted runtime and binding qualification](../assurance/completion-log.md#q25eh-qualify-a-hosted-application-runtime-and-foreign-bindings) ·
 [Application usability and recovery trial](../../PLAN.md#q25ei)
 

@@ -3,9 +3,9 @@
 
 # HoldFast loan-analysis diagnostic
 
-The diagnostic proposes loan ends and reports conflicts and obligations from
-explicit flow facts. Source acceptance needs additional checks.
-[Core promotion contract](core-design.md#borrow-analysis-promotion)
+Given explicit flow facts, the diagnostic proposes where loans can end
+and reports conflicts and outstanding obligations. To accept source code,
+the checker must also [relate those facts to the program](core-design.md#borrow-analysis-promotion).
 
 ## Input and composition
 
@@ -287,17 +287,16 @@ ends at the mathematical model. [HoldFast fixture](../../tools/tests/fixtures/ne
 [Ante direct fixture](../../tools/tests/fixtures/nested_indexed_invalidation.an) ·
 [Ante rewrite](../../tools/tests/fixtures/nested_indexed_invalidation_rewrite.an)
 
-On the default mathematical frontend, local element borrows (`let x = in coll[i];`
-and `let x = ref coll[i];`) over `Vec<T, n>`, `Seq<T>`, `Span<byte>`, and
-`Slots<T, capacity>` are also checked directly without helper-call workarounds.
-At each later read or write of a bound element borrow, the elaborator checks that
-reachable owner updates preserve the element index and that any conflicting peer
-borrows created afterwards on the current or joined control-flow paths have proved
-index separation.
+You can also borrow an element locally with `let x = in coll[i];` or
+`let x = ref coll[i];`. The mathematical elaborator checks both forms
+directly on `Vec<T, n>`, `Seq<T>`, `Span<byte>` and `Slots<T, capacity>`.
+At each later access through `x`, it checks that reachable owner updates
+preserve the index. It also requires proof that any conflicting loan created
+since the borrow uses a separate index, including on paths that have joined.
 [Direct indexed fixture](../../tools/tests/fixtures/direct-indexed-borrows.hf) ·
 [Direct indexed replay](../../tools/tests/test_holdfast_borrow_comparison.py)
 
-On a lane with Cargo and a C compiler, add `--ante-checkout CHECKOUT` to the
+With Cargo and a C compiler installed, add `--ante-checkout CHECKOUT` to the
 comparison command. It verifies the pinned checkout and submodule,
 builds the compiler from an isolated copy with its lockfile and C backend,
 checks both invalidation diagnostics at the live read and executes the

@@ -8,21 +8,24 @@ rules, and the [surface grammar](surface-grammar.md) for syntax.
 
 ## How to read this reference
 
-Status markers apply to the indicated forms.
+Read each marker as a claim about that form in the named tool. A parser
+can accept a program that a checker rejects. No marker implies that the
+compiler can produce a deployed executable.
 
 | Marker | Status | Owner |
 | --- | --- | --- |
 | **P** | Checked by the pure prototype and emitted as Gallina over `Nat` and `bool` | [Pure prototype](../tooling/pure-prototype.md#source-fragment) |
 | **M** | Accepted by the opt-in mathematical elaborator, which emits CIC terms for kernel replay | [Mathematical elaborator](../tooling/elaboration-prototype.md#supported-mathematical-increment) |
-| **S** | Parsed as located syntax by the development parser | [Surface grammar](surface-grammar.md#required-syntax) |
+| **S** | The development parser records the syntax and source locations | [Surface grammar](surface-grammar.md#required-syntax) |
 | **D** | Specified by a design contract. Prototype checking may cover narrower forms. | The linked contract |
 
 The mathematical elaborator reads surface syntax and records solver-discharged
 obligations in its [solver-trust ledger](../tooling/elaboration-prototype.md#supported-mathematical-increment).
 See the [delivery plan](../../PLAN.md#holdfast-first-release-delivery) for production requirements.
 
-Run `python tools/run.py holdfast-parser parse --surface FILE` on **parsed**
-examples. **Design** examples exceed the relevant prototype's scope.
+To check syntax, save a complete **parsed example** in a file and run
+`python tools/run.py holdfast-parser parse --surface FILE`. **Design examples**
+illustrate rules beyond the relevant prototype's scope.
 
 ## Lexical structure
 
@@ -39,8 +42,6 @@ camelCase for locals and value parameters. Naming lints are advisory by
 default. [Common style](../tooling/authoring-tools.md#common-style) ·
 [Generic type parameter naming](../tooling/authoring-tools.md#generic-type-parameter-naming)
 
-Menhir's strict, conflict-free parser uses token shape alone.
-[Syntax constraints](../assurance/verification-strategy.md#permanent-language-exclusions)
 In patterns, an initial uppercase letter in the final segment names a constructor.
 An unqualified lowercase- or underscore-prefixed name binds, except the wildcard
 `_`. In `match`, `is` and `let`/`var` (including `else`), `Pattern as name`
@@ -60,14 +61,14 @@ a permitted discard, or a distinct name to bind the whole.
 | Construct | Syntax | Status |
 | --- | --- | --- |
 | Module | Begin each file with `module Name;`. The surface parser also accepts qualified names such as `module Name.Path;`. | P (single name), M (qualified path) |
-| Import | `import Module.Path;` binds namespace `Path` (`Path.Operation(...)`). `import Module.Path as M;` binds namespace `M` and `import Module.Path { T, F as G };` selects explicit bare names. [Modules and packages](first-release.md#modules-and-packages) | M |
+| Import | `import Module.Path;` introduces the namespace `Path`. Use [aliases or selective imports](first-release.md#modules-and-packages) to choose local names. | M |
 | Visibility | `public` or `private` on declarations. `internal` grants eligible [runtime helpers](first-release.md#package-effect-contracts) visibility to sibling modules in the same locked package instance. | M |
 | Constant | `public const T Name = expression;` at module scope or `const T name = expression;` inside a function. The initializer must evaluate during compilation. [Required-static constants](surface-grammar.md#required-static-constants) | P |
 | Function | `public T Name(T1 a, T2 b)` followed by a block or `=> expression;` | P |
 | Constant-compatible function and static parameter | `public const T Name(...)` may also run at runtime. In `public T Name(const U config, V value)`, every call must supply a static `config`. | P |
 | Mathematical definition | `definition T Name(...) => expression;`, with no runtime representation implied; a pure block of immutable bindings ending in `return expression;` is equivalent | M |
 | Theorem and lemma | `theorem Name(...) ensures P proof { ... }`; `lemma` likewise. For a single postcondition, `proof by e;` supplies its justification. | M |
-| Record | `record Name(T1 Field1, ...)` with optional `invariant` clauses and a member body (`record Name { ... }` without primary parameters) | M (primary params/props/methods) |
+| Record | `record Name(T1 Field1, ...)` with optional `invariant` clauses and a member body (`record Name { ... }` without primary parameters) | M (primary parameters, properties and methods) |
 | Distinct wrapper | `distinct Name = T` introduces a nominal type with constructor and pattern `Name(val)`, projection `.Value`, and optional invariants and members. Its Gallina carrier is the underlying type. [Mathematical interpretation](../tooling/elaboration-prototype.md#nominal-types-resources-and-modules) | M |
 | Union | `union Name { Case1(T x); Case2; }`; nullary cases omit `()` in declarations, patterns, and expressions | M |
 | Property | `public T Name => expression;` defines a total, effect-free, allocation-free property | M |
@@ -159,24 +160,20 @@ Use explicit state to summarize longer histories. Machine guards, updates and
 ordinary invariants cannot use `old`. All property names must be distinct.
 [Event checking and trace replay](../tooling/model-checking.md#checking-every-event)
 
-The checker explores the reachable states from the initial state, testing every
-declared invariant. Breadth-first search with exact state identity returns a
-shortest counterexample when an invariant fails. The checker replays the
-transitions from the initial state before reporting the trace. After closing
-the reachable set, the checker refuses any transition whose guard never holds
-in that set. A self-loop or a transition to an already discovered state still
-counts as enabled. Success requires both safety and a reachable enabling state
-for every declared transition. An incomplete search or an invariant failure
-cannot establish that a transition is unreachable.
+The checker explores states in breadth-first order, using exact state
+identity. It replays a shortest counterexample before reporting an
+invariant failure. A successful search must cover every reachable state
+and enable each transition somewhere. Even a self-loop counts. Only a
+complete, safe search can establish that a transition is unreachable.
+
 Use [state queries](../tooling/model-checking.md#finding-states-and-deadlocks)
-to require a single history that reaches several field values together,
-or to require an enabled action in every state matching a condition.
-The latter check also requires at least one matching state. An enabled
-action alone gives no guarantee of eventual progress.
-The result is a development diagnostic scoped to the authored finite model.
-A proof or a claim about deployed behavior requires its own applicable evidence.
-[Claim status](../extensions/assurance-profiles.md#claim-status-and-what-each-status-licenses) ·
-[Model-checking extensions](../tooling/model-checking.md#extension-contract)
+to find several field values in the same state or check that every state
+matching a condition has an enabled action. The latter query requires
+at least one match. Use [progress checking](../tooling/model-checking.md#checking-progress)
+to ask whether a response must eventually occur.
+
+The verdict describes the authored finite model. Proofs and claims about
+deployed behavior require [separate evidence](../extensions/assurance-profiles.md#claim-status-and-what-each-status-licenses).
 
 ## Types
 
@@ -201,8 +198,8 @@ A proof or a claim about deployed behavior requires its own applicable evidence.
 | `Fn`, `FnMut`, `FnOnce` callbacks | Call mode, parameter modes and [bound regions](../tooling/elaboration-prototype.md#types-calls-and-proofs) must agree | M (selected forms) |
 | `Fn`, `FnMut`, `FnOnce` with `captures C` | Shared-call, exclusive-call and consuming-call function types with their capture sets | S |
 
-Use explicit `T.From(x)` for infallible widening and `T.TryFrom(x)` for a
-range-checked `Result`. The language excludes `null`, `T?` and automatic
+See [errors and failure](#errors-and-failure) for numeric conversions.
+The language excludes `null`, `T?` and automatic
 `T`/`Option<T>` conversion.
 [Exclusions](../assurance/verification-strategy.md#permanent-language-exclusions)
 
@@ -297,7 +294,7 @@ all naturals. Closed evaluation remains subject to elaborator resource limits.
 | Alternative pattern `P or Q` | Nonbinding alternatives in one unguarded match arm over a copyable scrutinee; each alternative retains its own coverage and resource checks | M |
 | Pattern test `e is P` | A successful pattern (including `Pattern as name`) binds its variables in later `&&` operands, the `then` branch of an `if` guard and the consequent of `==>`. [Pattern test scope](surface-grammar.md#pattern-test-scope) | M |
 | Record update `move base with { F = v }` | Declaration-order update; linear or affine records require `move`. A copyable record can use nonoverlapping nested field paths, as in `base with { F.G = v }` | M (copyable nested paths; direct fields) |
-| Pipeline `e \|> f($, y)` | Evaluates the LHS once by value and binds `$` across the RHS (supporting calls, labeled args, expressions, `move $`, and `in $`; linear values allow at most one `move $`) | M |
+| Pipeline `e \|> f($, y)` | Evaluates the left operand once by value. Use `$` in the right operand, including in labeled arguments, `in $` and `move $`. A linear value permits at most one `move $`. | M |
 | Formatting `builder.Write($"n={n}")` | The mathematical builder model returns an updated `TextBuilder` observed through `.Fits`, `.Written` and `.WrittenBytes`. A failed append preserves the bytes present before the call. The represented buffer API returns `Result<usize, CapacityError>`. | M (builder model), D (represented result) |
 
 **Parsed example** (operators, a conditional expression and a match):
@@ -330,7 +327,7 @@ public Nat Groups(Nat count, Nat size)
 | Collection loop | `foreach (let x in xs)`, `foreach (in x in xs)`, `foreach (ref x in xs)` select value, shared-read, and exclusive element iteration. Add `, let i` as in `foreach (in x, let i in xs)` for the zero-based position. | M ([selected models](loan-analysis.md#indexed-collection-iteration)), D ([iteration and exit rules](first-release.md#sequence-models-and-iteration)) |
 | While loop | `while (c) invariant P decreases m { ... }` | M |
 | [Ownership loop](#ownership-loops) | `loop (T x = move seed) invariant P decreases m { ... }` yields a value | S |
-| Scoped disposal | `using let h = init;` invokes `IDispose.Dispose(in h)` returning `Unit` on fallthrough, `return`, and `?` for the rest of the enclosing block (skipping disposal if `?` exits from `init`) | M |
+| Scoped disposal | `using let h = init;` schedules `IDispose.Dispose(in h)` returning `Unit` on fallthrough, return or propagation. Only successful initialization creates a cleanup obligation. | M |
 | Local effect confinement | `effect (!writes(x), !RawIO) { ... }` enforces tighter positive or negative (`!`) effect bounds over the block | M |
 | `break;`, `continue;` | Leave or restart the innermost `while` or `foreach`, closing local loans | M |
 | `break move x;`, `recur(move next);` | Yield the loop result or supply the next iteration's arguments | S ([ownership loops](#ownership-loops)) |
@@ -349,10 +346,10 @@ measure. Author only its functional invariant. Each exit closes the iteration's
 loans. [Loans and control flow](core-design.md#loans-and-control-flow)
 
 A scoped `using (let h = init) { ... }` is equivalent to a nested block
-starting with `using let h = init;` (M). The resource is not visible outside
-that block. A `using` resource and its loans must stay in scope through the enclosing
-block. Mathematical elaboration rejects `break` and `continue` across that
-boundary. Nested cleanup runs in reverse declaration order before exit.
+starting with `using let h = init;` (M). Mathematical elaboration
+rejects `break` and `continue` across the cleanup
+boundary. See [scoped cleanup](first-release.md#scoped-cleanup-and-receiver-calls)
+for lifetime, disposal order and effects.
 
 **Parsed example** (statement match with a nullary case, pin pattern, and `when` guard):
 
@@ -522,31 +519,30 @@ assumption. All predicates keep their ordinary checks and evaluation order.
 Only invariant names participate in `lifts`. Naming a `restores` clause leaves
 the loan-end proof requirement unchanged.
 
-**Sequential contract well-formedness (M for selected clauses, D in general).** `requires`, `ensures`, and
-`invariant` clauses are checked left-to-right in declaration order, and across
-`when`, `==>`, and `&&` guards. Earlier clauses and guard true-paths supply
-bounds, subtraction, and divisor premises for subsequent clauses—for example,
-`ensures idx <= a.Length` discharges `a[i]` indexing in a following
-`ensures (forall (usize i) when i < idx => a[i] < key)` without threading
-explicit dependent proof arguments. The [checked cases](../../tools/tests/test_holdfast_sequential_contracts.py)
-cover byte spans, read-only `Span<i64>` and `Span<usize>` indexing, and
-`usize` operations. A later clause cannot justify an earlier access.
-At the head of a `while` loop, a guard that holds only inside the body
-cannot establish an invariant's well-formedness.
-[Quantifier guards](surface-grammar.md#quantifier-guards) ·
-[Refinement rules](core-design.md#refinement-effects-and-staging)
+**Clause order (M for selected clauses, D in general).** Check `requires`,
+`ensures` and `invariant` clauses from left to right. Earlier clauses and
+true branches of `when`, `==>` and `&&` guards can justify an index,
+subtraction or division. For example, put the bound before the access.
 
-Effects union reads, writes and named calls and charge the bound
-at each call, mapping callee parameters to actual places. Passing a named
-loan or receiver to a checked helper that never accesses it contributes no
-read. Assigning a fresh value to a scalar place counts as a write. A compound
-assignment also reads the previous value, and restoring a value still counts
-as a write. Package exports publish a closed bound. Record methods may inherit
-a receiver read or write, an empty bound, or a named effect set from their
-enclosing record. A method with its own clause uses that bound.
-Private helpers and methods can infer receiver, parameter
-and callback effects. Package-internal helpers carry their checked footprints
-across sibling modules. [Package effect contracts](first-release.md#package-effect-contracts)
+```hf
+ensures idx <= a.Length
+ensures (forall (usize i) when i < idx => a[i] < key)
+```
+
+Together the first clause and the quantifier guard prove `i < a.Length`.
+Reversing the clauses loses that proof. Similarly, a guard that holds only
+in the body of a `while` loop cannot justify an access in its invariant.
+The [checked cases](../../tools/tests/test_holdfast_sequential_contracts.py)
+cover byte spans, read-only `Span<i64>` and `Span<usize>` indexing and
+`usize` operations. See [quantifier guards](surface-grammar.md#quantifier-guards)
+and [refinement rules](core-design.md#refinement-effects-and-staging).
+
+**Effects.** At each call, map the callee's parameters to the caller's
+places. Combine the resulting reads, writes and calls. Passing a loan or
+receiver to a checked helper that never accesses it adds no read. A scalar
+assignment writes the place. A compound assignment also reads it. Restoring
+the original value still counts as a write. See [package effect contracts](first-release.md#package-effect-contracts)
+for exported bounds, record defaults, helper inference and callbacks.
 
 In the following example, each `Ok(slot)` test binds `slot` in the consequent of its own
 clause. [Pattern test scope](surface-grammar.md#pattern-test-scope)
@@ -665,11 +661,15 @@ freedom from unexpected traps under their entry conditions. The target classifie
 environmental faults.
 [R-05-100](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-05-100) ·
 [Loans and control flow](core-design.md#loans-and-control-flow)
-Checked arithmetic returns `Result<T, ArithmeticError>`. Widening with
+
+[Checked arithmetic](first-release.md#primitive-semantics) returns `Result<T, ArithmeticError>`.
+Widening with
 `T.From(x)` returns `T` directly. `T.TryFrom(x)` checks the range and returns
 `Result<T, ConversionError>`. Propagating `Err` or `None` with `e?` preserves
-`out` initialization and cleanup duties. Examine every `Result`, including
-`Result<Unit, E>`, and account for every tracked resource. An executable function
+`out` initialization and cleanup duties.
+
+Examine every `Result`, including `Result<Unit, E>`. Account for every
+tracked resource. An executable function
 that owns a record or tuple owes each verdict separately. Exhaustive matches
 transfer obligations to the selected payload bindings. Returning the aggregate
 forwards them. The prototype accepts transfers to constructors and executable
@@ -723,7 +723,7 @@ grade-directed tools follow the [graded selection protocol](../extensions/graded
 | `async`, `scope`, `spawn`, `await`, `commit`, `on cancel` | [Structured tasks](../extensions/handlers-async.md) | S |
 | Cells, snapshots and local aliases | [Interior mutability](../extensions/interior-mutability.md#local-qualification-evidence-q25bi-and-q25bl) | M (local cells with deeply immutable, authority-free payloads), D (concurrent protocols) |
 | Descriptors, derivation and generated declarations | [Metaprogramming](../extensions/metaprogramming.md) | D |
-| `captures`, mode-crossing lattice, `mode m` / `effect E` 2LTT staging | [Modal and staged polymorphism](../extensions/modal-staged-polymorphism.md) | D |
+| Capture checks, mode crossing and compile-time `mode m` and `effect E` parameters | [Modal and staged polymorphism](../extensions/modal-staged-polymorphism.md) | D |
 | `quotient`, AdapTT/Trocq transfer, `relational ensures`, `declassify`, session choreographies | [Quotients, IFC, and sessions](../extensions/quotients-relational-sessions.md) | D |
 | Linear resource/time credits in `Delta`, guarded `ITree`, bit-level layout lenses | [Credits, ITrees, and layouts](../extensions/credits-reactive-layouts.md) | D |
 | Slotted e-graph saturation and independent minimal-CIC dual checking | [Slotted e-graphs and kernel diversity](../extensions/proof-automation-kernel-diversity.md) | D |

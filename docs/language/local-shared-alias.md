@@ -1,10 +1,10 @@
 # Local shared aliases of a stable record
 
-The [borrowing promotion contract](core-design.md#borrow-analysis-promotion)
-requires a source computation, a resource interpretation and checked exits.
-The [rack client](../../tools/tests/fixtures/shared-rack.hf) selects a local
-`shared ref` rule for reading a current field through one handle after another
-handle updates the same record. A snapshot alone cannot provide this read.
+In the [rack client](../../tools/tests/fixtures/shared-rack.hf), two
+`shared ref` handles point to one record. After one updates a field, the
+other must see the new value. A snapshot would still hold the old value.
+The [borrowing rules](core-design.md#borrow-analysis-promotion) require
+a source computation, a resource interpretation and checked exits.
 
 ## Identity and lifetime
 
