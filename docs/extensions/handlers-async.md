@@ -476,6 +476,62 @@ successful C steps on a checked image. Linking it to compiled instructions
 and admitting the [storage manifest](full-language-review.md#runtime-storage),
 actual delays and restart policy remain separate requirements.
 
+### Dispatch and cooperative restart
+
+The same command runs a [two-slot service](../../tools/toolchain/handler_dispatch.c#hf_rotation)
+for the development request. Each rotation visits slot 0 then slot 1.
+The owner supplies one offer per slot. It contains the operation answers and
+an optional cancellation key. An activation stops on return or just before
+the next control decision. The six decisions occur at helper entry, helper
+resumption, child collection, the final checkpoint, cleanup and after commit.
+A caller cannot interrupt the final checkpoint between its decision and
+the commit. A pending cancellation waits until the next decision.
+
+The [dispatcher proof](../../tools/rocq/handler_dispatch.v#service) checks
+both directions of every test in the numerical table. Each activation runs
+at most nine rows and costs at most 14 units. Only a key with the current
+namespace, slot and generation can supply the cancellation bits. The
+[control proof](../../tools/rocq/handler_service.v#cancellation) establishes
+that accepted cancellation occurs once and ends in cancellation or a held
+exit. Repeated requests during cleanup do not restart it. A request at
+the postcommit checkpoint receives a late reply and leaves the sum
+published. A request after return receives a stale reply.
+
+For two newly bound requests, [five rotations](../../tools/rocq/handler_service.v#rotation)
+suffice for both returns. Each offer can change the operation answers.
+Each slot incurs its own work and five dispatch gaps, including visits
+after an early return. If each gap costs at most `g`, the pair costs at
+most `68 + 10*g`. The [longest pair](../../tools/rocq/handler_service.v#tight)
+attains 98 units with a gap of three. Collection is separate. These bounds
+assume serialized access, a visit in each rotation, and the declared wait
+charges. They exclude time waiting for the first offer and for collection.
+
+The local storage manifest reports the C11 object sizes checked by the
+[driver](../../tools/toolchain/handler_dispatch_oracle.c#hf_dispatch_trial).
+The service owns two fixed 56-byte slots and one four-byte namespace
+counter, 116 bytes in all. The read-only table takes 2,322 bytes. The
+owner supplies two 20-byte offers and two 48-byte activity records per
+rotation. Each key and each receipt takes 12 bytes. The owner keeps
+occupancy and activity records private. Its 16-byte occupancy report
+counts free, busy, quarantined and exhausted slots separately. A slot
+reserves space for its helper, child, cleanup and completion at binding.
+Cleanup needs no additional allocation.
+
+An [idle restart](../../tools/rocq/handler_restart.v#exact_gate) advances
+the namespace and restores both generation counters. Each counter permits
+256 identities, including zero. An occupied slot, an unread result or a
+[quarantined record](../../tools/rocq/handler_restart.v#held) prevents
+restart. The [lifetime bound](../../tools/rocq/handler_restart.v#lifetime)
+limits each slot to 65,536 successful bindings across arbitrary actions.
+The [C11 driver](../../tools/toolchain/handler_dispatch_oracle.c#hf_lifetime)
+reaches 131,072 ready calls across both slots, offering the previous keys
+during each later request. An old key stays invalid through later [collections](../../tools/rocq/handler_restart.v#across_collection)
+and [restarts](../../tools/rocq/handler_restart.v#across_restart).
+The checker assumes protected owner storage, intact counters and truthful
+release gates. This covers a cooperative restart. Crash recovery, device
+quiescence, stack and target layout, key authentication and platform
+admission still require the [runtime storage evidence](full-language-review.md#runtime-storage).
+
 <a id="qualification"></a>
 
 ## First async service qualification

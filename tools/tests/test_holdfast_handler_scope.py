@@ -49,14 +49,28 @@ def _replay() -> None:
         ensure((native["incarnations"], native["gap"], native["tight_pair_ticks"]) == (256, 3, 200),
                "wrong exhaustion or cadence bound")
         ensure((native["mixed_rows"], native["mixed_ticks"]) == (94, 145), "lost mixed exit work")
+        dispatch = cast("dict[str, object]", native["dispatch"])
+        ensure((dispatch["turns"], dispatch["max_rows"], dispatch["max_ticks"]) == (5, 9, 14),
+               "changed activation envelope")
+        ensure((dispatch["pair_ticks"], dispatch["epochs"], dispatch["gap"]) == (98, 256, 3),
+               "wrong paired deadline or epoch budget")
+        ensure(dispatch["lifetime_calls"] == 131072, "wrong maximum successful bindings")
+        manifest = cast("dict[str, object]", dispatch["manifest"])
+        ensure((manifest["slot_bytes"], manifest["service_bytes"], manifest["table_bytes"]) == (56, 116, 2322),
+               "missing serialized service storage")
         units = cast("dict[str, str]", report["units"])
-        ensure({"handler_visitor.v", "handler_cadence.v", "handler_lease.v", "handler_budget.v"} <= units.keys(),
+        ensure({"handler_visitor.v", "handler_cadence.v", "handler_lease.v", "handler_budget.v",
+                "handler_dispatch.v", "handler_restart.v", "handler_service.v"} <= units.keys(),
                "missing runtime units")
         audited = cast("list[str]", report["theorems"])
         ensure({"HandlerWitness.machine", "HandlerWitness.schedule", "HandlerWitness.lease",
-                "HandlerWitness.protected", "HandlerLease.exhausted"} <= set(audited), "missing runtime audit")
+                "HandlerWitness.protected", "HandlerLease.exhausted", "HandlerWitness.service",
+                "HandlerWitness.restart", "HandlerWitness.pair", "HandlerWitness.lifetime", "HandlerService.cancellation",
+                "HandlerService.isolation", "HandlerService.tight", "HandlerDispatch.masked", "HandlerRestart.across_collection",
+                "HandlerRestart.across_restart", "HandlerRestart.held"} <= set(audited), "missing runtime audit")
         faults = cast("list[dict[str, object]]", native["fault_controls"])
-        ensure([f["exit_code"] for f in faults] == list(range(11, 27)), "wrong native refusal")
+        ensure([f["exit_code"] for f in faults] == [*range(11, 27), *range(31, 42)],
+               "wrong native refusal")
         boundary = source.replace(b"17", b"0").replace(b"25", b"255")
         ensure(handler_request.project(compiled, boundary)[:2] == (0, 255), "wrong byte inputs")
         for before, after, reason in (

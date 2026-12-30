@@ -11,7 +11,8 @@ from toolchain.hashing import sha256_bytes
 
 type Code = list[tuple[int, int, int]]
 UNITS = ("handler_async_laws", "handler_scope", "handler_request", "handler_reactions", "handler_storage", "handler_delivery",
-         "handler_rounds", "handler_rotation", "handler_visitor", "handler_cadence", "handler_lease", "handler_budget")
+         "handler_rounds", "handler_rotation", "handler_visitor", "handler_cadence", "handler_lease", "handler_budget",
+         "handler_dispatch", "handler_restart", "handler_service")
 AUDIT = (
     "HandlerScope.at_index", "HandlerScope.every_ticket", "HandlerScope.tail_cost",
     "HandlerScope.release", "HandlerScope.withheld", "HandlerScope.mixed",
@@ -31,6 +32,12 @@ AUDIT = (
     "HandlerWitness.schedule", "HandlerWitness.lease", "HandlerWitness.protected",
     "HandlerWitness.machine_bounds", "HandlerWitness.campaign", "HandlerWitness.conservation",
     "HandlerBudget.tight", "HandlerBudget.classified",
+    "HandlerDispatch.masked", "HandlerDispatch.wrong_ticket", "HandlerDispatch.certificate",
+    "HandlerDispatch.sound", "HandlerDispatch.progress", "HandlerWitness.service",
+    "HandlerRestart.exact_gate", "HandlerRestart.across_restart", "HandlerRestart.across_collection",
+    "HandlerRestart.occupancy", "HandlerWitness.lifetime", "HandlerRestart.held", "HandlerRestart.exhaustion", "HandlerWitness.restart",
+    "HandlerService.control_key", "HandlerService.cancellation", "HandlerService.isolation",
+    "HandlerService.tight", "HandlerWitness.pair",
 )
 
 
@@ -111,7 +118,7 @@ def witness(code: Code, x: int, y: int, ticks: int) -> str:
     return f"""(* SPDX-License-Identifier: Apache-2.0 *)
 From Stdlib Require Import Lists.List Arith.PeanoNat.
 Require Import handler_request handler_reactions handler_storage handler_delivery handler_rotation.
-Require Import handler_visitor handler_cadence handler_lease handler_budget.
+Require Import handler_visitor handler_cadence handler_lease handler_budget handler_dispatch handler_restart handler_service.
 Import ListNotations HandlerRequest HandlerReactions HandlerStorage.
 Definition table := [{table}].
 Theorem image : map encode (lower request) = table.
@@ -125,6 +132,12 @@ Definition schedule := fun slots jobs limit =>
 Definition lease := fun i n ms => HandlerLease.lifecycle table {x} {y} i n ms exact_image.
 Definition protected := fun i acts => HandlerLease.invariant table {x} {y} i acts exact_image.
 Definition campaign := fun i acts => HandlerBudget.campaign table {x} {y} i acts exact_image.
+Definition pair := fun k n m a b gaps g =>
+  HandlerService.rotation table {x} {y} k n m a b gaps g exact_image.
+Definition lifetime := fun j cmds => HandlerRestart.lifetime table {x} {y} j cmds exact_image.
+Definition restart := fun cmds => HandlerRestart.protected table {x} {y} cmds exact_image.
+Definition service := fun i n offers =>
+  HandlerDispatch.service table {x} {y} i n offers exact_image.
 Definition conservation := HandlerBudget.conservation table {x} {y}.
 Definition cuts := fun a => every_cut a request.
 Definition capacity := fun p => bounded {x} {y} p
