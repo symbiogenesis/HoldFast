@@ -162,7 +162,6 @@ def proof(root: Path, code: tuple[int, ...], driver: dict[str, tuple[int, ...]] 
     units.append(("SearchImage.v", witness(code, machine.DRIVER if driver is None else driver)))
     for name, source in units:
         text = source.decode("utf-8")
-        solver_ledger.check_kernel_profile(text)
         if solver_ledger.ledger(text):
             raise ValueError(f"unexpected assumption in {name}")
     refs = [f"FindByte.{name}" for name in _LAWS]

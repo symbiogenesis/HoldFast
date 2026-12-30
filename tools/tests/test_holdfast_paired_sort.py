@@ -13,7 +13,6 @@ INDEPENDENT_CASES = True
 
 def _check_model() -> None:
     source = (TOOLS / "rocq" / "paired_sort.v").read_text(encoding="utf-8")
-    solver_ledger.check_kernel_profile(source)
     ensure(not solver_ledger.ledger(source), "paired sort model introduced axioms")
     axioms, _, _ = rocq_cache.verify_gallina_units(
         [("paired_sort.v", source.encode("utf-8"))],
@@ -38,7 +37,6 @@ def _check_native_sort() -> None:
     with parser.cached_build(root) as compiled:
         parsed = parser.parse_source(compiled, source, surface=True)
     checked = elaborate.elaborate(source, parsed)
-    solver_ledger.check_kernel_profile(checked.gallina)
     ensure(not solver_ledger.ledger(checked.gallina), "paired sort source admitted an obligation")
     axioms, _, _ = rocq_cache.verify_gallina_units(
         [("PairedSort.v", checked.gallina.encode("utf-8"))],

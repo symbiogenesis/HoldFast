@@ -704,7 +704,6 @@ def _verify_copy_service_coverage(
     checked = elaborate.elaborate(source, parsed)
     binding = copy_live_id_binding.render_binding(parsed)
     for unit in (laws_bytes.decode("utf-8"), checked.gallina, binding):
-        solver_ledger.check_kernel_profile(unit)
         if solver_ledger.ledger(unit):
             raise ValueError("handoff Q25bb source or law unit declares solver assumptions")
     expected: dict[str, object] = {
@@ -1174,7 +1173,6 @@ def _run_producer_live_check(
         branch_verdict = ifc_checker.check(contract, branch_stmt)
         rocq_dir = root / "tools" / "rocq"
         ifc_source = (rocq_dir / "relational_ifc.v").read_bytes()
-        solver_ledger.check_kernel_profile(ifc_source.decode("utf-8"))
         zero_declared = not solver_ledger.ledger(ifc_source.decode("utf-8"))
         rocq_ok = True
         if replay_rocq:

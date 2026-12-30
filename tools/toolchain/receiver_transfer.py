@@ -310,7 +310,6 @@ def qualify(root: Path, ccomp: Path | None, *, replay_rocq: bool) -> dict[str, o
     paths = _paths(reports)
     proof = _proof(checked.gallina)
     unit = checked.gallina + proof
-    solver_ledger.check_kernel_profile(unit)
     if solver_ledger.ledger(unit):
         raise ValueError("unexpected receiver solver premise")
     if replay_rocq:

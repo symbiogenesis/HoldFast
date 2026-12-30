@@ -404,7 +404,6 @@ def _replay_graded_fixture(
 ) -> graded_exchange.GradedClient:
     parsed = parser.parse_source(compiled, source, surface=True)
     checked = elaborate.elaborate(source, parsed)
-    solver_ledger.check_kernel_profile(checked.gallina)
     if ledger := solver_ledger.ledger(checked.gallina):
         raise ValueError(f"{checked.module} relies on solver axioms: {ledger}")
 
@@ -573,7 +572,6 @@ def qualify_graded_lowering_erasure(
     """Qualify Q25be graded lowering and erasure with Rocq/rocqchk and C11/CompCert."""
     resolved_ccomp = _resolve_optional_ccomp(ccomp_path)
     rocq_text = GRADED_LOWERING_ERASURE_V.read_text(encoding="utf-8")
-    solver_ledger.check_kernel_profile(rocq_text)
     if ledger := solver_ledger.ledger(rocq_text):
         raise ValueError(f"graded_lowering_erasure.v must declare zero axioms, found {ledger}")
 
@@ -640,7 +638,6 @@ def qualify_graded_lowering_erasure(
             rt_source = _instantiate_runtime_source(mapping)
             rt_parsed = parser.parse_source(compiled, rt_source, surface=True)
             rt_checked = elaborate.elaborate(rt_source, rt_parsed)
-            solver_ledger.check_kernel_profile(rt_checked.gallina)
             if rt_ledger := solver_ledger.ledger(rt_checked.gallina):
                 raise ValueError(f"{variant_name} relies on solver axioms: {rt_ledger}")
             lowered_variants[variant_name] = sync_lowering.lower_module(

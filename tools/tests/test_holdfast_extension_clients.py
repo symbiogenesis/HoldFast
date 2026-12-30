@@ -25,7 +25,6 @@ def _static_q25bg_and_rocq_profile_case() -> None:
         "graded_cbv_span_carrier" not in ext_text,
         "extension_clients.v must not import graded_cbv_span_carrier",
     )
-    solver_ledger.check_kernel_profile(ext_text)
     ensure(not solver_ledger.ledger(ext_text), "extension_clients.v must declare zero axioms")
 
     positives, negatives = extension_clients.build_q25bg_embedding_fixtures()
@@ -107,7 +106,6 @@ def _static_q25bl_protocol_suite_case() -> None:
 
 def _rocq_extension_clients_proofs_case() -> None:
     ext_text = extension_clients.EXTENSION_CLIENTS_V.read_text(encoding="utf-8")
-    solver_ledger.check_kernel_profile(ext_text)
     ensure(not solver_ledger.ledger(ext_text), "extension_clients.v must declare zero axioms")
     ensure(
         len(extension_clients.EXTENSION_CLIENT_THEOREMS) == 17,

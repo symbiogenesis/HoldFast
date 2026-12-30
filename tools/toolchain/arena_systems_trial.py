@@ -897,7 +897,6 @@ def _run_rocq_replay(root: Path, *, replay_rocq: bool) -> dict[str, object]:
              for name in ("arena_systems_trial.v", "mutation_cell_laws.v", "publication_dma.v")]
     for name, data in units:
         text = data.decode()
-        solver_ledger.check_kernel_profile(text)
         if solver_ledger.ledger(text):
             raise ValueError(f"{name} must declare zero axioms")
     reported_axioms: list[str] = []

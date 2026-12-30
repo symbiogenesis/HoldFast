@@ -612,7 +612,6 @@ def qualify_lending_loop_lowering(
     """Qualify Q25fa carried-loan and lending-loop lowering with Rocq/rocqchk and C11 execution."""
     resolved_ccomp = resolve_ccomp(ccomp_path)
     rocq_text = LENDING_LOOP_LOWERING_V.read_text(encoding="utf-8")
-    solver_ledger.check_kernel_profile(rocq_text)
     if ledger := solver_ledger.ledger(rocq_text):
         raise ValueError(f"lending_loop_lowering.v must declare zero axioms, found {ledger}")
 
@@ -637,7 +636,6 @@ def qualify_lending_loop_lowering(
         negative_controls = _check_negative_source_controls(compiled)
 
     checked = elaborate.elaborate(QUALIFICATION_SOURCE, parsed)
-    solver_ledger.check_kernel_profile(checked.gallina)
     if ledger := solver_ledger.ledger(checked.gallina):
         raise ValueError(f"lending-loop qualification module relies on solver axioms: {ledger}")
 

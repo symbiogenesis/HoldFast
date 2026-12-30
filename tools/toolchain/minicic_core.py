@@ -205,7 +205,6 @@ def replay(directory: Path, *, maps: bool) -> dict[str, object]:
         sources.extend([("MapCertificates.v", _quote(certificates)), (_MAP.name, _MAP.read_bytes())])
     for name, source in sources:
         text = source.decode("utf-8")
-        solver_ledger.check_kernel_profile(text)
         if solver_ledger.ledger(text):
             raise ValueError(f"unexpected assumptions in {name}")
     compiler = [*proofenv.rocq_command(), "-q"]

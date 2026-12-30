@@ -1009,7 +1009,6 @@ def replay_scenario_in_rocq(
     theorem_names: Sequence[str],
 ) -> tuple[int, int]:
     """Compile scenario Gallina against prepare_and_inspect.v, audit assumptions, and run rocqchk."""
-    solver_ledger.check_kernel_profile(gallina)
     if solver_ledger.ledger(gallina):
         raise ValueError(f"{module_name} must not declare solver-trust axioms")
 
@@ -1155,7 +1154,6 @@ def run_repair_scenario(
             obligations_reproved=2,
         )
 
-    solver_ledger.check_kernel_profile(gallina)
     if solver_ledger.ledger(gallina):
         raise ValueError(f"{module_name} declared unexpected solver-trust axioms")
 

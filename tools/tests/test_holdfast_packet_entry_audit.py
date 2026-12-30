@@ -42,7 +42,6 @@ EXPECTED_CASE_NAMES = (
 
 def _rocq_packet_entry_exclusion_case() -> None:
     rocq_text = packet_entry_audit.PACKET_ENTRY_EXCLUSION_V.read_text(encoding="utf-8")
-    solver_ledger.check_kernel_profile(rocq_text)
     ensure(not solver_ledger.ledger(rocq_text), "packet_entry_exclusion.v must declare zero axioms")
     ensure(
         len(packet_entry_audit.PACKET_ENTRY_EXCLUSION_THEOREMS) == 9,

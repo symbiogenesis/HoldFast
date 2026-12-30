@@ -170,11 +170,10 @@ def _strip_rocq_scan(text: str, *, strip_strings: bool, both: bool = False) -> t
                 depth += 1 if cm.group(0) == "(*" else -1
             newlines = text[c_start:pos].count("\n")
             nl = "\n" * newlines if newlines else ""
+            stripped = f" {nl}" if depth == 0 else nl
+            out_comments.append(stripped if strip_strings else nl)
             if both:
-                out_comments.append(nl)
-                out_both.append(f" {nl}" if depth == 0 else nl)
-            else:
-                out_comments.append(f" {nl}" if strip_strings and depth == 0 else nl)
+                out_both.append(stripped)
         else:
             s_start = start
             while True:
@@ -186,15 +185,10 @@ def _strip_rocq_scan(text: str, *, strip_strings: bool, both: bool = False) -> t
                 if sm.group(0) == '"':
                     break
             seg = text[s_start:pos]
+            stripped = " " + "\n" * seg.count("\n") if both or strip_strings else seg
+            out_comments.append(stripped if strip_strings else seg)
             if both:
-                out_comments.append(seg)
-                nl_s = "\n" * seg.count("\n")
-                out_both.append(f" {nl_s}" if nl_s else " ")
-            elif strip_strings:
-                nl_s = "\n" * seg.count("\n")
-                out_comments.append(f" {nl_s}" if nl_s else " ")
-            else:
-                out_comments.append(seg)
+                out_both.append(stripped)
     comments_str = "".join(out_comments)
     return (comments_str, "".join(out_both)) if both else (comments_str, comments_str)
 
@@ -220,7 +214,7 @@ def _check_profile_stripped(stripped: str, *, allow_cofixpoint: bool = False) ->
 
 
 def check_kernel_profile(gallina: str, *, allow_cofixpoint: bool = False) -> None:
-    """Enforce HoldFast's minimal CIC kernel-feature profile on Gallina sources."""
+    """Check the profile alone. Call ledger directly when auditing assumptions too."""
     _check_profile_stripped(
         strip_rocq_comments(gallina, strip_strings=True), allow_cofixpoint=allow_cofixpoint,
     )

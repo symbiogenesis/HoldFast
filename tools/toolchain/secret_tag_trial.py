@@ -851,7 +851,6 @@ def qualify_secret_tag(
     laws_path = root / SECRET_TAG_VERIFY_V
     laws_bytes = laws_path.read_bytes()
     laws_text = laws_bytes.decode("utf-8")
-    solver_ledger.check_kernel_profile(laws_text)
     if laws_ledger := solver_ledger.ledger(laws_text):
         raise ValueError(f"secret_tag_verify.v must declare zero axioms, found {laws_ledger}")
 
@@ -865,7 +864,6 @@ def qualify_secret_tag(
     with parser.cached_build(root) as compiled:
         parsed = parser.parse_source(compiled, hf_bytes, surface=True)
     checked = elaborate.elaborate(hf_bytes, parsed)
-    solver_ledger.check_kernel_profile(checked.gallina)
     if ledger := solver_ledger.ledger(checked.gallina):
         raise ValueError(f"examples/tag_verify.hf relies on solver axioms: {ledger}")
 

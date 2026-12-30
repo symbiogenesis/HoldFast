@@ -87,7 +87,6 @@ def measure(root: Path, *, replay: bool = False) -> dict[str, object]:
     with parser.cached_build(root) as compiled:
         syntax = parser.parse_source(compiled, source.data, surface=True)
     checked = elaborate.elaborate(source.data, syntax)
-    solver_ledger.check_kernel_profile(checked.gallina)
     if solver_ledger.ledger(checked.gallina):
         raise ValueError("word benchmark relies on solver assumptions")
     lowered = sync_lowering.lower_module(source.data, syntax, checked=checked)

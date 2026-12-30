@@ -377,7 +377,6 @@ def units(
     sources.append((GENERATED, generated))
     for name, data in sources:
         source = data.decode()
-        solver_ledger.check_kernel_profile(source)
         if solver_ledger.ledger(source):
             raise ValueError(f"unexpected assumptions in packet execution proof {name}")
     (directory / GENERATED).write_bytes(generated)

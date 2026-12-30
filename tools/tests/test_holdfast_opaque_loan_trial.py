@@ -18,7 +18,6 @@ ROOT = TOOLS.parent
 
 def _pure_comparisons_and_disclosure() -> None:
     v_src = (ROOT / opaque_loan_trial.OPAQUE_LOAN_TRIAL_V).read_text(encoding="utf-8")
-    solver_ledger.check_kernel_profile(v_src)
     ensure(not solver_ledger.ledger(v_src), "opaque_loan_trial.v must declare zero solver axioms")
     ensure(
         len(opaque_loan_trial.OPAQUE_LOAN_THEOREMS) == 7,

@@ -29,7 +29,6 @@ def _parse_and_elaborate(source: bytes) -> tuple[object, elaborate.CheckedElabor
 
 def _rocq_proofs_case() -> None:
     rocq_text = two_phase_lowering.TWO_PHASE_LOWERING_V.read_text(encoding="utf-8")
-    solver_ledger.check_kernel_profile(rocq_text)
     ensure(not solver_ledger.ledger(rocq_text), "two_phase_lowering.v must declare zero axioms")
     ensure(len(two_phase_lowering.TWO_PHASE_LOWERING_THEOREMS) >= 8, "expected at least 8 theorems")
 

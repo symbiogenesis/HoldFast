@@ -93,7 +93,6 @@ def proof(root: Path, plans: list[Schedule], gallina: str) -> dict[str, object]:
     units.extend([("StreamingChecksum.v", gallina.encode("utf-8")), ("ScanTables.v", _witness(plans))])
     for name, data in units:
         text = data.decode("utf-8")
-        solver_ledger.check_kernel_profile(text)
         if solver_ledger.ledger(text):
             raise ValueError(f"unexpected assumptions in {name}")
     refs = [f"StreamingSchedule.{law}" for law in (

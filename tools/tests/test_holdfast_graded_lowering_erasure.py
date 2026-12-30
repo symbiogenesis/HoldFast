@@ -27,7 +27,6 @@ ROOT = TOOLS.parent
 
 def _rocq_proofs_case() -> None:
     rocq_text = graded_lowering_erasure.GRADED_LOWERING_ERASURE_V.read_text(encoding="utf-8")
-    solver_ledger.check_kernel_profile(rocq_text)
     ensure(not solver_ledger.ledger(rocq_text), "graded_lowering_erasure.v must declare zero axioms")
     ensure(
         len(graded_lowering_erasure.GRADED_LOWERING_ERASURE_THEOREMS) >= 10,

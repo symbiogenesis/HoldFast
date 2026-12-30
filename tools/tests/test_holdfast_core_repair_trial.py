@@ -40,7 +40,6 @@ _PREPARE_AND_INSPECT_PROOFS = (
 
 def _rocq_prepare_and_inspect_proofs() -> None:
     rocq_source = (TOOLS / "rocq" / "prepare_and_inspect.v").read_text(encoding="utf-8")
-    solver_ledger.check_kernel_profile(rocq_source)
     ensure(not solver_ledger.ledger(rocq_source), "prepare_and_inspect.v must declare zero axioms")
     reported_axioms, _, _ = rocq_cache.verify_gallina_units(
         [("prepare_and_inspect.v", rocq_source.encode("utf-8"))],
@@ -62,7 +61,6 @@ def _compiled_scenario_rocq_replay() -> None:
         ensure(rep.replay_metrics.rocq_compile_ns > 0, f"{rep.scenario}: missing Rocq compile timing")
         ensure(rep.replay_metrics.rocqchk_ns > 0, f"{rep.scenario}: missing rocqchk timing")
         ensure(rep.repaired_accepted and rep.relation_preserved, f"{rep.scenario}: repair failed")
-        solver_ledger.check_kernel_profile(rep.emitted_gallina)
         ensure(not solver_ledger.ledger(rep.emitted_gallina), f"{rep.scenario}: emitted axioms")
         seen_gallina.add(rep.emitted_gallina)
     ensure(len(seen_gallina) == 3, "each scenario must compile distinct Gallina")
@@ -157,7 +155,6 @@ def _three_scenario_repair_trial_measurements() -> None:
         ensure(rep.generation_after > rep.generation_before, f"{rep.scenario}: generation unchanged")
         ensure(bool(rep.rocq_relation_name) and bool(rep.rocq_theorem_names), "missing Rocq relation metadata")
         ensure(rep.replay_metrics.elapsed_ns > 0, f"{rep.scenario}: replay elapsed_ns must be positive")
-        solver_ledger.check_kernel_profile(rep.emitted_gallina)
         ensure(not solver_ledger.ledger(rep.emitted_gallina), f"{rep.scenario}: unexpected axioms")
 
     sem = by_name["semantic_change"]

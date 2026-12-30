@@ -315,7 +315,6 @@ def qualify_two_phase_lowering(
     """Qualify Q25cd two-phase receiver lowering with Rocq/rocqchk and C11 execution."""
     resolved_ccomp = first_slice._resolve_ccomp(ccomp_path)
     rocq_text = TWO_PHASE_LOWERING_V.read_text(encoding="utf-8")
-    solver_ledger.check_kernel_profile(rocq_text)
     if ledger := solver_ledger.ledger(rocq_text):
         raise ValueError(f"two_phase_lowering.v must declare zero axioms, found {ledger}")
 
@@ -340,7 +339,6 @@ def qualify_two_phase_lowering(
         negative_controls = _check_negative_neighbors(compiled)
 
     checked = elaborate.elaborate(QUALIFICATION_SOURCE, parsed)
-    solver_ledger.check_kernel_profile(checked.gallina)
     if ledger := solver_ledger.ledger(checked.gallina):
         raise ValueError(f"two-phase qualification module relies on solver axioms: {ledger}")
 

@@ -935,7 +935,6 @@ def _replay_rocq_trial(root: Path) -> dict[str, object]:
     """Verify `tools/rocq/opaque_loan_trial.v` under Rocq + `Print Assumptions` + `rocqchk`."""
     v_path = root / OPAQUE_LOAN_TRIAL_V
     source_text = v_path.read_text(encoding="utf-8")
-    solver_ledger.check_kernel_profile(source_text)
     ledger_entries = solver_ledger.ledger(source_text)
     if ledger_entries:
         raise ValueError(f"opaque_loan_trial.v must declare zero solver axioms: {ledger_entries}")
@@ -976,7 +975,6 @@ def qualify_opaque_loan_trial(root: Path, *, replay_rocq: bool = True) -> dict[s
     else:
         v_path = resolved_root / OPAQUE_LOAN_TRIAL_V
         source_text = v_path.read_text(encoding="utf-8")
-        solver_ledger.check_kernel_profile(source_text)
         rocq_replay = {
             "replayed": False,
             "source_path": str(OPAQUE_LOAN_TRIAL_V).replace("\\", "/"),

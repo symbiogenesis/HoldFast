@@ -800,7 +800,6 @@ class CoreSoundnessChecker:
         ]
 
         for idx, verdict in enumerate(accepted_verdicts, start=1):
-            solver_ledger.check_kernel_profile(verdict.emitted_gallina)
             if solver_ledger.ledger(verdict.emitted_gallina):
                 raise ValueError(f"emitted Gallina for {verdict.name} declared solver axioms")
             unit_stem = f"sync_core_prog_{idx}"

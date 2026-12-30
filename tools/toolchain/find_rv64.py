@@ -180,7 +180,6 @@ Definition refusal := fun m k xs => denied linked m k xs matches.
     units.append(("RVSearchImage.v", witness.encode("ascii")))
     for name, source in units:
         text = source.decode("utf-8")
-        solver_ledger.check_kernel_profile(text)
         if solver_ledger.ledger(text):
             raise ValueError(f"unexpected assumption in {name}")
     refs = ["FindByte.earliest", "SearchRV64.loop", "RVSearchImage.matches", "RVSearchImage.dispatch",

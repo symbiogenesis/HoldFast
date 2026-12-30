@@ -209,7 +209,6 @@ def _run_cli(argv: list[str]) -> tuple[int, dict[str, object]]:
 
 def _rocq_minicic_spec_proofs() -> None:
     rocq_source = (TOOLS / "rocq" / "minicic_spec.v").read_text(encoding="utf-8")
-    solver_ledger.check_kernel_profile(rocq_source)
     ensure(not solver_ledger.ledger(rocq_source), "minicic_spec.v must declare zero axioms")
 
     with tempfile.TemporaryDirectory(prefix="holdfast-minicic-core-") as core:

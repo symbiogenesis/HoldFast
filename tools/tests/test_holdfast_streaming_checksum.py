@@ -13,7 +13,6 @@ INDEPENDENT_CASES = True
 
 def _check_partition_theorem() -> None:
     source = (TOOLS / "rocq" / "streaming_checksum.v").read_text(encoding="utf-8")
-    solver_ledger.check_kernel_profile(source)
     ensure(not solver_ledger.ledger(source), "streaming proof introduced axioms")
     axioms, _, _ = rocq_cache.verify_gallina_units(
         [("streaming_checksum.v", source.encode("utf-8"))],
@@ -50,7 +49,6 @@ def _check_erasure_and_native_partitions() -> None:
         parsed = parser.parse_source(compiled, source, surface=True)
         changed_parsed = parser.parse_source(compiled, changed_proof, surface=True)
     checked = elaborate.elaborate(source, parsed)
-    solver_ledger.check_kernel_profile(checked.gallina)
     ensure(not solver_ledger.ledger(checked.gallina), "streaming source admitted a proof obligation")
     axioms, _, _ = rocq_cache.verify_gallina_units(
         [("StreamingChecksum.v", checked.gallina.encode("utf-8"))],

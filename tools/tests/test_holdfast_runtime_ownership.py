@@ -25,7 +25,6 @@ def _host_catalog_and_preamble_check() -> None:
         ensure(key in runtime_ownership.OWNERSHIP_REPRESENTATIONS, f"missing ownership representation law for {key}")
     ensure("#include" not in runtime_ownership.RUNTIME_OWNERSHIP_C_PREAMBLE, "ownership C preamble must stay freestanding")
     rocq_text = runtime_ownership.RUNTIME_OWNERSHIP_V.read_text(encoding="utf-8")
-    solver_ledger.check_kernel_profile(rocq_text)
     ensure(not solver_ledger.ledger(rocq_text), "runtime_ownership.v must declare zero axioms")
 
 

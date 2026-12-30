@@ -30,7 +30,6 @@ ROOT = TOOLS.parent
 
 def _rocq_core_proofs_case() -> None:
     rocq_text = packet_source_core.PACKET_AUTHORED_CORE_V.read_text(encoding="utf-8")
-    solver_ledger.check_kernel_profile(rocq_text)
     ensure(
         not solver_ledger.ledger(rocq_text),
         "packet_authored_core.v must declare zero axioms",

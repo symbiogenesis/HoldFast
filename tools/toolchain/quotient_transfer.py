@@ -704,7 +704,6 @@ def lower_surface_quotient_module(
     zero_axioms = False
 
     if verdict.accepted:
-        solver_ledger.check_kernel_profile(verdict.emitted_gallina)
         if solver_ledger.ledger(verdict.emitted_gallina):
             raise ValueError("lowered quotient Gallina must declare zero solver axioms")
         mod_id = f"Quotient_{quotient.name}"

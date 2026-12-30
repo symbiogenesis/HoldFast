@@ -23,7 +23,6 @@ ROOT = TOOLS.parent
 
 def _host_rocq_profile_check() -> None:
     rocq_text = release_effects.RELEASE_EFFECTS_V.read_text(encoding="utf-8")
-    solver_ledger.check_kernel_profile(rocq_text)
     ensure(not solver_ledger.ledger(rocq_text), "release_effects.v must declare zero axioms")
     for theorem in release_effects.RELEASE_EFFECTS_THEOREMS:
         ensure(f"Theorem {theorem}" in rocq_text, f"missing theorem {theorem!r} in release_effects.v")

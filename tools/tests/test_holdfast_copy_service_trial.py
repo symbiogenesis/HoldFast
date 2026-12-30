@@ -100,7 +100,6 @@ def _host_assets_and_profiles() -> None:
     ensure(laws_path.is_file(), f"missing {laws_path}")
 
     laws_text = laws_path.read_text(encoding="utf-8")
-    solver_ledger.check_kernel_profile(laws_text)
     ensure(not solver_ledger.ledger(laws_text), "copy_service_laws.v must declare zero axioms")
     ensure(len(copy_service_trial.COPY_SERVICE_THEOREMS) >= 10, "expected at least 10 Rocq theorems")
 
@@ -167,7 +166,6 @@ def _copy_service_hf_elaborate_lower_and_rocqchk() -> None:
     with parser.cached_build(ROOT) as compiled:
         parsed = parser.parse_source(compiled, hf_bytes, surface=True)
     checked = elaborate.elaborate(hf_bytes, parsed)
-    solver_ledger.check_kernel_profile(checked.gallina)
     ensure(not solver_ledger.ledger(checked.gallina), "examples/copy_service.hf must have zero solver axioms")
 
     rocq_mod = gallina_module_name(checked.module)

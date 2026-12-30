@@ -26,7 +26,6 @@ CCOMP_PATH: Final = first_slice.default_freehold_ccomp() or first_slice.QUALIFIE
 
 def _rocq_proofs_case() -> None:
     rocq_text = frontend_correspondence.FRONTEND_CORRESPONDENCE_V.read_text(encoding="utf-8")
-    solver_ledger.check_kernel_profile(rocq_text)
     ensure(
         not solver_ledger.ledger(rocq_text),
         "frontend_correspondence.v must declare zero axioms",

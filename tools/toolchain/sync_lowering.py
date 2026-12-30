@@ -4813,7 +4813,6 @@ def lower_file(
     with holdfast_parser.cached_build(root) as compiled:
         parsed = holdfast_parser.parse_source(compiled, source, surface=True)
     checked = holdfast_elaborate.elaborate(source, parsed)
-    solver_ledger.check_kernel_profile(checked.gallina)
     if ledger := solver_ledger.ledger(checked.gallina):
         raise ValueError(f"{source_path} relies on solver axioms: {ledger}")
 
@@ -4858,7 +4857,6 @@ def qualify_sync_lowering(root: Path, *, ccomp_path: Path | None = None) -> dict
     with holdfast_parser.cached_build(root) as compiled:
         parsed = holdfast_parser.parse_source(compiled, source, surface=True)
     checked = holdfast_elaborate.elaborate(source, parsed)
-    solver_ledger.check_kernel_profile(checked.gallina)
     if ledger := solver_ledger.ledger(checked.gallina):
         raise ValueError(f"first_slice.hf relies on solver axioms: {ledger}")
 

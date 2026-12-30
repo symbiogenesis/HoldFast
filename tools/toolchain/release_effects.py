@@ -311,7 +311,6 @@ def _replay_closure_in_rocq(outputs: Mapping[str, CheckedElaboration]) -> list[s
     try:
         for mod_name, checked in outputs.items():
             gallina = checked.gallina
-            solver_ledger.check_kernel_profile(gallina)
             if ledger := solver_ledger.ledger(gallina):
                 raise HoldFastError(
                     "type",
@@ -382,7 +381,6 @@ def check_locked_release_effects(
         source_bytes = closure.sources[mod_name]
         gallina_sha256 = sha256_bytes(checked.gallina.encode("utf-8"))
 
-        solver_ledger.check_kernel_profile(checked.gallina)
         if ledger := solver_ledger.ledger(checked.gallina):
             raise HoldFastError(
                 "type",
@@ -590,7 +588,6 @@ def check_locked_release_effects(
 def verify_release_effects_rocq(proof_path: Path = RELEASE_EFFECTS_V) -> dict[str, object]:
     """Compile and kernel-audit `tools/rocq/release_effects.v` under Rocq + `rocqchk`."""
     rocq_text = proof_path.read_text(encoding="utf-8")
-    solver_ledger.check_kernel_profile(rocq_text)
     if ledger := solver_ledger.ledger(rocq_text):
         raise ValueError(f"release_effects.v must declare zero axioms, found {ledger}")
     axioms, compile_ns, chk_ns = rocq_cache.verify_gallina_units(
@@ -870,7 +867,6 @@ def qualify_release_effects(root: Path, *, replay_rocq: bool = True) -> dict[str
         rocq_report = verify_release_effects_rocq()
     else:
         rocq_text = RELEASE_EFFECTS_V.read_text(encoding="utf-8")
-        solver_ledger.check_kernel_profile(rocq_text)
         if ledger := solver_ledger.ledger(rocq_text):
             raise ValueError(f"release_effects.v must declare zero axioms, found {ledger}")
         rocq_report = {

@@ -35,7 +35,6 @@ _SLOTTED_PROOFS = (
 
 def _rocq_slotted_egraph_proofs() -> None:
     rocq_source = (TOOLS / "rocq" / "slotted_egraph_soundness.v").read_text(encoding="utf-8")
-    solver_ledger.check_kernel_profile(rocq_source)
     ensure(not solver_ledger.ledger(rocq_source), "slotted_egraph_soundness.v must declare zero axioms")
     reported_axioms, _, _ = rocq_cache.verify_gallina_units(
         [("slotted_egraph_soundness.v", rocq_source.encode("utf-8"))],

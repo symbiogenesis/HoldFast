@@ -94,7 +94,6 @@ def prepare(work: Path, source: bytes, model: bytes, manifest: Record) -> Instan
         table = _instructions(read_bounded(stream, 32768), manifest)
     for unit in (source, model):
         text = unit.decode("utf-8")
-        solver_ledger.check_kernel_profile(text)
         if solver_ledger.ledger(text):
             raise ValueError("packet instance declares solver assumptions")
     start = model.index(b"Module PacketPrimitive.")

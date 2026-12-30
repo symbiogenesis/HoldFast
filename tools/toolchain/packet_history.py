@@ -242,7 +242,6 @@ def _proof_units(root: Path, generated: bytes, review: bytes) -> list[tuple[str,
     ))
     for name, data in units:
         source = data.decode()
-        solver_ledger.check_kernel_profile(source)
         if solver_ledger.ledger(source):
             raise ValueError(f"unexpected assumptions in packet history input {name}")
     return units
