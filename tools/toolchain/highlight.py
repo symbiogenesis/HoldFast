@@ -4,11 +4,13 @@
 import json
 import re
 from pathlib import Path
+from typing import NamedTuple
 
 from toolchain.hashing import sha256_bytes
 from toolchain.parser_checked import _strip_comments_and_actions
 
 ASSETS = "tools/editor"
+LEXER = "tools/toolchain/parser/lexer.mll"
 TREE_SITTER_CONFLICTS = [
     ["s_identifier", "s_value_identifier"],
     ["s_value_identifier", "s_nonparen_atom"],
@@ -43,13 +45,33 @@ def _license_comment(prefix: str) -> str:
     return prefix + " SPDX-License-" + "Identifier: Apache-2.0"
 
 
+class LexerVocabulary(NamedTuple):
+    active: dict[str, str]
+    retired: frozenset[str]
+
+
+def lexer_vocabulary(root: Path) -> LexerVocabulary:
+    """Read the literal identifier cases, including the ordinary tokens of contextual types."""
+    source = (root / LEXER).read_text(encoding="utf-8")
+    section, end, _ = source.partition("let identifier state lexbuf =")[2].partition("let digit_run")
+    active: dict[str, str] = {}
+    retired: set[str] = set()
+    for word, action in re.findall(r'\|\s*"([A-Za-z_][A-Za-z0-9_]*)"\s*->\s*([^|\n]+)', section):
+        if word in active or word in retired:
+            raise ValueError(f"{LEXER}: duplicate identifier case for {word!r}")
+        if action.startswith("refuse "):
+            retired.add(word)
+        elif match := re.fullmatch(r"(?:if .* else )?([A-Z][A-Z_0-9]*)", action.strip()):
+            active[word] = match[1]
+        else:
+            raise ValueError(f"{LEXER}: unsupported identifier case for {word!r}")
+    if not end or not active:
+        raise ValueError(f"{LEXER}: missing identifier table")
+    return LexerVocabulary(active, frozenset(retired))
+
+
 def lexer_keywords(root: Path) -> dict[str, str]:
-    """Read literal word/token pairs from the canonical lexer, including contextual types."""
-    source = (root / "tools/toolchain/parser/lexer.mll").read_text(encoding="utf-8")
-    section = source.split("let identifier state lexbuf =", 1)[1].split("let digit_run", 1)[0]
-    pairs = {str(match[1]): str(match[2]) for match in re.finditer(r'\|\s*"([A-Za-z]+)"\s*->\s*([A-Z][A-Z_]+)', section)}
-    pairs.update({"Nat": "NAT", "bool": "BOOL"})
-    return pairs
+    return lexer_vocabulary(root).active
 
 
 def _js_call(name: str, *args: str) -> str:
@@ -100,7 +122,7 @@ def _is_nullable(value: str, names: set[str]) -> bool:
     return False
 
 
-def tree_sitter_grammar(root: Path) -> str:
+def tree_sitter_grammar(root: Path, *, keywords: dict[str, str] | None = None) -> str:
     """Translate Menhir productions and parameterized combinators, without semantic actions."""
     source = (root / "tools/toolchain/parser/parser.mly").read_text(encoding="utf-8")
     body = _strip_comments_and_actions(source.split("\n%%\n", 1)[1])
@@ -111,7 +133,9 @@ def tree_sitter_grammar(root: Path) -> str:
         rhs = re.sub(r"\b\w+\s*=\s*", "", body[match.end():end])
         rules[match[1]] = ([part.strip() for part in (match[2] or "").split(",") if part.strip()],
                             [part.strip() for part in rhs.split("|")])
-    terminals = {token: json.dumps(word) for word, token in lexer_keywords(root).items()}
+    if keywords is None:
+        keywords = lexer_keywords(root)
+    terminals = {token: json.dumps(word) for word, token in keywords.items()}
     terminals.update({name: json.dumps(value) for name, value in PUNCTUATION.items()})
     # Match the contextual opener checked by Menhir's semantic action.
     if rules.get("s_calc_open") == ([], ["IDENT LBRACE"]):
@@ -266,9 +290,8 @@ def tree_sitter_grammar(root: Path) -> str:
     return "\n".join(lines)
 
 
-def textmate_grammar(root: Path) -> dict[str, object]:
+def _textmate_grammar(words: list[str]) -> dict[str, object]:
     """Build lexical scopes from the same keyword inventory as the compiler lexer."""
-    words = sorted(set(lexer_keywords(root)) - {"Nat", "bool", "true", "false"})
     return {
         "name": "HoldFast", "scopeName": "source.holdfast", "fileTypes": ["hf"],
         "patterns": [{"include": "#comments"}, {"include": "#raw-string"}, {"include": "#interpolated"},
@@ -312,7 +335,8 @@ def generated_assets(root: Path) -> dict[str, str]:
                '["Nat" "bool"] @type.builtin',
                '((identifier) @type.builtin (#match? @type.builtin "^(Nat|bool)$"))',
                '["true" "false"] @boolean']
-    words = sorted(set(lexer_keywords(root)) - {"Nat", "bool", "true", "false"})
+    keywords = lexer_keywords(root)
+    words = sorted(keywords.keys() - {"Nat", "bool", "true", "false"})
     queries.append("[" + " ".join(json.dumps(word) for word in words) + "] @keyword")
     queries.append('"calc" @keyword')
     queries.append('"always" @keyword')
@@ -320,7 +344,7 @@ def generated_assets(root: Path) -> dict[str, str]:
     queries.append('[";" "," "."] @punctuation.delimiter')
     queries.append('"~>" @operator')
     return {
-        "tree-sitter/grammar.js": tree_sitter_grammar(root),
+        "tree-sitter/grammar.js": tree_sitter_grammar(root, keywords=keywords),
         "tree-sitter/queries/highlights.scm": "\n".join(queries) + "\n",
-        "textmate/holdfast.tmLanguage.json": json.dumps(textmate_grammar(root), indent=2, ensure_ascii=False) + "\n",
+        "textmate/holdfast.tmLanguage.json": json.dumps(_textmate_grammar(words), indent=2, ensure_ascii=False) + "\n",
     }

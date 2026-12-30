@@ -25,8 +25,7 @@ def _reject(fn: Callable[[], object]) -> None:
 
 
 def _generated() -> None:
-    ensure(qualification.check_generated(ROOT) == [], "shipped grammar/query drift")
-    grammar = highlight.tree_sitter_grammar(ROOT)
+    grammar = (ROOT / highlight.ASSETS / "tree-sitter/grammar.js").read_text(encoding="utf-8")
     ensure("s_decl" not in grammar and "declaration:" in grammar, "canonical rule translation disappeared")
     ensure('"record"' in grammar and '"effect"' in grammar and '"machine"' in grammar,
            "secondary grammar omitted wider syntax owners")
@@ -146,7 +145,7 @@ def _html_and_coordinates() -> None:
 
 
 def _javascript_dsl() -> None:
-    grammar = highlight.tree_sitter_grammar(ROOT)
+    grammar = (ROOT / highlight.ASSETS / "tree-sitter/grammar.js").read_text(encoding="utf-8")
     executable = javascript.executable(ROOT)
     with (tempfile.TemporaryDirectory(prefix="holdfast-grammar-lint-") as temporary,
           patch.object(javascript, "executable", return_value=executable)):

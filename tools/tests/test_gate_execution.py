@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from tests.harness import Case, ensure, raises
-from toolchain import checks, corpus, markdown, proofenv
+from toolchain import checks, corpus, highlight, markdown, proofenv
 from toolchain.cli import gate
 from toolchain.report import Reporter
 
@@ -19,19 +19,21 @@ INDEPENDENT_CASES = True
 def _shared_corpus_and_verdicts() -> None:
     root = Path("checkout")
     loaded = corpus.Corpus(root, [], {}, [])
+    listing = corpus.Checkout(corpus.Index((), {}, frozenset()), [])
     check_report, markdown_report, type_report = Reporter(), Reporter(), Reporter()
     check_report.report("check-fixture", "findings:", ["first"])
     markdown_report.report("markdown-fixture", "findings:", ["second"])
     type_report.report("type-fixture", "findings:", ["third"])
     expected = [*check_report.lines, *markdown_report.lines, *type_report.lines]
-    with patch.object(corpus, "load", return_value=loaded) as load, \
+    with patch.object(corpus, "checkout", return_value=listing), \
+            patch.object(corpus, "load", return_value=loaded) as load, \
             patch.object(checks, "run", return_value=check_report) as check, \
             patch.object(markdown, "run", return_value=markdown_report) as lint, \
             patch.object(checks.typecheck, "run", return_value=type_report) as analyze:
         report = checks.run_gate(root, native_examples=False)
-    load.assert_called_once_with(root)
+    load.assert_called_once_with(root, listing=listing)
     shared = check.call_args.kwargs["docstrings"]
-    check.assert_called_once_with(root, loaded=loaded, native_examples=False, docstrings=shared)
+    check.assert_called_once_with(root, loaded=loaded, native_examples=False, docstrings=shared, modules={})
     lint.assert_called_once_with(root, loaded=loaded)
     ensure(report.findings == 3 and report.lines == expected,
            "sharing the corpus lost an independent verdict or changed report ordering")
@@ -60,15 +62,57 @@ def _shared_corpus_and_verdicts() -> None:
            "a changed source reused stale docstrings")
 
 
+def _shared_gate_sources() -> None:
+    with tempfile.TemporaryDirectory(prefix="holdfast-gate-snapshot-") as td:
+        root = Path(td)
+        files = {"README.md": b"# Title\r\n", "tools/toolchain/cli/typecheck.py": b"value = 1\r\n",
+                 "tools/tests/test_typecheck.py": b"", "tools/stub.pyi": b"\xff", "other.py": b"other\n"}
+        for name, content in files.items():
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+        index = corpus.Index((*files, "tools/deleted.py"), {}, frozenset(files))
+        with patch.object(corpus, "read_index", return_value=index) as read, \
+                patch.object(checks, "run", return_value=Reporter()) as check, \
+                patch.object(markdown, "run", return_value=Reporter()), \
+                patch.object(checks.typecheck, "_run_ty") as ty, \
+                patch.object(checks.typecheck, "_run_ruff") as ruff, \
+                patch.object(checks.typecheck, "_run_imports") as imports:
+            checks.run_gate(root)
+        read.assert_called_once_with(root)
+        modules = check.call_args.kwargs["modules"]
+        ensure(modules is ruff.call_args.kwargs["sources"] is imports.call_args.kwargs["sources"]
+               and set(modules) == ty.call_args.args[2] == {"toolchain/cli/typecheck.py", "tests/test_typecheck.py", "stub.pyi"}
+               and isinstance(modules["stub.pyi"], UnicodeDecodeError),
+               "the static gate lost a module, read failure or shared source")
+        with patch.object(checks, "_read_optional_bytes", wraps=checks._read_optional_bytes) as read_bytes:
+            raw, texts = checks._load_tracked_caches(root, check.call_args.kwargs["loaded"], modules)
+        ensure(raw == files and "tools/stub.pyi" not in texts
+               and {call.args[0] for call in read_bytes.call_args_list} == {root / "other.py", root / "tools/stub.pyi"},
+               "sharing the gate inputs changed the original bytes or reread successfully decoded files")
+
+        (root / "tools/stub.pyi").write_bytes(b"name: str\n")
+        (root / "README.md").write_bytes(b"\xff")
+        with patch.object(corpus, "read_index", return_value=index) as read, \
+                patch.object(markdown, "settings_findings", return_value=[]), \
+                patch.object(checks.typecheck, "run", return_value=Reporter()) as analyze:
+            report = checks.run_gate(root)
+        read.assert_called_once_with(root)
+        fresh = analyze.call_args.kwargs["sources"]["stub.pyi"]
+        ensure(report.findings == 2 and fresh == "name: str\n",
+               f"invalid Markdown hid the fresh Python input or lost a corpus failure: {fresh!r} {report.lines!r}")
+
+
 def _shared_load_failure() -> None:
     root = Path("checkout")
     type_report = Reporter()
     type_report.report("type-fixture", "findings:", ["independent failure"])
-    with patch.object(corpus, "load", side_effect=RuntimeError("index unavailable")) as load, \
+    with patch.object(corpus, "checkout", side_effect=RuntimeError("index unavailable")) as load, \
             patch.object(markdown, "settings_findings", return_value=["bad Markdown config"]), \
-            patch.object(checks.typecheck, "run", return_value=type_report):
+            patch.object(checks.typecheck, "run", return_value=type_report) as analyze:
         report = checks.run_gate(root)
     load.assert_called_once_with(root)
+    analyze.assert_called_once_with(root)
     ensure(report.findings == 4, "corpus failure hid a checker, Markdown configuration, or Python failure")
     ensure(sum("index unavailable" in line for line in report.lines) == 2,
            "both corpus-dependent gate components must explain their unavailable input")
@@ -96,11 +140,11 @@ def _portable_playground_checks() -> None:
             "export const EXAMPLES = {\n"
             "  example: { source: `module Example;` },\n"
             "};\n"
-            "const UTF8_ENCODER = new TextEncoder();\n",
+            "const unrelated = 0;\n",
             encoding="utf-8",
         )
         (root / tracked[1]).write_text(
-            '<select id="examples"><option value="missing">Missing</option></select>\n',
+            '<select id="examples"><option value="missing">A</option><option value="missing">B</option></select>\n',
             encoding="utf-8",
         )
         loaded = corpus.Corpus(root, [], {}, tracked)
@@ -113,10 +157,81 @@ def _portable_playground_checks() -> None:
             full = checks._playground_asset_findings(root, loaded, native_examples=True)
             parse.assert_called_once_with(b"module Example;")
             format_checked.assert_called_once_with(parse.return_value)
-        ensure(any("option value='missing'" in finding for finding in portable),
+        ensure(any("option value='missing'" in finding for finding in portable)
+               and any("duplicate #examples option" in finding for finding in portable)
+               and any("EXAMPLES.example has no #examples option" in finding for finding in portable),
                "portable checks skipped playground catalog consistency")
         ensure(full == [*portable, "docs/app.mjs: EXAMPLES.example is not canonically formatted"],
                "the native gate lost its playground source format check")
+
+
+def _playground_literals() -> None:
+    script = """export const EXAMPLES = {
+  first: {
+    summary: ";;,} source: 'decoy'",
+    ranges: { nested: { value: [0, 9] } },
+    source: `module First;
+};
+`,
+  },
+  "second": {source: "module Second;\\n"},
+};
+export const outside = { source: "ignored" };
+"""
+    ensure(checks._playground_sources(script) == {"first": b"module First;\n};\n", "second": b"module Second;\n"},
+           "catalog sources must retain literal bytes and ignore unrelated properties")
+    for edit in (
+        script.replace('"second"', "first"),
+        script.replace('source: "module Second;', 'source: "a", source: "module Second;'),
+        script.replace("source: `", "other: `"),
+        script.replace("module First;", "${dynamic}"),
+        script.replace('"module Second;\\n"', "loadExample()"),
+        script.replace("export const", "const"),
+    ):
+        with raises(ValueError, msg="ambiguous or computed catalog passed the portable gate"):
+            checks._playground_sources(edit)
+
+
+def _playground_keyword_controls() -> None:
+    with tempfile.TemporaryDirectory(prefix="holdfast-keywords-") as directory:
+        root = Path(directory)
+        tracked = ["docs/app.mjs", "docs/index.html", highlight.LEXER]
+        loaded = corpus.Corpus(root, [], {}, tracked)
+        lexer = root / highlight.LEXER
+        lexer.parent.mkdir(parents=True)
+        lexer.write_text(
+            "let identifier state lexbuf =\n"
+            '| "public" -> PUBLIC | "true" -> TRUE\n'
+            '| "Nat" -> if annotation_name lexbuf then ANNOTATION_NAME word else NAT\n'
+            '| "old" -> refuse "syntax" lexbuf "retired"\n'
+            "let digit_run lexbuf = 0\n", encoding="utf-8")
+        (root / "docs").mkdir()
+        (root / tracked[1]).write_text('<select id="examples"><option value="ok">OK</option></select>', encoding="utf-8")
+        script = """export const EXAMPLES = {ok: {source: "module Ok;"}};
+export const HOLDFAST_GRAMMAR = Object.freeze({
+  keywords: Object.freeze(["public"]),
+  typeKeywords: Object.freeze(["Nat", "byte"]),
+  constants: Object.freeze(["true"]),
+  retiredKeywords: Object.freeze(["old"]),
+});
+"""
+
+        def findings(text: str) -> list[str]:
+            (root / tracked[0]).write_text(text, encoding="utf-8")
+            return checks._playground_asset_findings(root, loaded, native_examples=False)
+
+        ensure(not findings(script), "a synchronized keyword inventory was refused")
+        for before, after, diagnostic in (
+            ("HOLDFAST_GRAMMAR", "OTHER", "expected one exported"),
+            ('"Nat", ', "", "omitted lexer keyword 'Nat'"),
+            ('"old"', '"gone"', "retiredKeywords drifted"),
+            ('"byte"', '"old"', "repeats 'old'"),
+            ('"byte"', '"public"', "repeats 'public'"),
+            ('"byte"', '"Nat"', "repeats 'Nat'"),
+            ('"true"', '"byte2"', "omitted lexer keyword 'true'"),
+        ):
+            found = findings(script.replace(before, after))
+            ensure(len(found) == 1 and diagnostic in found[0], f"{diagnostic} lost: {found!r}")
 
 
 def _documentation_examples() -> None:
@@ -193,9 +308,12 @@ def _translation_deadline() -> None:
 
 def cases() -> list[Case]:
     return [Case("static gate shares corpus and preserves verdicts", _shared_corpus_and_verdicts),
+            Case("gate preserves Python and Markdown input bytes across a shared listing", _shared_gate_sources),
             Case("static gate shares load failure without hiding independent checks", _shared_load_failure),
             Case("gate CLI selects portable or native checks", _portable_cli_selection),
             Case("portable playground checks preserve catalog consistency", _portable_playground_checks),
+            Case("playground catalog is unambiguous literal data", _playground_literals),
+            Case("playground keyword categories follow the lexer", _playground_keyword_controls),
             Case("marked documentation examples retain their intended verdicts", _documentation_examples),
             Case("Git index probe has a deadline", _git_deadline),
             Case("Git discovers the tracked worktree without leaking environment overrides", _git_worktree_environment),

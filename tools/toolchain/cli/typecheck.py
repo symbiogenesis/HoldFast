@@ -16,7 +16,7 @@ import tokenize
 import tomllib
 import unicodedata
 from collections import defaultdict
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import NamedTuple
@@ -50,6 +50,7 @@ TY_UNSET = frozenset({"TY_LOG", "TY_LOG_PROFILE"})
 # Both checkers must cover every indexed Python source and stub under this prefix.
 TOOLS = "tools/"
 MODULE_SUFFIXES = (".py", ".pyi")
+type Sources = Mapping[str, str | OSError | UnicodeDecodeError]
 
 # TOML path in `ruff.toml` listing modules banned from unguarded module-level imports (TID253).
 BANNED = ("lint", "flake8-tidy-imports", "banned-module-level-imports")
@@ -319,23 +320,31 @@ def _user_config() -> Path | None:
     return candidate if candidate.is_file() else None
 
 
+def _module_paths(paths: Iterable[str]) -> list[str]:
+    return [path for path in paths if path.startswith(TOOLS) and path.endswith(MODULE_SUFFIXES)]
+
+
 def _tracked(root: Path) -> frozenset[str]:
     """Existing indexed Python files relative to the tools directory."""
-    candidates = [path for path in corpus_mod.read_index(root).files
-                  if path.startswith(TOOLS) and path.endswith(MODULE_SUFFIXES)]
+    candidates = _module_paths(corpus_mod.read_index(root).files)
     present = hashing.probe_many(candidates, lambda path: (root / path).is_file())
     return frozenset(path.removeprefix(TOOLS) for path, exists in present.items() if exists)
 
 
 def _read_source(path: Path) -> str | OSError | UnicodeDecodeError:
     try:
-        return path.read_text(encoding="utf-8")
+        return path.read_text(encoding="utf-8", newline="")
     except (OSError, UnicodeDecodeError) as err:
         return err
 
 
-def _read_sources(tools: Path, tracked: frozenset[str]) -> dict[str, str | OSError | UnicodeDecodeError]:
+def _read_sources(tools: Path, tracked: Iterable[str]) -> Sources:
     return hashing.probe_many(sorted(tracked), lambda module: _read_source(tools / module))
+
+
+def module_sources(root: Path, listing: corpus_mod.Checkout) -> Sources:
+    """Read the gate's Python sources once, retaining original line endings and read failures."""
+    return _read_sources(root / "tools", (path.removeprefix(TOOLS) for path in _module_paths(listing.tracked)))
 
 
 def _run_ty(reporter: Reporter, root: Path, tracked: frozenset[str] | None) -> None:
@@ -382,7 +391,7 @@ def _run_ty(reporter: Reporter, root: Path, tracked: frozenset[str] | None) -> N
 
 
 def _file_suppressions(tools: Path, tracked: frozenset[str], *,
-                       sources: Mapping[str, str | OSError | UnicodeDecodeError] | None = None) -> list[str]:
+                       sources: Sources | None = None) -> list[str]:
     """Tokenize tracked tools modules. Refuse unreadable sources and FILE_RANGE or unrestricted
     FILE_NOQA outside FILE_SCOPED. Ignore strings.
     """
@@ -417,7 +426,7 @@ def _names_file_scoped(rest: str) -> bool:
 
 
 def _run_ruff(reporter: Reporter, root: Path, tracked: frozenset[str] | None, *,
-              sources: Mapping[str, str | OSError | UnicodeDecodeError] | None = None) -> None:
+              sources: Sources | None = None) -> None:
     """Lint explicit indexed filenames, retaining configuration and suppression policy."""
     tools = root / "tools"
     held = ""
@@ -585,7 +594,7 @@ def _missing_modules(names: list[str]) -> list[str]:
 
 
 def _run_imports(reporter: Reporter, root: Path, tracked: frozenset[str], *,
-                 sources: Mapping[str, str | OSError | UnicodeDecodeError] | None = None,
+                 sources: Sources | None = None,
                  on_parse: Callable[[str, ast.Module], None] | None = None) -> None:
     """Check banned imports outside functions, including class and if bodies missed by TID253/PLC0415.
     Recognized guards can exclude a platform.
@@ -635,23 +644,29 @@ def _run_imports(reporter: Reporter, root: Path, tracked: frozenset[str], *,
                     "body or where a sys.platform check keeps a platform from it")
 
 
-def run(root: Path, *, on_parse: Callable[[str, ast.Module], None] | None = None) -> Reporter:
+def run(root: Path, *, sources: Sources | None = None,
+        on_parse: Callable[[str, ast.Module], None] | None = None) -> Reporter:
     """Run `ty`, `ruff`, and the platform-import scan concurrently across `root` and merge their reports."""
     reporter = Reporter()
     reporter.line("=== tools ===")
 
     tracked: frozenset[str] | None = None
     try:
-        tracked = _tracked(root)
+        tracked = _tracked(root) if sources is None else frozenset(sources)
     except (RuntimeError, OSError, ValueError) as err:
         reporter.report("coverage", "tracked module listing error(s):",
                         [f"the index cannot be read, so no run is held to the modules it "
                          f"tracks: {err}"])
 
+    if tracked is not None and (missing := {"toolchain/cli/typecheck.py", "tests/test_typecheck.py"} - tracked):
+        reporter.report("coverage", "missing checker input(s):",
+                        [f"{TOOLS}{owner} must be tracked" for owner in sorted(missing)])
+
     ty_report, ruff_report, imports_report = Reporter(), Reporter(), Reporter()
     with ThreadPoolExecutor(max_workers=3) as pool:
         tasks = [pool.submit(_run_ty, ty_report, root, tracked)]
-        sources = _read_sources(root / "tools", tracked) if tracked is not None else None
+        if sources is None and tracked is not None:
+            sources = _read_sources(root / "tools", tracked)
         tasks.append(pool.submit(_run_ruff, ruff_report, root, tracked, sources=sources))
         if tracked is not None:
             tasks.append(pool.submit(_run_imports, imports_report, root, tracked, sources=sources,

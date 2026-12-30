@@ -294,12 +294,24 @@ def read_index(root: Path) -> Index:
     return Index(tuple(files), gitlinks, frozenset(indexed))
 
 
-def load(root: Path) -> Corpus:
-    """Load tracked Markdown and gitlinks. Leave deleted paths for rule-specific reporting."""
-    # One listing supplies membership and gitlink pins, even for uninitialized submodules.
+@dataclass(frozen=True)
+class Checkout:
+    index: Index
+    tracked: list[str]
+
+
+def checkout(root: Path) -> Checkout:
+    """List the files present in this checkout once, before parsing any documents."""
     index = read_index(root)
     exists = hashing.probe_many(index.files, lambda rel: (root / rel).is_file())
-    tracked = sorted(path for path, present in exists.items() if present)
+    return Checkout(index, sorted(path for path, present in exists.items() if present))
+
+
+def load(root: Path, *, listing: Checkout | None = None) -> Corpus:
+    """Load tracked Markdown and gitlinks. Leave deleted paths for rule-specific reporting."""
+    if listing is None:
+        listing = checkout(root)
+    index, tracked = listing.index, listing.tracked
     names = (path for path in tracked if path.endswith(".md") and not path.startswith(UNREAD_PREFIX))
     documents = hashing.probe_many(names, lambda name: _read_optional(root, name))
     docs = [doc for doc in documents.values() if doc is not None]
