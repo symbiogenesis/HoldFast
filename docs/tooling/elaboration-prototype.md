@@ -1388,6 +1388,33 @@ checks the same source against both layouts in Rocq.
 
 ### Gathering vector elements
 
+For positions supplied as natural numbers, start with
+[`Math.Bounds`](../../examples/math-packages/helpers/v1/Bounds.hf).
+`TryIndex(n, i)` returns `Option<Fin<n>>`. The empty vector has no valid
+positions. For a nonempty vector, zero selects its head. For a successor
+position, the function checks the preceding position in the shorter vector
+and applies `FSucc` on success. `ReadPair` reuses the resulting index to
+read two equal-length vectors whose element types may differ.
+
+The [Rocq tests](../../tools/tests/test_holdfast_bounds.py) prove for all
+`n` and `i` that `TryIndex` returns `None` exactly when `n <= i`. A
+successful result denotes position `i`. For every valid position, the
+pair agrees with independent reads at that position. Giving the second
+vector a different bound fails type checking.
+
+The same module checks divisors. `TryNonZero(5)` returns
+`Some(NonZero(4))` because the record stores the predecessor.
+`TryNonZero(0)` returns `None`. `Divide` takes the record and divides by
+the successor of its field, so even `NonZero(0)` represents a positive
+divisor. The tests check agreement with natural division by the original
+input on every successful conversion.
+
+Run the proofs and refusal test in Linux or WSL.
+
+```console
+python3 tools/run.py test --only holdfast_bounds --require-toolchain
+```
+
 [`Math.Selection`](../../examples/math-packages/selection/v1/Selection.hf)
 provides `Gather(values, indices)`. Given `Vec<T, n>` and `Vec<Fin<n>, m>`,
 it returns `Vec<T, m>`. Each selector carries the input bound. The number

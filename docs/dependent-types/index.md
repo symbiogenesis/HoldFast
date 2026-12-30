@@ -49,8 +49,19 @@ In **Console**, enter an expression, set **Result type** to `Nat`, and select
 | `Read(FSucc(FSucc(FZero<0>())))` | `30` at index two in `Fin<3>`. |
 | `Read(FZero<3>())` | Refused. The argument has type `Fin<4>`, and `Read` requires `Fin<3>` even when the index value is zero. |
 
-For an external index, check that it is below `n` before constructing a
-`Fin<n>` for use with `At` on a `Vec<T, n>`.
+## Check a position once
+
+Suppose the position comes from a file. You have a `Nat`, and `At` needs
+a `Fin<3>`. In the local [Bounds library](../../examples/math-packages/helpers/v1/Bounds.hf),
+`TryIndex(3, 1)` returns `Some(FSucc(FZero<1>()))`. Both `TryIndex(3, 3)`
+and `TryIndex(0, 0)` return `None`.
+
+If two columns have the same length, `ReadPair` checks the position once
+and uses the resulting index for both reads. With columns `[10, 20, 30]`
+and `[4, 5, 6]`, position one gives `Some(Columns(20, 5))`. If the second
+column has four entries, the type checker refuses the call.
+[How the library checks inputs](../tooling/elaboration-prototype.md#gathering-vector-elements)
+
 Two values of `Fin<n>` can still select the same element. When one loan
 permits a write, [borrowing two rows](../borrow-checking/index.md#disjoint-loans)
 also requires evidence that their indices differ.
