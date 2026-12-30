@@ -33,6 +33,7 @@ from toolchain.jsonutil import unique_object
 from toolchain.package_navigation import Navigation
 
 type Object = dict[str, object]
+type SyntaxCache = dict[str, tuple[parser.Build, bytes, Mapping[str, object]]]
 
 MANIFEST = "holdfast-package.toml"
 NAME = re.compile(r"[a-z][a-z0-9-]{0,63}")
@@ -379,6 +380,7 @@ def checked_modules(
     closure: Closure | None = None,
     linked_proofs: bool = False,
     parsed_modules: Mapping[str, Mapping[str, object]] | None = None,
+    syntax_cache: SyntaxCache | None = None,
     observe_borrow_origins: bool = False,
     compiled: parser.Build | None = None,
     inspection: Inspection | None = None,
@@ -401,6 +403,7 @@ def checked_modules(
         documents = {}
         for module, source in closure.sources.items():
             collect_layout = inspection is not None and module in inspection.origins
+            cached = syntax_cache.get(module) if syntax_cache is not None else None
             if module in authoring_paths:
                 documents[module] = document = mathematical_authoring.Document.read(active_parser, source)
                 parsed = document.parsed
@@ -413,11 +416,16 @@ def checked_modules(
                 inspection.layouts[module] = cast("Sequence[Sequence[int]]", parsed.pop("layout"))
             elif parsed_modules is not None and module in parsed_modules:
                 parsed = dict(parsed_modules[module])
+            elif cached is not None and cached[0] is active_parser and cached[1] == source:
+                parsed = dict(cached[2])
             else:
                 parsed = parser.parse_source(active_parser, source, surface=True)
             ast = _object(parsed["ast"], "parsed source")
             if _object(ast["name"], "module name").get("text") != module:
                 raise ValueError(f"manifest module {module} differs from the source declaration")
+            if syntax_cache is not None and parsed_modules is None:
+                # Retain one parse per module. [Elaboration](elaborate.py#_prepare_module) detaches its own tree.
+                syntax_cache[module] = active_parser, source, parsed
             if inspection is not None:
                 inspection.asts[module] = ast
             modules.append((source, parsed))

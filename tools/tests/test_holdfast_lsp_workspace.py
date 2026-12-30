@@ -12,7 +12,7 @@ from unittest.mock import patch
 from tests.harness import TOOLS, Case, ensure, raises
 from tests.lsp_wire import frame, read_replies, server_command
 from tests.test_holdfast_lsp_projection import _notice, _request
-from toolchain import lsp_workspace, lsp_workspace_clients, packages
+from toolchain import lsp_workspace, lsp_workspace_clients, packages, parser
 from toolchain.inspection_facts import InspectionError
 
 _PROVIDER = "module Measure.Core;\r\npublic definition Nat /* 🚀 */ Count(Nat n) => n + 1;\r\n"
@@ -427,6 +427,75 @@ def _recover_call_tail() -> None:
         for identity in (11, 12):
             ensure(cast("dict[str, object]", replies[identity]["error"])["code"] == -32803,
                    "call recovery accepted another overlay change")
+
+
+def _compare_replays(session: lsp_workspace._WorkspaceSession, request: dict[str, object],
+                     provider: bytes, alternatives: int) -> lsp_workspace.Answer:
+    """Compare cached and fresh candidate checks for one provider and one caller."""
+    check = lsp_workspace._PackageRequest.check
+
+    def fresh(batch: lsp_workspace._PackageRequest, navigation: lsp_workspace.Navigation, *,
+              closure: packages.Closure | None = None, inspection: packages.Inspection | None = None
+              ) -> tuple[bytes, packages.Closure, dict[str, lsp_workspace.CheckedElaboration]]:
+        batch.syntax.clear()
+        return check(batch, navigation, closure=closure, inspection=inspection)
+
+    # A proof request always checks the original package and parses the hole.
+    # Argument requests here start with a warm navigation snapshot.
+    proof = int("proof" in request)
+    builds = alternatives + proof
+    with (patch.object(lsp_workspace._PackageRequest, "check", fresh),
+          patch.object(parser, "parse_source", wraps=parser.parse_source) as parse):
+        expected = session.lookup(request)
+        ensure(parse.call_count == 2 * builds + proof, "unexpected fresh package parse count")
+    with (patch.object(parser, "cached_build", wraps=parser.cached_build) as lease,
+          patch.object(parser, "parse_source", wraps=parser.parse_source) as parse,
+          patch.object(packages, "elaborate_package", wraps=packages.elaborate_package) as elaborate):
+        result = session.lookup(request)
+        sources = [call.args[1] for call in parse.call_args_list]
+        ensure(lease.call_count == 1 and sources.count(provider) == 1 and len(sources) == 1 + builds + proof,
+               f"unexpected parser work for {alternatives} alternatives: {lease.call_count} leases, {len(sources)} parses")
+        ensure(elaborate.call_count == builds and all(len(call.args[0]) == 2 for call in elaborate.call_args_list),
+               "a candidate skipped full package elaboration")
+    ensure(result == expected, "sharing syntax changed the ordered edits")
+    return result
+
+
+def _argument_replay() -> None:
+    with TemporaryDirectory(prefix="holdfast-argument-replay-") as tmp:
+        workspace = Path(tmp)
+        provider = _module(workspace, "measure", "Measure.Core", _PROVIDER)
+        names = [f"arg{i}n" for i in range(7)]
+        params = ", ".join(f"Nat {name}" for name in names)
+        source = ("module Scale.App; import Measure.Core as M; "
+                  f"public definition Nat Pick({params}, bool arg7b) => M.Count(1);")
+        client = _module(workspace, "scale", "Scale.App", source, 'measure = "v1"\n')
+        lock = workspace / "lock.json"
+        packages.lock_package(TOOLS.parent, workspace, "scale", "v1", lock)
+        session = lsp_workspace._WorkspaceSession(workspace, lock)
+        session.lookup({"query": "Count", "overlays": {}})
+        for prefix, count in (("arg0", 1), ("arg", 8)):
+            partial = source.replace("Count(1)", f"Count({prefix})")
+            probe: dict[str, object] = {
+                "uri": client.as_uri(), "method": "textDocument/completion", "source": partial,
+                "offset": partial.index(");"), "overlays": {client.as_uri(): hashlib.sha256(partial.encode()).hexdigest()},
+            }
+            result = cast("dict[str, object]", _compare_replays(session, probe, _PROVIDER.encode(), count))
+            labels = [item["label"] for item in cast("list[dict[str, object]]", result["items"])]
+            ensure(labels == names[:count], "included a wrong-type argument or lost a valid binding")
+
+        parse = parser.parse_source
+
+        def change_provider(build: parser.Build, data: bytes, *, surface: bool = False) -> dict[str, parser.Json]:
+            if b"M.Count(arg7b)" in data:
+                provider.write_bytes(_PROVIDER.replace("+ 1", "+ 2").encode())
+            return parse(build, data, surface=surface)
+
+        with (patch.object(parser, "parse_source", change_provider),
+              raises(ValueError, msg="published earlier matches after a provider changed during the last refusal")):
+            session.lookup(probe)
+        provider.write_bytes(_PROVIDER.encode())
+        ensure(session.lookup(probe) == result, "failed request poisoned the restored package")
 
 
 def _complete_parameter_argument() -> None:
@@ -917,6 +986,7 @@ def cases() -> list[Case]:
         Case("LSP restores unfinished nested calls with active parameter help", _recover_call_tail, lane="toolchain"),
         Case("LSP rechecks typed argument alternatives and refuses stale or ambiguous inputs",
              _complete_parameter_argument, lane="toolchain"),
+        Case("LSP shares unchanged parses within a typed argument request", _argument_replay, lane="toolchain"),
         Case("LSP locked workspace symbol search refuses oversized results", _workspace_symbol_budget, lane="toolchain"),
         Case("LSP locked workspace qualification binds the editor transcript", _qualification_transcript),
     ]

@@ -6,7 +6,7 @@ import re
 import sys
 from bisect import bisect_right
 from collections.abc import Callable, Mapping, Sequence, Set
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from os.path import normpath
 from pathlib import Path
 from types import MappingProxyType
@@ -248,17 +248,39 @@ class _NavigationSnapshot:
     scopes: Mapping[str, PackageScope]
 
 
-def _build_snapshot(root: Path, workspace: Path, lock: Path,
-                    inspection: packages.Inspection | None = None) -> _NavigationSnapshot:
+@dataclass(frozen=True)
+class _PackageRequest:
+    """Share a leased parser and raw syntax only for the duration of one lookup."""
+
+    root: Path
+    workspace: Path
+    lock: Path
+    compiled: parser.Build
+    syntax: packages.SyntaxCache = field(default_factory=dict)
+
+    def check(self, navigation: Navigation, *, closure: packages.Closure | None = None,
+              inspection: packages.Inspection | None = None) -> tuple[bytes, packages.Closure, dict[str, CheckedElaboration]]:
+        from toolchain import packages
+
+        return packages.checked_modules(self.root, self.workspace, self.lock, navigation=navigation, closure=closure,
+                                        inspection=inspection, compiled=self.compiled, syntax_cache=self.syntax)
+
+    def recheck(self, snapshot: _NavigationSnapshot) -> None:
+        from toolchain import packages
+
+        packages.recheck_locked_inputs(self.root, self.workspace, self.lock, snapshot.lock_bytes, compiled=self.compiled)
+
+
+def _build_snapshot(batch: _PackageRequest, inspection: packages.Inspection | None = None) -> _NavigationSnapshot:
     from toolchain import packages
 
     nav = Navigation()
-    lock_bytes, closure, outputs = packages.checked_modules(root, workspace, lock, navigation=nav, inspection=inspection)
+    lock_bytes, closure, outputs = batch.check(nav, inspection=inspection)
     paths = {}
     for name, raw in packages._object(closure.lock["packages"], "packages").items():
         package = packages._object(raw, "package")
         for module, filename in packages._object(package["modules"], "modules").items():
-            paths[module] = workspace / name / str(package["revision"]) / str(filename)
+            paths[module] = batch.workspace / name / str(package["revision"]) / str(filename)
     digests = {module: output.source_sha256 for module, output in outputs.items()}
     for module, mapped in closure.mappings.items():
         names = {decl.name for site, decl in nav.declarations.items() if site.module == module}
@@ -293,28 +315,30 @@ class _WorkspaceSession:
         self._snapshot: _NavigationSnapshot | None = None
 
     def lookup(self, request: dict[str, object]) -> Answer:
-        from toolchain import packages
+        from toolchain import packages, parser
 
         root = Path(__file__).resolve().parents[2]
         if request.get("method") == _DIAGNOSTICS:
             from toolchain import package_diagnostics
 
             return package_diagnostics.check(root, self.workspace, self.lock, request)
-        snapshot = self._snapshot
-        if "proof" in request:
+        with parser.cached_build(root) as compiled:
+            batch = _PackageRequest(root, self.workspace, self.lock, compiled)
             # Mutable elaborators stay inside this request. Only navigation facts can survive it.
-            inspection = packages.Inspection(None)
-            snapshot = _build_snapshot(root, self.workspace, self.lock, inspection)
-            result = _lookup(snapshot, request, self.workspace, self.lock, inspection)
-            packages.recheck_locked_inputs(root, self.workspace, self.lock, snapshot.lock_bytes)
+            inspection = packages.Inspection(None) if "proof" in request else None
+            snapshot = self._snapshot
+            if (inspection is not None or snapshot is None
+                    or packages._read(self.lock, packages.MAX_INPUT_BYTES) != snapshot.lock_bytes):
+                snapshot = _build_snapshot(batch, inspection)
+            else:
+                batch.recheck(snapshot)
+            if inspection is None:
+                self._snapshot = snapshot
+                return _lookup(snapshot, request, batch)
+            result = _lookup(snapshot, request, batch, inspection)
+            batch.recheck(snapshot)
             self._snapshot = snapshot
             return result
-        if snapshot is None or packages._read(self.lock, packages.MAX_INPUT_BYTES) != snapshot.lock_bytes:
-            snapshot = _build_snapshot(root, self.workspace, self.lock)
-            self._snapshot = snapshot
-        else:
-            packages.recheck_locked_inputs(root, self.workspace, self.lock, snapshot.lock_bytes)
-        return _lookup(snapshot, request, self.workspace, self.lock)
 
 
 def _locations(snapshot: _NavigationSnapshot, sites: Sequence[tuple[Site, str]]) -> list[dict[str, object]]:
@@ -429,22 +453,21 @@ def _recover_call(snapshot: _NavigationSnapshot, module: str, offset: int, overl
     return None
 
 
-def _replay_edit(snapshot: _NavigationSnapshot, workspace: Path, lock: Path,
+def _replay_edit(snapshot: _NavigationSnapshot, batch: _PackageRequest,
                  sources: dict[str, bytes]) -> tuple[Navigation, dict[str, CheckedElaboration]]:
     from toolchain import packages
 
     candidate = packages.Closure(json.loads(snapshot.lock_bytes), sources, dict(snapshot.scopes), set(),
                                  mappings=dict(snapshot.mappings))
     navigation = Navigation()
-    raw, _, outputs = packages.checked_modules(Path(__file__).resolve().parents[2], workspace, lock,
-                                               closure=candidate, navigation=navigation)
+    raw, _, outputs = batch.check(navigation, closure=candidate)
     if raw != snapshot.lock_bytes:
         raise InspectionError("Lock changed while checking an edit")
     return navigation, outputs
 
 
-def _checked_edit(snapshot: _NavigationSnapshot, workspace: Path, lock: Path, sources: dict[str, bytes]) -> Navigation:
-    navigation, outputs = _replay_edit(snapshot, workspace, lock, sources)
+def _checked_edit(snapshot: _NavigationSnapshot, batch: _PackageRequest, sources: dict[str, bytes]) -> Navigation:
+    navigation, outputs = _replay_edit(snapshot, batch, sources)
     if not all(
         has_complete_reference_coverage(module, output, navigation, qualified_imports=True)
         for module, output in outputs.items()
@@ -453,14 +476,14 @@ def _checked_edit(snapshot: _NavigationSnapshot, workspace: Path, lock: Path, so
     return navigation
 
 
-def _check_argument(snapshot: _NavigationSnapshot, workspace: Path, lock: Path, arg: Site, parameter: Site) -> None:
+def _check_argument(snapshot: _NavigationSnapshot, batch: _PackageRequest, arg: Site, parameter: Site) -> None:
     """Allow only the selected expression to lose references and bind the new use to its exact parameter."""
     source = snapshot.sources[arg.module]
     replacement = snapshot.declarations[parameter].name.encode("utf-8")
     candidate = source[:arg.start] + replacement + source[arg.end:]
     if len(candidate) > MAX_SOURCE_BYTES:
         raise InspectionError("Completed module exceeds the source budget")
-    navigation = _checked_edit(snapshot, workspace, lock, {**snapshot.sources, arg.module: candidate})
+    navigation = _checked_edit(snapshot, batch, {**snapshot.sources, arg.module: candidate})
     _check_binding(snapshot, navigation, arg, replacement, parameter)
 
 
@@ -487,7 +510,7 @@ def _check_binding(snapshot: _NavigationSnapshot, navigation: Navigation, origin
 
 
 def _argument_choices(snapshot: _NavigationSnapshot, module: str, document: SourceSnapshot, offset: int,
-                      workspace: Path, lock: Path) -> tuple[list[_Repair], int]:
+                      batch: _PackageRequest) -> tuple[list[_Repair], int]:
     """Check a new identifier prefix in place of one complete argument against the whole locked package."""
     source = snapshot.sources[module]
     previous_end = offset + len(source) - len(document.source)
@@ -511,10 +534,13 @@ def _argument_choices(snapshot: _NavigationSnapshot, module: str, document: Sour
             choices = []
             for site in candidates:
                 try:
-                    _check_argument(snapshot, workspace, lock, arg, site)
+                    _check_argument(snapshot, batch, arg, site)
                 except HoldFastError as error:
                     if error.kind != "type":
                         raise
+                    # A refusal exits before the builder rechecks the locked files.
+                    if choices and site == candidates[-1]:
+                        batch.recheck(snapshot)
                     continue
                 name = snapshot.declarations[site].name
                 title = f"Pass {name} as argument {index} of {snapshot.declarations[target].name}"
@@ -525,7 +551,7 @@ def _argument_choices(snapshot: _NavigationSnapshot, module: str, document: Sour
     raise InspectionError("No checked parameter matches this argument prefix")
 
 
-def _check_rename(snapshot: _NavigationSnapshot, workspace: Path, lock: Path, target: Site, name: str,
+def _check_rename(snapshot: _NavigationSnapshot, batch: _PackageRequest, target: Site, name: str,
                   sites: Mapping[str, list[Site]]) -> None:
     """Re-elaborate the candidate in the locked scopes and check every reference, including unedited ones."""
     sources = dict(snapshot.sources)
@@ -546,7 +572,7 @@ def _check_rename(snapshot: _NavigationSnapshot, workspace: Path, lock: Path, ta
         return Site(site.module, site.start + delta * bisect_right(offsets, site.start),
                     site.end + delta * bisect_right(offsets, site.end))
 
-    navigation = _checked_edit(snapshot, workspace, lock, sources)
+    navigation = _checked_edit(snapshot, batch, sources)
     declarations = {shifted(site): (name if site == target else decl.name, decl.kind)
                     for site, decl in snapshot.declarations.items()}
     if declarations != {site: (decl.name, decl.kind) for site, decl in navigation.declarations.items()}:
@@ -556,7 +582,7 @@ def _check_rename(snapshot: _NavigationSnapshot, workspace: Path, lock: Path, ta
 
 
 def _rename(snapshot: _NavigationSnapshot, request: dict[str, object], selected: Site, target: Site,
-            workspace: Path, lock: Path) -> Result:
+            batch: _PackageRequest) -> Result:
     if target not in snapshot.signatures:
         return None
     name = snapshot.declarations[target].name
@@ -583,7 +609,7 @@ def _rename(snapshot: _NavigationSnapshot, request: dict[str, object], selected:
         raise InspectionError("Invalid package rename")
     if new_name == name:
         return {"documentChanges": []}
-    _check_rename(snapshot, workspace, lock, target, new_name, sites)
+    _check_rename(snapshot, batch, target, new_name, sites)
     return {"documentChanges": [
         {"textDocument": documents[module], "edits": [{"range": location["range"], "newText": new_name}
          for location in _locations(snapshot, [(site, name) for site in uses])]}
@@ -604,7 +630,7 @@ def _completions(choices: Sequence[_Repair]) -> dict[str, object]:
 
 
 def _proof_choices(snapshot: _NavigationSnapshot, inspection: packages.Inspection, module: str,
-                   workspace: Path, lock: Path, result: dict[str, object], original: str,
+                   batch: _PackageRequest, result: dict[str, object], original: str,
                    span: dict[str, dict[str, int]], *, completing: bool) -> list[_Repair]:
     """Keep the original arguments and check each visible lemma or theorem against the exact package."""
     from toolchain import packages, proof_probe, solver_ledger
@@ -643,7 +669,7 @@ def _proof_choices(snapshot: _NavigationSnapshot, inspection: packages.Inspectio
         if len(expression) > proof_probe.MAX_CANDIDATE_BYTES or len(candidate) > MAX_SOURCE_BYTES:
             continue
         try:
-            navigation, outputs = _replay_edit(snapshot, workspace, lock, {**snapshot.sources, module: candidate})
+            navigation, outputs = _replay_edit(snapshot, batch, {**snapshot.sources, module: candidate})
         except HoldFastError as error:
             if error.kind not in ("name", "type"):
                 raise
@@ -658,8 +684,8 @@ def _proof_choices(snapshot: _NavigationSnapshot, inspection: packages.Inspectio
 
 
 def _proof_result(snapshot: _NavigationSnapshot, request: dict[str, object], inspection: packages.Inspection,
-                  module: str, overlays: dict[str, object], workspace: Path, lock: Path) -> Answer:
-    from toolchain import packages, parser, proof_probe
+                  module: str, overlays: dict[str, object], batch: _PackageRequest) -> Answer:
+    from toolchain import packages, proof_probe
 
     uri = cast("str", request["uri"])
     proof = packages._object(request["proof"], "proof")
@@ -669,10 +695,9 @@ def _proof_result(snapshot: _NavigationSnapshot, request: dict[str, object], ins
         raise InspectionError("Ambiguous or stale proof overlay")
     if request["method"] != PROBE_METHOD and document.source_sha256 == snapshot.overlay_sha256[module]:
         return False
-    with parser.cached_build(Path(__file__).resolve().parents[2]) as compiled:
-        result, original = proof_probe.locked_attempt(
-            proof, compiled, inspection.contexts[module], inspection.asts[module], snapshot.scopes[module],
-        )
+    result, original = proof_probe.locked_attempt(
+        proof, batch.compiled, inspection.contexts[module], inspection.asts[module], snapshot.scopes[module],
+    )
     if request["method"] == PROBE_METHOD:
         return {**result, "module": module, "lockHash": sha256_bytes(snapshot.lock_bytes)}
     start = cast("int", result["offset"])
@@ -680,7 +705,7 @@ def _proof_result(snapshot: _NavigationSnapshot, request: dict[str, object], ins
     span = {"start": document.byte_to_lsp_position(start), "end": document.byte_to_lsp_position(end)}
     if request["method"] in ("textDocument/completion", lsp_actions.METHOD):
         completing = request["method"] == "textDocument/completion"
-        choices = _proof_choices(snapshot, inspection, module, workspace, lock, result, original, span, completing=completing)
+        choices = _proof_choices(snapshot, inspection, module, batch, result, original, span, completing=completing)
         if completing:
             return _completions(choices)
         restore = _quickfix(request, "Restore proof from locked source", {"range": span, "newText": original})
@@ -689,7 +714,7 @@ def _proof_result(snapshot: _NavigationSnapshot, request: dict[str, object], ins
     return {"contents": {"kind": "plaintext", "value": detail}, "range": span}
 
 
-def _lookup(snapshot: _NavigationSnapshot, request: dict[str, object], workspace: Path, lock: Path,
+def _lookup(snapshot: _NavigationSnapshot, request: dict[str, object], batch: _PackageRequest,
             inspection: packages.Inspection | None = None) -> Answer:
     from toolchain import packages
 
@@ -723,7 +748,7 @@ def _lookup(snapshot: _NavigationSnapshot, request: dict[str, object], workspace
     if mapped is not None and method not in INPUT_METHODS:
         return None
     if inspection is not None and primary is not None and mapped is None:
-        result = _proof_result(snapshot, request, inspection, primary, overlays, workspace, lock)
+        result = _proof_result(snapshot, request, inspection, primary, overlays, batch)
         if result is not False:
             return result
     offset = cast("int", request["offset"])
@@ -731,7 +756,7 @@ def _lookup(snapshot: _NavigationSnapshot, request: dict[str, object], workspace
     if changed is not None and primary is not None:
         repair = _recover_call(snapshot, primary, offset, changed.source)
         if repair is None:
-            repairs, offset = _argument_choices(snapshot, primary, changed, offset, workspace, lock)
+            repairs, offset = _argument_choices(snapshot, primary, changed, offset, batch)
         else:
             repairs = [repair]
     if method == "textDocument/completion":
@@ -757,7 +782,7 @@ def _lookup(snapshot: _NavigationSnapshot, request: dict[str, object], workspace
         raise InspectionError("Ambiguous package navigation")
     (selected, target), = hits
     if method in RENAME_METHODS:
-        return _rename(snapshot, request, selected, target, workspace, lock)
+        return _rename(snapshot, request, selected, target, batch)
     name = snapshot.declarations[target].name
     if method == "textDocument/definition":
         return _locations(snapshot, [(target, name)])[0]
