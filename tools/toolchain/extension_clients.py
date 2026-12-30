@@ -117,6 +117,7 @@ class EmbeddingVerdict:
     returned_resources: tuple[handler_laws.ResourceSpec, ...]
     error_code: str | None = None
     error_message: str | None = None
+    handler_verdict: handler_laws.HandlerAsyncVerdict | None = None
 
 
 def _exclusive_ids(resources: Sequence[handler_laws.ResourceSpec]) -> list[int]:
@@ -259,14 +260,7 @@ def check_combined_handler_embedding(spec: CombinedEmbeddingSpec) -> EmbeddingVe
                 error_message=f"{spec.name}: non-suspending embedding cannot retain non-empty Delta_k",
             )
         returned = spec.delta_run + spec.delta_frame
-        return EmbeddingVerdict(
-            name=spec.name,
-            accepted=True,
-            sync_core_equivalent=True,
-            returned_resources=returned,
-        )
-
-    if spec.disposition == "resume_once":
+    elif spec.disposition == "resume_once":
         if not _has_unique_exclusive_ids(spec.reply_resources):
             return EmbeddingVerdict(
                 name=spec.name,
@@ -288,20 +282,14 @@ def check_combined_handler_embedding(spec: CombinedEmbeddingSpec) -> EmbeddingVe
                 error_message=f"{spec.name}: reply resources alias captured or frame owners",
             )
         returned = spec.delta_run + spec.delta_k + spec.reply_resources + spec.delta_frame
-        return EmbeddingVerdict(
-            name=spec.name,
-            accepted=True,
-            sync_core_equivalent=False,
-            returned_resources=returned,
-        )
-
-    disposed = _dispose_resources(spec.delta_k)
-    returned = spec.delta_run + disposed + spec.delta_frame
+    else:
+        returned = spec.delta_run + _dispose_resources(spec.delta_k) + spec.delta_frame
     return EmbeddingVerdict(
         name=spec.name,
         accepted=True,
-        sync_core_equivalent=False,
+        sync_core_equivalent=spec.disposition == "no_suspend",
         returned_resources=returned,
+        handler_verdict=h_verdict,
     )
 
 
@@ -626,12 +614,9 @@ def qualify_q25bg_handler_embedding(*, replay_rocq: bool = True) -> dict[str, ob
             "sync_core_equivalent": verdict.sync_core_equivalent,
             "returned_count": len(verdict.returned_resources),
         })
-        trace = spec.handler_spec
-        if trace is None:
-            raise ValueError(f"Q25bg positive case {spec.name} lacks a service trace")
-        hv = handler_laws.HandlerAsyncChecker().run_spec(trace)
-        if not hv.accepted or not hv.emitted_gallina:
-            raise ValueError(f"Q25bg handler spec {trace.name} failed")
+        hv = verdict.handler_verdict
+        if hv is None or not hv.emitted_gallina:
+            raise ValueError(f"Q25bg positive case {spec.name} lacks checked handler evidence")
         solver_ledger.check_kernel_profile(hv.emitted_gallina)
         if solver_ledger.ledger(hv.emitted_gallina):
             raise ValueError(f"Q25bg emitted Gallina for {spec.name} declared axioms")
@@ -640,7 +625,7 @@ def qualify_q25bg_handler_embedding(*, replay_rocq: bool = True) -> dict[str, ob
             theorem_names += ("spec_cont_linear",)
         elif spec.disposition == "dispose_zero_shot":
             theorem_names += ("spec_cont_disposed",)
-        handler_gallina_units.append((trace.name, hv.emitted_gallina, theorem_names))
+        handler_gallina_units.append((hv.name, hv.emitted_gallina, theorem_names))
 
     neg_reports: list[dict[str, object]] = []
     for spec, expected_code in negatives:

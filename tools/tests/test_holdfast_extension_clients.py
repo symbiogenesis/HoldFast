@@ -9,6 +9,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
 from typing import cast
+from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure, raises
 from toolchain import extension_clients, handler_laws, rocq_cache, solver_ledger
@@ -88,6 +89,17 @@ def _static_q25bg_and_rocq_profile_case() -> None:
         and loan_active_verdict.error_code == "embedding-active-arg-loans",
         f"active argument loans must be refused: {loan_active_verdict}",
     )
+
+
+def _q25bg_uses_checked_handler_evidence() -> None:
+    checker = handler_laws.HandlerAsyncChecker
+    with patch.object(checker, "run_spec", autospec=True, side_effect=checker.run_spec) as run:
+        report = extension_clients.qualify_q25bg_handler_embedding(replay_rocq=False)
+    checked = [call.args[1] for call in run.call_args_list]
+    positives, _ = extension_clients.build_q25bg_embedding_fixtures()
+    for spec in positives:
+        ensure(checked.count(spec.handler_spec) == 1, f"{spec.name} must check its service trace exactly once")
+    ensure(report["rocq_emitted_verified"] is False, "unchecked handler Gallina claimed a kernel verdict")
 
 
 def _static_q25bl_protocol_suite_case() -> None:
@@ -517,6 +529,7 @@ def _end_to_end_extension_clients_case() -> None:
 
 def cases() -> list[Case]:
     return [
+        Case("Q25bg reuses handler evidence for qualification", _q25bg_uses_checked_handler_evidence),
         Case(
             "Q25bg combined handler embedding and ExtensionClients CIC profile checks",
             _static_q25bg_and_rocq_profile_case,
