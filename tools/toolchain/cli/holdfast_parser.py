@@ -1554,6 +1554,26 @@ def _run_inspect_lowering(root: Path, args: argparse.Namespace) -> dict[str, obj
     )
 
 
+def _run_diff_lowering(_root: Path, args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import lowering_diff, lowering_inspection
+
+    inputs = []
+    snapshots = []
+    for label, paths in (("base", args.base), ("head", args.head)):
+        try:
+            source = read_source(paths[0])
+            publication = read_source(paths[1], max_bytes=lowering_inspection.MAX_EXPORT_BYTES)
+            c_source = read_source(paths[2], max_bytes=lowering_inspection.MAX_C_SOURCE_BYTES)
+            inputs.extend((source, publication, c_source))
+            snapshots.append(lowering_inspection.verify_retained(publication.data, source.data, c_source.data))
+        except (OSError, ValueError) as error:
+            raise ValueError(f"{label} lowering: {error}") from error
+    report = lowering_diff.compare(snapshots[0], snapshots[1])
+    for item in inputs:
+        ensure_unchanged(item)
+    return report
+
+
 def _run_check_frontend_correspondence(root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import frontend_correspondence
 
@@ -2520,6 +2540,10 @@ def _argument_parser() -> argparse.ArgumentParser:
     inspect_lowering.add_argument("--snapshot", type=Path, help="verify a retained snapshot JSON offline with --c-source")
     inspect_lowering.add_argument("--c-source", type=Path, help="exact lowered C file for offline verification with --snapshot")
     inspect_lowering.add_argument("--query-json", help="bounded JSON query object string or path to JSON file")
+    diff_lowering = commands.add_parser("diff-lowering", help="compare two verified C11/Clight snapshots offline")
+    diff_lowering.set_defaults(report_handler=_run_diff_lowering)
+    for side in ("--base", "--head"):
+        diff_lowering.add_argument(side, type=Path, nargs=3, required=True, metavar=("SOURCE", "SNAPSHOT", "C"))
     frontend_correspondence = commands.add_parser(
         "check-frontend-correspondence",
         help="qualify Q25at checked synchronous frontend correspondence across Rocq, modules, and C11",
