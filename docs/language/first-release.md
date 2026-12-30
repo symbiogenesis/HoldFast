@@ -724,7 +724,8 @@ The proof covers the schedule model, leaving compiler and machine
 correspondence to the [portable trial](../../PLAN.md#q25if).
 
 Add `--measure` on a Linux host with GCC, G++, Clang and Clang++.
-Each compiler pair builds a separate executable with the same
+Both C compilers first replay every seed, tail length and refusal
+at `-O0` and `-O2`. Each pair then builds a separate executable with the same
 [C++ comparison](../../tools/toolchain/streaming_peer.cpp). For 32 equal
 chunks and a 19-byte tail the timer covers dispatch, worker creation,
 computation, joins and publication. The buffers and schedule already

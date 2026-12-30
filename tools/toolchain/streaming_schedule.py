@@ -309,7 +309,8 @@ def qualify(root: Path, *, measure: bool = False) -> dict[str, object]:
         "lowered_c_sha256": lowered.receipt["lowered_c_sha256"], "proof": evidence,
         "host": platform.platform(), "flags": _FLAGS,
         "plans": [{"widths": p.widths, "workers": p.workers} for p in cases + timings],
-        "replay": replay(root, lowered, cases, measure=False),
+        "replay": replay(root, lowered, cases, measure=False, cc="gcc" if measure else "cc"),
+        "clang_replay": replay(root, lowered, cases, measure=False, cc="clang") if measure else None,
         "timings": [replay(root, lowered, timings, measure=True, cc=cc, cxx=cxx)
                     for cc, cxx in (("gcc", "g++"), ("clang", "clang++"))] if timings else None,
     }
