@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """Independently execute the finite [packet histories](../README.md#protected-packet-histories).
 
-Predict the next PC and all effects from linked instructions and prior state,
-including all 64 capability bits. The harness starts with a tagged data root
-at zero and privileged code authority. Replay covers exact bounds, in-range
-or one-past cursors and the harness's two sentry types and permission masks.
+Predict the next PC and all effects, including all 64 capability bits, from
+linked instructions and prior state. The harness starts with a tagged data
+root at zero and privileged code authority. Replay covers exact bounds,
+cursors in range or one past the end, two sentry types and the harness's
+permission masks.
 [Machine qualification](../../docs/extensions/unified-source-contract.md#machine-model)
 also requires rounding, traps and other configurations.
 """

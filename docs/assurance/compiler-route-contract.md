@@ -342,14 +342,14 @@ A rule without a Rocq proof of its Sail simulation cannot be used.
 
 | Rule | Permitted operations | What the proof must establish |
 | --- | --- | --- |
-| `value` | Fixed-width constants, comparisons, arithmetic, explicit extension or truncation and initialized structures | Check ranges or modular arithmetic, field layout and observable results. Reject implicit pointer–integer casts. |
+| `value` | Fixed-width scalar constants, comparisons, arithmetic, explicit extension or truncation and initialized structures | Check ranges or modular arithmetic, field layout and observable results. Reject implicit pointer–integer casts. |
 | `read` | A bounded byte or declared scalar read through a live capability | Check tag, provenance, permissions, range, alignment and initialization. Preserve the frame. Reject loads moved before their guards. |
-| `write` | A field or byte write to a fixed destination under exclusive authority | Track exactly which bytes become initialized, including partial state on failure. Exclude padding reads and overlapping writers. |
+| `write` | A declared field or byte write to a fixed destination under exclusive authority | Track exactly which bytes become initialized, including partial state on failure. Exclude padding reads and overlapping writers. |
 | `capability` | Tag-preserving moves, spills and reloads, bounded advances, attenuation and exact narrowing | Preserve tags and representability, use the declared widths and registers and match Sail traps. Reject forged authority, integer spills and widened bounds. |
 | `sequence` | Left-to-right composition and pure local bindings | Match intermediate predicates and compose frames. Check uses after erasure and reject duplication of affine authority. |
 | `branch` | Boolean branches or cases over a closed set of tags with explicit result and resource joins | Restore resources on every exit, including failures. Check observations of secrets against the relational contract. |
 | `loop` | Bounded loops with an invariant and a rank or bound | Prove the invariant on entry and after each iteration, the exit condition, termination, cost, effects and loan restoration per iteration. Reject unbounded data-dependent loops and implicit allocation. |
-| `frame` | Static entry, exit and spill slots in the combined layout | Check fresh initialization of live ranges, spill tags, stack bounds, callee-saved registers and exact return authority. Exclude runtime allocation, garbage collection and dynamic frames. |
+| `frame` | Static entry and exit with declared spill slots in the combined layout | Check fresh initialization of live ranges, spill tags, stack bounds, callee-saved registers and exact return authority. Exclude runtime allocation, garbage collection and dynamic frames. |
 | `call` | Statically linked helpers or contracted sentry or primitive calls with matching returns | Check the ABI, authority, effects, observations, relocations, termination and Sail meanings of primitives. Exclude unchecked external calls, callbacks, suspension and reentrancy. |
 
 Use the clients' scalar operations. Specialize the repeatable zero-byte
@@ -465,9 +465,9 @@ repair costs. New byte semantics require new evidence.
 
 ## Pricing and entry conditions
 
-Log human and agent hours, elapsed machine time, CPU time and peak memory
-separately. Assign setup, remaining porting work, shared maintenance and
-client repairs to owners through the final artifact. Estimate before the
+Log attended human hours, summed agent hours, machine wall time, CPU time
+and peak RSS separately. Assign setup, remaining porting work, shared
+maintenance and client repairs to owners through the final artifact. Estimate before the
 trial and measure at adoption. Mark missing costs `unpriced`. Count shared
 work once in each route's estimate and once in the combined total.
 

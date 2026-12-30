@@ -5,9 +5,7 @@ import re
 
 from toolchain.hashing import sha256_bytes
 
-# --- Commit trace (`--trace-commit`) ---------------------------------------
-#
-# Fixed-radix records emitted per retired instruction and architectural effect:
+# The simulator emits these records with `--trace-commit`.
 #   I <order> <pc> <insn>                  instruction retired
 #   X <reg> <tag> <value>                  register write (with capability tag)
 #   S <scr> <tag> <value>                  special capability register write
@@ -22,12 +20,12 @@ RECORD_RE = re.compile(r"^(?:I \d+ [0-9A-F]{16} [0-9A-F]{8}"
                        r"|[RW] [0-9A-F]+ \d+ [01] [0-9A-F]+"
                        r"|T [01] \d+)$")
 
-# Strip I's retirement counter so differing reset sequences can still compare.
+# Different reset sequences can shift the instruction numbers.
 _RETIREMENT_ORDER_RE = re.compile(r"^I \d+ ")
 
 
 def normalize_records(lines: list[str]) -> list[str]:
-    """Filter `lines` to commit-trace records and strip retirement order numbers."""
+    """Keep trace records in order and remove instruction numbers."""
     records: list[str] = []
     for raw in lines:
         line = raw.rstrip("\n").rstrip()
