@@ -23,6 +23,7 @@ dispatches guest commands to WSL, so pass paths the guest can read.
 | `python tools/run.py markdown` | host / guest | Validate `tools/rumdl.toml` and run closed-world `rumdl` Markdown linting across the corpus |
 | `python tools/run.py typecheck` | host / guest | Typecheck and lint `tools/` under pinned `ty` (`linux` + `win32`) and `ruff` |
 | `python tools/run.py dependencies` | host / guest | Audit the dependency inventory and optionally apply validated upgrades |
+| `python tools/run.py prepare plan` | host / guest | Refresh the generated estimate table for [fan-out](fanout.md#fan-out-usage) without running the gate |
 | `python tools/run.py prepare python --path FILE` | host / guest | Order imports in the selected Python files under `tools/` with locked `ruff` |
 | `python tools/run.py prepare markdown --path FILE` | host / guest | Format the selected `.md` files with locked `rumdl` |
 | `python tools/run.py test [--no-cache]` | host / guest | Run the `test_*.py` behavioral test suite, reusing verified unchanged [cached verdicts](#test-and-digest-caching) unless `--no-cache` is passed |
@@ -2021,9 +2022,9 @@ containing spaces in double quotes inside the command and use forward slashes.
 The primary checkout retains the logs and a passing `candidate.json` naming
 the commit, profile, platform, commands and elapsed times under
 `out/validation/`. In the [fan-out workflow](fanout.md), `fanout complete` and
-`fanout finish` merge worker lanes directly into local `main`, run `check --fix`
-and validate the settled commit before retiring batch-owned worktrees and
-branches. If you validate manually in a separate integration worktree,
+`fanout finish` merge worker lanes directly into local `main`, refresh
+the estimate summary with `prepare plan` and validate the settled commit before
+retiring batch-owned worktrees and branches. If you validate manually in a separate integration worktree,
 fast-forward local `main` to that commit once every required environment passes.
 A new integration commit needs its own validation.
 [Worktree and promotion rules](../AGENTS.md#git-workflow-and-worktrees)

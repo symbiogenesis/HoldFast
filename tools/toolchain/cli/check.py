@@ -21,12 +21,7 @@ def main(argv: list[str] | None = None) -> int:
     root = corpus.find_root()
     if args == ["--fix"]:
         try:
-            path = root / "PLAN.md"
-            text = path.read_text(encoding="utf-8")
-            completion_log = (root / estimates.COMPLETION_LOG).read_text(encoding="utf-8")
-            updated = estimates.update_summary(text, completion_log)
-            if updated != text:
-                path.write_text(updated, encoding="utf-8", newline="\n")
+            if estimates.refresh_summary(root):
                 print("Updated PLAN.md's generated estimate summary.")
         except (OSError, ValueError) as error:
             print(f"FAIL estimates: {error}", file=sys.stderr)
