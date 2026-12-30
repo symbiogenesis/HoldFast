@@ -12,7 +12,8 @@ type Node = dict[str, Any]
 PASSES = (
     "native_stage0_loops", "native_stage0_specialize", "native_stage0_inline", "native_stage0_pipeline",
     "native_stage0_layout", "native_stage0_stack", "native_stage0_work", "native_stage0_delivery",
-    "native_stage0_fault", "native_stage0_placement",
+    "native_stage0_fault", "native_stage0_placement", "native_stage0_bank", "native_stage0_machine",
+    "native_stage0_realization", "native_stage0_certificate",
 )
 THEOREMS = (
     "StagePass.guarded", "StagePass.budget",
@@ -30,6 +31,14 @@ THEOREMS = (
     "StageFault.legal", "StageFault.earliest", "StageFault.same_trace", "StageFault.refusal",
     "StageFault.no_publication", "StageFault.controls",
     "StagePlacement.assigned", "StagePlacement.no_padding", "StagePlacement.reserved", "StagePlacement.controls",
+    "StageBank.clear_tag", "StageBank.save_cap", "StageBank.distinct", "StageBank.put", "StageBank.locations",
+    "StageBank.recovered", "StageBank.update", "StageBank.controls",
+    "StageMachine.inverse", "StageMachine.different",
+    "StageRealization.expression_ok", "StageRealization.arguments_ok", "StageRealization.returned",
+    "StageRealization.simulation", "StageCertificate.execution", "StageCertificate.publication",
+    "StageCertificate.refusal", "StageCertificate.exports", "StageCertificate.coverage", "StageCertificate.controls",
+    "packet_effects.registers_3", "packet_effects.registers_9", "slots_effects.registers_0",
+    "packet_effects.machine_3", "packet_effects.machine_9", "slots_effects.machine_0",
     "packet_effects.placement_3", "packet_effects.placement_9", "slots_effects.placement_0",
     "packet_effects.budgets_3", "packet_effects.budgets_9", "slots_effects.budgets_0",
     "packet_effects.allocated_3", "packet_effects.allocated_9", "slots_effects.allocated_0",
@@ -69,6 +78,49 @@ _SERVICE = {
     "CopyStagedPrefix": (80, 80, 24582, 24582),
     "Take": (336, 336, 24991, 24964),
 }
+
+
+# Virtual register span and total private bytes with the original numbering,
+# then with the two high copy temporaries exchanged with positions 44 and 45.
+_REGISTERS = {
+    "WritePacket8": (9, 80, 9, 80),
+    "PrepareSliceHeader": (3, 48, 3, 48),
+    "CopyPacketToDst": (7, 80, 7, 80),
+    "ComputePacketChecksum": (6, 48, 6, 48),
+    "PrepareAndValidatePacket": (10, 320, 10, 320),
+    "RingOccupancy": (7, 32, 7, 32),
+    "ViewValid": (7, 16, 7, 16),
+    "SlotIndex": (7, 16, 7, 16),
+    "PayloadLimit": (7, 16, 7, 16),
+    "CanTransitionSlot": (7, 32, 7, 32),
+    "StepSlotTransition": (7, 176, 7, 176),
+    "SlotStateCode": (7, 16, 7, 16),
+    "DecodeSlotState": (7, 16, 7, 16),
+    "LowByte": (7, 16, 7, 16),
+    "WriteU32": (31, 560, 31, 560),
+    "ReadU32": (28, 144, 28, 144),
+    "UsizeToU32": (7, 16, 7, 16),
+    "WriteSlotStateBytes": (23, 64, 23, 64),
+    "InitGeneration": (25, 32, 25, 32),
+    "HasLiveRequestId": (26, 672, 26, 672),
+    "CanSubmit": (28, 1232, 28, 1232),
+    "Submit": (82, 2752, 46, 2176),
+    "CanTake": (29, 688, 29, 688),
+    "CopyStagedPrefix": (82, 1008, 46, 432),
+    "Take": (43, 1872, 43, 1552),
+}
+
+
+def _registers(ir: Node) -> tuple[str, Node]:
+    """Replay the same terms with and without register compaction."""
+    rows = []
+    report = {}
+    for function in ir["functions"]:
+        name = function["name"]
+        n, before, m, after = _REGISTERS[name]
+        rows.append(f'("{name}", Some (({n},{before}),({m},{after})))')
+        report[name] = {"register_span": [n, m], "peak_private_bytes": [before, after]}
+    return "[\n    " + ";\n    ".join(rows) + "]", report
 
 
 def _budgets(ir: Node, capacity: int) -> tuple[str, Node]:
@@ -203,7 +255,7 @@ def proof(
     limit = 48 if packet else 4256
     lines = [
         "Require Import native_stage0_pipeline native_stage0_erasure native_stage0_frames native_stage0_depth.",
-        "Require Import native_stage0_delivery native_stage0_placement.",
+        "Require Import native_stage0_delivery native_stage0_placement native_stage0_certificate.",
         "Import StagePipeline.",
         native_stage0_projection.erasure(source, after="frozen_json"),
     ]
@@ -220,6 +272,7 @@ def proof(
         lines.extend(checks)
     lines.append("Proof. vm_compute. repeat split. Qed.")
     layout, placements = _placements(ir)
+    register_terms, registers = _registers(ir)
     budgets = {}
     for capacity in ((3, 9) if packet else (0,)):
         expected, budgets[str(capacity)] = _budgets(ir, capacity)
@@ -232,6 +285,19 @@ def proof(
             "Proof. vm_compute. reflexivity. Qed.",
             f"Theorem budgets_{capacity} : StageDelivery.report {env} {limit} inputs_{capacity} = {expected}.",
             "Proof. vm_compute. reflexivity. Qed.",
+            f"Theorem registers_{capacity} : StageCertificate.report {env} inputs_{capacity} = {register_terms}.",
+            "Proof. vm_compute. reflexivity. Qed.",
+            f"Theorem machine_{capacity} name code p st :",
+            f"  find (fun row => String.eqb (fst row) name) inputs_{capacity} = Some (name,code) ->",
+            f"  StageCertificate.matched {env} {limit} name code inputs_{capacity} p st",
+            f"    (StageErasure.observe (StageErasure.load_before annotated_json {native_stage0_projection.identity(ir)}",
+            f"      {capacity}) name p {limit} {env} st).",
+            "Proof.",
+            "  intro found. eapply StageCertificate.coverage; [exact client_erasure| | | |exact found].",
+            f"  - exact {bound}.",
+            f"  - apply StageDelivery.accepted. rewrite budgets_{capacity}. repeat constructor; discriminate.",
+            f"  - rewrite registers_{capacity}. repeat constructor; discriminate.",
+            "Qed.",
             f"Theorem allocated_{capacity} name p st :",
             f"  StageErasure.observe (StageErasure.load_before annotated_json {native_stage0_projection.identity(ir)}",
             f"    {capacity}) name p {limit} {env} st =",
@@ -254,4 +320,4 @@ def proof(
             "Qed.",
         ))
     return lines, {**report, "annotated_sha256": json_digest(source["pre_erasure_ir"]), "depth": limit,
-                   "ir_budgets": budgets, "spill_layouts": placements}
+                   "ir_budgets": budgets, "spill_layouts": placements, "registers": registers}

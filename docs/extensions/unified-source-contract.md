@@ -759,10 +759,59 @@ against both terms and rejects an increase. The
 changes only the validator peak from 160 to 144. Use these claims only
 when `translation_validation.rocq_verified` is true.
 
-The interpreter retains abstract scalar and capability values. These
-reservations cover the declared spills. Target instructions, byte
-encodings, machine tag behavior, ABI saves, extra register spills and
-cycles require the [native target proof](../../PLAN.md#q25dh).
+### Stage 0 register assignment and caller saves
+
+The [register interpreter](../../tools/rocq/native_stage0_machine.v#run)
+executes the same lowered terms and static calls. The first 24 register
+positions use registers 8 through 31. Each higher position needs a
+private sixteen-byte granule. A call reserves one granule per active
+hardware position to save the caller. It keeps the caller's overflow
+and local frame live, initializes the callee from the original argument
+registers and charges the callee's own overflow. Return
+[restores the saved registers](../../tools/rocq/native_stage0_bank.v#recovered)
+before writing the result or error code. A trap leaves that destination
+unchanged. A policy denial publishes no result.
+
+A [granule](../../tools/rocq/native_stage0_bank.v#cell) contains two
+scalar positions or one capability. A scalar store in either half
+clears its tag. The [separation proof](../../tools/rocq/native_stage0_bank.v#distinct)
+also checks the case of two scalar slots in one granule. The
+[execution proof](../../tools/rocq/native_stage0_realization.v#simulation)
+preserves the observed registers, memory, loan flags, exit and ordered
+arena accesses through nested calls, loops and frame reuse. Given the
+checked depth and enough storage, [refusal](../../tools/rocq/native_stage0_certificate.v#refusal)
+comes from invalid entry data or the first denied access. On
+[publication](../../tools/rocq/native_stage0_certificate.v#publication)
+the returned capabilities still derive from argument roots and protected
+bytes retain their last writes.
+
+The [copy loop](../../tools/rocq/native_stage0_projection.v#prefix)
+uses temporaries 80 and 81. The [compact assignment](../../tools/rocq/native_stage0_machine.v#inverse)
+swaps them with positions 44 and 45. The inverse swap prevents aliasing
+if a function uses both pairs. Rocq [checks both assignments](../../tools/rocq/native_stage0_certificate.v#coverage)
+against each annotated export. The report rejects an increased register
+span or private reservation. The span counts positions through the
+highest referenced register after assignment, including gaps.
+
+| Entry | Register span | Peak private bytes |
+| --- | ---: | ---: |
+| `PrepareAndValidatePacket` | 10 → 10 | 320 → 320 |
+| `CopyStagedPrefix` | 82 → 46 | 1,008 → 432 |
+| `Submit` | 82 → 46 | 2,752 → 2,176 |
+| `Take` | 43 → 43 | 1,872 → 1,552 |
+
+`Take` benefits from a smaller callee even though its own register span
+is unchanged. The validator needs 160 bytes for its ten saved registers
+in addition to the 160 peak spill bytes. The two entries in each
+`pipeline.registers` row give the original and compact assignments.
+Use the numbers only with a successful kernel replay.
+
+The private reservation includes padded spill frames, overflow and saved
+registers in this model. The interpreter uses abstract scalar and
+capability values and separate private arrays. The
+[native target proof](../../PLAN.md#q25dh) must establish the actual ABI,
+instruction selection, byte encoding, tag behavior, stack placement
+and any additional storage or cycle costs.
 
 ### Optimization stages and evidence
 
