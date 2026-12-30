@@ -184,7 +184,8 @@ def _kernel() -> None:
         traces = _traces()
         proof = packet_history.replay(TOOLS.parent, Path(work), traces)
         ensure(proof["rocq_verified"] is True and proof["axioms"] == [], "history proof introduced assumptions")
-        ensure(isinstance(proof["theorems"], list) and len(proof["theorems"]) == 125, "incomplete theorem audit")
+        ensure(isinstance(proof["theorems"], list) and len(proof["theorems"]) == 126
+               and "PacketFootprint.frame_reads" in proof["theorems"], "incomplete theorem audit")
         ensure((Path(work) / "ReviewedPacket.v").read_bytes() == packet_history._review(traces)[0],
                "missing or changed retained statement check")
 

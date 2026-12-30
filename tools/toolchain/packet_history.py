@@ -154,6 +154,8 @@ def render(histories: dict[str, Trace]) -> tuple[bytes, list[str]]:
         "  checked args_full input_full omitted_load = true /\\",
         "  effects [] omitted_load = writes_full /\\",
         "  PacketFootprint.check args_full input_full omitted_load = false /\\",
+        "  PacketFootprint.check args_partial input_partial",
+        "    (events_partial ++ [Read (H.origin args_partial + 134) 222]) = false /\\",
         "  PacketFootprint.check args_full input_full (Write (P.output args_full + 52) 0 :: events_full) = false /\\",
         "  PacketFootprint.check args_overlap input_overlap",
         "    (Write (H.origin args_overlap + 68) 86 :: events_overlap) = false.",
@@ -270,6 +272,7 @@ def replay(
             "PacketReentry.overlay_partition", "PacketReentry.disjoint_call", "PacketReentry.both_calls",
             "PacketReentry.same_frame_excluded", "PacketReentry.interpose",
             "PacketFootprint.checked_access", "PacketFootprint.untouched", "PacketFootprint.sound",
+            "PacketFootprint.frame_reads",
             *theorems, *reviewed]
     imports = ["packet_history", "packet_publication", "packet_context", "packet_reentry", "ObservedPacket",
                "packet_history_review", "packet_publication_review", "packet_context_review", "packet_footprint",

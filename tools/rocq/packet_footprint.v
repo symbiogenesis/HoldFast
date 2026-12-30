@@ -158,4 +158,33 @@ Proof.
   exact (outside_writes args before d p q (proj1 (H.resource_inputs _ _ _ _ ready)) stable_byte).
 Qed.
 
+(* Relate the [stream law](packet_resources.v#prefix_independence) to the
+   actual reads of a checked trace. A load whose value is discarded must
+   still fall inside the consumed frame. *)
+Theorem frame_reads args before es dst pkt frame tail :
+  check args before es = true ->
+  H.prepare args before = Some (dst, pkt) ->
+  let inp := H.snapshot args before dst pkt in
+  pi_packet_bytes inp = frame ++ tail ->
+  R.Stream.complete frame -> R.Stream.ready inp ->
+  forall q, interval_at (H.origin args) G.ARENA_SIZE q ->
+    ((exists v, In (Read q v) es) <->
+     interval_at (R.start (H.origin args) pkt) (N.of_nat (length frame)) q).
+Proof.
+  intros checked prepared inp contents valid ready.
+  destruct (sound args before es checked) as [d [p [same [access _]]]].
+  rewrite prepared in same. injection same as <- <-.
+  pose proof (Layout.packet_representation _ _ _ _ (proj1 (H.resource_inputs _ _ _ _ prepared))) as rep.
+  change (Layout.represents G.ARENA_SIZE pkt) in rep.
+  assert (snapshot : inp = R.Stream.input dst (Layout.cursor pkt) (frame ++ tail)).
+  { rewrite <- contents. unfold inp, H.snapshot, R.Stream.input, H.count.
+    cbn [pi_packet_bytes]. rewrite length_map, length_seq, N2Nat.id.
+    destruct pkt as [cursor base len], rep as [eq _]. cbn in eq. now subst base. }
+  rewrite snapshot in ready.
+  destruct (R.Stream.extends_frame _ _ _ _ valid ready) as [count accepted].
+  assert (extent : reads_allowed inp = N.of_nat (length frame)).
+  { unfold reads_allowed. rewrite snapshot, accepted, count, (proj1 valid), Nat2N.inj_add. reflexivity. }
+  rewrite <- extent. exact (proj1 access).
+Qed.
+
 End PacketFootprint.

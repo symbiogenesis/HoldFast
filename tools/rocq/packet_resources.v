@@ -292,6 +292,235 @@ Proof.
   exact (resume_caller _ _ _ _ _ _ kept caller).
 Qed.
 
+(* Each call lends the same destination and the entire unconsumed input.
+   Only a successful return moves the cursor. Its view closes before reuse.
+   [Stream example](../../docs/tooling/packet-walkthrough.md#successive-packets) *)
+Module Stream.
+
+Definition input dst base bytes :=
+  mkPacketInput dst (Layout.span base base (N.of_nat (length bytes))) bytes.
+
+Definition isolated bytes := disjoint_packet_case 8 (length bytes) bytes.
+
+Definition complete bytes :=
+  let one := isolated bytes in
+  length bytes = 4 + pi_raw_len one /\
+  classifier_exit one = ExitAccepted (pi_raw_len one).
+
+Definition ready inp :=
+  8 <= pi_dst_len inp /\ Layout.disjoint_test (pi_destination inp) (pi_packet inp) = true.
+
+Lemma extent dst base bytes : pi_pkt_len (input dst base bytes) = length bytes.
+Proof. unfold pi_pkt_len, input. cbn [pi_packet Layout.length]. apply Nat2N.id. Qed.
+
+Lemma same_byte dst base frame tail i :
+  i < length frame ->
+  packet_byte (input dst base (frame ++ tail)) i = packet_byte (isolated frame) i.
+Proof. apply app_nth1. Qed.
+
+(* A correct checksum depends only on the selected bytes. In particular,
+   a truncated header or payload is not a complete frame. *)
+Lemma extends_frame dst base frame tail :
+  complete frame -> ready (input dst base (frame ++ tail)) ->
+  let inp := input dst base (frame ++ tail) in
+  let one := isolated frame in
+  pi_raw_len inp = pi_raw_len one /\
+  classifier_exit inp = ExitAccepted (pi_raw_len one).
+Proof.
+  intros [size accepted] [room apart] inp one.
+  fold one in size, accepted. fold inp in room, apart.
+  pose proof (same_byte dst base frame tail) as same. fold inp one in same.
+  assert (count : pi_raw_len inp = pi_raw_len one) by (apply same; lia).
+  split; [exact count |].
+  unfold classifier_exit in accepted |- *.
+  destruct (framing_ok one); [|discriminate].
+  destruct (header_ok one) eqn:header; [|discriminate].
+  destruct (length_ok one) eqn:len; [|discriminate].
+  destruct (checksum_ok one) eqn:sum_ok; [|discriminate].
+  unfold length_ok in len. rewrite !andb_true_iff, !Nat.leb_le in len.
+  assert (pkt : pi_pkt_len inp = length frame + length tail)
+    by (unfold inp; rewrite extent, length_app; reflexivity).
+  assert (framed : framing_ok inp = true).
+  { unfold framing_ok. rewrite apart, !andb_true_iff, !Nat.leb_le. lia. }
+  assert (bounded : length_ok inp = true).
+  { unfold length_ok. rewrite !andb_true_iff, !Nat.leb_le. lia. }
+  assert (valid : header_ok inp = true).
+  { unfold header_ok. rewrite (same 0), (same 3) by lia. exact header. }
+  assert (sum : checksum_ok inp = true).
+  { unfold checksum_ok, pi_expected_checksum in sum_ok |- *.
+    rewrite <- !authored_checksum_matches_reference in sum_ok |- *.
+    unfold evaluate_checksum in sum_ok |- *.
+    rewrite count, (same 2) by lia.
+    rewrite !authored_checksum_reads_payload_prefix in sum_ok |- * by lia.
+    assert (fold_same : forall offsets acc, Forall (fun i => i < length frame) offsets ->
+      fold_left (fun a i => Nat.lxor a (packet_byte inp i)) offsets acc =
+      fold_left (fun a i => Nat.lxor a (packet_byte one i)) offsets acc).
+    { intros offsets acc all. revert acc. induction all; intro acc; [reflexivity |].
+      cbn [fold_left]. rewrite same by assumption. apply IHall. }
+    rewrite fold_same; [exact sum_ok |].
+    apply Forall_forall. intros i at_i. apply in_seq in at_i. lia. }
+  now rewrite framed, valid, bounded, sum, count.
+Qed.
+
+Definition advance inp n :=
+  input (pi_destination inp) (at_offset (Layout.cursor (pi_packet inp)) (4 + n))
+    (skipn (4 + n) (pi_packet_bytes inp)).
+
+Definition step m inp before frame :=
+  let one := isolated frame in
+  let st := eval_authored_core m inp in
+  es_exited st = Some (ExitAccepted (pi_raw_len one)) /\
+  es_returned_view st = Some (mkViewCap true true false 4 (pi_raw_len one)) /\
+  (forall i, destination_byte_after_execution st inp before i =
+             reference_accepted_destination_byte one (pi_raw_len one) before i) /\
+  (forall i, read_returned_view st inp before i =
+             if i <? pi_raw_len one then Some (packet_byte one (4 + i)) else None).
+
+Theorem prefix_independence m dst base frame tail before :
+  erase_proof_steps (core_steps m) = canonical_runtime_steps ->
+  complete frame -> ready (input dst base (frame ++ tail)) ->
+  let inp := input dst base (frame ++ tail) in
+  step m inp before frame /\
+  advance inp (pi_raw_len (isolated frame)) = input dst (at_offset base (length frame)) tail.
+Proof.
+  intros canonical valid room inp.
+  destruct (extends_frame _ _ _ _ valid room) as [_ accepted].
+  fold inp in accepted.
+  destruct valid as [size _].
+  pose proof (same_byte dst base frame tail) as same. fold inp in same.
+  split.
+  - destruct (authored_core_accepted_destination_matches_reference _ _ _ before canonical accepted)
+      as [_ [_ [_ [_ bytes]]]].
+    destruct (authored_core_returned_view_reads_payload _ _ _ before canonical accepted)
+      as [_ [_ view]].
+    unfold step. split; [now rewrite authored_core_matches_five_exits, accepted |].
+    split; [exact (proj1 (authored_core_accepted_returns_readonly_view _ _ _ canonical accepted)) |].
+    split; intro i.
+    + rewrite bytes. unfold reference_accepted_destination_byte.
+      destruct (Nat.ltb_spec0 i (4 + pi_raw_len (isolated frame))); [apply same; lia |reflexivity].
+    + rewrite view. destruct (Nat.ltb_spec0 i (pi_raw_len (isolated frame)));
+        [now rewrite same by lia |reflexivity].
+  - unfold advance, inp, input. cbn [pi_destination pi_packet pi_packet_bytes Layout.cursor].
+    rewrite <- size, skipn_app, skipn_all, Nat.sub_diag. reflexivity.
+Qed.
+
+(* Transfer the same initialized arena through the actual scrub and copy,
+   dropping the consumed bytes from the input loan. *)
+Lemma next_ready m {B : Bank} (h : memory B) arena size dst base frame tail before :
+  erase_proof_steps (core_steps m) = canonical_runtime_steps ->
+  ready (input dst base (frame ++ tail)) ->
+  let inp := input dst base (frame ++ tail) in
+  initialized h arena size inp before ->
+  let st := eval_authored_core m inp in
+  let after := apply_writes h (start arena dst) st inp in
+  let next := input dst (at_offset base (length frame)) tail in
+  resume after arena inp /\ ready next /\
+  initialized after arena size next (destination_byte_after_execution st inp before).
+Proof.
+  intros canonical [enough apart] inp initial st after next.
+  destruct (resource_restoration m canonical B h arena size inp before initial)
+    as [[dest [_ [packet _]]] [_ close]].
+  fold st after in dest, packet, close. split; [exact close |].
+  destruct initial as [layout [fits [old bytes]]].
+  assert (bound : (N.of_nat (length frame) + N.of_nat (length tail) <= Layout.length (pi_packet inp))%N).
+  { unfold inp, input. cbn [pi_packet Layout.length]. rewrite length_app. lia. }
+  destruct (Layout.represented_slice arena size _ _ _ fits bound) as [fits_next subset].
+  split.
+  - split; [exact enough |].
+    apply (proj2 (Layout.logical_disjoint_matches_backing arena size _ _ layout fits_next)).
+    intros a in_dst in_next.
+    exact (proj1 (Layout.logical_disjoint_matches_backing arena size _ _ layout fits)
+             apart a in_dst (subset a in_next)).
+  - split; [exact layout |]. split; [exact fits_next |]. split.
+    + intros i hi. destruct (dest i hi) as [can_write value].
+      split; [exact can_write |]. split; [exact value |].
+      destruct (write_extents m inp before canonical) as [_ [_ [copied result]]].
+      fold st in copied, result. rewrite result.
+      destruct (Nat.ltb_spec0 i (copy_count st inp)); [apply bytes; lia |].
+      destruct (i <? scrub_count st); [lia |apply old; exact hi].
+    + intros i hi. unfold next in hi. rewrite extent in hi.
+      assert (offset : length frame + i < pi_pkt_len inp).
+      { unfold inp. rewrite extent, length_app. lia. }
+      specialize (packet _ offset).
+      pose proof (proj2 (bytes _ offset)) as byte.
+      unfold packet_byte, inp, next, input, start, at_offset in byte, packet |- *.
+      cbn [pi_packet pi_packet_bytes Layout.cursor] in byte, packet |- *.
+      rewrite app_nth2, Nat.add_sub_swap, Nat.sub_diag, Nat.add_0_l in byte, packet by lia.
+      split; [|exact byte].
+      replace (arena + (base + N.of_nat (length frame)) + N.of_nat i)%N with
+        (arena + base + N.of_nat (length frame + i))%N by lia.
+      exact packet.
+Qed.
+
+(* The observed exit determines the next span. The last span must
+   describe precisely the arbitrary suffix. *)
+Fixpoint parses m {B : Bank} (h : memory B) arena size before inp frames final : Prop :=
+  ready inp /\ initialized h arena size inp before /\
+  match frames with
+  | [] => inp = final
+  | frame :: rest =>
+      let st := eval_authored_core m inp in
+      let after := apply_writes h (start arena (pi_destination inp)) st inp in
+      step m inp before frame /\ resume after arena inp /\
+      match es_exited st with
+      | Some (ExitAccepted n) =>
+          parses m after arena size (destination_byte_after_execution st inp before)
+            (advance inp n) rest final
+      | _ => False
+      end
+  end.
+
+Definition compositional m :=
+  forall (B : Bank) (h : memory B) arena size dst base before frames tail,
+  Forall complete frames ->
+  let inp := input dst base (concat frames ++ tail) in
+  ready inp -> initialized h arena size inp before ->
+  parses m h arena size before inp frames (input dst (at_offset base (length (concat frames))) tail).
+
+Theorem successive_packets m :
+  erase_proof_steps (core_steps m) = canonical_runtime_steps -> compositional m.
+Proof.
+  intros canonical B h arena size dst base before frames tail valid.
+  revert h base before. induction valid as [|frame rest first others ih]; intros h base before.
+  - cbn [concat app parses]. intros room init. split; [exact room |]. split; [exact init |].
+    unfold at_offset. now rewrite N.add_0_r.
+  - cbn [concat]. rewrite <- app_assoc. intros room init.
+    destruct (prefix_independence m _ _ _ _ before canonical first room) as [obs advance_ok].
+    destruct (next_ready m h arena size _ _ _ _ before canonical room init)
+      as [close [next ready_tail]].
+    cbn [parses]. split; [exact room |]. split; [exact init |].
+    split; [exact obs |]. split; [exact close |].
+    rewrite (proj1 obs), advance_ok, length_app.
+    replace (at_offset base (length frame + length (concat rest))) with
+      (at_offset (at_offset base (length frame)) (length (concat rest))) by (unfold at_offset; lia).
+    exact (ih _ _ _ next ready_tail).
+Qed.
+
+Theorem stream_controls :
+  let empty := [86; 0; 90; 1] in
+  let full := [86; 4; 78; 1; 11; 22; 33; 44] in
+  let partial := [86; 2; 107; 1; 120; 75] in
+  let tail := [99; 98] in
+  let stream := input (Layout.span 0 0 9)%N 16%N (empty ++ full ++ partial ++ tail) in
+  let second := advance stream 0 in
+  let third := advance second 4 in
+  Forall complete [empty; full; partial] /\
+  classifier_exit stream = ExitAccepted 0 /\
+  classifier_exit second = ExitAccepted 4 /\
+  classifier_exit third = ExitAccepted 2 /\
+  advance third 2 = input (Layout.span 0 0 9)%N 34%N tail /\
+  classifier_exit (advance stream 1) = ExitBadMagicOrFlags /\
+  classifier_exit (isolated (firstn 5 partial)) = ExitLengthOutOfBounds /\
+  classifier_exit (input (Layout.span 4 4 8)%N 0%N (empty ++ tail)) = ExitFramingShort.
+Proof.
+  split.
+  - constructor; [split; reflexivity |]. constructor; [split; reflexivity |].
+    constructor; [split; reflexivity |constructor].
+  - repeat split; reflexivity.
+Qed.
+
+End Stream.
+
 (* Concrete controls put the packet at offset sixteen or at the last
    destination byte. The overlapping byte has one initial value. *)
 Definition example_bank : Bank.

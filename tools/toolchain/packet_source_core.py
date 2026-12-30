@@ -144,6 +144,7 @@ PACKET_PACKAGE_THEOREMS: Final = (
     "binding_resolves_packet", "binding_typed_packet_erasure", "binding_resolved_execution",
     "binding_retained_resolution", "binding_retained_contract",
     "binding_auxiliary_erasure", "binding_packet_laws", "binding_resource_restoration",
+    "binding_successive_packets",
     "binding_typed_file_erasure", "binding_erased_execution", "binding_erased_header",
     "binding_erased_scenarios", "binding_erased_resources", "binding_guarded_resources",
     "binding_stored_result", "binding_entry_scenarios", "binding_reconstructed_packet",
@@ -158,6 +159,8 @@ PACKET_RECONSTRUCTION_THEOREMS: Final = (
     "PacketLaws.fill_loop_witness", "PacketLaws.scenario_execution", "PacketLaws.view_controls",
     "PacketLaws.span_witnesses", "PacketLaws.packet_witnesses", "PacketLaws.check_sound", "PacketLaws.law_controls",
     "PacketResources.arena_preservation", "PacketResources.resource_restoration", "PacketResources.resource_controls",
+    "PacketResources.Stream.prefix_independence", "PacketResources.Stream.successive_packets",
+    "PacketResources.Stream.stream_controls",
     "PacketResources.span_classifier", "PacketResources.span_resources", "PacketResources.span_controls",
     "PacketGuardedResources.checked_descriptors", "PacketGuardedResources.resource_inputs",
     "PacketGuardedResources.metadata_refusal", "PacketGuardedResources.metadata_frame",
@@ -1932,6 +1935,9 @@ Proof. apply PacketLaws.check_sound. vm_compute. reflexivity. Qed.
 
 Theorem binding_resource_restoration : PacketResources.restores extracted_model.
 Proof. apply PacketResources.resource_restoration. exact binding_erasure_canonical. Qed.
+
+Theorem binding_successive_packets : PacketResources.Stream.compositional extracted_model.
+Proof. apply PacketResources.Stream.successive_packets. exact binding_erasure_canonical. Qed.
 
 Module O := PacketOutcomeSyntax.
 
