@@ -1030,6 +1030,32 @@ The [editor](../tooling/lsp-prototype.md#signature-help) and
 [Rocq support builds](../../tools/README.md#test-and-digest-caching)
 exercise these techniques at different boundaries.
 
+Run the [support trial](../../tools/tests/test_holdfast_rocq_schedule_trial.py#_compare)
+in Linux or WSL with
+`python3 tools/run.py test --only holdfast_rocq_schedule --slow --require-toolchain`.
+It compares eight handler and pool proof units in serial order, in two
+fixed partitions taking alternate jobs, and with two workers taking ready
+jobs. Each policy starts with its own empty support cache. Compiler start
+and finish times check the worker bound and the independent list of
+prerequisites. The report includes the cold build, peak concurrent
+compilations, retained object bytes, median and 95th percentile of 20 warm
+builds, and the first rebuild after an equivalent change to a helper cost.
+Timings include the dependency scan and output copies. They exclude the
+kernel audit, which runs once per distinct successful closure. The other
+runs must match every object digest and the requested source order.
+
+The [support builder](../../tools/toolchain/rocq_cache.py#materialize_units)
+withholds output until the whole build succeeds. Independent successful
+jobs can still populate the cache. A warm build with every receipt intact
+copies directly without starting workers. An exported theorem rename
+forces the importing proof to fail. Two unrelated broken proofs exercise
+serial failure order. The [publication controls](../../tools/tests/test_holdfast_rocq_schedule.py#_publication)
+also exercise an early consumer, omitted or duplicate completions, a
+missing object and a changed external prerequisite. Clean-room replay
+uses only the serial path in the supplied order. These checks cover the
+development proof build. They give no latency estimate for a native
+HoldFast compiler.
+
 Measure direct development emission and overlap of proof replay with code
 generation separately from admitted artifact latency. Publication and admission
 await the proof and resource checks for the exact selected output. Cancel or

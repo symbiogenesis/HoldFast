@@ -135,15 +135,36 @@ def _default_compile(compiler: list[str], directory: Path, name: str) -> subproc
     )
 
 
+def _check_prerequisite(vo: Path, digest: str) -> None:
+    if file_sha256(vo) != digest:
+        raise RuntimeError(f"changed Rocq prerequisite {vo.name}")
+
+
 def _compile_all(
     compiler: list[str],
     directory: Path,
     sources: dict[str, bytes],
     compile_fn: CompileFn,
 ) -> None:
-    for name, source in sources.items():
-        (directory / name).write_bytes(source)
-        _compile_unit(compiler, directory, name, compile_fn)
+    # Preserve serial clean-room order and existing prerequisites. Exclude
+    # prior outputs of this build, even if they would satisfy a stale import.
+    with tempfile.TemporaryDirectory(prefix="holdfast-rocq-serial-") as tmp:
+        stage = Path(tmp)
+        prior: dict[Path, str] = {}
+        for vo in directory.glob("*.vo"):
+            if vo.with_suffix(".v").name not in sources:
+                shutil.copyfile(vo, stage / vo.name)
+                prior[vo] = file_sha256(stage / vo.name)
+        for name, source in sources.items():
+            (stage / name).write_bytes(source)
+            _compile_unit(compiler, stage, name, compile_fn)
+        for vo, digest in prior.items():
+            _check_prerequisite(vo, digest)
+        for name, source in sources.items():
+            if (stage / name).read_bytes() != source or not (stage / Path(name).with_suffix(".vo")).is_file():
+                raise RuntimeError(f"incomplete Rocq support build at {name}")
+        for name in sources:
+            _copy_artifacts(stage, directory, name)
 
 
 def _cache_hit(entry: Path, key: str, name: str, source_hash: str) -> bool:
@@ -235,6 +256,8 @@ def _compile_unit(compiler: list[str], stage: Path, name: str, compile_fn: Compi
     if compiled.returncode:
         detail = (compiled.stderr or compiled.stdout).strip()
         raise RuntimeError(f"Rocq compilation of {name} failed: {detail}")
+    if not (stage / Path(name).with_suffix(".vo")).is_file():
+        raise RuntimeError(f"Rocq compilation of {name} produced no object")
 
 
 def _materialize_unit(
@@ -246,18 +269,13 @@ def _materialize_unit(
     unit_entries: dict[str, Path],
     ext_vo_deps: list[tuple[str, str]],
     source_directory: Path,
-    target_directory: Path,
     active_compiler: list[str],
     active_compile: CompileFn,
     active_cache: Path,
 ) -> None:
     entry = unit_entries[name]
-    try:
-        if _cache_hit(entry, unit_key, name, source_hash):
-            _copy_artifacts(entry, target_directory, name)
-            return
-    except OSError:
-        pass
+    if _cache_hit(entry, unit_key, name, source_hash):
+        return
     with FileLock(active_cache / f"{unit_key}.lock", timeout=600):
         if not _cache_hit(entry, unit_key, name, source_hash):
             shutil.rmtree(entry, ignore_errors=True)
@@ -265,10 +283,9 @@ def _materialize_unit(
             try:
                 for dep in transitive_deps:
                     _copy_artifacts(unit_entries[dep], stage, dep)
-                for ext_vo, _ in ext_vo_deps:
-                    src_vo = source_directory / ext_vo
-                    if src_vo.is_file():
-                        shutil.copyfile(src_vo, stage / ext_vo)
+                for ext_vo, digest in ext_vo_deps:
+                    shutil.copyfile(source_directory / ext_vo, stage / ext_vo)
+                    _check_prerequisite(stage / ext_vo, digest)
                 (stage / name).write_bytes(source)
                 _compile_unit(active_compiler, stage, name, active_compile)
                 vo_name = f"{Path(name).stem}.vo"
@@ -282,7 +299,6 @@ def _materialize_unit(
             except BaseException:
                 shutil.rmtree(stage, ignore_errors=True)
                 raise
-        _copy_artifacts(entry, target_directory, name)
 
 
 def _schedule_units(
@@ -353,6 +369,8 @@ def materialize_units(
         return {}
     names = [name for name, _ in units]
     sources = dict(units)
+    if len(sources) != len(units):
+        raise ValueError("duplicate Rocq support unit")
     hashes = {name: sha256_bytes(source) for name, source in units}
     active_compiler = list(compiler) if compiler is not None else [*proofenv.rocq_command(), "-q"]
     solver_ledger.check_prover_flags(active_compiler)
@@ -415,14 +433,44 @@ def materialize_units(
     for name in names:
         compute_unit(name, set())
 
+    # An importer also needs the external objects of its local dependencies.
+    # Their identities already participate in the transitive cache key.
+    prerequisites = {name: sorted({pair for dep in (*transitive[name], name) for pair in ext_deps[dep]})
+                     for name in names}
+
+    # The cache contains reusable work. Only a complete dependency closure
+    # can publish into the caller's directory, in requested order.
+    completed: set[str] = set()
+    lock = threading.Lock()
+
     def materialize(name: str) -> None:
+        with lock:
+            if not completed.issuperset(local_deps[name]):
+                raise RuntimeError(f"unfinished Rocq prerequisite for {name}")
         _materialize_unit(
             name, unit_keys[name], sources[name], hashes[name], transitive[name],
-            unit_entries, ext_deps[name], directory, directory, active_compiler, active_compile, active_cache,
+            unit_entries, prerequisites[name], directory, active_compiler, active_compile, active_cache,
         )
+        with lock:
+            if name in completed:
+                raise RuntimeError(f"duplicate Rocq completion for {name}")
+            completed.add(name)
 
-    # compute_unit inserts each key only after all its dependencies.
-    _schedule_units(tuple(unit_keys), sources, local_deps, materialize, inner_worker_budget(len(unit_keys)))
+    # A fully warm build needs neither worker threads nor a second validation
+    # of every receipt. A cold build must account for every scheduled job.
+    def cached(name: str) -> bool:
+        return _cache_hit(unit_entries[name], unit_keys[name], name, hashes[name])
+
+    if not all(cached(name) for name in names):
+        # compute_unit inserts each key only after all its dependencies.
+        _schedule_units(tuple(unit_keys), sources, local_deps, materialize, inner_worker_budget(len(unit_keys)))
+        for name in names:
+            if name not in completed or not cached(name):
+                raise RuntimeError(f"incomplete Rocq support build at {name}")
+    for ext_vo, digest in sorted({pair for edges in ext_deps.values() for pair in edges}):
+        _check_prerequisite(directory / ext_vo, digest)
+    for name in names:
+        _copy_artifacts(unit_entries[name], directory, name)
     return hashes
 
 

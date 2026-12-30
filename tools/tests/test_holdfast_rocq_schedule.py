@@ -4,10 +4,13 @@
 import subprocess
 import tempfile
 import threading
+from collections.abc import Callable, Mapping
+from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import patch
 
 from tests.harness import Case, ensure, raises
+from tests.test_holdfast_rocq_schedule_trial import _static
 from toolchain import rocq_cache
 
 
@@ -45,7 +48,7 @@ def _failure_order() -> None:
         ("Blocked.v", b"Require Import HeavyFail.\n"),
     ]
 
-    def check(workers: int) -> None:
+    def check(workers: int, *, static: bool = False) -> None:
         calls: list[str] = []
         overlap = threading.Barrier(2, timeout=10)
 
@@ -62,15 +65,102 @@ def _failure_order() -> None:
 
         with (tempfile.TemporaryDirectory(prefix="holdfast-rocq-order-") as tmp,
               patch.object(rocq_cache, "inner_worker_budget", return_value=workers),
-              raises(RuntimeError, msg="lost the first compile error") as failure):
+              patch.object(rocq_cache, "_schedule_units", _static if static else rocq_cache._schedule_units)):
             root = Path(tmp)
-            rocq_cache.materialize_units(root, units, compiler=["rocq", "c"], cache_dir=root / "cache",
-                                         compiler_digest="c" * 64, compile_fn=compile_unit)
+            (root / "Base.vo").write_bytes(b"previous")
+            with raises(RuntimeError, msg="lost the first compile error") as failure:
+                rocq_cache.materialize_units(root, units, compiler=["rocq", "c"], cache_dir=root / "cache",
+                                             compiler_digest="c" * 64, compile_fn=compile_unit)
+            ensure({p.name: p.read_bytes() for p in root.glob("*.v*")} == {"Base.vo": b"previous"},
+                   "failed closure published partial results")
         ensure(str(failure.exception) == "Rocq compilation of Child.v failed: failed Child.v" and "Blocked.v" not in calls,
                f"{workers} workers changed the serial refusal or ran a blocked unit: {calls}, {failure.exception}")
 
     for workers in (1, 2, 4):
         check(workers)
+    check(2, static=True)
+    with rocq_cache.bypass_cache():
+        check(1)
+
+
+def _publication() -> None:
+    units = [("A.v", b"Require Import Prior."), ("B.v", b"Require Import A.")]
+
+    def check(fault: str, *, serial: bool = False) -> None:
+        with (tempfile.TemporaryDirectory(prefix="holdfast-rocq-publication-") as tmp,
+              rocq_cache.bypass_cache() if serial else nullcontext()):
+            root = Path(tmp)
+            external = root / "Prior.vo"
+            external.write_bytes(b"initial")
+            (root / "B.vo").write_bytes(b"old")
+
+            def compile_one(compiler: list[str], stage: Path, name: str) -> subprocess.CompletedProcess[str]:
+                ensure((stage / "Prior.vo").read_bytes() == b"initial", f"{name} missed transitive input")
+                ensure(not (root / "A.vo").exists(), "published prerequisite before join")
+                if name == "B.v" and fault == "external":
+                    external.write_bytes(b"edited")
+                if name != "B.v" or fault != "object":
+                    (stage / Path(name).with_suffix(".vo")).write_bytes(b"ok")
+                return subprocess.CompletedProcess(compiler, 0, "", "")
+
+            def schedule(order: tuple[str, ...], _sources: Mapping[str, bytes],
+                         _deps: Mapping[str, tuple[str, ...]], run: Callable[[str], None], _workers: int) -> None:
+                first, second = order
+                if fault == "early":
+                    run(second)
+                run(first)
+                if fault == "duplicate":
+                    run(first)
+                if fault != "omit":
+                    run(second)
+
+            messages = {"early": "unfinished Rocq prerequisite", "duplicate": "duplicate Rocq completion",
+                        "omit": "incomplete Rocq support build", "object": "produced no object",
+                        "external": "changed Rocq prerequisite"}
+            with patch.object(rocq_cache, "_schedule_units", schedule), raises(RuntimeError) as failure:
+                rocq_cache.materialize_units(root, units, compiler=["rocq", "c"], cache_dir=root / "cache",
+                                             compiler_digest="c" * 64, compile_fn=compile_one)
+            ensure(messages[fault] in str(failure.exception), f"wrong {fault} refusal: {failure.exception}")
+            ensure(not (root / "A.vo").exists() and (root / "B.vo").read_bytes() == b"old",
+                   "failed assembly corrupted prior results")
+
+    for fault in ("object", "external"):
+        check(fault)
+        check(fault, serial=True)
+    if not rocq_cache.cache_disabled():
+        for fault in ("early", "duplicate", "omit"):
+            check(fault)
+
+
+def _warm_join() -> None:
+    if rocq_cache.cache_disabled():
+        return
+    units = [("Child.v", b"Require Import Base."), ("Base.v", b"Require Import Prior.")]
+    calls: list[str] = []
+
+    def compile_one(compiler: list[str], stage: Path, name: str) -> subprocess.CompletedProcess[str]:
+        calls.append(name)
+        src = "Prior.vo" if name == "Base.v" else "Base.vo"
+        (stage / Path(name).with_suffix(".vo")).write_bytes((stage / src).read_bytes())
+        return subprocess.CompletedProcess(compiler, 0, "", "")
+
+    with tempfile.TemporaryDirectory(prefix="holdfast-rocq-warm-") as tmp:
+        root = Path(tmp)
+
+        def build(step: str, external: bytes) -> None:
+            dest = root / step
+            dest.mkdir()
+            (dest / "Prior.vo").write_bytes(external)
+            hashes = rocq_cache.materialize_units(dest, units, compiler=["rocq", "c"], cache_dir=root / "cache",
+                                                  compiler_digest="c" * 64, compile_fn=compile_one)
+            ensure(list(hashes) == ["Child.v", "Base.v"] and (dest / "Child.vo").read_bytes() == external,
+                   "changed order or stale transitive dependency")
+
+        build("cold", b"before")
+        with patch.object(rocq_cache, "_schedule_units", side_effect=AssertionError("scheduled a warm closure")):
+            build("warm", b"before")
+        build("edited", b"after")
+        ensure(calls == ["Base.v", "Child.v"] * 2, f"wrong incremental work: {calls}")
 
 
 def _kernel_join() -> None:
@@ -93,5 +183,7 @@ def cases() -> list[Case]:
     return [
         Case("bounded support workers prioritize ready critical paths", _priority),
         Case("parallel support failures agree with serial dependency order", _failure_order),
+        Case("missing, stale and unfinished support cannot publish a closure", _publication),
+        Case("a warm support join skips workers until an external import changes", _warm_join),
         Case("cold parallel and warm serial proof joins pass the kernel", _kernel_join, lane="toolchain"),
     ]
