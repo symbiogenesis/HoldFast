@@ -16,7 +16,7 @@ from toolchain import (
     translate,
 )
 from toolchain._isolated_worker import decode_header_pair, read_exact, write_batch_reply
-from toolchain.authoring import OPT_IN_MATHEMATICAL_LINTS, lint_source, preview_bindings
+from toolchain.authoring import OPT_IN_MATHEMATICAL_LINTS, lint_binding_preview
 from toolchain.elaborate_holes import (
     AssertionGoalError,
     FailedClause,
@@ -66,8 +66,7 @@ def handle_compiler_request(request: dict[str, object], *, mathematical_parser: 
                     release_goal(snapshot)
             return probe(source, offset, cast("str", request["candidate"]), mathematical_parser)
         if request["action"] == "authoring":
-            preview = preview_bindings(source)
-            findings = lint_source(preview)
+            preview, findings = lint_binding_preview(source)
             return {"ok": True, "sourceHash": source_sha256,
                     "findings": [{"code": finding.code, "message": finding.message,
                                   "line": finding.line, "column": finding.column}

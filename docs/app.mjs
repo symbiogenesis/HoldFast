@@ -2906,7 +2906,9 @@ function lintPureSource(sourceText) {
 
 function previewPureBindings(sourceText) {
   const tokens = tokenizePureSource(sourceText);
-  const insertOffsets = [];
+  const parts = [];
+  const insertions = new Map();
+  let start = 0;
   for (let index = 0; index < tokens.length; index += 1) {
     const token = tokens[index];
     if (
@@ -2919,15 +2921,27 @@ function previewPureBindings(sourceText) {
       !PURE_UNSUPPORTED.has(tokens[index + 1].text) &&
       tokens[index + 2].text === "="
     ) {
-      insertOffsets.push(token.offset);
+      parts.push(sourceText.slice(start, token.offset));
+      const columns = insertions.get(token.site.line) ?? [];
+      columns.push(token.site.column + columns.length * "let ".length);
+      insertions.set(token.site.line, columns);
+      start = token.offset;
     }
   }
-  let updated = sourceText;
-  for (let i = insertOffsets.length - 1; i >= 0; i -= 1) {
-    const offset = insertOffsets[i];
-    updated = `${updated.slice(0, offset)}let ${updated.slice(offset)}`;
+  parts.push(sourceText.slice(start));
+  return { candidate: parts.join("let "), insertions };
+}
+
+function possibleBindingRepair(sourceText) {
+  try {
+    const { candidate } = previewPureBindings(sourceText);
+    if (candidate === sourceText) return null;
+    parsePureModule(candidate);
+    return candidate;
+  } catch (error) {
+    if (error instanceof HoldFastError || error instanceof RangeError) return null;
+    throw error;
   }
-  return updated;
 }
 
 function compareLspPositions(a, b) {
@@ -7366,8 +7380,19 @@ export async function browserApi(path, body) {
 
   if (path === "/api/authoring") {
     try {
-      const bindingPreview = previewPureBindings(sourceText);
+      const { candidate: bindingPreview, insertions } = previewPureBindings(sourceText);
       const findings = lintPureSource(bindingPreview);
+      let line = 0;
+      let count = 0;
+      for (const finding of findings) {
+        if (line !== finding.line) {
+          line = finding.line;
+          count = 0;
+        }
+        const columns = insertions.get(line);
+        while (columns && count < columns.length && columns[count] < finding.column) count += 1;
+        finding.column -= count * "let ".length;
+      }
       return {
         ok: true,
         sourceHash,
@@ -7473,6 +7498,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     lspRequestId: 0,
     sourceCheckTimer: null,
     gallina: "",
+    bindingRepair: null,
     bindingPreview: null,
     outlineSnapshot: null,
     lastBufferEdit: null,
@@ -7515,14 +7541,18 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     $("activity-label").textContent = message;
   }
 
+  function canCheckStyle() {
+    return state.connected && (state.editorServices === true || state.bindingRepair !== null);
+  }
+
   function updateEditorServiceControls() {
     const available = state.connected && state.editorServices === true;
     $("service-notice").hidden = !(state.connected && state.editorServices === false);
     $("feature-notes").hidden = !available || !state.editor;
     $("format-button").disabled = !available;
-    $("check-authoring").disabled = !available;
+    $("check-authoring").disabled = !canCheckStyle();
     if ($("quick-check-style")) {
-      $("quick-check-style").disabled = !available;
+      $("quick-check-style").disabled = !canCheckStyle();
     }
     $("refresh-outline").disabled = !available;
     $("inspect-symbol").disabled = !available;
@@ -7537,6 +7567,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
   function invalidateEditorServices() {
     tickets.invalidate("analysis");
     state.editorServices = null;
+    state.bindingRepair = null;
     setConsoleFunctions([]);
     clearAuthoring("Checking whether style tools support the current source…");
     clearInspection("Checking whether symbol inspection supports the current source…");
@@ -8008,11 +8039,15 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     }
     const editorServicesWereAvailable = state.editorServices;
     state.editorServices = state.connected ? result.editorServices : null;
+    state.bindingRepair = state.editorServices === false && !result.ok && result.error?.kind === "syntax"
+      ? possibleBindingRepair(captured.text) : null;
     updateEditorServiceControls();
     setConsoleFunctions(!accessToken && result.ok ? result.consoleFunctions : []);
     showCompilerDiagnostics(result, captured);
     if (state.editorServices === false) {
-      clearAuthoring("Style checks and binding previews are available for pure Nat and bool modules.");
+      clearAuthoring(state.bindingRepair !== null
+        ? "Choose Check style to check the source with explicit let bindings."
+        : "Style checks and binding previews are available for pure Nat and bool modules.");
       clearInspection("Symbol inspection is available for pure Nat and bool modules.");
     } else if (state.editorServices === true && editorServicesWereAvailable !== true) {
       clearAuthoring("Choose Check style to see findings for the current source.");
@@ -8176,7 +8211,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
   function clearAuthoring(message) {
     tickets.invalidate("authoring");
     state.bindingPreview = null;
-    $("check-authoring").disabled = state.editorServices !== true;
+    $("check-authoring").disabled = !canCheckStyle();
     $("apply-binding-preview").disabled = true;
     $("authoring-summary").textContent = message;
     $("authoring-findings").replaceChildren();
@@ -8184,7 +8219,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
   }
 
   async function checkAuthoring() {
-    if (state.editorServices !== true) return;
+    if (!canCheckStyle()) return;
     const captured = captureSnapshot();
     const ticket = tickets.next("authoring");
     const stillCurrent = () => tickets.isCurrent("authoring", ticket, captured);
@@ -8206,6 +8241,9 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
       if (!result.ok) throw new Error(errorText(result.error));
       if (!Array.isArray(result.findings) || typeof result.bindingPreview !== "string") {
         throw new Error("The authoring service returned an incomplete result.");
+      }
+      if (result.bindingPreview !== (state.bindingRepair ?? captured.text)) {
+        throw new Error("The preview contains changes beyond the expected let insertions.");
       }
       const changed = result.bindingPreview !== captured.text;
       state.bindingPreview = { captured, candidate: result.bindingPreview };
@@ -8241,7 +8279,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
       $("binding-preview").textContent = "No checked preview available.";
       setActivity("Authoring check unavailable");
     } finally {
-      if (stillCurrent()) $("check-authoring").disabled = false;
+      if (stillCurrent()) $("check-authoring").disabled = !canCheckStyle();
     }
   }
 
@@ -9087,9 +9125,10 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
   $("apply-binding-preview").addEventListener("click", () => {
     const preview = state.bindingPreview;
     if (
-      state.editorServices !== true ||
+      !canCheckStyle() ||
       !preview ||
       !isCurrentSnapshot(preview.captured) ||
+      preview.candidate !== state.bindingRepair ||
       preview.candidate === state.text
     ) {
       clearAuthoring("Check style again for a preview of the current source.");

@@ -1137,18 +1137,24 @@ const bareLocalPureSource = [
   "",
   "public Nat Compute(Nat x)",
   "{",
-  "    Nat current = x + 1;",
+  "    Nat current = x + 1; bool Bad = true; bool ok = Bad == true;",
   "    return current;",
   "}",
   "",
 ].join("\n");
 const bareLocalPureCompile = await mod.browserApi("/api/compile", { source: bareLocalPureSource });
-if (bareLocalPureCompile.ok || bareLocalPureCompile.error?.message !== bareLocalDiagnostic) {
+if (bareLocalPureCompile.ok || bareLocalPureCompile.editorServices || bareLocalPureCompile.error?.message !== bareLocalDiagnostic) {
   throw new Error(`Expected pure bare local to be refused under Q25ah: ${JSON.stringify(bareLocalPureCompile)}`);
 }
 const bareLocalPureAuthoring = await mod.browserApi("/api/authoring", { source: bareLocalPureSource });
 if (!bareLocalPureAuthoring.ok || !bareLocalPureAuthoring.bindingPreview.includes("let Nat current = x + 1;")) {
   throw new Error(`Expected pure authoring preview to repair bare local: ${JSON.stringify(bareLocalPureAuthoring)}`);
+}
+for (const [code, token] of [["HOLDFAST101", "Bad"], ["HOLDFAST103", "=="]]) {
+  const site = bareLocalPureAuthoring.findings.find(finding => finding.code === code);
+  if (site?.line !== 5 || site.column !== bareLocalPureSource.split("\n")[4].indexOf(token) + 1) {
+    throw new Error(`Binding preview shifted the original ${code} site`);
+  }
 }
 parity.bareLocalPure = {
   source: bareLocalPureSource,
@@ -1156,17 +1162,16 @@ parity.bareLocalPure = {
   authoring: bareLocalPureAuthoring,
 };
 
-const bareLocalMath = await mod.browserApi("/api/compile", {
-  source: [
-    "module BareLocal;",
-    "public record Box(Nat Value);",
-    "public Nat Read(Box box)",
-    "{",
-    "    Nat current = box.Value;",
-    "    return current;",
-    "}",
-  ].join("\n"),
-});
+const bareLocalMathSource = [
+  "module BareLocal;",
+  "public record Box(Nat Value);",
+  "public Nat Read(Box box)",
+  "{",
+  "    Nat current = box.Value;",
+  "    return current;",
+  "}",
+].join("\n");
+const bareLocalMath = await mod.browserApi("/api/compile", { source: bareLocalMathSource });
 if (bareLocalMath.ok || bareLocalMath.error?.message !== bareLocalDiagnostic) {
   throw new Error(`Expected mathematical bare local to be refused under Q25ah: ${JSON.stringify(bareLocalMath)}`);
 }
@@ -1471,6 +1476,7 @@ globalThis.document = Object.assign(new MockElement("document"), {
 const mockModel = {
   _val: mod.EXAMPLES.squares.source,
   getValue() { return this._val; },
+  getFullModelRange() { return {}; },
   setValue(v) { this._val = String(v); this._onChange?.(); },
   onDidChangeContent(handler) { this._onChange = handler; },
   dispose() {},
@@ -1488,7 +1494,14 @@ const mockEditor = {
   setSelection() {},
   revealRangeInCenter() {},
   focus() {},
-  trigger() {},
+  pushUndoStop() {},
+  executeEdits(_source, [edit]) {
+    this.beforeEdit = mockModel.getValue();
+    mockModel.setValue(edit.text);
+  },
+  trigger(_source, command) {
+    if (command === "undo") mockModel.setValue(this.beforeEdit);
+  },
   dispose() {},
 };
 
@@ -1593,6 +1606,40 @@ if (elementsById.get("authoring-panel").hidden || !elementsById.get("check-autho
 await elementsById.get("compile-button").dispatchEvent("click");
 if (elementsById.get("check-authoring").disabled) {
   throw new Error("Style actions must recover after rechecking supported source");
+}
+const styleCheck = elementsById.get("check-authoring");
+const applyBinding = elementsById.get("apply-binding-preview");
+mockModel.setValue(bareLocalPureSource);
+await elementsById.get("compile-button").dispatchEvent("click");
+if (styleCheck.disabled || elementsById.get("quick-check-style").disabled || !applyBinding.disabled ||
+    !elementsById.get("format-button").disabled || !elementsById.get("inspect-symbol").disabled) {
+  throw new Error("A bare pure local should allow checking a repair while other services remain disabled");
+}
+await styleCheck.dispatchEvent("click");
+if (applyBinding.disabled || mockModel.getValue() !== bareLocalPureSource) {
+  throw new Error("The preview must wait for the user to apply it");
+}
+await applyBinding.dispatchEvent("click");
+if (mockModel.getValue() !== bareLocalPureAuthoring.bindingPreview || elementsById.get("undo-buffer").disabled) {
+  throw new Error("Checked let insertions were not applied as one reversible edit");
+}
+await elementsById.get("compile-button").dispatchEvent("click");
+if (elementsById.get("format-button").disabled) throw new Error("The repaired buffer did not compile");
+await elementsById.get("undo-buffer").dispatchEvent("click");
+if (mockModel.getValue() !== bareLocalPureSource) throw new Error("Undo lost the bare local");
+await elementsById.get("compile-button").dispatchEvent("click");
+await styleCheck.dispatchEvent("click");
+mockModel.setValue(bareLocalMathSource);
+await applyBinding.dispatchEvent("click");
+await elementsById.get("compile-button").dispatchEvent("click");
+if (!styleCheck.disabled || !applyBinding.disabled || mockModel.getValue() !== bareLocalMathSource) {
+  throw new Error("A stale or non-pure source enabled a binding repair");
+}
+mockModel.setValue(bareLocalPureSource.replace("x + 1", "true"));
+await elementsById.get("compile-button").dispatchEvent("click");
+await styleCheck.dispatchEvent("click");
+if (!applyBinding.disabled || !elementsById.get("authoring-summary").textContent.includes("unavailable")) {
+  throw new Error("An ill-typed repair offered a partial edit");
 }
 mockModel.setValue(mod.EXAMPLES.squares.source);
 await expectConsoleValue(indexedSquare, "49");

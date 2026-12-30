@@ -269,8 +269,17 @@ def _http_authoring() -> None:
 def _authoring_worker_refusals() -> None:
     source = "// \U0001f680\r\nmodule M;\rpublic Nat Read(){Nat value=1;return value;}"
     request: dict[str, object] = {"action": "authoring", "source": source}
+    with (
+        patch.object(holdfast, "_tokens", wraps=holdfast._tokens) as tokens,
+        patch.object(holdfast, "parse_module", wraps=holdfast.parse_module) as parse,
+    ):
+        response = handle_compiler_request(request, mathematical_parser=Path("/prepared/native/holdfast-parser"))
+    tokens.assert_called_once_with(source.encode())
+    ensure(response["ok"] is True and parse.call_count == 2, "expected checked preview and independent translation")
+    ensure(all(call.args[0] == str(response["bindingPreview"]).encode() for call in parse.call_args_list),
+           "preview checks used different source bytes")
     for kind in ("inspection-limit", "lint-preview", "format"):
-        with patch("toolchain.playground_worker.preview_bindings",
+        with patch("toolchain.playground_worker.lint_binding_preview",
                    side_effect=holdfast.HoldFastError(kind, 3, 19, "independent producer refusal")):
             refused = handle_compiler_request(request, mathematical_parser=Path("/prepared/native/holdfast-parser"))
         ensure(refused["ok"] is False and cast("dict[str, object]", refused["error"])["kind"] == kind

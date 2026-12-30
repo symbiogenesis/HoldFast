@@ -303,9 +303,13 @@ parser and response bindings before publishing compile and evaluation results.
 For supported pure source, select **Format** to apply canonical layout,
 **Inspect** to see symbols and references, or open the style panel to check
 naming, documentation and Boolean comparisons. A style check can preview
-explicit `let` bindings for bare typed declarations. Review the candidate and
-select **Apply preview** to edit the buffer. Use **Tools** to undo the latest
-tool edit. Formatting checks token and comment preservation, documentation
+explicit `let` bindings for bare typed declarations. If adding `let` restores
+pure syntax, **Check style** stays available after the syntax error. Format and
+Inspect wait for a supported buffer. Review the checked candidate and select
+**Apply preview** to edit the buffer. Editing or reconnecting clears the preview.
+Findings point to the original buffer until you apply the preview.
+Use **Tools** to undo the latest tool edit. Formatting checks token and
+comment preservation, documentation
 attachment and idempotence before returning an edit. The inspector uses exact
 UTF-16 ranges for navigation.
 [Authoring contract](authoring-tools.md)
