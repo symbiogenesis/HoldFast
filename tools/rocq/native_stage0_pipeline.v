@@ -101,6 +101,17 @@ Definition table env before after (rows : list (string * IRStmt)) :=
 Definition optimized env (rows : list (string * IRStmt)) :=
   map (fun '(name, code) => (name, emit env code)) rows.
 
+Lemma execution env rows before after name p st :
+  table env before after rows = true ->
+  StageErasure.observe (Some rows) name p before env st =
+  StageErasure.observe (Some (optimized env rows)) name p after (dispatch env) st.
+Proof.
+  unfold StageErasure.observe, table, optimized.
+  induction rows as [|[label code] rows IH]; [reflexivity|].
+  cbn [find forallb map fst snd]. rewrite andb_true_iff. intros [this rest].
+  destruct (String.eqb label name); [now apply guarded_at|now apply IH].
+Qed.
+
 Theorem exports env rows before after annotated erased sites client path digest capacity name p st :
   StageErasure.matches annotated erased sites ->
   StageExport.load erased client path digest capacity = Some rows ->
@@ -109,11 +120,7 @@ Theorem exports env rows before after annotated erased sites client path digest 
     name p before env st =
   StageErasure.observe (Some (optimized env rows)) name p after (dispatch env) st.
 Proof.
-  intros E L. rewrite (StageErasure.projection _ _ _ _ _ _ _ E), L.
-  clear E L. unfold StageErasure.observe, table, optimized.
-  induction rows as [|[label code] rows IH]; [reflexivity|].
-  cbn [find forallb map fst snd]. rewrite andb_true_iff. intros [this rest].
-  destruct (String.eqb label name); [now apply guarded_at|now apply IH].
+  intros E L. rewrite (StageErasure.projection _ _ _ _ _ _ _ E), L. apply execution.
 Qed.
 
 Local Transparent StageDepth.need emit dispatch.

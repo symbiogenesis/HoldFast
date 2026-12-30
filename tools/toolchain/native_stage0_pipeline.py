@@ -3,7 +3,7 @@
 
 from typing import Any
 
-from toolchain import dialect, native_stage0_ir, native_stage0_projection
+from toolchain import dialect, native_service_replay, native_stage0_ir, native_stage0_projection
 from toolchain.hashing import sha256_bytes
 from toolchain.jsonutil import json_digest
 
@@ -15,7 +15,7 @@ PASSES = (
     "native_stage0_fault", "native_stage0_placement", "native_stage0_bank", "native_stage0_machine",
     "native_stage0_realization", "native_stage0_certificate",
     "packet_guard_words", "packet_image_flow", "packet_caller_words", "packet_steps",
-    "native_stage0_window", "native_stage0_return",
+    "native_stage0_window", "native_stage0_return", "native_stage0_reuse",
 )
 THEOREMS = (
     "StagePass.guarded", "StagePass.budget",
@@ -24,6 +24,8 @@ THEOREMS = (
     "StageInline.arguments", "StageInline.call", "StageInline.traces", "StageInline.bound", "StageInline.verified",
     "StagePipeline.linked", "StagePipeline.verified", "StagePipeline.guarded_at", "StagePipeline.invoke",
     "StagePipeline.publication", "StagePipeline.exports", "StagePipeline.controls",
+    "StageReuse.reproduce", "StageReuse.valid", "StageReuse.exact_rebuild", "StageReuse.replay",
+    "StageReuse.controls", "slots_effects.incremental_service",
     "StageLayout.footprint", "StageLayout.geometry", "StageLayout.separate", "StageLayout.suspended",
     "StageLayout.storage", "StageLayout.typed", "StageLayout.peak_bytes",
     "StageStack.init", "StageStack.spill", "StageStack.simulation", "StageStack.guarded", "StageStack.controls",
@@ -195,6 +197,32 @@ def _site(node: Node) -> Node:
     return {"site_id": node["site_id"], "span": node["span"]}
 
 
+def _provider(ir: Node, name: str) -> Node:
+    provider, = [row for row in ir["functions"] if row["name"] == name]
+    return {
+        "declaration": f"{ir['module']}.{name}", "dispatch_id": native_service_replay._FUNCTIONS.index(name),
+        "signature_sha256": json_digest([provider["parameters"], provider["result_type"]]),
+        "frame_sha256": json_digest(provider["frame"]),
+    }
+
+
+def _calls(ir: Node, source: bytes, name: str) -> list[Node]:
+    sites = [
+        {"function": row["name"], **_site(op)}
+        for row in ir["functions"] for op in native_stage0_ir._collect_ir_nodes(row["frame"])
+        if op["op"] == "call_static" and op["callee"] == name
+    ]
+    for site in sites:
+        start, end = site["span"]
+        owner = site["function"]
+        text = source[start:end]
+        if (not 0 <= start < end <= len(source) or not text.startswith(f"{name}(".encode())
+                or not text.endswith(b")")
+                or not site["site_id"].startswith(f"{ir['module']}.{owner}@{start}:{end}#call_{name}:")):
+            raise ValueError(f"stale {name} operation for {owner}")
+    return sites
+
+
 def _index(ir: Node, mask: int, source: bytes) -> Node:
     """Tie each index operation and caller to the current source revision."""
     functions = {row["name"]: row["frame"] for row in ir["functions"]}
@@ -203,42 +231,40 @@ def _index(ir: Node, mask: int, source: bytes) -> Node:
     if (expr.get("operator") != "&" or expr["right"].get("literal") != str(mask)
             or condition.get("operator") != "<" or condition["right"].get("literal") != "64"):
         raise ValueError("stale SlotIndex range probe")
-    sites = [
-        {"function": name, **_site(op)}
-        for name, frame in functions.items()
-        for op in native_stage0_ir._collect_ir_nodes(frame)
-        if op["op"] == "call_static" and op["callee"] == "SlotIndex"
-    ]
+    sites = _calls(ir, source, "SlotIndex")
     if (len(sites) != 5 or len({s["site_id"] for s in sites}) != len(sites)
             or {s["function"] for s in sites} != {"HasLiveRequestId", "CanSubmit", "Submit", "CanTake", "Take"}):
         raise ValueError("changed SlotIndex caller inventory")
     if sha256_bytes(source) != ir["source_sha256"]:
         raise ValueError("stale SlotIndex source")
-    for node, owner, expected in (
-        (expr, "SlotIndex", f"index & {mask}u32"),
-        (condition, "SlotIndex", "raw < CAPACITY"),
-        *((s, s["function"], "SlotIndex(") for s in sites),
-    ):
+    for node, expected in ((expr, f"index & {mask}u32"), (condition, "raw < CAPACITY")):
         start, end = node["span"]
-        text = source[start:end]
-        matches = text.startswith(b"SlotIndex(") and text.endswith(b")") if expected == "SlotIndex(" else (
-            text == expected.encode()
-        )
-        if (not matches or not 0 <= start < end <= len(source)
-                or not node["site_id"].startswith(f"{ir['module']}.{owner}@{start}:{end}#")):
-            raise ValueError(f"stale SlotIndex operation for {owner}")
+        if (not 0 <= start < end <= len(source) or source[start:end] != expected.encode()
+                or not node["site_id"].startswith(f"{ir['module']}.SlotIndex@{start}:{end}#")):
+            raise ValueError("stale SlotIndex operation for SlotIndex")
     return {
         "source_sha256": ir["source_sha256"], "ir_sha256": json_digest(ir),
+        "provider": _provider(ir, "SlotIndex"),
         "mask": mask, "mask_expression": _site(expr), "guard": _site(condition), "capacity": 64,
         "decision": "eliminated" if mask == 63 else "retained",
         "call_decision": "inlined" if mask == 63 else "retained", "calls": sites,
-        "index_64": {"raw": 64 & mask, "guard": (64 & mask) < 64, "result": 0},
+        **{f"index_{n}": {"raw": raw, "guard": raw < 64, "result": raw if raw < 64 else 0}
+           for n, raw in ((64, 64 & mask), (65, 65 & mask))},
     }
 
 
 def _service(ir: Node, neighbor: Node, env: str, entries: dict[str, str], source: bytes) -> tuple[list[str], Node]:
     good = _index(ir, 63, source)
     bad = _index(neighbor, 127, source.replace(b"index & 63u32", b"index & 127u32"))
+    original, changed = good["provider"], bad["provider"]
+    if (original["frame_sha256"] == changed["frame_sha256"]
+            or {**original, "frame_sha256": changed["frame_sha256"]} != changed):
+        raise ValueError("expected a change to the SlotIndex body alone")
+    occupancy = _provider(ir, "RingOccupancy")
+    if occupancy != _provider(neighbor, "RingOccupancy"):
+        raise ValueError("stale RingOccupancy provider")
+    callers = {row["function"] for row in good["calls"]}
+    occupancy_sites = _calls(ir, source, "RingOccupancy")
     wide = {**entries, "SlotIndex": "(StagePipeline.slot 127)"}
     raw, loaded = native_stage0_projection.module(neighbor, "wide", wide, "0")
     lines = [
@@ -246,11 +272,12 @@ def _service(ir: Node, neighbor: Node, env: str, entries: dict[str, str], source
         f"Definition wide_table := {native_stage0_projection.rows(neighbor, 'wide', wide)}.",
     ]
     checks = [
-        loaded, '  nth_error service_names 5 = Some "SlotIndex"',
+        loaded, "  table alternate 4256 4256 wide_table = true",
+        f'  nth_error service_names {original["dispatch_id"]} = Some "SlotIndex"',
+        f'  nth_error service_names {occupancy["dispatch_id"]} = Some "RingOccupancy"',
         f"  {env} 5 = ([],slot 63,6)",
         f"  emit {env} {entries['SlotIndex']} = unchecked 63",
         "  emit alternate (slot 127) = slot 127",
-        "  table alternate 4256 4256 wide_table = true",
         f"  branches (emit {env} {entries['RingOccupancy']}) = 0",
         f"  branches (emit {env} {entries['LowByte']}) = 0",
         f"  branches (emit {env} {entries['UsizeToU32']}) = 1",
@@ -258,7 +285,21 @@ def _service(ir: Node, neighbor: Node, env: str, entries: dict[str, str], source
         f"  StageFrames.peak (dispatch {env}) StageFrames.frame 32 (emit {env} {entries['ViewValid']}) = Some 1",
         f"  StageDepth.within (dispatch {env}) (emit {env} {entries['Submit']}) 4096 = false",
     ]
+    call = "(IRCall 5 [0] 2)"
+    for n in (64, 65):
+        for probe, provider in ((good, env), (bad, "alternate")):
+            value = probe[f"index_{n}"]["result"]
+            checks.append(f"  StageReuse.answer alternate (emit {provider} {call}) {n}%N = Some (VInt {value})")
+    reuse = {}
     for name, term in entries.items():
+        reuse[name] = name != "SlotIndex" and name not in callers
+        ids = [str(occupancy["dispatch_id"]) for row in occupancy_sites if row["function"] == name]
+        old_ids = ids + ([str(original["dispatch_id"])] if name in callers else [])
+        checks.extend((
+            f"  StageReuse.copied {env} {term} = [{'; '.join(old_ids)}]",
+            f"  StageReuse.copied alternate {wide[name]} = [{'; '.join(ids)}]",
+            f"  StageReuse.reuse {env} alternate {term} {wide[name]} = {str(reuse[name]).lower()}",
+        ))
         if name == "SlotIndex":
             continue
         count = sum(row["function"] == name for row in good["calls"])
@@ -271,7 +312,9 @@ def _service(ir: Node, neighbor: Node, env: str, entries: dict[str, str], source
             f"  copies (emit alternate {term}) = []",
         ))
     lines.append("Theorem pipeline_checks :\n" + " /\\\n".join(checks) + ".")
-    return lines, {"slot_index": [good, bad], "view_valid_frame_peak": [2, 1]}
+    return lines, {"slot_index": [good, bad], "view_valid_frame_peak": [2, 1],
+                   "ring_occupancy": {"provider": occupancy, "calls": occupancy_sites},
+                   "reuse_after_mask_change": reuse}
 
 
 def proof(
@@ -284,7 +327,7 @@ def proof(
     lines = [
         "Require Import native_stage0_pipeline native_stage0_erasure native_stage0_frames native_stage0_depth.",
         "Require Import native_stage0_delivery native_stage0_placement native_stage0_certificate.",
-        "Require Import native_stage0_window.",
+        "Require Import native_stage0_window native_stage0_reuse.",
         "Import StagePipeline.",
         native_stage0_projection.erasure(source, after="frozen_json"),
     ]
@@ -358,6 +401,15 @@ def proof(
             f"  - exact {bound}.",
             "  - vm_compute. reflexivity.",
             "Qed.",
+        ))
+    if neighbor is not None:
+        lines.extend((
+            "Theorem incremental_service name p st :",
+            f"  StageErasure.observe (StageExport.load wide_json {native_stage0_projection.identity(neighbor)} 0)",
+            f"    name p {limit} alternate st =",
+            f"  StageErasure.observe (Some (StageReuse.rebuild {env} alternate inputs_0 wide_table))",
+            f"    name p {limit} (dispatch alternate) st.",
+            "Proof. apply StageReuse.replay; [exact (proj1 pipeline_checks)|exact (proj1 (proj2 pipeline_checks))]. Qed.",
         ))
     return lines, {**report, "annotated_sha256": json_digest(source["pre_erasure_ir"]), "depth": limit,
                    "ir_budgets": budgets, "spill_layouts": placements, "registers": registers,

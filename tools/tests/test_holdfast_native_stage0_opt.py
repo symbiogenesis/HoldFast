@@ -24,6 +24,7 @@ from toolchain import (
 )
 from toolchain.cli import holdfast_parser
 from toolchain.hashing import sha256_bytes
+from toolchain.jsonutil import json_digest
 
 INDEPENDENT_CASES = True
 ROOT = TOOLS.parent
@@ -390,7 +391,10 @@ def _pipeline_results(checked: dict[str, Any]) -> None:
             "packet_effects.words_checked", "slots_effects.words_checked",
             "packet_effects.windows_3", "packet_effects.windows_9", "slots_effects.windows_0"}
            <= set(checked["pipeline_theorems"]), "missing caller transfer or cleanup proof")
-    for name in ("loops", "specialize", "inline", "pipeline", "layout", "stack", "work", "delivery",
+    ensure({"StageReuse.reproduce", "StageReuse.valid", "StageReuse.exact_rebuild", "StageReuse.replay",
+            "StageReuse.controls", "slots_effects.incremental_service"} <= set(checked["pipeline_theorems"]),
+           "missing copied-body check or mixed rebuild proof")
+    for name in ("loops", "specialize", "inline", "pipeline", "reuse", "layout", "stack", "work", "delivery",
                  "fault", "placement", "bank", "machine", "realization", "certificate", "window", "return"):
         filename = f"native_stage0_{name}.v"
         ensure(checked["pipeline_sha256"][filename] == sha256_bytes((TOOLS / "rocq" / filename).read_bytes()),
@@ -460,6 +464,28 @@ def _pipeline_results(checked: dict[str, Any]) -> None:
            and nominal["ViewValid"]["peak_spill_bytes"] == [48, 16],
            "changed call chain or static cost")
     before, after = service["slot_index"]
+    ensure(before["provider"]["signature_sha256"] == after["provider"]["signature_sha256"]
+           and before["provider"]["frame_sha256"] != after["provider"]["frame_sha256"]
+           and before["index_65"] == {"raw": 1, "guard": True, "result": 1}
+           and after["index_65"] == {"raw": 65, "guard": False, "result": 0},
+           "expected a stale inline result under the same SlotIndex signature")
+    decisions = service["reuse_after_mask_change"]
+    ensure(decisions.keys() == nominal.keys() and {name for name, reused in decisions.items() if not reused}
+           == {"SlotIndex", "HasLiveRequestId", "CanSubmit", "Submit", "CanTake", "Take"},
+           "must regenerate the changed provider and exactly the five callers that copied it")
+    occupancy = service["ring_occupancy"]
+    ensure({row["function"] for row in occupancy["calls"]} ==
+           {"ViewValid", "InitGeneration", "HasLiveRequestId", "CanSubmit", "CanTake"},
+           "must retain dependencies on unchanged inlined providers")
+    path = ROOT / "examples/copy_service.hf"
+    ir = cast("dict[str, Any]", native_stage0_ir.lower_source_to_stage0_ir(ROOT, path, schema=2)["erased_ir"])
+    for probe, name, dispatch in ((before, "SlotIndex", 5), (occupancy, "RingOccupancy", 3)):
+        row, = [entry for entry in ir["functions"] if entry["name"] == name]
+        ensure(probe["provider"] == {
+            "declaration": f"Examples.CopyService.{name}", "dispatch_id": dispatch,
+            "signature_sha256": json_digest([row["parameters"], row["result_type"]]),
+            "frame_sha256": json_digest(row["frame"]),
+        }, "provider identity must refer to the original frame before specialization")
     ensure((before["decision"], before["call_decision"]) == ("eliminated", "inlined")
            and (after["decision"], after["call_decision"]) == ("retained", "retained"),
            "eliminated and retained service guards must be distinct")
@@ -485,6 +511,9 @@ def _stale_caller_case() -> None:
     with patch.dict(call, {"span": [1, 2]}), TestCase().assertRaisesRegex(ValueError, "stale SlotIndex operation"):
         native_stage0_pipeline._index(ir, 63, source)
     with patch.dict(call, {"callee": "Other"}), TestCase().assertRaisesRegex(ValueError, "caller inventory"):
+        native_stage0_pipeline._index(ir, 63, source)
+    with patch.dict(call, {"site_id": str(call["site_id"]).replace("call_SlotIndex", "call_Other")}), \
+            TestCase().assertRaisesRegex(ValueError, "stale SlotIndex operation"):
         native_stage0_pipeline._index(ir, 63, source)
 
 

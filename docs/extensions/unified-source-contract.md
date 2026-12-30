@@ -692,6 +692,35 @@ unchanged loaned bytes. These results concern the IR interpreter. They do
 not establish the origin of installed capabilities, machine costs or
 exact-image behavior.
 
+### Reusing optimized callers
+
+The [inliner](../../tools/rocq/native_stage0_inline.v#candidate) can remove
+every call to a helper, leaving no relocation to check after an edit.
+Following [Rattle's specialization dependency check](https://github.com/anthropics/rattle/blob/main/rattle/compiler/backend/README.md#steps),
+the [reuse check](../../tools/rocq/native_stage0_reuse.v#reuse) compares the
+projected caller and its ordered decisions. Each copied call records the
+dispatch index and the complete provider entry before specialization.
+Calls kept out of line use the current dispatch table. The
+[rebuild proof](../../tools/rocq/native_stage0_reuse.v#exact_rebuild) shows
+that mixing retained and regenerated entries gives the same IR as a fresh
+build. The [execution proof](../../tools/rocq/native_stage0_reuse.v#replay)
+checks the resulting observations under the new program's depth and
+frame checks.
+
+In the [service replay](../../tools/toolchain/native_stage0_pipeline.py#_service),
+changing the mask from 63 to 127 preserves the signature. Both versions
+return zero at index 64. At 65 the old inlined code returns one even after
+relinking, while the current helper returns zero. Under the service's
+`pipeline` report, `reuse_after_mask_change` selects the fourteen unchanged
+entries for reuse and rejects the old `SlotIndex` and its five inlined callers.
+`slot_index` and `ring_occupancy` identify the provider signatures, frame
+digests and call sites. Rocq compares the terms directly. The
+[nested example](../../tools/rocq/native_stage0_reuse.v#controls) retains
+an outer call while regenerating the intermediate function that copied
+the helper. These checks cover the single-module IR. A
+[compiled caller](../assurance/workflow-contract.md#reusing-a-compiled-caller)
+still needs the separate ABI, link and image checks.
+
 ### Stage 0 spill allocation and work bounds
 
 `check-native-opt` checks the [allocated program](../../tools/rocq/native_stage0_delivery.v#exports)

@@ -163,6 +163,13 @@ its target and context premises. Refuse an incompatible ABI, a changed call
 destination, and a receipt for the other image. Each installed image must earn
 its own [exact-artifact admission](compiler-route-contract.md#equivalent-artifact-endpoint).
 
+When specialization copies a provider into a caller, keep that dependency
+even if no call relocation survives. Compare the resolved provider and the
+body used at each site. A change can leave the opaque caller proof valid
+while requiring fresh code for the caller that copied the body. The
+[Stage 0 replay](../extensions/unified-source-contract.md#reusing-optimized-callers)
+checks this distinction before machine code generation.
+
 The [retained native caller trial](../../tools/README.md#retained-native-caller-trial)
 checks the separate-compilation boundary on the host. It compiles the frozen
 copy-service observation client once, cold-replays the HoldFast sources for
