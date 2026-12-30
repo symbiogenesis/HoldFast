@@ -184,9 +184,9 @@ def _reference() -> None:
             (b'["Math.Common.InRange"]', b'["Math.Common.Gone"]', "stale laws link"),
             (b'["Math.Common.InRange"]', b'["Math.Common.Min"]', "stale laws link"),
             (b'kind = "type"', b'kind = "name"', "wrong example refusal"),
-            (b'[guides.proofs]', b'[guides.more]', "incomplete quick guide"),
+            (b"[guides.proofs]", b"[guides.more]", "incomplete quick guide"),
             (b'example = "Math.Common.InRange"', b'example = "Gone"', "invalid quick guide"),
-            (b'Use a lemma', b'x' * 100, "display limits"),
+            (b"Use a lemma", b"x" * 100, "display limits"),
         ):
             ensure(original.count(old) == 1, f"ambiguous catalog mutation {old!r}")
             catalog.write_bytes(original.replace(old, new))
