@@ -32,7 +32,7 @@ of mode `a` can be used where mode `b` is expected.
 | `Locality` | `Global <= Local` | Global values can be used in region-scoped blocks. Local values require a crossing proof to escape. |
 | `Uniqueness` | `Unique <= Aliased` | Unique values can satisfy an aliased interface. A loan still requires its own resource evidence. |
 | `Linearity` | `Many <= Once` | A repeatable value can satisfy a single-use interface. |
-| `Contention` | `Contended <= Shared <= Uncontended` | Thread-safe contended access coerces down to single-task uncontended use |
+| `Contention` | `Contended <= Shared <= Uncontended` | Thread-safe contended access can serve a single task expecting uncontended access. |
 | `Portability` | `Portable <= Nonportable` | Crossing a `spawn` boundary requires portable captures and the task's transfer premises. |
 
 Each binding also carries `C : CaptureSet`, the reachable capability and place
@@ -89,15 +89,15 @@ template fn Get<mode m in [In, Ref], effect E <= {reads(self)}>
   (m Buffer self, usize idx) -> m Element ~> E;
 ```
 
-- **Stage discipline:** Stage variables (`SMVar`, `SEVar`) exist strictly in
-  `StageExpr`/`StageTy`. After specialization (`specialize_ty`, `specialize_expr`),
-  the emitted `ObjTy`/`ObjExpr` contain **zero** stage variables
-  (`specialize_ty_stage_free`, `erased_object_stage_free`, contrasted with
-  `stage_var_not_stage_free`).
-- **Symbolic body soundness:** Template checking (`TemplateTyped`) rejects any body that uses an
-  exclusive/mutating operation (`SEMutWrite`) unless every
-  admitted mode instantiation allows mutation (`unconstrained_mode_cannot_mutate`),
-  and rejects any effect not permitted by `max_eff`.
+- **Stage discipline.** Only `StageExpr` and `StageTy` can contain
+  `SMVar` or `SEVar`. The checks `specialize_ty_stage_free` and
+  `erased_object_stage_free` show that `specialize_ty` and
+  `specialize_expr` leave no stage variables in `ObjTy` or `ObjExpr`.
+  The negative control is `stage_var_not_stage_free`.
+- **Symbolic body checks.** `TemplateTyped` accepts a write (`SEMutWrite`)
+  only if every admitted mode allows mutation. The
+  `unconstrained_mode_cannot_mutate` test covers an unrestricted mode
+  parameter. Every effect must fit within `max_eff`.
 - **Pure specialization.** A specialization at `E = {}` succeeds only when
   the body requires no effects. `pure_instantiation_has_no_effects` checks the
   modeled result, and the Python prototype records the accepted specialization

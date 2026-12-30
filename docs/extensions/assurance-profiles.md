@@ -28,7 +28,10 @@ platform's assurance tiers and certification rules. [Assurance tiers](https://gi
 | Execution profile | Which operations and resource behavior are permitted? | A target profile and its [required guarantee theorems](../assurance/verification-strategy.md#required-guarantees-not-feature-flags); FreeHold's bounded profile is the first instance. A preset cannot introduce excluded GC, threads, exceptions or dynamic allocation. A hosted target is a separate deliverable. |
 | Evidence endpoint | Which representation does the claim concern? | [Source-verified, artifact-connected or production-qualified](../assurance/verification-strategy.md#expected-developer-experience), with explicit assumptions |
 
-A build reports properties, scope, assumptions and endpoint. Source-level Complete supplies no machine-code theorem; a safety-certified executable need not prove every aspect of application intent.
+Report each property, its scope, assumptions and evidence endpoint.
+Complete at the source level leaves machine-code claims open. A safety
+certificate for an executable covers only the specified safety properties.
+
 The locked mathematical `check-assurance` command reports at `source-verified`.
 Its default Complete scope covers the locked mathematical closure. The required
 properties are type safety, ownership, effects and functional contracts. An
@@ -354,7 +357,9 @@ coverage_manifest = "assurance/coverage"
 replay = "pinned-toolchain"
 ```
 
-Complete refuses missing specifications/evidence for mandatory dimensions; it never fills them with trivial properties. Safe authoring can feed a Complete release when libraries and automation discharge its obligations.
+Complete requires a specification and evidence for each mandatory property.
+Code written under Safe can enter a Complete release when the libraries
+and automation discharge the additional obligations.
 
 ## Qualification protocol
 
@@ -370,17 +375,18 @@ specifies checked interpretation and concrete-law requirements.
 | Complete release | Requirements over declared closure and endpoint | Dependency changes, callbacks, foreign interfaces and generated code invalidate affected evidence in test |
 | Maintenance | Representation change, concurrency, new failure path, replaced library | Separate executable/specification churn, proof repair, checking cost and target resources |
 
-The `preset-policy` and `core-diagnostics` owners qualify
-[evidence presentation](#evidence-beside-the-declaration) for all four statuses in
-signature help and review views. Accepted API views exclude unestablished promises.
-Controls change the claim, dependency, build configuration or endpoint, or remove
-evidence: incompatible established verdicts must disappear. Keep conditional
-assumptions, success-only outcomes and historical documentation's build identity
-visible. Preset changes cannot discharge unresolved exported clauses. Prove
-validating wrappers' success predicates with errors/resource behavior retained;
-reject external assumptions lacking permitted provenance.
+The `preset-policy` and `core-diagnostics` owners check that signature help
+and review views show [all four statuses](#evidence-beside-the-declaration).
+Accepted API views must exclude unestablished promises. Change the claim,
+dependency, build settings or endpoint, or remove evidence. Verify that
+obsolete verdicts disappear while conditional assumptions, success-only
+outcomes and historical build identities stay visible.
 
-Acceptance requires sound assurance boundaries and useful ordinary clients under composition/change, without a predetermined automatic-proof percentage.
+Changing presets cannot discharge unresolved exported clauses. For a
+validating wrapper, prove the success predicate and preserve error and
+resource behavior. Reject external assumptions without permitted provenance.
+Judge acceptance by sound assurance boundaries and useful clients under
+composition and change. There is no target percentage for automated proofs.
 
 ### Ordinary application trial
 
@@ -403,4 +409,8 @@ endpoint beside the declaration.
 
 ## Design references
 
-SPARK's [usage scenarios](https://docs.adacore.com/spark2014-docs/html/ug/en/usage_scenarios.html), [Dafny's contracts and ghost material](https://dafny.org/dafny/DafnyRef/DafnyRef) and [Verus's trust accounting](https://verus-lang.github.io/verus/guide/tcb.html) supply adoption patterns and vocabulary, with wider assessment in the [research landscape](../assurance/verification-strategy.md#research-landscape) and source/licence readings in the [proof inventory](https://github.com/symbiogenesis/FreeHold/blob/main/docs/assurance/proof-reuse.md).
+SPARK's [usage scenarios](https://docs.adacore.com/spark2014-docs/html/ug/en/usage_scenarios.html),
+[Dafny's contracts and ghost code](https://dafny.org/dafny/DafnyRef/DafnyRef)
+and [Verus's trust accounting](https://verus-lang.github.io/verus/guide/tcb.html)
+inform the terminology and adoption patterns. See the
+[research survey](../assurance/verification-strategy.md#research-landscape) and the [proof and license inventory](https://github.com/symbiogenesis/FreeHold/blob/main/docs/assurance/proof-reuse.md).

@@ -181,28 +181,24 @@ It cannot grant access or determine byte offsets. The codec derivation
 uses the same `fields_for` traversal to check field order and require byte
 spans for payloads.
 
-[meta_descriptors.py](../../tools/toolchain/meta_descriptors.py) freezes the
-schema-1 typed introspection protocol (`DESCRIPTION_PROTOCOL_SCHEMA = 1`) over
-`TypeDescriptor`, `FieldDescriptor`, `VariantDescriptor`, and
-`DescriptorRegistry`:
+The [descriptor protocol](../../tools/toolchain/meta_descriptors.py)
+uses schema 1 for `TypeDescriptor`, `FieldDescriptor`, `VariantDescriptor`
+and `DescriptorRegistry`.
 
-- **Reification and privacy**: `reify_module_descriptors` parses HoldFast
-  declarations and constructs nominal descriptors (`type_id = "<module>.<name>"`)
-  bound to `source_sha256` and canonical `descriptor_sha256`. Cross-module
-  requesters receive `opaque = True` with private fields, private-union
-  constructors, and private contracts withheld.
-- **Protocol freezing**: `freeze_description_protocol` validates schema version,
-  nominal `type_id`, privacy opacity, deterministic `descriptor_sha256`
-  recomputation, and `DescriptorRegistry.lookup` invariance when unrelated
-  imports are registered before or after the target descriptors, sealing the
-  snapshot with `protocol_sha256`.
-- **Codec derivation**: `derive_indexed_codec` and `qualify_codec_derivation` in
-  [meta_construction.py](../../tools/toolchain/meta_construction.py) validate
-  `WireFormat` against the frozen `Packet` descriptor, derive and elaborate the
-  codec through `HygieneScope` and `elaborate.elaborate` with zero solver
-  axioms, emit freestanding C11 via `emit_codec_c11`, and verify `-O0`/`-O2`
-  execution (and optional FreeHold `ccomp`) against an independent wire-byte
-  oracle and mutually-agreeing wrong-codec controls.
+1. `reify_module_descriptors` parses declarations and binds each nominal
+   `type_id` (`<module>.<name>`) to `source_sha256` and `descriptor_sha256`.
+   Cross-module callers see `opaque = True` for opaque types. They cannot
+   inspect private fields, private union constructors or private contracts.
+2. `freeze_description_protocol` checks the version, identity, privacy
+   and descriptor digest. Registering unrelated imports before or after
+   the target must preserve `DescriptorRegistry.lookup`. The resulting
+   `protocol_sha256` identifies the snapshot.
+3. The [codec builders](../../tools/toolchain/meta_construction.py)
+   validate `WireFormat` against the frozen `Packet` descriptor and
+   elaborate the codec through `HygieneScope` without solver axioms.
+   Compare freestanding C11 at `-O0` and `-O2` against an independent
+   wire-byte oracle. Include a faulty encoder and decoder that agree
+   with each other. FreeHold `ccomp` compilation is optional.
 
 ## Hygienic construction and composition
 
@@ -255,23 +251,20 @@ checked hygienic builder and receipt interface consumed by codec derivation:
 - `TypedFragment`: records `expr`, `type_repr`, `stage`, `ownership`, `effects`,
   `free_binders`, `binder_uses`, `captures`, `exit_obligations`,
   `dependent_telescope`, `node_count`, and `depth`.
-- `HygieneScope`: enforces deterministic fresh naming (`_hf_gen_0`, ...),
-  lexical containment (`bind`, `child_scope`, `var`, `validate_fragment`),
-  dependent `Pi`/`Sigma` telescope construction (`dependent_bind` with universe
-  levels), sequential composition (`compose_sequence` propagating captures,
-  effects, and `exit_obligations` while refusing dropped linear obligations or
-  discarded intermediate linear values), stage separation (`lift_to_static`),
-  zero-authority descriptor copying (`duplicate_descriptor`), and bounded
-  generation (`MAX_NODES`, `MAX_DEPTH`).
-- `bind_cbv_argument`: binds effectful arguments once at their evaluation point
-  before 0-use or N-use bodies, preserving single evaluation and refusing linear
-  duplication without evidence.
-- `DerivationReceipt` and `verify_derivation_receipt`: seal and verify
-  `source_sha256`, `descriptor_sha256`, `wire_format_sha256`,
-  `generated_sha256`, `gallina_sha256`, `receipt_sha256`, and zero-axiom
-  minimal-CIC compliance without a proof-admission bypass.
-  `qualify_hygienic_construction` exercises all builder laws, refusals, and
-  tamper checks end-to-end.
+- `HygieneScope` generates deterministic fresh names and enforces lexical
+  scope, universe levels and dependent `Pi` and `Sigma` bindings.
+  `compose_sequence` carries captures, effects and exit obligations forward.
+  It rejects dropped linear obligations and discarded linear intermediates.
+  `lift_to_static` enforces stage separation. `duplicate_descriptor`
+  transfers no authority. `MAX_NODES` and `MAX_DEPTH` bound generation.
+- `bind_cbv_argument` evaluates an effectful argument once at its original
+  evaluation point, even if the body ignores it or uses it repeatedly.
+  Duplicating a linear value requires evidence.
+- `DerivationReceipt` and `verify_derivation_receipt` bind and verify
+  SHA-256 digests for the source, descriptor, wire format, generated code,
+  Gallina and receipt. They require the axiom-free minimal CIC profile.
+  `qualify_hygienic_construction` tests the builder laws, expected refusals
+  and detection of altered inputs.
 
 ## Reproducibility, evidence and diagnostics
 

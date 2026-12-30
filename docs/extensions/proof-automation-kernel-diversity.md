@@ -70,32 +70,35 @@ The standalone Python checker implements a subset of Gallina without sharing
 Rocq code. Match arms use a single constructor with variable or wildcard
 arguments. The [parser](../../tools/toolchain/minicic_checker.py) rejects
 nested constructor patterns and checks each `return` annotation as a type
-in the scrutinee's context. Its checks include the following features.
+in the scrutinee's context.
 
-- **Enforced minimal-CIC boundary:** Refuses `SProp`, universe/sort
-  polymorphism (`Polymorphic`, `Cumulative`, `NonCumulative`),
-  `CoInductive`/`CoFixpoint`, `Module Type`, primitive `Register`/`Primitive`,
-  `vm_cast_no_check`, `native_cast_no_check`, `native_compute`,
-  `Admitted`/`admit`, `Type in Type`, `Unset Guard`/`Unset Positivity`, and
-  `Axiom`, `Parameter` or `Conjecture` declarations before parsing.
-- **Core trusted checking algorithms:**
-  1. **Predicative universe checking:** `Prop : Type(0)`, `Type(i) : Type(i+1)`,
-     `Prod(_, Prop) : Prop`, and `Prod(Type(i), Type(j)) : Type(max(i, j))` with
-     strict prohibition of `Type(i) : Type(i)` cycles (`no_type_in_type`), plus
-     inductive constructor universe predicativity (`ctor_arg_fits`,
-     `large_inductive_rejected`).
-  2. **Strict positivity & `Prop` elimination checking:** Every inductive
-     constructor domain checks delta-normalized (`whnf`) strict positivity
-     (`strictly_positive_arg`), rejecting negative occurrences even behind
-     transparent definitions, and restricts `Prop -> Type` large elimination to
-     empty or single-constructor prop-argument inductives (`prop_elim_allowed`).
-  3. **Structural fixpoint guard checking:** Every recursive `Fix` call must
-     apply a strict structural subterm of the inductive `rec_arg` parameter at
-     argument position `rec_arg` (`fix_call_guarded`, `fix_wrong_arg_rejected`),
-     rejecting diverging `Fix f (n : nat) := f n` and argument-swapping exploits.
-  4. **Fuel-bounded conversion (`whnf` / `convertible`)** checks alpha, beta,
-     delta, iota, zeta and eta conversion, including constructor-indexed `Match`
-     branches and dependent motives. Exhausted fuel leaves the check unresolved.
+Before parsing, the checker rejects `SProp`, universe or sort polymorphism
+(`Polymorphic`, `Cumulative`, `NonCumulative`), `CoInductive`,
+`CoFixpoint`, `Module Type`, `Register`, `Primitive`, `vm_cast_no_check`,
+`native_cast_no_check`, `native_compute`, `Admitted`, `admit`,
+`Type in Type`, `Unset Guard`, `Unset Positivity`, `Axiom`, `Parameter`
+and `Conjecture`.
+
+The checker then enforces four rules.
+
+1. **Predicative universes.** Use `Prop : Type(0)`,
+   `Type(i) : Type(i+1)`, `Prod(_, Prop) : Prop` and
+   `Prod(Type(i), Type(j)) : Type(max(i, j))`. Reject `Type(i) : Type(i)`
+   cycles and oversized constructor arguments (`no_type_in_type`,
+   `ctor_arg_fits`, `large_inductive_rejected`).
+2. **Strict positivity and elimination.** Check constructor domains
+   after weak-head reduction (`whnf`). `strictly_positive_arg` rejects
+   negative occurrences even behind transparent definitions.
+   `prop_elim_allowed` permits large elimination from `Prop` only for
+   empty inductives or those with one constructor taking only proofs.
+3. **Structural recursion.** A recursive `Fix` call must pass a strict
+   subterm of the decreasing parameter in position `rec_arg`.
+   `fix_call_guarded` and `fix_wrong_arg_rejected` rule out unchanged
+   arguments such as `Fix f (n : nat) := f n` and misplaced decreases.
+4. **Bounded conversion.** `whnf` and `convertible` check alpha, beta,
+   delta, iota, zeta and eta conversion, including constructor-indexed
+   `Match` branches and dependent motives. Fuel exhaustion leaves the
+   check unresolved.
 
 Dual-kernel acceptance requires both the independent checker and Rocq
 (`rocq c` and `rocqchk`) to accept the same inputs with empty assumption sets.
@@ -271,7 +274,7 @@ in one directory. Run with Node.js 22.22.1 in Linux or the WSL guest.
 The comparison works offline. Omit `--output` for a disposable run.
 
 ```console
-python tools/run.py holdfast-parser check-rocq4all --runtime out/rocq4all --output out/comparison
+python3 tools/run.py holdfast-parser check-rocq4all --runtime out/rocq4all --output out/comparison
 ```
 
 1. Regenerate the [locked map packages](../tooling/map-replay.md) and require

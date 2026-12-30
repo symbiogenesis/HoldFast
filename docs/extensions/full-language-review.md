@@ -11,18 +11,17 @@
 
 ## Common boundary
 
-The graded, control and mutability designs require a common checked
-interpretation for their composition. [Graded foundation](graded-foundation.md) ·
-[Handler and async rules](handlers-async.md) · [Mutability contract](interior-mutability.md) ·
-[Frontend admission](#frontend-admission)
+To check this packet service, the [graded foundation](graded-foundation.md),
+[handlers and tasks](handlers-async.md) and [mutable cells](interior-mutability.md)
+must agree on which resources each step owns and transfers. Check that
+interpretation against the [source program](#frontend-admission).
 
 ## Composed client and inhabited entry
 
-This proposed client exercises the interaction of multi-shot handlers, async,
-and concurrent scalar mutation. The [first-release delivery plan](../../PLAN.md#holdfast-first-release-delivery)
-qualifies a synchronous buffer operation and an independent package first. The
-[first async service](handlers-async.md#qualification) exercises sequential
-async composition and one child before optional cloning or a concurrent counter.
+Qualify the [synchronous operation and independent client](../../PLAN.md#holdfast-first-release-delivery)
+first. The [first async service](handlers-async.md#qualification) then tests
+sequential helpers and one child. This proposed client adds multi-shot
+resumption and a concurrent counter.
 
 The client uses one child slot, a private packet frame and a scalar accepted-byte
 counter. Its packet has represented length `n`, capacity `N` and immutable
@@ -103,7 +102,7 @@ Rocq definitions emitted by Sail under R-05-019b. Erase grades, proofs and
 counter allowances. Represent frames, child slots, continuations and
 completion records in ordinary storage. [Concrete foundation](../../PLAN.md#shared-foundation-and-retained-route)
 
-| Composed duty | What it states over that carrier | The missing constant that would discharge it |
+| Obligation | Required property | Supporting law |
 | --- | --- | --- |
 | Simultaneous substitution with dependency reindexing | A substituted telescope's resource account is the substitution of its account: reindexing a dependency moves no footprint, changes no tag, and leaves the disjoint audit and payload fields where they were. | `byte-instance`'s memory-frame law over the disjoint footprints the substitution preserves. |
 | Resource preservation across a step | Each step carries the entry account to the exit account of its outcome, with every returned owner, loan, mandatory result, continuation and terminal obligation still separately owned. | `scoped-resources`' disjoint split and join, shared and exclusive reborrow, suspended-parent access and restoration entailments. |

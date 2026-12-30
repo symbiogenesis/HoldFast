@@ -17,10 +17,12 @@ HoldFast interfaces.
 Declare the source closure for a whole-system authorship claim. Include firmware,
 kernel, storage, services, bootstrap and ISA/ABI primitives. A toolchain claim also
 covers compilers, proof automation and generators. Identify any first-party C,
-Gallina, VST or Sail that still requires handwritten maintenance. Generated instruction/assembly stubs are permitted, with
-primitive meaning from the admitted machine and required source/binary evidence;
-inline assembly and foreign stubs grant no semantic exception. Retained libraries
-and imported RTL need explicit dependency boundaries and qualification records.
+Gallina, VST or Sail that still requires handwritten maintenance. Generated
+instruction and assembly stubs are permitted. Their primitives must have
+a meaning in the admitted machine and the required source and binary
+evidence. Inline assembly and foreign stubs follow the same rule. Record
+the dependency and qualification boundary of each retained library and
+imported RTL unit.
 
 Each accepted component has one maintained operational definition, reviewed
 contract, representation and proofs. Its software reference and production
@@ -912,56 +914,49 @@ and final image. Pass-theorem reuse needs the checked revision, premises and act
 application. Use R-05-023a decompilation and final validation or an admitted composition of
 checked substitute evidence.
 
-The [Plinth/Plutus design comparison](../assurance/verification-strategy.md#compilation-and-executable-models)
-informs this separation of pass implementation, relation and proof, while
-**Verified E-Graphs in Pyrosome** (Jamner, Askerbekov, Chlipala, accepted POPL 2027,
-[chlipala.net](https://chlipala.net)), [Slotted E-Graphs](https://doi.org/10.1145/3729326)
-(PLDI 2025), and [Versioned E-Graphs](https://doi.org/10.1145/3808249) (PLDI 2026)
-chart reflective and binder-aware certificate-producing equality-saturation paradigms
-for native IR optimization passes. Similarly, [Two-Level Staged Closure Elimination](https://doi.org/10.1145/3674648)
-(Kovács, ICFP 2024) informs eliminating higher-order abstractions into closure-free
-first-order IR pre-lowering, and [Exo 2](https://doi.org/10.1145/3669940.3707218)
-(ASPLOS 2025) provides a reference for user-schedulable loop/SIMD/layout schedules
-whose every step must still discharge CHERI authority, leakage, and resource
-preservation in the qualified proof kernel.
+The [Plinth/Plutus comparison](../assurance/verification-strategy.md#compilation-and-executable-models)
+motivates separating each pass, its relation and its proof.
+[Staged closure elimination](https://doi.org/10.1145/3674648) provides
+a model for translating higher-order abstractions to first-order code
+without closures. [Exo 2](https://doi.org/10.1145/3669940.3707218)
+illustrates user-directed scheduling of loops, SIMD operations and
+layouts. Each selected step must preserve CHERI authority, leakage and
+resource guarantees in the qualified kernel.
 
-To eliminate per-pass simulation duplication across `Q25df`–`Q25di` without
-weakening guarantees or admitting non-commercial code, the native compiler pipeline
-combines four complementary mechanisms:
+The proposed native pipeline shares proofs across `Q25df`–`Q25di`
+through four mechanisms.
 
-- **First-class semantic IR dialects & reflective verified e-graphs:** Embed
-  operational semantics directly into IR dialect definitions (PLDI 2025 pattern)
-  and drive representation, erasure, and algebraic/peephole rewrites through a
-  single reflective verified e-graph inside Rocq (POPL 2027 Pyrosome pattern) so
-  each rewrite requires only a local soundness lemma.
-- **Clean-room BTL translation validation with spatial/temporal slicing:** Run
-  untrusted heuristic mid-end optimizers (CSE, LICM, loop rotation, scheduling)
-  and check outputs with a clean-room Apache-2.0 block symbolic-execution
-  validator (inspired by Chamois-CompCert's BTL architecture without CompCert's
-  non-commercial code), accelerated by OOPSLA 2026 spatial and temporal
-  decomposition over compiler pass provenance.
-- **Proved linear-time allocation & declarative Sail-checked selection:** Use an
-  untrusted register allocator paired with a compact proved `regalloc2`-style
-  symbolic checker verifying capability tags, bounds, spills, reloads, and
-  parallel moves, and express CHERI-RISC-V instruction selection in a
-  declarative VeriISLE-style DSL whose rule chains emit Rocq-checked certificates
-  against pinned Sail.
-- **Single-copy omnisemantics & Octal-style TAL:** Use PLDI 2025 omnisemantics
-  ([arXiv:2504.15550](https://arxiv.org/abs/2504.15550)) to prove functional
-  refinement and constant-time leakage preservation simultaneously across
-  nondeterministic passes without duplicating compiler proofs into 2-execution
-  self-composition, paired with CCS 2025 Octal-style secret/public stack
-  separation in TAL.
+1. **Local rewrite proofs.** Define operational semantics with each IR
+   dialect. Use a verified reflective e-graph in Rocq for representation,
+   erasure, algebraic and peephole rewrites. Prove each rewrite sound
+   locally. See [Verified E-Graphs in Pyrosome](https://chlipala.net),
+   [Slotted E-Graphs](https://doi.org/10.1145/3729326) and
+   [Versioned E-Graphs](https://doi.org/10.1145/3808249).
+2. **Translation validation.** Treat common subexpression elimination,
+   loop-invariant code motion, loop rotation and scheduling as untrusted.
+   Check each output by symbolic execution of blocks. Use a clean-room
+   Apache-2.0 implementation inspired by Chamois-CompCert's BTL design.
+   Use pass provenance to partition checks by region and time.
+3. **Register allocation and selection.** For linear-time allocation,
+   pair an untrusted allocator with a proved symbolic checker in the style
+   of `regalloc2`.
+   Verify capability tags, bounds, spills, reloads and parallel moves.
+   Express CHERI-RISC-V selection in a declarative language like VeriISLE.
+   Check rule-chain certificates against pinned Sail in Rocq.
+4. **Functional and leakage proofs.** Use [omnisemantics](https://arxiv.org/abs/2504.15550)
+   to prove functional refinement and constant-time leakage preservation
+   together across nondeterministic passes. Separate secret and public
+   stack locations in TAL as in Octal.
 
 A composed record identifies each pass, its inputs and outputs, and the checked
 theorem application that justifies it. Each pass interface preserves the facts
 later passes consume. Acceptance requires semantic preservation for every step
 and every claimed property.
 
-AI/search/scheduling heuristics may propose transforms, but a proved checker or
-reconstructed proof establishes their premises and required preservation. Missing
-support/certificates or failed checks admit no optimized artifact; any fallback
-independently meets the same contract. Search implementations remain untrusted.
+Search and scheduling tools can suggest transformations. A proved checker
+or reconstructed proof must establish all premises and required properties.
+Missing certificates or failed checks block the optimized artifact.
+Any fallback must independently satisfy the same contract.
 
 ### Bootstrap and qualification
 
@@ -1031,23 +1026,22 @@ proof and the kernel checks evidence for the original source obligation.
 External solvers can serve as references during development.
 [Certificate-producing SMT](../assurance/verification-strategy.md#certificate-producing-smt)
 
-Bootstrap uses a two-stage strategy so commercial rebuildability and CompCert
-retirement do not block on the full optimization suite: Stage 0/1 qualifies a
-minimal **unoptimized** direct CHERI-RISC-V backend using the proved
-register-allocation checker and declarative ISLE-style instruction-selection
-rules first, then layers validated optimizations on top via the translation
-validator. Similarly, the Stage-1 resident proof kernel self-hosts HoldFast's
-compact standalone minimal-CIC kernel (`minicic_spec.v` / `minicic_checker`)
-together with the clean-room Apache-2.0 reflective arithmetic/e-graph/Alethe
-certificate checker rather than porting general tactic machinery.
+Start by qualifying an unoptimized direct CHERI-RISC-V backend for stages
+0 and 1. Use the proved allocation checker and declarative instruction
+selection rules. Then add optimizations through translation validation.
+This order allows commercial rebuilding and CompCert retirement to proceed
+independently of the full optimization suite.
 
-Qualify competitive optimization separately on representative systems/compute
-clients, including held-out ones, at identical semantics, security, target and
-resources. Measure final code size, stack, allocation, traffic, target cost,
-compile/proof cost and maintenance. Aim to match/improve qualified routes where
-their optimizations are admissible. Native/self-hosting compilation implies no
-LLVM-wide parity or universal superiority; scope and price optimization machinery
-and proofs before implementation.
+For stage 1, self-host the [minimal CIC checker](proof-automation-kernel-diversity.md#independent-minimal-cic-second-checker)
+and a clean-room Apache-2.0 checker for reflective arithmetic, e-graph and
+Alethe certificates. General tactic support is outside this bootstrap.
+
+Evaluate optimizations separately on representative systems and compute
+clients, including held-out cases. Match semantics, security, target and
+resources across qualified routes. Measure final code size, stack,
+allocation, traffic, target cost, compilation, proof and maintenance.
+Plan and budget the optimizer and its proofs before implementation. Report
+comparisons only for the workloads and admissible optimizations tested.
 
 Qualify commercial use, distribution and resident rebuilding for the complete
 source/proof/helper/runtime closure. Independent infrastructure may use project
