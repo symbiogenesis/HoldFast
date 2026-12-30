@@ -66,7 +66,6 @@ def checked_source(inputs: dict[str, bytes]) -> sync_lowering.LoweredModule:
     model = inputs["rain_binding.v"].decode()
     classification = inputs["rain_classification.v"].decode()
     for unit in (checked.gallina, model, classification):
-        solver_ledger.check_kernel_profile(unit)
         if solver_ledger.ledger(unit):
             raise ValueError("rain gauge source contains a trusted solver obligation")
     axioms, _, _ = rocq_cache.verify_gallina_units(

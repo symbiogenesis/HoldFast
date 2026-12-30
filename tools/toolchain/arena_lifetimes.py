@@ -125,7 +125,6 @@ Proof. apply coverage_sound. reflexivity. Qed.
     model = _MODEL.read_text(encoding="utf-8")
     witness = translation.gallina + claim
     for unit in (model, witness):
-        solver_ledger.check_kernel_profile(unit)
         if solver_ledger.ledger(unit):
             raise ValueError("arena lifetime checks require closed proofs")
     try:

@@ -873,7 +873,6 @@ def _build_artifacts(root: Path, source_name: str, source_bytes: bytes) -> _Arti
     with holdfast_parser.cached_build(root) as compiled:
         parsed = holdfast_parser.parse_source(compiled, source_bytes, surface=True)
     checked = holdfast_elaborate.elaborate(source_bytes, parsed)
-    solver_ledger.check_kernel_profile(checked.gallina)
     if ledger := solver_ledger.ledger(checked.gallina):
         raise ValueError(f"{source_name} relies on solver axioms: {ledger}")
 

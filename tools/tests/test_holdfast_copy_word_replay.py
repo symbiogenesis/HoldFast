@@ -28,7 +28,6 @@ def _copy_service_check_arithmetic() -> None:
     with parser.cached_build(ROOT) as compiled:
         parsed = parser.parse_source(compiled, source, surface=True)
     checked = elaborate.elaborate(source, parsed, require_word_proofs=True)
-    solver_ledger.check_kernel_profile(checked.gallina)
     ensure(not solver_ledger.ledger(checked.gallina), "examples/copy_service.hf must declare zero solver axioms")
     word_exports = solver_ledger.word_exports(checked.gallina)
     ensure(len(word_exports) == 23, f"expected 23 word-equation lemmas on copy_service.hf, got {len(word_exports)}")

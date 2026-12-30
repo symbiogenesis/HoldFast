@@ -612,7 +612,6 @@ def check_source(compiled: parser.Build, source: bytes, *, capacity: int, replay
         failure = verdict.diagnostics[0]
         raise client.error(trace[failure.step_index][1], f"{failure.code}: {failure.message}")
     proof = verdict.emitted_gallina.encode("utf-8")
-    solver_ledger.check_kernel_profile(verdict.emitted_gallina)
     if solver_ledger.ledger(verdict.emitted_gallina):
         raise ValueError("guard replay introduced solver assumptions")
     if replay_rocq:

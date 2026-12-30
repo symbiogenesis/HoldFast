@@ -213,7 +213,6 @@ def _units(root: Path, generated: bytes) -> list[tuple[str, bytes]]:
     units.append((GENERATED, generated))
     for name, data in units:
         source = data.decode()
-        solver_ledger.check_kernel_profile(source)
         if solver_ledger.ledger(source):
             raise ValueError(f"unexpected assumptions in packet flow input {name}")
     return units

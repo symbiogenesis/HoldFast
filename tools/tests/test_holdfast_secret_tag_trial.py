@@ -30,7 +30,6 @@ def _host_assets_profiles_and_ifc_policy() -> None:
     ensure(laws_path.is_file(), f"missing {laws_path}")
 
     laws_text = laws_path.read_text(encoding="utf-8")
-    solver_ledger.check_kernel_profile(laws_text)
     ensure(not solver_ledger.ledger(laws_text), "secret_tag_verify.v must declare zero axioms")
     ensure(len(secret_tag_trial.SECRET_TAG_THEOREMS) == 7, "expected 7 Rocq theorems in SecretTagVerify")
 
@@ -66,7 +65,6 @@ def _tag_verify_hf_elaborate_lower_and_rocqchk() -> None:
     with parser.cached_build(ROOT) as compiled:
         parsed = parser.parse_source(compiled, hf_bytes, surface=True)
     checked = elaborate.elaborate(hf_bytes, parsed)
-    solver_ledger.check_kernel_profile(checked.gallina)
     ensure(not solver_ledger.ledger(checked.gallina), "examples/tag_verify.hf must have zero solver axioms")
 
     rocq_mod = gallina_module_name(checked.module)

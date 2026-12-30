@@ -51,7 +51,6 @@ _META_HYGIENE_PROOFS = meta_construction.META_HYGIENE_THEOREMS
 def _rocq_meta_hygiene_proofs() -> None:
     """Compile meta_hygiene.v, check minimal CIC profile, Print Assumptions, and rocqchk."""
     rocq_source = (TOOLS / "rocq" / "meta_hygiene.v").read_text(encoding="utf-8")
-    solver_ledger.check_kernel_profile(rocq_source)
     ensure(not solver_ledger.ledger(rocq_source), "meta_hygiene.v must declare zero axioms")
 
     compiler = [*proofenv.rocq_command(), "-q"]

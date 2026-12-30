@@ -5,7 +5,8 @@ See the [authoring tools contract](../../docs/tooling/authoring-tools.md).
 """
 
 import re
-from dataclasses import dataclass
+from bisect import bisect_left
+from dataclasses import dataclass, replace
 from typing import cast
 
 import toolchain as holdfast
@@ -291,8 +292,7 @@ def lint_source(source: bytes | holdfast.CheckedSource) -> tuple[Finding, ...]:
     return tuple(sorted(findings, key=lambda item: (item.line, item.column, item.code)))
 
 
-def _bare_binding_sites(source: bytes) -> tuple[syntax.Site, ...]:
-    tokens = holdfast._tokens(source)
+def _bare_binding_sites(tokens: list[holdfast._Token]) -> tuple[syntax.Site, ...]:
     sites: list[syntax.Site] = []
     for index, token in enumerate(tokens):
         if (token.text in {"Nat", "bool"}
@@ -304,13 +304,16 @@ def _bare_binding_sites(source: bytes) -> tuple[syntax.Site, ...]:
     return tuple(sites)
 
 
-def preview_bindings(source: bytes) -> bytes:
-    """Check a candidate containing only explicit immutable-binding insertions."""
-    types = {token.site: token.text.encode("ascii") for token in holdfast._tokens(source)
+def _checked_binding_preview(source: bytes, *, lint: bool) -> tuple[holdfast.CheckedSource, dict[int, list[int]]]:
+    """Check only explicit immutable-binding insertions and retain the candidate's facts."""
+    tokens = holdfast._tokens(source)
+    types = {token.site: token.text.encode("ascii") for token in tokens
              if token.text in {"Nat", "bool"}}
     index = SourceIndex(source)
-    offsets: list[int] = []
-    for site in _bare_binding_sites(source):
+    parts: list[bytes] = []
+    insertions: dict[int, list[int]] = {}
+    start = 0
+    for site in _bare_binding_sites(tokens):
         try:
             offset = index.byte_offset(site.line, site.column)
         except ValueError as error:
@@ -320,18 +323,38 @@ def preview_bindings(source: bytes) -> bytes:
         if spelling is None or not source.startswith(spelling, offset):
             raise syntax.HoldFastError("lint-preview", site.line, site.column,
                                    "binding insertion differs from the checked source type token")
-        offsets.append(offset)
-    if offsets != sorted(set(offsets)):
-        raise syntax.HoldFastError("lint-preview", 1, 1, "binding insertion sites are not distinct and ordered")
-    candidate = source
-    for offset in reversed(offsets):
-        candidate = candidate[:offset] + b"let " + candidate[offset:]
+        if offset <= start:
+            raise syntax.HoldFastError("lint-preview", 1, 1, "binding insertion sites are not distinct and ordered")
+        parts.append(source[start:offset])
+        columns = insertions.setdefault(site.line, [])
+        columns.append(site.column + len(columns) * len("let "))
+        start = offset
+    parts.append(source[start:])
+    candidate = b"let ".join(parts)
     first = holdfast.translate(candidate)
-    checked = holdfast.translate(candidate)
-    if first.gallina.splitlines()[2:] != checked.gallina.splitlines()[2:]:
+    checked = holdfast.check_source(candidate, lint=lint)
+    if first.gallina.splitlines()[2:] != checked.translation.gallina.splitlines()[2:]:
         raise syntax.HoldFastError("lint-preview", 1, 1,
                                "binding preview changed the interpreted terms")
-    return candidate
+    return checked, insertions
+
+
+def preview_bindings(source: bytes) -> bytes:
+    """Return the verified immutable-binding edit."""
+    checked, _ = _checked_binding_preview(source, lint=False)
+    return checked.source
+
+
+def lint_binding_preview(source: bytes) -> tuple[bytes, tuple[Finding, ...]]:
+    """Report candidate findings at their original positions in the unedited buffer."""
+    checked, insertions = _checked_binding_preview(source, lint=True)
+    findings = lint_source(checked)
+    if insertions:
+        findings = tuple(
+            replace(item, column=item.column - len("let ") * bisect_left(insertions.get(item.line, []), item.column))
+            for item in findings
+        )
+    return checked.source, findings
 
 
 def assist_loan_argument(source: bytes, line: int, column: int, mode: str) -> bytes:

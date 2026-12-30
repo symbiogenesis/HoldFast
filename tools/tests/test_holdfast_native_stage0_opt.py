@@ -57,7 +57,6 @@ EXPECTED_PASSES: Final[tuple[str, ...]] = (
 def _rocq_proofs_case() -> None:
     ir_text = native_stage0_ir.NATIVE_STAGE0_IR_V.read_text(encoding="utf-8")
     opt_text = native_stage0_opt.NATIVE_STAGE0_OPT_V.read_text(encoding="utf-8")
-    solver_ledger.check_kernel_profile(opt_text)
     ensure(not solver_ledger.ledger(opt_text), "native_stage0_opt.v must declare zero axioms")
     ensure(
         native_stage0_opt.NATIVE_STAGE0_OPT_THEOREMS == EXPECTED_THEOREMS,

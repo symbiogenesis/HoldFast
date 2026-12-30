@@ -10,7 +10,6 @@ def _replay_movable_handle() -> None:
     directory = TOOLS / "rocq"
     source = (directory / unit).read_bytes()
     text = source.decode("utf-8")
-    solver_ledger.check_kernel_profile(text)
     ensure(not solver_ledger.ledger(text), "the movable handle trial must declare zero axioms")
     proofs = (
         "capture_preserves_backing_and_loans",

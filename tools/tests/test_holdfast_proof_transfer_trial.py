@@ -18,7 +18,6 @@ def _host_lock_comparison_and_metrics() -> None:
 
     trial_src = (ROOT / proof_transfer_trial.PROOF_TRANSFER_TRIAL_V).read_text(encoding="utf-8")
     ensure("graded_cbv_span_carrier" not in trial_src, "proof_transfer_trial.v must not import graded_cbv_span_carrier")
-    solver_ledger.check_kernel_profile(trial_src)
     ensure(not solver_ledger.ledger(trial_src), "proof_transfer_trial.v must declare zero axioms")
 
     meas = cast("dict[str, int]", report["measurements"])

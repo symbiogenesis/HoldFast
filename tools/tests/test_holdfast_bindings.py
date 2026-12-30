@@ -78,7 +78,7 @@ def _lint_sites_and_formatter_preservation() -> None:
                      "    Nat count = 1;\r\n    let bool selected = flag;\n"
                      "    if (selected) { Nat value = count; return value; }\r"
                      "    else { Nat value = 0; return value; }\n}").encode()
-    sites = holdfast_authoring._bare_binding_sites(legacy_source)
+    sites = holdfast_authoring._bare_binding_sites(holdfast._tokens(legacy_source))
     ensure(tuple((site.line, site.column) for site in sites) == ((4, 5), (6, 21), (7, 12)),
            f"migration site scanner lost original type-token sites: {sites!r}")
     source = ("// 😀\r\nmodule M;\rpublic Nat Count(bool flag) {\n"
@@ -122,10 +122,7 @@ def _preview_rejects_forged_sites_and_terms() -> None:
     expected = b"module M;public Nat Count(){let Nat count=1;return count;}"
     original = translate(expected)
     changed = Translation(original.module, original.gallina + "changed term")
-    with (
-        patch.object(holdfast, "translate", side_effect=(original, changed)),
-        patch.object(holdfast_authoring, "_bare_binding_sites", return_value=()),
-    ):
+    with patch.object(holdfast, "translate", return_value=changed):
         with raises(HoldFastError, msg="preview published changed interpreted terms") as raised:
             preview_bindings(expected)
         error = raised.exception

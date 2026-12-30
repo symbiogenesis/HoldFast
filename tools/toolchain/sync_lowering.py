@@ -19,7 +19,7 @@ import tempfile
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final, cast
+from typing import Final, Literal, cast
 
 from toolchain import (
     compiler_diff,
@@ -4734,6 +4734,24 @@ def lookup_source_for_c_line(
     return dict(best) if best is not None else None
 
 
+def run_c11(c_path: Path, opt: Literal["-O0", "-O2"]) -> subprocess.CompletedProcess[str]:
+    """Compile and run a C11 driver in its private temporary directory."""
+    exe_path = c_path.parent / f"test_{opt[1:]}"
+    comp = subprocess.run(
+        ["cc", "-std=c11", opt, "-Wall", "-Wextra", "-Werror", str(c_path), "-o", str(exe_path)],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    if comp.returncode != 0:
+        raise RuntimeError(f"C11 compilation failed at {opt}:\n{comp.stderr.strip()}")
+    run = subprocess.run([str(exe_path)], cwd=exe_path.parent, capture_output=True, text=True, check=False, timeout=60)
+    if run.returncode != 0:
+        raise RuntimeError(f"C11 execution exited {run.returncode} at {opt}:\n{run.stderr.strip()}")
+    return run
+
+
 def verify_lowered_c(
     lowered: LoweredModule,
     driver_c: str,
@@ -4751,19 +4769,7 @@ def verify_lowered_c(
         c_path = tmp_dir / f"{lowered.module_name}.c"
         c_path.write_text(combined_c, encoding="utf-8", newline="")
         for opt in ("-O0", "-O2"):
-            exe_path = tmp_dir / f"test_{opt[1:]}"
-            comp = subprocess.run(
-                ["cc", "-std=c11", opt, "-Wall", "-Wextra", "-Werror", str(c_path), "-o", str(exe_path)],
-                capture_output=True,
-                text=True,
-                check=False,
-                timeout=60,
-            )
-            if comp.returncode != 0:
-                raise RuntimeError(f"C11 compilation failed at {opt}:\n{comp.stderr.strip()}")
-            run = subprocess.run([str(exe_path)], cwd=exe_path.parent, capture_output=True, text=True, check=False, timeout=60)
-            if run.returncode != 0:
-                raise RuntimeError(f"C11 execution exited {run.returncode} at {opt}:\n{run.stderr.strip()}")
+            run = run_c11(c_path, opt)
             if first_stdout is None:
                 first_stdout = run.stdout
             elif run.stdout != first_stdout:
@@ -4814,7 +4820,6 @@ def lower_file(
     with holdfast_parser.cached_build(root) as compiled:
         parsed = holdfast_parser.parse_source(compiled, source, surface=True)
     checked = holdfast_elaborate.elaborate(source, parsed)
-    solver_ledger.check_kernel_profile(checked.gallina)
     if ledger := solver_ledger.ledger(checked.gallina):
         raise ValueError(f"{source_path} relies on solver axioms: {ledger}")
 
@@ -4859,7 +4864,6 @@ def qualify_sync_lowering(root: Path, *, ccomp_path: Path | None = None) -> dict
     with holdfast_parser.cached_build(root) as compiled:
         parsed = holdfast_parser.parse_source(compiled, source, surface=True)
     checked = holdfast_elaborate.elaborate(source, parsed)
-    solver_ledger.check_kernel_profile(checked.gallina)
     if ledger := solver_ledger.ledger(checked.gallina):
         raise ValueError(f"first_slice.hf relies on solver axioms: {ledger}")
 

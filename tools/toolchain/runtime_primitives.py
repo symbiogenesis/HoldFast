@@ -1123,7 +1123,6 @@ def qualify_primitives(root: Path, *, verify_rocq: bool = True) -> dict[str, obj
     """Qualify Q25aw represented scalar, Unicode/UTF-8, TextBuilder, IFormat, and WordCount laws."""
     rocq_path = root / "tools" / "rocq" / "runtime_primitives.v"
     rocq_text = rocq_path.read_text(encoding="utf-8")
-    solver_ledger.check_kernel_profile(rocq_text)
     if ledger := solver_ledger.ledger(rocq_text):
         raise ValueError(f"runtime_primitives.v must declare zero axioms, found {ledger}")
 

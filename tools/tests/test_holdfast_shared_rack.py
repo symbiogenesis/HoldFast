@@ -92,7 +92,6 @@ Proof. intros. split; reflexivity. Qed.
 def _proof(gallina: str, paths: str) -> None:
     proof = (FIXTURES / "shared-rack.v").read_text(encoding="utf-8") + paths
     for unit in (gallina, proof):
-        solver_ledger.check_kernel_profile(unit)
         ensure(not solver_ledger.ledger(unit), "the rack requires solver-free proof")
     refs = ["HoldFast_SharedRack." + name for name in solver_ledger.math_exports(gallina)]
     ensure(sum("holdfast_assert_" in name for name in refs) == 2, "both field assertions are required")

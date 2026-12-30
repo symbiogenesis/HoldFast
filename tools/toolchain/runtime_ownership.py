@@ -501,7 +501,6 @@ int main(void) {{
 def qualify_ownership(root: Path, *, verify_rocq: bool = True) -> dict[str, object]:
     """Qualify Q25ay represented sequence, Slots, bounded iteration, and relocation laws."""
     rocq_text = RUNTIME_OWNERSHIP_V.read_text(encoding="utf-8")
-    solver_ledger.check_kernel_profile(rocq_text)
     if ledger := solver_ledger.ledger(rocq_text):
         raise ValueError(f"runtime_ownership.v must declare zero axioms, found {ledger}")
 

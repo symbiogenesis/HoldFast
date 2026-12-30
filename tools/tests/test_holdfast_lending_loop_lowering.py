@@ -25,14 +25,12 @@ def _parse_elaborate_lower(source: bytes) -> sync_lowering.LoweredModule:
     with parser.cached_build(ROOT) as compiled:
         parsed = parser.parse_source(compiled, source, surface=True)
     checked = elaborate.elaborate(source, parsed)
-    solver_ledger.check_kernel_profile(checked.gallina)
     ensure(not solver_ledger.ledger(checked.gallina), "emitted Gallina must declare zero solver axioms")
     return sync_lowering.lower_module(source, parsed, checked=checked)
 
 
 def _rocq_proofs_case() -> None:
     rocq_text = lending_loop_lowering.LENDING_LOOP_LOWERING_V.read_text(encoding="utf-8")
-    solver_ledger.check_kernel_profile(rocq_text)
     ensure(not solver_ledger.ledger(rocq_text), "lending_loop_lowering.v must declare zero axioms")
     ensure(len(lending_loop_lowering.LENDING_LOOP_LOWERING_THEOREMS) >= 10, "expected at least 10 theorems")
 

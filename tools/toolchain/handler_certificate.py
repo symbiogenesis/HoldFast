@@ -42,7 +42,6 @@ def audit(root: Path, dependencies: tuple[str, ...], theorem_refs: tuple[str, ..
     units.append(("HandlerWitness.v", source.encode("utf-8")))
     for name, data in units:
         text = data.decode("utf-8")
-        solver_ledger.check_kernel_profile(text)
         if solver_ledger.ledger(text):
             raise ValueError(f"unexpected assumption in {name}")
     try:

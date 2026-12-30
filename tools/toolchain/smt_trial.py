@@ -2399,7 +2399,6 @@ def _compile_and_audit_replay_unit(
     compile_cache: Path,
 ) -> tuple[list[str], int]:
     replay_src, replay_theorems = _emit_replay_gallina(records, module_name=module_name)
-    solver_ledger.check_kernel_profile(replay_src)
     if solver_ledger.ledger(replay_src):
         raise ValueError(f"generated {module_name} unit must declare zero solver axioms")
     replay_bytes = replay_src.encode("utf-8")
@@ -2440,7 +2439,6 @@ def _run_rocq_replay_timed(
 ) -> dict[str, object]:
     smt_reflect_path = root / SMT_REFLECT_V
     smt_reflect_src = smt_reflect_path.read_text(encoding="utf-8")
-    solver_ledger.check_kernel_profile(smt_reflect_src)
     if solver_ledger.ledger(smt_reflect_src):
         raise ValueError("tools/rocq/smt_reflect.v must declare zero solver axioms")
 
@@ -2536,7 +2534,6 @@ def _run_batched_rocq_replay_timed(
     """Run full, Farkas-only, and RUP-only replay in one cold+warm Rocq/rocqchk session."""
     smt_reflect_path = root / SMT_REFLECT_V
     smt_reflect_src = smt_reflect_path.read_text(encoding="utf-8")
-    solver_ledger.check_kernel_profile(smt_reflect_src)
     if solver_ledger.ledger(smt_reflect_src):
         raise ValueError("tools/rocq/smt_reflect.v must declare zero solver axioms")
 

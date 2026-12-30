@@ -262,7 +262,6 @@ def _canonical_width(name: str | None) -> str | None:
 
 def _verify_rocq_correspondence() -> list[str]:
     rocq_text = FRONTEND_CORRESPONDENCE_V.read_text(encoding="utf-8")
-    solver_ledger.check_kernel_profile(rocq_text)
     if ledger := solver_ledger.ledger(rocq_text):
         raise ValueError(f"frontend_correspondence.v must declare zero axioms, found {ledger}")
     axioms, _, _ = rocq_cache.verify_gallina_units(
@@ -295,7 +294,6 @@ def _verify_source_package(
     if f"Source SHA256: {actual_sha}" not in checked.gallina:
         raise ValueError("SourcePackage Gallina missing exact Source SHA256 binding")
 
-    solver_ledger.check_kernel_profile(checked.gallina)
     if ledger := solver_ledger.ledger(checked.gallina):
         raise ValueError(f"module '{checked.module}' relies on solver axioms: {ledger}")
 
@@ -639,7 +637,6 @@ def check_module_correspondence(
         if "unconstrained Nat type is outside executable C11 lowering" not in str(exc):
             raise
         word_checked = elaborate.elaborate(source, parsed, require_word_proofs=True)
-        solver_ledger.check_kernel_profile(word_checked.gallina)
         if ledger := solver_ledger.ledger(word_checked.gallina):
             raise ValueError(f"{source_path} word-proof elaboration relies on solver axioms: {ledger}") from exc
         decls = cast("list[dict[str, object]]", ast_root.get("declarations", []))

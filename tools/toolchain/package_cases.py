@@ -148,7 +148,6 @@ def _native(harness: SourceFile, lowered: sync_lowering.LoweredModule) -> dict[s
 
 
 def _exports(gallina: str, module: str) -> list[str]:
-    solver_ledger.check_kernel_profile(gallina)
     if solver_ledger.ledger(gallina):
         raise ValueError(f"{module} has unresolved solver obligations")
     return [f"{module}.{name}" for name in (*solver_ledger.math_exports(gallina), *solver_ledger.word_exports(gallina))]

@@ -20,7 +20,6 @@ def _replay_assertions(module_name: str, source: bytes, expected_asserts: int) -
     with parser.cached_build(ROOT) as compiled:
         parsed = parser.parse_source(compiled, source, surface=True)
     gallina = elaborate.elaborate(source, parsed).gallina
-    solver_ledger.check_kernel_profile(gallina)
     ensure(not solver_ledger.ledger(gallina), f"{module_name} declared unexpected solver axioms")
     assert_exports = [name for name in solver_ledger.math_exports(gallina) if "_assert_" in name]
     ensure(

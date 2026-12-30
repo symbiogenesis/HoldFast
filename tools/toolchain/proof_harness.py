@@ -1003,7 +1003,6 @@ def verify_candidate_proof(
             f"candidate source declares prohibited assumption: {axiom_hit.group(0).strip()!r}",
         )
     try:
-        solver_ledger.check_kernel_profile(candidate_source)
         ledger_entries = solver_ledger.ledger(candidate_source)
     except ValueError as err:
         return _refusal_verdict(

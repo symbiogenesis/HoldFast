@@ -180,7 +180,6 @@ def export_lowering_snapshot(
         producer = math_inspection.producer_identity(root, compiled)
 
     checked = holdfast_elaborate.elaborate(source, parsed)
-    solver_ledger.check_kernel_profile(checked.gallina)
     if ledger := solver_ledger.ledger(checked.gallina):
         raise ValueError(f"{source_path} relies on solver axioms: {ledger}")
 

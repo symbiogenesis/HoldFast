@@ -129,7 +129,6 @@ def verify_projection(root: Path, projection: bytes) -> list[str]:
         ("native_payload.v", (root / "tools/rocq/native_payload.v").read_bytes()),
     ]
     for name, data in units:
-        solver_ledger.check_kernel_profile(data.decode())
         if solver_ledger.ledger(data.decode()):
             raise ValueError(f"{name} introduces solver assumptions")
     axioms, _, _ = rocq_cache.verify_gallina_units(

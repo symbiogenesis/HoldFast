@@ -1,6 +1,7 @@
 (* SPDX-License-Identifier: Apache-2.0 *)
 
 From Stdlib Require Import List Arith.PeanoNat Bool.Bool micromega.Lia.
+Require Import loan_trace_interface.
 Import ListNotations.
 
 (* Opaque loan interface trial formalization for Q25fg.
@@ -489,28 +490,7 @@ Qed.
 
 (* Downward closure and inclusion-maximal subsets *)
 
-Definition mask := list bool.
-
-Definition included (smaller larger : mask) : Prop :=
-  forall index, nth index smaller false = true -> nth index larger false = true.
-
-Definition covers (routes : list mask) (positions : mask) : Prop :=
-  exists route, In route routes /\ included positions route.
-
-Fixpoint charge (weights : list nat) (route : mask) : nat :=
-  match weights with
-  | [] => 0
-  | w :: rest => (if hd false route then w else 0) + charge rest (tl route)
-  end.
-
-Definition permits (routes : list mask) (weights : list nat) (budget : nat) : Prop :=
-  forall route, In route routes -> charge weights route <= budget.
-
-Fixpoint tight_budget (routes : list mask) (weights : list nat) : nat :=
-  match routes with
-  | [] => 0
-  | route :: rest => Nat.max (charge weights route) (tight_budget rest weights)
-  end.
+Import LoanTraceInterface.
 
 Fixpoint included_b (smaller larger : mask) : bool :=
   match smaller, larger with
@@ -662,115 +642,6 @@ Proof.
   apply (exists_maximal_above_fuel (S bound) subsets s Hs). lia.
 Qed.
 
-Lemma nth_tail : forall index (route : mask),
-  nth index (tl route) false = nth (S index) route false.
-Proof.
-  intros index [|present rest]; [destruct index |]; reflexivity.
-Qed.
-
-Lemma charge_monotone : forall weights smaller larger,
-  included smaller larger -> charge weights smaller <= charge weights larger.
-Proof.
-  induction weights as [|weight rest IH]; intros smaller larger Hincluded.
-  - reflexivity.
-  - assert (Hhead : hd false smaller = true -> hd false larger = true).
-    { destruct smaller, larger; exact (Hincluded 0). }
-    assert (Htail : included (tl smaller) (tl larger)).
-    { intros index. rewrite !nth_tail. apply Hincluded. }
-    specialize (IH _ _ Htail).
-    simpl. destruct (hd false smaller), (hd false larger); simpl in *; lia.
-Qed.
-
-Definition characteristic (positions : mask) : list nat :=
-  map (fun present : bool => if present then 1 else 0) positions.
-
-Lemma characteristic_upper : forall positions route,
-  charge (characteristic positions) route <= charge (characteristic positions) positions.
-Proof.
-  induction positions as [|present rest IH]; intros route.
-  - reflexivity.
-  - specialize (IH (tl route)).
-    simpl. destruct present, (hd false route); simpl; lia.
-Qed.
-
-Lemma characteristic_reaches_upper : forall positions route,
-  charge (characteristic positions) positions <= charge (characteristic positions) route ->
-  included positions route.
-Proof.
-  induction positions as [|present rest IH]; intros route Hcharge index Hindex.
-  - destruct index; discriminate.
-  - pose proof (characteristic_upper rest (tl route)) as Hupper.
-    assert (Hhead : present = true -> hd false route = true).
-    { intros ->. simpl in Hcharge.
-      destruct (hd false route); [reflexivity | lia]. }
-    assert (Htail : charge (characteristic rest) rest <= charge (characteristic rest) (tl route)).
-    { simpl in Hcharge. destruct present, (hd false route); simpl in *; lia. }
-    destruct index as [|index].
-    + destruct route; exact (Hhead Hindex).
-    + rewrite <- nth_tail. apply (IH _ Htail). exact Hindex.
-Qed.
-
-Lemma tight_budget_correct : forall routes weights budget,
-  permits routes weights budget <-> tight_budget routes weights <= budget.
-Proof.
-  intros routes weights budget. induction routes as [|route rest IH].
-  - unfold permits. simpl. intuition lia.
-  - change (permits (route :: rest) weights budget <->
-      Nat.max (charge weights route) (tight_budget rest weights) <= budget).
-    rewrite Nat.max_lub_iff, <- IH. unfold permits. simpl. split.
-    + intro Hpermit. split.
-      * apply Hpermit. now left.
-      * intros other Hin. apply Hpermit. now right.
-    + intros [Hcharge Hrest] other [<- | Hin].
-      * exact Hcharge.
-      * now apply Hrest.
-Qed.
-
-Lemma tight_budget_attained : forall route rest weights,
-  exists witness, In witness (route :: rest) /\
-    charge weights witness = tight_budget (route :: rest) weights.
-Proof.
-  intros route rest. revert route.
-  induction rest as [|next rest IH]; intros route weights.
-  - exists route. simpl. rewrite Nat.max_0_r. auto.
-  - change (exists witness, In witness (route :: next :: rest) /\
-      charge weights witness = Nat.max (charge weights route) (tight_budget (next :: rest) weights)).
-    destruct (Nat.le_ge_cases (charge weights route) (tight_budget (next :: rest) weights))
-      as [Hrest | Hroute].
-    + rewrite Nat.max_r by exact Hrest.
-      destruct (IH next weights) as [witness [Hin Hcharge]].
-      exists witness. split; [right |]; assumption.
-    + rewrite Nat.max_l by exact Hroute.
-      exists route. split; [left |]; reflexivity.
-Qed.
-
-Lemma permission_inclusion : forall left right,
-  (forall positions, covers left positions -> covers right positions) ->
-  forall weights budget, permits right weights budget -> permits left weights budget.
-Proof.
-  intros left right Hcover weights budget Hright route Hroute.
-  assert (Hleft : covers left route).
-  { exists route. split; [exact Hroute | apply included_refl]. }
-  destruct (Hcover _ Hleft) as [witness [Hin Hsubset]].
-  specialize (Hright _ Hin). pose proof (charge_monotone weights _ _ Hsubset). lia.
-Qed.
-
-Lemma budget_queries_recover_coverage : forall left right,
-  right <> [] ->
-  (forall weights budget, permits right weights budget -> permits left weights budget) ->
-  forall positions, covers left positions -> covers right positions.
-Proof.
-  intros left right Hnonempty Hpermits positions [route [Hin Hsubset]].
-  pose proof (charge_monotone (characteristic positions) _ _ Hsubset) as Hpart.
-  assert (Hright : permits right (characteristic positions) (tight_budget right (characteristic positions))).
-  { apply tight_budget_correct. reflexivity. }
-  specialize (Hpermits _ _ Hright _ Hin).
-  destruct right as [|head rest]; [contradiction |].
-  destruct (tight_budget_attained head rest (characteristic positions)) as [witness [Hmember Hcharge]].
-  exists witness. split; [exact Hmember |].
-  apply characteristic_reaches_upper. lia.
-Qed.
-
 Lemma maximal_subsets_covers_iff : forall subsets pos,
   covers (maximal_subsets subsets) pos <-> covers subsets pos.
 Proof.
@@ -797,15 +668,7 @@ Proof.
   - intros subsets weights budget. split.
     + apply permission_inclusion. intros pos. apply maximal_subsets_covers_iff.
     + apply permission_inclusion. intros pos. apply maximal_subsets_covers_iff.
-  - intros left right Hleft Hright. split.
-    + intros Hbudget pos. split.
-      * apply budget_queries_recover_coverage; [exact Hright |].
-        intros w b. apply Hbudget.
-      * apply budget_queries_recover_coverage; [exact Hleft |].
-        intros w b. apply Hbudget.
-    + intros Hcover w b. split.
-      * apply permission_inclusion. intros pos. apply Hcover.
-      * apply permission_inclusion. intros pos. apply Hcover.
+  - exact LoanTraceInterface.budgets_characterize_downward_closure.
 Qed.
 
 End OpaqueLoanTrial.

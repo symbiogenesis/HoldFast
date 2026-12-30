@@ -542,7 +542,6 @@ def _compile(work: Path, compiler: Path, units: list[tuple[str, bytes]], proof: 
     solver_ledger.check_prover_version(version, locked=True)
     for filename, data in [*units, ("PacketClight.v", proof.encode())]:
         text = data.decode("utf-8")
-        solver_ledger.check_kernel_profile(text)
         if solver_ledger.ledger(text):
             raise ValueError(f"packet Clight input {filename} declares solver assumptions")
     unit_digests = rocq_cache.materialize_units(work, units)

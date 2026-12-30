@@ -22,7 +22,6 @@ ROOT = TOOLS.parent
 
 def _static_rocq_profile_and_theorem_list_case() -> None:
     rocq_source = arena_systems_trial.ARENA_SYSTEMS_TRIAL_V.read_text(encoding="utf-8")
-    solver_ledger.check_kernel_profile(rocq_source)
     ensure(not solver_ledger.ledger(rocq_source), "arena_systems_trial.v must declare zero axioms")
     ensure("Admitted" not in rocq_source, "Admitted forbidden in arena_systems_trial.v")
     expected_theorems = (
@@ -54,7 +53,6 @@ def _static_rocq_profile_and_theorem_list_case() -> None:
 
 def _rocq_arena_proofs_case() -> None:
     rocq_source = arena_systems_trial.ARENA_SYSTEMS_TRIAL_V.read_text(encoding="utf-8")
-    solver_ledger.check_kernel_profile(rocq_source)
     ensure(not solver_ledger.ledger(rocq_source), "arena_systems_trial.v must declare zero axioms")
     reported_axioms, _, _ = rocq_cache.verify_gallina_units(
         [("arena_systems_trial.v", rocq_source.encode("utf-8"))],

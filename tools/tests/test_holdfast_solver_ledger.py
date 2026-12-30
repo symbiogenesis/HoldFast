@@ -208,7 +208,7 @@ def _prover_flag_guard() -> None:
 
 def _kernel_profile_guard() -> None:
     benign = (
-        '(* SProp Polymorphic Register Primitive Module Type CoFixpoint vm_cast_no_check *)\n'
+        '(* SProp (* Polymorphic Register Primitive *) Module Type CoFixpoint vm_cast_no_check *)\n'
         'From Stdlib Require Import String.\n'
         'Definition holdfast_d0_Register : nat := 0.\n'
         'Definition holdfast_d1_Msg : string := "SProp vm_cast_no_check CoFixpoint".\n'
@@ -229,11 +229,15 @@ def _kernel_profile_guard() -> None:
         "Primitive int := #int63_type.\n",
         "Register bool as kernel.ind_bool.\n",
         "Module Type Sig. Parameter T : Type. End Sig.\n",
+        "Module(* gap *)Type Sig. End Sig.\n",
         "CoInductive stream := Cons : nat -> stream -> stream.\n",
         "CoFixpoint zeros : stream := Cons 0 zeros.\n",
     ):
-        with raises(ValueError, msg=f"excluded CIC feature accepted: {bad!r}"):
-            solver_ledger.ledger(bad)
+        with raises(ValueError, msg=f"profile accepted {bad!r}") as profile:
+            solver_ledger.check_kernel_profile(benign + bad)
+        with raises(ValueError, msg=f"ledger accepted {bad!r}") as ledger:
+            solver_ledger.ledger(benign + bad)
+        ensure(str(profile.exception) == str(ledger.exception), f"inconsistent profile refusals for {bad!r}")
     solver_ledger.check_kernel_profile("CoFixpoint eof := eof.\n", allow_cofixpoint=True)
 
 

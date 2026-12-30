@@ -334,7 +334,6 @@ def verify_projection(root: Path, projection: bytes, bounds: frames.Certificate 
     ]
     imports, refs = frames.attach(units, bounds)
     for name, data in units:
-        solver_ledger.check_kernel_profile(data.decode())
         if solver_ledger.ledger(data.decode()):
             raise ValueError(f"{name} introduces solver assumptions")
     axioms, _, _ = rocq_cache.verify_gallina_units(

@@ -59,7 +59,6 @@ _POOL_PROOFS = (
 
 def _rocq_bounded_pool_proofs() -> None:
     rocq_source = (TOOLS / "rocq" / "bounded_pool.v").read_text(encoding="utf-8")
-    solver_ledger.check_kernel_profile(rocq_source)
     ensure(not solver_ledger.ledger(rocq_source), "bounded_pool.v must declare zero axioms")
     reported_axioms, _, _ = rocq_cache.verify_gallina_units(
         [("bounded_pool.v", rocq_source.encode("utf-8"))],
@@ -103,7 +102,6 @@ def _link_client() -> None:
             with raises(HoldFastError) as fault:
                 elaborate.elaborate(changed, parser.parse_source(compiled, changed, surface=True))
             ensure(fault.exception.kind == "type", str(fault.exception))
-    solver_ledger.check_kernel_profile(checked.gallina)
     ensure(not solver_ledger.ledger(checked.gallina), "solver trust in pool links")
     exports = solver_ledger.math_exports(checked.gallina)
     ensure(all(any(name.endswith("_" + op) for name in exports)
@@ -149,8 +147,6 @@ def _emitted_pool_trace_rocq_replay() -> None:
     ensure("Admitted" not in hazard_verdict.emitted_gallina, "stub Admitted forbidden")
     ensure("Admitted" not in owned_verdict.emitted_gallina, "stub Admitted forbidden")
 
-    solver_ledger.check_kernel_profile(hazard_verdict.emitted_gallina)
-    solver_ledger.check_kernel_profile(owned_verdict.emitted_gallina)
     ensure(not solver_ledger.ledger(hazard_verdict.emitted_gallina), "hazard replay must have zero axioms")
     ensure(not solver_ledger.ledger(owned_verdict.emitted_gallina), "owned replay must have zero axioms")
 

@@ -62,7 +62,6 @@ EXPECTED_RULE_FAMILIES: Final[tuple[str, ...]] = (
 
 def _rocq_proofs_case() -> None:
     rocq_text = native_stage0_ir.NATIVE_STAGE0_IR_V.read_text(encoding="utf-8")
-    solver_ledger.check_kernel_profile(rocq_text)
     ensure(not solver_ledger.ledger(rocq_text), "native_stage0_ir.v must declare zero axioms")
     ensure(
         native_stage0_ir.NATIVE_STAGE0_IR_THEOREMS == EXPECTED_THEOREMS,

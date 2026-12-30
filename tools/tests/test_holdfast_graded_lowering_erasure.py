@@ -28,7 +28,6 @@ ROOT = TOOLS.parent
 
 def _rocq_proofs_case() -> None:
     rocq_text = graded_lowering_erasure.GRADED_LOWERING_ERASURE_V.read_text(encoding="utf-8")
-    solver_ledger.check_kernel_profile(rocq_text)
     ensure(not solver_ledger.ledger(rocq_text), "graded_lowering_erasure.v must declare zero axioms")
     ensure(
         len(graded_lowering_erasure.GRADED_LOWERING_ERASURE_THEOREMS) >= 10,
@@ -100,6 +99,10 @@ def _qualify_end_to_end_case() -> None:
 
     neg = report.get("negative_controls")
     ensure(isinstance(neg, list) and len(neg) == 6, f"expected 6 negative controls, got {neg!r}")
+    leak = next(row for row in cast("list[dict[str, object]]", neg) if row["name"] == "fault_injected_witness_leak")
+    ensure("leaked_witness" in str(leak["caught_layout_error"])
+           and "leaked into runtime observations" in str(leak["caught_observation_error"]),
+           f"faulty C variants did not fail for the expected reason: {leak}")
     motive = next(row for row in cast("list[dict[str, object]]", neg) if row["name"] == "wrong_indexed_motive")
     ensure(motive["kind"] == "grade" and motive["line"] == 28 and motive["column"] == 1
            and "ErrMotiveMismatch" in str(motive["message"]), f"wrong refusal for altered motive: {motive}")
@@ -181,9 +184,8 @@ def _runtime_c11_erasure_case() -> None:
         f"unexpected ScopedCell C layout: {projection!r}",
     )
     agreement = graded_lowering_erasure._check_observation_agreement(
-        left.c_source,
-        right.c_source,
-        graded_lowering_erasure._DRIVER_C,
+        graded_lowering_erasure._observe_witness(left.c_source),
+        graded_lowering_erasure._observe_witness(right.c_source),
     )
     ensure(
         agreement["stdout"] == graded_lowering_erasure._EXPECTED_STDOUT,

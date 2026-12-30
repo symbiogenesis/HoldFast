@@ -246,7 +246,6 @@ def qualify(*, replay_rocq: bool) -> dict[str, object]:
         references.extend(("counter_object.object_words", "counter_object.charge_body", "counter_object.charge_controls"))
         imports.append("counter_object")
     for filename, data in units:
-        solver_ledger.check_kernel_profile(data.decode())
         if solver_ledger.ledger(data.decode()):
             raise ValueError(f"counter replay forbids assumed laws in {filename}")
     if replay_rocq:

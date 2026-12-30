@@ -75,7 +75,6 @@ _MUTATION_PROOFS = (
 
 def _rocq_mutation_cell_proofs() -> None:
     rocq_source = (TOOLS / "rocq" / "mutation_cell_laws.v").read_text(encoding="utf-8")
-    solver_ledger.check_kernel_profile(rocq_source)
     ensure(not solver_ledger.ledger(rocq_source), "mutation_cell_laws.v must declare zero axioms")
     reported_axioms, _, _ = rocq_cache.verify_gallina_units(
         [("mutation_cell_laws.v", rocq_source.encode("utf-8"))],
@@ -201,7 +200,6 @@ def _compiled_protocols_rocq_replay() -> None:
     verdicts = [checker.verify(s) for s in (s_cell, s_borrow, s_snap_count, resources, _publication_scenario())]
     for v in verdicts:
         ensure(v.accepted and bool(v.emitted_gallina), f"{v.name} must compile to Gallina: {v.diagnostics}")
-        solver_ledger.check_kernel_profile(v.emitted_gallina)
         ensure(not solver_ledger.ledger(v.emitted_gallina), f"{v.name} must declare zero axioms")
 
     gallinas = [v.emitted_gallina for v in verdicts]

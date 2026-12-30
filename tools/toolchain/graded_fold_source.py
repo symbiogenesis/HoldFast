@@ -185,7 +185,6 @@ End {module}.
              + Path(__file__).with_name("GradedByte.v").read_text(encoding="utf-8"))
     proof = Path(__file__).with_name("GradedFoldByte.v").read_bytes()
     for unit in (checked.gallina, byte_checked.gallina, words, proof.decode()):
-        solver_ledger.check_kernel_profile(unit)
         if solver_ledger.ledger(unit):
             raise ValueError("strict fold qualification requires axiom-free units")
     if replay:

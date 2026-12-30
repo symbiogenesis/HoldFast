@@ -53,7 +53,6 @@ _HANDLER_ASYNC_PROOFS = (
 
 def _rocq_handler_async_laws_proofs() -> None:
     rocq_source = (TOOLS / "rocq" / "handler_async_laws.v").read_text(encoding="utf-8")
-    solver_ledger.check_kernel_profile(rocq_source)
     ensure(not solver_ledger.ledger(rocq_source), "handler_async_laws.v must declare zero axioms")
     reported_axioms, _, _ = rocq_cache.verify_gallina_units(
         [("handler_async_laws.v", rocq_source.encode("utf-8"))],
@@ -73,7 +72,6 @@ def _emitted_handler_async_rocq_replay() -> None:
     verdicts += (checker.run_spec(_interleaved_continuations()),)
     for verdict in verdicts:
         ensure(verdict.accepted, f"qualification spec {verdict.name} failed: {verdict.errors}")
-        solver_ledger.check_kernel_profile(verdict.emitted_gallina)
         ensure(not solver_ledger.ledger(verdict.emitted_gallina), f"{verdict.name} emitted axioms")
 
     ensure(

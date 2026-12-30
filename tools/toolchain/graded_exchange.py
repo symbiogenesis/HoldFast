@@ -118,7 +118,6 @@ def bind_certificate(
         or certificate.count(f"(* Source SHA256: {source_sha256} *)") != 1
     ):
         raise ValueError(f"{declaration}: stale graded source or demand certificate")
-    solver_ledger.check_kernel_profile(certificate)
     if solver_ledger.ledger(certificate):
         raise ValueError(f"{declaration}: graded certificate relies on solver axioms")
     receipt = json_digest({"certificate": certificate, "support": report["kernel_sha256"]})
@@ -152,7 +151,6 @@ def qualify(
     proof = Path(__file__).with_name("GradedExchange.v").read_text(encoding="utf-8")
     representation = Path(__file__).with_name("GradedRelease.v").read_bytes()
     for unit in (emission, words, proof, representation.decode()):
-        solver_ledger.check_kernel_profile(unit)
         if solver_ledger.ledger(unit):
             raise ValueError("exchange replay requires axiom-free inputs")
     units: list[tuple[str, bytes]] = [

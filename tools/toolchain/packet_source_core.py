@@ -344,7 +344,6 @@ def _verify_source_package(
         raise ValueError("SourcePackage syntax snapshot does not match parsed AST")
     if f"Source SHA256: {actual_sha}" not in checked.gallina:
         raise ValueError("SourcePackage elaboration Gallina missing exact Source SHA256 binding")
-    solver_ledger.check_kernel_profile(checked.gallina)
     if ledger := solver_ledger.ledger(checked.gallina):
         raise ValueError(f"SourcePackage elaboration relies on solver axioms: {ledger}")
     if f"(SHA256: {actual_sha})" not in lowered_c:
@@ -2302,7 +2301,6 @@ End PacketAuthoredBinding.
 def _replay_rocq_binding(units: Sequence[tuple[str, bytes]], erasure_refs: Sequence[str]) -> JsonObject:
     for filename, data in units:
         source = data.decode("utf-8")
-        solver_ledger.check_kernel_profile(source)
         if ledger := solver_ledger.ledger(source):
             raise ValueError(f"{filename} must declare zero axioms, found {ledger}")
     theorem_refs = [
@@ -2692,7 +2690,6 @@ def _module_erasure_units(
     if list(decls.items()) != [(name, decl) for name, decl in original.items() if name not in removed]:
         raise ValueError("packet theorem erasure changed a retained declaration")
     checked = first_slice._elaborate_packet(source, parsed)
-    solver_ledger.check_kernel_profile(checked.gallina)
     if solver_ledger.ledger(checked.gallina):
         raise ValueError("packet theorem erasure introduced solver assumptions")
 

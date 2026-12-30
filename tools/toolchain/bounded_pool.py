@@ -55,7 +55,6 @@ def verify_links() -> tuple[str, ...]:
     ])
     for name, source in units:
         text = source.decode("utf-8")
-        solver_ledger.check_kernel_profile(text)
         if solver_ledger.ledger(text):
             raise ValueError(f"{name} must declare zero axioms")
     refs = tuple(f"PoolLinks.{name}" for name in LINK_THEOREMS)
@@ -718,7 +717,6 @@ class BoundedPoolChecker:
         imports: list[str] = []
         theorem_refs: list[str] = []
         for module_name, gallina, audited_targets in traces:
-            solver_ledger.check_kernel_profile(gallina)
             if solver_ledger.ledger(gallina):
                 raise ValueError(f"{module_name}: emitted Gallina must declare zero axioms")
             unit_stem = f"trace_{_sanitize_gallina_identifier(module_name).lower()}"

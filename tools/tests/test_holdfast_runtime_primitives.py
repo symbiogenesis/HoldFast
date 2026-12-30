@@ -51,7 +51,6 @@ def _host_catalog_and_preamble_check() -> None:
         ensure(key in runtime_primitives.PRIMITIVE_REPRESENTATIONS, f"missing representation law for {key}")
     ensure("#include" not in runtime_primitives.RUNTIME_PRIMITIVES_C_PREAMBLE, "C preamble must stay freestanding")
     rocq_text = runtime_primitives.RUNTIME_PRIMITIVES_V.read_text(encoding="utf-8")
-    solver_ledger.check_kernel_profile(rocq_text)
     ensure(not solver_ledger.ledger(rocq_text), "runtime_primitives.v must declare zero axioms")
 
 

@@ -17,7 +17,6 @@ ROOT = TOOLS.parent
 
 def _host_smt_trial_frozen_obligations_and_controls() -> None:
     reflect_src = (ROOT / smt_trial.SMT_REFLECT_V).read_text(encoding="utf-8")
-    solver_ledger.check_kernel_profile(reflect_src)
     ensure(not solver_ledger.ledger(reflect_src), "smt_reflect.v must declare zero solver axioms")
 
     report = smt_trial.qualify_smt_trial(ROOT, replay_rocq=False)

@@ -769,7 +769,6 @@ def qualify_native_stage0_opt(root: Path, *, replay_rocq: bool = True) -> dict[s
         packet_effects, slot_effects,
     ]
     for name, data in units:
-        solver_ledger.check_kernel_profile(data.decode())
         if ledger := solver_ledger.ledger(data.decode()):
             raise ValueError(f"{name} must declare zero axioms, found {ledger}")
 

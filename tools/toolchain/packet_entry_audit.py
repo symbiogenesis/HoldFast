@@ -714,7 +714,6 @@ def entry_bridge_proof_audit(root: Path, *, replay_rocq: bool) -> dict[str, obje
         path = root / "tools" / "rocq" / source_path.name
         raw = path.read_bytes()
         source_text = raw.decode("utf-8")
-        solver_ledger.check_kernel_profile(source_text)
         if ledger := solver_ledger.ledger(source_text):
             raise ValueError(f"{path.name} must declare zero axioms, found {ledger}")
         units.append((path.name, raw))
@@ -759,7 +758,6 @@ def audit_packet_entry(
 ) -> dict[str, object]:
     """Run the Q25ap/Q25aq protected-entry audit across Rocq, ELF encoding/symtab, scalar profile, and Sail."""
     rocq_source = PACKET_ENTRY_EXCLUSION_V.read_text(encoding="utf-8")
-    solver_ledger.check_kernel_profile(rocq_source)
     if ledger := solver_ledger.ledger(rocq_source):
         raise ValueError(f"packet_entry_exclusion.v must declare zero axioms, found {ledger}")
 

@@ -40,7 +40,6 @@ class Checker:
 
     def replay(self) -> None:
         for unit in (self.gallina, self.proofs.decode("utf-8")):
-            solver_ledger.check_kernel_profile(unit)
             if solver_ledger.ledger(unit):
                 raise ValueError("unexpected assumption in placement checker")
         axioms, _, _ = rocq_cache.verify_gallina_units(

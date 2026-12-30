@@ -37,7 +37,6 @@ _QUOTIENT_PROOFS = (
 
 def _rocq_quotient_transfer_proofs() -> None:
     rocq_source = (TOOLS / "rocq" / "quotient_transfer.v").read_text(encoding="utf-8")
-    solver_ledger.check_kernel_profile(rocq_source)
     ensure(not solver_ledger.ledger(rocq_source), "quotient_transfer.v must declare zero axioms")
     reported_axioms, _, _ = rocq_cache.verify_gallina_units(
         [("quotient_transfer.v", rocq_source.encode("utf-8"))],
@@ -70,8 +69,6 @@ def _elaborated_quotient_rocq_replay() -> None:
     ensure(verdict2.accepted and bool(verdict2.emitted_gallina), "expected valid BoolId quotient Gallina")
     ensure(verdict1.emitted_gallina != verdict2.emitted_gallina, "distinct quotients must emit distinct Gallina")
     base_rocq = (TOOLS / "rocq" / "quotient_transfer.v").read_text(encoding="utf-8")
-    solver_ledger.check_kernel_profile(verdict1.emitted_gallina)
-    solver_ledger.check_kernel_profile(verdict2.emitted_gallina)
     ensure(not solver_ledger.ledger(verdict1.emitted_gallina), "emitted quotient 1 must declare zero axioms")
     ensure(not solver_ledger.ledger(verdict2.emitted_gallina), "emitted quotient 2 must declare zero axioms")
 

@@ -148,7 +148,6 @@ def replay_units(
     for name in (*_UNITS, GENERATED):
         data = generated if name == GENERATED else (root / "tools/rocq" / name).read_bytes()
         source = data.decode()
-        solver_ledger.check_kernel_profile(source)
         if solver_ledger.ledger(source):
             raise ValueError(f"unexpected assumptions in caller proof {name}")
         units.append((name, data))

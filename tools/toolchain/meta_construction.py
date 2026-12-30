@@ -811,7 +811,6 @@ def verify_derivation_receipt(
         )
 
     try:
-        solver_ledger.check_kernel_profile(elaborated_gallina)
         ledger = solver_ledger.ledger(elaborated_gallina)
     except ValueError as err:
         raise HygienicError("receipt_tampered", f"elaborated Gallina violated kernel profile: {err}") from err
@@ -1704,7 +1703,6 @@ def emit_codec_c11(derivation: CodecDerivation) -> str:
 
 def _replay_meta_hygiene_rocq() -> tuple[bool, list[str]]:
     rocq_text = META_HYGIENE_V.read_text(encoding="utf-8")
-    solver_ledger.check_kernel_profile(rocq_text)
     if ledger := solver_ledger.ledger(rocq_text):
         raise ValueError(f"meta_hygiene.v must declare zero axioms, found {ledger}")
     reported_axioms, _, _ = rocq_cache.verify_gallina_units(
@@ -1724,7 +1722,6 @@ def _replay_meta_hygiene_rocq() -> tuple[bool, list[str]]:
 def qualify_hygienic_construction(root: Path, *, replay_rocq: bool = True) -> dict[str, object]:
     """Qualify Q25cy hygienic typed construction, composition, refusals, and receipt integrity."""
     rocq_text = META_HYGIENE_V.read_text(encoding="utf-8")
-    solver_ledger.check_kernel_profile(rocq_text)
     if ledger := solver_ledger.ledger(rocq_text):
         raise ValueError(f"meta_hygiene.v must declare zero axioms, found {ledger}")
 
@@ -2144,7 +2141,6 @@ public record AuxTag(u8 Tag);
         raise ValueError("unexpected description protocol schema version")
 
     derivation = derive_indexed_codec(root, source, "Packet", wire_format, capacity=4)
-    solver_ledger.check_kernel_profile(derivation.elaboration.gallina)
     if ledger := solver_ledger.ledger(derivation.elaboration.gallina):
         raise ValueError(f"derived Packet codec relies on solver axioms: {ledger}")
 

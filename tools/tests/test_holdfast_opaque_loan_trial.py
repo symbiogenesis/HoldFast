@@ -10,16 +10,27 @@ from pathlib import Path
 from typing import cast
 
 from tests.harness import TOOLS, Case, ensure, raises
-from toolchain import loan_disclosure, loan_pair_routes, opaque_loan_trial, parser, solver_ledger
+from toolchain import loan_disclosure, loan_pair_routes, opaque_loan_trial, parser
+from toolchain.hashing import file_sha256
 
 INDEPENDENT_CASES = True
 ROOT = TOOLS.parent
 
 
 def _pure_comparisons_and_disclosure() -> None:
-    v_src = (ROOT / opaque_loan_trial.OPAQUE_LOAN_TRIAL_V).read_text(encoding="utf-8")
-    solver_ledger.check_kernel_profile(v_src)
-    ensure(not solver_ledger.ledger(v_src), "opaque_loan_trial.v must declare zero solver axioms")
+    trial, interface = opaque_loan_trial.OPAQUE_LOAN_TRIAL_V, opaque_loan_trial.LOAN_TRACE_INTERFACE_V
+    audit = opaque_loan_trial._trial_proofs(ROOT, replay_rocq=False)
+    ensure(audit["source_sha256"] == file_sha256(ROOT / trial), "trial digest omitted")
+    ensure(audit["dependencies"] == {interface.as_posix(): file_sha256(ROOT / interface)}, "budget proof omitted")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / trial).parent.mkdir(parents=True)
+        (root / trial).write_bytes((ROOT / trial).read_bytes())
+        (root / interface).write_bytes(b"Axiom untrusted : False.\n")
+        for replay in (False, True):
+            with raises(ValueError, msg="trial trusted an axiom in the shared budget proof") as refusal:
+                opaque_loan_trial._trial_proofs(root, replay_rocq=replay)
+            ensure("untrusted" in str(refusal.exception), str(refusal.exception))
     ensure(
         len(opaque_loan_trial.OPAQUE_LOAN_THEOREMS) == 7,
         f"expected 7 Rocq theorems, got {opaque_loan_trial.OPAQUE_LOAN_THEOREMS}",
@@ -248,6 +259,8 @@ def _package_and_rocq_replay() -> None:
         parsed = json.loads(out_path.read_text(encoding="utf-8"))
         ensure(parsed["trial"] == "Q25fg" and parsed["production_admission"] is False, f"bad CLI output: {parsed}")
         ensure(parsed["rocq_replay"]["kernel_profile_ok"] is True, "skipped mode lost the static profile check")
+        for key in ("source_path", "source_sha256", "dependencies", "theorems"):
+            ensure(parsed["rocq_replay"][key] == rocq_rep[key], f"trial inputs differ for {key}")
         for audit in (parsed["rocq_replay"], parsed["package_trial"]["rocq_package_audit"],
                       parsed["paired_packages"]["baseline"], parsed["paired_packages"]["candidate"]):
             ensure(

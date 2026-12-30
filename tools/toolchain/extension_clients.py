@@ -616,7 +616,6 @@ def qualify_q25bg_handler_embedding(*, replay_rocq: bool = True) -> dict[str, ob
         hv = verdict.handler_verdict
         if hv is None or not hv.emitted_gallina:
             raise ValueError(f"Q25bg positive case {spec.name} lacks checked handler evidence")
-        solver_ledger.check_kernel_profile(hv.emitted_gallina)
         if solver_ledger.ledger(hv.emitted_gallina):
             raise ValueError(f"Q25bg emitted Gallina for {spec.name} declared axioms")
         theorem_names = ("spec_computed_matches", "spec_bound_sound")
@@ -1624,7 +1623,6 @@ def qualify_q25bi_mut_client(
         v = checker.verify(sc)
         if not v.accepted or not v.emitted_gallina:
             raise ValueError(f"Q25bi positive scenario {sc.name} failed: {v.diagnostics}")
-        solver_ledger.check_kernel_profile(v.emitted_gallina)
         if solver_ledger.ledger(v.emitted_gallina):
             raise ValueError(f"Q25bi scenario {sc.name} emitted axioms")
         verdicts.append(v)
@@ -2186,7 +2184,6 @@ def qualify_q25bl_cell_protocols(
         )
         pos_parsed = parser.parse_source(compiled, _Q25BL_POSITIVE_SOURCE, surface=True)
         pos_checked = elaborate.elaborate(_Q25BL_POSITIVE_SOURCE, pos_parsed)
-        solver_ledger.check_kernel_profile(pos_checked.gallina)
         if pos_ledger := solver_ledger.ledger(pos_checked.gallina):
             raise ValueError(f"Q25bl positive module relies on solver axioms: {pos_ledger}")
 
@@ -2249,7 +2246,6 @@ def qualify_extension_clients(
     ext_text = EXTENSION_CLIENTS_V.read_text(encoding="utf-8")
     if "graded_cbv_span_carrier" in ext_text:
         raise ValueError("extension_clients.v must not import graded_cbv_span_carrier")
-    solver_ledger.check_kernel_profile(ext_text)
     if ledger := solver_ledger.ledger(ext_text):
         raise ValueError(f"extension_clients.v must declare zero axioms, found {ledger}")
 

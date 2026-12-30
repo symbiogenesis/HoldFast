@@ -156,8 +156,6 @@ def run_proof_transfer_trial(root: Path, *, replay_rocq: bool = True) -> dict[st
     if "graded_cbv_span_carrier" in trial_text or "graded_cbv_span_carrier" in quot_text:
         raise ValueError("proof_transfer_trial.v must not import graded_cbv_span_carrier")
 
-    solver_ledger.check_kernel_profile(trial_text)
-    solver_ledger.check_kernel_profile(quot_text)
     if solver_ledger.ledger(trial_text):
         raise ValueError("proof_transfer_trial.v must declare zero solver axioms")
     if solver_ledger.ledger(quot_text):

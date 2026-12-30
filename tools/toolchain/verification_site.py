@@ -147,7 +147,6 @@ def inspect_site(root: Path, compiled: parser.Build, source: bytes, *,
     spans = (site.mask_expression, site.guard)
     if offset is not None and not any(start <= offset < end for start, end in spans):
         raise UnsupportedSiteError("outside SlotIndex mask and guard")
-    solver_ledger.check_kernel_profile(checked.gallina)
     if solver_ledger.ledger(checked.gallina):
         raise ValueError("cannot inspect a module relying on solver axioms")
     obligation = smt_trial.slot_index_obligation(site.mask, site.capacity)
