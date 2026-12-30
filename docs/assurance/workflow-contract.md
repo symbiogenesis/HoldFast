@@ -317,9 +317,10 @@ can be automated. First budget its dependencies, port, license review and
 maintenance in a new checklist item. The tool must work with the locked
 prover and its assumption policy. Generated proofs must establish the same
 relations and client laws without strengthening preconditions or weakening
-results. Keep the native transport and checked lemmas if the budget runs
-out, compatibility or assumptions remain unresolved, or the tool misses
-the agreed maintenance targets.
+results. Set maintenance targets before the trial. Stop the trial and
+keep the native transport and checked lemmas if the budget runs out,
+compatibility or assumptions remain unresolved, or the tool misses those
+targets.
 
 #### Bounded FIFO ring trial and disposition
 
@@ -451,12 +452,12 @@ features separately cannot establish that they work together.
 | Interaction in P | What must hold | What must fail |
 | --- | --- | --- |
 | Stable indices and erasure | Keep runtime `n`, fixed `C` and the result tag. Erase the `n <= C` witness. | The phase check rejects branching on erased `n`. Changing the bound invalidates the old witness. |
-| Mutation and dependency | Fill and copy preserve shape and invalidate facts about the old contents. | A snapshot from before the fill cannot establish the final representation or payload. |
+| Mutation and dependency | Fill and copy preserve shape and invalidate facts about the old contents. | The representation or postcondition check rejects a payload justified by a snapshot taken before the fill. |
 | Scoped loans and results | Both branches end the loan and return the full owner. | The escape and restoration checks reject an error that returns the loan or omits the owner. |
-| Callable reuse, effects and count | Invoke the zero callback at every index with permitted captures and no external effect. | Reject a second use of a consuming callable, a hidden write or allocation, and a capture that aliases the exclusive output. |
-| Typestate and branch joins | Fill initializes every byte before either exit. Each result carries its own bound or status facts. | Reject a skipped byte claimed as initialized, a read of an uninitialized byte or a success claim on the error path. |
+| Callable reuse, effects and count | Invoke the zero callback at every index with permitted captures and no external effect. | Usage checks reject a second call to a consuming function. Effect checks reject a hidden destination write or allocation. Disjointness checks reject a capture that aliases the exclusive output. |
+| Typestate and branch joins | Fill initializes every byte before either exit. Each result carries its own bound or status facts. | Initialization checks reject reads or claims of initialization for skipped bytes. The branch postcondition rejects a success claim on the error path. |
 | Name and instance resolution | Local renames, qualified buffer operations and unrelated imports preserve the resolved constants. | A change of representation or effect instance must preserve meaning or report ambiguity. |
-| Dependent computation and automation | Compute bounded cases, replay equation lemmas and audit the exact transitive assumptions. | Reject global uniqueness of identity proofs (UIP), unfinished obligations and concrete terms that fail to compute. |
+| Dependent computation and automation | Compute bounded cases, replay equation lemmas and audit the exact transitive assumptions. | The assumption audit rejects global uniqueness of identity proofs (UIP). Completeness checks reject open obligations. Evaluation must expose any concrete term that fails to compute. |
 
 Use the locked prover's rules for definitions and conversion. Equality
 proved for the selected decidable index is allowed. Global axioms are
