@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Compare static and Gallina integer and char primitives against Python integers and Fraction.
-The [primitive contract](../../docs/language/first-release.md#primitive-semantics) defines the domains.
-Record total results off-domain. Replay one eq_refl per sample with the locked prover.
-Each fault control compiles a placeholder with its prelude and must fail a sample check.
+"""Check [primitives](../../docs/language/first-release.md#primitive-semantics) against Python integers and Fraction.
+
+Include results outside the declared domain. Rocq checks each sample with
+eq_refl. A faulty definition must compile and then fail a sample check.
 """
 
 import itertools

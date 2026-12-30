@@ -4,13 +4,10 @@ From Stdlib Require Import Strings.Ascii Strings.String Lists.List Bool.Bool NAr
 Require Import FirstSlice packet_authored_core packet_package_syntax packet_source_correspondence packet_auxiliary.
 Import ListNotations HoldFast_HoldFast_FirstSlice PacketAuthoredCore.GuardSyntax.
 
-(* Reconstruct the exported obligations of the [packet theorems](../../examples/first_slice.hf).
-   Pair a bounded grammar with its interpretation. Generate both the tokens to
-   match and the proposition to check from the same typed expressions. The
-   kernel must accept each elaborated witness at the reconstructed type.
-   Check the named existential witness and both capacity assertions as well.
-   Compare each scenario's normalized post-state and view assertions to the
-   validator's actual destination and returned value. *)
+(* Derive the source tokens and proposition of each [packet theorem](../../examples/first_slice.hf)
+   from the same typed expression. Check each witness at that type, including
+   the existential witness and both capacity assertions. Compare each scenario's
+   post-state and view with the validator's destination and result. *)
 Module PacketLaws.
 
 Local Open Scope string_scope.
