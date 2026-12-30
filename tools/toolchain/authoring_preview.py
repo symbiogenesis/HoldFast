@@ -45,12 +45,15 @@ def preview(source: bytes, line: int, column: int) -> dict[str, object]:
     """
     if any(type(value) is not int or value < 1 for value in (line, column)):
         raise ValueError("preview requires positive integer compiler coordinates")
-    original = holdfast.parse_module(source)
-    holdfast._translate(source, original)
-    snapshot = inspection.inspect(source)
+    try:
+        snapshot, original = inspection.inspect_with_module(source)
+        if original is None:
+            raise ValueError("complete compiler inspection is required for a lint preview")
+    except ValueError:
+        # The inspection worker returns only a reason code. Recover a precise compiler diagnostic on refusal.
+        holdfast.translate(source)
+        raise
     publication = snapshot.export()
-    if publication["status"] != "checked":
-        raise ValueError("complete compiler inspection is required for a lint preview")
     offset = snapshot.document.index.byte_offset(line, column)
     nodes = cast("list[dict[str, object]]", publication["syntax"])
     by_id = {node["id"]: node for node in nodes}
@@ -80,8 +83,7 @@ def preview(source: bytes, line: int, column: int) -> dict[str, object]:
     begin, end = cast("list[int]", operand["span"])
     replacement = (b"(" if literal["value"] is True else b"!(") + source[begin:end] + b")"
     candidate = source[:first] + replacement + source[last:]
-    parsed = holdfast.parse_module(candidate)
-    holdfast._translate(candidate, parsed)
+    parsed = holdfast.check_source(candidate).module
     if _normalized_syntax(original) != _normalized_syntax(parsed):
         raise ValueError("Boolean comparison preview changed checked syntax meaning")
     current = inspection.producer_identity()

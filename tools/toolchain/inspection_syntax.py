@@ -23,11 +23,11 @@ _KINDS = {"file": "module", "let": "binding", "constant_local": "local-constant"
           "expression_body": "expression-body"}
 
 
-def nodes(source: bytes, response: object, identity: str) -> list[dict[str, object]]:
+def decode_nodes(source: bytes, response: object, identity: str) -> tuple[ast.Module, list[dict[str, object]]]:
     """Validate source correspondence and project only declared pure syntax fields.
     [Presentation schema](../../docs/tooling/tooling-protocols.md#pure-development-snapshot-increment)
     """
-    ast.decode(source, response)
+    decoded = ast.decode(source, response)
     module = cast("dict[str, object]", cast("dict[str, object]", response)["ast"])
     declarations = cast("list[dict[str, object]]", module["declarations"])
     if cast("list[int]", module["span"])[1] != cast("list[int]", declarations[-1]["span"])[1]:
@@ -65,7 +65,7 @@ def nodes(source: bytes, response: object, identity: str) -> list[dict[str, obje
         return handle
 
     visit(module, None, "root", None)
-    return result
+    return decoded, result
 
 
 def validate_inventory(syntax: list[dict[str, object]], symbols: list[object],

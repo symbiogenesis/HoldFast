@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import cast
 from unittest.mock import patch
 
+import toolchain as holdfast
 from tests.harness import Case, ensure, raises
 from toolchain import HoldFastError, ast, authoring_preview, inspection, parse_module
 from toolchain.cli import holdfast as cli
@@ -58,7 +59,9 @@ def _identities_and_edits() -> None:
         prefix = "// \U0001f600 preserved\r\nmodule Preview;\r\n/// Preserve documentation.\r\n"
         template = prefix + "public bool Check(bool flag, bool other)=>EXPRESSION; // suffix\r\n"
         source = template.replace("EXPRESSION", expression).encode()
-        publication = authoring_preview.preview(source, *_site(source))
+        with patch.object(holdfast, "parse_module", wraps=parse_module) as parse:
+            publication = authoring_preview.preview(source, *_site(source))
+        parse.assert_called_once_with(template.replace("EXPRESSION", expected).encode())
         candidate = authoring_preview.validate(publication, source)
         ensure(candidate == template.replace("EXPRESSION", expected).encode(),
                "preview differs from independently expected exact bytes")
@@ -71,11 +74,14 @@ def _identities_and_edits() -> None:
 
 
 def _refusals() -> None:
+    invalid = b"module M;public Nat Check()=>true == false;"
+    with raises(HoldFastError) as refused:
+        authoring_preview.preview(invalid, *_site(invalid))
+    ensure(refused.exception.kind == "type", "inspection refusal lost the original type error")
     for source, line, column in (
         (b"module M;public bool Check(bool flag)=>flag == flag;", 1, 45),
         (b"module M;public bool Check(bool flag)=>flag // preserve\n== true;", 2, 1),
         (b"module M;public bool Check(bool flag)=>flag == (// preserve\ntrue);", 1, 43),
-        (b"module M;public Nat Check()=>true == false;", 1, 33),
         (b"module M;public bool Check(bool flag)=>flag == true;", True, 43),
         (b"module M;public bool Check(bool flag)=>flag == true;", 0, 1),
         (b"module M;public bool Check(bool flag)=>flag == true;", 1, 44),
