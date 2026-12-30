@@ -1,10 +1,10 @@
 # Suggest an imported lemma
 
-[This Python example](suggest.py) looks for a public lemma or theorem whose
-conclusion matches a missing [calculation step](../../docs/language/reference.md#calculational-proofs).
-It uses only the standard library and the JSON on standard input. It never opens
-package files or imports the compiler. Use the [project Python](../../tools/pyproject.toml)
-from the repository root, or copy the script into an empty directory.
+[`suggest.py`](suggest.py) looks for a public lemma or theorem that could
+justify a missing [calculation step](../../docs/language/reference.md#calculational-proofs).
+It reads JSON from standard input and uses only the Python standard library.
+Run it from the repository root with the [pinned Python](../../tools/pyproject.toml).
+Use `python3` on Linux or in WSL.
 
 ```console
 python -I examples/proof-suggestions/suggest.py
@@ -27,13 +27,15 @@ arrays of `requires` and `ensures` expressions without clause keywords. The
 host checks the lock and supplies only the public interface. Omit the source
 of the previous justification and all provider bodies.
 
-For the [slice example](../math-packages/slices/v1/Slices.hf), the probe
-displays `Eq(bool, <(+(start, offset), limit), true)`. Matching the conclusion
-`a + b < c` binds `a` to `start`, `b` to `offset` and `c` to `limit`. A lemma
-with parameters in the order `a, c, b` therefore takes the arguments
-`start, limit, offset`.
+In [`SliceIndex`](../math-packages/slices/v1/Slices.hf), the missing step
+is `start + offset < limit`. The probe displays it as
+`Eq(bool, <(+(start, offset), limit), true)`. The conclusion of
+[`OffsetBound`](../math-packages/common/v1/Common.hf) matches. The script
+uses the lemma's parameter order to suggest
+`Common.OffsetBound(start, limit, offset)`.
 
-The first match wins. Each parameter must be a plain `Nat` and must occur
+The script returns the first matching application of at most 4,096 UTF-8
+bytes. Each parameter must be a plain `Nat` and must occur
 in the conclusion. Repeated occurrences must bind the same local `Nat` name
 from the displayed context. The matcher handles `<`, `<=`, `>` and `>=`
 between identifiers or decimal literals, with at most one `+`, `-` or `*`
@@ -48,9 +50,7 @@ bytes. Both hashes are lowercase SHA-256 hex. If no law matches, both
 candidate fields are null. An unsupported schema or oversized request
 exits with a nonzero status and no reply.
 
-A match makes no claim about the premises. Follow the
+The script matches conclusions only. Follow the
 [suggestion protocol](../../docs/tooling/tooling-protocols.md#independent-proof-suggestions)
-to check freshness and try the application against the same hole in memory.
-The hashes identify the exchange. Only an explicit edit, a fresh lock and
-independent [proof replay](../../docs/assurance/workflow-contract.md#proof-search-and-replay-under-change)
-can close the obligation.
+to check that the reply still applies, test the premises in memory and
+replay the proof after accepting the edit.

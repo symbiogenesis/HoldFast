@@ -1,15 +1,13 @@
 # Find the first matching byte
 
-The sorted keys are `3, 8, 8`. Index 0 holds the first key. How can a caller
-tell a match from a gap when both have the same insertion point?
+In the sorted list `[3, 8, 8]`, the first place you could insert either
+6 or 8 is index 1. Only 8 is already there. How can you tell the difference?
 
 In the offline reference, search for
 `module:Sequences.Search sig:"(in Span<byte>, byte) -> usize" effect:reads`.
 You get three operations. Add `requires:forall` to find the two that need
-the keys in sorted order. Compare
-`Sequences.Search.BinarySearch` with `Sequences.Search.LowerBound`.
-The search returns the length on a miss. The lower bound returns the
-insertion point.
+sorted keys. `BinarySearch` returns the first match or the list length
+on a miss. `LowerBound` always returns the insertion point.
 
 | Query | BinarySearch | LowerBound | What the caller knows |
 | --- | --- | --- | --- |
@@ -22,13 +20,16 @@ result must be strictly smaller.
 
 ## Install the starter
 
-Use the proof-replayed bundle on a host provisioned like its producer.
-You need the Python and uv versions pinned in `artifacts/tools/pyproject.toml`,
-the cached wheels, a C11 compiler, the two locked opam switches and the
-pinned Menhir generator or cached source archive. The starter runs offline.
-On Linux replace `python` with `python3`. On Windows, install Python on
-the host and provision the native tools in the default WSL guest for root.
-The lock binds the guest tools, including their paths and binary digests.
+Use a bundle whose producer has replayed the proofs. The starter runs
+offline and needs the same tools the producer used.
+
+- Install the Python and uv versions in `artifacts/tools/pyproject.toml`
+  and have the cached wheels ready.
+- Provide a C11 compiler, both locked opam switches and the pinned Menhir
+  generator or its cached source archive.
+- On Linux use `python3` in place of `python`. On Windows, install Python
+  on the host and set up the native tools for root in the default WSL
+  guest. The tools' paths and binary digests must match the lock.
 
 Start in the directory containing `manifest.json`. Compare the SHA-256 of
 `artifacts/tools/starter.py` with the trusted producer's `installer_sha256`
@@ -55,31 +56,33 @@ python -I tools/starter.py build-package lesson/math-packages lesson/settings.lo
 python -I tools/starter.py test-package lesson/lookup.cases.toml
 ```
 
-The [native test](lookup.c) runs the search twice at different optimization
-levels. Expect `First 8 at index 1. Missing 6 inserts at index 1. Bytes unchanged.`
-The `lookup-proof` case checks the source contracts with Rocq. Look for
-`source-verified` and an empty `kernel_assumptions` list. Save this first
-test report for comparison after recovery.
+Save this first test report for comparison after recovery. Check both cases.
+
+- `duplicate-and-miss` runs the [native test](lookup.c) at two optimization
+  levels. Expect `First 8 at index 1. Missing 6 inserts at index 1. Bytes unchanged.`
+- `lookup-proof` checks the source contracts with Rocq. Look for
+  `source-verified` and an empty `kernel_assumptions` list.
 
 ## Break and repair the caller
 
-In `lesson/math-packages/settings/v1/Lookup.hf`, go to `Locate`.
-Before saving, try the change in a Linux or WSL editor with this command
-as its stdio language server, started in the installation directory.
+To see the error before you save, configure your Linux or WSL editor to
+start this language server in the installation directory over standard
+input and output.
 
 ```console
 python3 -I tools/starter.py lsp lesson/math-packages lesson/settings.lock.json
 ```
 
-Remove only this line. The editor should point to the call in `Locate`
-and show the sortedness requirement from `Sequences.Search`. Save the edit.
+In `lesson/math-packages/settings/v1/Lookup.hf`, find `Locate` and remove
+only this line from that function.
 
 ```hf
     requires (forall (usize i, usize j) when i <= j < keys.Length => keys[i] <= keys[j])
 ```
 
-The original lock still describes the working program. Keep it and make
-a second lock for the edited program.
+The editor should point to the call in `Locate` and show that
+`Sequences.Search` requires sorted keys. Save the edit. Keep the original
+lock so you can restore the working program. Make a second lock for the edit.
 
 ```console
 python -I tools/starter.py lock-package lesson/math-packages settings v1 --output lesson/edited.lock.json
@@ -95,9 +98,9 @@ inspect the call and the requirement in your editor.
   requirement on `LowerBound`. For any two in-range indices `i <= j`, the
   earlier key must be at most the later one. Equal keys are allowed.
 
-Restore the missing line in `Locate` just below `requires keys.CanRead`.
-Save the original bytes, including line endings. The case manifest uses
-`settings.lock.json`. Run just the repaired proof with that working lock.
+Put the missing line back in `Locate` just below `requires keys.CanRead`.
+Save the file with its original line endings. Run just the repaired proof.
+The test uses the original `settings.lock.json`.
 
 ```console
 python -I tools/starter.py test-package lesson/lookup.cases.toml --case lookup-proof
@@ -105,8 +108,8 @@ python -I tools/starter.py test-package lesson/lookup.cases.toml --case lookup-p
 
 ## Change a guarantee without changing the code
 
-In the copied [search module](math-packages/sequences/v1/Search.hf), remove
-the following guarantee from `LowerBound`.
+In `lesson/math-packages/sequences/v1/Search.hf`, remove this guarantee
+from [`LowerBound`](math-packages/sequences/v1/Search.hf).
 
 ```hf
     ensures (forall (usize i) when 0usize <= i < result => keys[i] < key)
@@ -122,11 +125,11 @@ still finds the first 8. Restore the provider line before the next change.
 ## Try a dependency change
 
 In the copied search module, replace `LowerBound` with `NewCut` throughout.
-Rerun the `lookup-proof` case. A `stale package lock` message means
-the provider bytes changed. Checking stopped before the caller proof.
-Repeat the two commands for `edited.lock.json`. The new lock accepts the
-provider bytes. Now a name error points to the caller's first remaining
-reference to `Search.LowerBound`.
+Rerun the `lookup-proof` case. The `stale package lock` message means the
+search module changed. Checking stopped before the caller proof.
+Repeat the two commands for `edited.lock.json`. The new lock matches the
+edited module. Now the checker points to the caller's first remaining
+reference to the old name, `Search.LowerBound`.
 
 ## Recover offline
 

@@ -14,7 +14,7 @@ const TYPED_LOCAL_DIAGNOSTIC =
 
 export const EXAMPLES = {
   squares: {
-    summary: "Start with Square(7) in the Console. Change 7 to try another natural number.",
+    summary: "Run Square(7), then change 7 to another number and run it again.",
     expression: "Square(7)",
     valueType: "Nat",
     ranges: { Square: { value: [0, 20] } },
@@ -26,10 +26,10 @@ export const EXAMPLES = {
     ],
     source: `module Playground;
 
-/// Squares a natural number in a static evaluation or an ordinary call.
+/// Return the number multiplied by itself.
 public const Nat Square(Nat value) => value * value;
 
-/// The value used by the Square(StartingPoint) console example.
+/// Try Square(StartingPoint) in the Console.
 public const Nat StartingPoint = 7;
 
 /// Adds the squares of both inputs.
@@ -39,12 +39,12 @@ public Nat SumOfSquares(Nat left, Nat right)
     return total;
 }
 
-/// Evaluates to 25. Try Main() in the console.
+/// Run Main() to check that 3 squared plus 4 squared is 25.
 public Nat Main() => SumOfSquares(3, 4);
 `,
   },
   branches: {
-    summary: "Conditional control flow with if/else branches and Boolean return values.",
+    summary: "Which values pass the test? Compare WithinLimit(10) and WithinLimit(11).",
     expression: "WithinLimit(8)",
     valueType: "bool",
     suggestions: [
@@ -81,7 +81,7 @@ public bool SameSquare(Nat left, Nat right)
 `,
   },
   logic: {
-    summary: "Boolean combinators, range comparisons, and named call-site arguments.",
+    summary: "Run CanProceed with 8, then change paused to true and try again.",
     expression: "CanProceed(value: 8, paused: false)",
     valueType: "bool",
     ranges: { CanProceed: { value: [0, 20] } },
@@ -110,7 +110,7 @@ public bool Main() => CanProceed(value: 8, paused: false);
 `,
   },
   subtraction: {
-    summary: "Guarded natural subtraction and total saturating subtraction with Nat.SaturatingSub.",
+    summary: "What if you use more than you have? Compare Remaining(5, 8) and Remaining(12, 5).",
     expression: "Remaining(total: 5, used: 8)",
     valueType: "Nat",
     suggestions: [
@@ -124,7 +124,7 @@ public bool Main() => CanProceed(value: 8, paused: false);
 /// Subtracts used from total, returning zero if used exceeds total.
 public Nat Remaining(Nat total, Nat used) => Nat.SaturatingSub(total, used);
 
-/// Scales the value, then subtracts four if the result is large enough. Otherwise returns zero.
+/// Check that subtracting four would leave at least zero.
 public Nat Adjusted(Nat value)
 {
     let scaled = value * 3 + 2;
@@ -138,7 +138,7 @@ public Nat Adjusted(Nat value)
     }
 }
 
-/// Tests whether the total strictly exceeds the used amount.
+/// Is there any room left?
 public bool HasRoom(Nat total, Nat used) => total > used;
 
 /// Try Remaining(12, 5), Adjusted(4), and HasRoom(5, 8) in the console.
@@ -208,7 +208,7 @@ public Nat Main() => Groups(count: 17, size: 5);
 `,
   },
   constants: {
-    summary: "Compute the multiplier from a const parameter, then apply it to a runtime sample.",
+    summary: "Process multiplies its input by Gain squared. Change Gain from 4 to 3 and run Process(5) again.",
     expression: "Process(5)",
     valueType: "Nat",
     suggestions: [
@@ -218,13 +218,13 @@ public Nat Main() => Groups(count: 17, size: 5);
     ],
     source: `module Configuration;
 
-/// Squares a natural number in a static evaluation or an ordinary call.
+/// The compiler can evaluate Square on a constant input.
 public const Nat Square(Nat value) => value * value;
 
 /// The gain used by Process.
 public const Nat Gain = 4;
 
-/// Multiplies a runtime sample by the square of the required-static gain.
+/// The compiler must know gain in advance. The sample can arrive later.
 public Nat Scale(const Nat gain, Nat sample)
 {
     const Nat multiplier = Square(gain);
@@ -236,7 +236,7 @@ public Nat Process(Nat sample) => Scale(gain: Gain, sample: sample);
 `,
   },
   bindings: {
-    summary: "Explicitly typed immutable let bindings and readable underscore number literals.",
+    summary: "Count uses let to name a fixed value. Try removing the underscore from 1_000.",
     expression: "Count(true)",
     valueType: "Nat",
     suggestions: [
@@ -263,7 +263,7 @@ public Nat Count(bool selected)
 `,
   },
   named: {
-    summary: "Self-documenting named call-site arguments with module-level constants.",
+    summary: "Run Total(), then try Combine(left: Base, right: 24). Both add 24 to Base.",
     expression: "Total()",
     valueType: "Nat",
     suggestions: [
@@ -273,7 +273,7 @@ public Nat Count(bool selected)
     ],
     source: `module NamedArguments;
 
-/// Decimal natural literals accept separators for readability.
+/// The underscore makes 1000 easier to read.
 public const Nat Base = 1_000;
 
 /// Parameter names document each value at a call site.
@@ -355,7 +355,7 @@ public definition bool Fits(Nat payload, Nat header) => match (Size((payload, he
 `,
   },
   generic: {
-    summary: "Polymorphic type inference, first-class lambdas, and inline proof assertions.",
+    summary: "Try Identity(19) and Identity(true). HoldFast works out the type from each input.",
     label: "Generics & higher-order functions",
     expression: "HigherOrder()",
     valueType: "Nat",
@@ -373,15 +373,15 @@ public definition TValue Identity<TValue>(TValue value) => value;
 public definition TResult Apply<TInput, TResult>(Fn(TInput value) -> TResult function, TInput value) =>
     function(value: value);
 
-/// Each call infers a different type for the same generic function.
+/// Use Identity for a number and a Boolean in the same pair.
 public definition (Nat, bool) DifferentTypes() =>
     (Identity(7), Identity(true));
 
-/// Evaluate HigherOrder(): the expected result is 42.
+/// Pass a function that adds one to its input.
 public definition Nat HigherOrder() =>
     Apply(function: value => value + 1, value: 41);
 
-/// Proof blocks verify their declared equality proposition.
+/// Check the result with the local compiler.
 public lemma Result()
     ensures HigherOrder() == 42
     proof
@@ -391,7 +391,7 @@ public lemma Result()
 `,
   },
   vectors: {
-    summary: "Length-indexed Vec<T, n> and bounded Fin<n> indices eliminate out-of-bounds reads.",
+    summary: "Read from [10, 20, 30]. The index type Fin<3> allows only positions 0, 1 and 2.",
     label: "Indexed vectors & safe lookup",
     expression: "Second()",
     valueType: "Nat",
@@ -410,7 +410,7 @@ public definition Vec<Nat, 3> Samples() =>
 /// Fin<3> describes exactly the three valid indices.
 public definition Nat Read(Fin<3> index) => At(Samples(), index);
 
-/// The successor of zero selects the second value: 20.
+/// Index one selects the second value, 20.
 public definition Nat Second() => Read(FSucc(FZero<1>()));
 
 public lemma SelectedValue()
@@ -436,11 +436,10 @@ public lemma SelectedValue()
     ],
     source: `module LengthPreservation;
 
-/// The same inferred length appears in both the input and result.
-/// TElement names a type; length is a natural-number value index.
+/// Copy keeps the input's element type and length.
 public definition Vec<TElement, length> Copy<TElement, ghost Nat length>(Vec<TElement, length> values) => values;
 
-/// Later parameter types can depend on an earlier value parameter.
+/// The first argument sets the length required for the second.
 public definition Fn(Nat length, Vec<Nat, length> values) -> Vec<Nat, length> Preserve() =>
     (Nat length, Vec<Nat, length> values) => values;
 
@@ -451,7 +450,7 @@ public definition Vec<Nat, 1> Original() => VCons(42, VNil<Nat>());
 public definition Vec<Nat, 1> Preserved() =>
     Preserve()(length: 1, values: Copy(Original()));
 
-/// Read the only element using the valid index for a vector of length one.
+/// Index zero is the only valid position.
 public definition Nat PreservedValue() => At(Preserved(), FZero<0>());
 
 /// Prove that the preserved vector still contains 42.
@@ -467,7 +466,7 @@ public lemma SameValue()
 `,
   },
   formatting: {
-    summary: "Dedented multiline raw strings and capacity-checked TextBuilder<N> formatting.",
+    summary: "How many bytes does the message need? Compare FormatPacket(42, true).Fits and OverflowPacket(42).Fits.",
     label: "Raw strings & checked formatting",
     expression: "FormatPacket(42, true).Written",
     valueType: "Nat",
@@ -480,16 +479,16 @@ public lemma SameValue()
     ],
     source: `module CheckedFormatting;
 
-/// Multi-quote raw string literals need no backslash escapes and dedent by closing quotes.
+/// The closing quotes set how much indentation to remove.
 public definition Vec<Nat, 10> HeaderTag() =>
     """
     [demo-hdr]
     """;
 
-/// Measure the dedented header in bytes.
+/// Count the bytes in [demo-hdr].
 public const Nat HeaderBytes = HeaderTag().ByteLength;
 
-/// The mathematical builder records the bytes appended within its capacity.
+/// Write the header and fields into a buffer of 36 bytes.
 public TextBuilder<36> FormatPacket(Nat id, bool ok)
 {
     let TextBuilder<36> builder = TextBuilder.Empty();
@@ -538,7 +537,7 @@ public lemma SmallBufferFailsClosed()
 `,
   },
   ergonomics: {
-    summary: "Records, computed properties, immutable with { ... } updates, and flow-refined guards.",
+    summary: "Advance a counter and read its Remaining property. What happens if the counter is already at its limit?",
     label: "Records, properties, updates & guards",
     expression: "StepIfPositive(2, Counter(Value: 10, Limit: 5))",
     valueType: "Nat",
@@ -550,29 +549,29 @@ public lemma SmallBufferFailsClosed()
     ],
     source: `module Ergonomics;
 
-/// Records declare primary-constructor fields and total, read-only expression properties.
+/// Compute AtLimit and Remaining from the two stored fields.
 public record Counter(Nat Value, Nat Limit)
 {
     public bool AtLimit => this.Value >= this.Limit;
     public Nat Remaining => Nat.SaturatingSub(this.Limit, this.Value);
 }
 
-/// Top-level expression properties are pure, parameterless computed reads.
+/// Read this property without parentheses.
 public Nat DefaultStep => 1;
 
-/// Expression-form if/else and record update (with { ... }) compose in => bodies.
+/// Below the limit, return a new counter with the same limit.
 public definition Counter Advance(Counter counter, Nat step) =>
     if (counter.AtLimit) counter
     else counter with { Value = counter.Value + step };
 
-/// Constructor patterns accept optional declaration-order field labels.
+/// Match the fields in order and give them local names.
 public definition Nat Unpack(Counter counter) =>
     match (counter) {
         Counter(Value: current, Limit: maximum) =>
             if (current <= maximum) maximum - current else 0,
     };
 
-/// Scoped early-exit extraction (let ... else) and flow-refined if (x is Pattern).
+/// Return early for zero. Otherwise, inspect the previous number.
 public Nat StepIfPositive(Nat value, Counter counter)
 {
     let Succ(previous) = value else
@@ -672,7 +671,7 @@ proof {}
 `,
   },
   quantifiers: {
-    summary: "Items 0 through 3 cost at most 5 each. Try two items, then see how a guarded forall gives a bound for any price list.",
+    summary: "Items 0 through 3 cost at most 5 each. Compare the total for items 3 and 3 with the total for 3 and 4.",
     label: "Price limits & guarded forall",
     expression: "PairCost(1, 3)",
     valueType: "Nat",
@@ -8099,7 +8098,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     }, delayMs);
   }
 
-  function clearEvaluation(message = "Select Run or choose a suggestion to evaluate an expression.") {
+  function clearEvaluation(message = "Select Run to try your expression. Suggestions run as soon as you select them.") {
     tickets.invalidate("evaluate");
     $("evaluate-button").disabled = false;
     const emptyBox = element("div", "empty-console");
