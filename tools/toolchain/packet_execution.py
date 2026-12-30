@@ -32,7 +32,7 @@ _LAWS = (
     "PacketHandoff.release", "PacketHandoff.dispatch", "PacketHandoff.returned_view", "PacketHandoff.through_close",
     "PacketRestart.reuse", "PacketRestart.after_drain",
     "PacketResidue.instruction", "PacketResidue.replay", "PacketResidue.continuation",
-    "PacketResidue.progress", "PacketResidue.arbitrary_state",
+    "PacketResidue.progress", "PacketResidue.abort_control", "PacketResidue.arbitrary_state",
     "PacketView.no_store", "PacketView.grants", "PacketView.consume",
     "PacketConsumer.derived", "PacketConsumer.instruction", "PacketConsumer.confinement", "PacketConsumer.handoff",
     "PacketPrivacy.instruction", "PacketPrivacy.replay", "PacketPrivacy.indistinguishable", "PacketPrivacy.handoff",

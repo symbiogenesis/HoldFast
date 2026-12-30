@@ -1079,6 +1079,11 @@ above the save window. Moving a descriptor eight bytes into that
 window [breaks its decoding](tests/test_holdfast_packet_registers.py#_blocks)
 when the switcher clears the saved registers.
 
+The [abort control](rocq/packet_residue.v#abort_control) keeps every normal
+execution and adds an immediate exit before the first instruction. Rocq
+proves that the same successful replay survives but progress fails. The
+[linked regression](tests/test_holdfast_packet_execution.py#_kernel) applies
+both checks to one image with identical inputs.
 For these ten images, [every prefix](rocq/packet_residue.v#progress) of a
 modeled run can finish along the same trace. There is no unbounded run.
 With zero and the data root fixed, [arbitrary prior contents](rocq/packet_residue.v#arbitrary_state)
