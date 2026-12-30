@@ -1494,7 +1494,12 @@ def _run_packet_costs(root: Path, args: argparse.Namespace) -> dict[str, object]
     if previous:
         ensure_unchanged(previous)
     if args.save_baseline is not None:
-        publish_checked(args.save_baseline, lambda path: write_report(path, report),
+        def write_baseline(pending: Path) -> None:
+            write_report(pending, report)
+            if pending.stat().st_size > packet_costs.MAX_BASELINE_BYTES:
+                raise ValueError("packet cost baseline exceeds size limit")
+
+        publish_checked(args.save_baseline, write_baseline,
                         inputs=(source.path, root / "tools/toolchain/packet_example.c"),
                         verify=lambda: ensure_unchanged(source))
     return report

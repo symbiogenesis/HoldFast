@@ -1095,8 +1095,9 @@ change. The validator and helper signatures and contract text, driver,
 inputs, expected outputs and compiler environment must agree. Older
 reports without the interface digest require identical contract blocks
 and spans. A changed workload, missing observation, unknown count or
-damaged report stops comparison with exit 1. The reader accepts up to
-1 MiB of UTF-8 JSON and 32 nesting levels. Digests detect stale records.
+damaged report stops comparison with exit 1. Baselines accept up to
+1 MiB of UTF-8 JSON and 32 nesting levels. An oversized report leaves
+the previous file intact. Digests detect stale records.
 The comparison assumes the earlier producer and the saved file are trusted.
 These ceilings apply only to the four instrumented walkthroughs.
 

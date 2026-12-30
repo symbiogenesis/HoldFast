@@ -66,6 +66,12 @@ def _ratchet(program: Program, trials: list[Trial], directory: Path) -> None:
         cli("--ratchet", str(baseline), "--operation", "disjoint", status=1)
         ensure(saved == json.loads(baseline.read_bytes()), "a partial report replaced a complete baseline")
         cli("--save-baseline", str(source), status=1)
+        limit = baseline.stat().st_size - 1
+        previous_bytes = json.dumps(saved).encode()
+        baseline.write_bytes(previous_bytes)
+        with patch.object(packet_costs, "MAX_BASELINE_BYTES", limit):
+            cli("--save-baseline", str(baseline), status=1)
+        ensure(baseline.read_bytes() == previous_bytes, "an oversized report replaced the saved baseline")
 
         # Keep the path totals equal. Previously the first guard ran twice and the second never ran.
         changed = deepcopy(saved)
