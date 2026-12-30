@@ -18,7 +18,7 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Final
 
-from toolchain import rocq_cache, solver_ledger
+from toolchain import rocq_cache, solver_ledger, utf8_scan
 from toolchain.hashing import inner_worker_budget, sha256_bytes
 
 TOOLS_DIR: Final = Path(__file__).resolve().parents[1]
@@ -38,6 +38,10 @@ RUNTIME_PRIMITIVE_THEOREMS: Final[tuple[str, ...]] = (
     "try_from_range_sound",
     "char_scalar_boundaries",
     "utf8_boundary_controls",
+    "utf8_chunk_correct",
+    "utf8_join_correct",
+    "utf8_join_laws",
+    "utf8_ordered_validation",
     "tb_write_exact_fit",
     "tb_write_exhaustion_preserves_state",
     "tb_write_rejects_malformed_chunk",
@@ -715,6 +719,11 @@ def _run_c11_oracle_and_wordcount(*, mutate_fault: str | None = None) -> dict[st
         check_char_and_utf8 = False
         format_widths: tuple[str, ...] = ()
         check_builder_and_word_count = False
+    elif mutate_fault == "utf8_reverse_join":
+        selected_widths = ()
+        check_char_and_utf8 = True
+        format_widths = ()
+        check_builder_and_word_count = False
     elif mutate_fault == "format_wrong_digit":
         selected_widths = ()
         check_char_and_utf8 = False
@@ -845,6 +854,13 @@ def _run_c11_oracle_and_wordcount(*, mutate_fault: str | None = None) -> dict[st
         driver_lines.extend(["}", ""])
 
     if check_char_and_utf8:
+        scan = utf8_scan.tables().c_preamble()
+        if mutate_fault == "utf8_reverse_join":
+            scan = scan.replace("hf_utf8_join[left][right]", "hf_utf8_join[right][left]")
+        driver_lines.extend((scan, Path(utf8_scan.__file__).with_suffix(".c").read_text(encoding="utf-8")))
+        call_order.append("check_utf8_scan")
+        expected_lines.append("utf8.scan 1604041")
+        case_count += 1
         driver_lines.append("static void check_char_utf8(void) {")
         call_order.append("check_char_utf8")
         # char scalar checks
@@ -1113,11 +1129,14 @@ def qualify_primitives(root: Path, *, verify_rocq: bool = True) -> dict[str, obj
 
     axioms: list[str] = []
     rocq_verified = False
+    scan = utf8_scan.tables()
+    certificate = scan.certificate()
+    solver_ledger.check_kernel_profile(certificate)
     if verify_rocq:
         reported_axioms, _, _ = rocq_cache.verify_gallina_units(
-            [("runtime_primitives.v", rocq_text.encode("utf-8"))],
-            audit_imports=("runtime_primitives",),
-            theorem_refs=[f"RuntimePrimitives.{name}" for name in RUNTIME_PRIMITIVE_THEOREMS],
+            [("runtime_primitives.v", rocq_text.encode("utf-8")), ("utf8_tables.v", certificate.encode())],
+            audit_imports=("runtime_primitives", "utf8_tables"),
+            theorem_refs=[*(f"RuntimePrimitives.{name}" for name in RUNTIME_PRIMITIVE_THEOREMS), "Utf8Tables.checked"],
             module_name="RuntimePrimitives",
             audit_filename="AuditRuntimePrimitives.v",
             prefix="holdfast-runtime-primitives-",
@@ -1130,6 +1149,7 @@ def qualify_primitives(root: Path, *, verify_rocq: bool = True) -> dict[str, obj
     c_oracle = _run_c11_oracle_and_wordcount()
     fault_names = (
         "min_div_minus_one", "shift_bound_guard", "tb_no_rollback", "tb_skip_utf8_validation", "format_wrong_digit",
+        "utf8_reverse_join",
     )
 
     def run_fault_control(fault_name: str) -> str:
@@ -1139,6 +1159,8 @@ def qualify_primitives(root: Path, *, verify_rocq: bool = True) -> dict[str, obj
             if fault_name == "format_wrong_digit" and not str(exc).endswith("got 'fmt.u8 42 fit 1 2 3 1 [41]'"):
                 raise
             if fault_name == "tb_skip_utf8_validation" and not str(exc).endswith("got 'tb.utf8.reject 0 1 0 4 0'"):
+                raise
+            if fault_name == "utf8_reverse_join" and not str(exc).endswith("got 'utf8.scan 0'"):
                 raise
             return f"caught: {exc}"
         raise AssertionError(f"fault control {fault_name!r} unexpectedly passed the primitives oracle")
@@ -1164,6 +1186,12 @@ def qualify_primitives(root: Path, *, verify_rocq: bool = True) -> dict[str, obj
         "axioms": axioms,
         "theorems": list(RUNTIME_PRIMITIVE_THEOREMS),
         "c_preamble_sha256": sha256_bytes(RUNTIME_PRIMITIVES_C_PREAMBLE.encode("utf-8")),
+        "utf8_scan": {
+            "byte_classes": len(set(scan.byte_ids)), "summaries": len(scan.joins),
+            "table_bytes": len(scan.byte_ids) + sum(map(len, scan.joins)) + len(scan.final),
+            "preamble_sha256": sha256_bytes(scan.c_preamble().encode()),
+            "certificate_sha256": sha256_bytes(certificate.encode()),
+        },
         "c_oracle": c_oracle,
         "word_count_verified": bool(c_oracle["word_count_verified"]),
         "fault_controls": fault_controls,

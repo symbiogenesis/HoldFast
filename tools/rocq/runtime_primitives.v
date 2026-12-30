@@ -365,6 +365,117 @@ Fixpoint utf8_check_loop (bs : list N) (remaining low high : N) {struct bs} : bo
 Definition valid_utf8 (bs : list N) : bool :=
   utf8_check_loop bs 0 0 0.
 
+(* Each [chunk](../../docs/language/first-release.md#ordered-utf-8-validation)
+   acts on all possible incoming states. Only the final test requires Ready. *)
+Inductive Utf8State :=
+| Ready | Reject | Need1 | Need2 | Need3 | AfterE0 | AfterED | AfterF0 | AfterF4.
+
+Definition utf8_step (s : Utf8State) (b : N) : Utf8State :=
+  let cont lo hi next := if (lo <=? b) && (b <=? hi) then next else Reject in
+  match s with
+  | Ready =>
+      if b <? 128 then Ready
+      else if b <? 194 then Reject
+      else if b <? 224 then Need1
+      else if b <? 240 then
+        if b =? 224 then AfterE0 else if b =? 237 then AfterED else Need2
+      else if b <=? 244 then
+        if b =? 240 then AfterF0 else if b =? 244 then AfterF4 else Need3
+      else Reject
+  | Reject => Reject
+  | Need1 => cont 128 191 Ready
+  | Need2 => cont 128 191 Need1
+  | Need3 => cont 128 191 Need2
+  | AfterE0 => cont 160 191 Need1
+  | AfterED => cont 128 159 Need1
+  | AfterF0 => cont 144 191 Need2
+  | AfterF4 => cont 128 143 Need2
+  end.
+
+Definition utf8_finish (s : Utf8State) : bool :=
+  match s with Ready => true | _ => false end.
+
+Definition utf8_resume s bs :=
+  match s with
+  | Ready => valid_utf8 bs
+  | Reject => false
+  | Need1 => utf8_check_loop bs 1 128 191
+  | Need2 => utf8_check_loop bs 2 128 191
+  | Need3 => utf8_check_loop bs 3 128 191
+  | AfterE0 => utf8_check_loop bs 2 160 191
+  | AfterED => utf8_check_loop bs 2 128 159
+  | AfterF0 => utf8_check_loop bs 3 144 191
+  | AfterF4 => utf8_check_loop bs 3 128 143
+  end.
+
+Lemma utf8_resume_step s b bs :
+  utf8_resume (utf8_step s b) bs = utf8_resume s (b :: bs).
+Proof.
+  destruct s; cbn [utf8_step utf8_resume valid_utf8 utf8_check_loop].
+  - destruct (b <? 128), (b <? 194), (b <? 224); try reflexivity.
+    destruct (b <? 240).
+    + destruct (b =? 224) eqn:A, (b =? 237) eqn:B; try reflexivity.
+      apply N.eqb_eq in A, B. lia.
+    + destruct (b <=? 244); [|reflexivity].
+      destruct (b =? 240) eqn:A, (b =? 244) eqn:B; try reflexivity.
+      apply N.eqb_eq in A, B. lia.
+  - reflexivity.
+  - destruct ((128 <=? b) && (b <=? 191)); [destruct bs|]; reflexivity.
+  - destruct ((128 <=? b) && (b <=? 191)); reflexivity.
+  - destruct ((128 <=? b) && (b <=? 191)); reflexivity.
+  - destruct ((160 <=? b) && (b <=? 191)); reflexivity.
+  - destruct ((128 <=? b) && (b <=? 159)); reflexivity.
+  - destruct ((144 <=? b) && (b <=? 191)); reflexivity.
+  - destruct ((128 <=? b) && (b <=? 143)); reflexivity.
+Qed.
+
+Definition utf8_chunk (bs : list N) s := fold_left utf8_step bs s.
+Definition Utf8Summary := Utf8State -> Utf8State.
+Definition utf8_join (p q : Utf8Summary) : Utf8Summary := fun s => q (p s).
+
+Theorem utf8_chunk_correct bs s :
+  utf8_finish (utf8_chunk bs s) = utf8_resume s bs.
+Proof.
+  revert s. induction bs as [|b bs IH]; intro s.
+  - destruct s; reflexivity.
+  - rewrite <- utf8_resume_step. apply IH.
+Qed.
+
+Theorem utf8_join_correct xs ys s :
+  utf8_join (utf8_chunk xs) (utf8_chunk ys) s = utf8_chunk (xs ++ ys) s.
+Proof. symmetry. apply fold_left_app. Qed.
+
+Theorem utf8_join_laws (p q r : Utf8Summary) :
+  utf8_join (utf8_chunk []) p = p /\ utf8_join p (utf8_chunk []) = p /\
+  utf8_join (utf8_join p q) r = utf8_join p (utf8_join q r).
+Proof. repeat split; reflexivity. Qed.
+
+Inductive Utf8Tree :=
+| Utf8Leaf (bytes : list N)
+| Utf8Fork (l r : Utf8Tree).
+
+Fixpoint utf8_bytes t :=
+  match t with
+  | Utf8Leaf bs => bs
+  | Utf8Fork l r => utf8_bytes l ++ utf8_bytes r
+  end.
+
+Fixpoint utf8_reduce t : Utf8Summary :=
+  match t with
+  | Utf8Leaf bs => utf8_chunk bs
+  | Utf8Fork l r => utf8_join (utf8_reduce l) (utf8_reduce r)
+  end.
+
+Lemma utf8_tree_action t s : utf8_reduce t s = utf8_chunk (utf8_bytes t) s.
+Proof.
+  revert s. induction t as [bs|l L r R]; intro s; [reflexivity|].
+  cbn [utf8_reduce utf8_bytes]. unfold utf8_join. rewrite R, L. apply utf8_join_correct.
+Qed.
+
+Theorem utf8_ordered_validation t :
+  utf8_finish (utf8_reduce t Ready) = valid_utf8 (utf8_bytes t).
+Proof. rewrite utf8_tree_action, utf8_chunk_correct. reflexivity. Qed.
+
 Lemma utf8_check_loop_app_at_boundary : forall prefix suffix remaining low high,
   utf8_check_loop prefix remaining low high = true ->
   utf8_check_loop (prefix ++ suffix) remaining low high =

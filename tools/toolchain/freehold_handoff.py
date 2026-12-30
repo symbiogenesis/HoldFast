@@ -195,6 +195,7 @@ PRODUCER_SPECS: Final[tuple[ProducerSpec, ...]] = (
         import_name="toolchain.runtime_primitives",
         cli_command="python3 tools/run.py holdfast-parser check-primitives",
         default_status="local-qualified-pending-external",
+        optional_sibling_paths=("tools/toolchain/utf8_scan.py", "tools/toolchain/utf8_scan.c"),
     ),
     ProducerSpec(
         item="Q25ay",

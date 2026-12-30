@@ -11,6 +11,40 @@ static int span_matches(Span span, unsigned long start, unsigned long length, in
            span.tag && span.perm_read && span.perm_write == writable;
 }
 
+/* The caller owns both spans. Validate their input bytes before entering the counter.
+   A refused input has no Update tag and cannot alter the table. */
+static int count_input(WordTable *table, unsigned char *arena, Span *keys, Span *word, unsigned long split) {
+    const unsigned char *bytes = arena + word->cursor;
+    if (split > word->length) return 0;
+    holdfast_utf8_summary left = holdfast_utf8_summarize(bytes, split);
+    holdfast_utf8_summary right = holdfast_utf8_summarize(bytes + split, word->length - split);
+    if (!holdfast_utf8_finish(holdfast_utf8_join(left, right))) return 0;
+    return CountWord(arena, table, keys, word);
+}
+
+static int check_bad_inputs(void) {
+    static const unsigned char words[][4] = {
+        {0x80}, {0xc0, 0x80}, {0xe0, 0x9f, 0xbf}, {0xed, 0xa0, 0x80},
+        {0xf0, 0x9f, 0x98}, {0xf4, 0x90, 0x80, 0x80}
+    };
+    static const unsigned long lengths[] = {1, 2, 3, 3, 3, 4};
+    Span keys = {1, 1, 3, 1, 1, 1};
+    WordTable table = {1, {0, 1, 1}, {0}};
+    unsigned char arena[10] = {0, 'a'}, before[10], previous[sizeof table];
+    memcpy(previous, &table, sizeof table);
+    for (unsigned long i = 0; i < sizeof lengths / sizeof lengths[0]; ++i) {
+        Span word = {5, 5, lengths[i], 1, 1, 0};
+        memcpy(arena + 5, words[i], 4);
+        memcpy(before, arena, sizeof arena);
+        for (unsigned long split = 0; split <= lengths[i]; ++split) {
+            if (count_input(&table, arena, &keys, &word, split) != 0 || copied ||
+                memcmp(before, arena, sizeof arena) || memcmp(previous, &table, sizeof table) ||
+                !span_matches(keys, 1, 3, 1) || !span_matches(word, 5, lengths[i], 0)) return 1;
+        }
+    }
+    return 0;
+}
+
 static int check_word_update(WordTable *table, unsigned char *arena, const unsigned char *word, unsigned long word_length) {
     Span keys = {1, 1, 3, 1, 1, 1}, scratch = {5, 5, word_length, 1, 1, 0};
     unsigned char scratch_before[4];
@@ -18,7 +52,7 @@ static int check_word_update(WordTable *table, unsigned char *arena, const unsig
     memcpy(arena + 5, word, word_length);
     memcpy(scratch_before, arena + 5, 4);
     copied = 0;
-    int outcome = CountWord(arena, table, &keys, &scratch);
+    int outcome = count_input(table, arena, &keys, &scratch, word_length / 2);
     if (memcmp(arena + 5, scratch_before, 4) || arena[0] != 0xee || arena[4] != 0xee || arena[9] != 0xee ||
         !span_matches(keys, 1, 3, 1) || !span_matches(scratch, 5, word_length, 0)) return 1;
     memset(arena + 5, 0xbb, 4);
@@ -30,6 +64,7 @@ static int check_word_update(WordTable *table, unsigned char *arena, const unsig
 }
 
 int main(void) {
+    if (check_bad_inputs()) return 1;
     unsigned char arena[10];
     for (unsigned long sequence = 0; sequence < WORDS * WORDS * WORDS * WORDS; ++sequence) {
         WordTable table = {0};

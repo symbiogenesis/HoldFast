@@ -187,6 +187,37 @@ the destination loan before the capacity check. On `Err(CapacityError)`, the
 builder keeps its old length and bytes, and effects from evaluating holes
 remain observable. The span overload specifies rollback or prefix retention.
 
+#### Ordered UTF-8 validation
+
+The [runtime model](../../tools/rocq/runtime_primitives.v#utf8_ordered_validation)
+allows a validator to split one input at any byte. For example, `F0 9F`
+followed by `98 80` encodes a scalar. The first chunk alone is incomplete.
+Joining `ED` and `A0 80` must still reject a surrogate. A chunk records
+its effect on nine possible incoming states, including rejection and the
+restricted second bytes after `E0`, `ED`, `F0` and `F4`. The empty chunk
+leaves every state unchanged. Apply the left summary first. Any tree
+preserving byte order yields the sequential result. Only the final state
+decides validity. A separate builder append still requires complete text.
+
+The [C11 generator](../../tools/toolchain/utf8_scan.py#tables) assigns
+one byte to each of 56 distinct summaries. The optional preamble supplies
+`holdfast_utf8_summarize`, `holdfast_utf8_join` and `holdfast_utf8_finish`.
+An input of at least 64 bytes uses four independent contiguous ranges
+and a short tail. The read-only tables occupy 3,448 bytes, including
+256 byte entries, 3,136 ordered pairs and 56 final answers. Summary IDs
+are internal to this table. Only combine summaries of the exact borrowed
+bytes in their original order, under the same table. A caller must preserve
+those bytes until use. Validation of ordinary contiguous input can use the
+scalar helper without the tables.
+
+Run [primitive qualification](../../tools/README.md#commands) with
+`python tools/run.py holdfast-parser check-primitives`. Rocq checks each
+generated table entry against the state transitions. The [native controls](../../tools/toolchain/utf8_scan.c)
+compare the emitted C11 with the scalar helper at every split through
+length five over the twelve byte classes and across longer range boundaries.
+The proof covers the model and tables. Translation and installed buffer
+permissions require separate evidence.
+
 ## Modules and packages
 
 The module boundary must support two independently authored libraries before

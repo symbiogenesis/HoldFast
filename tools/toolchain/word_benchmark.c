@@ -36,6 +36,7 @@ static int run_batch(int scenario, int is_warmup) {
     for (int i = 0; i < CALLS_PER_BATCH; ++i) {
         trials[i].table = scenario != INSERT ? full : empty;
         memcpy(trials[i].bytes, scenario == INSERT ? "---a" : scenario == HIT_AT_CAPACITY ? "abcc" : "abcd", 4);
+        if (!holdfast_utf8_valid(trials[i].bytes + word.cursor, word.length)) return 4;
     }
 #ifdef TRACK_STORES
     copied = 0;
