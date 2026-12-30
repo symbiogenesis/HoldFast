@@ -11328,7 +11328,10 @@ reuse the destination after closing the view. The
 [history proof](../../tools/rocq/packet_footprint.v#frame_reads)
 checks the exact set of arena bytes read. The source and history suites
 passed 22 cases, including empty payloads, leftover bytes and a discarded
-extra read. [Caller example](../tooling/packet-walkthrough.md#successive-packets)
+extra read. In the [two-packet example](../tooling/packet-walkthrough.md#successive-packets)
+the [C probes](../tooling/tooling-protocols.md#runtime-costs-at-a-source-site)
+observed four reads at both optimization levels. An injected read of the
+next header failed the comparison.
 
 ## Selecting proof premises
 

@@ -164,6 +164,12 @@ _WALKTHROUGH_TRACES: Final[tuple[tuple[str, str], ...]] = (
         "payload 11 22\n"
         "after  56 02 6B 01 11 22 00 00 A5",
     ),
+    (
+        "56 00 5A 01 56 00 5A 01",
+        "Ok copied=0 offset=4 length=0 read=1 write=0\n"
+        "payload\n"
+        "after  56 00 5A 01 00 00 00 00 A5",
+    ),
 )
 
 _FRAMING_BEFORE: Final = "    if (dst.Length < 8 || pkt.Length < 4 || !dst.Disjoint(pkt))\n    {"

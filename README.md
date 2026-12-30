@@ -51,12 +51,14 @@ A function's [contract](docs/language/reference.md#contracts) states what
 must be true when you call it (`requires`) and what it promises on return
 (`ensures`). For example, the validator requires a writable destination.
 The [packet walkthrough](docs/tooling/packet-walkthrough.md) shows what
-happens to that destination in three cases.
+happens to that destination.
 
 - If the header is too short, the validator leaves the destination unchanged.
 - If the checksum fails, it clears the first eight bytes of the destination.
 - If the packet is valid, it copies the header and payload into the destination
   and returns a read-only view of just the payload.
+- If another packet follows, the caller can advance by `4 + CopiedBytes`
+  and close the view before reusing the destination.
 
 <a id="commands"></a>
 

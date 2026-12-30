@@ -1011,7 +1011,7 @@ a late reply after a source or producer change.
 
 Run the [packet cost inspector](../../tools/toolchain/packet_costs.py) to
 compare a source operation with the generated C and local observations.
-Omit both selectors for all 21 operations and three paths.
+Omit both selectors for all 21 operations and four inputs.
 
 ```console
 python tools/run.py holdfast-parser packet-costs --path success --operation payload-copy
@@ -1028,7 +1028,7 @@ accepts another source file within this same projection and reviewed C closure.
 [Runtime cost record](../language/systems-profile.md#runtime-costs-and-reproducibility)
 
 The source model evaluates the guards and predicts the ordered backing
-accesses for the [three walkthrough inputs](packet-walkthrough.md).
+accesses for the [four walkthrough inputs](packet-walkthrough.md).
 Independent probes in the generated C record short-circuit decisions and
 span operations. The [walkthrough driver](../../tools/toolchain/packet_example.c)
 runs each case at `-O0` and `-O2`. The inspector compares the entire event
@@ -1039,6 +1039,10 @@ sequence and driver output, including the untouched ninth destination byte.
 | `short-header` | 2 | 0 | 0 | 0 | 0 | 0 / 0 | 241 |
 | `bad-checksum` | 9 | 1 | 8 | 0 | 0 | 6 / 8 | 251 |
 | `success` | 9 | 1 | 8 | 4 | 2 | 8 / 14 | 329 |
+| `successive` | 9 | 1 | 8 | 4 | 0 | 4 / 12 | 329 |
+
+On `successive`, the first payload is empty. Only its header is read.
+The copy helper still creates the two slice descriptors and loop index.
 
 Bounds counts include the four `i < payloadLen` evaluations in the checksum
 helper. The report counts magic, flags and checksum comparisons separately.

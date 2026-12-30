@@ -122,7 +122,7 @@ def _release_closure_qualification() -> None:
         ensure(walkthrough["all_passed"] is True, f"walkthrough did not pass: {walkthrough}")
         traces = _as_list(walkthrough["traces"], "walkthrough.traces")
         edits = _as_list(walkthrough["edited_refusals"], "walkthrough.edited_refusals")
-        ensure(len(traces) == 3 and len(edits) == 3, f"expected 3 traces and 3 edits: {walkthrough}")
+        ensure(len(traces) == 4 and len(edits) == 3, f"expected 4 traces and 3 edits: {walkthrough}")
 
         neg_controls = _as_list(report["negative_verifier_controls"], "negative_verifier_controls")
         ensure(

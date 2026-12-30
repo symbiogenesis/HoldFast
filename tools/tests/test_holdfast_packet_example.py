@@ -22,7 +22,7 @@ def _walkthrough_outputs() -> None:
     guide = (root / "docs/tooling/packet-walkthrough.md").read_text(encoding="utf-8")
     steps = re.findall(r'^```console\npython tools/run\.py holdfast-parser packet-example "([^"]+)"\n```'
                        r'.*?^```text\n(.*?)\n```', guide, re.MULTILINE | re.DOTALL)
-    ensure(len(steps) == 3, "expected the framing, checksum and returned-view examples")
+    ensure(len(steps) == 4, "expected framing, checksum, returned-view and successive packet examples")
     for argument, expected in steps:
         output = _packet_example(root, root / EXAMPLE, _packet_bytes(argument))
         ensure(expected in output, f"packet {argument} disagrees with the walkthrough:\n{output}")
@@ -58,7 +58,7 @@ def _walkthrough_edits() -> None:
 
 def cases() -> list[Case]:
     return [Case("failed bridge output cleans its files and can be retried", _bridge_retry),
-            Case("three packet walkthrough results", _walkthrough_outputs, lane="toolchain"),
+            Case("four packet walkthrough results", _walkthrough_outputs, lane="toolchain"),
             Case("three packet walkthrough source edits", _walkthrough_edits, lane="toolchain")]
 
 

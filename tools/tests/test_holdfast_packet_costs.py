@@ -50,6 +50,7 @@ def _profile() -> None:
         "short-header": (2, 0, 0, 0, 0, 0, 0, 0, 241),
         "bad-checksum": (9, 1, 3, 8, 0, 0, 6, 8, 251),
         "success": (9, 1, 3, 8, 4, 2, 8, 14, 329),
+        "successive": (9, 1, 3, 8, 4, 0, 4, 12, 329),
     }
     fields = ("bounds_checks", "overlap_checks", "validation_checks", "cleared_bytes",
               "header_bytes_written", "payload_bytes_copied", "backing_bytes_read", "backing_bytes_written")
@@ -117,6 +118,10 @@ def _profile() -> None:
                    and costs["cleared_bytes"] is not None, "failed to withdraw only dependent costs")
 
     first, second = trials
+    empty = first.runs["successive"]
+    extra_read = replace(empty, events=empty.events.replace("end\n", "read 20 86\nend\n"))
+    with raises(ValueError, msg="read of the second header went unnoticed"):
+        packet_costs.explain(program, mapping, [replace(first, runs={"successive": extra_read})])
     with raises(ValueError):
         packet_costs.explain(program, mapping, [replace(first, runs=second.runs)])
     with raises(ValueError):

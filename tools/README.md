@@ -153,7 +153,7 @@ dispatches guest commands to WSL, so pass paths the guest can read.
 | `python tools/run.py holdfast-parser proof-harness [--qualify \| --serve-mcp] [--no-rocq]` | guest | Run the [Q25fp](../docs/assurance/completion-log.md#q25fp-stand-up-agentic-rocq-proof-engineering-harness) Rocq proof harness, `pyrocq`/`rocq-mcp` interactive stepping, premise search, proof golfing and the stdio MCP server with read-only `probe_proof` |
 | `python tools/run.py holdfast-parser smt-trial [--qualify \| --verify-bundle FILE] [--smt-bin-dir DIR] [--no-rocq]` | guest | Run the [Q25fe](../docs/assurance/completion-log.md#q25fe-trial-certificate-producing-smt-on-release-obligations) Apache-2.0 reflective SMT certificate checker trial (`SmtReflect`) plus WSL `cvc5`/`Carcara`/`Ethos`/`Z3` qualification, or replay a retained bundle |
 | `python tools/run.py holdfast-parser measure-lookup-feedback [--smoke]` | guest | Compare selected and clean runs of the [three locked edits](../docs/assurance/workflow-contract.md#locked-lookup-feedback-rehearsal). Smoke runs one pair per edit without a timing verdict. |
-| `python tools/run.py holdfast-parser packet-costs [--source FILE] [--path PATH] [--operation NAME]` | guest | Compare [source operations](../docs/tooling/tooling-protocols.md#runtime-costs-at-a-source-site) with the three instrumented C walkthrough paths |
+| `python tools/run.py holdfast-parser packet-costs [--source FILE] [--path PATH] [--operation NAME]` | guest | Compare [source operations](../docs/tooling/tooling-protocols.md#runtime-costs-at-a-source-site) with four instrumented C walkthrough runs |
 | `python tools/run.py holdfast-parser check-packet-rust [--receipt FILE]` | Ubuntu ARM64 / WSL | Run the [Rust caller trial](../docs/language/systems-profile.md#rust-caller-trial) with a compiler-backed first-slice receipt. Omitting it gives an unbound development run. |
 | `python tools/run.py holdfast-parser check-packet-source-core [--no-rocq]` | guest | Check the [packet validator and helper bodies](#freehold-packet-pilot-replay) against their projected operations and report the Rocq replay status. |
 | `python tools/run.py holdfast-parser check-packet-clight RECEIPT --ccomp FILE` | guest | Check the [typed packet operands, sums, guards and checksum read offset](#packet-clight-additions) using the contained compiler's Clight semantics |
@@ -465,7 +465,7 @@ Each report identifies its `source-verified` endpoint,
 assumptions and declaration bindings. Run
 `holdfast-parser qualify-release-closure --verify DIR` at the producer revision to
 check the artifact and conformance inventories and cold-replay the package
-claims from the bundled sources. Verification also reruns the three packet
+claims from the bundled sources. Verification also reruns the four packet
 walkthrough cases and the three edited-program refusals against the bundled
 validator and C driver. It recomputes the locked trusted computing base and
 first-slice Gallina digest from the bundled inputs and compares the proof

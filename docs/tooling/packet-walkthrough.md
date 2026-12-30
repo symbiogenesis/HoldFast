@@ -1,10 +1,11 @@
 <!-- seo-title: HoldFast packet validation example with bounds checks -->
-<!-- description: Run the HoldFast packet validator on three inputs. Compare the bytes left after a short header or bad checksum with the read-only payload returned on success. -->
+<!-- description: Run the HoldFast packet validator on four inputs. Check the destination, the read-only payload and the start of the next packet. -->
 
 # Run the packet validator
 
-Three inputs exercise destination preservation, clearing and a read-only
-payload view. [Packet validator source](../../examples/first_slice.hf)
+Four inputs exercise destination preservation, clearing, a read-only
+payload view and the boundary between consecutive packets.
+[Packet validator source](../../examples/first_slice.hf)
 
 Run from the repository root with `python3` on Linux or `python` on Windows
 (WSL). The tool parses and elaborates before compiling and running generated C
@@ -106,6 +107,9 @@ after  56 00 5A 01 00 00 00 00 A5
 On success, advance the input by `4 + CopiedBytes`. Even this empty payload
 consumes its four-byte header. Close the read-only view before reusing the
 destination. The remaining input starts at the second `56`.
+Run `python tools/run.py holdfast-parser packet-costs --path successive`
+to [check the four reads](tooling-protocols.md#runtime-costs-at-a-source-site)
+in the instrumented C driver.
 
 The [Rocq proof](../../tools/rocq/packet_resources.v#successive_packets)
 applies to any number of complete, valid packets followed by arbitrary

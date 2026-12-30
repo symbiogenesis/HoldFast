@@ -159,7 +159,7 @@ defines the supported release boundary. The project plan tracks implementation a
 
 ## Compiler and assurance
 
-- [Packet validator walkthrough]({markdown_url('docs/tooling/packet-walkthrough.md')}): Compare the buffer and returned view for three packet inputs.
+- [Packet validator walkthrough]({markdown_url('docs/tooling/packet-walkthrough.md')}) shows the buffer and returned view for four packet inputs.
 - [Verification strategy]({markdown_url('docs/assurance/verification-strategy.md')}): Mechanization and evidence boundaries.
 
 ## Release and roadmap

@@ -2902,7 +2902,7 @@ def _argument_parser() -> argparse.ArgumentParser:
     costs = commands.add_parser("packet-costs", help="compare source operations with instrumented packet walkthrough runs")
     costs.set_defaults(report_handler=_run_packet_costs)
     costs.add_argument("--source", type=Path, default=Path(_FIRST_SLICE_EXAMPLE))
-    costs.add_argument("--path", choices=("short-header", "bad-checksum", "success"))
+    costs.add_argument("--path", choices=("short-header", "bad-checksum", "success", "successive"))
     costs.add_argument("--operation", help="select one operation id from the full report, such as payload-copy")
     packet = commands.add_parser("packet-example", help="run a packet through the validator and display the destination bytes")
     packet.add_argument("packet", type=_packet_bytes, metavar="HEX", help="up to eight hexadecimal bytes")

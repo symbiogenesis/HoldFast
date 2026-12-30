@@ -20,6 +20,7 @@ PACKETS = {
     "short-header": bytes.fromhex("56 02 6B"),
     "bad-checksum": bytes.fromhex("56 02 FF 01 11 22"),
     "success": bytes.fromhex("56 02 6B 01 11 22"),
+    "successive": bytes.fromhex("56 00 5A 01 56 00 5A 01"),
 }
 
 # The reviewed component ends before the unrelated qualification harness.
@@ -169,17 +170,18 @@ def _instrument(program: Program) -> tuple[bytes, bytes]:
         ("out->cursor = base;", r'fprintf(stderr, "allocate %lu %lu\n", base, length);'),
     ):
         text = _replace_once(text, statement, f"{statement}\n    {probe}")
+    # Observe the loop index at entry even when the payload has no bytes.
+    loop = "for (i = 0UL; i < count; i++) {\n        "
     for anchor, name, objects in (
         ("holdfast_eval_0 = dst->length;", "validator",
          (*_HEADER, "payloadLen", "actualChecksum", *(f"holdfast_eval_{i}" for i in range(9)))),
         ("acc = (unsigned char)((unsigned int)0x5AU", "checksum", ("acc", "i", "holdfast_eval_0")),
         ("holdfast_span_slice(&payloadView, dst,", "copy", ("payloadView", "pktPayload")),
-        ("backing[s->cursor + off + i] = val;", "fill-loop", ("i",)),
-        ("backing[dst->cursor + i] = backing[src->cursor + i];", "copy-loop", ("i",)),
+        (loop + "backing[s->cursor + off + i] = val;", "fill-loop", ("i",)),
+        (loop + "backing[dst->cursor + i] = backing[src->cursor + i];", "copy-loop", ("i",)),
     ):
         size = " + ".join(f"sizeof({obj})" for obj in objects)
-        guard = "if (i == 0) " if name.endswith("-loop") else ""
-        trace = f'{guard}fprintf(stderr, "locals {name} %zu\\n", {size});'
+        trace = f'fprintf(stderr, "locals {name} %zu\\n", {size});'
         text = _replace_once(text, anchor, f"{trace}\n    {anchor}")
     text = r"""static int check_cost(const char *name, int result) {
     fprintf(stderr, "check %s %d\n", name, result);
@@ -241,7 +243,7 @@ def _bytes(data: bytes | bytearray) -> str:
 
 
 def _predict(program: Program, packet: bytes) -> tuple[list[str], str]:
-    """Compute source work independently of the C probes for the three admitted inputs."""
+    """Compute source work independently of the C probes for each walkthrough input."""
     framing = cast("dict[str, int]", program.model["framing_program"])
     header = cast("dict[str, int]", program.model["header_program"])
     length = cast("dict[str, int]", program.model["length_program"])
@@ -277,7 +279,7 @@ def _predict(program: Program, packet: bytes) -> tuple[list[str], str]:
                 or check("payload-limit", size > length["payload_limit"])
                 or check("pkt-end", length["packet_offset"] + size > len(packet))
                 or check("dst-end", length["destination_offset"] + size > len(dst))):
-            raise ValueError("input outside the three packet walkthrough paths")
+            raise ValueError("input outside the packet walkthrough paths")
         actual = checksum["seed"] ^ size
         for i in range(checksum["start"], checksum["limit"]):
             if check("payload-guard", i < size):
@@ -293,7 +295,9 @@ def _predict(program: Program, packet: bytes) -> tuple[list[str], str]:
                 origin = cast("int", copy["packet_offset"]) + i
                 dst[start + i] = packet[origin]
                 events.append(f"copy {pkt_base + origin} {start + i}")
-            outcome = f"Ok copied={size} offset={start} length={size} read=1 write=0\npayload {_bytes(dst[start:start + size])}"
+            outcome = f"Ok copied={size} offset={start} length={size} read=1 write=0\npayload"
+            if size:
+                outcome += f" {_bytes(dst[start:start + size])}"
     return events, f"{before}{outcome}\nafter  {_bytes(dst)}\n"
 
 
@@ -337,7 +341,7 @@ def _measurement(run: Run, expected: list[str], output: str) -> tuple[dict[str, 
     sizes = {"validator": 5 + 7 * 8 + 3 * 4}
     if any(e.startswith("clear ") for e in expected):
         sizes.update({"fill-loop": 8, "checksum": 2 + 8})
-    if any(e.startswith("copy ") for e in expected):
+    if any(e.startswith("header ") for e in expected):
         sizes.update({"copy": 2 * 40, "copy-loop": 8})
     if sizes != local_bytes:
         raise ValueError("missing or inconsistent live storage observation")
