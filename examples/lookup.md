@@ -3,7 +3,10 @@
 The sorted keys are `3, 8, 8`. Index 0 holds the first key. How can a caller
 tell a match from a gap when both have the same insertion point?
 
-In the offline reference, choose **Look up a key**. Compare
+In the offline reference, search for
+`module:Sequences.Search sig:"(in Span<byte>, byte) -> usize" effect:reads`.
+You get three operations. Add `requires:forall` to find the two that need
+the keys in sorted order. Compare
 `Sequences.Search.BinarySearch` with `Sequences.Search.LowerBound`.
 The search returns the length on a miss. The lower bound returns the
 insertion point.

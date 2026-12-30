@@ -36,6 +36,7 @@ dispatches guest commands to WSL, so pass paths the guest can read.
 | `python3 tools/run.py test --only holdfast_encoding --require-toolchain` | guest | Check [optional lookup, conversions, byte order, text and capacity](../examples/math-packages/encoding/v1/Encoding.hf) |
 | `python3 tools/run.py test --only holdfast_bounded_collections --require-toolchain` | guest | Replay [vector, ring, map and set laws and costs](../docs/tooling/bounded-collections.md) |
 | `python3 tools/run.py test --only holdfast_offline_reference --require-toolchain` | guest | Check [export coverage, example verdicts and the lookup exercise](../docs/tooling/authoring-tools.md#offline-library-reference) |
+| `python tools/run.py holdfast-parser build-reference OUTPUT [--replay-rocq]` | guest | Build the [searchable reference](../docs/tooling/authoring-tools.md#search-by-signature-and-contract) in a fresh directory. |
 | `python3 tools/run.py test --only holdfast_settings_lookup --require-toolchain` | guest | Check the [settings caller](../docs/tooling/elaboration-prototype.md#settings-table), native lookup bounds and private sort change |
 | `python3 tools/run.py test --only holdfast_streaming_checksum --require-toolchain` | guest | Replay [streaming checksum laws and native controls](../docs/language/first-release.md#sequence-models-and-iteration) |
 | `python3 tools/run.py test --only holdfast_paired_sort --require-toolchain` | guest | Replay [paired sort laws and native controls](../docs/language/first-release.md#bounded-paired-sort) |
@@ -127,6 +128,7 @@ dispatches guest commands to WSL, so pass paths the guest can read.
 | `python tools/run.py holdfast-parser emit-sync-dwarf SOURCE --output DIR [--ccomp FILE]` | guest | Emit and verify an ELF64 RISC-V DWARF v4 sidecar and manifest for general synchronous lowering ([Q25cq](../PLAN.md#q25cq)) |
 | `python tools/run.py holdfast-parser verify-sync-dwarf SOURCE DIR` | guest | Recheck the [synchronous debug bundle](../docs/tooling/tooling-protocols.md#synchronous-mapping-control) against fresh lowering and the control executable |
 | `python tools/run.py holdfast-parser inspect-lowering SOURCE [--output FILE \| --snapshot FILE --c-source FILE] [--query-json JSON]` | guest | Export or offline-query a [bounded C11/Clight lowering snapshot](../docs/tooling/tooling-protocols.md#retained-lowering-snapshots) |
+| `python tools/run.py holdfast-parser diff-lowering --base OLD.hf OLD.json OLD.c --head NEW.hf NEW.json NEW.c` | guest | [Compare verified snapshots](../docs/tooling/semantic-inspection.md#compare-retained-lowerings) and locate the first difference in each view. |
 | `python tools/run.py holdfast-parser check-frontend-correspondence [--ccomp FILE] [--no-rocq]` | guest | Compare inferred and explicit widths in the packet and numeric boundary fixtures. Report Rocq replay, C11 observations, CompCert checks and [outstanding frontend evidence](../PLAN.md#q25at). |
 | `python tools/run.py holdfast-parser check-lending-loops [--ccomp FILE] [--no-rocq]` | guest | Qualify [Q25fa](../docs/assurance/completion-log.md#q25fa-qualify-carried-loans-and-represented-lending-exits) carried-loan and lending-loop lowering with Rocq (`LendingLoopLowering`) and C11/CompCert exit controls |
 | `python tools/run.py holdfast-parser check-graded-erasure [--ccomp FILE] [--no-rocq]` | guest | Check [graded lowering and erasure](../PLAN.md#q25be), including strict-fold demand, ordered byte exchanges through cancellation, zero-use C non-interference and C11/CompCert replay |
@@ -410,8 +412,13 @@ wrapper directory `lib/rustlib/aarch64-unknown-linux-gnu/bin/gcc-ld` on PATH,
 
 Open `artifacts/reference/index.html` in the bundle or `reference/index.html` in the installation for the
 [searchable library and proof reference](../docs/tooling/authoring-tools.md#offline-library-reference).
+From a source checkout, run `python tools/run.py holdfast-parser build-reference out/library`
+and open `out/library/reference/index.html` for a diagnostic copy.
 Its package lock binds the catalog, library sources and importing examples.
 The verifier rebuilds the index and rechecks the documented failure.
+For [signature and contract queries](../docs/tooling/authoring-tools.md#search-by-signature-and-contract)
+in scripts, use Node.js to run `search.mjs` in the same directory.
+The page works offline without Node.js.
 
 To use the [starter](starter.py), retain the producer's `installer_sha256`
 and `manifest_sha256` from the full qualification report and follow the
