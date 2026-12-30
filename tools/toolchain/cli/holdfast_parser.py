@@ -2115,6 +2115,8 @@ def _argument_parser() -> argparse.ArgumentParser:
                        help="assume a transition enabled infinitely often recurs (repeatable)")
     arithmetic = commands.add_parser("check-arithmetic", help="kernel-check partial word operations against their checked variants")
     arithmetic.add_argument("source", type=Path)
+    arithmetic.add_argument("--portable", action="store_true",
+                            help="require separate kernel replays with 32-bit and 64-bit usize")
     grading = commands.add_parser("check-grades", help="replay a graded definition and report its binder demand")
     grading.add_argument("source", type=Path)
     grading.add_argument("definition", help="mathematical definition to check")
@@ -3127,7 +3129,7 @@ def _dispatch_parsed(
         elif args.command == "check-arithmetic":
             from toolchain import elaboration_check as holdfast_elaboration_check
 
-            output = holdfast_elaboration_check.check_arithmetic(root, args.source)
+            output = holdfast_elaboration_check.check_arithmetic(root, args.source, portable=args.portable)
         elif args.command == "check-grades":
             from toolchain import graded_source
 

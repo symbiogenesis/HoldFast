@@ -2,7 +2,8 @@
 """Core terms, fixed-width integer specifications, bindings, and Gallina prelude for HoldFast elaboration."""
 
 import json
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from functools import cache
 from typing import Literal, cast, override
@@ -244,7 +245,7 @@ class _IntSpec:
     const: _Term
 
 
-_INT_SPECS: dict[str, _IntSpec] = {
+_DEFAULT_SPECS = {
     "u8": _IntSpec("u8", 0, 8, False, 0, (1 << 8) - 1, _constant("u8")),
     "u16": _IntSpec("u16", 1, 16, False, 0, (1 << 16) - 1, _constant("u16")),
     "u32": _IntSpec("u32", 2, 32, False, 0, (1 << 32) - 1, _constant("u32")),
@@ -255,6 +256,28 @@ _INT_SPECS: dict[str, _IntSpec] = {
     "i32": _IntSpec("i32", 7, 32, True, -(1 << 31), (1 << 31) - 1, _constant("i32")),
     "i64": _IntSpec("i64", 8, 64, True, -(1 << 63), (1 << 63) - 1, _constant("i64")),
 }
+
+# [Arithmetic replay](elaboration_check.py#check_arithmetic) can recheck the
+# same syntax at a second width. Keep concurrent checks and imports isolated.
+_USIZE_SPEC = ContextVar("usize_spec", default=_DEFAULT_SPECS["usize"])
+_USIZE32 = _IntSpec("usize", 4, 32, False, 0, (1 << 32) - 1, _constant("usize"))
+
+
+class _IntegerSpecs(Mapping[str, _IntSpec]):
+    @override
+    def __getitem__(self, name: str) -> _IntSpec:
+        return _USIZE_SPEC.get() if name == "usize" else _DEFAULT_SPECS[name]
+
+    @override
+    def __iter__(self) -> Iterator[str]:
+        return iter(_DEFAULT_SPECS)
+
+    @override
+    def __len__(self) -> int:
+        return len(_DEFAULT_SPECS)
+
+
+_INT_SPECS = _IntegerSpecs()
 _U8 = _INT_SPECS["u8"].const
 _USIZE = _INT_SPECS["usize"].const
 _SYMBOLIC_DECIMAL = ("u16", "u32", "u64", "usize", "i8", "i16", "i32", "i64")
@@ -1133,7 +1156,7 @@ Definition holdfast_tag_bits (tag : nat) : nat :=
   | S O => 16
   | S (S O) => 32
   | S (S (S O)) => 64
-  | S (S (S (S O))) => 64
+  | S (S (S (S O))) => @USIZE_BITS@
   | S (S (S (S (S O)))) => 8
   | S (S (S (S (S (S O))))) => 16
   | S (S (S (S (S (S (S O)))))) => 32
@@ -1648,7 +1671,7 @@ Definition holdfast_u8_zero : holdfast_int (0 : nat) :=
   holdfast_mk_int (0 : nat) (holdfast_bits_pad 8 false holdfast_bnil).
 
 Definition holdfast_usize_zero : holdfast_int (4 : nat) :=
-  holdfast_mk_int (4 : nat) (holdfast_bits_pad 64 false holdfast_bnil).
+  holdfast_mk_int (4 : nat) (holdfast_bits_pad @USIZE_BITS@ false holdfast_bnil).
 
 Definition holdfast_false_elim (P : Type@{holdfast_u0}) (h : @Corelib.Init.Logic.eq bool true false) : P :=
   match h in (@Corelib.Init.Logic.eq _ _ b) return (if b then unit else P) with
@@ -2383,7 +2406,7 @@ Fixpoint holdfast_Vec_Update (A : Type@{holdfast_u0}) (n : nat) (idx : nat) (val
 Definition holdfast_ByteLength (n : nat) (_ : holdfast_Vec nat n) : nat := n.
 
 Definition holdfast_nat_to_usize (n : nat) : holdfast_int (4 : nat) :=
-  holdfast_mk_int (4 : nat) (holdfast_nat_to_bits 64 n).
+  holdfast_mk_int (4 : nat) (holdfast_nat_to_bits @USIZE_BITS@ n).
 
 Inductive holdfast_Seq (A : Type@{holdfast_u0}) : Type@{holdfast_u0} :=
 | holdfast_Seq_Empty : holdfast_Seq A
@@ -3181,7 +3204,7 @@ Proof.
   assert (H : forall n (w : holdfast_word n),
       holdfast_bits_ule (holdfast_word_bits (holdfast_bits_word n holdfast_bnil)) (holdfast_word_bits w) = true).
   { intros n w; induction w; simpl; [reflexivity | destruct b; simpl; auto]. }
-  intros [w]. exact (H 64 w).
+  intros [w]. exact (H @USIZE_BITS@ w).
 Qed.
 
 Lemma holdfast_Slots_vacant_shrink : forall (A : Type@{holdfast_u0}) cap (s : holdfast_Slots A cap) small large,
@@ -3196,7 +3219,7 @@ Proof.
   apply HoldFastNat.leb_to_le in Hvac. apply HoldFastNat.le_to_leb. eapply HoldFastNat.le_trans; [|exact Hvac].
   change (holdfast_bits_to_nat_acc (holdfast_int_bits 4 small) O <= holdfast_bits_to_nat_acc (holdfast_int_bits 4 large) O).
   apply holdfast_bits_value_order.
-  - destruct small as [ws], large as [wl]. transitivity 64; [apply holdfast_word_bits_length | symmetry; apply holdfast_word_bits_length].
+  - destruct small as [ws], large as [wl]. transitivity @USIZE_BITS@; [apply holdfast_word_bits_length | symmetry; apply holdfast_word_bits_length].
   - right; split; [reflexivity | exact Hle].
 Qed.
 
@@ -4768,7 +4791,15 @@ Definition holdfast_affine_leb_refute := HoldFastAffine.leb_refute.
 Definition holdfast_affine_ltb_refute := HoldFastAffine.ltb_refute.
 """
 
-_PRELUDE = _PRELUDE + _PRELUDE_NPOLY_CONT
+_PRELUDE_TEMPLATE = _PRELUDE + _PRELUDE_NPOLY_CONT
+
+
+@cache
+def _prelude_for(usize_bits: int) -> str:
+    return _PRELUDE_TEMPLATE.replace("@USIZE_BITS@", str(usize_bits))
+
+
+_PRELUDE = _prelude_for(_DEFAULT_SPECS["usize"].bits)
 
 _WORD_REPLAY_PRELUDE = r"""
 Module HoldFastWordReplay.
@@ -5157,7 +5188,7 @@ Proof.
   destruct (holdfast_bits_head (holdfast_int_bits tag a)), (holdfast_bits_head (holdfast_int_bits tag b)); intuition lia.
 Qed.
 Lemma shift_amount : forall tag c,
-  unsigned 4 c < big (holdfast_nat_to_bits 64 (holdfast_tag_bits tag)) 0 ->
+  unsigned 4 c < big (holdfast_nat_to_bits (holdfast_tag_bits 4) (holdfast_tag_bits tag)) 0 ->
   exists k, holdfast_shift_amount tag c = Some k.
 Proof.
   intros tag c H. unfold holdfast_shift_amount. rewrite holdfast_int_width.
@@ -5167,11 +5198,11 @@ Proof.
   rewrite (proj2 (bits_lt _ _ ltac:(rewrite holdfast_int_width, L; reflexivity)) H). eexists; reflexivity.
 Qed.
 Lemma shr_ok : forall tag a c,
-  unsigned 4 c < big (holdfast_nat_to_bits 64 (holdfast_tag_bits tag)) 0 ->
+  unsigned 4 c < big (holdfast_nat_to_bits (holdfast_tag_bits 4) (holdfast_tag_bits tag)) 0 ->
   holdfast_int_chk_shr tag a c = holdfast_Result_Ok _ _ (holdfast_int_shr tag a c).
 Proof. intros tag a c H. destruct (shift_amount tag c H) as [k E]. unfold holdfast_int_chk_shr. now rewrite E. Qed.
 Lemma wrap_shl_ok : forall tag a c,
-  unsigned 4 c < big (holdfast_nat_to_bits 64 (holdfast_tag_bits tag)) 0 ->
+  unsigned 4 c < big (holdfast_nat_to_bits (holdfast_tag_bits 4) (holdfast_tag_bits tag)) 0 ->
   holdfast_checked_wrap_shl tag a c = holdfast_Result_Ok _ _ (holdfast_int_wrap_shl tag a c).
 Proof. intros tag a c H. destruct (shift_amount tag c H) as [k E]. unfold holdfast_checked_wrap_shl. now rewrite E. Qed.
 End HoldFastWordReplay.

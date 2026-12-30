@@ -32,6 +32,7 @@ from toolchain import (
     parser as holdfast_parser,
 )
 from toolchain.atomic import publish_report
+from toolchain.elaborate_types import _DEFAULT_SPECS, _USIZE32, _USIZE_SPEC
 from toolchain.hashing import file_sha256, installed_library_hashes
 from toolchain.hashing import sha256_bytes as _sha256
 
@@ -2216,11 +2217,29 @@ def _case(compiled: holdfast_parser.Build, case: Fixture, directory: Path, index
 _UNPATCHED_CASE = _case
 
 
-def check_arithmetic(root: Path, path: Path) -> dict[str, object]:
+def check_arithmetic(root: Path, path: Path, *, portable: bool = False) -> dict[str, object]:
     source = holdfast_parser.read_source(path)
-    with holdfast_parser.cached_build(root) as compiled, tempfile.TemporaryDirectory() as tmp:
-        directory = Path(tmp)
+    with holdfast_parser.cached_build(root) as compiled:
         parsed = holdfast_parser.parse_source(compiled, source, surface=True)
+    if not portable:
+        return _replay_arithmetic(path, source, parsed)
+    checks = []
+    for spec in (_USIZE32, _DEFAULT_SPECS["usize"]):
+        try:
+            with _USIZE_SPEC.set(spec):
+                receipt = _replay_arithmetic(path, source, parsed)
+        except HoldFastError as error:
+            raise HoldFastError(error.kind, error.line, error.column,
+                                f"{spec.bits}-bit usize: {error.message}", rule=error.rule) from error
+        except (RuntimeError, ValueError) as error:
+            raise ValueError(f"{spec.bits}-bit usize: {error}") from error
+        checks.append({"usize_bits": spec.bits, **receipt})
+    return {"source_sha256": _sha256(source), "widths": checks, "status": "kernel-checked"}
+
+
+def _replay_arithmetic(path: Path, source: bytes, parsed: object) -> dict[str, object]:
+    with tempfile.TemporaryDirectory() as tmp:
+        directory = Path(tmp)
         checked = holdfast_elaborate.elaborate(source, parsed, require_word_proofs=True)
         if holdfast_elaborate.elaborate(source, parsed, require_word_proofs=True) != checked:
             raise ValueError(f"HoldFast replay {path.name}: elaboration is nondeterministic")
@@ -2264,6 +2283,7 @@ def check_arithmetic(root: Path, path: Path) -> dict[str, object]:
         rocq_cache.check_kernel(directory, chk_units, timeout=TIMEOUT, allowed_axioms=())
         return {
             "source_sha256": _sha256(source),
+            "gallina_sha256": _sha256(checked.gallina.encode("utf-8")),
             "word_operation_checks": len(word_checks),
             "statements_sha256": statements_sha256,
             "status": "kernel-checked",
