@@ -1116,8 +1116,10 @@ def _imports_refused_outside_functions() -> None:
 def _run_wires_in_the_scan() -> None:
     # `typecheck.run` includes the banned-import scan alongside `ty` and `ruff`.
     with tempfile.TemporaryDirectory(prefix="vos-test-") as td:
-        _write_tools(Path(td), {"classbody.py": "class Locks:\n    import fcntl\n"}, _BANNING)
-        with patch.object(typecheck, "_tracked", return_value=frozenset({"classbody.py"})), \
+        modules = {"toolchain/cli/typecheck.py": "", "tests/test_typecheck.py": "",
+                   "classbody.py": "class Locks:\n    import fcntl\n"}
+        _write_tools(Path(td), modules, _BANNING)
+        with patch.object(typecheck, "_tracked", return_value=frozenset(modules)), \
                 patch.object(typecheck, "_run_ty"), patch.object(typecheck, "_run_ruff"):
             reporter = typecheck.run(Path(td))
     ensure(reporter.findings == 1 and reporter.lines == ["=== tools ===", f"FAIL imports: 1 {_SCAN_FAIL}",
@@ -1416,56 +1418,39 @@ def _tracked_reads_the_index() -> None:
     ensure(found == {"a.py", "sub/b.pyi"}, f"the tracked modules read as {sorted(found)!r}")
 
 
-def _unreached(out: list[str]) -> list[str]:
-    """Return any unchecked-module errors, checker crashes, pin failures, or missing verdicts in `out`."""
-    refusals = ("did not check", "checker error(s)", "not installed",
-                "other than the pinned one")
-    def ty_verdict(line: str, platform: str) -> bool:
-        return (line.startswith(f"ok ty: every expression reachable under python-platform "
-                                f"{platform} ")
-                or (line.startswith("FAIL ty: ")
-                    and line.endswith(f" type error(s) under python-platform {platform}:")))
+def _indexed_checker_verdicts() -> None:
+    # Run the locked binaries on indexed modules, with an invalid untracked file alongside them.
+    with tempfile.TemporaryDirectory(prefix="holdfast-checker-inputs-") as td, \
+            patch.object(typecheck, "_user_config", return_value=None), patch.dict(os.environ):
+        os.environ.pop("PYTHONPATH", None)
+        root = Path(td)
+        modules = {"toolchain/cli/typecheck.py": "count: int = 1\n", "tests/test_typecheck.py": ""}
+        _write_tools(root, modules, _BANNING)
+        (root / "tools/ty.toml").write_text(_ADMITTED, encoding="utf-8")
+        (root / "tools/ignored.py").write_text("invalid syntax\n", encoding="utf-8")
+        _git(root, "init", "--quiet")
+        _git(root, "add", "--", *(f"tools/{name}" for name in modules))
+        report = typecheck.run(root)
+        ensure(not report.findings and sum(line.startswith("ok ruff:") for line in report.lines) == 1
+               and all(any(line.startswith(f"ok ty: every expression reachable under python-platform {platform} ")
+                           for line in report.lines) for platform in typecheck.TY_PLATFORMS),
+               f"an indexed fixture must reach both ty platforms and Ruff: {report.lines!r}")
 
-    problems = [line for line in out if any(refusal in line for refusal in refusals)]
-    problems.extend(f"no verdict from ty under python-platform {platform}"
-                    for platform in typecheck.TY_PLATFORMS
-                    if not any(ty_verdict(line, platform) for line in out))
-    if not any(line.startswith("ok ruff: every function is annotated")
-               or (line.startswith("FAIL ruff: ") and line.endswith(" lint finding(s):"))
-               for line in out):
-        problems.append("no verdict from ruff")
-    return problems
+        for control, refusal in ((patch.object(typecheck, "_find_executable", return_value=None),
+                                  "not installed"),
+                                 (patch.object(typecheck, "_read_tool_version", return_value="0.0.0"),
+                                  "other than the pinned one")):
+            with control:
+                missed = typecheck.run(root, sources=modules)
+            ensure(missed.findings == 2 and sum(refusal in line for line in missed.lines) == 2
+                   and not any(line.startswith(("ok ty:", "ok ruff:")) for line in missed.lines),
+                   f"an unavailable checker claimed success: {missed.lines!r}")
 
-
-def _live_runs(root: Path, tracked: frozenset[str]) -> Reporter:
-    """The gate's ty runs and its ruff run over `root`, held to `tracked`."""
-    reporter = Reporter()
-    typecheck._run_ty(reporter, root, tracked)
-    typecheck._run_ruff(reporter, root, tracked)
-    return reporter
-
-
-def _live_tree_reaches_every_tracked_module() -> None:
-    # Cover every tracked module with ty and ruff. Missing or mismatched tools must refuse.
-    root = Path(typecheck.__file__).resolve().parents[3]
-    tracked = typecheck._tracked(root)
-    ensure({"toolchain/cli/typecheck.py", "tests/test_typecheck.py"} <= tracked,
-           f"the live index must track the gate and its tests: {len(tracked)} module(s)")
-    reporter = _live_runs(root, tracked)
-    ensure(not _unreached(reporter.lines),
-           f"the live tree must reach every module it tracks: {_unreached(reporter.lines)!r} "
-           f"{reporter.lines!r}")
-    for control, refusal in ((patch.object(typecheck, "_find_executable", return_value=None),
-                              "not installed"),
-                             (patch.object(typecheck, "_read_tool_version", return_value="0.0.0"),
-                              "other than the pinned one")):
-        with control:
-            missed = _unreached(_live_runs(root, tracked).lines)
-        ensure(any(refusal in line for line in missed)
-               and "no verdict from ruff" in missed
-               and all(f"no verdict from ty under python-platform {platform}" in missed
-                       for platform in typecheck.TY_PLATFORMS),
-               f"a run that never happened must not read as reaching the tree: {missed!r}")
+        modules.pop("tests/test_typecheck.py")
+        with patch.object(typecheck, "_run_checker"):
+            missing = typecheck.run(root, sources=modules)
+        ensure(missing.findings == 1 and any("tests/test_typecheck.py must be tracked" in line for line in missing.lines),
+               f"the gate accepted incomplete input coverage: {missing.lines!r}")
 
 
 def cases() -> list[Case]:
@@ -1525,5 +1510,5 @@ def cases() -> list[Case]:
         Case("banned-list-covers-what-cannot-be-imported",
              _banned_list_covers_what_cannot_be_imported),
         Case("tracked-reads-the-index", _tracked_reads_the_index),
-        Case("live-tree-reaches-every-tracked-module", _live_tree_reaches_every_tracked_module),
+        Case("indexed-checker-verdicts", _indexed_checker_verdicts),
     ]

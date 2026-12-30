@@ -579,20 +579,21 @@ def _read_optional_bytes(path: Path) -> bytes | None:
         return None
 
 
-def _load_tracked_caches(root: Path, loaded: corpus.Corpus) -> tuple[dict[str, bytes], dict[str, str]]:
-    raw_cache: dict[str, bytes] = {}
-    text_cache: dict[str, str] = {}
-    files = hashing.probe_many(loaded.tracked, lambda rel: _read_optional_bytes(root / rel))
+def _load_tracked_caches(root: Path, loaded: corpus.Corpus,
+                         modules: typecheck.Sources | None = None) -> tuple[dict[str, bytes], dict[str, str]]:
+    # Both readers preserve newlines, so UTF-8 encoding recovers the bytes checked for whitespace.
+    text_cache = {doc.name: doc.raw for doc in loaded.docs}
+    if modules is not None:
+        text_cache.update((typecheck.TOOLS + path, text) for path, text in modules.items() if isinstance(text, str))
+    raw_cache = {path: text.encode("utf-8") for path, text in text_cache.items()}
+    unread = (rel for rel in loaded.tracked if rel not in raw_cache)
+    files = hashing.probe_many(unread, lambda rel: _read_optional_bytes(root / rel))
     for rel, raw in files.items():
-        doc = loaded.get(rel)
-        if doc is not None:
-            text_cache[rel] = doc.raw
         if raw is None:
             continue
         raw_cache[rel] = raw
-        if rel not in text_cache:
-            with contextlib.suppress(UnicodeDecodeError):
-                text_cache[rel] = raw.decode("utf-8")
+        with contextlib.suppress(UnicodeDecodeError):
+            text_cache[rel] = raw.decode("utf-8")
     return raw_cache, text_cache
 
 
@@ -639,7 +640,7 @@ def cheriasm_findings(root: Path, indexed: frozenset[str]) -> list[str]:
 
 
 def run(root: Path, *, loaded: corpus.Corpus | RuntimeError | None = None, native_examples: bool = True,
-        docstrings: Mapping[str, _Docstrings] | None = None) -> Reporter:
+        docstrings: Mapping[str, _Docstrings] | None = None, modules: typecheck.Sources | None = None) -> Reporter:
     """Run all repository hygiene, licensing, source-reference, and plan-summary checks."""
     reporter = Reporter()
     reporter.line("=== check ===" if native_examples else "=== check (portable) ===")
@@ -677,7 +678,7 @@ def run(root: Path, *, loaded: corpus.Corpus | RuntimeError | None = None, nativ
             if has_editor_syntax
             else None
         )
-        raw_cache, text_cache = _load_tracked_caches(root, loaded)
+        raw_cache, text_cache = _load_tracked_caches(root, loaded, modules)
         marks_future = pool.submit(licensing.marks_findings, root, loaded, text_cache=text_cache)
         editorconfig_future = pool.submit(
             editorconfig_findings,
@@ -794,13 +795,23 @@ def run_gate(root: Path, *, native_examples: bool = True) -> Reporter:
             docstrings[text] = _docstrings(tree)
 
     with ThreadPoolExecutor(max_workers=3) as pool:
-        type_future = pool.submit(typecheck.run, root, on_parse=collect)
+        modules = None
         try:
-            loaded: corpus.Corpus | RuntimeError = corpus.load(root)
+            listing = corpus.checkout(root)
         except (OSError, ValueError, RuntimeError) as error:
-            loaded = RuntimeError(str(error))
+            # Leave typecheck free to obtain its own narrower listing on a checkout failure.
+            loaded: corpus.Corpus | RuntimeError = RuntimeError(str(error))
+            type_future = pool.submit(typecheck.run, root)
+        else:
+            documents = pool.submit(corpus.load, root, listing=listing)
+            modules = typecheck.module_sources(root, listing)
+            type_future = pool.submit(typecheck.run, root, sources=modules, on_parse=collect)
+            try:
+                loaded = documents.result()
+            except (OSError, ValueError, RuntimeError) as error:
+                loaded = RuntimeError(str(error))
         check_future = pool.submit(run, root, loaded=loaded, native_examples=native_examples,
-                                   docstrings=docstrings)
+                                   docstrings=docstrings, modules=modules)
         markdown_future = pool.submit(markdown.run, root, loaded=loaded)
         reporter = check_future.result()
         reporter.extend(markdown_future.result())
