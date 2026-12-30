@@ -7,6 +7,7 @@ import copy
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import cast
+from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure, raises
 from toolchain import (
@@ -20,6 +21,7 @@ from toolchain import (
     sync_lowering,
 )
 from toolchain.elaborate_types import CheckedElaboration
+from toolchain.source import SourceIndex
 
 INDEPENDENT_CASES = True
 ROOT = TOOLS.parent
@@ -100,9 +102,22 @@ def _examples_module_correspondence_case() -> None:
 
 def _qualify_end_to_end_case() -> None:
     optional_ccomp = env.resolve_ccomp()
-    report = frontend_correspondence.qualify_frontend_correspondence(
-        ROOT, replay_rocq=True, ccomp_path=optional_ccomp,
-    )
+    packet = (ROOT / "examples/first_slice.hf").read_bytes()
+    with (
+        patch.object(parser, "parse_source", wraps=parser.parse_source) as parse,
+        patch.object(elaborate, "elaborate", wraps=elaborate.elaborate) as check,
+        patch.object(sync_lowering, "lower_module", wraps=sync_lowering.lower_module) as lower,
+    ):
+        report = frontend_correspondence.qualify_frontend_correspondence(
+            ROOT, replay_rocq=True, ccomp_path=optional_ccomp,
+        )
+    ensure(sum(call.args[1] == packet for call in parse.call_args_list) == 1,
+           "reparsed the inferred packet")
+    ensure(sum(call.args[0] == packet for call in check.call_args_list) == 1,
+           "rechecked the inferred packet")
+    ensure(sum((value.source if isinstance(value, SourceIndex) else value) == packet
+               for value, *_ in (call.args for call in lower.call_args_list)) == 1,
+           "lowered the inferred packet more than once")
     ensure(report.get("schema") == 1, f"unexpected schema: {report.get('schema')!r}")
     ensure(report.get("item") == "Q25at", f"unexpected item: {report.get('item')!r}")
     ensure(report.get("accepted") is True, f"expected accepted=True: {report!r}")

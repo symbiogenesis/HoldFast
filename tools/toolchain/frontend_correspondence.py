@@ -16,6 +16,8 @@ import json
 import re
 import tempfile
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 from typing import Final, cast
 
@@ -598,6 +600,31 @@ def _verify_lowered_module_receipt(
     }
 
 
+@dataclass(frozen=True)
+class _CheckedExample:
+    """Keep the parser response, checked terms and lowering together for one exact source."""
+
+    index: SourceIndex
+    parsed: dict[str, parser.Json]
+    checked: CheckedElaboration
+    package: JsonObject
+
+    @classmethod
+    def check(cls, compiled: parser.Build, source: bytes, *, path: Path | None = None) -> _CheckedExample:
+        parsed = parser.parse_source(compiled, source, surface=True)
+        checked = elaborate.elaborate(source, parsed)
+        package = _verify_source_package(source, parsed, checked, source_path=path)
+        return cls(SourceIndex(source), parsed, checked, package)
+
+    @cached_property
+    def lowered(self) -> sync_lowering.LoweredModule:
+        return sync_lowering.lower_module(self.index, self.parsed, checked=self.checked)
+
+    def verify_receipt(self) -> JsonObject:
+        ast = cast("Mapping[str, object]", self.parsed["ast"])
+        return _verify_lowered_module_receipt(self.index, ast, self.checked, self.lowered)
+
+
 def check_module_correspondence(
     root: Path,
     source_path: Path,
@@ -613,31 +640,31 @@ def check_module_correspondence(
         axioms = _verify_rocq_correspondence()
         rocq_verified = True
 
-    source = parser.read_source(source_path)
     with parser.cached_build(root) as compiled:
-        parsed = parser.parse_source(compiled, source, surface=True)
+        example = _CheckedExample.check(compiled, parser.read_source(source_path), path=source_path)
+    return _module_report(example, resolved_ccomp, rocq_verified=rocq_verified, axioms=axioms)
 
-    checked = elaborate.elaborate(source, parsed)
-    source_package = _verify_source_package(source, parsed, checked, source_path=source_path)
 
-    envelope = json.loads(checked.syntax)
-    ast_root = cast("dict[str, object]", envelope.get("ast", envelope))
-
-    index = SourceIndex(source)
+def _module_report(
+    example: _CheckedExample, resolved_ccomp: Path | None, *, rocq_verified: bool, axioms: list[str],
+) -> JsonObject:
+    source_path = example.package["source_path"]
+    checked = example.checked
     try:
-        lowered = sync_lowering.lower_module(index, parsed, checked=checked)
+        lowered = example.lowered
     except ValueError as exc:
         if "unconstrained Nat type is outside executable C11 lowering" not in str(exc):
             raise
-        word_checked = elaborate.elaborate(source, parsed, require_word_proofs=True)
+        word_checked = elaborate.elaborate(example.index.source, example.parsed, require_word_proofs=True)
         if ledger := solver_ledger.ledger(word_checked.gallina):
             raise ValueError(f"{source_path} word-proof elaboration relies on solver axioms: {ledger}") from exc
+        ast_root = cast("Mapping[str, object]", example.parsed["ast"])
         decls = cast("list[dict[str, object]]", ast_root.get("declarations", []))
         spec_erased: list[JsonObject] = []
         for decl in decls:
             if decl.get("kind") in _PROOF_DECL_KINDS:
                 span = cast("list[int]", decl["span"])
-                line, col = index.line_col(span[0])
+                line, col = example.index.line_col(span[0])
                 spec_erased.append({
                     "declaration": _node_text(decl["name"]),
                     "kind": decl["kind"],
@@ -652,7 +679,7 @@ def check_module_correspondence(
             "module": checked.module,
             "rocq_verified": rocq_verified,
             "axioms": axioms,
-            "source_package": source_package,
+            "source_package": example.package,
             "c11_lowering_applicable": False,
             "c11_lowering_refusal": str(exc),
             "executable_signatures": [],
@@ -666,7 +693,7 @@ def check_module_correspondence(
             "pending_external_producers": dict(PENDING_EXTERNAL_PRODUCERS),
         }
 
-    verified = _verify_lowered_module_receipt(index, ast_root, checked, lowered)
+    verified = example.verify_receipt()
     compcert_compile: JsonObject = {"available": False, "reason": "FreeHold ccomp executable not available"}
     if resolved_ccomp is not None:
         with tempfile.TemporaryDirectory(prefix="holdfast-frontend-corr-ccomp-") as tmp:
@@ -690,7 +717,7 @@ def check_module_correspondence(
         "module": lowered.module_name,
         "rocq_verified": rocq_verified,
         "axioms": axioms,
-        "source_package": source_package,
+        "source_package": example.package,
         "c11_lowering_applicable": True,
         "compcert_compile": compcert_compile,
         **verified,
@@ -710,31 +737,22 @@ def _expand_contextual_literals(source: bytes, checked: CheckedElaboration) -> b
 
 
 def _run_equivalence_pair(
-    compiled: parser.Build,
     name: str,
-    inferred_src: bytes,
-    explicit_src: bytes,
+    inferred: _CheckedExample,
+    explicit: _CheckedExample,
     driver_c: str,
     *,
     expected_stdout: str | None = None,
     ccomp_path: Path | None = None,
     ccomp_driver_c: str | None = None,
 ) -> JsonObject:
-    inf_parsed = parser.parse_source(compiled, inferred_src, surface=True)
-    exp_parsed = parser.parse_source(compiled, explicit_src, surface=True)
-
-    inf_checked = elaborate.elaborate(inferred_src, inf_parsed)
-    exp_checked = elaborate.elaborate(explicit_src, exp_parsed)
-    _verify_source_package(inferred_src, inf_parsed, inf_checked)
-    _verify_source_package(explicit_src, exp_parsed, exp_checked)
-
+    inf_checked, exp_checked = inferred.checked, explicit.checked
     norm_inf_gallina = inf_checked.gallina.replace(inf_checked.source_sha256, "<SRC>")
     norm_exp_gallina = exp_checked.gallina.replace(exp_checked.source_sha256, "<SRC>")
     if norm_inf_gallina != norm_exp_gallina:
         raise ValueError(f"explicit-vs-inferred pair '{name}' produced different Gallina")
 
-    inf_low = sync_lowering.lower_module(inferred_src, inf_parsed, checked=inf_checked)
-    exp_low = sync_lowering.lower_module(explicit_src, exp_parsed, checked=exp_checked)
+    inf_low, exp_low = inferred.lowered, explicit.lowered
     if inf_low.c_source != exp_low.c_source:
         raise ValueError(f"explicit-vs-inferred pair '{name}' produced different lowered C11")
 
@@ -772,22 +790,13 @@ def _check_partial_word_fixture(
         b"/*PROOF_SLOT*/",
         b"assert a <= 1000u32 && sum == a + b;\n    proof {\n        assert diff == sum - a && prod == b * 2u32;\n    }",
     )
-    clean_parsed = parser.parse_source(compiled, clean_src, surface=True)
-    proof_parsed = parser.parse_source(compiled, proof_src, surface=True)
-    clean_checked = elaborate.elaborate(clean_src, clean_parsed)
-    proof_checked = elaborate.elaborate(proof_src, proof_parsed)
-    _verify_source_package(clean_src, clean_parsed, clean_checked)
-    _verify_source_package(proof_src, proof_parsed, proof_checked)
-
-    clean_low = sync_lowering.lower_module(clean_src, clean_parsed, checked=clean_checked)
-    proof_index = SourceIndex(proof_src)
-    proof_low = sync_lowering.lower_module(proof_index, proof_parsed, checked=proof_checked)
-    if clean_low.c_source != proof_low.c_source:
+    clean = _CheckedExample.check(compiled, clean_src)
+    proof = _CheckedExample.check(compiled, proof_src)
+    proof_low = proof.lowered
+    if clean.lowered.c_source != proof_low.c_source:
         raise ValueError("proof/assert erasure did not preserve byte-identical C11 output")
 
-    envelope = json.loads(proof_checked.syntax)
-    ast_root = cast("dict[str, object]", envelope.get("ast", envelope))
-    verified = _verify_lowered_module_receipt(proof_index, ast_root, proof_checked, proof_low)
+    verified = proof.verify_receipt()
     guards = cast("list[dict[str, object]]", verified["partial_word_guards"])
     observed_ops = {cast("str", g["operator"]) for g in guards}
     expected_ops = {"+", "-", "*", "/", "%", "unary-", "ShiftLeft", "ShiftRight"}
@@ -952,16 +961,17 @@ def qualify_frontend_correspondence(
         axioms = _verify_rocq_correspondence()
         rocq_verified = True
 
-    example_reports = [
-        check_module_correspondence(root, root / rel, replay_rocq=False, ccomp_path=resolved_ccomp)
-        for rel in ("examples/first_slice.hf", "examples/copy_service.hf", "examples/word_count.hf")
-    ]
-
-    first_slice_src = parser.read_source(root / "examples/first_slice.hf")
     with parser.cached_build(root) as compiled:
-        fs_parsed = parser.parse_source(compiled, first_slice_src, surface=True)
-        fs_checked = elaborate.elaborate(first_slice_src, fs_parsed)
-        fs_explicit_src = _expand_contextual_literals(first_slice_src, fs_checked)
+        def check_example(name: str) -> _CheckedExample:
+            path = root / "examples" / name
+            return _CheckedExample.check(compiled, parser.read_source(path), path=path)
+
+        packet = check_example("first_slice.hf")
+        example_reports = [
+            _module_report(example, resolved_ccomp, rocq_verified=False, axioms=[])
+            for example in (packet, check_example("copy_service.hf"), check_example("word_count.hf"))
+        ]
+        fs_explicit_src = _expand_contextual_literals(packet.index.source, packet.checked)
 
         first_slice_driver_c = """\
 #include <stdio.h>
@@ -994,20 +1004,18 @@ int main(void) {
 
         equivalence_pairs = [
             _run_equivalence_pair(
-                compiled,
                 "width_boundaries_and_range",
-                _INFERRED_BOUNDARY_SOURCE,
-                _EXPLICIT_BOUNDARY_SOURCE,
+                _CheckedExample.check(compiled, _INFERRED_BOUNDARY_SOURCE),
+                _CheckedExample.check(compiled, _EXPLICIT_BOUNDARY_SOURCE),
                 _BOUNDARY_DRIVER_C,
                 expected_stdout=_EXPECTED_BOUNDARY_STDOUT,
                 ccomp_path=resolved_ccomp,
                 ccomp_driver_c=_BOUNDARY_CCOMP_DRIVER_C,
             ),
             _run_equivalence_pair(
-                compiled,
                 "first_slice_contextual_literals",
-                first_slice_src,
-                fs_explicit_src,
+                packet,
+                _CheckedExample.check(compiled, fs_explicit_src),
                 first_slice_driver_c,
                 expected_stdout="ok=1 copied=2 len=2 ro=0\n",
                 ccomp_path=resolved_ccomp,
