@@ -3,7 +3,7 @@
 
 from typing import Any
 
-from toolchain import native_stage0_ir, native_stage0_projection
+from toolchain import dialect, native_stage0_ir, native_stage0_projection
 from toolchain.hashing import sha256_bytes
 from toolchain.jsonutil import json_digest
 
@@ -14,6 +14,8 @@ PASSES = (
     "native_stage0_layout", "native_stage0_stack", "native_stage0_work", "native_stage0_delivery",
     "native_stage0_fault", "native_stage0_placement", "native_stage0_bank", "native_stage0_machine",
     "native_stage0_realization", "native_stage0_certificate",
+    "packet_guard_words", "packet_image_flow", "packet_caller_words", "packet_steps",
+    "native_stage0_window", "native_stage0_return",
 )
 THEOREMS = (
     "StagePass.guarded", "StagePass.budget",
@@ -37,6 +39,12 @@ THEOREMS = (
     "StageRealization.expression_ok", "StageRealization.arguments_ok", "StageRealization.returned",
     "StageRealization.simulation", "StageCertificate.execution", "StageCertificate.publication",
     "StageCertificate.refusal", "StageCertificate.exports", "StageCertificate.coverage", "StageCertificate.controls",
+    "StageWindow.footprint", "StageWindow.decode_store", "StageWindow.decode_load", "StageWindow.save",
+    "StageWindow.restore", "StageWindow.across_call", "StageWindow.selection", "StageWindow.cleanup",
+    "StageWindow.wipe_words", "StageWindow.controls",
+    "StageReturn.inverse", "StageReturn.reloaded", "StageReturn.charge", "StageReturn.nested",
+    "StageReturn.returns", "StageReturn.controls", "packet_effects.words_checked", "slots_effects.words_checked",
+    "packet_effects.windows_3", "packet_effects.windows_9", "slots_effects.windows_0",
     "packet_effects.registers_3", "packet_effects.registers_9", "slots_effects.registers_0",
     "packet_effects.machine_3", "packet_effects.machine_9", "slots_effects.machine_0",
     "packet_effects.placement_3", "packet_effects.placement_9", "slots_effects.placement_0",
@@ -121,6 +129,26 @@ def _registers(ir: Node) -> tuple[str, Node]:
         rows.append(f'("{name}", Some (({n},{before}),({m},{after})))')
         report[name] = {"register_span": [n, m], "peak_private_bytes": [before, after]}
     return "[\n    " + ";\n    ".join(rows) + "]", report
+
+
+def _windows(registers: Node) -> tuple[str, str, Node]:
+    """Assemble each [transfer](../rocq/native_stage0_window.v#selection) for both possible register kinds."""
+    instructions = []
+    terms = []
+    for r in range(8, 32):
+        offset = 16 * (r - 8)
+        words = {op: dialect.encode(op, [r, offset, 2], 0) for op in ("sd", "sc", "ld", "lc")}
+        words["clear"] = dialect.encode("sd", [0, offset, 2], 0)
+        instructions.append({"register": r, "offset": offset, **words})
+        terms.append(f"({r}%N, " + ", ".join(f"{word:#x}%N" for word in words.values()) + ")")
+    prefixes = {}
+    rows = []
+    for name, info in registers.items():
+        before, after = (min(n, len(instructions)) for n in info["register_span"])
+        prefixes[name] = [before, after]
+        rows.append(f'("{name}", Some (firstn {before} transfers, firstn {after} transfers))')
+    return ("[\n  " + ";\n  ".join(terms) + "]", "[\n  " + ";\n  ".join(rows) + "]",
+            {"transfers": instructions, "prefix_lengths": prefixes})
 
 
 def _budgets(ir: Node, capacity: int) -> tuple[str, Node]:
@@ -256,6 +284,7 @@ def proof(
     lines = [
         "Require Import native_stage0_pipeline native_stage0_erasure native_stage0_frames native_stage0_depth.",
         "Require Import native_stage0_delivery native_stage0_placement native_stage0_certificate.",
+        "Require Import native_stage0_window.",
         "Import StagePipeline.",
         native_stage0_projection.erasure(source, after="frozen_json"),
     ]
@@ -273,6 +302,12 @@ def proof(
     lines.append("Proof. vm_compute. repeat split. Qed.")
     layout, placements = _placements(ir)
     register_terms, registers = _registers(ir)
+    transfers, windows, saves = _windows(registers)
+    lines.extend((
+        f"Definition transfers := {transfers}.",
+        "Theorem words_checked : StageWindow.table 24 = transfers.",
+        "Proof. vm_compute. reflexivity. Qed.",
+    ))
     budgets = {}
     for capacity in ((3, 9) if packet else (0,)):
         expected, budgets[str(capacity)] = _budgets(ir, capacity)
@@ -287,6 +322,11 @@ def proof(
             "Proof. vm_compute. reflexivity. Qed.",
             f"Theorem registers_{capacity} : StageCertificate.report {env} inputs_{capacity} = {register_terms}.",
             "Proof. vm_compute. reflexivity. Qed.",
+            f"Theorem windows_{capacity} :",
+            "  map (fun row => (fst row, option_map (fun '((n,_),(m,_)) =>",
+            "    (StageWindow.table n,StageWindow.table m)) (snd row)))",
+            f"    (StageCertificate.report {env} inputs_{capacity}) = {windows}.",
+            f"Proof. rewrite registers_{capacity}. vm_compute. reflexivity. Qed.",
             f"Theorem machine_{capacity} name code p st :",
             f"  find (fun row => String.eqb (fst row) name) inputs_{capacity} = Some (name,code) ->",
             f"  StageCertificate.matched {env} {limit} name code inputs_{capacity} p st",
@@ -320,4 +360,5 @@ def proof(
             "Qed.",
         ))
     return lines, {**report, "annotated_sha256": json_digest(source["pre_erasure_ir"]), "depth": limit,
-                   "ir_budgets": budgets, "spill_layouts": placements, "registers": registers}
+                   "ir_budgets": budgets, "spill_layouts": placements, "registers": registers,
+                   "caller_saves": saves}

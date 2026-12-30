@@ -16,6 +16,18 @@ Module E := PacketEntryExclusion.
 Module B := PacketEntryBridge.
 Local Open Scope N_scope.
 
+(* The [independent execution](../toolchain/packet_machine.py) compares
+   the tagged register writes with Sail. Check the raw words against the
+   projected fields, including the packet mask on the early refusal. *)
+Definition encoded cap :=
+  let permission := match E.arg_perm cap with
+    | 255 => 25 | 254 => 9 | 6 => 2 | 2 => 1 | _ => 32 end in
+  let exponent := N.log2 (E.arg_len cap) - 5 in
+  let granule := 2^(exponent - 1) in
+  let lo := E.arg_base cap / granule mod 256 in
+  let hi := (E.arg_base cap + E.arg_len cap) / granule mod 64 in
+  permission * 2^59 + (31 - exponent) * 2^50 + lo * 2^42 + hi * 2^36 + E.arg_addr cap.
+
 Inductive Value :=
 | Unknown
 | Scalar (bits : N)

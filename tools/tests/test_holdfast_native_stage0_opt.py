@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure
 from toolchain import (
+    dialect,
     native_service_replay,
     native_stage0_ir,
     native_stage0_opt,
@@ -383,8 +384,14 @@ def _pipeline_results(checked: dict[str, Any]) -> None:
             "StageCertificate.coverage", "StageCertificate.controls", "packet_effects.machine_3",
             "packet_effects.machine_9", "slots_effects.machine_0", "slots_effects.registers_0"}
            <= set(checked["pipeline_theorems"]), "missing register allocation or machine execution proof")
+    ensure({"StageWindow.footprint", "StageWindow.selection", "StageWindow.across_call", "StageWindow.cleanup",
+            "StageWindow.wipe_words", "StageWindow.controls", "StageReturn.reloaded", "StageReturn.returns",
+            "StageReturn.charge", "StageReturn.nested", "StageReturn.controls",
+            "packet_effects.words_checked", "slots_effects.words_checked",
+            "packet_effects.windows_3", "packet_effects.windows_9", "slots_effects.windows_0"}
+           <= set(checked["pipeline_theorems"]), "missing caller transfer or cleanup proof")
     for name in ("loops", "specialize", "inline", "pipeline", "layout", "stack", "work", "delivery",
-                 "fault", "placement", "bank", "machine", "realization", "certificate"):
+                 "fault", "placement", "bank", "machine", "realization", "certificate", "window", "return"):
         filename = f"native_stage0_{name}.v"
         ensure(checked["pipeline_sha256"][filename] == sha256_bytes((TOOLS / "rocq" / filename).read_bytes()),
                f"wrong proof identity for {filename}")
@@ -399,12 +406,27 @@ def _pipeline_results(checked: dict[str, Any]) -> None:
         pipeline = probe["pipeline"]
         placements = pipeline["spill_layouts"]
         registers = pipeline["registers"]
+        saves = pipeline["caller_saves"]
+        ensure(saves["prefix_lengths"].keys() == registers.keys(), "incomplete caller transfer table")
+        for i, row in zip(range(24), saves["transfers"], strict=True):
+            r, offset = i + 8, 16 * i
+            ensure(row["register"] == r and row["offset"] == offset, "caller register or offset mismatch")
+            for op, form in (("ld", 0x3003), ("lc", 0x200F), ("sd", 0x3023), ("sc", 0x4023), ("clear", 0x3023)):
+                word = row[op]
+                store = op in {"sd", "sc", "clear"}
+                expected = 0 if op == "clear" else r
+                actual = (word >> (20 if store else 7)) & 31
+                delta = ((word >> 25) << 5) + ((word >> 7) & 31) if store else word >> 20
+                ensure((word & 0x707F) == form and ((word >> 15) & 31) == 2
+                       and actual == expected and delta == offset, f"wrong {op} at c2+{offset}")
         ensure(registers.keys() == placements.keys(), "incomplete private storage table")
         ensure(set(placements) == set(probe["projected_functions"]) and set(pipeline["ir_budgets"]) == capacities,
                f"incomplete allocation report for {client}")
         for function, layout in placements.items():
             before, after = registers[function]["peak_private_bytes"]
             n, m = registers[function]["register_span"]
+            ensure(saves["prefix_lengths"][function] == [min(n, 24), min(m, 24)],
+                   f"wrong transfer count for {function}")
             ensure(n >= m > 0 and before >= after and before % 16 == after % 16 == 0,
                    f"invalid register compaction for {function}")
             occupied: set[int] = set()
@@ -498,6 +520,22 @@ def _undercharged_save_case() -> None:
            f"wrong missing caller save refusal: {detail[:700]}")
 
 
+def _wrong_cleanup_case() -> None:
+    """Leave every restore intact but erase the penultimate slot twice."""
+    encode = dialect.encode
+
+    def change(op: str, args: list[int], pc: int) -> int:
+        if op == "sd" and args == [0, 368, 2]:
+            return encode("sd", [0, 352, 2], pc)
+        return encode(op, args, pc)
+
+    with patch.object(dialect, "encode", change), TestCase().assertRaises(RuntimeError) as refused:
+        native_stage0_opt.qualify_native_stage0_opt(ROOT)
+    detail = str(refused.exception)
+    ensure("packet_effects.v" in detail and "Unable to unify" in detail,
+           f"wrong misplaced cleanup refusal: {detail[:700]}")
+
+
 def _stale_projection_case() -> None:
     """Both Python projections omit one iteration of the payload copy."""
     project = native_service_replay.project
@@ -532,5 +570,7 @@ def cases() -> list[Case]:
         Case("NativeStage0Opt rejects invalid spill indices and kinds", _allocation_refusals_case),
         Case("NativeStage0Opt refuses an understated stack peak", _undercharged_stack_case, lane="toolchain"),
         Case("NativeStage0Opt refuses a missing caller save", _undercharged_save_case, lane="toolchain"),
+        Case("NativeStage0Opt refuses a cleanup word targeting the adjacent slot", _wrong_cleanup_case,
+             lane="toolchain"),
         Case("NativeStage0Opt refuses matching projection errors on both sides", _stale_projection_case, lane="toolchain"),
     ]

@@ -31,23 +31,7 @@ Proof.
   - intros bound. exists (N.to_nat r). rewrite in_seq. lia.
 Qed.
 
-Lemma packed_fits v : valid v = true -> packed v < 2^64.
-Proof.
-  destruct v as [|x|lo pos hi perm|p|p|p]; [discriminate|now apply N.ltb_lt| | | |].
-  - cbn [valid]. rewrite !andb_true_iff, existsb_exists.
-    intros [bounds [p [member eq]]]. apply N.eqb_eq in eq. subst perm.
-    cbv beta iota zeta delta [packed PacketCallerProjection.encoded C.E.arg_perm C.E.arg_addr
-      C.E.arg_base C.E.arg_len].
-    assert (small : (match p with 255 => 25 | 254 => 9 | 6 => 2 | 2 => 1 | _ => 32 end) <= 25).
-    { cbn in member. destruct member as [<-|[<-|[<-|[<-|[]]]]]; discriminate || reflexivity. }
-    destruct bounds as [[[_ limit] _] _]. apply N.ltb_lt in limit.
-    pose proof (N.mod_lt (lo / 2^(N.log2 (hi-lo) - 5 - 1)) 256 ltac:(discriminate)).
-    pose proof (N.mod_lt ((lo + (hi-lo)) / 2^(N.log2 (hi-lo) - 5 - 1)) 64 ltac:(discriminate)).
-    lia.
-  - cbn [valid packed cursor]. rewrite N.ltb_lt. lia.
-  - cbn [valid packed cursor]. rewrite N.ltb_lt. lia.
-  - cbn [valid packed cursor]. rewrite N.ltb_lt. lia.
-Qed.
+Include PacketBlock.
 
 (* Factor out decoding so that each of the two transfer forms at all
    thirty offsets can be checked independently of register contents. *)
@@ -84,77 +68,6 @@ Lemma decode_clear r s : In r (31 :: indices) ->
 Proof.
   intros member. do 31 (destruct member as [<-|member]; [reflexivity|]). contradiction.
 Qed.
-
-Lemma frame n addr bits m q :
-  q < addr \/ addr + N.of_nat n <= q ->
-  B.last_write (C.store_bytes n addr bits m) q = B.last_write m q.
-Proof.
-  revert addr bits m. induction n as [|n ih]; intros addr bits m away; [reflexivity|].
-  cbn [C.store_bytes]. rewrite ih by lia. cbn [B.last_write].
-  destruct (N.eqb_spec addr q); [lia |reflexivity].
-Qed.
-
-Lemma round_bytes n addr bits m :
-  bits < 256 ^ N.of_nat n ->
-  B.little_endian (C.store_bytes n addr bits m) addr n = Some bits.
-Proof.
-  revert addr bits m. induction n as [|k ih]; intros addr bits m bound.
-  - change (bits < 1) in bound. replace bits with 0 by lia. reflexivity.
-  - cbn [B.little_endian]. cbn [C.store_bytes]. rewrite frame by lia.
-    cbn [B.last_write]. rewrite N.eqb_refl, ih.
-    + rewrite (proj2 (N.ltb_lt _ _) (N.mod_lt bits 256 ltac:(discriminate))).
-      f_equal. pose proof (N.div_mod bits 256 ltac:(discriminate)). lia.
-    + rewrite Nat2N.inj_succ, N.pow_succ_r' in bound.
-      apply N.Div0.div_lt_upper_bound. exact bound.
-Qed.
-
-Lemma read_frame n q m m' :
-  (forall addr, q <= addr < q + N.of_nat n -> B.last_write m addr = B.last_write m' addr) ->
-  B.little_endian m q n = B.little_endian m' q n.
-Proof.
-  revert q. induction n as [|n ih]; intros q same; [reflexivity|].
-  cbn [B.little_endian]. rewrite same by lia. rewrite ih by (intros; apply same; lia). reflexivity.
-Qed.
-
-Inductive Block : list N -> Machine -> Machine -> Prop :=
-| Empty s : Block [] s s
-| Next s w es t code u :
-    stopped s = false -> execute s w = Some (es, t) -> pc t = pc s + 4 ->
-    Block code t u -> Block (w :: code) s u.
-
-Lemma consecutive first s t second u :
-  Block first s t -> Block second t u -> Block (first ++ second) s u.
-Proof. intros a b. induction a; [exact b|cbn [app]; econstructor; eauto]. Qed.
-
-Lemma fetch_next prefix w rest :
-  fetch (prefix ++ w :: rest) (F.base + F.extent prefix) = Some w.
-Proof.
-  unfold fetch, F.aligned, F.extent.
-  rewrite (proj2 (N.leb_le F.base (F.base + 4 * N.of_nat (length prefix))) ltac:(lia)).
-  replace (F.base + 4 * N.of_nat (length prefix) - F.base) with
-    (N.of_nat (length prefix) * 4) by lia.
-  rewrite N.div_mul by discriminate. rewrite Nat2N.id.
-  rewrite N.mul_comm, N.Div0.mod_add.
-  change (nth_error (prefix ++ w :: rest) (length prefix) = Some w).
-  now rewrite nth_error_app2, Nat.sub_diag by lia.
-Qed.
-
-Lemma from_words code s t :
-  Block code s t -> forall prefix, pc s = F.base + F.extent prefix ->
-    exists log, Steps (prefix ++ code) s log t /\ map word log = code /\ pc t = pc s + F.extent code.
-Proof.
-  induction 1 as [s|s w es u code t active step advanced rest ih]; intros prefix here.
-  - exists []. split; [constructor|]. split; [reflexivity|change (pc s = pc s + 0); now rewrite N.add_0_r].
-  - destruct (ih (prefix ++ [w])) as [log [path [words last]]].
-    { rewrite advanced, here. unfold F.extent. rewrite length_app. cbn [length]. lia. }
-    rewrite <- app_assoc in path. exists (retired (pc s) w es :: log).
-    split; [econstructor; [assumption|rewrite here; apply fetch_next|exact step|exact path]|].
-    split; [cbn [map word]; now rewrite words|].
-    rewrite last, advanced. unfold F.extent. cbn [length]. lia.
-Qed.
-
-Definition ran code s t := exists log,
-  Steps code s log t /\ map word log = code /\ pc t = pc s + F.extent code.
 
 Definition saved v := if tagged v then v else C.Unknown.
 Definition stored s r v :=
@@ -243,9 +156,6 @@ Proof.
               apply other; [intros ->; apply absent; now left|assumption].
 Qed.
 
-Definition assign s r v :=
-  machine (pc s + 4) (replace (bank s) r v) (memory s) (tags s) (returns s) false.
-
 Lemma one_fill r s v : bank s 31 = window -> In r indices -> valid v = true ->
   stored s r v ->
   execute s (fill r (tagged v)) =
@@ -263,37 +173,6 @@ Qed.
 
 (* Both register sweeps leave memory and its tags unchanged. The sweep
    for erasure writes zero into c31 as well as every saved register. *)
-Definition sets rs source s t :=
-  stopped t = false /\ memory t = memory s /\ tags t = tags s /\
-  (forall r, In r rs -> bank t r = source r) /\
-  (forall r, ~ In r rs -> bank t r = bank s r).
-
-Lemma sweep (code : N -> N) values (inv : Machine -> Prop) rs s :
-  stopped s = false -> inv s ->
-  (forall t r, inv t -> In r rs -> exists changes,
-    execute t (code r) = Some (changes, assign t r (values r))) ->
-  (forall t r, inv t -> In r rs -> inv (assign t r (values r))) ->
-  exists t, Block (map code rs) s t /\ sets rs values s t.
-Proof.
-  revert s. induction rs as [|r rs ih]; intros s active state step stable.
-  - exists s. split; [constructor|]. split; [exact active|]. split; [reflexivity|].
-    split; [reflexivity|]. split; [intros k hit; inversion hit|auto].
-  - destruct (step s r state (or_introl eq_refl)) as [changes executed].
-    destruct (ih (assign s r (values r)) eq_refl (stable s r state (or_introl eq_refl))
-      (fun t k ok member => step t k ok (or_intror member))
-      (fun t k ok member => stable t k ok (or_intror member)))
-      as [u [tail [live [mem [saved [done other]]]]]].
-    exists u. split.
-    + cbn [map]. econstructor; [exact active|exact executed|reflexivity|exact tail].
-    + split; [exact live|]. split; [exact mem|]. split; [exact saved|]. split.
-      * intros k [<-|hit]; [|now apply done].
-        destruct (in_dec N.eq_dec r rs); [now apply done|].
-        rewrite other by assumption. cbn [assign bank]. unfold replace. now rewrite N.eqb_refl.
-      * intros k absent. rewrite other by (intros hit; apply absent; now right).
-        cbn [assign bank]. unfold replace.
-        destruct (N.eqb_spec k r); [subst; exfalso; now apply absent, in_eq|reflexivity].
-Qed.
-
 Definition armed s := machine F.base (replace (bank s) 31 window) (memory s) (tags s) [] false.
 Definition save_code mask := spilling mask indices ++ map clear (31 :: indices).
 Definition load_code mask := filling mask indices.
