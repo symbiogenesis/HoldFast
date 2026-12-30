@@ -316,13 +316,19 @@ Keep using [candidate validation](#validation-profiles) for landing.
 
 Run the complete test profile successfully once to record its local baseline.
 Use `test --affected --list` to preview selection and `test --affected` to
-run it. The baseline under `out/test-baselines/` binds the lane, test profile,
-Python environment, shared compiler and locked tool inputs, and each eligible
-module's source and declared fixtures. Only a complete passing run of the
-profile can replace it. Modules with untracked host or toolchain inputs run
-each time. A missing or unusable baseline selects the full profile, including
-when the shared inputs change or an extra `PYTHONPATH` is set. The preview gives
-the reason for each decision. Use the full test profile for validation.
+run it. A complete passing run records its eligible
+[verdict digests](#test-and-digest-caching) under `out/test-baselines/`. Each
+digest identifies the exact passing dependency record for one module. Both
+fresh and cached passes count. Selection rechecks only those records. A
+missing, changed or evicted verdict, an uncacheable module or an unavailable
+lane selects that module for fresh execution. A different passing verdict
+cannot substitute for the one recorded in the baseline.
+
+A missing or unusable baseline selects the full profile. So do changes to
+shared compiler sources, locked tools, the Python environment or the lane
+configuration. The preview gives the reason for each decision. Filtered runs,
+failed runs and `--affected` leave the baseline untouched. Use the full test
+profile for validation.
 
 <a id="test-and-digest-caching"></a>
 

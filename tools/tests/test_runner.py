@@ -5,11 +5,12 @@ import json
 import os
 import shutil
 import tempfile
+from contextlib import chdir
 from pathlib import Path
 from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, Lane, ensure
-from toolchain import corpus, hashing, test_selection
+from toolchain import corpus, hashing, test_cache, test_selection
 from toolchain.cli import test as runner
 from toolchain.sharding import Shard
 
@@ -206,7 +207,6 @@ def _fanout_batch_and_final_check_controls() -> None:
 
 
 def _affected_input_capture() -> None:
-    names = ["test_estimates", "test_holdfast_elaboration_protocol", "test_host"]
     module = "tools/tests/test_holdfast_elaboration_protocol.py"
     fixture = "tools/tests/test_holdfast_elaborate.py"
     compiler = "tools/toolchain/example.py"
@@ -221,52 +221,52 @@ def _affected_input_capture() -> None:
             path.write_text(f"original {name}\n", encoding="utf-8")
         shutil.copyfile(TOOLS / "cheriasm-pin.json", root / "tools/cheriasm-pin.json")
         shutil.copytree(TOOLS / "cheriasm", root / "tools/cheriasm", ignore=shutil.ignore_patterns("__pycache__"))
-        with (patch.object(corpus, "read_index", return_value=corpus.Index(files, {}, frozenset(files))),
+        with (chdir(root),
+              patch.object(corpus, "_git", return_value=[]),
+              patch.object(corpus, "git_revision", return_value="a" * 40),
+              patch.object(test_cache, "_probe_tool_locations", return_value={}),
+              patch.object(corpus, "read_index", return_value=corpus.Index(files, {}, frozenset(files))),
               patch.object(test_selection, "_runtime_files", return_value="runtime") as runtime):
-            def capture(profile: str = "default", lanes: frozenset[str] = _LANES) -> test_selection.Snapshot | None:
-                return test_selection.capture(test_selection.observe(root), names, lanes, profile)
+            def capture(*, slow: bool = False, lanes: frozenset[str] = _LANES) -> str | None:
+                ctx = test_cache.capture_context(test_selection.observe(root), lanes, slow=slow, require_toolchain=False)
+                return ctx.baseline_key if ctx is not None else None
 
             original = capture()
-            if original is None:
-                raise AssertionError("declared tracked inputs could not be captured")
-
-            def selected(current: test_selection.Snapshot | None) -> list[str]:
-                return [decision.name for decision in test_selection.select(names, current, original) if decision.run]
-
-            ensure(selected(original) == ["test_host"], "undeclared host module was skipped")
+            ensure(original is not None, "declared tracked inputs could not be captured")
             (root / fixture).write_text("updated fixture\n", encoding="utf-8")
-            ensure(selected(capture()) == names[1:],
-                   "a change in an imported fixture did not reselect just its consumers")
-            ensure(selected(capture("slow")) == names,
-                   "a baseline carried into a different profile was eligible")
-            ensure(selected(capture(lanes=frozenset({"any", "guest"}))) == names,
+            ensure(capture() == original, "a test fixture invalidated unrelated modules")
+            ensure(capture(slow=True) != original, "a baseline carried into a different profile was eligible")
+            ensure(capture(lanes=frozenset({"any", "guest"})) != original,
                    "a baseline carried into a different lane was eligible")
             (root / "tools/tests/untracked.py").write_text("# new import\n", encoding="utf-8")
             ensure(capture() is None,
                    "an untracked import was admitted into the shared closure")
             (root / "tools/tests/untracked.py").unlink()
             runtime.return_value = "other runtime"
-            ensure(selected(capture()) == names,
+            ensure(capture() != original,
                    "a changed runtime reused the baseline")
             runtime.return_value = "runtime"
             for source in (assembler, "tools/cheriasm/py.typed", *test_selection.ASSEMBLY_DATA, *test_selection.FANOUT_DATA):
                 saved = (root / source).read_bytes()
                 (root / source).write_text("changed\n", encoding="utf-8")
-                ensure(selected(capture()) == names, f"a change to {source} reused the baseline")
+                ensure(capture() != original, f"a change to {source} reused the baseline")
                 (root / source).write_bytes(saved)
                 ensure(capture() is not None, f"restoring {source} did not restore cache eligibility")
             (root / compiler).write_text("updated compiler\n", encoding="utf-8")
-            ensure(selected(capture()) == names,
+            ensure(capture() != original,
                    "a changed shared compiler input reused the baseline")
 
 
 def _affected_baseline_lifecycle() -> None:
     names = ["test_estimates", "test_host", "test_validate"]
     calls: list[str] = []
-    original = test_selection.Snapshot("a" * 64, {"test_estimates": "b" * 64, "test_validate": "c" * 64})
-    changed = test_selection.Snapshot(original.context, {**original.modules, "test_estimates": "d" * 64})
+    fixture = "tools/tests/test_support.py"
+    files = (*test_selection.SHARED_FILES, *test_selection.FANOUT_DATA, fixture,
+             *(f"tools/tests/{name}.py" for name in names))
 
     def loaded(name: str, *_args: object) -> list[Case]:
+        if name == "test_host":
+            (root / "host-output.txt").write_text("uncacheable", encoding="utf-8")
         if name == "test_validate":
             return [Case("guest case", lambda: calls.append(name), lane="guest")]
         return [Case(name, lambda: calls.append(name))]
@@ -276,9 +276,19 @@ def _affected_baseline_lifecycle() -> None:
           patch.object(runner, "_lanes", return_value=_LANES),
           patch.object(runner, "_load", side_effect=loaded) as load,
           patch.object(runner, "ProcessPoolExecutor") as pool,
-          patch.object(test_selection, "observe", return_value=None),
-          patch.object(test_selection, "capture", return_value=original) as capture):
-        root = Path(directory)
+          chdir(directory),
+          patch.object(corpus, "_git", return_value=[]),
+          patch.object(corpus, "git_revision", return_value="a" * 40),
+          patch.object(corpus, "read_index", return_value=corpus.Index(files, {}, frozenset(files))),
+          patch.object(test_cache, "_probe_tool_locations", return_value={}),
+          patch.object(test_cache, "cache_root", return_value=Path(directory) / "out/cache"),
+          patch.object(test_selection, "_runtime_files", return_value="runtime") as runtime):
+        root = Path(directory).resolve()
+        for name in files:
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("from tests import test_support" if name.endswith("test_estimates.py") else "",
+                            encoding="utf-8")
         baseline = test_selection.baseline_path(root, slow=False, require_toolchain=False)
         pool.return_value.__enter__.return_value.map.side_effect = map
         preview = runner.run(baseline_root=root, affected=True, preview=True)
@@ -290,8 +300,9 @@ def _affected_baseline_lifecycle() -> None:
         ensure(runner.run(baseline_root=root).findings == 0 and baseline.is_file(),
                "complete passing run did not write a baseline")
         accepted = baseline.read_bytes()
-        ensure(test_selection.load(baseline) == test_selection.Snapshot(original.context, {"test_estimates": "b" * 64}),
-               "baseline credited a lane-skipped or untracked module")
+        saved = test_selection.load(baseline)
+        ensure(saved is not None and set(saved.modules) == {"test_estimates"},
+               f"baseline credited a lane-skipped or uncacheable module: {saved}")
         pool.reset_mock()
         preview = runner.run(baseline_root=root, affected=True, preview=True)
         ensure(not pool.called and "skip test_estimates: tracked inputs match the passing baseline" in preview.lines,
@@ -301,22 +312,26 @@ def _affected_baseline_lifecycle() -> None:
         ensure(report.findings == 0 and calls == ["test_host"] and baseline.read_bytes() == accepted,
                "affected run selected the wrong cases or rewrote its baseline")
 
-        capture.return_value = changed
+        (root / fixture).write_text("# changed fixture", encoding="utf-8")
         calls.clear()
         ensure(runner.run(baseline_root=root, affected=True).findings == 0
                and sorted(calls) == ["test_estimates", "test_host"] and baseline.read_bytes() == accepted,
                "changed test did not keep running against the last complete passing baseline")
         ensure(runner.run(only="host", baseline_root=root).findings == 0 and baseline.read_bytes() == accepted,
                "partial run replaced the baseline")
-        capture.side_effect = (original, changed)
+        runtime.side_effect = ("runtime", "changed", "changed")
         ensure(runner.run(baseline_root=root).findings == 0 and baseline.read_bytes() == accepted,
                "source change during a complete run replaced the baseline")
-        capture.side_effect = None
+        runtime.side_effect = None
         load.side_effect = None
         load.return_value = "failed to load"
         ensure(runner.run(baseline_root=root).findings > 0 and baseline.read_bytes() == accepted,
                "failed complete run replaced the baseline")
 
+        corrupted = json.loads(accepted)
+        corrupted["modules"]["test_estimates"] = "d" * 64
+        baseline.write_text(json.dumps(corrupted), encoding="utf-8")
+        ensure(test_selection.load(baseline) is None, "a substituted verdict survived baseline verification")
         baseline.write_text('{"format": "holdfast-test-baseline-v1", "format": "broken"}', encoding="utf-8")
         preview = runner.run(baseline_root=root, affected=True, preview=True)
         ensure(all(f"run {name}: no usable complete passing baseline" in preview.lines for name in names),

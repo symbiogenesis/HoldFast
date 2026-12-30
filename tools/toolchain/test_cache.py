@@ -19,7 +19,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
-from toolchain import corpus, env, hashing, proofenv, rocq_cache
+from toolchain import corpus, env, hashing, proofenv, rocq_cache, test_selection
 from toolchain.atomic import publish_report
 from toolchain.hashing import file_sha256, file_sha256_many, read_bounded, sha256_bytes
 from toolchain.jsonutil import exceeds_nesting, json_digest, unique_object
@@ -129,6 +129,13 @@ class ContextSnapshot:
     lanes: tuple[str, ...]
     slow: bool
     require_toolchain: bool
+    sources: test_selection.Sources | None
+
+    @property
+    def baseline_key(self) -> str | None:
+        if self.sources is None:
+            return None
+        return json_digest({"context": self.context_key, "shared": self.sources.shared})
 
 
 @dataclass(frozen=True, slots=True)
@@ -306,7 +313,9 @@ def capture_context(
             "gitlinks": index.gitlinks,
             "indexed": sorted(index.indexed),
         })
-        base_digests = file_sha256_many([resolved_root / rel for rel in SHARED_FILES])
+        sources = test_selection.capture(inputs)
+        base_digests = (sources.digests if sources is not None
+                        else file_sha256_many([resolved_root / rel for rel in SHARED_FILES]))
         runtime_identity = json_digest({
             "version": sys.version,
             "flags": repr(sys.flags),
@@ -338,6 +347,7 @@ def capture_context(
             lanes=sorted_lanes,
             slow=slow,
             require_toolchain=require_toolchain,
+            sources=sources,
         )
     except (OSError, RuntimeError, ValueError):
         return None
@@ -1300,7 +1310,9 @@ def _dir_listing_digest(path: Path) -> str:
     return json_digest(entries)
 
 
-def _hash_paths_with_missing(paths: Sequence[Path]) -> dict[Path, str]:
+def _hash_paths_with_missing(
+    paths: Sequence[Path], sources: test_selection.Sources | None = None,
+) -> dict[Path, str]:
     def digest(path: Path) -> str:
         # Retry transient read errors only for the affected file.
         for _ in range(2):
@@ -1310,7 +1322,10 @@ def _hash_paths_with_missing(paths: Sequence[Path]) -> dict[Path, str]:
                 return file_sha256(path)
         return _MISSING_SENTINEL
 
-    return hashing.probe_many(paths, digest)
+    if sources is None:
+        return hashing.probe_many(paths, digest)
+    known = {path: sources.digests[path] for path in paths if path in sources.digests}
+    return known | hashing.probe_many((path for path in paths if path not in known), digest)
 
 
 def _entry_digest(context_key: str, module: str, entry: dict[str, object]) -> str:
@@ -1372,10 +1387,46 @@ def _opt_str(raw: object) -> str | None:
     return raw if raw is None or isinstance(raw, str) else None
 
 
+@dataclass(frozen=True, slots=True)
+class _Dependencies:
+    repo: dict[str, str]
+    external: dict[str, str]
+    directories: dict[str, str]
+    rocq: str | None
+    rustc: dict[str, str]
+
+
+def _dependencies(
+    root: Path, sources: test_selection.Sources | None,
+    repo: set[str], external: set[str], directories: set[str], *, rocq: bool, rustc: set[str],
+) -> _Dependencies:
+    """Use the same file, directory and tool identities when recording and checking verdicts."""
+    paths = [root / rel for rel in sorted(repo)] + [Path(ext) for ext in sorted(external)]
+    digests = _hash_paths_with_missing(paths, sources)
+    rocq_fp: str | None = None
+    if rocq:
+        try:
+            chk_exe = proofenv.rocqchk_command()[0]
+            chk_resolved = shutil.which(chk_exe) or chk_exe
+            rocq_fp = rocq_cache._rocqchk_lib_fingerprint(str(Path(chk_resolved).resolve()))
+        except (OSError, SystemExit, ValueError):
+            rocq_fp = _MISSING_SENTINEL
+    return _Dependencies(
+        {rel: digests[root / rel] for rel in repo},
+        {ext: digests[Path(ext)] for ext in external},
+        hashing.probe_many(directories, lambda rel: _dir_listing_digest(root / rel)),
+        rocq_fp,
+        {exe: _rustc_fingerprint(Path(exe)) for exe in rustc},
+    )
+
+
 def lookup_many(
     cache_dir: Path,
     ctx: ContextSnapshot,
     names: Sequence[str],
+    *,
+    required: Mapping[str, str] | None = None,
+    sources: test_selection.Sources | None = None,
 ) -> dict[str, CachedVerdict]:
     """Batch-validate cached test module verdicts against current workspace and tool digests."""
     bucket = cache_dir / ctx.context_key[:16]
@@ -1387,10 +1438,14 @@ def lookup_many(
     needed_repo_dirs: set[str] = set()
     needed_external_files: set[str] = set()
     needed_rocq_fp = False
-    needed_rustc: str | None = None
+    needed_rustc: set[str] = set()
 
     for name in names:
+        if required is not None and name not in required:
+            continue
         entries = _read_cache_entries(bucket / f"{name}.json", ctx.context_key, name)
+        if required is not None:
+            entries = [entry for entry in entries if entry["entry_digest"] == required[name]]
         if not entries:
             continue
         candidates_by_mod[name] = entries
@@ -1409,30 +1464,14 @@ def lookup_many(
             if isinstance(entry.get("rocq_lib_fp"), str):
                 needed_rocq_fp = True
             rustc_exe = entry.get("rustc_exe")
-            if isinstance(rustc_exe, str) and needed_rustc is None:
-                needed_rustc = rustc_exe
+            if isinstance(rustc_exe, str):
+                needed_rustc.add(rustc_exe)
 
     if not candidates_by_mod:
         return {}
 
-    repo_paths = [ctx.root / rel for rel in sorted(needed_repo_files)]
-    ext_paths = [Path(ext) for ext in sorted(needed_external_files)]
-    all_digests = _hash_paths_with_missing([*repo_paths, *ext_paths])
-    live_repo_files = {rel: all_digests[ctx.root / rel] for rel in needed_repo_files}
-    live_ext_files = {ext: all_digests[Path(ext)] for ext in needed_external_files}
-    live_dirs = hashing.probe_many(needed_repo_dirs, lambda rel: _dir_listing_digest(ctx.root / rel))
-    live_rocq_fp: str | None = None
-    if needed_rocq_fp:
-        try:
-            chk_exe = proofenv.rocqchk_command()[0]
-            chk_resolved = shutil.which(chk_exe) or chk_exe
-            live_rocq_fp = rocq_cache._rocqchk_lib_fingerprint(str(Path(chk_resolved).resolve()))
-        except (OSError, SystemExit, ValueError):
-            live_rocq_fp = _MISSING_SENTINEL
-    live_rustc_fp: str | None = (
-        _rustc_fingerprint(Path(needed_rustc)) if needed_rustc is not None else None
-    )
-
+    live = _dependencies(ctx.root, sources, needed_repo_files, needed_external_files, needed_repo_dirs,
+                         rocq=needed_rocq_fp, rustc=needed_rustc)
     hits: dict[str, CachedVerdict] = {}
     for name, entries in candidates_by_mod.items():
         for entry in entries:
@@ -1443,28 +1482,27 @@ def lookup_many(
             tool_map = _str_dict(entry.get("tool_digests"))
             if py_map is None or rf_map is None or dir_map is None or ext_map is None or tool_map is None:
                 continue
-            if any(live_repo_files.get(k) != v for k, v in py_map.items()):
+            if f"tools/tests/{name}.py" not in py_map:
                 continue
-            if any(live_repo_files.get(k) != v for k, v in rf_map.items()):
+            if any(live.repo.get(k) != v for k, v in py_map.items()):
                 continue
-            if any(live_dirs.get(k) != v for k, v in dir_map.items()):
+            if any(live.repo.get(k) != v for k, v in rf_map.items()):
                 continue
-            if any(live_ext_files.get(k) != v for k, v in ext_map.items()):
+            if any(live.directories.get(k) != v for k, v in dir_map.items()):
                 continue
-            if any(live_ext_files.get(k) != v for k, v in tool_map.items()):
+            if any(live.external.get(k) != v for k, v in ext_map.items()):
+                continue
+            if any(live.external.get(k) != v for k, v in tool_map.items()):
                 continue
             stored_rocq = entry.get("rocq_lib_fp")
-            if stored_rocq is not None and stored_rocq != live_rocq_fp:
+            if stored_rocq is not None and stored_rocq != live.rocq:
                 continue
             stored_rustc_exe = entry.get("rustc_exe")
             stored_rustc_fp = entry.get("rustc_fp")
             if stored_rustc_exe is not None:
                 if not isinstance(stored_rustc_exe, str) or not isinstance(stored_rustc_fp, str):
                     continue
-                if stored_rustc_exe != needed_rustc:
-                    if _rustc_fingerprint(Path(stored_rustc_exe)) != stored_rustc_fp:
-                        continue
-                elif stored_rustc_fp != live_rustc_fp:
+                if live.rustc.get(stored_rustc_exe) != stored_rustc_fp:
                     continue
             stored_index = entry.get("git_index_digest")
             if stored_index is not None and stored_index != ctx.git_index_digest:
@@ -1521,15 +1559,17 @@ def store_many(
     cache_dir: Path,
     ctx: ContextSnapshot,
     records: Mapping[str, tuple[int, int, int, float, ModuleProvenance]],
-) -> None:
-    """Persist cache entries for passing modules whose provenance is completely sound."""
+    *,
+    sources: test_selection.Sources | None = None,
+) -> dict[str, str]:
+    """Return exact persisted verdict identities for modules with sound provenance."""
     cacheable = {
         name: item
         for name, item in records.items()
         if not item[4].uncacheable_reasons
     }
     if not cacheable:
-        return
+        return {}
 
     seeds_by_test = {name: [f"tests.{name}", *item[4].runtime_imports] for name, item in cacheable.items()}
     all_seeds = {seed for seeds in seeds_by_test.values() for seed in seeds}
@@ -1569,27 +1609,17 @@ def store_many(
                 if _tool_basename(Path(exe)) == "rustc":
                     rustc_exes.add(exe)
 
-    all_paths = [ctx.root / rel for rel in sorted(all_repo_files)] + [Path(ext) for ext in sorted(all_external_files)]
-    digests = _hash_paths_with_missing(all_paths)
-    dir_digests = hashing.probe_many(all_repo_dirs, lambda rel: _dir_listing_digest(ctx.root / rel))
-    rocq_fp: str | None = None
-    if needs_rocq_fp:
-        try:
-            chk_exe = proofenv.rocqchk_command()[0]
-            chk_resolved = shutil.which(chk_exe) or chk_exe
-            rocq_fp = rocq_cache._rocqchk_lib_fingerprint(str(Path(chk_resolved).resolve()))
-        except (OSError, SystemExit, ValueError):
-            rocq_fp = _MISSING_SENTINEL
-    rustc_fps = {exe: _rustc_fingerprint(Path(exe)) for exe in rustc_exes}
-
+    live = _dependencies(ctx.root, sources, all_repo_files, all_external_files, all_repo_dirs,
+                         rocq=needs_rocq_fp, rustc=rustc_exes)
     bucket = cache_dir / ctx.context_key[:16]
     bucket.mkdir(parents=True, exist_ok=True)
+    stored: dict[str, str] = {}
     for name, (cases, skipped_slow, skipped_lane, worker_seconds, prov) in cacheable.items():
-        py_map = {rel: digests[ctx.root / rel] for rel in expanded_python[name]}
-        rf_map = {rel: digests[ctx.root / rel] for rel in sorted(expanded_repo_files[name])}
-        dir_map = {rel: dir_digests[rel] for rel in sorted(prov.repo_dirs)}
-        ext_map = {ext: digests[Path(ext)] for ext in sorted(prov.external_files)}
-        tool_map = {exe: digests[Path(exe)] for exe in sorted(prov.tool_executables)}
+        py_map = {rel: live.repo[rel] for rel in expanded_python[name]}
+        rf_map = {rel: live.repo[rel] for rel in sorted(expanded_repo_files[name])}
+        dir_map = {rel: live.directories[rel] for rel in sorted(prov.repo_dirs)}
+        ext_map = {ext: live.external[ext] for ext in sorted(prov.external_files)}
+        tool_map = {exe: live.external[exe] for exe in sorted(prov.tool_executables)}
         rustc_exe = next((exe for exe in sorted(prov.tool_executables) if _tool_basename(Path(exe)) == "rustc"), None)
         entry: dict[str, object] = {
             "python_files": py_map,
@@ -1597,9 +1627,9 @@ def store_many(
             "repo_dirs": dir_map,
             "external_files": ext_map,
             "tool_digests": tool_map,
-            "rocq_lib_fp": rocq_fp if prov.uses_rocq_lib else None,
+            "rocq_lib_fp": live.rocq if prov.uses_rocq_lib else None,
             "rustc_exe": rustc_exe,
-            "rustc_fp": rustc_fps.get(rustc_exe) if rustc_exe is not None else None,
+            "rustc_fp": live.rustc.get(rustc_exe) if rustc_exe is not None else None,
             "git_index_digest": ctx.git_index_digest if prov.uses_git_index else None,
             "cases": cases,
             "skipped_slow": skipped_slow,
@@ -1621,3 +1651,5 @@ def store_many(
             "context_key": ctx.context_key,
             "entries": entries,
         })
+        stored[name] = entry_digest
+    return stored
