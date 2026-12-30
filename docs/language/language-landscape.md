@@ -176,6 +176,23 @@ Blood's [conformance checks](https://github.com/anomalyco/blood/blob/v0.0.19/pkg
 exercise implementations from reset. The HoldFast
 [copy observer](../tooling/model-checking.md#checking-every-edge) checks
 outputs and state on every reachable edge, including explicit refusals.
+Bounded sequences can distinguish earlier calls that left identical model
+states. Blood's [verification drivers](https://github.com/anomalyco/blood/blob/v0.0.27/pkg/verify/README.md#drivers)
+also address missed observations and overlapping calls. HoldFast checks
+[declared observations](../tooling/tooling-protocols.md#required-native-observations)
+for each native build and searches for a
+[sequential explanation](../tooling/model-checking.md#checking-overlapping-calls)
+of recorded replies.
+
+The [loop example](https://github.com/anomalyco/blood/issues/8021) distinguishes
+two locally held views from an escaping one. The HoldFast
+[loan graph](loan-analysis.md#input-and-composition) follows the parent
+through both wrappers. Blood's [performance guide](https://github.com/anomalyco/blood/blob/v0.0.27/docs/guide/perf.md)
+compares saved measurements. HoldFast compares [packet counters](../tooling/tooling-protocols.md#catching-packet-cost-regressions)
+for each source site and build. Its [quick guides](../tooling/authoring-tools.md#quick-guides)
+use the locked library as the source of examples, adapting the idea of
+[offline cards](https://github.com/anomalyco/blood/blob/v0.0.27/docs/guide/README.md).
+
 Blood separates [package capabilities](https://github.com/anomalyco/blood/blob/v0.0.19/docs/guide/packages.md)
 from [foreign interfaces](https://github.com/anomalyco/blood/blob/v0.0.19/docs/guide/ffi.md).
 HoldFast requires [root approval](../extensions/assurance-profiles.md#root-approval-for-foreign-dependencies)
