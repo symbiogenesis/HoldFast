@@ -31,14 +31,6 @@ def _syntax_without_spans(value: parser.Json, group_operand: tuple[int, int] | N
     return value
 
 
-def _gallina_without_source_digest(translation: mathematical.Compilation, digest: str) -> str:
-    identity = f"Source SHA256: {digest} *)\n"
-    header, separator, body = translation.gallina.partition(identity)
-    if not separator:
-        raise ValueError("mathematical emission has no matching source identity")
-    return header + body
-
-
 def preview(compiled: parser.Build, source: bytes, line: int, column: int) -> dict[str, object]:
     """Group exactly one compiler-identified operand, preserving its complete checked term."""
     if any(type(i) is not int or i < 1 for i in (line, column)):
@@ -57,7 +49,8 @@ def preview(compiled: parser.Build, source: bytes, line: int, column: int) -> di
     rechecked = mathematical.inspect_source(candidate, parsed)
     source_digest, candidate_digest = sha256_bytes(source), sha256_bytes(candidate)
     if (_syntax_without_spans(original["ast"], (start, end)) != _syntax_without_spans(parsed["ast"])
-            or _gallina_without_source_digest(checked, source_digest) != _gallina_without_source_digest(rechecked, candidate_digest)):
+            or mathematical.gallina_without_source_digest(checked, source_digest)
+            != mathematical.gallina_without_source_digest(rechecked, candidate_digest)):
         raise ValueError("grouping changed the checked mathematical program")
     if _producer(compiled) != producer:
         raise ValueError("mathematical preview producer changed during checking")

@@ -369,9 +369,11 @@ Run `python tools/run.py holdfast-parser fmt FILE --check` to check a standalone
 mathematical module's layout. A style difference yields a failing exit code.
 `holdfast-parser fmt FILE` writes the checked layout. Ordinary `holdfast-parser elaborate FILE`
 reads the authored bytes. Its explicit `--format check` and `--format write` modes
-check the requested layout before emitting Gallina. A denied elaboration lint or
-invalid program preserves both source and existing output. Emission after a
-formatting write identifies the formatted source. `holdfast-parser fmt FILE
+check the requested layout before emitting Gallina. All three modes enforce the
+same lint policy. With [`--infer-grades`](elaboration-prototype.md#pure-graded-source-replay),
+the compiler infers grades in both the source and candidate edits. A denied lint, an invalid
+program or a concurrent edit prevents publication. Emission after a formatting
+write identifies the formatted source. `holdfast-parser fmt FILE
 --syntax-only` applies layout to a complete mathematical syntax tree, including
 one with an unresolved name, type error or broken proof. Add `--check` for a
 read-only style verdict. This mode gives no elaboration or proof verdict.
@@ -402,10 +404,13 @@ permissions and bounds, and equivalent old and current bounds under scoped
 guards. Loan-mode, effect and type rules apply to the resolved resource or
 declaration at the finding's source site. [Descriptor preservation](../language/reference.md#contracts)
 
-The `HOLDFAST133` check elaborates an omission candidate against the same
-source context. It requires identical emitted terms and matching resolved call
-targets, inferred literal types and integer operations across the edit. Public
-contract and effect findings are advisory by default. An exported bound or
+The `HOLDFAST133` check reuses the checked source and elaborates each omission
+candidate in the same context. It requires identical emitted terms and matching
+resolved call targets, inferred literal types and integer operations across the
+edit. When comparing terms it ignores the source digest and source-dependent
+hashes in graded replay comments.
+
+Public contract and effect findings are advisory by default. An exported bound or
 guarantee can carry compatibility obligations for dependent clients.
 [Public API evolution](../language/first-release.md#public-api-evolution)
 

@@ -4,7 +4,6 @@
 import argparse
 import json
 import sys
-from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import cast
 
@@ -26,7 +25,7 @@ from toolchain import (
     trace_viewer,
     translate,
 )
-from toolchain.atomic import atomic_path, write_report
+from toolchain.atomic import write_report
 from toolchain.authoring import LINT_CODES, Finding, format_checked, lint_source
 from toolchain.cli import report_findings
 from toolchain.generated_tests import (
@@ -44,8 +43,9 @@ from toolchain.source_file import (
     SourceFile,
     check_destination,
     ensure_unchanged,
+    publish_checked,
+    publish_compilation,
     read_source,
-    rewrite_source,
 )
 
 
@@ -77,20 +77,6 @@ def _inspect_diff(base_path: Path, head_path: Path) -> int:
 def _preview_unchanged(preview: dict[str, object]) -> None:
     if inspection_producer_identity() != cast("dict[str, object]", preview["binding"])["producer"]:
         raise ValueError("compiler producer changed before lint preview publication")
-
-
-def _publish_checked(output: Path, writer: Callable[[Path], object], *,
-                     destinations: Iterable[Path] = (),
-                     verify: Callable[[], object] | None = None) -> None:
-    checked = tuple(destinations)
-    for source in checked:
-        check_destination(source, output)
-    with atomic_path(output) as pending:
-        writer(pending)
-        for source in checked:
-            check_destination(source, output)
-        if verify is not None:
-            verify()
 
 
 def _lint_findings(source: CheckedSource) -> tuple[Finding, ...] | HoldFastError:
@@ -147,10 +133,10 @@ def _trace(args: argparse.Namespace) -> int:
             manifest = compiler_trace.validate(document, source.data, producer, require_complete=False)
             ensure_unchanged(source)
             _producer_unchanged(producer, "during recording")
-            _publish_checked(
+            publish_checked(
                 args.output,
                 lambda pending: write_report(pending, document),
-                destinations=(source_path,),
+                inputs=(source_path,),
                 verify=lambda: (ensure_unchanged(source),
                                 _producer_unchanged(producer, "before trace publication")),
             )
@@ -177,10 +163,10 @@ def _remarks(args: argparse.Namespace) -> int:
             _producer_unchanged(producer, "during remarks validation")
             print("ok holdfast: current specialization remarks")
             return 0
-        _publish_checked(
+        publish_checked(
             args.output,
             lambda pending: pending.write_bytes(report.yaml),
-            destinations=(source.path,),
+            inputs=(source.path,),
             verify=lambda: (ensure_unchanged(source),
                             _producer_unchanged(producer, "during remarks export")),
         )
@@ -222,10 +208,10 @@ def _trace_benchmark(args: argparse.Namespace) -> int:
             trace_benchmark.validate(report, source.data, producer, max_overhead_ppm=args.max_overhead_ppm)
         ensure_unchanged(source)
         _producer_unchanged(producer, "during benchmark")
-        _publish_checked(
+        publish_checked(
             args.output,
             lambda pending: write_report(pending, report),
-            destinations=(source_path,),
+            inputs=(source_path,),
             verify=lambda: (ensure_unchanged(source),
                             _producer_unchanged(producer, "before benchmark publication")),
         )
@@ -251,10 +237,10 @@ def _trace_viewer(args: argparse.Namespace) -> int:
             return 0
         check_destination(args.trace_processor, args.output)
         report = service.qualify(args.trace_processor)
-        _publish_checked(
+        publish_checked(
             args.output,
             lambda pending: write_report(pending, report),
-            destinations=(args.trace_processor,),
+            inputs=(args.trace_processor,),
             verify=lambda: service.check_current(args.trace_processor, report),
         )
     except (OSError, ValueError) as error:
@@ -276,10 +262,10 @@ def _trace_render(args: argparse.Namespace) -> int:
         ensure_unchanged(source)
         ensure_unchanged(recording)
         _producer_unchanged(producer, "during trace rendering")
-        _publish_checked(
+        publish_checked(
             args.output,
             lambda pending: pending.write_text(artifact, encoding="utf-8", newline=""),
-            destinations=(source.path, recording.path),
+            inputs=(source.path, recording.path),
             verify=lambda: (ensure_unchanged(source), ensure_unchanged(recording),
                             _producer_unchanged(producer, "before trace HTML publication")),
         )
@@ -294,10 +280,10 @@ def _trace_browser(args: argparse.Namespace) -> int:
     try:
         check_destination(args.browser, args.output)
         report = trace_browser.qualify(args.browser, args.browser_sha256)
-        _publish_checked(
+        publish_checked(
             args.output,
             lambda pending: write_report(pending, report),
-            destinations=(args.browser,),
+            inputs=(args.browser,),
             verify=lambda: trace_browser.check_current(args.browser, args.browser_sha256, report),
         )
     except (OSError, ValueError) as error:
@@ -337,10 +323,10 @@ def _sarif(args: argparse.Namespace) -> int:
                 _producer_unchanged(producer, "before SARIF publication")
                 sarif.check_schema_current(args.schema)
 
-            _publish_checked(
+            publish_checked(
                 args.output,
                 lambda pending: pending.write_bytes(sarif.encode(document)),
-                destinations=(args.schema, *(item.path for item in sources)),
+                inputs=(args.schema, *(item.path for item in sources)),
                 verify=_verify_sarif,
             )
         print(f"holdfast: SARIF analysis complete: {manifest['complete']}; pure development scope; unqualified")
@@ -360,10 +346,10 @@ def _sarif_reader(args: argparse.Namespace) -> int:
             sarif.check_schema_current(args.schema)
             _producer_unchanged(cast("str", report["producer_sha256"]), "before SARIF qualification publication")
 
-        _publish_checked(
+        publish_checked(
             args.output,
             lambda pending: write_report(pending, report),
-            destinations=(args.schema, *(args.reader_directory / name for name in sarif_reader.WHEEL_PINS)),
+            inputs=(args.schema, *(args.reader_directory / name for name in sarif_reader.WHEEL_PINS)),
             verify=_verify_reader,
         )
     except (OSError, ValueError) as error:
@@ -587,18 +573,7 @@ def main(argv: list[str] | None = None) -> int:
                 _report_lints(path, findings, allowed, denied, require_complete=True)
                 return 1
         destination = args.output if args.command == "emit" else None
-        if destination is not None:
-            def _emit(pending: Path) -> None:
-                pending.write_text(translation.gallina, encoding="utf-8", newline="")
-                check_destination(path, destination)
-                current = rewrite_source(source, candidate.source)
-                ensure_unchanged(current)
-
-            # Stage output before changing source, so a preparation failure writes neither.
-            _publish_checked(destination, _emit, destinations=(path,))
-        else:
-            current = rewrite_source(source, candidate.source)
-            ensure_unchanged(current)
+        publish_compilation(source, candidate.source, translation.gallina, destination)
         if findings is not None:
             _report_lints(path, findings, allowed, denied, require_complete=bool(denied))
         if args.command == "check":

@@ -30,7 +30,13 @@ from toolchain.authoring import MATHEMATICAL_LINT_CODES, OPT_IN_MATHEMATICAL_LIN
 from toolchain.cli import report_findings
 from toolchain.hashing import file_sha256
 from toolchain.jsonutil import unique_object
-from toolchain.source_file import check_destination, ensure_unchanged, read_source, rewrite_source
+from toolchain.source_file import (
+    check_destination,
+    ensure_unchanged,
+    publish_compilation,
+    read_source,
+    rewrite_source,
+)
 
 if TYPE_CHECKING:
     from types import ModuleType
@@ -150,14 +156,6 @@ def _packet_example(
         return execution.stdout.decode("ascii")
 
 
-def _publish(source: Path, destination: Path, gallina: str) -> None:
-    if (source.resolve() == destination.resolve()
-            or (destination.exists() and source.samefile(destination))):
-        raise HoldFastError("io", 1, 1, "output aliases the input")
-    with atomic_path(destination) as pending:
-        pending.write_text(gallina, encoding="utf-8", newline="")
-
-
 def _qualify_compilation_database(root: Path, scanner: Path) -> dict[str, object]:
     scanner = scanner.resolve(strict=True)
     reader_hash = file_sha256(scanner)
@@ -218,17 +216,6 @@ def _lint_preview(root: Path, path: Path, line: int, column: int) -> dict[str, o
     return edit
 
 
-def _with_annotations(
-    findings: tuple[Finding, ...], compiled: holdfast_parser.Build, source: bytes, enabled: bool,
-) -> tuple[Finding, ...]:
-    if not enabled:
-        return findings
-    from toolchain import mathematical_authoring
-
-    extra = mathematical_authoring.annotation_findings(compiled, source)
-    return tuple(sorted((*findings, *extra), key=lambda finding: (finding.line, finding.column, finding.code)))
-
-
 def _authoring(root: Path, args: argparse.Namespace, allowed: set[str], denied: set[str], annotations: bool) -> int:
     from toolchain import mathematical_authoring
 
@@ -246,47 +233,36 @@ def _authoring(root: Path, args: argparse.Namespace, allowed: set[str], denied: 
     snapshot = read_source(args.source)
     with holdfast_parser.cached_build(root) as compiled:
         if args.command == "lint":
-            findings = _with_annotations(
-                mathematical_authoring.lint_source(compiled, snapshot.data), compiled, snapshot.data, annotations,
-            )
+            findings = mathematical_authoring.lint_source(compiled, snapshot.data, annotations=annotations)
             ensure_unchanged(snapshot)
             return 0 if report_findings(args.source, findings, allowed, denied) else 1
         if args.command == "fmt" and args.syntax_only:
             candidate = mathematical_authoring.format_syntax(compiled, snapshot.data)
-            compilations = None
+            original = checked = None
         else:
-            candidate, original, checked = mathematical_authoring.format_checked(compiled, snapshot.data)
-            compilations = (
-                checked.gallina,
-                _with_annotations(original.findings, compiled, snapshot.data, annotations),
-                _with_annotations(checked.findings, compiled, candidate, annotations),
+            candidate, original, checked = mathematical_authoring.format_checked(
+                compiled, snapshot.data, canonical=args.command == "fmt" or args.format != "off",
+                infer_grades=getattr(args, "infer_grades", False), annotations=annotations,
             )
-    ensure_unchanged(snapshot)
     check_only = args.check if args.command == "fmt" else args.format == "check"
     if check_only and candidate != snapshot.data:
+        ensure_unchanged(snapshot)
         raise HoldFastError("format", 1, 1, "source differs from mathematical style; run holdfast-parser fmt")
     if args.command == "fmt":
         rewrite_source(snapshot, candidate)
         return 0
-    if compilations is None:
-        raise RuntimeError("elaboration requires checked mathematical formatting")
-    gallina, original_findings, checked_findings = compilations
-    if any(finding.code in denied for finding in original_findings):
-        report_findings(args.source, original_findings, allowed, denied)
-        return 1
-    if not report_findings(args.source, checked_findings, allowed, denied):
-        return 1
+    if original is None or checked is None:
+        raise RuntimeError("elaboration requires checked mathematical source")
+    if original.findings or checked.findings:
+        ensure_unchanged(snapshot)
+        findings = checked.findings
+        if original is not checked and any(finding.code in denied for finding in original.findings):
+            findings = original.findings
+        if not report_findings(args.source, findings, allowed, denied):
+            return 1
+    publish_compilation(snapshot, candidate, checked.gallina, args.output)
     if args.output is None:
-        current = rewrite_source(snapshot, candidate)
-        ensure_unchanged(current)
-        print(gallina, end="")
-    else:
-        check_destination(snapshot.path, args.output)
-        with atomic_path(args.output) as pending:
-            pending.write_text(gallina, encoding="utf-8", newline="")
-            check_destination(snapshot.path, args.output)
-            current = rewrite_source(snapshot, candidate)
-            ensure_unchanged(current)
+        print(checked.gallina, end="")
     return 0
 
 
@@ -3072,30 +3048,8 @@ def _dispatch_parsed(
                     "queries-checked": 0, "unreachable-state": 1, "unreachable-condition": 1, "deadlock": 1,
                     "counterexample": 1, "mismatch": 1, "unreachable-transitions": 1,
                     "unreachable-trigger": 1, "incomplete": 2}[str(result["status"])]
-        if args.command in ("fmt", "lint") or (args.command == "elaborate" and args.format != "off"):
+        if args.command in ("fmt", "lint", "elaborate"):
             return _authoring(root, args, allowed, denied, annotations)
-        if args.command == "elaborate":
-            source = holdfast_parser.read_source(args.source)
-            with holdfast_parser.cached_build(root) as compiled:
-                parsed = holdfast_parser.parse_source(compiled, source, surface=True)
-                if args.infer_grades:
-                    from toolchain import elaborate as hf_elaborate
-
-                    gallina = hf_elaborate.elaborate(source, parsed, infer_grades=True).gallina
-                    findings: tuple[object, ...] = ()
-                else:
-                    from toolchain import mathematical as holdfast_mathematical
-
-                    translation = holdfast_mathematical.inspect_source(source, parsed)
-                    findings = _with_annotations(translation.findings, compiled, source, annotations)
-                    gallina = translation.gallina
-            if findings and not report_findings(args.source, findings, allowed, denied):
-                return 1
-            if args.output is None:
-                print(gallina, end="")
-            else:
-                _publish(args.source, args.output, gallina)
-            return 0
         report_handler = cast("Callable[[Path, argparse.Namespace], dict[str, object]] | None", getattr(args, "report_handler", None))
         if report_handler is not None:
             output = report_handler(root, args)

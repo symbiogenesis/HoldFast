@@ -65,7 +65,7 @@ def _strict_publication() -> None:
         with (patch.object(cli.holdfast_parser, "cached_build", return_value=nullcontext(object())),
               patch.object(cli.holdfast_parser, "parse_source", return_value=TREE),
               patch.object(cli.holdfast_mathematical, "inspect_source", return_value=compilation),
-              patch.object(cli, "_publish") as publish):
+              patch.object(cli, "publish_compilation") as publish):
             for arguments in (["--deny", "HOLDFAST105"],
                               ["--deny", "HOLDFAST105", "--deny", "HOLDFAST105", "--output", str(output)]):
                 code, out, err = _invoke(["elaborate", str(source), *arguments])
@@ -78,7 +78,7 @@ def _strict_publication() -> None:
 
 
 def _options_before_compilation() -> None:
-    with (patch.object(cli.holdfast_parser, "read_source") as read,
+    with (patch.object(cli, "read_source") as read,
           patch.object(cli.holdfast_parser, "cached_build") as build,
           patch.object(cli.holdfast_mathematical, "inspect_source") as inspect):
         for options in (["--allow", "HOLDFAST105", "--deny", "HOLDFAST105"],

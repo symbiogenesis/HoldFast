@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Source-preserving authoring checks for the mathematical parser and elaborator."""
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import cast
@@ -8,7 +9,7 @@ from typing import cast
 from toolchain import mathematical, parser
 from toolchain.ast import MAX_SOURCE_BYTES, HoldFastError, SourceSites
 from toolchain.authoring import Finding, is_camel_case, is_pascal_case
-from toolchain.elaborate import elaborate
+from toolchain.elaborate import CheckedElaboration, elaborate
 from toolchain.surface_syntax import nodes, strip_spans
 
 type Node = dict[str, parser.Json]
@@ -67,6 +68,13 @@ class Document:
                 documentation[start] = _attached_doc_comments(layout_tokens, len(layout_tokens) - 1)
             cursor = end
         return cls(source, ast, layout_tokens, parsed, documentation)
+
+    def inspect(self, compiled: parser.Build, *, infer_grades: bool, annotations: bool) -> mathematical.Compilation:
+        def omissions(original: CheckedElaboration) -> tuple[Finding, ...]:
+            return _annotation_findings(compiled, self, original, infer_grades=infer_grades)
+
+        return mathematical.inspect_source(self.source, self.parsed, infer_grades=infer_grades,
+                                           extra_findings=omissions if annotations else None)
 
     def render(self) -> bytes:
         roles: dict[int, str] = {}
@@ -263,17 +271,27 @@ def format_syntax(compiled: parser.Build, source: bytes) -> bytes:
     return format_document(compiled, Document.read(compiled, source))[0]
 
 
-def format_checked(compiled: parser.Build, source: bytes) -> tuple[bytes, mathematical.Compilation, mathematical.Compilation]:
+def format_checked(
+    compiled: parser.Build, source: bytes, *, canonical: bool = True, infer_grades: bool = False,
+    annotations: bool = False,
+) -> tuple[bytes, mathematical.Compilation, mathematical.Compilation]:
+    """Check authored and emitted bytes, obtaining token ranges only for layout or omission checks."""
+    if not canonical and not annotations:
+        parsed = parser.parse_source(compiled, source, surface=True)
+        checked = mathematical.inspect_source(source, parsed, infer_grades=infer_grades)
+        return source, checked, checked
     original = Document.read(compiled, source)
-    checked_original = mathematical.inspect_source(source, original.parsed)
-    candidate, formatted = format_document(compiled, original)
-    checked = checked_original if formatted is original else mathematical.inspect_source(candidate, formatted.parsed)
-    return candidate, checked_original, checked
+    checked_original = original.inspect(compiled, infer_grades=infer_grades, annotations=annotations)
+    candidate, formatted = format_document(compiled, original) if canonical else (source, original)
+    if formatted is original:
+        return source, checked_original, checked_original
+    return candidate, checked_original, formatted.inspect(compiled, infer_grades=infer_grades, annotations=annotations)
 
 
-def lint_source(compiled: parser.Build, source: bytes) -> tuple[Finding, ...]:
+def lint_source(compiled: parser.Build, source: bytes, *, annotations: bool = False) -> tuple[Finding, ...]:
     document = Document.read(compiled, source)
-    return lint_document(source, document, mathematical.inspect_source(source, document.parsed).findings)
+    checked = document.inspect(compiled, infer_grades=False, annotations=annotations)
+    return lint_document(source, document, checked.findings)
 
 
 def lint_document(source: bytes, document: Document, checked: tuple[Finding, ...]) -> tuple[Finding, ...]:
@@ -306,10 +324,21 @@ def lint_document(source: bytes, document: Document, checked: tuple[Finding, ...
     return tuple(sorted(findings, key=lambda finding: (finding.line, finding.column, finding.code)))
 
 
-def annotation_findings(compiled: parser.Build, source: bytes) -> tuple[Finding, ...]:
+def _annotation_terms(checked: CheckedElaboration) -> str:
+    """Ignore only source-dependent hashes in replay comments, retaining the domain and erasure count."""
+    terms = mathematical.gallina_without_source_digest(checked, checked.source_sha256)
+    if "(* Graded replay " not in terms:
+        return terms
+    terms = re.sub(r"^(\(\* Graded replay \S+ \S+: SHA256 )[0-9a-f]{64}(?= \*\)$)", r"\1", terms, flags=re.MULTILINE)
+    return re.sub(r"^(\(\* CBV erasure link for \S+: cert )[0-9a-f]{16}(?=, erased_dead=\d+ \*\)$)",
+                  r"\1", terms, flags=re.MULTILINE)
+
+
+def _annotation_findings(
+    compiled: parser.Build, document: Document, original: CheckedElaboration, *, infer_grades: bool,
+) -> tuple[Finding, ...]:
     """Check omission against the exact source and its resolved compiler output."""
-    document = Document.read(compiled, source)
-    original = elaborate(source, document.parsed)
+    source = document.source
     sites = SourceSites(source)
     local_kinds = {"let", "var", "typed_local"}
     candidates: list[tuple[int, int, str]] = []
@@ -326,15 +355,16 @@ def annotation_findings(compiled: parser.Build, source: bytes) -> tuple[Finding,
                 first += 1
             candidates.append((first, end_application, "explicit generic arguments"))
     findings: list[Finding] = []
+    original_terms = _annotation_terms(original)
     for first, last, description in candidates:
         if any(token.is_comment and first <= token.start < last for token in document.layout_tokens):
             continue
         candidate = source[:first] + source[last:]
         try:
-            checked = elaborate(candidate, parser.parse_source(compiled, candidate, surface=True))
+            checked = elaborate(candidate, parser.parse_source(compiled, candidate, surface=True), infer_grades=infer_grades)
         except HoldFastError:
             continue
-        if checked.gallina.split("\n", 2)[2] != original.gallina.split("\n", 2)[2]:
+        if _annotation_terms(checked) != original_terms:
             continue
         delta = last - first
 
@@ -352,4 +382,4 @@ def annotation_findings(compiled: parser.Build, source: bytes) -> tuple[Finding,
             site = sites.at(first)
             findings.append(Finding("HOLDFAST133", f"{description} can be inferred with the same elaboration",
                                     site.line, site.column))
-    return tuple(sorted(findings, key=lambda finding: (finding.line, finding.column)))
+    return tuple(findings)
