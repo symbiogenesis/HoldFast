@@ -23,6 +23,7 @@ from toolchain import (
     HoldFastError,
     StaticEvaluation,
     authoring,
+    mathematical,
     mathematical_authoring,
     parser,
     playground,
@@ -221,16 +222,17 @@ def _changed_parser_refuses() -> None:
 def _worker_mathematical_routing() -> None:
     parser = Path("/prepared/native/holdfast-parser")
     compile_input: dict[str, object] = {"source": _SOURCE, "action": "compile"}
-    with patch("toolchain.mathematical.compile_source", return_value=Compilation("Indexed", "actual Gallina", ())) as compile_math:
+    with (patch.object(mathematical, "parse_source") as parse,
+          patch.object(mathematical, "inspect_source", return_value=Compilation("Indexed", "actual Gallina", ())) as inspect):
         response = handle_compiler_request(compile_input, mathematical_parser=parser)
     ensure(response == {"ok": True, "sourceHash": _DIGEST,
                         "module": "Indexed", "gallina": "actual Gallina", "editorServices": False, "findings": []},
            "worker changed the mathematical elaborator's actual result")
-    ensure(compile_math.call_args.args == (_SOURCE.encode(), parser),
-           "worker did not forward the exact source bytes and server-owned parser")
+    parse.assert_called_once_with(_SOURCE.encode(), parser)
+    inspect.assert_called_once_with(_SOURCE.encode(), parse.return_value, inspect_assertions=True)
     finding = Finding("HOLDFAST105", "generic type parameter 'element' should use PascalCase", 3, 36)
-    with patch("toolchain.mathematical.compile_source",
-               return_value=Compilation("Indexed", "actual Gallina", (finding,))):
+    with (patch.object(mathematical, "parse_source"),
+          patch.object(mathematical, "inspect_source", return_value=Compilation("Indexed", "actual Gallina", (finding,)))):
         response = handle_compiler_request(compile_input, mathematical_parser=parser)
     ensure(response["findings"] == [{"code": "HOLDFAST105", "message": finding.message, "line": 3, "column": 36}],
            "worker lost the mathematical producer's original naming finding")
@@ -244,7 +246,8 @@ def _worker_mathematical_routing() -> None:
     with patch("toolchain.mathematical.evaluate_source", return_value=StaticEvaluation("bool", False)):
         response = handle_compiler_request({**evaluate_input, "valueType": "bool"}, mathematical_parser=parser)
     ensure(response == _result("false", "bool"), "false mathematical result was confused with no result")
-    with patch("toolchain.mathematical.compile_source", side_effect=HoldFastError("type", 3, 12, "wrong length")):
+    with (patch.object(mathematical, "parse_source"),
+          patch.object(mathematical, "inspect_source", side_effect=HoldFastError("type", 3, 12, "wrong length"))):
         response = handle_compiler_request(compile_input, mathematical_parser=parser)
     ensure(response == {"ok": False, "sourceHash": _DIGEST, "editorServices": False,
                         "error": {"kind": "type", "message": "wrong length", "line": 3, "column": 12}},
@@ -278,12 +281,16 @@ def _mathematical_ref_contract_reply_validation() -> None:
 def _full_language_in_ordinary_modules() -> None:
     prepared = Path("/prepared/native/holdfast-parser")
     digest = hashlib.sha256(_PURE.encode()).hexdigest()
-    with patch("toolchain.mathematical.compile_source", return_value=Compilation("Simple", "actual terms", ())) as full:
+    with (patch.object(mathematical, "parse_source") as parse,
+          patch.object(mathematical, "inspect_source", return_value=Compilation("Simple", "actual terms", ())) as full):
         pure = handle_compiler_request({"source": _PURE, "action": "compile"}, mathematical_parser=prepared)
+        parse.assert_called_once_with(_PURE.encode(), prepared)
+        full.assert_called_once_with(_PURE.encode(), parse.return_value, inspect_assertions=True)
         ensure(pure == {"ok": True, "sourceHash": digest, "module": "Simple", "gallina": translate(_PURE.encode()).gallina,
-                        "editorServices": True, "findings": []} and full.call_args.args == (_PURE.encode(), prepared),
+                        "editorServices": True, "findings": []},
                "ordinary functions bypassed the full elaborator or lost editor services")
-    with patch("toolchain.mathematical.compile_source", side_effect=HoldFastError("type", 1, 20, "full source judgment")):
+    with (patch.object(mathematical, "parse_source"),
+          patch.object(mathematical, "inspect_source", side_effect=HoldFastError("type", 1, 20, "full source judgment"))):
         refused = handle_compiler_request({"source": _PURE, "action": "compile"}, mathematical_parser=prepared)
     ensure(refused["ok"] is False and refused["sourceHash"] == digest and "gallina" not in refused
            and refused["error"] == {"kind": "type", "message": "full source judgment", "line": 1, "column": 20},
@@ -869,15 +876,31 @@ for (const [version, name] of [[1, "Same"], [2, "Next"]]) {
   const source = `module Reuse;\r\npublic Nat ${name}() => 42;\r\n`;
   const compiled = await mod.browserApi("/api/compile", { source });
   const textDocument = { uri: doc.uri, version };
-  const diagnostic = version === 1
-    ? await reuseLsp("textDocument/didOpen", { textDocument: { ...textDocument, text: source } })
-    : await reuseLsp("textDocument/didChange", { textDocument, contentChanges: [{ text: source }] });
+  const encode = TextEncoder.prototype.encode;
+  let diagnostic;
+  try {
+    TextEncoder.prototype.encode = function(text) {
+      if (text?.includes("End HoldFast_Reuse.")) throw new Error("LSP emitted the checked module again");
+      return encode.call(this, text);
+    };
+    diagnostic = version === 1
+      ? await reuseLsp("textDocument/didOpen", { textDocument: { ...textDocument, text: source } })
+      : await reuseLsp("textDocument/didChange", { textDocument, contentChanges: [{ text: source }] });
+  } finally {
+    TextEncoder.prototype.encode = encode;
+  }
   const symbols = await reuseLsp("textDocument/documentSymbol", { textDocument }, version);
   if (!compiled.ok || !compiled.gallina.includes(`f_${name}`) || diagnostic.params.version !== version ||
       diagnostic.params.diagnostics.length || symbols.result.length !== 1 || symbols.result[0].name !== name) {
-    throw new Error(`Browser syntax reuse read stale source or editor facts for version ${version}`);
+    throw new Error(`Browser translation reuse failed for version ${version}: ${JSON.stringify(diagnostic)}`);
   }
 }
+const uncompiled = { uri: doc.uri, version: 3 };
+await reuseLsp("textDocument/didChange", {
+  textDocument: uncompiled, contentChanges: [{text: "module Reuse; public Nat Standalone() => 43;"}],
+});
+const standalone = await reuseLsp("textDocument/documentSymbol", { textDocument: uncompiled }, 3);
+if (standalone.result[0]?.name !== "Standalone") throw new Error("Direct LSP used facts from a different compilation");
 await mod.browserApi("/api/close", { session: reuseSession });
 
 const weakRef = globalThis.WeakRef;

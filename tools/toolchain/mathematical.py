@@ -119,10 +119,9 @@ def _operator(node: dict[str, holdfast_parser.Json]) -> str:
     return cast("str", operator["text"])
 
 
-def compile_source(source: bytes, parser: Path, *, inspect_assertions: bool = False) -> Compilation:
-    """Parse and elaborate HoldFast source with the given native parser binary."""
-    parsed = holdfast_parser.parse_source(_build(parser), source, surface=True)
-    return inspect_source(source, parsed, inspect_assertions=inspect_assertions)
+def parse_source(source: bytes, parser: Path) -> dict[str, holdfast_parser.Json]:
+    """Keep native syntax available to the caller if elaboration refuses the module."""
+    return holdfast_parser.parse_source(_build(parser), source, surface=True)
 
 
 def evaluate_source(source: bytes, expression: str, value_type: ValueType,

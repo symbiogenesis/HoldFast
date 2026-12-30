@@ -34,6 +34,8 @@ def _probe(fault: str = "") -> None:
     use = {"start": {"line": 4, "character": 11}, "end": {"line": 4, "character": 16}}
     prepared = {"range": span, "placeholder": "value"}
     exchange(1, "textDocument/prepareRename", selected, prepared)
+    if fault == "duplicate-reply":
+        send("server_to_client", {"id": 1, "result": None})
     preview = {"documentChanges": [{"textDocument": {"uri": URI, "version": 1 if fault == "stale" else 2},
                                     "edits": [{"range": s, "newText": "renamed"} for s in (span, use)]}]}
     exchange(1 if fault == "duplicate" else 2, "textDocument/rename", {**selected, "newName": "renamed"}, preview)
@@ -53,7 +55,7 @@ def _probe(fault: str = "") -> None:
 
 
 def _refusals() -> None:
-    for fault in ("unversioned", "stale", "duplicate", "capture", "missing-replay", "wrong-definition",
+    for fault in ("unversioned", "stale", "duplicate", "duplicate-reply", "capture", "missing-replay", "wrong-definition",
                   "applied-twice", "wrong-version", "detached"):
         try:
             _probe(fault)

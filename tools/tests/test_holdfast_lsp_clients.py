@@ -491,7 +491,10 @@ def _synthetic_session(
 
 
 def _scenario_oracle_and_observation_controls() -> None:
-    oracle, observation, _ = _synthetic_session(incremental=True)
+    with patch.object(lsp_clients, "validate_inspection", wraps=lsp_clients.validate_inspection) as validate:
+        oracle, observation, _ = _synthetic_session(incremental=True)
+    ensure([call.args[0].version for call in validate.call_args_list] == [1, 2, 3, 6],
+           "oracle must validate each inspected snapshot once before projecting its observations")
     lsp_clients.verify_client_observation(observation, oracle)
     identified = copy.deepcopy(observation)
     tokens = cast("dict[str, object]", cast("dict[str, object]", identified["stage1"])["semantic_tokens_initial"])
@@ -576,6 +579,22 @@ def _wire_transcript_replay_and_controls() -> None:
         lambda: lsp_clients.verify_wire_transcript(bad_exit, require_ranged_change=True),
         "non-zero exit_code in transcript",
     )
+
+    for reply_id in (True, "1", 2):
+        changed = copy.deepcopy(inc_transcript)
+        frames = cast("list[dict[str, object]]", changed["frames"])
+        cast("dict[str, object]", frames[1]["message"])["id"] = reply_id
+        _refuses(lambda transcript=changed: lsp_clients.verify_wire_transcript(transcript, require_ranged_change=True),
+                 "response with an invalid or unrelated ID")
+
+    # Replacing a reply with another one preserves the count but loses the request binding.
+    duplicate = copy.deepcopy(inc_transcript)
+    frames = cast("list[dict[str, object]]", duplicate["frames"])
+    second = next(frame for frame in frames if frame["direction"] == "server_to_client"
+                  and cast("dict[str, object]", frame["message"]).get("id") == 2)
+    cast("dict[str, object]", second["message"])["id"] = 1
+    _refuses(lambda: lsp_clients.verify_wire_transcript(duplicate, require_ranged_change=True),
+             "duplicate response substituted for a missing response")
 
     bad_unqualified = copy.deepcopy(inc_transcript)
     for raw_frame in cast("list[dict[str, object]]", bad_unqualified["frames"]):

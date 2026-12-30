@@ -23,7 +23,7 @@ from toolchain.package_navigation import (
     Declaration,
     Navigation,
     Site,
-    has_complete_reference_coverage,
+    covers_scalar_uses,
 )
 from toolchain.protocol_json import MAX_BODY_BYTES, decode_message, encode_body
 from toolchain.source import SourceSnapshot, valid_source_offset
@@ -32,6 +32,7 @@ from toolchain.surface_syntax import nodes
 if TYPE_CHECKING:
     from toolchain import packages, parser
     from toolchain.content_mapping import MappedModule
+    from toolchain.contract_diff import Node
     from toolchain.elaborate import ProviderReplay
 
 type Result = dict[str, object] | list[dict[str, object]] | None
@@ -181,32 +182,35 @@ class _Call:
     caller_parameters: tuple[Site, ...]
 
 
-def _scalar_discovery(module: str, output: CheckedElaboration, source: bytes, targets: Mapping[Site, Site],
+def _scalar_discovery(module: str, declarations: Sequence[Node], source: bytes, targets: Mapping[Site, Site],
                       signatures: dict[Site, _Signature]) -> tuple[_Call, ...]:
     """Join the checked scalar syntax to elaborator identities without resolving spellings again."""
-    ast = json.loads(output.syntax)["ast"]
+    def type_name(node: object) -> str:
+        return str(cast("Node", cast("Node", node)["name"])["text"])
+
     calls: list[_Call] = []
-    for declaration in ast["declarations"]:
+    for declaration in declarations:
         if declaration["kind"] != "definition":
             continue
-        name = declaration["name"]
-        result = declaration["result"]["name"]["text"]
+        name = cast("Node", declaration["name"])
+        result = type_name(declaration["result"])
         labels: list[str] = []
         parameters: list[Site] = []
-        for parameter in declaration["parameters"]:
-            label = ("const " if parameter.get("const") else "") + parameter["type"]["name"]["text"]
-            if binder := parameter["name"]:
-                label += " " + binder["text"]
+        for parameter in cast("Sequence[Node]", declaration["parameters"]):
+            label = ("const " if parameter.get("const") is True else "") + type_name(parameter["type"])
+            if (binder := cast("Node | None", parameter["name"])) is not None:
+                label += " " + str(binder["text"])
                 parameters.append(Site.at(module, binder))
                 signatures[parameters[-1]] = _Signature(label)
             labels.append(label)
         header = f"definition {result} {name['text']}({', '.join(labels)})"
         literal = None
-        if not labels and declaration["value"]["kind"] in {"nat", "bool"}:
-            start, end = declaration["value"]["span"]
+        value = cast("Node", declaration["value"])
+        if not labels and value["kind"] in {"nat", "bool"}:
+            start, end = cast("Sequence[int]", value["span"])
             literal = source[start:end].decode("utf-8")
         signatures[Site.at(module, name)] = _Signature(header, tuple(labels), literal)
-        calls.extend(_scalar_calls(module, source, targets, declaration["value"], tuple(parameters)))
+        calls.extend(_scalar_calls(module, source, targets, value, tuple(parameters)))
     return tuple(calls)
 
 
@@ -278,6 +282,19 @@ class _PackageRequest:
 
         packages.recheck_locked_inputs(self.root, self.workspace, self.lock, snapshot.lock_bytes, compiled=self.compiled)
 
+    def ast(self, module: str) -> Node:
+        """Borrow the parsed tree from the just-completed package check within this request."""
+        return cast("Node", self.syntax[module][2]["ast"])
+
+    def scalar_targets(self, navigation: Navigation, modules: Set[str]) -> dict[Site, Site] | None:
+        targets = dict(navigation.references)
+        if len(targets) != len(navigation.references):
+            return None
+        if all(covers_scalar_uses(module, self.ast(module), targets.keys(), qualified_imports=True)
+               for module in modules):
+            return targets
+        return None
+
 
 def _build_snapshot(batch: _PackageRequest, inspection: packages.Inspection | None = None) -> _NavigationSnapshot:
     from toolchain import packages
@@ -303,23 +320,23 @@ def _build_snapshot(batch: _PackageRequest, inspection: packages.Inspection | No
         digests[module] = sha256_bytes(mapped.raw)
     if len(set(paths.values())) != len(paths):
         raise InspectionError("Ambiguous package navigation path")
-    complete = all(has_complete_reference_coverage(module, output, nav, qualified_imports=True)
-                   for module, output in outputs.items())
+    targets = batch.scalar_targets(nav, outputs.keys())
     signatures: dict[Site, _Signature] = {}
     calls: dict[str, tuple[_Call, ...]] = {}
-    targets = dict(nav.references) if complete else {}
     search = {}
-    for module, output in outputs.items():
-        for node in json.loads(output.syntax)["ast"]["declarations"]:
+    for module in outputs:
+        declarations = cast("Sequence[Node]", batch.ast(module)["declarations"])
+        for node in declarations:
             if node["kind"] in _SYMBOL_KINDS:
-                site = Site.at(module, node["name"])
+                site = Site.at(module, cast("Node", node["name"]))
                 if site in nav.declarations:
                     search[site] = lsp_symbol_search.extract(owners[module], module, closure.sources[module], node)
-        if complete or module in closure.mappings:
-            calls[module] = _scalar_discovery(module, output, closure.sources[module], targets, signatures)
+        if targets is not None or module in closure.mappings:
+            calls[module] = _scalar_discovery(module, declarations, closure.sources[module], targets or {}, signatures)
     return _NavigationSnapshot(lock_bytes, MappingProxyType(paths), MappingProxyType(closure.sources.copy()),
                                MappingProxyType(closure.mappings), MappingProxyType(digests),
-                               MappingProxyType(nav.declarations.copy()), MappingProxyType(search), frozenset(nav.references), complete,
+                               MappingProxyType(nav.declarations.copy()), MappingProxyType(search), frozenset(nav.references),
+                               targets is not None,
                                MappingProxyType(signatures), MappingProxyType(calls), MappingProxyType(closure.scopes))
 
 
@@ -503,10 +520,7 @@ def _replay_edit(snapshot: _NavigationSnapshot, batch: _PackageRequest,
 
 def _checked_edit(snapshot: _NavigationSnapshot, batch: _PackageRequest, sources: dict[str, bytes]) -> Navigation:
     navigation, outputs = _replay_edit(snapshot, batch, sources)
-    if not all(
-        has_complete_reference_coverage(module, output, navigation, qualified_imports=True)
-        for module, output in outputs.items()
-    ):
+    if batch.scalar_targets(navigation, outputs.keys()) is None:
         raise InspectionError("Edit lost complete package coverage")
     return navigation
 

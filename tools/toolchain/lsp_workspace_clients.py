@@ -345,7 +345,6 @@ def verify_session(wire: dict[str, object], observation: dict[str, object], uri:
     choices = {"isIncomplete": True, "items": [{"label": "limit", "kind": 6, "textEdit": replacement,
                                                 "detail": f"Nat limit\n{label}\nModule Editor.Provider"}]}
     alternatives: list[dict[str, object]] = []
-    require(type(wire.get("exit_code")) is int and wire["exit_code"] == 0, "unclean editor exit")
     require(client.read_bytes() == DISK.encode("utf-8") and provider.read_bytes() == PROVIDER.encode("utf-8"),
             "workspace navigation changed locked source bytes")
     expected_observation = {"fresh": location, "dirty": -32803, "restored": location, "source": RENAMED,
@@ -377,16 +376,11 @@ def verify_session(wire: dict[str, object], observation: dict[str, object], uri:
     completed = 0
     initialized = False
     pending: int | str | None = None
-    request_ids: set[int | str] = set()
-    for index, raw in enumerate(clients._array(wire.get("frames"))):
-        frame = obj(raw)
-        message = obj(frame.get("message"))
-        require(frame.get("index") == index and message.get("jsonrpc") == "2.0", "invalid definition wire frame")
-        method, identity = message.get("method"), message.get("id")
-        direction = frame.get("direction")
+    for direction, message, identity in clients.wire_messages(wire):
+        method = message.get("method")
         if direction == "server_to_client":
             require(method != "workspace/applyEdit", "definition unexpectedly requested an edit")
-            if type(identity) in (int, str) and pending == identity:
+            if identity is not None and pending == identity:
                 require(method is None, "definition request id was answered with a method")
                 if not initialized:
                     caps = obj(obj(message.get("result")).get("capabilities"))
@@ -415,7 +409,6 @@ def verify_session(wire: dict[str, object], observation: dict[str, object], uri:
                     completed += 1
                 pending = None
             continue
-        require(direction == "client_to_server", "invalid definition wire direction")
         params = obj(message.get("params") or {})
         require(method != "textDocument/didSave", "client saved its definition overlay")
         if method == "textDocument/didClose":
@@ -448,9 +441,7 @@ def verify_session(wire: dict[str, object], observation: dict[str, object], uri:
                 for change in clients._array(params.get("contentChanges")):
                     source = clients._wire_source_edit(source, obj(change))
         if method in ("initialize", METHOD, REFERENCES, SYMBOLS, HOVER, SIGNATURE, OUTLINE, COMPLETION, PREPARE, RENAME, ACTION):
-            if not isinstance(identity, (int, str)) or isinstance(identity, bool):
-                raise ValueError("invalid definition request id")
-            require(pending is None and identity not in request_ids, "concurrent or reused definition request id")
+            require(identity is not None and pending is None, "missing or concurrent definition request id")
             if method != "initialize":
                 require(initialized and completed < len(expected), "unexpected navigation request")
                 expected_method, expected_source, include, expected_result = expected[completed]
@@ -520,7 +511,6 @@ def verify_session(wire: dict[str, object], observation: dict[str, object], uri:
                 require(obj(obj(capabilities.get("workspace")).get("workspaceEdit")).get("documentChanges") is True,
                         "client lacks versioned edits")
             pending = identity
-            request_ids.add(identity)
     require(completed == len(expected) and pending is None and source == RENAMED and dependency == RENAMED_PROVIDER,
             "incomplete workspace navigation sequence")
     require(observation == expected_observation, f"workspace observations differ from the fixture: {observation}")

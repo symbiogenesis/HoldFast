@@ -619,7 +619,10 @@ def _playground_loan_conflict_and_stale_hash() -> None:
         ):
             digest = hashlib.sha256(src_text.encode("utf-8")).hexdigest()
             request: dict[str, object] = {"action": "compile", "source": src_text}
-            reply = handle_compiler_request(request, mathematical_parser=built.executable)
+            with patch.object(parser, "parse_source", wraps=parser.parse_source) as parse:
+                reply = handle_compiler_request(request, mathematical_parser=built.executable)
+            ensure(parse.call_count == 1 and parse.call_args.args[1] == src_text.encode(),
+                   "loan diagnostics should use the original compilation's syntax")
             ensure(
                 reply["ok"] is False
                 and reply["sourceHash"] == digest

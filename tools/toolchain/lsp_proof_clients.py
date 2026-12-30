@@ -97,24 +97,18 @@ type HoverScenario = tuple[str, str, int, int, str, str]
 def verify_hovers(wire: dict[str, object], observation: dict[str, object], uri: str,
                   disk: str, line: int, scenarios: tuple[HoverScenario, ...]) -> None:
     """Check versioned delivery, requested position, response and editor observation together."""
-    require, obj, array = clients._require, clients._object, clients._array
-    require(type(wire.get("exit_code")) is int and wire["exit_code"] == 0, "unclean editor exit")
+    require, obj = clients._require, clients._object
     require(set(observation) == {"source", *(scenario[0] for scenario in scenarios)}, "incomplete client observations")
     source, version = "", -1
     received = 0
     initialized = False
     pending: int | str | None = None
-    request_ids: set[int | str] = set()
-    for index, raw in enumerate(array(wire.get("frames"))):
-        frame = obj(raw)
-        message = obj(frame.get("message"))
-        require(frame.get("index") == index and message.get("jsonrpc") == "2.0", "invalid wire frame")
-        method, identifier = message.get("method"), message.get("id")
-        direction = frame.get("direction")
+    for direction, message, identifier in clients.wire_messages(wire):
+        method = message.get("method")
         if direction == "server_to_client":
             require(method != "workspace/applyEdit", "proof hover requested a source edit")
-            if type(identifier) in (int, str) and identifier == pending:
-                require("result" in message and "error" not in message, "proof-hover request failed")
+            if identifier is not None and identifier == pending:
+                require(method is None and "result" in message and "error" not in message, "proof-hover request failed")
                 result = message["result"]
                 if not initialized:
                     caps = obj(obj(result).get("capabilities"))
@@ -136,16 +130,12 @@ def verify_hovers(wire: dict[str, object], observation: dict[str, object], uri: 
                     received += 1
                 pending = None
             continue
-        require(direction == "client_to_server", "invalid wire direction")
         params = obj(message.get("params") or {})
         require(method != "textDocument/didSave", "proof-hover probe saved its overlay")
         if method == "textDocument/didClose":
             require(received == len(scenarios) and pending is None, "editor closed the overlay before the last hover")
         if method in ("initialize", METHOD):
-            if not isinstance(identifier, (int, str)) or isinstance(identifier, bool):
-                raise ValueError("invalid proof-hover request id")
-            if identifier in request_ids or pending is not None:
-                raise ValueError("concurrent or reused proof-hover request id")
+            require(identifier is not None and pending is None, "missing or concurrent proof-hover request id")
             if method == METHOD:
                 require(initialized and received < len(scenarios), "unexpected proof-hover request")
                 key, expected_source, start, _, _, _ = scenarios[received]
@@ -154,7 +144,6 @@ def verify_hovers(wire: dict[str, object], observation: dict[str, object], uri: 
             else:
                 require(not initialized, "editor initialized twice")
             pending = identifier
-            request_ids.add(identifier)
         if method in ("textDocument/didOpen", "textDocument/didChange"):
             document = obj(params.get("textDocument"))
             next_version = document.get("version")
@@ -166,7 +155,7 @@ def verify_hovers(wire: dict[str, object], observation: dict[str, object], uri: 
                 source = disk
             else:
                 require(source != "", "changed unopened source")
-                for change in array(params.get("contentChanges")):
+                for change in clients._array(params.get("contentChanges")):
                     source = clients._wire_source_edit(source, obj(change))
     require(received == len(scenarios) and pending is None, "incomplete proof-hover sequence")
     require(observation["source"] == source == scenarios[-1][1], "proof inspection changed the source")

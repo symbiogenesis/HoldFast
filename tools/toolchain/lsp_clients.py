@@ -14,6 +14,7 @@ import tempfile
 import time
 import urllib.request
 import zipfile
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import cast
@@ -25,11 +26,12 @@ from toolchain.atomic import atomic_path
 from toolchain.authoring import format_source
 from toolchain.compiler_services import diagnose, format_document
 from toolchain.hashing import file_sha256, read_bounded, sha256_bytes
+from toolchain.inspection_facts import validate_inspection
 from toolchain.lsp_format import formatting_edits
 from toolchain.lsp_services import (
     SEMANTIC_TOKEN_MODIFIERS,
     SEMANTIC_TOKEN_TYPES,
-    project_worker_inspection,
+    project_inspection,
 )
 from toolchain.source import SourceSnapshot
 
@@ -1202,18 +1204,18 @@ def _recovery_completion_expectation() -> dict[str, object]:
 def expected_scenario_oracle(uri: str) -> dict[str, object]:
     """Compute the independent pure HoldFast oracle expectations for the 6-stage scenario."""
     snap1 = SourceSnapshot(uri, 1, INITIAL_SOURCE, 1)
-    facts1 = inspect_source(INITIAL_SOURCE.encode("utf-8"))
-    fmt1 = format_document(INITIAL_SOURCE.encode("utf-8"))
+    facts1 = validate_inspection(snap1, inspect_source(snap1.source))
+    fmt1 = format_document(snap1.source)
 
     snap2 = SourceSnapshot(uri, 2, FORMATTED_SOURCE, 2)
-    facts2 = inspect_source(FORMATTED_SOURCE.encode("utf-8"))
-    fmt2 = format_document(FORMATTED_SOURCE.encode("utf-8"))
+    facts2 = validate_inspection(snap2, inspect_source(snap2.source))
+    fmt2 = format_document(snap2.source)
 
     snap3 = SourceSnapshot(uri, 3, UNICODE_DOC_SOURCE, 3)
-    facts3 = inspect_source(UNICODE_DOC_SOURCE.encode("utf-8"))
+    facts3 = validate_inspection(snap3, inspect_source(snap3.source))
 
     snap4 = SourceSnapshot(uri, 4, TYPE_ERROR_SOURCE, 4)
-    diag4_raw = diagnose(TYPE_ERROR_SOURCE.encode("utf-8"))
+    diag4_raw = diagnose(snap4.source)
     if diag4_raw is None or diag4_raw.get("kind") != "type":
         raise ValueError("oracle missing type error")
     diag4_pos = snap4.diagnostic_position(
@@ -1222,7 +1224,7 @@ def expected_scenario_oracle(uri: str) -> dict[str, object]:
     )
 
     snap5 = SourceSnapshot(uri, 5, UNSUPPORTED_ERROR_SOURCE, 5)
-    diag5_raw = diagnose(UNSUPPORTED_ERROR_SOURCE.encode("utf-8"))
+    diag5_raw = diagnose(snap5.source)
     if diag5_raw is None or diag5_raw.get("kind") != "unsupported":
         raise ValueError("oracle missing unsupported error")
     diag5_pos = snap5.diagnostic_position(
@@ -1231,9 +1233,9 @@ def expected_scenario_oracle(uri: str) -> dict[str, object]:
     )
 
     snap6 = SourceSnapshot(uri, 6, RECOVERED_SOURCE, 6)
-    facts6 = inspect_source(RECOVERED_SOURCE.encode("utf-8"))
-    _require(diagnose(RECOVERED_SOURCE.encode("utf-8")) is None, "oracle recovery source failed")
-    _require(translate(RECOVERED_SOURCE.encode("utf-8")).module == "Interop", "oracle module mismatch")
+    facts6 = validate_inspection(snap6, inspect_source(snap6.source))
+    _require(diagnose(snap6.source) is None, "oracle recovery source failed")
+    _require(translate(snap6.source).module == "Interop", "oracle module mismatch")
 
     return {
         "uri": uri,
@@ -1265,25 +1267,25 @@ def expected_scenario_oracle(uri: str) -> dict[str, object]:
         },
         "stage1": {
             **_discovery_expectations(),
-            "hover_limit": project_worker_inspection(snap1, facts1, "textDocument/hover", (2, 17), False),
-            "hover_square_call": project_worker_inspection(snap1, facts1, "textDocument/hover", (6, 20), False),
-            "hover_multiplier": project_worker_inspection(snap1, facts1, "textDocument/hover", (6, 27), False),
-            "hover_scaled": project_worker_inspection(snap1, facts1, "textDocument/hover", (7, 6), False),
-            "hover_non_symbol": project_worker_inspection(snap1, facts1, "textDocument/hover", (0, 3), False),
-            "hover_half_open_end": project_worker_inspection(snap1, facts1, "textDocument/hover", (6, 26), False),
-            "definition_square_call": project_worker_inspection(snap1, facts1, "textDocument/definition", (6, 20), False),
-            "definition_branch_then": project_worker_inspection(snap1, facts1, "textDocument/definition", (11, 11), False),
-            "definition_branch_else": project_worker_inspection(snap1, facts1, "textDocument/definition", (14, 11), False),
-            "references_explicit_incl": project_worker_inspection(snap1, facts1, "textDocument/references", (8, 10), True),
-            "references_explicit_excl": project_worker_inspection(snap1, facts1, "textDocument/references", (8, 10), False),
-            "document_symbols": project_worker_inspection(snap1, facts1, "textDocument/documentSymbol", None, False),
-            "inlay_hints_full": project_worker_inspection(
+            "hover_limit": project_inspection(snap1, facts1, "textDocument/hover", (2, 17), False),
+            "hover_square_call": project_inspection(snap1, facts1, "textDocument/hover", (6, 20), False),
+            "hover_multiplier": project_inspection(snap1, facts1, "textDocument/hover", (6, 27), False),
+            "hover_scaled": project_inspection(snap1, facts1, "textDocument/hover", (7, 6), False),
+            "hover_non_symbol": project_inspection(snap1, facts1, "textDocument/hover", (0, 3), False),
+            "hover_half_open_end": project_inspection(snap1, facts1, "textDocument/hover", (6, 26), False),
+            "definition_square_call": project_inspection(snap1, facts1, "textDocument/definition", (6, 20), False),
+            "definition_branch_then": project_inspection(snap1, facts1, "textDocument/definition", (11, 11), False),
+            "definition_branch_else": project_inspection(snap1, facts1, "textDocument/definition", (14, 11), False),
+            "references_explicit_incl": project_inspection(snap1, facts1, "textDocument/references", (8, 10), True),
+            "references_explicit_excl": project_inspection(snap1, facts1, "textDocument/references", (8, 10), False),
+            "document_symbols": project_inspection(snap1, facts1, "textDocument/documentSymbol", None, False),
+            "inlay_hints_full": project_inspection(
                 snap1, facts1, "textDocument/inlayHint", None, False, ((0, 0), (17, 0))
             ),
-            "inlay_hints_subrange": project_worker_inspection(
+            "inlay_hints_subrange": project_inspection(
                 snap1, facts1, "textDocument/inlayHint", None, False, ((7, 0), (8, 0))
             ),
-            "semantic_tokens_initial": project_worker_inspection(
+            "semantic_tokens_initial": project_inspection(
                 snap1, facts1, "textDocument/semanticTokens/full", None, False
             ),
             "rename_prepared": {"range": {"start": {"line": 7, "character": 6},
@@ -1298,12 +1300,12 @@ def expected_scenario_oracle(uri: str) -> dict[str, object]:
             "formatting_edits_initial": formatting_edits(snap1, fmt1),
             "formatted_buffer_text": FORMATTED_SOURCE,
             "formatting_edits_idempotent": formatting_edits(snap2, fmt2),
-            "semantic_tokens_formatted": project_worker_inspection(
+            "semantic_tokens_formatted": project_inspection(
                 snap2, facts2, "textDocument/semanticTokens/full", None, False
             ),
         },
         "stage3": {
-            "hover_square_unicode_doc": project_worker_inspection(snap3, facts3, "textDocument/hover", (6, 17), False),
+            "hover_square_unicode_doc": project_inspection(snap3, facts3, "textDocument/hover", (6, 17), False),
         },
         "stage4": {
             "diagnostic": {
@@ -1337,14 +1339,14 @@ def expected_scenario_oracle(uri: str) -> dict[str, object]:
             },
         },
         "stage6": {
-            "recovered_hover_square": project_worker_inspection(snap6, facts6, "textDocument/hover", (11, 22), False),
-            "recovered_definition_multiplier": project_worker_inspection(
+            "recovered_hover_square": project_inspection(snap6, facts6, "textDocument/hover", (11, 22), False),
+            "recovered_definition_multiplier": project_inspection(
                 snap6, facts6, "textDocument/definition", (11, 29), False
             ),
-            "recovered_inlay_hints": project_worker_inspection(
+            "recovered_inlay_hints": project_inspection(
                 snap6, facts6, "textDocument/inlayHint", None, False, ((0, 0), (25, 0))
             ),
-            "recovered_semantic_tokens": project_worker_inspection(
+            "recovered_semantic_tokens": project_inspection(
                 snap6, facts6, "textDocument/semanticTokens/full", None, False
             ),
         },
@@ -1421,6 +1423,39 @@ def _verify_delta_observation(value: object, base_data: list[int]) -> None:
                  f"{key} token base did not fall back to current full tokens")
     identities = [_object(item)["resultId"] for item in observation.values()]
     _require(len(set(identities)) == len(identities), "token response reused a published resultId")
+
+
+def wire_messages(wire: dict[str, object]) -> Iterator[tuple[str, dict[str, object], int | str | None]]:
+    """Check the recorded session and pair each client request with exactly one reply."""
+    _require(type(wire.get("exit_code")) is int and wire["exit_code"] == 0, "unclean editor exit")
+    seen: set[int | str] = set()
+    pending: set[int | str] = set()
+    for index, raw in enumerate(_array(wire.get("frames"))):
+        frame = _object(raw)
+        message = _object(frame.get("message"))
+        _require(type(frame.get("index")) is int and frame["index"] == index and message.get("jsonrpc") == "2.0",
+                 f"invalid wire frame at {index}")
+        direction = frame.get("direction")
+        if not isinstance(direction, str) or direction not in ("client_to_server", "server_to_client"):
+            raise ValueError(f"invalid wire direction at {index}")
+        identity: int | str | None = None
+        if "id" in message:
+            raw_id = message["id"]
+            if not isinstance(raw_id, (int, str)) or isinstance(raw_id, bool):
+                raise ValueError(f"invalid wire id at {index}")
+            identity = raw_id
+        if direction == "client_to_server":
+            _require(isinstance(message.get("method"), str) and bool(message["method"]), "missing client method")
+            if identity is not None:
+                _require(identity not in seen, f"duplicate client request id {identity!r}")
+                seen.add(identity)
+                pending.add(identity)
+        elif "method" not in message:
+            if identity is None or identity not in pending:
+                raise ValueError(f"duplicate or uncorrelated server response id {identity!r}")
+            pending.remove(identity)
+        yield direction, message, identity
+    _require(not pending, "unanswered client request")
 
 
 def _wire_source_edit(text: str, change: dict[str, object]) -> str:
@@ -1543,17 +1578,10 @@ def verify_wire_transcript(
     recovery_observation: object = None,
 ) -> dict[str, object]:
     """Verify a server-recorded bidirectional JSON-RPC wire transcript."""
-    _require(
-        transcript_payload.get("exit_code") == 0,
-        f"wire transcript recorded non-zero exit_code: {transcript_payload.get('exit_code')!r}",
-    )
-    frames = _array(transcript_payload.get("frames"), "transcript.frames")
-    _require(len(frames) >= 40, f"wire transcript has too few frames: {len(frames)}")
-
+    frame_count = 0
     client_methods: list[str] = []
     server_methods: list[str] = []
     request_by_id: dict[object, str] = {}
-    correlated_responses = 0
     ranged_change_count = 0
     same_line_unicode_ranged_change = False
     published_codes: list[list[str]] = []
@@ -1583,20 +1611,12 @@ def verify_wire_transcript(
                  "wire join has an incomplete delta observation")
     observed_on_wire: set[str] = set()
 
-    for expected_index, item in enumerate(frames):
-        frame = _object(item, f"frame[{expected_index}]")
-        _require(frame.get("index") == expected_index, f"frame index mismatch at {expected_index}")
-        direction = frame.get("direction")
-        message = _object(frame.get("message"), f"frame[{expected_index}].message")
-        _require(message.get("jsonrpc") == "2.0", f"frame[{expected_index}] missing jsonrpc 2.0")
-
+    for direction, message, req_id in wire_messages(transcript_payload):
+        frame_count += 1
         if direction == "client_to_server":
-            method = str(message.get("method", ""))
-            _require(bool(method), f"client frame[{expected_index}] missing method")
+            method = str(message["method"])
             client_methods.append(method)
-            if "id" in message:
-                req_id = message["id"]
-                _require(req_id not in request_by_id, f"duplicate client request id {req_id!r}")
+            if req_id is not None:
                 request_by_id[req_id] = method
                 if discovery_observation is not None and method in {"textDocument/completion", "textDocument/signatureHelp"}:
                     params = _object(message.get("params"))
@@ -1676,19 +1696,14 @@ def verify_wire_transcript(
                     else:
                         recovery_diagnostics.discard(uri)
             else:
-                _require("id" in message, f"server response frame[{expected_index}] missing id")
-                req_id = message["id"]
-                _require(req_id in request_by_id, f"uncorrelated server response id {req_id!r}")
                 if req_id in rename_requests and not versioned_rename:
                     _require(message.get("error") == {"code": -32803,
                         "message": "Rename requires versioned documentChanges support"},
                         "unversioned client did not receive the required rename refusal")
                     key = "rename_prepared" if request_by_id[req_id].endswith("prepareRename") else "rename_preview"
                     rename_responses[key] = message["error"]
-                    correlated_responses += 1
                     continue
                 _require("error" not in message, f"unexpected error reply on wire: {message!r}")
-                correlated_responses += 1
                 if req_id in recovery_requests:
                     position, source, original_diagnostic = recovery_requests[req_id]
                     _require(position == {"line": 2, "character": 32}
@@ -1788,9 +1803,7 @@ def verify_wire_transcript(
                         delta_responses += int(delta)
                         full_fallbacks += int(not delta)
                         empty_deltas += int(delta and response["edits"] == [])
-        else:
-            raise ValueError(f"invalid frame direction: {direction!r}")
-
+    _require(frame_count >= 40, f"wire transcript has too few frames: {frame_count}")
     _require(
         client_methods[0] == "initialize" and client_methods[1] == "initialized",
         f"session did not begin with initialize -> initialized: {client_methods[:3]!r}",
@@ -1820,10 +1833,6 @@ def verify_wire_transcript(
     }
     missing = required_methods - set(client_methods)
     _require(not missing, f"wire transcript missing required client methods: {sorted(missing)}")
-    _require(
-        correlated_responses == len(request_by_id),
-        f"request/response count mismatch: {len(request_by_id)} requests vs {correlated_responses} responses",
-    )
     _require(
         ["type"] in published_codes and ["unsupported"] in published_codes and published_codes[-1] == [],
         f"wire transcript missing expected diagnostic lifecycle: {published_codes!r}",
@@ -1858,9 +1867,9 @@ def verify_wire_transcript(
         _require(recovery_responses == [recovery_observation] and ["name"] in published_codes,
                  "wire session omitted or changed incomplete-source completion or its original diagnostic")
     return {
-        "frame_count": len(frames),
+        "frame_count": frame_count,
         "client_frame_count": len(client_methods),
-        "server_frame_count": len(frames) - len(client_methods),
+        "server_frame_count": frame_count - len(client_methods),
         "request_count": len(request_by_id),
         "ranged_did_change_count": ranged_change_count,
         "same_line_unicode_ranged_change": same_line_unicode_ranged_change,

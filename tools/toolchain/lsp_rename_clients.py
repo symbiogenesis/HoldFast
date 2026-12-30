@@ -169,18 +169,12 @@ def verify_edit_session(
 ) -> None:
     """Reconstruct an editor overlay wire transcript and check oracle/observation agreement."""
     require, obj = clients._require, clients._object
-    require(type(wire.get("exit_code")) is int and wire["exit_code"] == 0, "unclean editor exit")
     source, version = "", -1
     received: list[str] = []
     requests: dict[object, tuple[str, object]] = {}
-    request_ids: set[object] = set()
     negotiated = False
-    for index, raw in enumerate(clients._array(wire.get("frames"))):
-        frame = obj(raw)
-        message = obj(frame.get("message"))
-        require(frame.get("index") == index and message.get("jsonrpc") == "2.0", "invalid wire frame")
-        direction = frame.get("direction")
-        method, identifier = message.get("method"), message.get("id")
+    for direction, message, identifier in clients.wire_messages(wire):
+        method = message.get("method")
         if direction == "server_to_client":
             if method is None and identifier in requests:
                 key, expected = requests.pop(identifier)
@@ -195,12 +189,9 @@ def verify_edit_session(
                         check_preview(result)
                 received.append(key)
             continue
-        require(direction == "client_to_server", "invalid wire direction")
-        if method is not None and identifier is not None:
-            require(type(identifier) in (int, str) and identifier not in request_ids, "invalid or reused request id")
-            request_ids.add(identifier)
         params = obj(message.get("params") or {})
         if method == "initialize":
+            require(identifier is not None, "missing initialize request id")
             caps = obj(params.get("capabilities"))
             require(obj(obj(caps.get("workspace")).get("workspaceEdit")).get("documentChanges") is True,
                     "client lacks versioned edits")

@@ -258,7 +258,7 @@ def _native_adapter() -> None:
             return subprocess.CompletedProcess(arguments, 0, stdout=response, stderr=b"")
 
         with patch.object(adapter.holdfast_parser.subprocess, "run", side_effect=run):
-            compiled = adapter.compile_source(source, parser)
+            compiled = adapter.inspect_source(source, adapter.parse_source(source, parser))
             ensure("holdfast_d1_Samples" in compiled.gallina, "adapter omitted dependent compilation")
             ensure(adapter.evaluate_source(source, expression, "Nat", parser) == StaticEvaluation("Nat", 7),
                    "native adapter changed mathematical observation")

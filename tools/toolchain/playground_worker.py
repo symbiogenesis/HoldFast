@@ -53,6 +53,7 @@ def handle_compiler_request(request: dict[str, object], *, mathematical_parser: 
     if "mode" in request:
         raise ValueError("The playground does not accept a language mode")
     failed_clauses: list[FailedClause] = []
+    parsed: object = None
     try:
         if request["action"] == "probe":
             from toolchain.proof_probe import capture_goal, probe, probe_request, release_goal
@@ -75,8 +76,9 @@ def handle_compiler_request(request: dict[str, object], *, mathematical_parser: 
         from toolchain import mathematical as holdfast_mathematical
 
         if request["action"] == "compile":
+            parsed = holdfast_mathematical.parse_source(source, mathematical_parser)
             with clause_observer.set(failed_clauses):
-                compiled = holdfast_mathematical.compile_source(source, mathematical_parser, inspect_assertions=True)
+                compiled = holdfast_mathematical.inspect_source(source, parsed, inspect_assertions=True)
             pure_result = _translate_pure_source(source)
             result: dict[str, object] = {
                 "ok": True, "sourceHash": source_sha256, "module": compiled.module,
@@ -131,9 +133,7 @@ def handle_compiler_request(request: dict[str, object], *, mathematical_parser: 
             if not editor_services_available:
                 from toolchain import diagnostic_session
 
-                loan_conflict = diagnostic_session.extract_loan_conflict(
-                    source, error, mathematical_parser=mathematical_parser,
-                )
+                loan_conflict = diagnostic_session.extract_loan_conflict(source, error, parsed=parsed)
                 if loan_conflict is not None:
                     response["loanConflict"] = loan_conflict
             response["editorServices"] = editor_services_available

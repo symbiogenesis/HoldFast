@@ -598,20 +598,11 @@ def extract_loan_conflict(
     source: bytes,
     error: HoldFastError,
     *,
-    mathematical_parser: Path | None = None,
+    parsed: object,
 ) -> dict[str, object] | None:
     """Return bounded ``conflictSpans`` and ``exitObligations`` for a loan/cleanup refusal."""
     if not is_loan_or_resource_error(error):
         return None
-    parsed: object = {}
-    if mathematical_parser is not None and mathematical_parser.is_file():
-        with contextlib.suppress(OSError, HoldFastError, ValueError):
-            built = parser.Build(
-                mathematical_parser.parent,
-                mathematical_parser,
-                {"generated_sha256": {"holdfast-parser": file_sha256(mathematical_parser)}},
-            )
-            parsed = parser.parse_source(built, source, surface=True)
     offset = _line_col_to_offset(source, error.line, error.column)
     callable_node = _find_enclosing_callable(parsed, offset)
     primary_span = _find_operation_span(parsed, offset, error.message)

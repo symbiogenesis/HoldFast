@@ -205,9 +205,8 @@ def verify_session(wire: dict[str, object], observation: dict[str, object], uri:
     workspace = client.parents[2]
     provider = workspace / "provider" / "v1" / "editor.hf"
     digest = sha256_bytes((workspace / "lock.json").read_bytes())
-    require(type(wire.get("exit_code")) is int and wire["exit_code"] == 0
-            and client.read_bytes() == DISK.encode() and provider.read_bytes() == PROVIDER.encode(),
-            "editor failed or changed locked bytes")
+    require(client.read_bytes() == DISK.encode() and provider.read_bytes() == PROVIDER.encode(),
+            "editor changed locked bytes")
     order = ("initialize", "hover", "fresh", "stale", "dirty", "restored", "fixes", "after",
              "choices", "alternatives", "relock")
     column = lsp_workspace_clients._column(OPEN, 5, "?step")
@@ -219,20 +218,15 @@ def verify_session(wire: dict[str, object], observation: dict[str, object], uri:
     dependency = provider.as_uri()
     versions: dict[str, int] = {}
     sources: dict[str, str] = {}
-    request_ids: set[int | str] = set()
     pending: int | str | None = None
     completed = 0
-    for index, raw in enumerate(array(wire.get("frames"))):
-        frame = obj(raw)
-        message = obj(frame.get("message"))
-        require(frame.get("index") == index and message.get("jsonrpc") == "2.0", "invalid proof frame")
-        method, identity = message.get("method"), message.get("id")
-        if frame.get("direction") == "server_to_client":
+    for direction, message, identity in clients.wire_messages(wire):
+        method = message.get("method")
+        if direction == "server_to_client":
             require(method != "workspace/applyEdit", "read-only probe requested an edit")
             if pending is None or identity != pending:
-                require(method is not None or identity not in request_ids, "duplicate proof response")
                 continue
-            require(method is None and type(identity) is type(pending), "invalid response id")
+            require(method is None, "proof request id was answered with a method")
             stage = order[completed]
             if stage in {"stale", "dirty", "relock"}:
                 code = -32801 if stage == "stale" else -32803
@@ -279,8 +273,7 @@ def verify_session(wire: dict[str, object], observation: dict[str, object], uri:
             pending = None
             completed += 1
             continue
-        require(frame.get("direction") == "client_to_server" and method != "textDocument/didSave",
-                "unexpected direction or saved proof overlay")
+        require(method != "textDocument/didSave", "saved proof overlay")
         params = obj(message.get("params") or {})
         if method == "textDocument/didClose":
             require(completed == len(order), "early proof overlay close")
@@ -301,9 +294,7 @@ def verify_session(wire: dict[str, object], observation: dict[str, object], uri:
                 for change in array(params.get("contentChanges")):
                     sources[path] = clients._wire_source_edit(sources[path], obj(change))
         if method in ("initialize", HOVER, PROBE, ACTION, COMPLETION):
-            if (not isinstance(identity, (str, int)) or isinstance(identity, bool)
-                    or identity in request_ids or pending is not None):
-                raise ValueError("concurrent, invalid or reused proof request id")
+            require(identity is not None and pending is None, "missing or concurrent proof request id")
             require(completed < len(order), "extra proof request")
             stage = order[completed]
             require(method == {"initialize": "initialize", "hover": HOVER, "fixes": ACTION, "after": ACTION,
@@ -325,7 +316,6 @@ def verify_session(wire: dict[str, object], observation: dict[str, object], uri:
                     expected = {"textDocument": target, "range": {"start": position, "end": position},
                                 "context": {"diagnostics": [], "only": ["quickfix"]}}
                 require(params == expected, "wrong goal position, version or expressions")
-            request_ids.add(identity)
             pending = identity
     require(completed == len(order) and pending is None and observation.get("fresh") == observation.get("restored")
             and sources == {uri: ALTERNATIVE, dependency: PROVIDER} and observation.get("source") == ALTERNATIVE
