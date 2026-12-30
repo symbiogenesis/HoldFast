@@ -2,13 +2,11 @@
 
 # HoldFast verification strategy
 
-This strategy connects interpretation, proofs and compilation at the
-[release boundary](../language/first-release.md). The
-[FreeHold register](https://github.com/symbiogenesis/FreeHold/blob/main/docs/requirements-register.md)
-governs production obligations. [PLAN.md](../../PLAN.md) tracks implementation and qualification.
-See the [threat model](threat-model.md) for the single-page summary of
-verified guarantees, the trusted computing base, explicit non-goals, and
-clean-room replay commands.
+Use the [threat model](threat-model.md) to see what the tools check today
+and what they assume. This strategy describes the proofs required to connect
+a [release](../language/first-release.md) to its deployed bytes.
+The [FreeHold register](https://github.com/symbiogenesis/FreeHold/blob/main/docs/requirements-register.md)
+sets production requirements. The [plan](../../PLAN.md) tracks work on them.
 
 ## Language product contract
 
@@ -121,15 +119,14 @@ invariants, interference rules and exit behavior.
 
 ## Compiler route decision
 
-The first systems release uses CHERI-C/Clight and CHERI-CompCert for the
-packet validator and copy service. FreeHold selected a direct HoldFast
-backend for resident distribution. That backend still needs proof that its
-emitted IR preserves source meaning, and that capability, ABI and linkage
-guarantees hold through the final image. Resident rebuilding also requires a
-qualified self-hosted compiler.
-[Resident backend status](../../PLAN.md#q25dd) · [Route comparison](compiler-route-contract.md) ·
-[FreeHold amendment requirements](compiler-route-contract.md#conditional-amendment-and-reviewer-requirements) ·
-[Bootstrap contract](../extensions/unified-source-contract.md#native-verified-compiler-and-self-hosting)
+The [route contract](compiler-route-contract.md) specifies how to compare
+the first release's CHERI-C/Clight and CHERI-CompCert route with the direct
+backend selected for resident distribution. The direct backend must preserve
+source meaning through its intermediate representation, capability operations,
+calling convention and final link. Resident rebuilding also requires a
+[qualified self-hosted compiler](../extensions/unified-source-contract.md#native-verified-compiler-and-self-hosting).
+[Resident backend status](../../PLAN.md#q25dd) ·
+[Amendment requirements](compiler-route-contract.md#conditional-amendment-and-reviewer-requirements)
 
 [FreeHold producers](https://github.com/symbiogenesis/FreeHold/blob/main/PLAN.md)
 own the backend, machine connection and functional Rust toolchain.
@@ -425,19 +422,27 @@ and an empty [solver ledger](../../tools/toolchain/solver_ledger.py).
 
 ### What a Golden Binary Can Mean
 
-An executable binary is not its own correctness oracle. The target is a **proof-carrying executable reference implementation**: exact bytes, interpreted under a named target semantics, proved to refine an independently reviewed contract. For FreeHold, that semantics is the pinned Sail term (or a [qualified successor](../extensions/unified-source-contract.md#migration-and-retirement) shared by binary and hardware proofs); other targets need their own interpretation and artifact theorems. An optimized build can then act as a fast oracle; the portable asset is the contract and reusable proof structure, not a universal binary or target-independent timing theorem. Independent specification review and differential tests remain required so a wrong specification cannot agree with itself unnoticed.
+A reference executable can give fast answers for differential testing once
+its exact bytes have been proved to implement an independently reviewed
+contract. The proof depends on a particular machine model. FreeHold uses
+the pinned Sail term or a [qualified successor](../extensions/unified-source-contract.md#migration-and-retirement)
+shared by the binary and hardware proofs.
 
-The evidence chain separates five judgments:
+The [compiler route contract](compiler-route-contract.md#equivalent-artifact-endpoint)
+sets the requirements from source through admission. Hardware refinement
+must then establish that the target implements the same model at the
+claimed tier. A new target may reuse the contract and parts of the proof.
+It needs its own interpretation, artifact proofs and timing evidence.
 
-- Source elaboration preserves authored program and contract meaning.
-- Concrete representation implements abstract values and state transitions.
-- Compilation, assembly, linking, and image construction preserve behavior.
-- Final bytes satisfy admission properties under the pinned Sail model.
-- Hardware implements that model at the claimed tier.
+When comparing two implementations, relate their I/O encodings and permitted
+observations. A contract that allows several results can admit different
+traces. Keep independent specification review and differential tests even
+when the implementations agree. Both could satisfy a faulty contract.
 
-Different target binaries may implement one contract via different representations if I/O encodings and permitted observations are explicitly related. Differential comparison on nondeterministic/underspecified contracts must respect allowed behavior rather than require byte-identical traces.
-
-Functional refinement alone does not prove constant-time behavior, WCET, zero hidden allocation, or robust isolation against adversarial linked code—those belong to the [specification](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md) and [admission language](https://github.com/symbiogenesis/FreeHold/blob/main/docs/languages/typed-assembly-language.md), never closed implicitly by an optimizer or SMT verdict.
+Constant time, worst-case execution time, allocation bounds and isolation
+from hostile linked code require separate evidence under the
+[specification](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md)
+and [admission rules](https://github.com/symbiogenesis/FreeHold/blob/main/docs/languages/typed-assembly-language.md).
 
 ### C*: The Useful Idea and the Actual Boundary
 
@@ -458,13 +463,19 @@ Implementation and evaluation limits:
 
 Idris 2's [quantities](https://idris2.readthedocs.io/en/latest/tutorial/multiplicities.html) ([v0.8.0](https://github.com/idris-lang/Idris2/releases/tag/v0.8.0)) separate erased, linear (`1`), and unrestricted values—expressing evolving ownership protocols and erased indices—but linear parameter use does not imply unique ownership of reachable storage, stack allocation, GC freedom, or Rust-style temporary lifetime borrows. Its [theorem guide](https://idris2.readthedocs.io/en/latest/tutorial/theorems.html) notes totality-checker limits, and its [backend docs](https://idris2.readthedocs.io/en/latest/backends/index.html) list Scheme and RC-C without verified CHERI compilation. Idris 2 is a design reference only.
 
-The architecture splits into:
+In HoldFast, proofs can use dependent functions, indexed families,
+existentials and induction. Elaboration must map universes, conversion,
+positivity, equality elimination and usage rules into CIC. A completed
+proof has no holes and uses only accepted assumptions. Search can time out
+without affecting the runtime program.
 
-- **Specification/proof world:** dependent functions, indexed families, existentials, induction, math, and verified algorithms elaborated into CIC with accepted assumptions only and zero proof holes.
-- **Runtime world:** finite representations, machine integers, bounded arrays, regions/handles (CHERI capabilities in FreeHold), ownership/borrowing, and static effects; rich types describe values without existing at runtime.
-- **Proof automation:** search may time out or fail; only checked proof terms succeed, and tactic nontermination never ships.
-
-HoldFast does not embed Idris 2 unchanged into Rocq: universes, conversion, positivity, equality elimination, and quantitative resource rules require explicit mapping, and `owned` requires a semantic soundness proof in the program logic (exposed initially via predicates and proved combinators). Erasure requires that terms differing only in proof data share relevant behavior; runtime loops read represented lengths or specialized constants, never erased existential lengths.
+Runtime code uses finite representations, machine integers, bounded arrays,
+regions and handles. FreeHold represents handles with CHERI capabilities.
+The program logic must justify ownership, borrowing and static effects.
+In particular, `owned` needs a sound interpretation through predicates and
+proved operations. Erasure must preserve observable behavior. A loop must
+obtain its bound from a runtime value or a specialized constant, even if a
+proof also names that bound through an existential.
 
 #### Reading the Graded-Type Claims
 
@@ -524,7 +535,9 @@ See the [mechanized core review](../extensions/graded-foundation.md#mechanized-c
 
 ### Target Abstraction and Tooling Evolution
 
-Abstraction hides target details from authors, not from the proof chain: source portability, generic proof reuse, concrete representation, and artifact security remain separate obligations, and a small interface never shrinks target compiler/memory/hardware proofs.
+A portable interface lets authors share source and generic proofs across
+targets. Each target still needs proofs of its representation, compiler,
+memory model and hardware guarantees.
 
 #### Portable Interfaces and Concrete Instances
 
@@ -565,7 +578,9 @@ interface is target-independent and the first concrete instance uses CHERI.
 
 #### Required Guarantees, Not Feature Flags
 
-Profiles identify semantic instance, representation/ABI, assumptions, and available theorems; components declare required guarantees rather than querying feature flags, keeping guarantees independent:
+A profile names the interpretation, representation, ABI, assumptions and
+available theorems. Each component declares the guarantees it needs.
+Check each requirement independently.
 
 | Requirement | What can be shared | What the target must justify |
 | --- | --- | --- |
@@ -576,21 +591,17 @@ Profiles identify semantic instance, representation/ABI, assumptions, and availa
 | Information flow and constant time | Relational specification and some compositional proof rules | Target observations, instruction behavior, compiler preservation, and applicable hardware leakage model |
 | Resource bounds | Abstract accounting and bounded-loop arguments | Mapping to allocation, instruction costs, or timing under the chosen environment |
 
-Unsupported threat-model pairings reject or require a different contract rather than silently weakening guarantees (e.g., source ownership on conventional hardware cannot resist arbitrary unsafe code; CHERI alone proves neither functional correctness, liveness, nor full revocation).
+Reject a target that cannot meet the declared threat model or negotiate a
+different contract. For example, arbitrary unsafe code can violate source
+ownership on conventional hardware. CHERI still needs separate proofs of
+functional correctness, progress and revocation.
 
 #### Refactoring Without Expanding Trust
 
-The iteration boundary is the semantic interface, not frozen surface syntax:
-
-```text
-Editable language, inference, automation, and editor tools
-    -> explicit program terms and proof obligations with source correspondence
-    -> reusable Rocq component interfaces and generic theorems
-    -> concrete semantic instance and proved target laws
-    -> target compiler and final-artifact evidence
-```
-
-Elaborators, tactics, solvers, and AI tools can evolve freely because outputs are rechecked as Rocq terms over the existing backend, provided they preserve source-to-contract correspondence; new surface meanings still require semantics and proof work.
+Keep the [semantic interface](#proposed-architecture) stable as the language
+and tools evolve. When an elaborator, tactic, solver or AI tool proposes a
+new term, recheck it in Rocq and verify the link to the source contract.
+A change in meaning also requires new semantics and proofs.
 
 | Change | Reuse opportunity | Required revalidation |
 | --- | --- | --- |
@@ -601,40 +612,38 @@ Elaborators, tactics, solvers, and AI tools can evolve freely because outputs ar
 | Changed interface law or observation model | Only results independent of the change | Dependent generic and instance proofs; no reuse based solely on unchanged names |
 | Different target or emitted bytes | Applicable abstract contracts and generic lemmas | Target law instantiation and all affected final-artifact bindings and judgments |
 
-Track dependency identities across semantic definitions, statements, representations, assumptions, source closure, and toolchain/artifact inputs: source changes invalidate bindings even when emitted bytes match, caching cannot turn stale flags into authority, and TAL gains no on-device solving, grade rules, or open-term reduction.
+Track the exact definitions, statements, representations, assumptions,
+sources and build inputs behind each result. Even if the emitted bytes
+match, a source change invalidates its old binding. Cached results must
+pass the same dependency checks. The typed assembly language requires no
+on-device solver, extra grade rules or reduction of open terms.
 
 ### A compositional core
 
-The [core design](../language/core-design.md#judgments-and-interpretations) defines dependent values, resource contexts, and interpreted computations, with [kinded authority](../language/core-design.md#kinded-authority), [loan rules](../language/core-design.md#loans-and-control-flow), and [staging rules](../language/core-design.md#refinement-effects-and-staging); [the composition contract](../extensions/full-language-review.md) extends them to grades, handlers, tasks, and cells.
+The [core design](../language/core-design.md#judgments-and-interpretations)
+defines dependent values, resource contexts and computations. The
+[composition contract](../extensions/full-language-review.md) extends
+those rules to grades, handlers, tasks and cells.
 
 #### Layered Proof and Staging
 
-Checking order:
+The [refinement rules](../language/core-design.md#refinement-effects-and-staging)
+set the checking order. Try conversion and normalization first, then
+ownership and capture checks, decidable refinements, domain lemmas and
+explicit proofs. Use the same kernel policy for [contracts](../language/reference.md#contracts)
+and [lemmas and theorems](../language/reference.md#proof-mode). Each
+[`calc` step](../tooling/elaboration-prototype.md#calculational-proofs)
+needs evidence, including the step that composes the results.
 
-1. Kernel-compatible definitional computation and normalization.
-2. Flow-sensitive capture and ownership checking with sound resource interpretation.
-3. Declared decidable refinement fragment with reconstructable/certificate-producing automation.
-4. Domain procedures and stdlib lemmas for finite sequences (`.All`, `.Any`, `.Contains`, `.Take`, `.Skip`, `.Slice`, `.Count`, `.Update`, `.Append`), arrays, frames, and finite arithmetic.
-5. Explicit Rocq lemmas and proofs for residual obligations.
+The decidable fragment covers ranges, capacities, alignment, initialization,
+typestate and discriminants. General nonlinear arithmetic and open quantified
+goals need other proofs. Domain lemmas handle finite sequences, frames,
+bounded arithmetic and guarded ranges. Keep initialized prefixes and vacant
+suffixes symbolic so the [capacity comparison](../language/first-release.md#qualification)
+can check the same proof structure at different sizes.
 
-The refinement tier targets integer ranges, capacities, alignment, initialization,
-typestate, and discriminants, including the tag of an `Option`. Library lemmas
-handle bounded `.Model` predicates and subranges such as `.All`, `.Count`, and
-`.Slice`, as well as bounded-range `forall (usize i) when lo <= i < hi => P(i)`
-normal forms. The decidable tier excludes open quantified mathematics and general
-nonlinear arithmetic. Keep initialized prefixes and vacant suffixes symbolic
-in the capacity. The capacity trial requires the same obligation counts and
-proof and certificate structure at $N = 4$ and $N = 10^9$ after substituting
-the capacity numeral. Report elapsed time alongside the structural checks.
-
-**Two-track authoring over one kernel.** HoldFast unites two verification
-styles inside one language over a single minimal-CIC kernel: **Track A**
-provides imperative `requires`/`ensures`/`invariant`/`decreases` contracts,
-bounded-range quantifier lemmas, and refinement automation backed by saved
-kernel-checkable certificates (immune to solver-version rot), while
-**Track B** provides explicit `theorem` and `lemma` declarations with
-`proof` blocks. A [`calc` block](../tooling/elaboration-prototype.md#calculational-proofs)
-requires evidence for every step and a checked proof that composes them.
+A saved certificate lets Rocq recheck a result without repeating the search.
+Reuse depends on the [statement and its dependencies](workflow-contract.md#proof-search-and-replay-under-change).
 
 The [SMT trial's Farkas checker](../../tools/rocq/smt_reflect.v#check_farkas_cert_sound)
 combines the premises and the integer negation of the goal with nonnegative
@@ -667,7 +676,14 @@ research options. [Observational Equality Meets CIC](https://doi.org/10.1145/371
 [AdapTT](https://doi.org/10.1145/3776664) ·
 [HoldFast cast design](../extensions/quotients-relational-sessions.md)
 
-Staging separates pure spec evaluation, compile-time generation, represented runtime code, and checked proofs under [metaprogramming rules](../extensions/metaprogramming.md#evaluation-and-phase-boundaries): explicit static inputs, kernel-compatible conversion, and checked cross-stage representation (static bounds specialize layouts/loops; discovered packet lengths stay runtime values). Failed generators produce nothing and confer no authority; independent intent review and negative cases remain required (shared evaluators give no independent oracle). Machine evidence retains pinned Sail or a qualified successor.
+The [staging rules](../extensions/metaprogramming.md#evaluation-and-phase-boundaries)
+require explicit static inputs, kernel-compatible conversion and checked
+representations across stages. A static bound can specialize a layout or
+loop. A length read from a packet remains a runtime value. Failed generators
+produce no code and grant no authority. Review intent independently and test
+negative cases. A generator and a test that share an evaluator can agree
+on the same mistake. Machine proofs still use pinned Sail or a qualified
+successor.
 
 ##### Certificate-producing SMT
 
@@ -724,7 +740,14 @@ clean-room checker must meet the [repository licensing rules](../../COPYRIGHT.md
 
 #### Compositional Leakage Obligations
 
-`ConstantTime` is a relational contract: executions agreeing on public inputs and the entry relation produce equivalent permitted observations (including branches, addresses, and termination where modeled), preserved compositionally across combinators, callee contracts, representation, optimization, ABI, and linkage down to TAL/CIC on final bytes. Profile assumptions exclude hardware caches and speculative execution rather than importing commodity leakage models; physical side channels outside the declared model remain excluded. Jasmin is a comparator only.
+For `ConstantTime`, compare executions that agree on public inputs and
+satisfy the entry relation. They must agree on the declared observations,
+including branches, addresses and termination where modeled. Prove that
+callees, composition, representation, optimization, the ABI and linkage
+preserve this relation through the TAL and CIC checks on the final bytes.
+The profile excludes hardware caches, speculation and physical effects
+outside the stated model. Jasmin serves only as a comparison.
+[Relational contracts](../extensions/quotients-relational-sessions.md#relational-and-information-flow-contracts)
 
 #### Type Theory and Elaboration Reuse
 
@@ -1291,9 +1314,24 @@ to source or elaboration invalidate correspondence even if the previous core
 term still checks. Accepted packages require complete terms. The source map
 serves navigation and diagnostics.
 
-Linking is a typed proof boundary: generated required/provided contracts specify ABI, preserved registers, stack shape, memory/capability authority, relocations, callbacks/reentrancy, effects, and observations, discharged via existing TAL rules and CIC proofs (no new TAL grade axes, on-device solvers, or unchecked linker assumptions) across verified-C, Rust, and HoldFast modules. Precedent: CompCertO's open-module refinement ([CompCertOC](https://pldi25.sigplan.org/details/pldi-2025-papers/27), PLDI 2025, threading Kripke memory relations across 18 CompCert passes for stack-sharing cooperative threads) supplies no inherited CHERI theorem or implied adoption; HoldFast linkage/preservation work is priced in [shared retained-route allowances](../../PLAN.md#shared-foundation-and-retained-route).
+At each link, generate contracts for what the module provides and requires.
+Specify the ABI, saved registers, stack layout, memory and capability
+authority, relocations, callbacks, reentrancy, effects and observations.
+Prove compatibility across verified C, Rust and HoldFast modules with
+existing TAL rules and CIC proofs. Check every linker assumption.
 
-Optimization, typed linkage, and image validation extend `SourcePackage` to the [artifact endpoint](compiler-route-contract.md#equivalent-artifact-endpoint) over the same pinned Sail term (retained and direct capability-IR routes alike). A promoted artifact package binds source, independent contract, elaborated term/correspondence, representation/ABI, functional/resource/observation proofs, solver certificates and exact transitive assumptions, optimization evidence, link contracts/composition, build/layout/byte identities, semantic pin/guarantee theorems, and exact-byte measurements—organizing existing evidence rather than adding a new admission format (semantic dependency edits reopen obligations even if displayed goal IDs match).
+[CompCertOC](https://pldi25.sigplan.org/details/pldi-2025-papers/27)
+threads Kripke memory relations through 18 CompCert passes for cooperative
+threads that share a stack. HoldFast still needs its own CHERI proof.
+The [shared compiler estimates](../../PLAN.md#shared-foundation-and-retained-route)
+include this work.
+
+For either compiler route, extend `SourcePackage` with optimization and
+linkage evidence through the [artifact endpoint](compiler-route-contract.md#equivalent-artifact-endpoint).
+Keep the independent contract, solver certificates, transitive assumptions,
+semantic revisions and measurements of the exact bytes with the existing
+admission evidence. A changed semantic dependency reopens the affected
+obligations even if the displayed goal IDs match.
 
 ## Proof libraries and tool qualification
 
@@ -1344,16 +1382,25 @@ the work that needs them. A port to another target can reuse abstract
 specifications and algorithms while supplying new representation and
 target-security proofs.
 
-The following techniques inform the [plan estimates](../../PLAN.md#planning-basis-and-scope). Each repriced item records the change to its verification work and retains its acceptance criteria.
+The [estimates](../../PLAN.md#planning-basis-and-scope) account for reuse
+of the [qualified proof tools](#existing-tooling-and-implementation-owners).
+When revising an estimate, identify which proof work changes and retain
+all acceptance criteria. Potential savings include the following.
 
-1. **Agentic Rocq proof-engineering loop ([Q25fp](completion-log.md#q25fp-stand-up-agentic-rocq-proof-engineering-harness)):** The local WSL bridge supports interactive proof steps. The harness searches for premises and shorter proofs, then checks each accepted candidate against its statement digest and assumption policy with Rocq and `rocqchk`.
-2. **Certificate-producing SMT.** Reuse the in-tree reflective checker and the results of the [WSL trial](completion-log.md#q25fe-trial-certificate-producing-smt-on-release-obligations) when assessing [optional host distribution](../../PLAN.md#q25ff).
-3. **Permissive CHERI/Sail Rocq libraries:** `Katamaran` (BSD-2-Clause) verified Sail symbolic execution, `Diaframe` (BSD-3-Clause) bi-abduction, and `Cerisier` (BSD-3-Clause) Iris capability-machine logical relations.
-4. **Omnisemantics + Octal TAL:** PLDI 2025 single-copy omnisemantics proving functional refinement and constant-time leakage in one compiler pass, paired with CCS 2025 Octal secret/public stack separation.
-5. **Verified translation validation + declarative codegen checkers:** Clean-room BTL block symbolic-execution validation, OOPSLA 2026 spatial/temporal decomposition, `regalloc2`-style linear-time allocation checking, and VeriISLE-style declarative CHERI-RISC-V selection emitting Rocq certificates against Sail.
-6. **First-class semantic IR dialects + reflective verified e-graphs:** Local per-rule proofs inside Rocq (POPL 2027 Pyrosome pattern) replacing bespoke pass simulations and certificate serializers.
-7. **Resident compiler bootstrap.** Start with an unoptimized direct CHERI-RISC-V backend and qualify the resident kernel and reflective checker. Retire a dependency once every consumer has a qualified replacement. [Bootstrap and qualification](../extensions/unified-source-contract.md#bootstrap-and-qualification)
-8. **Mechanical Sail-to-HoldFast generation + observational hardware equivalence:** Emitting the HoldFast machine model and per-instruction bisimulation skeletons directly from the pinned Sail AST (`Q25dl`), and pairing `CHERIoT-Ibex`-style unbounded observational equivalence with MIT `Kami` modular refinement patterns (`Q25dm`).
+- Combine functional refinement and leakage reasoning using omnisemantics
+  and Octal's separation of secret and public stack data.
+- Validate transformations locally with symbolic execution, separate spatial
+  and temporal checks, allocation witnesses and declarative instruction
+  selection checked against Sail. Prove rewrite rules inside Rocq to reduce
+  the need for separate pass simulations and certificate formats.
+- [Bootstrap the resident compiler](../extensions/unified-source-contract.md#bootstrap-and-qualification)
+  with an unoptimized direct backend. Qualify the resident kernel and
+  reflective checker before retiring dependencies. Every consumer needs
+  a qualified replacement.
+- Generate the [machine model](../extensions/unified-source-contract.md#machine-model)
+  and instruction proof templates from the pinned Sail syntax. Combine
+  CHERIoT-Ibex observational equivalence techniques with Kami's modular
+  refinement for [hardware](../extensions/unified-source-contract.md#hardware).
 
 ##### License screening for acceleration candidates
 
@@ -1382,7 +1429,10 @@ maintenance and per-client work at the same evidence endpoint.
 
 #### Security Gains and Their Limits
 
-Types and annotations improve error locality without automatically strengthening platform guarantees; added guarantees require stronger named contracts, implementation proofs, and binary transport. Target abstraction rejects missing semantic laws and unsupported security requirements without adding hardware isolation—every claim remains conditional on proved interpretation and environment assumptions.
+Types and annotations can locate errors earlier. A platform guarantee
+requires a contract, a proof of its implementation and evidence for the
+deployed bytes. Each result depends on the stated interpretation and
+environment assumptions.
 
 | Checked library property | Defects excluded within semantics | Outside that result |
 | --- | --- | --- |
@@ -1394,4 +1444,9 @@ Types and annotations improve error locality without automatically strengthening
 | Information-flow proof with observations | Prohibited modeled explicit/implicit flows | Final-binary timing/leakage, physical side channels, unmodeled declassification |
 | Subject binding and assumption auditing | Stale evidence and unaccepted assumptions when enforced by checker | Spec adequacy, mismatched source interpretation, compiler/hardware correctness by metadata |
 
-For example, an ownership theorem prevents double-publishing a single-use token through the verified API, whereas eventual publication also needs termination/progress and failure semantics; grades renaming existing permissions add no strength; shared libraries concentrate risk (requiring independent contract review, negative tests, and satisfiable-entry/non-vacuity audits); and deployment always enforces the stronger FreeHold profile.
+For example, an ownership theorem can prevent a caller from publishing
+a single-use token twice. Proving that publication eventually succeeds
+also requires progress and failure guarantees. Renaming a permission as a
+grade adds no guarantee. For shared libraries, independently review the
+contract, test failures and show that legal entry states exist. The stronger
+FreeHold profile still applies at deployment.

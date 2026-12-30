@@ -29,8 +29,8 @@ layout. The exported interval for `b0` is `[0, 5)`, so scratch `b2` can
 reuse its four bytes at tick 5. Buffer `b1` needs separate space while
 the transfer is active. Keep the planner's result for replay.
 
-With no planner installed, run the exporter above and check the bundled
-layout directly.
+To skip the planner, run just the first two commands above. Then
+[check the supplied layout](arena-placement.md#try-the-example) directly.
 
 ```sh
 python3 tools/run.py arena-placement out/arena/instance.json examples/arena_placement.json
@@ -61,7 +61,9 @@ A scenario starts and ends with every grant free. A release occupies the
 entire tick. Idle ticks under a grant count as live. Each buffer must be
 used in some scenario. The half-open interval runs from the earliest
 use in any scenario through the last occupied tick in any scenario.
-Taking the hull can add conflicts between exclusive branches.
+For example, if a buffer is used only on ticks 0 and 4, the exported
+interval still reserves it on ticks 1 through 3. This can rule out reuse
+even when two buffers are used on mutually exclusive branches.
 
 The [ArenaPlan instance](https://github.com/symbiogenesis/ArenaPlan/blob/main/docs/planning.md#input-format)
 uses one pool, `arena`. Buffer index `i` maps to `b` followed by its decimal

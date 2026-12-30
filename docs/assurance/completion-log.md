@@ -2,9 +2,10 @@
 
 # HoldFast Completion Log
 
-Landing and partial qualification evidence. Early entries come from
-[FreeHold](https://github.com/symbiogenesis/FreeHold). Current status lives in the [plan](../../PLAN.md).
-Hosted CI is user-managed. The plan owns [open estimates](../../PLAN.md#calibration-record-q25-series).
+This log records completed work and partial results. Early entries come
+from [FreeHold](https://github.com/symbiogenesis/FreeHold). See the plan
+for [current status](../../PLAN.md#current-execution) and [open estimates](../../PLAN.md#calibration-record-q25-series).
+The user manages hosted CI.
 
 ## Completed calibration (Q25 series)
 

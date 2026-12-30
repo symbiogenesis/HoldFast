@@ -35,30 +35,29 @@ This call comes from the [FreeHold packet validator](examples/first_slice.hf).
 let outcome = PrepareAndValidatePacket(ref dst, in pkt);
 ```
 
-The validator can read and write the destination buffer (`ref dst`), but
-it can only read the input packet (`in pkt`).
-
-| [Argument mode](docs/language/reference.md#loans-and-parameter-modes) | Meaning |
-| --- | --- |
-| `in` | The function shares read access. |
-| `ref` | The function has exclusive read and write access to an initialized value. |
-| `out` | The function must initialize the storage before returning normally. |
-| `move` | The caller transfers ownership of the value to the function. |
+The validator can read and write the destination buffer (`ref dst`). It can
+only read the packet (`in pkt`). The [argument modes](docs/language/reference.md#loans-and-parameter-modes)
+also let a caller provide storage for a new value (`out`) or transfer
+ownership of an existing one (`move`).
 
 ## What does the function guarantee?
 
 A function's [contract](docs/language/reference.md#contracts) states what
 must be true when you call it (`requires`) and what it promises on return
-(`ensures`). For example, the validator requires a writable destination.
-The [packet walkthrough](docs/tooling/packet-walkthrough.md) shows what
-happens to that destination.
+(`ensures`). The validator needs a readable packet and a destination it can
+read and write. The [packet walkthrough](docs/tooling/packet-walkthrough.md)
+shows what happens to the destination.
 
-- If the header is too short, the validator leaves the destination unchanged.
-- If the checksum fails, it clears the first eight bytes of the destination.
-- If the packet is valid, it copies the header and payload into the destination
-  and returns a read-only view of just the payload.
-- If another packet follows, the caller can advance by `4 + CopiedBytes`
-  and close the view before reusing the destination.
+- The validator leaves the destination unchanged if the packet is shorter
+  than four bytes, the destination is shorter than eight bytes or the two
+  buffers overlap.
+- Once those checks pass, the validator clears the first eight bytes. They
+  stay clear if the magic byte, flags, payload length or checksum is wrong.
+- On success the validator copies the header and payload, fills the rest
+  of those eight bytes with zeros and returns a read-only view of the payload.
+
+To find the next packet, advance the input by `4 + CopiedBytes`. Close the
+view before reusing the destination, even if the payload is empty.
 
 <a id="commands"></a>
 
@@ -157,64 +156,30 @@ guest outputs, candidate validation and recovery.
 
 ## Release status
 
-Rocq has checked proofs that the packet validator's source code meets
-[its contract](docs/language/first-release.md#first-slice-qualification).
-In the [memory model](tools/rocq/packet_resources.v), the caller can write
-to the buffer again immediately after a failure. After success, the caller
-must first close the returned view.
+Rocq has checked that the [packet validator](examples/first_slice.hf) meets
+[its source contract](docs/language/first-release.md#first-slice-qualification).
+The [memory proof](tools/rocq/packet_resources.v) shows when the caller can
+write to the destination again. After a failure the caller can write
+immediately. After success the caller must close the last read-only view first.
 
-Checks also cover some [operations](tools/README.md#packet-clight-additions)
-and [types](tools/README.md#packet-clight-representation) in the compiler's
-internal form of C. The [framing proof](tools/README.md#packet-clight-header)
-checks the two buffer lengths in order and reaches the disjointness test
-only when both suffice. The helper compares the two intervals in address
-order. On successful framing the clear loop writes eight zero bytes to
-the destination. The validator then reads
-the magic byte, payload length, expected checksum and flags. It checks
-the header and both extents before calling the checksum helper.
-A [checksum proof](tools/README.md#packet-clight-loop)
-follows the function from entry through all four iterations. It reads only
-the declared payload and returns the same checksum as the source helper.
-The [validator proof](tools/README.md#packet-clight-decision) follows the
-call and checks that the comparison selects the same branch as the source.
-The [rejection proof](tools/README.md#packet-clight-header) follows all
-four errors through the result stores and return. Framing failure leaves
-the destination unchanged. The other errors clear its first eight bytes.
-Every error preserves the input packet and returns an invalid view.
-These proofs assume the stated memory layout, the link to the observed
-compiler definitions and the semantics of the external operations.
-On success the [writer proof](tools/toolchain/PacketClightWrite.v#framing_to_payload)
-executes the four header writes. The [copy proof](tools/toolchain/PacketClightCopy.v#framing_to_publication)
-follows the payload bytes from the packet to the destination. The
-[return proof](tools/toolchain/PacketClightPublish.v#framing_to_success)
-checks all nine result fields. It shows that the view starts after the
-four-byte header, has exactly the copied length and loses write permission
-before the function returns. The [combined theorem](tools/toolchain/PacketClightCoverage.v#covered_validator)
-selects the result for all five exits under the memory, compiler and
-external operation assumptions above.
+The [Clight proof](tools/README.md#packet-compiler-instance) covers all five
+returns in the compiler's model of C, given the specified memory layout,
+function definitions and behavior of external calls. Separate
+[development tests and proofs](tools/README.md#protected-packet-histories)
+follow compiled instructions for nine calls and one rejected descriptor.
 
-The [entry proof](tools/README.md#packet-entry-and-complete-functions)
-constructs the initial memory from a checked write history. The checker
-compares ten complete functions from an instrumented compiler rebuild
-with the functions used in the proof. An [executable model](tools/README.md#packet-external-operations)
-satisfies the laws of all 314 typed operations. A
-[compiler instance](tools/README.md#packet-compiler-instance) uses this
-model to run all five paths with a concrete definition of external calls.
-We still need to show that the installed caller supplies this history
-and that the qualified compiler and machine supply these definitions
-and operation behaviors.
+The [deployed executable](docs/assurance/compiler-route-contract.md#evidence-for-each-deployed-claim)
+still needs proof that the installed caller, compiler and machine meet
+those assumptions. For every allowed call, the proof must establish that both
+buffer descriptions are valid before the program reads them, that the result
+and destination bytes match the contract, and that success grants read-only
+access to exactly the payload.
 
-Three properties still need proof for the [deployed executable](docs/assurance/compiler-route-contract.md#evidence-for-each-deployed-claim).
-
-- Each buffer's description, including its length, is valid before the program reads it.
-- Every return value and every byte in the destination match the contract.
-- On success, the returned view grants read-only access to exactly the payload.
-
-The [first release](docs/language/first-release.md) also requires proof for
-the [copy service](PLAN.md#independent-copy-service-trial) as a separate executable.
+The [first release](docs/language/first-release.md#qualification) also
+requires independent evidence for the [copy service](PLAN.md#independent-copy-service-trial).
 The proposed [hosted application profile](docs/language/application-profile.md)
-uses the same language rules. Its runtime and connections to host libraries
-need a separate comparison with a native application.
+uses the same language rules. Its runtime and library bindings need a
+separate comparison with a native application.
 
 ## Learn more
 
