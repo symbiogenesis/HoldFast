@@ -2231,6 +2231,11 @@ class _FunctionLowerer:
         raise self._refuse(f"cannot determine runtime type for expression {kind!r}", node)
 
     def _call_result_type(self, node: dict[str, object]) -> _TypeRef:
+        if mapping := self.owner.checked.runtime.error_maps.get(runtime_site(node)):
+            source = self._expr_type(_unwrap_arg(cast("list[object]", node["arguments"])[0]))
+            if source.canonical != "Result" or len(source.args) != 2:
+                raise self._refuse("error mapping requires a represented Result", node)
+            return _TypeRef("Result", (source.args[0], _TypeRef(mapping[0])))
         if imported := self.owner.span_imports.get(runtime_site(node)):
             return self.owner._parse_type_node(imported[0]["result"])
         capacities = self.owner.checked.runtime.text_builder_capacities
@@ -2527,6 +2532,9 @@ class _FunctionLowerer:
         if kind == "out_variable":
             raise self._refuse("inline 'out' local must be a direct call argument", node)
         if kind == "call":
+            if runtime_site(node) in self.owner.checked.runtime.error_maps:
+                self._scan_expr_locals(_unwrap_arg(cast("list[object]", node["arguments"])[0]))
+                return
             call_site = cast("list[int]", node["span"])[0]
             callee_params: list[dict[str, object]] = []
             if call_site in self.owner.checked.call_declarations:
@@ -3199,6 +3207,33 @@ class _FunctionLowerer:
             callee = _unwrap_group(cast("dict[str, object]", callee["value"]))
         raw_args = cast("list[dict[str, object]]", node.get("arguments", []))
         args = [_unwrap_arg(a) for a in raw_args]
+
+        if mapping := self.owner.checked.runtime.error_maps.get(runtime_site(node)):
+            union, case = mapping
+            pair = self.owner.union_ctors.get(case)
+            if pair is None or pair[0] != union or len(pair[1].fields) != 1:
+                raise self._refuse("error mapping requires a local unary case", node)
+            field, payload = pair[1].fields[0]
+            source = self._expr_type(args[0])
+            target = self._call_result_type(node)
+            if payload != source.args[1]:
+                raise self._refuse("error case and incoming failure representations differ", node)
+            value = self._lower_expr(args[0], prefix, pending_ops=pending_ops)
+            item = self._hoist_eval(value, source, prefix)
+            result = self._new_temp(target)
+            tag = self._tag_c(target.args[1], case)
+            prefix.extend((
+                f"{{ {self.owner._c_type(target)} _hf_map = {{0}};",
+                f"    if ({item}.is_ok) {{",
+                "        _hf_map.is_ok = 1;",
+                f"        _hf_map.ok = {item}.ok;",
+                "    } else {",
+                f"        _hf_map.err.tag = {tag};",
+                f"        _hf_map.err.data.{case}.{field} = {item}.err;",
+                "    }",
+                f"    {result} = _hf_map; }}",
+            ))
+            return result
 
         if imported := self.owner.span_imports.get(runtime_site(node)):
             if not self.needs_backing:

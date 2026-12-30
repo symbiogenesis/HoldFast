@@ -262,6 +262,9 @@ class _Elaborator(
         self.runtime_writes: set[str] = set()
         self.result_bindings: dict[int, set[str]] = {}
         self.checked_resource_consumers: set[str] = set()
+        self.verdict_relays: set[str] = set()
+        self.error_mappers: set[str] = set()
+        self.runtime_error_maps: dict[RuntimeSite, tuple[str, str]] = {}
         self.untracked_effect_functions: set[str] = set()
         self.active_effect_calls: set[_Term] | None = None
         self.effect_sets: dict[str, _EffectSetInfo] = {}
@@ -1673,6 +1676,37 @@ class _Elaborator(
             return {f"{name}.*"}
         return set()
 
+    def _record_error_map(self, call: Node, arguments: list[Node], transform: _Term) -> bool:
+        """Admit only a closed, unary constructor as the mapper's callback."""
+        callee = self._unwrap_group(self.node(call["callee"]))
+        if callee["kind"] == "generic_application":
+            callee = self._unwrap_group(self.node(callee["value"]))
+        if self._dotted_member_path(callee) is None:
+            return False
+        callback = self._unwrap_group(self.node(arguments[1]["value"]))
+        if callback["kind"] != "lambda" or transform.kind != "lam":
+            return False
+        body = self._unwrap_group(self.node(callback["body"]))
+        if body["kind"] != "call" or self._unwrap_group(self.node(body["callee"]))["kind"] != "name":
+            return False
+        actuals = self.nodes(body["arguments"])
+        if len(actuals) != 1 or self._unwrap_group(self.node(actuals[0]["value"]))["kind"] != "name":
+            return False
+        head, args = self.spine(transform.args[1])
+        if head.kind != "const" or args != [_term("var", value=transform.value)]:
+            return False
+        pair = self.unions_by_ctor.get(str(head.value))
+        if pair is None:
+            return False
+        union, ctor = pair
+        if union.generic_vars or union.index_var is not None or len(ctor.fields) != 1:
+            return False
+        field = cast("int", ctor.fields[0].var.value)
+        if self._parameter_mode(field) is not None or field in self.ghost_parameters:
+            return False
+        self.runtime_error_maps[runtime_site(call)] = (union.name, ctor.name)
+        return True
+
     def _owns_fields(self, value_type: _Term) -> bool:
         self.tick()
         value_type = self.whnf(value_type)
@@ -2635,12 +2669,17 @@ class _Elaborator(
             constructor = callee_head.kind == "const" and (callee in self.records_by_ctor or callee in self.unions_by_ctor)
             if not constructor:
                 checked = is_rec_call or (callee_head.kind == "const" and callee in self.checked_resource_consumers)
+                forwards = callee_head.kind == "const" and (
+                    callee in self.verdict_relays
+                    or (callee in self.error_mappers and source_call is not None and len(arguments) == 2
+                        and self._record_error_map(source_call, arguments, val_args[1]))
+                )
                 if not checked and self._owns_fields(value_type):
                     raise self.fail("type", "an affine result requires a callee checked for executable ownership", call_site)
                 for site, domain, transfers in runtime_domains:
                     if not checked and self._owns_fields(domain):
                         raise self.fail("type", "an affine argument requires a callee checked for executable ownership", site)
-                    if transfers and self._result_paths("", domain) and (not checked
+                    if transfers and not forwards and self._result_paths("", domain) and (not checked
                             or any(self._result_paths("", arg) for arg in callee_gen_args)):
                         raise self.fail("type", "unexamined Result passed to a callable without a checked verdict parameter", site)
         if (
@@ -3942,7 +3981,8 @@ def _elaborate_module(
                                                         MappingProxyType(elaborator.runtime_value_types.copy()),
                                                         frozenset(elaborator.runtime_text_constant_sites),
                                                         MappingProxyType(elaborator.runtime_text_builder_capacities.copy()),
-                                                        frozenset(elaborator.runtime_local_name_sites)),
+                                                        frozenset(elaborator.runtime_local_name_sites),
+                                                        MappingProxyType(elaborator.runtime_error_maps.copy())),
                                   borrow_origins=tuple(elaborator.borrow_origin_observations or ()),
                                   proof_unit=proof_unit)
     except RecursionError as error:

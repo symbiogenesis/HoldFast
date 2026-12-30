@@ -1788,6 +1788,8 @@ class _DeclarationsMixin:
         self._borrow_import_state(mod)
         self.untracked_effect_functions.update(mod.untracked_effect_functions)
         self.checked_resource_consumers.update(mod.checked_resource_consumers)
+        self.verdict_relays.update(mod.verdict_relays)
+        self.error_mappers.update(mod.error_mappers)
         self.fix_names.update(mod.fix_names)
         existing_out = set(self.output)
         if self.proof_unit is None:
@@ -3573,6 +3575,32 @@ class _DeclarationsMixin:
                 candidates.append((index, serial))
         return candidates
 
+    def _maps_error(self: _Elaborator, definition: _Term, variables: list[_Term]) -> bool:
+        """Recognize the two exact branches in the checked polymorphic term."""
+        if len(variables) != 5:
+            return False
+        t, e, f, item, transform = variables
+        body = definition
+        for variable in variables:
+            if body.kind != "lam" or body.value != variable.value:
+                return False
+            if variable == item and body.args[0] != _apps(_constant("holdfast_Result"), t, e):
+                return False
+            if variable == transform:
+                callback = body.args[0]
+                if callback.kind != "pi" or callback.args != (e, f):
+                    return False
+            body = body.args[1]
+        if body.kind != "sum_match" or body.args[1] != item:
+            return False
+        err, ok = body.args[2:]
+        return (
+            err.args[0] == e and ok.args[0] == t
+            and err.args[1] == _apps(_constant("holdfast_Result_Err"), t, f,
+                                    _app(transform, _term("var", value=err.value)))
+            and ok.args[1] == _apps(_constant("holdfast_Result_Ok"), t, f, _term("var", value=ok.value))
+        )
+
     def declaration(self: _Elaborator, node: Node) -> None:
         self.site = node
         self.reset_budget()
@@ -4229,6 +4257,16 @@ class _DeclarationsMixin:
             # Generated references never become names in the source namespace.
             self.constants[emitted] = binding
             self.definitions[emitted] = definition
+            if (kind == "definition" and len(generics) == 3 and len(parameters) == 2
+                    and all(g["mode"] == "type" for g in generics)
+                    and all(self._parameter_mode(cast("int", v.value)) is None and v.value not in self.ghost_parameters
+                            for v in param_vars)
+                    and self._maps_error(definition, variables)):
+                self.error_mappers.add(emitted)
+            if (kind == "function" and len(parameters) == 1 and generics and not is_recursive
+                    and len(param_vars) == 1 and cast("int", param_vars[0].value) in self.owned_parameters
+                    and body == param_vars[0] and result == self.types[cast("int", param_vars[0].value)]):
+                self.verdict_relays.add(emitted)
             sealed = kind == "function" and "const" not in modifiers
             if sealed:
                 self.sealed_bodies.add(emitted)

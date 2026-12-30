@@ -4610,6 +4610,29 @@ def _mandatory_result_use() -> None:
     generic.function("Bad", _NAT, (("outcome", result),), _call("Lose", outcome))
     _refuses(generic, "type", "without a checked verdict parameter")
 
+    for loss in ("none", "sink", "caller"):
+        relay = _Fixture("ParametricTransfer")
+        payload = _type("T")
+        box = _type("Box", result)
+        parameters = (("type", "T", None),)
+        relay.record("Box", (("Pending", payload),), generics=parameters)
+        if loss == "sink":
+            relay.function("Forward", _NAT, (("item", payload),), _natural(0), generics=parameters)
+            relay.function("Call", _NAT, (("box", box),), _call("Forward", _variable("box")))
+            _refuses(relay, "type", "without a checked verdict parameter")
+            continue
+        relay.function("Forward", payload, (("item", _modified("owned", payload)),),
+                       _move_arg(_variable("item")), generics=parameters)
+        relay.function("Call", _BOOL, (("box", _modified("owned", box)),), _block_stmts(
+            _let_stmt("again", _call("Forward", _move_arg(_variable("box")))),
+            _return_stmt(_boolean(True) if loss == "caller" else
+                         _is_expr(_member(_variable("again"), "Pending"), _pat_ctor("Ok", _pat_wild()))),
+        ), block=True)
+        if loss == "caller":
+            _refuses(relay, "type", "unexamined Result 'again.Pending'")
+        else:
+            elaborate(*relay.response())
+
     for discards in (True, False):
         wrapped = _Fixture("WrappedVerdict")
         wrapped.union("Message", (("Pending", (("Value", result),)), ("Done", ())))
