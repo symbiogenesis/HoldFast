@@ -47,12 +47,12 @@ def preview(source: bytes, line: int, column: int) -> dict[str, object]:
         raise ValueError("preview requires positive integer compiler coordinates")
     try:
         snapshot, original = inspection.inspect_with_module(source)
-        if original is None:
-            raise ValueError("complete compiler inspection is required for a lint preview")
     except ValueError:
+        snapshot = original = None
+    if original is None or snapshot is None:
         # The inspection worker returns only a reason code. Recover a precise compiler diagnostic on refusal.
         holdfast.translate(source)
-        raise
+        raise ValueError("complete compiler inspection is required for a lint preview")
     publication = snapshot.export()
     offset = snapshot.document.index.byte_offset(line, column)
     nodes = cast("list[dict[str, object]]", publication["syntax"])

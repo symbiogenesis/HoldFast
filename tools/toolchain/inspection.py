@@ -183,4 +183,4 @@ def inspect_with_module(source: bytes, *, uri: str = "memory:holdfast", configur
         encoded = _encoded(publication)
         if len(encoded) > MAX_EXPORT_BYTES:
             raise ValueError("inspection source and provenance exceed export limit")
-    return Snapshot(document, encoded), module if publication["status"] == "checked" else None
+    return Snapshot(document, encoded), module if publication.get("status") == "checked" else None

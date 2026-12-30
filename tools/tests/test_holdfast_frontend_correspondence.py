@@ -94,7 +94,7 @@ def _examples_module_correspondence_case() -> None:
 
     with TemporaryDirectory() as tmp:
         path = Path(tmp) / "mixed.hf"
-        path.write_bytes("module Mixed;\r\npublic u32 Sub(u32 a, u32 b) requires a >= b\r    => a - b;\n".encode())
+        path.write_bytes(b"module Mixed;\r\npublic u32 Sub(u32 a, u32 b) requires a >= b\r    => a - b;\n")
         mixed = frontend_correspondence.check_module_correspondence(ROOT, path, replay_rocq=False)
         guard, = cast("list[dict[str, object]]", mixed["partial_word_guards"])
         ensure((guard["source_line"], guard["source_column"]) == (3, 8), "incorrect mixed-newline guard site")
