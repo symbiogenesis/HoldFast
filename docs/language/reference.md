@@ -168,6 +168,11 @@ in that set. A self-loop or a transition to an already discovered state still
 counts as enabled. Success requires both safety and a reachable enabling state
 for every declared transition. An incomplete search or an invariant failure
 cannot establish that a transition is unreachable.
+Use [state queries](../tooling/model-checking.md#finding-states-and-deadlocks)
+to require a single history that reaches several field values together,
+or to require an enabled action in every state matching a condition.
+The latter check also requires at least one matching state. An enabled
+action alone gives no guarantee of eventual progress.
 The result is a development diagnostic scoped to the authored finite model.
 A proof or a claim about deployed behavior requires its own applicable evidence.
 [Claim status](../extensions/assurance-profiles.md#claim-status-and-what-each-status-licenses) ·
@@ -668,16 +673,28 @@ Checked arithmetic returns `Result<T, ArithmeticError>`. Widening with
 that owns a record or tuple owes each verdict separately. Exhaustive matches
 transfer obligations to the selected payload bindings. Returning the aggregate
 forwards them. The prototype accepts transfers to constructors and executable
-parameters of checked verdict type. Abstract type parameters need a resource
-constraint outside the current fragment.
+parameters of checked verdict type.
+
+The checker also recognizes a generic function that forwards each owned
+input exactly once, directly or through tuples and nondependent data
+constructors. For example, moving a record through
+`T Forward<T>(owned T item) => move item` transfers every pending verdict
+to the returned record. Packing two verdicts into a pair leaves two
+obligations. Examining one field leaves the other outstanding.
+This rule follows the checked declaration across
+locked imports, including opaque executable bodies. An arbitrary generic
+consumer cannot accept a pending verdict hidden in its type argument.
+Moving a value alone does not examine its verdict.
 
 Use [`MapError`](../../examples/math-packages/helpers/v1/Values.hf) to
 change the error type before propagation. The success branch preserves
 the value and skips the conversion. The failure branch applies the
 specified conversion once. The [frame-size client](../../examples/math-packages/encoding/v1/Frames.hf)
 maps a length conversion and a size overflow to separate cases. Its
-mathematical definition uses `MapError` directly. The executable adapters
-match on concrete verdict types and prove agreement with that definition.
+mathematical and executable functions both use `MapError`. The
+[executable fragment](../tooling/elaboration-prototype.md#encoding-a-field)
+requires the checked two-branch mapping and a conversion that wraps the
+original error in a unary union case.
 The `?` operator propagates the resulting case with the same exit duties.
 
 **Parsed example** (propagation and a checked operation):

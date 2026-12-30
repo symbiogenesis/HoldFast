@@ -130,10 +130,19 @@ the placement and access rules. The device still has to obey that schedule.
 | Tool | What it does |
 | --- | --- |
 | [Pure compiler](docs/tooling/pure-prototype.md) | Checks and translates simple programs that use natural numbers (`Nat`) and Booleans (`bool`). |
-| [Language server](docs/tooling/lsp-prototype.md) | Reports errors in your editor. It can also show proof goals, explain [failed checks](docs/tooling/tooling-protocols.md#standalone-clause-diagnostics) or find definitions in a locked package. |
+| [Language server](docs/tooling/lsp-prototype.md) | Reports errors in your editor. It can also show proof goals, explain [failed checks](docs/tooling/tooling-protocols.md#standalone-clause-diagnostics) or [search a locked package](docs/tooling/lsp-prototype.md#navigating-the-locked-sources) by name, signature and contract. |
 | [Menhir parser](docs/tooling/parser.md) | Reads more of the language than the pure compiler can check. |
 | [Mathematical elaborator](docs/tooling/elaboration-prototype.md) | Translates supported definitions and proofs into Gallina for Rocq to check. |
-| [Model checker](tools/README.md#finite-state-model-checking) | Explores finite state machines and shows the shortest path to a rule violation if it finds one. |
+| [Model checker](docs/tooling/model-checking.md#finding-states-and-deadlocks) | Finds a shortest path to a requested state, a rule violation or an unexpected deadlock. |
+| [Offline library search](docs/tooling/authoring-tools.md#search-by-signature-and-contract) | Finds operations and proofs by type, argument mode, effect and contract in the installed reference. |
+| [Lowering comparison](docs/tooling/semantic-inspection.md#compare-retained-lowerings) | Locates changes to generated C, calls, representations and erased proofs across two source revisions. |
+
+To explore the library from a checkout with the native tools installed,
+run `python tools/run.py holdfast-parser build-reference out/library`.
+Open `out/library/reference/index.html` and choose **Try a signature**.
+Remove `requires:forall` to see why the [linear search](examples/math-packages/sequences/v1/Search.hf)
+can also take unsorted input. Add `--replay-rocq` when building the
+reference to check the proofs.
 
 ### GitFanout
 

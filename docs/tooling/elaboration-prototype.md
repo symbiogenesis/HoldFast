@@ -1446,9 +1446,9 @@ Start with the [frame size example](../index.html?example=frames#playground)
 to compare the two errors using natural numbers. The native client below
 checks conversions and additions on fixed-width integers.
 
-The [encoding client](../../examples/math-packages/encoding/v1/Encoding.hf)
-uses three modules from the [helpers package](../../examples/math-packages/helpers/v1/holdfast-package.toml).
-Lock the client to select all three, then replay its proofs.
+Lock the [encoding client](../../examples/math-packages/encoding/v1/Encoding.hf)
+to select its [helper modules](../../examples/math-packages/helpers/v1/holdfast-package.toml),
+then replay its proofs.
 
 ```console
 python tools/run.py holdfast-parser lock-package examples/math-packages encoding v1 --output encoding.lock
@@ -1470,12 +1470,20 @@ the failure before propagation. `PreserveSuccess` proves the success
 payload passes through unchanged. `TransformError` proves the failure
 contains the result of applying the conversion to the original error.
 The [executable client](../../examples/math-packages/encoding/v1/Frames.hf)
-uses [checked verdict parameters](../language/reference.md#errors-and-failure)
-for the two transfers. Each adapter matches both cases and proves its
-result agrees with `MapError`. `CheckFrameSize` then propagates the
-adapted failure with `?` and proves agreement with `FrameSize` for every
-input. The native test also checks all 16,777,216 pairs of payload and
-header lengths, including the original error inside each failure.
+uses the same calls and proves `CheckFrameSize` agrees with `FrameSize`
+for every input. The [verdict checker](../language/reference.md#errors-and-failure)
+recognizes the two branches of the elaborated polymorphic definition.
+Renaming the definition or swapping arm order preserves the check.
+The success arm must return the original payload and the error arm must
+apply the supplied function exactly once to the original error.
+
+For C11, the argument `reason => InvalidLength(reason)` identifies a
+local, non-generic union case with one field. The compiler evaluates the
+incoming verdict once, copies the success payload on success and builds
+the tagged error only on failure. The conversion cannot substitute a
+constant, capture a value or call an arbitrary function. The native test
+checks all 16,777,216 pairs of payload and header lengths, including the
+original error inside each failure.
 
 `Math.Wire.TranscodeInto(in src, ref dst)` takes disjoint spans in
 caller storage. A short source or destination returns `false` before

@@ -20,26 +20,12 @@ public definition Result<u8, FrameError> FrameSize(u16 raw, u8 header)
     return MapError(u8.CheckedAdd(length, header), reason => FrameTooLarge(reason));
 }
 
-private Result<u8, FrameError> CheckLength(Result<u8, ConversionError> item)
-    ensures result == MapError(item, reason => InvalidLength(reason))
-=> match (item)
-{
-    Ok(value) => Ok<u8, FrameError>(value), Err(reason) => Err<u8, FrameError>(InvalidLength(reason)),
-};
-
-private Result<u8, FrameError> CheckTotal(Result<u8, ArithmeticError> item)
-    ensures result == MapError(item, reason => FrameTooLarge(reason))
-=> match (item)
-{
-    Ok(value) => Ok<u8, FrameError>(value), Err(reason) => Err<u8, FrameError>(FrameTooLarge(reason)),
-};
-
 /// Check a payload and its header using the executable conversion and addition primitives.
 public Result<u8, FrameError> CheckFrameSize(u16 raw, u8 header)
     ensures result == FrameSize(raw, header)
 {
-    let length = CheckLength(u8.TryFrom(raw))?;
-    return CheckTotal(u8.CheckedAdd(length, header));
+    let length = MapError(u8.TryFrom(raw), reason => InvalidLength(reason))?;
+    return MapError(u8.CheckedAdd(length, header), reason => FrameTooLarge(reason));
 }
 
 /// An exact fit, a header overflow and an invalid length have different results.

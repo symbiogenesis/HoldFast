@@ -11173,6 +11173,55 @@ this path. [Other selectors](../../tools/rocq/find_rv64.v#denied),
 including forced vector execution, refuse without reading the span.
 [Remaining Q25ej obligations](../../PLAN.md#q25ej)
 
+## Arena reachability and conditional deadlocks
+
+The [arena trial](../../tools/tests/test_holdfast_arena_systems_trial.py)
+requires one [six-action history](../tooling/model-checking.md#finding-states-and-deadlocks)
+with both reset refusal and late completion. All 12 earlier states have
+an enabled action. Mutations lose the history or introduce a deadlock
+while preserving safety and coverage of the individual actions.
+[Device qualification](../../PLAN.md#q25bs) remains open.
+
+## Offline signature and contract search
+
+The [reference checks](../../tools/tests/test_holdfast_offline_reference.py)
+find three operations reading a byte span and returning a position.
+Adding the sortedness requirement selects two. The
+[shared reader](../tooling/authoring-tools.md#search-by-signature-and-contract)
+also checks repeated type parameters. The CLI rejects changed lock and
+index bytes. [Workspace symbol search](../tooling/lsp-prototype.md#navigating-the-locked-sources)
+applies the same filters to the editor's locked package snapshot.
+[Installed developer exercise](../../PLAN.md#q25hn)
+
+## Compare retained lowerings
+
+The [comparison tests](../../tools/tests/test_holdfast_lowering_diff.py)
+locate changes to calls, arguments, representations, erased source and
+pending evidence. They reject altered artifacts and incompatible inputs.
+The [comparison](../tooling/semantic-inspection.md#compare-retained-lowerings)
+does not establish behavioral equivalence.
+
+## Checked positions and positive divisors
+
+The [bounds replay](../../tools/tests/test_holdfast_bounds.py) checks
+absence at and beyond the end, preservation of every successful position,
+agreement with two vector reads and division by the original positive input.
+The [library](../../examples/math-packages/helpers/v1/Bounds.hf) rejects
+mismatched vector bounds and requires a checked divisor.
+
+## Generic verdict transfers and executable error mapping
+
+The [encoding checks](../../tools/tests/test_holdfast_encoding.py) retain
+pending verdicts through opaque forwarding and refuse dropped results.
+The [aggregate checks](../../tools/tests/test_holdfast_elaborate.py#_mandatory_result_use)
+track both verdicts through a generic constructor that swaps their order.
+Dropping either an input or the second field fails checking.
+Rocq checks the [frame client](../../examples/math-packages/encoding/v1/Frames.hf)
+against its definition. A [C driver](../../tools/tests/fixtures/encoding.c)
+checks both error cases and success over all 16,777,216 input pairs.
+The [lowering rule](../tooling/elaboration-prototype.md#encoding-a-field)
+specializes a checked mapping with a unary constructor.
+
 <a id="q25rw-replay-scalar-search-on-bounded-read-only-capabilities-in-sail"></a>
 
 ## Q25rw · Replay scalar search on bounded read-only capabilities in Sail

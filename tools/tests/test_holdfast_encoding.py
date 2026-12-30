@@ -7,6 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from tests.harness import TOOLS, Case, ensure, raises
+from tests.test_holdfast_packages import _write
 from toolchain import (
     assurance_presets,
     packages,
@@ -61,6 +62,9 @@ Print Assumptions short_write.
 
 
 def _native(closure: packages.Closure, modules: dict[str, CheckedElaboration]) -> None:
+    ensure(sorted(modules["Client.Frames"].runtime.error_maps.values()) == [
+        ("FrameError", "FrameTooLarge"), ("FrameError", "InvalidLength"),
+    ], "both checked error conversions must reach the executable client")
     expected = {
         "TryByte": ("u8.TryFrom(u16)",),
         "AddBytes": ("u8.CheckedAdd",),
@@ -139,13 +143,16 @@ def _refusals() -> None:
             (b"FrameSize(254u16, 1u8)", b"FrameSize(253u16, 1u8)"),
             (b"FrameTooLarge(Overflow)", b"InvalidLength(OutOfRange)"),
             (b"MapError(u8.TryFrom(raw), reason => InvalidLength(reason))?", b"u8.TryFrom(raw)?"),
-            (b"definition Result<u8, FrameError> FrameSize", b"Result<u8, FrameError> FrameSize"),
-            (b"CheckLength(u8.TryFrom(raw))?", b"u8.TryFrom(raw)?"),
-            (b"CheckTotal(u8.CheckedAdd(length, header))", b"CheckTotal(u8.CheckedAdd(length, 1u8))"),
+            (b"reason => InvalidLength(reason)", b"reason => InvalidLength(OutOfRange)"),
+            (b"reason => FrameTooLarge(reason)", b"reason => FrameTooLarge(Overflow)"),
         ):
             ensure(old in checked, f"missing frame mutation: {old!r}")
             frames.write_bytes(checked.replace(old, new))
             refuse("Client.Frames")
+        spec, executable = checked.split(b"public Result<u8, FrameError> CheckFrameSize")
+        frames.write_bytes(spec + b"public Result<u8, FrameError> CheckFrameSize" +
+                           executable.replace(b"length, header", b"length, 1u8"))
+        refuse("Client.Frames")
         frames.write_bytes(checked)
         client = workspace / "encoding/v1/Encoding.hf"
         caller = client.read_bytes()
@@ -160,8 +167,57 @@ def _refusals() -> None:
             refuse("Client.Encoding")
 
 
+def _transfers() -> None:
+    with TemporaryDirectory() as directory:
+        workspace = Path(directory)
+        provider = _write(workspace, "provider", "v1", {}, "Provider") / "module.hf"
+        client = _write(workspace, "client", "v1", {"provider": "v1"}, "Client") / "module.hf"
+        lock = workspace / "client.lock"
+        library = """module Provider;
+public T Forward<T>(owned T item) => move item;
+public definition Result<T, F> Convert<T, E, F>(Result<T, E> item, Fn(E) -> F convert) => match (item)
+{
+    Err(e) => Err<T, F>(convert(e)), Ok(x) => Ok<T, F>(x),
+};
+"""
+        caller = """module Client;
+import Provider;
+public union Failure { TooBig(ConversionError reason); }
+public record Box<T>(T Pending);
+public Result<u8, Failure> Narrow(owned Box<Result<u8, ConversionError>> item)
+{
+    let box = Provider.Forward(move item);
+    return Provider.Convert(box.Pending, e => TooBig(e));
+}
+"""
+
+        def build(source: str, use: str) -> CheckedElaboration:
+            provider.write_text(source, encoding="utf-8")
+            client.write_text(use, encoding="utf-8")
+            packages.lock_package(ROOT, workspace, "client", "v1", lock)
+            _, _, modules = packages.checked_modules(ROOT, workspace, lock, linked_proofs=True)
+            return modules["Client"]
+
+        ensure(list(build(library, caller).runtime.error_maps.values()) == [("Failure", "TooBig")],
+               "a renamed mapping or opaque transfer lost the checked signature")
+        failure_case = "public union Failure { TooBig(ConversionError reason); }"
+        foreign = caller.replace(failure_case, "").replace("import Provider;", "import Provider { Failure, TooBig, Forward, Convert };")
+        for source, use, reason in (
+            (library + failure_case, foreign.replace("Provider.", ""), "without a checked verdict parameter"),
+            (library, caller.replace("TooBig(e)", "TooBig(OutOfRange)"), "without a checked verdict parameter"),
+            (library.replace("convert(e)", "if (true) convert(e) else convert(e)"), caller,
+             "without a checked verdict parameter"),
+            (library, caller.replace("return Provider.Convert", "let ignored = Provider.Convert")
+             .replace("TooBig(e));", "TooBig(e)); return Ok<u8, Failure>(0u8);"), "unexamined Result 'ignored'"),
+        ):
+            with raises(HoldFastError) as failure:
+                build(source, use)
+            ensure(reason in failure.exception.message, str(failure.exception))
+
+
 def cases() -> list[Case]:
     return [
         Case("locked encoding laws and represented byte operations", _locked, lane="toolchain"),
         Case("stale helper lock and corrupted encoding cases", _refusals, lane="toolchain"),
+        Case("locked generic transfers retain pending verdicts", _transfers, lane="toolchain"),
     ]
