@@ -1,11 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Q25at authored packet validator core extraction and Rocq correspondence binding.
-
-Contract owners:
-- [examples/first_slice.hf](../../examples/first_slice.hf)
-- [Source package](../../docs/assurance/verification-strategy.md#mechanically-produced-evidence)
-- [Q25at](../../PLAN.md#q25at)
-- [Q25ao](../../PLAN.md#q25ao)
+"""Reconstruct the [packet validator](../../examples/first_slice.hf) from source
+and bind its [proofs](../README.md#individual-packet-checks) to the elaborated program.
 """
 
 from __future__ import annotations

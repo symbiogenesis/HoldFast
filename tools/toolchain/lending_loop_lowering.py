@@ -1,11 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Q25fa carried-loan and lending-loop lowering qualification and Rocq/C11 verification.
-
-Contract owners:
-- [Lending filtering loops](../../docs/language/loan-analysis.md#lending-filtering-loops-with-borrowed-returns)
-- [Core loan rules](../../docs/language/core-design.md#loans-and-control-flow)
-- [Evidence for each deployed claim](../../docs/assurance/compiler-route-contract.md#evidence-for-each-deployed-claim)
-- [Q25cf](../../PLAN.md#q25cf)
+"""Replay [loops that lend values](../../docs/language/loan-analysis.md#lending-filtering-loops-with-borrowed-returns)
+in Rocq and C11, including loans carried across iterations.
 """
 
 from __future__ import annotations
@@ -596,7 +591,7 @@ def qualify_lending_loop_lowering(
     ccomp_path: Path | None = None,
     replay_rocq: bool = True,
 ) -> dict[str, object]:
-    """Qualify Q25fa carried-loan and lending-loop lowering with Rocq/rocqchk and C11 execution."""
+    """Check loans across loop iterations and exits in Rocq and C11."""
     resolved_ccomp = env.resolve_ccomp(ccomp_path)
     rocq_text = LENDING_LOOP_LOWERING_V.read_text(encoding="utf-8")
     if ledger := solver_ledger.ledger(rocq_text):

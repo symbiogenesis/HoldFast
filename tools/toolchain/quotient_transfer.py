@@ -1,8 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Surface PER quotients, AdapTT functorial casts, and Trocq parametricity transfer (Q25ep).
-
-Contract owner:
-- [Surface quotients and Trocq transfer](../../docs/extensions/quotients-relational-sessions.md#surface-quotients-adaptt-and-trocq-transfer)
+"""Check [quotient and transfer laws](../../docs/extensions/quotients-relational-sessions.md#surface-quotients-adaptt-and-trocq-transfer)
+for partial equivalence relations and functorial casts.
 """
 
 from __future__ import annotations

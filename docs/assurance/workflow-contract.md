@@ -3,17 +3,19 @@
 
 # Workflow and artifact comparison
 
-Adoption criteria and conditional trials for bounded copying, packed bitsets
-and private queues use the [release endpoint](../language/first-release.md#release-boundary).
-[PLAN.md](../../PLAN.md) tracks active work.
+Use this protocol to decide whether a verified component is worth adopting
+at the [release boundary](../language/first-release.md#release-boundary).
+It covers bounded copying, packed bitsets and private queues.
+[PLAN.md](../../PLAN.md) tracks which trials are active.
 
 <a id="commissioning-disposition"></a>
 
 ## Comparison prerequisites
 
-Commission only with a consumer blocked by the retained route, checked primitive and
-representation laws, reproducible implementations, an independent baseline, and
-an estimate with a stop threshold. Add a suffixed [checklist item](../../PLAN.md#checklist-conventions).
+Start a comparison only when a named consumer is blocked by the current
+route. Require checked primitive and representation laws, reproducible
+implementations, an independent baseline and an estimate with a stopping
+threshold. Add a suffixed [checklist item](../../PLAN.md#checklist-conventions).
 Use pinned Sail or qualify its replacement under the [whole-system contract](../extensions/unified-source-contract.md).
 
 ## First-release qualification and adoption
@@ -22,35 +24,44 @@ Assess the [bounded first release](../language/first-release.md#release-boundary
 
 | Decision | Acceptance and stop rule |
 | --- | --- |
-| Technical feasibility | Checked concrete primitive/representation laws plus a source-connected useful component at its declared endpoint. Missing laws, vacuous entry states, or exhausted investigation budgets halt dependent work with a named blocker. A weaker endpoint cannot pass. |
-| Recurring developer value | Measure authoring, annotation, review, and repair separately across an independent client, contract change, representation change, and semantics-preserving refactor. Record diagnostics/checking latency, resource costs, and unsupported patterns; hidden manual rewrites or repeated proof reconstruction count against the result. Freeze tasks, baseline, and material-benefit criteria before observing results. |
-| Product adoption | Record establishment, shared maintenance, per-client costs, and measured target envelopes. Projected amortization must state workload and uncertainty; two initial small clients need not repay all foundations. Must identify an independently reviewed useful benefit and acceptable recurring cost without weakening mandatory guarantees. |
+| Technical feasibility | Prove the primitive and representation laws and connect a useful component to its source at the declared endpoint. If a law is missing, no legal entry state exists or the investigation runs out of budget, name the blocker and stop dependent work. A weaker endpoint cannot pass. |
+| Recurring developer value | Freeze tasks, baseline and benefit criteria before the trial. Measure authoring, annotation, review and repair separately for an independent client, contract change, representation change and refactor. Count manual rewrites and repeated proof work. Record diagnostic and checking latency, resource costs and unsupported patterns. |
+| Product adoption | Require an independently reviewed benefit and acceptable recurring costs within the target limits. Account for setup, shared maintenance and each client. State the workload and uncertainty behind projected savings. The first two clients need not recover every foundation cost. |
 
-Preserve correctness, authority, confidentiality, declared termination and progress, and hard admission limits. Compare performance at the same
-endpoint and target. Optimizations may trade size, cycles or reserved space within a separately reviewed envelope. Report all affected cases and
-dimensions, including regressions. Averages cannot excuse safety or hard-budget failures. A performance verdict requires target data.
+Preserve correctness, authority, confidentiality, promised termination and
+progress, and hard admission limits. Compare performance on the same target
+at the same endpoint. Trade size, cycles or reserved space only within a
+separately reviewed budget. Report regressions for each case and measure.
+No average can excuse a safety failure or an exceeded hard limit. Performance
+decisions require target data.
 
-For the bounded-copy comparison, expanding beyond the two clients requires a
-measured net saving after charging their share of setup and maintenance. For
-the release adoption decision, freeze the actual workloads, required evidence,
-target limits and benefit thresholds before the trial. [Accounting and decision thresholds](#accounting-and-decision-thresholds)
+Freeze workloads, evidence requirements, target limits and benefit thresholds
+before deciding on release adoption. The bounded-copy trial has a separate
+rule for **expansion beyond two clients**. Those clients must already show
+[net savings](#accounting-and-decision-thresholds) after paying their share
+of setup and maintenance.
 
 ### What a caller can prove from the public contract
 
-Before building, the held-out author freezes legal inputs and resource permissions
-independently of provider preconditions, plus per-exit observations, a distinguishing
-input and provider choices. Weaken a law
-and find a legal input permitting two outcomes. Require the independent expectation
-to reject the wrong result and the original proof to lose its guarantee. Restore
-the law and replay. [Wrong-store case](#change-and-weakening-probes)
+Before building, the held-out client author records legal inputs and resource
+permissions independently of the provider's preconditions. Also record
+observable results on each exit, a distinguishing input and provider choices. Weaken one law so that two
+outcomes become possible on a legal input. The independent expectation must
+reject the wrong result and the original proof must lose its guarantee.
+Restore the law and replay. [Wrong-store case](#change-and-weakening-probes)
 
-For compatibility, prove old legal calls meet new preconditions and that every reachable exit preserves promised values, resources, effects and
-termination. Test a stricter precondition that excludes an old witness. Requiring four readable bytes excludes the validator's legal three-byte packet
-with disjoint writable eight-byte destination and removes its framing-error guarantee.
+To check compatibility, prove that every previously legal call still meets
+the preconditions and every reachable exit preserves the promised values,
+resources, effects and termination. Test a change that excludes an old
+witness. For example, a new four-byte minimum would exclude a three-byte
+packet with a disjoint writable eight-byte destination. The caller would
+lose the guarantee of a framing error.
 
-Build the caller using only published laws and computational definitions. Repeat after private representation changes with renewed locks and artifact
-evidence. Log repaired provider laws, caller edits and private facts learned. Credit proof reuse when the unchanged caller code and proof replay.
-[Provider proof work](#representation-transfer-comparison)
+Build the caller using only published laws and computational definitions.
+After a private representation change, renew the locks and artifact evidence.
+Record [provider proof repairs](#representation-transfer-comparison),
+caller edits and any private facts learned. Credit reuse only if the original
+caller and proof still pass unchanged.
 
 ### Reviewing a public contract change
 
@@ -315,20 +326,35 @@ The package trial keeps the native explicit-relation baseline and uses HoldFast'
 a ring descriptor copied into it once. **S (private service staging)** is the
 held-out client. It copies from a disjoint source into private storage.
 
-Use the [FreeHold foundation map](https://github.com/symbiogenesis/FreeHold/blob/main/docs/hardware/cheri-foundation-map.md) for producers, representations, and gaps; [DescriptorCheck](https://github.com/symbiogenesis/FreeHold/blob/main/tools/bedrock2-lowering/DescriptorCheck.v) models the read-only header check, and [CopyRingService](https://github.com/symbiogenesis/FreeHold/blob/main/proofs/CopyRingService.v) specifies abstract read counts/extent. Entry requires runnable byte-copy baselines at the endpoint, checked CHERI byte and scoped resource laws, and actual ring/staging declarations. Freeze immutable revisions and digests; mark missing inputs `unavailable`.
+The [FreeHold foundation map](https://github.com/symbiogenesis/FreeHold/blob/main/docs/hardware/cheri-foundation-map.md)
+identifies producers, representations and gaps. [DescriptorCheck](https://github.com/symbiogenesis/FreeHold/blob/main/tools/bedrock2-lowering/DescriptorCheck.v)
+models the read-only header check. [CopyRingService](https://github.com/symbiogenesis/FreeHold/blob/main/proofs/CopyRingService.v)
+specifies how many reads the service makes and which bytes it reads.
+Before starting, obtain runnable byte-copy baselines at the declared endpoint,
+checked CHERI byte and resource laws and the actual ring and staging
+declarations. Freeze revisions and digests. Mark missing inputs `unavailable`.
 
 ### Freeze and independence
 
-For P, freeze operational definition, intended behavior, implementation, theorem subjects, and assumptions before adaptation; baseline author works independently of generated output, and authoring costs require contemporaneous records.
+Name the experiment author, baseline author and a reviewer independent
+of the implementations and oracle checks. Follow the [licensing rules](../../COPYRIGHT.md#terms-this-tree-does-not-carry)
+for incorporated tools.
 
-For S, freeze and hash interface, generic theorems, concrete instance, and qualified environment before adaptation. If S informs the interface, reclassify it as development and name a fresh held-out consumer, owner, baseline, and budget with independent pre-observation review.
-
-Name experiment author, baseline author, and a reviewer independent of implementations and oracle checks; observe [licensing rules](../../COPYRIGHT.md#terms-this-tree-does-not-carry) for incorporated tools.
+- For P, freeze the operational definition, expected behavior, implementation,
+  theorem statements and assumptions before adaptation. The baseline author
+  works independently of generated output and logs effort as work proceeds.
+- For S, freeze and hash the interface, generic theorems, concrete instance
+  and qualified environment before adaptation. If S influenced the design,
+  treat it as a development client. Choose a new held-out client, owner,
+  baseline and budget and obtain independent review before measuring.
 
 ## Operational subset and observations
 
-Use total, sequential byte code with fixed destination capacity, runtime length, erased bounds, explicit failures and a scoped callback loan. Each
-candidate has one executable definition and independent behavior review. Track provenance and regenerate generated code, representations and proofs.
+Use terminating, sequential byte operations with a fixed destination capacity,
+runtime length, erased bounds proofs, explicit failures and a scoped callback
+loan. Give each candidate one executable definition and review its behavior
+independently. Track the inputs needed to regenerate code, representations
+and proofs.
 
 Keep runtime lengths and discriminants. Bind byte order, word widths/overflow, capability provenance/bounds/permissions, initialization, layout and
 owner-to-byte correspondence to admitted CHERI semantics.
@@ -364,7 +390,9 @@ Compare each client strictly to its matched baseline (preserving P/S init differ
 
 ## Selected composition and rejection cases
 
-Every row below must compose in P; missing mechanisms mark the trial unavailable until separately owned and priced (isolated feature examples supply no evidence).
+Test every row together in P. If any mechanism is missing, mark the trial
+unavailable until someone owns and estimates the missing work. Testing the
+features separately cannot establish that they work together.
 
 | Interaction in P | Positive obligation | Well-formed negative neighbor and intended failure |
 | --- | --- | --- |
@@ -382,22 +410,57 @@ Straight-line borrow inference, returning a loan beyond the callback, disjoint-f
 
 ### Expected behavior, witnesses and mutations
 
-Before candidate proofs start, an independent reviewer freezes expected bytes/status and checks from contract/format (never treating the candidate as its own oracle). Supply inhabited entry states covering:
+Before the proofs begin, an independent reviewer sets expected bytes and
+status from the contract and format. Use legal entry states to exercise
+the following cases.
 
-- Empty, 1-byte, full, and `C + 1` inputs (S also tests `d` and `d + 1` with nonzero staging slack; P covers all operation variants and truncated field positions).
-- Last valid and first invalid indices; malformed tag, direction, content, and optional-deadline discriminants; invalid flag; distinct distinguishable byte positions to catch swapped reads/stores.
-- Receiver-relative offset/length boundaries and word-width wraparound (retain proof case and report unexecutable large cases as unavailable rather than shrinking inputs).
-- Destination residue distinct from source bytes, nonempty surrounding frames, adjacent disjoint ranges, and rejected overlap; verify source and frame bytes on all exits.
+- Try empty, one-byte, full and `C + 1` inputs. For S also try `d` and
+  `d + 1` with spare staging space. For P cover every operation variant
+  and truncate the input at each field position.
+- Try the last valid and first invalid indices. Use malformed tag,
+  direction, content and optional-deadline discriminants and an invalid flag.
+  Give different byte positions distinct values to expose swapped accesses.
+- Test relative offsets and lengths at the receiver's boundaries and check
+  for word-size wraparound. If an input is too large to run, keep its
+  proof case and report execution as unavailable. Do not shrink it.
+- Give the destination an initial value distinct from the source. Include
+  nonempty surrounding frames, adjacent disjoint ranges and rejected overlap.
+  Check source and frame bytes on every exit.
 
-Freeze syntactically valid wrong-store, off-by-one, omitted-fill, bad-failure-result, and second-image mutations reaching target obligations; classify malformed/stillborn, intended kill, unrelated failure, timeout, unsupported, and survivor (any survivor fails). Use [oracle, seed and QuickChick](https://github.com/symbiogenesis/FreeHold/blob/main/tools/README.md#the-three-generators-and-what-each-answers) where supported with independent spec review and test guards kept out of theorem premises. Name per-guarantee theorems (dropping a frame theorem while keeping op laws must fail P); profile flags and source ownership alone give no adversarial isolation.
+Prepare valid mutations that store the wrong byte, shift a boundary by one,
+omit a fill, return the wrong failure result or use a second image. Each
+must reach the intended check. Distinguish malformed or unbuildable inputs,
+intended rejections, unrelated failures, timeouts, unsupported cases and
+survivors. Any survivor fails the trial.
+
+Use the [oracle, seed and QuickChick procedures](https://github.com/symbiogenesis/FreeHold/blob/main/tools/README.md#the-three-generators-and-what-each-answers)
+where supported. Review the specification independently. Keep test guards
+out of theorem premises and name the theorem for each guarantee. Removing
+a frame theorem while retaining operation laws must fail P. Profile flags
+and source ownership alone cannot establish isolation.
 
 ### Change and weakening probes
 
-Shrink P's accepted bound from `C` to `C - 1` (nonzero `C`, needing an inhabited `n = C` witness). Old claims/cached feedback must turn stale/fail pre-repair; re-review expected tables, regenerate, renew source/representation/artifact evidence, record all edits, and apply the same edit to baseline before comparing repair cost.
+1. **Tighten P's bound.** Start with `C > 0` and a legal `n = C`. Change the
+   maximum to `C - 1`. Before repair, old claims and cached feedback must
+   fail or be marked stale. Review the expected results again, regenerate
+   them and renew source, representation and artifact evidence. Record all
+   edits. Make the same change to the baseline before comparing repair costs.
+2. **Weaken S's result.** Drop equality of the copied prefix. Keep bounds,
+   initialization, frame and status. A wrong store now satisfies the contract
+   but must fail the independent check on distinct bytes. If it passes,
+   record a specification gap and reject the trial. A complete memory-safety
+   proof on legal inputs would still permit the wrong data.
+3. **Preserve behavior.** Rename a local, extract a helper, add an unrelated
+   import and change an instance's private representation. Prove the changed
+   instance laws and replay the generic theorems unchanged. Distinguish
+   replay of a saved term from a new search. Record the seed, limit and
+   reconstructed proof for new searches.
 
-Drop S's copied-prefix equality while keeping bounds, init, frame, and status: wrong-store passes the weaker spec but must fail independent nonuniform expected-byte checks (otherwise record a spec gap and refuse; inhabitance, proof completion, and memory safety cannot close it).
-
-Test semantics-preserving local rename + helper extraction, unrelated import, and law-preserving instance representation change: reprove changed instance laws and replay generic theorems unchanged. Separate saved-term replay from tactic/search rediscovery (seed, limit, reconstructed proof). Changed source maps, constants, representations, contracts, or dependencies invalidate evidence despite unchanged goal spelling; new holes, admissions, or undeclared assumptions fail R-05-018a/R-05-018b under exact R-05-163.
+Changes to source maps, constants, representations, contracts or dependencies
+invalidate the affected evidence even if the goal text stays the same.
+New holes, admissions or undeclared assumptions fail R-05-018a and R-05-018b
+under exact R-05-163.
 
 ## Measurement record and sampling
 
@@ -417,11 +480,34 @@ establishes zero.
 | Target measurements | Per-case code bytes, stack, peak storage, alloc/runtime support, memory accesses, target cycles with derivation/instrument |
 | Decisions | All positive/negative outcomes, first failed obligation, mutation class, change invalidation, spec-gap status, endpoint cost comparison, decision |
 
-Record UTC event ordering with monotonic intervals (`actor`, `owner`, `category`, `start/end`, `id`); pause authoring during unattended builds, charge diagnosis separately, keep overlaps unsummed, and log all agent attempts plus integrator review.
+Record events in UTC order with monotonic intervals. Include `actor`, `owner`,
+`category`, start and end, and `id`. Pause authoring time during unattended
+builds, count diagnosis separately and avoid double-counting overlaps.
+Log every agent attempt and the integrator's review.
 
-Observe authoring and held-out adaptation once with original logs (learned repetition invalidates independence). Time batch artifacts via 1 cold + 1 unreported warmup + 5 warm runs; replay positive/edit/negative diagnostic sequences 5x alternating workflow order; report raw durations, nearest-rank p95, median, max, and environment IDs (re-run only interrupted rounds, labeling both). Diagnostic latency spans edit completion to source-bound feedback on first unsatisfied obligation (`stale`/`unfinished` resolve no obligation; timeouts keep `timed-out`, not cached success). Batch/latency timings never substitute for acceptance or authoring effort.
+- Observe authoring and held-out adaptation once. Keep the original logs.
+  Repetition would give the author advance knowledge.
+- For batch timing, run once cold, warm up once without reporting that run,
+  then run five times warm. For diagnostics, repeat the positive, edited and
+  negative cases five times, alternating workflow order.
+- Report raw durations, nearest-rank p95, median, maximum and environment
+  IDs. Rerun only interrupted rounds and label both attempts.
+- Time diagnostics from edit completion to feedback identifying the first
+  unmet obligation in that source. A `stale` or `unfinished` result settles
+  nothing. Keep `timed-out` even if an older success is cached.
 
-Compare C#/Dafny and Rust/Verus only on matching bounded algorithms/behaviors, logging unsupported features, manual restoration, and endpoint (weaker endpoints allow navigation/location/latency comparison only, never CHERI authoring claims; commissions no install, port, or LSP). As an authoring-friction probe, measure `LowerBound` over sorted `Span<i64>` and `Span<usize>` (matching the [lower-bound specification](../language/first-release.md#public-standard-library), including `(lo + hi) / 2` overflow and `hi = mid - 1` off-by-one negative controls), recording spec-to-proof line ratio, agent-loop repair iterations, and friction split across borrow/mode overhead, missing bounded-range lemmas, and explicit proof effort.
+Record acceptance and authoring effort separately from timings. Compare
+C#/Dafny and Rust/Verus only for matching bounded algorithms and behavior.
+Log unsupported features, manual restoration and the endpoint reached.
+At a weaker endpoint, compare only navigation, source locations and latency.
+These comparisons require no new installation, port or language server.
+
+For the [lower-bound example](../language/first-release.md#public-standard-library),
+measure `LowerBound` over sorted `Span<i64>` and `Span<usize>`. Include
+overflow in `(lo + hi) / 2` and the off-by-one error `hi = mid - 1`.
+Record the ratio of specification lines to proof lines, agent repair attempts
+and the effort spent on borrowing, argument modes, missing bounded-range
+lemmas and explicit proofs.
 
 ### Proof search and replay under change
 
@@ -582,7 +668,10 @@ measured consumers, targets, and edits. [Reuse criteria](verification-strategy.m
 | Candidate client effort `A_i` | Measured adaptation + maintenance incl. learning, integration, review (S shared adaptation counted once) |
 | Representation, lowering and final evidence | Representation/lowering/optimization/artifact producers' evidence; artifact comparison pays own integration |
 
-Separate full establishment, post-freeze remaining work, and recurring maintenance; count common foundations once via transparent allocation; keep sunk baseline costs intact (another owner's needed source-to-byte work is not sunk); missing history makes full-establishment comparison `unknown`.
+Report full setup, remaining work after the freeze and recurring maintenance
+separately. Show how common costs are divided. Keep historical baseline
+costs in the record and include outstanding work even when another team
+owns it. Missing history makes the full setup comparison `unknown`.
 
 Report attended human hours, summed agent hours, machine elapsed time, CPU
 time, and calendar duration separately. Identify the trial series and evidence
@@ -591,19 +680,44 @@ bounds and upper bounds on all costs deducted. If any bound is missing, report
 `unknown`. Define how the trial counts duplicate executable source files and
 changed operational lines. Accepted candidates have one executable implementation.
 
-Correctness/evidence failure rejects integration; missed effort/native thresholds reject expansion at that endpoint while keeping component proofs; missing logs/unsupported interactions/insufficient timings leave the trial **unopened or undecided** (unmeasured future projections never shrink estimates).
+Reject integration if correctness or evidence checks fail. Missing an effort
+or native target threshold rules out expansion at that endpoint. Retain
+the component proofs. Missing logs, unsupported interactions or insufficient
+timings leave the trial unopened or undecided. Never reduce estimates based
+on projected future savings.
 
 ## Target and production artifact protocol
 
-Freeze a P/S-capable CHERI target and producer closure under the provisional profile and compiler duties, recording revisions, full options, representation, ABI, code/data placement, memory classes, link env, and schedule (missing fields block comparison).
+Choose a CHERI target and toolchain that can run both P and S under the
+provisional profile and compiler requirements. Record revisions, options,
+representation, ABI, code and data placement, memory classes, link environment
+and schedule before comparing results. Every field is required.
 
-Match target, backend, and env identically across manual/generated pairs (incl. refused inputs); compare optimized vs retained unoptimized output from the same source closure varying only eligible optimization switches (cross-backend comparisons belong in [compiler-route comparison](compiler-route-contract.md)).
+Use identical targets, backends and environments for each manual and
+generated pair, including rejected inputs. For optimization comparisons,
+keep the unoptimized output and change only eligible optimization switches
+on the same source. Use the [route comparison](compiler-route-contract.md)
+when the backends differ.
 
-Measure code bytes, stack, per-class peak storage, runtime/alloc support, and memory/capability traffic alongside functional model behavior. Cycles require a timing-annotated model (not retirements, host wall time, or unqualified counters). Replay deterministic initial states verifying identical results/cycles; worst-case claims need exhaustive finite coverage or checked bounds (sampled maxima and symbolic overflow proofs are not WCET).
+Measure code bytes, stack, peak storage by memory class, runtime support,
+allocation and memory and capability traffic alongside functional behavior.
+Use a timing model for cycles. Instruction counts, host time and unqualified
+counters cannot establish target cycles. Replay deterministic initial states
+and check that results and cycles match. Worst-case execution time needs
+exhaustive coverage or a checked bound. A sampled maximum or an overflow
+proof alone is insufficient.
 
-Requires accepted workflow results, reviewed fault model where applicable, and compiler/optimization/assembly/link/image/admission evidence at the [exact artifact endpoint](compiler-route-contract.md#equivalent-artifact-endpoint). Promote the exact exercised optimized image bound to fresh source, image validation, admission, resource, and security evidence (any byte/relocation/link/config change invalidates and blocks until renewed; digest checks identity only; never recompile/patch/rewrite accepted bytes).
+Require accepted workflow results, the applicable reviewed fault model and
+[proofs for the exact artifact](compiler-route-contract.md#equivalent-artifact-endpoint).
+Promote the optimized image that passed the tests, with current source,
+validation, admission, resource and security evidence. Changes to bytes,
+relocations, linkage or configuration block promotion until the affected
+checks pass again. A digest establishes identity only.
 
-Apply [Q1's limits](https://github.com/symbiogenesis/FreeHold/blob/main/docs/implementation/contracts/product-gate.md#2-the-limits) keeping `host_elapsed`, `target_model_cycles`, `fpga_observed`, and `silicon_measured` separate (latency/operating-point evidence needed to convert cycles to wall time; pilot proves no unexercised product workload).
+Apply [Q1's limits](https://github.com/symbiogenesis/FreeHold/blob/main/docs/implementation/contracts/product-gate.md#2-the-limits).
+Report `host_elapsed`, `target_model_cycles`, `fpga_observed` and
+`silicon_measured` separately. Converting cycles to elapsed time requires
+latency and operating-point evidence. Limit conclusions to the workloads tested.
 
 ## Review and evidence endpoints
 

@@ -1,12 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Q25bs fixed-capacity aligned bump arena and async device lifecycle qualification.
+"""Check allocation, alignment and device handoff in a fixed-capacity arena."""
 
-Contract owners:
-- [Q25bs](../../PLAN.md#q25bs)
-- [Fixed-capacity arena trial](../../docs/language/systems-profile.md#fixed-capacity-arena-trial)
-- [Arena lifecycle machine](../../examples/arena_lifecycle.hf)
-- [Arena Rocq proofs](../rocq/arena_systems_trial.v)
-"""
+# [Arena trial](../../docs/language/systems-profile.md#fixed-capacity-arena-trial)
 
 from __future__ import annotations
 
@@ -967,7 +962,7 @@ def qualify_arena_trial(
     ccomp_path: Path | None = None,
     replay_rocq: bool = True,
 ) -> dict[str, object]:
-    """Run the Q25bs fixed-capacity bump arena and async device lifecycle qualification."""
+    """Test the bump allocator and the device's use of its storage."""
     resolved_root = root.resolve()
     model_report = _run_model_check(resolved_root)
     rocq_report = _run_rocq_replay(resolved_root, replay_rocq=replay_rocq)
@@ -1033,7 +1028,7 @@ def qualify_arena_trial(
 
 
 def main(argv: list[str] | None = None) -> int:
-    """CLI entry point for the Q25bs fixed-capacity arena systems trial."""
+    """Run the arena trial with the requested tools."""
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument(
         "--root",

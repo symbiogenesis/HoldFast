@@ -4,127 +4,27 @@
 
 ## Current execution
 
-**First milestone.** Qualify the [FreeHold packet validator](#q25ba) on its
-exact deployed executable through C/Clight, contained CHERI-CompCert and the
-validated Sail simulator, alongside FreeHold scalar bring-up.
+Qualify the [FreeHold packet validator](#q25ba) on the deployed executable
+alongside FreeHold scalar bring-up. The first release uses C/Clight,
+contained CHERI-CompCert and the validated Sail simulator.
+[FreeHold sequencing](https://github.com/symbiogenesis/FreeHold/blob/main/PLAN.md#sequencing)
 
-**Proved at source.** The bounded parser covers all 32 declarations and every
-byte of the packet file. Rocq resolves operands, byte origins and borrow modes
-in the validator and both helpers. It checks four auxiliary definitions and
-the statements of all 19 theorems. It checks the invariants and progress of
-both annotated loops, all seven scenario destinations and the three successful
-view assertions. Removing the 19 theorem declarations preserves all
-24 computational definitions and 35 contract propositions. Rocq checks the
-exact erased bytes and connects the retained operations to the re-elaborated
-validator, the ten guarantees and all seven scenarios. The checker interprets
-the four outcome definitions. An independent classifier checks error
-precedence and the read-only extent of the returned view. The original
-destination extent and suffix survive every exit. For an initialized byte bank
-with represented spans in a bounded arena, the [resource proof](docs/assurance/completion-log.md#q25ii-relate-elaborated-packet-spans-to-arena-bytes-and-caller-loans)
-connects the destination and returned view to their backing bytes. Refusal
-restores write access immediately. Success restores it on close.
-The [caller history](docs/assurance/completion-log.md#q25kt-derive-erased-packet-execution-and-caller-access-from-stored-inputs)
-supplies both descriptors and arena bytes from the same writes. The
-[result proof](docs/assurance/completion-log.md#q25ku-check-result-publication-and-protected-framing-observations)
-checks all nine fields and preserves the caller's access after publication.
-The source proofs have zero solver-trusted obligations.
+| Evidence available | What it establishes |
+| --- | --- |
+| [Authored validator](examples/first_slice.hf) and [source replay](docs/language/first-release.md#first-slice-qualification) | Rocq checks the complete file, its contracts and proof erasure without trusting a solver verdict. Given the [caller's writes](tools/rocq/packet_guarded_resources.v#guarded_execution), the [result proof](tools/rocq/packet_result_storage.v#stored_result) connects the nine result fields and destination bytes to caller access. |
+| [Clight execution](tools/README.md#packet-clight-header) | The [entry and program proofs](tools/README.md#packet-entry-and-complete-functions) derive memory from a checked write history and compare ten complete functions with an instrumented rebuild. The [private Q39 instance](tools/README.md#packet-compiler-instance) supplies the external operation laws for all five returns. |
+| [Protected development images](tools/README.md#protected-packet-histories) | [Instruction replay](tools/README.md#linked-packet-execution) agrees with Sail on nine validator returns and one refusal before metadata access. Under the [caller and switcher assumptions](tools/README.md#linked-packet-caller), the proofs cover [interrupted execution](tools/rocq/packet_schedule.v#link), [reader closure](tools/rocq/packet_handoff.v#through_close) and [reuse](tools/rocq/packet_restart.v#after_drain). |
 
-**Clight expressions.** The [Q39 replay](tools/README.md#packet-clight-additions)
-binds the printed operands to the compiler's typed temporary identifiers.
-Rocq uses those identifiers for length widening, three additions, five
-comparisons and the checksum read's arguments and byte displacement.
-The [representation replay](tools/README.md#packet-clight-representation)
-checks the selected expression annotations and span tag in an instrumented
-compiler rebuild. Given initialized spans in one CompCert block, the
-[memory proof](tools/toolchain/PacketClightMemory.v) establishes the modeled
-stores, preserves disjoint loads and identifies the checksum byte after the
-destination scrub. The [caller proof](tools/README.md#packet-clight-caller)
-resolves the reader from its Clight definition and derives the cursor from
-six descriptor stores. The [loop proof](tools/README.md#packet-clight-loop) derives the counter
-and accumulator from entry, follows the guard and XOR across four
-iterations and returns the elaborated checksum. The
-[validator proofs](tools/README.md#packet-clight-header) execute the
-short-circuit framing checks and the disjointness helper for both
-interval orders. On successful framing the clear loop stores eight
-zero bytes before the four header reads. The validator widens the
-length and checks the header and both extents. When those checks
-pass, the [decision](tools/README.md#packet-clight-decision) runs the
-checksum loop. The composition reaches all five source branches.
-The [rejection proof](docs/assurance/completion-log.md#q25kv-execute-all-four-packet-rejections-through-clight-return)
-follows the four errors from the internal call through the result stores
-and return. On success, the validator writes the header,
-[copies the payload](tools/toolchain/PacketClightCopy.v#framing_to_publication)
-and [returns a read-only view](tools/toolchain/PacketClightPublish.v#framing_to_success).
-The result fields, packet bytes, destination and caller access agree
-with the erased validator under the stated premises.
-The [coverage proof](tools/toolchain/PacketClightCoverage.v#required_laws)
-relates 314 distinct operation obligations to ten external premises
-across these paths. The [operation model](tools/README.md#packet-external-operations)
-satisfies all 314 laws. The [entry and program proofs](tools/README.md#packet-entry-and-complete-functions)
-derive memory from a checked write history and compare ten complete
-functions with the instrumented rebuild. In a
-[private Q39 instance](docs/assurance/completion-log.md#q25mj-instantiate-the-packet-dispatcher-in-q39-clight),
-the dispatcher supplies all 314 laws for the five validator paths.
-
-**Compiled development images.** The [protected histories](docs/assurance/completion-log.md#q25mk-prove-ordered-packet-histories-for-all-protected-validator-exits)
-cover all five validator outcomes and one pre-metadata refusal. Rocq
-checks the observed reads, ordered writes, result and caller rights against
-the erased validator. The [retained replay](docs/assurance/completion-log.md#q25ml-reconstruct-protected-packet-evidence-from-retained-simulator-records)
-rebuilds the images and proof from the same committed inputs.
-The [independent checks](tools/README.md#protected-packet-histories)
-reconstruct the expected claims. The [instruction proof](tools/README.md#linked-packet-execution)
-computes all ten executions from linked words and compares their effects
-with Sail. Prior scratch values preserve the traces and defined output
-bytes. For nine returns a [separate reader](docs/assurance/completion-log.md#q25nk-prove-packet-consumer-privacy-for-arbitrary-instruction-prefixes)
-isolates the payload. The [owner routine](docs/assurance/completion-log.md#q25nl-connect-packet-loan-closure-to-register-cleanup-and-owner-writes)
-can write immediately on failure or after the
-[last shared reader closes](docs/assurance/completion-log.md#q25nm-check-shared-packet-readers-through-the-last-close) on success.
-The [path proof](tools/README.md#linked-packet-control-flow) bounds stack
-use by 560 bytes and checks indirect transfers and saved slots across both
-branch directions. Given the external authority inventory, the
-[switcher model](tools/README.md#linked-packet-caller) protects six caller
-capabilities. Permitted callbacks interleaved with validator accesses,
-including spills, preserve caller rights. Two disjoint validators can
-[return into the same memory](tools/rocq/packet_reentry.v#both_calls). The
-[register proof](docs/assurance/completion-log.md#q25nn-resume-linked-packet-execution-after-register-saves-and-callbacks)
-resumes the linked validator after any finite number of permitted callbacks.
-The [sentry and guard](tools/rocq/packet_sentry.v#progress) reach the raw
-validator or a refusal within 74 modeled instructions, excluding callback
-and switcher work. The [linked caller proof](tools/rocq/packet_startup.v#before_metadata)
-establishes both descriptor decodes and span initialization before the
-validator reads metadata. For the nine ordinary entries the
-[return proof](tools/rocq/packet_roundtrip.v#through_validator)
-uses this same resumed state and preserves the result and caller rights
-across further permitted interruptions.
-The [cleanup proof](tools/rocq/packet_scrub.v#scrub) clears the private
-save area before resumption. The [reader dispatcher](tools/rocq/packet_dispatch.v#refinement)
-rejects stale handles even when it reuses a register bank.
-The [handoff](tools/rocq/packet_handoff.v#through_close) runs the reader
-and owner on the resumed memory. The next protected entry can
-[reuse the result of the owner write](tools/rocq/packet_restart.v#after_drain).
-The [callback proof](tools/README.md#linked-packet-caller) now checks
-reachable grants from registers and tagged slots. Across all ten paths,
-callbacks at instruction boundaries preserve stack privacy and agree
-with the same callbacks run in order after return, under the stated
-switcher and memory assumptions. The [schedule checker](tools/rocq/packet_schedule.v#decision)
-uses public callback traces and instruction budgets to decide whether
-a switched run exists. The [two-phase proof](tools/rocq/packet_schedule.v#link)
-connects the interrupted caller, validator and reader handoff. Each
-callback adds 123 modeled switch instructions plus its own work.
-
-**Still required for deployment.** Establish the entry memory mapping
-and call arguments, bind the observed functions to the qualified compiler
-and show that the installed operations realize the dispatcher. For the exact image, prove the result
-and destination bytes on every exit, descriptor validity before the first
-metadata read, and the authority of the returned view.
-[FreeHold sequencing](https://github.com/symbiogenesis/FreeHold/blob/main/PLAN.md#sequencing) ·
-[Authored validator](examples/first_slice.hf) ·
-[Deployed claims](docs/assurance/compiler-route-contract.md#evidence-for-each-deployed-claim)
+For [deployment](docs/assurance/compiler-route-contract.md#evidence-for-each-deployed-claim),
+establish the entry memory mapping and arguments from the installed caller,
+bind the observed functions to the qualified compiler and prove that the
+machine implements the modeled operations. On the exact image, prove
+descriptor validity before the first metadata read, the result and destination
+bytes on every exit, and the authority of the returned view.
 
 ### Next work on the packet validator
 
-Supply the premises of the Clight execution proofs. Run the other rows alongside them as their
-inputs arrive. Use `inventory.blocking_dependencies` from
+Work on the rows in parallel as their inputs arrive. Use `inventory.blocking_dependencies` from
 [`holdfast-parser first-slice`](tools/README.md#freehold-packet-pilot-replay)
 to find the first missing producer for each claim. When blocked, record the
 owner and the exact evidence needed to resume. Pick another ready proof or

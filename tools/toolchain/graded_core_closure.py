@@ -1,19 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Qualify the closed graded core (Q25fd) against all five limits in
-[mechanized core review](../../docs/extensions/graded-foundation.md#mechanized-core-review).
+"""Audit the [graded core](../../docs/extensions/graded-foundation.md#mechanized-core-review).
 
-Audits:
-- [graded_core_closure.v](../rocq/graded_core_closure.v) for Rows 1-3
-  (index conversion, 3-way stuck-vs-fuel safety, bidirectional CBV erasure,
-  and refusal lemmas),
-- every tracked ``tools/rocq/*.v`` source for minimal CIC profile compliance,
-  empty solver-trust ledger, and deterministic SHA-256 binding of
-  ``graded_cbv_span_carrier`` to
-  [test_holdfast_graded_cbv.py](../tests/test_holdfast_graded_cbv.py) /
-  ``elaborate_types._PRELUDE`` (Row 4),
-- theorem-level positioning against GrTT, GraD, and Abel-Danielsson-Eriksson
-  in [verification strategy](../../docs/assurance/verification-strategy.md#reading-the-graded-type-claims)
-  (Row 5).
+Check the [indexed calculus](../rocq/graded_core_closure.v), scan tracked
+Rocq files for unsupported features and assumptions, and verify the
+[span representation](../tests/test_holdfast_graded_cbv.py) against the prelude.
 """
 
 from __future__ import annotations
@@ -523,7 +513,7 @@ def qualify_graded_core_closure(
     full_tree: bool = False,
     shadow_audit: Path | None = None,
 ) -> dict[str, object]:
-    """Run all five Q25fd closure checks and return a structured qualification report."""
+    """Report the results of all five graded core checks."""
     closure_path = root / "tools" / "rocq" / f"{CLOSURE_UNIT}.v"
     if not closure_path.is_file():
         raise FileNotFoundError(f"missing closure Rocq module: {closure_path}")
@@ -651,7 +641,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """CLI entry point for Q25fd graded core closure qualification."""
+    """Run the graded core checks and print the report."""
     import json
 
     args = _parse_args(argv)

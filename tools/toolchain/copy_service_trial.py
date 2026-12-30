@@ -1,13 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Q25bb independent copy-service trial: Rocq laws, C11/CompCert ABI replay, fault controls, and package evolution.
+"""Replay the [copy-service trial](../README.md#copy-service-trial-replay).
 
-Contract owners:
-- [Q25bb](../../PLAN.md#q25bb)
-- [Frozen client header](../tests/fixtures/q25bb-copy-client.h)
-- [Frozen client source](../tests/fixtures/q25bb-copy-client.c)
-- [Copy-service laws](../rocq/copy_service_laws.v)
-- [Copy-service HoldFast core](../../examples/copy_service.hf)
-- [Adoption criteria](../../docs/assurance/workflow-contract.md#first-release-qualification-and-adoption)
+Compare the [frozen caller](../tests/fixtures/q25bb-copy-client.c) with the
+[Rocq laws](../rocq/copy_service_laws.v) and exercise the C11 and CompCert ABIs.
 """
 
 from __future__ import annotations
@@ -1255,7 +1250,7 @@ public bool StageCopyByte(
 
 
 def run_package_evolution_protocol(root: Path, *, replay_rocq: bool = True) -> dict[str, object]:
-    """Run the 5-part Q25bb developer-value & contract-evolution protocol in a locked workspace."""
+    """Test contract changes and measure repair effort in a locked workspace."""
     frozen_client = b"""module FrozenCopyClient;
 import CopyService.API as Svc;
 
@@ -1515,7 +1510,7 @@ def qualify_copy_service(
     ccomp_path: Path | None = None,
     replay_rocq: bool = True,
 ) -> dict[str, object]:
-    """Run the full Q25bb independent copy-service qualification protocol."""
+    """Run the independent copy-service trial."""
     root = root.resolve(strict=True)
 
     laws_bytes = (root / COPY_SERVICE_LAWS_V).read_bytes()

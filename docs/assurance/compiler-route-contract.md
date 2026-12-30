@@ -13,15 +13,12 @@ including adversarial linked contexts, and admission of each exact image.
 
 ## Fixed consumers and common source boundary
 
-The bounded-copy comparison uses two clients. The parser client (P) fills a
-fixed destination and checks the ring descriptor copied into it. The held-out
-service client (S) copies from a disjoint source into private staging storage.
-The release packet validator has its own [deployed claims](#evidence-for-each-deployed-claim).
-Freeze the emission rules before adapting S.
-For each client, both compiler routes must preserve initialization, results,
-reads, callbacks, failures and ownership restoration.
-[Clients](workflow-contract.md#clients-and-baseline-evidence) ·
-[Independence](workflow-contract.md#freeze-and-independence)
+Use the same [two bounded-copy clients](workflow-contract.md#clients-and-baseline-evidence)
+on both routes. Freeze emission rules after the parser client (P) and before
+adapting the [held-out staging client](workflow-contract.md#freeze-and-independence)
+(S). Preserve initialization, results, reads, callbacks, failures and
+ownership restoration for both. The release packet validator has its own
+[deployed claims](#evidence-for-each-deployed-claim).
 
 A common content-addressed source package, interpretation and representation fix
 operation order, runtime indices, erased evidence, branch resources, loop bounds,
@@ -30,13 +27,20 @@ resolution, desugaring, interpretation and erasure. Each route proves its IR and
 helpers preserve machine inputs, outputs, I/O, authority, refusals, faults and
 applicable leakage and cost observations. [Source package](verification-strategy.md#mechanically-produced-evidence)
 
-Keep an independent manual baseline at the same endpoint. Regenerate unoptimized and optimized builds from authoritative source with matched edits,
-inputs, caller grants, primitive contracts, placement, link context, transforms and evidence. Wider grants or weaker failure behavior invalidate
-comparison.
+Rebuild the independent manual baseline and both generated variants
+(optimized and unoptimized) from authoritative sources. Match edits,
+inputs, caller grants, primitive contracts, placement, link context,
+transforms and evidence. Wider grants or weaker failure behavior invalidate
+the comparison.
 
 ## Baseline identity and evidence
 
-Bind each producer's revision, dependency closure, build recipe, theorem subjects/assumptions, and binary digest at entry. Check concrete CHERI/Sail coverage using the [FreeHold foundation map](https://github.com/symbiogenesis/FreeHold/blob/main/docs/hardware/cheri-foundation-map.md) and [the compiler plan](https://github.com/symbiogenesis/FreeHold/blob/main/PLAN.md#m1-toolchain-spine-incl-the-cheri-compcert-prerequisite). [Workflow baselines](workflow-contract.md#clients-and-baseline-evidence)
+For each producer, record the revision, dependencies, build recipe, theorem
+statements, assumptions and binary digest before the trial. Check concrete
+CHERI and Sail coverage against the [FreeHold foundation map](https://github.com/symbiogenesis/FreeHold/blob/main/docs/hardware/cheri-foundation-map.md)
+and [compiler plan](https://github.com/symbiogenesis/FreeHold/blob/main/PLAN.md#m1-toolchain-spine-incl-the-cheri-compcert-prerequisite).
+Use the [same independence rules](workflow-contract.md#freeze-and-independence)
+for both routes.
 
 ## Equivalent artifact endpoint
 
@@ -78,170 +82,140 @@ records from both images. The release image requires its own control.
 
 ### Evidence for each deployed claim
 
-Bind each claim's law, exact image and entry point, target/ABI, callers and observations to its
-[evidence](workflow-contract.md#review-and-evidence-endpoints). Record the TCB, kernel, machine/hardware/runtime/FFI premises, checked transforms,
-untrusted tools and premise-to-claim paths for [changed assumptions](workflow-contract.md#reviewing-a-public-contract-change).
+Reconstruct the expected theorem from the reviewed contract independently of
+the proof producer. Bind the exact image, entry point, target, ABI, callers,
+inputs, outputs, observations and premises. Check the proof at that type and
+audit its dependencies. Reject missing theorems, weaker statements under the
+same name and proofs for other images. Record the [evidence](workflow-contract.md#review-and-evidence-endpoints),
+trusted tools and kernel, checked transformations, untrusted tools and
+machine, hardware, runtime and foreign-call assumptions. Trace
+[changed assumptions](workflow-contract.md#reviewing-a-public-contract-change)
+to every affected claim.
 
-The local `freehold-handoff` readiness manifest hashes the checkout bytes for
-every tracked file named by the recorded HoldFast revision. This includes
-parser and proof-tool support, locked dependencies and replay inputs. Creation
-and offline verification require those bytes to match the Git blobs at that
-revision. The [packet receipt](../../tools/README.md#shared-cheri-assembler)
-also names each external assembler file. The handoff and Clight replays
-check those files against the full inventory in the committed CheriAsm pin.
-Only tracked paths contribute to the HoldFast source closure and its digest.
-Offline verification also checks the file set and digests, declared
-producer statuses and any recorded target tool identities. Each present
-producer and optional sibling module must occur with the same digest in the
-committed source closure. A staged-only or untracked producer refuses even when
-its module digest agrees with the local file. Run `--live` at manifest creation
-to exercise local producers and recheck the source closure and producer census.
-Q25as records the modeled packet exits, loan and phase refusals, and the
-proof-erasure check. The core replay checks shared packet authority and
-destination reuse on refusal or after closing the returned view on success.
-Its restoration law requires the last outstanding loan to close.
-On success the modeled result identifies the destination and the shared loan.
-Reading that result yields the initialized destination value and records a
-read of its parent. Immediately after close, the same read refuses even if a
-different shared loan on that parent remains active. The model scopes this
-check to the current loan state. Deployed bounds and permissions require the
-concrete machine interpretation.
-The [packet caller law](../../tools/rocq/packet_caller.v) projects each
-in-bounds payload byte to a synchronous-core slot. It checks immediate reuse
-on refusal, write refusal while the success view is live, and owner reuse
-after close. A zero-length view has no in-bounds payload byte.
-The [byte-store proof](../../tools/rocq/packet_resources.v) executes the
-modeled writes in one arena. It assumes represented, initialized spans,
-read-over-write, preservation of other addresses and stable write access.
-An overlap refusal leaves the arena untouched. A later caller write can
-change an aliased packet byte. After successful framing every packet byte
-is disjoint from a permitted destination write.
-The packet core replay also proves that its original and proof-instrumented
-returned-view commands agree for every initial signature, store and duty state,
-including their result, exit and ordered effects.
-Q25at records the supported frontend verdict and the
-authored validator's bounded source-core projection. It records the two framing
-extent comparisons and the disjointness call, then the byte-derived header,
-length and checksum decisions, destination scrub and successful copy. The
-framing proof uses the abstract represented spans and relates successful framing
-to disjoint backing bytes. The byte proofs check the scrub on protocol refusal
-and the copied header and payload, zero padding and untouched suffix on success.
-The handoff checks the SHA-256 digest of each of the fourteen Rocq sources used
-in the composed packet proof. Twelve come from the committed tree. The generated
-validator must match the package's elaborated Gallina, and the generated binding
-must match the reconstructed binding. Attaching the compiler-backed receipt
-also checks the validator digest against the retained first-slice qualification.
-The binding also records the four executable syntax projection digests, checked
-before and after erasing pure inline proofs. For the neighbor with six added
-proof statements, Rocq checks equality of all four elaborated functions and
-their three mutable-argument post-states. In the generated binding, a bounded
-Rocq parser reads the bytes of the four validator guard headers and checks
-their predicates against the projected syntax. It also parses the four
-packet byte bindings and the widening of the length byte to `usize`. It
-checks the local names, the indices used by the execution proof, and the
-widening operand from the complete statement and initializer spans. It parses
-the scrub, header writes and five exact return statements against their
-projected operations. Return syntax replay checks the ordered error
-constructors and the copied count and shared read-only destination view.
-It parses both checksum and copy helper bodies and their invocation statements
-against the projected operations, including borrow modes and call order.
-A bounded body check covers the complete validator body using the 21 ordered
-source fragments and the intervening whitespace and braces.
-The declaration parser checks the ordered error cases, region-bound read-only
-result field and the three callable signatures through their declared effects.
-For each callable, the handoff checks the source bytes between the end of
-the signature and the start of the body. The proof decodes the 15 entry
-requirements across the three callables and recognizes the ten validator
-guarantees in order. A second theorem uses the validator's entry requirements
-and the framing and length checks to establish the two helpers' requirements.
-The [file proof](../../tools/rocq/packet_package_syntax.v) reconstructs every
-declaration and gap from the same source. The [outcome proof](../../tools/rocq/packet_outcome_syntax.v)
-compares the parsed specification and the projected result on all five exits.
-The binding replays the equality on the elaborated types and exhibits a
-counterexample when only the specification's payload limit changes.
-The [bounded resolver](../../tools/rocq/packet_package_syntax.v) checks
-operand types, modes and origins against the three function bodies. Its
-erased steps produce the elaborated result and destination. The
-[contract interpretation](../../tools/rocq/packet_contract.v) checks the
-ten guarantees on the steps resolved from the theorem-free file. The
+The packet validator needs three proofs on the **installed image**.
+
+1. **Entry.** Establish the [argument layout and both descriptors](../language/first-release.md#foreign-entry)
+   before the first validator metadata read. A protected entry must enforce
+   the premises for every permitted caller and link, including exclusion of
+   direct calls to the raw entry. An adapter must prove its own reads safe
+   and establish the same premises before calling the validator.
+2. **Return.** Prove the result and destination bytes on every exit for
+   every allowed input, including failures.
+3. **Authority.** On success prove that the returned view grants read-only
+   access to exactly the copied payload. Show when the owner can write again.
+
+Bind any adapter, its refusal or isolation behavior and its costs to that
+image. Test a descriptor capability too short to cover a required field.
+The adapter must refuse or isolate the call before the validator reads
+metadata. For a protected entry, check the corresponding caller or linkage
+refusal. With valid descriptors, a short packet and overlapping extents
+must both reach the validator and return `FramingShort`. Substituting a host
+run must expose the missing target evidence.
+[Contextual preservation](../../PLAN.md#q25ap) ·
+[Exact-artifact admission](../../PLAN.md#q25aq)
+
+For the library, trace one proof or ownership erasure through inlining to
+the admitted bytes. Compare remaining checks, copies, allocations, reference
+counts and indirect calls against the [handwritten baseline](workflow-contract.md#cost-of-the-verified-abstraction).
+Give measured or proved bounds with units for each image. Use `n/a` where
+a measure does not apply.
+
+#### What the development handoff checks
+
+The [FreeHold handoff](../../tools/README.md#freehold-packet-pilot-replay)
+records local evidence and leaves the deployed claims open. Both creation
+and offline verification compare the complete tracked file set and bytes
+with the recorded Git revision. Each producer and optional sibling module
+present must match the committed inventory. A staged-only or untracked
+producer fails this check. External assembler sources must match the
+[committed CheriAsm pin](../../tools/README.md#shared-cheri-assembler).
+
+Run `--live` to exercise local producers and recheck the inventory. Each
+entry records whether Rocq ran. Offline verification reconstructs the
+expected inputs, theorem lists and recorded replay modes without rerunning
+the kernel. It also checks producer status and recorded tool identities.
+
+| Producer | What the verifier checks |
+| --- | --- |
+| [Q25as](../../PLAN.md#q25as) | Packet exits, loan and phase refusals, and equivalence of the original and proof-instrumented returned-view commands across all initial core states. |
+| [Q25at](../../PLAN.md#q25at) | Frontend verdict, validator projection, source spans, contract interpretation, generated bindings, erasure, lowering and negative controls. |
+| [Q25ap](../../PLAN.md#q25ap) | [Entry bridge](../../tools/rocq/packet_entry_bridge.v), its proof sources, premises, coverage and verdict. The live entry audit records compiler, Sail simulator and model profile identities. |
+| [Q25bb](../../PLAN.md#q25bb) | Committed [copy-service sources and laws](../../tools/README.md#copy-service-trial-replay), regenerated elaboration and live-ID binding, theorem inventories and empty assumption lists. The development replay checks compiler identity before and after compiling the caller and measuring its footprint. |
+| [Q25ba](../../PLAN.md#q25ba) | Prerequisites, carrier-law count and missing claims against the checkout. Hosted Q39-ii and Q43-ii verdicts, M7.1 installation and admission remain separate requirements. |
+
+#### Source correspondence and caller access
+
+The [packet file proof](../../tools/rocq/packet_package_syntax.v) checks
+the complete source, including gaps between declarations. Its bounded
+parser and resolver check the signatures, operands, modes and byte origins
+of the validator and both helpers. See the [source evidence table](../../tools/README.md#individual-packet-checks)
+for the correspondence between each source fragment, report field and
+theorem. The [outcome proof](../../tools/rocq/packet_outcome_syntax.v)
+compares the specification and implementation on all five exits. Changing
+only the specification's payload limit produces a counterexample.
+
+The [contract proof](../../tools/rocq/packet_contract.v) checks all ten
+guarantees on the steps resolved from the theorem-free file. The
 [auxiliary declarations](../../tools/rocq/packet_auxiliary.v) and
-[theorem witnesses](../../tools/rocq/packet_laws.v) use the same source rows.
-Removing all theorem declarations preserves the computational exports and
-the remaining contract propositions under the
-[module erasure check](../language/first-release.md#qualification-and-receipt-binding).
-The handoff independently reconstructs the erased source from declaration
-intervals and checks the lowered C digest and arithmetic theorem inventory.
-The handoff reconstructs the body and statement spans, bytes, theorem inventories
-and comparison units and checks the recorded replay status. Q25ap records the
-[abstract entry bridge](../../tools/rocq/packet_entry_bridge.v) proof units,
-explicit premises, theorem inventory and replay verdict. Verification matches
-all three proof source digests to the committed closure and reconstructs the
-bridge's coverage without fresh kernel execution. The store-history theorem
-derives metadata initialization and span representation from successful
-little-endian decoding of the last stores to both descriptors. The machine
-interpretation still owes that history and the live capability premises.
-The live entry audit records
-the compiler, Sail simulator and model profile it actually used. Handoff
-creation checks these identities against the selected tools and any attached
-packet receipt. Offline verification checks the identities and execution modes.
-The producer entries identify whether Rocq ran. Whole-frontend correspondence
-through parsing and erasure remains due.
-Q25bb records the committed source and ring-law identities, regenerated
-elaboration and live-ID binding, both theorem inventories and empty assumption
-inventories. Verification reconstructs those subjects and checks their
-recorded replay mode without new kernel execution. The development compiler
-replay checks the same compiler digest before and after its caller and
-footprint compilations. The installed baseline, qualified target envelopes
-and independent admission remain separate requirements.
-Q25ba's live producer entry records its inventory of prerequisites and pending
-claims. The first-slice inventory and the handoff require Q39-ii and Q43-ii
-hosted verdicts, and identify M7.1's installed packet path and admission as
-pending even when local compiler and reuse evidence is available. Attach a
-separate compiler-backed first-slice replay with `--packet-receipt` to bind
-the exact receipt and the CompCert, Sail and profile identities it used. Manifest verification repeats the first-slice binding check
-against the local checkout, retained outputs and tools. Its packet replay
-summary binds the retained source proof audit, including the theorem lists and
-statement digests. When the live Q25at audit is present, handoff creation and
-verification match its source, syntax, Gallina and C digests with the checked
-first-slice lowering provenance, including during portable bundle verification.
-Verification also checks the live Q25ba inventory's missing
-deployed claims and stated carrier-law count against the checkout. For the optional
-protected entry attachment, the binding check reconstructs the entry component
-from the checked packet lowering and requires its SHA-256 to match the report
-and retained C bytes. It checks the ordered preprocessing and assembly
-commands against the selected compiler and their retained process logs.
-The attachment also binds the three retained assembly, ELF
-and trace subjects to the same validator revision and tool identities. FreeHold
-can replay the traces independently using the bound report digest and producer
-revision. The manifest reports the packet's deployed claims as pending.
-[FreeHold pilot replay](../../tools/README.md#freehold-packet-pilot-replay)
+[theorem witnesses](../../tools/rocq/packet_laws.v) use the same parsed
+declarations. The [handoff verifier](../../tools/toolchain/freehold_handoff.py#_check_packet_proof_subjects)
+checks the SHA-256 digests of the [committed proof units](../../tools/toolchain/packet_source_core.py#PACKET_PROOF_UNITS),
+generated prelude, original and erased modules, erasure proof and
+reconstructed binding. It matches the validator to the package elaboration
+and checks the [erasure controls](../language/first-release.md#qualification-and-receipt-binding)
+and lowered C digest. This proof covers the particular validator.
+[General frontend correspondence](verification-strategy.md#mechanically-produced-evidence)
+requires additional evidence.
 
-The protected-entry development report lists the ELF digest, linked entry and
-return path, and observed outcome for each bounded case. It states the machine,
-fixture caller, and development-linkage premises. Handoff verification
-reconstructs the case assembly, reassembles each exact ELF, checks the guard
-encodings and recovers the observations from the retained Sail transcripts.
-Exact-image admission still requires the deployed-claim proofs and checks
-above.
+The [caller law](../../tools/rocq/packet_caller.v) maps each in-bounds
+payload byte to a core slot. Even an empty view holds a loan. Closing a
+loan invalidates reads through that view immediately, even if a different
+reader remains. The owner regains write access on failure or after the
+last reader closes on success.
 
-For each deployed claim, reconstruct its expected theorem from the reviewed
-contract, binding the exact image, entry, inputs, outputs and premises.
-Keep that statement independent of the proof producer. Check the theorem
-at that type and audit its dependencies. A missing theorem, a weaker claim
-under the same name or a valid proof for another image must fail. The
-[protected packet histories](../../tools/README.md#protected-packet-histories)
-exercise this check on symbolic inputs and individual development traces.
-Their [instruction evaluator](../../tools/README.md#linked-packet-execution)
-derives the effects of the executed words and checks the returned memory
-on the nine entered cases. Its separate consumer uses retained argument
-capabilities. Its [owner proof](../../tools/rocq/packet_owner.v#release)
-checks the protected write path, including the live-loan refusal and
-restoration after register cleanup. The
-[shared-reader dispatcher](../../tools/rocq/packet_dispatch.v#refinement)
-checks loan commands and isolated steps over a bounded table. A
-[caller](../../tools/rocq/packet_session.v#all_retired) that retains
-the counter across returns excludes every retired invocation, including
-when a later call assigns the same local key.
+The [arena proof](../../tools/rocq/packet_resources.v) assumes represented,
+initialized spans, stable write access and the store laws for reads at the
+written address and elsewhere. An overlap refusal leaves the arena
+untouched. A later owner write can change an aliased packet byte. After
+successful framing, destination writes cannot affect packet bytes. The
+[store history](../../tools/rocq/packet_guarded_resources.v#guarded_execution)
+derives initialized metadata and represented spans from the last writes
+to both descriptors. The installed caller must supply that history and
+the live capabilities.
+
+#### Compiler receipt and protected entry
+
+Attach a compiler-backed replay with `--packet-receipt`. Verification checks
+the receipt, retained outputs, CompCert, Sail and model profile against
+the selected inputs. It checks the source proof audit, including theorem
+names and statement digests. When the live frontend audit is present, the
+source, syntax, Gallina and C digests must match the receipt's lowering
+provenance, including in portable bundles.
+
+The optional protected-entry attachment uses the default **three-case**
+report. Verification reconstructs the entry component from the checked
+lowering and compares its digest with the report and retained C. It checks
+preprocessing and assembly commands against the compiler and process logs,
+reassembles each ELF, checks the guard encodings and recovers observations
+from the retained Sail records. All three cases must use the same validator
+revision and tools. FreeHold can replay them independently using the report
+digest and producer revision.
+
+#### Execution of the development images
+
+The separate [ten-case report](../../tools/README.md#protected-packet-histories)
+checks independently specified theorems for symbolic inputs and individual
+traces. Its [instruction evaluator](../../tools/README.md#linked-packet-execution)
+reconstructs the effects of each executed word. Nine calls reach the
+validator. The tenth stops at the guard.
+
+The [reader dispatcher](../../tools/rocq/packet_dispatch.v#refinement)
+checks loan commands and isolated steps over a bounded table. The
+[owner proof](../../tools/rocq/packet_owner.v#release) covers both the
+refusal of writes during a live loan and restoration after register cleanup.
+A [caller](../../tools/rocq/packet_session.v#all_retired) that retains the
+invocation counter across calls rejects stale handles even when it reuses
+a local key.
 
 The [interrupted return proof](../../tools/rocq/packet_handoff.v#through_close)
 uses the argument capabilities present at the first validator instruction
@@ -263,6 +237,8 @@ The [path analysis](../../tools/README.md#linked-packet-control-flow)
 also covers untaken successors for stack safety. Both rely on the stated
 instruction projections. The deployed proof must relate those projections
 to the admitted machine and bind the actual view consumer and caller.
+
+#### Interleaving calls and callbacks
 
 The [publication proof](../../tools/rocq/packet_publication.v#isolation)
 allows other code to read and write memory between any two validator byte
@@ -342,39 +318,26 @@ Device traffic, code authority, trap entry and return, transfer selection, timin
 progress under repeated interruption and observable stack traffic need
 their own arguments.
 
-For the packet, trace results, view authority and pre-metadata descriptor checks to proofs. Include foreign adapters in the evidence and cost ledger.
-Substituting host execution must reveal missing target evidence.
-
-Bind the packet entry proof to the [four argument objects and span representation](../language/first-release.md#foreign-entry).
-Identify the calling mechanism that establishes those premises before the
-first validator metadata read. For a protected entry, prove that all admitted
-links and callers establish the premises and that an untrusted caller cannot
-bypass the mechanism and reach the raw entry. For an entry adapter, prove its
-own descriptor-reading steps safe, then show it establishes the premises
-before handing control to the validator. Bind the adapter and its refusal or
-isolation behavior and costs to the same admitted image.
-
-For an adapter, exercise a capability whose bounds exclude a required
-descriptor field and require the specified refusal or isolation before the
-validator reads metadata. For a protected entry, use that invalid input to
-check the applicable linkage or caller refusal. Keep a valid short packet and
-valid descriptors describing overlapping extents as controls that enter the
-validator and return `FramingShort`. The deployed result and returned-view
-claims each need checked evidence under the established entry premises.
-[Contextual preservation](../../PLAN.md#q25ap) ·
-[Exact-artifact admission](../../PLAN.md#q25aq)
-
-For the library, trace one proof or ownership erasure through inlining to admitted bytes. Compare surviving checks, copies, allocations, refcounts and
-indirect calls to the [handwritten baseline](workflow-contract.md#cost-of-the-verified-abstraction) using measured or proved bounds and units. Use
-`n/a` where inapplicable. Each image has its own evidence, assumptions and costs.
-
 ## Route boundaries and closed emission family
 
-**Clight arm.** Prove common-graph-to-imperative transport and CHERI-C/Clight representation bridge (plus C printing if used), keep CHERI-CompCert pass proofs, and complete final Sail validation/admission (simulations may retain invariants; annotation erasure preserves semantics).
+Both routes must meet the [same artifact requirements](#equivalent-artifact-endpoint).
 
-**Direct arm.** Prove transport to explicit-memory capability IR at the same boundary, compose bounded emission rules, and verify/validate optimization/allocation before the same Sail/admission endpoint. Explicit blocks are default; SSA requires proved conversion, phi/parallel moves, and capability-preserving allocation (charged here; no general frontend, LLVM path, or optimization framework is commissioned).
+- **Clight.** Prove that translation from the common graph to imperative
+  code, representation in CHERI-C/Clight and any C printing preserve the
+  program's meaning. Retain the CHERI-CompCert pass proofs. Simulations may
+  use invariants, but erasing annotations must preserve behavior.
+- **Direct.** Prove the translation to capability IR with explicit memory,
+  compose the bounded emission rules and verify or validate optimization
+  and allocation. Use explicit blocks by default. Static single assignment
+  requires proofs for conversion, phi nodes, parallel moves and allocation
+  that preserves capabilities. Charge that work here. The comparison
+  excludes a general frontend, LLVM backend or optimization framework.
 
-The closed producer grammar binds encodings/primitives solely via the selected [profile](https://github.com/symbiogenesis/FreeHold/blob/main/docs/hardware/isa-profile.md) and R-05-023b Sail clauses: input constructor, emitted term, entry/exit representations, consumed/restored frame, word-arithmetic premises, effects/observations, termination/cost duties, and Sail-simulation Rocq constant (missing constants block the rule).
+Use only encodings and primitives from the [selected profile](https://github.com/symbiogenesis/FreeHold/blob/main/docs/hardware/isa-profile.md)
+and R-05-023b Sail clauses. Record each input constructor, emitted term,
+entry and exit representation, consumed and restored frame, arithmetic
+premises, effects, observations, termination and cost requirements.
+A rule without a Rocq proof of its Sail simulation cannot be used.
 
 | Rule family | Permitted form | Required proof obligations and refusing neighbor |
 | --- | --- | --- |
@@ -388,19 +351,38 @@ The closed producer grammar binds encodings/primitives solely via the selected [
 | `frame` | Static entry/exit and declared spill slots under composed plan | Fresh init live ranges, tag-preserving spills, stack bounds, callee-saved regs, exact return authority; zero runtime alloc/GC/dynamic frame |
 | `call` | Statically linked helper or contracted sentry/primitive call with matching return form | ABI/authority, effects, observations, relocations, termination, Sail-bound primitives; unchecked external/callback/suspension/reentrancy excluded |
 
-The trial uses clients' scalar ops, specializing the repeatable zero-byte callback to a proved loop body or contracted static helper (preserving invocation, capture, effect, and restoration duties; unchecked dynamic callbacks excluded). Success qualifies only this family/clients, leaving R-18-014 vector/scalar-FP/production completeness intact (M1.3/M1.3a keep outlining/tail-merging without a second budget).
+Use the clients' scalar operations. Specialize the repeatable zero-byte
+callback to a proved loop body or a static helper with a contract. Preserve
+its invocation, capture, effect and restoration rules. The trial excludes
+unchecked dynamic callbacks. Passing qualifies only these clients and
+rule families. R-18-014 still requires vector, scalar floating-point and
+production coverage. M1.3 and M1.3a keep the existing budget for outlining
+and tail merging.
 
-Closure order (rules and proof constants frozen pre-lowering):
+Freeze the rules and proof constants before lowering.
 
-1. Build constructor census from initial graph and post-erasure/lowering/opt/alloc/link intermediates; every reachable construct, helper, and linker stub resolves to one rule/checked contract (unknowns fail with site ID).
-2. Prove generic composition theorem across all admitted family programs (loops, branches, failures), compose with source interpretation and Sail connection, and audit assumptions (example enumeration fails).
-3. Lower reserved staging client with unchanged grammar, definitions, and proof constants (new client instances/invariants allowed and counted; new semantic constructors, representation exceptions, special rules, or stronger caller assumptions fail—report the gap instead of widening tests).
-4. Decode final image and verify total site coverage, primitive meanings, typed linkage, relaxation preconditions, and artifact identity (ignoring linker stubs fails).
-5. Run intended-layer mutations on exact artifacts, separating compile-failing stillborns from semantic/admission kills (any survivor is an unresolved finding).
+1. List every constructor in the initial graph and after erasure,
+   lowering, optimization, allocation and linking. Map each reachable
+   construct, helper and linker stub to one rule or checked contract.
+   Report unknowns by site ID.
+2. Prove composition for every program the rules admit, including loops,
+   branches and failures. Connect the theorem to source interpretation and
+   Sail, then audit its assumptions.
+3. Lower the held-out client with the frozen rules, definitions and proof
+   constants. Count new instances and invariants. Record a gap if it needs
+   a new constructor, representation exception, special rule or stronger
+   caller assumption.
+4. Decode the final image. Verify every site and stub, primitive meaning,
+   typed link, relaxation precondition and artifact identity.
+5. Mutate the exact artifacts. Record compilation failures separately
+   from changes rejected by the intended semantic or admission check.
+   Investigate every mutation that survives.
 
 ## Reproduction and measurement protocol
 
-Freeze a reviewed pre-entry manifest (missing fields make the package incomplete; `n/a` cannot replace required proofs/targets/comparators; record real artifacts only):
+Freeze a reviewed manifest before the trial. Record actual artifacts only.
+Missing fields make the submission incomplete. Required proofs, targets
+and comparators cannot be marked `n/a`.
 
 ```text
 contract_revision; route; client; baseline_kind;
@@ -415,9 +397,17 @@ input_generator_and_seed; mutation_identity; host_machine_and_worker_limit;
 attended_work_log; wall_and_CPU_time; peak_RSS; result_and_missing_premises
 ```
 
-Freeze [comparator identities](#baseline-identity-and-evidence) and revisions pre-measurement (post-result baseline/threshold changes require a revised run, rationale, and retained prior output); track licences across compiler binary, runtime/primitives, and copied preambles.
+Record [baseline identities](#baseline-identity-and-evidence) before measuring.
+If a baseline or threshold changes after results are available, explain
+the change, retain the original output and repeat the run. Track licenses
+for the compiler, runtime, primitives and copied preambles.
 
-Apply the [target protocol](workflow-contract.md#target-and-production-artifact-protocol) identically across manual, generated unoptimized, and generated optimized runs (secondary unoptimized isolates construction overhead without performance credit) using declaration-generated initial, empty, 1-element, boundary, full, malformed-discriminant, truncated-field, overflow, and failure inputs.
+Apply the [target protocol](workflow-contract.md#target-and-production-artifact-protocol)
+to the manual, generated unoptimized and generated optimized runs. Use the
+unoptimized run to isolate construction overhead. Only the optimized run
+earns performance credit. Generate initial, empty, single-element, boundary,
+full, malformed-discriminant, truncated-field, overflow and failure cases
+from the declarations.
 
 Corpus traces record retired instructions and capability memory effects.
 Cycle counts require timing annotations and a core class under R-18-024 and
@@ -435,7 +425,12 @@ time as build or proof cost and instruction counts as trace size.
 | Reproduction and stability | Clean independent lane reproduces final images/evidence; deterministic runs repeat cleanly; record cold + complete warm runs (never cherry-pick fastest or drop contention) |
 | Adoption and maintenance | Apply [accounting thresholds](workflow-contract.md#accounting-and-decision-thresholds) across full endpoint incl. establishment/repair (source savings cannot offset unmeasured machine work) |
 
-Attribute capability costs by site (narrowing/derivation, redundant auth ops, tag-preserving spills/reloads, peak live capabilities, ABI/slot padding, representability refusals, alloc/promotion tags; merged scalar ops get no capability-saving credit); separate qualified reuse from new proofs in CSE/coalescing/allocation using profile-defined widths/registers.
+Measure capability costs at each site. Record derivations and narrowing,
+redundant authority operations, tag-preserving spills and reloads, peak live
+capabilities, ABI and slot padding, representability failures and allocation
+or promotion tags. Merging scalar operations earns no capability savings.
+For common subexpression elimination, coalescing and allocation, use the
+profile's widths and registers and distinguish reused proofs from new ones.
 
 ## Negative and disagreement cases
 

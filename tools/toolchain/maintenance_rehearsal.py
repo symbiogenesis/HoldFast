@@ -1,11 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Rehearse one HoldFast supported-release maintenance cycle (Q25bd).
-
-Contract owners:
-- [Public API evolution](../../docs/language/first-release.md#public-api-evolution)
-- [Reviewing a public contract change](../../docs/assurance/workflow-contract.md#reviewing-a-public-contract-change)
-- [Pricing and entry conditions](../../docs/assurance/compiler-route-contract.md#pricing-and-entry-conditions)
-- [Q25bd](../../PLAN.md#q25bd)
+"""Rehearse a [public API change](../../docs/language/first-release.md#public-api-evolution)
+and measure its [effect on callers](../../docs/assurance/workflow-contract.md#reviewing-a-public-contract-change).
 """
 
 from __future__ import annotations
@@ -579,7 +574,7 @@ public bool Validate(u32 x)
 
 
 def rehearse_maintenance_cycle(root: Path, *, replay_rocq: bool = True) -> JsonObject:
-    """Run one complete self-contained Q25bd maintenance cycle rehearsal in temp directories."""
+    """Rehearse one maintenance cycle in temporary directories."""
     resolved_root = root.resolve(strict=True)
     started = time.monotonic()
 

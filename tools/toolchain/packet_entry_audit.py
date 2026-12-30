@@ -1,10 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Protected foreign-entry audit: sealed-sentry exclusion, 10-case guard matrix, and scalar profile.
-
-Contract owners:
-- [Foreign entry](../../docs/language/first-release.md#foreign-entry)
-- [Q25ap](../../PLAN.md#q25ap)
-- [Q25aq](../../PLAN.md#q25aq)
+"""Audit [protected entry](../../docs/language/first-release.md#foreign-entry)
+for the packet validator, including guard failures and raw entry exclusion.
 """
 
 from __future__ import annotations

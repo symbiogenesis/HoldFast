@@ -1,12 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Q25at checked synchronous frontend correspondence, guard binding, and contextual equivalence.
-
-Contract owners:
-- [Compiler route comparison](../../docs/assurance/compiler-route-contract.md#evidence-for-each-deployed-claim)
-- [Contextual inference](../../docs/language/first-release.md#contextual-inference)
-- [Primitive semantics](../../docs/language/first-release.md#primitive-semantics)
-- [Source package](../../docs/assurance/verification-strategy.md#mechanically-produced-evidence)
-- [Q25at](../../PLAN.md#q25at)
+"""Check [inferred terms](../../docs/language/first-release.md#contextual-inference)
+and guards against the [frontend model](../rocq/frontend_correspondence.v).
 """
 
 from __future__ import annotations
@@ -952,7 +946,7 @@ def qualify_frontend_correspondence(
     replay_rocq: bool = True,
     ccomp_path: Path | None = None,
 ) -> JsonObject:
-    """Qualify Q25at checked synchronous frontend correspondence across Rocq, modules, and C11."""
+    """Compare the synchronous frontend's results across modules, Rocq and C11."""
     resolved_ccomp = env.resolve_ccomp(ccomp_path)
     axioms: list[str] = []
     rocq_verified = False

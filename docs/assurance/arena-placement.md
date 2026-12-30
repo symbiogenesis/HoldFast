@@ -1,10 +1,10 @@
 # Check a placement and consume it on a device
 
-The [HoldFast checker](../../examples/arena_placement.hf) checks a proposed
-layout independently of the solver. The [command](../../tools/toolchain/arena_placement.py)
-accepts a bounded [ArenaPlan instance](https://github.com/symbiogenesis/ArenaPlan/blob/main/docs/planning.md#input-format)
-and a placement array. It can also generate a freestanding C11 header.
-The device needs neither Python nor a solver.
+Give the [placement command](../../tools/toolchain/arena_placement.py)
+an [ArenaPlan instance](https://github.com/symbiogenesis/ArenaPlan/blob/main/docs/planning.md#input-format)
+and an array of proposed offsets and pools. The [HoldFast checker](../../examples/arena_placement.hf)
+validates the layout independently of the solver. You can then use the
+generated C11 header on a device without Python or a solver.
 
 ## Try the example
 
@@ -19,8 +19,8 @@ python3 tools/run.py arena-placement out/arena/instance.json examples/arena_plac
 
 The [lifetime exporter](arena-lifetimes.md) produces the input. In the
 [example placement](../../examples/arena_placement.json), `b0` and `b2`
-both use the first four bytes. Their lifetimes meet at tick 5. Moving
-the start of `b2` to tick 4 causes rejection.
+both use the first four bytes. Buffer `b0` holds them through tick 4. Buffer `b2` can
+start at tick 5. Starting it one tick earlier would cause an overlap.
 
 Success prints a JSON report with the input digests, caller assumptions,
 slot names in **instance order**, checker and proof digests and, when

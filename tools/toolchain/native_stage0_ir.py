@@ -1,9 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Q25dd Stage-0 explicit-memory capability IR lowering, closed census, and Rocq qualification.
+"""Lower the [Stage 0 clients](../README.md#stage-0-client-exports) to capability IR.
 
-Contract owners:
-- [Route boundaries and closed emission family](../../docs/assurance/compiler-route-contract.md#route-boundaries-and-closed-emission-family)
-- [Native verified compiler and self-hosting](../../docs/extensions/unified-source-contract.md#native-verified-compiler-and-self-hosting)
+Check the emitted rule families against the [Rocq model](../rocq/native_stage0_ir.v).
 """
 
 from __future__ import annotations

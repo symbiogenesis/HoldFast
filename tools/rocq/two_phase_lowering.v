@@ -3,21 +3,14 @@
 From Stdlib Require Import Arith.PeanoNat Bool.Bool Lists.List NArith.NArith Lia.
 Import ListNotations.
 
-(* Two-phase receiver reservation, left-to-right argument evaluation,
-   early `?` cancellation, compound-field framing, and C11 lowering
-   correspondence for Q25cd.
-
-   Contract owners:
-   - [Two-phase receiver borrows](../../docs/language/core-design.md#two-phase-receiver-borrows)
-   - [Receiver qualification](../../docs/language/loan-analysis.md#two-phase-receiver-trial)
-   - [Q25cd](../../PLAN.md#q25cd) *)
+(* A [two-phase receiver loan](../../docs/language/core-design.md#two-phase-receiver-borrows)
+   starts as a reservation. If an argument returns early through `?`,
+   cancel the reservation without acquiring exclusive access. *)
 Module TwoPhaseLowering.
 
 Open Scope N_scope.
 
-(* ================================================================= *)
-(* Part 1: Machine Bytes, Places, and Two-Phase Loan State           *)
-(* ================================================================= *)
+(* Bytes, places and loan state *)
 
 Definition wrap8 (x : N) : N := N.modulo x 256.
 
@@ -109,9 +102,7 @@ Proof.
   unfold remove_loan; simpl. rewrite Hid, Nat.eqb_refl. reflexivity.
 Qed.
 
-(* ================================================================= *)
-(* Part 2: Store, Trace Events, and Source / C-Step Operational Model*)
-(* ================================================================= *)
+(* Source and C step models *)
 
 Inductive TraceEvent : Type :=
 | EvRecvEval (loc : Loc)
@@ -328,9 +319,7 @@ Definition c_step_two_phase
       (ROk res, st3)
   end.
 
-(* ================================================================= *)
-(* Part 3: The Eight Q25cd Two-Phase Lowering Theorems               *)
-(* ================================================================= *)
+(* Receiver lowering proofs *)
 
 (* 1. Reservation preserves shared reads of the receiver during arg eval. *)
 Theorem reserve_allows_shared_arg_read : forall rid p q,

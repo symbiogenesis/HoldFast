@@ -3,8 +3,8 @@
 From Stdlib Require Import Lists.List Arith.PeanoNat Bool.Bool Lia.
 Import ListNotations.
 
-(* Constant-time authentication-tag comparison and secret buffer zeroization. *)
-(* Contract owners: [Secret-processing client](../../docs/language/systems-profile.md#secret-processing-client) *)
+(* [Tag verification](../../docs/language/systems-profile.md#secret-processing-client)
+   compares execution traces and checks that secret buffers are cleared. *)
 Module SecretTagVerify.
 
 Definition ByteVal := nat.

@@ -4,30 +4,14 @@ From Stdlib Require Import Arith.PeanoNat Bool.Bool Lists.List NArith.NArith Lia
 Require Import native_stage0_ir.
 Import NativeStage0IR.
 
-(* Verified optimizing passes for HoldFast's Stage-0 explicit-memory capability IR.
-
-   Formalizes:
-   - Definedness-preserving constant folding and algebraic identities (opt_expr)
-   - Capability no-op attenuation folding (opt_cap_op)
-   - Ghost erasure, dead-branch, nop-sequence, zero-loop, and post-fail-exit
-     dead-code elimination (opt_stmt)
-   - Interprocedural environment lifting (opt_env)
-   - Translation validation of independently projected statements and callees
-   - Zero-axiom metatheory theorems (NATIVE_STAGE0_OPT_THEOREMS), including
-     full forward & backward interprocedural simulation, loan preservation, and
-     a counterexample proving why naive (x * 0 -> 0) is unsound on capabilities.
-
-   Contract owners:
-   - [Route boundaries and closed emission family](../../docs/assurance/compiler-route-contract.md#route-boundaries-and-closed-emission-family)
-   - [Native verified compiler and self-hosting](../../docs/extensions/unified-source-contract.md#native-verified-compiler-and-self-hosting)
-*)
+(* [Stage 0 optimization](../../docs/extensions/unified-source-contract.md#stage-0-optimizer-replay)
+   must preserve undefined operations too. For example, replacing x * 0 with
+   zero would hide an invalid multiplication when x holds a capability. *)
 Module NativeStage0Opt.
 
 Open Scope N_scope.
 
-(* ================================================================= *)
-(* Part 1: Fuel Monotonicity for eval_stage0                         *)
-(* ================================================================= *)
+(* Evaluation with more fuel *)
 
 Lemma eval_stage0_fuel_mono : forall fuel1 fuel2 env s st r,
   (fuel1 <= fuel2)%nat ->
@@ -70,9 +54,7 @@ Proof.
       exact Hev.
 Qed.
 
-(* ================================================================= *)
-(* Part 2: Definedness-Preserving Expression & Capability Passes     *)
-(* ================================================================= *)
+(* Expression and capability rewrites *)
 
 Definition opt_unop_node (op : UnOp) (e : IRExpr) : IRExpr :=
   match e with
@@ -188,7 +170,6 @@ Fixpoint opt_expr (e : IRExpr) : IRExpr :=
   | _ => e
   end.
 
-(* Theorem 1: opt_expr preserves exact evaluation including None on capabilities. *)
 Theorem opt_expr_preserves_eval : forall regs e,
   eval_expr regs (opt_expr e) = eval_expr regs e.
 Proof.
@@ -204,7 +185,6 @@ Definition opt_cap_op (op : CapOp) : CapOp :=
   | _ => op
   end.
 
-(* Theorem 2: opt_cap_op preserves exact capability-operation semantics. *)
 Theorem opt_cap_op_preserves_eval : forall op c,
   eval_cap_op (opt_cap_op op) c = eval_cap_op op c.
 Proof.
@@ -215,9 +195,7 @@ Proof.
   destruct c; reflexivity.
 Qed.
 
-(* ================================================================= *)
-(* Part 3: Statement Optimization Passes & Environment Lifting       *)
-(* ================================================================= *)
+(* Optimizing statements and callees *)
 
 Definition opt_seq_node (s1 s2 : IRStmt) : IRStmt :=
   match s1 with
@@ -265,9 +243,7 @@ Definition opt_env (env : FuncEnv) : FuncEnv :=
     let '(sks, body, ret_reg) := env callee in
     (sks, opt_stmt body, ret_reg).
 
-(* ================================================================= *)
-(* Part 4: Structural Preservation Theorems (Ghosts, Census, Frame)  *)
-(* ================================================================= *)
+(* Preservation of erasure, coverage and frame checks *)
 
 Lemma opt_seq_node_no_ghosts : forall s1 s2,
   no_proof_ghosts s1 = true ->
@@ -281,7 +257,6 @@ Proof.
     apply andb_true_intro; split; assumption.
 Qed.
 
-(* Theorem 3: opt_stmt eliminates every proof-ghost statement. *)
 Theorem opt_stmt_removes_ghosts : forall s,
   no_proof_ghosts (opt_stmt s) = true.
 Proof.
@@ -310,7 +285,6 @@ Proof.
     apply andb_true_intro; split; assumption.
 Qed.
 
-(* Theorem 4: opt_stmt preserves closed 9-family census acceptance. *)
 Theorem opt_stmt_preserves_closed_census : forall s,
   census_closed s = true ->
   census_closed (opt_stmt s) = true.
@@ -344,7 +318,6 @@ Proof.
     apply andb_true_intro; split; assumption.
 Qed.
 
-(* Theorem 5: opt_stmt preserves static purecap frame/spill well-formedness. *)
 Theorem opt_stmt_preserves_purecap_frame : forall sks s,
   wf_purecap_frame sks s = true ->
   wf_purecap_frame sks (opt_stmt s) = true.
@@ -367,9 +340,7 @@ Proof.
   - exact (IHs slot_kinds Hwf).
 Qed.
 
-(* ================================================================= *)
-(* Part 5: Interprocedural Forward & Backward Semantics Preservation *)
-(* ================================================================= *)
+(* Forward and backward simulation across calls *)
 
 Lemma opt_seq_node_cases : forall s1 s2,
   (s1 = IRNop /\ opt_seq_node s1 s2 = s2) \/
@@ -492,7 +463,6 @@ Proof.
     inversion Hfail; inversion Hev; subst; reflexivity.
 Qed.
 
-(* Theorem 6: Interprocedural forward simulation. *)
 Theorem opt_stmt_preserves_semantics_forward : forall fuel env s st r,
   eval_stage0 fuel env s st = Some r ->
   eval_stage0 fuel (opt_env env) (opt_stmt s) st = Some r.
@@ -649,7 +619,6 @@ Proof.
     exists 1%nat; reflexivity.
 Qed.
 
-(* Theorem 7: Interprocedural backward simulation. *)
 Theorem opt_stmt_preserves_semantics_backward : forall fuel env s st r,
   eval_stage0 fuel (opt_env env) (opt_stmt s) st = Some r ->
   exists fuel', eval_stage0 fuel' env s st = Some r.
@@ -771,12 +740,10 @@ Proof.
     exists (S f1); simpl; rewrite Hcal, Hf1; exact Hev.
 Qed.
 
-(* ================================================================= *)
-(* Part 6: Loan Preservation & Capability-Fold Refusal Witness       *)
-(* ================================================================= *)
+(* Loan preservation and a counterexample to folding multiplication by zero *)
 
-(* Theorem 8: Optimized statements preserve loan invariants across every exit,
-   and folding (x * 0 -> 0) is strictly unsound when x holds a capability. *)
+(* Successful and error exits preserve the required loans. The loan
+   check makes no claim about traps. *)
 Theorem opt_stmt_preserves_loans_and_refuses_cap_fold :
   (forall fuel env s target active norm st res,
     loans_match active (st_loans st) ->

@@ -1,9 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Bounded lowering inspection snapshots and offline query verification.
-
-Contract owners:
-- [Compiler inspection API](../../docs/tooling/tooling-protocols.md#compiler-inspection-api)
-- [Q25az](../../PLAN.md#q25az)
+"""Record and verify [lowering snapshots](../../docs/tooling/tooling-protocols.md#retained-lowering-snapshots)
+for offline queries.
 """
 
 from __future__ import annotations

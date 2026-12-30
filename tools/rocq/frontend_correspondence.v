@@ -3,24 +3,12 @@
 From Stdlib Require Import Arith.PeanoNat Bool.Bool Lists.List NArith.NArith ZArith.ZArith Lia.
 Import ListNotations.
 
-(* Checked synchronous frontend correspondence for Q25at:
-   - SourcePackage digest binding and stale-source refusal;
-   - Explicit-vs-inferred term equivalence preserving interpretation and erased projection;
-   - Proof and assertion erasure commuting with scalar/record runtime execution;
-   - Partial word-operation guard binding and unguarded-site refusal;
-   - Exhausted analysis budget leaving an explicit unresolved obligation.
-
-   Contract owners:
-   - [Compiler route comparison](../../docs/assurance/compiler-route-contract.md#evidence-for-each-deployed-claim)
-   - [Contextual inference](../../docs/language/first-release.md#contextual-inference)
-   - [Primitive semantics](../../docs/language/first-release.md#primitive-semantics)
-   - [Source package](../../docs/assurance/verification-strategy.md#mechanically-produced-evidence)
-   - [Q25at](../../PLAN.md#q25at) *)
+(* The [source package](../../docs/assurance/verification-strategy.md#mechanically-produced-evidence)
+   ties inferred terms and operation guards to exact source bytes.
+   Running out of analysis steps leaves a proof obligation open. *)
 Module FrontendCorrespondence.
 
-(* ================================================================= *)
-(* Part 1: SourcePackage Digest Binding and Stale-Source Refusal     *)
-(* ================================================================= *)
+(* Source identity *)
 
 Open Scope N_scope.
 
@@ -73,9 +61,7 @@ Proof.
     + rewrite andb_false_r. reflexivity.
 Qed.
 
-(* ================================================================= *)
-(* Part 2: Fixed-Width Representations and Partial Word Guards       *)
-(* ================================================================= *)
+(* Fixed-width values and guards on partial operations *)
 
 Close Scope N_scope.
 Open Scope Z_scope.
@@ -320,9 +306,7 @@ Proof.
   unfold lower_partial_site. rewrite Hfalse. reflexivity.
 Qed.
 
-(* ================================================================= *)
-(* Part 3: Contextual Inference Equivalence and Erasure              *)
-(* ================================================================= *)
+(* Equivalence of inferred and explicit terms *)
 
 Inductive Val : Type :=
 | VInt (w : IntWidth) (v : Z)
@@ -509,9 +493,7 @@ Proof.
   - simpl. rewrite Hoob. reflexivity.
 Qed.
 
-(* ================================================================= *)
-(* Part 4: Proof Erasure Commutes with Scalar and Record Execution   *)
-(* ================================================================= *)
+(* Erasure during scalar and record execution *)
 
 Definition env_extend (env : nat -> option Val) (x : nat) (v : Val) : nat -> option Val :=
   fun y => if Nat.eqb y x then Some v else env y.
@@ -687,9 +669,7 @@ Proof.
   - apply proof_erasure_commutes_with_eval. simpl. exact Hvalid.
 Qed.
 
-(* ================================================================= *)
-(* Part 5: Exhausted Analysis Budget Leaves Unresolved Obligation    *)
-(* ================================================================= *)
+(* Exhausted analysis budgets *)
 
 Close Scope Z_scope.
 

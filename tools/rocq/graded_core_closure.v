@@ -3,17 +3,10 @@
 From Stdlib Require Import List Arith.PeanoNat Bool.Bool Lia.
 Import ListNotations.
 
-(* Self-contained indexed graded CBV calculus closing Rows 1-3 of
-   [Mechanized core limits](../../docs/extensions/graded-foundation.md#mechanized-core-review).
-
-   Indexed-calculus boundary:
-   Types (TVec elem len) depend only on first-order natural index expressions
-   (IVar | INat | IAdd | IMul) over an explicit index scope ic : nat, rather than
-   arbitrary computational terms. Definitional equality (ty_conv) normalizes and
-   equates index arithmetic decidably via idx_norm / idx_conv, while general
-   term-in-type dependency stays outside this core and routes through kernel
-   replay of elaborated Gallina terms. *)
-
+(* The [indexed core](../../docs/extensions/graded-foundation.md#mechanized-core-review)
+   limits vector lengths to natural variables, literals, sums and products.
+   This lets ty_conv compare normalized indices. More general dependencies
+   require kernel replay of the elaborated Gallina. *)
 Module GradedCoreClosure.
 
 (* 1. Index Expressions, Normalization, and Definitional Conversion *)

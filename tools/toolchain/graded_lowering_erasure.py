@@ -1,10 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Q25be graded lowering and erasure qualification against Rocq and freestanding C11.
-
-Contract owners:
-- [Q25be](../../PLAN.md#q25be)
-- [Dimensions and lawful domains](../../docs/extensions/graded-foundation.md#dimensions-and-lawful-domains)
-- [Evidence for each deployed claim](../../docs/assurance/compiler-route-contract.md#evidence-for-each-deployed-claim)
+"""Compare [graded calls](../../docs/extensions/graded-foundation.md#graded-calls-on-represented-bytes)
+before and after erasure in Rocq and freestanding C11.
 """
 
 from __future__ import annotations
@@ -464,9 +460,8 @@ def _run_negative_controls(
         else:
             raise AssertionError(f"negative control '{name}' unexpectedly passed elaboration")
 
-    # Fault-injected C control:
-    # (1) inject an un-erased witness byte into struct holdfast_ScopedCell (caught by layout check), and
-    # (2) leak distinct erased witness values into runtime output (caught by observation-agreement check).
+    # A stored witness changes the layout. A witness used only in the return
+    # value escapes the layout check but changes the observed result.
     leaked_c = clean_c_source.replace(
         "struct holdfast_ScopedCell {\n    unsigned char Value;\n};",
         "struct holdfast_ScopedCell {\n    unsigned char Value;\n    unsigned char leaked_witness;\n};",

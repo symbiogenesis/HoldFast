@@ -1,12 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Build, verify, and qualify the deterministic HoldFast release closure (Q25bc).
-
-Contract owners:
-- [First release](../../docs/language/first-release.md#release-boundary)
-- [Packet walkthrough](../../docs/tooling/packet-walkthrough.md)
-- [Compiler route contract](../../docs/assurance/compiler-route-contract.md#evidence-for-each-deployed-claim)
-- [Workflow contract](../../docs/assurance/workflow-contract.md#first-release-qualification-and-adoption)
-- [Q25bc](../../PLAN.md#q25bc)
+"""Build and verify the [offline release](../README.md#offline-release-closure)
+from a fixed set of sources and dependencies.
 """
 
 from __future__ import annotations

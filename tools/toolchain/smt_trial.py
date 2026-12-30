@@ -1,17 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Q25fe clean-room reflective SMT certificate trial and offline replay driver.
+"""Generate certificates for the [SMT trial](../../docs/assurance/workflow-contract.md#smt-solver-trial).
 
-Freezes representative quantifier-free obligations from committed HoldFast
-sources, synthesizes untrusted certificates (Farkas LIA, EUF congruence, and
-LRAT-style RUP clausal refutations), binds each obligation in a schema-1 JSON
-record, and replays all discharged theorems offline with search disabled under
-Rocq (`Print Assumptions` + `rocqchk`).
-
-Contract owners:
-- [Certificate-producing SMT](../../docs/assurance/verification-strategy.md#certificate-producing-smt)
-- [SMT solver trial](../../docs/assurance/workflow-contract.md#smt-solver-trial)
-- [Q25fe](../../docs/assurance/completion-log.md#q25fe-trial-certificate-producing-smt-on-release-obligations)
-- [Reflective checker](../rocq/smt_reflect.v)
+Record each obligation and its proposed certificate together. Offline replay
+disables search and audits the [reflective checker](../rocq/smt_reflect.v)
+with Rocq and `rocqchk`.
 """
 
 from __future__ import annotations
@@ -3002,7 +2994,7 @@ def qualify_smt_trial(
     replay_rocq: bool = True,
     smt_bin_dir: Path | None = None,
 ) -> dict[str, object]:
-    """Run the Q25fe reflective + external SMT trial, negative controls, and Rocq replay."""
+    """Run the internal and external solver trials, negative controls and Rocq replay."""
     records, out_of_fragment, bb_meta = _freeze_obligations(root)
     external_solvers = probe_external_solvers(smt_bin_dir=smt_bin_dir)
 
@@ -3170,7 +3162,7 @@ def qualify_smt_trial(
 
 
 def main(argv: list[str] | None = None) -> int:
-    """CLI entry point for Q25fe reflective SMT trial qualification and bundle replay."""
+    """Run the solver trial or replay a saved bundle."""
     ap = argparse.ArgumentParser(description="Q25fe reflective SMT certificate trial and offline replay")
     ap.add_argument("--no-rocq", dest="replay_rocq", action="store_false", help="Skip live Rocq / rocqchk replay")
     ap.add_argument("--output", type=Path, default=None, help="Write JSON trial report / retained bundle to PATH")

@@ -3,24 +3,14 @@
 From Stdlib Require Import Arith.PeanoNat Bool.Bool Lists.List NArith.NArith Lia.
 Import ListNotations.
 
-(* Loop-carried exclusive nested-field loans, shared input borrows,
-   lending-filtering loops across all four exits (hit, break, exhaustion,
-   empty range), `out`-parameter initialization soundness, conditional
-   `continue` writeback and strict measure progress, refusal of invalid
-   carried-loan transitions, and correspondence to a hand-written model
-   of the lowered C11 operations for Q25fa.
-
-   Contract owners:
-   - [Lending filtering loops](../../docs/language/loan-analysis.md#lending-filtering-loops-with-borrowed-returns)
-   - [Core loan rules](../../docs/language/core-design.md#loans-and-control-flow)
-   - [Q25cf](../../PLAN.md#q25cf) *)
+(* The [lending loop](../../docs/language/loan-analysis.md#lending-filtering-loops-with-borrowed-returns)
+   must account for its loans on a hit, a break, exhaustion or an empty
+   range. Each `continue` must write back changes and decrease the measure. *)
 Module LendingLoopLowering.
 
 Open Scope N_scope.
 
-(* ================================================================= *)
-(* Part 1: Machine Bytes, Nested Records, Spans, and Carried Loans   *)
-(* ================================================================= *)
+(* Bytes, records, spans and loans across iterations *)
 
 Definition wrap8 (x : N) : N := N.modulo x 256.
 
@@ -192,9 +182,7 @@ Definition check_all_exits_out_init
   (on_hit on_break on_exhaust on_empty : bool) : bool :=
   on_hit && on_break && on_exhaust && on_empty.
 
-(* ================================================================= *)
-(* Part 2: Lending-Filtering Range Loop (Source & Lowered C11)       *)
-(* ================================================================= *)
+(* Source and C11 models of the lending loop *)
 
 Inductive FilterOutcome : Type :=
 | FHit (view : SpanState)
@@ -377,9 +365,7 @@ Proof.
       intros j Hj. exfalso. lia.
 Qed.
 
-(* ================================================================= *)
-(* Part 3: Carried Nested-Field While Loop and Shared-View While Loop*)
-(* ================================================================= *)
+(* Loops over nested fields and shared views *)
 
 Fixpoint walk_cursor_steps
   (rem : nat) (stop : bool) (bx : OuterBox) : N * OuterBox * CarriedLoanState :=
@@ -477,9 +463,7 @@ Proof.
         f_equal. lia.
 Qed.
 
-(* ================================================================= *)
-(* Part 4: Thirteen Zero-Axiom Theorems for Q25fa                    *)
-(* ================================================================= *)
+(* Loan, initialization and progress proofs *)
 
 (* 1. Hit exit: early borrowed-view return preserves writeback, frame,
       out initialization, and restores parent descriptor. *)
@@ -728,15 +712,11 @@ Proof.
   intros ow fp. reflexivity.
 Qed.
 
-(* Independent models of the operations emitted for the
-   [lending fixtures](../toolchain/lending_loop_lowering.py). These models
-   project records to their declared bytes in field order. They assume
-   represented bytes, valid spans and permissions, non-overflowing indices
-   and disjoint storage for the backing, owner and outputs. The comparison
-   covers those operations and their observable results. Ghost loan state
-   is checked separately by the source theorems above.
-   The [compiler boundary](../../docs/assurance/compiler-route-contract.md#evidence-for-each-deployed-claim)
-   still requires a link to the compiled functions. *)
+(* The [C11 model](../toolchain/lending_loop_lowering.py) uses field order
+   and assumes represented bytes, valid spans and permissions, indices
+   without overflow and disjoint backing, owner and output storage.
+   The source proofs above track ghost loans. Connecting the model to
+   compiled functions requires [separate evidence](../../docs/assurance/compiler-route-contract.md#evidence-for-each-deployed-claim). *)
 
 Record CSpan := mkCSpan {
   c_cursor : nat;

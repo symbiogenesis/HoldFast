@@ -46,18 +46,19 @@ and licensing evidence they require.
 
 ## Before writing source comments
 
-Link local files, sections and declarations with
-[checked Markdown references](tools/README.md#checked-references-in-source-comments).
-`python tools/run.py check` reports stale references in tracked source.
+Use [Markdown links](tools/README.md#checked-references-in-source-comments)
+for local files, sections and declarations. `python tools/run.py check`
+checks relative paths and Markdown anchors in supported comments.
+Verify declaration names against the source.
 
 <a id="git-workflow-and-worktrees"></a>
 
 ## GitFanout
 
-Follow the [local GitFanout workflow](README.md#gitfanout) for every change,
-even when working alone. Use the checkout itself when developing GitFanout.
-In consumers, use the pinned dependency and never vendor its source. Reserve
-local `main` for integration. Leave pushes and hosted CI to the user.
+Use the [pinned GitFanout dependency](tools/fanout.md#shared-gitfanout-manager)
+for every HoldFast change, even when working alone. Develop GitFanout in
+its own checkout and never vendor its source here.
+Reserve local `main` for integration. Leave pushes and hosted CI to the user.
 
 1. **Isolate.** Run `worktree create` with an explicit base and `--json`.
    Give each writer or builder a separate checkout, its absolute path, base
@@ -84,15 +85,16 @@ Leave repository-wide checks and repairs to integration unless needed to
 diagnose a failure. Keep the checkout still during qualification.
 See [batch options and recovery](tools/fanout.md#fan-out-usage).
 
-Use the exact Python release pinned by `project.requires-python` in [tools/pyproject.toml](tools/pyproject.toml) for bootstrap, Windows, WSL, CI, standalone scripts and developer commands.
-Upgrade all consumers together and keep one version without compatibility paths.
+Use the exact [pinned Python release](tools/pyproject.toml) for bootstrap,
+CI, standalone scripts and developer commands on every platform. Upgrade all
+consumers together. Keep one version without compatibility paths.
 
-Run `python tools/run.py <command>` on Windows, which dispatches guest-only commands to WSL. On Linux and in WSL use `python3 tools/run.py <command>`.
-Use `--help` for commands and options. Read the [tool guide](tools/README.md) before changing Python tools or configuration.
+Run `python tools/run.py <command>` on Windows. The runner dispatches
+guest-only commands to WSL. Use `python3 tools/run.py <command>` on Linux
+and in WSL. Use `--help` for options. Read the [tool guide](tools/README.md)
+before changing Python tools or configuration.
 
-Follow the [Git workflow](#git-workflow-and-worktrees) for provisioning,
-focused checks, integration, candidate validation and retirement. When manual
-promotion is needed, validate the exact commit in a dedicated integration
+For manual promotion, validate the exact commit in a dedicated integration
 worktree, then fast-forward local `main` with `git merge --ff-only <commit>`.
 
 Record the settled local revision, local validation verdicts and any deferred

@@ -1,10 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Emit and verify ELF64 RISC-V DWARF v4 sidecars for general synchronous HoldFast lowering.
-
-Contract owners:
-- [DWARF native debug information](../../docs/tooling/tooling-protocols.md#dwarf-native-debug-information)
-- [Q25cq](../../PLAN.md#q25cq)
-- [Q25az](../../PLAN.md#q25az)
+"""Emit and verify [DWARF v4 sidecars](../../docs/tooling/tooling-protocols.md#dwarf-native-debug-information)
+for synchronous HoldFast programs on ELF64 RISC-V.
 """
 
 from __future__ import annotations

@@ -1,11 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Q25ek secret-processing trial: constant-time tag verification, zeroization, Rocq proofs, and C11/CompCert oracle.
-
-Contract owners:
-- [Secret-processing client](../../docs/language/systems-profile.md#secret-processing-client)
-- [Tag-verify HoldFast module](../../examples/tag_verify.hf)
-- [Rocq constant-time tag laws](../rocq/secret_tag_verify.v)
-- [Relational IFC checker](relational_ifc.py)
+"""Compare [tag verification](../../examples/tag_verify.hf) and buffer clearing
+in the [Rocq model](../rocq/secret_tag_verify.v), C11 and CompCert under the
+[secret-processing contract](../../docs/language/systems-profile.md#secret-processing-client).
 """
 
 from __future__ import annotations
@@ -759,7 +755,7 @@ def qualify_secret_tag(
     ccomp_path: Path | None = None,
     replay_rocq: bool = True,
 ) -> dict[str, object]:
-    """Run the Q25ek constant-time tag verification and zeroization qualification protocol."""
+    """Check constant-time tag comparison and clearing of secret data."""
     root = root.resolve(strict=True)
 
     laws_path = root / SECRET_TAG_VERIFY_V

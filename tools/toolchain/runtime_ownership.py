@@ -1,10 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Represented sequence, Slots<T, capacity>, bounded iteration, and relocation laws (Q25ay).
-
-Contract owners:
-- [Ownership libraries](../../docs/language/first-release.md#ownership-libraries)
-- [Qualification](../../docs/language/first-release.md#qualification)
-- [Q25ay](../../PLAN.md#q25ay)
+"""Check bounded iteration, slot ownership and relocation against the
+[ownership library contracts](../../docs/language/first-release.md#ownership-libraries).
 """
 
 from __future__ import annotations
@@ -279,7 +275,7 @@ def check_capacity_structure(
 
 
 def run_capacity_invariance_gate(root: Path, *, verify_rocq: bool = True) -> dict[str, object]:
-    """Run the Q25ay capacity-invariance gate at 4usize and 1_000_000_000usize."""
+    """Compare proof structure at capacities 4 and one billion."""
     small_src = _capacity_fixture("4usize")
     large_src = _capacity_fixture("1_000_000_000usize")
     with parser.cached_build(root) as compiled:
@@ -357,7 +353,7 @@ def run_capacity_invariance_gate(root: Path, *, verify_rocq: bool = True) -> dic
 
 
 def run_relocation_loan_pair(root: Path) -> dict[str, object]:
-    """Verify the Q25ay element-loan and relocation positive/negative pair."""
+    """Check valid and invalid element loans and relocations."""
     base_decl = b"""module HoldFastRelocationPair;
 public bool Relocate(ref Slots<u32, 4> src, ref Slots<u32, 4> dst)
     requires src.CanWrite && dst.CanRead
@@ -498,7 +494,7 @@ int main(void) {{
 
 
 def qualify_ownership(root: Path, *, verify_rocq: bool = True) -> dict[str, object]:
-    """Qualify Q25ay represented sequence, Slots, bounded iteration, and relocation laws."""
+    """Check sequence and slot laws, bounded iteration and relocation."""
     rocq_text = RUNTIME_OWNERSHIP_V.read_text(encoding="utf-8")
     if ledger := solver_ledger.ledger(rocq_text):
         raise ValueError(f"runtime_ownership.v must declare zero axioms, found {ledger}")

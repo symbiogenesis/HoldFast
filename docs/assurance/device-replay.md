@@ -1,7 +1,8 @@
 # Replaying a device grant beside byte search
 
-On AArch64 Linux, run `python3 tools/run.py holdfast-parser check-find-byte`.
-On Windows with AArch64 WSL, use `python`. The
+Run `python3 tools/run.py holdfast-parser check-find-byte` on AArch64 Linux
+or in AArch64 WSL. From Windows, use `python` to dispatch the same command
+to WSL. The
 [search replay](../language/systems-profile.md#aarch64-search-replay)
 links three [driver routines](../../tools/toolchain/find_byte_mmio.S) into
 the same executable as the search function. The `device` report gives
@@ -20,7 +21,7 @@ queue and serializes access. Offsets are in bytes.
 | --- | ---: | --- |
 | 4, 8, 12, 16, 20 | 4 each | Write allocation ID, grant generation, packet revision, offset and count. |
 | 24 | 8 | Write the translated device address. |
-| 0 | 4 | After `dmb oshst`, write the generation again to submit. |
+| 0 | 4 | After `dmb oshst`, write the generation here to submit the transfer. |
 | 32 | 4 | After `dmb oshst`, write the live generation to request cancellation. |
 | 40 | 4 | Pop the next queued completion and latch its fields. A value of 1 confirms quiescence. A value of 0 consumes an unconfirmed record. |
 | 44, 48, 52, 56, 60 | 4 each | After `dmb oshld`, read the latched ID, generation, revision, offset and count. |
@@ -28,7 +29,7 @@ queue and serializes access. Offsets are in bytes.
 
 The receiver issues `dmb osh` before storing the status and six fields
 into a separate 32-byte caller buffer in `x1`. It reads the status once
-per available record. An empty input queue represents no poll attempt.
+per available record. The model skips polling when the input queue is empty.
 The [trace check](../../tools/rocq/find_byte_mmio.v#latched) recovers the
 record from those stores. It assumes the queue supplies a stable snapshot
 until the next status read and the driver supplies representable values.
