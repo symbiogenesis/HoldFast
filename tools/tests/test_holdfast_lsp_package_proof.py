@@ -70,14 +70,14 @@ def _locked_goals() -> None:
         column = _column(trial.OPEN.splitlines()[5], "?step")
 
         def attempt(number: int, version: int = 2, *, candidate: str | None = None,
-                    offset: int = 0) -> dict[str, object]:
+                    offset: int = 0, **options: object) -> dict[str, object]:
             return _request("holdfast/probeProof", {"textDocument": {"uri": client.as_uri(), "version": version},
-                            "position": {"line": 5, "character": column + offset},
+                            "position": {"line": 5, "character": column + offset}, **options,
                             **({"candidate": candidate} if candidate is not None else {"candidates": trial.CANDIDATES})}, number)
 
         replies = _session(workspace, lock, [
             _open(client, trial.DISK), attempt(2, 1), _change(client, 2, trial.OPEN),
-            attempt(3), attempt(4, 1), attempt(5, offset=1), _at("hover", 6, client, 5, column + 3),
+            attempt(3), attempt(18, premises=[]), attempt(4, 1), attempt(5, offset=1), _at("hover", 6, client, 5, column + 3),
             _open(provider, trial.DIRTY), attempt(7), _at("hover", 8, client, 5, column), _fix(14, client, 5, column),
             _change(provider, 2, trial.PROVIDER), attempt(9, candidate="P.Four(n)"),
             attempt(10, candidate="P.Secret(n)"), _change(client, 3, trial.OPEN + "// extra\n"),
@@ -95,6 +95,15 @@ def _locked_goals() -> None:
                and "branch fact eq_nat(n, 4)" in str(first["context"]), f"wrong package goal: {first}")
         digest = sha256_bytes(raw)
         trial._check_attempt(first, 2, digest)
+        restricted = cast("dict[str, object]", replies[18]["result"])
+        ensure(restricted["lockHash"] == digest and restricted["premiseFilter"] == []
+               and all(not item["fits"] for item in cast("list[dict[str, object]]", restricted["results"])),
+               f"locked proof accepted hidden guard: {restricted}")
+        observation = {k: v for k, v in restricted.items() if k not in {"version", "module", "lockHash"}}
+        arguments = {"source": trial.OPEN, "offset": first["offset"], "premises": [], "candidates": trial.CANDIDATES}
+        proof_probe.validate_probe(observation, arguments, lock_hash=digest)
+        with raises(ValueError):
+            proof_probe.validate_probe(observation, arguments, lock_hash="0" * 64)
         for mutation in ({"module": "Editor.Provider"}, {"lockHash": first["sourceHash"]}, {"version": 3},
                          {"kernelReplayed": True}, {"results": [results[1], results[0], *results[2:]]},
                          {"results": [results[0], {**results[1], "missingPremise": None}, *results[2:]]}):

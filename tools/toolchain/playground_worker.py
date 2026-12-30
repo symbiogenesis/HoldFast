@@ -55,20 +55,13 @@ def handle_compiler_request(request: dict[str, object], *, mathematical_parser: 
     failed_clauses: list[FailedClause] = []
     try:
         if request["action"] == "probe":
-            from toolchain.proof_probe import (
-                capture_goal,
-                checked_candidates,
-                probe,
-                probe_candidates,
-                release_goal,
-            )
+            from toolchain.proof_probe import capture_goal, probe, probe_request, release_goal
 
             offset = cast("int", request["offset"])
-            if "candidates" in request:
-                candidates = checked_candidates(request["candidates"])
+            if "candidates" in request or "premises" in request:
                 snapshot = capture_goal(source, offset, mathematical_parser)
                 try:
-                    return probe_candidates(snapshot, candidates)
+                    return probe_request(snapshot, request)
                 finally:
                     release_goal(snapshot)
             return probe(source, offset, cast("str", request["candidate"]), mathematical_parser)

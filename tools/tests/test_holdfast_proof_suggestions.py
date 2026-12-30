@@ -79,14 +79,22 @@ def _trial() -> None:
         wrong = proposed.replace("offset)", "size)")
         forged = canonical_bytes({**json.loads(reply), "candidate": wrong, "candidateHash": sha256_bytes(wrong.encode())})
         candidates = [proposed, proof_suggestions.candidate(request, forged)]
-        observation = _agent(workspace, lock, client, {"source": opened, "offset": offset, "candidates": candidates})
+        arguments: Record = {"source": opened, "offset": offset, "candidates": candidates}
+        observation = _agent(workspace, lock, client, arguments)
+        restricted = _agent(workspace, lock, client, {**arguments, "premises": []})
         overlay = SourceSnapshot(client.as_uri(), 1, opened, 1)
         replies = _session(workspace, lock, [
             _open(client, opened),
             _request("holdfast/probeProof", {"textDocument": {"uri": overlay.uri, "version": 1},
                      "position": overlay.byte_to_lsp_position(offset), "candidates": candidates}, 2),
+            _request("holdfast/probeProof", {"textDocument": {"uri": overlay.uri, "version": 1},
+                     "position": overlay.byte_to_lsp_position(offset), "candidates": candidates, "premises": []}, 3),
         ])
         ensure(replies[2].get("result") == {**observation, "version": 1}, f"editor and agent disagree: {replies[2]}")
+        ensure(replies[3].get("result") == {**restricted, "version": 1} and restricted["premiseFilter"] == []
+               and all(row["fits"] is False and row["missingPremise"] is not None
+                       for row in cast("list[Record]", restricted["results"])),
+               f"the locked calculation retained hidden premises: {replies[3]}")
         good, bad = cast("list[Record]", observation.pop("results"))
         ensure(observation == payload["probe"] and observation["status"] == "unresolved"
                and observation["kernelReplayed"] is False and good["fits"] is True and bad["fits"] is False

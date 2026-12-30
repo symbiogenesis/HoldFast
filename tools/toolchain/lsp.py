@@ -396,7 +396,7 @@ class Server:
             if workspace_result is not False:
                 result = workspace_result
             elif method == _PROBE and position is not None:
-                from toolchain.proof_probe import checked_candidates
+                from toolchain.proof_probe import checked_candidates, checked_premises
 
                 offset = snapshot.lsp_position_to_byte(*position)
                 if ("candidate" in params) == ("candidates" in params):
@@ -405,6 +405,8 @@ class Server:
                 expressions = checked_candidates(params[key]) if key == "candidates" else _string(params[key])
                 attempt: dict[str, object] = {"action": "probe", "source": snapshot.text,
                                               "offset": offset, key: expressions}
+                if "premises" in params:
+                    attempt["premises"] = checked_premises(params["premises"])
                 if workspace_probe is not None:
                     documents = self.documents.copy()
                     desynchronized = self.desynchronized.copy()
@@ -550,7 +552,7 @@ class Server:
                     from toolchain.proof_probe import MAX_CANDIDATES
 
                     _object(_object(reply.get("result")).get("capabilities"))["experimental"] = {
-                        "probeProof": True, "probeProofMaxCandidates": MAX_CANDIDATES}
+                        "probeProof": True, "probeProofMaxCandidates": MAX_CANDIDATES, "probeProofPremises": True}
                 try:
                     encode_message(reply)
                 except (FrameError, UnicodeError):

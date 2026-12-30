@@ -9,13 +9,21 @@ from typing import Never, cast, override
 
 from toolchain import elaborate, mathematical, parser
 from toolchain.ast import MAX_SOURCE_BYTES, HoldFastError
-from toolchain.elaborate_holes import FailedClause, HoleInspection, clause_observer
+from toolchain.elaborate_holes import (
+    MAX_BRANCH_FACTS,
+    FailedClause,
+    HoleInspection,
+    clause_observer,
+)
 from toolchain.elaborate_types import Node, PackageScope, _Binding, _Term
 from toolchain.hashing import sha256_bytes
+from toolchain.jsonutil import json_digest
 from toolchain.surface_syntax import nodes
 
 MAX_CANDIDATE_BYTES = 4096
 MAX_CANDIDATES = 8
+MAX_PREMISES = MAX_BRANCH_FACTS
+type PremiseFilter = str | list[str]
 _HOLE = re.compile(rb"\?[A-Za-z_][A-Za-z_0-9]*")
 _GOAL_FIELDS = {"ok", "sourceHash", "offset", "hole", "status", "kernelReplayed", "expected", "context"}
 _RESULT_FIELDS = {"candidateHash", "fits", "inferred", "missingPremise", "diagnostic"}
@@ -26,6 +34,46 @@ def checked_candidates(value: object) -> list[str]:
             or not all(isinstance(item, str) for item in value)):
         raise ValueError(f"expected 1 to {MAX_CANDIDATES} proof expressions")
     return cast("list[str]", value)
+
+
+def checked_premises(value: object) -> PremiseFilter:
+    if isinstance(value, str) and value in {"all", "established"}:
+        return value
+    if (not isinstance(value, list) or len(value) > MAX_PREMISES
+            or not all(isinstance(item, str) and re.fullmatch("[0-9a-f]{64}", item) for item in value)
+            or len(value) != len(set(value))):
+        raise ValueError(f"expected 'all', 'established' or up to {MAX_PREMISES} distinct premise IDs")
+    return cast("list[str]", value)
+
+
+def _catalog(identity: Node, lock_hash: str | None, selection: PremiseFilter, rows: list[Node]) -> list[Node]:
+    # Bind every selector to the whole ordered context, including the package lock when present.
+    digest = json_digest([identity["sourceHash"], identity["offset"], lock_hash, rows])
+    result: list[Node] = []
+    for index, row in enumerate(rows):
+        selector = json_digest([digest, index])
+        selected = (selector in selection if isinstance(selection, list)
+                    else selection == "all" or not row["provisional"])
+        result.append({**row, "id": selector, "selected": selected})
+    if isinstance(selection, list) and sum(bool(row["selected"]) for row in result) != len(selection):
+        raise ValueError("unknown or stale premise ID")
+    return result
+
+
+def _validate_premises(response: Node, request: Node, lock_hash: str | None) -> None:
+    selection = checked_premises(request["premises"])
+    catalog = response["premises"]
+    if response["premiseFilter"] != selection or not isinstance(catalog, list) or len(catalog) > MAX_PREMISES:
+        raise ValueError("wrong proof premise selection")
+    rows: list[Node] = []
+    for row in catalog:
+        if (not isinstance(row, dict) or row.get("kind") not in ("branch", "hypothesis")
+                or not isinstance(row.get("proposition"), str) or not row["proposition"]
+                or type(row.get("provisional")) is not bool or type(row.get("selected")) is not bool):
+            raise ValueError("invalid proof premise")
+        rows.append({k: row[k] for k in ("kind", "proposition", "provisional")})
+    if catalog != _catalog(response, lock_hash, selection, rows):
+        raise ValueError("invalid or stale proof premises")
 
 
 def _validate_result(result: Node, candidate: str) -> None:
@@ -39,20 +87,25 @@ def _validate_result(result: Node, candidate: str) -> None:
         raise ValueError("invalid or stale proof observation")
 
 
-def validate_probe(response: Node, request: Node) -> None:
+def validate_probe(response: Node, request: Node, *, lock_hash: str | None = None) -> None:
     """Keep the observation bound to the requested conjecture and open source occurrence."""
     source = cast("str", request["source"]).encode("utf-8")
     offset = cast("int", request["offset"])
     hole = _HOLE.match(source, offset)
     batch = "candidates" in request
+    fields = _GOAL_FIELDS | ({"results"} if batch else _RESULT_FIELDS)
+    if "premises" in request:
+        fields.update(("premiseFilter", "premises"))
     if (batch == ("candidate" in request)
-            or set(response) != _GOAL_FIELDS | ({"results"} if batch else _RESULT_FIELDS)
+            or set(response) != fields
             or response["ok"] is not True or response["sourceHash"] != sha256_bytes(source)
             or type(response["offset"]) is not int or response["offset"] != offset
             or hole is None or response["hole"] != hole[0].decode("ascii")
             or response["status"] != "unresolved" or response["kernelReplayed"] is not False
             or not all(isinstance(response[key], str) and response[key] for key in ("expected", "context"))):
         raise ValueError("invalid or stale proof observation")
+    if "premises" in request:
+        _validate_premises(response, request, lock_hash)
     if not batch:
         _validate_result(response, cast("str", request["candidate"]))
         return
@@ -169,6 +222,58 @@ class _GoalState:
     context: str
 
 
+def _select_premises(state: _GoalState, identity: Node, selection: PremiseFilter,
+                     lock_hash: str | None) -> tuple[_GoalState, list[Node]]:
+    """Remove a hypothesis from the proof engine and its Boolean mirror from contract checking."""
+    # Discovering projections can reduce terms. Leave the captured budgets and caches intact.
+    checker = copy.deepcopy(state.checker)
+    holes = checker.hole_inspection.placeholders if checker.hole_inspection else {}
+    renderer = HoleInspection(checker)
+    indices: dict[tuple[_Term, bool], int] = {}
+    projections: dict[_Term, set[int]] = {}
+    bindings: dict[_Binding, int] = {}
+    rows: list[Node] = []
+    memo: dict[int, tuple[_Term, frozenset[int]]] = {}
+
+    def register(proposition: _Term, proof: _Term | None = None) -> int:
+        terms = (proposition,) if proof is None else (proof, proposition)
+        provisional = bool(holes) and any(not checker.free(term, memo).isdisjoint(holes) for term in terms)
+        key = (proposition, provisional)
+        if key not in indices:
+            if len(rows) >= MAX_PREMISES:
+                raise checker.fail("limit", "too many local premises for proof selection")
+            indices[key] = len(rows)
+            rows.append({"kind": "branch" if proof is None else "hypothesis",
+                         "proposition": _show(renderer, state.names, proposition),
+                         "provisional": provisional})
+        return indices[key]
+
+    for binding in (*state.facts, *checker.induction_facts, *checker.call_guards, *state.environment.values()):
+        if (binding not in bindings and binding.term != checker.current_rec_var
+                and checker._is_prop_type(binding.type)):
+            index = register(binding.type, binding.term)
+            bindings[binding] = index
+            for term in checker._fact_bool_terms(checker._expand_fact_bindings((binding,)), {}):
+                projections.setdefault(term, set()).add(index)
+    for term in checker.active_facts:
+        if term not in projections:
+            projections[term] = {register(term)}
+    try:
+        catalog = _catalog(identity, lock_hash, selection, rows)
+    except ValueError as error:
+        raise checker.fail("unsupported", str(error)) from error
+    if all(row["selected"] for row in catalog):
+        return state, catalog
+    selected = {i for i, row in enumerate(catalog) if row["selected"]}
+    hidden = {binding for binding, index in bindings.items() if index not in selected}
+    filtered = copy.deepcopy(state)
+    filtered.checker.active_facts = [term for term in checker.active_facts if not projections[term].isdisjoint(selected)]
+    filtered.checker.induction_facts = tuple(b for b in checker.induction_facts if b not in hidden)
+    filtered.checker.call_guards = tuple(b for b in checker.call_guards if b not in hidden)
+    return replace(filtered, environment={k: b for k, b in state.environment.items() if b not in hidden},
+                   facts=tuple(b for b in state.facts if b not in hidden)), catalog
+
+
 @dataclass(slots=True)
 class GoalSnapshot:
     """Private to one caller. No process-wide index or client-provided handle."""
@@ -262,7 +367,7 @@ def release_goal(snapshot: GoalSnapshot) -> None:
 
 
 def locked_attempt(request: Node, build: parser.Build, locked: elaborate._Elaborator,
-                   ast: Node, scope: PackageScope) -> tuple[Node, str]:
+                   ast: Node, scope: PackageScope, *, lock_hash: str) -> tuple[Node, str]:
     """Reopen exactly one checked justification with its locked imports and binder namespace."""
     source = cast("str", request["source"]).encode("utf-8")
     offset = cast("int", request["offset"])
@@ -290,11 +395,8 @@ def locked_attempt(request: Node, build: parser.Build, locked: elaborate._Elabor
     else:
         raise ValueError("locked probe missed the selected justification")
     try:
-        candidates = [cast("str", request["candidate"])] if "candidate" in request else checked_candidates(request["candidates"])
-        result = probe_candidates(snapshot, candidates)
-        if "candidate" in request:
-            result.update(cast("list[Node]", result.pop("results"))[0])
-        validate_probe(result, request)
+        result = probe_request(snapshot, request, lock_hash=lock_hash)
+        validate_probe(result, request, lock_hash=lock_hash)
         return result, justification
     finally:
         release_goal(snapshot)
@@ -317,12 +419,25 @@ def _branch(state: _GoalState, proposed: bytes, build: parser.Build) -> Node:
     return {"fits": False, "inferred": None, "missingPremise": None, "diagnostic": diagnostic}
 
 
-def probe_candidates(snapshot: GoalSnapshot, candidates: list[str]) -> Node:
+def probe_request(snapshot: GoalSnapshot, request: Node, *, lock_hash: str | None = None) -> Node:
+    selection = checked_premises(request["premises"]) if "premises" in request else None
+    candidates = [cast("str", request["candidate"])] if "candidate" in request else checked_candidates(request["candidates"])
+    result = probe_candidates(snapshot, candidates, premises=selection, lock_hash=lock_hash)
+    if "candidate" in request:
+        result.update(cast("list[Node]", result.pop("results"))[0])
+    return result
+
+
+def probe_candidates(snapshot: GoalSnapshot, candidates: list[str], *, premises: PremiseFilter | None = None,
+                     lock_hash: str | None = None) -> Node:
     state = snapshot._state
     if state is None:
         raise ValueError("proof snapshot has been released")
     proposals = [_candidate(item) for item in checked_candidates(candidates)]
     identity = _identity(state.checker.protocol.source, state.checker.target)
+    if premises is not None:
+        state, catalog = _select_premises(state, identity, checked_premises(premises), lock_hash)
+        identity.update(premiseFilter=premises, premises=catalog)
     return {**identity, "expected": state.expected, "context": state.context,
             "results": [{"candidateHash": sha256_bytes(item), **_branch(state, item, snapshot._build)}
                         for item in proposals]}

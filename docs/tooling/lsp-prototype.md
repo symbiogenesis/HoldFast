@@ -275,11 +275,14 @@ and other editor features. Its stdio regression checks a changed unsaved goal,
 reconstruction after repair, Unicode coordinates, and null hover outside a goal.
 [Proof hover controls](../../tools/tests/test_holdfast_lsp_proofs.py)
 
-With this profile, the server advertises `experimental.probeProof` and
-`experimental.probeProofMaxCandidates`.
+With this profile, the server advertises `experimental.probeProof`,
+`experimental.probeProofMaxCandidates` and `experimental.probeProofPremises`.
 Send a `holdfast/probeProof` request with `textDocument` containing the open
 URI and current version, a UTF-16 `position` at the question mark, and a
 `candidate` expression or a `candidates` array of one to eight expressions.
+Standalone and locked requests accept the same optional
+[premise selection](agent-proof-playbook.md#checking-which-premises-a-candidate-needs)
+as the proof harness.
 The [proof probe](agent-proof-playbook.md#trying-a-proof-expression)
 returns the buffer version and either one observation or the shared goal
 and an ordered `results` array for that occurrence. A stale version or

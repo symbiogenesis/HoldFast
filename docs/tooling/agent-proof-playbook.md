@@ -123,8 +123,39 @@ worker from reopening the justification. The
 [independent suggestion example](../../examples/proof-suggestions/README.md)
 uses this check before replaying the repaired package.
 
+#### Checking which premises a candidate needs
+
+Use the optional `premises` field on the same request. It applies to every
+candidate. Omitting it keeps the usual full context and response.
+
+| Request | What the checker tries |
+| --- | --- |
+| `"premises": "all"` | Use all local facts and list their IDs. |
+| `"premises": "established"` | Exclude facts whose proposition or proof contains a free placeholder from an earlier hole. |
+| `"premises": []` | Keep the variables, types and visible declarations, but hide all listed facts. |
+| `"premises": ["…"]` | Use just the listed IDs from a previous reply at this site. |
+
+For example, inside `if (n == 4)`, probe the assertion `assert n == 4 by ?step;`
+with `Four(n)`, a lemma that requires `n == 4`. The full attempt fits. With
+an empty list, the call reports its missing premise. If an earlier assertion
+of the same equality still has a hole, `"established"` keeps the independent
+branch guard. Outside the guard the open assertion alone no longer suffices.
+
+The reply echoes `premiseFilter`. Its `premises` array lists up to 128 facts
+with `id`, `kind`, `proposition`, `provisional` and `selected`. Equal propositions
+with the same provisional status share a row. The filter also controls their
+Boolean forms used for call preconditions. The original `context` stays
+visible for comparison. An edit, another hole or a changed lock invalidates
+the IDs. Unknown and repeated IDs fail the request.
+
+This probes local proof search at one site. It does not audit earlier
+declarations or prove that a hidden premise is necessary. A failed retry
+can also mean that the search ran out of work. Only the ordinary audit
+checks the complete repaired proof.
+
 [Probe tests](../../tools/tests/test_holdfast_proof_probe.py) ·
-[Rattle proof probes](https://github.com/anthropics/rattle/blob/main/rattle/docs/REFERENCE.md#proofs)
+[Rattle proof probes](https://github.com/anthropics/rattle/blob/main/rattle/docs/REFERENCE.md#proofs) ·
+[AnTT premise selection](https://github.com/anthropics/rattle/blob/main/antt/docs/primer.md#L803)
 
 ## 3. Preventing contract drift and verifying passes
 

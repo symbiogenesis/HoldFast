@@ -37,7 +37,7 @@ from toolchain.hashing import (
     sha256_bytes,
 )
 from toolchain.jsonutil import exceeds_nesting, finite_float, unique_object
-from toolchain.proof_probe import MAX_CANDIDATES, checked_candidates
+from toolchain.proof_probe import MAX_CANDIDATES, MAX_PREMISES, checked_candidates, checked_premises
 from toolchain.proof_session import ProofSession, RocqCommandError
 
 MAX_MCP_LINE_BYTES = 1_048_576
@@ -146,6 +146,13 @@ _MCP_TOOLS: tuple[dict[str, object], ...] = (
                 "candidate": {"type": "string"},
                 "candidates": {"type": "array", "minItems": 1, "maxItems": MAX_CANDIDATES,
                                "items": {"type": "string", "minLength": 1}},
+                "premises": {
+                    "description": "Use 'all' to list local facts, 'established' to omit facts with holes, "
+                                   "or an array of returned IDs to select just those facts.",
+                    "oneOf": [{"type": "string", "enum": ["all", "established"]},
+                              {"type": "array", "maxItems": MAX_PREMISES, "uniqueItems": True,
+                               "items": {"type": "string", "pattern": "^[0-9a-f]{64}$"}}],
+                },
             },
             "required": ["source", "offset"],
             "oneOf": [{"required": ["candidate"]}, {"required": ["candidates"]}],
@@ -2347,10 +2354,13 @@ def _dispatch_mcp_tool(
         from toolchain.playground import run_compiler_request
 
         key = "candidates" if "candidates" in arguments else "candidate"
-        if set(arguments) != {"source", "offset", key} or type(arguments["offset"]) is not int:
+        if set(arguments) - {"premises"} != {"source", "offset", key} or type(arguments["offset"]) is not int:
             raise ValueError("expected source, integer offset and either candidate or candidates")
         source = _require_str_arg(arguments, "source")
         expressions = checked_candidates(arguments[key]) if key == "candidates" else _require_str_arg(arguments, key)
+        request: dict[str, object] = {"source": source, "offset": arguments["offset"], key: expressions}
+        if "premises" in arguments:
+            request["premises"] = checked_premises(arguments["premises"])
         if proof_package is not None:
             from toolchain import lsp_workspace
             from toolchain.source import SourceSnapshot
@@ -2358,10 +2368,10 @@ def _dispatch_mcp_tool(
             workspace, lock, client = proof_package
             uri = client.resolve().as_uri()
             overlay = SourceSnapshot(uri, 0, source, 1)
-            return lsp_workspace.probe(workspace.resolve(), lock.resolve(), uri, dict(arguments), {uri: overlay}, set())
+            return lsp_workspace.probe(workspace.resolve(), lock.resolve(), uri, request, {uri: overlay}, set())
         with parser.cached_build(root) as compiled:
             return run_compiler_request(
-                {"action": "probe", "source": source, "offset": arguments["offset"], key: expressions},
+                {"action": "probe", **request},
                 mathematical_parser=compiled.executable, parser_sha256=file_sha256(compiled.executable),
             )
     if tool_name == "query_rocq_cache":
