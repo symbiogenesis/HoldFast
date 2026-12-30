@@ -85,8 +85,8 @@ public bool TranscodeInto(in Span<byte> src, ref Span<byte> dst)
     requires src.CanRead && dst.CanRead && dst.CanWrite
     requires src.Disjoint(dst)
     ensures result == (2usize <= src.Length && 2usize <= old(dst).Length)
-    ensures dst == (if (2usize <= src.Length && 2usize <= old(dst).Length)
-        old(dst).Write(0usize, src[1usize]).Write(1usize, src[0usize]) else old(dst))
+    ensures dst == (if (2usize <= src.Length && 2usize <= old(dst).Length) old(dst).Write(0usize, src[1usize]).Write(1usize, src[0usize])
+else old(dst))
 {
     if (2usize <= src.Length && 2usize <= dst.Length)
     {
