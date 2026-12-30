@@ -377,8 +377,14 @@ def _pipeline_results(checked: dict[str, Any]) -> None:
             "StageFault.earliest", "StageFault.no_publication", "StagePlacement.no_padding",
             "packet_effects.allocated_3", "packet_effects.allocated_9", "slots_effects.allocated_0"}
            <= set(checked["pipeline_theorems"]), "missing allocated call or resource proof")
+    ensure({"StageBank.clear_tag", "StageBank.save_cap", "StageBank.distinct", "StageBank.recovered",
+            "StageMachine.inverse", "StageRealization.simulation", "StageRealization.returned",
+            "StageCertificate.execution", "StageCertificate.publication", "StageCertificate.refusal",
+            "StageCertificate.coverage", "StageCertificate.controls", "packet_effects.machine_3",
+            "packet_effects.machine_9", "slots_effects.machine_0", "slots_effects.registers_0"}
+           <= set(checked["pipeline_theorems"]), "missing register allocation or machine execution proof")
     for name in ("loops", "specialize", "inline", "pipeline", "layout", "stack", "work", "delivery",
-                 "fault", "placement"):
+                 "fault", "placement", "bank", "machine", "realization", "certificate"):
         filename = f"native_stage0_{name}.v"
         ensure(checked["pipeline_sha256"][filename] == sha256_bytes((TOOLS / "rocq" / filename).read_bytes()),
                f"wrong proof identity for {filename}")
@@ -392,9 +398,15 @@ def _pipeline_results(checked: dict[str, Any]) -> None:
         probe = checked["probes"][client]
         pipeline = probe["pipeline"]
         placements = pipeline["spill_layouts"]
+        registers = pipeline["registers"]
+        ensure(registers.keys() == placements.keys(), "incomplete private storage table")
         ensure(set(placements) == set(probe["projected_functions"]) and set(pipeline["ir_budgets"]) == capacities,
                f"incomplete allocation report for {client}")
         for function, layout in placements.items():
+            before, after = registers[function]["peak_private_bytes"]
+            n, m = registers[function]["register_span"]
+            ensure(n >= m > 0 and before >= after and before % 16 == after % 16 == 0,
+                   f"invalid register compaction for {function}")
             occupied: set[int] = set()
             size = layout["local_spill_bytes"]
             for slot in layout["slots"]:
@@ -409,6 +421,15 @@ def _pipeline_results(checked: dict[str, Any]) -> None:
                 a, b = table[function]["peak_spill_bytes"]
                 i, j = table[function]["statement_visit_bound"]
                 ensure(a >= b >= size and i >= j > 0, f"missing resource preservation for {function}")
+                ensure(after >= b + max(0, m - 24) * 16, f"missing overflow charge for {function}")
+    ensure(packet["registers"]["PrepareAndValidatePacket"]["peak_private_bytes"] == [320, 320],
+           "validator must reserve the caller register window in addition to its spill frames")
+    savings = {name: before - after for name, row in service["registers"].items()
+               for before, after in [row["peak_private_bytes"]] if before != after}
+    ensure(savings == {"CopyStagedPrefix": 576, "Submit": 576, "Take": 320}
+           and service["registers"]["Take"]["register_span"] == [43, 43]
+           and service["registers"]["Submit"]["register_span"] == [82, 46],
+           "compaction must cover nested calls even when the caller's span is unchanged")
     ensure(packet["ir_budgets"]["3"]["PrepareSliceHeader"]["statement_visit_bound"] == [26, 26]
            and packet["ir_budgets"]["9"]["PrepareSliceHeader"]["statement_visit_bound"] == [50, 50],
            "header loop was not charged per iteration")
@@ -466,6 +487,17 @@ def _undercharged_stack_case() -> None:
            f"wrong understated reservation refusal: {detail[:700]}")
 
 
+def _undercharged_save_case() -> None:
+    """Retain the full local spill budget but omit one caller save."""
+    name = "PrepareAndValidatePacket"
+    with patch.dict(native_stage0_pipeline._REGISTERS, {name: (10, 320, 10, 304)}), \
+            TestCase().assertRaises(RuntimeError) as refused:
+        native_stage0_opt.qualify_native_stage0_opt(ROOT)
+    detail = str(refused.exception)
+    ensure("packet_effects.v" in detail and "Unable to unify" in detail and "304" in detail,
+           f"wrong missing caller save refusal: {detail[:700]}")
+
+
 def _stale_projection_case() -> None:
     """Both Python projections omit one iteration of the payload copy."""
     project = native_service_replay.project
@@ -499,5 +531,6 @@ def cases() -> list[Case]:
         Case("NativeStage0Opt binds every specialized call to source", _stale_caller_case, lane="toolchain"),
         Case("NativeStage0Opt rejects invalid spill indices and kinds", _allocation_refusals_case),
         Case("NativeStage0Opt refuses an understated stack peak", _undercharged_stack_case, lane="toolchain"),
+        Case("NativeStage0Opt refuses a missing caller save", _undercharged_save_case, lane="toolchain"),
         Case("NativeStage0Opt refuses matching projection errors on both sides", _stale_projection_case, lane="toolchain"),
     ]
