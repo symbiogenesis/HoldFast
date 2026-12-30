@@ -1,19 +1,19 @@
 # SPDX-License-Identifier: Apache-2.0
 """Behavioral and adversarial controls for exact-image DWARF v4 sidecars and read-only Sail DAP."""
 
-import hashlib
-import json
 import shutil
 import struct
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable
 from io import BytesIO
 from pathlib import Path
 from typing import cast
 
 from cheriasm import image
+from tests.dwarf_fixture import rebind_manifest_sidecar as _rebind_manifest_sidecar
+from tests.dwarf_fixture import refusal as _refusal
+from tests.dwarf_fixture import rewrite_elf_section as _rewrite_elf_section
 from tests.harness import TOOLS, Case, ensure, raises
 from toolchain import dap_server, dwarf_debug, env
 from toolchain.dap_server import DapClient, DapServer
@@ -27,58 +27,8 @@ def _line_matching(source: str, text: str) -> int:
     return matches[0]
 
 
-def _refusal(action: Callable[[], object], expected_fragment: str) -> None:
-    with raises(ValueError) as caught:
-        action()
-    ensure(
-        expected_fragment in str(caught.exception),
-        f"expected refusal containing {expected_fragment!r}, got {caught.exception!r}",
-    )
-
-
-def _rewrite_elf_section(elf_bytes: bytes, section_name: str, new_data: bytes, *,
-                         new_flags: int | None = None) -> bytes:
-    """Copy an ELF64 sidecar with one section's payload and optionally flags changed."""
-    e_shoff = struct.unpack_from("<Q", elf_bytes, 40)[0]
-    e_shnum, e_shstrndx = struct.unpack_from("<HH", elf_bytes, 60)
-    _, _, _, _, str_off, str_size, *_ = struct.unpack_from(
-        "<IIQQQQIIQQ", elf_bytes, e_shoff + e_shstrndx * image.SHDR_SIZE
-    )
-    shstrtab = elf_bytes[str_off:str_off + str_size]
-    target_idx = -1
-    target_off = 0
-    for idx in range(e_shnum):
-        sh_name, _sh_type, _sh_flags, _sh_addr, sh_offset, _sh_size, *_ = struct.unpack_from(
-            "<IIQQQQIIQQ", elf_bytes, e_shoff + idx * image.SHDR_SIZE
-        )
-        end = shstrtab.find(b"\0", sh_name)
-        if shstrtab[sh_name:end].decode("ascii") == section_name:
-            target_idx = idx
-            target_off = sh_offset
-            break
-    ensure(target_idx >= 0, f"missing ELF section {section_name!r}")
-
-    out = bytearray(elf_bytes)
-    hdr_off = e_shoff + target_idx * image.SHDR_SIZE
-    if len(new_data) <= len(elf_bytes) - target_off:
-        out[target_off:target_off + len(new_data)] = new_data
-    else:
-        new_offset = len(out)
-        out += new_data
-        struct.pack_into("<Q", out, hdr_off + 24, new_offset)
-    struct.pack_into("<Q", out, hdr_off + 32, len(new_data))
-    if new_flags is not None:
-        struct.pack_into("<Q", out, hdr_off + 8, new_flags)
-    return bytes(out)
-
-
 def _rebind_sidecar_manifest(bundle: dwarf_debug.DwarfBundle, sidecar_bytes: bytes) -> None:
-    """Update the digest with mutated sidecar bytes to reach the DWARF parser."""
-    bundle.sidecar_path.write_bytes(sidecar_bytes)
-    manifest = json.loads(bundle.manifest_path.read_text(encoding="utf-8"))
-    manifest["sidecar"]["size"] = len(sidecar_bytes)
-    manifest["sidecar"]["sha256"] = hashlib.sha256(sidecar_bytes).hexdigest()
-    bundle.manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    _rebind_manifest_sidecar(bundle.manifest_path, bundle.sidecar_path, sidecar_bytes)
 
 
 def _assert_adversarial_dwarf_refusals(control: str, *, readelf_path: Path | None) -> None:
@@ -215,6 +165,22 @@ def _assert_adversarial_dwarf_refusals(control: str, *, readelf_path: Path | Non
             bytes(info), secs[".debug_abbrev"].data, secs[".debug_str"].data,
             b11.text_addr, b11.text_addr + b11.text_size,
         )
+
+        def decode(changed: bytes) -> None:
+            dwarf_debug._decode_debug_info(
+                changed, secs[".debug_abbrev"].data, secs[".debug_str"].data,
+                b11.text_addr, b11.text_addr + b11.text_size,
+            )
+
+        cap = next(die for die in dies if die.attrs.get(dwarf_debug.DW_AT_NAME) == "cheri_cap128")
+        bad_cap = bytearray(info)
+        bad_cap[cap.offset + 6] = 8
+        _refusal(lambda: decode(bytes(bad_cap)), "16-byte cheri_cap128")
+        block = next(die for die in dies if die.tag == dwarf_debug.DW_TAG_LEXICAL_BLOCK)
+        bad_block = bytearray(info)
+        struct.pack_into("<Q", bad_block, block.offset + 1, 0)
+        _refusal(lambda: decode(bytes(bad_block)), "outside .text")
+
         struct.pack_into("<I", info, dies[1].offset - 4, len(secs[".debug_line"].data))
         _rebind_sidecar_manifest(b11, _rewrite_elf_section(orig_dbg, ".debug_info", bytes(info)))
         _refusal(

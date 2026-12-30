@@ -12,7 +12,6 @@ from __future__ import annotations
 import re
 import shutil
 import struct
-import subprocess
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -43,7 +42,6 @@ from toolchain.source import SourceIndex
 MANIFEST_SCHEMA: Final = "holdfast-sync-dwarf-sidecar-v1"
 DWARF_VERSION: Final = dwarf_debug.DWARF_VERSION
 HOLDFAST_DW_LANG: Final = dwarf_debug.HOLDFAST_DW_LANG
-SHF_ALLOC: Final = dwarf_debug.SHF_ALLOC
 
 SHT_PROGBITS: Final = dwarf_debug.SHT_PROGBITS
 SHT_NOTE: Final = dwarf_debug.SHT_NOTE
@@ -56,17 +54,10 @@ DW_TAG_VARIABLE: Final = dwarf_debug.DW_TAG_VARIABLE
 DW_AT_LOCATION: Final = dwarf_debug.DW_AT_LOCATION
 DW_AT_NAME: Final = dwarf_debug.DW_AT_NAME
 DW_AT_BYTE_SIZE: Final = dwarf_debug.DW_AT_BYTE_SIZE
-DW_AT_STMT_LIST: Final = dwarf_debug.DW_AT_STMT_LIST
 DW_AT_LOW_PC: Final = dwarf_debug.DW_AT_LOW_PC
 DW_AT_HIGH_PC: Final = dwarf_debug.DW_AT_HIGH_PC
-DW_AT_LANGUAGE: Final = dwarf_debug.DW_AT_LANGUAGE
-DW_AT_COMP_DIR: Final = dwarf_debug.DW_AT_COMP_DIR
-DW_AT_PRODUCER: Final = dwarf_debug.DW_AT_PRODUCER
 DW_AT_DECL_COLUMN: Final = dwarf_debug.DW_AT_DECL_COLUMN
-DW_AT_DECL_FILE: Final = dwarf_debug.DW_AT_DECL_FILE
 DW_AT_DECL_LINE: Final = dwarf_debug.DW_AT_DECL_LINE
-DW_AT_ENCODING: Final = dwarf_debug.DW_AT_ENCODING
-DW_AT_FRAME_BASE: Final = dwarf_debug.DW_AT_FRAME_BASE
 DW_AT_TYPE: Final = dwarf_debug.DW_AT_TYPE
 
 DW_ATE_ADDRESS: Final = dwarf_debug.DW_ATE_ADDRESS
@@ -79,15 +70,6 @@ DW_CFA_DEF_CFA: Final = dwarf_debug.DW_CFA_DEF_CFA
 DW_CFA_DEF_CFA_OFFSET: Final = dwarf_debug.DW_CFA_DEF_CFA_OFFSET
 DW_CFA_OFFSET: Final = dwarf_debug.DW_CFA_OFFSET
 DW_CFA_RESTORE: Final = dwarf_debug.DW_CFA_RESTORE
-
-_REQUIRED_DEBUG_SECTIONS: Final[tuple[str, ...]] = (
-    ".debug_abbrev",
-    ".debug_info",
-    ".debug_line",
-    ".debug_str",
-    ".debug_frame",
-)
-_DEBUG_SECTION_PREFIX: Final = ".debug_"
 
 
 @dataclass(frozen=True)
@@ -441,97 +423,23 @@ def verify_executable_build_id(sidecar_path: Path, executable_path: Path) -> str
     sidecar_bytes = dwarf_debug._read_bounded_file(sidecar_path, dwarf_debug.MAX_FILE_BYTES, "DWARF sidecar ELF")
     exe_sha256 = sha256_bytes(exe_bytes)
     _, _, sidecar_sections = dwarf_debug._parse_elf_sections(sidecar_bytes, "DWARF sidecar ELF")
-    if ".note.gnu.build-id" not in sidecar_sections:
-        raise ValueError("DWARF sidecar missing required section .note.gnu.build-id")
-    note_build_id = dwarf_debug._parse_gnu_build_id(sidecar_sections[".note.gnu.build-id"].data)
-    if note_build_id != exe_sha256:
-        raise ValueError(".note.gnu.build-id does not match executable SHA-256")
-    return note_build_id
+    return dwarf_debug._check_build_id(sidecar_sections, exe_sha256)
 
 
 def verify_no_alloc_debug_sections(sidecar_path: Path) -> dict[str, dwarf_debug.ParsedSection]:
     """Verify every section in `sidecar_path` has `SHF_ALLOC == 0` and debug/note sections have `sh_addr == 0`."""
     sidecar_bytes = dwarf_debug._read_bounded_file(sidecar_path, dwarf_debug.MAX_FILE_BYTES, "DWARF sidecar ELF")
     _, _, sidecar_sections = dwarf_debug._parse_elf_sections(sidecar_bytes, "DWARF sidecar ELF")
-    _check_section_flags(sidecar_sections)
+    dwarf_debug._check_section_flags(sidecar_sections)
     return sidecar_sections
 
 
-def _check_section_flags(sidecar_sections: Mapping[str, dwarf_debug.ParsedSection]) -> None:
-    for name, sec in sidecar_sections.items():
-        if sec.sh_flags & SHF_ALLOC:
-            raise ValueError(f"sidecar section {name} has SHF_ALLOC set (violates R-13-010c)")
-        if (name.startswith(_DEBUG_SECTION_PREFIX) or name == ".note.gnu.build-id") and (
-            sec.sh_flags != 0 or sec.sh_addr != 0
-        ):
-            raise ValueError(f"sidecar section {name} must have sh_flags=0 and sh_addr=0")
-
-
 def _decode_sync_debug_info(
-    info_data: bytes,
-    abbrev_data: bytes,
-    strtab: bytes,
-    text_addr: int,
-    text_end: int,
+    info_data: bytes, abbrev_data: bytes, strtab: bytes, text_addr: int, text_end: int,
 ) -> tuple[int, list[dwarf_debug.DecodedDie]]:
-    if len(info_data) < 11:
-        raise ValueError(".debug_info is truncated")
-    unit_length, version, abbrev_offset, addr_size = struct.unpack_from("<IHIB", info_data, 0)
-    if 4 + unit_length != len(info_data):
-        raise ValueError(".debug_info unit_length does not match section size")
-    if version != DWARF_VERSION:
-        raise ValueError(f"unsupported .debug_info DWARF version {version} (expected {DWARF_VERSION})")
-    if abbrev_offset != 0:
-        raise ValueError(f"unexpected .debug_info abbrev_offset {abbrev_offset}")
-    if addr_size != 8:
-        raise ValueError(f"unexpected .debug_info address_size {addr_size}")
-
-    abbrevs = dwarf_debug._parse_abbrev(abbrev_data)
-    dies: list[dwarf_debug.DecodedDie] = []
-    at = 11
-    depth = 0
-    while at < len(info_data):
-        die_offset = at
-        code, at = dwarf_debug._decode_uleb128(info_data, at)
-        if code == 0:
-            if depth == 0:
-                raise ValueError("unexpected null DIE at depth 0 in .debug_info")
-            depth -= 1
-            if depth == 0:
-                break
-            continue
-        if code not in abbrevs:
-            raise ValueError(f"unknown abbrev code {code} in .debug_info")
-        tag, has_children, attr_specs = abbrevs[code]
-        attrs: dict[int, object] = {}
-        for attr_name, attr_form in attr_specs:
-            val, at = dwarf_debug._decode_form(attr_form, info_data, at, strtab)
-            attrs[attr_name] = val
-        dies.append(dwarf_debug.DecodedDie(die_offset, tag, depth, attrs))
-        if has_children:
-            depth += 1
-        if depth == 0:
-            break
-    if at != len(info_data) or depth != 0:
-        raise ValueError(".debug_info DIE tree is truncated or unbalanced")
-    if not dies or dies[0].tag != DW_TAG_COMPILE_UNIT:
-        raise ValueError(".debug_info root DIE must be DW_TAG_compile_unit")
-    cu_lang = dies[0].attrs.get(DW_AT_LANGUAGE)
-    if type(cu_lang) is not int or cu_lang != HOLDFAST_DW_LANG:
-        raise ValueError(f"unexpected DW_AT_language {cu_lang!r} (expected {HOLDFAST_DW_LANG:#x})")
-
-    for die in dies:
-        if die.tag in (DW_TAG_COMPILE_UNIT, DW_TAG_SUBPROGRAM):
-            low = die.attrs.get(DW_AT_LOW_PC)
-            high = die.attrs.get(DW_AT_HIGH_PC)
-            if not isinstance(low, int) or not isinstance(high, int):
-                raise ValueError(f"DIE at {die.offset:#x} missing low_pc/high_pc")
-            if low % 4 or high % 4 or not (text_addr <= low < high <= text_end):
-                raise ValueError(
-                    f"DIE at {die.offset:#x} has PC range [{low:#x}, {high:#x}) "
-                    f"outside .text [{text_addr:#x}, {text_end:#x})"
-                )
-
+    cu_lang, dies = dwarf_debug._decode_unit(
+        info_data, abbrev_data, strtab, text_addr, text_end, check_lexical_ranges=False,
+    )
     has_ghost_type = any(
         die.tag == DW_TAG_BASE_TYPE
         and die.attrs.get(DW_AT_NAME) == "holdfast_ghost_proof"
@@ -587,31 +495,9 @@ def _verify_sync_with_readelf(
     line_entries: list[dwarf_debug.LineEntry],
     dies: list[dwarf_debug.DecodedDie],
 ) -> str:
-    proc = subprocess.run(
-        [
-            str(readelf_path),
-            "-WS",
-            "--debug-dump=info,decodedline,frames",
-            "--notes",
-            str(sidecar_path),
-        ],
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        timeout=15,
-        check=False,
+    stdout = dwarf_debug._readelf_output(
+        readelf_path, sidecar_path, exe_sha256, "-WS", "--debug-dump=info,decodedline,frames",
     )
-    if len(proc.stdout) + len(proc.stderr) > dwarf_debug.MAX_READELF_BYTES:
-        raise ValueError("readelf output exceeded size limit")
-    stdout = proc.stdout.decode("utf-8", errors="strict")
-    stderr = proc.stderr.decode("utf-8", errors="strict")
-    if proc.returncode != 0 or stderr.strip():
-        raise ValueError(f"readelf failed ({proc.returncode}): {stderr.strip()}")
-    if "Warning:" in stdout or "Error:" in stdout:
-        raise ValueError("readelf reported DWARF/ELF warnings or errors")
-    if f"Build ID: {exe_sha256}" not in stdout:
-        raise ValueError("readelf did not confirm exact GNU Build ID")
-    if f"{HOLDFAST_DW_LANG:#x}" not in stdout:
-        raise ValueError("readelf did not report CU language 0x8048")
 
     # Verify section flags from `-WS`: no `.debug_*` or `.note.gnu.build-id` section may set `A` (SHF_ALLOC).
     for line in stdout.splitlines():
@@ -623,14 +509,7 @@ def _verify_sync_with_readelf(
                     raise ValueError(f"readelf reported SHF_ALLOC flag on {match.group(1)}: {flags!r}")
 
     _check_readelf_dies(stdout, dies)
-    for _, low_pc, high_pc in subprograms:
-        if f"pc={low_pc:016x}..{high_pc:016x}" not in stdout:
-            raise ValueError(f"readelf .debug_frame missing FDE pc={low_pc:016x}..{high_pc:016x}")
-
-    for entry in line_entries:
-        expected_addr = f"{entry.pc:#x}"
-        if not re.search(rf"\b{entry.line}\s+{re.escape(expected_addr)}\b", stdout):
-            raise ValueError(f"readelf decodedline missing line {entry.line} -> {expected_addr}")
+    dwarf_debug._check_readelf_locations(stdout, subprograms, line_entries)
 
     return stdout
 
@@ -671,33 +550,8 @@ def _verify_sidecar(
     source_path: Path | None,
     artifacts: _Artifacts | None,
 ) -> dict[str, object]:
-    exe_bytes = dwarf_debug._read_bounded_file(executable_path, dwarf_debug.MAX_FILE_BYTES, "executable ELF")
-    sidecar_bytes = dwarf_debug._read_bounded_file(sidecar_path, dwarf_debug.MAX_FILE_BYTES, "DWARF sidecar ELF")
-    manifest = dwarf_debug._parse_manifest(
-        dwarf_debug._read_bounded_file(manifest_path, dwarf_debug.MAX_MANIFEST_BYTES, "DWARF manifest")
-    )
-
-    if manifest.get("schema") != MANIFEST_SCHEMA:
-        raise ValueError("unexpected sync DWARF manifest schema")
-    if manifest.get("dwarf_version") != DWARF_VERSION:
-        raise ValueError("unexpected sync DWARF manifest dwarf_version")
-    if manifest.get("language_code") != HOLDFAST_DW_LANG:
-        raise ValueError("unexpected sync DWARF manifest language_code")
-
-    exe_meta = cast("dict[str, object]", manifest.get("executable"))
-    dbg_meta = cast("dict[str, object]", manifest.get("sidecar"))
-    src_meta = cast("dict[str, object]", manifest.get("source"))
-    if type(exe_meta) is not dict or type(dbg_meta) is not dict or type(src_meta) is not dict:
-        raise ValueError("sync DWARF manifest missing executable/sidecar/source metadata")
-
-    exe_sha256 = sha256_bytes(exe_bytes)
-    sidecar_sha256 = sha256_bytes(sidecar_bytes)
-    if exe_meta.get("sha256") != exe_sha256 or exe_meta.get("size") != len(exe_bytes):
-        raise ValueError("executable ELF bytes do not match bound DWARF manifest")
-    if dbg_meta.get("sha256") != sidecar_sha256 or dbg_meta.get("size") != len(sidecar_bytes):
-        raise ValueError("DWARF sidecar bytes do not match bound DWARF manifest")
-    if manifest.get("build_id") != exe_sha256:
-        raise ValueError("DWARF manifest build_id does not match executable SHA-256")
+    bound = dwarf_debug._read_bound_sidecar(sidecar_path, manifest_path, executable_path, MANIFEST_SCHEMA)
+    manifest, src_meta = bound.manifest, bound.src_meta
 
     src_name = src_meta.get("name")
     if (not isinstance(src_name, str) or src_name in {"", ".", ".."} or Path(src_name).name != src_name
@@ -714,35 +568,9 @@ def _verify_sidecar(
     if src_meta.get("sha256") != src_sha256 or src_meta.get("size") != len(src_bytes):
         raise ValueError("HoldFast source does not match bound DWARF manifest")
 
-    exe_entry, _, exe_sections = dwarf_debug._parse_elf_sections(exe_bytes, "executable ELF")
-    if ".text" not in exe_sections:
-        raise ValueError("executable ELF missing .text section")
-    exe_text = exe_sections[".text"]
-    text_addr = exe_text.sh_addr
-    text_size = exe_text.sh_size
+    exe_entry, text, sidecar_sections = dwarf_debug._check_elf(bound)
+    text_addr, text_size = text.sh_addr, text.sh_size
     text_end = text_addr + text_size
-    if text_size == 0 or text_size % 4 != 0:
-        raise ValueError("executable .text size must be a positive multiple of 4")
-    if (
-        exe_meta.get("text_addr") != text_addr
-        or exe_meta.get("text_size") != text_size
-        or exe_meta.get("entry") != exe_entry
-    ):
-        raise ValueError("executable ELF layout disagrees with DWARF manifest")
-
-    sidecar_entry, _, sidecar_sections = dwarf_debug._parse_elf_sections(sidecar_bytes, "DWARF sidecar ELF")
-    if sidecar_entry != exe_entry:
-        raise ValueError("DWARF sidecar entry point disagrees with executable ELF")
-
-    _check_section_flags(sidecar_sections)
-
-    for req in (*_REQUIRED_DEBUG_SECTIONS, ".note.gnu.build-id"):
-        if req not in sidecar_sections:
-            raise ValueError(f"DWARF sidecar missing required section {req}")
-
-    note_build_id = dwarf_debug._parse_gnu_build_id(sidecar_sections[".note.gnu.build-id"].data)
-    if note_build_id != exe_sha256:
-        raise ValueError(".note.gnu.build-id does not match executable SHA-256")
 
     _, dies = _decode_sync_debug_info(
         sidecar_sections[".debug_info"].data,
@@ -781,10 +609,7 @@ def _verify_sidecar(
     if canonical_bytes(manifest_subprograms) != canonical_bytes(decoded_subprograms):
         raise ValueError("DWARF .debug_info subprogram ranges or declarations disagree with manifest")
 
-    fde_ranges = set(fdes)
-    for sp_name, low, high in subprograms:
-        if (low, high) not in fde_ranges:
-            raise ValueError(f".debug_frame missing FDE for subprogram {sp_name} [{low:#x}, {high:#x})")
+    dwarf_debug._check_frame_coverage(fdes, subprograms)
 
     erased_manifest = manifest.get("erased_variables")
     if type(erased_manifest) is not list:
@@ -811,9 +636,9 @@ def _verify_sidecar(
     if (c_path.is_symlink() or dwarf_debug._read_bounded_file(c_path, dwarf_debug.MAX_FILE_BYTES, "lowered C")
             != artifacts.lowered_c):
         raise ValueError("retained C differs from checked synchronous lowering")
-    if exe_bytes != artifacts.executable:
+    if bound.exe_bytes != artifacts.executable:
         raise ValueError("executable ELF differs from the regenerated mapping control")
-    if sidecar_bytes != artifacts.sidecar:
+    if bound.sidecar_bytes != artifacts.sidecar:
         raise ValueError("DWARF sidecar differs from regenerated mapping control")
     for key, value in artifacts.manifest.items():
         if canonical_bytes(manifest.get(key)) != canonical_bytes(value):
@@ -821,13 +646,13 @@ def _verify_sidecar(
     if set(manifest) != {*artifacts.manifest, "ccomp"} or not isinstance(manifest.get("ccomp"), dict):
         raise ValueError("unexpected synchronous DWARF manifest fields")
 
-    dwarf_debug._verify_with_pyelftools(sidecar_bytes, sidecar_sections, exe_sha256, dies, line_entries, fdes)
+    dwarf_debug._verify_with_pyelftools(bound.sidecar_bytes, sidecar_sections, bound.exe_sha256, dies, line_entries, fdes)
     readelf_output = ""
     if readelf_path is not None:
         readelf_output = _verify_sync_with_readelf(
             readelf_path,
             sidecar_path,
-            exe_sha256,
+            bound.exe_sha256,
             subprograms,
             line_entries,
             dies,
@@ -836,12 +661,12 @@ def _verify_sidecar(
     return {
         "schema": MANIFEST_SCHEMA,
         "module": manifest.get("module"),
-        "executable_sha256": exe_sha256,
-        "sidecar_sha256": sidecar_sha256,
+        "executable_sha256": bound.exe_sha256,
+        "sidecar_sha256": bound.sidecar_sha256,
         "source_sha256": src_sha256,
         "lowered_c_sha256": sha256_bytes(artifacts.lowered_c),
         "scope": "synchronous-mapping-control",
-        "build_id": note_build_id,
+        "build_id": bound.exe_sha256,
         "language_code": HOLDFAST_DW_LANG,
         "text_addr": text_addr,
         "text_size": text_size,
