@@ -35,8 +35,8 @@ separately reviewed budget. Report regressions for each case and measure.
 No average can excuse a safety failure or an exceeded hard limit. Performance
 decisions require target data.
 
-Freeze workloads, evidence requirements, target limits and benefit thresholds
-before deciding on release adoption. The bounded-copy trial has a separate
+Before the trial, freeze the workloads, evidence requirements, target limits
+and benefit thresholds for release adoption. The bounded-copy trial has a separate
 rule for **expansion beyond two clients**. Those clients must already show
 [net savings](#accounting-and-decision-thresholds) after paying their share
 of setup and maintenance.
@@ -304,21 +304,40 @@ assurance.
 
 ### Representation-transfer comparison
 
-The package trial's representation-change probe begins with standard Rocq relations, explicit transport lemmas, and generalized rewriting over a client-needed pure value representation. Freeze public laws, baseline, and repeated steps before comparing automation; reprove changed instance laws, replay generic caller theorems unchanged, and track handwritten transport, generated terms, review, and repair separately. CHERI memory, ownership, and primitive laws keep their foundation owners.
+Start with a pure representation that a client needs. Use standard Rocq
+relations, explicit transport lemmas and generalized rewriting as the
+baseline. Freeze the public laws, baseline and repeated steps before
+comparing automation. Reprove the laws for the new representation and
+replay the generic caller proofs unchanged. Measure handwritten transport,
+generated terms, review and repair separately. The foundation still owns
+CHERI memory, ownership and primitive laws.
 
-[CoqEAL/Trocq candidates](verification-strategy.md#existing-tooling-and-implementation-owners) (including Trocq's [TOPLAS 2025](https://doi.org/10.1145/3737283) modular parametricity transfer without univalence or extra axioms) become options only if that baseline exposes recurring automatable work and a new checklist item prices their prover/plugin closure, port, licence reading, and maintenance under the locked prover/assumption policy. Stop on budget exhaustion, unresolved compatibility/assumptions, or missed predeclared maintenance-benefit criteria (retaining native transport and checked lemmas). Generated proofs must establish the exact same relations and client laws without stronger preconditions or weaker results.
+Consider an external tool only for recurring work that the baseline shows
+can be automated. First budget its dependencies, port, license review and
+maintenance in a new checklist item. The tool must work with the locked
+prover and its assumption policy. Generated proofs must establish the same
+relations and client laws without strengthening preconditions or weakening
+results. Keep the native transport and checked lemmas if the budget runs
+out, compatibility or assumptions remain unresolved, or the tool misses
+the agreed maintenance targets.
 
 #### Bounded FIFO ring trial and disposition
 
-[proof_transfer_trial.v](../../tools/rocq/proof_transfer_trial.v) (`ProofTransferTrial`, 13 audited theorems, zero axioms under `Print Assumptions` and `rocqchk`, zero `graded_cbv_span_carrier` imports) and [proof_transfer_trial.py](../../tools/toolchain/proof_transfer_trial.py) compare the native explicit-relation baseline (`ring_rel`, `native_transfer_fifo`, `native_transfer_count`, `native_transfer_full_refusal`, 134 handwritten LOC) against HoldFast's in-tree [QuotientTransfer](../extensions/quotients-relational-sessions.md#surface-quotients-adaptt-and-trocq-transfer) candidate (`RepCast` + `TrocqRel` `R2b`/`R4`, `trocq_transfer_fifo`, `trocq_transfer_count`, `trocq_transfer_full_refusal`, `trocq_r4_equiv_fifo`, 103 handwritten LOC, 1,724 emitted Gallina bytes) across a representation change from an abstract `ListRing` to a wraparound head/count/fixed-array `CircularRing` with identical client laws and preconditions, plus negative controls (`insufficient_class_refused` and `broken_relation_counterexample`).
+The [ring proof](../../tools/rocq/proof_transfer_trial.v) replaces a list
+with a circular array, head and count. Both representations must preserve
+FIFO order, the element count and refusal when full, under the same
+preconditions. The [trial](../../tools/toolchain/proof_transfer_trial.py)
+compares explicit Rocq proofs with HoldFast's
+[QuotientTransfer](../extensions/quotients-relational-sessions.md#surface-quotients-adaptt-and-trocq-transfer).
+The [results](completion-log.md#q25cg-trial-representation-proof-transfer-automation)
+record proof sizes, assumptions and negative controls.
 
-| Candidate | Version | License | Required plugin / library closure | Compatible with the [proof switch](../../tools/opam/rocq.lock) | Disposition |
-| --- | --- | --- | --- | --- | --- |
-| CoqEAL | `2.0.3` | CeCILL-B / MIT | MathComp + Hierarchy-Builder + ParamCoq | No | Declined |
-| Trocq | `0.2.0` / TOPLAS 2025 | MIT | Coq-Elpi + Hierarchy-Builder plugin | No | Declined |
-| HoldFast `QuotientTransfer` | in-tree (`Q25cg`/`Q25ep`) | Apache-2.0 | `rocq-core 9.3.1` + `rocq-stdlib 9.2.0` (minimal CIC, zero plugins/axioms) | Yes | Adopted |
-
-The package trial keeps the native explicit-relation baseline and uses HoldFast's zero-axiom `QuotientTransfer` (`R0`–`R4`) for parametric transfer. The [trial tests](../../tools/tests/test_holdfast_proof_transfer_trial.py) check that the proof switch excludes the CoqEAL and Trocq-Elpi plugins.
+Keep the explicit proofs as the baseline and use `QuotientTransfer` for
+parametric transfer. It needs no extra axioms or plugins. The external
+CoqEAL and Trocq plugins require dependencies outside the
+[locked environment](../../tools/opam/rocq.lock). The
+[trial tests](../../tools/tests/test_holdfast_proof_transfer_trial.py)
+check that both stay out of that environment.
 
 ## Clients and baseline evidence
 
@@ -329,7 +348,7 @@ held-out client. It copies from a disjoint source into private storage.
 The [FreeHold foundation map](https://github.com/symbiogenesis/FreeHold/blob/main/docs/hardware/cheri-foundation-map.md)
 identifies producers, representations and gaps. [DescriptorCheck](https://github.com/symbiogenesis/FreeHold/blob/main/tools/bedrock2-lowering/DescriptorCheck.v)
 models the read-only header check. [CopyRingService](https://github.com/symbiogenesis/FreeHold/blob/main/proofs/CopyRingService.v)
-specifies how many reads the service makes and which bytes it reads.
+models the number and extent of reads abstractly.
 Before starting, obtain runnable byte-copy baselines at the declared endpoint,
 checked CHERI byte and resource laws and the actual ring and staging
 declarations. Freeze revisions and digests. Mark missing inputs `unavailable`.
@@ -356,37 +375,72 @@ loan. Give each candidate one executable definition and review its behavior
 independently. Track the inputs needed to regenerate code, representations
 and proofs.
 
-Keep runtime lengths and discriminants. Bind byte order, word widths/overflow, capability provenance/bounds/permissions, initialization, layout and
-owner-to-byte correspondence to admitted CHERI semantics.
+Keep runtime lengths and discriminants. Use the admitted CHERI semantics
+to define byte order, word widths, overflow, capability provenance, bounds,
+permissions, initialization, layout and how each owner's data maps to bytes.
 
-Freeze capacity `C`, stable readable source extent, exclusive destination and source/destination disjointness. Check capacity, indices, lengths,
-relative bounds and symbolic overflows. Derive target inputs from the frozen owner to avoid copying layout constants.
+Fix the capacity `C` and the stable extent of the readable source. Require
+exclusive access to the destination and disjoint source and destination
+ranges. Check capacity, indices, lengths, relative bounds and possible
+overflow, including for symbolic inputs. Derive target inputs from the
+frozen owner so that layout constants have a single definition.
 
 ### P: composed positive client
 
-P combines the selected mechanisms in one executable definition and theorem:
+Give P one executable definition and one theorem covering all four steps.
 
-1. Enter a scoped callback with destination owner, stable source read authority, and runtime length `n`; validate `n` against source extent and `C` before any source read, destination index, or pointer calculation.
-2. Zero-fill the entire destination using a total repeatable callback returning `0`, capturing only stable public values with no competing destination loan, allocation, or external effect (invocation count matches destination bound; capture and write permissions proved separately).
-3. On invalid `n`, return the declared invalid result with the initialized destination owner restored. Otherwise copy the source prefix once into the private destination and run descriptor validation strictly against the private destination.
-4. Return success carrying runtime `n`, its bound witness, and initialized destination owner, or invalid carrying the initialized owner and failure evidence. Neither exit leaks the scoped loan or alters destination capacity, and success excludes session-table validation left to the receiver.
+1. Enter a scoped callback with the destination owner, stable permission
+   to read the source and runtime length `n`. Check `n` against the source
+   extent and `C` before reading the source, indexing the destination or
+   computing a pointer.
+2. Fill the destination with zeros, even if the length check failed.
+   Invoke a total, reusable callback once per destination byte. It returns
+   zero, captures only stable public values and has no competing destination
+   loan, allocation or external effect. Prove capture and write permissions
+   separately.
+3. If the length is invalid, return the declared failure without reading the
+   source. Otherwise copy the source prefix once and check the descriptor
+   using only the private copy. The receiver checks the session table.
+4. Return the initialized owner exactly once. Success also carries `n`
+   and its bound witness. Failure carries evidence of the error. End the
+   loan on both paths and preserve capacity, the source and unrelated memory.
 
-Every exit preserves the source and unrelated frame, fully initializes the
-destination, and restores ownership once. When `n` is admitted, the destination
-holds the copied prefix followed by zeros, even if `Descriptor.descriptor_check`
-rejects the header. When `n` is refused, the destination stays zero-filled and
-there are no source reads. Resolve any differences in failure-path writes before
-freezing the trial.
+An invalid length leaves the entire destination zeroed. An admitted length
+leaves the copied prefix followed by zeros, even if
+`Descriptor.descriptor_check` rejects the header. Resolve any differences
+in failure-path writes before freezing the trial.
 
-Exercises R-05-124 destination initialization, R-12-012a receiver validation, and selected descriptor encodings; full parser, session validation, cross-compartment init, Byzantine peers, and atomic-snapshot theorems remain out of scope.
+P covers destination initialization (R-05-124), receiver validation
+(R-12-012a) and selected descriptor encodings. It excludes the full parser,
+session validation, cross-compartment initialization, Byzantine peers and
+atomic snapshots.
 
 ### S: held-out staging client
 
-S applies the frozen generic disjoint-copy interface to private staging. Its baseline locks M7.1's lifetime, capacity, initial state, result, and exact failure status against `svc_op_record` (left open in the statement artifact). Freeze payload extent `d` separately from storage capacity `C`, prove `d <= C`, and test both boundaries (staging slack allows no larger payload). From an initialized destination, copy admitted `n` bytes preserving suffix, source, and unrelated frame, returning the owner on both success and failure; rejected lengths/extents refuse with no source read or destination write.
+Apply the frozen disjoint-copy interface to private staging. For the
+baseline, fix M7.1's lifetime, capacity, initial state, result and exact
+failure status against `svc_op_record`. The statement artifact leaves
+these open.
 
-Success payload equals the first acquired source prefix (verify `copy_once` by varying a modeled later image with fixed prefix). Adversarial atomic snapshots, concurrent SPSC, publication, notification, cancellation, DMA, and revocation require separate connection evidence.
+Freeze the payload extent `d` separately from storage capacity `C`. Prove
+`d <= C` and test both limits. Spare storage never increases the permitted
+payload. Start with an initialized destination and return its owner on
+both paths.
 
-Compare each client strictly to its matched baseline (preserving P/S init differences); generic operations must support both without client-specific CHERI facts in the generic theorem.
+- For an admitted length, copy `n` bytes. Preserve the destination suffix,
+  the source and unrelated memory. To test `copy_once`, keep the first
+  source prefix fixed and vary a later image. The result must match the
+  first prefix.
+- For an invalid length or extent, refuse without reading the source or
+  writing the destination.
+
+Adversarial atomic snapshots, concurrent single-producer/single-consumer
+queues, publication, notification, cancellation, DMA and revocation each
+need separate evidence.
+
+Compare each client with its own baseline. P initializes its destination
+and S receives an initialized one. The generic theorem must cover both
+without relying on client-specific CHERI facts.
 
 ## Selected composition and rejection cases
 
@@ -394,19 +448,27 @@ Test every row together in P. If any mechanism is missing, mark the trial
 unavailable until someone owns and estimates the missing work. Testing the
 features separately cannot establish that they work together.
 
-| Interaction in P | Positive obligation | Well-formed negative neighbor and intended failure |
+| Interaction in P | What must hold | What must fail |
 | --- | --- | --- |
-| Stable indices and erasure | Runtime `n`, fixed `C`, erased `n <= C` witness in bounded copy; retain success/error tag | Erase `n` while branching on it, or reuse bound witness after changing bound: fail phase/stale-bound check |
-| Mutation and dependency | Fill/copy update contents while preserving shape; consume old content facts | Justify final payload from pre-fill snapshot: fail memory representation or postcondition |
-| Scoped loans and results | Both branches return full owner and end loan | Return loan in error payload, or error without owner: fail escape/restoration |
-| Reusable callable, effects and count | Invoke zero-byte callback across loop indices with permitted captures, no external effect | Call consuming callable twice; hide captured destination write/alloc; alias capture with exclusive output: fail usage/effect/disjointness |
-| Typestate and branch joins | Fill establishes whole init before either exit; result variants carry distinct bound/status facts | Skip fill iteration yet claim whole init, read uninit byte, or claim success on error: fail init or branch postcondition |
-| Name and instance resolution | Local renames, qualified buffer ops, and unrelated imports preserve resolved constants | Silent representation/effect instance switch: require preserved meaning or explicit ambiguity |
-| Dependent computation and automation | Compute bounded cases; replay equation lemmas and exact transitive assumption audit | Global UIP, open generated obligations, or stuck concrete term: fail assumption, completeness, or computation |
+| Stable indices and erasure | Keep runtime `n`, fixed `C` and the result tag. Erase the `n <= C` witness. | The phase check rejects branching on erased `n`. Changing the bound invalidates the old witness. |
+| Mutation and dependency | Fill and copy preserve shape and invalidate facts about the old contents. | A snapshot from before the fill cannot establish the final representation or payload. |
+| Scoped loans and results | Both branches end the loan and return the full owner. | The escape and restoration checks reject an error that returns the loan or omits the owner. |
+| Callable reuse, effects and count | Invoke the zero callback at every index with permitted captures and no external effect. | Reject a second use of a consuming callable, a hidden write or allocation, and a capture that aliases the exclusive output. |
+| Typestate and branch joins | Fill initializes every byte before either exit. Each result carries its own bound or status facts. | Reject a skipped byte claimed as initialized, a read of an uninitialized byte or a success claim on the error path. |
+| Name and instance resolution | Local renames, qualified buffer operations and unrelated imports preserve the resolved constants. | A change of representation or effect instance must preserve meaning or report ambiguity. |
+| Dependent computation and automation | Compute bounded cases, replay equation lemmas and audit the exact transitive assumptions. | Reject global uniqueness of identity proofs (UIP), unfinished obligations and concrete terms that fail to compute. |
 
-Use the locked prover's existing definition/conversion rules (proved equality for the selected decidable index is allowed; global axioms are not). Saved search reconstructions must replay without the search service.
+Use the locked prover's rules for definitions and conversion. Equality
+proved for the selected decidable index is allowed. Global axioms are
+forbidden. Saved proofs must replay without the search service.
 
-Straight-line borrow inference, returning a loan beyond the callback, disjoint-field/nested reborrow inference, resizing, suspension, cancellation, handlers, concurrency, general grades, and a new frontend are **unavailable in this pilot**. General isolation, observation policy, and binary-leakage composition are **outside its source claim** ([core design](../language/core-design.md) covers wider mechanisms); SPSC, DMA, and atomic snapshots are **inapplicable to the sequential slice**, not proved absent.
+The pilot excludes straight-line borrow inference, loans that outlive
+a callback, inferred disjoint-field or nested reborrows, resizing,
+suspension, cancellation, handlers, concurrency, general grades and a new
+frontend. The [core design](../language/core-design.md) covers broader
+mechanisms. The source proof makes no claim about general isolation,
+observation policy or leakage across binaries. The sequential model says
+nothing about SPSC, DMA or atomic snapshots.
 
 ### Expected behavior, witnesses and mutations
 
@@ -639,18 +701,19 @@ independent of the trial and packaging decision.
 
 ## Accounting and decision thresholds
 
-Freeze selection thresholds pre-run; protocol changes require a new identity and fresh runs.
+Freeze the thresholds before the run. A protocol change requires a new
+trial identity and fresh runs.
 
-| Parameter | Threshold | Ground and interpretation |
-| --- | --- | --- |
-| Correctness and evidence | All positives hit endpoint; all negatives fail intended obligation; zero new assumptions, stale accepts, or undetected weakenings | Conjunctive guarantee; safety failures never average out |
-| Interactive diagnostic latency | p95 <= 2 s on frozen incremental sequence | Local edit-loop usability distinct from batch replay cost |
-| Replay limit | Warm <= 10 min; cold <= 30 min | Bounds edit/rebuild loop (timeouts stay undecided; repeated timeouts reject adoption) |
-| Held-out recurring effort | Candidate upper bound <= 0.90x matched baseline lower bound (incl. learning, adaptation, review, probes) | Predeclared margin above recording uncertainty, not a forecast |
-| Full accounting boundary | Conservative `NetSaved` > 0 at endpoint | Both pilot clients must repay attributable setup and shared work pre-expansion |
-| Native footprint and runtime support | Stack/peak storage <= baseline; zero new alloc/runtime support; hard bounds unchanged | Prevents buying speed with a larger resource envelope |
-| Native code and cycles | Executable code size and per-case cycles <= 1.05x baseline; zero hard-bound regressions | Experimental ratio exposing per-dimension failures |
-| Selected optimization | Cycles <= unoptimized on all cases; total optimized code bytes <= unoptimized | Retains only Pareto-dominating optimizations unless separately reviewed |
+| Measure | Acceptance threshold |
+| --- | --- |
+| Correctness and evidence | All positive cases reach the declared endpoint. Each negative case fails at the intended check. Reject any new assumption, acceptance of stale evidence or undetected weakening. |
+| Interactive diagnostics | The 95th percentile of latency on the frozen edit sequence is at most 2 seconds. |
+| Replay | Allow 10 minutes warm and 30 minutes cold. A timeout leaves the decision open. Repeated timeouts rule out adoption. |
+| Recurring work on the held-out client | The candidate's upper bound is at most 90% of the matched baseline's lower bound, including learning, adaptation, review and probes. This margin accounts for recording uncertainty. |
+| Full costs | Require conservative `NetSaved > 0` at the claimed endpoint. The two pilot clients must cover their share of setup and maintenance before expansion. |
+| Native footprint and support | Keep stack and peak storage at or below baseline and all hard limits unchanged. Require no new allocation or runtime support. |
+| Native code and cycles | Executable code size and cycles for each case must each stay within 105% of baseline. No hard bound may regress. |
+| Selected optimization | Without separate review, neither cycles for any case nor total code bytes may exceed the unoptimized version. |
 
 Account for all attributable work from initial qualification through P, S, and
 the change probes at the claimed endpoint. Close the source ledger first, then
@@ -709,8 +772,9 @@ proof alone is insufficient.
 
 Require accepted workflow results, the applicable reviewed fault model and
 [proofs for the exact artifact](compiler-route-contract.md#equivalent-artifact-endpoint).
-Promote the optimized image that passed the tests, with current source,
-validation, admission, resource and security evidence. Changes to bytes,
+Promote the exact optimized image that passed the tests, with current
+source, validation, admission, resource and security evidence. Never
+recompile, patch or rewrite the accepted bytes. Changes to bytes,
 relocations, linkage or configuration block promotion until the affected
 checks pass again. A digest establishes identity only.
 
