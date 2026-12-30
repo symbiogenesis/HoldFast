@@ -2079,6 +2079,8 @@ def _argument_parser() -> argparse.ArgumentParser:
     model.add_argument("--profile-frontier", action="store_true",
                        help="measure breadth-first search layers, work, parser, setup and search time")
     model.add_argument("--observer", type=Path, help="run this trusted executable from reset for each reachable edge")
+    model.add_argument("--observer-depth", type=int, metavar="N",
+                       help="with --observer, cover every enabled sequence of N actions from each state (default 1)")
     model.add_argument("--reach", action="append", default=[], metavar="FIELD=VALUE",
                        help="find a shortest path to a state matching all repeated --reach tests")
     model.add_argument("--deadlock-free", action="append", default=[], metavar="FIELD=VALUE",
@@ -3009,6 +3011,8 @@ def _dispatch_parsed(
         if args.command == "model-check":
             from toolchain import model_check
 
+            if args.observer_depth is not None and args.observer is None:
+                parser.error("--observer-depth requires --observer")
             if args.trace is not None and args.observer is not None:
                 parser.error("--trace and --observer select different replay modes")
             if (args.reach or args.deadlock_free) and (
@@ -3032,7 +3036,9 @@ def _dispatch_parsed(
             else:
                 limit = model_check.DEFAULT_MAX_STATES if args.max_states is None else args.max_states
                 if args.observer is not None:
-                    result = model_check.conform(snapshot.data, parsed, args.machine, args.observer, max_states=limit)
+                    depth = 1 if args.observer_depth is None else args.observer_depth
+                    result = model_check.conform(snapshot.data, parsed, args.machine, args.observer,
+                                                 max_states=limit, observer_depth=depth)
                 else:
                     progress = None
                     if args.leads_to is not None:

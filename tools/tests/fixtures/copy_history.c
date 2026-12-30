@@ -4,6 +4,29 @@
 #include <string.h>
 #include "vos_copy_service.h"
 
+#ifdef HOLDFAST_DELAYED_REFUSAL
+/* Faulty service wrapper. A rejected generation poisons a later delivery
+ * without changing the ring or any output of the rejected call. */
+static int poisoned;
+
+static int faulty_submit(vos_copy_ring *queue, uint32_t generation, uint32_t id, uint32_t op,
+                         const uint8_t *source, size_t extent, size_t size, uint32_t *signal)
+{
+    int ok = vos_copy_submit(queue, generation, id, op, source, extent, size, signal);
+    poisoned = !ok && generation != queue->hdr.Generation && queue->hdr.Produced - queue->hdr.Consumed == 1;
+    return ok;
+}
+
+static int faulty_take(vos_copy_ring *queue, uint8_t *dst, size_t capacity, size_t *size, uint32_t *id)
+{
+    if (poisoned && capacity > 0) return 0;
+    return vos_copy_take(queue, dst, capacity, size, id);
+}
+
+#define vos_copy_submit faulty_submit
+#define vos_copy_take faulty_take
+#endif
+
 static vos_copy_ring ring;
 static unsigned char previous[sizeof ring];
 static size_t length = 99;

@@ -22,7 +22,7 @@ def _observed_calls() -> None:
     machine = "CopyCalls"
     observer = TOOLS / "tests/fixtures/copy_history.c"
     retained = ["Submit", "Submit", "Duplicate", "ShortTake", "Take", "Take"]
-    observations: set[str] = set()
+    observations: set[tuple[str, str]] = set()
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
         for fault, index, witness in (
@@ -33,22 +33,33 @@ def _observed_calls() -> None:
             ("write_dest_on_refused_take", None, ["EmptyTake"]),
             ("corrupted_untouched_suffix", None, ["Submit", "TakeWithSpace"]),
             ("scan_only_oldest_live_id", 3, ["Submit", "Submit", "Duplicate"]),
+            ("delayed_refusal", None, ["Submit", "WrongGeneration", "Take"]),
         ):
-            header = copy_service_trial._render_vos_copy_service_header(lowered.c_source, mutate_fault=fault)
+            delayed = fault == "delayed_refusal"
+            flags = ["-DHOLDFAST_DELAYED_REFUSAL"] if delayed else []
+            header = copy_service_trial._render_vos_copy_service_header(
+                lowered.c_source, mutate_fault=None if delayed else fault)
             (directory / "vos_copy_service.h").write_text(header, encoding="utf-8")
             for opt in ("-O0", "-O2"):
                 exe = directory / "observer"
                 subprocess.run(["cc", "-std=c11", opt, "-Wall", "-Wextra", "-Werror",
-                                "-DHOLDFAST_COPY_TRIAL_HOST", "-I", str(directory), str(observer), "-o", str(exe)],
+                                "-DHOLDFAST_COPY_TRIAL_HOST", *flags, "-I", str(directory), str(observer), "-o", str(exe)],
                                cwd=directory, timeout=60, check=True)
                 result = model_check.conform(model, tree, machine, exe)
                 ensure(result["observer_sha256"] == sha256_bytes(exe.read_bytes())
                        and result["source_sha256"] == sha256_bytes(model), "observer or model identity lost")
-                if witness is None:
+                single_digest = str(result["observations_sha256"])
+                if witness is None or delayed:
                     ensure(result["status"] == "edges-checked" and result["states"] == 11
                            and result["runs"] == result["transitions"] == result["checked_edges"] == 45
                            and result["events"] == 156, f"edge replay at {opt} diverged: {result}")
-                    observations.add(str(result["observations_sha256"]))
+                    result = model_check.conform(model, tree, machine, exe, observer_depth=2)
+                if witness is None:
+                    ensure(result["status"] == "edges-checked" and result["observer_depth"] == 2
+                           and result["checked_edges"] == 45 and result["events"] == 812
+                           and result["runs"] == result["checked_sequences"] == 188,
+                           f"pair replay at {opt} diverged: {result}")
+                    observations.add((single_digest, str(result["observations_sha256"])))
                     with raises(ValueError, msg="observer accepted an unsupported action"):
                         model_check.conform(model, tree, "CopyHistory", exe)
                 else:
@@ -76,5 +87,5 @@ def _observed_calls() -> None:
 
 
 def cases() -> list[Case]:
-    return [Case("replay every copy service C11 call edge, the six-call history and six mutations",
+    return [Case("replay every copy service C11 call edge and pair, the six-call history and seven mutations",
                  _observed_calls, lane="toolchain")]

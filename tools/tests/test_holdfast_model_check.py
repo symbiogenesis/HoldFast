@@ -311,7 +311,11 @@ def _command() -> None:
                 code, output, diagnostics = _invoke(path, "Demo", "--observer", "adapter", "--max-states", "2")
                 ensure(code == 0 and not diagnostics and json.loads(output)["status"] == "edges-checked",
                        f"observer CLI failed: {output} {diagnostics}")
-                conform.assert_called_once_with(source, parsed, "Demo", Path("adapter"), max_states=2)
+                conform.assert_called_once_with(source, parsed, "Demo", Path("adapter"), max_states=2, observer_depth=1)
+                code, _, _ = _invoke(path, "Demo", "--observer", "adapter", "--observer-depth", "3")
+                ensure(code == 0 and conform.call_args.kwargs["observer_depth"] == 3, "lost observer depth")
+                with raises(SystemExit, msg="accepted a depth without an observer"):
+                    _invoke(path, "Demo", "--observer-depth", "1")
                 with raises(SystemExit, msg="accepted simultaneous trace replay and observation"):
                     _invoke(path, "Demo", "--observer", "adapter", "--trace", "trace.json")
             code, output, diagnostics = _invoke(path, "Other")
@@ -774,6 +778,67 @@ def _edge_coverage() -> None:
            f"edgeless machine lost its initial check: {reset}")
 
 
+def _observer_histories() -> None:
+    source, parsed = _swap(_boolean(True))
+    paths: list[tuple[str, ...]] = []
+
+    def observe(actions: tuple[str, ...], limit: int) -> bytes:
+        paths.append(actions)
+        return _observe_swap(actions, limit)
+
+    for depth in (2, 3, 8):
+        # From reset, swap at most once. From the other state only Idle remains enabled.
+        paths.clear()
+        report = model_check.check(source, parsed, "Demo", observer=observe, observer_depth=depth)
+        idle = ("Idle",) * depth
+        expected = {idle, ("Swap", *idle)}
+        expected.update((*idle[:index], name, *idle[index + 1:])
+                        for index in range(depth) for name in ("Swap", "Alternate"))
+        ensure(set(paths) == expected and len(paths) == len(expected),
+               f"missed or duplicated an enabled history at depth {depth}: {paths}")
+        ensure(report["status"] == "edges-checked" and report["observer_depth"] == depth
+               and report["runs"] == report["checked_sequences"] == len(paths)
+               and report["events"] == depth * len(paths) + 1
+               and report["checked_edges"] == 4, f"lost observation coverage: {report}")
+        repeat = model_check.check(source, parsed, "Demo", observer=_observe_swap, observer_depth=depth)
+        ensure(repeat == report, "alternate histories were unstable between runs")
+
+    for invalid in (False, 0, -1, model_check.MAX_OBSERVATIONS + 1):
+        with raises(ValueError, msg="accepted invalid observer depth"):
+            model_check.check(source, parsed, "Demo", observer=observe, observer_depth=invalid)
+    with raises(ValueError, msg="ignored depth without observer"):
+        model_check.check(source, parsed, "Demo", observer_depth=2)
+    for budget, value, reason in (("MAX_RUNS", 5, "run-limit"), ("MAX_OBSERVATIONS", 18, "observation-limit"),
+                                  ("MAX_TRACE_BYTES", 600, "trace-limit")):
+        paths.clear()
+        with patch.object(model_check, budget, value):
+            partial = model_check.check(source, parsed, "Demo", observer=observe, observer_depth=2)
+        ensure(partial["status"] == "incomplete" and partial["reason"] == reason
+               and partial["runs"] == len(paths) < 6, f"published partial history coverage: {partial}")
+
+    # All paths terminate before the requested depth. Both labels for the
+    # same intermediate state must still exercise the last transition.
+    value = _variable("count")
+    terminal, tree = _machine(_boolean(True), (("count", "u8", _natural(0)),), (
+        ("Begin", _binary("==", value, _natural(0)), (("count", _natural(1)),)),
+        ("Other", _binary("==", value, _natural(0)), (("count", _natural(1)),)),
+        ("End", _binary("<", value, _natural(2)), (("count", _natural(2)),)),
+    ))
+    paths.clear()
+
+    def finish(actions: tuple[str, ...], _limit: int) -> bytes:
+        paths.append(actions)
+        values = {None: 0, "Begin": 1, "Other": 1, "End": 2}
+        return b"\n".join(json.dumps({"action": name, "state": {"count": values[name]}}).encode()
+                          for name in (None, *actions))
+
+    result = model_check.check(terminal, tree, "Demo", observer=finish, observer_depth=4)
+    ensure(result["status"] == "edges-checked" and result["checked_edges"] == 4
+           and result["checked_sequences"] == 0 and len(paths) == 3
+           and set(paths) == {("Begin", "End"), ("Other", "End"), ("End",)},
+           f"terminal run omitted or duplicated: {paths}")
+
+
 def _edge_failures() -> None:
     source, parsed = _swap(_boolean(True))
     first = _observe_swap(("Swap",))
@@ -859,6 +924,7 @@ def cases() -> list[Case]:
             Case("progress command modes and typed predicate refusals", _progress_command),
             Case("copy history starvation and weak delivery fairness", _copy_progress, lane="toolchain"),
             Case("observe every reachable labeled edge from a fresh reset", _edge_coverage),
+            Case("cover alternate histories, cycles and terminal prefixes within observer limits", _observer_histories),
             Case("reject incomplete observations and replay the first bad snapshot", _edge_failures),
             Case("stop and reap observers on run, campaign and time limits", _observer_process_limits, lane="guest"),
             Case("always clauses on every edge and copy history mutations", _event_history, lane="toolchain"),

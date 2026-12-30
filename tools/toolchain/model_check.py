@@ -427,18 +427,15 @@ def _path(
     model: _Model,
     index: int,
     history: _History,
-    final_edge: _Edge | None,
+    suffix: tuple[_Edge, ...] = (),
 ) -> list[_Edge] | None:
-    """Recover a shortest prefix and optionally append an edge, even to a known state."""
-    steps: list[_Edge] = []
+    """Recover a shortest prefix and append a walk, even through previously seen states."""
     # Bound the decoded trace before allocating it, including JSON whitespace.
     step_size = 64 + sum(len(field) + 32 for field in model.fields)
-    size = step_size
-    if final_edge is not None:
-        steps.append(final_edge)
-        size += step_size + len(final_edge[1].name)
+    size = step_size + sum(step_size + len(action.name) for _, action in suffix)
     if size > MAX_TRACE_BYTES:
         return None
+    steps = list(reversed(suffix))
     while index:
         action = model.actions[history.actions[index]]
         size += step_size + len(action.name)
@@ -457,7 +454,7 @@ def _counterexample(
     history: _History,
     final_edge: _Edge | None = None,
 ) -> dict[str, Json] | None:
-    steps = _path(model, index, history, final_edge)
+    steps = _path(model, index, history, () if final_edge is None else (final_edge,))
     if steps is None:
         return None
     state = model.initial
@@ -499,7 +496,7 @@ def _state_verdict(
             continue
         if query.witness is None:
             raise RuntimeError("missing witness for reachable state")
-        path = _path(model, query.witness, history, None)
+        path = _path(model, query.witness, history)
         if path is None:
             return {**search, "status": "incomplete", "reason": "trace-limit"}
         previous = model.unpack(model.initial)
@@ -535,12 +532,16 @@ def _state_verdict(
 
 
 def check(source: bytes, tree: Json, machine: str, *, max_states: int = DEFAULT_MAX_STATES,
-          observer: _Observer | None = None, progress: Progress | None = None,
+          observer: _Observer | None = None, observer_depth: int = 1, progress: Progress | None = None,
           reach: tuple[str, ...] = (), deadlock_free: tuple[str, ...] = (),
           profile_frontier: bool = False) -> dict[str, Json]:
     """Explore the machine before any optional observation or progress analysis."""
     if type(max_states) is not int or not 1 <= max_states <= MAX_STATES:
         raise ValueError(f"max_states must be between 1 and {MAX_STATES}")
+    if type(observer_depth) is not int or not 1 <= observer_depth <= MAX_OBSERVATIONS:
+        raise ValueError(f"observer_depth must be between 1 and {MAX_OBSERVATIONS}")
+    if observer_depth != 1 and observer is None:
+        raise ValueError("observer_depth requires an observer")
     started = time.perf_counter_ns() if profile_frontier else 0
     digest = hashlib.sha256(source).hexdigest()
     compiler = _Compiler(source)
@@ -640,9 +641,9 @@ def check(source: bytes, tree: Json, machine: str, *, max_states: int = DEFAULT_
                 continue
             enabled[action_id] = 1
             transitions += 1
-            if progress is not None:
-                if transitions > MAX_PROGRESS_EDGES:
-                    return report("incomplete", reason="progress-edge-limit")
+            if progress is not None and transitions > MAX_PROGRESS_EDGES:
+                return report("incomplete", reason="progress-edge-limit")
+            if progress is not None or (observer is not None and transitions <= MAX_OBSERVATIONS):
                 outgoing.append((action.name, successor))
             if model.always and (result := inspect_step(expanded, state, (successor, action))) is not None:
                 return result
@@ -660,7 +661,7 @@ def check(source: bytes, tree: Json, machine: str, *, max_states: int = DEFAULT_
             history.actions.append(action_id)
             if (result := inspect(successor)) is not None:
                 return result
-        if progress is not None:
+        if progress is not None or (observer is not None and transitions <= MAX_OBSERVATIONS):
             edges[state] = tuple(outgoing)
             outgoing.clear()
         if target is not None or required is not None:
@@ -686,7 +687,8 @@ def check(source: bytes, tree: Json, machine: str, *, max_states: int = DEFAULT_
     if target is not None or required is not None:
         return _state_verdict(source, tree, machine, model, history, report("safe"), target, required)
     if observer is not None:
-        return _observe_edges(source, tree, machine, model, history, transitions, observer, report("safe"))
+        return _observe_edges(source, tree, machine, model, history, edges, transitions,
+                              observer, observer_depth, report("safe"))
     if progress is not None and predicates is not None:
         return _check_progress(source, tree, machine, model, edges, report("safe"), progress, *predicates)
     return report("safe")
@@ -877,16 +879,40 @@ def _check_progress(
     })
 
 
-def _paths(model: _Model, history: _History) -> Iterator[list[_Edge] | None]:
-    # After successful closure an edgeless machine can only have the reset observation.
+def _paths(model: _Model, history: _History, edges: _Graph, depth: int) -> Iterator[list[_Edge] | None]:
+    """Emit one path per enabled walk of the requested depth and each earlier terminal history."""
     if not model.actions:
         yield []
-    # Discovery order is breadth-first. Recompute outgoing edges instead of retaining a second graph.
+        return
+    actions = {action.name: action for action in model.actions}
+    distance = [0]
+    tree: set[tuple[int, str]] = set()
+    for index in range(1, len(history.states)):
+        parent = history.parents[index]
+        distance.append(distance[parent] + 1)
+        tree.add((parent, model.actions[history.actions[index]].name))
+
+    # Each requested history follows the discovery tree up to a unique first
+    # departure, after which at most depth actions (including that departure)
+    # remain. Visit tree children in the outer loop so convergent histories
+    # stay distinct without generating duplicate paths or expanding cycles forever.
     for index, state in enumerate(history.states):
-        for action in model.actions:
-            successor = action.successor(state)
-            if successor is not None:
-                yield _path(model, index, history, (successor, action))
+        stack = [iter(edges[state])]
+        walk: list[_Edge] = []
+        while stack:
+            edge = next(stack[-1], None)
+            if edge is None:
+                stack.pop()
+                if walk:
+                    walk.pop()
+                continue
+            name, successor = edge
+            step = (successor, actions[name])
+            if distance[index] + len(walk) + 1 >= depth or not edges[successor]:
+                yield _path(model, index, history, (*walk, step))
+            if len(walk) + 1 < depth and (walk or (index, name) not in tree):
+                walk.append(step)
+                stack.append(iter(edges[successor]))
 
 
 def _observe_edges(
@@ -895,21 +921,29 @@ def _observe_edges(
     machine: str,
     model: _Model,
     history: _History,
+    edges: _Graph,
     transitions: int,
     observer: _Observer,
+    depth: int,
     search: dict[str, Json],
 ) -> dict[str, Json]:
     """Compare exact observations with previously checked states, including every intermediate step."""
-    checked = events = runs = received = 0
+    checked: set[tuple[int, str]] = set()
+    sequences = events = runs = received = 0
     observations = hashlib.sha256()
 
     def verdict(status: str, **detail: Json) -> dict[str, Json]:
-        return {**search, "scope": "observed-reachable-edges", "status": status, "checked_edges": checked,
+        return {**search, "scope": "observed-reachable-edges", "status": status,
+                "observer_depth": depth, "checked_sequences": sequences, "checked_edges": len(checked),
                 "runs": runs, "events": events, "observations_sha256": observations.hexdigest(), **detail}
 
-    if transitions > MAX_RUNS:
+    if depth == 1 and transitions > MAX_RUNS:
         return verdict("incomplete", reason="run-limit")
-    for path in _paths(model, history):
+    if transitions >= MAX_OBSERVATIONS:
+        return verdict("incomplete", reason="observation-limit")
+    for path in _paths(model, history, edges, depth):
+        if runs >= MAX_RUNS:
+            return verdict("incomplete", reason="run-limit")
         limit = min(MAX_TRACE_BYTES, MAX_OBSERVER_BYTES - received)
         if path is None or limit <= 0:
             return verdict("incomplete", reason="trace-limit")
@@ -958,9 +992,13 @@ def _observe_edges(
                 events += 1
         if next(lines, None) is not None:
             return verdict("mismatch", reason="extra-step", index=len(trace), actions=list(requested))
-        if path:
-            checked += 1
-    if checked != transitions:
+        if len(path) >= depth:
+            sequences += 1
+        previous = model.initial
+        for state, action in path:
+            checked.add((previous, action.name))
+            previous = state
+    if len(checked) != transitions:
         raise RuntimeError("observer coverage differs from the explored graph")
     return verdict("edges-checked")
 
@@ -1003,7 +1041,7 @@ def _run_observer(executable: Path, actions: tuple[str, ...], limit: int, deadli
 
 
 def conform(source: bytes, tree: Json, machine: str, executable: Path,
-            *, max_states: int = DEFAULT_MAX_STATES) -> dict[str, Json]:
+            *, max_states: int = DEFAULT_MAX_STATES, observer_depth: int = 1) -> dict[str, Json]:
     """Run a trusted [reset observer](../../docs/tooling/model-checking.md#checking-every-edge) per path."""
     snapshot = read_source(executable.absolute(), max_bytes=MAX_OBSERVER_BYTES)
     if len(snapshot.data) > MAX_OBSERVER_BYTES:
@@ -1013,6 +1051,6 @@ def conform(source: bytes, tree: Json, machine: str, executable: Path,
     def observe(actions: tuple[str, ...], limit: int) -> bytes:
         return _run_observer(snapshot.path, actions, limit, deadline)
 
-    result = check(source, tree, machine, max_states=max_states, observer=observe)
+    result = check(source, tree, machine, max_states=max_states, observer=observe, observer_depth=observer_depth)
     ensure_unchanged(snapshot)
     return {**result, "observer_sha256": hashlib.sha256(snapshot.data).hexdigest()}
