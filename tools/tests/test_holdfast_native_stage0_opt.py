@@ -83,7 +83,12 @@ def _synthetic_passes_and_idempotence_case() -> None:
         f"unexpected PASS_NAMES: {native_stage0_opt.PASS_NAMES!r}",
     )
     fixture = native_stage0_opt.build_synthetic_fixture()
-    report = native_stage0_opt.optimize_stage0_ir(fixture)
+    with patch.object(native_stage0_ir, "_validate_stage0_ir", wraps=native_stage0_ir._validate_stage0_ir) as validate:
+        report = native_stage0_opt.optimize_stage0_ir(fixture)
+    ensure(validate.call_count == 2 and validate.call_args_list[0].args[0] is fixture
+           and validate.call_args_list[1].args[0] is report["optimized_ir"],
+           "validate the original and optimized modules once each")
+    ensure(fixture == native_stage0_opt.build_synthetic_fixture(), "rewriting mutated the original module")
     ensure(report["idempotent"] is True, "optimization must be idempotent")
     counts = cast("dict[str, int]", report["rewrites_by_pass"])
     for pass_name in EXPECTED_PASSES:
