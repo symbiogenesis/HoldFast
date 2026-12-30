@@ -92,6 +92,7 @@ from toolchain.elaborate_types import (
     _IntSpec,
     _Meta,
     _parse_numeric_magnitude,
+    _prelude_for,
     _RecordField,
     _RecordInfo,
     _RecordMethod,
@@ -3921,7 +3922,7 @@ def _elaborate_module(
         with phase("generate-gallina"):
             proof_unit = elaborator.proof_unit
             requires = ""
-            prelude = _PRELUDE
+            prelude = _prelude_for(_INT_SPECS["usize"].bits)
             if proof_unit is not None:
                 imported = elaborator.imported_modules.copy()
                 for dependency in elaborator.imported_modules:

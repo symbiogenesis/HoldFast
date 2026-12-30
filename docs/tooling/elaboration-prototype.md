@@ -1103,10 +1103,26 @@ For an unsigned `ShiftLeft` of a widened byte by a literal count, the replay
 checks the count and result bounds and proves checked and ordinary execution
 agree for every byte, including bytes read from a span.
 The replay also proves unsigned multiplication of a losslessly widened word
-by a constant when the full source range fits after scaling, in either operand
-order.
+by a constant in either operand order. If the full source range would
+overflow, it can retain a sufficient upper bound on that word as a premise.
 Unsupported operands receive no equation verdict.
 [Replay fixtures](../../tools/toolchain/elaboration_check.py)
+
+### Checking arithmetic at two word widths
+
+Use `holdfast-parser check-arithmetic SOURCE --portable` to require both
+32-bit and 64-bit `usize`. The checker parses one source snapshot, then
+elaborates and audits the equations separately with each width in the
+integer model and Gallina prelude. A passing report binds the two generated
+files and statement inventories to the same source digest. The ordinary
+command still uses 64 bits. Both commands check source arithmetic only.
+The [target ABI](../language/first-release.md#primitive-semantics) and native
+lowering keep their own qualification requirements.
+
+For a `u32` slot, `usize.From(slot) * 16usize` fits at both widths under
+`requires slot <= 268435455u32`. Allowing the next slot requires 33 bits.
+The [regression](../../tools/tests/test_holdfast_copy_word_replay.py#_portable_offsets)
+also checks a shift, the reversed product and the default width after refusal.
 
 ### Tracing elaboration
 

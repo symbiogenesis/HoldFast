@@ -26,6 +26,7 @@ from toolchain.elaborate_types import CheckedElaboration
 from toolchain.hashing import sha256_bytes
 from toolchain.package_navigation import Navigation
 from toolchain.source_file import SourceFile, ensure_unchanged, read_source
+from toolchain.surface_syntax import nodes
 
 
 @dataclass(frozen=True)
@@ -61,6 +62,7 @@ class Case:
     workspace: Path | None
     lock: Path | None
     diagnostic: Diagnostic | None
+    production_lock: Path | None = None
 
 
 def _read_input(path: Path, limit: int = MAX_SOURCE_BYTES) -> SourceFile:
@@ -120,6 +122,8 @@ def _load_cases(manifest: SourceFile) -> tuple[Case, ...]:
             keys.add("harness")
         if kind == "reject":
             keys.add("diagnostic")
+        if kind == "replay" and "lock" in keys and "production_lock" in row:
+            keys.add("production_lock")
         if set(row) != keys:
             raise ValueError(f"case {name!r} requires fields {', '.join(sorted(keys))}")
         cases[name] = Case(
@@ -129,6 +133,7 @@ def _load_cases(manifest: SourceFile) -> tuple[Case, ...]:
             _path(directory, row["workspace"], "workspace") if "workspace" in row else None,
             _path(directory, row["lock"], "lock") if "lock" in row else None,
             _diagnostic(row["diagnostic"], name, locked="lock" in row) if kind == "reject" else None,
+            _path(directory, row["production_lock"], "production_lock") if "production_lock" in row else None,
         )
     return tuple(cases.values())
 
@@ -191,7 +196,7 @@ class CheckedCase:
             raise ValueError("locked package case requires a workspace and lock")
         lock, closure, outputs = packages.checked_modules(
             root, case.workspace, case.lock, linked_proofs=True,
-            navigation=navigation if trace else None, compiled=compiled,
+            navigation=navigation if trace or case.production_lock is not None else None, compiled=compiled,
         )
         if lock != inputs:
             raise ValueError("package lock changed during the case")
@@ -202,6 +207,55 @@ class CheckedCase:
             checked, = self.outputs.values()
             self.lowered = sync_lowering.lower_module(self.inputs, json.loads(checked.syntax), checked=checked)
         return self.lowered
+
+
+def _root_modules(raw: bytes) -> set[str]:
+    lock = json.loads(raw)
+    return packages.module_names(lock["packages"][lock["root"][0]])
+
+
+def _check_production(root: Path, compiled: parser.Build, workspace: Path, lock: Path,
+                      client: CheckedCase) -> tuple[bytes, dict[str, str]]:
+    """Compare production in isolation with its projection from the importing client's build."""
+    nav = Navigation()
+    raw, closure, outputs = packages.checked_modules(
+        root, workspace, lock, linked_proofs=True, navigation=nav, compiled=compiled,
+    )
+    production = outputs.keys()
+    if not production < client.outputs.keys():
+        raise ValueError("test client must extend the production closure")
+    edges: dict[str, set[str]] = {}
+    for site, target in client.navigation.references:
+        if site.module not in production:
+            edges.setdefault(site.module, set()).add(target.module)
+    reached = _root_modules(client.inputs)
+    pending = list(reached)
+    while pending:
+        for target in edges.get(pending.pop(), set()) - reached:
+            reached.add(target)
+            pending.append(target)
+    if not reached.intersection(_root_modules(raw)):
+        raise ValueError("test client has no resolved reference to the production package")
+    if (nav.references != {edge for edge in client.navigation.references if edge[0].module in production}
+            or nav.instances != {s: i for s, i in client.navigation.instances.items() if s.module in production}
+            or nav.declarations != {s: d for s, d in client.navigation.declarations.items() if s.module in production}):
+        raise ValueError("test client changed production name resolution")
+
+    hashes = {}
+    for module, checked in outputs.items():
+        source = closure.sources[module]
+        imported = client.outputs[module]
+        if source != client.sources[module] or checked != imported:
+            raise ValueError(f"test client changed production elaboration for {module}")
+        parsed = json.loads(checked.syntax)
+        if not any(node["kind"] == "function" and node.get("body") is not None for node in nodes(parsed["ast"])):
+            continue
+        original = sync_lowering.lower_module(source, parsed, checked=checked)
+        actual = sync_lowering.lower_module(client.sources[module], json.loads(imported.syntax), checked=imported)
+        if original != actual:
+            raise ValueError(f"test client changed production lowering for {module}")
+        hashes[module] = sha256_bytes(original.c_source.encode("utf-8"))
+    return raw, hashes
 
 
 def _run_case(
@@ -238,6 +292,11 @@ def _run_case(
             outputs = build.outputs
             report = {"lock_sha256": sha256_bytes(locked)}
             if case.diagnostic is None:
+                production = None
+                if case.production_lock is not None:
+                    production, hashes = _check_production(root, compiled, case.workspace, case.production_lock, build)
+                    report["production_lock_sha256"] = sha256_bytes(production)
+                    report["production_c_sha256"] = hashes
                 imports, claims = [], []
                 for output in outputs.values():
                     unit = output.proof_unit
@@ -246,6 +305,8 @@ def _run_case(
                     imports.append(unit.name)
                     claims.extend(_exports(output.gallina, unit.module))
                 report.update(_replay(packages.proof_sources(outputs), imports, claims, endpoint="source-verified"))
+                if production is not None and case.production_lock is not None:
+                    packages.recheck_locked_inputs(root, case.workspace, case.production_lock, production, compiled=compiled)
                 packages.recheck_locked_inputs(root, case.workspace, case.lock, locked, compiled=compiled)
     except HoldFastError as error:
         observed = Diagnostic(error.kind, error.line, error.column, rule=error.rule, module=error.source_module)

@@ -11308,3 +11308,63 @@ of 256 in 511 layers and charged 851,968 work units. Sixteen flags reached
 at 39,202 states stopped it one state short of completing the widest layer
 after 262,081 transitions. These synthetic controls exercise the
 [CPU baseline](../../PLAN.md#q25bs).
+
+## Packet progress with an extra abort
+
+Rocq checked the [progress control](../../tools/rocq/packet_residue.v#abort_control)
+for every completed execution of the local word model. Adding an immediate
+abort preserves all ordinary observations and the successful execution.
+The empty prefix ending in that abort violates progress. The
+[linked example](../../tools/tests/test_holdfast_packet_execution.py#_kernel)
+keeps the image, initial state and replay fixed.
+[Compiler refinement](../../PLAN.md#q25ao) remains open.
+
+## Successive packets
+
+The [source proof](../../tools/rocq/packet_resources.v#successive_packets)
+composes any list of valid packets with arbitrary trailing bytes. Each
+success consumes exactly the header and copied payload. The caller can
+reuse the destination after closing the view. The
+[history proof](../../tools/rocq/packet_footprint.v#frame_reads)
+checks the exact set of arena bytes read. The source and history suites
+passed 22 cases, including empty payloads, leftover bytes and a discarded
+extra read. [Caller example](../tooling/packet-walkthrough.md#successive-packets)
+
+## Selecting proof premises
+
+The [probe controls](../../tools/tests/test_holdfast_proof_probe.py)
+checked a missing branch guard, a provisional assertion and independent
+evidence of the same fact. Standalone and locked probes used the
+[same selection rules](../tooling/agent-proof-playbook.md#checking-which-premises-a-candidate-needs).
+The repaired proof still goes through the ordinary proof audit.
+
+## Reusing optimized callers
+
+Rocq proved [equality with a fresh build](../../tools/rocq/native_stage0_reuse.v#exact_rebuild)
+for a mixture of reused and regenerated Stage 0 entries. Changing the mask
+in `SlotIndex` from 63 to 127 regenerated the provider and five callers
+and retained fourteen entries. At index 65 the old expansion returned
+one and the replacement returned zero. The [optimizer suite](../../tools/tests/test_holdfast_native_stage0_opt.py)
+passed 18 cases. [Cross-package and final-image reuse](../../PLAN.md#q25id)
+remains open.
+
+## Arithmetic replay at both word widths
+
+The [unchanged copy service](../../examples/copy_service.hf) passed all
+23 word equations independently with 32-bit and 64-bit `usize` under
+[portable replay](../tooling/elaboration-prototype.md#checking-arithmetic-at-two-word-widths).
+The [offset controls](../../tools/tests/test_holdfast_copy_word_replay.py#_portable_offsets)
+proved both operand orders up to slot 268,435,455 and refused the next
+slot at 32 bits. A right shift by 31 passed at both widths and a shift by
+32 required the wider word. [Target correspondence](../../PLAN.md#q25at)
+remains open.
+
+## Test client isolation
+
+The [locked settings client](../../tools/tests/test_holdfast_package_cases.py#_client_isolation)
+preserved the checked production closure and the C emitted for search
+and paired sorting. The combined cold replay reported no assumptions.
+Using the client as its own baseline, dropping the production reference,
+weakening the client precondition and injecting an extra C helper each
+failed. Changing the baseline lock selected the case for rerun.
+[Package cases](../tooling/tooling-protocols.md#package-owned-acceptance-cases)

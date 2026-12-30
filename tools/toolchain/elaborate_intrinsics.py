@@ -1011,7 +1011,7 @@ class _IntrinsicsMixin:
         elif (widened := self._widened_byte_equation(operation, spec, operands)) is not None:
             statement, script = widened
         elif operation == "mul" and not spec.signed and (
-            product := self._widened_product_equation(spec, operands)
+            product := self._widened_product_equation(spec, operands, facts)
         ) is not None:
             statement, script = product
         elif operation in {"div", "rem"} and spec.const == _U8 and (
@@ -1121,7 +1121,7 @@ class _IntrinsicsMixin:
         return statement, script
 
     def _widened_product_equation(
-        self: _Elaborator, spec: _IntSpec, operands: tuple[_Term, ...],
+        self: _Elaborator, spec: _IntSpec, operands: tuple[_Term, ...], facts: list[_Term],
     ) -> tuple[str, str] | None:
         for index, operand in enumerate(operands):
             head, arguments = self.spine(operand)
@@ -1137,16 +1137,40 @@ class _IntrinsicsMixin:
             if source is None or source.signed or source.bits > spec.bits or literal is None:
                 continue
             value = cast("int", literal.value)
-            if value < 0 or source.max_val * value > spec.max_val:
+            if value < 0:
                 continue
+            premise, guard = "", ""
+            if source.max_val * value > spec.max_val:
+                for fact in self._expand_word_replay_facts(facts):
+                    comparison = self._parse_cmp_fact_shape(fact)
+                    if comparison is None or comparison[1] != source:
+                        continue
+                    op, _, subject, bound = comparison
+                    if op in {"ge", "gt"}:
+                        op, subject, bound = ("le" if op == "ge" else "lt"), bound, subject
+                    if op not in {"le", "lt"} or subject != arguments[0]:
+                        continue
+                    limit = self._word_replay_literal(bound)
+                    if limit is None:
+                        continue
+                    maximum = cast("int", limit.value)
+                    if (maximum - int(op == "lt")) * value > spec.max_val:
+                        continue
+                    rhs = self.render(bound)
+                    premise = f"holdfast_int_{op} {source.tag} holdfast_operand {rhs} = true -> "
+                    guard = (f"intro G. apply (proj1 (HoldFastWordReplay.{op} {source.tag} _ _ eq_refl)) in G. "
+                             f"change (HoldFastWordReplay.unsigned {source.tag} {rhs}) with ({maximum}%Z) in G. ")
+                    break
+                else:
+                    continue
             term = self.render(factor)
             args = [term, term]
             args[index] = f"({self.render(head)} holdfast_operand)"
             params = " ".join(args)
-            statement = (f"forall holdfast_operand : holdfast_int {source.tag}, "
+            statement = (f"forall holdfast_operand : holdfast_int {source.tag}, {premise}"
                          f"holdfast_int_chk_mul {spec.tag} {params} = "
                          f"holdfast_Result_Ok _ _ (holdfast_int_mul {spec.tag} {params})")
-            script = ("intro holdfast_operand. apply HoldFastWordReplay.mul_ok; [reflexivity |]. "
+            script = (f"intro holdfast_operand. {guard}apply HoldFastWordReplay.mul_ok; [reflexivity |]. "
                       "rewrite HoldFastWordReplay.unsigned_from by (reflexivity || (cbn; lia)). "
                       f"pose proof (HoldFastWordReplay.range {source.tag} holdfast_operand) as H. "
                       f"change (HoldFastWordReplay.capacity (holdfast_tag_bits {source.tag})) "
@@ -1410,7 +1434,7 @@ class _IntrinsicsMixin:
         if lemma in {"signed_neg", "signed_div"}:
             reductions[f"HoldFastWordReplay.capacity (Nat.pred (holdfast_tag_bits {spec.tag}))"] = 1 << (spec.bits - 1)
         if operation in {"shr", "wrap_shl"}:
-            reductions[f"HoldFastUnsigned.big (holdfast_nat_to_bits 64 (holdfast_tag_bits {spec.tag})) 0%Z"] = spec.bits
+            reductions[f"HoldFastUnsigned.big (holdfast_nat_to_bits (holdfast_tag_bits 4) (holdfast_tag_bits {spec.tag})) 0%Z"] = spec.bits
         for expression, value in reductions.items():
             steps.append(f"all: change ({expression}) with (({value})%Z) in *.")
         statement = f"forall {' '.join(binders)}, " + " -> ".join([*premises, equality])

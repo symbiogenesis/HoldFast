@@ -443,6 +443,7 @@ Freeze each mutation's intended failure layer. Source edits may fail elaboration
 
 | Mutation or disagreement | Required outcome |
 | --- | --- |
+| Allow immediate abort alongside the expected return with the same image, arguments and adequate resources | [Progress](../../tools/rocq/packet_residue.v#abort_control) must fail even though replay and every return observation agree. Apply the same control to the admitted target relation. |
 | Swap equal-width direction/content fields keeping total size | Layout/source correspondence rejects changed interpretation (arithmetic reflexivity/unchanged bytes missed Q2a's field-order bug) |
 | Hoist read above length guard; truncate destination; claim untouched field initialized | Construction/representation proof or final evidence rejects access/exit (error status never excuses OOB reads) |
 | Int-cast capability, strip spill tag, widen bounds, or raise permissions | Representation/emission or final Sail/TAL check fails despite matching low bits/host run |

@@ -149,7 +149,7 @@ dispatches guest commands to WSL, so pass paths the guest can read.
 | `python tools/run.py holdfast-parser bsp WORKSPACE LOCK [LOCK ...]` | guest | Serve the [locked package graph](../docs/tooling/tooling-protocols.md#locked-mathematical-package-builds) over BSP 2.1.1 stdio |
 | `python tools/run.py holdfast-parser qualify-bsp-client` | guest | Run the pinned Neovim build client against successful, failed, cancelled and stale builds |
 | `python tools/run.py holdfast-parser debug-simulator --qualify` | guest | Check the [packet assembly simulator](../docs/tooling/tooling-protocols.md#packet-assembly-simulator) against expected stops, registers, capability observations and fault paths |
-| `python tools/run.py holdfast-parser check-arithmetic SOURCE` | guest | Replay [partial word-operation equations](../docs/tooling/elaboration-prototype.md) and audit their kernel assumptions |
+| `python tools/run.py holdfast-parser check-arithmetic SOURCE [--portable]` | guest | Replay partial word-operation equations and audit their kernel assumptions, optionally [at both word widths](../docs/tooling/elaboration-prototype.md#checking-arithmetic-at-two-word-widths) |
 | `python tools/run.py holdfast-parser proof-harness [--qualify \| --serve-mcp] [--no-rocq]` | guest | Run the [Q25fp](../docs/assurance/completion-log.md#q25fp-stand-up-agentic-rocq-proof-engineering-harness) Rocq proof harness, `pyrocq`/`rocq-mcp` interactive stepping, premise search, proof golfing and the stdio MCP server with read-only `probe_proof` |
 | `python tools/run.py holdfast-parser smt-trial [--qualify \| --verify-bundle FILE] [--smt-bin-dir DIR] [--no-rocq]` | guest | Run the [Q25fe](../docs/assurance/completion-log.md#q25fe-trial-certificate-producing-smt-on-release-obligations) Apache-2.0 reflective SMT certificate checker trial (`SmtReflect`) plus WSL `cvc5`/`Carcara`/`Ethos`/`Z3` qualification, or replay a retained bundle |
 | `python tools/run.py holdfast-parser measure-lookup-feedback [--smoke]` | guest | Compare selected and clean runs of the [three locked edits](../docs/assurance/workflow-contract.md#locked-lookup-feedback-rehearsal). Smoke runs one pair per edit without a timing verdict. |
@@ -1079,6 +1079,11 @@ above the save window. Moving a descriptor eight bytes into that
 window [breaks its decoding](tests/test_holdfast_packet_registers.py#_blocks)
 when the switcher clears the saved registers.
 
+The [abort control](rocq/packet_residue.v#abort_control) keeps every normal
+execution and adds an immediate exit before the first instruction. Rocq
+proves that the same successful replay survives but progress fails. The
+[linked regression](tests/test_holdfast_packet_execution.py#_kernel) applies
+both checks to one image with identical inputs.
 For these ten images, [every prefix](rocq/packet_residue.v#progress) of a
 modeled run can finish along the same trace. There is no unbounded run.
 With zero and the data root fixed, [arbitrary prior contents](rocq/packet_residue.v#arbitrary_state)

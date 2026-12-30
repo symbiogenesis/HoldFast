@@ -60,7 +60,7 @@ _CMP_CONST_MAP: dict[str, str] = {
     "char_ne": "ne",
 }
 _INT_CMP_CONST_MAP = {
-    f"int_{op}_{spec.name}": (op, spec)
+    f"int_{op}_{spec.name}": (op, spec.name)
     for spec in _INT_SPECS.values()
     for op in _NEGATE_INT_FLIP
 }
@@ -264,8 +264,8 @@ class _SolverMixin:
         if (op := _CMP_CONST_MAP.get(cname)) is not None:
             return op, None, left, right
         if (int_cmp := _INT_CMP_CONST_MAP.get(cname)) is not None:
-            op, spec = int_cmp
-            return op, spec, left, right
+            op, name = int_cmp
+            return op, _INT_SPECS[name], left, right
         return None
 
     @overload

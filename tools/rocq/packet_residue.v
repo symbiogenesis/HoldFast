@@ -204,26 +204,50 @@ Proof.
       exists remaining. now rewrite eq.
 Qed.
 
-Definition total text s log last :=
-  Steps text s log last /\ stopped last = true /\
-  (forall seen u, Steps text s seen u ->
-    (seen = log /\ u = last) \/
-    exists next rest v, log = seen ++ next :: rest /\
+(* None denotes an abrupt exit without a resumable machine. It must be
+   visible to the prefix quantifier even if no instruction retired. *)
+Definition observations text s seen (outcome : option Machine) :=
+  match outcome with Some u => Steps text s seen u | None => False end.
+
+Definition total_for text (runs : list Sample -> option Machine -> Prop) log last :=
+  runs log (Some last) /\ stopped last = true /\
+  (forall seen outcome, runs seen outcome ->
+    (seen = log /\ outcome = Some last) \/
+    exists u next rest v, outcome = Some u /\ log = seen ++ next :: rest /\
       Steps text u [next] v /\ Steps text v rest last) /\
-  ~ (forall n : nat, exists seen u, Steps text s seen u /\ (n <= length seen)%nat).
+  ~ (forall n : nat, exists seen outcome, runs seen outcome /\ (n <= length seen)%nat).
+
+Definition total text s := total_for text (observations text s).
 
 Theorem progress text s log last :
   Steps text s log last -> stopped last = true -> total text s log last.
 Proof.
   intros path done. split; [exact path |]. split; [exact done |]. split.
-  - intros seen u trace.
+  - intros seen [u|] trace; [|contradiction].
     destruct (continuation _ _ _ _ path done _ _ trace) as [[|next rest] [eq steps]].
     + rewrite app_nil_r in eq. inversion steps; subst. auto.
-    + right. inversion steps; subst. do 3 eexists. split; [reflexivity |].
+    + right. inversion steps; subst. do 4 eexists. split; [reflexivity |]. split; [reflexivity |].
       split; [econstructor; [eassumption |eassumption |eassumption |constructor] |assumption].
-  - intro infinite. destruct (infinite (S (length log))) as [seen [u [trace longer]]].
+  - intro infinite. destruct (infinite (S (length log))) as [seen [[u|] [trace longer]]]; [|contradiction].
     destruct (continuation _ _ _ _ path done _ _ trace) as [rest [eq _]].
     rewrite eq, length_app in longer. lia.
+Qed.
+
+(* Change only the execution relation. Every ordinary observation, hence
+   every property of returns, survives this extra choice at entry. *)
+Definition may_abort text s seen (outcome : option Machine) :=
+  match outcome with Some u => Steps text s seen u | None => seen = [] end.
+
+Theorem abort_control text s log last :
+  total text s log last ->
+  (forall seen u, may_abort text s seen (Some u) <-> observations text s seen (Some u)) /\
+  (may_abort text s log (Some last) /\ stopped last = true) /\
+  ~ total_for text (may_abort text s) log last.
+Proof.
+  intros [ran [done _]]. split; [intros; reflexivity|]. split; [now split|].
+  intros [_ [_ [all_runs _]]].
+  destruct (all_runs [] None eq_refl) as [[_ impossible]|[u [next [rest [v [impossible _]]]]]];
+    discriminate.
 Qed.
 
 Definition previous (scratch : N -> C.Value) old saved :=

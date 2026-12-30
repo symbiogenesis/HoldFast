@@ -33,12 +33,10 @@ def _copy_service_check_arithmetic() -> None:
     word_exports = solver_ledger.word_exports(checked.gallina)
     ensure(len(word_exports) == 23, f"expected 23 word-equation lemmas on copy_service.hf, got {len(word_exports)}")
 
-    receipt = elaboration_check.check_arithmetic(ROOT, COPY_SERVICE_HF)
-    ensure(receipt["status"] == "kernel-checked", f"unexpected check-arithmetic status: {receipt}")
-    ensure(
-        cast("int", receipt["word_operation_checks"]) == 23,
-        f"expected 23 kernel-checked word operations, got {receipt['word_operation_checks']}",
-    )
+    receipt = elaboration_check.check_arithmetic(ROOT, COPY_SERVICE_HF, portable=True)
+    checks = cast("list[dict[str, object]]", receipt["widths"])
+    ensure([(c["usize_bits"], c["word_operation_checks"], c["status"]) for c in checks]
+           == [(32, 23, "kernel-checked"), (64, 23, "kernel-checked")], str(receipt))
 
 
 def _guarded_compound_word_replay() -> None:
@@ -142,8 +140,40 @@ public usize BadAbstractGuard(u32 x)
             elaboration_check.check_arithmetic(ROOT, bad_path)
 
 
+def _portable_offsets() -> None:
+    guarded = b"""module Offsets;
+definition usize Offset(u32 slot) requires slot <= 268435455u32 => usize.From(slot) * 16usize;
+definition usize Reversed(u32 slot) requires slot < 268435456u32 => 16usize * usize.From(slot);
+definition usize HighBits(usize x) => ShiftRight(x, 31usize);
+"""
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "Offsets.hf"
+        path.write_bytes(guarded)
+        result = elaboration_check.check_arithmetic(ROOT, path, portable=True)
+        checks = cast("list[dict[str, object]]", result["widths"])
+        ensure([c["usize_bits"] for c in checks] == [32, 64], str(result))
+        ensure(len({c["gallina_sha256"] for c in checks}) == 2, "width replays shared the same proof")
+        ensure(all(c["source_sha256"] == result["source_sha256"] and c["word_operation_checks"] == 3
+                   and c["status"] == "kernel-checked" for c in checks), str(result))
+        for guard in (b"", b" requires slot <= 268435456u32"):
+            path.write_bytes(guarded.replace(b" requires slot <= 268435455u32", guard))
+            with raises(HoldFastError) as raised:
+                elaboration_check.check_arithmetic(ROOT, path, portable=True)
+            ensure("32-bit usize: integer multiplication" in raised.exception.message
+                   and raised.exception.line == 2, str(raised.exception))
+        path.write_bytes(guarded.replace(b"31usize", b"32usize"))
+        with raises(HoldFastError) as shift:
+            elaboration_check.check_arithmetic(ROOT, path, portable=True)
+        ensure("32-bit usize" in shift.exception.message and "shift count < 32" in shift.exception.message
+               and shift.exception.line == 4, str(shift.exception))
+        ensure(elaboration_check.check_arithmetic(ROOT, path)["status"] == "kernel-checked",
+               "failed 32-bit replay changed the default width")
+
+
 def cases() -> list[Case]:
     return [
+        Case("replay guarded offsets at both usize widths and reject the first overflow", _portable_offsets,
+             lane="toolchain"),
         Case(
             "Q25bb full check-arithmetic replay on examples/copy_service.hf",
             _copy_service_check_arithmetic,

@@ -4,12 +4,15 @@
 from __future__ import annotations
 
 import shutil
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import cast
+from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure, raises
-from toolchain import package_cases, packages
+from toolchain import package_cases, package_selection, packages, sync_lowering
+from toolchain.elaborate_types import CheckedElaboration
 
 ROOT = TOOLS.parent
 MANIFEST = ROOT / "examples/copy_service.cases.toml"
@@ -134,6 +137,68 @@ lock = "scale.lock"
         ensure(len(hashes) == 3, f"missing prelude, provider, or caller proof: {hashes}")
 
 
+def _client_isolation() -> None:
+    with TemporaryDirectory(prefix="holdfast-test-client-") as temporary:
+        directory = Path(temporary)
+        workspace = directory / "math-packages"
+        for name in ("common", "sequences", "settings"):
+            shutil.copytree(ROOT / "examples/math-packages" / name / "v1", workspace / name / "v1")
+        production = directory / "sequences.lock"
+        client = directory / "settings.lock.json"
+        frozen = packages.lock_package(ROOT, workspace, "sequences", "v1", production)
+        packages.lock_package(ROOT, workspace, "settings", "v1", client)
+        manifest = directory / "lookup.cases.toml"
+        text = (ROOT / "examples/lookup.cases.toml").read_text(encoding="utf-8")
+        text += 'production_lock = "sequences.lock"\n'
+        manifest.write_text(text, encoding="utf-8")
+        shutil.copyfile(ROOT / "examples/lookup.c", directory / "lookup.c")
+        baseline = directory / "passed.json"
+        result = package_selection.run(ROOT, manifest, save_baseline=baseline)
+        _, replay = cast("list[dict[str, object]]", result["cases"])
+        ensure(replay["production_lock_sha256"] == frozen["lock_sha256"], str(replay))
+        hashes = cast("dict[str, str]", replay["production_c_sha256"])
+        ensure(set(hashes) == {"Sequences.Search", "PairedSort"}
+               and replay["kernel_assumptions"] == [], str(replay))
+
+        def run() -> None:
+            package_cases.run_manifest(ROOT, manifest, names=("lookup-proof",))
+
+        manifest.write_text(text.replace("sequences.lock", "settings.lock.json"), encoding="utf-8")
+        preview = package_selection.run(ROOT, manifest, affected=baseline, list_only=True)
+        _, plan = cast("list[dict[str, object]]", preview["selection"])
+        ensure(plan["rerun"] is True and "production_lock" in str(plan["reason"]), str(plan))
+        with raises(ValueError) as same:
+            run()
+        ensure("extend the production closure" in str(same.exception), str(same.exception))
+        manifest.write_text(text, encoding="utf-8")
+        lower = sync_lowering.lower_module
+        seen: set[str] = set()
+
+        def contaminate(source: bytes, parsed: object, *, checked: CheckedElaboration) -> sync_lowering.LoweredModule:
+            output = lower(source, parsed, checked=checked)
+            if output.module_name in seen:
+                return replace(output, c_source=output.c_source + "int test_helper;\n")
+            seen.add(output.module_name)
+            return output
+
+        with patch.object(sync_lowering, "lower_module", side_effect=contaminate), raises(ValueError) as changed:
+            run()
+        ensure("changed production lowering" in str(changed.exception), str(changed.exception))
+
+        source = workspace / "settings/v1/Lookup.hf"
+        valid = source.read_bytes()
+        source.write_bytes(b"module Settings.Lookup; public definition Nat Unrelated() => 1;\n")
+        packages.lock_package(ROOT, workspace, "settings", "v1", client)
+        with raises(ValueError) as unused:
+            run()
+        ensure("no resolved reference" in str(unused.exception), str(unused.exception))
+        source.write_bytes(valid.replace(b"requires keys.Disjoint(values)", b""))
+        packages.lock_package(ROOT, workspace, "settings", "v1", client)
+        with raises(ValueError) as invalid:
+            run()
+        ensure("Settings.Lookup" in str(invalid.exception), str(invalid.exception))
+
+
 def _locked_rule() -> None:
     with TemporaryDirectory(prefix="holdfast-locked-rule-") as temporary:
         directory = Path(temporary)
@@ -178,5 +243,6 @@ def cases() -> list[Case]:
              lane="toolchain"),
         Case("mathematical arithmetic rejection cases bind the checker rule", _typed_rules, lane="toolchain"),
         Case("package replay case verifies the entire locked proof closure", _locked_proofs, lane="toolchain"),
+        Case("an importing client preserves resolution, proofs and emitted C", _client_isolation, lane="toolchain"),
         Case("locked package rejection case binds the module and checker rule", _locked_rule, lane="toolchain"),
     ]
