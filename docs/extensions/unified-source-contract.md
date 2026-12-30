@@ -806,12 +806,47 @@ in addition to the 160 peak spill bytes. The two entries in each
 `pipeline.registers` row give the original and compact assignments.
 Use the numbers only with a successful kernel replay.
 
-The private reservation includes padded spill frames, overflow and saved
-registers in this model. The interpreter uses abstract scalar and
-capability values and separate private arrays. The
-[native target proof](../../PLAN.md#q25dh) must establish the actual ABI,
-instruction selection, byte encoding, tag behavior, stack placement
-and any additional storage or cycle costs.
+### Stage 0 caller transfer instructions
+
+The [assembler](../../tools/toolchain/native_stage0_pipeline.py#_windows)
+generates five choices for each of registers 8 through 31. Rocq checks
+all 120 words and the prefix selected by each register span in the two
+client exports. The report lists the words under
+`pipeline.caller_saves.transfers` and the original and compact prefix
+lengths under `prefix_lengths`. These lengths describe the save at a call
+from that entry. A leaf needs no caller save. Nested calls use their
+own [callee span](../../tools/rocq/native_stage0_machine.v#span).
+
+Given the entry register kinds, [selection](../../tools/rocq/native_stage0_window.v#selection)
+chooses `sd` and `ld` for a scalar or `sc` and `lc` for a capability.
+The [development instruction model](../../tools/rocq/packet_steps.v#execute)
+transfers eight bytes and the associated tag. Each register has a
+sixteen-byte reservation. For example, register 31 uses bytes 368
+through 375 from the stack cursor in c2. Bytes 376 through 383 remain
+untouched. The [call budget](../../tools/rocq/native_stage0_return.v#charge)
+covers each reservation before callee overflow and private storage.
+
+The [save and restore proof](../../tools/rocq/native_stage0_window.v#across_call)
+executes the two blocks separately. The callee can change registers and
+memory as long as it restores the stack cursor and preserves the saved
+bytes and tags. A [nested save](../../tools/rocq/native_stage0_return.v#nested)
+above the caller's reservation preserves them. With zero in x0 the
+[cleanup sweep](../../tools/rocq/native_stage0_window.v#cleanup) follows
+the loads, clearing all saved words and tags while preserving the
+restored registers. Writing even one byte back unchanged to the wrong
+slot before a reload can destroy its capability tag.
+[Execution controls](../../tools/rocq/native_stage0_window.v#controls)
+
+The [return proof](../../tools/rocq/native_stage0_return.v#returns) uses
+the reloaded registers for success, error and trap returns in the
+register interpreter. It assumes an aligned, sufficiently large stack
+area, the original transfer modes and represented values. These include
+unsigned 64-bit scalars and live readable data capabilities with exactly
+representable bounds. The interpreter still supplies the overflow,
+local frames, child execution and result move. The
+[native target proof](../../PLAN.md#q25dh) requires the installed ABI,
+code and stack placement, tag selection and execution on the admitted
+machine, including any additional storage or cycle costs.
 
 ### Optimization stages and evidence
 
