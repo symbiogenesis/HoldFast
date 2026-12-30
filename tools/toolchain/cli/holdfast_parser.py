@@ -1801,6 +1801,12 @@ def _run_check_packet_source_core(root: Path, args: argparse.Namespace) -> dict[
     )
 
 
+def _run_check_find_byte(root: Path, _args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import find_byte
+
+    return find_byte.qualify(root)
+
+
 def _run_check_packet_rust(root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import packet_rust
 
@@ -2599,6 +2605,8 @@ def _argument_parser() -> argparse.ArgumentParser:
     )
     packet_source.set_defaults(report_handler=_run_check_packet_source_core)
     _add_rocq_opt_out(packet_source)
+    search = commands.add_parser("check-find-byte", help="check bounded scalar and SIMD search on AArch64 Linux")
+    search.set_defaults(report_handler=_run_check_find_byte)
     rust = commands.add_parser("check-packet-rust", help="check the safe Rust packet binding on AArch64 Linux")
     rust.add_argument("--receipt", type=Path, help="bind the trial to this local compiler-backed first-slice receipt")
     rust.set_defaults(report_handler=_run_check_packet_rust)

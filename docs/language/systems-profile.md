@@ -143,6 +143,62 @@ full-width tail load that reads beyond the span even if a later mask discards
 the extra bytes. Check the selected target instructions and accesses for each
 implementation. [Vector preservation cases](../extensions/unified-source-contract.md#qualification-cases)
 
+### AArch64 search replay
+
+Run `python tools/run.py holdfast-parser check-find-byte` on Windows with
+an AArch64 Linux guest, or use `python3` on AArch64 Linux. The
+[driver](../../tools/toolchain/find_byte.py#qualify) checks the surface tree
+of [Find](../../examples/math-packages/sequences/v1/Search.hf) and
+builds the [AAPCS64 leaf](../../tools/toolchain/find_byte.S) twice. Both
+linked executables must have identical bytes. Each call supplies a readable
+immutable span in ordinary memory, a byte, a requested route and a feature
+bit. The return gives the first index or length, the selected route and
+the count of 32-byte probes.
+
+| Request | Linux reports ASIMD | Feature withheld |
+| --- | --- | --- |
+| Automatic | Vector | Scalar |
+| Force scalar | Scalar | Scalar |
+| Force vector | Vector | Refuse before reading |
+| Unknown selector | Refuse before reading | Refuse before reading |
+
+The [native harness](../../tools/toolchain/find_byte_driver.c) checks
+`HWCAP_ASIMD` and can withdraw that evidence. It runs all eight choices on
+each of 3,540 inputs against a read-only page followed by an inaccessible
+page. The vector loop loads two unaligned 16-byte vectors, compares both
+with the replicated key and reduces their combined mask. On a hit it
+searches the same block in byte order. A miss advances past the block.
+For a hit at index 31 in a 32-byte span this costs 64 input bytes.
+Both paths read 33 bytes for a miss in a 33-byte span.
+
+The [proof](../../tools/rocq/find_byte.v#selection) bounds reads by the
+input length plus 32 bytes. The [block model](../../tools/rocq/find_byte_blocks.v#simulation)
+checks the exact leaf words and bounds retired instructions by seven
+times the length plus 26. The [word interpreter](../../tools/toolchain/find_byte_image.py#execute)
+compares each test's modeled reads with those derived from the first
+index. It checks the returned registers against native observations.
+The [audit](../../tools/toolchain/find_byte_image.py#audit) visits both
+edges of each conditional branch and records file offsets and assembly
+lines. It rejects a stack allocation, a known spill and an indirect
+call inserted separately in the refusal path. An unknown word or a
+stack store without allocation provenance leaves the audit inconclusive.
+
+The [device model](../../tools/rocq/find_byte_device.v#delivered) applies the
+same block interpretation to the immutable bytes of a submitted grant.
+The doorbell names the allocation, address and count after publication.
+Another store invalidates publication. A [poll](../../tools/rocq/find_byte_device.v#release)
+consumes one sample per read and stops at the first matching confirmation.
+Cancellation and timeout leave the grant live. A different allocation
+identity or older generation prevents [stale release](../../tools/rocq/find_byte_device.v#reuse)
+at the same address.
+
+These checks assume the block interpretation, Linux feature reporting and
+ordinary-memory semantics. The driver model needs stable mappings, a
+protected identity sequence, truthful ordered observations and quiescence
+on confirmation. The host replay uses a handwritten implementation and
+models instruction counts. It supplies no cycle measurements or deployed
+compiler, instruction or device correspondence.
+
 ### Emitted-code audits
 
 The proposed bounded audit checks frozen performance constraints for a declared
