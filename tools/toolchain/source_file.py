@@ -3,6 +3,7 @@
 
 import os
 import stat
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -64,3 +65,33 @@ def rewrite_source(source: SourceFile, formatted: bytes) -> SourceFile:
     if current.data != formatted:
         raise OSError("source changed after formatting; generated output was not published")
     return current
+
+
+def publish_checked(output: Path, writer: Callable[[Path], object], *,
+                    inputs: tuple[Path, ...], verify: Callable[[], object]) -> None:
+    """Stage output and recheck its destination before committing the inputs and output."""
+    for path in inputs:
+        check_destination(path, output)
+    with atomic_path(output) as pending:
+        writer(pending)
+        for path in inputs:
+            check_destination(path, output)
+        verify()
+
+
+def publish_compilation(source: SourceFile, candidate: bytes, gallina: str, output: Path | None) -> None:
+    """Commit checked layout and any requested Gallina file against the same snapshot."""
+    if output is None:
+        rewrite_source(source, candidate)
+        return
+
+    def commit_source() -> None:
+        current = rewrite_source(source, candidate)
+        if current is not source:
+            check_destination(current.path, output)
+            ensure_unchanged(current)
+
+    publish_checked(
+        output, lambda pending: pending.write_text(gallina, encoding="utf-8", newline=""),
+        inputs=(source.path,), verify=commit_source,
+    )

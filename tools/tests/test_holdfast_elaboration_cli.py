@@ -69,6 +69,28 @@ def _publication() -> None:
             ensure(not list(root.glob(".output.v.*.tmp")), "atomic failure leaked a temporary output")
 
 
+def _edit_race() -> None:
+    with tempfile.TemporaryDirectory() as temporary:
+        source = Path(temporary) / "input.hf"
+        output = Path(temporary) / "output.v"
+        output.write_bytes(b"previous")
+
+        def edit(*_args: object, **_options: object) -> Compilation:
+            source.write_bytes(b"edited during compilation")
+            return Compilation("Demo", GALLINA)
+
+        with (patch.object(cli.holdfast_parser, "cached_build", return_value=nullcontext(object())),
+              patch.object(cli.holdfast_parser, "parse_source", return_value={}),
+              patch.object(cli.holdfast_mathematical, "inspect_source", side_effect=edit)):
+            for args in ([], ["--infer-grades", "--output", str(output)]):
+                source.write_bytes(SOURCE)
+                code, out, err = _invoke(["elaborate", str(source), *args])
+                ensure(code == 1 and not out and "source changed" in err
+                       and source.read_bytes() == b"edited during compilation" and output.read_bytes() == b"previous"
+                       and not list(output.parent.glob(".output.v.*.tmp")),
+                       "ordinary elaboration published stale terms or overwrote a concurrent edit")
+
+
 def _qualification() -> None:
     receipt = {"scope": "mathematical-terms", "status": "passed", "source_correspondence": False}
     with patch.object(cli.holdfast_elaboration_check, "qualify", return_value=receipt):
@@ -81,4 +103,5 @@ def _qualification() -> None:
 
 def cases() -> list[Case]:
     return [Case("complete native elaboration and atomic publication", _publication),
+            Case("ordinary elaboration refuses concurrent source edits", _edit_race),
             Case("kernel qualification dispatch and failure", _qualification)]

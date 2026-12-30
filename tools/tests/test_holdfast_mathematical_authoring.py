@@ -61,19 +61,20 @@ def _protocol() -> None:
 def _edit_race() -> None:
     with tempfile.TemporaryDirectory() as temp:
         path = Path(temp) / "source.hf"
-        path.write_bytes(SOURCE)
         retained = Path(temp) / "result.v"
         retained.write_bytes(b"previous")
-        def concurrent_edit(*_args: object) -> tuple[bytes, Compilation, Compilation]:
+        def concurrent_edit(*_args: object, **_options: object) -> tuple[bytes, Compilation, Compilation]:
             path.write_bytes(b"edited during compilation")
             checked = Compilation("Demo", "candidate")
             return CANONICAL, checked, checked
         with (patch.object(parser, "cached_build", return_value=nullcontext(object())),
               patch.object(mathematical_authoring, "format_checked", side_effect=concurrent_edit)):
-            code, out, err = _invoke(["elaborate", str(path), "--format", "write", "--output", str(retained)])
-        ensure(code == 1 and not out and "source changed" in err
-               and path.read_bytes() == b"edited during compilation" and retained.read_bytes() == b"previous",
-               "stale mathematical formatting replaced an intervening edit or its output")
+            for mode in ("check", "write"):
+                path.write_bytes(SOURCE)
+                code, out, err = _invoke(["elaborate", str(path), "--format", mode, "--output", str(retained)])
+                ensure(code == 1 and not out and "source changed" in err
+                       and path.read_bytes() == b"edited during compilation" and retained.read_bytes() == b"previous",
+                       "stale mathematical formatting replaced an intervening edit or its output")
 
 
 def _native() -> None:

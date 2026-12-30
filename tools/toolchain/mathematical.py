@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Native syntax adapter for bounded mathematical compilation and observation."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
@@ -46,12 +47,27 @@ class Compilation(Elaboration):
     checked_assertions: tuple[CheckedAssertion, ...] = ()
 
 
-def inspect_source(source: bytes, parsed: object, *, inspect_assertions: bool = False) -> Compilation:
+def gallina_without_source_digest(translation: Elaboration, digest: str) -> str:
+    """Compare emitted programs only after matching their respective source identities."""
+    identity = f"Source SHA256: {digest} *)\n"
+    header, separator, body = translation.gallina.partition(identity)
+    if not separator:
+        raise ValueError("mathematical emission has no matching source identity")
+    return header + "*)\n" + body
+
+
+def inspect_source(
+    source: bytes, parsed: object, *, inspect_assertions: bool = False, infer_grades: bool = False,
+    extra_findings: Callable[[CheckedElaboration], tuple[Finding, ...]] | None = None,
+) -> Compilation:
     """Inspect accepted syntax after complete exact-source semantic checking."""
     translation, elaborator = holdfast_elaborate._checked_elaboration(
-        source, parsed, inspect_assertions=inspect_assertions)
+        source, parsed, inspect_assertions=inspect_assertions, infer_grades=infer_grades)
     ast = cast("holdfast_parser.Json", cast("dict[str, object]", parsed)["ast"])
     findings, operands = inspect_checked(source, ast, translation)
+    if extra_findings is not None:
+        findings = tuple(sorted((*findings, *extra_findings(translation)),
+                                key=lambda finding: (finding.line, finding.column, finding.code)))
     assertions = elaborator.assertion_inspection.finish() if elaborator.assertion_inspection is not None else ()
     return Compilation(translation.module, translation.gallina, findings, operands, assertions)
 
