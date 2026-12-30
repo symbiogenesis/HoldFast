@@ -3,15 +3,14 @@
 
 # Run the packet validator
 
-Four inputs exercise destination preservation, clearing, a read-only
-payload view and the boundary between consecutive packets.
-[Packet validator source](../../examples/first_slice.hf)
+Run the [validator](../../examples/first_slice.hf) on four packets.
+Watch which bytes change in the destination and what the caller can read.
+Each command takes up to eight input bytes. The output below shows excerpts.
 
-Run from the repository root with `python3` on Linux or `python` on Windows
-(WSL). The tool parses and elaborates before compiling and running generated C
-with local C11 `cc`. For each edit, pass a fresh validator copy with
-`--source PATH`. Source errors and unproved contracts stop execution.
-Outputs below are excerpts.
+Run from the repository root with `python` on Windows or `python3` on Linux
+or in WSL. The tool checks the source and contracts, then uses `cc` to
+compile and run the generated C11. For each edit, start from a fresh copy
+of the validator and add `--source PATH` to the command.
 
 With the [offline starter](../../examples/lookup.md#install-the-starter),
 run from the installation directory. Replace `python tools/run.py holdfast-parser`
@@ -36,7 +35,8 @@ after  CC CC CC CC CC CC CC CC A5
 ```
 
 Change the first guard from `pkt.Length < 4` to `pkt.Length < 3` and rerun.
-A three-byte packet reaches `pkt[3]` without a bounds proof.
+The checker stops before execution. The new guard would let a three-byte
+packet reach `pkt[3]`, which needs a fourth byte.
 
 ## A bad checksum clears the working bytes
 
@@ -44,9 +44,9 @@ A three-byte packet reaches `pkt[3]` without a bounds proof.
 python tools/run.py holdfast-parser packet-example "56 02 FF 01 11 22"
 ```
 
-Length and flags pass. The validator checks the supplied `FF` against
-`5A ^ 02 ^ 11 ^ 22`, or `6B`, before copying the packet. The working bytes
-were cleared after the framing guard.
+After the framing check, the validator clears the first eight destination
+bytes. The length and flags pass, but the checksum `5A ^ 02 ^ 11 ^ 22`
+is `6B`. The supplied `FF` fails, so the validator copies nothing.
 
 ```text
 Err(ChecksumRejected)

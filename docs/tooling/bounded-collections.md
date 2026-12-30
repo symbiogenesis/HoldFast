@@ -5,7 +5,7 @@ to keep a vector, ring FIFO, map or set in caller-supplied storage.
 The [importing client](../../examples/math-packages/containers/v1/Client.hf)
 logs a byte, schedules and dispatches bytes, and reads and saves settings.
 To check its contracts against the locked provider, run these commands from
-the repository root. Use `python3` on Linux.
+the repository root. Use `python3` on Linux or in WSL.
 
 ```console
 python tools/run.py holdfast-parser lock-package examples/math-packages containers v1 --output containers.lock
@@ -17,23 +17,24 @@ python tools/run.py holdfast-parser check-assurance examples/math-packages conta
 Initialize a readable and writable `Span<byte>` and set the live count to
 zero. Pass the same count by `ref` on each update. The span length fixes
 capacity, including zero. The ring also starts with head zero. A nonempty
-backing requires a head strictly below capacity. The map takes a second,
+buffer requires a head strictly below capacity. The map takes a second,
 disjoint span of equal length for values.
 
-| Collection | Logical contents | What an operation returns |
+| Collection | Logical contents | What the operations do |
 | --- | --- | --- |
-| Vector | The first `count` bytes, in order | `Append` adds one byte. `VectorAt` copies a live element. `Pop` returns the last element and shortens the prefix. |
-| FIFO | `count` bytes in circular order from `head` | `Enqueue` adds at the tail. `Front` copies the oldest byte. `Dequeue` returns that byte and advances the head, wrapping after the final slot. |
-| Map | Each live key maps to the value at the same index | `Lookup` copies a bound value. `Put` grows the count on insertion and writes the displaced value to `prior` on replacement. `Remove` returns the old value in `prior`. |
+| Vector | The first `count` bytes, in order | `Append` adds one byte. `VectorAt` copies a live element. `Pop` copies the last element to `value` and shortens the prefix. |
+| FIFO | `count` bytes in circular order from `head` | `Enqueue` adds at the tail. `Front` copies the oldest byte. `Dequeue` copies that byte to `value` and advances the head, wrapping after the final slot. |
+| Map | Each live key maps to the value at the same index | `Lookup` copies a bound value. `Put` increases the count on insertion and writes the displaced value to `prior` on replacement. `Remove` writes the old value to `prior`. |
 | Set | The distinct keys in the live prefix | `Contains` tests membership. `Insert` succeeds even for an existing member in a full set. `Erase` removes a member. |
 
-The Boolean operations return `false` for absence or exhaustion, leaving
-the caller's state unchanged. `Position` returns the first matching index
+These operations return a Boolean. A `false` result indicates absence
+or exhaustion and leaves the caller's state unchanged.
+`Position` returns the first matching index
 or `count`. Both key collections use byte equality. Start from empty or
 supply distinct live keys. Removal fills the hole with the last live
 entry, so indices may change. Vacated storage stays initialized and can
-retain old bytes. Copy an element before removal if its value is needed
-afterward. A shared element loan still in use blocks that update.
+retain old bytes. A shared element loan still in use blocks removal.
+Copy the value first if you need to use it after removal.
 [Public library contract](../language/first-release.md#public-standard-library) ·
 [Relocation rules](../language/first-release.md#relocation-and-storage-reuse)
 
@@ -200,8 +201,9 @@ every starting head and every byte key, including full replacement and
 wraparound. They move each collection and reuse its old storage before
 reading the new one. The FIFO also moves back after its first removal
 without replacement. The driver detects a stale transfer count and
-repeated copies of the first byte. A fault that changes the wrapped byte when four entries are
-live first fails at capacity five. The source proofs and C checks concern
+repeated copies of the first byte. The first capacity that exposes a
+corrupted wrapped byte with four live entries is five.
+The source proofs and C checks concern
 initialized byte spans.
 The [executable assurance rules](../assurance/compiler-route-contract.md#evidence-for-each-deployed-claim)
 govern deployment claims.

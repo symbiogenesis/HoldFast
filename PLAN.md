@@ -1367,4 +1367,4 @@ The table combines the [open checklist estimates](#calibration-record-q25-series
 Completed work contributes actual hours where known and its retained estimate
 otherwise. Open estimates and their bounds determine the remaining hours and
 total range. After a status or estimate changes, refresh the table with
-`python tools/run.py check --fix`.
+`python tools/run.py prepare plan`.

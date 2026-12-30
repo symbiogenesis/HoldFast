@@ -98,13 +98,13 @@ exception applies only to the call. Any reads or writes would still count.
 
 ## Testing with explicit providers
 
-What if a database stores an event but the reply gets lost? In the proposed
-[recovery test](../language/application-profile.md#testing-recovery-across-providers),
-the caller must recover the event without storing it twice.
+What if a database saves an event but the reply gets lost? The caller
+can ask what happened and retry without adding the event twice.
 
-The test swaps the database for an in-memory store. The caller still
-declares `calls(append, recover)`. If a helper reaches the live database
-by mistake, the effect check catches it even when the result looks right.
+The test runs the same caller with SQLite and with a store that keeps
+events in memory. The caller declares `calls(append, recover)` in both
+cases. In the in-memory test, the checker rejects a helper that calls
+SQLite, even if the helper ignores the reply.
 
 ## Try the native checker
 
@@ -131,12 +131,10 @@ python tools/run.py holdfast-parser check-release-effects
 
 In a release package, every exported runtime function publishes a bound.
 If you widen it, callers in other packages may need wider bounds too.
-See [package effect contracts](../language/first-release.md#package-effect-contracts)
-for the rules and [the copy service](../../examples/copy_service.hf)
-for an example.
+See [the copy service](../../examples/copy_service.hf) for an example.
 
 ## Release boundary
 
 The first release covers synchronous calls with a fixed set of allowed
-effects. Its core excludes allocation. [Effect handlers and asynchronous
-work](../extensions/handlers-async.md) are proposed extensions.
+effects. Its core excludes allocation. Effect handlers and asynchronous work
+are proposed extensions.

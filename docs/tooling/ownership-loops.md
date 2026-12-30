@@ -2,9 +2,11 @@
 
 # Bounded ownership loops
 
-Run the two [source clients](../../tools/tests/fixtures/ownership-loops.hf)
-with the [native tools](../../tools/README.md#native-tooling). The C comparison
-uses a compiler with `-fstack-usage` and the `nm` utility in Linux or WSL.
+The [worker and publisher](../../tools/tests/fixtures/ownership-loops.hf)
+both transfer ownership on a retry. Check whether each path returns the
+right resource when its budget runs out. Install the [native tools](../../tools/README.md#native-tooling),
+including a C compiler with `-fstack-usage` and the `nm` utility. Use
+`python3` on Linux or in WSL.
 
 ```text
 python tools/run.py holdfast-parser check-ownership-loops
@@ -20,7 +22,7 @@ recovery and repair after an incomplete measure.
 ## Checked clients
 
 The [surface parser](../language/surface-grammar.md#ownership-loops) recognizes
-loop expressions, value breaks and repeat steps. The separate
+loop expressions, `break` with a value and `recur`. The separate
 [checker](../../tools/toolchain/ownership_loops.py) accepts the following two
 control flows over fixed, synchronous operation interfaces.
 
@@ -36,7 +38,7 @@ control flows over fixed, synchronous operation interfaces.
   A retry either sends its restored permit to the header or returns it with
   the last error when the budget reaches one.
 
-Both paths check the [header invariant and measure](../language/core-design.md#ownership-loops).
+Both loops check the [header invariant and measure](../language/core-design.md#ownership-loops).
 The remaining budget starts at the caller's bound. Its lower bound is zero for
 the worker and one for publication. Each back edge rules out equality at the
 lower bound before subtracting one. A move in the first argument takes effect

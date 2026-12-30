@@ -2,9 +2,10 @@
 
 # HoldFast compiler, editor and debugger interoperability
 
-Diagnostics, navigation, edits and proof inspection share compiler facts and
-exact source identities. The [pure language server](lsp-prototype.md) serves
-the checked pure subset.
+Diagnostics, navigation, edits and proof inspection share compiler facts
+and identify the exact source they describe. This document sets the
+requirements for qualifying tools. See the [language server guide](lsp-prototype.md#connect-an-editor)
+for the features available in each editor mode.
 [Release boundary](../language/first-release.md#release-boundary) · [Delivery plan](../../PLAN.md#holdfast-whole-system-authoring-proposal)
 
 ## Standards and shared boundaries
@@ -65,8 +66,9 @@ libraries and successful transcripts supply no such evidence.
 [R-05-043](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-05-043) ·
 [R-05-046](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-05-046)
 
-The priced host slices leave resident profiles and parser selection open.
-[Tooling plan](../../PLAN.md#tooling-and-metaprogramming) · [Scope](../../PLAN.md#planning-basis-and-scope)
+The [host tooling estimates](../../PLAN.md#tooling-and-metaprogramming)
+leave the resident profiles and their parsers undecided.
+[Planning scope](../../PLAN.md#planning-basis-and-scope)
 
 Before qualification, bound header/body bytes, JSON nesting, document/workspace
 size, outstanding requests, result size and worker time. For malformed, truncated
@@ -251,12 +253,12 @@ version and source/dependency/tool/configuration generation. Invalidate the
 affected closure conservatively until precise dependency analysis qualifies.
 Clear or mark diagnostics on close or dependency removal. Discard superseded replies.
 
-Convert parser half-open UTF-8 byte spans and one-based diagnostic columns to
-zero-based LSP positions in the advertised encoding. The current server
-always selects UTF-16, including when a client lists UTF-8. Test non-ASCII
-comments and supported strings,
-supplementary characters, LF/CRLF/bare-CR, edits before diagnostics and invalid
-ranges inside encoded characters. [Parser coordinates](parser.md#bounded-increment)
+Convert [parser spans and diagnostic locations](parser.md#bounded-increment)
+to zero-based LSP positions in the advertised encoding. The
+[current server](lsp-prototype.md#interface-and-bounds) selects UTF-16
+even when a client lists UTF-8. Test non-ASCII comments and strings,
+supplementary characters, LF, CRLF, bare CR, edits before diagnostics
+and invalid ranges inside encoded characters.
 
 Keep diagnostics and hover available to standard clients. A richer proof view
 can use a versioned, capability-advertised extension with a schema, source and
@@ -632,25 +634,21 @@ requires each mapped runtime site for that declaration to lie inside its C body.
 
 ## Syntax grammars and highlighting
 
-The distributed [editor syntax assets](highlighting.md) implement this boundary
-with generated Tree-sitter/TextMate assets, pinned independent consumers, the
-shared canonical corpus and explicit recovery dispositions.
-
 Distribute [Tree-sitter grammars and queries](https://tree-sitter.github.io/tree-sitter/3-syntax-highlighting.html)
 for syntax-aware consumers and a
 [TextMate grammar](https://code.visualstudio.com/api/language-extensions/syntax-highlight-guide)
-for lexical highlighting clients. These are editor assets, separate from LSP
-semantic tokens and from the compiler's typed trees. The
-[Menhir development grammar](parser.md) remains the syntax owner: generate
-secondary assets where possible and otherwise check them against the same
-versioned corpus. An editor parser cannot authorize semantic acceptance or
-replace the compiler frontend used by LSP.
+for lexical highlighting clients. Generate these assets from the
+[Menhir grammar](parser.md) where possible. Check others against the same
+versioned corpus. LSP uses the compiler frontend for semantic tokens and
+typed trees. [Editor recovery](highlighting.md#recovery-and-acceptance-boundaries)
+cannot establish semantic acceptance.
 
 Pin grammar/query and editor revisions. Test comments, strings, nested syntax,
 generic/dependent constructs, malformed/incomplete edits and embedded-language
 boundaries where supported. Exercise each distributed grammar in its intended
-consumer and test Tree-sitter incremental results against a fresh parse after
-the same edit. Record known recovery differences without presenting recovered
+consumer and test [incremental Tree-sitter results](highlighting.md#executable-qualification)
+against a fresh parse after the same edit. Record known recovery
+differences without presenting recovered
 syntax as accepted HoldFast. Source-preserving tools use the compiler's qualified
 concrete-syntax view when exact language correspondence is required.
 

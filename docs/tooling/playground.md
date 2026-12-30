@@ -172,12 +172,11 @@ declaration injection, runtime dependencies and budget exhaustion.
 
 ## Browser behavior
 
-The overview starts with an editable text area. Monaco loads when you focus
-or click a Playground control, choose an example or follow a `#playground`
-link. Direct links with `?example=` or `#playground` and local compiler
-sessions start loading Monaco immediately. You can type while it loads.
-The editor keeps your text, selection and focus. If the download fails,
-you can keep working in the text area.
+You can type in the text area immediately. On the homepage, Monaco
+starts loading when you focus or click a Playground control or choose
+an example. Links with `?example=` or `#playground` and local compiler
+sessions start the download immediately. Monaco keeps your text,
+selection and focus. If the download fails, the text area stays usable.
 
 The editor updates diagnostics as you type. Edits clear results for the old
 source, including diagnostics, inspection, console results and the downloadable
@@ -201,12 +200,10 @@ and select **Run** to evaluate the saved expression. Editing the source clears
 the diagnostic and its action immediately. The input stays in the Console
 as editable text. A successful evaluation checks that one call.
 
-The local Problems panel shows goal position, status, expected type and context.
-After a clause failure, the local compiler can show
-[replayed operand values](tooling-protocols.md#standalone-clause-diagnostics)
-in the error message. It checks up to 128 assignments against the typed
-premises and failed goal of that same compilation. This diagnostic uses no
-external solver and gives no proof authority.
+In **Local compiler** mode, **Problems** shows the goal's position,
+status, expected type and context. A failed clause can also show
+[which values made the comparison fail](tooling-protocols.md#standalone-clause-diagnostics).
+The local compiler uses the default search budget without an external solver.
 
 Unproved assertions are marked at `assert` with their proposition, local facts
 and exhausted search limit when applicable. When a single guard line changes

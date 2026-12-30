@@ -2,6 +2,12 @@
 
 # Compare compiler facts
 
+Use [`inspect-diff`](#compare-checked-sources) to find changes to a pure
+module's signatures or dependencies. Use [`diff-lowering`](#compare-retained-lowerings)
+to compare generated C and the records that connect it to the source.
+Both commands exit zero on a successful comparison, even when they find
+differences. Inspect the `changes` array for the result.
+
 ## Compare checked sources
 
 Run `python tools/run.py holdfast inspect-diff BASE.hf HEAD.hf` with two
@@ -11,19 +17,19 @@ and emits a schema-1 JSON report. The report records both source and snapshot
 digests, the common producer version, configuration and target, and the module.
 [Report schema](../../tools/toolchain/inspection_diff.schema.json)
 
-Declarations are matched by kind and name within the module. Each change gives
-the signature, including named parameters and their order, on the sides where
-the declaration exists. An added or removed dependency names the resolved
-module declaration and lists the relevant use spans on the side where that edge
-exists. Spans are half-open UTF-8 byte ranges in the indicated source. Multiple
-uses supply evidence for one dependency edge. The report ignores changed
-coordinates, trivia, local bindings and the number of uses of existing edges.
+The checker matches declarations by kind and name. For a changed signature
+it shows parameter names and order in each revision where the declaration
+exists. For an added or removed dependency it shows the resolved declaration
+and all use sites in the revision that contains the dependency. Spans are
+half-open UTF-8 byte ranges. Moving a use or adding another use of an
+existing dependency leaves the comparison unchanged. The report also
+ignores trivia and local bindings.
 
 An empty `changes` array means these selected facts agree. Body behavior,
 constant values, imports, proofs and target facts are outside this comparison.
-Both changed and empty checked reports exit zero. Unavailable or incomplete
-inputs, mismatched modules, stale inputs or oversized reports exit nonzero
-with a diagnostic and no report. The command reads both files without writes.
+The command leaves both inputs unchanged. If either input is unavailable,
+incomplete or stale, the modules differ in name or the report exceeds its
+size limit, the command exits nonzero with a diagnostic and no report.
 
 The [derived compiler facts contract](tooling-protocols.md#derived-compiler-facts)
 defines package rule evaluation and explanations.
@@ -43,7 +49,7 @@ This command works offline. It checks both sets of files independently.
 Both must name the same module, producer, configuration and target. The
 schema-1 JSON report binds each side to its own snapshot and artifact digests.
 A failed check or a file that changes during comparison gives a diagnostic
-and a nonzero exit without a report. Successful comparisons exit zero.
+and a nonzero exit without a report.
 
 Each entry in `changes` gives the first difference in one view. For example,
 changing the second argument of `Write(ref buf, 2u8)` inside `Update` can give a

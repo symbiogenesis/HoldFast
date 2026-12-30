@@ -37,8 +37,9 @@ Goal PArray.length packet = 20787. Proof. reflexivity. Qed.
 Goal packet.[0] = Byte.x2f. Proof. reflexivity. Qed.
 ```
 
-Change the first byte in the scratch copy and compile again. The second
-goal must fail. These checks cover length and a sentinel byte only.
+Replace the first byte in the scratch copy without changing the file
+length, then compile again. The first goal should pass and the second
+must fail. These checks cover length and a sentinel byte only.
 Measure import cost separately from the goals. Compare with a definition
 using the same bytes and the [packet list encoder](../../tools/toolchain/packet_source_core.py#_byte_term).
 The array has a different type from the list of naturals that the packet
@@ -49,9 +50,13 @@ and binding both input bytes and plugin identity into the
 
 ## Try a proof after a failed step
 
-In an empty directory write just
-`Theorem t2 : forall n : nat, n + 0 = n.` to `Trial.v`. Launch
-`opam exec -- rocq-mcp-evolve` with `ROCQ_PROJECT_ROOT` and `ROCQ_WORKDIR`
+In an empty directory, create `Trial.v` with this single statement.
+
+```coq
+Theorem t2 : forall n : nat, n + 0 = n.
+```
+
+Launch `opam exec -- rocq-mcp-evolve` with `ROCQ_PROJECT_ROOT` and `ROCQ_WORKDIR`
 pointing at the directory, `ROCQ_PRELOAD=0` and
 `ROCQ_ENABLE_TOOLS=open,step,rollback,state,try`. Use a local MCP client
 to initialize the server and make these calls in order.
@@ -66,7 +71,7 @@ to initialize the server and make these calls in order.
 
 Read the actual goals and error text. A failed tactic can return
 `isError=false`, and a committed candidate can leave goals open.
-Inspect `candidate.v` for the exact statement and proof ending in `Qed.`.
+Inspect `candidate.v` for the exact statement and a proof ending in `Qed.`.
 Independently check the statement, assumptions and cold `rocqchk` replay
 in the [original proof environment](agent-proof-playbook.md).
 

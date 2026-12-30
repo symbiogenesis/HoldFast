@@ -1,46 +1,35 @@
-<!-- description: Practical workflow for engineers and AI agents authoring HoldFast contracts, stateless proofs, and kernel-checked verifications. -->
+<!-- description: Write a HoldFast proof, try repairs against a named goal, then check the statement, assumptions and proof in Rocq. -->
 
 # Agent and engineer proof-authoring playbook
 
-HoldFast favors **local, stateless, kernel-checked proofs** over brittle
-imperative tactic scripts. Both human authors and coding agents should follow
-this loop when adding or repairing contracts and proofs.
-
-For the assurance boundary and clean-room trust rules, see the
-[threat model](../assurance/threat-model.md).
+Keep the contract, implementation and proof in one `.hf` file. Try repairs
+in memory, then [audit the edited file](#3-preventing-contract-drift-and-verifying-passes).
+The [threat model](../assurance/threat-model.md) explains what the audit can establish.
 
 ## 1. Authoring contracts and stateless proofs
 
-Keep code, contracts, and proofs together in one `.hf` file:
-
-1. **Try an empty `proof {}` first.** HoldFast's elaborator automatically
-   runs bounded, stateless proof-producing engines before asking for manual
-   steps:
-   - `PropositionalPrechecker` for Boolean tautologies, forward chaining, and
-     contradictions.
-   - `FiniteDomainCaseProver` for exhaustive case splitting over Booleans and
-     monomorphic nullary unions (with automatic convoy equality specialization
-     and delegation of symbolic leaves to the arithmetic and propositional
-     engines).
-   - `NatDifferenceLogicProver`, `NatAffineProver`, `FixedWidthIntOrderProver`,
-     and `NatModularProver` for arithmetic bounds and congruences.
-   - [Slotted e-graphs](../extensions/proof-automation-kernel-diversity.md#slotted-e-graphs-for-binders)
-     and congruence closure for equalities under binders.
-2. **Use `calc` and `assert ... by ...` when a step needs structure.** Keep
-   each intermediate step small and local so diffs stay readable and repairable.
-   See [calculational proofs](../language/reference.md#calculational-proofs).
-3. **Leave named holes (`?name`) during exploration.** Each hole reports its
-   exact expected proposition and local hypotheses without blocking discovery
-   of neighboring goals. Open holes still fail the build.
-4. **Never silence a failure by weakening contracts or adding axioms.** Verify
-   zero-axiom status on every proof you land.
+1. Try `proof {}` first. The elaborator can prove Boolean implications,
+   [split finite cases](elaboration-prototype.md#finite-domain-case-splitting),
+   check [arithmetic bounds](elaboration-prototype.md#natural-arithmetic)
+   and prove [equalities under binders](../extensions/proof-automation-kernel-diversity.md#slotted-e-graphs-for-binders).
+2. Break a difficult argument into [calculation steps](../language/reference.md#calculational-proofs)
+   or intermediate assertions with `assert ... by ...`.
+3. Use a [named hole](elaboration-prototype.md#named-goals) such as `by ?step`
+   to inspect the expected proposition and local facts. Earlier errors can
+   hide later goals. Resolve every hole before building.
+4. Preserve the contract while repairing the proof. Check that the final
+   proof introduces no axioms.
 
 ## 2. Using the firewalled proof harness (MCP)
 
-[proof_harness.py](../../tools/toolchain/proof_harness.py) exposes a clean-room
-stdio MCP server (`holdfast-parser proof-harness --serve-mcp`) with seven tools
-behind HoldFast's license, minimal-CIC, zero-axiom, statement-digest, and cold
-`rocqchk` firewall:
+Start the [MCP server](../../tools/toolchain/proof_harness.py) over standard
+input and output with `python tools/run.py holdfast-parser proof-harness --serve-mcp`.
+Use `python3` on Linux or in WSL. Probes and interactive steps give feedback.
+With replay enabled, `verify_candidate_proof` checks licenses, the minimal-CIC
+profile, the statement digest and assumptions, and runs `rocqchk` afresh.
+With `--no-rocq` or `"replay_rocq": false`, even an `accepted` candidate
+has passed only static checks. Look for `rocq_replayed` and `cold_replay`
+in the [verification result](../../tools/toolchain/proof_harness.py#verify_candidate_proof).
 
 | Tool | Use |
 | --- | --- |
@@ -48,8 +37,8 @@ behind HoldFast's license, minimal-CIC, zero-axiom, statement-digest, and cold
 | `probe_proof` | [Compare proof expressions](#trying-a-proof-expression) in the local context of a named hole |
 | `search_premises` | Deterministically retrieve tracked `tools/rocq/*.v` lemmas ranked by identifier/symbol overlap |
 | `step_proof` | [Try Rocq tactics](#retrying-a-rocq-proof) from the theorem statement via pinned `pyrocq-server` |
-| `verify_candidate_proof` | Check a candidate Rocq proof against the exact expected statement digest with cold `rocqchk` |
-| `golf_proof` | Shorten an already verified proof while preserving its exact statement digest and zero-axiom verdict |
+| `verify_candidate_proof` | Check a candidate Rocq proof against the expected statement |
+| `golf_proof` | Try shorter proofs of the same statement under the selected checks |
 | `query_rocq_cache` | Read-only inspection of `rocq_cache` state, entry counts, and `cache_bypassed` status |
 
 ### Retrying a Rocq proof
@@ -78,10 +67,10 @@ assumption and cold kernel checks. Starting the harness with
 
 Pass the standalone mathematical module text as `source`, the zero-based
 UTF-8 byte offset of the `?` in `by ?step` as `offset`, and one expression
-such as `Identity(n)` as `candidate` to `probe_proof`. The candidate can use
-up to 4,096 UTF-8 bytes. It must fill the whole justification of an
-assertion, a calculation step or a `proof by` declaration and contain no
-holes. The native parser checks the proposed replacement in memory.
+such as `Identity(n)` as `candidate` to `probe_proof`. The expression must
+fill the whole justification of an assertion, a calculation step or a
+`proof by` declaration and contain no holes. The native parser checks
+the proposed replacement in memory.
 
 The reply identifies the original source, candidate, occurrence, expected
 proposition and local context. `fits` reports whether elaboration built a
@@ -98,8 +87,8 @@ source hash, offset, hole, expected type and context once. Each entry of
 `missingPremise` and `diagnostic`, in request order. A syntax or type error
 in one proposal leaves the other observations available.
 
-A batch accepts one to eight nonblank expressions of up to 4,096 UTF-8
-bytes each. The worker checks the module up to the selected justification
+Send one to eight nonblank expressions, each at most 4,096 UTF-8 bytes.
+The worker checks the module up to the selected justification
 once. Each branch parses its entire replacement buffer and starts with a
 private copy of the inference state, branch facts, caches and remaining
 work and reduction budgets. All branches share the request's five-second
@@ -132,7 +121,7 @@ candidate. Omitting it keeps the usual full context and response.
 | --- | --- |
 | `"premises": "all"` | Use all local facts and list their IDs. |
 | `"premises": "established"` | Exclude facts whose proposition or proof contains a free placeholder from an earlier hole. |
-| `"premises": []` | Keep the variables, types and visible declarations, but hide all listed facts. |
+| `"premises": []` | Keep variables, types and visible declarations. Hide all local facts. |
 | `"premises": ["…"]` | Use just the listed IDs from a previous reply at this site. |
 
 For example, inside `if (n == 4)`, probe the assertion `assert n == 4 by ?step;`
@@ -149,10 +138,8 @@ invariants derived from record values. The original `context` stays
 visible for comparison. An edit, another hole or a changed lock invalidates
 the IDs. Unknown and repeated IDs fail the request.
 
-This probes local proof search at one site. It does not audit earlier
-declarations or prove that a hidden premise is necessary. A failed retry
-can also mean that the search ran out of work. Only the ordinary audit
-checks the complete repaired proof.
+A failed retry can mean that search exhausted its budget. It cannot
+establish that the hidden premise is necessary.
 
 [Probe tests](../../tools/tests/test_holdfast_proof_probe.py) ·
 [Rattle proof probes](https://github.com/anthropics/rattle/blob/main/rattle/docs/REFERENCE.md#proofs) ·
@@ -160,7 +147,9 @@ checks the complete repaired proof.
 
 ## 3. Preventing contract drift and verifying passes
 
-Run these focused commands (using `python3` on Linux or in WSL):
+Use the first command for a standalone audit. For the second, supply
+the [reviewed source and a retained ledger](authoring-tools.md#compiler-commands-and-publication).
+The remaining commands check individual proof or optimization passes.
 
 ```console
 # Audit standalone contracts, zero axioms, and kernel replay (clean-room)
@@ -247,14 +236,10 @@ waiting for native tools.
 
 ## 4. Repair checklist
 
-- **If `FiniteDomainCaseProver` does not close a lemma:** check that the split
-  variables are `bool` or monomorphic nullary unions (no generic parameters,
-  no payload fields, at most 16 constructors, at most 4 variables, and product
-  of domain sizes at most 64).
+- If case splitting leaves a lemma open, check the variable types and
+  [limits on combinations](elaboration-prototype.md#finite-domain-case-splitting).
 - **If an optimization rejects a rewrite**, check whether evaluating `x`
   in `x * 0` or `x & 0` could trap. The [Stage 0 optimizer](../../tools/toolchain/native_stage0_opt.py)
   can fold closed literal expressions such as `7 * 0`. It must preserve
   capability register reads because they trap in arithmetic expressions.
-- **Before landing:** follow the [worktree and validation workflow](../../AGENTS.md#git-workflow-and-worktrees)
-  so `fanout complete` runs `check --fix` and `validate --candidate` once on
-  settled `main`.
+- Before landing, follow the [worktree and validation workflow](../../AGENTS.md#git-workflow-and-worktrees).

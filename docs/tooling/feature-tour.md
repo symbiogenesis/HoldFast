@@ -3,7 +3,7 @@
 # HoldFast native feature tour
 
 How can a copy go wrong even when every byte fits? Start with the bounds
-on a single write, then check what happens if a reader can see a request
+on a single read, then check what happens if a reader can see a request
 too soon. You can also [repair a proof](#repair-a-proof),
 [prove a pixel count](#prove-a-count-by-induction),
 [reuse that result across packages](#reuse-a-proof-across-packages) or
@@ -44,8 +44,9 @@ python tools/run.py holdfast-parser elaborate tools/tests/fixtures/indexed-lendi
 Look for `CopyInto_post_dst` in the generated Gallina, the language of
 the Rocq proof assistant. Each
 [loop iteration](../language/loan-analysis.md#indexed-collection-iteration)
-lends one writable element and binds its position to `i`. Remove one
-requirement at a time and rerun the command. Both edits fail at `src[i]`.
+lends one writable element and binds its position to `i`. In a copy of
+the example, remove one of the following requirements at a time. Rerun
+the command on the copy. Both edits fail at `src[i]`.
 
 | Remove | Why the checker stops |
 | --- | --- |
@@ -184,11 +185,8 @@ python tools/run.py holdfast-parser packet-example "56 02 6B 01 11 22"
 | `FF` | `Err(ChecksumRejected)` | `00 00 00 00 00 00 00 00 A5` |
 | `6B` | Read-only view of `11 22` | `56 02 6B 01 11 22 00 00 A5` |
 
-Both runs preserve the ninth byte, `A5`. The commands run generated C.
-A separate [Clight proof](../../tools/README.md#packet-clight-header)
-follows all four errors and the successful copy through return in the
-compiler's intermediate language. It derives entry memory from a checked
-write history. The report lists the required operations under
-`operation_coverage.rows` and their executable model under `operation_model`.
-The installed caller and the link to the qualified compiler remain open.
-[What the deployed executable still needs to establish](../assurance/compiler-route-contract.md#evidence-for-each-deployed-claim)
+Both runs execute generated C and leave the ninth byte, `A5`, untouched.
+The [Clight proof](../../tools/README.md#packet-clight-header) follows
+the successful copy and all four errors through return in the compiler's
+intermediate language. The [deployed executable](../assurance/compiler-route-contract.md#evidence-for-each-deployed-claim)
+needs separate evidence.
