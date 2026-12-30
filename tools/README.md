@@ -23,6 +23,7 @@ dispatches guest commands to WSL, so pass paths the guest can read.
 | `python tools/run.py markdown` | host / guest | Validate `tools/rumdl.toml` and run closed-world `rumdl` Markdown linting across the corpus |
 | `python tools/run.py typecheck` | host / guest | Typecheck and lint `tools/` under pinned `ty` (`linux` + `win32`) and `ruff` |
 | `python tools/run.py dependencies` | host / guest | Audit the dependency inventory and optionally apply validated upgrades |
+| `python tools/run.py prepare plan` | host / guest | Refresh the generated estimate table for [fan-out](fanout.md#fan-out-usage) without running the gate |
 | `python tools/run.py prepare python --path FILE` | host / guest | Order imports in the selected Python files under `tools/` with locked `ruff` |
 | `python tools/run.py prepare markdown --path FILE` | host / guest | Format the selected `.md` files with locked `rumdl` |
 | `python tools/run.py test [--no-cache]` | host / guest | Run the `test_*.py` behavioral test suite, reusing verified unchanged [cached verdicts](#test-and-digest-caching) unless `--no-cache` is passed |
@@ -118,7 +119,7 @@ dispatches guest commands to WSL, so pass paths the guest can read.
 | `python tools/run.py holdfast-parser check-handlers --request-source tools/tests/fixtures/handler-request.hf` | guest | Check the [bounded request](../docs/extensions/handlers-async.md#bounded-request-replay), replay [paired dispatch and restart](../docs/extensions/handlers-async.md#dispatch-and-cooperative-restart) in C11 and exhaust both slots |
 | `python tools/run.py holdfast-parser check-cells [--spec FILE]` | guest | Check `LocalCell`, `BorrowCell`, `Snapshot`, `Share`, and `CountCell` interference laws ([mutation contract](../docs/extensions/interior-mutability.md#qualification-cases-and-rejection-neighbors)) |
 | `python tools/run.py holdfast-parser check-cells --source tools/tests/fixtures/borrow_cell.hf --max-readers 2` | guest | Replay [scoped byte-cell callbacks](../docs/extensions/interior-mutability.md#scoped-byte-cell-replay) and their outcomes in Rocq |
-| `python tools/run.py holdfast-parser check-pool [--spec FILE] [--replay-rocq]` | guest | Check explicit bounded-pool allocation, quiescence and checkpoint reclamation. Built-in Rocq replay includes [typed links](../docs/language/first-release.md#typed-links-in-a-bounded-pool). |
+| `python tools/run.py holdfast-parser check-pool [--spec FILE] [--replay-rocq]` | guest | Check explicit bounded-pool allocation, quiescence and checkpoint reclamation. For a specification, `accepted` means the trace matched the specification. Compare `observed_accepted` with `expected_accepted` for the trace itself. Built-in Rocq replay includes [typed links](../docs/language/first-release.md#typed-links-in-a-bounded-pool). |
 | `python tools/run.py holdfast-parser check-primitives [--no-rocq] [--output FILE]` | guest | Qualify represented scalars, [ordered UTF-8 validation](../docs/language/first-release.md#ordered-utf-8-validation), `TextBuilder<cap>`, `IFormat<T>` and `WordCount` laws ([primitive semantics](../docs/language/first-release.md#primitive-semantics)) |
 | `python tools/run.py holdfast-parser check-ownership [--no-rocq] [--output FILE]` | guest | Qualify represented sequence, `Slots<T, capacity>`, bounded iteration, capacity-invariance, and relocation laws ([ownership libraries](../docs/language/first-release.md#ownership-libraries)) |
 | `python tools/run.py holdfast-parser check-ownership-loops [SOURCE]` | guest | Replay the [worker and publication loops](../docs/tooling/ownership-loops.md) against the Rocq model and C11 baseline |
@@ -324,13 +325,19 @@ Keep using [candidate validation](#validation-profiles) for landing.
 
 Run the complete test profile successfully once to record its local baseline.
 Use `test --affected --list` to preview selection and `test --affected` to
-run it. The baseline under `out/test-baselines/` binds the lane, test profile,
-Python environment, shared compiler and locked tool inputs, and each eligible
-module's source and declared fixtures. Only a complete passing run of the
-profile can replace it. Modules with untracked host or toolchain inputs run
-each time. A missing or unusable baseline selects the full profile, including
-when the shared inputs change or an extra `PYTHONPATH` is set. The preview gives
-the reason for each decision. Use the full test profile for validation.
+run it. A complete passing run records its eligible
+[verdict digests](#test-and-digest-caching) under `out/test-baselines/`. Each
+digest identifies the exact passing dependency record for one module. Both
+fresh and cached passes count. Selection rechecks only those records. A
+missing, changed or evicted verdict, an uncacheable module or an unavailable
+lane selects that module for fresh execution. A different passing verdict
+cannot substitute for the one recorded in the baseline.
+
+A missing or unusable baseline selects the full profile. So do changes to
+shared compiler sources, locked tools, the Python environment or the lane
+configuration. The preview gives the reason for each decision. Filtered runs,
+failed runs and `--affected` leave the baseline untouched. Use the full test
+profile for validation.
 
 <a id="test-and-digest-caching"></a>
 
@@ -351,7 +358,9 @@ invalidating a verdict for the checkout. The
 [worktree process checks](tests/test_worktree_process.py) run separately
 from [reusable Git fixtures](tests/test_worktree.py). Pass `--no-cache` to
 `test` or `validate` (or run `validate --full`) to execute every selected
-module fresh.
+module fresh. A full `--no-cache` run records fresh verdict identities in the
+affected baseline without reading or writing the verdict cache. A later
+`--affected` run executes modules whose exact entries are unavailable.
 
 The [verdict cache](toolchain/test_cache.py) uses a 16-digit directory prefix
 to find candidates. Before consulting their dependencies it checks the full
@@ -2030,9 +2039,9 @@ containing spaces in double quotes inside the command and use forward slashes.
 The primary checkout retains the logs and a passing `candidate.json` naming
 the commit, profile, platform, commands and elapsed times under
 `out/validation/`. In the [fan-out workflow](fanout.md), `fanout complete` and
-`fanout finish` merge worker lanes directly into local `main`, run `check --fix`
-and validate the settled commit before retiring batch-owned worktrees and
-branches. If you validate manually in a separate integration worktree,
+`fanout finish` merge worker lanes directly into local `main`, refresh
+the estimate summary with `prepare plan` and validate the settled commit before
+retiring batch-owned worktrees and branches. If you validate manually in a separate integration worktree,
 fast-forward local `main` to that commit once every required environment passes.
 A new integration commit needs its own validation.
 [Worktree and promotion rules](../AGENTS.md#git-workflow-and-worktrees)

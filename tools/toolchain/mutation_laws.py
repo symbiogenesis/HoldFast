@@ -6,10 +6,8 @@ Emit Gallina for accepted cases for [kernel replay](../rocq/mutation_cell_laws.v
 
 from __future__ import annotations
 
-import argparse
 import json
 import re
-import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -3585,41 +3583,10 @@ def verify_mutation_c11_oracle(*, ccomp_path: Path | None = None) -> dict[str, o
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """CLI entry point supporting ``--spec FILE`` JSON inspection or built-in qualification."""
-    parser = argparse.ArgumentParser(description="Verify HoldFast cell and interference laws")
-    parser.add_argument("--spec", type=Path, help="optional JSON scenario specification")
-    parsed = parser.parse_args(list(argv) if argv is not None else None)
-    checker = MutationCellChecker()
-    if parsed.spec is not None:
-        verdict = checker.run_spec(parsed.spec)
-        payload: dict[str, object] = {
-            "name": verdict.name,
-            "accepted": verdict.accepted,
-            "diagnostics": [
-                {"code": d.code, "message": d.message, "premise": d.premise}
-                for d in verdict.diagnostics
-            ],
-            "summary": verdict.summary,
-        }
-        print(json.dumps(payload, indent=2, sort_keys=True))
-        return 0 if verdict.accepted else 1
-    report = checker.run_qualification_suite()
-    payload = {
-        "all_passed": report.all_passed,
-        "cases": [
-            {
-                "case_id": e.case_id,
-                "expected_accepted": e.expected_accepted,
-                "accepted": e.verdict.accepted,
-                "matched": e.matched_expectation,
-                "codes": [d.code for d in e.verdict.diagnostics],
-            }
-            for e in report.entries
-        ],
-    }
-    print(json.dumps(payload, indent=2, sort_keys=True))
-    return 0 if report.all_passed else 1
+    from toolchain.cli.holdfast_parser import run_subcommand
+
+    return run_subcommand("check-cells", argv)
 
 
 if __name__ == "__main__":
-    raise SystemExit(main(sys.argv[1:]))
+    raise SystemExit(main())

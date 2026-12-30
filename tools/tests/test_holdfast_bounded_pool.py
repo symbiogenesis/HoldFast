@@ -30,6 +30,7 @@ from toolchain.bounded_pool import (
     spec_to_dict,
     verify_links,
 )
+from toolchain.cli import holdfast_parser
 
 INDEPENDENT_CASES = True
 
@@ -374,6 +375,18 @@ def _spec_json_roundtrip() -> None:
         )
         ensure(cli_out["memory"]["reservation_bytes"] == 187
                and cli_out["memory"]["peak_bytes"]["live_payload"] == 6, "CLI lost owned backing")
+        spec_path.write_text(json.dumps(spec_to_dict(specs["CapacityExhaustion"])), encoding="utf-8")
+        with contextlib.redirect_stdout(standalone := io.StringIO()):
+            status = main(["--spec", str(spec_path)])
+        with contextlib.redirect_stdout(runner := io.StringIO()):
+            runner_status = holdfast_parser.main(["check-pool", "--spec", str(spec_path)])
+        result = json.loads(standalone.getvalue())
+        ensure(status == runner_status == 0 and result == json.loads(runner.getvalue()),
+               "expected exhaustion must qualify through both entry points")
+        ensure(result["accepted"] is True and result["observed_accepted"] is False
+               and result["expected_accepted"] is False and result["refusal_reason"] == "ErrCapacityExhausted",
+               "trace acceptance and matching the specification must stay distinct")
+
         bad = replace(original, memory_budget_bytes=186, expected_accepted=False,
                       expected_refusal="ErrRestoreHazard", expected_owned_bytes=None)
         spec_path.write_text(json.dumps(spec_to_dict(bad)), encoding="utf-8")

@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import argparse
 import json
 import re
 from collections.abc import Mapping, Sequence
@@ -1254,44 +1253,9 @@ class BoundedPoolChecker:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """CLI entrypoint supporting `--spec FILE` JSON input or built-in qualification."""
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--spec", type=Path, help="JSON bounded-pool trace specification file")
-    parser.add_argument("--replay-rocq", "--rocq", action="store_true", help="verify compiled Gallina trace in Rocq + rocqchk")
-    args = parser.parse_args(list(argv) if argv is not None else None)
+    from toolchain.cli.holdfast_parser import run_subcommand
 
-    checker = BoundedPoolChecker()
-    if args.spec is not None:
-        spec = checker.load_spec(args.spec)
-        verdict = checker.run_spec(spec, verify_rocq=args.replay_rocq)
-        payload: object = {
-            "name": verdict.name,
-            "accepted": verdict.accepted,
-            "refusal_reason": verdict.refusal_reason,
-            "errors": list(verdict.errors),
-            "owned_bytes": list(verdict.owned_bytes),
-            "memory": verdict.memory_report(),
-            "unchanged_inputs": verdict.unchanged_inputs,
-            "module_name": verdict.module_name,
-            "rocq_verified": verdict.rocq_verified,
-        }
-        print(json.dumps(payload, indent=2))
-        return 0 if verdict.matches(spec) else 1
-
-    verdicts = checker.qualify_builtin(verify_rocq=args.replay_rocq)
-    summary = [
-        {
-            "name": v.name,
-            "accepted": v.accepted,
-            "refusal_reason": v.refusal_reason,
-            "owned_bytes": list(v.owned_bytes),
-            "memory": v.memory_report(),
-            "rocq_verified": v.rocq_verified,
-        }
-        for v in verdicts
-    ]
-    print(json.dumps({"results": summary}, indent=2))
-    return 0 if all(v.matches(s) for v, s in zip(verdicts, checker.builtin_qualification_specs(), strict=True)) else 1
+    return run_subcommand("check-pool", argv)
 
 
 if __name__ == "__main__":

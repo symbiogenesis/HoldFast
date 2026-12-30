@@ -9,7 +9,6 @@ Contract owners:
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Final, cast
 
@@ -372,11 +371,3 @@ def qualify_two_phase_lowering(
         "receipt": lowered.receipt,
         "pending_external_producers": dict(sync_lowering.PENDING_EXTERNAL_PRODUCERS),
     }
-
-
-def main(argv: list[str] | None = None) -> int:
-    _ = argv
-    root = Path(__file__).resolve().parents[2]
-    report = qualify_two_phase_lowering(root, replay_rocq=True)
-    print(json.dumps(report, indent=2, sort_keys=True))
-    return 0

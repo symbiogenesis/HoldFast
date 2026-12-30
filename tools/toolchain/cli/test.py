@@ -435,7 +435,7 @@ def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
 
     names = _module_names(only)
     probe_start = time.monotonic()
-    primary_root = _primary_checkout(baseline_root) if names and not (affected and preview) else None
+    primary_root = _primary_checkout(baseline_root) if names else None
     worker_budget = _worker_budget(jobs, time.monotonic() - probe_start if primary_root is not None else 0.0)
     canaries = None
     if canary and baseline_root is not None:
@@ -465,9 +465,9 @@ def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
         names = [name for name in names if name in splits or name in whole]
     timing_entries: list[timings.TimingEntry] = []
     executed = cached_cases = cached_modules = skipped_slow = skipped_lane = 0
-    snapshot: test_selection.Snapshot | None = None
-    baseline: Path | None = None
+    verdict_ids: dict[str, str] = {}
     passed: set[str] = set()
+    baseline: Path | None = None
     lanes: frozenset[Lane] = frozenset()
     cache_dir: Path | None = None
     cache_ctx: test_cache.ContextSnapshot | None = None
@@ -487,10 +487,21 @@ def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
         if baseline_root is not None and only is None and shard is None and not canary:
             baseline = test_selection.baseline_path(baseline_root, slow=slow, require_toolchain=require_toolchain)
             previous = test_selection.load(baseline) if affected else None
-            before = test_selection.observe(baseline_root) if not affected or previous is not None else None
-            snapshot = test_selection.capture(before, names, lanes, baseline.name)
+            if not affected or previous is not None:
+                if use_cache or affected:
+                    cache_dir = test_cache.cache_root(primary_root or baseline_root)
+                cache_ctx = test_cache.capture_context(
+                    test_selection.observe(baseline_root), lanes, slow=slow, require_toolchain=require_toolchain,
+                )
             if affected:
-                decisions = test_selection.select(names, snapshot, previous)
+                context = cache_ctx.baseline_key if cache_ctx is not None else None
+                verified: dict[str, test_cache.CachedVerdict] = {}
+                if (previous is not None and context == previous.context
+                        and cache_ctx is not None and cache_dir is not None):
+                    verified = test_cache.lookup_many(
+                        cache_dir, cache_ctx, names, required=previous.modules, sources=cache_ctx.sources,
+                    )
+                decisions = test_selection.select(names, context, previous, verified)
                 if preview:
                     for decision in decisions:
                         action = "run" if decision.run else "skip"
@@ -498,19 +509,14 @@ def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
                     return reporter
                 names = [decision.name for decision in decisions if decision.run]
                 reporter.line(f"affected: {len(names)} of {len(decisions)} modules selected")
-                if len(names) == len(decisions) and (previous is None or snapshot is None
-                                                     or previous.context != snapshot.context):
+                if previous is None or previous.context != context:
                     reporter.line(f"       full suite: {decisions[0].reason}")
                 for decision in decisions:
                     if not decision.run:
                         reporter.line(f"       skip {decision.name}: {decision.reason}")
-            elif use_cache:
-                cache_dir = test_cache.cache_root(primary_root or baseline_root)
-                cache_ctx = test_cache.capture_context(
-                    before, lanes, slow=slow, require_toolchain=require_toolchain,
-                )
-                if cache_ctx is not None:
-                    cached_hits = test_cache.lookup_many(cache_dir, cache_ctx, names)
+                cache_ctx = None
+            elif use_cache and cache_ctx is not None and cache_dir is not None:
+                cached_hits = test_cache.lookup_many(cache_dir, cache_ctx, names, sources=cache_ctx.sources)
     run_names = [name for name in names if name not in cached_hits]
     if names:
         timing_hints_path = _timing_hints_path(baseline_root, slow=slow, require_toolchain=require_toolchain)
@@ -624,6 +630,7 @@ def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
                 })
                 if cached_verdict.cases and not cached_verdict.skipped_lane:
                     passed.add(name)
+                    verdict_ids[name] = cached_verdict.entry_digest
                 continue
             part = _merge_reports(name, grouped[name])
             failures.update((name, case) for case in part.failed_cases)
@@ -654,13 +661,18 @@ def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
                           "skipped_lane": part.skipped_lane,
                           "share": str(shard) if name in splits else None,
                           "seconds": round(part.seconds, 3)})
-        if cache_dir is not None and cache_ctx is not None and to_store and baseline_root is not None:
+        if cache_ctx is not None and to_store and baseline_root is not None:
             if test_cache.capture_context(
                 test_selection.observe(baseline_root), lanes, slow=slow, require_toolchain=require_toolchain,
             ) == cache_ctx:
-                test_cache.store_many(cache_dir, cache_ctx, to_store)
+                try:
+                    verdict_ids.update(test_cache.store_many(cache_dir, cache_ctx, to_store, sources=cache_ctx.sources))
+                except OSError as error:
+                    reporter.line(f"       test verdicts and affected-test baseline not saved: {error}")
+                    baseline = None
             else:
-                reporter.line("       test-verdict cache not updated: tracked inputs changed during run")
+                reporter.line("       test verdicts and affected-test baseline not saved: tracked inputs changed during run")
+                baseline = None
         hashing.flush_persistent_cache()
         if canaries is not None:
             if preview:
@@ -682,13 +694,14 @@ def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
     timings.write(record, timing_entries)
     if not affected and not reporter.findings and baseline_root is not None and baseline is not None:
         # Recheck after verdict publication and timing outputs, including changes since the cache check.
-        if snapshot is None or test_selection.capture(
-            test_selection.observe(baseline_root), names, lanes, baseline.name,
-        ) != snapshot:
+        if cache_ctx is None or cache_ctx.baseline_key is None or test_cache.capture_context(
+            test_selection.observe(baseline_root), lanes, slow=slow, require_toolchain=require_toolchain,
+        ) != cache_ctx:
             reporter.line("       affected-test baseline not saved: tracked inputs changed or could not be bound")
         else:
             try:
-                test_selection.save(baseline, snapshot, passed)
+                eligible = {name: digest for name, digest in verdict_ids.items() if name in passed}
+                test_selection.save(baseline, test_selection.Snapshot(cache_ctx.baseline_key, eligible))
             except OSError as error:
                 reporter.line(f"       affected-test baseline not saved: {error}")
     if cached_modules:

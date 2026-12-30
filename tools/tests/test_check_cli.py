@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from tests.harness import Case, ensure
 from toolchain import estimates
-from toolchain.cli import check
+from toolchain.cli import check, prepare
 from toolchain.report import Reporter
 
 INDEPENDENT_CASES = True
@@ -80,6 +80,22 @@ def _fix_then_check() -> None:
                "repair must retain the normal check reporter")
 
 
+def _prepare_summary() -> None:
+    with tempfile.TemporaryDirectory(prefix="holdfast-prepare-plan-") as td:
+        root = Path(td)
+        plan = _write_inputs(root)
+        with (patch.object(prepare.corpus, "find_root", return_value=root),
+              patch.object(check.checks, "run") as run,
+              patch.object(estimates, "update_summary", return_value=_UPDATED) as update,
+              redirect_stdout(StringIO()), redirect_stderr(StringIO())):
+            ensure(prepare.main(["plan"]) == 0 and plan.read_text(encoding="utf-8") == _UPDATED,
+                   "plan preparation did not refresh the generated summary")
+            update.side_effect = ValueError("malformed summary")
+            ensure(prepare.main(["plan"]) == 1 and plan.read_text(encoding="utf-8") == _UPDATED,
+                   "invalid plan accepted or changed during preparation")
+            run.assert_not_called()
+
+
 def _malformed_fix_preserves_input() -> None:
     with tempfile.TemporaryDirectory(prefix="holdfast-check-cli-") as td:
         root = Path(td)
@@ -137,6 +153,7 @@ def cases() -> list[Case]:
     return [
         Case("check CLI default is read-only", _default_is_read_only),
         Case("check CLI fixes before checking", _fix_then_check),
+        Case("fanout preparation refreshes only the summary", _prepare_summary),
         Case("check CLI malformed repair preserves input", _malformed_fix_preserves_input),
         Case("check CLI rejects unknown arguments", _unknown_arguments_are_rejected),
         Case("check CLI help is read-only", _help_is_read_only),

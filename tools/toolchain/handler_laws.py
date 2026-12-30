@@ -6,9 +6,7 @@ Emit [Gallina replay](../rocq/handler_async_laws.v) for the
 
 from __future__ import annotations
 
-import argparse
 import json
-import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -1756,24 +1754,9 @@ def verify_handler_c11_oracle(*, ccomp_path: Path | None = None) -> dict[str, ob
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """CLI entrypoint for `handler_laws` supporting `--spec FILE` JSON input."""
-    parser = argparse.ArgumentParser(description="Check HoldFast handler and async laws (Q25bf).")
-    parser.add_argument("--spec", type=Path, default=None, help="Optional JSON specification file.")
-    args = parser.parse_args(list(argv) if argv is not None else None)
+    from toolchain.cli.holdfast_parser import run_subcommand
 
-    checker = HandlerAsyncChecker()
-    if args.spec is not None:
-        verdict = checker.run_spec(checker.load_spec(args.spec))
-        sys.stdout.write(json.dumps(verdict.as_dict(), indent=2) + "\n")
-        return 0 if verdict.accepted else 1
-
-    verdicts = checker.run_qualification_suite()
-    payload = {
-        "accepted": all(v.accepted for v in verdicts),
-        "results": [v.as_dict() for v in verdicts],
-    }
-    sys.stdout.write(json.dumps(payload, indent=2) + "\n")
-    return 0 if all(v.accepted for v in verdicts) else 1
+    return run_subcommand("check-handlers", argv)
 
 
 if __name__ == "__main__":

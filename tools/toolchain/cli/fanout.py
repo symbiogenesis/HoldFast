@@ -8,7 +8,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import override
 
-from toolchain import fanout_retire
+from toolchain import corpus, fanout_retire
 from toolchain.cli import validate as candidate
 from toolchain.cli.worktree import worktree
 from toolchain.fanout_api import manager as shared
@@ -110,8 +110,11 @@ class HoldFast(shared.Manager[Batch]):
 
     @override
     def repair(self, root: Path) -> None:
+        # GitFanout stages explicit edits before repair. The committed candidate always runs the full gate.
+        staged = corpus._git(root, "diff", "--cached", "--name-only", "-z")
+        command = ["check", "--fix"] if staged else ["prepare", "plan"]
         result = subprocess.run(
-            [sys.executable, str(root / "tools" / "run.py"), "check", "--fix"],
+            [sys.executable, str(root / "tools" / "run.py"), *command],
             cwd=root,
             check=False,
             timeout=300,

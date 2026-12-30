@@ -6,7 +6,7 @@ import os
 import re
 import stat
 import sys
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -16,7 +16,7 @@ from toolchain.atomic import publish_report
 from toolchain.hashing import file_sha256_many, read_bounded
 from toolchain.jsonutil import exceeds_nesting, json_digest, unique_object
 
-_FORMAT = "holdfast-test-baseline-v1"
+_FORMAT = "holdfast-test-baseline-v2"
 _DIGEST = re.compile(r"[0-9a-f]{64}\Z")
 TOOL_PACKAGES = ("toolchain", "cheriasm")
 FANOUT_DATA = ("tools/gitfanout-pin.json", "tools/gitfanout_bootstrap.py")
@@ -27,15 +27,6 @@ SHARED_FILES = (
     "tools/run.py", "tools/pyproject.toml", "tools/uv.lock",
     "tools/tests/__init__.py", "tools/tests/harness.py",
 )
-# Every listed module is deterministic and uses no live host tools. List other
-# test modules it imports here. Compiler sources are conservatively shared.
-_MODULE_INPUTS: dict[str, tuple[str, ...]] = {
-    "test_estimates": (),
-    "test_holdfast_elaborate": (),
-    "test_holdfast_elaboration_protocol": ("tools/tests/test_holdfast_elaborate.py",),
-    "test_holdfast_lsp_safety": (),
-    "test_validate": (),
-}
 
 
 @dataclass(frozen=True)
@@ -49,7 +40,17 @@ class Inputs:
 
 
 @dataclass(frozen=True)
+class Sources:
+    """One side of a run. Only shared files invalidate the whole affected baseline."""
+
+    shared: str
+    digests: dict[Path, str]
+
+
+@dataclass(frozen=True)
 class Snapshot:
+    """Exact verdict identities credited by one complete passing profile."""
+
     context: str
     modules: dict[str, str]
 
@@ -126,7 +127,7 @@ def _regular_tracked_set(root: Path, names: Iterable[str], tracked: frozenset[st
     return {name for name, ok in files.items() if ok}
 
 
-def capture(inputs: Inputs | None, names: list[str], lanes: frozenset[str], profile: str) -> Snapshot | None:
+def capture(inputs: Inputs | None) -> Sources | None:
     """Read current working-tree bytes, refusing unresolved or untracked shared inputs."""
     if inputs is None:
         return None
@@ -138,27 +139,18 @@ def capture(inputs: Inputs | None, names: list[str], lanes: frozenset[str], prof
                       if path.startswith(prefixes) or path in ASSEMBLY_DATA or path in LICENSING_DATA)
         with os.scandir(root / "tools") as entries:
             source.update(f"tools/{entry.name}" for entry in entries if entry.name.endswith(".py") and entry.is_file())
-        candidate_modules = {name: (f"tools/tests/{name}.py", *_MODULE_INPUTS[name])
-                             for name in names if name in _MODULE_INPUTS}
-        all_candidates = set(source).union(*candidate_modules.values())
-        valid = _regular_tracked_set(root, all_candidates, index.indexed)
-        if not source <= valid:
+        tests = {path for path in index.files if path.startswith("tools/tests/") and path.endswith(".py")}
+        paths = source | tests
+        if paths != _regular_tracked_set(root, paths, index.indexed):
             return None
-        modules = {name: paths for name, paths in candidate_modules.items() if all(path in valid for path in paths)}
-        digests = file_sha256_many([root / path for path in sorted(source.union(*modules.values()))])
-        runtime = json_digest({
-            "files": inputs.runtime_files,
-            "version": sys.version,
-            "flags": repr(sys.flags),
+        digests = file_sha256_many([root / path for path in sorted(paths)])
+        shared = json_digest({
             "path": sys.path,
             "cwd": str(Path.cwd()),
             "python_env": {name: value for name, value in os.environ.items() if name.startswith("PYTHON")},
+            "files": {path: digests[root / path] for path in source},
         })
-        return Snapshot(
-            json_digest({"runtime": runtime, "lanes": sorted(lanes), "profile": profile,
-                         "files": {path: digests[root / path] for path in source}}),
-            {name: json_digest({path: digests[root / path] for path in paths}) for name, paths in modules.items()},
-        )
+        return Sources(shared, digests)
     except (OSError, RuntimeError, ValueError):
         return None
 
@@ -173,36 +165,41 @@ def load(path: Path) -> Snapshot | None:
         record: object = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_object)
     except (OSError, ValueError, RecursionError):
         return None
-    if not isinstance(record, dict) or set(record) != {"format", "context", "modules"}:
+    if not isinstance(record, dict) or set(record) != {"format", "context", "modules", "digest"}:
         return None
     context, modules = record["context"], record["modules"]
     if (record["format"] != _FORMAT or not isinstance(context, str) or not _DIGEST.fullmatch(context)
-            or not isinstance(modules, dict) or any(name not in _MODULE_INPUTS or not isinstance(digest, str)
-                                                   or not _DIGEST.fullmatch(digest) for name, digest in modules.items())):
+            or not isinstance(modules, dict)
+            or any(not name.startswith("test_") or not name.isidentifier()
+                   or not isinstance(digest, str) or not _DIGEST.fullmatch(digest)
+                   for name, digest in modules.items())):
+        return None
+    if record["digest"] != json_digest({"context": context, "modules": modules}):
         return None
     return Snapshot(context, modules)
 
 
-def save(path: Path, snapshot: Snapshot, passed: set[str]) -> None:
+def save(path: Path, snapshot: Snapshot) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    publish_report(path, {"format": _FORMAT, "context": snapshot.context,
-                          "modules": {name: digest for name, digest in snapshot.modules.items() if name in passed}})
+    record = {"context": snapshot.context, "modules": snapshot.modules}
+    publish_report(path, {"format": _FORMAT, **record, "digest": json_digest(record)})
 
 
-def select(names: list[str], current: Snapshot | None, baseline: Snapshot | None) -> list[Decision]:
+def select(names: list[str], context: str | None, baseline: Snapshot | None,
+           verified: Collection[str]) -> list[Decision]:
     if baseline is None:
         reason = "no usable complete passing baseline"
-    elif current is None:
+    elif context is None:
         reason = "current inputs could not be bound"
-    elif current.context != baseline.context:
+    elif context != baseline.context:
         reason = "shared inputs or execution context changed"
     else:
         decisions: list[Decision] = []
         for name in names:
-            if name not in current.modules:
-                decisions.append(Decision(name, True, "no tracked deterministic input closure"))
-            elif current.modules[name] != baseline.modules.get(name):
-                decisions.append(Decision(name, True, "module inputs changed or had no passing baseline"))
+            if name not in baseline.modules:
+                decisions.append(Decision(name, True, "no reusable passing verdict in the baseline"))
+            elif name not in verified:
+                decisions.append(Decision(name, True, "dependencies changed or baseline verdict unavailable"))
             else:
                 decisions.append(Decision(name, False, "tracked inputs match the passing baseline"))
         return decisions

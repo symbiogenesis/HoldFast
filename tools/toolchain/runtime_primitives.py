@@ -9,7 +9,6 @@ Contract owners:
 
 from __future__ import annotations
 
-import json
 import subprocess
 import tempfile
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -1201,11 +1200,3 @@ def qualify_primitives(root: Path, *, verify_rocq: bool = True) -> dict[str, obj
             "Q25ao": "retained source-to-target compiler refinement through CHERI-CompCert",
         },
     }
-
-
-def main(argv: list[str] | None = None) -> int:
-    _ = argv
-    root = Path(__file__).resolve().parents[2]
-    report = qualify_primitives(root, verify_rocq=True)
-    print(json.dumps(report, indent=2, sort_keys=True))
-    return 0

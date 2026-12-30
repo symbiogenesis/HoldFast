@@ -7,7 +7,7 @@ import sys
 import sysconfig
 from pathlib import Path
 
-from toolchain import corpus, markdown, pyversion, toolenv
+from toolchain import corpus, estimates, markdown, pyversion, toolenv
 from toolchain.cli import Table, dispatch
 
 
@@ -82,6 +82,10 @@ def markdown_prepare(root: Path, names: list[str], *, check: bool) -> int:
 def run(args: argparse.Namespace) -> int:
     try:
         root = corpus.find_root()
+        if args.command == "plan":
+            if estimates.refresh_summary(root):
+                print("Updated PLAN.md's generated estimate summary.")
+            return 0
         return (python_prepare(root, args.path, check=args.check) if args.command == "python"
                 else markdown_prepare(root, args.path, check=args.check))
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
@@ -89,11 +93,14 @@ def run(args: argparse.Namespace) -> int:
         return 1
 
 
-TABLE: Table = {"python": (run, "locked Ruff import ordering on selected Python files"),
+TABLE: Table = {"plan": (run, "refresh only the generated estimate summary in PLAN.md"),
+                "python": (run, "locked Ruff import ordering on selected Python files"),
                 "markdown": (run, "locked rumdl formatting on selected Markdown files")}
 
 
-def flags(_name: str, parser: argparse.ArgumentParser) -> None:
+def flags(name: str, parser: argparse.ArgumentParser) -> None:
+    if name == "plan":
+        return
     parser.add_argument("--path", action="append", required=True, help="selected file; repeatable")
     parser.add_argument("--check", action="store_true", help="report findings without rewriting")
 

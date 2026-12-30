@@ -13,8 +13,6 @@ Contract owners:
 from __future__ import annotations
 
 import copy
-import json
-import sys
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Final, cast
@@ -832,12 +830,10 @@ def qualify_native_stage0_opt(root: Path, *, replay_rocq: bool = True) -> dict[s
 
 
 def main(argv: list[str] | None = None) -> int:
-    _ = argv
-    root = Path(__file__).resolve().parents[2]
-    report = qualify_native_stage0_opt(root, replay_rocq=True)
-    print(json.dumps(report, indent=2, sort_keys=True))
-    return 0
+    from toolchain.cli.holdfast_parser import run_subcommand
+
+    return run_subcommand("check-native-opt", argv)
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main())

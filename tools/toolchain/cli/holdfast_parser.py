@@ -14,7 +14,7 @@ import sys
 import tempfile
 import time
 import tomllib
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Sequence
 from functools import cache
 from itertools import pairwise
 from pathlib import Path
@@ -2501,7 +2501,7 @@ def _argument_parser() -> argparse.ArgumentParser:
     )
     copy_service.set_defaults(report_handler=_run_qualify_copy_service)
     copy_service.add_argument("--ccomp", type=Path, help="optional FreeHold ccomp executable")
-    _add_rocq_opt_out(copy_service)
+    _add_rocq_opt_out(copy_service, "--skip-rocq")
     two_phase_lowering = commands.add_parser(
         "check-two-phase-lowering",
         help="qualify Q25cd two-phase receiver lowering with Rocq proofs and C11/CompCert execution",
@@ -2696,7 +2696,7 @@ def _argument_parser() -> argparse.ArgumentParser:
     )
     secret_tag.set_defaults(report_handler=_run_check_secret_tag)
     secret_tag.add_argument("--ccomp", type=Path, help="optional FreeHold ccomp executable")
-    _add_rocq_opt_out(secret_tag)
+    _add_rocq_opt_out(secret_tag, "--skip-rocq")
     rv_search = commands.add_parser("check-find-rv64", help="replay a bounded scalar search in CHERI-RISC-V Sail")
     rv_search.set_defaults(report_handler=_run_check_find_rv64)
     rv_search.add_argument("--simulator", type=Path, help="FreeHold sail_riscv_sim executable")
@@ -2972,6 +2972,11 @@ def _argument_parser() -> argparse.ArgumentParser:
     parse.add_argument("--surface", action="store_true", help="parse the full development surface and emit its AST")
     parse.add_argument("source", type=Path)
     return parser
+
+
+def run_subcommand(command: str, argv: Sequence[str] | None) -> int:
+    """Run a standalone module through the same parser, report and exit policy."""
+    return main([command, *(sys.argv[1:] if argv is None else argv)])
 
 
 def main(argv: list[str] | None = None) -> int:

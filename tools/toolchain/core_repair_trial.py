@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import argparse
 import hashlib
 import json
 import time
@@ -1374,20 +1373,9 @@ def run_spec(spec: Mapping[str, object]) -> dict[str, object]:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """CLI entrypoint supporting ``--spec FILE`` JSON input and optional Rocq replay."""
-    parser = argparse.ArgumentParser(
-        prog="core-repair-trial",
-        description="Run PrepareAndInspect positive oracle, negative neighbors, and 3-scenario repair trial.",
-    )
-    parser.add_argument("--spec", type=Path, help="optional JSON input specification")
-    parser.add_argument("--replay-rocq", action="store_true", help="compile and audit scenario proofs in Rocq")
-    args = parser.parse_args(list(argv) if argv is not None else None)
-    spec: dict[str, object] = load_spec(args.spec) if args.spec is not None else {}
-    if args.replay_rocq:
-        spec["verify_rocq"] = True
-    result = run_spec(spec)
-    print(json.dumps(result, indent=2, sort_keys=True))
-    return 0 if result.get("accepted", False) else 1
+    from toolchain.cli.holdfast_parser import run_subcommand
+
+    return run_subcommand("run-repair-trial", argv)
 
 
 if __name__ == "__main__":

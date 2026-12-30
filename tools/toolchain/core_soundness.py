@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import argparse
 import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -1430,13 +1429,9 @@ def run_spec(spec: dict[str, object] | None = None) -> dict[str, object]:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="HoldFast synchronous core soundness checker")
-    parser.add_argument("--spec", type=Path, help="optional JSON input specification")
-    args = parser.parse_args(list(argv) if argv is not None else None)
-    spec = load_spec(args.spec) if args.spec is not None else None
-    result = run_spec(spec)
-    print(json.dumps(result, indent=2))
-    return 0 if bool(result.get("accepted")) else 1
+    from toolchain.cli.holdfast_parser import run_subcommand
+
+    return run_subcommand("check-core-soundness", argv)
 
 
 if __name__ == "__main__":

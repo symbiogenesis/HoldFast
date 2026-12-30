@@ -9,7 +9,6 @@ Contract owners:
 
 from __future__ import annotations
 
-import json
 import subprocess
 import tempfile
 import time
@@ -552,11 +551,3 @@ def qualify_ownership(root: Path, *, verify_rocq: bool = True) -> dict[str, obje
             "Q25ao": "retained source-to-target compiler refinement through CHERI-CompCert",
         },
     }
-
-
-def main(argv: list[str] | None = None) -> int:
-    _ = argv
-    root = Path(__file__).resolve().parents[2]
-    report = qualify_ownership(root, verify_rocq=True)
-    print(json.dumps(report, indent=2, sort_keys=True))
-    return 0

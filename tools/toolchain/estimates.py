@@ -3,6 +3,7 @@
 
 import re
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from pathlib import Path
 
 START = "<!-- estimate-summary:start -->"
 END = "<!-- estimate-summary:end -->"
@@ -177,6 +178,17 @@ def update_summary(text: str, completion_log: str) -> str:
     if start >= end:
         raise ValueError("the estimate summary markers are out of order")
     return text[:start] + "\n" + render_summary(text, completion_log) + "\n" + text[end:]
+
+
+def refresh_summary(root: Path) -> bool:
+    """Update the generated table after validating the plan and its completion records."""
+    path = root / "PLAN.md"
+    text = path.read_text(encoding="utf-8")
+    updated = update_summary(text, (root / COMPLETION_LOG).read_text(encoding="utf-8"))
+    if text == updated:
+        return False
+    path.write_text(updated, encoding="utf-8", newline="\n")
+    return True
 
 
 def findings(text: str, completion_log: str) -> list[str]:

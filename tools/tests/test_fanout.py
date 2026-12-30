@@ -102,6 +102,10 @@ def _paths_and_journal() -> None:
 
 def _explicit_commit() -> None:
     with fixture() as (root, _lane):
+        (root / "tools/run.py").write_text(
+            "import sys\nraise SystemExit(0 if sys.argv[1:] == ['check', '--fix'] else 1)\n",
+            encoding="utf-8",
+        )
         (root / "deliverable.txt").write_text("new\n", encoding="utf-8")
         (root / "unrelated.txt").write_text("other session\n", encoding="utf-8")
         refuses(
@@ -194,7 +198,7 @@ def _validation_failure_and_retiring_resume() -> None:
             "import sys\n"
             "from pathlib import Path\n"
             "receipt = Path('out/repaired')\n"
-            "if sys.argv[1:] == ['check', '--fix']:\n"
+            "if sys.argv[1:] == ['prepare', 'plan']:\n"
             "    receipt.touch()\n"
             "    raise SystemExit(0)\n"
             "if receipt.exists() and sys.argv[1:] == ['validate', '--candidate', '--jobs', '3']:\n"

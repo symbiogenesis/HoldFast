@@ -99,7 +99,7 @@ clean `main` checkout and run:
 python tools/run.py fanout complete batch-name --worktree <absolute-worker-path>
 ```
 
-Use `complete` for the standard one-shot pass (`init`, `integrate`, `check --fix`,
+Use `complete` for the standard one-shot pass (`init`, `integrate`, `prepare plan`,
 `validate --candidate`, and `retire`). If conflicts, findings, or uncommitted
 changes stop `complete`, resolve them on `main` and resume with `finish`.
 Stepped subcommands remain available when integrating incrementally:
@@ -130,7 +130,7 @@ lane whose checkout and branch the host retains. A locked checkout requires
 available, its latest unmerged non-merge commit subject. Resolve conflicts on
 `main` and complete the merge before resuming with `finish`.
 
-`finish` integrates remaining handoffs, runs `check --fix` (skipping redundant
+`finish` integrates remaining handoffs, runs `prepare plan` (skipping redundant
 repair and validation when resuming an unchanged `"retiring"` batch without
 `--path`), and requires a clean tree. It then runs `validate --candidate` with
 the batch's recorded profile, `--guest`, `--jobs`, and `--qualify` arguments. A
@@ -142,8 +142,10 @@ start with an empty staging area and pass a checkout-relative `--path <file>`
 for each file together with `--message <message>`. `complete` refuses `--path`
 together with worker lanes so clean merges precede explicit integrator commits.
 The command prints status, diffs, new UTF-8 contents, and new binary sizes and
-SHA-256 digests, stages the named files for `check --fix`, and commits only
-those paths after repair.
+SHA-256 digests. It stages the named files and commits only those paths after
+repair. Staged edits run `check --fix` before commit. With an unchanged index,
+`prepare plan` refreshes only the estimate summary. The complete repository
+checks run in the candidate gate on the settled commit in both cases.
 
 `status` reads the last saved journal even while a batch is active. Add `--json`
 for the journal alone. Compare its retirement receipts with `worktree list --json`.
