@@ -357,6 +357,27 @@ carry no completed hours.
 | Q25qe | X | 20 | 10–30 | n/a | n/a |
 | Q25qf | X | 12 | 6–18 | n/a | n/a |
 | Q25qg | X | 12 | 6–18 | n/a | n/a |
+| Q25qh | X | 8 | 5–11 | n/a | n/a |
+| Q25qi | X | 8 | 5–11 | n/a | n/a |
+| Q25qj | X | 16 | 9–23 | n/a | n/a |
+| Q25qk | X | 20 | 11–29 | n/a | n/a |
+| Q25ql | X | 28 | 15–41 | n/a | n/a |
+| Q25qm | X | 22 | 12–32 | n/a | n/a |
+| Q25qn | X | 10 | 6–14 | n/a | n/a |
+| Q25qo | I | 24 | 12–36 | n/a | n/a |
+| Q25qp | I | 20 | 10–30 | n/a | n/a |
+| Q25qq | I | 16 | 8–24 | n/a | n/a |
+| Q25qr | X | 24 | 13–35 | n/a | n/a |
+| Q25qs | X | 40 | 22–58 | n/a | n/a |
+| Q25qt | X | 20 | 11–29 | n/a | n/a |
+| Q25qu | X | 16 | 9–23 | n/a | n/a |
+| Q25qv | X | 20 | 11–29 | n/a | n/a |
+| Q25qw | X | 20 | 11–29 | n/a | n/a |
+| Q25qx | X | 22 | 12–32 | n/a | n/a |
+| Q25qy | X | 20 | 10–30 | n/a | n/a |
+| Q25qz | X | 18 | 10–26 | n/a | n/a |
+| Q25ra | X | 14 | 7–21 | n/a | n/a |
+| Q25rb | X | 14 | 7–21 | n/a | n/a |
 
 <a id="q19-qualify-existing-proof-tooling-and-one-reusable-component"></a>
 
@@ -10562,3 +10583,238 @@ manifest and [excludes padding](../../tools/rocq/native_stage0_placement.v#no_pa
 and [reserved halves](../../tools/rocq/native_stage0_placement.v#reserved)
 from translated spill accesses. [Q25dh](../../PLAN.md#q25dh) retains the emitted instructions
 and linked image.
+
+<a id="q25qh-derive-callback-access-from-live-registers-and-tagged-memory"></a>
+
+## Q25qh · Derive callback access from live registers and tagged memory
+
+The [census](../../tools/rocq/packet_callback.v#census) starts from the
+32 external registers, supplied dormant banks and the current tagged
+slots. [Every admitted prefix](../../tools/rocq/packet_callback.v#isolation)
+preserves all bytes and tags of the private 16 KiB stack. The installed
+switcher must supply every dormant bank.
+[Remaining Q25ap obligations](../../PLAN.md#q25ap)
+
+<a id="q25qi-keep-private-packet-saves-invisible-to-callback-programs"></a>
+
+## Q25qi · Keep private packet saves invisible to callback programs
+
+The [paired executions](../../tools/rocq/packet_callback_privacy.v#indistinguishable)
+agree on admission, observations and the next refusal when only the private
+stack changes. This includes [register saves](../../tools/rocq/packet_callback_privacy.v#save_private).
+The observation model excludes timing and physical leakage.
+[Remaining Q25ap obligations](../../PLAN.md#q25ap)
+
+<a id="q25qj-relate-callback-instructions-to-packet-context-effects"></a>
+
+## Q25qj · Relate callback instructions to packet context effects
+
+The [refinement](../../tools/rocq/packet_callback_context.v#refinement)
+projects external memory effects to the abstract context paths.
+[Spills and reloads](../../tools/rocq/packet_callback_context.v#retained)
+cannot expand the reachable grants. The check covers the supported
+instructions of the linked development model.
+[Remaining Q25ao obligations](../../PLAN.md#q25ao)
+
+<a id="q25qk-resume-packet-execution-across-admitted-callback-programs"></a>
+
+## Q25qk · Resume packet execution across admitted callback programs
+
+The [interruption proof](../../tools/rocq/packet_interruption.v#suspend_prefix)
+combines admission before the save with execution, restoration and
+private erasure. The validator retains the callback's external bytes
+and tags through return. The trap mechanism remains a premise.
+[Remaining Q25ao obligations](../../PLAN.md#q25ao)
+
+<a id="q25ql-compare-callback-order-at-every-linked-packet-instruction-boundary"></a>
+
+## Q25ql · Compare callback order at every linked packet instruction boundary
+
+For the nine ordinary entries the [order proof](../../tools/rocq/packet_callback_order.v#linked)
+compares [finite callback sequences](../../tools/rocq/packet_callback_order.v#sequences)
+at arbitrary cuts with the same programs after return. The sequences
+preserve callback order, each program's trace, final bytes and tags,
+and the validator's postcondition. The [truncated descriptor](../../tools/rocq/packet_callback_order.v#refusal)
+returns status 1 through the original continuation.
+[Remaining Q25ao obligations](../../PLAN.md#q25ao)
+
+<a id="q25qm-check-numerical-request-dispatch-through-each-control-decision"></a>
+
+## Q25qm · Check numerical request dispatch through each control decision
+
+The [dispatcher proof](../../tools/rocq/handler_dispatch.v#service)
+checks both directions of the table tests and resumes from saved
+positions. Each activation executes at most nine rows for at most
+14 modeled work units.
+[Remaining Q25bu obligations](../../PLAN.md#q25bu)
+
+<a id="q25qn-bound-paired-service-work-under-changing-offers"></a>
+
+## Q25qn · Bound paired service work under changing offers
+
+The [rotation proof](../../tools/rocq/handler_service.v#rotation)
+isolates the two slots. Five rotations suffice with changing answers.
+The bound of 68 units plus ten gaps is [attained](../../tools/rocq/handler_service.v#tight)
+at 98 units with gaps of three. Collection and actual target wait
+times are separate.
+[Remaining Q25bv obligations](../../PLAN.md#q25bv)
+
+<a id="q25qo-dispatch-paired-requests-and-order-cancellation-against-commit"></a>
+
+## Q25qo · Dispatch paired requests and order cancellation against commit
+
+The [C11 service](../../tools/toolchain/handler_dispatch.c#hf_rotation)
+uses a namespace, slot and generation to route each offer. The
+[control proof](../../tools/rocq/handler_service.v#cancellation)
+distinguishes accepted cancellation, repeats in cleanup and late
+requests after commit. Dispatch assumes a serialized owner.
+[Remaining Q25bw obligations](../../PLAN.md#q25bw)
+
+<a id="q25qp-protect-service-identities-across-cooperative-restart"></a>
+
+## Q25qp · Protect service identities across cooperative restart
+
+The [restart gate](../../tools/rocq/handler_restart.v#exact_gate)
+requires idle slots. [Earlier keys](../../tools/rocq/handler_restart.v#across_restart)
+remain stale and [quarantined slots](../../tools/rocq/handler_restart.v#held)
+prevent restart. This covers cooperative restart with protected state.
+[Remaining Q25bw obligations](../../PLAN.md#q25bw)
+
+<a id="q25qq-check-service-storage-and-exhaust-both-request-slots"></a>
+
+## Q25qq · Check service storage and exhaust both request slots
+
+The [lifetime proof](../../tools/rocq/handler_restart.v#lifetime)
+bounds successful bindings at 65,536 per slot. The [native driver](../../tools/toolchain/handler_dispatch_oracle.c#hf_lifetime)
+exhausts both slots in 131,072 calls. The [host manifest](../extensions/handlers-async.md#dispatch-and-cooperative-restart)
+charges 116 service bytes and 2,322 bytes of table storage separately
+from the owner's records.
+[Remaining Q25bw obligations](../../PLAN.md#q25bw)
+
+<a id="q25qr-preserve-tagged-stage-0-spills-and-saved-registers"></a>
+
+## Q25qr · Preserve tagged Stage 0 spills and saved registers
+
+The [register bank](../../tools/rocq/native_stage0_bank.v#locations)
+separates register and overflow locations. A [scalar store](../../tools/rocq/native_stage0_bank.v#clear_tag)
+clears the tag. [Suspension and restoration](../../tools/rocq/native_stage0_bank.v#recovered)
+recover the saved values under the modeled granule layout.
+[Remaining Q25dh obligations](../../PLAN.md#q25dh)
+
+<a id="q25qs-execute-guarded-stage-0-calls-in-a-bounded-register-window"></a>
+
+## Q25qs · Execute guarded Stage 0 calls in a bounded register window
+
+The [machine](../../tools/rocq/native_stage0_machine.v#run)
+uses registers 8 through 31 and a private overflow area. The
+[simulation](../../tools/rocq/native_stage0_realization.v#simulation)
+checks nested calls with saved windows, padded frames and
+[peak storage](../../tools/rocq/native_stage0_machine.v#peak).
+The physical calling convention remains open.
+[Remaining Q25dh obligations](../../PLAN.md#q25dh)
+
+<a id="q25qt-compact-sparse-stage-0-copy-temporaries"></a>
+
+## Q25qt · Compact sparse Stage 0 copy temporaries
+
+An [invertible register assignment](../../tools/rocq/native_stage0_machine.v#inverse)
+moves the long copy loop's two temporaries into a gap. The
+[export comparison](../../tools/toolchain/native_stage0_pipeline.py#_registers)
+reduces the span from 82 to 46 and the modeled private reservation
+for `Submit` from 2,752 to 2,176 bytes. The bound for `Take` drops
+from 1,872 to 1,552 bytes through its callee.
+[Remaining Q25dg obligations](../../PLAN.md#q25dg)
+
+<a id="q25qu-bind-both-register-assignments-to-annotated-stage-0-exports"></a>
+
+## Q25qu · Bind both register assignments to annotated Stage 0 exports
+
+The [coverage proof](../../tools/rocq/native_stage0_certificate.v#coverage)
+checks both assignments across all 25 functions in the two exports.
+The [entry theorem](../../tools/rocq/native_stage0_certificate.v#exports)
+relates the resulting executions at checked depths. The source
+derivations and physical representations remain external inputs.
+[Remaining Q25df obligations](../../PLAN.md#q25df)
+
+<a id="q25qv-preserve-guarded-publication-and-denial-through-bounded-allocation"></a>
+
+## Q25qv · Preserve guarded publication and denial through bounded allocation
+
+The [publication proof](../../tools/rocq/native_stage0_certificate.v#publication)
+keeps caller authority and protected bytes through the register
+assignment. The [refusal proof](../../tools/rocq/native_stage0_certificate.v#refusal)
+preserves the denied access. The bounds apply to the interpreter's
+storage and checks.
+[Remaining Q25di obligations](../../PLAN.md#q25di)
+
+<a id="q25qw-prove-first-match-search-and-scalar-tail-bounds"></a>
+
+## Q25qw · Prove first-match search and scalar tail bounds
+
+The [lane proof](../../tools/rocq/find_byte.v#block_test) relates the
+combined mask of two 16-byte vectors to a match in the next block.
+[Selection](../../tools/rocq/find_byte.v#selection) preserves the first
+index or length, confines every read and bounds traffic by the input
+length plus 32 bytes. A [masked overread](../../tools/rocq/find_byte.v#masked_tail)
+preserves the index but violates the access bound.
+[Remaining Q25ej obligations](../../PLAN.md#q25ej)
+
+<a id="q25qx-check-scalar-and-vector-search-blocks-against-linked-words"></a>
+
+## Q25qx · Check scalar and vector search blocks against linked words
+
+The [block simulation](../../tools/rocq/find_byte_blocks.v#simulation)
+checks the modeled return registers, load sequence and instruction
+bound. A [generated witness](../../tools/toolchain/find_byte.py#witness)
+binds all 36 words from the linked AArch64 leaf. Changing the guard
+from 32 to 31 fails kernel replay. Instruction correspondence inside
+the blocks is a separate assumption.
+[Remaining Q25ej obligations](../../PLAN.md#q25ej)
+
+<a id="q25qy-replay-automatic-and-forced-search-routes-at-a-page-boundary"></a>
+
+## Q25qy · Replay automatic and forced search routes at a page boundary
+
+Two fresh builds of the [search probe](../../tools/toolchain/find_byte.py#qualify)
+reproduce the complete executable. The [driver](../../tools/toolchain/find_byte_driver.c)
+issues 28,320 calls on 3,540 spans. It checks route and probe evidence
+against a [word interpreter](../../tools/toolchain/find_byte_image.py#execute)
+and the first index against an independent search. Feature withdrawal
+exercises scalar fallback and forced-vector refusal on the same host.
+[Remaining Q25ej obligations](../../PLAN.md#q25ej)
+
+<a id="q25qz-audit-both-control-flow-edges-of-the-linked-search-leaf"></a>
+
+## Q25qz · Audit both control-flow edges of the linked search leaf
+
+The [audit](../../tools/toolchain/find_byte_image.py#audit) binds the
+ELF symbol, executable mapping, assembly lines, offsets and branch
+targets. [Mutations](../../tools/toolchain/find_byte_image.py#controls)
+exercise a known spill, a stack allocation, an indirect call, unknown
+code and missing allocation provenance. Stale maps and changed image
+identities fail. The decoder covers this leaf only.
+[Remaining Q25ej obligations](../../PLAN.md#q25ej)
+
+<a id="q25ra-carry-the-search-bound-across-staged-device-submission"></a>
+
+## Q25ra · Carry the search bound across staged device submission
+
+The [staging proof](../../tools/rocq/find_byte_device.v#delivered)
+relates the payload to its immutable backing throughout a pending
+transfer. It confines translated reads and keeps the arena live.
+The [doorbell check](../../tools/rocq/find_byte_device.v#ordered)
+requires publication after the last store and checks identity,
+address and length.
+[Remaining Q25ej obligations](../../PLAN.md#q25ej)
+
+<a id="q25rb-consume-device-completions-through-cancellation-and-backing-reuse"></a>
+
+## Q25rb · Consume device completions through cancellation and backing reuse
+
+The [poll proof](../../tools/rocq/find_byte_device.v#release)
+accounts for each read through the first matching confirmation and
+leaves later events unread. [Timeout](../../tools/rocq/find_byte_device.v#timeout)
+retains both reservations. [Old completions](../../tools/rocq/find_byte_device.v#reuse)
+cannot free replacement backing at the same address. This assumes
+stable mappings, protected identities and truthful device quiescence.
+[Remaining Q25ej obligations](../../PLAN.md#q25ej)
