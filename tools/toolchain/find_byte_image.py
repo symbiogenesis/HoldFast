@@ -43,7 +43,7 @@ class Region:
     lines: tuple[int, ...]
 
 
-def locate(image: bytes, assembly: bytes) -> Region:
+def function(image: bytes, name: str) -> tuple[int, int, int]:
     elf = ELFFile(BytesIO(image))
     if (elf.elfclass != 64 or not elf.little_endian or elf["e_machine"] != "EM_AARCH64"
             or elf["e_type"] != "ET_EXEC"):
@@ -51,19 +51,25 @@ def locate(image: bytes, assembly: bytes) -> Region:
     table = elf.get_section_by_name(".symtab")
     if not isinstance(table, SymbolTableSection):
         raise TypeError("missing search symbol table")
-    symbols = table.get_symbol_by_name("hf_find")
+    symbols = table.get_symbol_by_name(name)
     if symbols is None or len(symbols) != 1 or symbols[0]["st_info"]["type"] != "STT_FUNC":
-        raise ValueError("expected a unique search function")
+        raise ValueError(f"expected a unique search function for {name}")
     symbol = symbols[0]
     section = elf.get_section(symbol["st_shndx"])
     start, size = symbol["st_value"], symbol["st_size"]
     offset = section["sh_offset"] + start - section["sh_addr"]
-    if (start % 4 or not section["sh_flags"] & SH_FLAGS.SHF_EXECINSTR
+    if (start % 4 or not size or size % 4 or offset < 0 or offset + size > len(image)
+            or not section["sh_flags"] & SH_FLAGS.SHF_EXECINSTR
             or start < section["sh_addr"] or start + size > section["sh_addr"] + section["sh_size"]
             or not any(p["p_type"] == "PT_LOAD" and p["p_flags"] & 1 and p["p_offset"] <= offset
                        and offset + size <= p["p_offset"] + p["p_filesz"]
                        and start == p["p_vaddr"] + offset - p["p_offset"] for p in elf.iter_segments())):
         raise ValueError("unmapped search code")
+    return offset, start, size
+
+
+def locate(image: bytes, assembly: bytes) -> Region:
+    offset, start, size = function(image, "hf_find")
     statements = [(i, line.strip()) for i, line in enumerate(assembly.splitlines(), 1)
                   if line.strip() and not line.lstrip().startswith(b"//")]
     if sha256_bytes(b"\n".join(line for _, line in statements)) != _LAYOUT:
@@ -92,6 +98,34 @@ def edges(pc: int, word: int) -> tuple[int, ...]:
 def words(image: bytes, region: Region) -> tuple[int, ...]:
     return tuple(int.from_bytes(image[i:i+4], "little")
                  for i in range(region.offset, region.offset + region.size, 4))
+
+
+# Independent expected register access encodings for the three
+# [driver functions](find_byte_mmio.S). Kernel replay reconstructs
+# these from the typed register operations.
+DRIVER = {
+    "hf_submit": (
+        0xB9000401, 0xB9000802, 0xB9000C03, 0xB9001004, 0xB9001405, 0xF9000C06, 0xD50332BF,
+        0xB9000002, 0xD65F03C0,
+    ),
+    "hf_cancel": (0xD50332BF, 0xB9002001, 0xD65F03C0),
+    "hf_receive": (
+        0xB9402802, 0xD50331BF, 0xB9402C03, 0xB9403004, 0xB9403405, 0xB9403806, 0xB9403C07,
+        0xF9402008, 0xD50333BF, 0xB9000022, 0xB9000423, 0xB9000824, 0xB9000C25, 0xB9001026,
+        0xB9001427, 0xF9000C28, 0xD65F03C0,
+    ),
+}
+
+
+def driver(image: bytes) -> dict[str, tuple[int, ...]]:
+    result = {}
+    for name, expected in DRIVER.items():
+        offset, _, size = function(image, name)
+        actual = tuple(int.from_bytes(image[i:i+4], "little") for i in range(offset, offset + size, 4))
+        if actual != expected:
+            raise ValueError(f"changed register transfer or barrier in {name}")
+        result[name] = actual
+    return result
 
 
 def audit(image: bytes, assembly: bytes, region: Region, *, spill_pc: int | None = None) -> dict[str, object]:

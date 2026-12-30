@@ -28,7 +28,7 @@ public usize Find(in Span<byte> keys, byte key)
 }
 """
 _FLAGS = ("-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-fno-pie", "-no-pie")
-_FILES = ("find_byte.S", "find_byte_driver.c")
+_FILES = ("find_byte.S", "find_byte_driver.c", "find_byte_mmio.S")
 _LAWS = ("earliest", "lanes", "block_test", "scalar_run", "vector_run", "selection", "unavailable",
          "address", "masked_tail")
 
@@ -121,11 +121,20 @@ def _build(directory: Path, sources: dict[str, bytes]) -> bytes:
     return (directory / "probe").read_bytes()
 
 
-def witness(code: tuple[int, ...]) -> bytes:
+def witness(code: tuple[int, ...], driver: dict[str, tuple[int, ...]]) -> bytes:
     words = "; ".join(f"0x{word:08x}" for word in code)
+    leaves = []
+    for name in machine.DRIVER:
+        values = "; ".join(f"0x{word:08x}" for word in driver[name])
+        leaves.extend((
+            f"Definition {name} : list N := [{values}]%N.",
+            f"Lemma {name}_linked : {name} = map SearchMMIO.encode SearchMMIO.{name.removeprefix('hf_')}.",
+            "Proof. vm_compute. reflexivity. Qed.",
+        ))
+    block = "\n".join(leaves)
     return f"""(* SPDX-License-Identifier: Apache-2.0 *)
 From Stdlib Require Import Lists.List NArith.NArith.
-Require Import find_byte find_byte_blocks find_byte_device.
+Require Import find_byte find_byte_blocks find_byte_device find_byte_mmio.
 Import ListNotations SearchBlocks.
 Definition linked : list N := [{words}]%N.
 Theorem body_matches : linked = body.
@@ -133,14 +142,24 @@ Proof. reflexivity. Qed.
 Definition dispatch := fun m f k xs => simulation linked m f k xs body_matches.
 Definition staged := fun m limit bank a s off al ready a' s' r z u f k =>
   SearchDevice.delivered linked m limit bank a s off al ready a' s' r z u f k body_matches.
+{block}
+Definition submitted := fun m limit bank a s off al ready a' s' r z u f k =>
+  SearchMMIO.search linked hf_submit m limit bank a s off al ready a' s' r z u f k
+    body_matches hf_submit_linked.
+Definition cancelled := fun m a s r prefix tail =>
+  SearchMMIO.until_drained hf_cancel hf_receive m a s r prefix tail hf_cancel_linked hf_receive_linked.
+Definition reclaimed := fun m a s r prefix tail =>
+  SearchMMIO.reclaimed hf_cancel hf_receive m a s r prefix tail hf_cancel_linked hf_receive_linked.
+Definition reissued := fun m prior old a s off al ready a' s' r z u =>
+  SearchMMIO.late hf_receive m prior old a s off al ready a' s' r z u hf_receive_linked.
 """.encode("ascii")
 
 
-def proof(root: Path, code: tuple[int, ...]) -> dict[str, object]:
+def proof(root: Path, code: tuple[int, ...], driver: dict[str, tuple[int, ...]] | None = None) -> dict[str, object]:
     units = [(name, (root / "tools" / "rocq" / name).read_bytes())
              for name in ("mutation_cell_laws.v", "arena_systems_trial.v", "publication_dma.v",
-                          "find_byte.v", "find_byte_blocks.v", "find_byte_device.v")]
-    units.append(("SearchImage.v", witness(code)))
+                          "find_byte.v", "find_byte_blocks.v", "find_byte_device.v", "find_byte_mmio.v")]
+    units.append(("SearchImage.v", witness(code, machine.DRIVER if driver is None else driver)))
     for name, source in units:
         text = source.decode("utf-8")
         solver_ledger.check_kernel_profile(text)
@@ -153,10 +172,16 @@ def proof(root: Path, code: tuple[int, ...]) -> dict[str, object]:
     refs.extend(f"SearchDevice.{name}" for name in (
         "frame", "ordered", "delivered", "exact", "stale", "timeout", "release", "reuse", "controls",
     ))
-    refs.extend(("SearchImage.body_matches", "SearchImage.dispatch", "SearchImage.staged"))
+    refs.extend(f"SearchMMIO.{name}" for name in (
+        "issued", "search", "cancellation", "latched", "poll_exact", "through_match",
+        "until_drained", "reclaimed", "late", "controls",
+    ))
+    refs.extend(("SearchImage.body_matches", "SearchImage.dispatch", "SearchImage.staged",
+                 "SearchImage.submitted", "SearchImage.cancelled", "SearchImage.reclaimed", "SearchImage.reissued"))
     try:
         axioms, _, _ = rocq_cache.verify_gallina_units(
-            units, audit_imports=["find_byte", "find_byte_blocks", "find_byte_device", "SearchImage"], theorem_refs=refs,
+            units, audit_imports=["find_byte", "find_byte_blocks", "find_byte_device", "find_byte_mmio", "SearchImage"],
+            theorem_refs=refs,
             module_name="FindByte", prefix="holdfast-find-byte-",
         )
     except subprocess.CalledProcessError as exc:
@@ -187,16 +212,23 @@ def qualify(root: Path) -> dict[str, object]:
         if audit["verdict"] != "passed":
             raise ValueError(f"incomplete search audit {audit}")
         controls = machine.controls(image, assembly, region)
+        driver = machine.driver(image)
         result = subprocess.run([str(directory / "first" / "probe")], input=inputs,
                                 capture_output=True, timeout=60, check=False)
         if result.returncode:
-            raise RuntimeError(f"guard-page search failed with status {result.returncode}")
+            raise RuntimeError(f"register replay or guard-page search failed with status {result.returncode}")
         code = machine.words(image, region)
         replay = compare(code, runs, result.stdout)
     compiler = subprocess.run(["cc", "--version"], capture_output=True, text=True, check=True, timeout=15)
     return {
         "accepted": True, "scope": "AArch64 Linux AAPCS64 host, immutable ordinary memory",
-        "source": authored, "proof": proof(root, code), "audit": audit, "controls": controls,
+        "source": authored, "proof": proof(root, code, driver), "audit": audit, "controls": controls,
+        "device": {
+            "scope": "ordinary host memory, modeled register effects and device ordering",
+            "assembly_sha256": sha256_bytes(sources["find_byte_mmio.S"]),
+            "functions": {name: {"words": words, "address": machine.function(image, name)[1]}
+                          for name, words in driver.items()},
+        },
         "replay": replay, "compiler": compiler.stdout.splitlines()[0], "flags": _FLAGS,
         "rebuilt": True, "inputs_sha256": sha256_bytes(inputs), "feature": "AT_HWCAP.HWCAP_ASIMD",
         "driver_sha256": sha256_bytes(sources["find_byte_driver.c"]),

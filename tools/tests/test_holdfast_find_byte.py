@@ -62,6 +62,10 @@ def _replay() -> None:
     with raises(RuntimeError) as error:
         search.proof(TOOLS.parent, tuple(shortened))
     ensure("SearchImage.v failed" in str(error.exception), "the stale load bound escaped kernel replay")
+    missing = machine.DRIVER["hf_receive"]
+    with raises(RuntimeError) as error:
+        search.proof(TOOLS.parent, machine.WORDS, machine.DRIVER | {"hf_receive": missing[:1] + missing[2:]})
+    ensure("SearchImage.v failed" in str(error.exception), "a missing completion barrier passed replay")
     if platform.machine() != "aarch64":
         search.proof(TOOLS.parent, machine.WORDS)
         with raises(ValueError):
@@ -71,7 +75,8 @@ def _replay() -> None:
     ensure(report["accepted"] is True and report["rebuilt"] is True, "missing linked replay")
     proof = cast("dict[str, object]", report["proof"])
     ensure(proof["rocqchk_axioms"] == [], "unexpected assumptions")
-    ensure({"SearchImage.dispatch", "SearchImage.staged", "SearchDevice.release", "SearchDevice.reuse"}
+    ensure({"SearchImage.dispatch", "SearchImage.staged", "SearchDevice.release", "SearchDevice.reuse",
+            "SearchImage.submitted", "SearchImage.cancelled", "SearchImage.reclaimed", "SearchImage.reissued"}
            <= set(cast("list[str]", proof["theorems"])), "unbound image, grant or completion")
     audit = cast("dict[str, object]", report["audit"])
     ensure(audit["bytes"] == 144 and audit["verdict"] == "passed", "incomplete static check")
@@ -86,6 +91,14 @@ def _maps() -> None:
         image = search._build(Path(tmp) / "leaf", sources)
     assembly = sources["find_byte.S"]
     region = machine.locate(image, assembly)
+    ensure(machine.driver(image) == machine.DRIVER, "wrong device functions")
+    for name, words in machine.DRIVER.items():
+        start, _, _ = machine.function(image, name)
+        for index in range(len(words)):
+            changed = bytearray(image)
+            changed[start + 4 * index] ^= 1
+            with raises(ValueError):
+                machine.driver(bytes(changed))
     moved = assembly.replace(b"    mov x5, #0", b"    // optional comment\nmov x5, #0")
     ensure(machine.locate(image, moved).lines[0] == region.lines[0] + 1, "comment counted as an instruction")
     with raises(ValueError):
