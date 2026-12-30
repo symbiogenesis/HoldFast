@@ -87,10 +87,10 @@ def _probe_overlay() -> None:
     source = _OPEN.replace("public Nat", "public lemma Four(Nat n) requires n == 4 ensures n == 4 proof {}\r\npublic Nat")
     changed = source.replace("if (n == 4)", "if (n == 5)")
 
-    def probe(identity: int, version: int) -> dict[str, object]:
+    def probe(identity: int, version: int, **options: object) -> dict[str, object]:
         return _request("holdfast/probeProof", {"textDocument": {**_DOCUMENT, "version": version},
                                                  "position": {"line": 3, "character": 30},
-                                                 "candidate": "Four(n)"}, identity)
+                                                 "candidate": "Four(n)", **options}, identity)
 
     def batch(identity: int, version: int) -> dict[str, object]:
         return _request("holdfast/probeProof", {"textDocument": {**_DOCUMENT, "version": version},
@@ -101,7 +101,8 @@ def _probe_overlay() -> None:
         _request("initialize"), _notice("initialized"),
         _notice("textDocument/didOpen", {"textDocument": {**_DOCUMENT, "version": 1,
                                                          "languageId": "holdfast", "text": source}}),
-        probe(2, 1), batch(7, 1), _change(2, changed), probe(3, 1), probe(4, 2), batch(8, 1), batch(9, 2),
+        probe(2, 1), batch(7, 1), probe(10, 1, premises=[]),
+        _change(2, changed), probe(3, 1), probe(4, 2), batch(8, 1), batch(9, 2),
         _request("textDocument/hover", {"textDocument": _DOCUMENT,
                                         "position": {"line": 3, "character": 30}}, 5),
         _request("shutdown", identity=6), _notice("exit"),
@@ -113,6 +114,9 @@ def _probe_overlay() -> None:
     first = cast("dict[str, object]", replies[2].get("result"))
     ensure(isinstance(first, dict) and first["fits"] is True and first["status"] == "unresolved",
            f"probe failed: {replies[2]}")
+    restricted = cast("dict[str, object]", replies[10].get("result"))
+    ensure(restricted["fits"] is False and restricted["missingPremise"] is not None
+           and restricted["premiseFilter"] == [], f"unfiltered editor observation: {restricted}")
     ensure(cast("dict[str, object]", replies[3]["error"])["code"] == -32801, "accepted stale document")
     second = cast("dict[str, object]", replies[4]["result"])
     ensure(second["fits"] is False and second["version"] == 2 and first["sourceHash"] != second["sourceHash"],
@@ -134,12 +138,14 @@ def _stale_probe() -> None:
 
     server = Server(checker=lambda _: None, proof_compiler=edit_during_probe)
     initialized = server.handle(_request("initialize"))
-    ensure("probeProofMaxCandidates" in str(initialized), "batch support missing from server capabilities")
+    ensure("probeProofMaxCandidates" in str(initialized) and "probeProofPremises" in str(initialized),
+           "proof options missing from server capabilities")
     server.handle(_notice("initialized"))
     server.handle(_notice("textDocument/didOpen", {"textDocument": {
         **_DOCUMENT, "version": 1, "languageId": "holdfast", "text": _OPEN}}))
     params = {"textDocument": {**_DOCUMENT, "version": 1}, "position": {"line": 2, "character": 30}}
-    for invalid in ({"candidates": []}, {"candidate": "n", "candidates": ["n"]}, {"candidates": [False]}):
+    for invalid in ({"candidates": []}, {"candidate": "n", "candidates": ["n"]}, {"candidates": [False]},
+                    {"candidate": "n", "premises": None}, {"candidate": "n", "premises": [False]}):
         [reply] = server.handle(_request("holdfast/probeProof", {**params, **invalid}))
         ensure(cast("dict[str, object]", reply["error"])["code"] == -32602, "invalid batch reached the producer")
     [reply] = server.handle(_request("holdfast/probeProof", {**params, "candidates": ["n"]}))

@@ -13,9 +13,11 @@ from toolchain.elaborate_types import Node
 from toolchain.hashing import sha256_bytes
 from toolchain.proof_probe import (
     MAX_CANDIDATES,
+    MAX_PREMISES,
     _GoalState,
     _Probe,
     capture_goal,
+    checked_premises,
     probe,
     probe_candidates,
     release_goal,
@@ -216,6 +218,107 @@ public Nat Test(Nat n) { using let h = H(n); assert n == n by ?step; return n; }
                f"unexpected cleanup probe results: {response}")
 
 
+def _premises() -> None:
+    data = _SOURCE.encode("utf-8")
+    offset = data.rindex(b"?step")
+    with parser.cached_build(_ROOT) as compiled:
+        snapshot = capture_goal(data, offset, compiled.executable)
+        try:
+            full = probe_candidates(snapshot, ["Four(n)"], premises="all")
+            rows = cast("list[Node]", full["premises"])
+            guards = [row for row in rows if row["proposition"] == "Eq(bool, eq_nat(n, 4), true)"]
+            ensure(len(guards) == 1, f"missing branch guard: {rows}")
+            guard = guards[0]
+            guard_id = cast("str", guard["id"])
+            ensure(guard["selected"] is True and guard["provisional"] is False, f"wrong guard: {rows}")
+            other = [cast("str", row["id"]) for row in rows if row != guard]
+            for selection, fits in (([guard_id], True), ("established", True), (other, False), ([], False)):
+                reply = probe_candidates(snapshot, ["Four(n)"], premises=selection)
+                validate_probe(reply, {"source": _SOURCE, "offset": offset,
+                                       "candidates": ["Four(n)"], "premises": selection})
+                [result] = cast("list[Node]", reply["results"])
+                ensure(result["fits"] is fits and (result["missingPremise"] is None) is fits,
+                       f"guard selection did not isolate its premise: {reply}")
+            with raises(HoldFastError):
+                probe_candidates(snapshot, ["Four(n)"], premises=["0" * 64])
+            ensure(probe_candidates(snapshot, ["Four(n)"], premises="all") == full, "filtered the captured prefix")
+        finally:
+            release_goal(snapshot)
+        for changed, site in ((data + b"\n", offset), (data, data.index(b"?step"))):
+            snapshot = capture_goal(changed, site, compiled.executable)
+            with raises(HoldFastError):
+                probe_candidates(snapshot, ["Four(n)"], premises=[guard_id])
+            release_goal(snapshot)
+        # An independently known guard still establishes a fact with an earlier open proof.
+        repeated = data.replace(b"assert n == n", b"assert n == 4")
+        snapshot = capture_goal(repeated, repeated.rindex(b"?step"), compiled.executable)
+        reply = probe_candidates(snapshot, ["Four(n)"], premises="established")
+        release_goal(snapshot)
+        ensure(cast("list[Node]", reply["results"])[0]["fits"] is True
+               and [row["selected"] for row in cast("list[Node]", reply["premises"])] == [False, True],
+               f"lost an independent guard with the same Boolean projection: {reply}")
+        for invalid in (False, None, "unknown", [guard_id, guard_id], ["n"], [False],
+                        [f"{i:064x}" for i in range(MAX_PREMISES + 1)]):
+            with raises(ValueError):
+                checked_premises(invalid)
+
+
+def _premise_aliases() -> None:
+    parameter = b"""module Probe;
+public lemma Use(Nat a, Nat b, type[Eq<Nat>(a, b)] h) ensures a == b
+proof { assert a == b by ?step; }
+"""
+    record = b"""module Probe;
+public record Slot(Nat Value, Nat Other) invariant Value == 4 invariant Other == 4;
+public Nat Need(Nat n) requires n == 4 => n;
+public lemma Reflexive(Nat n) ensures true proof {}
+public Nat Read(Slot s) { assert true by ?step; return s.Value; }
+"""
+    with parser.cached_build(_ROOT) as compiled:
+        post = parameter.replace(b"Use(Nat", b"Use(ref Nat")
+        for source, candidates in ((parameter, ["h", "old(h)"]), (post, ["final(h)"]),
+                                   (record, ["Reflexive(Need(s.Value))", "Reflexive(Need(s.Other))"])):
+            snapshot = capture_goal(source, source.index(b"?step"), compiled.executable)
+            full = probe_candidates(snapshot, candidates, premises="all")
+            hidden = probe_candidates(snapshot, candidates, premises=[])
+            if source == record:
+                [value] = [row for row in cast("list[Node]", full["premises"]) if "Value" in str(row["proposition"])]
+                one = probe_candidates(snapshot, candidates, premises=[cast("str", value["id"])])
+                ensure([item["fits"] for item in cast("list[Node]", one["results"])] == [True, False],
+                       f"record invariants could not be selected separately: {one}")
+            release_goal(snapshot)
+            ensure(all(item["fits"] for item in cast("list[Node]", full["results"])),
+                   f"missing proof premise: {full}")
+            ensure(not any(item["fits"] for item in cast("list[Node]", hidden["results"])),
+                   f"hidden premise remained available: {hidden}")
+
+
+def _provisional() -> None:
+    source = _SOURCE.replace("assert n == n by ?step;", "assert n == 4 by ?first; assert n == 4;").replace(
+        "if (n == 4) { assert n == 4 by ?step; }", "assert n == 4 by ?step;")
+    arguments: Node = {"source": source, "offset": source.encode().index(b"?step"),
+                       "candidate": "Four(n)", "premises": "established"}
+    unfiltered = {**arguments, "premises": "all"}
+    requests = [{"jsonrpc": "2.0", "id": i, "method": "tools/call", "params": {
+        "name": "probe_proof", "arguments": args}} for i, args in enumerate((arguments, unfiltered), 1)]
+    output = io.StringIO()
+    proof_harness.serve_mcp_stdio(io.StringIO("".join(json.dumps(r) + "\n" for r in requests)), output, root=_ROOT)
+    replies = [json.loads(line)["result"] for line in output.getvalue().splitlines()]
+    ensure(all(reply["isError"] is False for reply in replies), f"premise selection failed: {replies}")
+    strict, full = [reply["structuredContent"] for reply in replies]
+    validate_probe(strict, arguments)
+    validate_probe(full, unfiltered)
+    ensure(full["fits"] is True and strict["fits"] is False and strict["missingPremise"] is not None,
+           f"an earlier hole leaked through proof or contract checking: {replies}")
+    [fact] = strict["premises"]
+    ensure(fact["provisional"] is True and fact["selected"] is False and fact["id"] == full["premises"][0]["id"],
+           f"wrong provisional premise: {fact}")
+    for mutation in ({"premiseFilter": "all"}, {"premises": [{**fact, "selected": True}]},
+                     {"premises": [{**fact, "proposition": "false"}]}, {"premises": [fact, fact]}):
+        with raises(ValueError):
+            validate_probe({**strict, **mutation}, arguments)
+
+
 def _batch_protocol() -> None:
     offset = _SOURCE.encode("utf-8").index(b"?step")
     arguments: Node = {"source": _SOURCE, "offset": offset, "candidates": ["Identity(n)", "n", "Identity("]}
@@ -246,4 +349,7 @@ def cases() -> list[Case]:
              lane="toolchain"),
         Case("Proof branches retain independent pending cleanup callbacks", _pending_cleanup, lane="toolchain"),
         Case("MCP validates all proof candidates against a single open goal", _batch_protocol, lane="toolchain"),
+        Case("Proof filters isolate branch guards and reject stale premise IDs", _premises, lane="toolchain"),
+        Case("Hidden premises stay hidden through state lookups and record invariants", _premise_aliases, lane="toolchain"),
+        Case("MCP excludes earlier holes and their Boolean projections", _provisional, lane="toolchain"),
     ]

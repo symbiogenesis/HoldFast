@@ -731,11 +731,13 @@ def _proof_result(snapshot: _NavigationSnapshot, request: dict[str, object], ins
         raise InspectionError("Ambiguous or stale proof overlay")
     if request["method"] != PROBE_METHOD and document.source_sha256 == snapshot.overlay_sha256[module]:
         return False
+    lock_hash = sha256_bytes(snapshot.lock_bytes)
     result, original = proof_probe.locked_attempt(
         proof, batch.compiled, inspection.contexts[module], inspection.asts[module], snapshot.scopes[module],
+        lock_hash=lock_hash,
     )
     if request["method"] == PROBE_METHOD:
-        return {**result, "module": module, "lockHash": sha256_bytes(snapshot.lock_bytes)}
+        return {**result, "module": module, "lockHash": lock_hash}
     start = cast("int", result["offset"])
     end = start + len(cast("str", result["hole"]))
     span = {"start": document.byte_to_lsp_position(start), "end": document.byte_to_lsp_position(end)}
