@@ -174,6 +174,30 @@ These boundaries draw on [Roslyn's immutable compilations](https://learn.microso
 and [Zig's distinction between types and compile-time values](https://mlugg.co.uk/posts/incremental-compilation-internals/).
 Source order lets HoldFast validate the pure dependencies in a single forward pass.
 
+### Locked edit alternatives
+
+One [argument or proof completion](lsp-prototype.md#navigating-the-locked-sources)
+can check several edits to one module. The worker uses the same locked
+inputs for every alternative and revalidates the closure before returning
+the ordered edits. A single candidate takes the ordinary package path.
+
+For multiple alternatives the [elaborator](../../tools/toolchain/elaborate.py#ProviderReplay)
+can save the checked modules that precede the edited one in dependency order.
+Each candidate validates its syntax and import graph. Reuse requires the
+same ordered prefix, exact source and syntax, package scopes and output
+limit. A prefix with graded replay receipts, over 65,536 source bytes
+or over 4 MiB of generated Gallina runs fresh. If the checker cannot
+copy the state it falls back to fresh checking.
+
+Each branch owns its mutable checker state and navigation tables. It
+inherits the prefix's output charge and instance checks, elaborates the
+edited module and all later modules and checks package policies again.
+The [argument](../../tools/tests/test_holdfast_lsp_workspace.py#_argument_replay)
+and [proof](../../tools/tests/test_holdfast_lsp_package_proof.py#_proof_replay)
+controls compare the ordered edits against fresh builds. Provider state
+expires with the request. Only an independent replay can establish a
+[proof verdict](lsp-prototype.md#completing-a-proof-name).
+
 ### Coordinates and identity
 
 The [source index](../../tools/toolchain/source.py) maps exact UTF-8 byte

@@ -313,6 +313,7 @@ class _Elaborator(
         self.available_modules: dict[str, _Elaborator] = {}
         self.proof_unit: ProofUnit | None = None
         self.grade_exports: dict[str, graded_source.GradeExport] = {}
+        self.has_grade_receipts = False
         self.imported_modules: set[str] = set()
         self.module_aliases: set[str] = set()
         self.interfaces_by_identity: dict[str, _InterfaceInfo] = {}
@@ -3875,6 +3876,7 @@ def _elaborate_module(
             if elaborator.cbv_erasure_chunks:
                 elaborator.output.extend(elaborator.cbv_erasure_chunks)
         elaborator.checked_grade_annotations.clear()
+        elaborator.has_grade_receipts = bool(grade_replay.receipts)
         elaborator.grade_exports = {str(elaborator.globals[name].term.value): export
                                     for name, export in grade_replay.exports.items()}
         with phase("generate-gallina"):
@@ -3978,6 +3980,51 @@ def elaborate(
                              synchronous_controls=synchronous_controls)[module]
 
 
+@dataclass
+class _ProviderState:
+    available: dict[str, _Elaborator]
+    instances: dict[str, list[_ImplInstance]]
+    variable_types: dict[int, _Term]
+    navigation: Navigation
+
+    def fork(self, navigation: Navigation) -> _ProviderState:
+        # Keep aliasing across imported modules and instance tables. The immutable
+        # [terms and bindings](elaborate_types.py#_Term) retain their identities.
+        memo: dict[int, object] = {id(self.navigation): navigation}
+        for checker in self.available.values():
+            memo.update({
+                id(checker.types): checker.types.copy(),
+                id(checker.definitions): dict(checker.definitions),
+                id(checker.globals): dict(checker.globals),
+                id(checker.constants): dict(checker.constants),
+                id(checker.whnf_cache): checker.whnf_cache.copy(),
+            })
+        branch = copy.deepcopy(self, memo)
+        navigation.declarations.update(self.navigation.declarations)
+        navigation.references.update(self.navigation.references)
+        navigation.instances.update(self.navigation.instances)
+        navigation.bindings.update(self.navigation.bindings)
+        navigation.methods.update(self.navigation.methods)
+        return branch
+
+
+@dataclass
+class _ProviderPrefix:
+    state: _ProviderState
+    outputs: dict[str, CheckedElaboration]
+    scopes: dict[str, PackageScope]
+    generated_size: int
+    limit: int
+
+
+@dataclass
+class ProviderReplay:
+    """One prefix before the edited module, local to a single completion request."""
+
+    module: str
+    prefix: _ProviderPrefix | None = None
+
+
 def elaborate_package(modules: Sequence[tuple[bytes, object]], *, require_word_proofs: bool = False,
                       linked_proofs: bool = False, synchronous_controls: bool = False,
                       scopes: dict[str, PackageScope] | None = None, output_limit: int | None = None,
@@ -3987,7 +4034,8 @@ def elaborate_package(modules: Sequence[tuple[bytes, object]], *, require_word_p
                       observe_borrow_origins: bool = False,
                       inspection_origins: dict[str, list[GallinaOrigin]] | None = None,
                       inspection_contexts: dict[str, _Elaborator] | None = None,
-                      _client: ClientRun | None = None) -> dict[str, CheckedElaboration]:
+                      _client: ClientRun | None = None,
+                      _providers: ProviderReplay | None = None) -> dict[str, CheckedElaboration]:
     """Check a linked module graph in dependency order, with one owner per import path."""
     decoded: dict[str, tuple[_PreparedModule, list[tuple[str, Node]]]] = {}
     for src, parsed in modules:
@@ -4035,8 +4083,7 @@ def elaborate_package(modules: Sequence[tuple[bytes, object]], *, require_word_p
         if mname not in visited:
             visit(mname)
 
-    # Only the final client can skip declarations. All providers, policies,
-    # inspections and any consumer needing the mutable elaborator always run fresh.
+    # The diagnostic client's import reads have a separate reuse contract.
     if _client is not None and (
         not topo or topo[-1] != _client.module or scopes is not None or linked_proofs or output_limit is not None
         or inspection_contexts is not None or inspection_origins is not None or navigation is not None
@@ -4048,8 +4095,47 @@ def elaborate_package(modules: Sequence[tuple[bytes, object]], *, require_word_p
     package_instances: dict[str, list[_ImplInstance]] = {}
     instance_variable_types: dict[int, _Term] = {}
     generated_size = len(_PRELUDE.encode("utf-8")) if linked_proofs and output_limit is not None else 0
+    if _providers is not None and (
+        not require_word_proofs or linked_proofs or synchronous_controls or not enable_zero_type_use_skip
+        or inspection_contexts is not None or inspection_origins is not None or observe_borrow_origins
+        or telemetry is not None or navigation != Navigation() or _providers.module not in topo
+    ):
+        _providers = None
+    if _providers is not None and navigation is not None and scopes is not None and output_limit is not None:
+        prefix = _providers.prefix
+        if prefix is not None:
+            names = topo[:topo.index(_providers.module)]
+            if (names == list(prefix.outputs) and scopes == prefix.scopes and output_limit == prefix.limit
+                    and all(decoded[name][0].elaborator.protocol.source == prefix.state.available[name].protocol.source
+                            and CheckedElaboration.encode_syntax(decoded[name][0].snapshot) == prefix.outputs[name].syntax
+                            for name in names)):
+                try:
+                    branch = prefix.state.fork(navigation)
+                except (RecursionError, TypeError):
+                    _providers = None
+                else:
+                    available, package_instances = branch.available, branch.instances
+                    instance_variable_types = branch.variable_types
+                    elaborations = prefix.outputs.copy()
+                    generated_size = prefix.generated_size
     for mname in topo:
         prepared, _ = decoded.pop(mname)
+        if mname in available:
+            continue
+        if (_providers is not None and _providers.prefix is None and mname == _providers.module
+                and scopes is not None and navigation is not None and output_limit is not None and available
+                and generated_size <= MAX_OUTPUT_BYTES
+                and sum(len(mod.protocol.source) for mod in available.values()) <= MAX_SOURCE_BYTES
+                and not any(mod.has_grade_receipts for mod in available.values())):
+            # Capture only successful providers before a possibly failing client
+            # or a package policy can mutate the graph.
+            state = _ProviderState(available, package_instances, instance_variable_types, navigation)
+            try:
+                saved = state.fork(Navigation())
+            except (RecursionError, TypeError):
+                _providers = None
+            else:
+                _providers.prefix = _ProviderPrefix(saved, elaborations.copy(), scopes.copy(), generated_size, output_limit)
         try:
             if observe_borrow_origins:
                 prepared.elaborator.borrow_origin_observations = []

@@ -12,7 +12,7 @@ from unittest.mock import patch
 from tests.harness import TOOLS, Case, ensure, raises
 from tests.lsp_wire import frame, read_replies, server_command
 from tests.test_holdfast_lsp_projection import _notice, _request
-from toolchain import lsp_workspace, lsp_workspace_clients, packages, parser
+from toolchain import elaborate, lsp_workspace, lsp_workspace_clients, packages, parser
 from toolchain.inspection_facts import InspectionError
 
 _PROVIDER = "module Measure.Core;\r\npublic definition Nat /* 🚀 */ Count(Nat n) => n + 1;\r\n"
@@ -445,20 +445,93 @@ def _compare_replays(session: lsp_workspace._WorkspaceSession, request: dict[str
     proof = int("proof" in request)
     builds = alternatives + proof
     with (patch.object(lsp_workspace._PackageRequest, "check", fresh),
+          patch.object(lsp_workspace._PackageRequest, "alternatives", lambda batch, _module, _count: batch),
+          patch.object(elaborate, "_elaborate_module", wraps=elaborate._elaborate_module) as check_module,
           patch.object(parser, "parse_source", wraps=parser.parse_source) as parse):
         expected = session.lookup(request)
         ensure(parse.call_count == 2 * builds + proof, "unexpected fresh package parse count")
+        ensure(check_module.call_count == 2 * builds + proof, "unexpected fresh module check count")
     with (patch.object(parser, "cached_build", wraps=parser.cached_build) as lease,
           patch.object(parser, "parse_source", wraps=parser.parse_source) as parse,
-          patch.object(packages, "elaborate_package", wraps=packages.elaborate_package) as elaborate):
+          patch.object(packages, "recheck_locked_inputs", wraps=packages.recheck_locked_inputs) as recheck,
+          patch.object(elaborate, "_elaborate_module", wraps=elaborate._elaborate_module) as check_module):
         result = session.lookup(request)
         sources = [call.args[1] for call in parse.call_args_list]
         ensure(lease.call_count == 1 and sources.count(provider) == 1 and len(sources) == 1 + builds + proof,
                f"unexpected parser work for {alternatives} alternatives: {lease.call_count} leases, {len(sources)} parses")
-        ensure(elaborate.call_count == builds and all(len(call.args[0]) == 2 for call in elaborate.call_args_list),
-               "a candidate skipped full package elaboration")
-    ensure(result == expected, "sharing syntax changed the ordered edits")
+        checks = [call.args[0].elaborator.protocol.source for call in check_module.call_args_list]
+        ensure(checks.count(provider) == 1 + proof and len(checks) == 1 + builds + 2 * proof,
+               f"unexpected provider or edited module checks for {alternatives} alternatives: {len(checks)}")
+        ensure(recheck.call_count == 2 + (proof if alternatives == 1 else 0),
+               "speculative checks skipped final lock validation or repeated it for each alternative")
+    ensure(result == expected, "sharing providers changed the ordered edits")
     return result
+
+
+def _provider_isolation() -> None:
+    from tests.test_holdfast_elaborate import _NAT, _call, _Fixture, _import_decl, _natural
+    from tests.test_holdfast_import_reads import _caller, _definition
+    from toolchain.ast import HoldFastError
+    from toolchain.elaborate_types import PackagePolicy, PackageScope
+    from toolchain.package_navigation import Navigation
+
+    downstream = _Fixture("Reader")
+    _import_decl(downstream, "Client", items=(("Use", "Read"),))
+    downstream.definition("Answer", _NAT, (), _call("Read", _natural(3)))
+    inputs = [downstream.response(), _caller().response(), _definition(1).response()]
+    scopes = {name: PackageScope(name, frozenset({"Provider", "Client"}))
+              for name in ("Provider", "Client", "Reader")}
+    replay = elaborate.ProviderReplay("Client")
+    expected_nav = Navigation()
+    expected = elaborate.elaborate_package(inputs, scopes=scopes, require_word_proofs=True, navigation=expected_nav)
+    limit = sum(len(output.gallina.encode()) for output in expected.values())
+
+    def check(*, checks: int, budget: int = limit) -> None:
+        nav = Navigation()
+        with patch.object(elaborate, "_elaborate_module", wraps=elaborate._elaborate_module) as calls:
+            outputs = elaborate.elaborate_package(inputs, scopes=scopes, require_word_proofs=True, navigation=nav,
+                                                  output_limit=budget, _providers=replay)
+        ensure(outputs == expected and nav == expected_nav and calls.call_count == checks,
+               "prefix reuse changed the emitted package, navigation or rechecked suffix")
+        # A later branch must be isolated from both the first and subsequent clients.
+        providers = calls.call_args_list[-1].kwargs["available_modules"]
+        providers["Provider"].globals.clear()
+        nav.declarations.clear()
+
+    check(checks=3)
+    check(checks=2)
+    check(checks=2)
+    with patch.object(elaborate._ProviderState, "fork", side_effect=RecursionError):
+        check(checks=3)
+    check(checks=3, budget=limit + 1)
+
+    def refused(fragment: str, *, budget: int = limit) -> None:
+        errors = []
+        for providers in (None, replay):
+            with raises(HoldFastError, msg="invalid provider or downstream module was accepted") as raised:
+                elaborate.elaborate_package(inputs, scopes=scopes, require_word_proofs=True, navigation=Navigation(),
+                                            output_limit=budget, _providers=providers)
+            error = raised.exception
+            errors.append((error.kind, error.message, error.source_module, error.line, error.column))
+        ensure(errors[0] == errors[1] and fragment in errors[0][1], f"prefix changed refusal: {errors}")
+
+    refused("combined package Gallina", budget=limit - 1)
+    original = inputs[-1]
+    inputs[-1] = _definition(12).response()
+    refused("combined package Gallina")
+    inputs[-1] = original[0], {**original[1], "source_sha256": "0" * 64}
+    refused("source binding")
+    inputs[-1] = original
+    larger = _caller()
+    larger.definition("Extra", _NAT, (), _natural(1))
+    inputs[1] = larger.response()
+    refused("combined package Gallina")
+    inputs[1] = _Fixture("Client").response()
+    refused("Use")
+    inputs[1] = _caller().response()
+    check(checks=2)
+    scopes["Provider"] = PackageScope("Provider", frozenset(), policy=PackagePolicy(forbid_calls=("Missing.Use",)))
+    refused("unknown module")
 
 
 def _argument_replay() -> None:
@@ -986,7 +1059,8 @@ def cases() -> list[Case]:
         Case("LSP restores unfinished nested calls with active parameter help", _recover_call_tail, lane="toolchain"),
         Case("LSP rechecks typed argument alternatives and refuses stale or ambiguous inputs",
              _complete_parameter_argument, lane="toolchain"),
-        Case("LSP shares unchanged parses within a typed argument request", _argument_replay, lane="toolchain"),
+        Case("LSP shares unchanged providers within a typed argument request", _argument_replay, lane="toolchain"),
+        Case("LSP isolates provider snapshots and rechecks the full dependency suffix", _provider_isolation),
         Case("LSP locked workspace symbol search refuses oversized results", _workspace_symbol_budget, lane="toolchain"),
         Case("LSP locked workspace qualification binds the editor transcript", _qualification_transcript),
     ]

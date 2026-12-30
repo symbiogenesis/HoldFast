@@ -416,10 +416,12 @@ For these edits and [proof names](#completing-a-proof-name), one request
 holds one parser build and keeps at most one raw syntax tree per module.
 The [package checker](../../tools/toolchain/packages.py#checked_modules)
 reuses a tree only for the same parser object and exact module bytes.
-Each alternative still receives a fresh elaboration of the entire closure.
-The worker checks locked inputs again before publishing choices, even
-when the last alternative failed. Request-local syntax and proof contexts
-expire together. Only the navigation snapshot can survive the request.
+When several alternatives share providers, the worker can
+[reuse their elaboration](tooling-protocols.md#locked-edit-alternatives)
+within this request. It rechecks the edited module and every later module
+in dependency order for each candidate. Before publishing any choices the
+worker revalidates all locked inputs, even when the last alternative failed.
+Only the navigation snapshot can survive the request.
 
 Clients supporting literal `quickfix` actions and versioned document changes
 can also request a quick fix at the same cursor, with an empty selection.
