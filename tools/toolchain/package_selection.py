@@ -101,6 +101,13 @@ class _Watch:
             self.files[path] = package_cases._read_input(path, limit)
         return self.files[path]
 
+    def locked(self, workspace: Path, path: Path) -> bytes:
+        lock = self.read(path, packages.MAX_INPUT_BYTES).data
+        key = (workspace, path)
+        if key not in self.locks:
+            self.locks[key] = packages.recheck_locked_inputs(self.root, *key, lock, compiled=self.compiled)
+        return lock
+
     def inputs(self, case: Case) -> tuple[str, bytes, dict[str, str]]:
         def relative(path: Path) -> str:
             return path.relative_to(self.manifest.path.parent).as_posix()
@@ -110,10 +117,8 @@ class _Watch:
             return relative(case.source), data, {relative(case.source): sha256_bytes(data)}
         if case.lock is None or case.workspace is None:
             raise ValueError("missing locked inputs")
-        lock = self.read(case.lock, packages.MAX_INPUT_BYTES).data
+        lock = self.locked(case.workspace, case.lock)
         key = (case.workspace, case.lock)
-        if key not in self.locks:
-            self.locks[key] = packages.recheck_locked_inputs(self.root, *key, lock, compiled=self.compiled)
         files = {relative(path): file_sha256(path) for path in self.locks[key]}
         files[relative(case.lock)] = sha256_bytes(lock)
         return f"locked:{relative(case.workspace)}:{relative(case.lock)}", lock, files
@@ -251,6 +256,10 @@ def _save(path: Path, watch: _Watch, snapshot: Snapshot, reports: list[Object]) 
 
 def _case_inputs(watch: _Watch, case: Case, component: str) -> dict[str, str]:
     result = {"component": component, "kind": case.kind}
+    if case.production_lock is not None and case.workspace is not None:
+        lock = watch.locked(case.workspace, case.production_lock)
+        result["production_lock"] = case.production_lock.relative_to(watch.manifest.path.parent).as_posix()
+        result["production_lock_sha256"] = sha256_bytes(lock)
     if case.harness is not None:
         result["harness"] = case.harness.relative_to(watch.manifest.path.parent).as_posix()
         result["harness_sha256"] = sha256_bytes(watch.read(case.harness).data)

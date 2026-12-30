@@ -1367,6 +1367,24 @@ evidence endpoint and the requested rule and module when matched.
 [Copy-service manifest](../../examples/copy_service.cases.toml) ·
 [Independent package trial](../../PLAN.md#q25bb)
 
+For a locked `replay` case, add `production_lock = "sequences.lock"` to
+check test isolation. Use a second lock for the production package alone
+in the same workspace. The ordinary `lock` selects an importing client
+with at least one additional module. A chain of resolved references from
+the client must reach the production package. Listing a dependency alone
+does not exercise it.
+
+The [runner](../../tools/toolchain/package_cases.py#_check_production)
+compares the complete production closure in both builds, including sources,
+name resolution, instance choices, runtime types and linked Gallina.
+Modules with executable functions must also lower to identical C, source
+maps and receipts. Unsupported lowering fails the case. The report records
+both lock digests and the C digests by module. The cold kernel replay
+checks the combined closure, including client helpers. This comparison
+ends at emitted C. For an intentional code change, use the
+[lowering comparison](semantic-inspection.md#compare-retained-lowerings).
+[Settings client controls](../../tools/tests/test_holdfast_package_cases.py#_client_isolation)
+
 | Rule ID | Checker condition |
 | --- | --- |
 | `contract.boolean-precondition` | Active facts do not establish an invoked callable's Boolean `requires` clause. |
