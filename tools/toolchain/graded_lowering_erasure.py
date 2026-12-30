@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import json
 import re
-import subprocess
 import tempfile
 from pathlib import Path
 from typing import Final, cast
@@ -338,55 +337,14 @@ def _verify_erasure_c_projection(c_source: str) -> dict[str, object]:
     }
 
 
-def _run_c_variants(
-    c_source_left: str,
-    c_source_right: str,
-    driver_left: str,
-    driver_right: str,
-) -> tuple[str, str]:
-    """Compile and run two C11 variants at -O2 and return their stdout strings."""
-    outputs: list[str] = []
+def _observe_witness(c_source: str) -> str:
     with tempfile.TemporaryDirectory(prefix="holdfast-gle-obs-") as tmp:
-        tmp_dir = Path(tmp)
-        for idx, (c_src, drv) in enumerate(((c_source_left, driver_left), (c_source_right, driver_right))):
-            c_path = tmp_dir / f"variant_{idx}.c"
-            exe_path = tmp_dir / f"variant_{idx}"
-            c_path.write_text(f"{c_src}\n{drv}\n", encoding="utf-8", newline="")
-            comp = subprocess.run(
-                ["cc", "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", str(c_path), "-o", str(exe_path)],
-                capture_output=True,
-                text=True,
-                check=False,
-                timeout=60,
-            )
-            if comp.returncode != 0:
-                raise ValueError(f"C11 compilation failed for variant {idx}: {comp.stderr.strip()}")
-            run = subprocess.run([str(exe_path)], cwd=exe_path.parent, capture_output=True, text=True, check=False, timeout=60)
-            if run.returncode != 0:
-                raise ValueError(f"C11 execution exited {run.returncode} for variant {idx}")
-            outputs.append(run.stdout)
-    return outputs[0], outputs[1]
+        path = Path(tmp) / "witness.c"
+        path.write_text(f"{c_source}\n{_DRIVER_C}\n", encoding="utf-8", newline="")
+        return sync_lowering.run_c11(path, "-O2").stdout
 
 
-def _check_observation_agreement(
-    c_source_left: str,
-    c_source_right: str,
-    driver_c: str,
-    *,
-    driver_right: str | None = None,
-    check_layout: bool = True,
-) -> dict[str, object]:
-    """Compile and execute two lowered C variants and require identical runtime observations."""
-    if check_layout:
-        _verify_erasure_c_projection(c_source_left)
-        _verify_erasure_c_projection(c_source_right)
-
-    out_left, out_right = _run_c_variants(
-        c_source_left,
-        c_source_right,
-        driver_c,
-        driver_c if driver_right is None else driver_right,
-    )
+def _check_observation_agreement(out_left: str, out_right: str) -> dict[str, object]:
     if out_left != out_right:
         raise ValueError(
             f"erased witness leaked into runtime observations:\n"
@@ -543,12 +501,11 @@ def _run_negative_controls(
         "return (unsigned char)(prev ^ 99U);",
         1,
     )
+    for variant in (fault_c_a, fault_c_b):
+        _verify_erasure_c_projection(variant)
+    left, right = _observe_witness(fault_c_a), _observe_witness(fault_c_b)
     try:
-        _check_observation_agreement(
-            fault_c_a,
-            fault_c_b,
-            _DRIVER_C,
-        )
+        _check_observation_agreement(left, right)
     except ValueError as caught_obs:
         obs_reason = str(caught_obs)
     else:
@@ -650,16 +607,15 @@ def qualify_graded_lowering_erasure(
             raise ValueError("erased ghost/type-only witnesses changed lowered C output")
 
         c_projection = _verify_erasure_c_projection(lowered_a.c_source)
-        agreement = _check_observation_agreement(
-            lowered_a.c_source,
-            lowered_b.c_source,
-            _DRIVER_C,
-        )
         exec_report = sync_lowering.verify_lowered_c(
             lowered_a,
             _DRIVER_C,
             ccomp_path=resolved_ccomp,
             ccomp_driver_c=_CCOMP_DRIVER_C,
+        )
+        optimizations = cast("dict[str, dict[str, object]]", exec_report["optimizations"])
+        agreement = _check_observation_agreement(
+            cast("str", optimizations["-O2"]["stdout"]), _observe_witness(lowered_b.c_source),
         )
         if exec_report["stdout"] != _EXPECTED_STDOUT:
             raise ValueError(
