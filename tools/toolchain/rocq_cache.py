@@ -2,6 +2,7 @@
 """Content-addressed Rocq `.vo` support cache and batched kernel checking."""
 
 import contextlib
+import heapq
 import json
 import os
 import shutil
@@ -284,6 +285,59 @@ def _materialize_unit(
         _copy_artifacts(entry, target_directory, name)
 
 
+def _schedule_units(
+    order: tuple[str, ...],
+    sources: Mapping[str, bytes],
+    dependencies: Mapping[str, tuple[str, ...]],
+    materialize: Callable[[str], None],
+    workers: int,
+) -> None:
+    """Prefer the longest remaining dependency chain. Report failures in serial order."""
+    if workers == 1:
+        for name in order:
+            materialize(name)
+        return
+
+    rank = {name: i for i, name in enumerate(order)}
+    children: list[list[int]] = [[] for _ in order]
+    remaining = [len(dependencies[name]) for name in order]
+    for i, name in enumerate(order):
+        for parent in dependencies[name]:
+            children[rank[parent]].append(i)
+    # Source bytes estimate work only. Never use the score in a cache key or a verdict.
+    cost = [len(sources[name]) for name in order]
+    for i in reversed(range(len(order))):
+        cost[i] += max((cost[child] for child in children[i]), default=0)
+    ready = [(-cost[i], i) for i, count in enumerate(remaining) if not count]
+    heapq.heapify(ready)
+    pending: dict[Future[None], int] = {}
+    failure: Future[None] | None = None
+    cutoff = len(order)
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        while ready or pending:
+            while ready and len(pending) < workers:
+                _, i = heapq.heappop(ready)
+                if i < cutoff:
+                    pending[pool.submit(materialize, order[i])] = i
+            if not pending:
+                break
+            done, _ = wait(pending, return_when=FIRST_COMPLETED)
+            for future in done:
+                i = pending.pop(future)
+                if i >= cutoff:
+                    continue
+                if future.exception() is not None:
+                    # Earlier units can still fail, including those waiting on a prerequisite.
+                    cutoff, failure = i, future
+                    continue
+                for child in children[i]:
+                    remaining[child] -= 1
+                    if not remaining[child] and child < cutoff:
+                        heapq.heappush(ready, (-cost[child], child))
+    if failure is not None:
+        failure.result()
+
+
 def materialize_units(
     directory: Path,
     units: Sequence[tuple[str, bytes]],
@@ -367,31 +421,8 @@ def materialize_units(
             unit_entries, ext_deps[name], directory, directory, active_compiler, active_compile, active_cache,
         )
 
-    max_workers = inner_worker_budget(len(names))
-    if max_workers == 1:
-        # compute_unit inserts each key only after all its dependencies.
-        for name in unit_keys:
-            materialize(name)
-        return hashes
-
-    in_degree = {name: len(deps) for name, deps in local_deps.items()}
-    dependents: dict[str, list[str]] = {name: [] for name in names}
-    for name, deps in local_deps.items():
-        for dep in deps:
-            dependents[dep].append(name)
-    with ThreadPoolExecutor(max_workers=max_workers) as pool:
-        pending: dict[Future[None], str] = {
-            pool.submit(materialize, name): name for name, degree in in_degree.items() if degree == 0
-        }
-        while pending:
-            done, _ = wait(pending, return_when=FIRST_COMPLETED)
-            for fut in done:
-                finished = pending.pop(fut)
-                fut.result()
-                for child in dependents[finished]:
-                    in_degree[child] -= 1
-                    if in_degree[child] == 0:
-                        pending[pool.submit(materialize, child)] = child
+    # compute_unit inserts each key only after all its dependencies.
+    _schedule_units(tuple(unit_keys), sources, local_deps, materialize, inner_worker_budget(len(unit_keys)))
     return hashes
 
 
