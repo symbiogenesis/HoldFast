@@ -6,6 +6,69 @@ shortest invariant counterexample from the initial state.
 [Machine semantics](../language/reference.md#finite-state-model-checking) ·
 [Command and verdicts](../../tools/README.md#finite-state-model-checking)
 
+## Finding states and deadlocks
+
+Suppose a device still holds a grant when the arena refuses a reset.
+Can a completion for that grant arrive after reissue? Check that both
+events can happen in one history of [ArenaLifecycle](../../examples/arena_lifecycle.hf)
+and that execution can continue until the late completion arrives.
+
+```text
+python tools/run.py holdfast-parser model-check examples/arena_lifecycle.hf ArenaLifecycle --reach resetRefused=true --reach staleCompletion=true --deadlock-free staleCompletion=false
+```
+
+The `reach` result gives the shortest path to the one state with both flags
+set. Each row shows what changed on that step.
+
+| Action | Changed fields |
+| --- | --- |
+| `RequestCancel` | `cancelled` becomes true |
+| `AttemptResetWhileLive` | `resetRefused` becomes true |
+| `ObserveTerminal` | `deviceGrant` becomes false |
+| `Release` | `releasePassed` becomes true |
+| `ResetAndReissue` | `reissued` and `deviceGrant` become true |
+| `ObserveLateCompletion` | `staleCompletion` becomes true |
+
+The `deadlock_free` result counts 12 states with `staleCompletion=false`.
+Each has at least one enabled transition. The model allows execution to
+end in the other three states. Even a self-loop or a return to a known
+state counts as enabled. Use [progress checking](#checking-progress) to ask
+whether a response must eventually occur.
+
+To see why both queries matter, add `&& !cancelled` to the guard of
+`ObserveTerminal` in a copy of the example. Every transition is still
+reachable somewhere and all invariants hold. But a cancelled operation
+can no longer finish. The requested state becomes unreachable and
+`RequestCancel` followed by `AttemptResetWhileLive` leaves the device
+grant live with no way forward.
+[Arena regression](../../tools/tests/test_holdfast_model_check.py#_arena_queries)
+
+Use either option alone or both together. Repeat each option to require
+all its tests in the same state. Each field can appear once per option.
+Use `FIELD=true` or `FIELD=false` for a Boolean and a decimal value from
+0 through 255 for a byte. Queries require a complete safe search and
+coverage of every declared transition. They support `--profile-frontier`
+and `--max-states` and run separately from `--trace`, `--observer` and
+`--leads-to`.
+
+Each result gives the `condition`, count of `matching_states` and a
+`status`. A reachable target or a deadlock gives a shortest `recording`
+from reset, breaking ties by transition declaration order. The checker
+[replays the recording](#checking-every-event) before reporting it. Save
+`reach.recording` or `deadlock_free.recording` as JSON for `--trace`.
+The adjacent `changes` array lists only the fields that changed, with
+`before` and `after` values for each action. Reset alone has no changes.
+
+- `queries-checked` (exit 0) means each requested check succeeded.
+  The individual statuses are `reachable` and `deadlock-free`.
+- `unreachable-state` (exit 1) means no state satisfies the reachability
+  tests. `unreachable-condition` (exit 1) means the deadlock check would
+  be vacuous.
+- `deadlock` (exit 1) names a terminal state in the required condition.
+  When both checks fail, the deadlock check determines the overall status.
+- [Budget exhaustion](../../tools/README.md#finite-state-model-checking)
+  yields `incomplete` (exit 2) without a query verdict.
+
 ## Profiling reachability
 
 ```text

@@ -72,7 +72,7 @@ dispatches guest commands to WSL, so pass paths the guest can read.
 | `python tools/run.py holdfast-site --output out/site` | host / guest | Build the [GitHub Pages site](../docs/tooling/playground.md#language-guides-and-discovery) into a new directory |
 | `python tools/run.py holdfast-parser` | guest (`[wsl]`) | Menhir parser build/qualification, syntax campaigns, dependent elaboration, first-slice harness, and Rocq kernel replay |
 | `python tools/run.py holdfast-parser parse SOURCE [--surface]` | guest | Emit the development parser's [located JSON syntax](../docs/tooling/parser.md#acceptance-and-commands) using the pure grammar by default or the wider grammar with `--surface` |
-| `python tools/run.py holdfast-parser model-check SOURCE MACHINE [--trace FILE\|[--max-states N] [--observer EXE]]` | guest | Check a [finite-state machine](../docs/language/reference.md#finite-state-model-checking), [exercise every reachable edge](../docs/tooling/model-checking.md#checking-every-edge) or replay a recorded prefix |
+| `python tools/run.py holdfast-parser model-check SOURCE MACHINE [OPTIONS]` | guest | Check a [finite-state machine](../docs/language/reference.md#finite-state-model-checking), [find states and deadlocks](../docs/tooling/model-checking.md#finding-states-and-deadlocks), [exercise every reachable edge](../docs/tooling/model-checking.md#checking-every-edge) or replay a recorded prefix |
 | `python tools/run.py holdfast-parser fmt FILE --check` | guest | Check [canonical mathematical layout](../docs/tooling/authoring-tools.md#formatting-and-linting-mathematical-source). Omit `--check` to apply the checked formatting. |
 | `python tools/run.py holdfast-parser fmt FILE --syntax-only` | guest | Apply canonical mathematical layout during semantic or proof repair. Add `--check` to leave the source untouched. |
 | `python tools/run.py holdfast-parser fmt - --syntax-only` | guest | Read a UTF-8 editor buffer from standard input and return its canonical layout on standard output. |
@@ -252,6 +252,12 @@ maximum 1,000,000). Exhausting the state, evaluation work, or trace size
 budget reports `incomplete` (exit 2) with its reason. The checker accepts up
 to 256 packed state bits. Source and evaluation errors exit 1 with located
 diagnostics.
+
+Use `--reach FIELD=VALUE` to find a shortest path to a state and
+`--deadlock-free FIELD=VALUE` to require a way forward in selected states.
+Repeat either flag to match several fields together. The
+[arena example](../docs/tooling/model-checking.md#finding-states-and-deadlocks)
+shows how to replay a successful path and a deadlock.
 
 Add `--profile-frontier` to a search to measure [layer widths and search cost](../docs/tooling/model-checking.md#profiling-reachability).
 This also works with `--leads-to`. The timings exclude the progress analysis.

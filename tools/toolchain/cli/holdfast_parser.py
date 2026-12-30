@@ -2077,6 +2077,10 @@ def _argument_parser() -> argparse.ArgumentParser:
     model.add_argument("--profile-frontier", action="store_true",
                        help="measure breadth-first search layers, work, parser, setup and search time")
     model.add_argument("--observer", type=Path, help="run this trusted executable from reset for each reachable edge")
+    model.add_argument("--reach", action="append", default=[], metavar="FIELD=VALUE",
+                       help="find a shortest path to a state matching all repeated --reach tests")
+    model.add_argument("--deadlock-free", action="append", default=[], metavar="FIELD=VALUE",
+                       help="require an enabled transition wherever all repeated --deadlock-free tests hold")
     model.add_argument("--leads-to", nargs=2, metavar=("TRIGGER", "GOAL"),
                        help="check that each FIELD=VALUE trigger eventually reaches the FIELD=VALUE goal")
     model.add_argument("--weak-fair", action="append", default=[], metavar="ACTION",
@@ -2995,6 +2999,9 @@ def _dispatch_parsed(
 
             if args.trace is not None and args.observer is not None:
                 parser.error("--trace and --observer select different replay modes")
+            if (args.reach or args.deadlock_free) and (
+                    args.trace is not None or args.observer is not None or args.leads_to is not None):
+                parser.error("--reach and --deadlock-free require exploration without --trace, --observer or --leads-to")
             if args.leads_to is not None and (args.trace is not None or args.observer is not None):
                 parser.error("--leads-to requires exploration without --trace or --observer")
             if args.leads_to is None and (args.weak_fair or args.strong_fair):
@@ -3019,12 +3026,14 @@ def _dispatch_parsed(
                     if args.leads_to is not None:
                         progress = model_check.Progress(*args.leads_to, tuple(args.weak_fair), tuple(args.strong_fair))
                     result = model_check.check(snapshot.data, parsed, args.machine, max_states=limit,
+                                               reach=tuple(args.reach), deadlock_free=tuple(args.deadlock_free),
                                                progress=progress, profile_frontier=args.profile_frontier)
                     if args.profile_frontier:
                         result["parse_ns"] = parse_ns
             ensure_unchanged(snapshot)
             print(json.dumps(result, indent=2, sort_keys=True))
             return {"safe": 0, "prefix-checked": 0, "edges-checked": 0, "progress-checked": 0,
+                    "queries-checked": 0, "unreachable-state": 1, "unreachable-condition": 1, "deadlock": 1,
                     "counterexample": 1, "mismatch": 1, "unreachable-transitions": 1,
                     "unreachable-trigger": 1, "incomplete": 2}[str(result["status"])]
         if args.command in ("fmt", "lint") or (args.command == "elaborate" and args.format != "off"):

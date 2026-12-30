@@ -862,9 +862,13 @@ def _run_model_check(root: Path) -> dict[str, object]:
     source = example_path.read_bytes()
     with parser.cached_build(root) as compiled:
         parsed = parser.parse_source(compiled, source, surface=True)
-    result = model_check.check(source, parsed, "ArenaLifecycle")
-    if result.get("status") != "safe":
-        raise ValueError(f"ArenaLifecycle model check was not safe: {result!r}")
+    result = model_check.check(
+        source, parsed, "ArenaLifecycle",
+        reach=("resetRefused=true", "staleCompletion=true"),
+        deadlock_free=("staleCompletion=false",),
+    )
+    if result.get("status") != "queries-checked":
+        raise ValueError(f"ArenaLifecycle model check failed ({result.get('status')}): {result!r}")
     states_raw = result.get("states")
     transitions_raw = result.get("transitions")
     digest_raw = result.get("source_sha256")
@@ -883,6 +887,8 @@ def _run_model_check(root: Path) -> dict[str, object]:
         "states_explored": states_raw,
         "transitions_evaluated": transitions_raw,
         "source_sha256": digest_raw,
+        "reach": result["reach"],
+        "deadlock_free": result["deadlock_free"],
     }
 
 
