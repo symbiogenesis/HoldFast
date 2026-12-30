@@ -253,6 +253,9 @@ static int hf_pairs(unsigned fault) {
     return hf_mixed(fault);
 }
 
+"""
+
+_TRIAL = """\
 int hf_trial(unsigned fault) {
     unsigned mask, cut, i, event;
     for (mask = 0u; mask < 4096u; ++mask) {
@@ -287,6 +290,10 @@ int hf_trial(unsigned fault) {
             if (hf_visit(&saved, mask, &event) != 1) return 9;
         }
     }
+    if (fault == 0u || fault >= 31u) {
+        int rc = hf_dispatch_trial(fault);
+        if (rc || fault) return rc;
+    }
     return hf_pairs(fault);
 }
 """
@@ -300,7 +307,10 @@ def replay(root: Path, code: list[tuple[int, int, int]], cases: list[Trial], x: 
     ):
         raise ValueError("invalid request table")
     table = ",\n    ".join(f"{{{op}, {arg}, {delta}}}" for op, arg, delta in code)
-    interpreter = (root / "tools" / "toolchain" / "handler_request.c").read_text(encoding="utf-8")
+    src = root / "tools" / "toolchain"
+    interpreter = (src / "handler_request.c").read_text(encoding="utf-8")
+    dispatcher = (src / "handler_dispatch.c").read_text(encoding="utf-8")
+    check_dispatch = (src / "handler_dispatch_oracle.c").read_text(encoding="utf-8")
     image = f"""/* SPDX-License-Identifier: Apache-2.0 */
 #define HF_X {x}u
 #define HF_Y {y}u
@@ -308,7 +318,8 @@ def replay(root: Path, code: list[tuple[int, int, int]], cases: list[Trial], x: 
 static const unsigned short hf_code[HF_ROWS][3] = {{
     {table}
 }};
-{interpreter}"""
+{interpreter}
+{dispatcher}"""
     # Distinct decision assignments often produce the same path. Share the
     # rows but exercise all inputs so a newly consulted bit is observable.
     indices: dict[Trial, int] = {}
@@ -330,20 +341,36 @@ static const unsigned short hf_cases[4096] = {{
 static const struct hf_expected hf_paths[] = {{
     {path_table}
 }};
-{_DRIVER}"""
+{_DRIVER}
+{check_dispatch}
+{_TRIAL}"""
     driver = "int main(void) { return hf_trial(0u); }"
     ccomp = first_slice.default_freehold_ccomp() or first_slice.QUALIFIED_Q39_CCOMP
     controls = ("helper", "child", "commit", "gate", "checkpoint", "elapsed", "result", "alias",
                 "stale", "pending", "held", "exhausted", "gap", "receipt", "index", "mixed")
+    control_plane = ("epoch", "late", "repeated", "burst", "price",
+                     "unread", "quarantine", "reincarnation", "wrap", "occupancy", "lifetime")
+    faults = (*enumerate(controls, 11), *enumerate(control_plane, 31))
     result = c11_oracle.replay(
         label="structured request", stem="request", prefix="holdfast-request-",
         oracle=oracle, positive_driver=driver, expected_stdout="",
-        controls=tuple((name, str(i), i) for i, name in enumerate(controls, 11)),
+        controls=tuple((name, str(i), i) for i, name in faults),
         fault_body=lambda fault: f"return hf_trial({fault}u);", include_macro=False,
         ccomp=ccomp if ccomp.is_file() else None, ccomp_driver=driver,
     )
     return result | {
         "image_sha256": sha256_bytes(image.encode()), "oracle_sha256": sha256_bytes(oracle.encode()),
+        "dispatch": {
+            "assignments": len(cases), "turns": 5, "max_rows": 9, "max_ticks": 14,
+            "epochs": 256, "lifetime_calls": 2 * 256 * 256, "pair_ticks": 98, "gap": 3,
+            "manifest": {
+                "owner": "Request.Submit", "slots": 2, "low": 1, "exhausted": 0,
+                "slot_bytes": 56, "service_bytes": 116, "table_bytes": 6 * len(code),
+                "key_bytes": 12, "offer_bytes": 20, "activity_bytes": 48, "receipt_bytes": 12,
+                "occupancy_bytes": 16,
+                "measurement": "serialized C11 objects", "occupancy": "owner only",
+            },
+        },
         "paired_rotations": len(cases), "visits": max(len(c.steps) for c in cases),
         "incarnations": 256, "gap": 3, "tight_pair_ticks": 200, "mixed_ticks": 145, "mixed_rows": 94,
         "assignments": len(cases), "paths": len(indices), "cuts": sum(1 + len(c.steps) for c in cases),
