@@ -693,6 +693,10 @@ def _navigation_reuse() -> None:
                 ensure(bool(result), f"missing cached {method}")
             symbols = session.lookup({"query": "Count", "overlays": overlay})
             ensure(symbols == [_count_symbol("Measure.Core", expected)], "wrong cached workspace symbols")
+            filtered: dict[str, object] = {"query": 'cOuNt module:Measure.Core sig:"(Nat)->Nat"', "overlays": overlay}
+            ensure(session.lookup(filtered) == symbols, "filtered search lost the checked definition")
+            with raises(InspectionError, msg="filtered search accepted a dirty dependency"):
+                session.lookup({**filtered, "overlays": {provider.as_uri(): "0" * 64}})
             with raises(InspectionError, msg="desynchronized overlay reused cached facts"):
                 session.lookup({**definition, "overlays": {provider.as_uri(): None}})
             with (patch.object(packages, "PRODUCER_INPUTS", (*packages.PRODUCER_INPUTS, "toolchain/lsp_workspace.py")),
@@ -703,6 +707,8 @@ def _navigation_reuse() -> None:
             provider.write_bytes(moved.encode())
             with raises(ValueError, msg="stale dependency reused cached facts"):
                 session.lookup(definition)
+            with raises(ValueError, msg="filtered search used stale facts"):
+                session.lookup(filtered)
             provider.write_bytes(_PROVIDER.encode())
             ensure(session.lookup(definition) == expected, "restoring locked inputs failed")
             ensure(build.call_count == 1, "unchanged lock triggered repeated package elaboration")
@@ -712,6 +718,8 @@ def _navigation_reuse() -> None:
             with raises(InspectionError, msg="refreshed lock accepted the previous source digest"):
                 session.lookup({**definition, "overlays": overlay})
             refreshed = {provider.as_uri(): hashlib.sha256(moved.encode()).hexdigest()}
+            ensure(session.lookup({**filtered, "overlays": refreshed})
+                   == [_count_symbol("Measure.Core", _expected(provider, moved, 2))], "stale filtered location")
             for _ in range(2):
                 ensure(session.lookup({**definition, "overlays": refreshed}) == _expected(provider, moved, 2),
                        "refreshed lock retained an old source location")
@@ -726,6 +734,45 @@ def _navigation_reuse() -> None:
                    "failed replacement poisoned the previous snapshot")
 
 
+def _signature_search() -> None:
+    with TemporaryDirectory(prefix="holdfast-workspace-filters-") as tmp:
+        workspace = Path(tmp)
+        packages_root = TOOLS.parent / "examples/math-packages"
+        source = (packages_root / "sequences/v1/Search.hf").read_text(encoding="utf-8")
+        search = _module(workspace, "sequences", "Sequences.Search", source)
+        _module(workspace, "helpers", "Math.Values",
+                (packages_root / "helpers/v1/Values.hf").read_text(encoding="utf-8"))
+        _module(workspace, "client", "Search.Client", "module Search.Client;\npublic definition Nat Zero() => 0;\n",
+                'sequences = "v1"\nhelpers = "v1"\n')
+        lock = workspace / "lock.json"
+        packages.lock_package(TOOLS.parent, workspace, "client", "v1", lock)
+        lookup = 'module:Sequences.Search sig:"(in Span<byte>, byte) -> usize" effect:reads'
+        ordered = lookup + " requires:forall"
+        generic = 'sig:"(Option<?x>,Fn(?x)->?y)->Option<?y>"'
+        replies = _session(workspace, lock, [
+            _symbols(2, ordered), _symbols(3, ordered + ' ensures:"result<=keys.Length"'),
+            _symbols(4, "package:sequences@v1 kind:function mode:in type:Span<byte> returns:usize effect:reads(keys)"),
+            _symbols(5, generic), _symbols(6, generic.replace("?y", "?x")), _symbols(7, ordered + " requires:for"),
+            _symbols(8, lookup.replace("in Span", "ref Span")), _symbols(9, "returns:Usize"),
+            _symbols(10, "unknown:predicate"), _symbols(11, 'sig:"(Nat'), _symbols(12, "mode:"),
+            _symbols(13, "type:" + "🚀" * 1022), _symbols(14, "mode:in " * 33),
+        ])
+        for identity, names in (
+            (2, ["LowerBound", "BinarySearch"]), (3, ["LowerBound"]),
+            (4, ["LowerBound", "BinarySearch", "Find"]), (5, ["MapOption"]),
+            (6, []), (7, []), (8, []), (9, []),
+        ):
+            rows = cast("list[dict[str, object]]", replies[identity].get("result"))
+            ensure(isinstance(rows, list) and [row["name"] for row in rows] == names, str(replies[identity]))
+        line, header = next((i, text) for i, text in enumerate(source.splitlines()) if "usize LowerBound(" in text)
+        lower = cast("list[dict[str, object]]", replies[3]["result"])[0]
+        ensure(lower["location"] == _location(search, line, _column(header, "LowerBound"), "LowerBound"),
+               f"wrong filtered declaration location: {lower!r}")
+        for identity in range(10, 15):
+            ensure(cast("dict[str, object]", replies[identity].get("error", {})).get("code") == -32803,
+                   f"invalid symbol query succeeded: {replies[identity]}")
+
+
 def _workspace_symbol_budget() -> None:
     with TemporaryDirectory(prefix="holdfast-workspace-symbols-") as tmp:
         workspace = Path(tmp)
@@ -736,7 +783,9 @@ def _workspace_symbol_budget() -> None:
         lock = workspace / "lock.json"
         packages.lock_package(TOOLS.parent, workspace, "many", "v1", lock)
 
-        replies = _session(workspace, lock, [_symbols(2, ""), _symbols(3, "item")])
+        replies = _session(workspace, lock, [_symbols(2, ""), _symbols(3, "item"), _symbols(4, "returns:Nat")])
+        ensure(cast("dict[str, object]", replies[4]["error"]).get("code") == -32803,
+               "filtered search exceeded its result budget")
         ensure(cast("dict[str, object]", replies[2]["error"]).get("code") == -32803,
                "workspace symbol search presented an oversized result")
         symbols = cast("list[dict[str, object]]", replies[3]["result"])
@@ -987,6 +1036,7 @@ def cases() -> list[Case]:
         Case("LSP rechecks typed argument alternatives and refuses stale or ambiguous inputs",
              _complete_parameter_argument, lane="toolchain"),
         Case("LSP shares unchanged parses within a typed argument request", _argument_replay, lane="toolchain"),
+        Case("LSP locked workspace matches offline signature and contract queries", _signature_search, lane="toolchain"),
         Case("LSP locked workspace symbol search refuses oversized results", _workspace_symbol_budget, lane="toolchain"),
         Case("LSP locked workspace qualification binds the editor transcript", _qualification_transcript),
     ]

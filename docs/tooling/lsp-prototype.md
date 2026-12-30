@@ -429,8 +429,17 @@ locked module needs no repair and gets an empty list.
 
 Workspace symbol search covers top-level functions, definitions, constants,
 theorems and lemmas in the checked closure, including mapped definitions.
-A query matches a case-insensitive name substring. The empty query lists
-all covered declarations.
+Plain queries match a case-insensitive name substring. The empty query lists
+all covered declarations. Include a colon to use the
+[offline signature and contract filters](authoring-tools.md#search-by-signature-and-contract)
+on the same checked declarations. For example,
+`module:Sequences.Search sig:"(in Span<byte>, byte) -> usize" effect:reads requires:forall`
+finds `LowerBound` and `BinarySearch` in the sequences example package.
+Every term must match. Bare terms in a filtered query search the name.
+Field values are case-sensitive. Matching is syntactic and implies no proof
+of a contract. The server uses the checked snapshot without invoking Node.
+Unknown fields, empty values, unbalanced quotes and filtered queries above
+32 terms or 2,048 UTF-16 code units return `RequestFailed`.
 Results carry the declaring module name and sort by module and source span.
 Queries may run with no open document. An unconfigured server omits the
 workspace symbol capability. More than 256 matches return `RequestFailed`.
