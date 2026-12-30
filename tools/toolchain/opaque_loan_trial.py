@@ -38,6 +38,7 @@ from toolchain import (
 )
 from toolchain.hashing import file_sha256, sha256_bytes
 
+LOAN_TRACE_INTERFACE_V: Final = Path("tools/rocq/loan_trace_interface.v")
 OPAQUE_LOAN_TRIAL_V: Final = Path("tools/rocq/opaque_loan_trial.v")
 
 OPAQUE_LOAN_THEOREMS: Final[tuple[str, ...]] = (
@@ -931,32 +932,37 @@ def _compare_six_scenarios(
     return results
 
 
-def _replay_rocq_trial(root: Path) -> dict[str, object]:
-    """Verify `tools/rocq/opaque_loan_trial.v` under Rocq + `Print Assumptions` + `rocqchk`."""
-    v_path = root / OPAQUE_LOAN_TRIAL_V
-    source_text = v_path.read_text(encoding="utf-8")
-    ledger_entries = solver_ledger.ledger(source_text)
-    if ledger_entries:
-        raise ValueError(f"opaque_loan_trial.v must declare zero solver axioms: {ledger_entries}")
-    theorem_refs = [f"OpaqueLoanTrial.{name}" for name in OPAQUE_LOAN_THEOREMS]
+def _trial_proofs(root: Path, *, replay_rocq: bool) -> dict[str, object]:
+    """Bind the trial and its shared budget proofs to the same bytes in both modes."""
+    sources = {path: (root / path).read_bytes() for path in (LOAN_TRACE_INTERFACE_V, OPAQUE_LOAN_TRIAL_V)}
+    for path, source in sources.items():
+        if entries := solver_ledger.ledger(source.decode("utf-8")):
+            raise ValueError(f"{path.name} must declare zero solver axioms: {entries}")
+    report: dict[str, object] = {
+        "replayed": replay_rocq,
+        "source_path": OPAQUE_LOAN_TRIAL_V.as_posix(),
+        "source_sha256": sha256_bytes(sources[OPAQUE_LOAN_TRIAL_V]),
+        "dependencies": {LOAN_TRACE_INTERFACE_V.as_posix(): sha256_bytes(sources[LOAN_TRACE_INTERFACE_V])},
+        "kernel_profile_ok": True,
+        "theorem_count": len(OPAQUE_LOAN_THEOREMS),
+        "theorems": list(OPAQUE_LOAN_THEOREMS),
+        "reported_axioms": None,
+        "zero_axioms": None,
+    }
+    if not replay_rocq:
+        return report
     axioms, compile_ns, chk_ns = rocq_cache.verify_gallina_units(
-        [(v_path.name, source_text.encode("utf-8"))],
-        audit_imports=("opaque_loan_trial",),
-        theorem_refs=theorem_refs,
+        [(path.name, source) for path, source in sources.items()],
+        audit_imports=(OPAQUE_LOAN_TRIAL_V.stem,),
+        theorem_refs=[f"OpaqueLoanTrial.{name}" for name in OPAQUE_LOAN_THEOREMS],
         module_name="OpaqueLoanTrial",
-        allowed_axioms=(),
         audit_filename="AuditOpaqueLoanTrial.v",
         prefix="holdfast-opaque-loan-trial-",
     )
     return {
-        "replayed": True,
-        "source_path": str(OPAQUE_LOAN_TRIAL_V).replace("\\", "/"),
-        "source_sha256": file_sha256(v_path),
-        "kernel_profile_ok": True,
-        "theorem_count": len(OPAQUE_LOAN_THEOREMS),
-        "theorems": list(OPAQUE_LOAN_THEOREMS),
+        **report,
         "reported_axioms": axioms,
-        "zero_axioms": len(axioms) == 0,
+        "zero_axioms": not axioms,
         "compile_seconds": compile_ns / 1e9,
         "rocqchk_seconds": chk_ns / 1e9,
     }
@@ -970,22 +976,7 @@ def qualify_opaque_loan_trial(root: Path, *, replay_rocq: bool = True) -> dict[s
     package_evidence = _verify_separate_packages(resolved_root, replay_rocq=replay_rocq)
     disclosure_evidence = _evaluate_disclosure_and_abi()
 
-    if replay_rocq:
-        rocq_replay = _replay_rocq_trial(resolved_root)
-    else:
-        v_path = resolved_root / OPAQUE_LOAN_TRIAL_V
-        source_text = v_path.read_text(encoding="utf-8")
-        rocq_replay = {
-            "replayed": False,
-            "source_path": str(OPAQUE_LOAN_TRIAL_V).replace("\\", "/"),
-            "source_sha256": file_sha256(v_path),
-            "kernel_profile_ok": not solver_ledger.ledger(source_text),
-            "theorem_count": len(OPAQUE_LOAN_THEOREMS),
-            "theorems": list(OPAQUE_LOAN_THEOREMS),
-            "reported_axioms": None,
-            "zero_axioms": None,
-        }
-
+    rocq_replay = _trial_proofs(resolved_root, replay_rocq=replay_rocq)
     total_ns = time.perf_counter_ns() - t_total
     return {
         "schema": 2,

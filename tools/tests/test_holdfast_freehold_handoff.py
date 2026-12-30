@@ -134,6 +134,7 @@ EXPECTED_SOURCE_CLOSURE_PATHS: tuple[str, ...] = (
     "tools/rocq/extension_clients.v",
     "tools/rocq/secret_tag_verify.v",
     "tools/rocq/arena_systems_trial.v",
+    "tools/rocq/loan_trace_interface.v",
     "tools/rocq/opaque_loan_trial.v",
     "tools/rocq/native_stage0_ir.v",
     "tools/rocq/smt_reflect.v",
