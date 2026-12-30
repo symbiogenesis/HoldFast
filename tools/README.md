@@ -7,20 +7,40 @@ dispatches guest commands to WSL, so pass paths the guest can read.
 
 ## Commands
 
+Start with [native setup](#native-tooling), [validation profiles](#validation-profiles)
+or the [GitFanout workflow](fanout.md). In the tables below, `guest` means
+Linux or WSL. Commands marked `host / guest` can also run directly on Windows.
+The [command registry](toolchain/commands.py) selects the environment for each invocation.
+
+- [Repository checks and worktrees](#repository-checks-and-worktrees)
+- [Writing and checking programs](#writing-and-checking-programs)
+- [Editor and Playground](#editor-and-playground)
+- [Packages and interfaces](#packages-and-interfaces)
+- [Library and application tests](#library-and-application-tests)
+- [Borrowing and storage](#borrowing-and-storage)
+- [Language experiments](#language-experiments)
+- [Elaboration and proofs](#elaboration-and-proofs)
+- [Lowering and native code](#lowering-and-native-code)
+- [Build and debug protocols](#build-and-debug-protocols)
+- [FreeHold and packet checks](#freehold-and-packet-checks)
+- [Release and assurance checks](#release-and-assurance-checks)
+
+### Repository checks and worktrees
+
 | Command | Lane | Purpose |
 | --- | --- | --- |
-| `python tools/run.py validate` | host / guest | Run the static gate and behavioral suite sequentially with bounded worker concurrency |
+| `python tools/run.py validate` | host / guest | Run the static checks, then the behavioral tests |
 | `python tools/run.py validate --candidate [--no-cache]` | host / guest | Validate a committed integration candidate and retain its [landing evidence](#validation-profiles) |
-| `python tools/run.py validate --full` | host + guest | Run the complete local development qualification profile with native prerequisites required |
+| `python tools/run.py validate --full` | host + guest | Include [native qualification](#validation-profiles) and slow tests |
 | `python tools/run.py validate --static` | host / guest | Run the portable static gate used in CI |
 | `python tools/run.py worktree` | host / guest | Provision, list, and verify isolated Git worktrees under `.worktrees/` ([fan-out contract](fanout.md#provisioning-worktrees)) |
-| `python tools/run.py fanout` | host / guest | Integrate worker lanes onto local `main`, repair, run `validate --candidate`, and safely retire lanes ([fan-out contract](fanout.md#fan-out-usage)) |
+| `python tools/run.py fanout` | host / guest | [Merge, validate and retire worktrees](fanout.md#fan-out-usage) on local `main` |
 | `python tools/run.py gate` | host / guest | Run `check`, `markdown`, and `typecheck` in one verdict |
-| `python tools/run.py gate --portable` | host / guest | Run the static gate with the checks that can run without the native HoldFast parser |
+| `python tools/run.py gate --portable` | host / guest | Run the static checks that work without the native parser |
 | `python tools/run.py check` | host / guest | Check the [GitFanout pin](fanout.md#shared-gitfanout-manager), [CheriAsm pin](#shared-cheri-assembler), [MarkGuard pin](#shared-licensing-checks), [licensing](../COPYRIGHT.md#file-markings), encoding and whitespace, source-comment links, pure source and Markdown examples, JavaScript and editor assets, and plan-summary arithmetic |
 | `python tools/run.py licensing` | host / guest | Inspect SPDX markings and assignments or run the [independent REUSE audit](#shared-licensing-checks) |
 | `python tools/run.py check --fix` | host / guest | Refresh only the generated estimate table in [PLAN.md](../PLAN.md#current-summary), then run all `check` rules |
-| `python tools/run.py markdown` | host / guest | Validate `tools/rumdl.toml` and run closed-world `rumdl` Markdown linting across the corpus |
+| `python tools/run.py markdown` | host / guest | Validate `tools/rumdl.toml` and check tracked Markdown, including local links and anchors |
 | `python tools/run.py typecheck` | host / guest | Typecheck and lint `tools/` under pinned `ty` (`linux` + `win32`) and `ruff` |
 | `python tools/run.py dependencies` | host / guest | Audit the dependency inventory and optionally apply validated upgrades |
 | `python tools/run.py prepare python --path FILE` | host / guest | Order imports in the selected Python files under `tools/` with locked `ruff` |
@@ -28,56 +48,53 @@ dispatches guest commands to WSL, so pass paths the guest can read.
 | `python tools/run.py test [--no-cache]` | host / guest | Run the `test_*.py` behavioral test suite, reusing verified unchanged [cached verdicts](#test-and-digest-caching) unless `--no-cache` is passed |
 | `python tools/run.py test --affected [--list]` | host / guest | Run or preview [local test selection](#affected-test-selection) against the last complete passing run |
 | `python tools/run.py test --canary [--list]` | host / guest | Run or preview [regression canaries](#regression-canaries) and local full-suite failures |
-| `python tools/run.py test --only holdfast_hosted_recovery` | host / guest | Check [recovery across providers](../docs/language/application-profile.md#testing-recovery-across-providers) in memory and on SQLite. The guest adds locked binding and effect checks. |
-| `python3 tools/run.py test --only holdfast_common_laws --require-toolchain` | guest | Replay [half-open ranges and comparison laws](../examples/math-packages/common/v1/Common.hf) and an importing client |
-| `python3 tools/run.py test --only holdfast_key_policies --require-toolchain` | guest | Replay [exact and folded key comparisons](../docs/extensions/metaprogramming.md#named-dictionaries-and-explicit-selection), bucket laws and collision checks |
-| `python tools/run.py holdfast-parser benchmark-word-count [--replay-rocq]` | guest | Measure [bounded word updates](../docs/tooling/elaboration-prototype.md#measuring-bounded-updates), key copies, code, static frame and optional source proof costs |
-| `python tools/run.py holdfast-parser inspect-fields SOURCE MODULE.TYPE --requester-module MODULE [--variant NAME]` | guest | Visit [visible fields](../docs/extensions/metaprogramming.md#frozen-schema-1-description-protocol) of a record or selected union case in source order |
-| `python3 tools/run.py test --only holdfast_encoding --require-toolchain` | guest | Check [optional lookup, conversions, byte order, text and capacity](../examples/math-packages/encoding/v1/Encoding.hf) |
-| `python3 tools/run.py test --only holdfast_bounded_collections --require-toolchain` | guest | Replay [vector, ring, map and set laws and costs](../docs/tooling/bounded-collections.md) |
-| `python3 tools/run.py test --only holdfast_offline_reference --require-toolchain` | guest | Check [export coverage, example verdicts and the lookup exercise](../docs/tooling/authoring-tools.md#offline-library-reference) |
-| `python tools/run.py holdfast-parser build-reference OUTPUT [--replay-rocq]` | guest | Build the [searchable reference](../docs/tooling/authoring-tools.md#search-by-signature-and-contract) in a fresh directory. |
-| `python3 tools/run.py test --only holdfast_settings_lookup --require-toolchain` | guest | Check the [settings caller](../docs/tooling/elaboration-prototype.md#settings-table), native lookup bounds and private sort change |
-| `python3 tools/run.py test --only holdfast_streaming_checksum --require-toolchain` | guest | Replay [streaming checksum laws and native controls](../docs/language/first-release.md#sequence-models-and-iteration) |
-| `python3 tools/run.py test --only holdfast_paired_sort --require-toolchain` | guest | Replay [paired sort laws and native controls](../docs/language/first-release.md#bounded-paired-sort) |
-| `python tools/run.py holdfast-parser check-find-byte` | guest | [Search read-only spans](../docs/language/systems-profile.md#aarch64-search-replay) on AArch64 Linux, compare scalar and vector routes, audit the linked leaf and check device grants |
-| `python tools/run.py holdfast` | host / guest | Pure HoldFast prototype checker, formatter, linter, Gallina emitter, and generated-test runner |
+
+### Writing and checking programs
+
+| Command | Lane | Purpose |
+| --- | --- | --- |
+| `python tools/run.py holdfast` | host / guest | [Check, format, lint or translate pure source](../docs/tooling/authoring-tools.md#compiler-commands-and-publication) or run generated tests |
 | `python tools/run.py holdfast audit SOURCE [--show NAME] [--freeze-contracts BASELINE] [--ratchet LEDGER] [--no-cache]` | guest | [Review a checked statement](../docs/tooling/authoring-tools.md#reviewing-a-checked-statement), replay proofs and compare retained obligations and the public interface. Use `--no-cache` for clean-room Rocq replay. |
-| `python tools/run.py holdfast-parser --no-cache ...` | guest | Bypass persistent Rocq support, prelude, compile, `rocqchk`, and graded-replay caches (also controlled by `HOLDFAST_NO_CACHE=1`, forwarded to WSL via `WSLENV`; see the [threat model](../docs/assurance/threat-model.md)) |
-| `python tools/run.py holdfast-parser optimize-native-ir SOURCE` | guest | Apply verified `NativeStage0Opt` passes to a Stage-0 schema 2 IR export |
-| `python tools/run.py holdfast-parser check-native-opt [--no-rocq]` | guest | Check [Stage 0 translations](../docs/extensions/unified-source-contract.md#stage-0-optimizer-replay) on generated pairs and both clients, including the packet and slot proofs |
-| `python tools/run.py holdfast-borrow-compare` | host / guest | Replay pinned Rust and optional Ante decisions and execute accepted observations for the [borrowing comparison](../docs/language/loan-analysis.md#conditional-borrowing-comparison) |
-| `python tools/run.py holdfast-borrow-compare --rack-holdfast`, `--rack-rust` or `--rack-ante CHECKOUT` | host / guest | Replay a [held-out sample rack](../docs/language/loan-analysis.md#held-out-sample-rack) using the checked model and emitted C11, pinned Rust modes or the pinned Ante compiler |
-| `python tools/run.py holdfast-borrow-compare --indexed-windows-holdfast`, `--indexed-windows-rust` or `--indexed-windows-ante CHECKOUT` | host / guest | Check [two indexed windows](../docs/language/indexed-windows.md) across locked packages, pinned Rust modes or the Ante indexed-row fragment |
-| `python tools/run.py holdfast-borrow-compare --loan-joins [CHOICES]` or `--loan-origins` | host / guest | Run the [bounded join, projection and origin comparisons](../docs/language/loan-analysis.md#borrow-research-trials) |
-| `python tools/run.py holdfast-borrow-compare --cleanup-tags FILE` or `--cleanup-batch WIDTH CHILD ...` | host / guest | Synthesize a minimum cleanup alphabet for explicit loan routes or encode an [independent batch of rings](../docs/language/loan-disclosure.md) |
-| `python tools/run.py holdfast-borrow-compare --swiftc PATH` | host / guest | Replay the [Swift 6.4.2 lending comparison](../docs/language/loan-analysis.md#borrow-research-trials) |
-| `python tools/run.py holdfast sarif` | host / guest | Export source-bound pure batch diagnostics and optional format previews as [SARIF 2.1.0](../docs/tooling/tooling-protocols.md#qualified-pure-batch-sarif), with an explicit external schema |
-| `python tools/run.py holdfast-copy-trial` | Linux / WSL | Replay the [frozen Q25bb public observations](#copy-service-trial-replay) with a native C compiler |
-| `python tools/run.py arena-lifetimes SOURCE` | guest | Export a [bounded event contract](../docs/assurance/arena-lifetimes.md) to ArenaPlan with kernel-checked lifetime coverage |
-| `python tools/run.py arena-placement INSTANCE PLACEMENT [--emit-header FILE]` | guest | Check [arena placement and consumption](../docs/assurance/arena-placement.md) |
-| `python tools/run.py holdfast-lsp` | host / guest | Serve pure HoldFast editor features over stdio, with optional wire-transcript recording |
-| `python tools/run.py holdfast-lsp --proof-hover` | guest | Add [read-only mathematical proof hover](../docs/tooling/lsp-prototype.md#mathematical-proof-hover) for standalone unsaved buffers |
-| `python tools/run.py holdfast-lsp --qualify-proof-hover` | Ubuntu ARM64 / WSL | Check [proof-hover observations](../docs/tooling/lsp-prototype.md#mathematical-proof-hover) in pinned Neovim and Emacs Eglot |
-| `python tools/run.py holdfast-lsp --verification-hover` | guest | Show [mask and guard evidence](../docs/tooling/tooling-protocols.md#verification-at-a-source-site) for the current copy-service buffer |
-| `python tools/run.py holdfast-lsp --qualify-verification-hover` | Ubuntu ARM64 / WSL | Check the verification hover in pinned Neovim and Emacs Eglot |
-| `python3 tools/run.py holdfast-lsp --package-definition WORKSPACE LOCK` | guest | Serve [locked navigation, symbols, hover, signature help and call completion](../docs/tooling/lsp-prototype.md#locked-mathematical-package-navigation) over stdio |
-| `python tools/run.py holdfast-lsp --qualify-package-proof` | Ubuntu ARM64 / WSL | Inspect [imported proof attempts](../docs/tooling/lsp-prototype.md#locked-package-proof-attempts) and apply [checked alternatives](../docs/tooling/lsp-prototype.md#completing-a-proof-name) in pinned Neovim and Emacs Eglot |
-| `python tools/run.py holdfast-lsp --qualify-package-definition` | Ubuntu ARM64 / WSL | Check [locked workspace services and overlay freshness](../docs/tooling/lsp-prototype.md#locked-mathematical-package-navigation) in pinned Neovim and Emacs Eglot |
-| `python tools/run.py holdfast-lsp --qualify-clients` | host / guest | Check [editor interoperability](../docs/tooling/lsp-prototype.md#acceptance-and-remaining-qualification) with pinned Neovim and Vim clients |
-| `python tools/run.py holdfast-lsp --check-protocol LSPDEV [--output FILE]` | host / guest | Run the [LSP 3.17 protocol probe](../docs/tooling/lsp-prototype.md#protocol-probe) on two examples |
-| `python tools/run.py holdfast-lsp --qualify-rename` | Ubuntu ARM64 / WSL | Check versioned rename application and stale refusal in pinned Neovim and Emacs Eglot with [retained editor and wire evidence](../docs/tooling/lsp-prototype.md#local-rename-previews) |
-| `python tools/run.py holdfast-lsp --qualify-actions` | Ubuntu ARM64 / WSL | Check [versioned Boolean comparison action application and stale refusal](../docs/tooling/authoring-tools.md#checked-boolean-comparison-previews) in pinned Neovim and Emacs Eglot |
-| `python tools/run.py holdfast-highlight` | host / guest | Check/regenerate syntax-only editor assets; qualify pinned Tree-sitter and TextMate consumers in the guest |
-| `python tools/run.py holdfast-playground` | guest (`[wsl]`) | Unified HoldFast browser playground with dependent mathematics |
-| `python tools/run.py holdfast-site --output out/site` | host / guest | Build the [GitHub Pages site](../docs/tooling/playground.md#language-guides-and-discovery) into a new directory |
-| `python tools/run.py holdfast-parser` | guest (`[wsl]`) | Menhir parser build/qualification, syntax campaigns, dependent elaboration, first-slice harness, and Rocq kernel replay |
+| `python tools/run.py holdfast-parser` | guest | Build and test the parser, elaborate mathematical source or replay proofs in Rocq |
+| `python tools/run.py holdfast-parser --no-cache ...` | guest | Bypass [persistent proof caches](../docs/assurance/threat-model.md). The equivalent `HOLDFAST_NO_CACHE=1` setting travels to WSL through `WSLENV`. |
+| `python tools/run.py holdfast-parser support` | guest | Build the [Rocq-extracted pure parser](../docs/tooling/parser.md#rocq-support-prerequisite) |
+| `python tools/run.py holdfast-parser elaborate SOURCE [--output FILE]` | guest | [Translate one mathematical module](../docs/tooling/elaboration-prototype.md#elaboration-boundary) to Gallina |
 | `python tools/run.py holdfast-parser parse SOURCE [--surface]` | guest | Emit the development parser's [located JSON syntax](../docs/tooling/parser.md#acceptance-and-commands) using the pure grammar by default or the wider grammar with `--surface` |
 | `python tools/run.py holdfast-parser model-check SOURCE MACHINE [OPTIONS]` | guest | Check a [finite-state machine](../docs/language/reference.md#finite-state-model-checking), [find states and deadlocks](../docs/tooling/model-checking.md#finding-states-and-deadlocks), [exercise every reachable edge](../docs/tooling/model-checking.md#checking-every-edge) or replay a recorded prefix |
 | `python tools/run.py holdfast-parser fmt FILE --check` | guest | Check [canonical mathematical layout](../docs/tooling/authoring-tools.md#formatting-and-linting-mathematical-source). Omit `--check` to apply the checked formatting. |
 | `python tools/run.py holdfast-parser fmt FILE --syntax-only` | guest | Apply canonical mathematical layout during semantic or proof repair. Add `--check` to leave the source untouched. |
 | `python tools/run.py holdfast-parser fmt - --syntax-only` | guest | Read a UTF-8 editor buffer from standard input and return its canonical layout on standard output. |
 | `python tools/run.py holdfast-parser lint FILE` | guest | Inspect mathematical source for declaration, binding, documentation, pattern, expression and contract warnings |
+| `python tools/run.py holdfast-parser diagnose-clauses SOURCE [--format json\|sarif] [--max-models N] [--smt]` | guest | [Inspect failed clauses](../docs/tooling/tooling-protocols.md#standalone-clause-diagnostics) with checked counterexamples or residual goals |
+| `python tools/run.py holdfast-parser diagnose-session [SOURCE \| --qualify \| --qualify-extensions] [--no-rocq]` | guest | Inspect [source diagnostics](../docs/language/core-design.md#typed-holes-and-invalidation) or replay the core or extension qualification. Use `--synchronous-controls` on source to check the first-release control restrictions. |
+| `python tools/run.py holdfast-parser check-grades SOURCE DEFINITION [--domain DOMAIN] [--infer-grades]` | guest | Report [graded computation and type demand](../docs/tooling/elaboration-prototype.md#pure-graded-source-replay). The default domain is `NatExact`. |
+| `python tools/run.py holdfast sarif` | host / guest | Export source-bound pure batch diagnostics and optional format previews as [SARIF 2.1.0](../docs/tooling/tooling-protocols.md#qualified-pure-batch-sarif), with an explicit external schema |
+
+### Editor and Playground
+
+| Command | Lane | Purpose |
+| --- | --- | --- |
+| `python tools/run.py holdfast-lsp` | host / guest | Serve pure HoldFast editor features over stdio, with optional wire-transcript recording |
+| `python tools/run.py holdfast-lsp --proof-hover` | guest | Add [read-only mathematical proof hover](../docs/tooling/lsp-prototype.md#mathematical-proof-hover) for standalone unsaved buffers |
+| `python tools/run.py holdfast-lsp --clause-diagnostics [--smt]` | guest | Publish [clause diagnostics](../docs/tooling/tooling-protocols.md#standalone-clause-diagnostics) for unsaved standalone source |
+| `python tools/run.py holdfast-lsp --verification-hover` | guest | Show [mask and guard evidence](../docs/tooling/tooling-protocols.md#verification-at-a-source-site) for the current copy-service buffer |
+| `python3 tools/run.py holdfast-lsp --package-definition WORKSPACE LOCK [--package-diagnostics]` | guest | [Navigate locked sources](../docs/tooling/lsp-prototype.md#locked-mathematical-package-navigation) and optionally [check unsaved modules](../docs/tooling/lsp-prototype.md#diagnosing-a-failed-call-across-packages) |
+| `python tools/run.py holdfast-lsp --qualify-proof-hover` | Ubuntu ARM64 / WSL | Check [proof-hover observations](../docs/tooling/lsp-prototype.md#mathematical-proof-hover) in pinned Neovim and Emacs Eglot |
+| `python tools/run.py holdfast-lsp --qualify-verification-hover` | Ubuntu ARM64 / WSL | Check the verification hover in pinned Neovim and Emacs Eglot |
+| `python tools/run.py holdfast-lsp --qualify-package-proof` | Ubuntu ARM64 / WSL | Inspect [imported proof attempts](../docs/tooling/lsp-prototype.md#locked-package-proof-attempts) and apply [checked alternatives](../docs/tooling/lsp-prototype.md#completing-a-proof-name) in pinned Neovim and Emacs Eglot |
+| `python tools/run.py holdfast-lsp --qualify-package-definition` | Ubuntu ARM64 / WSL | Check [locked workspace services and overlay freshness](../docs/tooling/lsp-prototype.md#locked-mathematical-package-navigation) in pinned Neovim and Emacs Eglot |
+| `python tools/run.py holdfast-lsp --qualify-clients` | host / guest | Check [editor interoperability](../docs/tooling/lsp-prototype.md#acceptance-and-remaining-qualification) with pinned Neovim and Vim clients |
+| `python tools/run.py holdfast-lsp --check-protocol LSPDEV [--output FILE]` | host / guest | Run the [LSP 3.17 protocol probe](../docs/tooling/lsp-prototype.md#protocol-probe) on two examples |
+| `python tools/run.py holdfast-lsp --qualify-rename` | Ubuntu ARM64 / WSL | Check that Neovim and Emacs Eglot apply [current renames](../docs/tooling/lsp-prototype.md#local-rename-previews) and refuse stale ones |
+| `python tools/run.py holdfast-lsp --qualify-actions` | Ubuntu ARM64 / WSL | Check that Neovim and Emacs Eglot apply [current Boolean comparison edits](../docs/tooling/authoring-tools.md#checked-boolean-comparison-previews) and refuse stale ones |
+| `python tools/run.py holdfast-highlight` | host / guest | Check or regenerate [syntax assets](../docs/tooling/highlighting.md). Qualify Tree-sitter and TextMate consumers in the guest. |
+| `python tools/run.py holdfast-playground` | guest | Launch the [local Playground](../docs/tooling/playground.md#scope-and-launch) |
+| `python tools/run.py holdfast-site --output out/site` | host / guest | Build the [GitHub Pages site](../docs/tooling/playground.md#language-guides-and-discovery) into a new directory |
+
+### Packages and interfaces
+
+| Command | Lane | Purpose |
+| --- | --- | --- |
 | `python tools/run.py holdfast-parser lock-package WORKSPACE NAME REVISION --output LOCK` | guest | Resolve and bind the explicit local dependency closure for the [mathematical batch target](../docs/tooling/elaboration-prototype.md#locked-mathematical-packages) |
 | `python tools/run.py holdfast-parser check-freehold-interfaces WORKSPACE LOCK` | guest | Replay the [FreeHold interface comparison](../docs/tooling/elaboration-prototype.md#checking-a-freehold-export) against a standalone `freehold@v1` lock |
 | `python tools/run.py holdfast-parser build-package WORKSPACE LOCK [--output BUNDLE] [--borrow-origins] [--explain]` | guest | Elaborate the locked graph, publish a Gallina bundle, report [observed return origins](../docs/language/loan-analysis.md#borrow-research-trials) or [locate an unproved requirement](../examples/lookup.md) |
@@ -91,13 +108,48 @@ dispatches guest commands to WSL, so pass paths the guest can read.
 | `python tools/run.py holdfast-parser test-package MANIFEST [--case NAME] [--list]` | guest | Run or list [package-owned cases](../docs/tooling/tooling-protocols.md#package-owned-acceptance-cases) |
 | `python tools/run.py holdfast-parser test-package MANIFEST --save-baseline FILE` | guest | Save a complete passing baseline for [package selection](../docs/tooling/tooling-protocols.md#selecting-affected-checks-proofs-and-tests) |
 | `python tools/run.py holdfast-parser test-package MANIFEST --affected FILE [--list]` | guest | Explain and rerun affected cases or preview decisions with `--list` |
-| `python tools/run.py holdfast-parser inspect-verification examples/copy_service.hf [--no-rocq]` | guest | Inspect the [SlotIndex mask proof and emitted guard](../docs/tooling/tooling-protocols.md#verification-at-a-source-site) |
+| `python tools/run.py holdfast-parser inspect-fields SOURCE MODULE.TYPE --requester-module MODULE [--variant NAME]` | guest | Visit [visible fields](../docs/extensions/metaprogramming.md#frozen-schema-1-description-protocol) of a record or selected union case in source order |
+| `python tools/run.py holdfast-parser build-reference OUTPUT [--replay-rocq]` | guest | Build the [searchable reference](../docs/tooling/authoring-tools.md#search-by-signature-and-contract) in a fresh directory. |
+| `python tools/run.py holdfast-parser measure-lookup-feedback [--smoke]` | guest | Compare selected and clean runs of the [three locked edits](../docs/assurance/workflow-contract.md#locked-lookup-feedback-rehearsal). Smoke runs one pair per edit without a timing verdict. |
+
+### Library and application tests
+
+| Command | Lane | Purpose |
+| --- | --- | --- |
+| `python tools/run.py test --only holdfast_hosted_recovery` | host / guest | Check [recovery across providers](../docs/language/application-profile.md#testing-recovery-across-providers) in memory and on SQLite. The guest adds locked binding and effect checks. |
+| `python3 tools/run.py test --only holdfast_common_laws --require-toolchain` | guest | Replay [half-open ranges and comparison laws](../examples/math-packages/common/v1/Common.hf) and an importing client |
+| `python3 tools/run.py test --only holdfast_key_policies --require-toolchain` | guest | Replay [exact and folded key comparisons](../docs/extensions/metaprogramming.md#named-dictionaries-and-explicit-selection), bucket laws and collision checks |
+| `python tools/run.py holdfast-parser benchmark-word-count [--replay-rocq]` | guest | Measure [bounded word updates](../docs/tooling/elaboration-prototype.md#measuring-bounded-updates), key copies, code, static frame and optional source proof costs |
+| `python3 tools/run.py test --only holdfast_encoding --require-toolchain` | guest | Check [optional lookup, conversions, byte order, text and capacity](../examples/math-packages/encoding/v1/Encoding.hf) |
+| `python3 tools/run.py test --only holdfast_bounded_collections --require-toolchain` | guest | Replay [vector, ring, map and set laws and costs](../docs/tooling/bounded-collections.md) |
+| `python3 tools/run.py test --only holdfast_offline_reference --require-toolchain` | guest | Check [export coverage, example verdicts and the lookup exercise](../docs/tooling/authoring-tools.md#offline-library-reference) |
+| `python3 tools/run.py test --only holdfast_settings_lookup --require-toolchain` | guest | Check the [settings caller](../docs/tooling/elaboration-prototype.md#settings-table), native lookup bounds and private sort change |
+| `python3 tools/run.py test --only holdfast_streaming_checksum --require-toolchain` | guest | Replay [streaming checksum laws and native controls](../docs/language/first-release.md#sequence-models-and-iteration) |
+| `python3 tools/run.py test --only holdfast_paired_sort --require-toolchain` | guest | Replay [paired sort laws and native controls](../docs/language/first-release.md#bounded-paired-sort) |
+| `python tools/run.py holdfast-parser check-find-byte` | guest | [Search read-only spans](../docs/language/systems-profile.md#aarch64-search-replay) on AArch64 Linux, compare scalar and vector routes, audit the linked leaf and check device grants |
+| `python tools/run.py holdfast-parser check-hosted-rain --node PATH [--measure FILE] [--maintenance FILE]` | guest | Check the [rain gauge](../docs/language/application-profile.md#rain-gauge-application) with pinned Linux ARM64 Node.js and its distribution headers. Measure 30 paired HTTP runs or run the [maintenance comparison](../docs/language/application-profile.md#application-maintenance-comparison). |
+
+### Borrowing and storage
+
+| Command | Lane | Purpose |
+| --- | --- | --- |
+| `python tools/run.py holdfast-borrow-compare` | host / guest | Replay pinned Rust and optional Ante decisions and execute accepted observations for the [borrowing comparison](../docs/language/loan-analysis.md#conditional-borrowing-comparison) |
+| `python tools/run.py holdfast-borrow-compare --rack-holdfast`, `--rack-rust` or `--rack-ante CHECKOUT` | guest (Rust also on host) | Replay the [sample rack](../docs/language/loan-analysis.md#held-out-sample-rack) with the checked model and emitted C11, pinned Rust modes or the pinned Ante compiler |
+| `python tools/run.py holdfast-borrow-compare --indexed-windows-holdfast`, `--indexed-windows-rust` or `--indexed-windows-ante CHECKOUT` | guest (Rust also on host) | Check [two indexed windows](../docs/language/indexed-windows.md) across locked packages, pinned Rust modes or the Ante indexed-row fragment |
+| `python tools/run.py holdfast-borrow-compare --loan-joins [CHOICES]` or `--loan-origins` | host / guest | Run the [bounded join, projection and origin comparisons](../docs/language/loan-analysis.md#borrow-research-trials) |
+| `python tools/run.py holdfast-borrow-compare --cleanup-tags FILE` or `--cleanup-batch WIDTH CHILD ...` | host / guest | Synthesize a minimum cleanup alphabet for explicit loan routes or encode an [independent batch of rings](../docs/language/loan-disclosure.md) |
+| `python tools/run.py holdfast-borrow-compare --swiftc PATH` | host / guest | Replay the [Swift 6.4.2 lending comparison](../docs/language/loan-analysis.md#borrow-research-trials) |
+| `python tools/run.py arena-lifetimes SOURCE` | guest | Export a [bounded event contract](../docs/assurance/arena-lifetimes.md) to ArenaPlan with kernel-checked lifetime coverage |
+| `python tools/run.py arena-placement INSTANCE PLACEMENT [--emit-header FILE]` | guest | Check [arena placement and consumption](../docs/assurance/arena-placement.md) |
+| `python tools/run.py holdfast-parser check-arena-trial [--ccomp FILE] [--no-rocq]` | guest | Exercise a fixed-capacity bump arena, model-check the device-grant lifecycle and replay [packet transfers](../docs/extensions/interior-mutability.md#packet-transfers-through-the-arena). [Driver and target qualification](../PLAN.md#q25bs) |
+| `python tools/run.py holdfast-parser check-opaque-loans [--no-rocq]` | guest | Compare independent and joint summaries of [paired views](../docs/language/loan-analysis.md#opaque-loan-interfaces) under two package locks and replay their cleanup schedules in C11. `--no-rocq` skips the kernel audits. |
+
+### Language experiments
+
+| Command | Lane | Purpose |
+| --- | --- | --- |
 | `python tools/run.py holdfast-parser derive-codec [SOURCE TYPE_NAME --wire-format SPEC \| --qualify [--ccomp FILE] [--no-rocq]]` | guest | Reify a union descriptor and hygienically derive and elaborate a bounded codec under the [metaprogramming contract](../docs/extensions/metaprogramming.md#typed-introspection-and-derivation) |
 | `python tools/run.py holdfast-parser check-hygiene [--no-rocq]` | guest | Qualify [Q25cy](../docs/assurance/completion-log.md#q25cy-qualify-hygienic-typed-construction-and-generated-evidence) hygienic typed construction, dependent telescopes, exit obligations, and receipt verification |
-| `python tools/run.py holdfast-parser inspect-math SOURCE [--workspace WS --lock LOCK [--module NAME]] [--output FILE] [--snapshot FILE --gallina MODULE.v --query REQ]` | guest | Export or offline-verify mathematical [compiler inspection snapshots](../docs/tooling/tooling-protocols.md#mathematical-generated-origins) and query authored locations from exact Gallina bytes |
-| `python tools/run.py holdfast-parser diagnose-clauses SOURCE [--format json\|sarif] [--max-models N] [--smt]` | guest | [Inspect failed clauses](../docs/tooling/tooling-protocols.md#standalone-clause-diagnostics) with checked counterexamples or residual goals |
-| `python tools/run.py holdfast-lsp --clause-diagnostics [--smt]` | guest | Publish [clause diagnostics](../docs/tooling/tooling-protocols.md#standalone-clause-diagnostics) for unsaved standalone source |
-| `python tools/run.py holdfast-parser diagnose-session [SOURCE \| --qualify \| --qualify-extensions] [--no-rocq]` | guest | Inspect [source diagnostics](../docs/language/core-design.md#typed-holes-and-invalidation) or replay the core or extension qualification. Use `--synchronous-controls` on source to check the first-release control restrictions. |
 | `python tools/run.py holdfast-parser check-modal` | guest | Check five-axis modal crossing and capture escape rules ([modal algebra](../docs/extensions/modal-staged-polymorphism.md#modal-and-adjoint-unification)); accepts optional `--spec FILE` |
 | `python tools/run.py holdfast-parser specialize-staged` | guest | Check and monomorphically specialize a 2LTT mode/effect-row template ([staged polymorphism](../docs/extensions/modal-staged-polymorphism.md#two-level-staged-polymorphism)); accepts optional `--spec FILE` |
 | `python tools/run.py holdfast-parser check-quotient [--source FILE] [--no-rocq]` | guest | Check PER quotient respectfulness and Trocq transfer class sufficiency, or lower a surface `.hf` quotient module ([quotients and Trocq](../docs/extensions/quotients-relational-sessions.md#surface-quotients-adaptt-and-trocq-transfer)) |
@@ -108,16 +160,35 @@ dispatches guest commands to WSL, so pass paths the guest can read.
 | `python tools/run.py holdfast-parser check-credits --infer-potential --spec FILE` | guest | Infer a natural potential coefficient and replay affine transition inequalities in Rocq |
 | `python tools/run.py holdfast-parser check-itree` | guest | Check cofixpoint-free copattern guardedness and finite-horizon ITree traces ([guarded ITrees](../docs/extensions/credits-reactive-layouts.md#guarded-interaction-trees)); accepts optional `--spec FILE` |
 | `python tools/run.py holdfast-parser check-layout` | guest | Check declarative bitfield disjointness and CHERI 128-bit granule alignment ([bit-level layouts](../docs/extensions/credits-reactive-layouts.md#declarative-bit-level-layouts)); accepts optional `--spec FILE` |
-| `python tools/run.py holdfast-parser saturate-slotted` | guest | Run binder-aware slotted e-graph alpha/beta equality saturation ([slotted e-graphs](../docs/extensions/proof-automation-kernel-diversity.md#slotted-e-graphs-for-binders)); accepts optional `--spec FILE` |
-| `python tools/run.py holdfast-parser check-minicic SOURCE [--dependency UNIT ...] [--reference\|--shadow] [--jobs N] [--dual]` | guest | Check a [minimal-CIC Gallina unit or package](../docs/extensions/proof-automation-kernel-diversity.md#local-gallina-packages). Compare [ordinary and optimized reduction](../docs/extensions/proof-automation-kernel-diversity.md#conversion-and-parallel-checking) or require exact-byte Rocq replay. |
-| `python tools/run.py holdfast-parser trace-elaboration SOURCE [--measure-terms] [--shadow]` | guest | [Trace definition unfoldings](../docs/tooling/elaboration-prototype.md#tracing-elaboration), measure term sharing or compare speculative inference and normalization with fresh replay. |
-| `python tools/run.py holdfast-parser check-core-soundness [--spec FILE \| --packet-validator]` | guest | Check synchronous core judgments, inline proof isolation, kinded authority, and all-exit loan restoration. `--packet-validator` replays the packet exit models in Rocq. [Core obligations](../docs/language/core-design.md#proof-obligations-and-proposed-work-packages) |
-| `python tools/run.py holdfast-parser run-repair-trial [--spec FILE] [--replay-rocq]` | guest | Run the `PrepareAndInspect` positive oracle, intended negative neighbors, and 3-scenario repair trial ([composed fixture](../docs/language/core-design.md#composed-qualification-fixture)) |
 | `python tools/run.py holdfast-parser check-handlers [--spec FILE \| --progress FILE \| --choice FILE \| --choice-source SOURCE]` | guest | Check [handler laws](../docs/extensions/handlers-async.md#proof-and-admission-obligations), prove [checkpoint distances](../docs/extensions/handlers-async.md#checkpoint-progress) or replay [graded snapshot choices](../docs/extensions/graded-foundation.md#snapshot-choice-replay) from a JSON tree or a closed source module |
 | `python tools/run.py holdfast-parser check-handlers --request-source tools/tests/fixtures/handler-request.hf` | guest | Check the [bounded request](../docs/extensions/handlers-async.md#bounded-request-replay), replay [paired dispatch and restart](../docs/extensions/handlers-async.md#dispatch-and-cooperative-restart) in C11 and exhaust both slots |
 | `python tools/run.py holdfast-parser check-cells [--spec FILE]` | guest | Check `LocalCell`, `BorrowCell`, `Snapshot`, `Share`, and `CountCell` interference laws ([mutation contract](../docs/extensions/interior-mutability.md#qualification-cases-and-rejection-neighbors)) |
 | `python tools/run.py holdfast-parser check-cells --source tools/tests/fixtures/borrow_cell.hf --max-readers 2` | guest | Replay [scoped byte-cell callbacks](../docs/extensions/interior-mutability.md#scoped-byte-cell-replay) and their outcomes in Rocq |
 | `python tools/run.py holdfast-parser check-pool [--spec FILE] [--replay-rocq]` | guest | Check explicit bounded-pool allocation, quiescence and checkpoint reclamation. Built-in Rocq replay includes [typed links](../docs/language/first-release.md#typed-links-in-a-bounded-pool). |
+| `python tools/run.py holdfast-parser check-extension-clients [--ccomp FILE] [--no-rocq]` | guest | Qualify [Q25bg](../PLAN.md#q25bg) handler embedding, [Q25bi](../PLAN.md#q25bi) scalar-counter `MUT-CLIENT`, and [Q25bl](../docs/assurance/completion-log.md#q25bl-check-selected-cell-protocols-and-snapshot-invalidation) cell protocols locally |
+
+### Elaboration and proofs
+
+| Command | Lane | Purpose |
+| --- | --- | --- |
+| `python tools/run.py holdfast-parser inspect-math SOURCE [--workspace WS --lock LOCK [--module NAME]] [--output FILE] [--snapshot FILE --gallina MODULE.v --query REQ]` | guest | Export or offline-verify mathematical [compiler inspection snapshots](../docs/tooling/tooling-protocols.md#mathematical-generated-origins) and query authored locations from exact Gallina bytes |
+| `python tools/run.py holdfast-parser saturate-slotted` | guest | Run binder-aware slotted e-graph alpha/beta equality saturation ([slotted e-graphs](../docs/extensions/proof-automation-kernel-diversity.md#slotted-e-graphs-for-binders)); accepts optional `--spec FILE` |
+| `python tools/run.py holdfast-parser check-minicic SOURCE [--dependency UNIT ...] [--reference\|--shadow] [--jobs N] [--dual]` | guest | Check a [minimal-CIC Gallina unit or package](../docs/extensions/proof-automation-kernel-diversity.md#local-gallina-packages). Compare [ordinary and optimized reduction](../docs/extensions/proof-automation-kernel-diversity.md#conversion-and-parallel-checking) or require exact-byte Rocq replay. |
+| `python tools/run.py holdfast-parser trace-elaboration SOURCE [--measure-terms] [--shadow]` | guest | [Trace definition unfoldings](../docs/tooling/elaboration-prototype.md#tracing-elaboration), measure term sharing or compare speculative inference and normalization with fresh replay. |
+| `python tools/run.py holdfast-parser check-core-soundness [--spec FILE \| --packet-validator]` | guest | Check synchronous core judgments, inline proof isolation, kinded authority, and all-exit loan restoration. `--packet-validator` replays the packet exit models in Rocq. [Core obligations](../docs/language/core-design.md#proof-obligations-and-proposed-work-packages) |
+| `python tools/run.py holdfast-parser run-repair-trial [--spec FILE] [--replay-rocq]` | guest | Run the `PrepareAndInspect` positive oracle, intended negative neighbors, and 3-scenario repair trial ([composed fixture](../docs/language/core-design.md#composed-qualification-fixture)) |
+| `python tools/run.py holdfast-parser check-arithmetic SOURCE [--portable]` | guest | Replay partial word-operation equations and audit their kernel assumptions, optionally [at both word widths](../docs/tooling/elaboration-prototype.md#checking-arithmetic-at-two-word-widths) |
+| `python tools/run.py holdfast-parser proof-harness [--qualify \| --serve-mcp] [--no-rocq]` | guest | Qualify the [proof harness](../docs/tooling/agent-proof-playbook.md) or start its MCP server to search premises, try proof steps and check candidates |
+| `python tools/run.py holdfast-parser smt-trial [--qualify \| --verify-bundle FILE] [--smt-bin-dir DIR] [--no-rocq]` | guest | Run the [Q25fe](../docs/assurance/completion-log.md#q25fe-trial-certificate-producing-smt-on-release-obligations) Apache-2.0 reflective SMT certificate checker trial (`SmtReflect`) plus WSL `cvc5`/`Carcara`/`Ethos`/`Z3` qualification, or replay a retained bundle |
+| `python tools/run.py holdfast-parser check-map-replay [--measure] [--output DIR]` | guest | Replay the [locked map and retained roster](../docs/tooling/map-replay.md) in both kernels and test [export mutations](../docs/tooling/map-replay.md#export-mutations). Use `--measure` to [check work limits and cache pressure](../docs/tooling/map-replay.md#measuring-checker-work) on accepted and rejected inputs. |
+| `python tools/run.py holdfast-parser check-rocq4all --runtime DIR [--output DIR]` | guest | Compare the map proofs and rejection controls with the [offline Rocq4All worker](../docs/extensions/proof-automation-kernel-diversity.md#rocq4all-trial). Requires the [two external assets](../THIRD-PARTY.md#rocq4all). |
+
+### Lowering and native code
+
+| Command | Lane | Purpose |
+| --- | --- | --- |
+| `python tools/run.py holdfast-copy-trial` | Linux / WSL | Replay the [frozen Q25bb public observations](#copy-service-trial-replay) with a native C compiler |
+| `python tools/run.py holdfast-parser inspect-verification examples/copy_service.hf [--no-rocq]` | guest | Inspect the [SlotIndex mask proof and emitted guard](../docs/tooling/tooling-protocols.md#verification-at-a-source-site) |
 | `python tools/run.py holdfast-parser check-primitives [--no-rocq] [--output FILE]` | guest | Qualify represented scalars, [ordered UTF-8 validation](../docs/language/first-release.md#ordered-utf-8-validation), `TextBuilder<cap>`, `IFormat<T>` and `WordCount` laws ([primitive semantics](../docs/language/first-release.md#primitive-semantics)) |
 | `python tools/run.py holdfast-parser check-ownership [--no-rocq] [--output FILE]` | guest | Qualify represented sequence, `Slots<T, capacity>`, bounded iteration, capacity-invariance, and relocation laws ([ownership libraries](../docs/language/first-release.md#ownership-libraries)) |
 | `python tools/run.py holdfast-parser check-ownership-loops [SOURCE]` | guest | Replay the [worker and publication loops](../docs/tooling/ownership-loops.md) against the Rocq model and C11 baseline |
@@ -125,19 +196,28 @@ dispatches guest commands to WSL, so pass paths the guest can read.
 | `python tools/run.py holdfast-parser qualify-copy-service [--ccomp FILE] [--no-rocq]` | guest | Qualify the [Q25bb](../PLAN.md#q25bb) copy-service source, ring laws, live request-ID lookup, C11/CompCert ABI replay, fault controls, and locked package evolution |
 | `python tools/run.py holdfast-parser check-two-phase-lowering [--ccomp FILE] [--no-rocq]` | guest | Replay [receiver borrowing](../docs/language/loan-analysis.md#two-phase-receiver-trial) through reservation, argument effects, activation, cancellation and reuse in Rocq, C11 and CompCert emission |
 | `python tools/run.py holdfast-parser check-release-effects [WORKSPACE LOCK [--receipt FILE] [--bundle FILE]] [--no-rocq]` | guest | Run the built-in release effect trial, recheck correspondence for a [locked package](../docs/language/first-release.md#package-effect-contracts), or publish the replayed Gallina and receipt together |
-| `python tools/run.py holdfast-parser emit-sync-dwarf SOURCE --output DIR [--ccomp FILE]` | guest | Emit and verify an ELF64 RISC-V DWARF v4 sidecar and manifest for general synchronous lowering ([Q25cq](../PLAN.md#q25cq)) |
-| `python tools/run.py holdfast-parser verify-sync-dwarf SOURCE DIR` | guest | Recheck the [synchronous debug bundle](../docs/tooling/tooling-protocols.md#synchronous-mapping-control) against fresh lowering and the control executable |
 | `python tools/run.py holdfast-parser inspect-lowering SOURCE [--output FILE \| --snapshot FILE --c-source FILE] [--query-json JSON]` | guest | Export or offline-query a [bounded C11/Clight lowering snapshot](../docs/tooling/tooling-protocols.md#retained-lowering-snapshots) |
 | `python tools/run.py holdfast-parser diff-lowering --base OLD.hf OLD.json OLD.c --head NEW.hf NEW.json NEW.c` | guest | [Compare verified snapshots](../docs/tooling/semantic-inspection.md#compare-retained-lowerings) and locate the first difference in each view. |
 | `python tools/run.py holdfast-parser check-frontend-correspondence [--ccomp FILE] [--no-rocq]` | guest | Compare inferred and explicit widths in the packet and numeric boundary fixtures. Report Rocq replay, C11 observations, CompCert checks and [outstanding frontend evidence](../PLAN.md#q25at). |
 | `python tools/run.py holdfast-parser check-lending-loops [--ccomp FILE] [--no-rocq]` | guest | Qualify [Q25fa](../docs/assurance/completion-log.md#q25fa-qualify-carried-loans-and-represented-lending-exits) carried-loan and lending-loop lowering with Rocq (`LendingLoopLowering`) and C11/CompCert exit controls |
 | `python tools/run.py holdfast-parser check-graded-erasure [--ccomp FILE] [--no-rocq]` | guest | Check [graded lowering and erasure](../PLAN.md#q25be), including strict-fold demand, ordered byte exchanges through cancellation, zero-use C non-interference and C11/CompCert replay |
 | `python tools/run.py holdfast-parser check-graded-core [--no-rocq] [--full-tree]` | guest | Qualify [Q25fd](../docs/assurance/completion-log.md#q25fd-close-the-mechanized-graded-core-review-limits) mechanized graded core closure (`GradedCoreClosure`), clean-tree Rocq audit, carrier binding, and prior-work comparison |
-| `python tools/run.py holdfast-parser check-extension-clients [--ccomp FILE] [--no-rocq]` | guest | Qualify [Q25bg](../PLAN.md#q25bg) handler embedding, [Q25bi](../PLAN.md#q25bi) scalar-counter `MUT-CLIENT`, and [Q25bl](../docs/assurance/completion-log.md#q25bl-check-selected-cell-protocols-and-snapshot-invalidation) cell protocols locally |
-| `python tools/run.py holdfast-parser qualify-release-closure [--output DIR \| --verify DIR] [--no-rocq]` | guest | Qualify the [offline release closure](#offline-release-closure) or verify a retained bundle and cold-replay its locked package claims |
-| `python tools/run.py holdfast-parser rehearse-maintenance [--no-rocq]` | guest | Rehearse [Q25bd](../PLAN.md#q25bd) supported-release upgrade, semantic cache invalidation, Rocq advisory triage, package diff, and rollback |
-| `python tools/run.py holdfast-parser prepare-freehold --output DIR --ccomp FILE [--base COMMIT [--with-replays]]` | guest | Replay the [FreeHold pilot](#freehold-packet-pilot-replay), verify the portable handoff and optionally include the Clight instance and protected histories for pin review |
-| `python tools/run.py holdfast-parser freehold-handoff [--output FILE] [--verify FILE] [--packet-receipt FILE] [--protected-entry-report FILE] [--ccomp FILE] [--simulator FILE] [--profile FILE] [--live] [--no-rocq]` | guest | Build or verify a [FreeHold readiness handoff](#freehold-packet-pilot-replay) with the tracked source closure, local producer statuses, external blockers and optional packet evidence |
+| `python tools/run.py holdfast-parser check-secret-tag [--ccomp FILE] [--no-rocq]` | guest | Check tag equality, modeled execution traces, zeroization and disclosure policy. [Target timing and leakage requirements](../PLAN.md#q25ek) |
+| `python tools/run.py holdfast-parser check-native-ir [--no-rocq]` | guest | Lower the validator and copy service to stage-0 capability IR. Check coverage of nine rule families and report proof erasure and Rocq replay. [Native backend acceptance](../PLAN.md#q25dd) |
+| `python tools/run.py holdfast-parser check-native-ir --slots` | guest | Run the [schema 2 slot replay](../docs/extensions/unified-source-contract.md#stage-0-copy-service-slots) in Rocq and audit its assumptions. |
+| `python tools/run.py holdfast-parser check-native-ir --packet [--frames-output FILE]` | guest | Replay the [Stage 0 packet validator](#stage-0-client-exports) and optionally save the exact Rocq frame proof input. Use `--service` in place of `--packet` for the copy service. |
+| `python tools/run.py holdfast-parser emit-native-ir SOURCE` | guest | Export [Stage 0 schema 2](#stage-0-client-exports) with constants and executable match arms for consumer review |
+| `python tools/run.py holdfast-parser optimize-native-ir SOURCE` | guest | Apply verified `NativeStage0Opt` passes to a Stage-0 schema 2 IR export |
+| `python tools/run.py holdfast-parser check-native-opt [--no-rocq]` | guest | Check [Stage 0 translations](../docs/extensions/unified-source-contract.md#stage-0-optimizer-replay) on generated pairs and both clients, including the packet and slot proofs |
+| `python tools/run.py holdfast-parser emit-web SOURCE FUNCTION --output MODULE.mjs [--node PATH]` | guest | Export one [Boolean function](../docs/tooling/pure-prototype.md#boolean-web-output) after exhaustive Node execution and kernel replay |
+| `python tools/run.py holdfast-parser qualify-web [--node PATH]` | guest | Check four independent Boolean web-client tables and two corrupted output modules |
+
+### Build and debug protocols
+
+| Command | Lane | Purpose |
+| --- | --- | --- |
+| `python tools/run.py holdfast-parser emit-sync-dwarf SOURCE --output DIR [--ccomp FILE]` | guest | Emit and verify an ELF64 RISC-V DWARF v4 sidecar and manifest for general synchronous lowering ([Q25cq](../PLAN.md#q25cq)) |
+| `python tools/run.py holdfast-parser verify-sync-dwarf SOURCE DIR` | guest | Recheck the [synchronous debug bundle](../docs/tooling/tooling-protocols.md#synchronous-mapping-control) against fresh lowering and the control executable |
 | `python tools/run.py holdfast-parser emit-dwarf --control CONTROL --output DIR` | guest | Emit and verify an exact-image DWARF v4 debug sidecar and bound manifest for a packet control ([DWARF contract](../docs/tooling/tooling-protocols.md#dwarf-native-debug-information)) |
 | `python tools/run.py holdfast-parser verify-dwarf SIDECAR MANIFEST EXECUTABLE` | guest | Verify an exact-image DWARF v4 sidecar, build-id, `SHF_ALLOC == 0`, and optional `readelf` output against an ELF |
 | `python tools/run.py holdfast-parser dap` | guest | Serve read-only Debug Adapter Protocol over `simulator_debug` and exact-image DWARF sidecars ([DAP contract](../docs/tooling/tooling-protocols.md#debug-adapter-protocol)) |
@@ -149,10 +229,16 @@ dispatches guest commands to WSL, so pass paths the guest can read.
 | `python tools/run.py holdfast-parser bsp WORKSPACE LOCK [LOCK ...]` | guest | Serve the [locked package graph](../docs/tooling/tooling-protocols.md#locked-mathematical-package-builds) over BSP 2.1.1 stdio |
 | `python tools/run.py holdfast-parser qualify-bsp-client` | guest | Run the pinned Neovim build client against successful, failed, cancelled and stale builds |
 | `python tools/run.py holdfast-parser debug-simulator --qualify` | guest | Check the [packet assembly simulator](../docs/tooling/tooling-protocols.md#packet-assembly-simulator) against expected stops, registers, capability observations and fault paths |
-| `python tools/run.py holdfast-parser check-arithmetic SOURCE [--portable]` | guest | Replay partial word-operation equations and audit their kernel assumptions, optionally [at both word widths](../docs/tooling/elaboration-prototype.md#checking-arithmetic-at-two-word-widths) |
-| `python tools/run.py holdfast-parser proof-harness [--qualify \| --serve-mcp] [--no-rocq]` | guest | Run the [Q25fp](../docs/assurance/completion-log.md#q25fp-stand-up-agentic-rocq-proof-engineering-harness) Rocq proof harness, `pyrocq`/`rocq-mcp` interactive stepping, premise search, proof golfing and the stdio MCP server with read-only `probe_proof` |
-| `python tools/run.py holdfast-parser smt-trial [--qualify \| --verify-bundle FILE] [--smt-bin-dir DIR] [--no-rocq]` | guest | Run the [Q25fe](../docs/assurance/completion-log.md#q25fe-trial-certificate-producing-smt-on-release-obligations) Apache-2.0 reflective SMT certificate checker trial (`SmtReflect`) plus WSL `cvc5`/`Carcara`/`Ethos`/`Z3` qualification, or replay a retained bundle |
-| `python tools/run.py holdfast-parser measure-lookup-feedback [--smoke]` | guest | Compare selected and clean runs of the [three locked edits](../docs/assurance/workflow-contract.md#locked-lookup-feedback-rehearsal). Smoke runs one pair per edit without a timing verdict. |
+| `python tools/run.py holdfast-parser source-map SOURCE --output NEW_DIRECTORY` | guest | Export mathematical Gallina and its [generated-source map](../docs/tooling/tooling-protocols.md#generated-source-maps) for source and proof lookup |
+
+### FreeHold and packet checks
+
+| Command | Lane | Purpose |
+| --- | --- | --- |
+| `python tools/run.py holdfast-parser prepare-freehold --output DIR --ccomp FILE [--base COMMIT [--with-replays]]` | guest | Replay the [FreeHold pilot](#freehold-packet-pilot-replay), verify the portable handoff and optionally include the Clight instance and protected histories for pin review |
+| `python tools/run.py holdfast-parser freehold-handoff [--output FILE] [--verify FILE] [--packet-receipt FILE] [--protected-entry-report FILE] [--ccomp FILE] [--simulator FILE] [--profile FILE] [--live] [--no-rocq]` | guest | Build or verify a [FreeHold readiness handoff](#freehold-packet-pilot-replay) with the tracked source closure, local producer statuses, external blockers and optional packet evidence |
+| `python tools/run.py holdfast-parser packet-example HEX [--source FILE]` | guest | Run the [packet walkthrough](../docs/tooling/packet-walkthrough.md) on up to eight input bytes using a local C11 compiler |
+| `python tools/run.py holdfast-parser first-slice [--ccomp FILE]` | guest | [Replay the packet pilot](#individual-packet-checks) and optionally retain compiler evidence |
 | `python tools/run.py holdfast-parser packet-costs [--source FILE] [--path PATH] [--operation NAME]` | guest | Compare [source operations](../docs/tooling/tooling-protocols.md#runtime-costs-at-a-source-site) with four instrumented C walkthrough runs |
 | `python tools/run.py holdfast-parser check-packet-rust [--receipt FILE]` | Ubuntu ARM64 / WSL | Run the [Rust caller trial](../docs/language/systems-profile.md#rust-caller-trial) with a compiler-backed first-slice receipt. Omitting it gives an unbound development run. |
 | `python tools/run.py holdfast-parser check-packet-source-core [--no-rocq]` | guest | Check the [packet validator and helper bodies](#freehold-packet-pilot-replay) against their projected operations and report the Rocq replay status. |
@@ -164,43 +250,41 @@ dispatches guest commands to WSL, so pass paths the guest can read.
 | `python tools/run.py holdfast-parser check-packet-decision RECEIPT --ccomp FILE` | guest | Check the [validator's checksum decision](#packet-clight-decision) against its source exit |
 | `python tools/run.py holdfast-parser check-packet-header RECEIPT --ccomp FILE` | guest | Replay the [validator](#packet-clight-header) from its internal call through all five returns under explicit operation laws |
 | `python tools/run.py holdfast-parser check-packet-instance RECEIPT --ccomp FILE` | guest | Check all five returns with the typed dispatcher in a [private Q39 instance](#packet-compiler-instance) |
-| `python tools/run.py holdfast-parser check-hosted-rain --node PATH [--measure FILE] [--maintenance FILE]` | guest | Check the [rain gauge](../docs/language/application-profile.md#rain-gauge-application) with pinned Linux ARM64 Node.js and its distribution headers. Measure 30 paired HTTP runs or run the [maintenance comparison](../docs/language/application-profile.md#application-maintenance-comparison). |
-| `python tools/run.py holdfast-parser check-map-replay [--measure] [--output DIR]` | guest | Replay the [locked map and retained roster](../docs/tooling/map-replay.md) in both kernels and test [export mutations](../docs/tooling/map-replay.md#export-mutations). Use `--measure` to [check work limits and cache pressure](../docs/tooling/map-replay.md#measuring-checker-work) on accepted and rejected inputs. |
-| `python tools/run.py holdfast-parser check-rocq4all --runtime DIR [--output DIR]` | guest | Compare the map proofs and rejection controls with the [offline Rocq4All worker](../docs/extensions/proof-automation-kernel-diversity.md#rocq4all-trial). Requires the [two external assets](../THIRD-PARTY.md#rocq4all). |
 | `python tools/run.py holdfast-parser audit-packet-entry [--ccomp FILE] [--simulator FILE] [--profile FILE] [--no-rocq]` | guest | Run the [Q25ap](../PLAN.md#q25ap)/[Q25aq](../PLAN.md#q25aq) protected-entry exclusion audit across Rocq (`PacketEntryExclusion`), ELF `.symtab`, scalar profile, and Sail |
-| `python tools/run.py holdfast-parser check-secret-tag [--ccomp FILE] [--no-rocq]` | guest | Check tag equality, modeled execution traces, zeroization and disclosure policy. [Target timing and leakage requirements](../PLAN.md#q25ek) |
-| `python tools/run.py holdfast-parser check-arena-trial [--ccomp FILE] [--no-rocq]` | guest | Exercise a fixed-capacity bump arena, model-check the device-grant lifecycle and replay [packet transfers](../docs/extensions/interior-mutability.md#packet-transfers-through-the-arena). [Driver and target qualification](../PLAN.md#q25bs) |
-| `python tools/run.py holdfast-parser check-opaque-loans [--no-rocq]` | guest | Compare independent and joint summaries of [paired views](../docs/language/loan-analysis.md#opaque-loan-interfaces) under two package locks and replay their cleanup schedules in C11. `--no-rocq` skips the kernel audits. |
-| `python tools/run.py holdfast-parser check-native-ir [--no-rocq]` | guest | Lower the validator and copy service to stage-0 capability IR. Check coverage of nine rule families and report proof erasure and Rocq replay. [Native backend acceptance](../PLAN.md#q25dd) |
-| `python tools/run.py holdfast-parser check-native-ir --slots` | guest | Run the [schema 2 slot replay](../docs/extensions/unified-source-contract.md#stage-0-copy-service-slots) in Rocq and audit its assumptions. |
-| `python tools/run.py holdfast-parser check-native-ir --packet [--frames-output FILE]` | guest | Replay the [Stage 0 packet validator](#stage-0-client-exports) and optionally save the exact Rocq frame proof input. Use `--service` in place of `--packet` for the copy service. |
-| `python tools/run.py holdfast-parser emit-native-ir SOURCE` | guest | Export [Stage 0 schema 2](#stage-0-client-exports) with constants and executable match arms for consumer review |
-| `python tools/run.py holdfast-parser check-grades SOURCE DEFINITION [--domain DOMAIN] [--infer-grades]` | guest | Report [graded computation and type demand](../docs/tooling/elaboration-prototype.md#pure-graded-source-replay). The default domain is `NatExact`. |
-| `python tools/run.py holdfast-parser emit-web SOURCE FUNCTION --output MODULE.mjs [--node PATH]` | guest | Export one [Boolean function](../docs/tooling/pure-prototype.md#boolean-web-output) after exhaustive Node execution and kernel replay |
-| `python tools/run.py holdfast-parser qualify-web [--node PATH]` | guest | Check four independent Boolean web-client tables and two corrupted output modules |
-| `python tools/run.py holdfast-parser source-map SOURCE --output NEW_DIRECTORY` | guest | Export mathematical Gallina and its [generated-source map](../docs/tooling/tooling-protocols.md#generated-source-maps) for source and proof lookup |
 | `python tools/run.py holdfast-parser packet-protected-entry --ccomp FILE [--all-exits \| --verify-histories FILE]` | guest | Retain the three [handoff cases](#freehold-packet-pilot-replay) or produce and recheck [protected packet histories](#protected-packet-histories) for every validator outcome |
-| `python tools/run.py holdfast-parser packet-example HEX` | guest | Execute the [packet walkthrough](../docs/tooling/packet-walkthrough.md) on up to eight input bytes using the lowered C and a local C11 compiler |
+
+### Release and assurance checks
+
+| Command | Lane | Purpose |
+| --- | --- | --- |
+| `python tools/run.py holdfast-parser qualify-release-closure [--output DIR \| --verify DIR] [--no-rocq]` | guest | Qualify the [offline release closure](#offline-release-closure) or verify a retained bundle and cold-replay its locked package claims |
+| `python tools/run.py holdfast-parser rehearse-maintenance [--no-rocq]` | guest | Rehearse [Q25bd](../PLAN.md#q25bd) supported-release upgrade, semantic cache invalidation, Rocq advisory triage, package diff, and rollback |
 | `python tools/run.py holdfast-parser spec-closure SOURCE [--format json\|text] [--write GOLDEN \| --check GOLDEN]` | guest | Extract, write, or drift-check a [canonical golden specification closure](../docs/assurance/workflow-contract.md#two-phase-soundness-bug-containment) |
 | `python tools/run.py holdfast-parser obligations --scope NAME [--source FILE ...] [--receipt FILE ...] [--audit-assumptions] [--format json\|text] [--ratchet BASELINE]` | guest | Build a per-declaration [evidence ledger and monotonic CI ratchet](../docs/assurance/workflow-contract.md#two-phase-soundness-bug-containment) |
-| `python tools/run.py holdfast-parser check-guard-mutation [--suite all\|python\|rocq] [--catalog FILE]` | guest | Mutate cataloged soundness and policy guards and verify a 100% kill rate |
+| `python tools/run.py holdfast-parser check-guard-mutation [--suite all\|python\|rocq] [--catalog FILE]` | guest | Change each listed soundness or policy guard and verify the tests detect every change |
 | `python tools/run.py holdfast-parser check-package-mutation [--replay-equivalence FILE]` | guest | Replay [typed dispatch edits](../docs/tooling/tooling-protocols.md#replaying-the-dispatch-trial) against the locked client and optionally recheck an earlier equivalence report |
 | `python tools/run.py holdfast-parser check-tripwires [--mode tree\|phase1-cleanup] [--resolved-bug ID] [--test-ref FILE]` | guest | Enforce [two-phase soundness bug containment](../docs/assurance/workflow-contract.md#two-phase-soundness-bug-containment) |
 | `python tools/run.py holdfast-parser redteam [--list-scenarios \| --self-test \| --scenario NAME --submission-dir DIR] [--sandbox auto\|require\|off]` | guest | Run [adversarial red-teaming scenarios](../docs/assurance/workflow-contract.md#two-phase-soundness-bug-containment) against pinned broken targets |
 | `python tools/run.py holdfast-parser statement (--receipt FILE [--spec-closure FILE] [--obligations FILE] [--dual-kernel FILE] [--unbound-notes FILE] [--passive] \| --diff --base FILE --head FILE [--no-regressions]) [--format json\|markdown]` | guest | Render or diff [provenance-tagged verification statements](../docs/assurance/workflow-contract.md#two-phase-soundness-bug-containment) |
 
+### Running focused checks
+
 Pass `--path` once per file to `prepare python` or `prepare markdown`.
 Add `--check` to report differences without rewriting the files.
 
-Tests report runs and skips separately. They skip other lanes and missing
-toolchains, and include slow cases with `test --slow`. The default worker count
-uses the CPUs available to the process, up to eight on Windows and twelve on
-Linux (one worker if the CPU count is unknown). On Windows, when the existing
-Git worktree listing takes at least 100 ms, unfiltered runs cap automatic
-concurrency at two workers to reduce contention for editor deadlines. Set
-`--jobs N` to override the limit. Unfiltered runs report the module, worker
-and cache counts before launching workers. Run `python3 tools/run.py test`
-inside WSL for guest and kernel cases.
+Use `test --only SUBSTRING` to run matching test modules without reusing
+cached verdicts. Include slow cases with `--slow`. The runner reports
+skipped cases separately, including other platforms and missing toolchains.
+Run `python3 tools/run.py test --require-toolchain` inside WSL for guest and
+kernel cases. The flag makes a missing native toolchain an error.
+
+By default, the [test runner](toolchain/cli/test.py#_worker_budget) uses the
+available CPUs, up to eight workers on Windows or twelve on Linux. If it
+cannot determine the count, it uses one worker. On Windows, unfiltered
+runs cap concurrency at two workers when listing Git worktrees takes at
+least 100 ms. This leaves more time for editor requests. Use `--jobs N`
+to override the limit. Unfiltered runs report module, worker and cache
+counts before launching workers.
 
 For repeated checkout and fixture operations, Windows test workers use the
 native Git executable when the [launcher probe](toolchain/proofenv.py) finds
@@ -239,21 +323,21 @@ The third command [checks progress](../docs/tooling/model-checking.md#checking-p
 under a scheduler assumption. Omit `--weak-fair Deliver` to see a replayed
 cycle that can postpone the first outcome indefinitely.
 
-The command reads a named `machine` declaration through the surface parser and
-explores it on the CPU. It returns a JSON verdict of `safe` (exit 0) once
-every reachable state satisfies the invariants and each transition has been
-enabled in at least one state. A `counterexample` (exit 1) names the invariant
-and gives a shortest trace from the initial state. A complete search with no
-invariant failure reports `unreachable-transitions` (exit 1) if any declared
-transition was never enabled. The `unreachable_transitions` list gives each
-transition's name and one-based line and column in declaration order. The report
-binds the source digest and counts distinct states discovered and enabled
-transitions evaluated, including transitions to states already seen. Use
-`--max-states N` to limit the number of distinct states (default 100,000,
-maximum 1,000,000). Exhausting the state, evaluation work, or trace size
-budget reports `incomplete` (exit 2) with its reason. The checker accepts up
-to 256 packed state bits. Source and evaluation errors exit 1 with located
-diagnostics.
+The default search explores a named [`machine`](../docs/language/reference.md#finite-state-model-checking).
+The JSON report includes the source digest and counts distinct states
+discovered and enabled transitions evaluated, including transitions to
+states already seen.
+
+| Verdict | Exit | Meaning |
+| --- | ---: | --- |
+| `safe` | 0 | All reachable states satisfy the invariants and every transition was enabled at least once. |
+| `counterexample` | 1 | The report names the failed invariant and gives a shortest trace from the initial state. |
+| `unreachable-transitions` | 1 | Search finished without an invariant failure. `unreachable_transitions` lists never-enabled transitions in declaration order with names and one-based lines and columns. |
+| `incomplete` | 2 | The report identifies the exhausted budget for states, evaluation work or trace size. |
+
+The checker accepts up to 256 packed state bits. Set `--max-states N` to
+limit distinct states (default 100,000, maximum 1,000,000). Source and
+evaluation errors exit 1 with a diagnostic at the failure site.
 
 Use `--reach FIELD=VALUE` to find a shortest path to a state and
 `--deadlock-free FIELD=VALUE` to require a way forward in selected states.
@@ -274,16 +358,14 @@ Use `--observer EXE` with a trusted executable to [check every reachable edge](.
 Each run starts from reset and follows a shortest prefix to one edge.
 The observer reads action names and prints one JSON snapshot per line,
 including the reset state. A mismatch identifies the first divergent step.
-The [copy observer test](tests/test_holdfast_model_check_copy.py) builds
-the C11 observer at two optimization levels and replays recorded failures.
+See the [copy example](../docs/tooling/model-checking.md#checking-every-event)
+for the C11 observer and the recording format.
 
-The arena example starts with a live device grant and explores cancellation,
-completion, release, reissue and a late completion. It models the safety of
-those protocol steps within two generations. The actual device binding, arena
-alignment, and resource accounting belong to the asynchronous systems-resource
-trial. [Model semantics](../docs/language/reference.md#finite-state-model-checking) ·
-[Arena trial](../docs/language/systems-profile.md#fixed-capacity-arena-trial) ·
-[Model-checking extension contract](../docs/tooling/model-checking.md#extension-contract)
+The arena example models two generations of device grants. The
+[arena trial](../docs/language/systems-profile.md#fixed-capacity-arena-trial)
+covers device binding, alignment and resource accounting.
+See the [extension contract](../docs/tooling/model-checking.md#extension-contract)
+for requirements on future model checks.
 
 ### Regression canaries
 
@@ -1388,12 +1470,12 @@ Each theorem uses five external assumptions. They cover the compiler's
 pointer-width parameter, classical logic, functional extensionality and
 two real-number library decision principles. The recursive kernel check
 allows exactly fifteen named assumptions across the imported context.
-The source-only audit remains separate. The proof relies on the compiler's
-declaration order and the agreement of unprinted type annotations and the
-span structure tag with the reconstructed nodes. The caller must establish
-the byte projection. Further proofs must show that the builtins deliver
-the represented operands and that the branches and calls execute as
-specified. The instruction comparison leaves machine effects open.
+The source-only audit remains separate. These expression proofs assume
+the compiler's declaration order, matching type annotations and span tag,
+and the caller's byte projection. The [representation check](#packet-clight-representation)
+inspects the unprinted types and tag. The [header replay](#packet-clight-header)
+covers calls and branches under explicit operation laws. Instruction
+comparison alone leaves machine effects open.
 [Proof boundary](../docs/language/first-release.md#qualification-and-receipt-binding) ·
 [External compiler terms](../THIRD-PARTY.md#freehold-clight-proof-replay)
 
@@ -1435,8 +1517,8 @@ Agreement still depends on the observer and the fidelity of the rebuild.
 The replay repeats the five expression proofs and checks the
 [memory unit](toolchain/PacketClightMemory.v) in the same CompCert context.
 The `memory` record gives each theorem's statement digest and assumptions.
-The three theorems use the same five assumptions and the recursive check
-allows the same fifteen as the expression replay.
+The [expression replay's assumption limits](#packet-clight-additions)
+apply to all three theorems and the recursive check.
 
 | Theorem | What Rocq checks |
 | --- | --- |
@@ -1528,8 +1610,8 @@ The proof checks function entry separately. At the payload test it assumes
 the original pointers, a counter below four and the correct comparison
 operands. It also requires successful framing and length checks, initialized
 spans, complete packet bytes and successful descriptor stores. It stops
-before the XOR. The [deployed claims](../docs/assurance/compiler-route-contract.md#evidence-for-each-deployed-claim)
-require evidence about the actual caller, machine and installed executable.
+before the XOR. For the accumulator update and return, use the
+[loop replay](#packet-clight-loop).
 
 ### Packet Clight loop
 
@@ -1754,8 +1836,10 @@ one-byte scrub with a word store or taking a field address with a
 pointer move must break the generated equality even when the scalar
 kinds agree.
 
-All 314 rows still have `law_status` set to `assumed` and a null
-`implementation_theorem`. Thirty-one tokens must implement silent stores.
+In `operation_coverage`, all 314 rows have `law_status` set to `assumed`
+and a null `implementation_theorem`. The [operation model](#packet-external-operations)
+and [private compiler instance](#packet-compiler-instance) supply separate
+evidence for these laws. Thirty-one tokens must implement silent stores.
 One byte-store token serves all four header writes. The other 283 tokens
 must preserve memory and emit no events. The coverage audit
 records its own theorem assumptions and binding digest. Match the producer
@@ -1989,20 +2073,16 @@ The site builder combines [common CSS](../docs/common.css) with the
 page requests one stylesheet. The homepage loads the verified Monaco module
 and its stylesheet [when the visitor uses the Playground](../docs/tooling/playground.md#browser-behavior).
 
-The homepage and articles identify themselves with canonical URLs and
-Schema.org metadata. Use a `description` comment before the first heading
-when a document needs a more specific search summary than its opening
-paragraph. [Pages source and discovery](../docs/tooling/playground.md#language-guides-and-discovery)
+See the [Pages guide](../docs/tooling/playground.md#language-guides-and-discovery)
+for article metadata, build commands and browser checks.
 
 ## Validation profiles
 
-`validate` runs `gate` and `test` sequentially to avoid competition for editor
-worker deadlines. The gate shares one document index across repository and
-Markdown checks. Windows validation uses the [test runner](toolchain/cli/test.py)
-limit of eight workers, reduced to two on a slow Git checkout probe. Linux
-uses up to twelve workers. If the CPU count is unknown, Windows host tests use
-one worker and Linux validation requests eight. Set a positive `--jobs N` to
-override the worker count.
+`validate` runs `gate` before `test` to reduce contention during timed editor
+checks. The gate shares a document index across repository and Markdown
+checks. Validation uses the [test worker limits](#running-focused-checks)
+with one exception. If the CPU count is unknown, Linux validation requests
+eight workers. Set a positive `--jobs N` to override the count.
 Logs go under `out/validation/`. A failure or timeout stops the profile and
 prints the log path and the end of the log.
 
@@ -2020,13 +2100,9 @@ Each additional command uses the runner's normal platform dispatch. Put paths
 containing spaces in double quotes inside the command and use forward slashes.
 The primary checkout retains the logs and a passing `candidate.json` naming
 the commit, profile, platform, commands and elapsed times under
-`out/validation/`. In the [fan-out workflow](fanout.md), `fanout complete` and
-`fanout finish` merge worker lanes directly into local `main`, run `check --fix`
-and validate the settled commit before retiring batch-owned worktrees and
-branches. If you validate manually in a separate integration worktree,
-fast-forward local `main` to that commit once every required environment passes.
-A new integration commit needs its own validation.
-[Worktree and promotion rules](../AGENTS.md#git-workflow-and-worktrees)
+`out/validation/`. [GitFanout](fanout.md#fan-out-usage) runs this check on
+the merged commit. A new integration commit needs its own validation.
+For manual promotion, follow the [worktree rules](../AGENTS.md#tool-execution-and-validation).
 
 `validate --full` checks the [native prerequisites](#native-tooling) first. It adds slow tests,
 live editor interoperability, isolated generated tests, fresh checked-parser
@@ -2223,4 +2299,15 @@ findings, and the validation performed with the release evidence.
 
 ## Checked references in source comments
 
-Inline Markdown links in source comments and Python docstrings (`[label](target)` and `[label](target#fragment)`) are checked by `python tools/run.py check` across tracked `.py`, `.hf`, `.ml`, `.mli`, `.mll`, `.mly`, `.v`, `.c`, `.scm`, `.mjs`, `.mts`, `.js`, `.css`, `.yml`, and `.yaml` files. Relative paths resolve from the containing source file's directory against the Git index, and `#fragment` anchors resolve against the target Markdown document's headings and `<a id="...">` bookmarks.
+Write `[label](target)` or `[label](target#fragment)` on one line. Resolve
+the path from the directory containing the comment. For example, a comment
+in `tools/toolchain/checks.py` can link here with
+`[comment links](../README.md#checked-references-in-source-comments)`.
+
+`python tools/run.py check` verifies the path against the Git index. For
+Markdown targets it also checks the fragment against headings and explicit
+`<a id="...">` bookmarks. For source targets, verify the declaration name
+yourself. The [source link checker](toolchain/checks.py#source_ref_findings)
+lists the file types it scans, including C headers. It reads Python comments
+and docstrings, YAML comment lines and lines containing `//`, `/*` or `(*`
+in other supported files. Keep the comment marker on the line with the link.
