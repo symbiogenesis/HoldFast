@@ -20,7 +20,8 @@ SOURCE = "examples/streaming_checksum.hf"
 _SUBJECT = "f633a208566cc1cd93bf63fcfc9daf7a03e68d8886976fab73a4debaaa7c1483"
 _FLAGS = ("-std=c11", "-pthread", "-Wall", "-Wextra", "-Werror")
 _PEER_FLAGS = ("-std=c++17", "-Wall", "-Wextra", "-Werror")
-_ROUTES = {1: "forced scalar", 2: "automatic threaded", 3: "C++ striped"}
+_ROUTES = {1: "forced scalar", 2: "automatic threaded", 3: "C++ striped",
+           4: "packed scalar", 5: "packed threaded"}
 type Ranges = tuple[tuple[int, int], ...]
 
 
@@ -52,6 +53,7 @@ def corpus(measure: bool) -> list[Schedule]:
         ((), 2), ((0, 0, 0), 4), ((1,), 1), ((0, 1, 0), 2),
         ((64, 64, 64, 64, 19), 2), ((0, 31, 32, 33, 0, 65, 0), 3),
         ((1, 0, 63, 0, 2, 5, 0, 31, 0, 1, 7), 8),
+        (tuple(range(16, 32)), 2),
     )]
 
 
@@ -85,7 +87,7 @@ def _witness(plans: list[Schedule]) -> bytes:
 
 def proof(root: Path, plans: list[Schedule], gallina: str) -> dict[str, object]:
     units = [(name, (root / "tools" / "rocq" / name).read_bytes())
-             for name in ("streaming_checksum.v", "streaming_schedule.v")]
+             for name in ("streaming_checksum.v", "streaming_schedule.v", "streaming_columns.v")]
     units.extend([("StreamingChecksum.v", gallina.encode("utf-8")), ("ScanTables.v", _witness(plans))])
     for name, data in units:
         text = data.decode("utf-8")
@@ -97,6 +99,9 @@ def proof(root: Path, plans: list[Schedule], gallina: str) -> dict[str, object]:
         "full_mask", "publication",
     )]
     refs.extend(f"ScanTables.verdict{i}" for i in range(len(plans) + 3))
+    refs.extend(f"StreamingColumns.{law}" for law in (
+        "columns", "period", "collapse", "loop", "equivalent", "retained", "all_workers", "short_tail",
+    ))
     refs.extend(f"HoldFast_StreamingChecksum.holdfast_{lemma}" for lemma in (
         "d1_Update", "d2_Summarize", "d2_Summarize_post_weight", "d4_Advance_ensures_0",
         "d6_Compose_post_weight", "d6_Compose_ensures_0", "d6_Compose_ensures_1",
@@ -147,7 +152,7 @@ def _oracle(widths: tuple[int, ...], seed: int) -> bytes:
 
 def _compare(plans: list[Schedule], observed: bytes, measure: bool) -> dict[str, object]:
     cursor = 0
-    counts = [0, 0, 0]
+    counts = [0] * (1 + max(_ROUTES))
     checked = 0
     for i, p in enumerate(plans):
         mask = (1 << len(p.workers)) - 1
@@ -157,6 +162,7 @@ def _compare(plans: list[Schedule], observed: bytes, measure: bool) -> dict[str,
             for route, up, down in (
                 (1, 0, 0), (1, 0, 0), (0, 0, 0), (2, mask, mask), (1, 0, 0), (2, mask, mask),
                 (0, mask >> 1, 0), (0, mask, mask >> 1),
+                (4, 0, 0), (5, mask, mask), (0, 0, 0),
             ):
                 expected = bytes((route, up, down)) + (answer if route else b"\xa5" * len(answer))
                 if observed[cursor:cursor + len(expected)] != expected:
@@ -167,6 +173,7 @@ def _compare(plans: list[Schedule], observed: bytes, measure: bool) -> dict[str,
     if cursor != len(observed):
         raise ValueError("unconsumed scan observations")
     return {"refused": counts[0], "scalar": counts[1], "threaded": counts[2],
+            "packed_scalar": counts[4], "packed_threaded": counts[5],
             "prefixes": checked, "sha256": sha256_bytes(observed)}
 
 

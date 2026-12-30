@@ -17,6 +17,7 @@ struct plan {
 struct pair { unsigned char weight, offset; };
 struct job {
     unsigned id;
+    int packed;
     struct range work;
     struct pair total;
     unsigned char incoming;
@@ -38,17 +39,39 @@ static struct holdfast_span_byte view(unsigned i) {
     };
 }
 
-enum { AUTO, SCALAR, THREADED };
+enum { AUTO, SCALAR, THREADED, PEER, PACKED, PACKED_THREADED };
 enum { REDUCE = 16, SCAN = 32 };
+
+/* The [column proof](../rocq/streaming_columns.v#equivalent) permits
+   one full row plus the remaining bytes as input to the original helper. */
+static struct pair summarize(unsigned i, int packed) {
+    struct pair p = {0};
+    struct holdfast_span_byte part = view(i);
+    if (!packed) {
+        p.offset = Summarize(data, &part, &p.weight);
+        return p;
+    }
+    unsigned char columns[31] = {0};
+    unsigned at = current->chunk[i].start, n = current->chunk[i].count;
+    while (n >= 16) {
+        for (unsigned j = 0; j < 16; ++j) columns[j] += data[at + j];
+        at += 16;
+        n -= 16;
+    }
+    for (unsigned j = 0; j < n; ++j) columns[16 + j] = data[at + j];
+    part.cursor = part.base = 0;
+    part.length = 16 + n;
+    p.offset = Summarize(columns, &part, &p.weight);
+    return p;
+}
 
 static int reduce_job(void *argument) {
     struct job *job = argument;
     struct pair p = {1, 0};
     for (unsigned j = 0; j < job->work.count; ++j) {
         unsigned i = job->work.start + j;
-        struct holdfast_span_byte part = view(i);
         struct pair *q = &scratch.local[i];
-        q->offset = Summarize(data, &part, &q->weight);
+        *q = summarize(i, job->packed);
         p.offset = Compose(p.weight, p.offset, q->weight, q->offset, &p.weight);
     }
     job->total = p;
@@ -89,7 +112,16 @@ static unsigned char phase(int kind, int drop) {
 static unsigned char dispatch(int request, int available, int drop, unsigned char seed,
                               unsigned char *up, unsigned char *down) {
     *up = *down = 0;
-    if (!available && request == THREADED) return 0;
+    if (!available && (request == THREADED || request == PACKED_THREADED)) return 0;
+    if (request == PACKED) {
+        for (unsigned i = 0; i < current->parts; ++i) {
+            struct pair p = summarize(i, 1);
+            seed = Advance(seed, p.weight, p.offset);
+            published[i] = seed;
+        }
+        published[current->parts] = seed;
+        return PACKED;
+    }
     if (!available || request == SCALAR) {
         for (unsigned i = 0; i < current->parts; ++i) {
             struct holdfast_span_byte part = view(i);
@@ -102,7 +134,8 @@ static unsigned char dispatch(int request, int available, int drop, unsigned cha
 
     unsigned all = (1U << current->lanes) - 1;
     for (unsigned i = 0; i < current->lanes; ++i)
-        scratch.jobs[i] = (struct job){.id = i, .work = current->worker[i]};
+        scratch.jobs[i] = (struct job){.id = i, .work = current->worker[i],
+                                       .packed = request == PACKED_THREADED};
     *up = phase(REDUCE, drop);
     if (*up != all) return 0;
     for (unsigned i = 0; i < current->lanes; ++i) {
@@ -114,7 +147,7 @@ static unsigned char dispatch(int request, int available, int drop, unsigned cha
     if (*down != all) return 0;
     memcpy(published, scratch.staged, current->parts);
     published[current->parts] = seed;
-    return THREADED;
+    return request == PACKED_THREADED ? PACKED_THREADED : THREADED;
 }
 
 static unsigned char octet(unsigned i) {
@@ -142,7 +175,7 @@ static int compare_peer(void) {
         published[i] = state;
     }
     published[current->parts] = state;
-    return 3;
+    return PEER;
 }
 
 static long long timestamp(void) {
@@ -157,12 +190,12 @@ static void sample(unsigned trial) {
     memcpy(expected, published, current->parts + 1);
     /* Rotate route order through an initial round, a warm-up and five samples. */
     for (unsigned round = 0; round < 7; ++round) {
-        for (unsigned k = 0; k < 3; ++k) {
-            int route = (int)((k + round) % 3) + 1;
+        for (unsigned k = 0; k < 5; ++k) {
+            int route = (int)((k + round) % 5) + 1;
             memset(published, 0xa5, sizeof(published));
             long long start = timestamp();
-            int actual = route == 3 ? compare_peer() :
-                         dispatch(route == 2 ? AUTO : SCALAR, 1, 0, 0, &up, &down);
+            int actual = route == PEER ? compare_peer() :
+                         dispatch(route == THREADED ? AUTO : route, 1, 0, 0, &up, &down);
             long long elapsed = timestamp() - start;
             if (actual != route || memcmp(expected, published, current->parts + 1)) abort();
             if (round != 1)
@@ -189,6 +222,9 @@ int main(void) {
                     report(requested, enabled, 0, (unsigned char)s);
             report(AUTO, 1, REDUCE, (unsigned char)s);
             report(AUTO, 1, SCAN, (unsigned char)s);
+            report(PACKED, 1, 0, (unsigned char)s);
+            report(PACKED_THREADED, 1, 0, (unsigned char)s);
+            report(PACKED_THREADED, 0, 0, (unsigned char)s);
         }
         for (unsigned j = 0; j < current->bytes; ++j)
             if (data[j] != octet(j)) abort();

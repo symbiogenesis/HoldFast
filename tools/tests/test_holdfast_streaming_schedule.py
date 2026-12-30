@@ -35,7 +35,8 @@ def _observations() -> None:
     threaded = bytes([2, 3, 3]) + a
     refused = bytes([0xa5]) * 4
     record = (scalar + scalar + bytes(3) + refused + threaded + scalar + threaded
-              + bytes([0, 1, 0]) + refused + bytes([0, 3, 1]) + refused)
+              + bytes([0, 1, 0]) + refused + bytes([0, 3, 1]) + refused
+              + bytes([4, 0, 0]) + a + bytes([5, 3, 3]) + a + bytes(3) + refused)
     scan._compare(plans, record, True)
     for i, b in enumerate(record):
         with raises(ValueError):
@@ -43,7 +44,7 @@ def _observations() -> None:
     for altered in (record[:-1], record + b"\0"):
         with raises(ValueError):
             scan._compare(plans, altered, True)
-    logs = [f"0 {step} {route} {7 - step}" for step in (0, 2, 3, 4, 5, 6) for route in (1, 2, 3)]
+    logs = [f"0 {step} {route} {7 - step}" for step in (0, 2, 3, 4, 5, 6) for route in range(1, 6)]
     row = scan._samples(plans, logs)[0]
     ensure((row["initial_ns"], row["median_ns"], row["p95_ns"]) == (7, 3, 5), "miscounted warm-up")
     for changed in (logs[:-1], [*logs, logs[-1]], [*logs[:-1], "0 6 3 0"]):
@@ -61,7 +62,8 @@ def _replay() -> None:
     for build in builds.values():
         row = cast("dict[str, object]", build["observations"])
         ensure((row["scalar"], row["threaded"], row["refused"], row["prefixes"]) ==
-               (5376, 3584, 5376, 38400), "incomplete native replay")
+               (6144, 4096, 8192, 82432), "incomplete native replay")
+        ensure(row["packed_scalar"] == row["packed_threaded"] == 2048, "missing packed paths")
     ensure(scan._witness(scan.corpus(False)).count(b"= false.") == 3, "missing schedule refusals")
 
 

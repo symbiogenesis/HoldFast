@@ -685,8 +685,55 @@ The [behavioral checks](../../tools/tests/test_holdfast_streaming_checksum.py)
 replay source obligations in Rocq, compare emitted C across a proof-only
 change and check the native helpers against an independent reverse-weighted
 oracle on a bounded corpus. The model proofs cover arbitrary input lengths.
-The [parallel trial](../../PLAN.md#q25if) requires separate schedule and
-target evidence.
+
+##### Checking a generated schedule
+
+Run `python tools/run.py holdfast-parser check-streaming-scan` on Windows
+or use `python3` on Linux. The [generator](../../tools/toolchain/streaming_schedule.py#schedule)
+accepts up to 256 chunks totaling at most 16 MiB and one to eight workers
+including the calling thread. The command freezes the example's source
+bytes, checks the declarations and lowers the same helpers used above.
+It passes the byte ranges and worker intervals to both the Rocq checker
+and the [C11 driver](../../tools/toolchain/streaming_schedule.c).
+
+Each worker summarizes its own consecutive chunks. After every reduction
+joins, the coordinator walks the worker totals in order to compute their
+starting bytes. Workers then fill disjoint ranges of a private output.
+Only the second complete set of joins permits publication. The driver
+checks the phase and worker number of each result. A failed thread launch
+still requires joining every thread that started. Losing a completion
+refuses publication. A failed join aborts the test process.
+
+Rocq checks [coverage and unique writes](../../tools/rocq/streaming_schedule.v#layout),
+[individual prefixes](../../tools/rocq/streaming_schedule.v#complete) and
+[both completion masks](../../tools/rocq/streaming_schedule.v#publication).
+An empty chunk yields a prefix. An idle worker contributes the identity
+without producing a prefix. The [packed variant](../../tools/rocq/streaming_columns.v#equivalent)
+adds full 16-byte rows column by column modulo 256. Since $31^{16}$
+is 1 modulo 256, one such row followed by the untouched tail has exactly
+the original weight and offset. The helper reads at most 31 temporary
+bytes per chunk after packing. The proof applies to every worker.
+
+The [replay](../../tools/tests/test_holdfast_streaming_schedule.py) compares
+every prefix, the final state, the selected route and both masks against
+independent expectations. Its availability bit selects the C11 thread
+path or tests fallback and refusal in the same image. The model assumes
+ordinary memory and the synchronization guarantees of successful joins.
+Compiling the driver and observing its outputs tests this correspondence.
+The proof covers the schedule model, leaving compiler and machine
+correspondence to the [portable trial](../../PLAN.md#q25if).
+
+Add `--measure` on a Linux host with GCC, G++, Clang and Clang++.
+Each compiler pair builds a separate executable with the same
+[C++ comparison](../../tools/toolchain/streaming_peer.cpp). For 32 equal
+chunks and a 19-byte tail the timer covers dispatch, worker creation,
+computation, joins and publication. The buffers and schedule already
+exist in host memory. The report gives the first timed observation and
+five samples after a warm-up, rotating the five routes. It records the
+linked text size and static buffers separately. Thread stacks, runtime
+allocations, process startup and compiler time are outside these figures.
+The two builds share a host and workload.
+[Cost protocol](systems-profile.md#runtime-costs-and-reproducibility)
 
 #### Bounded paired sort
 
