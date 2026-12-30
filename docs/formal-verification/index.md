@@ -17,28 +17,23 @@ contract to see how a broken implementation can pass.
 
 ## What is formal verification?
 
-Formal verification establishes properties under stated assumptions, such as
-buffer safety for every read or a specified result for every input satisfying
-a precondition.
+A test tells you what happened on the inputs you tried. Formal verification
+lets you ask whether a rule holds for every case that meets your assumptions.
 
-Deductive verification proves properties by logical reasoning. Model checking
-can check them across reachable model states. Testing provides execution evidence
-from selected inputs to the implementation.
-[TLA+ model checking and proof tools](https://lamport.azurewebsites.net/tla/tools.html)
-
-For a HoldFast example, [weaken the guard on a publication event](../tooling/feature-tour.md#find-a-broken-event-order).
-The model checker finds the shortest sequence that lets a reader see a
-request before initialization.
+- A **proof** uses logic to show why the rule holds. Below, a short proof
+  shows that a loop returns the right count for every allowed input.
+- A **model checker** explores the states a system can reach. Try
+  [weakening a safety check](../tooling/feature-tour.md#find-a-broken-event-order).
+  HoldFast finds the shortest sequence in which a reader can see a request
+  before it is ready.
 
 <a id="contracts"></a>
 
 ## How function contracts generate proof obligations
 
-A proof obligation is a claim to establish at a program point. The caller must
-establish `requires`. On every normal return, the function must establish
-`ensures`. In this loop, `i <= limit` bounds the counter and `limit - i`
-counts the remaining iterations.
-[HoldFast contract rules](../language/reference.md#contracts)
+Each side of a call has something to prove. The caller must meet the
+condition after `requires`. Whenever the function returns normally, its
+result must satisfy `ensures`. Each claim to prove is a **proof obligation**.
 
 ```hf
 module LoopContracts;
@@ -60,12 +55,13 @@ public usize CountUpTo(usize limit)
 
 | Program point | Proof obligation |
 | --- | --- |
-| At the call | `CountUpTo(3usize)` meets the precondition. The argument `9usize` violates the bound. |
-| At the loop | Initially `0 <= limit`. From `i < limit`, incrementing `i` preserves `i <= limit` and reduces `limit - i` by one. |
-| At the return | The false guard gives `i >= limit`. The invariant gives `i <= limit`. Together they give `result == limit`, or `3` for the example call. |
+| At the call | The limit must be at most 8. A caller can pass `3usize` but cannot pass `9usize`. |
+| Before the loop | The counter starts at zero, so `i <= limit`. This rule is the loop's **invariant**. |
+| After each step | Only `i < limit` lets the loop run. Adding one keeps `i <= limit` and reduces the remaining count `limit - i` by one. |
+| At the return | The loop stops when `i >= limit`. The invariant still says `i <= limit`. Both can hold only if `i == limit`. |
 
-The full module also shows equality proofs and indexed types.
-[HoldFast source for `CountUpTo`](../../examples/dependent.hf)
+The [full example](../../examples/dependent.hf) also shows how to prove
+that two expressions have the same value.
 
 ## The specification gap
 
@@ -80,9 +76,8 @@ set **Result type** to `Nat`, and select **Run** to get `3`.
 [Local Playground setup](../tooling/playground.md#scope-and-launch)
 
 Keep the module declaration and replace `CountUpTo` with the version below.
-Select **Compile** again. The weaker postcondition requires the result to be at
-most `limit`. Every admitted limit is at least zero, so returning zero meets
-that bound.
+Select **Compile** again. The new promise says the result can be anything
+up to `limit`. Returning zero always meets that promise.
 
 ```hf
 public usize CountUpTo(usize limit)
@@ -93,13 +88,12 @@ public usize CountUpTo(usize limit)
 }
 ```
 
-Run the same console expression again to get `0`. The result meets the weaker
-contract and fails the expected result of `3`. Keep the zero-returning body and
-restore `ensures result == limit`. Select **Compile** and look for the
-diagnostic at `ensures` in **Problems**. HoldFast's qualification workflow uses
-independently expected bytes and status values to catch similar gaps.
-[Fedorin on the specification gap](https://danilafe.com/blog/verifiable_language/#the-specification-gap) ·
-[HoldFast contract-weakening probes](../assurance/workflow-contract.md#change-and-weakening-probes)
+Run the same expression again. You get `0` even though you wanted `3`.
+Keep `return 0usize;` and restore `ensures result == limit`. Select
+**Compile** and look for the error at `ensures` in **Problems**.
+
+The difference between what you wanted and what you asked the compiler
+to check is the [specification gap](https://danilafe.com/blog/verifiable_language/#the-specification-gap).
 
 <a id="lemma-example"></a>
 
@@ -128,7 +122,8 @@ public lemma SameValue()
 2. Select **Compile**, then open **Problems**. The browser lists
    `SameValue` as an unchecked proof obligation.
 3. In the [local Playground](../tooling/playground.md#scope-and-launch), load
-   the same example and select **Compile** to see Gallina. Change only the assertion to
+   the same example and select **Compile** to see the translation into
+   Gallina, the language of the Rocq proof assistant. Change only the assertion to
    `assert PreservedValue() == 41;` and compile again. **Problems** shows the
    assertion the compiler could not establish.
 
@@ -139,8 +134,8 @@ public lemma SameValue()
 Restore `assert PreservedValue() == 42;` in the local Playground. Select
 **Compile**, then **Download .v** in the **Gallina** tab. In the directory
 containing `playground.v`, run the following command with the repository's
-Rocq switch active. The kernel checks the generated proof against its theorem.
-[Native toolchain setup](../../tools/README.md#native-tooling)
+[Rocq environment active](../../tools/README.md#native-tooling). Rocq checks
+that the proof establishes the stated claim.
 
 ```shell
 rocq c playground.v
@@ -148,9 +143,8 @@ rocq c playground.v
 
 To check the repository examples, run the commands below from the checkout
 root. Use `python3` on Linux or in WSL. The first prints Gallina for the
-module containing `CountUpTo`. The second replays the qualification fixtures,
-audits their assumptions and independently rechecks the compiled modules.
-[Elaboration and kernel replay commands](../tooling/elaboration-prototype.md#commands-and-acceptance)
+module containing `CountUpTo`. The second checks a set of proofs, audits
+their assumptions and independently rechecks the compiled modules.
 
 ```shell
 python tools/run.py holdfast-parser elaborate examples/dependent.hf
@@ -165,26 +159,22 @@ rows of six. Change `(3 + 3)` to `(3 + 2)` in the `calc` block and select
 **Compile**. The browser points to the first false equality, where the
 right side now totals 29.
 
-The [general proof](../tooling/elaboration-prototype.md#calculational-proofs)
-uses induction to establish `2 * SumTo(n) == n * (n + 1)` for every
-natural number `n`. Try [repairing a missing step](../tooling/feature-tour.md#repair-a-proof)
+To prove `2 * SumTo(n) == n * (n + 1)` for every natural number `n`,
+use induction. Prove the rule for zero rows, then show that if it holds
+for any number of rows, it also holds after adding one more. Try
+[repairing a missing step](../tooling/feature-tour.md#repair-a-proof)
 and replay the result in Rocq.
 
 <a id="compiled-artifacts"></a>
 
 ## What does a proof cover in compiled software?
 
-Kernel replay establishes theorems about the elaborated Gallina. An executable
-claim needs a checked connection from source contracts to the exact image's
-behavior under stated representations, entry conditions and platform assumptions.
-CompCert's theorem covers its source and assembly representations. HoldFast's
-release also requires frontend, capability-aware lowering and linked-image evidence.
-[CompCert semantic preservation](https://compcert.org/man/manual001.html) ·
-[HoldFast source-to-image obligations](../assurance/verification-strategy.md#compiler-and-evidence-obligations)
+Rocq checks the proof about the Gallina translation. To make the same
+promise about a program running on a machine, we also need to show that
+the translation matches the source and that each build step preserves
+the promised behavior on that machine.
 
-Run the generated C for a valid packet to read payload `11 22` through the
-returned view at offset `4`.
-[Run the packet validator walkthrough](../tooling/packet-walkthrough.md)
+For example, run the generated C for a valid packet.
 
 ```shell
 python tools/run.py holdfast-parser packet-example "56 02 6B 01 11 22"
@@ -195,5 +185,7 @@ Ok copied=2 offset=4 length=2 read=1 write=0
 payload 11 22
 ```
 
-[Permissions on the returned view](../borrow-checking/index.md) ·
-[Available evidence and remaining executable obligations](../language/first-release.md#first-slice-qualification)
+The returned view starts after the four-byte header. You can read the
+two payload bytes, `11 22`, but cannot write through the view.
+This run checks one packet. In the [packet walkthrough](../tooling/packet-walkthrough.md),
+try a short header or a bad checksum to see what changes on failure.

@@ -4,9 +4,9 @@
 
 # Graded types and usage tracking
 
-Graded types constrain input usage, such as exactly once or at most twice.
-HoldFast tracks computation and type uses separately, so a vector length can
-determine a result type without being read by the computation.
+A grade tells you how often a function may use an input. For example,
+you can require exactly one use or allow at most two. HoldFast counts
+uses in types separately from uses in calculations.
 
 [Replay the graded example](#grade-replay) ·
 [Try length-indexed vectors in the browser](../index.html?example=vectors#playground)
@@ -15,116 +15,110 @@ determine a result type without being read by the computation.
 
 ## How do graded types relate to linear and affine types?
 
-Linear usage requires one use. Affine usage allows at most one. Natural
-grades generalize these to any exact count or upper bound. Quantitative type
-theory extends this to dependent types, where later parameter and result types
-can refer to earlier parameters.
-[Robert Atkey's Quantitative Type Theory paper](https://pureportal.strath.ac.uk/en/publications/the-syntax-and-semantics-of-quantitative-type-theory/).
+**Linear** means exactly once. **Affine** means at most once. A number
+in a grade lets you set a different count, such as exactly three uses.
 
-Grades count demand in a checked derivation. Ownership and loans govern memory
-access. Executable costs need evidence at the compiled representation.
-[How borrow checking controls access](../borrow-checking/index.md).
-[What a proof covers](../formal-verification/index.md#compiled-artifacts).
+Grades describe uses in the source code. To find out who can read or
+write a value, see [borrow checking](../borrow-checking/index.md).
+To count operations on the machine, you need to examine the
+[compiled program](../formal-verification/index.md#compiled-artifacts).
 
 <a id="natural-grades"></a>
 
 ## Exact and bounded natural grades
 
-| Annotation | Computation allowance |
+| Annotation | Uses in a calculation |
 | --- | --- |
-| `@ NatExact(0)` | Zero computation uses. Type uses are allowed. |
+| `@ NatExact(0)` | None. The input can still appear in a type. |
 | `@ NatExact(1)` | Exactly one use (linear). |
 | `@ NatBound(1)` | At most one use (affine). |
 | `@ NatBound(2)` | Zero, one or two uses. |
 
-A call scales the argument's demand by the parameter's declared grade.
-Here `n + n` uses `n` twice. The lambda may use its parameter `x` up to twice,
-so the checker charges the caller for up to four uses of `n`. The lambda
-body uses `x` once, but the call is checked against its declared bound of two.
-Changing `NatBound(4)` to `NatBound(3)` fails.
+Why does [this example](../../tools/tests/fixtures/graded-bounded.hf)
+need a bound of four when `n` appears only twice in `n + n`?
 
 ```hf
 public definition Nat ScalePublishedBound(Nat n @ NatBound(4)) =>
     ((Nat x @ NatBound(2)) => x)(n + n);
 ```
 
-[Bounded usage source fixture](../../tools/tests/fixtures/graded-bounded.hf).
-[Grade domain rules](../extensions/graded-foundation.md#dimensions-and-lawful-domains).
+The inner function takes `n + n` as its argument `x`. Its grade allows
+two uses of `x`. The checker multiplies the two uses of `n` by that
+allowance of two, even though this particular function uses `x` only
+once. Change `NatBound(4)` to `NatBound(3)` and the check fails.
 
 <a id="dependent-grade"></a>
 
 ## A vector length used only in types
 
-`Specialize` applies `PreserveLength` at `n + n`, the returned function's
-input and output vector length.
+[`Specialize`](../../tools/tests/fixtures/graded-dependent.hf) returns
+a function that takes a vector of length `n + n` and returns a vector
+of the same length.
 
 ```hf
 public definition Fn(Vec<Nat, (n + n)> values @ NatExact(1)) -> Vec<Nat, (n + n)>
     Specialize(Nat n @ NatExact(0)) => PreserveLength()(n + n);
 ```
 
-The returned function uses `values` once. The checker counts four type uses of
-`n`, two in each vector type. `PreserveLength` gives its first argument grade
-zero, so `n + n` contributes zero computation uses.
+The function uses `values` once. The checker counts four uses of `n` in
+types, two for each vector. Why does `NatExact(0)` still work?
+`PreserveLength` needs the length only for the types. It returns the
+vector without using the length in a calculation.
 
-What if evaluating a length argument also writes to borrowed storage?
-In the [Rocq model of ordered arguments](../tooling/elaboration-prototype.md#general-modal-domains-sums-and-type-grade-replay),
-the first argument writes a byte and returns a length used only in types.
-The loan must end and the write must reach the owner before the next
-argument can borrow that byte and read the new value. The grade describes
-uses of the length. It gives no permission to skip the write.
+Even a grade of zero applies only to the resulting value. If computing
+that value also writes a byte, the program must still perform the write.
 
 <a id="graded-modal-types"></a>
 
 ## What is a graded modal type?
 
-A graded modal type attaches a usage rule to a wrapped value. Opening this
-`Box<Nat, 2>` gives its natural payload exactly two computation uses. Other
-grade domains can express other resource properties.
-[Orchard, Liepelt, and Eades on graded modal types in Granule](https://kar.kent.ac.uk/74450/).
+A graded modal type bundles a value with a rule for using it. Here
+`T` is the type of the value inside the box and `q` is its grade.
 
 ```hf
 record Box<T, grade q : NatExact>(T Value @ q);
 ```
 
-`OpenTwo` opens the box once and returns a pair. The first component,
-`n + n`, uses the payload twice in computation. The second is a function
-whose input and output vector lengths depend on `n`.
-[Exact graded box source fixture](../../tools/tests/fixtures/graded-modal.hf).
-[Graded box replay](../tooling/elaboration-prototype.md#graded-box-source-replay).
+In [`OpenTwo`](../../tools/tests/fixtures/graded-modal.hf), opening a
+`Box<Nat, 2>` once requires exactly two uses of the number inside.
+The function returns a pair. Its first part, `n + n`, uses the number
+twice. Its second part is a function whose vector lengths depend on
+`n`. Those lengths count only as uses in types.
 
 <a id="grade-replay"></a>
 
 ## Replay the grade checks with Rocq
 
-From the repository root, run the commands with `python` on Windows or
-`python3` on Linux or in WSL. For `n`, the first command reports exactly
-0 computation uses and 4 type uses. The second reports a computation bound
-of 4 and 0 type uses.
+Run these commands from the repository root with the
+[native tools](../../tools/README.md#native-tooling) installed.
+Use `python3` on Linux or in WSL.
 
 ```shell
 python tools/run.py holdfast-parser check-grades tools/tests/fixtures/graded-dependent.hf Specialize
 python tools/run.py holdfast-parser check-grades tools/tests/fixtures/graded-bounded.hf ScalePublishedBound --domain NatBound
 ```
 
-In the `PreserveLength` lambda, change `Nat size @ NatExact(0)` to
-`Nat size @ NatExact(1)` and recheck `Specialize` on your copy. The checker
-follows the reference and rejects the grade because `size` has zero computation uses.
-[Dependent usage source fixture](../../tools/tests/fixtures/graded-dependent.hf).
+Compare the counts for `n`. In `Specialize`, it has four uses in types
+and none in calculations. In `ScalePublishedBound`, it has no uses in
+types and up to four in calculations.
 
-The native elaborator checks natural grades in supported pure definitions and
-locked dependencies. Use `check-grades` to inspect how it counts uses. General
-grade domains use separate research replays and qualification.
-[Graded syntax and interfaces the native elaborator checks](../tooling/elaboration-prototype.md#default-grade-checking).
+Copy `graded-dependent.hf` to a new file. In `PreserveLength`, change
+`Nat size @ NatExact(0)` to `Nat size @ NatExact(1)`. Run the first
+command with your file's path. Checking `Specialize` now fails because
+`PreserveLength` never uses `size` in a calculation.
 
 <a id="browser-exercise"></a>
 
 ## Explore dependent indices in the browser
 
-Open the indexed vector example and select **Run** in **Console**.
+Open the [vector example](../index.html?example=vectors#playground)
+and select **Run** in **Console**.
 `Second()` returns `20`. Enter `Read(FZero<3>())` and run it with result
 type `Nat` to see the mismatch between the supplied `Fin<4>` and required
-`Fin<3>`. This exercise shows the vector length relationship that the native
-`Specialize` example combines with grade checking.
-[Open the indexed vector exercise](../index.html?example=vectors#playground)
-[How dependent types encode vector bounds](../dependent-types/index.md).
+`Fin<3>`. The browser lets you try [indices and lengths](../dependent-types/index.md).
+Use the local tools above to check grades.
+
+For the theory behind these examples, see Robert Atkey's paper on
+[quantitative type theory](https://pureportal.strath.ac.uk/en/publications/the-syntax-and-semantics-of-quantitative-type-theory/)
+and Orchard, Liepelt and Eades on
+[graded modal types in Granule](https://kar.kent.ac.uk/74450/).

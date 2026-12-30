@@ -4,53 +4,36 @@
 
 # Effect system in HoldFast
 
-An effect bound tells callers which places a function may read or write and
-which named operations it may invoke. HoldFast checks that the function body
-and the effects it inherits through calls fit that bound.
+An effect bound tells you what a function may read, write or call.
+HoldFast checks the function and the work it delegates to helpers.
 
 [Try the native checker](#try-the-native-checker) ·
 [Open the Playground](../index.html#playground)
 
 ## Read, write, and call bounds
 
-Write a closed effect bound after a signature with `~>`. A closed bound
-enumerates the effects allowed at that interface. It is an upper bound, so a
-function can do less on a particular path.
+Use `~>` after the parameter list to say which effects you allow.
+A function can do less than its bound permits.
 
 | Entry | Allows |
 | --- | --- |
-| `reads(input)` | Reading the caller-visible place bound to `input`. |
-| `writes(destination)` | Writing or reading the place bound to `destination`. An explicit `!reads(destination)` can forbid the read. |
-| `calls(step)` | Invoking the resolved callable or callable parameter `step`. Memory effects still need coverage. |
-| `none` | No caller-visible reads, writes or call effects. Pure helper calls can meet this bound. |
+| `reads(input)` | Read the caller's data through `input`. |
+| `writes(destination)` | Write or read `destination`. Add `!reads(destination)` to forbid reading it. |
+| `calls(step)` | Call the function or callback `step`. Any reads and writes still need their own permissions. |
+| `none` | No effects visible to the caller. The function can still call a pure helper. |
 
-The checker combines the effects of operations and calls. It maps each
-callee's receiver and parameters to the actual places at the call site.
-Passing a loan to a helper contributes a read only if the helper's footprint
-includes that read. Assigning a fresh value writes the place. A compound
-assignment also reads it, and restoring the original value still counts as a
-write. [Language reference](../language/reference.md#contracts)
+Writing a new value counts as a write even if you restore the old value
+before returning. Adding to a value with `+=` also counts as a read.
+To promise a particular final value, use `ensures`.
 
-For named calls, an explicit `calls(Step)` entry can cover a direct call to
-`Step`. Otherwise the checker uses the callee's published or inferred call
-footprint. It checks mapped reads, writes, and callback effects separately.
-[Package effect contracts](../language/first-release.md#package-effect-contracts)
-
-The parameter mode supplies access to the place. The effect bound limits how
-the function can use that access. For example, a write bound still needs a
-writable view such as `ref` or `out`. An `ensures` clause can establish the
-value left behind. To limit how often a pure definition uses an argument,
-see [exact and bounded usage grades](../graded-types/index.md#natural-grades).
-Compiled costs require separate evidence.
-[Borrow checking](../borrow-checking/index.md#loan-modes) ·
-[Authority rules](../language/core-design.md#kinded-authority) ·
-[Compiled artifact evidence](../formal-verification/index.md#compiled-artifacts)
+The [argument mode](../borrow-checking/index.md#loan-modes) grants access.
+The effect bound can restrict that access. For instance, adding
+`writes(input)` cannot make a read-only `in` argument writable.
 
 ## Follow effects through helpers
 
-`CopyValue` reads `input` through `Inspect` and writes `destination` through
-`Store`. The checker infers the private helper footprints and applies them
-at the call sites. The public signature exposes the resulting bound to callers.
+Both arguments to `CopyValue` use `ref`. How can callers tell which one
+might change? Look at the line beginning with `~>`.
 
 ```hf
 module EffectCopy;
@@ -72,19 +55,14 @@ public bool CopyValue(ref u32 input, ref u32 destination)
 }
 ```
 
-In a release package, every exported runtime function publishes a bound.
-A record can supply a shared default for its runtime methods, such as
-`~> reads(this)`. A method's own clause takes precedence. Eligible private
-helpers and methods, and `internal` helpers in the same locked package, can
-use inferred footprints.
+Only `destination` may change. The checker sees that `Inspect` reads
+`value` and `Store` writes `target`. At the calls in `CopyValue`, those
+names stand for `input` and `destination`. The checker can work this out
+from the private helpers even though neither declares a bound.
 
-Calling a callback parameter `visit` contributes `calls(visit)`. A helper
-that forwards it to another helper that invokes it carries the same effect.
-At the outer call, a checked pure callback contributes an empty footprint.
-An effectful callback carries its checked effects through the call. A helper
-that only receives the callback without invoking or forwarding it to an
-invoker adds no invocation effect.
-[Inference, callbacks, and record defaults](../language/first-release.md#package-effect-contracts)
+The same idea applies to callbacks. If a helper calls `visit`, directly
+or through another helper, that counts as `calls(visit)`. Passing it to
+a helper that ignores it adds no call.
 
 ## Name and confine effects
 
@@ -92,9 +70,9 @@ Name a set with `effect Name = ...;` and combine sets with `|`.
 Inside a function, `effect (...) { ... }` limits the enclosed code.
 Use `!` to forbid a read, write, call, or named set.
 
-Here `RawCalls` names calls to `RawStep`, and `canceled by` exempts paths
-through `ReviewedStep` from that prohibition. Both functions return their
-input so the example can illustrate call identity with no external service.
+Suppose every call to `RawStep` must go through `ReviewedStep`.
+Use `canceled by` to make that exception, then forbid `RawCalls` inside
+the block.
 
 ```hf
 module EffectConfinement;
@@ -113,29 +91,20 @@ public Nat UseReviewedStep(Nat code) ~> calls(ReviewedStep)
 }
 ```
 
-The checker follows prohibited calls through helpers, even when the named
-operation has an empty footprint. The exemption applies to each call path
-through the named wrapper. A direct call to `RawStep` or a path through a
-different helper remains forbidden inside the block. Memory effects still
-propagate through the wrapper.
-Locked packages can apply the same restrictions to public callables through
-manifest policy, including `forbid_calls`, `forbid_effects`, and
-`require_explicit_effects`.
-[Named sets, confinement, and package policy](../language/first-release.md#package-effect-contracts)
+`RawStep` and `ReviewedStep` return the same value. Even so, the checker
+rejects a direct call to `RawStep` inside the block. It also catches a
+helper that calls `RawStep` without going through `ReviewedStep`. The
+exception applies only to the call. Any reads or writes would still count.
 
 ## Testing with explicit providers
 
-The proposed [hosted profile](../language/application-profile.md#static-service-providers)
-lets a test supply an in-memory store to the same caller that uses a database
-in production. The caller declares which operations it can invoke with
-`calls(append, recover)`. It also declares reads and writes to caller-visible
-storage. A separate [`Result` type](../language/reference.md#errors-and-failure)
-describes what can go wrong, including a lost reply after a successful append.
+What if a database stores an event but the reply gets lost? In the proposed
+[recovery test](../language/application-profile.md#testing-recovery-across-providers),
+the caller must recover the event without storing it twice.
 
-In the [recovery test](../language/application-profile.md#testing-recovery-across-providers),
-only the provider changes. The caller must recover the original event without
-duplicating it. A test that accidentally uses the live database through a
-helper fails the effect check even if the event is correct.
+The test swaps the database for an in-memory store. The caller still
+declares `calls(append, recover)`. If a helper reaches the live database
+by mistake, the effect check catches it even when the result looks right.
 
 ## Try the native checker
 
@@ -160,18 +129,14 @@ python tools/run.py holdfast-parser elaborate effect-copy.hf
 python tools/run.py holdfast-parser check-release-effects
 ```
 
-Across a locked package boundary, clients check against the published bound.
-Widening it can force clients to widen their own bounds. For a particular
-locked closure, `check-release-effects WORKSPACE LOCK` binds the checked
-footprints to the source, lock, and emitted Gallina and replays the Gallina in
-Rocq. [Release effect checks](../language/first-release.md#package-effect-contracts) ·
-[Copy service example](../../examples/copy_service.hf)
+In a release package, every exported runtime function publishes a bound.
+If you widen it, callers in other packages may need wider bounds too.
+See [package effect contracts](../language/first-release.md#package-effect-contracts)
+for the rules and [the copy service](../../examples/copy_service.hf)
+for an example.
 
 ## Release boundary
 
-The first-release effect system covers closed synchronous bounds. Its core
-excludes allocation. Lexical effect handlers, structured async, and
-effect-row polymorphism have their own extension designs.
-[Synchronous core](../language/core-design.md#refinement-effects-and-staging) ·
-[Handlers and async](../extensions/handlers-async.md) ·
-[Effect-row polymorphism](../extensions/modal-staged-polymorphism.md#two-level-compile-time-mode-and-effect-row-polymorphism)
+The first release covers synchronous calls with a fixed set of allowed
+effects. Its core excludes allocation. [Effect handlers and asynchronous
+work](../extensions/handlers-async.md) are proposed extensions.
