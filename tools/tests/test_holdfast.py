@@ -348,8 +348,49 @@ def _immutable_reassignment() -> None:
              "unsupported", "exclusive loan")
 
 
+def _host_bindings() -> None:
+    from runpy import run_path
+
+    from toolchain import check_source, evaluate
+    from toolchain.pure_host import emit
+
+    source = b"""module Host;
+public Nat Advance(Nat x, Nat d) {
+    if (d != 0 && x % d != 0) { return (x / d + 1) * d; }
+    else { return x; }
+}
+public Nat Gap(Nat x, Nat d) {
+    let next = Advance(x, d);
+    return Nat.SaturatingSub(next, x + 0_01);
+}
+public bool Test(Nat x, Nat d) => !(d == 0) && (x < d || Gap(x, d) >= 1);
+public bool Flag() => true != false;
+"""
+    checked = check_source(source)
+    generated = emit(checked)
+    ensure(generated == emit(checked) and generated.endswith("\n"), "host output changed on replay")
+    with tempfile.TemporaryDirectory() as tmp:
+        module = Path(tmp) / "generated.py"
+        module.write_bytes(generated.encode())
+        namespace = run_path(str(module))
+    ensure(namespace["Flag"]() is True, "boolean literal changed")
+    for x, d in ((0, 0), (0, 1), (1, 3), (7, 5), (9, 3), (2**120 + 1, 11)):
+        for name in ("Gap", "Advance", "Test"):
+            result = namespace[name](x, d)
+            expected = evaluate(source, f"{name}({x}, {d})", "bool" if name == "Test" else "Nat").value
+            ensure(type(result) is type(expected) and result == expected,
+                   f"host result differs for {name}({x}, {d})")
+    for extra in (b"public Nat F(Nat class) => class;", b"public Nat F(Nat max) => max;",
+                  b"public Nat F(Nat Gap) => Gap;", b"public const Nat X = 2;",
+                  b"public Nat F() => Gap(x: 0, d: 2);"):
+        unsupported = check_source(source + extra)
+        with raises(ValueError, msg=f"unsupported host translation accepted: {extra}"):
+            emit(unsupported)
+
+
 def cases() -> list[Case]:
     return [Case("independent-translation-oracle", _oracle),
+            Case("offline-host-bindings", _host_bindings),
             Case("precedence-and-literals", _precedence_and_literals),
             Case("expression-bodies-and-trailing-commas", _expression_bodies_and_commas),
             Case("unsupported-ownership-explanations", _ownership_explanations),

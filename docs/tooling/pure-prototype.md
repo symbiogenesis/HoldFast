@@ -172,6 +172,24 @@ expected values, emitted terms, refusal cases and original-source spans.
 and runtime equalities with the kernel and assumption auditor.
 [Playground examples](playground.md#extended-expression-examples)
 
+## Offline host bindings
+
+Use [the host emitter](../../tools/toolchain/pure_host.py) during packaging
+when a Python caller must run without the HoldFast compiler. Pass the result
+of `toolchain.check_source(source)` to `toolchain.pure_host.emit`. It returns
+Python source for ordinary pure functions with positional calls, immutable
+locals and conditional returns. Integer division rounds down. Logical
+operators preserve short-circuit evaluation. The emitter rejects named
+calls, constant declarations and names that could capture generated calls.
+
+Callers validate that arguments are nonnegative integers or actual Booleans.
+The generated functions use arbitrary-precision arithmetic. The emitter
+imposes no evaluator work budget on the host program. Use trusted build
+inputs, bind the exact HoldFast bytes to the distribution, compare generated
+bytes during qualification and test the shipped functions against independent
+results. A proof about the Gallina translation does not establish correctness
+of Python emission or execution.
+
 ## Boolean web output
 
 Export one function from a checked pure module as a default ECMAScript module
