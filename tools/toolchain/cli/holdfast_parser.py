@@ -1482,10 +1482,26 @@ def _run_verify_sync_dwarf(root: Path, args: argparse.Namespace) -> dict[str, ob
 
 def _run_packet_costs(root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import packet_costs
+    from toolchain.atomic import write_report
+    from toolchain.source_file import publish_checked
 
     source = read_source(args.source)
-    report = packet_costs.inspect(root, source.data, path=args.path, operation=args.operation)
+    previous = read_source(args.ratchet, max_bytes=packet_costs.MAX_BASELINE_BYTES) if args.ratchet else None
+    report = packet_costs.inspect(root, source.data, path=args.path, operation=args.operation,
+                                  save_baseline=args.save_baseline is not None,
+                                  ratchet=previous.data if previous else None)
     ensure_unchanged(source)
+    if previous:
+        ensure_unchanged(previous)
+    if args.save_baseline is not None:
+        def write_baseline(pending: Path) -> None:
+            write_report(pending, report)
+            if pending.stat().st_size > packet_costs.MAX_BASELINE_BYTES:
+                raise ValueError("packet cost baseline exceeds size limit")
+
+        publish_checked(args.save_baseline, write_baseline,
+                        inputs=(source.path, root / "tools/toolchain/packet_example.c"),
+                        verify=lambda: ensure_unchanged(source))
     return report
 
 
@@ -2882,6 +2898,9 @@ def _argument_parser() -> argparse.ArgumentParser:
     costs.add_argument("--source", type=Path, default=Path(_FIRST_SLICE_EXAMPLE))
     costs.add_argument("--path", choices=("short-header", "bad-checksum", "success", "successive"))
     costs.add_argument("--operation", help="select one operation id from the full report, such as payload-copy")
+    budget = costs.add_mutually_exclusive_group()
+    budget.add_argument("--save-baseline", type=Path, metavar="FILE", help="retain a complete packet cost report")
+    budget.add_argument("--ratchet", type=Path, metavar="FILE", help="reject increases over a complete packet cost report")
     packet = commands.add_parser("packet-example", help="run a packet through the validator and display the destination bytes")
     packet.add_argument("packet", type=_packet_bytes, metavar="HEX", help="up to eight hexadecimal bytes")
     packet.add_argument("--source", type=Path, default=Path(_FIRST_SLICE_EXAMPLE), help="validator source to elaborate and run")
