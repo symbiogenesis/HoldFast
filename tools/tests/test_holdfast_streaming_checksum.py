@@ -101,11 +101,17 @@ def _check_erasure_and_native_partitions() -> None:
     result = sync_lowering.verify_lowered_c(lowered, driver)
     # Each seed sees 256 partitions with 1,024 nonempty chunks in total.
     # Repeating each partition with empties adds 2,048 + 256 prefixes per seed.
-    ensure(result["stdout"] == "65536 partitions, 851968 prefixes\n", f"unexpected native partition report: {result}")
+    ensure(result["stdout"] == "65536 partitions, 851968 prefixes\n1280 parallel prefixes\n",
+           f"unexpected native partition report: {result}")
     for before, after, code in (
         ("Compose(a.weight, a.offset, b.weight, b.offset", "Compose(b.weight, b.offset, a.weight, a.offset", 2),
         ("chunk = parts[lo];", "chunk = parts[lo]; if (chunk.length) --chunk.length;", 2),
         ("Advance(seed, a.weight, a.offset)", "Advance(seed, a.weight, 0)", 4),
+        # Drop the completion result while still joining, so the negative test stays race-free.
+        ("thrd_join(worker, &right)", "thrd_join(worker, left == REDUCED ? NULL : &right)", 7),
+        ("thrd_join(worker, &right)", "thrd_join(worker, left == SCANNED ? NULL : &right)", 8),
+        ("? TAIL : WIDTH", "? TAIL - 1 : WIDTH", 9),
+        ("Advance(start, b->tree[2].weight, b->tree[2].offset)", "Advance(start, b->tree[2].weight, 0)", 10),
     ):
         ensure(driver.count(before) == 1, f"lost scan mutation site: {before}")
         with raises(RuntimeError) as failure:

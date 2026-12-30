@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <threads.h>
 
 static unsigned char reference_digest(
     unsigned char seed, const unsigned char *input, unsigned long length
@@ -24,6 +26,12 @@ struct summary {
     unsigned char weight, offset;
 };
 
+static struct summary combine(struct summary a, struct summary b) {
+    struct summary result = {0};
+    result.offset = Compose(a.weight, a.offset, b.weight, b.offset, &result.weight);
+    return result;
+}
+
 /* Each subtree owns a contiguous chunk range [lo, hi). See the
    [ordered tree model](../../rocq/streaming_checksum.v). */
 static void reduce(
@@ -40,8 +48,7 @@ static void reduce(
         unsigned mid = lo + (hi - lo) / 2;
         reduce(backing, parts, lo, mid, tree, 2 * node);
         reduce(backing, parts, mid, hi, tree, 2 * node + 1);
-        struct summary a = tree[2 * node], b = tree[2 * node + 1];
-        result->offset = Compose(a.weight, a.offset, b.weight, b.offset, &result->weight);
+        *result = combine(tree[2 * node], tree[2 * node + 1]);
     }
 }
 
@@ -101,6 +108,83 @@ static int check_partition(
     return 0;
 }
 
+enum {
+    PARTS = 5, SPLIT = PARTS / 2, WIDTH = 64, TAIL = 19,
+    PAYLOAD = (PARTS - 1) * WIDTH + TAIL
+};
+enum { PENDING, REDUCED, SCANNED };
+
+struct branch {
+    unsigned char *backing;
+    const struct holdfast_span_byte *parts;
+    struct summary *tree;
+    unsigned (*prefixes)[PARTS + 1];
+    unsigned node, lo, hi;
+};
+
+static int reduce_branch(void *arg) {
+    const struct branch *b = arg;
+    reduce(b->backing, b->parts, b->lo, b->hi, b->tree, b->node);
+    return REDUCED;
+}
+
+static int scan_branch(void *arg) {
+    const struct branch *b = arg;
+    for (unsigned seed = 0; seed < 256; ++seed) {
+        unsigned char start = (unsigned char)seed;
+        if (b->lo) start = Advance(start, b->tree[2].weight, b->tree[2].offset);
+        scan(b->tree, b->node, b->lo, b->hi, start, b->prefixes[seed]);
+    }
+    return SCANNED;
+}
+
+/* The worker and caller write disjoint subtrees during reduction, then
+   disjoint columns of each prefix row. Join before reading either result. */
+static int run_pair(thrd_start_t task, struct branch pair[2]) {
+    thrd_t worker;
+    if (thrd_create(&worker, task, &pair[1]) != thrd_success) return PENDING;
+    int left = task(&pair[0]), right = PENDING;
+    if (thrd_join(worker, &right) != thrd_success) abort();
+    return left == right ? right : PENDING;
+}
+
+static int check_parallel(void) {
+    unsigned char original[PAYLOAD], backing[PAYLOAD];
+    for (unsigned i = 0; i < PAYLOAD; ++i) original[i] = (unsigned char)(37 * i + i / 5 + 11);
+    memcpy(backing, original, sizeof(original));
+    struct holdfast_span_byte parts[PARTS];
+    for (unsigned i = 0; i < PARTS; ++i)
+        parts[i] = span(i * WIDTH, i == PARTS - 1 ? TAIL : WIDTH);
+    struct summary tree[4 * PARTS] = {0};
+    unsigned prefixes[256][PARTS + 1];
+    for (unsigned seed = 0; seed < 256; ++seed)
+        for (unsigned i = 0; i <= PARTS; ++i) prefixes[seed][i] = 256;
+    struct branch pair[] = {
+        {backing, parts, tree, prefixes, 2, 0, SPLIT},
+        {backing, parts, tree, prefixes, 3, SPLIT, PARTS},
+    };
+    if (run_pair(reduce_branch, pair) != REDUCED) return 7;
+    tree[1] = combine(tree[2], tree[3]);
+    if (run_pair(scan_branch, pair) != SCANNED) return 8;
+
+    unsigned checked = 0;
+    for (unsigned seed = 0; seed < 256; ++seed) {
+        unsigned mid = SPLIT * WIDTH;
+        if (Advance(seed, tree[2].weight, tree[2].offset) != reference_digest(seed, original, mid) ||
+            Advance(seed, tree[3].weight, tree[3].offset) != reference_digest(seed, original + mid, PAYLOAD - mid) ||
+            Advance(seed, tree[1].weight, tree[1].offset) != reference_digest(seed, original, PAYLOAD)) return 9;
+        for (unsigned i = 0; i < PARTS; ++i) {
+            unsigned end = i == PARTS - 1 ? PAYLOAD : (i + 1) * WIDTH;
+            if (prefixes[seed][i] != reference_digest(seed, original, end)) return 10;
+            ++checked;
+        }
+        if (prefixes[seed][PARTS] != 256) return 11;
+    }
+    if (memcmp(backing, original, sizeof(original)) != 0) return 12;
+    printf("%u parallel prefixes\n", checked);
+    return 0;
+}
+
 int main(void) {
     const unsigned char original[] = {91, 0, 255, 3, 253, 6, 6, 42, 1, 99};
     _Static_assert(sizeof(original) == MAX_BYTES + 2, "payload and two guards");
@@ -131,5 +215,5 @@ int main(void) {
         return 6;
     }
     printf("%lu partitions, %lu prefixes\n", trials, checked);
-    return 0;
+    return check_parallel();
 }
