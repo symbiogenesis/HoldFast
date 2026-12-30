@@ -1434,7 +1434,8 @@ class _IntrinsicsMixin:
         if lemma in {"signed_neg", "signed_div"}:
             reductions[f"HoldFastWordReplay.capacity (Nat.pred (holdfast_tag_bits {spec.tag}))"] = 1 << (spec.bits - 1)
         if operation in {"shr", "wrap_shl"}:
-            reductions[f"HoldFastUnsigned.big (holdfast_nat_to_bits (holdfast_tag_bits 4) (holdfast_tag_bits {spec.tag})) 0%Z"] = spec.bits
+            width = _INT_SPECS["usize"].bits
+            reductions[f"HoldFastUnsigned.big (holdfast_nat_to_bits {width} (holdfast_tag_bits {spec.tag})) 0%Z"] = spec.bits
         for expression, value in reductions.items():
             steps.append(f"all: change ({expression}) with (({value})%Z) in *.")
         statement = f"forall {' '.join(binders)}, " + " -> ".join([*premises, equality])

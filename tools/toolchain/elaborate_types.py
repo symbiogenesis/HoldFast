@@ -4793,15 +4793,7 @@ Definition holdfast_affine_ltb_refute := HoldFastAffine.ltb_refute.
 
 _PRELUDE_TEMPLATE = _PRELUDE + _PRELUDE_NPOLY_CONT
 
-
-@cache
-def _prelude_for(usize_bits: int) -> str:
-    return _PRELUDE_TEMPLATE.replace("@USIZE_BITS@", str(usize_bits))
-
-
-_PRELUDE = _prelude_for(_DEFAULT_SPECS["usize"].bits)
-
-_WORD_REPLAY_PRELUDE = r"""
+_WORD_REPLAY_TEMPLATE = r"""
 Module HoldFastWordReplay.
 Import HoldFastUnsigned.
 Local Open Scope Z_scope.
@@ -5188,7 +5180,7 @@ Proof.
   destruct (holdfast_bits_head (holdfast_int_bits tag a)), (holdfast_bits_head (holdfast_int_bits tag b)); intuition lia.
 Qed.
 Lemma shift_amount : forall tag c,
-  unsigned 4 c < big (holdfast_nat_to_bits (holdfast_tag_bits 4) (holdfast_tag_bits tag)) 0 ->
+  unsigned 4 c < big (holdfast_nat_to_bits @USIZE_BITS@ (holdfast_tag_bits tag)) 0 ->
   exists k, holdfast_shift_amount tag c = Some k.
 Proof.
   intros tag c H. unfold holdfast_shift_amount. rewrite holdfast_int_width.
@@ -5198,15 +5190,25 @@ Proof.
   rewrite (proj2 (bits_lt _ _ ltac:(rewrite holdfast_int_width, L; reflexivity)) H). eexists; reflexivity.
 Qed.
 Lemma shr_ok : forall tag a c,
-  unsigned 4 c < big (holdfast_nat_to_bits (holdfast_tag_bits 4) (holdfast_tag_bits tag)) 0 ->
+  unsigned 4 c < big (holdfast_nat_to_bits @USIZE_BITS@ (holdfast_tag_bits tag)) 0 ->
   holdfast_int_chk_shr tag a c = holdfast_Result_Ok _ _ (holdfast_int_shr tag a c).
 Proof. intros tag a c H. destruct (shift_amount tag c H) as [k E]. unfold holdfast_int_chk_shr. now rewrite E. Qed.
 Lemma wrap_shl_ok : forall tag a c,
-  unsigned 4 c < big (holdfast_nat_to_bits (holdfast_tag_bits 4) (holdfast_tag_bits tag)) 0 ->
+  unsigned 4 c < big (holdfast_nat_to_bits @USIZE_BITS@ (holdfast_tag_bits tag)) 0 ->
   holdfast_checked_wrap_shl tag a c = holdfast_Result_Ok _ _ (holdfast_int_wrap_shl tag a c).
 Proof. intros tag a c H. destruct (shift_amount tag c H) as [k E]. unfold holdfast_checked_wrap_shl. now rewrite E. Qed.
 End HoldFastWordReplay.
 """
+
+
+@cache
+def _preludes_for(usize_bits: int) -> tuple[str, str]:
+    width = str(usize_bits)
+    return (_PRELUDE_TEMPLATE.replace("@USIZE_BITS@", width),
+            _WORD_REPLAY_TEMPLATE.replace("@USIZE_BITS@", width))
+
+
+_PRELUDE, _WORD_REPLAY_PRELUDE = _preludes_for(_DEFAULT_SPECS["usize"].bits)
 
 _MIDPOINT_PRELUDE = r"""
 From Stdlib Require Import ZArith.

@@ -53,7 +53,6 @@ from toolchain.elaborate_types import (
     _U8,
     _UNIT,
     _USIZE,
-    _WORD_REPLAY_PRELUDE,
     _WORD_SPAN_PRELUDE,
     MAX_CONSTANT_NAT,
     MAX_DEPTH,
@@ -92,7 +91,7 @@ from toolchain.elaborate_types import (
     _IntSpec,
     _Meta,
     _parse_numeric_magnitude,
-    _prelude_for,
+    _preludes_for,
     _RecordField,
     _RecordInfo,
     _RecordMethod,
@@ -3899,8 +3898,9 @@ def _elaborate_module(
                     chunk_origins[len(elaborator.output)] = (assertion_span, declarations[owner], "inline-assertion")
                 elaborator.output.append(witness)
             search = bool(elaborator.search_folds) or elaborator.imports_search or elaborator.uses_pairs
+            prelude, word_prelude = _preludes_for(_INT_SPECS["usize"].bits)
             if elaborator.word_proofs and not search:
-                elaborator.output.append(_WORD_REPLAY_PRELUDE)
+                elaborator.output.append(word_prelude)
                 if elaborator.uses_midpoint:
                     elaborator.output.append(_MIDPOINT_PRELUDE)
             if elaborator.word_proofs:
@@ -3922,7 +3922,6 @@ def _elaborate_module(
         with phase("generate-gallina"):
             proof_unit = elaborator.proof_unit
             requires = ""
-            prelude = _prelude_for(_INT_SPECS["usize"].bits)
             if proof_unit is not None:
                 imported = elaborator.imported_modules.copy()
                 for dependency in elaborator.imported_modules:
@@ -3949,14 +3948,14 @@ def _elaborate_module(
                       + "".join(grade_replay.receipts) + requires + f"Module {generated_module}.\n\n" + prelude + "\n"
                       + (_WORD_SPAN_PRELUDE + "\n" if elaborator.uses_word_span or search else "")
                       + (_EXTENT_PRELUDE + "\n" if elaborator.uses_extent_bound or elaborator.word_proofs or search else "")
-                      + (_WORD_REPLAY_PRELUDE + _MIDPOINT_PRELUDE + _SEARCH_PRELUDE if search else "")
+                      + (word_prelude + _MIDPOINT_PRELUDE + _SEARCH_PRELUDE if search else "")
                       + (pair_prelude() if elaborator.uses_pairs else "")
                       + (_AFFINE_PRELUDE + "\n" if elaborator.uses_affine_bound else ""))
             # A flattened provider may already carry the word support that
             # search needs in the header. Keep the chunk indices for origins.
             chunks = elaborator.output
             if search:
-                chunks = ["" if chunk in (_WORD_REPLAY_PRELUDE, _MIDPOINT_PRELUDE) else chunk
+                chunks = ["" if chunk in (word_prelude, _MIDPOINT_PRELUDE) else chunk
                           for chunk in chunks]
             body, hoisted_lines = _proof_module_body(chunks)
             gallina = header + body + f"\n\nEnd {generated_module}.\n"
