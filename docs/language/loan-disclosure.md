@@ -87,11 +87,10 @@ of the second. The projected order would serve both classes, a contradiction.
 Thus even an arbitrary downstream re-encoding must distinguish all `2^n`
 tuples. Concatenating the tags attains that bound.
 
-The argument extends to independent components with different finite local
-alphabets. In any minimum local partition, merging two used classes must
-destroy the existence of a common schedule, since a successful merge would
-give a smaller partition. The downstream encoder must therefore be injective
-on the product of the used alphabets.
+This argument also applies when independent components use different finite
+alphabets. In a minimum local partition, no two classes can share a cleanup
+order. Otherwise we could merge them and use fewer classes. The downstream
+encoder must therefore distinguish every tuple of used labels.
 [Separation of minimal classes](../../tools/rocq/loan_disclosure_factorization.v#minimum_alphabet_separates) ·
 [Projection of joint scripts](../../tools/rocq/loan_disclosure_factorization.v#project_joint_cleanup) ·
 [Injectivity after local tagging](../../tools/rocq/loan_disclosure_factorization.v#postencoding_injective_on_realizable_tuples)

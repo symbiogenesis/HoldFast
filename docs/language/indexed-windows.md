@@ -7,8 +7,10 @@
 The [package comparison](../../PLAN.md#q25hy) uses an eight-byte sample
 buffer. A library returns two read-only windows over the same buffer.
 The first covers bytes 0 and 1. The second starts at 3 and covers four
-bytes. The caller writes to the gap, consumes each window once, reuses its
-first byte after its last use, and finally reuses the full buffer.
+bytes. The [HoldFast caller](../../tools/tests/fixtures/window-consume.hf)
+writes to the gap at byte 2. After reading the first byte of
+a window, it immediately reuses one byte from that window. It writes
+byte 0 for the first window and byte 4 for the second. Full access returns when both windows end.
 Run both consumption orders. Check every single-byte write at each stage.
 The independent oracle removes the positions of **every live window**
 from the set of writable positions. An out-of-range write always fails.
@@ -20,16 +22,14 @@ case moves the second window to the end of the backing, at offset 4, and
 repeats the witness edit. Challenge both with premature writes and stale
 dependencies. Keep the public type rows separate from computation demand.
 
-The maps lane reviewed the task and selected the boundary change,
-oracle and decision rule before implementation at base `4f5eec4f`.
-Count explicit caller restoration hints and scope annotations needed for
-direct acceptance. A gain needs at least one fewer on every case than the
-strongest matched baseline, zero accepted invalid programs, and no increase
-in descriptor bytes or runtime checks. Counts are exact. Record a tie or
-incomparable results separately. A rewrite changes the comparison question.
-Keep prototype and baseline authoring, independent reproduction and
-[adoption evidence](../assurance/workflow-contract.md#freeze-and-independence)
-separate.
+The comparison fixes the boundary change, oracle and decision rule at
+revision `4f5eec4f`. Count explicit restoration hints and scope annotations
+needed for direct acceptance. To claim a gain, require at least one fewer
+annotation on every case than the strongest matched baseline, zero accepted
+invalid programs and no increase in descriptor bytes or runtime checks.
+Record exact counts, ties and incomparable results. Evaluate rewrites
+separately. Distinguish prototype and baseline authoring from independent
+reproduction and [adoption evidence](../assurance/workflow-contract.md#freeze-and-independence).
 
 ## Peers
 
@@ -60,10 +60,8 @@ the actual argument against intervening writes when the caller reads a
 projection or forwards the record. An unknown interval on a projected
 field requires preservation of the entire affected input.
 
-The [consumers](../../tools/tests/fixtures/window-consume.hf) use no
-explicit close operations or local lifetime annotations. Both orders
-write byte 2 in the gap, then bytes 0 and 4 after the corresponding reads.
-Byte 4 belongs to the second window in both layouts. The six locked
+Neither consumption order needs an explicit close or a local lifetime
+annotation. Byte 4 belongs to the second window in both layouts. The six locked
 packages use identical client bytes. The [replay](../../tools/toolchain/indexed_windows.py)
 checks the producer, width equations, opaque observation, reads and final
 stores for a concrete initialization, and six allowed-write sets per
@@ -75,9 +73,10 @@ come from this public model. Separate source controls challenge all six
 live bytes and both premature reuses in the original layout.
 
 The [C11 probe](../../tools/tests/fixtures/window_probe.c) models the
-fixed widths with two pointers, writes to the start of the released
-window and compares every byte with the independent oracle. A provider
-that aliases the gap changes the result. The Linux ARM64 probe needs
+fixed widths with two pointers, writes to the start of each
+released window and compares every byte with the independent oracle.
+For the second window that write moves from offset 3 to 4 with the layout.
+A provider that aliases the gap changes the result. The Linux ARM64 probe needs
 16 bytes and no dynamic loan checks. Its two object files remain
 identical through the alias and index edits for each layout. This
 handwritten probe measures the proposed ABI only.

@@ -19,35 +19,37 @@ for both endpoints and support static checks for deadlock freedom.
 
 ## Surface quotients, AdapTT casts, and Trocq transfer
 
-- **Axiom-free Setoid/PER quotients (`QT-per`):** A surface `record Quotient<Name>(<Rep> ...)`
-  declaration containing an equivalence relation `definition` and proved `Sym`/`Trans`
-  `lemma`s elaborates into a partial equivalence relation (`PER`) on `Rep` paired with
-  respectfulness obligations (`Respectful f`) discharged by `<Op>Respectful` proofs for
-  every lifted operation `definition`. Non-respectful operations (`non_respectful_mod_refused`
-  or unproved `<Op>Respectful`) and unproved symmetry/transitivity obligations are refused.
-- **AdapTT functorial representation casts (`QT-cast`):** Representation changes between an
-  erased mathematical view and a packed runtime representation use `record RepCast<Name>(Src, Dst)`
-  declarations lowering to explicit `RepCast A B` records. Each cast preserves its declared
-  representation invariant (`invariant true` / `<Cast>Preserves`), sequential casts compose
-  associatively via `cast_comp` (`cast_id_left`, `cast_comp_assoc`), and mismatched
-  `target_type != source_type` compositions are refused. Any erasure or change to a runtime
-  representation requires its own lowering evidence.
-- **Trocq witness hierarchy without axioms (`QT-trocq`):** Following Trocq's modular
-  parametricity hierarchy, parametric relations carry a class index
-  `R0 <= R1 <= R2a <= R2b <= R3 <= R4` (`R0`: bare relation, `R1`: left map,
-  `R2a`/`R2b`: split/full relation bounds, `R3`: retraction, `R4`: full
-  equivalence/split surjection). `record TrocqTransfer<Name>(Src, Dst, <Class>, <Polarity>, <Eq>)`
-  declarations drive polarity analysis (`PolarityAnalyzer`, `flip_class` across arrows)
-  to request the weakest sufficient witness class, refuse insufficient witnesses (e.g., `R1`
-  for `R2a`/`R2b`/`R4`), and emit closed-context CIC transfer terms (`transfer_prop_r2a`,
-  `transfer_prop_r2b`, `transfer_equiv_r4`) checked under Rocq and `rocqchk` with zero axioms.
-- **Surface `.hf` lowering contract:** `lower_surface_quotient_module` and
-  `check_quotient_surface` in [quotient_transfer.py](../../tools/toolchain/quotient_transfer.py)
-  parse real `.hf` modules via the Menhir `--surface` parser without modifying the core
-  grammar, lower `Quotient*`, lifted `definition`, `RepCast*`, and `TrocqTransfer*` items into
-  checked `QuotientElaborator` obligations, and replay the emitted Gallina against
-  [quotient_transfer.v](../../tools/rocq/quotient_transfer.v) in Rocq + `rocqchk`,
-  closing `QT-per`, `QT-trocq`, and `QT-cast`. [Quotient transfer tests](../../tools/tests/test_holdfast_quotient_transfer.py)
+The [quotient checker](../../tools/toolchain/quotient_transfer.py) uses
+ordinary record, definition and lemma syntax. The Menhir surface parser
+reads the module. `lower_surface_quotient_module` and
+`check_quotient_surface` turn the following declarations into obligations
+for `QuotientElaborator`. The [tests](../../tools/tests/test_holdfast_quotient_transfer.py)
+replay the resulting Gallina against the [Rocq model](../../tools/rocq/quotient_transfer.v)
+using Rocq and `rocqchk` with no axioms.
+
+**Quotients (`QT-per`).** A `record Quotient<Name>(<Rep> ...)` declares
+a relation on `Rep`. Prove symmetry and transitivity with `Sym` and
+`Trans` to obtain a partial equivalence relation. For each lifted operation
+`f`, supply an `<Op>Respectful` proof of `Respectful f`. Missing proofs and
+operations that distinguish related inputs fail the check.
+
+**Representation casts (`QT-cast`).** A `record RepCast<Name>(Src, Dst)`
+lowers to a `RepCast A B` record. Each cast preserves its declared
+invariant (`invariant true` or `<Cast>Preserves`). Compose casts with
+`cast_comp` only when the first target matches the next source.
+The model checks identity and associativity (`cast_id_left`,
+`cast_comp_assoc`). Erasure and runtime representation changes still
+require lowering evidence.
+
+**Trocq transfer (`QT-trocq`).** Write
+`record TrocqTransfer<Name>(Src, Dst, <Class>, <Polarity>, <Eq>)`.
+The witness classes form the chain `R0 <= R1 <= R2a <= R2b <= R3 <= R4`.
+They range from a bare relation and a left map through split and full
+relation bounds to a retraction and a full equivalence or split surjection.
+`PolarityAnalyzer` uses `flip_class` across arrows to request the weakest
+sufficient witness. It rejects a weaker class such as `R1` when `R2a`
+is required. The emitted terms use `transfer_prop_r2a`,
+`transfer_prop_r2b` or `transfer_equiv_r4`.
 
 ### Packed representations
 

@@ -24,21 +24,20 @@ client needs. [FreeHold consumer and target assessment](https://github.com/symbi
 
 ## Selection and prerequisites
 
-Runtime floating point is outside the first release. A floating-point pilot
-needs a reviewed numeric format and operation contract, agreement between
-static and runtime evaluation, and target correspondence.
-[Primitive semantics](../language/first-release.md#primitive-semantics) ·
-[Required compiler route](../assurance/verification-strategy.md#compiler-route-decision)
+A floating-point pilot would extend the
+[first-release arithmetic rules](../language/first-release.md#primitive-semantics).
+Specify the format and operations, establish agreement between static
+and runtime evaluation and prove [target correspondence](../assurance/verification-strategy.md#compiler-route-decision).
 
 A fixed-point pilot specifies scales, ranges, rounding and overflow behavior
 and measures its accuracy on the selected workload.
 
-Select a pilot only after a named application needs clustering, its input and
-output contract is independently frozen, and the needed represented arithmetic,
-sequence libraries and compiler joins are qualified. Compare the supported
-subset and existing qualified implementation before adding language machinery.
-The [selection plan](../../PLAN.md#deferred-numerical-workload-selection) owns
-the pilot budget and prerequisites.
+Select a pilot when a named application needs clustering. First freeze
+its input and output contract independently. Qualify the arithmetic,
+sequence libraries and compiler stages it needs. Compare the supported
+subset and existing qualified implementation before extending the language.
+The [selection plan](../../PLAN.md#deferred-numerical-workload-selection)
+sets the budget and prerequisites.
 
 ## Portability and numerical guarantees
 

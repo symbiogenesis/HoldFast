@@ -67,10 +67,11 @@ and satisfy the [release gate](../extensions/handlers-async.md#cancellation-comm
 before resetting the arena and reissuing the backing. Replay a late completion
 for the previous grant and verify that the new grant stays live.
 
-The trial [checks the lifecycle model](../tooling/model-checking.md#finding-states-and-deadlocks)
-for a single history with both reset refusal and late completion, retains
-the replayable witness in `model_check.reach.recording` and requires an
-enabled transition in every reachable state before late completion.
+The [lifecycle check](../tooling/model-checking.md#finding-states-and-deadlocks)
+must find one history containing both reset refusal and late completion.
+It saves the witness in `model_check.reach.recording` and checks that every
+reachable state before late completion has an enabled transition. That
+check alone cannot guarantee eventual completion.
 
 The local C11 trial preserves the represented state on an overlapping
 submission and accepts half-open grants that touch either end of a live
@@ -265,16 +266,18 @@ representation or trust boundary separately.
 [Staging reference](../extensions/metaprogramming.md#design-references) ·
 [Final-image cost protocol](../assurance/workflow-contract.md#cost-of-the-verified-abstraction)
 
-The run record binds exact source and public contract, dependency and tool
-revisions, target/ABI/ISA features, compiler options, linked image digest,
-input classes and the measurement or proof used for each quantity. For each
-successful, rejected and cleanup path, report represented witnesses, validation
-branches, code bytes, peak stack and live storage, copies, memory traffic,
-synchronization and per-case cycles where available. Count dynamic alias
-checks, reclamation and device fences when the client uses them. Include code
-growth from specialization. Report the proof and checking costs off device,
-including changes after replacing a private representation. Rebuild and compare
-the artifact identities or record precisely which part of reproduction failed.
+Record the exact source and public contract, dependency and tool
+revisions, target, ABI, ISA features, compiler options, linked image digest
+and input classes. Identify the measurement or proof behind each quantity.
+
+For each success, refusal and cleanup path, report represented witnesses,
+validation branches, code bytes, peak stack and live storage, copies,
+memory traffic, synchronization and cycles where available. Count dynamic
+alias checks, reclamation and device fences when applicable. Include code
+growth from specialization. Report proof and checking costs off device,
+including changes after replacing a private representation. Rebuild and
+compare artifact identities or record where reproduction failed.
+
 The [measurement protocol](../assurance/workflow-contract.md#measurement-record-and-sampling)
 governs repeated runs. A sampled cycle count supports a measurement claim.
 A worst-case bound requires coverage of the declared inputs, schedules and

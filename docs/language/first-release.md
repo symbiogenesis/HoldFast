@@ -10,55 +10,47 @@ for platform admission.
 
 ## Release boundary
 
-This contract defines what the first supported release must deliver. It
-requires one retained compiler route for a bounded,
-synchronous subset with explicit machine representations,
-records and finite tagged sums, generics, stable dependent lengths and states,
-exhaustive matching, `Option`/`Result`, bounded loops, shared and exclusive loans,
-ownership transfer, resource-aware exits, closed effects and checked contracts.
-The resource interpretation governs permissions and disposal for unrestricted,
-affine, relevant-verdict and linear-obligation cases alongside
-[graded dependent typing](#default-graded-checking). Public interfaces fix
-representations, required-static inputs, effects and resource contracts.
-Local inference preserves them.
+The first release requires one retained compiler route for a bounded,
+[synchronous core](core-design.md). Its language features include records,
+finite tagged sums, generics, stable dependent lengths and states, exhaustive
+matching, `Option` and `Result`. Functions use shared and exclusive loans,
+ownership transfer, bounded `while` and `foreach` loops and checked contracts.
+Every exit must account for the resources it holds. The resource interpretation
+governs permissions and disposal for unrestricted, affine, relevant-verdict
+and linear-obligation values alongside [graded checking](#default-graded-checking).
 
-Ordinary `+`, `-` and `*` require representable results. The checker handles
-linear facts. Nonlinear facts need explicit proof or a named operation with
-the intended failure, wrapping or saturation rule. [Primitive semantics](#primitive-semantics)
-Runtime calls have closed effects, explicit at exports and inferable for
-[eligible helpers](#package-effect-contracts). Implicit `ref` receivers allow
-argument evaluation to read the receiver before exclusive access.
-[Two-phase borrowing](core-design.md#two-phase-receiver-borrows)
-Iteration-local loans end at each iteration boundary. Ordinary checking
-supports lending and spatial separation. The release uses `while` and
-`foreach`. The [ownership loop](reference.md#ownership-loops) is a bounded
-extension with a separate [qualification trial](../tooling/ownership-loops.md).
-[Loop resources](core-design.md#loans-and-control-flow) · [Loan checking](#default-borrow-checking)
+Public interfaces fix representations, required-static inputs, [closed effects](#package-effect-contracts)
+and resource contracts. [Local inference](#contextual-inference) preserves
+those choices. See [primitive semantics](#primitive-semantics) for arithmetic
+and representability, [two-phase borrowing](core-design.md#two-phase-receiver-borrows)
+for receiver calls and [loan checking](#default-borrow-checking) for lending
+and separation.
 
-Specifications and proofs use kernel-admitted mathematical definitions and
-libraries. Runtime representation and executable type conversion require
-separate admission. Each tool defines its supported subset independently of
-the release. [Mathematical prototype](../tooling/elaboration-prototype.md) ·
-[Pure prototype](../tooling/pure-prototype.md) · [Surface parser](surface-grammar.md)
+The kernel checks the interpretation of the exact source closure and its
+laws in the selected semantics. Relate the parsed source to that interpretation
+through checked binding and resource derivations. Typing the generated term
+alone leaves separate obligations for source meaning, concrete CHERI laws,
+representation, lowering, final bytes and admission.
+[Untrusted elaboration](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-05-020a)
 
-Language laws apply to the elaborated image in an existing semantic anchor.
-Located syntax and binding and resource derivations feed checked interpretation
-and source correspondence. The kernel checks the interpretation and laws for
-the exact source closure. Typing the generated term leaves separate obligations
-for source meaning, concrete CHERI laws, representation, lowering, final bytes
-and admission. [Untrusted-elaboration boundary](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-05-020a)
+Specifications and proofs can use kernel-admitted mathematical definitions
+and libraries. Runtime representation and executable type conversion require
+separate admission. For the forms each prototype can parse or check, see the
+[language reference](reference.md#how-to-read-this-reference).
 
-The first client uses caller-supplied storage and the [synchronous core](core-design.md).
-Later bounded pools require an actual allocator, manifest, exhaustion and
-reuse proofs. Heap allocation and boxing are explicit. Arbitrary grade domains,
-runtime multi-shot or shallow handlers, general reflection and generation,
-concurrent interior mutation, native self-hosting, ISA replacement and hardware
-authorship are outside the initial boundary. Async and one-shot capture need a
-separately accepted client and resource and lowering slice.
+The first client uses caller-supplied storage. Later bounded pools require
+an allocator, a manifest and proofs of exhaustion and reuse. Heap allocation
+and boxing are explicit. [Ownership loops](reference.md#ownership-loops)
+have a separate [qualification trial](../tooling/ownership-loops.md).
+Async and one-shot capture each need an accepted client and checked resource
+and lowering rules. Arbitrary grade domains, runtime multi-shot or shallow
+handlers, general reflection and generation, concurrent interior mutation,
+native self-hosting, ISA replacement and hardware authorship also fall outside
+the initial release.
 
-An [extension](../extensions/README.md) needs a named client, comparison with
-the supported subset, an implementation and qualification budget and a decision
-predicate. General domains and grade-directed tools follow the
+Each [extension](../extensions/README.md) needs a named client, a comparison
+with the supported subset, a budget for implementation and qualification and
+a decision criterion. General domains and grade-directed tools follow the
 [graded selection protocol](../extensions/graded-foundation.md#extension-selection-and-qualification).
 
 ### Default graded checking
@@ -233,28 +225,34 @@ The mathematical batch target builds this closure from local package
 revisions and binds its generated Gallina bundle to the exact lockfile.
 [Locked mathematical packages](../tooling/elaboration-prototype.md#locked-mathematical-packages)
 
-Each linked closure selects one revision per canonical package and one owner per module path. Incompatible dependency requirements fail resolution. Aliases change local spellings after resolution. Two revisions can be built in separate closures. The mathematical package checker enforces module-path uniqueness and reports both source digests on a collision.
+Each linked closure selects one revision per canonical package and one
+owner per module path. Incompatible requirements fail resolution. The
+mathematical package checker reports both source digests when module paths
+collide. Two revisions can build in separate closures.
 
-The initial import graph is acyclic and imports are explicit. Cycles report the
-cycle rather than depending on traversal order. Modules have no runtime
-initializers. Required-static initialization evaluates ordinary total pure
-definitions: each required-static input must resolve to an admissible closed
-value when its use is specialized, or the build reports a located obligation or
-refusal with no runtime fallback. [`const` declarations](surface-grammar.md#required-static-constants)
-spell the interface, and [the core's staging rules](core-design.md#refinement-effects-and-staging)
-bound conversion and erasure.
-A plain `import Module.Path;` introduces the namespace `Path`. Use
-`Path.Operation(...)` to call an export. `import Module.Path as M;` introduces
-the explicit namespace alias `M`. `import Module.Path { State, Busy as Occupied };`
-brings just those selected declarations into scope. Constructors retain their
-nominal identity under an uppercase alias. If two module paths end with the
-same name, give at least one an explicit namespace alias. All locked packages
-use the `math-2` edition.
-Qualified names resolve independently of import order. Duplicate local/imported
-bindings are errors unless an explicit alias distinguishes them. A public nominal
-identity comprises the resolved package instance, module path and declaration
-identity. Two package revisions with the same printed type name are distinct;
-neither structural similarity nor reflection can equate their private types.
+The initial import graph is acyclic. Report any cycle explicitly. Modules
+have no runtime initializers. Each [required-static input](surface-grammar.md#required-static-constants)
+must resolve to a closed value by specialization under the
+[core staging rules](core-design.md#refinement-effects-and-staging). Otherwise
+report the obligation or refusal at its source location. There is no runtime
+fallback.
+
+All locked packages use the `math-2` edition. Imports are explicit and
+independent of source order.
+
+| Import | Name in scope |
+| --- | --- |
+| `import Module.Path;` | Namespace `Path`, as in `Path.Operation(...)` |
+| `import Module.Path as M;` | Namespace `M` |
+| `import Module.Path { State, Busy as Occupied };` | Only `State` and `Occupied` |
+
+Use aliases to resolve duplicate local or imported names, including module
+paths with the same final segment. Otherwise the checker rejects the conflict.
+An alias changes only the local spelling. An uppercase constructor alias
+preserves the constructor's identity. The resolved package instance, module
+path and declaration identify a public nominal type. Private types from
+different revisions remain distinct even if they have identical names and
+structure. Reflection cannot equate them.
 
 ### Interface constraints and dispatch
 
@@ -301,9 +299,9 @@ invalidates the reachable component closure conservatively.
 ### Package effect contracts
 
 File-private functions, package-internal functions and private record methods
-can omit `~>` and infer their effect bounds. The checker collects reads and
-writes on caller-visible places and composes the closed footprints of the functions and methods the
-body invokes. At each call it maps the receiver and parameters to the actual
+can omit `~>` and infer their effect bounds. The checker combines direct reads and writes on
+caller-visible places with the closed effects of each function or method
+it calls. At each call it maps the receiver and parameters to the actual
 places. A write counts even if the helper restores the original value. A
 sibling module can use the inferred footprint of an `internal` function in
 the same locked package instance. Concrete interface calls and implicit
@@ -402,36 +400,32 @@ describes outcomes and confers no authority to perform the operation.
 
 ### Public API evolution
 
-Adding a case to a public closed union can break downstream exhaustive matches;
-adding a public export can make an existing open import ambiguous. Adding a
-required interface method or law changes the obligations of existing instances.
-Parameter labels, required-static status, grades, capture and effect bounds, and
-public representation participate in compatibility alongside parameter/result
-types. An upgrade that strengthens a precondition or weakens a postcondition can
-invalidate callers and their proofs. An upgrade that widens a published effect
-bound can invalidate callers whose own bounds no longer cover it. A helper
-refactor whose effects fit the existing published bound preserves that part of
-the interface and still requires fresh evidence for the changed locked inputs.
-A release must identify interface changes, version breaking changes accordingly,
-and supply a migration or retain an adapter where the prior interface can still
-be implemented. An API intended to admit new internal cases can expose an
-abstract type with stable eliminators.
+Adding a case to a public closed union can break downstream exhaustive
+matches. Adding a required interface method or law changes the obligations
+of existing instances. Review signatures, parameter labels, required-static
+inputs, grades, captures, effects and public representations. Stronger
+preconditions, weaker guarantees and wider effect bounds can all invalidate
+callers. A helper refactor within an existing effect bound preserves that
+part of the interface, but changed locked inputs still need fresh evidence.
 
-Run `holdfast-parser diff-contract BASELINE CANDIDATE` to review the authored
-changes to one module (add `--human` for a plain-text PR audit summary). The JSON
-report binds both source digests and lists added and removed public declarations,
-changed declaration fields, changes to imports and implementation declarations that
-can affect resolution, and a `review_summary` highlighting risk flags (such as
-changed preconditions/postconditions, dropped `!` prohibitions, and modified effect
-sets). In syntax mode, it flags structural weakening indicators (a dropped
-`ensures` clause, an added `requires` clause, a removed `ensures` conjunct, or
-a removed `!` prohibition), compares syntax without source locations or
-comments, includes contracts and effect clauses, retains transparent definition
-bodies, and omits executable function and theorem/lemma bodies, including
-those on nested members. This
-syntax mode treats changes to binder spelling and equivalent expressions as
-differences and gives no semantic compatibility, kernel assumption or runtime
-permission verdict.
+Identify and version breaking changes. Supply a migration or, where the
+prior interface is still implementable, retain an adapter. To allow new
+internal cases without exposing them to exhaustive matches, use an abstract
+type with stable eliminators.
+
+Use `holdfast-parser diff-contract BASELINE CANDIDATE` to compare two
+versions of a module. Add `--human` for a plain-text summary. The JSON
+report binds both source digests and lists public additions and removals,
+changed declaration fields and changes to imports or implementations that
+can affect resolution. Its `review_summary` flags changes to contracts and
+effect sets, including added requirements, removed guarantees or conjuncts
+and dropped `!` prohibitions.
+
+The default comparison ignores comments and locations. It retains contracts,
+effect clauses and transparent definitions but omits executable and proof
+bodies, including those of nested members. It reports renamed binders and
+equivalent rewrites as differences. This comparison alone cannot establish
+semantic compatibility, kernel assumptions or runtime permissions.
 
 Add `--semantic` for a directional comparison. In the JSON report,
 `semantic.clauses` records both implications for each changed role.
@@ -1044,7 +1038,11 @@ changing the private layout.
 
 ## Authoring idioms
 
-See [language reference](reference.md), [authoring style](../tooling/authoring-tools.md#common-style), and [checked code actions](../tooling/authoring-tools.md#compiler-verified-assist-dont-coerce-tooling). Unwrap before member access via `(Read()?).Value` or `match`.
+Unwrap a result before accessing a member. Write `(Read()?).Value` to
+[propagate failure](reference.md#errors-and-failure) or use `match` to
+handle it locally. See the [style guide](../tooling/authoring-tools.md#common-style)
+and [checked code actions](../tooling/authoring-tools.md#compiler-verified-assist-dont-coerce-tooling)
+for other common edits.
 
 ## Qualification
 
@@ -1054,14 +1052,23 @@ expected outcomes before implementing its HoldFast version. [Delivery plan](../.
 
 | Subject | Acceptance evidence |
 | --- | --- |
-| Interpretation and concrete resources | Checked elaboration-image laws, inhabited carrier state, read/write/init/frame/restoration; wrong-offset, alias, premature-restoration, and partial-init neighbors rejected at intended rules (no axiom/source substitutes for missing laws). |
-| Scalar and text behavior | Independent boundary fixtures for all types/ops: signed div/rem signs, 0 and MIN/-1, shift 0/width-1/width, exact/wrapping/saturating ops, target vs host width, invalid conversions, embedded NUL, malformed UTF-8/escapes, raw-string delimiter/indent/LF rules, static `IFormat<T>` formatting (`Result<usize, CapacityError>` on exact fit and exhaustion without heap/locale), scalar boundaries, and byte slicing (generated from independent oracle). |
-| Package composition | Two independent packages compose with fixed instances; import reordering preserves meaning; overlap, cycles, and conflicting nominal IDs diagnosed; locked builds reproduce closures; contract/rep/assumption/tool edits invalidate stale evidence. |
-| Graded dependent typing | Default build checks `NatExact`/`NatBound`, substitution, box/indexed-record elimination, and separate type/computation demands on a reviewed client; bad allowances, altered motives, and stale deps fail at obligations; ordered evaluation and erasure verified at representation endpoint (incl. zero/repeated args). [Default graded checking](#default-graded-checking) |
-| Borrowing precision | Default build checks proof-backed symbolic separation, conditional returns, and bounded lending; replays restoration/frame per exit; pairs positives and negatives on held-out clients; records unsupported cases, exhausted budgets, and checking cost. [Default borrow checking](#default-borrow-checking) |
-| Everyday ownership | Bounded collection/iterator, `.Model` predicates/slices, `TextBuilder<capacity>`/`IFormat<T>`, [two-phase receiver calls](loan-analysis.md#two-phase-receiver-trial), `invariant Clause: ...` / `open (...) lifts ...`, `CopyRepresentation` + `TransferType<T>`, fallible-builder, and `?` clients pass under actual reps and [borrow promotion](core-design.md#borrow-analysis-promotion) (failing escaped views, duplicated tokens, unwritten/vacant reads, early exits/whole calls under lifted clauses, stale content facts, lost verdicts). Bounded buffer/builder/relocation proofs pass a **capacity-invariance gate**: identical obligation counts and proof/certificate structure at $N = 4$ and $N = 10^9$ (8 and 10⁹ in first-slice pilot) modulo capacity literal, zero per-element unfolding, fitting 4 MiB Gallina and 120 s per-compile/combined replay (reporting actual timings separately). |
-| Complete software path | Source and independent contract reach retained backend with checked correspondence, representation, and lowering; final-byte, resource, observation, and admission duties meet owners (source, artifact, production evidence reported separately). |
-| Developer usefulness | Measure annotation burden, first useful diagnostic, latency, code/stack/storage impact, and repair cost across preserving refactors, rep changes, and contract changes on both clients (counting arithmetic lemmas/checked ops, effect clauses edited, snapshots/views/loop rewrites, and receiver vs snapshot spellings). |
+| Interpretation and concrete resources | Prove the laws for elaborated terms and exhibit an inhabited carrier with read, write, initialization, frame and restoration laws. Wrong offsets, aliasing, premature restoration and partial initialization must fail at the intended rule. Axioms and source examples cannot replace missing laws. |
+| [Primitive semantics](#primitive-semantics) | Use independent fixtures for every type and operation. Cover signed quotient and remainder signs, zero, `MIN / -1`, shift counts 0, width − 1 and width, exact, wrapping and saturating arithmetic, host and target widths and invalid conversions. |
+| [Bytes and text](#bytes-and-text) | Use an independent oracle for scalar boundaries, byte slicing, embedded NUL, malformed UTF-8 and escapes, and raw string delimiters, indentation and line feeds. Test static `IFormat<T>` formatting on exact fit and exhaustion. Check `Result<usize, CapacityError>` without a heap or locale. |
+| [Package composition](#modules-and-packages) | Compose two independent packages with fixed instances. Reordering imports must preserve meaning. Diagnose overlap, cycles and conflicting nominal identities. Reproduce locked closures and invalidate evidence after contract, representation, assumption or tool changes. |
+| [Default graded checking](#default-graded-checking) | Exercise all rules on a reviewed client. Reject invalid allowances, altered motives and stale dependencies at the relevant obligations. Check evaluation order and erasure on represented values, including unused and repeated arguments. |
+| [Default borrow checking](#default-borrow-checking) | Replay restoration and frame proofs at every exit. Pair valid and invalid cases on held-out clients. Record unsupported cases, exhausted budgets and checking cost. |
+| [Ownership libraries](#ownership-libraries) | Apply [borrow promotion](core-design.md#borrow-analysis-promotion) to clients with concrete representations. Test bounded collections and iterators, `.Model` predicates and slices, `TextBuilder<capacity>`, `IFormat<T>`, [two-phase receivers](loan-analysis.md#two-phase-receiver-trial), selective invariant lifting, `CopyRepresentation` and `TransferType<T>`, fallible builders and `?`. |
+| Invalid ownership | Reject escaped views, duplicated tokens, unwritten or vacant reads, early exits or whole-object calls with lifted clauses, stale content facts and lost verdicts. |
+| [Complete software path](../assurance/compiler-route-contract.md) | Check correspondence, representation and lowering of the source and independent contract through the retained backend. Meet final-byte, resource, observation and admission requirements. Report source, artifact and production evidence separately. |
+| Developer usefulness | Measure annotation burden, first useful diagnostic, latency, code size, stack, storage and repair cost for preserving refactors, representation changes and contract changes on both clients. Count arithmetic lemmas, checked operations, effect edits, snapshots, views and loop rewrites. Compare receiver and snapshot spellings. |
+
+**Capacity invariance.** Compare bounded buffer, builder and relocation
+proofs at capacities 4 and 10⁹. The first-slice pilot uses 8 and 10⁹.
+Require equal obligation counts and identical proof and certificate structure
+apart from the capacity literal. Reject per-element unfolding. Limit Gallina
+to 4 MiB and allow 120 seconds for each compilation and for the combined
+replay. Report actual timings separately.
 
 Both clients must meet their safety, resource, and admission limits. Record
 feasibility, recurring developer value, and adoption as separate decisions.
@@ -1087,7 +1094,7 @@ bounds, and permissions. The described byte extents may overlap. Framing checks
 the metadata and rejects overlap before any backing-byte access. After framing,
 the validator uses exclusive destination access and shared packet access. Success
 transfers the destination view loan to the result. Ordinary calls follow the
-core loan rules. [Core loan rules](core-design.md#loans-and-control-flow)
+[core loan rules](core-design.md#loans-and-control-flow).
 
 The scalar packet lowerer checks the public entry, result and error ABI before
 emitting C. The destination is a `ref` tied to the returned view's region, the
@@ -1136,21 +1143,25 @@ Short extents with otherwise valid descriptors also reach that refusal.
 [Deployed entry evidence](../assurance/compiler-route-contract.md#evidence-for-each-deployed-claim) ·
 [Foreign entry qualification](../../PLAN.md#q25ap)
 
-For the layout where each descriptor's cursor equals its logical base, the
-Rocq model relates logical disjointness to disjoint backing bytes at a common
-arena origin. The model derives aligned, in-bounds access to all six scalar
-fields from abstract live read authority, 40-byte object bounds and 36
-initialized bytes. Its controls exercise valid short and overlapping spans,
-misbound extents, and a descriptor bound that excludes a required field. The
-protected-entry interface combines those laws with role-specific authority,
-bounds and alignment for the four objects. Its controls admit valid short and
-overlapping spans while refusing a truncated descriptor, aliased arguments,
-missing result write authority, or an uninitialized descriptor field byte.
-The deployed caller supplies concrete evidence for the interface's premises
-and binds the spans to values decoded from those descriptor objects.
-The installed linkage must restrict untrusted callers to the checked entry
-and keep the raw entry unreachable to them.
-[Packet span layout](../../tools/rocq/packet_span_layout.v)
+The [span layout proof](../../tools/rocq/packet_span_layout.v) uses a
+common arena origin and sets each cursor equal to its logical base. This
+makes logical disjointness imply disjoint backing bytes. Live read authority,
+40-byte descriptor bounds and 36 initialized bytes suffice for aligned
+access to all six fields. The protected entry also checks each object's
+authority, bounds and alignment. Controls admit overlapping or short spans
+and reject misbound extents, truncated or uninitialized descriptors,
+aliased argument objects and missing result write authority.
+
+The [guard proof](../../tools/rocq/packet_entry_bridge.v) assumes decoded
+capabilities, object ends within 36 bits, initialized descriptor fields
+and represented spans. The address bound makes the guard's 64-bit end
+calculations exact. Three ordered comparisons then imply all six pairwise
+separations. With the role permissions, these facts establish the entry
+predicate, metadata and backing access, writable disjoint result fields,
+read-only view narrowing from the destination and safe `usize` additions.
+Controls reject truncated results, writable or packet-derived views,
+writable packet descriptors, shifted or misaligned cursors and misordered
+objects. The guard alone can accept uninitialized metadata.
 
 The [arena proof](../../tools/rocq/packet_resources.v) relates the
 elaborated spans to one backing store. It assumes matching entry extents,
@@ -1162,8 +1173,6 @@ byte after the call. On success, the read-only view starts four bytes into
 the destination and covers exactly the copied payload. A live view blocks
 owner writes even when empty. Closing it invalidates further reads through
 that loan and restores owner writes. Refusals permit immediate reuse.
-The admitted machine must still supply the backing store and entry premises.
-[Source replay](../../tools/README.md#freehold-packet-pilot-replay)
 
 The [caller history](../../tools/rocq/packet_guarded_resources.v#guarded_execution)
 instantiates these laws with a single sequence of writes. For a successful
@@ -1174,29 +1183,6 @@ short or overlapping pair before reading the arena. The
 publishes nine little-endian fields. On success they decode to the
 read-only payload view. On failure the tag and both permissions are clear.
 Publication preserves the input descriptors, span bytes and caller access.
-The installed caller must still establish the guard inputs and write history.
-
-The [guard-to-layout bridge](../../tools/rocq/packet_entry_bridge.v) derives
-the protected entry predicate and metadata and backing access laws from
-acceptance by the abstract entry guard, given decoded capability fields,
-36-bit bounded object ends, initialized descriptor bytes and represented
-spans. Guard acceptance alone is insufficient: an accepted guard with
-uninitialized metadata does not satisfy the entry predicate. Machine
-decoding, initialization, span representation and installed linkage must
-still be established at the admitted image.
-
-The layout proof derives all six pairwise object separations from the three
-ordered guard comparisons when each object end stays within the modeled
-36-bit address limit. The bound makes the guard's 64-bit end calculation
-exact. The proof combines those structural checks with role permissions,
-caller-initialized descriptor fields and represented spans to establish the
-abstract entry premises. It also establishes writable, disjoint result-object
-fields, returned-view bounds narrowing with read-only non-packet authority, and
-the packet `usize` addition non-overflow bound, with controls refusing truncated
-result bounds, writable or packet-origin returned views, writable packet
-descriptors, misaligned or shifted cursors, and misordered objects. The concrete
-caller and machine proofs must connect those facts to the checked instructions
-and decoded descriptor bytes.
 
 The [development packet entry](../../tools/toolchain/packet_protected.py)
 uses a trusted local assembly caller to initialize the two descriptors,
@@ -1214,82 +1200,60 @@ comparison and returns through the original link. Legal short and overlapping
 spans retire the full guard, reach the validator and freshly write `FramingShort`
 without an arena access. These runs use the development compiler and a shared harness
 PCC. Deployment still requires the installed call-site, capability wiring
-and linkage evidence above.
+and linkage. The installed caller and admitted machine must establish the
+guard inputs, descriptor decoding, initialization, span representation
+and write history used above. Untrusted callers must enter through the
+checked guard and have no path to the raw entry.
 
 #### Qualification and receipt binding
-
-The receipt binding report publishes `source_proof_audit` with the retained
-export and solver-trust counts, statement digest, and the classifier and
-layout theorem lists and statement digests. A compiler-backed FreeHold
-handoff binds this same audit under its packet replay entry.
-[Packet replay handoff](../../tools/README.md#freehold-packet-pilot-replay)
 
 `python tools/run.py holdfast-parser first-slice` runs fresh proof and
 execution checks. [Qualification implementation](../../tools/toolchain/first_slice.py)
 
 | Check | Evidence |
 | --- | --- |
-| Source proof | Menhir parse -> Gallina -> `rocq c` -> assumption audit (empty `solver_trust` for `accepted`) -> `rocqchk`; appended false equality must fail at target def. |
-| Packet outcome and bytes | The classifier checks the opaque validator's error precedence, copied count, framing and protocol refusals, accepted view permissions, copied bytes and zero padding. A separate proof inspects the elaborated destination on every exit. Its base, length, tag and permission bits equal their original values. With the entry permissions, every originally in-bounds byte from offset eight onward keeps its value. The receipt binds all eight theorem statements. [Classifier and destination proofs](../../tools/rocq/packet_source_correspondence.v) |
-| Entry layout proof | `rocq c` and `rocqchk` check 19 abstract guard, descriptor, backing span, result-object, returned-view and `usize` non-overflow laws. The `packet_span_layout` receipt records the audited theorem names and statement digest. |
-| Capacity and refusals | Equal proof structure and inference/reduction work at capacities 8 and 10⁹; negative fixtures parse without `/*error*/` and fail at expected line/col/category/message. |
-| Capability execution | Handwritten purecap checks 4-byte view has data-load permission only; Sail rejects writable-view variant, traps store through narrowed view, and reproduces bounds/tag traps. |
-| Optional CompCert execution | Lower validator/drivers to Clight/C, run CompCert `-interp` and Sail purecap images across passing paths and mutated view origin/write-perm/payload/padding/checksum/clearing controls (`--ccomp /abs/path/to/ccomp` requires it; otherwise `compcert_sail.available: false`). [Compiler build contract](https://github.com/symbiogenesis/FreeHold/blob/main/docs/implementation/contracts/contained-compiler-reuse.md) |
-| Guest C11 regression | System C11 `-O0`/`-O2` checks all 5 exits and verifies cursor, base, length, tag, permissions before payload reads (refusing input-pointing empty/4-byte cursors and writable views). |
-| Inline proof erasure | [Native regression](../../tools/tests/test_holdfast_packet_erasure.py) adds assertion/proof to checksum, replays module, and verifies identical guest binaries at `-O0`/`-O2` (false assertion fails elaboration). |
+| Source proof | Parse with Menhir, emit Gallina, run `rocq c`, audit assumptions and run `rocqchk`. Acceptance requires empty `solver_trust`. An appended false equality must fail at the intended definition. |
+| [Packet outcome and bytes](../../tools/rocq/packet_source_correspondence.v) | With the validator opaque, check error precedence, copied count, framing and protocol refusals, accepted view permissions, copied bytes and zero padding. Separately check all five destination metadata fields on every exit and preservation of every in-bounds byte from offset eight under the entry permissions. Bind all eight statements. |
+| [Entry layout](#foreign-entry) | Check 19 abstract laws with `rocq c` and `rocqchk`. Record the audited theorem names and statement digest under `packet_span_layout`. |
+| [Capacity](../../tools/toolchain/first_slice.py#_run_capacity_invariance_gate) and refusals | In addition to capacity invariance, require equal inference work, reduction counts and Gallina byte lengths. Negative examples must parse without `/*error*/` and fail at the expected line and column with the expected category and message. |
+| Capability execution | Check a handwritten purecap example with data-load permission only on the four-byte view. Sail must reject a writable variant, trap a store through the narrowed view and reproduce bounds and tag traps. |
+| [Optional CompCert execution](https://github.com/symbiogenesis/FreeHold/blob/main/docs/implementation/contracts/contained-compiler-reuse.md) | With `--ccomp /abs/path/to/ccomp`, require Clight/C lowering of the validator and drivers, CompCert `-interp` and Sail purecap runs. Test changed view origin, write permission, payload, padding, checksum and clearing. Without a compiler, report `compcert_sail.available: false`. |
+| Guest C11 regression | Check all five exits at `-O0` and `-O2`. Verify cursor, base, length, tag and permissions before reading the payload. Reject writable views and empty or four-byte views pointing into the input. |
+| [Inline proof erasure](../../tools/tests/test_holdfast_packet_erasure.py) | Add a proof and assertion to the checksum, replay the module and require unchanged guest binaries at `-O0` and `-O2`. A false assertion must fail elaboration. |
 
-`holdfast-parser check-packet-source-core` checks the authored forms of the
-four ordered branch predicates and their local inputs against the independent
-classifier. It reports each condition's byte span and checks that the success
-return uses `payloadLen` for the copied count and the read-only destination
-slice at offset four. The projection records the slice and read-only
-conversion source spans. The Rocq binding shows that each in-bounds view
-read yields the copied packet byte and that reads outside the view's extent
-yield no byte. It also checks that all four error exits return no view. The controls change
-each predicate or the payload length binding, count, offset, extent or view
-origin while preserving the result constructors.
-The framing projection records the destination and packet length comparisons
-and `dst.Disjoint(pkt)`. The generated Rocq binding checks the source limits
-and compares the decision against the reference framing test. Successful
-framing gives disjoint backing bytes when both span descriptors represent
-their ranges in the same arena. The deployed caller must establish those
-representation premises. [Foreign entry](#foreign-entry)
-The scrub projection binds the direct destination fill after the framing
-guard, including its zero offset, eight-byte extent, and zero fill value.
-The authored core's Rocq replay checks that protocol refusals zero the work
-area and preserve the destination suffix in the model.
-The authored core reads the magic and flags from packet offsets zero and
-three and compares them with the checked source literals. Rocq checks that
-both header reads are in bounds after framing succeeds and that either
-mismatch selects `BadMagicOrFlags`.
-The success-path copy projection reports the byte spans of the four ordered
-header assignments and the borrowed payload helper call. It checks both
-payload slices at offset four and a single copy of the checked length. The
-controls change a header value or operator, duplicate an assignment, vary the
-payload arguments or add a helper write while preserving the return.
-Rocq also parses the exact authored scrub statement and four ordered header
-assignments, comparing the parsed writes with the projected scrub and copy
-operations. Header values resolve through the checked guard input offsets.
-The binding retains all five statement spans and bytes. Rocq also parses all
-five authored validator returns in non-overlapping source order. It checks
-the four error constructors and the success result's copied count, explicit
-shared borrow, slice offset and length, and read-only destination view against
-the projection. The report records the five return statement spans and bytes.
-Rocq also parses the complete checksum and payload-copy helper bodies and
-their two call statements. The binding checks the seed, typed loop bound,
-strict guard, XOR read and accumulator return, the two copy slices and their
-aliases and count, and the two borrowed call modes and order. The report binds
-both helper body spans and both invocation spans to their exact source bytes.
-The declaration proof reads the complete error union and returned record and
-the signatures of the validator and the two helpers. It checks the result
-region, parameter modes and types, and declared effects. Across the three
-functions, the bounded parser decodes 15 requirements on permissions, extents
-and disjointness. It also recognizes the ten ordered guarantees of the
-validator. In the span model, the validator's entry premises and successful
-framing and length checks establish the requirements of both helper calls.
-The [file checker](../../tools/rocq/packet_package_syntax.v) consumes the
-complete module and 32 declarations. It checks the exact source spans of the
-five interface declarations against the fragments above.
+**Source correspondence.** The [packet source checker](../../tools/toolchain/packet_source_core.py)
+binds the exact bytes of the [validator](../../examples/first_slice.hf)
+to seven operations. See [individual packet checks](../../tools/README.md#individual-packet-checks)
+for the command, source spans, proof units and receipt fields.
+The [bounded parser](../../tools/rocq/packet_package_syntax.v) covers the
+module, all 32 declarations and the bytes between them. Resolution checks
+each use against its type, binding, byte origin or loan mode. Substituting
+the flags byte for the magic byte preserves file coverage but fails
+resolution.
+
+The validator and its two helpers have 15 requirements on permissions,
+extents and disjointness. In the span model the validator's entry permissions
+and successful framing and length checks imply the helper requirements.
+Rocq checks the four ordered branch conditions and their inputs against
+an independent [classifier](../../tools/rocq/packet_source_correspondence.v).
+
+| Step | What the proof checks |
+| --- | --- |
+| Framing | Both length comparisons and `dst.Disjoint(pkt)` agree with the reference test. [Represented descriptors](#foreign-entry) in a common arena make the backing bytes disjoint on success. |
+| Clear | The fill starts at offset zero and writes eight zero bytes. Each subsequent refusal preserves those zeros and the original suffix. |
+| Header | After framing, offsets zero and three are valid. A magic or flags mismatch selects `BadMagicOrFlags`. |
+| Length | The two extent checks use the same sum at distinct sites. The arithmetic check binds each of the three additions in the program to its operands, source and C spans and word equations. |
+| Checksum | Seed with `0x5A ^ rawLen`. In `0..4usize`, XOR `pkt[4 + i]` into the accumulator only when `i < payloadLen`. Prove each read in bounds, the result equal to the classifier's fold and the comparison against the declared checksum correct. |
+| Copy | Check the four ordered header assignments, their input offsets and the borrowed helper call. Both slices start at offset four and the helper copies the checked payload length once. |
+| Return | Each error returns no view. Success returns `payloadLen` and a shared read-only slice of the destination. An in-bounds read returns the copied packet byte. An out-of-bounds read yields no byte. |
+
+Controls preserve the result constructors while changing a predicate,
+payload length binding, copied count, slice offset, extent or view origin.
+Others shift a checksum read, change or duplicate a header assignment,
+vary a helper argument or add a helper write. Each must fail the relevant
+check. For arbitrary input spans the [execution proof](../../tools/rocq/packet_elaborated_execution.v)
+equates the projected result and destination with the elaborated validator.
+
 The [auxiliary reader](../../tools/rocq/packet_auxiliary.v) decodes the write
 indices, byte arguments, loop fill and returned slice of the four auxiliary
 declarations. It checks six computational exports and five guarantees. For
@@ -1299,6 +1263,7 @@ write bounds, descriptor and permission invariants, preservation of bytes
 from the bound onward and strict decrease of the remaining count. The
 subtraction also succeeds at termination. Every byte read after the indexed
 writes agrees with the symbolic fill, including for an empty range.
+
 The [theorem checker](../../tools/rocq/packet_laws.v) matches the proof forms
 and checks the elaborated witnesses against independently stated propositions
 for the twelve span laws and seven packet scenarios.
@@ -1309,6 +1274,7 @@ assertions bind the actual returned count and view. They check the length
 and read-only permissions, the base where asserted, and all six payload
 reads across the two nonempty cases. Swapping the two reads in the partial
 case fails on a packet containing distinct payload bytes.
+
 The [outcome reader](../../tools/rocq/packet_outcome_syntax.v) checks
 the remaining four definitions, including their binders and calls. The parsed
 checksum, bounds and comparison operands determine the modeled specification.
@@ -1317,161 +1283,49 @@ and the classifier. With the entry permissions, the generated binding also
 checks the elaborated checksum, result projection, classification and validity.
 Reducing only the specification's payload limit to three preserves file
 coverage but disagrees with the unchanged validator on a four-byte payload.
-For the validator and two helpers, the bounded resolver derives local types
-and checks each use against its binding, including its byte origin or loan
-mode. It checks the signatures, contracts and bodies of all three functions.
-Erasing the resolved operations produces the seven steps executed below.
-Replacing the magic byte with the flags byte passes file coverage but fails
-resolution. The arithmetic check binds each of the three additions to its
-operands, source and emitted C intervals and word equations. Both length
-checks use the same expression at distinct sites.
 
-The module erasure check replaces all 19 theorem declarations with spaces,
-retaining the original byte coordinates. Rocq checks coverage by the other
-13 declarations. The same resolver recovers the seven steps, and the
-[contract interpretation](../../tools/rocq/packet_contract.v) checks each
-of the ten guarantees on their result and destination under the three
-entry permissions. Re-elaboration preserves 24 computational definitions by
-conversion, including the two types and their operations, specifications,
-functions and mutable post-states. The checker compares the 35 generated
-contract statements modulo binder and declaration numbering. Rocq checks
-equality of the propositions and audits both sets of proofs.
-The [generated binding](../../tools/toolchain/packet_source_core.py)
-checks the exact erased bytes, including all gaps between declarations.
-It uses one prelude for both elaborations. The resolved steps produce
-the same result and destination as the theorem-free validator, satisfy
-the ten guarantees and recover the scenario assertions. The indexed header
-writes agree with the retained helper through its final stores and returned
-slice. The C lowerer still requires the original laws and scenarios.
-These checks cover the fixed proof forms in the packet file. General
-frontend correspondence and whole-function Clight evaluation remain open.
+**Erasure.** Keep two checks separate.
 
-For the three checked additions, the [Clight replay](../../tools/README.md#packet-clight-additions)
-uses the contained compiler's `eval_expr`. Given the represented operand in
-the corresponding temporary, the Clight value and the checked HoldFast word
-both represent the exact natural sum. The length proof requires only that the
-length byte passed the payload limit. This covers a later extent refusal.
-The guard proofs check the unsigned byte conversion, the three ordered
-length tests and both checksum comparisons. With the successful length
-guard, the selected index lies within the packet. Clight evaluates the
-read arguments and the helper's signed byte displacement. For a represented
-packet in a 36-bit arena, the proof requires a byte sequence covering the
-declared length. It identifies the element at the selected index and proves
-that a CompCert byte load at the calculated address returns that value if
-the block represents the sequence. The separate
-compiler context has external assumptions. The replay pairs each printed
-register with its identifier in the compiler's ordered value declarations.
-Rocq checks the name, identifier and declared type of each operand before
-using the identifier in the temporary environment. This relies on the Q39
-printer and typed record describing the same program in declaration order.
-The [representation replay](../../tools/README.md#packet-clight-representation)
-compares the expression annotations and numeric span tag with a private
-rebuild's internal program. The same preprocessed input must produce
-identical printed Clight and assembly. This comparison trusts the observer
-and the rebuild for the unprinted fields.
+- Replace the 19 theorem declarations with spaces to preserve byte
+  coordinates. Recheck all remaining declarations and gaps, resolve the
+  same seven steps and re-elaborate with the same prelude. Rocq checks
+  the [ten guarantees](../../tools/rocq/packet_contract.v), scenario
+  assertions and final state, including the header helper's returned
+  slice and stores. Require conversion of all 24 computational definitions
+  and equality of the 35 contract propositions after renumbering. Audit
+  both sets of proofs. The C lowerer still requires the original laws and
+  scenarios.
+- Compare the executable syntax of all four functions before and after
+  inline proof erasure. Ignore locations, specifications and pure proof
+  statements. Preserve operators, operands, types, loan modes, calls and
+  control flow. The [projection controls](../../tools/README.md#individual-packet-checks)
+  check both proof-only and runtime edits.
 
-The [CompCert memory proof](../../tools/toolchain/PacketClightMemory.v)
-instantiates the [arena laws](../../tools/rocq/packet_resources.v) for one
-block and compartment. Given the initialized spans and write permissions,
-all modeled scrub and copy stores succeed. The proof preserves disjoint
-loads and derives the checksum byte load from initialization and successful
-framing, including the effects of clearing the destination. The caller
-must supply the initial memory mapping.
+These proofs cover the packet file's fixed forms. General parser correctness,
+frontend correspondence and erasure require separate evidence.
 
-The [checksum call proof](../../tools/README.md#packet-clight-call) starts
-after the modeled clear with a selected payload index and the cursor in a
-separate descriptor block. It checks that the clear preserves the cursor,
-the pointer advance fits the 64-bit target and the unsigned load returns
-the selected byte. For the observed Clight call, the proof assumes the
-three argument temporaries, same-compartment symbol resolution and
-external operation laws for the seven builtins. It reaches the caller's
-result temporary with unchanged memory.
+**Clight execution.** The [complete-function proof](../../tools/README.md#packet-entry-and-complete-functions)
+runs the internal validator through return on all five paths. It assumes a
+64-bit program with the ten observed functions and span declaration, a
+successful preparation from the caller's write history and the required
+[external operations](../../tools/README.md#packet-external-operations).
+A [private compiler instance](../../tools/README.md#packet-compiler-instance)
+satisfies all 314 operation laws. Agreement with the installed caller,
+qualified compiler and [deployed machine](../assurance/compiler-route-contract.md#evidence-for-each-deployed-claim)
+still requires independent evidence.
 
-The [caller replay](../../tools/README.md#packet-clight-caller) derives
-the cursor load from the six descriptor stores, resolves the reader from
-its program definition and executes the argument moves. Given the two
-preserved pointers, counter and comparison operands at the payload test,
-it follows both branches. A selected byte reaches the unsigned cast before
-the XOR. A skipped index leaves the temporaries unchanged. The proof
-assumes the external semantics of the seven reader operations and four
-caller moves.
+For the assumptions, controls and replay commands, follow the proof from
+[arithmetic](../../tools/README.md#packet-clight-additions),
+[representation](../../tools/README.md#packet-clight-representation),
+[checksum calls](../../tools/README.md#packet-clight-call), the
+[caller](../../tools/README.md#packet-clight-caller), the
+[loop](../../tools/README.md#packet-clight-loop), the
+[decision](../../tools/README.md#packet-clight-decision) through the
+[validator paths](../../tools/README.md#packet-clight-header).
 
-The [loop replay](../../tools/README.md#packet-clight-loop) derives those
-inputs from the checksum function's arguments. It follows the accumulator
-through all four iterations and the return, assuming the same operations
-and eight more typed moves. The returned byte agrees with the extracted
-checksum and with the elaborated helper on a span containing the same bytes.
-The [validator replay](../../tools/README.md#packet-clight-decision) checks
-the length conversion, argument moves, call and result comparison.
-
-The [header replay](../../tools/README.md#packet-clight-header) checks
-the validator from framing through branch selection.
-The [framing proof](../../tools/toolchain/PacketClightGuards.v#framing_execution)
-reads the destination length first. Only a destination with room for eight
-bytes requires the packet length. Only when both lengths suffice does the
-validator call the [disjointness helper](../../tools/toolchain/PacketClightDisjoint.v#disjoint_execution).
-The helper reads both logical bases and lengths, orders the bases and
-returns the source disjointness bit without changing memory or emitting events.
-
-On framing rejection the destination is unchanged. Otherwise the
-[composition](../../tools/toolchain/PacketClightFill.v#framing_to_decision)
-executes the eight clear stores, reads the four header bytes,
-checks magic and flags, then checks the payload
-limit and both extents in order. Only a valid header and length reach the
-checksum call. Each path selects the branch corresponding to the extracted
-source exit. The proof requires a complete packet prefix, three pointers,
-readable destination length, logical base and cursor fields as needed,
-and descriptor offsets that fit when advanced by 16 bytes. It derives
-the packet fields from the six descriptor stores.
-
-The [rejection proof](../../tools/toolchain/PacketClightReject.v#framing_to_rejection)
-continues from framing through the return on each of the four errors.
-It requires distinct blocks for backing storage, both descriptors and
-the result. Under the stated layout, readability and write permissions,
-it checks the error code, invalidated view and byte observations against
-the erased validator. On success, the [writer proof](../../tools/toolchain/PacketClightWrite.v#framing_to_payload)
-executes the four header writes and preserves the packet. The
-[copy proof](../../tools/toolchain/PacketClightCopy.v#framing_to_publication)
-follows both temporary descriptors through the copy and their release.
-The [successful return](../../tools/toolchain/PacketClightPublish.v#framing_to_success)
-publishes the exact payload extent and removes write permission.
-
-The [entry proof](../../tools/README.md#packet-entry-and-complete-functions)
-constructs the four blocks from a checked write history and uses the
-observed ten functions and span layout to connect the five exits.
-The [operation model](../../tools/README.md#packet-external-operations)
-satisfies the required laws. The installed caller, the qualified compiler's
-definitions and external semantics, and correspondence to the deployed
-image remain open.
-
-The checksum helper projection checks the `0x5A ^ rawLen` seed, the
-`0..4usize` loop and its `i < payloadLen` guard, the single XOR update with
-`pkt[4 + i]` and the accumulator return. The report records the authored
-byte spans for these operations. The authored core computes the checksum from
-the length byte and the selected payload prefix, then compares it with the
-declared checksum byte. Its Rocq replay checks the prefix and the packet
-extent required for each read. The independent classifier also proves that
-the elaborated checksum helper returns its bounded XOR fold. Moving the
-classifier's first payload read one byte forward fails that proof.
-[Packet source checker](../../tools/toolchain/packet_source_core.py) ·
-[Classifier correspondence](../../tools/rocq/packet_source_correspondence.v)
-
-The generated binding executes the projected instructions on the same span and
-word types as the elaborated validator. For all input spans, Rocq checks equality
-of the full result and the destination after the call. This includes the view
-on success and the destination on each refusal. With the validator's entry
-permissions, the independent classifier identifies the outcome and copied count.
-[Execution proof](../../tools/rocq/packet_elaborated_execution.v)
-
-The packet source-core audit compares a location-independent executable syntax
-projection before and after proof erasure for all four packet functions. It
-retains operators, operands, types, borrow modes, calls and control structure,
-while excluding specification clauses and pure inline proof statements. The
-generated binding records each function's projection digest. A neighboring
-source adds six pure proof statements across the four functions and preserves
-the projection and normalized C11; same-shape runtime expression changes are
-refused independently in each function. This checks the bounded packet
-projection, not parser correctness or arbitrary erasure correspondence.
+**Receipt binding.** The report's `source_proof_audit` records export and
+solver-trust counts, statement digest and the classifier and layout theorem
+lists and statement digests. A compiler-backed FreeHold handoff includes the same audit.
 
 `python tools/run.py holdfast-parser first-slice-bindings <receipt.json>`
 checks a schema-2 receipt against the checkout and its tools. It regenerates
@@ -1518,20 +1372,14 @@ correspondence, compiler refinement, contextual preservation and admission.
 [Deployed evidence](../assurance/compiler-route-contract.md#evidence-for-each-deployed-claim) ·
 [Exact executable acceptance](../../PLAN.md#q25ba)
 
-For the FreeHold pilot, generate the receipt with `first-slice --ccomp`.
-`freehold-handoff --packet-receipt` checks and records the resulting receipt
-and derives the target tool identities from it. When a consumer at the same
-pinned revision has different checkout or tool paths, export a portable bundle
-with `first-slice-bindings <receipt.json> --export-bundle <dir>` or
-`freehold-handoff --verify <manifest.json> --export-bundle <dir>`, then verify
-the exported directory (passing `--ccomp` when the local compiler path differs).
-Portable checks retain the producer revision, exact tool/image digests, and
-`proof_replayed: false`, and do not substitute for explicit fresh or cold replay
-when required.
-[FreeHold pilot replay](../../tools/README.md#freehold-packet-pilot-replay)
+For a compiler-backed receipt and instructions on transferring evidence
+between checkouts, see [FreeHold pilot replay](../../tools/README.md#freehold-packet-pilot-replay)
+and the [portable bundle commands](../../tools/README.md#individual-packet-checks).
+A binding match, including one from a portable bundle, cannot replace
+required fresh or cold replay.
 
-The packet observer checks each recorded read of the backing arena or either
-input descriptor against the preceding writes to those bytes. It also checks
+**Observed calls.** The packet observer checks each recorded read of the
+backing arena or either input descriptor against the preceding writes to those bytes. It also checks
 reads of result storage and requires those bytes to have been written during
 the call. A conflicting read value refuses qualification and binding even if
 the result and final memory agree with the caller's expectations. The observer
@@ -1539,15 +1387,18 @@ requires reads of both descriptors' base and length fields before the first
 backing access. It refuses any write to the shared packet descriptor, including
 a write followed by restoration before return.
 
-For [protected histories](../../tools/README.md#protected-packet-histories),
-the [Rocq footprint check](../../tools/rocq/packet_footprint.v#sound)
+Each frozen input specifies a complete byte footprint. The
+[Rocq check](../../tools/rocq/packet_footprint.v#sound) for
+[protected histories](../../tools/README.md#protected-packet-histories)
 also requires each expected arena byte to be read. Framing failure reads
-none. Header and extent failures read the four header bytes. A checksum
-decision reads the header and exactly the declared payload. Repeated reads
-cannot substitute for a missing byte. The writes cover exactly the 52
-result bytes and, if framing passed, the first eight destination bytes.
-Every prefix preserves the packet, both descriptors, result padding and
-the rest of the arena.
+and writes no arena bytes. Header and extent failures read the four header
+bytes. A checksum decision reads the header and exactly the declared
+payload. Repeated reads cannot substitute for a missing byte. Writes cover
+exactly the 52 result bytes and, if framing passed, the first eight
+destination bytes. Qualification and binding require those writes even
+when omitting a store would preserve the final contents. Every prefix
+preserves the packet, both descriptors, result padding and the rest of
+the arena.
 
 During each observed call, each read must fit within the live callee stack or
 within one argument. Each store must fit within the live stack or one writable
@@ -1573,9 +1424,3 @@ bits. The last retired instruction before the caller resumes must be the scalar
 ABI return through the original tagged sentry. The observer compares the sentry
 bits at entry, at that instruction and at caller resumption.
 [Frame and call contract](../assurance/compiler-route-contract.md#route-boundaries-and-closed-emission-family)
-
-Each frozen input also specifies the complete byte footprint. Framing refusals
-have empty backing footprints. Other exits read the expected header and payload
-bytes for their path and write all eight bytes of the destination work area.
-Qualification and binding require those byte sets even when omitted stores
-would leave the same final contents.

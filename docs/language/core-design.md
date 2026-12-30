@@ -28,11 +28,10 @@ immutable environment and proved representation. General runtime higher-order
 functions, recursive heap data and dynamic dispatch are excluded.
 
 Specifications and proofs use Rocq-admitted dependent families and total pure
-functions. Reuse a single total pure definition in contracts and implementation
-where the same computation is intended, rather than maintaining equivalent
-formulas by hand. Its represented implementation still requires range,
-representation and lowering laws. Proof evaluation grants no runtime authority,
-and clients of an opaque definition use its public laws, not its private body.
+functions. When the same computation appears in a contract and its implementation,
+reuse a single total pure definition. Its executable form still needs range,
+representation and lowering laws. Proof evaluation grants no runtime authority.
+Clients of an opaque definition can rely only on its public laws.
 
 The bounded sequential fixture uses fixed storage, terminating loops and loans
 scoped to one activation. Revocation, DMA, publication ordering and adversarial
@@ -284,17 +283,21 @@ type-qualified calls with an explicit receiver use ordinary grant timing.
 
 ### Borrow-analysis promotion
 
-The [loan diagnostic](loan-analysis.md) proposes ends over finite CFGs (including reducible loops); source checking additionally requires checked correspondence and resource derivations:
+The [loan diagnostic](loan-analysis.md) proposes loan ends on finite
+control-flow graphs, including reducible loops. To accept the corresponding
+source program, check the following facts against the elaborated computation.
 
-| Join | Evidence for the selected source fragment |
+| Subject | Evidence for the selected source fragment |
 | --- | --- |
-| Source facts | Relate resolved places, field partitions, control edges, call effects, and transitive captures to the elaborated computation (unknown overlap remains a goal; names, pointer inequality, and library spelling prove no separation). |
-| Loan ends and exits | Discharge split, parent suspension, and restoration at every reachable exit across returned-view success vs restored-owner error, nested reborrows, moved captures, disjoint fields, and premature parent reuse; invalid neighbors parse with inhabited entry states and fail at the resource rule. |
-| Receiver calls | Interpret and lower [reservation, activation, and cancellation](#two-phase-receiver-borrows) over one resolved footprint, preserving evaluation order and argument/entry/exit resource predicates. |
-| Mutation and dependent facts | Writes/transitive effects update current predicates; reusing current-content facts needs preservation/re-establishment (historical snapshots stay stable; rereads observe writes, stale equalities fail, disjoint fields survive, and shortening length 3 -> 1 invalidates index 2). [Snapshots/invalidation](../extensions/interior-mutability.md#snapshots-and-dependent-indices) extends this to cells and Ante aliases. |
-| Control and demand | Bounded loops prove invariants at entry and back edges and close local descendants; transitive captures respect usage modes ([default graded checker](first-release.md#default-graded-checking) covers natural domains; suspension, cyclic captures, broader loan escape, and general domains need own rules). |
+| Source facts | Relate resolved places, field partitions, control edges, call effects and transitive captures to the computation. Unknown overlap leaves an open goal. Names, pointer inequality and library spelling cannot prove separation. |
+| Loan ends and exits | Prove splitting, parent suspension and restoration at every reachable exit. Include returned views on success, restored owners on error, nested reborrows, moved captures and disjoint fields. Invalid variants such as premature parent reuse must parse, have inhabited entry states and fail at the resource rule. |
+| Receiver calls | Use one footprint for [reservation, activation and cancellation](#two-phase-receiver-borrows). Preserve evaluation order and the resource predicates for arguments, entry and exit during interpretation and lowering. |
+| Mutation and dependent facts | Account for direct and transitive writes. Preserve or re-establish facts about current contents before reuse. Snapshots remain stable and rereads observe writes. Reject stale equalities, retain facts about disjoint fields and invalidate index 2 when a length shrinks from 3 to 1. See [snapshots and dependent indices](../extensions/interior-mutability.md#snapshots-and-dependent-indices) for cells and Ante aliases. |
+| Control and demand | Prove loop invariants at entry and on each back edge. Close local descendants and check the use modes of transitive captures. [Default graded checking](first-release.md#default-graded-checking) covers natural domains. Suspension, cyclic captures, broader loan escape and general domains need separate rules. |
 
-In [first-release qualification](first-release.md#qualification), report unsupported patterns, open goals, and exhausted budgets separately from semantic rejection and checked acceptance.
+In [first-release qualification](first-release.md#qualification), distinguish
+unsupported patterns, open goals and exhausted budgets from both semantic
+rejection and checked acceptance.
 
 ## Refinement, effects and staging
 
@@ -307,14 +310,13 @@ representability. Resource rules govern initialization and typestate.
 
 Library lemmas cover finite `.Model` predicates over supported element
 expressions, subranges, updates, content equality and live/vacant splits.
-The domain-lemma tier also recognizes the **bounded-range quantifier normal
-form** `forall (usize i) when lo <= i < hi => P(i)` (and matching `Nat` or
-fixed-width index ranges), bridging it to verified `.Slice`/`.All`,
-range-splitting, point-extension (`lo` to `lo + 1`), sorted-monotonicity, and
-frame-preservation lemmas and emitting checked zero-axiom Rocq terms without
-enabling unrestricted SMT quantifier instantiation.
-Compare capacities 4 and 1,000,000,000 to check that sparse ranges stay symbolic.
-[Capacity-invariance gate](first-release.md#qualification)
+For a bounded quantifier such as `forall (usize i) when lo <= i < hi => P(i)`,
+the checker can apply verified lemmas for `.Slice`, `.All`, splitting ranges,
+extending a range by one element, sorted order and frame preservation.
+It accepts the same form for `Nat` and fixed-width indices. Each proof
+produces an axiom-free Rocq term. This rule requires no unrestricted
+SMT quantifier instantiation. Use the [capacity test](first-release.md#qualification)
+to check that sparse ranges stay symbolic.
 
 The [two lower bound searches](../../examples/lower_bound.hf) have a
 [bounded projection](../../tools/toolchain/lower_bound.py) from the complete
@@ -502,7 +504,18 @@ cases through the represented implementation for release qualification.
 | Substitute an unchecked solver answer or global UIP axiom | Reconstruction or exact assumption audit |
 | Alter desugaring/resolution while replaying the old core proof | Source correspondence and dependency identity |
 
-The observation relation treats input bytes, lengths, inspection controls, `keep_view`, capture values used by the admitted callbacks, and status as public. Equal public inputs and related frames require equal specified branch/address/termination and external-event observations, including the callback's contract. Its concrete representation and observation projection state whether addresses are compared literally or through related region placements. This modest relation still needs proof; it supplies neither adversarial-context isolation nor target timing. The secret-dependence probe starts with an otherwise accepted, unused secret scalar parameter and equal public inputs, then uses that scalar to select an observable branch. It must fail the unchanged relation on two represented secret values producing different observations. Reclassifying it public changes the independently reviewed contract and invalidates the comparison.
+The observation relation treats input bytes, lengths, inspection controls,
+`keep_view`, status and the callbacks' captured values as public. Given equal
+public inputs and related frames, prove agreement on the specified branches,
+addresses, termination and external events, including the callbacks. Specify
+whether addresses must match literally or through related region placements.
+Isolation from adversarial contexts and target timing need separate proofs.
+
+Start the negative test with an accepted program that ignores a secret
+scalar parameter. Use that scalar to select an observable branch. With
+equal public inputs, two represented secrets that produce different
+observations must violate the original relation. Making the scalar public
+changes the reviewed contract and invalidates the comparison.
 
 ## Source and compiler boundary
 
@@ -515,20 +528,44 @@ refusals and faults and rules out unexpected traps under entry conditions.
 
 `SourcePackage` binds source/generated-input contents, independent contract, parsed or validated syntax, resolved names/instances, implicits/transports, desugaring, core graph, derivations and locations. Interpretation and representation name that same graph/contract. Locations and a proof about another graph cannot establish current-source correspondence.
 
-Lowering, capability-correct selection, optimization, stack/ABI relations, typed linkage and final-byte judgments over pinned Sail remain route obligations. Pointer-to-integer substitution needs its own correct relation; a flat array proof supplies no tag/provenance preservation. Erasing loan bookkeeping cannot erase machine authority. A route may abstract source helper-call events only under an explicit proved projection that preserves every requested externally visible observation and exact input-read/write relation. Functional simulation alone cannot transport relational observations or arbitrary-context guarantees. [Existing compiler duties](../assurance/verification-strategy.md#compiler-amendment-obligations) remain binding.
+The [compiler obligations](../assurance/verification-strategy.md#compiler-amendment-obligations)
+cover lowering, capability-correct selection, optimization, stack and ABI
+relations, typed linkage and final-byte judgments over pinned Sail. Replacing
+pointers with integers requires its own relation. A flat array proof cannot
+show that tags or provenance survive. Erasing loan bookkeeping must preserve
+machine authority.
 
-Use the [compiler route contract](../assurance/compiler-route-contract.md) for
-artifact identity, lowering and admission evidence.
+To abstract away helper-call events, prove a projection that preserves
+each requested external observation and the exact input-read and write
+relations. Functional simulation alone cannot establish relational
+observations or guarantees about arbitrary contexts.
 
 ## Typed holes and invalidation
 
-A hole records source expression, semantic environment, expected type/proposition, stable locals, snapshots, branch facts, active/suspended loan tree, kinded captures, call mode, representation, effects, reachable exit predicates and the first missing operation/guarantee premise. Show the source operation and failed rule before raw prover state; retain the full state for inspection.
+Show the source operation and failed rule first. Retain the full state
+for inspection. Each hole records the expression, semantic environment,
+expected type or proposition, stable locals, snapshots and branch facts.
+Include the active and suspended loan tree, kinded captures, call mode,
+representation, effects, reachable exit predicates and first missing
+operation or guarantee premise.
 
-At the inclusive copy guard, show `0 <= i <= n <= N` and `n <= s`, required `i < n`, `i < s` and `i < N`, destination loan and copy-prefix invariant. At failed error propagation, show outstanding `PreparationOpen` and expected `PreparationClosed`. At a post-match mutation, show retained `Ready` view and suspended parent. These are different diagnostics even if downstream search fails at one final theorem.
+| Failure in the [fixture](#composed-qualification-fixture) | What to show |
+| --- | --- |
+| Inclusive copy guard | Known bounds `0 <= i <= n <= N` and `n <= s`, required bounds `i < n`, `i < s` and `i < N`, destination loan and copy-prefix invariant |
+| Failed error propagation | Outstanding `PreparationOpen` and expected `PreparationClosed` |
+| Post-match mutation | Retained `Ready` view and suspended parent |
 
-Statuses distinguish unresolved, checked refutation where available, unsupported, timeout, stale and fresh-batch acceptance. [R-05-018a](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-05-018a) admits no interactive/rendered acceptance. Stable goal IDs aid navigation without preserving acceptance after semantic edits.
+Report the first missing premise in deterministic checking order. It can
+change after repair. A later failure at a common theorem cannot substitute
+for the intended diagnostic. Distinguish unresolved, refuted, unsupported,
+timed-out and stale results from fresh batch acceptance. Failed search
+alone cannot refute a claim. Open required goals block acceptance.
+[R-05-018a](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-05-018a)
+requires a batch verdict.
 
-Every result carries its source/dependency generation and judgment scope. Open required goals block component acceptance. Semantic edits withdraw old acceptance before asynchronous replay; late old-generation successes stay stale. The diagnostic trial sends such a response after a bound change. Failed search is unresolved/timeout unless checked evidence refutes the claim. Report the first missing premise in the deterministic checking order; it may change after repair, and unrelated downstream failure does not count as the intended negative.
+Each result carries its source and dependency generation and judgment scope.
+Stable goal IDs support navigation. A semantic edit withdraws acceptance
+before asynchronous replay. Discard stale replies even if they report success.
 
 | Edit | Invalidated evidence |
 | --- | --- |
@@ -540,9 +577,23 @@ Every result carries its source/dependency generation and judgment scope. Open r
 | Parsing, insertion or desugaring | Source correspondence even if the old core proof remains valid |
 | Target, compiler flag, relocation or bytes | Affected transport/admission/measurements; host proof timing supplies no replacement |
 
-Record semantic inputs, not filenames alone; conservatively invalidate the component closure until precise dependency analysis is qualified. Repair tools propose/replay; independent review approves contract changes. Measure semantic edits, preserving refactors and representation changes separately. Cache hits and generated proofs do not demonstrate review savings.
+Record semantic inputs as well as filenames. Invalidate the full component
+closure until precise dependency analysis qualifies. Repair tools propose
+and replay changes. Contract changes need independent approval. Measure
+semantic edits, preserving refactors and representation changes separately.
+Cache hits and generated proofs alone cannot demonstrate review savings.
 
-The generation-tracked [diagnostic session](../../tools/toolchain/diagnostic_session.py) (`qualify_diagnostic_session`) qualifies this contract across the checked [release fixture](../../examples/first_slice.hf) baseline and its mutated copy-guard/live-slice, early-exit `PreparationOpen`/`out`-parameter cleanup, and post-match `Ready` view parent-mutation refusals, typed holes (`unresolved` to `discharged`), budget-exhausted residuals (`pending-budget-exhausted`, never cached, repaired by budget or explicit lemma), immediate `stale-withdrawn` invalidation with dropped late worker replies, search-off Rocq + `rocqchk` certificate replay, and opaque-provider witness reuse and invalidation ([diagnostic session controls](../../tools/tests/test_holdfast_diagnostic_session.py)). The [playground worker](../../tools/toolchain/playground_worker.py) and [playground server](../../tools/toolchain/playground.py) expose bounded `loanConflict` spans and exit obligations alongside strict `sourceHash` and compiler-generation checks on compile refusals.
+The [diagnostic session](../../tools/toolchain/diagnostic_session.py)
+and its [controls](../../tools/tests/test_holdfast_diagnostic_session.py)
+exercise these failures alongside the [packet baseline](../../examples/first_slice.hf).
+They track goals from `unresolved` to `discharged`, never cache a
+`pending-budget-exhausted` result and retry with more budget or an explicit
+lemma. A bound edit triggers `stale-withdrawn` even if a prior worker
+responds later. The tests also check certificate replay with search disabled
+in Rocq and `rocqchk`, and reuse and invalidation of opaque-provider witnesses.
+The [Playground worker](../../tools/toolchain/playground_worker.py) and
+[server](../../tools/toolchain/playground.py) check `sourceHash` and compiler
+generation when reporting bounded `loanConflict` spans and exit obligations.
 
 Run `holdfast-parser diagnose-session --qualify-extensions` to replay the
 selected grade, cell and effect diagnostics. The source checks identify the

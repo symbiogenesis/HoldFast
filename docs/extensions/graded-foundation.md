@@ -18,29 +18,28 @@ The selected CIC and resource interpretation must prove substitution, structural
 rules, preservation and erasure over the elaborated image. The frontend checks
 correspondence to exact source. [Frontend admission](full-language-review.md#frontend-admission)
 
-Pure source replay checks computation and type demand for graded boxes,
-indexed sums and dependent records. Rocq proves structural rules, simultaneous
-substitution, symbolic normalization and call-by-value erasure for its modeled
-fragments. The frontend also trials domain and inductive declarations, grade
-polymorphism, proof-producing inference, derived combinators and bounded synthesis.
-[GrTT, GraD and Agda comparison](../assurance/verification-strategy.md#reading-the-graded-type-claims) ·
-[Mechanized core limits](#mechanized-core-review) ·
-[Source replay](../tooling/elaboration-prototype.md#pure-graded-source-replay) ·
-[Source and target qualification](../../PLAN.md#q25be)
-[GrTT metatheory](../../tools/rocq/graded_metatheory.v) ·
-[Unified graded core](../../tools/rocq/graded_core.v) ·
-[Unified core metatheory](../../tools/rocq/graded_core_metatheory.v) ·
-[Unified core type substitution](../../tools/rocq/graded_core_type_subst.v) ·
-[Unified core CBV erasure](../../tools/rocq/graded_core_erasure.v) ·
-[Symbolic semiring polymorphism](../../tools/rocq/graded_semiring.v) ·
-[CBV erasure and skipping](../../tools/rocq/graded_erasure.v) ·
-[Grade inference](../../tools/toolchain/graded_inference.py) ·
-[Derived combinators](../../tools/toolchain/graded_combinators.py) ·
-[Grade-directed synthesis](../../tools/toolchain/graded_synthesis.py)
+[Pure source replay](../tooling/elaboration-prototype.md#pure-graded-source-replay)
+checks computation and type demand for graded boxes, indexed sums and
+dependent records. The frontend also tests domain and inductive declarations,
+grade polymorphism, [inference](../../tools/toolchain/graded_inference.py),
+[derived combinators](../../tools/toolchain/graded_combinators.py) and
+[bounded synthesis](../../tools/toolchain/graded_synthesis.py).
+
+For the structural, substitution and erasure theorems, see the
+[mechanized core review](#mechanized-core-review). The
+[metatheory](../../tools/rocq/graded_metatheory.v) and
+[symbolic semiring model](../../tools/rocq/graded_semiring.v) cover their
+own fragments. The [comparison with GrTT, GraD and Agda](../assurance/verification-strategy.md#reading-the-graded-type-claims)
+and [qualification plan](../../PLAN.md#q25be) distinguish modeled results
+from source and target evidence.
 
 ## Extension selection and qualification
 
-[First-release default graded checking](../language/first-release.md#default-graded-checking) selects natural computation grades and separate type-use accounting. Qualify that selection and any broader grading extension against fixed use modes using a concrete client's independently frozen behavior/resource/representation contract, evidence endpoint, toolchain, positives, and semantic refusals.
+The [first release](../language/first-release.md#default-graded-checking)
+uses natural computation grades and counts type uses separately. Compare
+these rules and any broader extension with fixed use modes on the same
+client. Independently freeze its behavior, resource and representation
+contracts, evidence endpoint, toolchain and valid and invalid cases.
 
 | Candidate | Comparison and admission evidence |
 | --- | --- |
@@ -55,7 +54,12 @@ inputs, separating setup and maintenance from recurring work. Report open
 goals, exhausted budgets, unsupported inputs and semantic refusals separately.
 Each extension needs the required laws and measured benefit.
 
-To qualify [GrTT's distinction](../assurance/verification-strategy.md#reading-the-graded-type-claims), replay an index unused computationally that contributes to later declarations and result types, testing both an allowance-violating computation edit and a computation-preserving type-dependency edit across callable and locked module boundaries, naming affected bindings and retained telescope rows.
+To test [GrTT's distinction](../assurance/verification-strategy.md#reading-the-graded-type-claims),
+choose an index used in later declarations and result types but never
+in computation. Make one edit that exceeds its computation allowance and
+one that changes only a type dependency. Replay both across function and
+locked module boundaries. Identify the affected bindings and retained
+telescope rows.
 
 For qualified graded builds, optional substitution skipping requires
 zero-type-use irrelevance, agreement with ordinary substitution and a net
@@ -507,9 +511,30 @@ replayable proof. Unresolved or timed-out searches leave open obligations under
 the declared grade. Check public polymorphic calls against their explicit
 constraints and keep runtime indices represented.
 
-**Derived mode crossing:** following OxCaml's [Data Race Freedom à la Mode](https://doi.org/10.1145/3704859) (POPL 2025) and [Mode Crossing](https://doi.org/10.1145/3828681) (ICFP 2026) (see [the research survey](../assurance/verification-strategy.md#dependent-types-effects-and-ergonomics)), types with checked deeply immutable, authority-free representations (scalars, closed non-dependent pure records, unions, tuples, and immutable snapshots) cross locality, duplication (`Dup`), bulk relocation, and read-sharing modes automatically via structural fixed-point derivation. Authority-bearing handles, exclusive loans, mutable cells, unconstrained generics, and linear tokens never cross modes silently, and every crossing rule remains backed by a checked representation and resource theorem.
+**Derived mode crossing.** A structural fixed-point analysis derives
+locality, duplication (`Dup`), bulk relocation and read-sharing permissions
+for deeply immutable, authority-free values. These can include scalars,
+closed nondependent pure records, unions, tuples and immutable snapshots.
+Each crossing needs a checked representation and resource theorem.
+Authority-bearing handles, exclusive loans, mutable cells, unconstrained
+generics and linear tokens cannot cross implicitly.
+[Mode crossing rules](modal-staged-polymorphism.md#mode-crossing-and-adjoint-boundaries) ·
+[Research survey](../assurance/verification-strategy.md#dependent-types-effects-and-ergonomics)
 
-Specialization fixes phase, ABI, layout, and erasure pre-emission (mixed represented/erased instantiations need separate ABIs or uniform-erasure theorems; devices carry no runtime grade dictionaries or open-term normalization; source specialization never authorizes composition-time singleton cloning). `SourcePackage` binds source/generated inputs, domain impls/laws, constraints, proofs, implicits/transports, representation, and exact core term (stale core proofs must fail on changed source; erasure preserves results, control, effects, resources, and observations across proof-differing instances). Project applicable source duties into admitted [R-05-132 TAL attributes](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-05-132) and carry remaining general-domain/dependent-normalization obligations as CIC terms via [the compiler route](../assurance/compiler-route-contract.md).
+Specialization fixes phase, ABI, layout and erasure before emission.
+Mixed represented and erased instances need separate ABIs or a theorem
+proving uniform erasure. Devices carry no runtime grade dictionaries and
+never normalize open terms. Source specialization grants no right to clone
+singletons at composition.
+
+Bind source and generated inputs, domain implementations and laws,
+constraints, proofs, implicit arguments, transports, representation and
+the exact core term in `SourcePackage`. Reject stale proofs after source
+edits. Across instances that differ only in proofs, erasure must preserve
+results, control flow, effects, resources and observations. Project
+applicable duties into [R-05-132 TAL attributes](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-05-132).
+Carry remaining domain and dependent normalization obligations as CIC
+terms through the [compiler route](../assurance/compiler-route-contract.md).
 
 ## Mechanized core review
 
@@ -521,25 +546,43 @@ structural rules, index and type substitution, subgrade admissibility,
 [transport along zero-reflecting domain morphisms](../../tools/rocq/graded_core_meta_transport.v#core_grade_substitution),
 [zero type-use irrelevance](../../tools/rocq/graded_core_meta_irrelevance.v#core_zero_type_use_irrelevance),
 and [erasure simulation](../../tools/rocq/graded_core_erasure.v#core_erasure_simulation)
-over any domain that satisfies the erasure laws. `GradedCoreClosure` and
-`holdfast-parser check-graded-core` ([closure qualifier](../../tools/toolchain/graded_core_closure.py#qualify_graded_core_closure))
-close all five review limits below; cite the core only within the recorded
-**indexed graded CBV calculus boundary**.
-[Prior work](../assurance/verification-strategy.md#reading-the-graded-type-claims) ·
-[Theorem-level comparison](#theorem-level-prior-work-comparison) ·
-[Closure item](../assurance/completion-log.md#q25fd-close-the-mechanized-graded-core-review-limits)
+over any domain that satisfies the erasure laws.
 
-| Limit | Closed realization | Qualification evidence |
-| --- | --- | --- |
-| Dependency and conversion | Explicit **indexed graded CBV calculus boundary**: types (`TVec`, `TBox`, `TFun`) depend on normalized natural index arithmetic (`IVar \| INat \| IAdd \| IMul` over `ic : nat`), while general term-level dependency routes through Rocq kernel replay of elaborated HoldFast terms. `ty_conv` / `ty_convb` decide index arithmetic ([`idx_norm_sound`](../../tools/rocq/graded_core_closure.v#idx_norm_sound), [`idx_convb_sound`](../../tools/rocq/graded_core_closure.v#idx_convb_sound), [`ty_convb_sound`](../../tools/rocq/graded_core_closure.v#ty_convb_sound), [`ty_conv_equiv`](../../tools/rocq/graded_core_closure.v#ty_conv_equiv), [`vec_index_arith_conv`](../../tools/rocq/graded_core_closure.v#vec_index_arith_conv)), with reproved [`subst_preserves_typing`](../../tools/rocq/graded_core_closure.v#subst_preserves_typing), [`zero_type_use_irrelevance`](../../tools/rocq/graded_core_closure.v#zero_type_use_irrelevance), and [`conv_preserves_demands`](../../tools/rocq/graded_core_closure.v#conv_preserves_demands). | `GradedCoreClosure` (`tools/rocq/graded_core_closure.v`) + `holdfast-parser check-graded-core` (`probe_vec_arith_conv`, [`demand_changing_conv_refused`](../../tools/rocq/graded_core_closure.v#demand_changing_conv_refused)) audited with `Print Assumptions` and `rocqchk` (zero axioms). |
-| Type safety | 3-way CBV evaluator (`EvalVal \| EvalOutOfFuel \| EvalStuck`) separates stuck faults from fuel exhaustion over `TmFix` and `TVec`. Closed well-typed terms never get stuck at any fuel `k : nat` ([`closed_typed_never_stuck`](../../tools/rocq/graded_core_closure.v#closed_typed_never_stuck)), and returned values inhabit their types ([`eval_val_typed`](../../tools/rocq/graded_core_closure.v#eval_val_typed)). | `GradedCoreClosure` (`tools/rocq/graded_core_closure.v`) + `holdfast-parser check-graded-core` with negative control [`seeded_fault_is_stuck_not_timeout`](../../tools/rocq/graded_core_closure.v#seeded_fault_is_stuck_not_timeout) (`probe_seeded_fault_stuck` confirms `TmVHead (TmVNil TNat)` returns `EvalStuck`) and [`divergent_loop_witness`](../../tools/rocq/graded_core_closure.v#divergent_loop_witness). |
-| Fuel and termination | Bidirectional step-exact CBV erasure termination between source `eval` and erased `eval_erased` at arbitrary fuel `k : nat` ([`erasure_preserves_val`](../../tools/rocq/graded_core_closure.v#erasure_preserves_val), [`erasure_reflects_val`](../../tools/rocq/graded_core_closure.v#erasure_reflects_val), [`erasure_preserves_timeout`](../../tools/rocq/graded_core_closure.v#erasure_preserves_timeout), [`erasure_reflects_timeout`](../../tools/rocq/graded_core_closure.v#erasure_reflects_timeout), [`erasure_respects_conv`](../../tools/rocq/graded_core_closure.v#erasure_respects_conv)), with explicit zero-demand pure binder `EUnit` step accounting ([`zero_demand_pure_binder_erased`](../../tools/rocq/graded_core_closure.v#zero_demand_pure_binder_erased), [`zero_demand_pure_binder_accounting`](../../tools/rocq/graded_core_closure.v#zero_demand_pure_binder_accounting)). | `GradedCoreClosure` (`tools/rocq/graded_core_closure.v`) + `holdfast-parser check-graded-core` replayed with `Print Assumptions` and `rocqchk` (zero axioms). |
-| Self-contained replay | `graded_cbv_span_carrier` is deterministically generated from [`elaborate_types._PRELUDE`](../../tools/toolchain/elaborate_types.py) and bound by SHA-256 digest ([`verify_carrier_digest`](../../tools/toolchain/graded_core_closure.py#verify_carrier_digest) vs [`carrier_sha256`](../../tools/toolchain/graded_core_closure.py#carrier_sha256)). Every tracked `tools/rocq/*.v` unit passes [minimal CIC profile and empty-ledger checks](../../tools/toolchain/graded_core_closure.py#audit_rocq_tree). The [full replay](../../tools/toolchain/graded_core_closure.py#replay_full_rocq_tree) compiles these units in dependency order in a fresh directory alongside the generated carrier, [packet validator](../../tools/toolchain/first_slice.py#packet_gallina), [word search prelude](../../tools/toolchain/lower_bound.py#word_prelude), [byte provider](../../tools/toolchain/graded_core_closure.py#bounded_bytes_gallina), [FIFO word definitions](../../tools/toolchain/graded_core_closure.py#bounded_words_gallina) and [copy service slot commands](../../tools/toolchain/native_slot_replay.py#project_source). It runs `rocqchk` with `allowed_axioms=()`. | `holdfast-parser check-graded-core` (`graded_core_closure.py --full-tree`) verifies missing/tampered carrier refusals, `Print Assumptions` on `AUDITED_THEOREMS`, and full-corpus `tools/rocq/*.v` clean-tree `rocqchk` replay (zero axioms). |
-| Prior-work positioning | Published [theorem-level prior-work comparison](#theorem-level-prior-work-comparison) matching [`prior_work_comparison`](../../tools/toolchain/graded_core_closure.py#prior_work_comparison), separating `holdfast-specific` from `re-mechanized` theorems, modeled fragments, and hypotheses across GrTT/Gerty, GraD, and Abel–Danielsson–Eriksson. | [`prior_work_comparison`](../../tools/toolchain/graded_core_closure.py#prior_work_comparison) verified by `holdfast-parser check-graded-core` and [the closure test suite](../../tools/tests/test_holdfast_graded_core_closure.py) against the published Markdown table. |
+The [closure checker](../../tools/toolchain/graded_core_closure.py#qualify_graded_core_closure)
+runs as `holdfast-parser check-graded-core`. Its results apply to an indexed
+graded call-by-value calculus. General term-level dependencies still require
+kernel replay of the elaborated HoldFast terms. See the
+[qualification record](../assurance/completion-log.md#q25fd-close-the-mechanized-graded-core-review-limits)
+for the five review criteria.
+
+| Subject | Result and controls |
+| --- | --- |
+| Dependency and conversion | `TVec`, `TBox` and `TFun` depend on normalized natural expressions with variables, constants, addition and multiplication. [Conversion](../../tools/rocq/graded_core_closure.v#ty_convb_sound) preserves [demand](../../tools/rocq/graded_core_closure.v#conv_preserves_demands). The checker rejects [changes in demand](../../tools/rocq/graded_core_closure.v#demand_changing_conv_refused). |
+| Type safety | At any fuel, closed well-typed terms [cannot get stuck](../../tools/rocq/graded_core_closure.v#closed_typed_never_stuck) and [returned values have the declared type](../../tools/rocq/graded_core_closure.v#eval_val_typed). A [fault](../../tools/rocq/graded_core_closure.v#seeded_fault_is_stuck_not_timeout) produces `EvalStuck`. A [divergent loop](../../tools/rocq/graded_core_closure.v#divergent_loop_witness) exhausts fuel. |
+| Fuel and termination | For the same fuel, `eval` and `eval_erased` agree in both directions on [values](../../tools/rocq/graded_core_closure.v#erasure_preserves_val) and [timeouts](../../tools/rocq/graded_core_closure.v#erasure_reflects_timeout). [Erasing a zero-demand pure binder](../../tools/rocq/graded_core_closure.v#zero_demand_pure_binder_accounting) keeps an explicit `EUnit` step. |
+
+For self-contained replay, generate `graded_cbv_span_carrier` from the
+[elaboration prelude](../../tools/toolchain/elaborate_types.py) and
+[verify its SHA-256](../../tools/toolchain/graded_core_closure.py#verify_carrier_digest).
+Reject a missing or modified carrier. The [audit](../../tools/toolchain/graded_core_closure.py#audit_rocq_tree)
+checks every tracked `tools/rocq/*.v` unit against the minimal CIC profile
+and empty ledger. [Full replay](../../tools/toolchain/graded_core_closure.py#replay_full_rocq_tree)
+compiles the units in dependency order in a fresh directory, alongside the
+generated carrier, [validator](../../tools/toolchain/first_slice.py#packet_gallina),
+[search prelude](../../tools/toolchain/lower_bound.py#word_prelude),
+[byte provider](../../tools/toolchain/graded_core_closure.py#bounded_bytes_gallina),
+[FIFO words](../../tools/toolchain/graded_core_closure.py#bounded_words_gallina)
+and [copy service slots](../../tools/toolchain/native_slot_replay.py#project_source).
+Check `Print Assumptions` for the audited theorems and run `rocqchk` with
+an empty axiom allowance.
 
 ### Theorem-level prior-work comparison
 
-Published positioning of `GradedCoreClosure` (`tools/rocq/graded_core_closure.v`) against GrTT/Gerty, GraD, and Abel–Danielsson–Eriksson (ADE), matching [`prior_work_comparison`](../../tools/toolchain/graded_core_closure.py#prior_work_comparison):
+The [closure tests](../../tools/tests/test_holdfast_graded_core_closure.py)
+check the theorem names and statuses against the
+[comparison data](../../tools/toolchain/graded_core_closure.py#prior_work_comparison).
+The table separates HoldFast-specific results from earlier results proved
+again in this calculus.
 
 | Theorem group | Status | Modeled fragment | Hypotheses | GrTT / Gerty | GraD | Abel–Danielsson–Eriksson (ADE) |
 | --- | --- | --- | --- | --- | --- | --- |

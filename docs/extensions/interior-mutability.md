@@ -448,7 +448,18 @@ resource transition: AddOnce -> one committed receipt
 target candidate: one aligned AMOADD.d, aq = false, rl = false
 ```
 
-The AMO commits counter arithmetic only (no payload publication, stable current value, or cross-client old-value ordering; `aq`/`rl` bits must be proved; callback grades prove neither AMO execution nor allowance consumption). In [the combined client](full-language-review.md#composed-client-and-inhabited-entry), `commit_add` is a child action excluding packet/frame owners and `AddOnce` from handler capture (witness: `N=4`, `n=2`, backing `[1,2,0,0]`, prefix `[1,2]`, immutable 2-use callback env, free slots, live grants, zero counter, allowance 2; or two children with allowances 3 and 2 yielding 5 with intermediate 3 or 2—requiring checked [resource carrier](full-language-review.md#the-representation-the-composed-duties-are-stated-over) inhabitants and grant/atomicity/publication/schedule proofs).
+The atomic operation commits only the counter update. It neither publishes
+the payload nor establishes a stable current value or an order for old
+values across clients. Prove the `aq` and `rl` settings, execution of the
+operation and consumption of the allowance independently of callback grades.
+
+In the [combined client](full-language-review.md#composed-client-and-inhabited-entry),
+the child executes `commit_add`. Keep the packet owner, frame owner and
+`AddOnce` outside the handler capture. The [resource model](full-language-review.md#the-representation-the-composed-duties-are-stated-over)
+must admit the initial states. With two children holding allowances of
+three and two, either order produces five from zero. The intermediate
+value can be three or two. Prove grants, atomicity, publication and
+scheduling for both orders.
 
 ### Counter representation and operation
 
@@ -658,11 +669,24 @@ Ordinary outcome-indexed exits restore invariants and end guards without unprove
 | Cleanup failure | Default close/release are total; fallible external cleanup needs an explicit quarantined terminal state and proved containment (never ordinary reusable ownership). |
 | Panic, trap, environmental fail-stop | Prove trap absence under premises (no unwinding); external faults stop domain/session with revocation/quiescence without assuming source closing. |
 
-Map local steps, checkpoints, cleanup/publication, joins, and quiescence to [R-07-037a](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-07-037a) and [R-11-006](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-11-006), composing elapsed bounds `Lcheckpoint`, `Lcleanup`, `Ljoin`, `Lterminal` (direct helpers share enclosing state/bounds without an extra child term; postcommit has its own bound; no-checkpoint AMO region must fit locally). Progress names admitted activations and service/HAL bounds without hidden fairness, spinning, or hardware-recovery substitution.
+Map local steps, checkpoints, cleanup, publication, joins and quiescence
+to [R-07-037a](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-07-037a)
+and [R-11-006](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-11-006).
+Combine `Lcheckpoint`, `Lcleanup`, `Ljoin` and `Lterminal` using the
+[async rules](handlers-async.md#cancellation-commit-and-all-exits). Direct
+helpers share the enclosing state and bounds without adding a child term.
+Bound postcommit work separately. An atomic region without checkpoints
+must fit the local bound. State the admitted activations and service and
+hardware abstraction layer bounds. Progress cannot rely on implicit
+fairness, spinning or hardware recovery.
 
 ## Qualification cases and rejection neighbors
 
-Commissioned extensions freeze consumer, ops, and cases under [the delivery plan](../../PLAN.md#holdfast-first-release-delivery) (local cells, dynamic borrows, and concurrent protocols may qualify separately; async/multi-shot apply when selected; negatives parse/elaborate from satisfiable entry states and fail at the named premise).
+Freeze the consumer, operations and cases under the
+[delivery plan](../../PLAN.md#holdfast-first-release-delivery).
+Local cells, dynamic borrows and concurrent protocols can qualify separately.
+Apply async and multi-shot rules when selected. Invalid cases must start
+from satisfiable entry states, parse and reach the intended failing premise.
 
 | Case | Expected accepted derivation or first rejected premise |
 | --- | --- |
@@ -695,9 +719,19 @@ Commissioned extensions freeze consumer, ops, and cases under [the delivery plan
 | Progress and release | Normal/accepted-cancel traces reach declared terminal predicates within bounds and reusable regions quiesce (needs bounded activations, total local close/release, reserved terminal capacity, external bounds; race freedom ≠ progress). |
 | Leakage and policy | Related initial states preserve public observations over architectural leakage model and final artifact (needs security labels, allowed releases, address/branch/AMO observations, schedule/resource accounting, relational compiler preservation). |
 
-Example exposes public lengths, schedules, and count while keeping contents private (no declassification of secret lengths, failures, occupancy, AMO order, or completion time; security grades alone give no relational theorem). [Sharing/disposal](../assurance/verification-strategy.md#effect-handlers-sharing-and-protocol-logics) and [Rust surveys](../assurance/verification-strategy.md#rust-and-low-level-verification) note mechanized temporary guarding (`MUT-CELL`), resource-leak adequacy (`MUT-EXIT`), VerusBelt, and RustHornBelt Cell/Mutex proofs, alongside OxCaml's [Data Race Freedom à la Mode](https://doi.org/10.1145/3704859) (POPL 2025) and [Mode Crossing](https://doi.org/10.1145/3828681) (ICFP 2026) as Iris/Rocq mechanized references for statically separating `uncontended`/`shared`/`contended` access and crossing deeply immutable values across concurrent boundaries—all over foreign languages/models/provers, leaving HoldFast responsible for its concrete Ztso, CHERI, and non-capability-atomic proofs.
+The example publishes lengths, schedules and count while keeping contents
+private. It grants no permission to reveal secret lengths, failures,
+occupancy, atomic operation order or completion time. Security grades
+alone cannot establish noninterference.
 
-Applies to the selected elaboration image and exact source correspondence ([Extension plan](../../PLAN.md#language-extensions)):
+The [sharing and disposal survey](../assurance/verification-strategy.md#effect-handlers-sharing-and-protocol-logics)
+covers temporary guarding and resource leaks. See also the
+[Rust survey](../assurance/verification-strategy.md#rust-and-low-level-verification)
+and OxCaml's [access modes](https://doi.org/10.1145/3704859) and
+[mode crossing](https://doi.org/10.1145/3828681). HoldFast needs its own
+proofs for Ztso, CHERI and non-capability atomics. Apply these obligations
+to the [selected extension](../../PLAN.md#language-extensions), its elaborated
+terms and their correspondence to the exact source.
 
 | Debt | Concrete acceptance predicate and ownership boundary |
 | --- | --- |
@@ -713,9 +747,16 @@ Applies to the selected elaboration image and exact source correspondence ([Exte
 
 ### Local qualification evidence (`Q25bi` and `Q25bl`)
 
-Local qualification for `Q25bi` (`MUT-CLIENT`) and `Q25bl` (`cell-frontend`) uses [`ExtensionClients`](../../tools/rocq/extension_clients.v) (17 zero-axiom theorems under Rocq and `rocqchk`, without importing `graded_cbv_span_carrier`), [`extension_clients.py`](../../tools/toolchain/extension_clients.py) and [extension-client tests](../../tools/tests/test_holdfast_extension_clients.py).
+The [implementation](../../tools/toolchain/extension_clients.py) and
+[extension tests](../../tools/tests/test_holdfast_extension_clients.py)
+use [17 theorems](../../tools/rocq/extension_clients.v) checked by Rocq and
+`rocqchk` without axioms or an import of `graded_cbv_span_carrier`.
 
-- `Q25bi` (`MUT-CLIENT`): proves `mut_client_linearization_sound`, `mut_client_double_add_refused`, and `mut_client_pre_join_reuse_refused` in Rocq, and runs a freestanding C11 (`-O0`/`-O2`) and FreeHold CompCert 3.17 scalar-counter oracle covering `AddOnce` linear conservation, both linearization orders (`3 + 2 = 5` and `2 + 3 = 5`), precommit cancellation, postcommit `too_late`, and stale-generation `not_live`.
+- **Counter client (`Q25bi`).** Rocq checks linearization and refuses a
+  second addition or reuse before the join. A freestanding C11 oracle
+  at `-O0` and `-O2` and FreeHold CompCert 3.17 check conservation of
+  `AddOnce`, both linearization orders, precommit cancellation, postcommit
+  `too_late` and stale-generation `not_live`.
   C11 controls exercise double commit, unbudgeted increment, and pre-join reuse.
   Further controls change a live request's amount within the aggregate budget
   and attempt cancellation with a wrong amount, cell, request or generation,
@@ -729,7 +770,10 @@ Local qualification for `Q25bi` (`MUT-CLIENT`) and `Q25bl` (`cell-frontend`) use
   C11 and Rocq replay the exact `u64` allowance boundary after cancellation.
   The C11 control also fills the eight request slots and checks that joins
   permit retirement, after which a new generation can reuse a request ID.
-- `Q25bl` (`cell-frontend`): proves `snapshot_valid_before_write`, `snapshot_invalidated_by_write`, `reentrant_open_invariant_refused`, and `escaped_guard_refused` in Rocq, and checks source-bound HoldFast positives and well-formed negatives that pass snapshot reads before writes and refuse stale post-write snapshots, reentrant mutation during open invariants, and escaping cell guards/open invariants at the intended elaboration rules.
+- **Cell frontend (`Q25bl`).** Rocq and the source checker distinguish
+  valid use of a snapshot from reliance on stale facts about current
+  contents. Invalid cases must fail at the relevant elaboration rule for
+  reentrant mutation, escaping guards or unclosed invariants.
 
 The Q25bl source replay checks the historical byte, the current byte after an
 alias write and the disjoint field separately. It also checks the restored

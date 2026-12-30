@@ -9,7 +9,7 @@
 
 ## Scope and boundary
 
-The prototypes address three distinct obligations.
+These prototypes extend the synchronous core in three ways.
 
 1. Linear credits and amortized potential account for work in the
    [resource context](graded-foundation.md#dimensions-and-lawful-domains).
@@ -49,8 +49,8 @@ uses a source operation count.
 [Command](../../tools/README.md#commands) ·
 [Queue replay](../../tools/tests/test_holdfast_resource_credits.py)
 
-This input infers coefficient two. Enqueue adds one item of potential, and
-refill spends two work units per pending item.
+This input gives `k = 2`. Enqueuing one item adds two units of potential.
+Refill spends those two units for each pending item.
 
 ```json
 {
@@ -75,11 +75,11 @@ and a copattern guardedness check within the cofixpoint-free kernel profile.
 - `guarded_iter` emits an internal step or a visible event before each recursive
   unfolding. `guarded_iter_productive` describes the emitted step and the
   structurally smaller fuel budget.
-- **Trace and handler laws:** Monadic laws (`bind_ret_l`, `bind_ret_r`,
-  `bind_assoc`), handler interpretation (`interp_ret`, `interp_bind`), and weak
+- The trace proofs use the monad laws (`bind_ret_l`, `bind_ret_r`,
+  `bind_assoc`), handler laws (`interp_ret`, `interp_bind`) and weak
   equivalence up to finite `ITTau` steps (`eutt_n`, `eutt_n_tau_l`,
-  `eutt_n_tau_r`) discharge reactive protocol theorems such as bounded
-  request-response packet echo services (`echo_server_responds`).
+  `eutt_n_tau_r`). The echo service uses them to prove bounded response
+  to a request (`echo_server_responds`).
 
 The finite copattern prototype visits sequence and branch children in their
 listed order and checks guardedness separately for each branch alternative.
@@ -96,18 +96,14 @@ independently specified traces. [Replay controls](../../tools/tests/test_holdfas
 The layout prototype takes field offsets and widths for packed wire headers
 and CHERI-capable structures.
 
-- **Disjointness and bounds:** Every declared field `BitRange { bit_off, bit_width }`
-  must have positive width, fit within total layout size, and be pairwise
-  disjoint from all sibling fields (`ranges_disjoint`).
-- **CHERI capability alignment:** Fields holding hardware capabilities enforce
-  a 128-bit (16-byte) alignment and width. The layout proof checks disjointness
-  from scalar fields. The machine interpretation must still establish the
-  behavior and tag effects of capability loads and stores.
-- **Synthesized lens laws:** Bitwise `get_bits` / `set_bits` operations paired
-  with `zero_padding` generate closed-context Rocq lemmas for round-trip
-  (`get_set_same`), last-write behavior (`set_set_same`), disjoint frame
-  preservation (`get_set_other`), and padding confidentiality
-  (`zero_padding_clears_pad_bit`).
+Each field has a positive width and a range `BitRange { bit_off, bit_width }`
+inside the layout. Sibling ranges must be disjoint (`ranges_disjoint`).
+Capability fields occupy 128 bits at 16-byte alignment and cannot overlap
+scalar fields. The machine interpretation must still establish the behavior
+and tag effects of capability loads and stores.
+
+The prototype uses `get_bits`, `set_bits` and `zero_padding` to generate
+closed Rocq proofs of the [lens and padding laws](#proof-obligations).
 
 ## Proof obligations
 

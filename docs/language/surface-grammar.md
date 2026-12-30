@@ -11,20 +11,24 @@ derivation registration and quotation/splicing are [metaprogramming designs](../
 
 ## Entry points
 
-One authored Menhir grammar provides two public entries. `file` emits schema 1
-for the pure prototype and parser comparison. `holdfast-parser parse --surface SOURCE`
-selects `surface_file`, emitting schema 2 with a module name and declarations
-in a `surface_file` node. Its generic-argument productions also serve the
-internal application probe. Surface parsing has no translation fallback, and
-pure translation rejects wider constructs.
+The [Menhir grammar](../../tools/toolchain/parser/parser.mly) has two
+public entry points.
 
-Both entries retain half-open original-byte spans for nodes and names and
-preserve numeric spellings, including underscores. Only digits count toward
-the literal bound. [Separator and suffix rules](../tooling/authoring-tools.md#numeric-separators)
-Both enforce UTF-8, source-byte, literal-digit, delimiter, syntax-depth, duration
-and output limits and reject an initial byte-order mark at line 1, column 1.
-Both skip `//` comments. Only the surface entry skips nested `/* ... */` comments,
-subject to the nesting limit.
+| Entry | Output | Use |
+| --- | --- | --- |
+| `file` | Schema 1 | Pure translation and parser comparison |
+| `surface_file` | Schema 2, with the module name and declarations in a `surface_file` node | `holdfast-parser parse --surface SOURCE` |
+
+The internal application probe shares the surface rules for generic arguments.
+Neither entry falls back to the other. Pure translation rejects wider constructs.
+
+Both entries record half-open byte spans in the original source for nodes
+and names. They keep the spelling of numeric literals, including underscores.
+Only digits count toward the [literal limit](../tooling/authoring-tools.md#numeric-separators).
+Both require UTF-8, reject an initial byte-order mark at line 1, column 1
+and limit source size, delimiters, syntax depth, duration and output.
+Both skip `//` comments. Only the surface entry skips nested `/* ... */`
+comments, subject to the nesting limit.
 
 ## Required syntax
 
@@ -298,20 +302,25 @@ Checking resolves binding, frame identity, escape, resumption, capture across
 open invariants, `Dup`, `Dispose` and restoration.
 [Handler lookup rules](../extensions/handlers-async.md#handler-lookup-capture-and-return)
 
-Independent fixtures must assert operation/container/member contract ownership,
-named and unnamed predicates, selective `open (...) lifts ...` clause
-lists (including trailing commas) beside task `scope` blocks,
-dependent reply indices, parameter-grade and resumption-bound attachment, named
-and unnamed handler associations, and original UTF-8 byte spans. Compose these
-forms with loans, guarded updates, two-step bulk relocation (`CopyRepresentation`
-and `TransferType`), indexed outcomes, shallow rehandling and explicit
-disposal. Refuse incomplete contract expressions, malformed named clauses
-(`invariant : expr`, `requires Clause:`), named `decreases` measures,
-empty or malformed `lifts` lists (`lifts {}`, `lifts , Clause`, `lifts A,, B`),
-`open` without `lifts`, `scope (...) lifts ...`, `open` or `lifts` used as a
-surface identifier, and incomplete capability binders without
-publishing an AST. Syntactically valid violations of capability scope or resource
-rules must still parse.
+Use independent fixtures to check which operation, container or member
+owns each named or unnamed predicate. Verify the original UTF-8 byte spans,
+dependent reply indices, parameter grades, resumption bounds and named and
+unnamed handler associations. Test `open (...) lifts ...` lists, including
+trailing commas, beside task `scope` blocks. Combine these forms with loans,
+guarded updates, two-step bulk relocation (`CopyRepresentation` and
+`TransferType`), indexed outcomes, shallow rehandling and explicit disposal.
+
+Reject the following syntax without publishing an AST.
+
+- Incomplete contract expressions, malformed named clauses such as
+  `invariant : expr` or `requires Clause:`, and named `decreases` measures.
+- Empty or malformed lists such as `lifts {}`, `lifts , Clause` or
+  `lifts A,, B`.
+- `open` without `lifts`, `scope (...) lifts ...`, either `open` or `lifts`
+  used as an identifier, and incomplete capability binders.
+
+Syntactically valid violations of capability scope or resource rules must
+still parse.
 
 ### Type-valued computations and uniform library laws
 
@@ -953,10 +962,8 @@ bindings, assertions and calculations.
 
 ### Concise syntax refinements
 
-These forms shorten existing constructs rather than adding authority, proof
-rules or runtime primitives. Their checking and tooling coverage is recorded
-in the [language reference](reference.md). A consumer that does not support a
-form must refuse it, not approximate its meaning.
+Each shorthand preserves the original permissions, proof rules and runtime
+operations. Consumers must reject [unsupported forms](reference.md#how-to-read-this-reference).
 
 **Negated and alternative patterns.** `value is not None` means
 `!(value is None)`. An alternative pattern, such as `None or Invalid`,
@@ -975,13 +982,10 @@ inside either form are refused.
 [Resource joins](core-design.md#dependency-and-joins)
 
 **Immutable output locals.** `InitBounds(10, out let low, out let high);`
-has the initialization and freshness rules of `out var`. The standalone
-call must return `Unit`; its callee must initialize each output on every
-normal return. No output name is visible during argument evaluation.
-After a successful call, the new names enter scope together and are
-immutable bindings. This does not relax the ordinary loan or ownership
-rules (including writes through an exclusive loan).
-[Loan modes](reference.md#loans-and-parameter-modes)
+uses the [freshness and scope rules of `out var`](#concise-authoring-syntax).
+The callee initializes every output on each normal return. Both bindings
+are immutable. The ordinary [loan rules](reference.md#loans-and-parameter-modes)
+still govern writes through an exclusive loan.
 
 **Unchanged-value contracts.** As the complete predicate of an `ensures` clause,
 `unchanged(dst.Base, dst.Length)` abbreviates
@@ -1075,13 +1079,8 @@ checks. This is a value update, not mutation or a new form of loan.
 
 **Scoped using blocks.** `using (let h = Open()?) { Work(in h); }`
 is equivalent to `{ using let h = Open()?; Work(in h); }`.
-The existing initializer, lexical scope, cleanup and effect rules apply;
-an initializer that propagates failure does not establish a cleanup
-obligation. On success the resource is disposed at the end of this block,
-including supported early exits, in reverse establishment order with
-nested resources. The shorter spelling does not admit any exit that
-the ordinary using declaration would reject.
-[Disposal rules](reference.md#statements-and-control-flow)
+Both spellings follow the same [exit restrictions](reference.md#statements-and-control-flow)
+and [cleanup rules](first-release.md#scoped-cleanup-and-receiver-calls).
 
 **Contextual literals.** Prefer `buffer[0]`, `value == 42` or
 `0..buffer.Length` when their checked context uniquely determines the
@@ -1090,18 +1089,22 @@ represented values. This uses existing inference, not new default widths,
 numeric conversions or relaxed bounds.
 [Contextual inference](first-release.md#contextual-inference)
 
-The schema-2 parser retains the authored forms: `not_pattern` contains a
-pattern; `or_pattern` contains alternatives; `out_variable` has an
-`immutable: true` field for `out let`; `using_block` contains its binding
-and body; dotted field-update names retain the full path span. A contextual
-`unchanged` node contains its values; a block definition retains its block;
-`proof_by` and `witness` contain the authored justification value.
-Lowering these forms does not rewrite the authenticated source envelope.
+Schema 2 records each shorthand as written.
 
-The parser qualification must retain exact authored tokens and source spans.
-Semantic consumers compare each shorter form with its existing equivalent,
-including invalid neighbors, and prove the same obligations. Formatting
-preserves authored spellings rather than rewriting either direction.
+| Syntax | Stored form |
+| --- | --- |
+| Negation and alternatives | `not_pattern` contains one pattern and `or_pattern` contains the alternatives. |
+| `out let` | `out_variable` sets `immutable: true`. |
+| Scoped disposal | `using_block` contains its binding and body. |
+| Dotted update | The field name spans the full path. |
+| Postcondition shorthand | `unchanged` contains its values. |
+| Definition block | The definition retains its block. |
+| Proof justifications | `proof_by` and `witness` contain the authored value. |
+
+Parser qualification checks the original tokens and spans. Lowering
+preserves the authenticated source envelope and formatting keeps the
+author's spelling. Semantic consumers compare each shorthand with its
+expanded form, including invalid cases, and prove the same obligations.
 
 ### Required-static constants
 
@@ -1170,4 +1173,9 @@ spans after token, UTF-8 and mixed-newline edits.
 
 ### Native qualification
 
-`menhir --strict --infer --explain` with zero unresolved conflicts, no unchecked runtime dependency, locked generator/compiler checks, fresh-generation comparison, full AST/precedence/span/error/budget/comment/literal fixtures, and `holdfast-parser qualify` binding all inputs with separate pure and surface verdicts ([parser qualification](../tooling/parser.md)).
+Run [parser qualification](../tooling/parser.md) with the locked generator
+and compiler. Require `menhir --strict --infer --explain` to leave no
+unresolved conflicts or unchecked runtime dependency. Compare a fresh
+generation and test ASTs, precedence, spans, errors, budgets, comments and
+literals. `holdfast-parser qualify` binds all inputs and reports separate
+pure and surface verdicts.

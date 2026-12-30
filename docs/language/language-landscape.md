@@ -160,9 +160,9 @@ which bytes a load may touch.
 
 Blood describes [check elimination](https://blood-lang.org/) and
 [per-definition rechecking](https://github.com/anomalyco/blood#why-blood).
-The HoldFast designs expose [what the compiler proved and emitted](../tooling/tooling-protocols.md#verification-at-a-source-site)
+In HoldFast, inspect [what the compiler proved and emitted](../tooling/tooling-protocols.md#verification-at-a-source-site)
 and [why an edit selects a proof or test](../tooling/tooling-protocols.md#selecting-affected-checks-proofs-and-tests).
-Blood's performance claims supply no HoldFast timing or proof evidence.
+Performance and proof claims for HoldFast need independent evidence.
 
 The [v0.0.19 release](https://github.com/anomalyco/blood/releases/tag/v0.0.19)
 documents a call whose second argument mutates a value read by its first.

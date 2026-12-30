@@ -23,9 +23,16 @@ uses its declared authority and graph transitions.
 
 ### Interpretation commitment
 
-`Interpret(e)` is the selected anchor computation with checked source correspondence; ownership/frame predicates live in the chosen resource logic, quantifying capture, substitution, return, erasure, and progress laws. [Frontend admission](full-language-review.md#frontend-admission)
+The [frontend](full-language-review.md#frontend-admission) must relate
+each source expression `e` to its interpretation `Interpret(e)`. Prove
+capture, substitution, return, erasure and progress laws over the chosen
+ownership and frame predicates.
 
-The [graded foundation](graded-foundation.md#resource-and-computation-interface) owns stable telescope `Gamma`, use vectors `u`/`v`, dependency rows, and resource context `Delta`. `Capture`, `Dup`, `Dispose`, `Suspend`, `Transfer`, and `Share` require resource-logic laws (grade constraints alone give no memory predicate or ownership token):
+Use the [graded resource interface](graded-foundation.md#resource-and-computation-interface)
+for the stable telescope `Gamma`, use vectors `u` and `v`, dependency rows
+and resource context `Delta`. Each of `Capture`, `Dup`, `Dispose`,
+`Suspend`, `Transfer` and `Share` needs a resource law. A grade alone
+cannot establish a memory predicate or supply an ownership token.
 
 ```text
 Gamma ; u ; v ; Delta_in |- e : Exit(A, Delta_out)
@@ -63,18 +70,49 @@ The [strategy](../assurance/verification-strategy.md#effect-handlers-sharing-and
 
 ## Handler lookup, capture and return
 
-Effect signatures declare represented argument/reply types, effect permission, input/output resources, and resumption allowance. One-shot handlers supply a finite deep operation table, environment representation, operation/return/disposal clauses, and result/resource transform (shallow mode and multi-shot belong to the deferred research extension). Binding introduces an instance capability; effect contracts list usable capabilities and effect polymorphism quantifies over them; specialization fixes tables, layouts, and bounds. Residual operations require caller-supplied capabilities or injected primitives (unhandled composed-entry operations fail as unresolved obligations, never default services or runtime traps).
+Each effect signature specifies argument and reply representations, effect
+permission, input and output resources and a resumption allowance. A one-shot
+handler supplies a finite table of deep operations, an environment layout,
+operation, return and disposal clauses and a transformation of results and
+resources. Specialization fixes the tables, layouts and bounds.
 
-Capabilities resolve to preassigned frame slots/incarnations ([frame representation](#frames-child-ownership-and-reaction-execution)); deferred cloning/rehandling stores body-internal references frame-relatively. Operations name a capability explicitly or pick the nearest lexical binding ([Zhang and Myers](https://doi.org/10.1145/3290318), POPL 2019; effect-contract params count as lexical), never searching dynamically. `E` spans the hole and all intervening frames/handlers up to the target handler without running their clauses/cleanup on capture (restored on resume); the chosen clause runs outside `E` and its handler using its lexical environment.
+Binding a handler introduces an instance capability. Contracts list the
+capabilities a computation can use. Effect polymorphism quantifies over them.
+Each remaining operation needs a caller-supplied capability or an injected
+primitive. At a composed entry, an unhandled operation leaves an unresolved
+obligation. There is no default service or runtime fallback.
 
-A handler capability is a shared duplicable loan authorizing `perform` only (capture authority comes from the running context), lexically scoped like Effekt and [System C](https://doi.org/10.1145/3527320) (OOPSLA 2022):
+An operation names its capability or uses the nearest lexical binding,
+including effect-contract parameters. The capability identifies a
+[frame slot and incarnation](#frames-child-ownership-and-reaction-execution).
+Capture includes the hole and all intervening frames and handlers in `E`.
+It runs none of their clauses or cleanup. Resumption restores those frames.
+The chosen clause runs outside `E` and its handler, in its lexical environment.
 
-- Type operation, return, and disposal clauses without the handler's own or body-bound capabilities.
-- Type `spawn` dormant computations with no handler capability in scope (children install own handlers; no continuation segment crosses to an outer handler).
-- Track retained capabilities transitively: use requires every capture in scope (including closures read through cells), and operation argument/reply types cannot carry body-bound capabilities (matching Effekt's [capture discipline](https://effekt-lang.org/tour/captures)).
-- Operation arguments may lend the clause part of the body's frames (resolved against `k`'s invocation frame), ending before `resume`, clone, rehandle, or `dispose` (neither `Dup`, rehandle, nor reply retains it).
+A handler capability is a shared, duplicable loan. It authorizes only
+`perform`. The running context supplies capture authority.
 
-Effect-polymorphic handlers cannot intercept operations performed through capability parameters—blocking accidental handling, preserving parametricity, enforcing [object-capability R-04-003](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-04-003), and permitting $O(1)$ slot lookup independent of nesting. Simulation is still required against Affect/Hazel's first-matching-handler semantics; named/lexical precedents cover different theorems:
+- Check operation, return and disposal clauses outside the scope of the
+  handler's own capability and those bound by the body.
+- Check the dormant computation passed to `spawn` with no handler capability
+  in scope. Children install their own handlers. A continuation segment
+  cannot cross to an outer handler.
+- Track capabilities transitively, including through closures read from
+  cells. Every capture must be in scope at use. Operation arguments and
+  replies cannot carry capabilities bound by the body.
+- An operation argument can lend part of the body's frames to the clause.
+  Resolve the loan at `k`'s invocation frame and end it before resuming,
+  cloning, rehandling or disposing. No clone, rehandler or reply retains it.
+
+Effect-polymorphic handlers cannot intercept operations performed through
+capability parameters. This preserves parametricity, enforces
+[R-04-003](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-04-003)
+and allows constant-time lookup regardless of nesting depth. The lexical
+rules draw on [Zhang and Myers](https://doi.org/10.1145/3290318),
+[System C](https://doi.org/10.1145/3527320) and
+[Effekt's capture discipline](https://effekt-lang.org/tour/captures).
+Simulation against Affect and Hazel's first-matching-handler semantics
+remains a separate obligation.
 
 | Source | Checked result |
 | --- | --- |
@@ -85,7 +123,8 @@ Effect-polymorphic handlers cannot intercept operations performed through capabi
 | [Handling Higher-Order Effectful Operations](https://doi.org/10.1145/3776678), POPL 2026 | Judgmental monadic laws for scoped and higher-order effectful operations (Yang & Wu). |
 | [HMCFA](https://doi.org/10.1145/3828703), ICFP 2026 | Big-step control-flow analysis for bounding handler dispatch and specialization tables (Whiting & Germane). |
 
-None supplies Affect's one-shot/multi-shot resource separation for capability-directed lookup (open law), while HoldFast keeps its lexical capability discipline and specialization proofs unchanged.
+For capability-directed lookup, prove Affect's separation of one-shot
+and multi-shot resources under HoldFast's lexical rules and specialization.
 
 ```text
 Interpret(handle_deep E[perform op(a)] with H)
@@ -97,7 +136,18 @@ Interpret(handle_shallow E[perform op(a)] with H)
      handled by H' at k's invocation frame, for H' of H's effect signature
 ```
 
-`~=` denotes the checked anchor behavior/resource relation (never a source reduction axiom). Deep resumption reinstalls `H` and evaluates `H.return` once per completed resumption. Deferred shallow capture moves `H`'s environment into the clause leaving a delimiter hole; `resume` is permitted only inside a same-signature `rehandle` at `k`'s invocation frame (fresh incarnation or clone frame), where specialization fixes a finite rehandler set for $O(1)$ dispatch and the rehandler's `return` clause receives raw body results/resources (ordinary completion runs `H.return` once; Effekt, [Lexa](https://doi.org/10.1145/3689770) OOPSLA 2024, and System C offer deep handlers only).
+Here `~=` means the checked relation on behavior and resources in the
+chosen semantics. Deep resumption reinstalls `H` and evaluates `H.return`
+once per completed resumption.
+
+In the proposed shallow extension, capture moves `H`'s environment into
+the clause and leaves a hole at the delimiter. Only a `rehandle` with
+the same signature at `k`'s invocation frame can resume it. Use a fresh
+incarnation or clone frame. Specialization fixes the finite rehandler set
+for constant-time dispatch. The rehandler's `return` receives the raw body
+results and resources. Ordinary completion runs `H.return` once.
+Effekt, [Lexa](https://doi.org/10.1145/3689770) and System C provide deep
+handlers only.
 
 | Rule | Required state and resulting obligation |
 | --- | --- |
@@ -111,7 +161,15 @@ Interpret(handle_shallow E[perform op(a)] with H)
 | Dispose without resumption | Run declared bounded disposal graph: end descendant loans, erase must-erase contents, eliminate mandatory verdicts, request cancellation, join in-flight ops (may suspend under `Suspend`; waiting never frees the frame). |
 | Leave handler | Consume, dispose, or transfer every continuation with its lifetime/exit contract while retaining needed env; no result outside a transferred segment retains the handler capability, and inside it reaches only the reinstated live handler. |
 
-Result types/resources may change across branches only if they entail a common predicate or return a represented indexed sum (disposed vs resumed-loan packets cannot join as writable owners). Disposal follows its own bounded graph under the same judgment. Specialization/loop derivations bound nesting, forwarding, and resumptions (recursive forwarding needs a decreasing bound); capture either binds complete capacity or returns uncaptured resources via `CapacityExhausted(pool)` (without that branch, capacity must be proved; partial moves forbidden).
+Branches with different result types or resources must establish a common
+predicate or return a represented indexed sum. For example, disposing a
+packet and resuming with a borrowed packet cannot both yield a writable
+owner. Check disposal under the same judgment on a bounded graph.
+
+Bound nesting, forwarding and resumption through specialization and loop
+derivations. Recursive forwarding requires a decreasing bound. Capture
+must reserve all required capacity or return all resources unchanged via
+`CapacityExhausted(pool)`. Without that branch, prove sufficient capacity.
 
 The [continuation replay](../../tools/rocq/handler_async_laws.v#replay_controls)
 processes interleaved actions in order. A duplication check requires a live
@@ -132,11 +190,34 @@ and the unchanged dormant computation and input owners. Restarting the
 namespace requires a new pool identity or proof that all previous capabilities
 and completions have retired.
 
-Scopes/continuations own frames; dropping a handle does not detach scope membership. Outside segments, refs name slot + live incarnation under `Suspend` and cannot outlive moving/retiring storage. Handler links are `perform` capabilities, not search positions; returning a frame view transfers a pin/loan until ended (APIs may instead return owners/copies). Inter-core transport needs `Transfer`/`Share`, composition grants, and a publication theorem.
+A scope or continuation owns each frame. Dropping a handle leaves scope
+membership intact. External references name a slot and live incarnation
+under `Suspend`. They expire when storage moves or retires. A handler link
+authorizes `perform`. Returning a frame view transfers a pin or loan until
+the view ends. An API may return an owner or copy instead. Inter-core
+transfer requires `Transfer` or `Share` as applicable, composition grants
+and a publication theorem.
 
-One-shot capture transfers existing frame ownership once under `Suspend` without clone templates or shallow holes. For the deferred cloning/rehandling candidate only: delimiter-to-running frames form a capture segment whose internal refs (including nested handler capabilities and deep delimiters) are delimiter-relative from entry; `Dup` copies the template into a fresh clone frame without rewriting, resolving slot+incarnation through that frame's capability (shallow delimiters use the rehandler hole; specialization fixes nesting bounds and base capabilities; absolute refs may target only external storage under its permission, failing `Capture`/`Suspend`/`Dup` if pointing inside). Stack-address systems require heavier machinery: Lexa aborts multi-shot resumptions containing handlers and allows one uncopied segment ([Virtualizing Continuations](https://cs.uwaterloo.ca/~yizhou/papers/multilexa-pldi2026.pdf)), while [the strategy](../assurance/verification-strategy.md#general-handlers-with-resource-safe-resumptions) notes Effekt's active-copy global and Virtualizing Continuations' software MMU.
+One-shot capture transfers existing frame ownership once under `Suspend`.
+The cloning and rehandling proposal adds the following rules.
 
-Task PC states refine R-08-046's frame-pool lifecycle, while [IDL profile](https://github.com/symbiogenesis/FreeHold/blob/main/docs/languages/idl-profile.md#43-the-ring-schema-and-its-lifecycle) and [RingContract.v](https://github.com/symbiogenesis/FreeHold/blob/main/proofs/RingContract.v) own request-slot states and terminal statuses (task completion, ring reclamation, and reader release remain distinct).
+- Frames from the delimiter to the running frame form a capture segment.
+  From entry, all internal references, including nested handler capabilities
+  and deep delimiters, are relative to the delimiter.
+- `Dup` copies the template into a fresh clone frame without rewriting
+  references. Resolve the slot and incarnation through the new frame's
+  capability. Shallow delimiters use the rehandler hole. Specialization
+  fixes nesting bounds and base capabilities.
+- Absolute references require permission for external storage. References
+  into the segment fail `Capture`, `Suspend` or `Dup`.
+
+See [stack-address alternatives](../assurance/verification-strategy.md#general-handlers-with-resource-safe-resumptions)
+and [Virtualizing Continuations](https://cs.uwaterloo.ca/~yizhou/papers/multilexa-pldi2026.pdf).
+Task program counters refine the R-08-046 frame lifecycle. The
+[IDL profile](https://github.com/symbiogenesis/FreeHold/blob/main/docs/languages/idl-profile.md#43-the-ring-schema-and-its-lifecycle)
+and [ring contract](https://github.com/symbiogenesis/FreeHold/blob/main/proofs/RingContract.v)
+define request states and terminal statuses. Task completion, ring
+reclamation and reader release are distinct events.
 
 | Source event | Frame and scope transition |
 | --- | --- |
@@ -659,7 +740,17 @@ The [extension plan](../../PLAN.md#language-extensions) assigns implementation.
 
 ### Local qualification evidence (`Q25bg`)
 
-Local `Q25bg` (`HA-combined-embedding`) evidence is implemented by [`ExtensionClients`](../../tools/rocq/extension_clients.v) (`combined_handler_embedding_sound`, `combined_handler_preserves_returned_resources`, `adapter_only_capture_refused`, and `unsupported_substitute_refused` with zero axioms under Rocq and `rocqchk`, without importing `graded_cbv_span_carrier`), [`extension_clients.py`](../../tools/toolchain/extension_clients.py), and [extension-client tests](../../tools/tests/test_holdfast_extension_clients.py). These verify synchronous no-suspend core equivalence, one-shot resume/zero-shot dispose resource preservation over the actual carrier, and refusal of adapter-only capture checks and unsupported-feature substitutes (`multi_shot_clone`, `shallow_rehandle`, `unbounded_loop`). CHERI/Ztso target transport ([`Q25bt`](../../PLAN.md#q25bt), [`Q25bu`](../../PLAN.md#q25bu), and [`Q25bv`](../../PLAN.md#q25bv)) remains external and open.
+For `HA-combined-embedding`, the [Rocq proofs](../../tools/rocq/extension_clients.v)
+check equivalence with the synchronous core when suspension is excluded.
+One-shot resumption and disposal without resumption preserve the resources
+of the modeled carrier. The [implementation](../../tools/toolchain/extension_clients.py)
+and [tests](../../tools/tests/test_holdfast_extension_clients.py) reject
+adapter-only capture checks and unsupported substitutes such as
+`multi_shot_clone`, `shallow_rehandle` and `unbounded_loop`. Rocq and
+`rocqchk` check these results without axioms or an import of
+`graded_cbv_span_carrier`. The [machine laws](../../PLAN.md#q25bt),
+[target correspondence](../../PLAN.md#q25bu) and
+[admission criteria](../../PLAN.md#q25bv) require separate evidence.
 
 The local checker requires a service trace. It matches the captured resources,
 continuation identity and reply resources to the embedding account. Declared
