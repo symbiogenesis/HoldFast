@@ -1203,6 +1203,30 @@ traces, final bytes and tags, and return guarantee. The
 [refusal case](rocq/packet_callback_order.v#refusal) keeps the original
 continuation and status 1.
 
+The [schedule checker](rocq/packet_schedule.v#decision) takes the public
+starting memory, the linked instruction count and a list of callbacks.
+Each callback specifies a relative instruction count, registers, dormant
+banks, code and an expected retirement trace. Zero permits two callbacks
+at one PC. The checker executes the callbacks in order on the public
+memory. It rejects a cut beyond the phase, a failed authority check or
+a mismatch in any callback instruction or effect.
+
+For each phase, acceptance is equivalent to the existence of a
+[switched execution](rocq/packet_schedule.v#visit) of that length.
+Every such execution reproduces the original linked instructions and
+effects. Its external bytes and tags match the checker's result.
+The [two-phase check](rocq/packet_schedule.v#link) carries the first
+phase's external writes into the second and checks the two instruction
+budgets separately. The [handoff proof](rocq/packet_schedule.v#handoff) starts the
+validator from the actual state after the interrupted caller and guard.
+It checks initialization there and passes the interrupted return to the
+reader and owner. The [truncated call](rocq/packet_schedule.v#refusal)
+stops after the guard. Each switch adds [123 instructions](rocq/packet_schedule.v#charge)
+plus the callback itself. This count excludes the atomic trap operations
+and measures no cycles. A [control](tests/test_holdfast_packet_execution.py#_schedule)
+checks a total of 373 retirements for one linked instruction and three callbacks,
+including a read that depends on a previous callback's store.
+
 For each of the nine validator histories, [interleaving](rocq/packet_interruption.v#interrupt)
 with a permitted callback preserves context byte observations, the
 caller result and loan rights. The six saved guard capabilities are
