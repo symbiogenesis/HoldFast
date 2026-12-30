@@ -1844,6 +1844,12 @@ def _run_audit_packet_entry(root: Path, args: argparse.Namespace) -> dict[str, o
     )
 
 
+def _run_check_find_rv64(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import find_rv64
+
+    return find_rv64.qualify(root, args.simulator, args.profile)
+
+
 def _run_check_secret_tag(root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import secret_tag_trial
 
@@ -2651,6 +2657,10 @@ def _argument_parser() -> argparse.ArgumentParser:
     secret_tag.set_defaults(report_handler=_run_check_secret_tag)
     secret_tag.add_argument("--ccomp", type=Path, help="optional FreeHold ccomp executable")
     _add_rocq_opt_out(secret_tag)
+    rv_search = commands.add_parser("check-find-rv64", help="replay a bounded scalar search in CHERI-RISC-V Sail")
+    rv_search.set_defaults(report_handler=_run_check_find_rv64)
+    rv_search.add_argument("--simulator", type=Path, help="FreeHold sail_riscv_sim executable")
+    rv_search.add_argument("--profile", type=Path, help="matching FreeHold Sail configuration")
     arena_trial = commands.add_parser(
         "check-arena-trial",
         help="qualify Q25bs fixed-capacity bump arena and async device-grant lifecycle trial",
