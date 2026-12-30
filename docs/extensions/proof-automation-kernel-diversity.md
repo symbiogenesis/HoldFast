@@ -173,12 +173,21 @@ Both support parallel checks and independent `--dual` replay.
 
 With multiple workers, the parser collects up to eight independent definitions
 or proofs. A reference to a pending name, an inductive declaration or the end
-of a unit closes the group. Separate processes check each type and body
-against a copy of the same checked declarations. The parent reads results
-in source order and compares each complete declaration with the one it sent.
-Only a complete successful group extends the environment. A missing, cancelled,
-substituted or timed-out result leaves the check unresolved. Each group has
-180 seconds. A later parser error cannot hide an earlier failed proof.
+of a unit closes the group. A single body stays in the parent. For a larger
+group, the parent splits the declarations into consecutive ranges of nearly
+equal length, with at most as many ranges as workers. It sends one copy
+of the already checked declarations per range. Within a range the
+[worker](../../tools/toolchain/minicic_checker.py#_check_bundle) shares
+immutable terms. Each body gets private tables, work counters and memo
+state. No sibling can use a pending declaration.
+
+Each worker stops at its first failure. The parent checks the group number,
+range boundaries and complete declarations in source order. It counts work
+through the first refusal. A later parser error cannot hide an earlier
+failed proof. Only a complete successful group extends the environment.
+A stale, missing, cancelled, substituted or timed-out result leaves the
+check unresolved. Each group has 180 seconds.
+[Isolation and accounting](../../tools/tests/test_holdfast_minicic_checker.py#_bundled_workers) ·
 [Failure controls](../../tools/tests/test_holdfast_minicic_checker.py#_pending_failure)
 
 ## What the verified checker proves

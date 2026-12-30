@@ -120,8 +120,14 @@ requires the same rejection and diagnostic for `WrongGap`. The `checker_modes`
 record gives the four elapsed times in nanoseconds, the number of definitions
 sent to workers, and memo hits, arithmetic folds and fused applications
 in the optimized serial and shadow runs. Shadow must exercise all three.
-Parallel timing includes process startup and transmission of the checked
-environment. Each time is a single observation.
+
+For the accepted package and `WrongGap`, the trial compares parallel work
+counts and cache and arithmetic hits with optimized serial checking. It
+requires fewer copies of the checked declarations (`parallel_prefixes`)
+than bodies checked by workers (`parallel_bodies`). The corresponding
+`wrong_gap_` fields cover the refused input. These counts describe
+tasks and bodies. Parallel timing includes process startup and transmission
+of the checked environment. Each time is a single observation.
 
 ### Measuring checker work
 

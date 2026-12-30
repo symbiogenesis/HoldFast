@@ -223,6 +223,9 @@ def _dual_replay() -> None:
             ensure(row["wrong_gap_refused"] == ["minicic", "rocq"], "false gap assignment survived")
             ensure(row["wrong_gap_minicic_status"] == "rejected", "wrong gap did not reach a decision")
             modes = row["checker_modes"]
+            for prefix in ("", "wrong_gap_"):
+                ensure(0 < modes[prefix + "parallel_prefixes"] < modes[prefix + "parallel_bodies"],
+                       "no reduction in checked prefixes sent to workers")
             ensure(modes["serial_ns"] == row["minicic_ns"] and modes["parallel_bodies"] > 0
                    and modes["memo_hits"] > 0 and modes["arithmetic_hits"] > 0
                    and modes["shadow_memo_hits"] > 0 and modes["shadow_arithmetic_hits"] > 0

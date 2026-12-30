@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import subprocess
 import tempfile
+from collections.abc import Iterator
 from concurrent.futures import CancelledError, ProcessPoolExecutor
 from contextlib import redirect_stdout
 from io import StringIO
@@ -41,6 +42,7 @@ from toolchain.minicic_checker import (
     ShadowError,
     TypeSort,
     _BodyResult,
+    _check_bundle,
     _GallinaKernelModuleParser,
     _Memo,
     check_fix_guard,
@@ -691,16 +693,76 @@ Definition use : n := copy.
     ensure(not refused.accepted and "unbound identifier" in refused.error, "sibling leaked from another unit")
 
 
+def _bundled_workers() -> None:
+    prefix = """Inductive n : Type := z : n | s (x : n) : n.
+Definition A : Type := n.
+Definition copy (x : A) (y : A) (k : A) (p : A) : A := x.
+"""
+    group = "".join(f"Definition d{i} : A := copy z (s z) z z.\n" for i in range(8))
+    tail = "".join(f"Definition t{i} : A := d{i}.\n" for i in range(5))
+    # Both full-width and uneven groups, with dependencies at the boundary.
+    units = {"Main": (prefix + group + tail).encode()}
+    serial = check_gallina_package("Main", units, memo_limit=1)
+    for jobs in (2, 3, 4):
+        parallel = check_gallina_package("Main", units, jobs=jobs, memo_limit=1)
+        ensure(serial.accepted and parallel == serial and parallel.work == serial.work, "package or resource drift")
+        ensure(parallel.parallel_bodies == 13 and parallel.parallel_prefixes == jobs * 2,
+               "expected one checked prefix per task, bounded by worker count")
+        ensure(parallel.work.reduction_resets == 8 and parallel.memo_hits == serial.memo_hits,
+               "memo state crossed definitions")
+
+    # Refuse in the middle of the first bundle and in a later bundle.
+    bad = group.replace("d1 : A", "d1 : Prop").replace("d4 : A", "d4 : Type")
+    program = prefix + bad + "Definition unfinished"
+    for reference, shadow in ((False, True), (True, False)):
+        serial = parse_and_check_gallina(program, reference=reference, shadow=shadow)
+        parallel = parse_and_check_gallina(program, jobs=2, reference=reference, shadow=shadow)
+        ensure(serial.status == "rejected" and "type mismatch" in serial.error and parallel == serial,
+               "later worker or parser failure hid the first refusal")
+        ensure(parallel.parallel_bodies == 2 and parallel.work == serial.work,
+               "counted work after the first refused declaration")
+
+    # Even a malformed task cannot use an earlier sibling as a checked definition.
+    env = MiniCicEnv()
+    a = DefDecl("a", TypeSort(0), PropSort())
+    b = DefDecl("b", TypeSort(0), Const("a"))
+    _, results = _check_bundle(0, env, (a, b, a))
+    ensure(len(results) == 2 and results[0].error is None and results[1].error is not None,
+           "unpublished definition escaped its check")
+    ensure(not env.defs and not env.order and env.work == MiniCicWork(), "worker changed the common prefix")
+
+
 def _pending_failure() -> None:
     source = "Definition a : Type := Prop. Definition b : Type := Prop."
     a = DefDecl("a", TypeSort(0), PropSort())
     b = DefDecl("b", TypeSort(0), PropSort())
     changed = DefDecl("b", TypeSort(0), Const("a"))
-    for jobs in ([a], [b, a], [a, a], [a, changed], [a, b, a]):
-        results = (_BodyResult(decl, 0, 0, MiniCicWork()) for decl in jobs)
-        with patch.object(ProcessPoolExecutor, "map", return_value=results):
+    for jobs in ([[a]], [[b], [a]], [[a], [a]], [[a], [changed]], [[a], [b], [a]], [[a, b], []], [[a], []]):
+        def invalid(_worker: object, groups: Iterator[int], *_args: object,
+                    rows: list[list[DefDecl]] = jobs, **_kwargs: object) -> list[tuple[int, list[_BodyResult]]]:
+            group = next(groups)
+            return [(group, [_BodyResult(decl, 0, 0, MiniCicWork()) for decl in row]) for row in rows]
+
+        with patch.object(ProcessPoolExecutor, "map", side_effect=invalid):
             result = parse_and_check_gallina(source, jobs=2)
             ensure(result.status == "exhausted" and not result.digest_sha256, f"bad join: {result}")
+    # Keep the exact body syntax, change its prefix and replay the first group's answers.
+    family = "Definition A : Type := n. Definition a : A := z. Definition b : A := z."
+    valid = "Inductive n : Type := z : n. " + family
+    changed_prefix = valid.replace("A : Type := n", "A : Type := Prop")
+    ensure(parse_and_check_gallina(changed_prefix).status == "rejected", "changed prefix did not matter")
+    saved: list[tuple[int, list[_BodyResult]]] = []
+
+    def replay(_worker: object, groups: Iterator[int], prefixes: Iterator[MiniCicEnv],
+               bundles: tuple[tuple[DefDecl, ...], ...], **_kwargs: object) -> list[tuple[int, list[_BodyResult]]]:
+        if not saved:
+            saved.extend(_check_bundle(next(groups), next(prefixes), bundle) for bundle in bundles)
+        return saved
+
+    with patch.object(ProcessPoolExecutor, "map", side_effect=replay):
+        ensure(parse_and_check_gallina(valid, jobs=2).accepted, "good prefix refused")
+        result = parse_and_check_gallina(changed_prefix, jobs=2)
+        ensure(result.status == "exhausted" and not result.checked_declarations, "accepted an old group's results")
     for failure in (CancelledError(), TimeoutError()):
         with patch.object(ProcessPoolExecutor, "map", side_effect=failure):
             result = parse_and_check_gallina(source, jobs=2)
@@ -796,6 +858,7 @@ def cases() -> list[Case]:
         Case("full reduction and conversion tables reset once then bypass misses", _memo_capacity),
         Case("MiniCIC work counts preserve verdicts and include the first refusal", _work_counts),
         Case("ordered parallel MiniCIC joins respect imports and serial refusals", _worker_equivalence),
+        Case("MiniCIC shares checked prefixes while isolating adjacent definitions", _bundled_workers),
         Case("cancelled or incomplete definition groups cannot publish", _pending_failure),
         Case("exact-byte minimal-CIC package replay in two kernels", _dual_kernel_package, lane="toolchain"),
         Case("structural recursion checks binder scope and application order", _structural_guard_traversal),
