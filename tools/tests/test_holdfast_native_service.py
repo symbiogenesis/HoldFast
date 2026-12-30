@@ -10,11 +10,12 @@ from contextlib import redirect_stdout
 from dataclasses import replace
 from pathlib import Path
 from typing import cast
+from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure, raises
 from toolchain import native_service_observations as observations
 from toolchain import native_service_replay as service
-from toolchain import native_stage0_ir
+from toolchain import native_slot_replay, native_stage0_ir
 from toolchain.cli import holdfast_parser
 from toolchain.hashing import sha256_bytes
 from toolchain.jsonutil import canonical_bytes
@@ -33,7 +34,11 @@ def _service_case() -> None:
     source = ROOT / "examples/copy_service.hf"
     lowered = native_stage0_ir.lower_source_to_stage0_ir(ROOT, source, schema=2)
     ir = cast("service.Row", lowered["erased_ir"])
-    projected = service.project(ir)
+    with patch.object(native_stage0_ir, "_frame_rows", wraps=native_stage0_ir._frame_rows) as index:
+        projected, slots = service.project_with_slots(ir)
+    ensure(index.call_count == 1, "the service and its slots must validate the same module once")
+    ensure(projected.startswith(slots) and slots == native_slot_replay.project(ir),
+           "service slot bytes differ from standalone replay")
     trace = report["ordered_accesses"]
     bounds = report["frames"]["static_frame_bounds"]
     ensure(

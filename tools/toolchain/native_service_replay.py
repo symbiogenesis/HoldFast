@@ -287,10 +287,11 @@ class _Frame:
         return [*self.defs, f"Definition service_{self.name} := IRFrame [{self.kinds}] {term}."]
 
 
-def project(ir: Row) -> bytes:
-    native_stage0_ir._validate_stage0_ir(ir)
+def project_with_slots(ir: Row) -> tuple[bytes, bytes]:
+    """Return the full service and the exact slot unit used to build it."""
+    slot_unit = slots.project(ir, full_service=True)
     lines = [
-        slots.project(ir).decode(),
+        slot_unit.decode(),
         "Definition separated (a b : nat) := EBin BOr",
         "  (EBin BLe (EBin BAdd (ECapBase a) (ECapLen a)) (ECapBase b))",
         "  (EBin BLe (EBin BAdd (ECapBase b) (ECapLen b)) (ECapBase a)).",
@@ -308,7 +309,11 @@ def project(ir: Row) -> bytes:
         prefix, result = ("emitted", 6) if name in _SCALARS else ("service", 22)
         lines.append(f"| {i} => ([], {prefix}_{name}, {result})")
     lines.extend(["| _ => ([], IRUnknownOp id, 0)", "end."])
-    return ("\n".join(lines) + "\n").encode()
+    return ("\n".join(lines) + "\n").encode(), slot_unit
+
+
+def project(ir: Row) -> bytes:
+    return project_with_slots(ir)[0]
 
 
 def _trace_units(projection: bytes) -> list[tuple[str, bytes]]:

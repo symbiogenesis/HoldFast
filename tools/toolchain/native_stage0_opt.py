@@ -173,13 +173,6 @@ def _eval_nat_binop(op: str, left: int, right: int) -> int | bool | None:
     return None
 
 
-def _count_nodes(ir_doc: Mapping[str, object]) -> int:
-    total = 0
-    for function in cast("list[dict[str, object]]", ir_doc.get("functions", [])):
-        total += len(native_stage0_ir._collect_ir_nodes(function.get("frame")))
-    return total
-
-
 def _optimize_node(node: dict[str, object], counts: dict[str, int]) -> dict[str, object]:
     op = str(node.get("op", ""))
 
@@ -452,9 +445,8 @@ def verify_optimization_step(
 
 def optimize_stage0_ir(ir_doc: Mapping[str, object]) -> dict[str, object]:
     """Validate, optimize via the verified Stage-0 pass suite, re-validate, and check idempotence."""
-    native_stage0_ir._validate_stage0_ir(ir_doc)
+    input_census, _ = native_stage0_ir._validate_stage0_ir(ir_doc)
     input_bytes = canonical_bytes(ir_doc)
-    nodes_before = _count_nodes(ir_doc)
 
     optimized, counts = _rewrite_once(ir_doc)
     census, frame_check = verify_optimization_step(ir_doc, optimized)
@@ -475,8 +467,8 @@ def optimize_stage0_ir(ir_doc: Mapping[str, object]) -> dict[str, object]:
         "module": ir_doc.get("module"),
         "input_ir_sha256": sha256_bytes(input_bytes),
         "optimized_ir_sha256": sha256_bytes(opt_bytes),
-        "nodes_before": nodes_before,
-        "nodes_after": _count_nodes(optimized),
+        "nodes_before": input_census["total_nodes"],
+        "nodes_after": census["total_nodes"],
         "rewrites_by_pass": counts,
         "total_rewrites": sum(counts.values()),
         "idempotent": True,

@@ -1028,14 +1028,27 @@ def erase_ir_proofs(ir_doc: Mapping[str, object]) -> tuple[dict[str, object], in
     return erased_doc, removed
 
 
+type _FrameRows = list[tuple[dict[str, object], list[dict[str, object]]]]
+
+
+def _frame_rows(ir_doc: Mapping[str, object]) -> _FrameRows:
+    """Keep one preorder per function for the duration of a validation."""
+    functions = cast("list[dict[str, object]]", ir_doc.get("functions", []))
+    return [(function, _collect_ir_nodes(function.get("frame"))) for function in functions]
+
+
 def run_closed_census(ir_doc: Mapping[str, object]) -> dict[str, object]:
     """Run the closed 9-family constructor census across all emitted Stage-0 IR nodes."""
+    return _run_closed_census(_frame_rows(ir_doc))
+
+
+def _run_closed_census(rows: _FrameRows) -> dict[str, object]:
     counts: dict[str, int] = dict.fromkeys(RULE_FAMILIES, 0)
     unknown_sites: list[dict[str, str]] = []
     total_nodes = 0
 
-    for function in cast("list[dict[str, object]]", ir_doc.get("functions", [])):
-        for node in _collect_ir_nodes(function.get("frame")):
+    for _, nodes in rows:
+        for node in nodes:
             total_nodes += 1
             rule_family = str(node.get("rule_family", "unknown"))
             site_id = str(node.get("site_id", "<unknown-site>"))
@@ -1063,12 +1076,14 @@ def run_closed_census(ir_doc: Mapping[str, object]) -> dict[str, object]:
 
 def verify_purecap_frames(ir_doc: Mapping[str, object]) -> dict[str, object]:
     """Verify purecap frame discipline: zero dynamic allocation and zero integer capability spills."""
+    return _verify_purecap_frames(_frame_rows(ir_doc))
+
+
+def _verify_purecap_frames(rows: _FrameRows) -> dict[str, object]:
     total_cap_slots = 0
     total_int_slots = 0
-    functions_checked = 0
 
-    for function in cast("list[dict[str, object]]", ir_doc.get("functions", [])):
-        functions_checked += 1
+    for function, nodes in rows:
         frame = cast("dict[str, object]", function["frame"])
         frame_site = str(frame.get("site_id", function.get("name", "<frame>")))
         if frame.get("dynamic_allocation") is not False:
@@ -1097,7 +1112,7 @@ def verify_purecap_frames(ir_doc: Mapping[str, object]) -> dict[str, object]:
             else:
                 total_int_slots += 1
 
-        for node in _collect_ir_nodes(frame):
+        for node in nodes:
             op = str(node.get("op", ""))
             site_id = str(node.get("site_id", frame_site))
             if op in {"cap_spill", "cap_reload"} or (op == "cap_move" and "slot" in node):
@@ -1115,7 +1130,7 @@ def verify_purecap_frames(ir_doc: Mapping[str, object]) -> dict[str, object]:
         "passed": True,
         "dynamic_allocation_sites": [],
         "integer_capability_spill_sites": [],
-        "functions_checked": functions_checked,
+        "functions_checked": len(rows),
         "total_cap_slots": total_cap_slots,
         "total_int_slots": total_int_slots,
     }
@@ -1123,8 +1138,12 @@ def verify_purecap_frames(ir_doc: Mapping[str, object]) -> dict[str, object]:
 
 def verify_capability_discipline(ir_doc: Mapping[str, object]) -> None:
     """Verify no Stage-0 capability node widens bounds, raises permissions, or forges tags."""
-    for function in cast("list[dict[str, object]]", ir_doc.get("functions", [])):
-        for node in _collect_ir_nodes(function.get("frame")):
+    _verify_capability_discipline(_frame_rows(ir_doc))
+
+
+def _verify_capability_discipline(rows: _FrameRows) -> None:
+    for _, nodes in rows:
+        for node in nodes:
             if node.get("rule_family") != "capability":
                 continue
             site_id = str(node.get("site_id", "<cap-site>"))
@@ -1151,8 +1170,12 @@ def verify_capability_discipline(ir_doc: Mapping[str, object]) -> None:
 
 def verify_bounded_loops(ir_doc: Mapping[str, object]) -> None:
     """Verify every loop node carries finite range or ranking/decreases bound evidence."""
-    for function in cast("list[dict[str, object]]", ir_doc.get("functions", [])):
-        for node in _collect_ir_nodes(function.get("frame")):
+    _verify_bounded_loops(_frame_rows(ir_doc))
+
+
+def _verify_bounded_loops(rows: _FrameRows) -> None:
+    for _, nodes in rows:
+        for node in nodes:
             if node.get("rule_family") != "loop":
                 continue
             op = str(node.get("op", ""))
@@ -1217,8 +1240,12 @@ def _loan_flow(node: dict[str, object], active: frozenset[int]) -> frozenset[int
 
 def verify_branch_loan_restoration(ir_doc: Mapping[str, object]) -> None:
     """Verify every branch and error/failure exit restores borrowed loans."""
-    for function in cast("list[dict[str, object]]", ir_doc.get("functions", [])):
-        for node in _collect_ir_nodes(function.get("frame")):
+    _verify_branch_loan_restoration(_frame_rows(ir_doc))
+
+
+def _verify_branch_loan_restoration(rows: _FrameRows) -> None:
+    for function, nodes in rows:
+        for node in nodes:
             site_id = str(node.get("site_id", "<branch-site>"))
             op = str(node.get("op", ""))
             if op in {"fail_exit", "ret"} and (
@@ -1252,12 +1279,21 @@ def verify_branch_loan_restoration(ir_doc: Mapping[str, object]) -> None:
             )
 
 
+def verify_slot_frames(ir_doc: Mapping[str, object]) -> None:
+    """Check the standalone [slot projection](native_slot_replay.py#project) in refusal order."""
+    rows = _frame_rows(ir_doc)
+    _verify_purecap_frames(rows)
+    _verify_branch_loan_restoration(rows)
+    _verify_capability_discipline(rows)
+
+
 def _validate_stage0_ir(ir_doc: Mapping[str, object]) -> tuple[dict[str, object], dict[str, object]]:
-    census = run_closed_census(ir_doc)
-    frame_check = verify_purecap_frames(ir_doc)
-    verify_capability_discipline(ir_doc)
-    verify_bounded_loops(ir_doc)
-    verify_branch_loan_restoration(ir_doc)
+    rows = _frame_rows(ir_doc)
+    census = _run_closed_census(rows)
+    frame_check = _verify_purecap_frames(rows)
+    _verify_capability_discipline(rows)
+    _verify_bounded_loops(rows)
+    _verify_branch_loan_restoration(rows)
     return census, frame_check
 
 
