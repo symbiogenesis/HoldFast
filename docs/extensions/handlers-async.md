@@ -532,6 +532,48 @@ release gates. This covers a cooperative restart. Crash recovery, device
 quiescence, stack and target layout, key authentication and platform
 admission still require the [runtime storage evidence](full-language-review.md#runtime-storage).
 
+### Paired admission and collection
+
+The serialized owner can [request both slots](../../tools/toolchain/handler_dispatch.c#hf_start_pair)
+at once. A busy or quarantined slot returns `HF_CAPACITY` even if the other
+slot has exhausted its generations. Two idle slots with either generation
+spent return `HF_EXHAUSTED`. On either refusal the owner keeps both inputs.
+The service consumes no generation and writes no output.
+
+[Paired collection](../../tools/toolchain/handler_dispatch.c#hf_collect_pair)
+checks both keys in slot order before reporting readiness. A stale key
+returns `HF_STALE`. With two valid keys, one unfinished request returns
+`HF_PENDING` and leaves both receipts unread. Success copies both receipts
+in order and releases each slot independently. A held result keeps its
+frame, including any commit. Either [retired key](../../tools/rocq/handler_batch.v#stale_pair)
+prevents later collection even alongside a valid replacement key.
+These calls require exclusive owner access and distinct service, key and
+receipt buffers. They provide no crash atomicity.
+
+Rocq relates the [generation counter and flags](../../tools/rocq/handler_batch.v#encoded_collection)
+to the slot states at admission, collection and restart. The
+[batch proof](../../tools/rocq/handler_batch.v#batch) follows both requests
+from admission through five rotations, ordered collection and a restart
+attempt. The [campaign proof](../../tools/rocq/handler_campaign.v#campaign)
+covers a finite input sequence starting with equal idle generation counters.
+It attempts restart after each generation 255. It serves an input prefix
+with consecutive identities, at most 65,536 pairs from an empty service.
+Any unserved suffix starts at a state where both paired admission and
+restart refuse. Quarantine can stop the sequence before exhaustion.
+
+Each pair costs at most the sum of its two [exit bounds](#bounded-request-replay),
+ten gaps, two issue charges and two collection charges, plus the restart
+charge when attempted. The [C11 campaign](../../tools/toolchain/handler_dispatch_oracle.c#hf_campaign)
+uses three units per gap, two per issue, three per collection and five per
+restart attempt. It exercises all 65,536 pairs with mixed exits. Separate
+runs withhold reuse just before, at and after the first namespace change.
+The [path replay](../../tools/toolchain/handler_dispatch_oracle.c#hf_dispatch_trial)
+also checks all 16,384 ordered combinations of the 128 distinct request
+paths, including all 25 exit pairs. These are supplied work charges.
+The proofs cover a field model of the serialized service. Native replay
+checks the compiled C11 behavior on the selected cases. Target instruction
+correspondence and timing still require platform evidence.
+
 <a id="qualification"></a>
 
 ## First async service qualification

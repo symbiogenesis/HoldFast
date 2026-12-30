@@ -9,24 +9,81 @@ static unsigned hf_boundary(unsigned event) {
     }
 }
 
+/* The size checks below exclude padding in this unsigned-only bank. */
+static unsigned hf_same(const struct hf_service *a, const struct hf_service *b) {
+    const unsigned char *p = (const unsigned char *)a;
+    const unsigned char *q = (const unsigned char *)b;
+    unsigned i;
+    for (i = 0; i < sizeof(*a); ++i)
+        if (p[i] != q[i]) return 0;
+    return 1;
+}
+
+static int hf_refuse_start(struct hf_service *s, enum hf_reply expected, unsigned fault) {
+    struct hf_service before = *s;
+    struct hf_key out[2] = {{{9,9},9},{{9,9},9}};
+    unsigned i;
+    if (hf_start_pair(s,out) != expected) return 42;
+    if (fault == 42u) (void)hf_start(s,0u,&out[0]);
+    if (!hf_same(&before,s)) return 42;
+    for (i = 0; i < 2u; ++i)
+        if (out[i].epoch != 9u || out[i].ticket.index != 9u ||
+            out[i].ticket.generation != 9u) return 42;
+    return 0;
+}
+
+static int hf_refuse_take(struct hf_service *s, const struct hf_key keys[2],
+                          enum hf_reply expected, unsigned fault) {
+    struct hf_service before = *s;
+    struct hf_receipt out[2] = {{9,9,9},{9,9,9}};
+    int code = expected == HF_STALE ? 43 : 44;
+    unsigned i;
+    if (hf_collect_pair(s,keys,out) != expected) return code;
+    if (expected == HF_STALE && fault == 43u) out[1].status = 0u;
+    if (expected == HF_PENDING && fault == 44u) (void)hf_collect(s,&keys[0],&out[0]);
+    if (!hf_same(&before,s)) return code;
+    for (i = 0; i < 2u; ++i)
+        if (out[i].status != 9u || out[i].published != 9u || out[i].result != 9u) return code;
+    return 0;
+}
+
 static int hf_exercise(unsigned first, unsigned second, unsigned fault) {
     struct hf_service service = {0};
     struct hf_key keys[2], refused = {{9,9},9};
     struct hf_offer offers[2] = {0};
     struct hf_activity activity[2];
     struct hf_receipt receipt = {9,9,9};
+    struct hf_receipt collected[2];
+    struct hf_key wrong[2];
     unsigned assignment[2] = {first,second};
     const struct hf_expected *paths[2] = {&hf_paths[hf_cases[first]], &hf_paths[hf_cases[second]]};
     unsigned pos[2] = {0,0};
     enum hf_decision reply[2];
     unsigned i, turn, elapsed = 0u;
+    int rc;
     if (hf_restart(&service) != HF_ISSUED) return 39;
+    if (hf_start_pair(&service,keys) != HF_ISSUED) return 30;
     for (i = 0u; i < 2u; ++i) {
-        if (hf_start(&service,i,&keys[i]) != HF_ISSUED || keys[i].epoch != 1u ||
+        if (keys[i].epoch != 1u ||
             keys[i].ticket.index != i || keys[i].ticket.generation != 0u) return 39;
     }
     for (turn = 0u; turn < 5u; ++turn) {
         unsigned begin[2];
+        if (pos[0] < paths[0]->length || pos[1] < paths[1]->length) {
+            rc = hf_refuse_take(&service,keys,HF_PENDING,fault);
+            if (rc) return rc;
+        }
+        wrong[0] = keys[0];
+        wrong[1] = keys[1];
+        switch (turn) {
+        case 0: wrong[1].epoch = 0u; break;
+        case 1: ++wrong[0].ticket.generation; break;
+        case 2: wrong[0] = keys[1]; wrong[1] = keys[0]; break;
+        case 3: wrong[1] = keys[0]; break;
+        default: wrong[0].ticket.index = 2u; break;
+        }
+        rc = hf_refuse_take(&service,wrong,HF_STALE,fault);
+        if (rc) return rc;
         for (i = 0u; i < 2u; ++i) {
             const struct hf_expected *p = paths[i];
             unsigned live = pos[i] < p->length;
@@ -86,28 +143,42 @@ static int hf_exercise(unsigned first, unsigned second, unsigned fault) {
     }
     if (elapsed != 30u + paths[0]->ticks + paths[1]->ticks || elapsed > 98u ||
         (first == 402u && second == 402u && elapsed != 98u)) return 35;
+    if (hf_collect_pair(&service,keys,collected) != HF_RECEIPT) return 45;
+    if (fault == 45u) collected[1] = collected[0];
     for (i = 0u; i < 2u; ++i) {
         const struct hf_expected *p = paths[i];
         unsigned posted = p->steps[p->length-1u][6];
-        if (hf_collect(&service,&keys[i],&receipt) != HF_RECEIPT ||
-            receipt.status != p->status || receipt.published != posted ||
-            receipt.result != posted * (HF_X + HF_Y)) return 30;
+        const struct hf_slot *s = &service.pool.slots[i];
+        if (collected[i].status != p->status || collected[i].published != posted ||
+            collected[i].result != posted * (HF_X + HF_Y)) return 45;
+        if (s->active || s->next != 1u || s->locked != (p->status == 4u)) return 45;
+        if (s->locked && (!s->request.done || s->request.status != 4u ||
+            hf_compare(&s->request,44u,p->steps[p->length-1u]))) return 45;
     }
+    rc = hf_refuse_take(&service,keys,HF_STALE,fault);
+    if (rc) return rc;
     if (paths[0]->status == 4u || paths[1]->status == 4u) {
         struct hf_capacity usage;
+        rc = hf_refuse_start(&service,HF_CAPACITY,fault);
+        if (rc) return rc;
         hf_measure(&service,&usage);
         if (usage.held != (unsigned)(paths[0]->status == 4u) + (paths[1]->status == 4u) ||
             usage.free + usage.held != 2u || usage.spent || usage.busy) return 40;
         if (fault == 37u) service.pool.slots[0].locked = service.pool.slots[1].locked = 0u;
         if (hf_restart(&service) != HF_CAPACITY || service.epoch != 1u) return 37;
     } else {
+        struct hf_key fresh[2];
         if (hf_restart(&service) != HF_ISSUED || service.epoch != 2u) return 39;
+        if (hf_start_pair(&service,fresh) != HF_ISSUED) return 39;
         for (i = 0u; i < 2u; ++i) {
-            struct hf_key fresh;
-            if (hf_start(&service,i,&fresh) != HF_ISSUED || fresh.epoch != 2u ||
-                fresh.ticket.index != i || fresh.ticket.generation != 0u) return 39;
-            if (fault == 38u) keys[i].epoch = fresh.epoch;
+            if (fresh[i].epoch != 2u || fresh[i].ticket.index != i ||
+                fresh[i].ticket.generation != 0u) return 39;
+            if (fault == 38u) keys[i].epoch = fresh[i].epoch;
             if (hf_collect(&service,&keys[i],&receipt) != HF_STALE) return 38;
+            wrong[i] = keys[i];
+            wrong[1u-i] = fresh[1u-i];
+            rc = hf_refuse_take(&service,wrong,HF_STALE,fault);
+            if (rc) return rc;
             offers[i].key = keys[i];
             offers[i].cancel = 1u;
             offers[i].environment = 0u;
@@ -165,9 +236,110 @@ static int hf_lifetime(unsigned fault) {
     return 0;
 }
 
+/* Use single calls to reach unequal generation counters on each side.
+   Busy takes precedence over exhaustion, including an unread result. */
+static int hf_asymmetric(unsigned side, unsigned fault) {
+    struct hf_service service = {0};
+    struct hf_key key, keys[2];
+    struct hf_offer offers[2] = {0};
+    struct hf_activity activity[2];
+    struct hf_receipt receipt, out[2];
+    unsigned i, turn;
+    int rc;
+    for (i = 0; i < 255u; ++i) {
+        if (hf_start(&service,side,&key) != HF_ISSUED || key.ticket.generation != i) return 46;
+        rc = hf_refuse_start(&service,HF_CAPACITY,fault);
+        if (rc) return rc;
+        for (turn = 0; turn < 5u; ++turn)
+            if (hf_rotation(&service,offers,activity)) return 46;
+        if (hf_collect(&service,&key,&receipt) != HF_RECEIPT || receipt.status) return 46;
+    }
+    if (hf_start_pair(&service,keys) != HF_ISSUED) return 46;
+    if (fault == 46u) keys[side].ticket.generation = keys[1u-side].ticket.generation;
+    if (keys[side].ticket.generation != 255u || keys[1u-side].ticket.generation) return 46;
+    offers[side].cancel = 1u;
+    offers[side].key = key;
+    for (turn = 0; turn < 5u; ++turn)
+        if (hf_rotation(&service,offers,activity) || activity[side].reply != HF_NOT_LIVE) return 46;
+    if (hf_collect_pair(&service,keys,out) != HF_RECEIPT || out[0].status || out[1].status) return 46;
+    rc = hf_refuse_start(&service,HF_EXHAUSTED,fault);
+    if (rc) return rc;
+    if (hf_start(&service,1u-side,&key) != HF_ISSUED || key.ticket.generation != 1u) return 46;
+    for (turn = 0; turn < 5u; ++turn)
+        if (hf_rotation(&service,offers,activity)) return 46;
+    return hf_refuse_start(&service,HF_CAPACITY,fault);
+}
+
+/* [Paired campaigns](../rocq/handler_campaign.v#campaign) alternate success,
+   cancellation, child exhaustion and child failure. Optionally hold one
+   committed result at a selected cut. The prices are illustrative. */
+static int hf_campaign(unsigned cut, unsigned side, unsigned fault) {
+    static const unsigned paths[4] = {0u,1u,8u,64u};
+    static const unsigned limits[5] = {31u,34u,32u,15u,33u};
+    struct hf_service service = {0};
+    struct hf_offer offers[2] = {0};
+    struct hf_activity activity[2];
+    struct hf_key keys[2], previous[2] = {0};
+    struct hf_receipt out[2];
+    unsigned seq, i, turn, mask[2], actual = 0u, expected = 0u, bound = 0u;
+    int rc;
+    for (seq = 0; seq < 65536u; ++seq) {
+        if (hf_start_pair(&service,keys) != HF_ISSUED) return 47;
+        actual += 2u * 2u;
+        if (fault == 47u && seq == 256u) keys[1] = previous[1];
+        for (i = 0; i < 2u; ++i) {
+            if (keys[i].ticket.index != i || keys[i].epoch != seq / 256u ||
+                keys[i].ticket.generation != seq % 256u) return 47;
+            mask[i] = seq == cut && i == side ? 2048u : paths[(seq + i) % 4u];
+            offers[i].environment = mask[i];
+            offers[i].key = keys[i];
+            offers[i].cancel = mask[i] == 1u;
+        }
+        for (turn = 0; turn < 5u; ++turn) {
+            if (hf_rotation(&service,offers,activity)) return 47;
+            for (i = 0; i < 2u; ++i) {
+                actual += activity[i].charge + 3u;
+                offers[i].cancel = 0u;
+            }
+        }
+        if (seq) {
+            rc = hf_refuse_take(&service,previous,HF_STALE,fault);
+            if (rc) return rc;
+        }
+        if (hf_collect_pair(&service,keys,out) != HF_RECEIPT) return 47;
+        actual += 2u * 3u;
+        for (i = 0; i < 2u; ++i) {
+            const struct hf_expected *p = &hf_paths[hf_cases[mask[i]]];
+            unsigned posted = p->steps[p->length-1u][6];
+            if (out[i].status != p->status || out[i].published != posted ||
+                out[i].result != posted * (HF_X + HF_Y)) return 47;
+            expected += p->ticks + 20u;
+            bound += limits[p->status] + 20u;
+            previous[i] = keys[i];
+        }
+        if (seq % 256u == 255u) {
+            enum hf_reply reply = hf_restart(&service);
+            if (reply != (seq == cut ? HF_CAPACITY : seq == 65535u ? HF_EXHAUSTED : HF_ISSUED)) return 47;
+            if (fault != 48u) actual += 5u;
+            expected += 5u;
+            bound += 5u;
+        }
+        if (actual != expected || actual > bound) return 48;
+        if (seq == cut) {
+            if (fault == 49u) service.pool.slots[side].locked = 0u;
+            if (hf_restart(&service) != HF_CAPACITY) return 49;
+            rc = hf_refuse_start(&service,HF_CAPACITY,fault);
+            if (rc) return rc;
+            return hf_refuse_take(&service,keys,HF_STALE,fault);
+        }
+    }
+    if (cut < 65536u) return 49;
+    return hf_refuse_start(&service,HF_EXHAUSTED,fault);
+}
+
 static int hf_dispatch_trial(unsigned fault) {
     struct hf_service service = {0};
-    unsigned i;
+    unsigned i, j;
     int rc;
     if (sizeof(unsigned) != 4u || sizeof(unsigned short) != 2u ||
         sizeof(struct hf_service) != 116u || sizeof(struct hf_slot) != 56u ||
@@ -183,5 +355,24 @@ static int hf_dispatch_trial(unsigned fault) {
         if (rc) return rc;
     }
     rc = hf_exercise(402u,402u,fault);
-    return rc ? rc : hf_lifetime(fault);
+    if (rc) return rc;
+    for (i = 0; i < 2u; ++i) {
+        rc = hf_asymmetric(i,fault);
+        if (rc) return rc;
+        for (j = 254u; j <= 256u; ++j) {
+            rc = hf_campaign(j,i,fault);
+            if (rc) return rc;
+        }
+    }
+    rc = hf_campaign(65536u,0u,fault);
+    if (rc) return rc;
+    /* One independently chosen mask per distinct event path. */
+    for (i = 0; i < HF_PATHS; ++i) {
+        if (hf_cases[hf_representatives[i]] != i) return 30;
+        for (j = 0; j < HF_PATHS; ++j) {
+            rc = hf_exercise(hf_representatives[i],hf_representatives[j],fault);
+            if (rc) return rc;
+        }
+    }
+    return hf_lifetime(fault);
 }

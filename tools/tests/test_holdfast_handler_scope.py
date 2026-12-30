@@ -55,21 +55,32 @@ def _replay() -> None:
         ensure((dispatch["pair_ticks"], dispatch["epochs"], dispatch["gap"]) == (98, 256, 3),
                "wrong paired deadline or epoch budget")
         ensure(dispatch["lifetime_calls"] == 131072, "wrong maximum successful bindings")
+        ensure((dispatch["paired_paths"], dispatch["paired_exits"]) == (16384, 25),
+               "missing ordered pairs of paths or exit statuses")
+        ensure((dispatch["mixed_batches"], dispatch["held_cuts"]) == (65536, [254, 255, 256]),
+               "missing paired campaign through rollover and quarantine")
         manifest = cast("dict[str, object]", dispatch["manifest"])
         ensure((manifest["slot_bytes"], manifest["service_bytes"], manifest["table_bytes"]) == (56, 116, 2322),
                "missing serialized service storage")
         units = cast("dict[str, str]", report["units"])
         ensure({"handler_visitor.v", "handler_cadence.v", "handler_lease.v", "handler_budget.v",
-                "handler_dispatch.v", "handler_restart.v", "handler_service.v"} <= units.keys(),
+                "handler_dispatch.v", "handler_restart.v", "handler_service.v",
+                "handler_batch.v", "handler_campaign.v"} <= units.keys(),
                "missing runtime units")
         audited = cast("list[str]", report["theorems"])
         ensure({"HandlerWitness.machine", "HandlerWitness.schedule", "HandlerWitness.lease",
                 "HandlerWitness.protected", "HandlerLease.exhausted", "HandlerWitness.service",
                 "HandlerWitness.restart", "HandlerWitness.pair", "HandlerWitness.lifetime", "HandlerService.cancellation",
                 "HandlerService.isolation", "HandlerService.tight", "HandlerDispatch.masked", "HandlerRestart.across_collection",
-                "HandlerRestart.across_restart", "HandlerRestart.held"} <= set(audited), "missing runtime audit")
+                "HandlerRestart.across_restart", "HandlerRestart.held", "HandlerWitness.batch",
+                "HandlerBatch.admission", "HandlerBatch.refusal", "HandlerBatch.collection",
+                "HandlerBatch.stale_pair", "HandlerBatch.recovery_gate", "HandlerBatch.overhead",
+                "HandlerBatch.encoded_admission", "HandlerBatch.encoded_collection",
+                "HandlerBatch.encoded_restart", "HandlerBatch.increment_bound", "HandlerCampaign.advance",
+                "HandlerCampaign.execute_pair", "HandlerWitness.paired_campaign"} <= set(audited),
+               "missing runtime audit")
         faults = cast("list[dict[str, object]]", native["fault_controls"])
-        ensure([f["exit_code"] for f in faults] == [*range(11, 27), *range(31, 42)],
+        ensure([f["exit_code"] for f in faults] == [*range(11, 27), *range(31, 50)],
                "wrong native refusal")
         boundary = source.replace(b"17", b"0").replace(b"25", b"255")
         ensure(handler_request.project(compiled, boundary)[:2] == (0, 255), "wrong byte inputs")

@@ -12,7 +12,7 @@ from toolchain.hashing import sha256_bytes
 type Code = list[tuple[int, int, int]]
 UNITS = ("handler_async_laws", "handler_scope", "handler_request", "handler_reactions", "handler_storage", "handler_delivery",
          "handler_rounds", "handler_rotation", "handler_visitor", "handler_cadence", "handler_lease", "handler_budget",
-         "handler_dispatch", "handler_restart", "handler_service")
+         "handler_dispatch", "handler_restart", "handler_service", "handler_batch", "handler_campaign")
 AUDIT = (
     "HandlerScope.at_index", "HandlerScope.every_ticket", "HandlerScope.tail_cost",
     "HandlerScope.release", "HandlerScope.withheld", "HandlerScope.mixed",
@@ -37,7 +37,12 @@ AUDIT = (
     "HandlerRestart.exact_gate", "HandlerRestart.across_restart", "HandlerRestart.across_collection",
     "HandlerRestart.occupancy", "HandlerWitness.lifetime", "HandlerRestart.held", "HandlerRestart.exhaustion", "HandlerWitness.restart",
     "HandlerService.control_key", "HandlerService.cancellation", "HandlerService.isolation",
-    "HandlerService.tight", "HandlerWitness.pair",
+    "HandlerService.tight", "HandlerWitness.pair", "HandlerBatch.admission", "HandlerBatch.refusal",
+    "HandlerBatch.collection", "HandlerBatch.stale_pair", "HandlerBatch.recovery_gate",
+    "HandlerBatch.overhead", "HandlerWitness.batch",
+    "HandlerBatch.encoded_admission", "HandlerBatch.encoded_collection",
+    "HandlerBatch.encoded_restart", "HandlerBatch.increment_bound",
+    "HandlerCampaign.advance", "HandlerCampaign.execute_pair", "HandlerWitness.paired_campaign",
 )
 
 
@@ -119,6 +124,7 @@ def witness(code: Code, x: int, y: int, ticks: int) -> str:
 From Stdlib Require Import Lists.List Arith.PeanoNat.
 Require Import handler_request handler_reactions handler_storage handler_delivery handler_rotation.
 Require Import handler_visitor handler_cadence handler_lease handler_budget handler_dispatch handler_restart handler_service.
+Require Import handler_batch handler_campaign.
 Import ListNotations HandlerRequest HandlerReactions HandlerStorage.
 Definition table := [{table}].
 Theorem image : map encode (lower request) = table.
@@ -134,6 +140,10 @@ Definition protected := fun i acts => HandlerLease.invariant table {x} {y} i act
 Definition campaign := fun i acts => HandlerBudget.campaign table {x} {y} i acts exact_image.
 Definition pair := fun k n m a b gaps g =>
   HandlerService.rotation table {x} {y} k n m a b gaps g exact_image.
+Definition batch := fun k n m a b gaps g p =>
+  HandlerBatch.batch table {x} {y} k n m a b gaps g p exact_image.
+Definition paired_campaign := fun g p =>
+  HandlerCampaign.campaign table {x} {y} g p exact_image.
 Definition lifetime := fun j cmds => HandlerRestart.lifetime table {x} {y} j cmds exact_image.
 Definition restart := fun cmds => HandlerRestart.protected table {x} {y} cmds exact_image.
 Definition service := fun i n offers =>

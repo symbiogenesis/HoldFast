@@ -323,7 +323,12 @@ static const unsigned short hf_code[HF_ROWS][3] = {{
     # Distinct decision assignments often produce the same path. Share the
     # rows but exercise all inputs so a newly consulted bit is observable.
     indices: dict[Trial, int] = {}
-    selectors = [str(indices.setdefault(case, len(indices))) for case in cases]
+    representatives: list[int] = []
+    for mask, case in enumerate(cases):
+        if case not in indices:
+            representatives.append(mask)
+            indices[case] = len(indices)
+    selectors = [str(indices[case]) for case in cases]
     paths: list[str] = []
     for case in indices:
         rows = ", ".join("{" + ", ".join(str(int(n)) for n in step) + "}" for step in case.steps)
@@ -338,6 +343,10 @@ struct hf_expected {{
 static const unsigned short hf_cases[4096] = {{
     {selector_table}
 }};
+#define HF_PATHS {len(indices)}u
+static const unsigned short hf_representatives[HF_PATHS] = {{
+    {", ".join(map(str, representatives))}
+}};
 static const struct hf_expected hf_paths[] = {{
     {path_table}
 }};
@@ -349,7 +358,9 @@ static const struct hf_expected hf_paths[] = {{
     controls = ("helper", "child", "commit", "gate", "checkpoint", "elapsed", "result", "alias",
                 "stale", "pending", "held", "exhausted", "gap", "receipt", "index", "mixed")
     control_plane = ("epoch", "late", "repeated", "burst", "price",
-                     "unread", "quarantine", "reincarnation", "wrap", "occupancy", "lifetime")
+                     "unread", "quarantine", "reincarnation", "wrap", "occupancy", "lifetime",
+                     "partial_bind", "stale_output", "partial_take", "receipt_order", "peer_generation",
+                     "rollover", "restart_price", "lost_quarantine")
     faults = (*enumerate(controls, 11), *enumerate(control_plane, 31))
     result = c11_oracle.replay(
         label="structured request", stem="request", prefix="holdfast-request-",
@@ -362,6 +373,8 @@ static const struct hf_expected hf_paths[] = {{
         "image_sha256": sha256_bytes(image.encode()), "oracle_sha256": sha256_bytes(oracle.encode()),
         "dispatch": {
             "assignments": len(cases), "turns": 5, "max_rows": 9, "max_ticks": 14,
+            "paired_paths": len(indices) ** 2, "paired_exits": len({case.status for case in indices}) ** 2,
+            "mixed_batches": 256 * 256, "held_cuts": [254, 255, 256],
             "epochs": 256, "lifetime_calls": 2 * 256 * 256, "pair_ticks": 98, "gap": 3,
             "manifest": {
                 "owner": "Request.Submit", "slots": 2, "low": 1, "exhausted": 0,
