@@ -40,6 +40,26 @@ toward the state limit immediately. Only finishing the current layer makes
 the next width eligible for the peak.
 [Search controls](../../tools/tests/test_holdfast_model_check.py#_frontiers)
 
+### Comparing frontier widths
+
+Run `python tools/run.py test --slow --only holdfast_model_check` to compare
+[two searches](../../tools/tests/test_holdfast_model_check.py#_frontier_widths)
+that each visit all 65,536 states in a 16-bit domain. Both use direct
+membership and the same state limit. The test reports elapsed search time in
+nanoseconds and checks the counts independently of timing.
+
+| Machine | Layers | Peak width | Enabled edges | Work charged |
+| --- | --- | --- | --- | --- |
+| Increment either byte from 0 to 255 | 511 | 256 | 130,560 | 851,968 |
+| Set any of 16 unset flags | 17 | 12,870 | 524,288 | 3,211,264 |
+
+The counters reach each pair at the layer given by its sum. The flags
+reach each subset at the layer given by its size. More states can be
+expanded together in the middle layer of the flag search, where eight
+flags are set. Each state also requires more guard checks, so the timings
+include different amounts of work. A separate run stops one state short
+of completing that layer and checks the exact cutoff in discovery order.
+
 ## Checking every event
 
 The [copy history example](../../examples/copy_history.hf) tracks two requests.
