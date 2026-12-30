@@ -378,6 +378,27 @@ carry no completed hours.
 | Q25qz | X | 18 | 10–26 | n/a | n/a |
 | Q25ra | X | 14 | 7–21 | n/a | n/a |
 | Q25rb | X | 14 | 7–21 | n/a | n/a |
+| Q25rc | X | 20 | 11–29 | n/a | n/a |
+| Q25rd | X | 24 | 13–35 | n/a | n/a |
+| Q25re | X | 20 | 11–29 | n/a | n/a |
+| Q25rf | X | 20 | 11–29 | n/a | n/a |
+| Q25rg | X | 24 | 13–35 | n/a | n/a |
+| Q25rh | X | 14 | 8–20 | n/a | n/a |
+| Q25ri | X | 16 | 9–23 | n/a | n/a |
+| Q25rj | I | 16 | 8–24 | n/a | n/a |
+| Q25rk | X | 14 | 8–20 | n/a | n/a |
+| Q25rl | I | 16 | 8–24 | n/a | n/a |
+| Q25rm | X | 8 | 5–11 | n/a | n/a |
+| Q25rn | X | 18 | 9–27 | n/a | n/a |
+| Q25ro | X | 18 | 9–27 | n/a | n/a |
+| Q25rp | X | 20 | 10–30 | n/a | n/a |
+| Q25rq | X | 12 | 6–18 | n/a | n/a |
+| Q25rr | X | 18 | 10–26 | n/a | n/a |
+| Q25rs | X | 12 | 7–17 | n/a | n/a |
+| Q25rt | X | 18 | 10–26 | n/a | n/a |
+| Q25ru | X | 18 | 10–26 | n/a | n/a |
+| Q25rv | X | 22 | 12–32 | n/a | n/a |
+| Q25rw | X | 18 | 10–26 | n/a | n/a |
 
 <a id="q19-qualify-existing-proof-tooling-and-one-reusable-component"></a>
 
@@ -10880,5 +10901,287 @@ The independent oracle checks both subtrees, the combined result and all
 1,280 prefixes across 256 seeds. Faults remove the tail byte, lose an
 incoming offset or discard join confirmation. The last test still joins
 the worker to avoid a race. The harness exercises a particular schedule.
-The [portable speedup trial](../../PLAN.md#q25if) still requires a checked
-schedule derived from source and measurements on two targets.
+The [generated schedule](../language/first-release.md#checking-a-generated-schedule)
+extends this control to a variable number of workers.
+
+## Development evidence for the packet, compiler, service and device
+
+Entries Q25rc through Q25rw divide the estimates already assigned to their
+[open parents](../../PLAN.md#checklist-conventions). Each share retains its
+class and reduces its parent's midpoint and range by the same amounts.
+The figures estimate the engineering work represented by the results.
+They exclude machine time and any projected savings from the trials.
+
+<a id="q25rc-construct-switched-packet-execution-from-public-callback-runs"></a>
+
+## Q25rc · Construct switched packet execution from public callback runs
+
+The [insertion proof](../../tools/rocq/packet_schedule.v#insert) executes
+the save, admitted callback, reload and scrub. [Progress](../../tools/rocq/packet_schedule.v#progress)
+constructs the interleaving from a serial run and relative cuts within
+the linked trace. Repeated interruptions can share one program counter.
+The proof needs legal starting registers and local linked accesses.
+[Remaining Q25ao obligations](../../PLAN.md#q25ao)
+
+<a id="q25rd-decide-packet-callback-schedules-and-recover-their-exact-observations"></a>
+
+## Q25rd · Decide packet callback schedules and recover their exact observations
+
+The [decision procedure](../../tools/rocq/packet_schedule.v#decision)
+checks the phase budget, authority and the requested callbacks on public
+memory alone. A passing check is equivalent to a switched execution of
+the required linked length. [Recovery](../../tools/rocq/packet_schedule.v#recover)
+gives the original linked effects and the serial external bytes and tags.
+The [test](../../tools/tests/test_holdfast_packet_execution.py#_schedule)
+checks 373 retired instructions for one linked instruction and three
+callbacks. The model charges 123 instructions per switch plus callback
+work. It treats the trap operations as atomic.
+[Remaining Q25ao obligations](../../PLAN.md#q25ao)
+
+<a id="q25re-compose-interrupted-packet-entry-and-return-across-the-metadata-boundary"></a>
+
+## Q25re · Compose interrupted packet entry and return across the metadata boundary
+
+The [two-phase proof](../../tools/rocq/packet_schedule.v#link) threads
+the caller's external writes across the guard into the validator and
+checks both budgets. It establishes descriptor and argument facts at
+the boundary and the [reader and owner postcondition](../../tools/rocq/packet_schedule.v#handoff)
+after return. [Truncated entry](../../tools/rocq/packet_schedule.v#refusal)
+stops before the metadata reads. This covers the ten development images
+under the linked instruction and switcher assumptions.
+[Remaining Q25ao obligations](../../PLAN.md#q25ao)
+
+<a id="q25rf-select-encoded-stage-0-caller-transfers-for-both-register-assignments"></a>
+
+## Q25rf · Select encoded Stage 0 caller transfers for both register assignments
+
+[CheriAsm](../../tools/toolchain/native_stage0_pipeline.py#_windows)
+produces 120 words covering scalar and capability stores and loads plus
+clearing for registers 8 through 31. Rocq checks the table, the prefix
+lengths for both assignments across all 25 exports and
+[selection](../../tools/rocq/native_stage0_window.v#selection) by the
+caller's register kinds. Each transfer uses eight bytes in a sixteen-byte
+reservation in the development model.
+[Remaining Q25dh obligations](../../PLAN.md#q25dh)
+
+<a id="q25rg-execute-tagged-saves-and-restore-stage-0-returns-through-decoded-loads"></a>
+
+## Q25rg · Execute tagged saves and restore Stage 0 returns through decoded loads
+
+The [window proof](../../tools/rocq/native_stage0_window.v#across_call)
+executes saves and loads using the packet instruction semantics. The
+[return simulation](../../tools/rocq/native_stage0_return.v#returns)
+reconnects the decoded values to the guarded machine on both assignments.
+It assumes representable scalars and capabilities, preserved saved bytes
+and tags, original transfer modes and a restored stack cursor.
+[Remaining Q25dh obligations](../../PLAN.md#q25dh)
+
+<a id="q25rh-clear-restored-stage-0-caller-slots-and-preserve-the-surrounding-frame"></a>
+
+## Q25rh · Clear restored Stage 0 caller slots and preserve the surrounding frame
+
+The [cleanup proof](../../tools/rocq/native_stage0_window.v#cleanup)
+uses stores from the zero register. They clear each saved payload and
+tag without changing the restored register bank or the bytes outside
+the touched slots. The [controls](../../tools/rocq/native_stage0_window.v#controls)
+distinguish a retained tag and a missing clear. The native replay also
+refuses a changed cleanup word.
+[Remaining Q25dh obligations](../../PLAN.md#q25dh)
+
+<a id="q25ri-account-for-decoded-caller-footprints-in-nested-stage-0-frame-budgets"></a>
+
+## Q25ri · Account for decoded caller footprints in nested Stage 0 frame budgets
+
+Given an aligned stack interval with enough room, the
+[budget proof](../../tools/rocq/native_stage0_return.v#charge)
+bounds each caller access inside its reservation. It separates this
+charge from child overflow and recursive work space.
+[A nested save](../../tools/rocq/native_stage0_return.v#nested)
+above the reservation preserves the suspended bytes and tags. The bound
+uses the development layout and excludes target timing.
+[Remaining Q25di obligations](../../PLAN.md#q25di)
+
+<a id="q25rj-admit-and-collect-two-service-requests-without-partial-consumption"></a>
+
+## Q25rj · Admit and collect two service requests without partial consumption
+
+The [C11 owner](../../tools/toolchain/handler_dispatch.c#hf_start_pair)
+requires both slots. [Collection](../../tools/toolchain/handler_dispatch.c#hf_collect_pair)
+checks both identities before readiness and leaves pending receipts
+unread. [Stale keys](../../tools/rocq/handler_batch.v#stale_pair)
+refuse even alongside a current key. Native replay checks 16,384 path
+pairs and all 25 exit pairs. The owner is serialized and uses distinct
+buffers.
+[Remaining Q25bw obligations](../../PLAN.md#q25bw)
+
+<a id="q25rk-relate-paired-service-counters-and-flags-to-numerical-dispatch-and-recovery"></a>
+
+## Q25rk · Relate paired service counters and flags to numerical dispatch and recovery
+
+The [field interpretation](../../tools/rocq/handler_batch.v#encoded_collection)
+checks the generation and status encoding. The
+[batch proof](../../tools/rocq/handler_batch.v#batch) connects admission,
+five numerical rotations, ordered receipts and restart or quarantine.
+C11 replay checks compiled cases separately from the field model.
+[Remaining Q25bu obligations](../../PLAN.md#q25bu)
+
+<a id="q25rl-prove-consecutive-service-identities-and-the-exact-served-prefix"></a>
+
+## Q25rl · Prove consecutive service identities and the exact served prefix
+
+The [campaign proof](../../tools/rocq/handler_campaign.v#campaign)
+starts with equal idle generations and restarts at generation 255.
+The served inputs form a prefix with consecutive identities. Any suffix
+starts where both admission and restart refuse. The
+[native campaign](../../tools/toolchain/handler_dispatch_oracle.c#hf_campaign)
+exercises 65,536 mixed pairs and quarantine on each side around the
+first namespace change. This is cooperative recovery.
+[Remaining Q25bw obligations](../../PLAN.md#q25bw)
+
+<a id="q25rm-bound-service-campaigns-through-collection-and-restart"></a>
+
+## Q25rm · Bound service campaigns through collection and restart
+
+[Per-pair accounting](../../tools/rocq/handler_batch.v#batch)
+adds ten gaps and the owner's issue, collection and restart charges to
+the two exit bounds. The [campaign](../../tools/rocq/handler_campaign.v#campaign)
+sums the charges on the served prefix, including restart only when
+attempted. These are supplied prices. [Service contract](../extensions/handlers-async.md#paired-admission-and-collection)
+[Remaining Q25bv obligations](../../PLAN.md#q25bv)
+
+<a id="q25rn-verify-byte-and-worker-partitions-for-generated-checksum-scans"></a>
+
+## Q25rn · Verify byte and worker partitions for generated checksum scans
+
+The [schedule generator](../../tools/toolchain/streaming_schedule.py#schedule)
+shares input and worker ranges with the C11 driver and a generated
+Rocq witness. [Layout](../../tools/rocq/streaming_schedule.v#layout)
+proves exact coverage with no repeated slot. A shortened tail,
+overlapping workers and changed chunk boundaries with the original
+total length all fail. The generator tests every chunk count from
+zero through 256 with one through eight workers.
+[Remaining Q25if obligations](../../PLAN.md#q25if)
+
+<a id="q25ro-check-ordered-worker-carries-and-publication-after-both-joins"></a>
+
+## Q25ro · Check ordered worker carries and publication after both joins
+
+For each byte seed the [worker proof](../../tools/rocq/streaming_schedule.v#complete)
+reproduces the ordered prefixes and final byte. The
+[mask proof](../../tools/rocq/streaming_schedule.v#publication)
+ties both barriers to the expected worker identities. The
+[driver](../../tools/toolchain/streaming_schedule.c#phase) discards a
+completion after a real join to test each failure without a race.
+The output remains untouched on refusal.
+[Remaining Q25if obligations](../../PLAN.md#q25if)
+
+<a id="q25rp-preserve-every-checksum-summary-through-sixteen-column-reduction"></a>
+
+## Q25rp · Preserve every checksum summary through sixteen-column reduction
+
+The [column proof](../../tools/rocq/streaming_columns.v#collapse)
+combines full rows by byte addition. Keeping the tail gives an
+[equivalent summary](../../tools/rocq/streaming_columns.v#equivalent)
+using 16 to 31 bytes even for empty input. Applying this to
+[every worker](../../tools/rocq/streaming_columns.v#all_workers)
+preserves the scan. The [native cases](../../tools/tests/test_holdfast_streaming_schedule.py)
+include every tail length and all 256 seeds. GCC and Clang at `-O0` and
+`-O2` produced identical observations for 82,432 prefixes and 8,192
+refusals per build.
+[Remaining Q25if obligations](../../PLAN.md#q25if)
+
+<a id="q25rq-compare-generated-checksum-routes-with-a-tuned-cpp-loop-on-one-host"></a>
+
+## Q25rq · Compare generated checksum routes with a tuned C++ loop on one host
+
+The [measurement](../language/first-release.md#checking-a-generated-schedule)
+uses two and four workers and a [C++ control](../../tools/toolchain/streaming_peer.cpp).
+On AArch64 WSL with GCC 15.2 and Clang 21.1, the four-worker median
+first beat the forced scalar median at the 1,048,595-byte sample.
+At 4,194,323 bytes the packed single-threaded scan took 218 and 659
+microseconds. The C++ loop took 206 and 510 respectively. These are
+rounded medians from five warm observations. The [size probes](../../tools/toolchain/streaming_schedule.py#_footprint)
+reproduced both executables. Adding the other routes to the scalar
+driver grew executable sections by 1,780 and 1,712 bytes respectively.
+Both compiler pairs ran on the same host.
+[Remaining Q25if obligations](../../PLAN.md#q25if)
+
+<a id="q25rr-withhold-rocq-support-outputs-until-all-dependency-jobs-finish"></a>
+
+## Q25rr · Withhold Rocq support outputs until all dependency jobs finish
+
+The [support builder](../../tools/toolchain/rocq_cache.py#materialize_units)
+checks prerequisite completion, artifact coverage and external input
+identities before copying results to the caller. Successful jobs can
+still populate the cache. The [publication controls](../../tools/tests/test_holdfast_rocq_schedule.py#_publication)
+cover early consumers, missing and duplicate completions, a missing
+object, changed external input and clean-room failure. Final copies
+are atomic per file.
+[Remaining Q25de obligations](../../PLAN.md#q25de)
+
+<a id="q25rs-compare-three-schedules-on-real-rocq-support-builds"></a>
+
+## Q25rs · Compare three schedules on real Rocq support builds
+
+The [support trial](../../tools/tests/test_holdfast_rocq_schedule_trial.py#_compare)
+produced the same eight objects totaling 808,585 bytes. One WSL cold
+build took 5,430 ms in serial order, 3,716 ms with two static partitions
+and 2,908 ms with two workers taking ready jobs. Medians over 20 warm
+builds were 2.82, 2.95 and 3.20 ms. A helper edit rebuilt just two units.
+Each distinct successful closure passed kernel replay. Renaming the
+theorem failed at the importer. These are development measurements.
+[Compiler trial](../extensions/unified-source-contract.md#compiler-latency-and-storage-trials)
+[Remaining Q25de obligations](../../PLAN.md#q25de)
+
+<a id="q25rt-bind-search-submission-and-cancellation-to-aarch64-register-writes"></a>
+
+## Q25rt · Bind search submission and cancellation to AArch64 register writes
+
+The [register model](../../tools/rocq/find_byte_mmio.v#search)
+checks descriptor writes, the publication barrier and the doorbell
+before applying the search result to staged bytes. The
+[cancel sequence](../../tools/rocq/find_byte_mmio.v#cancellation)
+retains the grant. [Host replay](device-replay.md)
+checks 256 transfers in ordinary memory. The mutation tests change each
+of the 29 linked register instructions separately. Device mapping and
+ordering remain premises.
+[Remaining Q25ej obligations](../../PLAN.md#q25ej)
+
+<a id="q25ru-consume-one-latched-completion-per-status-read-through-backing-reuse"></a>
+
+## Q25ru · Consume one latched completion per status read through backing reuse
+
+The [reader](../../tools/rocq/find_byte_mmio.v#latched) checks register
+widths and ordering. [Polling](../../tools/rocq/find_byte_mmio.v#until_drained)
+after cancellation preserves the backing until a matching confirmation
+and leaves later events unread. A [late receipt](../../tools/rocq/find_byte_mmio.v#late)
+cannot unlock the reissued allocation. [Reclamation](../../tools/rocq/find_byte_mmio.v#reclaimed)
+returns the unchanged bytes to a private writer when the last loan
+ends and the arena has no other allocations. The proof assumes
+truthful quiescence and the modeled latch protocol.
+[Remaining Q25ej obligations](../../PLAN.md#q25ej)
+
+<a id="q25rv-check-scalar-cheri-risc-v-search-and-unavailable-vector-requests"></a>
+
+## Q25rv · Check scalar CHERI-RISC-V search and unavailable vector requests
+
+The [scalar simulation](../../tools/rocq/find_rv64.v#simulation)
+checks the 15-word development leaf against the same first-match
+contract as the AArch64 search. [Bounded loads](../../tools/rocq/find_rv64.v#bounded)
+stay within the input extent. Automatic and forced scalar calls use
+this path. [Other selectors](../../tools/rocq/find_rv64.v#denied),
+including forced vector execution, refuse without reading the span.
+[Remaining Q25ej obligations](../../PLAN.md#q25ej)
+
+<a id="q25rw-replay-scalar-search-on-bounded-read-only-capabilities-in-sail"></a>
+
+## Q25rw · Replay scalar search on bounded read-only capabilities in Sail
+
+The [simulator replay](../../tools/toolchain/find_rv64.py#qualify)
+exercises the linked leaf with bounded read-only inputs. Forty calls
+across four selectors cover empty input, misses, repeated matches and
+final-byte hits around the 32-byte boundary. Changing the load to
+overread by one byte traps at the expected instruction. This binds a
+development image and simulator profile. Installed capability provenance
+remains an external requirement.
+[Remaining Q25ej obligations](../../PLAN.md#q25ej)
