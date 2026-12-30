@@ -14,6 +14,7 @@ import tempfile
 import time
 import urllib.request
 import zipfile
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import cast
@@ -1424,6 +1425,39 @@ def _verify_delta_observation(value: object, base_data: list[int]) -> None:
     _require(len(set(identities)) == len(identities), "token response reused a published resultId")
 
 
+def wire_messages(wire: dict[str, object]) -> Iterator[tuple[str, dict[str, object], int | str | None]]:
+    """Check the recorded session and pair each client request with exactly one reply."""
+    _require(type(wire.get("exit_code")) is int and wire["exit_code"] == 0, "unclean editor exit")
+    seen: set[int | str] = set()
+    pending: set[int | str] = set()
+    for index, raw in enumerate(_array(wire.get("frames"))):
+        frame = _object(raw)
+        message = _object(frame.get("message"))
+        _require(type(frame.get("index")) is int and frame["index"] == index and message.get("jsonrpc") == "2.0",
+                 f"invalid wire frame at {index}")
+        direction = frame.get("direction")
+        if not isinstance(direction, str) or direction not in ("client_to_server", "server_to_client"):
+            raise ValueError(f"invalid wire direction at {index}")
+        identity: int | str | None = None
+        if "id" in message:
+            raw_id = message["id"]
+            if not isinstance(raw_id, (int, str)) or isinstance(raw_id, bool):
+                raise ValueError(f"invalid wire id at {index}")
+            identity = raw_id
+        if direction == "client_to_server":
+            _require(isinstance(message.get("method"), str) and bool(message["method"]), "missing client method")
+            if identity is not None:
+                _require(identity not in seen, f"duplicate client request id {identity!r}")
+                seen.add(identity)
+                pending.add(identity)
+        elif "method" not in message:
+            if identity is None or identity not in pending:
+                raise ValueError(f"duplicate or uncorrelated server response id {identity!r}")
+            pending.remove(identity)
+        yield direction, message, identity
+    _require(not pending, "unanswered client request")
+
+
 def _wire_source_edit(text: str, change: dict[str, object]) -> str:
     replacement = change.get("text")
     _require(isinstance(replacement, str), "wire edit has no source text")
@@ -1544,17 +1578,10 @@ def verify_wire_transcript(
     recovery_observation: object = None,
 ) -> dict[str, object]:
     """Verify a server-recorded bidirectional JSON-RPC wire transcript."""
-    _require(
-        transcript_payload.get("exit_code") == 0,
-        f"wire transcript recorded non-zero exit_code: {transcript_payload.get('exit_code')!r}",
-    )
-    frames = _array(transcript_payload.get("frames"), "transcript.frames")
-    _require(len(frames) >= 40, f"wire transcript has too few frames: {len(frames)}")
-
+    frame_count = 0
     client_methods: list[str] = []
     server_methods: list[str] = []
     request_by_id: dict[object, str] = {}
-    correlated_responses = 0
     ranged_change_count = 0
     same_line_unicode_ranged_change = False
     published_codes: list[list[str]] = []
@@ -1584,20 +1611,12 @@ def verify_wire_transcript(
                  "wire join has an incomplete delta observation")
     observed_on_wire: set[str] = set()
 
-    for expected_index, item in enumerate(frames):
-        frame = _object(item, f"frame[{expected_index}]")
-        _require(frame.get("index") == expected_index, f"frame index mismatch at {expected_index}")
-        direction = frame.get("direction")
-        message = _object(frame.get("message"), f"frame[{expected_index}].message")
-        _require(message.get("jsonrpc") == "2.0", f"frame[{expected_index}] missing jsonrpc 2.0")
-
+    for direction, message, req_id in wire_messages(transcript_payload):
+        frame_count += 1
         if direction == "client_to_server":
-            method = str(message.get("method", ""))
-            _require(bool(method), f"client frame[{expected_index}] missing method")
+            method = str(message["method"])
             client_methods.append(method)
-            if "id" in message:
-                req_id = message["id"]
-                _require(req_id not in request_by_id, f"duplicate client request id {req_id!r}")
+            if req_id is not None:
                 request_by_id[req_id] = method
                 if discovery_observation is not None and method in {"textDocument/completion", "textDocument/signatureHelp"}:
                     params = _object(message.get("params"))
@@ -1677,19 +1696,14 @@ def verify_wire_transcript(
                     else:
                         recovery_diagnostics.discard(uri)
             else:
-                _require("id" in message, f"server response frame[{expected_index}] missing id")
-                req_id = message["id"]
-                _require(req_id in request_by_id, f"uncorrelated server response id {req_id!r}")
                 if req_id in rename_requests and not versioned_rename:
                     _require(message.get("error") == {"code": -32803,
                         "message": "Rename requires versioned documentChanges support"},
                         "unversioned client did not receive the required rename refusal")
                     key = "rename_prepared" if request_by_id[req_id].endswith("prepareRename") else "rename_preview"
                     rename_responses[key] = message["error"]
-                    correlated_responses += 1
                     continue
                 _require("error" not in message, f"unexpected error reply on wire: {message!r}")
-                correlated_responses += 1
                 if req_id in recovery_requests:
                     position, source, original_diagnostic = recovery_requests[req_id]
                     _require(position == {"line": 2, "character": 32}
@@ -1789,9 +1803,7 @@ def verify_wire_transcript(
                         delta_responses += int(delta)
                         full_fallbacks += int(not delta)
                         empty_deltas += int(delta and response["edits"] == [])
-        else:
-            raise ValueError(f"invalid frame direction: {direction!r}")
-
+    _require(frame_count >= 40, f"wire transcript has too few frames: {frame_count}")
     _require(
         client_methods[0] == "initialize" and client_methods[1] == "initialized",
         f"session did not begin with initialize -> initialized: {client_methods[:3]!r}",
@@ -1821,10 +1833,6 @@ def verify_wire_transcript(
     }
     missing = required_methods - set(client_methods)
     _require(not missing, f"wire transcript missing required client methods: {sorted(missing)}")
-    _require(
-        correlated_responses == len(request_by_id),
-        f"request/response count mismatch: {len(request_by_id)} requests vs {correlated_responses} responses",
-    )
     _require(
         ["type"] in published_codes and ["unsupported"] in published_codes and published_codes[-1] == [],
         f"wire transcript missing expected diagnostic lifecycle: {published_codes!r}",
@@ -1859,9 +1867,9 @@ def verify_wire_transcript(
         _require(recovery_responses == [recovery_observation] and ["name"] in published_codes,
                  "wire session omitted or changed incomplete-source completion or its original diagnostic")
     return {
-        "frame_count": len(frames),
+        "frame_count": frame_count,
         "client_frame_count": len(client_methods),
-        "server_frame_count": len(frames) - len(client_methods),
+        "server_frame_count": frame_count - len(client_methods),
         "request_count": len(request_by_id),
         "ranged_did_change_count": ranged_change_count,
         "same_line_unicode_ranged_change": same_line_unicode_ranged_change,

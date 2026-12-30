@@ -1034,6 +1034,8 @@ def _qualification_transcript() -> None:
             trial.verify_session({"exit_code": 0, "frames": wire}, observation, client.as_uri())
 
         verify(frames)
+        with raises(ValueError, msg="a second reply reversed the final rename refusal"):
+            verify([*frames, (from_server, {"id": 46, "result": preview})])
         controls: tuple[tuple[int, tuple[str, dict[str, object]], str], ...] = (
             (1, (from_server, {"id": 1, "result": {"capabilities": capabilities | {"positionEncoding": "utf-8"}}}),
              "server did not advertise UTF-16 navigation"),
@@ -1046,7 +1048,7 @@ def _qualification_transcript() -> None:
             (12, (from_server, {"id": 31, "result": {**signature, "activeParameter": 0}}),
              "navigation locations differ on the wire"),
             (13, (from_client, _outline(32, provider)), "wrong document outline"),
-            (16, (from_client, _definition(2, client, 2, column)), "concurrent or reused definition request id"),
+            (16, (from_client, _definition(2, client, 2, column)), "duplicate client request id"),
             (19, (from_server, {"id": 5, "error": {"code": -32803}, "result": [use, opened]}),
              "dirty overlay retained a navigation result"),
             (21, (from_server, {"id": 21, "error": {"code": -32803}, "result": symbols}),

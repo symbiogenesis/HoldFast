@@ -580,6 +580,22 @@ def _wire_transcript_replay_and_controls() -> None:
         "non-zero exit_code in transcript",
     )
 
+    for reply_id in (True, "1", 2):
+        changed = copy.deepcopy(inc_transcript)
+        frames = cast("list[dict[str, object]]", changed["frames"])
+        cast("dict[str, object]", frames[1]["message"])["id"] = reply_id
+        _refuses(lambda transcript=changed: lsp_clients.verify_wire_transcript(transcript, require_ranged_change=True),
+                 "response with an invalid or unrelated ID")
+
+    # Replacing a reply with another one preserves the count but loses the request binding.
+    duplicate = copy.deepcopy(inc_transcript)
+    frames = cast("list[dict[str, object]]", duplicate["frames"])
+    second = next(frame for frame in frames if frame["direction"] == "server_to_client"
+                  and cast("dict[str, object]", frame["message"]).get("id") == 2)
+    cast("dict[str, object]", second["message"])["id"] = 1
+    _refuses(lambda: lsp_clients.verify_wire_transcript(duplicate, require_ranged_change=True),
+             "duplicate response substituted for a missing response")
+
     bad_unqualified = copy.deepcopy(inc_transcript)
     for raw_frame in cast("list[dict[str, object]]", bad_unqualified["frames"]):
         msg = cast("dict[str, object]", raw_frame["message"])
