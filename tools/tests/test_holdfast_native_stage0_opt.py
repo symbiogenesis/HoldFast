@@ -15,6 +15,7 @@ from tests.harness import TOOLS, Case, ensure
 from toolchain import (
     dialect,
     native_service_replay,
+    native_slot_replay,
     native_stage0_ir,
     native_stage0_opt,
     native_stage0_opt_replay,
@@ -82,8 +83,12 @@ def _synthetic_passes_and_idempotence_case() -> None:
         f"unexpected PASS_NAMES: {native_stage0_opt.PASS_NAMES!r}",
     )
     fixture = native_stage0_opt.build_synthetic_fixture()
-    with patch.object(native_stage0_ir, "_validate_stage0_ir", wraps=native_stage0_ir._validate_stage0_ir) as validate:
+    with (
+        patch.object(native_stage0_ir, "_validate_stage0_ir", wraps=native_stage0_ir._validate_stage0_ir) as validate,
+        patch.object(native_stage0_ir, "_frame_rows", wraps=native_stage0_ir._frame_rows) as index,
+    ):
         report = native_stage0_opt.optimize_stage0_ir(fixture)
+    ensure(index.call_count == 2, "each validation must share a single preorder across the five checks")
     ensure(validate.call_count == 2 and validate.call_args_list[0].args[0] is fixture
            and validate.call_args_list[1].args[0] is report["optimized_ir"],
            "validate the original and optimized modules once each")
@@ -99,6 +104,8 @@ def _synthetic_passes_and_idempotence_case() -> None:
     ensure(cast("int", report["total_rewrites"]) > 0, "expected positive total_rewrites")
     census = cast("dict[str, Any]", report["census"])
     ensure(census.get("unknown_sites") == [], f"optimizer introduced unknown IR ops: {census!r}")
+    ensure(report["nodes_before"] == native_stage0_ir.run_closed_census(fixture)["total_nodes"]
+           and report["nodes_after"] == census["total_nodes"], "node counts differ from validated censuses")
     frame_check = cast("dict[str, Any]", report["purecap_frame_check"])
     ensure(frame_check.get("passed") is True, f"optimizer broke purecap frame check: {frame_check!r}")
 
@@ -325,7 +332,10 @@ def _clients_and_cli_case() -> None:
         and set(check_report["clients"]) == {"first_slice", "copy_service"},
         f"unexpected check-native-opt report: {check_report!r}",
     )
-    unchecked = native_stage0_opt.qualify_native_stage0_opt(ROOT, replay_rocq=False)
+    with patch.object(native_slot_replay, "project", wraps=native_slot_replay.project) as project_slots:
+        unchecked = native_stage0_opt.qualify_native_stage0_opt(ROOT, replay_rocq=False)
+    ensure(project_slots.call_count == 3 and all(call.kwargs["full_service"] for call in project_slots.call_args_list),
+           "emit the slots once for each of the probe input, output and frozen service")
     ensure(unchecked["differential"] == {**check_report["differential"], "rocq_verified": False},
            "skipped replay must retain the same projection without a kernel verdict")
     checked = check_report["translation_validation"]
@@ -571,14 +581,17 @@ def _wrong_cleanup_case() -> None:
 
 def _stale_projection_case() -> None:
     """Both Python projections omit one iteration of the payload copy."""
-    project = native_service_replay.project
+    project = native_service_replay.project_with_slots
 
-    def missing_tail(ir: dict[str, Any]) -> bytes:
-        unit = project(ir)
+    def missing_tail(ir: dict[str, Any]) -> tuple[bytes, bytes]:
+        unit, slots = project(ir)
         ensure(unit.count(b"IRLoop 4096") == 1, "missing service copy loop")
-        return unit.replace(b"IRLoop 4096", b"IRLoop 4095")
+        return unit.replace(b"IRLoop 4096", b"IRLoop 4095"), slots
 
-    with patch.object(native_service_replay, "project", missing_tail), TestCase().assertRaises(RuntimeError) as refused:
+    with (
+        patch.object(native_service_replay, "project_with_slots", missing_tail),
+        TestCase().assertRaises(RuntimeError) as refused,
+    ):
         native_stage0_opt.qualify_native_stage0_opt(ROOT)
     ensure("slots_effects.v" in str(refused.exception), f"wrong service projection refusal: {refused.exception}")
 

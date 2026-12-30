@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import copy
-import hashlib
 import json
 import shutil
 import struct
@@ -18,7 +17,10 @@ from typing import cast
 from unittest.mock import patch
 
 from cheriasm import image
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.dwarf_fixture import rebind_manifest_sidecar as _rebind_manifest_sidecar
+from tests.dwarf_fixture import refusal as _refusal
+from tests.dwarf_fixture import rewrite_elf_section as _rewrite_elf_section
+from tests.harness import TOOLS, Case, ensure
 from toolchain import (
     dwarf_debug,
     elaborate,
@@ -83,63 +85,6 @@ def _readelf() -> Path:
     if found is None:
         raise AssertionError("readelf is required for sync DWARF verification tests")
     return Path(found)
-
-
-def _refusal(action: Callable[[], object], expected_fragment: str) -> None:
-    with raises(ValueError) as caught:
-        action()
-    ensure(
-        expected_fragment in str(caught.exception),
-        f"expected refusal containing {expected_fragment!r}, got {caught.exception!r}",
-    )
-
-
-def _rewrite_elf_section(
-    elf_bytes: bytes,
-    section_name: str,
-    new_data: bytes,
-    *,
-    new_flags: int | None = None,
-) -> bytes:
-    e_shoff = struct.unpack_from("<Q", elf_bytes, 40)[0]
-    e_shnum, e_shstrndx = struct.unpack_from("<HH", elf_bytes, 60)
-    _, _, _, _, str_off, str_size, *_ = struct.unpack_from(
-        "<IIQQQQIIQQ", elf_bytes, e_shoff + e_shstrndx * image.SHDR_SIZE
-    )
-    shstrtab = elf_bytes[str_off : str_off + str_size]
-    target_idx = -1
-    target_off = 0
-    for idx in range(e_shnum):
-        sh_name, _sh_type, _sh_flags, _sh_addr, sh_offset, _sh_size, *_ = struct.unpack_from(
-            "<IIQQQQIIQQ", elf_bytes, e_shoff + idx * image.SHDR_SIZE
-        )
-        end = shstrtab.find(b"\0", sh_name)
-        if shstrtab[sh_name:end].decode("ascii") == section_name:
-            target_idx = idx
-            target_off = sh_offset
-            break
-    ensure(target_idx >= 0, f"missing ELF section {section_name!r}")
-
-    out = bytearray(elf_bytes)
-    hdr_off = e_shoff + target_idx * image.SHDR_SIZE
-    if len(new_data) <= len(elf_bytes) - target_off:
-        out[target_off : target_off + len(new_data)] = new_data
-    else:
-        new_offset = len(out)
-        out += new_data
-        struct.pack_into("<Q", out, hdr_off + 24, new_offset)
-    struct.pack_into("<Q", out, hdr_off + 32, len(new_data))
-    if new_flags is not None:
-        struct.pack_into("<Q", out, hdr_off + 8, new_flags)
-    return bytes(out)
-
-
-def _rebind_manifest_sidecar(manifest_path: Path, sidecar_path: Path, sidecar_bytes: bytes) -> None:
-    sidecar_path.write_bytes(sidecar_bytes)
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    manifest["sidecar"]["size"] = len(sidecar_bytes)
-    manifest["sidecar"]["sha256"] = hashlib.sha256(sidecar_bytes).hexdigest()
-    manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
 def _lower_bytes(source: bytes) -> sync_lowering.LoweredModule:
@@ -393,6 +338,12 @@ def _replay_sync_dwarf() -> None:
             sections[".debug_info"].data, sections[".debug_abbrev"].data, sections[".debug_str"].data,
             text_start, text_end,
         )
+        ghost = next(die for die in dies if die.attrs.get(dwarf_debug.DW_AT_NAME) == "holdfast_ghost_proof")
+        bad_ghost = bytearray(sections[".debug_info"].data)
+        bad_ghost[ghost.offset + 6] = 1
+        _refusal(lambda: sync_dwarf._decode_sync_debug_info(
+            bytes(bad_ghost), sections[".debug_abbrev"].data, sections[".debug_str"].data, text_start, text_end,
+        ), "zero-byte holdfast_ghost_proof")
         reader = cast("str", report["readelf_output"])
         low, high = [int(row["low_pc"]) for row in cast("list[dict[str, int]]", report["subprograms"])]
         wrong_owner = reader.replace(f"{low:#x}", f"{high:#x}", 1)

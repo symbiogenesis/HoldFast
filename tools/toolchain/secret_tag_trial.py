@@ -16,7 +16,6 @@ import re
 import shutil
 import subprocess
 import tempfile
-import time
 from pathlib import Path
 from typing import Final, cast
 
@@ -26,7 +25,6 @@ from toolchain import (
     env,
     gallina_module_name,
     parser,
-    proofenv,
     relational_ifc,
     rocq_cache,
     solver_ledger,
@@ -60,83 +58,6 @@ _FORBIDDEN_CT_LOOP_TOKEN_RE: Final = re.compile(r"\b(?:return|break|goto|if)\b")
 
 _EXIT_EARLY_EXIT_CAUGHT: Final = 41
 _EXIT_INCOMPLETE_ZEROIZE_CAUGHT: Final = 42
-
-
-def _compile_rocq_laws(
-    rocq_bytes: bytes,
-    *,
-    replay_rocq: bool,
-) -> tuple[bool, list[str], float, float]:
-    if not replay_rocq:
-        return False, [], 0.0, 0.0
-
-    theorem_refs = [f"SecretTagVerify.{name}" for name in SECRET_TAG_THEOREMS]
-    compiler = [*proofenv.rocq_command(), "-q"]
-    solver_ledger.check_prover_flags(compiler)
-
-    t0 = time.monotonic()
-    with tempfile.TemporaryDirectory(prefix="holdfast-secret-tag-cold-") as tmp:
-        tmp_dir = Path(tmp)
-        (tmp_dir / "secret_tag_verify.v").write_bytes(rocq_bytes)
-        comp = subprocess.run(
-            [*compiler, "secret_tag_verify.v"],
-            cwd=tmp_dir,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=False,
-            timeout=180,
-        )
-        if comp.returncode != 0:
-            raise RuntimeError(f"cold Rocq compilation failed: {(comp.stderr or comp.stdout).strip()}")
-        audit_src = (
-            "Require Import secret_tag_verify.\n"
-            + "\n".join(f"Print Assumptions {ref}." for ref in theorem_refs)
-            + "\n"
-        )
-        (tmp_dir / "AuditSecretTagVerify.v").write_text(audit_src, encoding="utf-8")
-        audit_run = subprocess.run(
-            [*compiler, "AuditSecretTagVerify.v"],
-            cwd=tmp_dir,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=False,
-            timeout=180,
-        )
-        if audit_run.returncode != 0:
-            raise RuntimeError(f"Rocq Print Assumptions failed: {(audit_run.stderr or audit_run.stdout).strip()}")
-        solver_ledger.audit(audit_run.stdout, len(theorem_refs), "SecretTagVerify", ())
-        axioms = rocq_cache.check_kernel(
-            tmp_dir,
-            ("secret_tag_verify", "AuditSecretTagVerify"),
-            allowed_axioms=(),
-        )
-    cold_seconds = round(time.monotonic() - t0, 3)
-    if axioms:
-        raise ValueError(f"rocqchk reported axioms in SecretTagVerify: {axioms}")
-
-    rocq_cache.verify_gallina_units(
-        [("secret_tag_verify.v", rocq_bytes)],
-        audit_imports=("secret_tag_verify",),
-        theorem_refs=theorem_refs,
-        module_name="SecretTagVerify",
-        audit_filename="AuditSecretTagVerify.v",
-        prefix="holdfast-secret-tag-warm-",
-    )
-    t1 = time.monotonic()
-    warm_axioms, _, _ = rocq_cache.verify_gallina_units(
-        [("secret_tag_verify.v", rocq_bytes)],
-        audit_imports=("secret_tag_verify",),
-        theorem_refs=theorem_refs,
-        module_name="SecretTagVerify",
-        audit_filename="AuditSecretTagVerify.v",
-        prefix="holdfast-secret-tag-warm-",
-    )
-    incremental_seconds = round(time.monotonic() - t1, 3)
-    if warm_axioms:
-        raise ValueError(f"warm rocqchk reported axioms in SecretTagVerify: {warm_axioms}")
-    return True, list(warm_axioms), cold_seconds, incremental_seconds
 
 
 def _audit_ct_lowering(lowered: sync_lowering.LoweredModule) -> dict[str, object]:
@@ -849,9 +770,8 @@ def qualify_secret_tag(
     if laws_ledger := solver_ledger.ledger(laws_text):
         raise ValueError(f"secret_tag_verify.v must declare zero axioms, found {laws_ledger}")
 
-    laws_verified, laws_axioms, cold_seconds, incremental_seconds = _compile_rocq_laws(
-        laws_bytes,
-        replay_rocq=replay_rocq,
+    laws_verified, laws_axioms, cold_seconds, incremental_seconds = rocq_cache.measure_law_replay(
+        SECRET_TAG_VERIFY_V, laws_bytes, "SecretTagVerify", SECRET_TAG_THEOREMS, replay_rocq=replay_rocq,
     )
 
     hf_path = root / TAG_VERIFY_EXAMPLE

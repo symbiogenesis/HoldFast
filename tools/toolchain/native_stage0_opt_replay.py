@@ -404,7 +404,12 @@ def project_client(
     source = project(before)
     probe = optimize(before)
     after = probe["optimized_ir"]
-    target = project(after)
+    if label == "slots":
+        target, slot_unit = native_service_replay.project_with_slots(after)
+        outputs = [("emitted_slots.v", slot_unit), ("emitted_service.v", target)]
+    else:
+        target = project(after)
+        outputs = [("emitted_packet.v", target)]
     if source == target or target != project(report["optimized_ir"]):
         raise ValueError(f"{label} probe must reduce to the frozen client projection")
     sites = _sites(before, after, edits)
@@ -413,12 +418,7 @@ def project_client(
         raise ValueError(f"{label} probe rewrite counts disagree with sites")
     neighbor = _probe(root, path, {"SlotIndex": ("index & 63u32", "index & 127u32")}) if label == "slots" else None
     proof, functions, pipeline = _trace_proof(label, before, after, lowered, neighbor, (root / path).read_bytes())
-    units = [(f"{label}_probe.v", source)]
-    if label == "slots":
-        units.extend([("emitted_slots.v", native_slot_replay.project(after)), ("emitted_service.v", target)])
-    else:
-        units.append(("emitted_packet.v", target))
-    units.append((f"{label}_effects.v", proof))
+    units = [(f"{label}_probe.v", source), *outputs, (f"{label}_effects.v", proof)]
     return report, units, {
         "effect_proof_sha256": sha256_bytes(proof), "projected_functions": functions, "pipeline": pipeline,
         "source_sha256": before["source_sha256"],

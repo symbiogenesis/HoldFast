@@ -18,7 +18,6 @@ import re
 import shutil
 import subprocess
 import tempfile
-import time
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -34,7 +33,6 @@ from toolchain import (
     package_evidence,
     packages,
     parser,
-    proofenv,
     release_effects,
     rocq_cache,
     solver_ledger,
@@ -1513,83 +1511,6 @@ public u32 ObserveStageWord(u32 word)
     }
 
 
-def _compile_rocq_laws_cold_and_incremental(
-    rocq_bytes: bytes,
-    *,
-    replay_rocq: bool,
-) -> tuple[bool, list[str], float, float]:
-    if not replay_rocq:
-        return False, [], 0.0, 0.0
-
-    theorem_refs = [f"CopyServiceLaws.{name}" for name in COPY_SERVICE_THEOREMS]
-    compiler = [*proofenv.rocq_command(), "-q"]
-
-    # Cold measurement: fresh isolated directory running rocq c + rocqchk directly.
-    t0 = time.monotonic()
-    with tempfile.TemporaryDirectory(prefix="holdfast-copy-laws-cold-") as tmp:
-        tmp_dir = Path(tmp)
-        (tmp_dir / "copy_service_laws.v").write_bytes(rocq_bytes)
-        comp = subprocess.run(
-            [*compiler, "copy_service_laws.v"],
-            cwd=tmp_dir,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=False,
-            timeout=180,
-        )
-        if comp.returncode != 0:
-            raise RuntimeError(f"cold Rocq compilation failed: {(comp.stderr or comp.stdout).strip()}")
-        audit_src = (
-            "Require Import copy_service_laws.\n"
-            + "\n".join(f"Print Assumptions {ref}." for ref in theorem_refs)
-            + "\n"
-        )
-        (tmp_dir / "AuditCopyServiceLaws.v").write_text(audit_src, encoding="utf-8")
-        audit_run = subprocess.run(
-            [*compiler, "AuditCopyServiceLaws.v"],
-            cwd=tmp_dir,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=False,
-            timeout=180,
-        )
-        if audit_run.returncode != 0:
-            raise RuntimeError(f"Rocq Print Assumptions failed: {(audit_run.stderr or audit_run.stdout).strip()}")
-        axioms = rocq_cache.check_kernel(
-            tmp_dir,
-            ("copy_service_laws", "AuditCopyServiceLaws"),
-            allowed_axioms=(),
-        )
-    cold_seconds = round(time.monotonic() - t0, 3)
-    if axioms:
-        raise ValueError(f"rocqchk reported axioms in CopyServiceLaws: {axioms}")
-
-    # Incremental/warm measurement via rocq_cache.
-    rocq_cache.verify_gallina_units(
-        [("copy_service_laws.v", rocq_bytes)],
-        audit_imports=("copy_service_laws",),
-        theorem_refs=theorem_refs,
-        module_name="CopyServiceLaws",
-        audit_filename="AuditCopyServiceLaws.v",
-        prefix="holdfast-copy-laws-warm-",
-    )
-    t1 = time.monotonic()
-    warm_axioms, _, _ = rocq_cache.verify_gallina_units(
-        [("copy_service_laws.v", rocq_bytes)],
-        audit_imports=("copy_service_laws",),
-        theorem_refs=theorem_refs,
-        module_name="CopyServiceLaws",
-        audit_filename="AuditCopyServiceLaws.v",
-        prefix="holdfast-copy-laws-warm-",
-    )
-    incremental_seconds = round(time.monotonic() - t1, 3)
-    if warm_axioms:
-        raise ValueError(f"warm rocqchk reported axioms in CopyServiceLaws: {warm_axioms}")
-    return True, list(warm_axioms), cold_seconds, incremental_seconds
-
-
 def qualify_copy_service(
     root: Path,
     *,
@@ -1604,8 +1525,8 @@ def qualify_copy_service(
     if laws_ledger := solver_ledger.ledger(laws_text):
         raise ValueError(f"copy_service_laws.v must declare zero axioms, found {laws_ledger}")
 
-    laws_verified, laws_axioms, cold_seconds, incremental_seconds = _compile_rocq_laws_cold_and_incremental(
-        laws_bytes, replay_rocq=replay_rocq,
+    laws_verified, laws_axioms, cold_seconds, incremental_seconds = rocq_cache.measure_law_replay(
+        COPY_SERVICE_LAWS_V, laws_bytes, "CopyServiceLaws", COPY_SERVICE_THEOREMS, replay_rocq=replay_rocq,
     )
 
     hf_path = root / COPY_SERVICE_EXAMPLE
