@@ -12,7 +12,7 @@ from typing import cast
 from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure, raises
-from toolchain import extension_clients, handler_laws, rocq_cache, solver_ledger
+from toolchain import env, extension_clients, handler_laws, rocq_cache, solver_ledger
 from toolchain.cli import holdfast_parser
 from toolchain.hashing import sha256_bytes
 
@@ -150,11 +150,7 @@ def _q25bg_handler_embedding_replay_case() -> None:
 
 
 def _q25bi_mut_client_c11_compcert_case() -> None:
-    ccomp = (
-        extension_clients.FREEHOLD_CCOMP_PATH
-        if extension_clients.FREEHOLD_CCOMP_PATH.is_file()
-        else None
-    )
+    ccomp = env.resolve_ccomp()
     report = extension_clients.qualify_q25bi_mut_client(ccomp_path=ccomp, replay_rocq=True)
     ensure(report.get("accepted") is True, f"Q25bi failed: {report!r}")
     ensure(report.get("rocq_emitted_axioms") == [], f"unexpected axioms: {report!r}")
@@ -505,11 +501,7 @@ public Unit Exercise() {
 
 
 def _end_to_end_extension_clients_case() -> None:
-    ccomp = (
-        extension_clients.FREEHOLD_CCOMP_PATH
-        if extension_clients.FREEHOLD_CCOMP_PATH.is_file()
-        else None
-    )
+    ccomp = env.resolve_ccomp()
     report = extension_clients.qualify_extension_clients(
         ROOT,
         ccomp_path=ccomp,

@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure
-from toolchain import hashing, test_cache, test_selection
+from toolchain import env, hashing, test_cache, test_selection
 from toolchain.cli import test as runner
 
 INDEPENDENT_CASES = True
@@ -607,6 +607,11 @@ def _invalidation_across_all_dependency_surfaces() -> None:
             ensure(set(hits) == {"test_sample", "test_git_user"}, f"clean lookup missed: {hits!r}")
             ensure(hits["test_sample"].cases == 3 and hits["test_sample"].skipped_slow == 1, "metadata mismatch")
             _check_verdict_binding(cache_dir, ctx, sample_prov)
+
+            with patch.object(env, "DEFAULT_CCOMP_CANDIDATES", (tmp_dir / "absent", ext_file)):
+                changed = test_cache.capture_context(test_selection.observe(repo), _LANES, slow=False, require_toolchain=False)
+            ensure(changed is not None and changed.context_key != ctx.context_key,
+                   "a different fallback compiler reused the verdict context")
 
             # Unrelated toolchain module edit keeps test_sample cached!
             unrelated = repo / "tools/toolchain/unrelated.py"

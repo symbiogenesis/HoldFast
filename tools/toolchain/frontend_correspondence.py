@@ -22,7 +22,7 @@ from typing import Final, cast
 from toolchain import (
     compiler_diff,
     elaborate,
-    first_slice,
+    env,
     parser,
     rocq_cache,
     solver_ledger,
@@ -616,7 +616,7 @@ def check_module_correspondence(
     ccomp_path: Path | None = None,
 ) -> JsonObject:
     """Verify SourcePackage, elaboration, erasure, and lowering correspondence for ``source_path``."""
-    resolved_ccomp = first_slice._resolve_ccomp(ccomp_path)
+    resolved_ccomp = env.resolve_ccomp(ccomp_path)
     axioms: list[str] = []
     rocq_verified = False
     if replay_rocq:
@@ -954,7 +954,7 @@ def qualify_frontend_correspondence(
     ccomp_path: Path | None = None,
 ) -> JsonObject:
     """Qualify Q25at checked synchronous frontend correspondence across Rocq, modules, and C11."""
-    resolved_ccomp = first_slice._resolve_ccomp(ccomp_path)
+    resolved_ccomp = env.resolve_ccomp(ccomp_path)
     axioms: list[str] = []
     rocq_verified = False
     if replay_rocq:

@@ -1737,12 +1737,9 @@ _HANDLER_FAULT_CONTROLS: Final[tuple[tuple[str, str, int], ...]] = (
 
 def verify_handler_c11_oracle(*, ccomp_path: Path | None = None) -> dict[str, object]:
     """Run freestanding C11 replay, 6 caught fault controls, and optional FreeHold CompCert 3.17 compile."""
-    from toolchain import c11_oracle, first_slice
+    from toolchain import c11_oracle, env
 
-    default_ccomp = first_slice.default_freehold_ccomp() or first_slice.QUALIFIED_Q39_CCOMP
-    resolved_ccomp = first_slice._resolve_ccomp(ccomp_path)
-    if resolved_ccomp is None and ccomp_path is None and default_ccomp.is_file():
-        resolved_ccomp = default_ccomp.resolve()
+    resolved_ccomp = env.resolve_ccomp(ccomp_path)
 
     return c11_oracle.replay(
         label="handler_laws",

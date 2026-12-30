@@ -9,6 +9,7 @@ from tests.harness import TOOLS, Case, ensure, raises
 from toolchain import (
     HoldFastError,
     elaborate,
+    env,
     lending_loop_lowering,
     parser,
     rocq_cache,
@@ -88,7 +89,7 @@ def _qualify_end_to_end_case() -> None:
         "C11 output differed between -O0 and -O2",
     )
 
-    if lending_loop_lowering.FREEHOLD_CCOMP_DEFAULT.is_file():
+    if env.resolve_ccomp() is not None:
         compcert_sail = cast("dict[str, object]", exec_rep["compcert_sail"])
         ensure(
             compcert_sail.get("available") is True and compcert_sail.get("exit_code") == 0,

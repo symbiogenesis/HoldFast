@@ -16,7 +16,7 @@ from tests.harness import TOOLS, Case, ensure
 from toolchain import (
     copy_service_trial,
     elaborate,
-    first_slice,
+    env,
     gallina_module_name,
     parser,
     retained_native_caller,
@@ -30,7 +30,6 @@ from toolchain.hashing import file_sha256, sha256_bytes
 
 INDEPENDENT_CASES = True
 ROOT = TOOLS.parent
-FREEHOLD_CCOMP = first_slice.default_freehold_ccomp() or first_slice.QUALIFIED_Q39_CCOMP
 _ADAPTER_FOOTPRINT = """\
 #include <assert.h>
 #include <string.h>
@@ -284,10 +283,11 @@ def _is_sha256_hex(value: object) -> bool:
 
 
 def _compcert_target_replay_binding() -> None:
-    if not FREEHOLD_CCOMP.is_file():
+    ccomp = env.resolve_ccomp()
+    if ccomp is None:
         return
-    expected_ccomp_sha = file_sha256(FREEHOLD_CCOMP)
-    report = copy_service_trial.qualify_copy_service(ROOT, ccomp_path=FREEHOLD_CCOMP, replay_rocq=False)
+    expected_ccomp_sha = file_sha256(ccomp)
+    report = copy_service_trial.qualify_copy_service(ROOT, ccomp_path=ccomp, replay_rocq=False)
     ensure(
         report["pending_external_producers"] == dict(copy_service_trial.PENDING_EXTERNAL_PRODUCERS),
         "pending_external_producers must stay intact",

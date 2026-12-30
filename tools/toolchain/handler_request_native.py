@@ -4,7 +4,7 @@
 from dataclasses import dataclass
 from pathlib import Path
 
-from toolchain import c11_oracle, first_slice
+from toolchain import c11_oracle, env
 from toolchain.hashing import sha256_bytes
 
 # Each row records the event, cumulative cost, two live reservations, two
@@ -354,7 +354,6 @@ static const struct hf_expected hf_paths[] = {{
 {check_dispatch}
 {_TRIAL}"""
     driver = "int main(void) { return hf_trial(0u); }"
-    ccomp = first_slice.default_freehold_ccomp() or first_slice.QUALIFIED_Q39_CCOMP
     controls = ("helper", "child", "commit", "gate", "checkpoint", "elapsed", "result", "alias",
                 "stale", "pending", "held", "exhausted", "gap", "receipt", "index", "mixed")
     control_plane = ("epoch", "late", "repeated", "burst", "price",
@@ -367,7 +366,7 @@ static const struct hf_expected hf_paths[] = {{
         oracle=oracle, positive_driver=driver, expected_stdout="",
         controls=tuple((name, str(i), i) for i, name in faults),
         fault_body=lambda fault: f"return hf_trial({fault}u);", include_macro=False,
-        ccomp=ccomp if ccomp.is_file() else None, ccomp_driver=driver,
+        ccomp=env.resolve_ccomp(), ccomp_driver=driver,
     )
     return result | {
         "image_sha256": sha256_bytes(image.encode()), "oracle_sha256": sha256_bytes(oracle.encode()),

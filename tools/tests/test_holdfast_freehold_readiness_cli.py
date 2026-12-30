@@ -15,8 +15,8 @@ from tests.harness import TOOLS, Case, ensure
 from toolchain import (
     copy_service_trial,
     diagnostic_session,
+    env,
     extension_clients,
-    first_slice,
     freehold_pilot,
     frontend_correspondence,
     graded_core_closure,
@@ -37,7 +37,11 @@ from toolchain.cli import holdfast_parser as cli
 
 INDEPENDENT_CASES = True
 ROOT = TOOLS.parent
-FREEHOLD_CCOMP = first_slice.default_freehold_ccomp() or first_slice.QUALIFIED_Q39_CCOMP
+
+
+def _ccomp_args() -> list[str]:
+    ccomp = env.resolve_ccomp()
+    return ["--ccomp", str(ccomp)] if ccomp is not None else []
 
 
 def _invoke(arguments: list[str]) -> tuple[int, str, str]:
@@ -426,7 +430,7 @@ def _help_and_dispatch_controls() -> None:
 
 
 def _qualify_copy_service_cli_end_to_end() -> None:
-    ccomp_args = ["--ccomp", str(FREEHOLD_CCOMP)] if FREEHOLD_CCOMP.is_file() else []
+    ccomp_args = _ccomp_args()
     code, out, err = _invoke(["qualify-copy-service", "--no-rocq", *ccomp_args])
     ensure(code == 0 and not err, f"qualify-copy-service --no-rocq failed ({code}): {err}")
     payload = json.loads(out)
@@ -435,7 +439,7 @@ def _qualify_copy_service_cli_end_to_end() -> None:
     faults = cast("dict[str, dict[str, object]]", payload["fault_controls"])
     ensure(all(entry.get("caught") is True for entry in faults.values()), f"uncaught fault controls: {faults!r}")
 
-    if FREEHOLD_CCOMP.is_file():
+    if ccomp_args:
         compcert = cast("dict[str, object]", cast("dict[str, object]", payload["frozen_c_client"])["compcert"])
         ensure(
             compcert.get("available") is True
@@ -446,7 +450,7 @@ def _qualify_copy_service_cli_end_to_end() -> None:
 
 
 def _check_two_phase_and_release_effects_cli_end_to_end() -> None:
-    ccomp_args = ["--ccomp", str(FREEHOLD_CCOMP)] if FREEHOLD_CCOMP.is_file() else []
+    ccomp_args = _ccomp_args()
     code, out, err = _invoke(["check-two-phase-lowering", "--no-rocq", *ccomp_args])
     ensure(code == 0 and not err, f"check-two-phase-lowering --no-rocq failed ({code}): {err}")
     tp_payload = json.loads(out)
@@ -455,7 +459,7 @@ def _check_two_phase_and_release_effects_cli_end_to_end() -> None:
     ensure(len(cast("list[object]", tp_payload["two_phase_calls"])) >= 7, "expected >=7 two_phase_calls")
     ensure(len(cast("list[object]", tp_payload["negative_controls"])) == 4, "expected 4 negative controls")
 
-    if FREEHOLD_CCOMP.is_file():
+    if ccomp_args:
         csail = cast("dict[str, object]", cast("dict[str, object]", tp_payload["execution"])["compcert_sail"])
         ensure(
             csail.get("available") is True
@@ -477,7 +481,7 @@ def _check_two_phase_and_release_effects_cli_end_to_end() -> None:
 def _emit_sync_dwarf_and_inspect_lowering_cli_end_to_end() -> None:
     first_slice_hf = ROOT / "examples" / "first_slice.hf"
     copy_service_hf = ROOT / "examples" / "copy_service.hf"
-    ccomp_args = ["--ccomp", str(FREEHOLD_CCOMP)] if FREEHOLD_CCOMP.is_file() else []
+    ccomp_args = _ccomp_args()
     with tempfile.TemporaryDirectory(prefix="holdfast-vos-dwarf-insp-") as temporary:
         temp_dir = Path(temporary)
         dwarf_dir = temp_dir / "sync_dwarf"
@@ -548,7 +552,7 @@ def _emit_sync_dwarf_and_inspect_lowering_cli_end_to_end() -> None:
         ensure(bad_payload.get("status") == "refused" and bad_payload.get("code") == "unsupported-operation",
                f"expected unsupported-operation refusal: {bad_payload!r}")
 
-        if FREEHOLD_CCOMP.is_file():
+        if ccomp_args:
             dw_ccomp = cast("dict[str, object]", dw_payload["ccomp"])
             ensure(dw_ccomp.get("available") is True and dw_ccomp.get("exit_code") == 0,
                    f"unexpected emit-sync-dwarf ccomp block: {dw_ccomp!r}")
@@ -563,8 +567,7 @@ def _emit_sync_dwarf_and_inspect_lowering_cli_end_to_end() -> None:
                     str(out_c),
                     "--receipt",
                     str(out_rec),
-                    "--ccomp",
-                    str(FREEHOLD_CCOMP),
+                    *ccomp_args,
                 ])
                 ensure(code_ls == 0 and not err_ls, f"lower-sync --ccomp failed on {label} ({code_ls}): {err_ls}")
                 ls_payload = json.loads(out_ls)
@@ -573,7 +576,7 @@ def _emit_sync_dwarf_and_inspect_lowering_cli_end_to_end() -> None:
 
 
 def _phase2_lowering_and_graded_cli_end_to_end() -> None:
-    ccomp_args = ["--ccomp", str(FREEHOLD_CCOMP)] if FREEHOLD_CCOMP.is_file() else []
+    ccomp_args = _ccomp_args()
 
     code_fe, out_fe, err_fe = _invoke(["check-frontend-correspondence", "--no-rocq", *ccomp_args])
     ensure(code_fe == 0 and not err_fe, f"check-frontend-correspondence failed ({code_fe}): {err_fe}")
@@ -600,7 +603,7 @@ def _phase2_lowering_and_graded_cli_end_to_end() -> None:
 
 
 def _phase2_meta_and_extensions_cli_end_to_end() -> None:
-    ccomp_args = ["--ccomp", str(FREEHOLD_CCOMP)] if FREEHOLD_CCOMP.is_file() else []
+    ccomp_args = _ccomp_args()
 
     code_hyg, out_hyg, err_hyg = _invoke(["check-hygiene", "--no-rocq"])
     ensure(code_hyg == 0 and not err_hyg, f"check-hygiene failed ({code_hyg}): {err_hyg}")

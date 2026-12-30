@@ -16,7 +16,7 @@ from typing import Final, cast
 from toolchain import (
     HoldFastError,
     elaborate,
-    first_slice,
+    env,
     parser,
     receiver_transfer,
     rocq_cache,
@@ -313,7 +313,7 @@ def qualify_two_phase_lowering(
     replay_rocq: bool = True,
 ) -> dict[str, object]:
     """Qualify Q25cd two-phase receiver lowering with Rocq/rocqchk and C11 execution."""
-    resolved_ccomp = first_slice._resolve_ccomp(ccomp_path)
+    resolved_ccomp = env.resolve_ccomp(ccomp_path)
     rocq_text = TWO_PHASE_LOWERING_V.read_text(encoding="utf-8")
     solver_ledger.check_kernel_profile(rocq_text)
     if ledger := solver_ledger.ledger(rocq_text):

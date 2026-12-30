@@ -11,6 +11,7 @@ from tests.harness import TOOLS, Case, ensure, raises
 from toolchain import (
     HoldFastError,
     elaborate,
+    env,
     graded_exchange,
     graded_lowering_erasure,
     graded_source,
@@ -112,7 +113,7 @@ def _qualify_end_to_end_case() -> None:
     )
 
     compcert = cast("dict[str, object]", exec_rep["compcert_sail"])
-    if graded_lowering_erasure.FREEHOLD_CCOMP_PATH.is_file():
+    if env.resolve_ccomp() is not None:
         ensure(compcert.get("available") is True, f"expected CompCert available: {compcert!r}")
         ensure(compcert.get("exit_code") == 0, f"CompCert compilation failed: {compcert!r}")
     else:

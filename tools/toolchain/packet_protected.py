@@ -441,7 +441,7 @@ def observe(case: str, records: list[str], symbols: dict[str, tuple[str, int]],
 
 def _tools(ccomp: Path) -> dict[str, dict[str, str]]:
     selected = env.load()
-    compiler = first_slice._resolve_ccomp(ccomp)
+    compiler = env.resolve_ccomp(ccomp)
     if compiler is None or env.target_findings():
         raise ValueError("packet protected entry requires the contained compiler and Sail target")
     simulator, profile = selected.simulator.resolve(), selected.profile.resolve()

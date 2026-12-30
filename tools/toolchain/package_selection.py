@@ -17,7 +17,7 @@ from typing import TypedDict, cast
 
 from toolchain import (
     assurance_presets,
-    first_slice,
+    env,
     package_cases,
     packages,
     parser,
@@ -73,7 +73,7 @@ def _profile(root: Path, compiled: parser.Build, cases: tuple[Case, ...]) -> dic
     }
     if any(case.kind == "native" for case in cases):
         cc = shutil.which("cc")
-        ccomp = first_slice._resolve_ccomp(None)
+        ccomp = env.resolve_ccomp()
         profile["native"] = json_digest([cc, file_sha256(Path(cc)) if cc is not None else None,
                                          str(ccomp), file_sha256(ccomp) if ccomp is not None else None])
     if any(case.kind == "replay" for case in cases):

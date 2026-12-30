@@ -23,6 +23,7 @@ from typing import Final, cast
 
 from toolchain import (
     compiler_diff,
+    env,
     first_slice,
     runtime_ownership,
     runtime_primitives,
@@ -4773,7 +4774,7 @@ def verify_lowered_c(
                 "stdout_sha256": sha256_bytes(run.stdout.encode("utf-8")),
             }
 
-        resolved_ccomp = first_slice._resolve_ccomp(ccomp_path)
+        resolved_ccomp = env.resolve_ccomp(ccomp_path)
         if resolved_ccomp is not None:
             ccomp_c = f"{lowered.c_source}\n{ccomp_driver_c}\n" if ccomp_driver_c is not None else f"{lowered.c_source}\n"
             ccomp_c_path = tmp_dir / f"{lowered.module_name}_ccomp.c"
@@ -4826,7 +4827,7 @@ def lower_file(
             pending.write_text(lowered.c_source, encoding="utf-8", newline="")
 
     if ccomp_path is not None:
-        resolved = first_slice._resolve_ccomp(ccomp_path)
+        resolved = env.resolve_ccomp(ccomp_path)
         if resolved is None:
             raise FileNotFoundError(f"CompCert compiler not found: {ccomp_path}")
         with tempfile.TemporaryDirectory(prefix="holdfast-sync-ccomp-") as tmp:

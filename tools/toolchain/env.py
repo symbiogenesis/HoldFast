@@ -22,6 +22,12 @@ _env_path = proofenv._env_path
 
 # [Q39 compiler mode and simulator layout](https://github.com/symbiogenesis/FreeHold/blob/main/tools/holdfast-target.json)
 _TARGET_SHA256 = "d4ae8f91d7645ee1bb0747bb9dbdce94b71717084bdb9dca02ae8f1366fe6ead"
+DEFAULT_CCOMP_CANDIDATES = (
+    Path("/root/build/lane-q39-replan-20261203/qual-v2-1/qualified/compiler/ccomp"),
+    Path("/root/build/lane-hf-q25ba-85b9462-20261127/ccomp-readonly/compiler/ccomp"),
+    Path("/root/build/lane-scalar-effects-20260926/kernel-protected-final/plain/ccomp"),
+    Path("/root/build/compiler-unblock-integration-20260921/compiler/ccomp"),
+)
 
 
 @dataclass(frozen=True)
@@ -53,6 +59,15 @@ def freehold_target() -> FreeHoldTarget:
     if hashlib.sha256(data).hexdigest() != _TARGET_SHA256:
         raise ValueError(f"FreeHold target settings differ from the pinned configuration at {path}")
     return FreeHoldTarget(**json.loads(data))
+
+
+def resolve_ccomp(ccomp_path: Path | None = None) -> Path | None:
+    """Require an explicit FreeHold compiler or discover the first installed candidate at replay time."""
+    if ccomp_path is not None:
+        if not ccomp_path.is_file():
+            raise ValueError(f"--ccomp requires the FreeHold typed compiler executable at {ccomp_path}")
+        return ccomp_path.resolve()
+    return next((path.resolve() for path in DEFAULT_CCOMP_CANDIDATES if path.is_file()), None)
 
 
 def typed_ccomp_flag() -> str:

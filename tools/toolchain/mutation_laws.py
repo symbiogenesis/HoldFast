@@ -3566,13 +3566,9 @@ _MUTATION_FAULT_CONTROLS: Final[tuple[tuple[str, str, int], ...]] = (
 
 def verify_mutation_c11_oracle(*, ccomp_path: Path | None = None) -> dict[str, object]:
     """Compile and execute the freestanding C11 mutation-laws oracle and fault controls."""
-    from toolchain import c11_oracle, first_slice
+    from toolchain import c11_oracle, env
 
-    resolved_ccomp = first_slice._resolve_ccomp(ccomp_path)
-    if resolved_ccomp is None and ccomp_path is None:
-        fallback = first_slice.default_freehold_ccomp() or first_slice.QUALIFIED_Q39_CCOMP
-        if fallback.is_file():
-            resolved_ccomp = fallback.resolve()
+    resolved_ccomp = env.resolve_ccomp(ccomp_path)
 
     return c11_oracle.replay(
         label="Q25kc",

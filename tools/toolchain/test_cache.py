@@ -19,7 +19,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
-from toolchain import corpus, hashing, proofenv, rocq_cache
+from toolchain import corpus, env, hashing, proofenv, rocq_cache
 from toolchain.atomic import publish_report
 from toolchain.hashing import file_sha256, file_sha256_many, read_bounded, sha256_bytes
 from toolchain.jsonutil import exceeds_nesting, json_digest, unique_object
@@ -77,7 +77,6 @@ _PROBE_TOOLS: tuple[str, ...] = (
     "cvc5",
     "z3",
 )
-_Q39_CCOMP_CANDIDATE = "/root/build/lane-q39-replan-20261203/qual-v2-1/qualified/compiler/ccomp"
 _ROCQ_TOOLS = frozenset({"rocq", "rocqc", "coqc", "rocqchk", "coqchk", "coqtop", "rocqtop"})
 _ROCQ_INFO_FLAGS = frozenset({"--print-version", "--version", "-v", "--config", "--where"})
 _PARSER_TOOLS = frozenset({
@@ -264,9 +263,8 @@ def cache_root(primary: Path) -> Path:
 
 def _probe_tool_locations() -> dict[str, str | None]:
     probed: dict[str, str | None] = hashing.probe_many(_PROBE_TOOLS, shutil.which)
-    if sys.platform == "linux":
-        q39 = Path(_Q39_CCOMP_CANDIDATE)
-        probed["q39_ccomp_present"] = "1" if q39.is_file() else "0"
+    ccomp = env.resolve_ccomp()
+    probed["freehold_ccomp"] = str(ccomp) if ccomp is not None else None
     return probed
 
 

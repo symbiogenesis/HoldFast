@@ -16,7 +16,7 @@ from typing import Final, Literal
 
 from toolchain import (
     elaborate,
-    first_slice,
+    env,
     parser,
     proofenv,
     rocq_cache,
@@ -43,7 +43,6 @@ MAX_NODES = 4096
 MAX_DEPTH = 64
 
 META_HYGIENE_V: Final[Path] = Path(__file__).resolve().parents[1] / "rocq" / "meta_hygiene.v"
-FREEHOLD_CCOMP_PATH: Final[Path] = first_slice.default_freehold_ccomp() or first_slice.QUALIFIED_Q39_CCOMP
 META_HYGIENE_THEOREMS: Final[tuple[str, ...]] = (
     "type_id_eqb_refl",
     "type_id_eqb_eq",
@@ -1474,15 +1473,6 @@ def derive_indexed_codec(
     )
 
 
-def _resolve_optional_ccomp(ccomp_path: Path | None) -> Path | None:
-    resolved = first_slice._resolve_ccomp(ccomp_path)
-    if resolved is not None:
-        return resolved
-    if ccomp_path is None and FREEHOLD_CCOMP_PATH.is_file():
-        return FREEHOLD_CCOMP_PATH.resolve()
-    return None
-
-
 def _c_scalar_type(wire_type: str) -> str:
     if wire_type in {"u8", "byte"}:
         return "unsigned char"
@@ -2115,7 +2105,7 @@ def qualify_codec_derivation(
     replay_rocq: bool = True,
 ) -> dict[str, object]:
     """Qualify Q25cx frozen description protocol and derived Packet codec through Rocq and C11."""
-    resolved_ccomp = _resolve_optional_ccomp(ccomp_path)
+    resolved_ccomp = env.resolve_ccomp(ccomp_path)
     source = b"""module Net.Wire;
 
 public union Packet

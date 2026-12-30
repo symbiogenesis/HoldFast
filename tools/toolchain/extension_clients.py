@@ -27,7 +27,7 @@ from toolchain import (
     compiler_diff,
     counter_probe,
     elaborate,
-    first_slice,
+    env,
     gallina_module_name,
     handler_laws,
     mutation_laws,
@@ -43,7 +43,6 @@ ROCQ_DIR: Final = TOOLS_DIR / "rocq"
 EXTENSION_CLIENTS_V: Final = ROCQ_DIR / "extension_clients.v"
 HANDLER_ASYNC_LAWS_V: Final = ROCQ_DIR / "handler_async_laws.v"
 MUTATION_CELL_LAWS_V: Final = ROCQ_DIR / "mutation_cell_laws.v"
-FREEHOLD_CCOMP_PATH: Final = first_slice.default_freehold_ccomp() or first_slice.QUALIFIED_Q39_CCOMP
 
 EXTENSION_CLIENT_THEOREMS: Final[tuple[str, ...]] = (
     "combined_handler_embedding_sound",
@@ -1474,17 +1473,8 @@ int main(void) {
 )
 
 
-def _resolve_optional_ccomp(ccomp_path: Path | None) -> Path | None:
-    resolved = first_slice._resolve_ccomp(ccomp_path)
-    if resolved is not None:
-        return resolved
-    if ccomp_path is None and FREEHOLD_CCOMP_PATH.is_file():
-        return FREEHOLD_CCOMP_PATH.resolve()
-    return None
-
-
 def _run_c_mut_client_oracle(*, ccomp_path: Path | None = None) -> dict[str, object]:
-    resolved_ccomp = _resolve_optional_ccomp(ccomp_path)
+    resolved_ccomp = env.resolve_ccomp(ccomp_path)
     opt_results: dict[str, dict[str, object]] = {}
     first_stdout: str | None = None
 
