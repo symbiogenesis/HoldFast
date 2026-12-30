@@ -263,6 +263,8 @@ def _case_inputs(watch: _Watch, case: Case, component: str) -> dict[str, str]:
     if case.harness is not None:
         result["harness"] = case.harness.relative_to(watch.manifest.path.parent).as_posix()
         result["harness_sha256"] = sha256_bytes(watch.read(case.harness).data)
+        if case.required_observations:
+            result["required_observations"] = json_digest(case.required_observations)
         result["endpoint"] = "native-c11-observation"
     elif case.diagnostic is not None:
         result["diagnostic"] = json_digest(asdict(case.diagnostic))
@@ -354,7 +356,7 @@ def _select(watch: _Watch, old: Snapshot | None) -> tuple[Snapshot, dict[str, Ch
         else:
             why = f"changed component inputs: {', '.join(changed)}"
         planned.append({
-            "name": case.name, "kind": case.kind, "endpoint": current["endpoint"], "rerun": rerun,
+            **case.summary(), "endpoint": current["endpoint"], "rerun": rerun,
             "reason": why, "inputs": current, "changes": changed, "component_sha256": json_digest(component["inputs"]),
         })
     return snapshot, builds, planned, checks
@@ -395,7 +397,7 @@ def run(
                     result = package_cases._run_case(root, compiled, case, prepared=builds.get(key))
                 except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as error:
                     raise ValueError(f"package case {case.name!r}: {error}") from error
-                reports.append({"name": case.name, "kind": case.kind, **result})
+                reports.append({**case.summary(), **result})
             if save_baseline is not None:
                 _save(save_baseline, watch, snapshot, reports)
             else:
