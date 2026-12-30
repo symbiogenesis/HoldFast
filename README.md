@@ -141,7 +141,8 @@ the placement and access rules. The device still has to obey that schedule.
 
 To explore the library from a checkout with the native tools installed,
 run `python tools/run.py holdfast-parser build-reference out/library`.
-Open `out/library/reference/index.html` and choose **Try a signature**.
+Open `out/library/reference/index.html` for [quick guides](docs/tooling/authoring-tools.md#quick-guides)
+on ownership, contracts, proofs, errors and traps. Choose **Try a signature**.
 Remove `requires:forall` to see why the [linear search](examples/math-packages/sequences/v1/Search.hf)
 can also take unsorted input. Add `--replay-rocq` when building the
 reference to check the proofs.

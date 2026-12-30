@@ -81,6 +81,10 @@ class _Action:
     guard: _Expression
     writes: tuple[tuple[_Field, _Expression], ...]
 
+    @property
+    def work(self) -> int:
+        return self.guard.work + sum(expr.work for _, expr in self.writes)
+
     def successor(self, state: int) -> int | None:
         if not self.guard.evaluate(state):
             return None
@@ -97,6 +101,22 @@ class _Model:
     invariants: tuple[tuple[str, _Expression], ...]
     actions: tuple[_Action, ...]
     always: tuple[tuple[str, _Expression], ...]
+
+    @property
+    def property_work(self) -> int:
+        return sum(expr.work for _, expr in (*self.invariants, *self.always))
+
+    @property
+    def step_size(self) -> int:
+        return 64 + sum(len(name) + 32 for name in self.fields)
+
+    def violation(self, previous: int, state: int) -> dict[str, Json] | None:
+        if (failed := self.broken_step(previous, state)) is not None:
+            return {"always": failed}
+        for name, invariant in self.invariants:
+            if not invariant.evaluate(state):
+                return {"invariant": name}
+        return None
 
     def broken_step(self, previous: int, current: int) -> str | None:
         pair = current | (previous << MAX_STATE_BITS)
@@ -431,7 +451,7 @@ def _path(
 ) -> list[_Edge] | None:
     """Recover a shortest prefix and append a walk, even through previously seen states."""
     # Bound the decoded trace before allocating it, including JSON whitespace.
-    step_size = 64 + sum(len(field) + 32 for field in model.fields)
+    step_size = model.step_size
     size = step_size + sum(step_size + len(action.name) for _, action in suffix)
     if size > MAX_TRACE_BYTES:
         return None
@@ -625,8 +645,7 @@ def check(source: bytes, tree: Json, machine: str, *, max_states: int = DEFAULT_
         return result
     if (result := inspect(model.initial)) is not None:
         return result
-    action_work = [(i, action, action.guard.work + sum(value.work for _, value in action.writes))
-                   for i, action in enumerate(model.actions)]
+    action_work = [(i, action, action.work) for i, action in enumerate(model.actions)]
     outgoing: list[tuple[str, int]] = []
     end = 1
     while expanded < len(states):
@@ -710,9 +729,8 @@ def replay(source: bytes, tree: Json, machine: str, raw: bytes) -> dict[str, Jso
     compiler = _Compiler(source)
     model = compiler.compile(compiler.declaration(tree, digest, machine))
     actions = {action.name: action for action in model.actions}
-    cost = sum(expr.work for _, expr in (*model.invariants, *model.always))
-    action_cost = {name: action.guard.work + sum(value.work for _, value in action.writes)
-                   for name, action in actions.items()}
+    cost = model.property_work
+    action_cost = {name: action.work for name, action in actions.items()}
     work = 0
     state = model.initial
     report: dict[str, Json] = {
@@ -742,11 +760,8 @@ def replay(source: bytes, tree: Json, machine: str, raw: bytes) -> dict[str, Jso
         expected = model.unpack(state)
         if not _matches(snapshot, expected):
             return {**report, "status": "mismatch", "reason": "state", "index": index, "expected": expected}
-        if (failed := model.broken_step(previous, state)) is not None:
-            return {**report, "status": "counterexample", "always": failed, "index": index}
-        for name, predicate in model.invariants:
-            if not predicate.evaluate(state):
-                return {**report, "status": "counterexample", "invariant": name, "index": index}
+        if (broken := model.violation(previous, state)) is not None:
+            return {**report, "status": "counterexample", "index": index, **broken}
     return {**report, "status": "prefix-checked", "events": len(trace) - 1}
 
 
@@ -861,7 +876,7 @@ def _check_progress(
     elif edges[steps[-1].state]:
         raise RuntimeError("finite progress witness does not end at a terminal state")
 
-    step_size = 64 + sum(len(name) + 32 for name in model.fields)
+    step_size = model.step_size
     if sum(step_size + len(step.action) for step in steps) > MAX_TRACE_BYTES:
         return verdict("incomplete", reason="trace-limit")
     trace: list[Json] = [{"action": step.action if index else None, "state": model.unpack(step.state)}

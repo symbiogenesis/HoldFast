@@ -430,6 +430,14 @@ ABI qualification follow the acceptance contract below.
 
 ### Testing recovery across providers
 
+The [overlapping-call trial](../../tools/tests/test_holdfast_model_history.py#_sqlite)
+uses separate SQLite connections. A recovery starts during a pending append
+and sees no key. After a lost reply, a second recovery sees the original
+event. The [history checker](../tooling/model-checking.md#checking-overlapping-calls)
+places the commit between those observations and checks the retry against
+an independent count of durable records. The [machine](../../tools/tests/fixtures/append_history.hf)
+models one fixed key and payload after a confirmed first append.
+
 The [same HoldFast caller](../../tools/tests/fixtures/append_caller.hf)
 takes append and recovery callbacks. Its only package dependency declares the
 [command type](../../tools/tests/fixtures/append_types.hf). Each

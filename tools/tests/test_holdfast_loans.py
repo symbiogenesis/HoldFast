@@ -856,6 +856,42 @@ def _branching_loop_demand_sites() -> None:
     }, "the loop lost the empty exit or a branch's last use")
 
 
+def _iteration_local_views() -> None:
+    """A fallible read supplies a scoped place. Only a retained view prolongs that loan."""
+    def loop(*, retain: bool = False, escape: bool = False) -> tuple[PathReport, ...]:
+        return analyze(_OWNERS, Graph("read", (
+            Node("read", successors=("lend", "failed")),
+            Node("failed", Return("Failed")),
+            Node("lend", Borrow(Loan("item", "workspace", _BYTES, scoped=True)), ("left",)),
+            Node("left", Borrow(Loan("first", "item", _BYTES)), ("right",)),
+            Node("right", Borrow(Loan("second", "item", _BYTES)), ("wrap",)),
+            Node("wrap", Bind("pair", ("first", "second")), ("pass",)),
+            Node("pass", Bind("views", ("pair",)), ("count",)),
+            Node("count", Use("views"), ("reuse", "finish")),
+            Node("finish", Return("Found", ("views",) if escape else ())),
+            Node("reuse", Access(_BYTES, "write"), ("continue",)),
+            Node("continue", Use("views") if retain else Nop(), ("read",)),
+        ))).paths
+
+    paths = loop()
+    ensure({path.outcome for path in paths} == {"Found", "Failed"}
+           and all(not path.issues and not path.retained_loans and not path.suspended for path in paths),
+           f"local views leaked past a count, failed read or back edge: {paths}")
+    ensure({end for path in paths for end in _ends(path)} == {
+        ("count", "first", "item"), ("count", "second", "item"), ("count", "item", "workspace"),
+    }, "the count failed to release both child views and their common grant")
+    conflicts = [issue for path in loop(retain=True) for issue in path.issues]
+    ensure({issue.resources for issue in conflicts} == {("item",), ("first",), ("second",)}
+           and all(issue.kind == "suspended-parent" and issue.node == "reuse"
+                   and issue.live_use_node == issue.proposed_end_node == "continue" for issue in conflicts),
+           f"a view used after reuse lost its located conflict: {conflicts}")
+    returned = loop(escape=True)
+    ensure(all([(issue.kind, issue.node, issue.resources) for issue in path.issues]
+               == ([("scoped-loan-escape", "finish", ("item",))] if path.outcome == "Found" else [])
+               for path in returned) and any(path.outcome == "Found" for path in returned),
+           f"a returned pair hid the scoped loan or tainted the failure path: {returned}")
+
+
 def _correlated_loan_origins_at_join() -> None:
     arms = ("left", "middle", "right")
     nodes = [Node("choose", successors=arms)]
@@ -3354,6 +3390,7 @@ def cases() -> list[Case]:
             Case("selective per-conjunct invariant lifting and unlifted active clauses", _selective_invariant_lifting),
             Case("cfg join-point state merging and bounded loop fixpoint", _cfg_join_merging_and_bounded_loops),
             Case("branch-specific demands converge at a loop header", _branching_loop_demand_sites),
+            Case("fallible loop reads with two locally wrapped views", _iteration_local_views),
             Case("moved routes and branch-local loan footprints stay correlated at joins",
                  _correlated_loan_origins_at_join),
             Case("entry loop and branch-specific view diagnostics", _loop_entry_and_conditional_view),

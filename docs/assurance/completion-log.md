@@ -4868,6 +4868,11 @@ restoration. Fourteen theorems and examples passed the assumption audit and
 
 ## Q25cf · Trial selected loop-carried borrowing
 
+The [iteration-local view control](../../tools/tests/test_holdfast_loans.py#_iteration_local_views)
+restored both shared children and their scoped parent at the count. A
+conflicting reuse identified the later wrapper use for all three loans.
+Returning the pair reported the parent at the return.
+
 The source loan graph evaluates a `while` guard before entering the body or
 taking the normal exit. The parsed-source control checks separation after a
 failed comparison chain. Graph controls distinguish the facts at `break` and
@@ -11371,3 +11376,36 @@ Using the client as its own baseline, dropping the production reference,
 weakening the client precondition and injecting an extra C helper each
 failed. Changing the baseline lock selected the case for rerun.
 [Package cases](../tooling/tooling-protocols.md#package-owned-acceptance-cases)
+
+## Alternate call sequences and overlapping recovery
+
+The [copy observer](../tooling/model-checking.md#checking-every-edge) checked
+188 adjacent pairs in 812 calls at each C optimization level. A delayed
+refusal passed the 45-edge check and failed after a wrong-generation request
+at depth two. The [history tests](../../tools/tests/test_holdfast_model_history.py)
+agreed with independent subset and permutation enumeration on 432 histories.
+SQLite recovery placed a lost acknowledgement's effect between two reads.
+The checker rejected a duplicated effect and replayed the successful order.
+
+## Required native observations
+
+The [package cases](../tooling/tooling-protocols.md#required-native-observations)
+checked nine copy-service observations and four lookup observations at both
+optimization levels. Deleting the short-buffer refusal failed the case even
+when the driver exited successfully. Changing only the required observations
+selected the case for another run.
+
+## Packet cost comparisons
+
+The [cost checks](../tooling/tooling-protocols.md#catching-packet-cost-regressions)
+compared 308 counters across four inputs and two builds. Shifting source
+positions preserved the comparison. Increases and missing evidence failed.
+An oversized replacement left the earlier baseline readable.
+
+## Quick guides from the locked library
+
+The [reference tests](../../tools/tests/test_holdfast_offline_reference.py)
+checked five guides against exact declaration spans. Removing a topic,
+redirecting an example to a missing declaration and exceeding the display
+bound each blocked publication. The [guides](../tooling/authoring-tools.md#quick-guides)
+share the search index and its lock checks.

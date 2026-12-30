@@ -42,8 +42,28 @@ def _search(bundle: Path, page: str, ids: list[str]) -> None:
            and lower["parameters"][0] == {"type": "Span<byte>", "modes": ["in"], "spelling": "in Span<byte>"},
            f"missing structured signature or contract: {lower}")
     node = shutil.which("node")
+    topics = ["contracts", "errors", "ownership", "proofs", "traps"]
+    ensure(sorted(data["guides"]) == topics, "missing offline guide")
+    for item in data["guides"].values():
+        row = next(row for row in data["declarations"] if row["id"] == item["example"])
+        source = (bundle / reference.WORKSPACE / row["path"]).read_bytes()[slice(*row["span"])]
+        ensure(item["source"] == source.decode() and item["title"] in page,
+               "guide detached from the checked example or missing from the page")
     if node is None:
         return
+
+    def guide(*args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run([node, str(engine), "--guide", *args], capture_output=True,
+                              encoding="utf-8", timeout=10, check=False)
+
+    ensure([line.split()[0] for line in guide().stdout.splitlines()] == topics, "missing topic list")
+    for topic in topics:
+        answer = guide(topic)
+        item = data["guides"][topic]
+        ensure(answer.returncode == 0 and len(answer.stdout.splitlines()) <= 24
+               and all(value in answer.stdout for value in item.values())
+               and "kernel replay skipped" in answer.stdout, "guide omitted source, lesson or scope")
+    ensure(guide("constructor").returncode != 0, "unexpected guide accepted")
 
     def query(value: str, *, error: str | None = None) -> list[str]:
         result = subprocess.run([node, str(engine), value], capture_output=True, encoding="utf-8", timeout=10, check=False)
@@ -80,6 +100,7 @@ def _search(bundle: Path, page: str, ids: list[str]) -> None:
         original = path.read_bytes()
         path.write_bytes(original + b"\n")
         query(lookup, error=message)
+        ensure(guide("contracts").returncode != 0, "stale guide accepted")
         path.write_bytes(original)
 
 
@@ -163,6 +184,9 @@ def _reference() -> None:
             (b'["Math.Common.InRange"]', b'["Math.Common.Gone"]', "stale laws link"),
             (b'["Math.Common.InRange"]', b'["Math.Common.Min"]', "stale laws link"),
             (b'kind = "type"', b'kind = "name"', "wrong example refusal"),
+            (b"[guides.proofs]", b"[guides.more]", "incomplete quick guide"),
+            (b'example = "Math.Common.InRange"', b'example = "Gone"', "invalid quick guide"),
+            (b"Use a lemma", b"x" * 100, "display limits"),
         ):
             ensure(original.count(old) == 1, f"ambiguous catalog mutation {old!r}")
             catalog.write_bytes(original.replace(old, new))

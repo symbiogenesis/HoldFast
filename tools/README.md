@@ -37,6 +37,7 @@ dispatches guest commands to WSL, so pass paths the guest can read.
 | `python3 tools/run.py test --only holdfast_bounded_collections --require-toolchain` | guest | Replay [vector, ring, map and set laws and costs](../docs/tooling/bounded-collections.md) |
 | `python3 tools/run.py test --only holdfast_offline_reference --require-toolchain` | guest | Check [export coverage, example verdicts and the lookup exercise](../docs/tooling/authoring-tools.md#offline-library-reference) |
 | `python tools/run.py holdfast-parser build-reference OUTPUT [--replay-rocq]` | guest | Build the [searchable reference](../docs/tooling/authoring-tools.md#search-by-signature-and-contract) in a fresh directory. |
+| `node OUTPUT/reference/search.mjs --guide [TOPIC]` | host / guest | List or read the [quick guides](../docs/tooling/authoring-tools.md#quick-guides) from the checked reference |
 | `python3 tools/run.py test --only holdfast_settings_lookup --require-toolchain` | guest | Check the [settings caller](../docs/tooling/elaboration-prototype.md#settings-table), native lookup bounds and private sort change |
 | `python3 tools/run.py test --only holdfast_streaming_checksum --require-toolchain` | guest | Replay [streaming checksum laws and native controls](../docs/language/first-release.md#sequence-models-and-iteration) |
 | `python3 tools/run.py test --only holdfast_paired_sort --require-toolchain` | guest | Replay [paired sort laws and native controls](../docs/language/first-release.md#bounded-paired-sort) |
@@ -88,7 +89,7 @@ dispatches guest commands to WSL, so pass paths the guest can read.
 | `python tools/run.py holdfast-parser qualify-retained-caller` | guest | Cold-replay the same opaque caller proof with two locked providers and report the proof and provider identities |
 | `python tools/run.py holdfast-parser qualify-stable-lookup` | guest | Cold-check the [independent settings caller](../docs/tooling/elaboration-prototype.md#settings-table) against both locked comparison networks |
 | `python tools/run.py holdfast-parser qualify-retained-native-caller` | guest | Replay two copy-service layouts and [link the same frozen native caller](#retained-native-caller-trial) against both |
-| `python tools/run.py holdfast-parser test-package MANIFEST [--case NAME] [--list]` | guest | Run or list [package-owned cases](../docs/tooling/tooling-protocols.md#package-owned-acceptance-cases) |
+| `python tools/run.py holdfast-parser test-package MANIFEST [--case NAME] [--list]` | guest | Run or list [package-owned cases](../docs/tooling/tooling-protocols.md#package-owned-acceptance-cases) and [required native observations](../docs/tooling/tooling-protocols.md#required-native-observations) |
 | `python tools/run.py holdfast-parser test-package MANIFEST --save-baseline FILE` | guest | Save a complete passing baseline for [package selection](../docs/tooling/tooling-protocols.md#selecting-affected-checks-proofs-and-tests) |
 | `python tools/run.py holdfast-parser test-package MANIFEST --affected FILE [--list]` | guest | Explain and rerun affected cases or preview decisions with `--list` |
 | `python tools/run.py holdfast-parser inspect-verification examples/copy_service.hf [--no-rocq]` | guest | Inspect the [SlotIndex mask proof and emitted guard](../docs/tooling/tooling-protocols.md#verification-at-a-source-site) |
@@ -154,6 +155,8 @@ dispatches guest commands to WSL, so pass paths the guest can read.
 | `python tools/run.py holdfast-parser smt-trial [--qualify \| --verify-bundle FILE] [--smt-bin-dir DIR] [--no-rocq]` | guest | Run the [Q25fe](../docs/assurance/completion-log.md#q25fe-trial-certificate-producing-smt-on-release-obligations) Apache-2.0 reflective SMT certificate checker trial (`SmtReflect`) plus WSL `cvc5`/`Carcara`/`Ethos`/`Z3` qualification, or replay a retained bundle |
 | `python tools/run.py holdfast-parser measure-lookup-feedback [--smoke]` | guest | Compare selected and clean runs of the [three locked edits](../docs/assurance/workflow-contract.md#locked-lookup-feedback-rehearsal). Smoke runs one pair per edit without a timing verdict. |
 | `python tools/run.py holdfast-parser packet-costs [--source FILE] [--path PATH] [--operation NAME]` | guest | Compare [source operations](../docs/tooling/tooling-protocols.md#runtime-costs-at-a-source-site) with four instrumented C walkthrough runs |
+| `python tools/run.py holdfast-parser packet-costs --save-baseline FILE` | guest | Retain all paths and operations for a [cost comparison](../docs/tooling/tooling-protocols.md#catching-packet-cost-regressions) |
+| `python tools/run.py holdfast-parser packet-costs --ratchet FILE` | guest | Reject increases in a measured counter for any operation, path or build |
 | `python tools/run.py holdfast-parser check-packet-rust [--receipt FILE]` | Ubuntu ARM64 / WSL | Run the [Rust caller trial](../docs/language/systems-profile.md#rust-caller-trial) with a compiler-backed first-slice receipt. Omitting it gives an unbound development run. |
 | `python tools/run.py holdfast-parser check-packet-source-core [--no-rocq]` | guest | Check the [packet validator and helper bodies](#freehold-packet-pilot-replay) against their projected operations and report the Rocq replay status. |
 | `python tools/run.py holdfast-parser check-packet-clight RECEIPT --ccomp FILE` | guest | Check the [typed packet operands, sums, guards and checksum read offset](#packet-clight-additions) using the contained compiler's Clight semantics |
@@ -270,8 +273,14 @@ incorrect snapshot, `counterexample` for a failed property (both exit 1), or
 `incomplete` (exit 2) on work exhaustion. Exploration and replay both check
 `always` clauses on every transition, including repeated states.
 
+Use `--history FILE` for [overlapping calls](../docs/tooling/model-checking.md#checking-overlapping-calls)
+with observed results and optional lost replies. A successful report includes
+an order and a full sequential recording you can replay with `--trace`.
+
 Use `--observer EXE` with a trusted executable to [check every reachable edge](../docs/tooling/model-checking.md#checking-every-edge).
 Each run starts from reset and follows a shortest prefix to one edge.
+Add `--observer-depth 2` to exercise every adjacent pair after the prefix,
+including different refusals that leave the same visible state.
 The observer reads action names and prints one JSON snapshot per line,
 including the reset state. A mismatch identifies the first divergent step.
 The [copy observer test](tests/test_holdfast_model_check_copy.py) builds

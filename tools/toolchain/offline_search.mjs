@@ -75,7 +75,21 @@ async function run(argv) {
     if (digest(data) !== "INDEX_SHA256") throw new Error("Library index differs from the published reference.");
     const index = JSON.parse(data.toString("utf8"));
     if (index.lock_sha256 !== digest(read("guide.lock.json"))) throw new Error("Library lock has changed.");
-    if (argv.length !== 1) throw new Error("Usage: node search.mjs 'QUERY'");
+    if (argv[0] === "--guide" && argv.length <= 2) {
+        const topics = Object.keys(index.guides).sort();
+        if (argv.length === 1) {
+            for (const topic of topics) {
+                globalThis.process.stdout.write(topic + "   " + index.guides[topic].title + "\n");
+            }
+            return;
+        }
+        if (!topics.includes(argv[1])) throw new Error("Choose a guide from " + topics.join(", ") + ".");
+        const {title, lesson, example, source} = index.guides[argv[1]];
+        const status = index.kernel_replayed ? "Rocq and rocqchk passed" : "Diagnostic build · kernel replay skipped";
+        globalThis.process.stdout.write([title, lesson, example, source].join("\n\n") + "\n" + status + "\n");
+        return;
+    }
+    if (argv.length !== 1) throw new Error("Usage: node search.mjs 'QUERY' | --guide [TOPIC]");
     globalThis.process.stdout.write(JSON.stringify(searchLibrary(index, argv[0])) + "\n");
 }
 
