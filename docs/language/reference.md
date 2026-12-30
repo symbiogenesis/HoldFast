@@ -675,11 +675,13 @@ transfer obligations to the selected payload bindings. Returning the aggregate
 forwards them. The prototype accepts transfers to constructors and executable
 parameters of checked verdict type.
 
-The checker also recognizes a generic function that takes one owned
-argument and returns that same value unchanged. For example, moving a
-record through `Forward<T>(owned T item) => move item` transfers every
-pending verdict to the returned record. Examining one field leaves the
-others outstanding. This rule follows the checked declaration across
+The checker also recognizes a generic function that forwards each owned
+input exactly once, directly or through tuples and nondependent data
+constructors. For example, moving a record through
+`T Forward<T>(owned T item) => move item` transfers every pending verdict
+to the returned record. Packing two verdicts into a pair leaves two
+obligations. Examining one field leaves the other outstanding.
+This rule follows the checked declaration across
 locked imports, including opaque executable bodies. An arbitrary generic
 consumer cannot accept a pending verdict hidden in its type argument.
 Moving a value alone does not examine its verdict.

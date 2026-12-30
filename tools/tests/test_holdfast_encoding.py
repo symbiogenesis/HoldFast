@@ -200,7 +200,10 @@ public Result<u8, Failure> Narrow(owned Box<Result<u8, ConversionError>> item)
 
         ensure(list(build(library, caller).runtime.error_maps.values()) == [("Failure", "TooBig")],
                "a renamed mapping or opaque transfer lost the checked signature")
+        failure_case = "public union Failure { TooBig(ConversionError reason); }"
+        foreign = caller.replace(failure_case, "").replace("import Provider;", "import Provider { Failure, TooBig, Forward, Convert };")
         for source, use, reason in (
+            (library + failure_case, foreign.replace("Provider.", ""), "without a checked verdict parameter"),
             (library, caller.replace("TooBig(e)", "TooBig(OutOfRange)"), "without a checked verdict parameter"),
             (library.replace("convert(e)", "if (true) convert(e) else convert(e)"), caller,
              "without a checked verdict parameter"),

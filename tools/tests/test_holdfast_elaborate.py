@@ -4610,6 +4610,41 @@ def _mandatory_result_use() -> None:
     generic.function("Bad", _NAT, (("outcome", result),), _call("Lose", outcome))
     _refuses(generic, "type", "without a checked verdict parameter")
 
+    partial = _Fixture("ParametricDrop")
+    owned_t = _modified("owned", _type("T"))
+    partial.function("KeepFirst", _type("T"), (("a", owned_t), ("b", owned_t)),
+                     _move_arg(_variable("a")), generics=(("type", "T", None),))
+    partial.function("Call", result, (("x", _modified("owned", result)), ("y", _modified("owned", result))),
+                     _call("KeepFirst", _move_arg(_variable("x")), _move_arg(_variable("y"))))
+    _refuses(partial, "type", "without a checked verdict parameter")
+
+    for loss in ("none", "field", "partial"):
+        pack = _Fixture("ParametricEnvelope")
+        t = _type("T")
+        params = (("type", "T", None),)
+        owned = _modified("owned", t)
+        pack.record("Envelope", (("First", owned), ("Second", owned)), generics=params)
+        pack.function("Pack", _type("Envelope", t), (("a", owned), ("b", owned)),
+                      _call("Envelope", _move_arg(_variable("b")), _move_arg(_variable("a")), generics=(t,)),
+                      generics=params)
+        if loss == "partial":
+            pack.function("Discard", _BOOL, (("x", _modified("owned", result)),),
+                          _block_stmts(_let_stmt("unused", _call("Pack", _move_arg(_variable("x")))),
+                                       _return_stmt(_boolean(True))), block=True)
+            _refuses(pack, "type", "without a checked verdict parameter")
+            continue
+        pack.function("Inspect", _BOOL, (("x", _modified("owned", result)), ("y", _modified("owned", result))),
+                      _block_stmts(
+                          _let_stmt("pair", _call("Pack", _move_arg(_variable("x")), _move_arg(_variable("y")))),
+                          _let_stmt("seen", _is_expr(_member(_variable("pair"), "First"), _pat_ctor("Ok", _pat_wild()))),
+                          _return_stmt(_variable("seen") if loss == "field" else
+                                       _is_expr(_member(_variable("pair"), "Second"), _pat_ctor("Ok", _pat_wild()))),
+                      ), block=True)
+        if loss == "field":
+            _refuses(pack, "type", "unexamined Result 'pair.Second'")
+        else:
+            elaborate(*pack.response())
+
     for loss in ("none", "sink", "caller"):
         relay = _Fixture("ParametricTransfer")
         payload = _type("T")

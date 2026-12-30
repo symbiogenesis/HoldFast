@@ -264,6 +264,7 @@ class _Elaborator(
         self.checked_resource_consumers: set[str] = set()
         self.verdict_relays: set[str] = set()
         self.error_mappers: set[str] = set()
+        self.local_union_ctors: set[str] = set()
         self.runtime_error_maps: dict[RuntimeSite, tuple[str, str]] = {}
         self.untracked_effect_functions: set[str] = set()
         self.active_effect_calls: set[_Term] | None = None
@@ -1695,10 +1696,9 @@ class _Elaborator(
         head, args = self.spine(transform.args[1])
         if head.kind != "const" or args != [_term("var", value=transform.value)]:
             return False
-        pair = self.unions_by_ctor.get(str(head.value))
-        if pair is None:
+        if str(head.value) not in self.local_union_ctors:
             return False
-        union, ctor = pair
+        union, ctor = self.unions_by_ctor[str(head.value)]
         if union.generic_vars or union.index_var is not None or len(ctor.fields) != 1:
             return False
         field = cast("int", ctor.fields[0].var.value)
@@ -2669,11 +2669,11 @@ class _Elaborator(
             constructor = callee_head.kind == "const" and (callee in self.records_by_ctor or callee in self.unions_by_ctor)
             if not constructor:
                 checked = is_rec_call or (callee_head.kind == "const" and callee in self.checked_resource_consumers)
-                forwards = callee_head.kind == "const" and (
-                    callee in self.verdict_relays
-                    or (callee in self.error_mappers and source_call is not None and len(arguments) == 2
-                        and self._record_error_map(source_call, arguments, val_args[1]))
-                )
+                forwards = False
+                if callee_head.kind == "const" and self._call_arity_matches(callee, len(callee_gen_args), len(val_args)):
+                    forwards = callee in self.verdict_relays
+                    if callee in self.error_mappers and source_call is not None and len(val_args) == 2:
+                        forwards = self._record_error_map(source_call, arguments, val_args[1])
                 if not checked and self._owns_fields(value_type):
                     raise self.fail("type", "an affine result requires a callee checked for executable ownership", call_site)
                 for site, domain, transfers in runtime_domains:
