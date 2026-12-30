@@ -1371,6 +1371,36 @@ evidence endpoint and the requested rule and module when matched.
 [Copy-service manifest](../../examples/copy_service.cases.toml) ·
 [Independent package trial](../../PLAN.md#q25bb)
 
+### Required native observations
+
+Add a `required_observations` array to a `native` case to require specific
+checks on every run. For example, the [copy harness](../../examples/copy_service_cases/observations.c)
+checks a refusal before retrying with a larger buffer. Deleting the refusal
+call would still let the retry succeed. Its missing label fails the case.
+
+```c
+holdfast_expect("short-buffer-refused",
+    !Take(backing, &ring, &meta, &staging, &output, 2ul, &length, &request));
+```
+
+Declare 1 to 64 distinct, case-sensitive names of 1 to 64 ASCII letters,
+digits, hyphens or underscores. `--list` checks and displays the declarations.
+The runner supplies `holdfast_expect(label, condition)` to the harness only
+when the array is present. Use it with the check itself. A false condition
+fails immediately. The harness reserves lines beginning `holdfast-observed:`
+on standard error for successful checks. Standard output remains available
+for the ordinary output comparison.
+
+Each optimization must hit every declared name at least once. The
+[runner](../../tools/toolchain/sync_lowering.py#verify_lowered_c) rejects
+missing or undeclared names even on exit zero, compares hit counts between
+builds and reports `observation_counts` under each entry of
+`observations.optimizations`. These counts describe the trusted harness
+execution. They cannot establish that the harness chose the right conditions
+or that untested inputs meet the contract.
+
+### Locked client isolation
+
 For a locked `replay` case, add `production_lock = "sequences.lock"` to
 check test isolation. Use a second lock for the production package alone
 in the same workspace. The ordinary `lock` selects an importing client
@@ -1388,6 +1418,8 @@ checks the combined closure, including client helpers. This comparison
 ends at emitted C. For an intentional code change, use the
 [lowering comparison](semantic-inspection.md#compare-retained-lowerings).
 [Settings client controls](../../tools/tests/test_holdfast_package_cases.py#_client_isolation)
+
+### Diagnostic rules for rejection cases
 
 | Rule ID | Checker condition |
 | --- | --- |
@@ -1493,7 +1525,7 @@ by the unchanged inputs it relies on.
 | Published contract, effect or resource bound | Recheck dependent callers, proof obligations and cases, even when executable bodies are unchanged. |
 | Proof body | Recheck the proof and its dependents. Skip native execution only after confirming unchanged erased code and build inputs. |
 | [Statically selected provider](../language/application-profile.md#static-service-providers) | Recheck the binding and provider conformance, then rerun affected proofs and cases through the new provider even if its public type matches. |
-| Harness, fixture or expected diagnostic | Select every case consuming that input. A change only to [`observations.c`](../../examples/copy_service_cases/observations.c) selects `copy-service-observations` alone in the copy-service manifest. |
+| Harness, fixture, required observations or expected diagnostic | Select every case consuming that input. A change only to [`observations.c`](../../examples/copy_service_cases/observations.c) selects `copy-service-observations` alone in the copy-service manifest. |
 | Documentation | Rebuild affected documentation and check its examples. Refresh source identities and locations for edits inside source files. |
 
 The unit of rechecking is one standalone source or an entire locked closure.

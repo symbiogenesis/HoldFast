@@ -16,6 +16,7 @@ import json
 import re
 import subprocess
 import tempfile
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -4752,17 +4753,45 @@ def run_c11(c_path: Path, opt: Literal["-O0", "-O2"]) -> subprocess.CompletedPro
     return run
 
 
+_NATIVE_EXPECT = r"""
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+static inline void holdfast_expect(const char *label, _Bool condition)
+{
+    if (!condition || strpbrk(label, "\r\n")) {
+        fprintf(stderr, "failed observation: %s\n", label);
+        exit(EXIT_FAILURE);
+    }
+    fprintf(stderr, "holdfast-observed:%s\n", label);
+}
+"""
+
+
+def _observation_counts(opt: str, stderr: str, required: tuple[str, ...]) -> dict[str, int]:
+    prefix = "holdfast-observed:"
+    counts = Counter(line.removeprefix(prefix) for line in stderr.split("\n") if line.startswith(prefix))
+    missing = [name for name in required if name not in counts]
+    unexpected = sorted(counts.keys() - set(required))
+    if missing or unexpected:
+        raise ValueError(f"C11 observations at {opt}: missing {missing}, unexpected {unexpected}")
+    return {name: counts[name] for name in required}
+
+
 def verify_lowered_c(
     lowered: LoweredModule,
     driver_c: str,
     *,
     ccomp_path: Path | None = None,
     ccomp_driver_c: str | None = None,
+    required_observations: tuple[str, ...] = (),
 ) -> dict[str, object]:
     """Compile and execute ``lowered.c_source + driver_c`` under C11 -O0/-O2 and optional CompCert."""
-    combined_c = f"{lowered.c_source}\n{driver_c}\n"
+    prelude = _NATIVE_EXPECT if required_observations else ""
+    combined_c = f"{lowered.c_source}\n{prelude}{driver_c}\n"
     opt_results: dict[str, dict[str, object]] = {}
     first_stdout: str | None = None
+    first_counts: dict[str, int] | None = None
 
     with tempfile.TemporaryDirectory(prefix="holdfast-sync-c-") as tmp:
         tmp_dir = Path(tmp)
@@ -4770,6 +4799,10 @@ def verify_lowered_c(
         c_path.write_text(combined_c, encoding="utf-8", newline="")
         for opt in ("-O0", "-O2"):
             run = run_c11(c_path, opt)
+            counts = _observation_counts(opt, run.stderr, required_observations) if required_observations else None
+            if first_counts is not None and counts != first_counts:
+                raise ValueError(f"C11 observation counts differ between -O0 and -O2: {first_counts} vs {counts}")
+            first_counts = counts
             if first_stdout is None:
                 first_stdout = run.stdout
             elif run.stdout != first_stdout:
@@ -4779,6 +4812,8 @@ def verify_lowered_c(
                 "stdout": run.stdout,
                 "stdout_sha256": sha256_bytes(run.stdout.encode("utf-8")),
             }
+            if counts is not None:
+                opt_results[opt]["observation_counts"] = counts
 
         resolved_ccomp = env.resolve_ccomp(ccomp_path)
         if resolved_ccomp is not None:

@@ -6,6 +6,7 @@ name = "duplicate-and-miss"
 kind = "native"
 source = "math-packages/sequences/v1/Search.hf"
 harness = "lookup.c"
+required_observations = ["first-duplicate", "insertion-point", "missing-sentinel", "input-unchanged"]
 
 [[case]]
 name = "lookup-proof"

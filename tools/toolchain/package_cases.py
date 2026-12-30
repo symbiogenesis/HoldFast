@@ -11,6 +11,7 @@ from collections.abc import Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
+from typing import cast
 
 from toolchain import (
     elaborate,
@@ -63,6 +64,13 @@ class Case:
     lock: Path | None
     diagnostic: Diagnostic | None
     production_lock: Path | None = None
+    required_observations: tuple[str, ...] = ()
+
+    def summary(self) -> dict[str, object]:
+        result: dict[str, object] = {"name": self.name, "kind": self.kind}
+        if self.required_observations:
+            result["required_observations"] = list(self.required_observations)
+        return result
 
 
 def _read_input(path: Path, limit: int = MAX_SOURCE_BYTES) -> SourceFile:
@@ -100,6 +108,15 @@ def _diagnostic(value: object, name: str, *, locked: bool) -> Diagnostic:
     return Diagnostic(kind, line, column, message, DiagnosticRule(rule) if rule is not None else None, module)
 
 
+def _required_observations(value: object, name: str) -> tuple[str, ...]:
+    if (not isinstance(value, list) or not 1 <= len(value) <= 64
+            or any(not isinstance(label, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", label)
+                   for label in value)
+            or len(set(value)) != len(value)):
+        raise ValueError(f"case {name!r} requires 1 to 64 unique observation names of 1 to 64 letters, digits, - or _")
+    return tuple(cast("list[str]", value))
+
+
 def _load_cases(manifest: SourceFile) -> tuple[Case, ...]:
     data = tomllib.loads(manifest.data.decode("utf-8"))
     rows = data.get("case")
@@ -120,6 +137,8 @@ def _load_cases(manifest: SourceFile) -> tuple[Case, ...]:
         keys.update({"source"} if "source" in row or kind == "native" else {"workspace", "lock"})
         if kind == "native":
             keys.add("harness")
+            if "required_observations" in row:
+                keys.add("required_observations")
         if kind == "reject":
             keys.add("diagnostic")
         if kind == "replay" and "lock" in keys and "production_lock" in row:
@@ -134,16 +153,20 @@ def _load_cases(manifest: SourceFile) -> tuple[Case, ...]:
             _path(directory, row["lock"], "lock") if "lock" in row else None,
             _diagnostic(row["diagnostic"], name, locked="lock" in row) if kind == "reject" else None,
             _path(directory, row["production_lock"], "production_lock") if "production_lock" in row else None,
+            _required_observations(row["required_observations"], name) if "required_observations" in row else (),
         )
     return tuple(cases.values())
 
 
-def _native(harness: SourceFile, lowered: sync_lowering.LoweredModule) -> dict[str, object]:
+def _native(harness: SourceFile, lowered: sync_lowering.LoweredModule,
+            required_observations: tuple[str, ...]) -> dict[str, object]:
     return {
         "endpoint": "native-c11-observation",
         "harness_sha256": sha256_bytes(harness.data),
         "lowering_receipt": lowered.receipt,
-        "observations": sync_lowering.verify_lowered_c(lowered, harness.data.decode("utf-8")),
+        "observations": sync_lowering.verify_lowered_c(
+            lowered, harness.data.decode("utf-8"), required_observations=required_observations,
+        ),
     }
 
 
@@ -271,7 +294,7 @@ def _run_case(
             checked, = build.outputs.values()
             if case.harness is not None:
                 harness = _read_input(case.harness)
-                report = _native(harness, build.lower())
+                report = _native(harness, build.lower(), case.required_observations)
                 ensure_unchanged(harness)
             elif case.diagnostic is None:
                 module = gallina_module_name(checked.module)
@@ -347,7 +370,7 @@ def run_manifest(
     reports = []
     with (nullcontext() if list_only else parser.cached_build(root)) as compiled:
         for case in selected:
-            report: dict[str, object] = {"name": case.name, "kind": case.kind}
+            report = case.summary()
             if compiled is not None:
                 try:
                     report.update(_run_case(root, compiled, case))

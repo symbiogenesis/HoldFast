@@ -6,6 +6,11 @@ name = "copy-service-observations"
 kind = "native"
 source = "copy_service.hf"
 harness = "copy_service_cases/observations.c"
+required_observations = [
+    "wire-wrap", "payload-limits", "view-bounds", "submitted",
+    "short-buffer-refused", "refusal-preserved-outputs", "retry-succeeded",
+    "staged-snapshot-delivered", "destination-suffix-preserved",
+]
 
 [[case]]
 name = "copy-service-replay"

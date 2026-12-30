@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import shutil
+import subprocess
 from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -16,13 +17,18 @@ from toolchain.elaborate_types import CheckedElaboration
 
 ROOT = TOOLS.parent
 MANIFEST = ROOT / "examples/copy_service.cases.toml"
+COPY_OBSERVATIONS = [
+    "wire-wrap", "payload-limits", "view-bounds", "submitted",
+    "short-buffer-refused", "refusal-preserved-outputs", "retry-succeeded",
+    "staged-snapshot-delivered", "destination-suffix-preserved",
+]
 
 
 def _selection() -> None:
     listed = package_cases.run_manifest(ROOT, MANIFEST, names=("overlapping-spans", "copy-service-observations"),
                                         list_only=True)
     ensure(listed["cases"] == [
-        {"name": "copy-service-observations", "kind": "native"},
+        {"name": "copy-service-observations", "kind": "native", "required_observations": COPY_OBSERVATIONS},
         {"name": "overlapping-spans", "kind": "reject"},
     ], f"selection did not preserve manifest order: {listed}")
     with raises(ValueError) as error:
@@ -30,10 +36,55 @@ def _selection() -> None:
     ensure("unknown package cases: missing" in str(error.exception), str(error.exception))
 
 
+def _observation_manifest() -> None:
+    with TemporaryDirectory(prefix="holdfast-case-expectations-") as temporary:
+        directory = Path(temporary)
+        manifest = directory / "cases.toml"
+        (directory / "source.hf").touch()
+        (directory / "driver.c").touch()
+        native = """schema = 1
+[[case]]
+name = "native"
+kind = "native"
+source = "source.hf"
+harness = "driver.c"
+"""
+        manifest.write_text(native, encoding="utf-8")
+        legacy = package_cases.run_manifest(ROOT, manifest, list_only=True)
+        ensure(legacy["cases"] == [{"name": "native", "kind": "native"}], str(legacy))
+        for value in ('"one"', "[]", '["one", "one"]', '["bad name"]', '[""]', "[1]", "[{}]",
+                      str(["x" * 65]), str([str(i) for i in range(65)])):
+            manifest.write_text(f"{native}required_observations = {value}\n", encoding="utf-8")
+            with raises(ValueError) as error:
+                package_cases.run_manifest(ROOT, manifest, list_only=True)
+            ensure("unique observation names" in str(error.exception), str(error.exception))
+        replay = native.replace('kind = "native"', 'kind = "replay"').replace('harness = "driver.c"\n', "")
+        manifest.write_text(replay + 'required_observations = ["one"]\n', encoding="utf-8")
+        with raises(ValueError) as error:
+            package_cases.run_manifest(ROOT, manifest, list_only=True)
+        ensure("requires fields" in str(error.exception), str(error.exception))
+
+
+def _optimization_coverage() -> None:
+    lowered = sync_lowering.LoweredModule("Exercise", "", (), {})
+    observed = "holdfast-observed:one\n"
+    for second, reason in (("", "at -O2: missing ['one']"), (observed * 2, "counts differ between -O0 and -O2")):
+        runs = [subprocess.CompletedProcess(["test"], 0, stdout="same", stderr=stderr)
+                for stderr in (observed, second)]
+        with patch.object(sync_lowering, "run_c11", side_effect=runs), raises(ValueError) as error:
+            sync_lowering.verify_lowered_c(lowered, "", required_observations=("one",))
+        ensure(reason in str(error.exception), str(error.exception))
+
+
 def _copy_service() -> None:
     report = package_cases.run_manifest(ROOT, MANIFEST)
     native, replay, refusal = cast("list[dict[str, object]]", report["cases"])
     ensure(native["endpoint"] == "native-c11-observation", f"unexpected native endpoint: {native}")
+    observations = cast("dict[str, object]", native["observations"])
+    runs = cast("dict[str, dict[str, object]]", observations["optimizations"])
+    ensure(native["required_observations"] == COPY_OBSERVATIONS and set(runs) == {"-O0", "-O2"}
+           and all(run["observation_counts"] == dict.fromkeys(COPY_OBSERVATIONS, 1) for run in runs.values()),
+           f"missing copy-service observations: {runs}")
     ensure(replay["endpoint"] == "emitted-gallina" and replay["kernel_assumptions"] == [],
            f"unexpected replay evidence: {replay}")
     ensure(replay["source_sha256"] == native["source_sha256"], "cases used different copy-service source")
@@ -238,6 +289,8 @@ diagnostic = {{ kind = "type", line = 5, column = {call.index("Guarded") + 1}, r
 def cases() -> list[Case]:
     return [
         Case("package case selection from an authored manifest", _selection),
+        Case("native observation declarations checked before execution", _observation_manifest),
+        Case("each optimization must independently exercise the same checks", _optimization_coverage),
         Case("unknown package diagnostic rule refused during manifest validation", _rule_manifest),
         Case("copy-service manifest runs, cold-replays, and matches the exact rejection", _copy_service,
              lane="toolchain"),
