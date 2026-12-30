@@ -199,6 +199,33 @@ on confirmation. The host replay uses a handwritten implementation and
 models instruction counts. It supplies no cycle measurements or deployed
 compiler, instruction or device correspondence.
 
+### CHERI-RISC-V search replay
+
+Run `python tools/run.py holdfast-parser check-find-rv64` with the FreeHold
+Sail simulator and its matching profile. The [driver](../../tools/toolchain/find_rv64.py#qualify)
+checks the same surface declaration and links the handwritten 15-word
+leaf twice through CheriAsm. This target supplies no vector feature
+evidence. Automatic and scalar requests select byte loads. The remaining
+selectors return zero for both the result and route without reading.
+
+The [word model](../../tools/rocq/find_rv64.v#simulation) checks the linked
+words against a fixed layout. It relates the result, route and ordered
+reads to the scalar specification with a budget of six instructions per
+input byte plus seven. It assumes ordinary immutable bytes, a readable
+capability with representable cursor increments, an intact return link
+and nonwrapping arithmetic. The [audit](../../tools/toolchain/find_rv64.py#audit)
+checks both edges of conditional branches against the closed instruction
+set and binds the range to the executable image.
+
+The [Sail replay](../../tools/toolchain/find_rv64.py#replay) compares the
+retired paths, register results and byte reads against an independent
+first-index oracle. It runs four requests on empty input and on misses,
+final-byte hits and repeated matches at lengths 31, 32 and 33. Each
+call receives a bounded load-only capability. Shifting the byte load
+forward one byte must trap at the load on the first nonempty miss.
+These are development-model observations. The word model assumes the
+instruction meanings and supplies no timing or hardware qualification.
+
 ### Emitted-code audits
 
 The proposed bounded audit checks frozen performance constraints for a declared
