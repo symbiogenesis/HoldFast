@@ -81,17 +81,20 @@ failures as replayable regressions in the owning tests.
 
 ## Offline library reference
 
-Build the [offline bundle](../../tools/README.md#offline-release-closure)
-with the pinned native tools. On Windows, run the command from the checkout.
-On Linux use `python3`.
+Build a searchable copy from the checkout with the
+[native tools](../../tools/README.md#native-tooling). Choose a new output
+directory. On Linux use `python3`.
 
 ```console
-python tools/run.py holdfast-parser qualify-release-closure --output out/library
+python tools/run.py holdfast-parser build-reference out/library
 ```
 
-Open `out/library/artifacts/reference/index.html` in a browser. You can move
-the entire bundle to another directory. Search and navigation work without
-a server, network connection or compiler.
+Open `out/library/reference/index.html` in a browser. You can move the entire
+output directory. Search and navigation work without a server, network
+connection or compiler. The default build checks the examples and marks
+the page as diagnostic. Add `--replay-rocq` to check the proof units with
+Rocq and `rocqchk`. The [release bundle](../../tools/README.md#offline-release-closure)
+includes the installer and publishes the reference under `artifacts/reference`.
 
 - Choose **Look up a key** to find `Sequences.Search.BinarySearch`.
   Follow `LowerBound` for the sorted input requirement and
@@ -133,6 +136,54 @@ skipped replay on the page. The normal build checks the linked proof units
 with Rocq and `rocqchk`. This evidence covers source contracts. The
 [public library](../language/first-release.md#public-standard-library)
 also has independent execution and representation requirements.
+
+### Search by signature and contract
+
+In the [offline reference](#offline-library-reference), choose **Try a signature**
+or paste the following query into **Search the library**.
+
+```text
+module:Sequences.Search sig:"(in Span<byte>, byte) -> usize" effect:reads requires:forall
+```
+
+Compare the two results in the [search module](../../examples/math-packages/sequences/v1/Search.hf).
+Looking for 6 in the sorted bytes 3, 8, 8 gives an insertion point of 1 with
+`LowerBound`. The same lookup with `BinarySearch` returns the length, 3, to
+signal a miss. Append `ensures:"result <= keys.Length"` to find the explicit
+bound on `LowerBound`. Remove both contract filters to include `Find`, which
+also works with unsorted input.
+
+Combine any number of filters. Bare words search names, documentation and
+displayed headers without regard to case. Filter values preserve case.
+Use double quotes around values with spaces.
+
+| Filter | Match |
+| --- | --- |
+| `module:Sequences.Search`, `package:sequences@v1`, `kind:lemma` | Exact module, package with optional revision, or declaration kind |
+| `mode:in`, `type:Span<byte>`, `returns:usize` | A parameter modifier, a parameter type without its modifiers or the result type, or just the result type |
+| `sig:"(Option<?x>, Fn(?x) -> ?y) -> Option<?y>"` | Ordered parameter types with modes and result. Each distinct placeholder names a different declared type parameter. This query finds [MapOption](../../examples/math-packages/helpers/v1/Values.hf). |
+| `effect:reads`, `effect:reads(keys)` | An individual declared effect by name or full spelling |
+| `requires:forall`, `ensures:"result <="`, `restores:owner` | Consecutive tokens in one clause of that kind |
+
+The [reader](../../tools/toolchain/offline_search.mjs) compares written types
+and clauses from the public interface. It ignores spacing between tokens.
+It does not infer that one contract implies another or check the caller.
+The query limit is 2,048 UTF-16 code units.
+
+For a JSON result in PowerShell or a Linux shell, run this command with
+Node.js in the directory containing `index.html`, such as
+`out/library/reference`.
+
+```console
+node search.mjs 'module:Sequences.Search sig:"(in Span<byte>, byte) -> usize" requires:forall'
+```
+
+The page embeds the same reader and `search.json` data. The CLI checks the
+index digest and guide lock. Each result identifies the package instance,
+module, source digest and half-open UTF-8 byte span. The report carries the
+lock digest and tells you whether the build replayed the proofs. Use the
+[bundle verifier](../../tools/README.md#offline-release-closure) to check the
+reader and the underlying sources. Search results have no proof authority.
 
 ## Compiler commands and publication
 

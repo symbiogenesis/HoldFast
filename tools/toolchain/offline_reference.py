@@ -8,11 +8,13 @@ from dataclasses import dataclass
 from html import escape
 from pathlib import Path
 from string import Template
+from tempfile import TemporaryDirectory
 from typing import cast
 
 from toolchain import (
     assurance_presets,
     contract_diff,
+    corpus,
     package_evidence,
     packages,
     parser,
@@ -26,15 +28,18 @@ from toolchain.elaborate import elaborate_package
 from toolchain.elaborate_types import CheckedElaboration
 from toolchain.hashing import sha256_bytes
 from toolchain.jsonutil import canonical_bytes
+from toolchain.source_file import ensure_unchanged, read_source
 
 WORKSPACE = "examples/math-packages"
 LOCK = "reference/guide.lock.json"
 PAGE = "reference/index.html"
+SEARCH = "reference/search.mjs"
+INDEX = "reference/search.json"
 STARTER_LOCK = "examples/settings.lock.json"
 SIGNATURES = "reference/signatures.json"
 UPGRADE = "reference/finite-maps"
 MAP_LOCKS = {"v1": f"{UPGRADE}/baseline.lock", "v2": f"{UPGRADE}/candidate.lock"}
-FILES = (LOCK, PAGE, STARTER_LOCK, SIGNATURES, *MAP_LOCKS.values(),
+FILES = (LOCK, PAGE, SEARCH, INDEX, STARTER_LOCK, SIGNATURES, *MAP_LOCKS.values(),
          *(f"{UPGRADE}/{name}" for name in release_upgrade.FILES))
 _TASKS = {"Look up a key", "Fill a buffer", "Decode bytes", "Find a proof"}
 
@@ -47,6 +52,42 @@ class Entry:
     source: str
     path: str
     start: int
+    search: dict[str, object]
+
+
+def _search_fields(source: bytes, declaration: contract_diff.Node) -> dict[str, object]:
+    """Keep the checked structure, using its byte spans for the authored spellings."""
+    def text(node: object) -> str:
+        start, end = cast("Sequence[int]", cast("contract_diff.Node", node)["span"])
+        return source[start:end].decode()
+
+    def nodes(field: str) -> Sequence[contract_diff.Node]:
+        return cast("Sequence[contract_diff.Node]", declaration.get(field, []))
+
+    parameters = []
+    for parameter in nodes("parameters"):
+        annotation = cast("contract_diff.Node", parameter["type"])
+        spelling = ("const " if parameter.get("const") is True else "") + text(annotation)
+        if parameter.get("grade") is not None:
+            spelling += " @ " + text(parameter["grade"])
+        modes = []
+        while annotation["kind"] == "modified_type":
+            modes.append(str(annotation["modifier"]).replace("_", " "))
+            annotation = cast("contract_diff.Node", annotation["type"])
+        parameters.append({"spelling": spelling, "modes": modes, "type": text(annotation)})
+    contracts: dict[str, list[str]] = {}
+    effects = []
+    for clause in nodes("contracts"):
+        if clause["kind"] == "effects":
+            effects.extend(text(value) for value in cast("Sequence[contract_diff.Node]", clause["values"]))
+        elif clause["kind"] == "contract":
+            contracts.setdefault(str(clause["role"]), []).append(text(clause["value"]))
+    return {
+        "parameters": parameters,
+        "generics": [text(item["name"]) for item in nodes("generics") if item["mode"] == "type"],
+        "result": text(declaration["result"]) if declaration.get("result") is not None else None,
+        "contracts": contracts, "effects": effects,
+    }
 
 
 def _entries(closure: packages.Closure, outputs: Mapping[str, CheckedElaboration]) -> dict[str, Entry]:
@@ -64,7 +105,11 @@ def _entries(closure: packages.Closure, outputs: Mapping[str, CheckedElaboration
                 if not doc or not doc.text.strip() or key in entries:
                     raise ValueError(f"missing documentation or ambiguous export for {key}")
                 entries[key] = Entry(module, str(node["kind"]), doc.text, source[start:end].decode(),
-                                     f"{package}/{row['revision']}/{path}", start)
+                                     f"{package}/{row['revision']}/{path}", start, {
+                                         "package": package, "revision": row["revision"], "instance": row["instance"],
+                                         "source_sha256": outputs[module].source_sha256, "span": [start, end],
+                                         **_search_fields(source, node),
+                                     })
     return entries
 
 
@@ -121,11 +166,12 @@ def _refusal(root: Path, spec: dict[str, str], entries: Mapping[str, Entry], clo
 
 
 def _render(entries: Mapping[str, Entry], tasks: dict[str, str], links: Mapping[str, set[str]],
-            refusal: dict[str, str], lock_digest: str, *, replay_rocq: bool) -> bytes:
+            refusal: dict[str, str], lock_digest: str, *, replay_rocq: bool) -> dict[str, bytes]:
     def link(key: str, label: str) -> str:
         return f'<a href="#{escape(key)}">{escape(label)}</a>'
 
     cards = []
+    rows = []
     index: dict[str, list[str]] = {}
     for key, entry in sorted(entries.items()):
         module = entry.module
@@ -135,12 +181,17 @@ def _render(entries: Mapping[str, Entry], tasks: dict[str, str], links: Mapping[
         if entry.kind == "union":
             signature, block = entry.source, ""
         signature = signature.removesuffix("\nproof")
+        rows.append({
+            "id": key, "module": module, "kind": entry.kind, "summary": entry.summary,
+            "path": entry.path, "header": signature, **entry.search,
+        })
         code = f"<pre><code>{escape(signature)}</code></pre>"
         if block:
             label = "Proof" if entry.kind in {"theorem", "lemma"} else "Implementation"
             code += f"<details><summary>{label}</summary><pre><code>{escape('{' + body)}</code></pre></details>"
         cards.append(
-            f'<article id="{escape(key)}"><small>{escape(entry.kind)} · math-2 · rocq-gallina</small>'
+            f'<article id="{escape(key)}"><small>{escape(entry.kind)} · {escape(str(entry.search["package"]))}'
+            f'@{escape(str(entry.search["revision"]))} · math-2 · rocq-gallina</small>'
             f'<h2>{link(key, key)}</h2><p>{escape(entry.summary)}</p>'
             f'<code>import {escape(module)};</code>{code}'
             + refusal.get(key, "")
@@ -148,14 +199,21 @@ def _render(entries: Mapping[str, Entry], tasks: dict[str, str], links: Mapping[
             + f'<a href="../{WORKSPACE}/{escape(entry.path)}">Open {escape(entry.path)}</a></article>'
         )
     template = Template(Path(__file__).with_name("offline_reference.html").read_text(encoding="utf-8"))
-    return template.substitute(
+    data = canonical_bytes({
+        "schema": 1, "lock_sha256": lock_digest, "kernel_replayed": replay_rocq, "declarations": rows,
+    }) + b"\n"
+    engine = Path(__file__).with_name("offline_search.mjs").read_text(encoding="utf-8")
+    engine = engine.replace("INDEX_SHA256", sha256_bytes(data))
+    page = template.substitute(
         count=len(entries), digest=lock_digest,
+        engine=engine, library=data.decode("ascii").replace("<", r"\u003c"),
         verdict="Rocq and rocqchk passed" if replay_rocq else "Diagnostic build · kernel replay skipped",
         tasks="".join(link(key, label) for label, key in tasks.items()),
         modules="".join(f'<section><h3>{escape(module)}</h3>{"".join(items)}</section>'
                         for module, items in index.items()),
         articles="\n".join(cards),
     ).encode()
+    return {PAGE: page, INDEX: data, SEARCH: engine.encode()}
 
 
 def _upgrade(root: Path, artifacts: Path, *, replay_rocq: bool) -> dict[str, bytes]:
@@ -204,15 +262,15 @@ def render(
         errors, _ = assurance_presets._replay_outputs_in_rocq(outputs, use_cache=False)
         if errors:
             raise ValueError("reference kernel replay failed: " + "; ".join(errors))
-    page = _render(entries, catalog["tasks"], links, {spec["example"]: refusal},
-                   sha256_bytes(raw), replay_rocq=replay_rocq)
+    reference = _render(entries, catalog["tasks"], links, {spec["example"]: refusal},
+                        sha256_bytes(raw), replay_rocq=replay_rocq)
     packages.recheck_locked_inputs(root, workspace, lock, raw)
     inventory = {LOCK: package_evidence.public_signatures(raw, closure, outputs)}
     for path, base in (release_locks or {}).items():
         checked = packages.checked_modules(root, artifacts / base, artifacts / path)
         inventory[path] = package_evidence.public_signatures(*checked)
     return {
-        PAGE: page, SIGNATURES: canonical_bytes({"schema": 1, "locks": inventory}) + b"\n",
+        **reference, SIGNATURES: canonical_bytes({"schema": 1, "locks": inventory}) + b"\n",
         **_upgrade(root, artifacts, replay_rocq=replay_rocq),
     }
 
@@ -230,3 +288,41 @@ def publish(
     for path, data in render(root, artifacts, replay_rocq=replay_rocq, release_locks=release_locks).items():
         with atomic_path(artifacts / path) as pending:
             pending.write_bytes(data)
+
+
+def build(root: Path, destination: Path, *, replay_rocq: bool) -> dict[str, object]:
+    """Publish just the checked reference, its example closures and the lookup lesson."""
+    target = destination.absolute()
+
+    def check_target() -> None:
+        if target.exists() or target.is_symlink() or target.resolve() != target:
+            raise ValueError("reference output requires a new directory and an unaliased path")
+
+    check_target()
+    inputs = {root / "examples" / name for name in ("lookup.md", "lookup.c", "lookup.cases.toml")}
+    for package, revision in (("guide", "v1"), ("roster", "v1"), ("finite-maps", "v2")):
+        inputs.update(packages.resolve(root / WORKSPACE, package, revision, {}).files)
+    tracked = corpus.read_index(root).indexed
+    sources = {}
+    for path in sorted(inputs):
+        name = path.relative_to(root).as_posix()
+        if name not in tracked or path.resolve() != path:
+            raise ValueError(f"reference needs an unaliased, tracked example: {name}")
+        sources[name] = read_source(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=target.parent) as directory:
+        staging = Path(directory) / "library"
+        for name, source in sources.items():
+            copied = staging / name
+            copied.parent.mkdir(parents=True, exist_ok=True)
+            copied.write_bytes(source.data)
+        publish(root, staging, replay_rocq=replay_rocq)
+        for source in sources.values():
+            ensure_unchanged(source)
+        check_target()
+        staging.rename(target)
+    return {
+        "status": "published", "kernel_replayed": replay_rocq,
+        "endpoint": "source-verified" if replay_rocq else "diagnostic-only",
+        "page": str(destination / PAGE), "search": str(destination / SEARCH),
+    }
