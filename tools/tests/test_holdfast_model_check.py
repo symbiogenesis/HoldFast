@@ -279,6 +279,98 @@ def _command() -> None:
                    f"unreachable transition lacked a failing verdict: {output} {diagnostics}")
 
 
+def _state_queries() -> None:
+    source, tree = _swap(_boolean(True))
+    target = ("left=2", "right=1", "kept=true")
+    result = model_check.check(source, tree, "Demo", reach=target, deadlock_free=("left=2", "kept=true"))
+    reach = cast("dict[str, Json]", result["reach"])
+    ensure(result["status"] == "queries-checked" and reach["matching_states"] == 1
+           and reach["changes"] == [{"action": "Swap", "fields": {
+               "left": {"before": 1, "after": 2}, "right": {"before": 2, "after": 1},
+           }}], f"declaration order, simultaneous edits or enabled self-loop lost: {result}")
+    record = json.dumps(reach["recording"]).encode()
+    ensure(model_check.replay(source, tree, "Demo", record)["status"] == "prefix-checked", str(result))
+    for bound, limit, reason in (("MAX_TRACE_BYTES", 1, "trace-limit"), ("MAX_WORK", 1, "work-limit")):
+        with patch.object(model_check, bound, limit):
+            capped = model_check.check(source, tree, "Demo", reach=target)
+        ensure(capped["status"] == "incomplete" and capped["reason"] == reason and "reach" not in capped,
+               f"{bound} yielded an unsupported verdict: {capped}")
+    with patch.object(model_check, "replay", return_value={"status": "mismatch"}), raises(
+            RuntimeError, msg="unreplayed state witness published"):
+        model_check.check(source, tree, "Demo", reach=target)
+    source, tree = _machine(_boolean(True), (("done", "bool", _boolean(False)),), ())
+    result = model_check.check(source, tree, "Demo", reach=("done=false",), deadlock_free=("done=false",))
+    failure = cast("dict[str, Json]", result["deadlock_free"])
+    ensure(result["status"] == "deadlock" and failure["changes"] == []
+           and cast("dict[str, Json]", failure["recording"])["trace"] == [{"action": None, "state": {"done": False}}],
+           f"missing initial deadlock: {result}")
+    unsafe, tree = _swap(_binary("==", _variable("left"), _natural(1)))
+    result = model_check.check(unsafe, tree, "Demo", reach=("left=1",))
+    ensure(result["status"] == "counterexample" and "reach" not in result, f"query hid an invariant failure: {result}")
+    unused, tree = _swap(_boolean(True), (("Disabled", _boolean(False), ()),))
+    result = model_check.check(unused, tree, "Demo", deadlock_free=("kept=true",))
+    ensure(result["status"] == "unreachable-transitions" and "deadlock_free" not in result,
+           f"query hid an unreachable transition: {result}")
+
+
+def _query_command() -> None:
+    source, tree = _swap(_boolean(True))
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "model.hf"
+        path.write_bytes(source)
+        with (patch.object(parser, "cached_build", return_value=nullcontext(object())),
+              patch.object(parser, "parse_source", return_value=tree)):
+            for options, code, status in (
+                (("--reach", "left=2", "--reach", "right=2"), 1, "unreachable-state"),
+                (("--deadlock-free", "left=2", "--deadlock-free", "right=2"), 1, "unreachable-condition"),
+                (("--reach", "left=1", "--max-states", "1"), 2, "incomplete"),
+                (("--deadlock-free", "kept=true", "--max-states", "1"), 2, "incomplete"),
+                (("--reach", "left=2", "--profile-frontier"), 0, "queries-checked"),
+            ):
+                actual, out, errors = _invoke(path, "Demo", *options)
+                ensure(actual == code and not errors and json.loads(out)["status"] == status,
+                       f"wrong state query verdict for {options}: {out} {errors}")
+            for option in ("--reach", "--deadlock-free"):
+                for invalid in (("kept=1",), ("left=true",), ("left=256",), ("other=1",),
+                                ("left=1", option, "left=2")):
+                    code, out, errors = _invoke(path, "Demo", option, *invalid)
+                    ensure(code == 1 and not out and bool(errors), f"invalid condition accepted: {invalid}")
+                for other in (("--trace", "file"), ("--observer", "exe"), ("--leads-to", "left=1", "left=2")):
+                    with raises(SystemExit, msg=f"accepted {option} and {other}"):
+                        _invoke(path, "Demo", option, "left=1", *other)
+
+
+def _arena_queries() -> None:
+    example = TOOLS.parent / "examples" / "arena_lifecycle.hf"
+    options = ("--reach", "resetRefused=true", "--reach", "staleCompletion=true",
+               "--deadlock-free", "staleCompletion=false")
+    code, out, errors = _invoke(example, "ArenaLifecycle", *options)
+    result = json.loads(out)
+    ensure(code == 0 and not errors and result["status"] == "queries-checked"
+           and result["reach"]["matching_states"] == 1 and result["deadlock_free"]["matching_states"] == 12
+           and result["deadlock_free"]["status"] == "deadlock-free", f"arena query failed: {out} {errors}")
+    actions = ["RequestCancel", "AttemptResetWhileLive", "ObserveTerminal", "Release",
+               "ResetAndReissue", "ObserveLateCompletion"]
+    with tempfile.TemporaryDirectory() as directory:
+        path, events = Path(directory) / "mutant.hf", Path(directory) / "trace.json"
+        source = example.read_bytes()
+        path.write_bytes(source.replace(b"when (!reissued && deviceGrant)", b"when (!reissued && deviceGrant && !cancelled)"))
+        code, out, errors = _invoke(path, "ArenaLifecycle")
+        ensure(code == 0 and not errors and json.loads(out)["status"] == "safe", "mutant should pass ordinary safety")
+        code, out, errors = _invoke(path, "ArenaLifecycle", *options)
+        mutant = json.loads(out)
+        ensure(code == 1 and not errors and mutant["reach"]["status"] == "unreachable-state"
+               and mutant["status"] == mutant["deadlock_free"]["status"] == "deadlock",
+               f"missed the stranded device grant: {out} {errors}")
+        for model, query, expected in ((example, result["reach"], actions), (path, mutant["deadlock_free"], actions[:2])):
+            ensure([step["action"] for step in query["recording"]["trace"]] == [None, *expected]
+                   and [step["action"] for step in query["changes"]] == expected, f"wrong arena witness: {query}")
+            events.write_bytes(json.dumps(query["recording"]).encode())
+            code, out, errors = _invoke(model, "ArenaLifecycle", "--trace", str(events))
+            ensure(code == 0 and not errors and json.loads(out)["status"] == "prefix-checked",
+                   f"could not replay the arena witness: {out} {errors}")
+
+
 def _native_command() -> None:
     example = TOOLS.parent / "examples" / "arena_lifecycle.hf"
     code, output, diagnostics = _invoke(example, "ArenaLifecycle")
@@ -710,6 +802,9 @@ def cases() -> list[Case]:
             Case("declaration and disabled-transition refusals", _static_refusals),
             Case("out-of-range arithmetic refusal", _arithmetic_refusal),
             Case("finite model command dispatch and verdicts", _command),
+            Case("state queries, shortest witnesses, self-loops and bounded replay", _state_queries),
+            Case("state query CLI verdicts, mode and predicate checks", _query_command),
+            Case("arena cancellation, reset refusal and stranded grant", _arena_queries, lane="toolchain"),
             Case("strict event snapshot replay and command status", _event_recording),
             Case("exhaustive progress verdicts on small labeled graphs", _progress_exhaustive),
             Case("fair recurring walk requiring two self-loops", _progress_repeated_state),

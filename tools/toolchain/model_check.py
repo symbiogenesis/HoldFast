@@ -367,6 +367,42 @@ class _History:
         self.actions: array[int] = array("I", [0])
 
 
+def _predicate(model: _Model, tests: tuple[str, ...]) -> Callable[[int], bool]:
+    """Compile a conjunction of typed field equalities into a packed comparison."""
+    mask = expected = 0
+    for test in tests:
+        name, _, literal = test.partition("=")
+        field = model.fields.get(name)
+        if field is None:
+            raise ValueError(f"unknown state field '{name}'")
+        if field.read(mask):
+            raise ValueError(f"repeated state field '{name}' in one condition")
+        if field.type_name == "bool" and literal in ("true", "false"):
+            value = int(literal == "true")
+        elif (field.type_name == "u8" and len(literal) <= 3 and literal.isascii()
+              and literal.isdecimal() and int(literal) <= 255):
+            value = int(literal)
+        else:
+            raise ValueError(f"expected {name}=VALUE with a {field.type_name} value")
+        mask = field.write(mask, field.mask)
+        expected = field.write(expected, value)
+    return lambda state: state & mask == expected
+
+
+@dataclass
+class _StateQuery:
+    tests: tuple[str, ...]
+    predicate: Callable[[int], bool]
+    matching_states: int = 0
+    witness: int | None = None
+
+    def observe(self, state: int, index: int, *, candidate: bool) -> None:
+        if self.predicate(state):
+            self.matching_states += 1
+            if self.witness is None and candidate:
+                self.witness = index
+
+
 @dataclass(frozen=True)
 class Progress:
     """Check a response between two field equalities with explicit scheduling assumptions."""
@@ -384,21 +420,7 @@ class Progress:
         if unknown:
             raise ValueError(f"unknown fair transitions: {sorted(unknown)}")
 
-        def predicate(test: str) -> Callable[[int], bool]:
-            name, _, literal = test.partition("=")
-            field = model.fields.get(name)
-            if field is None:
-                raise ValueError(f"unknown progress field '{name}'")
-            if field.type_name == "bool" and literal in ("true", "false"):
-                value = int(literal == "true")
-            elif (field.type_name == "u8" and len(literal) <= 3 and literal.isascii()
-                  and literal.isdecimal() and int(literal) <= 255):
-                value = int(literal)
-            else:
-                raise ValueError(f"expected {name}=VALUE with a {field.type_name} value")
-            return lambda state: field.read(state) == value
-
-        return predicate(self.trigger), predicate(self.goal)
+        return _predicate(model, (self.trigger,)), _predicate(model, (self.goal,))
 
 
 def _path(
@@ -458,8 +480,63 @@ def _counterexample(
     return {"invariant": name, "trace": trace}
 
 
+def _state_verdict(
+    source: bytes, tree: Json, machine: str, model: _Model, history: _History, search: dict[str, Json],
+    reach: _StateQuery | None, deadlock_free: _StateQuery | None,
+) -> dict[str, Json]:
+    """Report [reachable states and deadlocks](../../docs/tooling/model-checking.md#finding-states-and-deadlocks)."""
+    result: dict[str, Json] = {**search, "status": "queries-checked"}
+    for key, query in (("reach", reach), ("deadlock_free", deadlock_free)):
+        if query is None:
+            continue
+        details: dict[str, Json] = {"condition": list(query.tests), "matching_states": query.matching_states}
+        result[key] = details
+        if not query.matching_states:
+            result["status"] = details["status"] = "unreachable-state" if query is reach else "unreachable-condition"
+            continue
+        if query is deadlock_free and query.witness is None:
+            details["status"] = "deadlock-free"
+            continue
+        if query.witness is None:
+            raise RuntimeError("missing witness for reachable state")
+        path = _path(model, query.witness, history, None)
+        if path is None:
+            return {**search, "status": "incomplete", "reason": "trace-limit"}
+        previous = model.unpack(model.initial)
+        trace: list[Json] = [{"action": None, "state": previous}]
+        changes: list[Json] = []
+        for state, action in path:
+            current = model.unpack(state)
+            trace.append({"action": action.name, "state": current})
+            changes.append({"action": action.name, "fields": {
+                name: {"before": previous[name], "after": value}
+                for name, value in current.items() if previous[name] != value
+            }})
+            previous = current
+        recording: dict[str, Json] = {"machine": machine, "source_sha256": search["source_sha256"], "trace": trace}
+        raw = canonical_bytes(recording)
+        if len(raw) > MAX_TRACE_BYTES:
+            return {**search, "status": "incomplete", "reason": "trace-limit"}
+        checked = replay(source, tree, machine, raw)
+        if checked["status"] == "incomplete":
+            return {**search, "status": "incomplete", "reason": checked["reason"]}
+        final = path[-1][0] if path else model.initial
+        if checked["status"] != "prefix-checked" or not query.predicate(final):
+            raise RuntimeError("could not replay the state witness")
+        if query is deadlock_free:
+            if any(action.guard.evaluate(final) for action in model.actions):
+                raise RuntimeError("deadlock witness still has an enabled action")
+            result["status"] = details["status"] = "deadlock"
+        else:
+            details["status"] = "reachable"
+        details["recording"] = recording
+        details["changes"] = changes
+    return result
+
+
 def check(source: bytes, tree: Json, machine: str, *, max_states: int = DEFAULT_MAX_STATES,
           observer: _Observer | None = None, progress: Progress | None = None,
+          reach: tuple[str, ...] = (), deadlock_free: tuple[str, ...] = (),
           profile_frontier: bool = False) -> dict[str, Json]:
     """Explore the machine before any optional observation or progress analysis."""
     if type(max_states) is not int or not 1 <= max_states <= MAX_STATES:
@@ -470,6 +547,10 @@ def check(source: bytes, tree: Json, machine: str, *, max_states: int = DEFAULT_
     model = compiler.compile(compiler.declaration(tree, digest, machine))
     if progress is not None and observer is not None:
         raise ValueError("select either observation or progress checking")
+    if (reach or deadlock_free) and (progress is not None or observer is not None):
+        raise ValueError("state queries require exploration without observation or progress checking")
+    target = _StateQuery(reach, _predicate(model, reach)) if reach else None
+    required = _StateQuery(deadlock_free, _predicate(model, deadlock_free)) if deadlock_free else None
     predicates = progress.bind(model) if progress is not None else None
     edges: _Graph = {}
     bits = sum(field.mask.bit_length() for field in model.fields.values())
@@ -549,6 +630,7 @@ def check(source: bytes, tree: Json, machine: str, *, max_states: int = DEFAULT_
     end = 1
     while expanded < len(states):
         state = states[expanded]
+        before = transitions
         for action_id, action, cost in action_work:
             work += cost
             if work > MAX_WORK:
@@ -581,6 +663,14 @@ def check(source: bytes, tree: Json, machine: str, *, max_states: int = DEFAULT_
         if progress is not None:
             edges[state] = tuple(outgoing)
             outgoing.clear()
+        if target is not None or required is not None:
+            work += len(reach) + len(deadlock_free)
+            if work > MAX_WORK:
+                return report("incomplete", reason="work-limit")
+            if target is not None:
+                target.observe(state, expanded, candidate=True)
+            if required is not None:
+                required.observe(state, expanded, candidate=transitions == before)
         expanded += 1
         if expanded == end:
             completed += 1
@@ -593,6 +683,8 @@ def check(source: bytes, tree: Json, machine: str, *, max_states: int = DEFAULT_
             unreachable.append({"name": action.name, "line": site.line, "column": site.column})
     if unreachable:
         return {**report("unreachable-transitions"), "unreachable_transitions": unreachable}
+    if target is not None or required is not None:
+        return _state_verdict(source, tree, machine, model, history, report("safe"), target, required)
     if observer is not None:
         return _observe_edges(source, tree, machine, model, history, transitions, observer, report("safe"))
     if progress is not None and predicates is not None:
