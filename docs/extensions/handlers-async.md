@@ -208,8 +208,9 @@ The cloning and rehandling proposal adds the following rules.
   references. Resolve the slot and incarnation through the new frame's
   capability. Shallow delimiters use the rehandler hole. Specialization
   fixes nesting bounds and base capabilities.
-- Absolute references require permission for external storage. References
-  into the segment fail `Capture`, `Suspend` or `Dup`.
+- An absolute reference may point only to external storage with the
+  required permission. An absolute reference into the segment fails
+  `Capture`, `Suspend` or `Dup`.
 
 See [stack-address alternatives](../assurance/verification-strategy.md#general-handlers-with-resource-safe-resumptions)
 and [Virtualizing Continuations](https://cs.uwaterloo.ca/~yizhou/papers/multilexa-pldi2026.pdf).
