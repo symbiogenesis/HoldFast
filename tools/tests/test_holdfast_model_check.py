@@ -139,6 +139,52 @@ def _transition_coverage() -> None:
            f"incomplete coverage asserted unreachable transitions: {capped}")
 
 
+def _frontiers() -> None:
+    fields = (("x", "bool", _boolean(False)), ("y", "bool", _boolean(False)))
+    actions = (("SetX", None, (("x", _boolean(True)),)), ("SetY", None, (("y", _boolean(True)),)),
+               ("Idle", None, ()))
+    source, tree = _machine(_boolean(True), fields, actions)
+    plain = model_check.check(source, tree, "Demo")
+    profiled = model_check.check(source, tree, "Demo", profile_frontier=True)
+    profile = cast("dict[str, Json]", profiled.pop("frontier"))
+    ensure(plain == profiled and plain["status"] == "safe" and plain["transitions"] == 12,
+           f"profiling changed the diamond search: {profiled}")
+    ensure(profile["peak_width"] == 2 and profile["completed_layers"] == 3 and profile["expanded_states"] == 4
+           and profile["work_requested"] == 24 and profile["membership"] == "direct",
+           f"duplicate or stuttering edges changed the layer counts: {profile}")
+    capped = model_check.check(source, tree, "Demo", max_states=3, profile_frontier=True)
+    partial = cast("dict[str, Json]", capped["frontier"])
+    ensure(capped["reason"] == "state-limit" and capped["transitions"] == 5
+           and partial["completed_layers"] == 1 and partial["expanded_states"] == 1,
+           f"partially explored frontiers counted as complete: {capped}")
+    for budget in range(26):
+        with patch.object(model_check, "MAX_WORK", budget):
+            direct = model_check.check(source, tree, "Demo")
+            with patch.object(model_check, "MAX_DIRECT_STATES", 0):
+                sparse = model_check.check(source, tree, "Demo")
+            ensure(direct == sparse and direct["status"] == ("safe" if budget >= 24 else "incomplete"),
+                   f"membership or work accounting diverged at {budget}: {direct}, {sparse}")
+
+    # Both parents can reach the failed state. Replay must choose the first by discovery order.
+    safe = _binary("||", _binary("==", _variable("x"), _boolean(False)),
+                   _binary("==", _variable("y"), _boolean(False)))
+    source, tree = _machine(safe, fields, actions)
+    failed = model_check.check(source, tree, "Demo")
+    ensure(failed["counterexample"] == {"invariant": "Safe", "trace": [
+        {"action": None, "state": {"x": False, "y": False}},
+        {"action": "SetX", "state": {"x": True, "y": False}},
+        {"action": "SetY", "state": {"x": True, "y": True}},
+    ]}, f"the wrong predecessor won the tie: {failed}")
+    for width in (4, 32):
+        fields = tuple((f"b{i}", "u8", _natural(255)) for i in range(width))
+        high = f"b{width - 1}"
+        source, tree = _machine(_binary("==", _variable(high), _natural(255)), fields,
+                                (("ChangeHigh", None, ((high, _natural(127)),)),))
+        failed = model_check.check(source, tree, "Demo")
+        ensure(failed["status"] == "counterexample" and failed["states"] == 2,
+               f"lost high bit of {width}-byte state: {failed}")
+
+
 def _witnesses() -> None:
     for expected, trace in (
         (1, [{"action": None, "state": {"left": 1, "right": 2, "kept": True}},
@@ -205,6 +251,14 @@ def _command() -> None:
             ensure(code == 0 and not diagnostics and json.loads(output)["status"] == "safe", "successful CLI verdict lost")
             ensure(parse.call_args.args[1] == source and parse.call_args.kwargs == {"surface": True},
                    "command must parse exact source in the native surface grammar")
+            code, output, diagnostics = _invoke(path, "Demo", "--profile-frontier")
+            report = json.loads(output)
+            ensure(code == 0 and not diagnostics and report["parse_ns"] >= 0 and report["frontier"]["setup_ns"] >= 0
+                   and report["frontier"]["search_ns"] >= 0 and report["frontier"]["membership"] == "set",
+                   f"missing search profile: {report}")
+            for mode in ("--trace", "--observer"):
+                with raises(SystemExit, msg=f"accepted a search profile with {mode}"):
+                    _invoke(path, "Demo", "--profile-frontier", mode, "adapter")
             code, output, diagnostics = _invoke(path, "Demo", "--max-states", "1")
             ensure(code == 2 and not diagnostics and json.loads(output)["status"] == "incomplete",
                    "exhausted CLI search lost its distinct result")
@@ -649,6 +703,7 @@ def _observer_process_limits() -> None:
 
 def cases() -> list[Case]:
     return [Case("simultaneous transition writes, closure and exact search limit", _reachable_states),
+            Case("exact frontier profiles, work limits and dense and wide predecessors", _frontiers),
             Case("complete reachability refuses never-enabled transitions", _transition_coverage),
             Case("shortest deterministic and initial-state witnesses", _witnesses),
             Case("work and witness output budgets report incomplete search", _search_limits),

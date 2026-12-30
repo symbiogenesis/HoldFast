@@ -10818,3 +10818,67 @@ retains both reservations. [Old completions](../../tools/rocq/find_byte_device.v
 cannot free replacement backing at the same address. This assumes
 stable mappings, protected identities and truthful device quiescence.
 [Remaining Q25ej obligations](../../PLAN.md#q25ej)
+
+## Signature lookup and package edit replay
+
+The [signature index](../tooling/lsp-prototype.md#signature-help) matched
+the previous projection at 2,971 valid cursor positions in 12 generated
+documents. A Windows Python 3.15.3 sample used 256 functions, each calling
+`Apply(Apply(x, 1), x)`. After a hover and one signature request, 120
+alternating inner and outer requests took 24.89 ms at the 95th percentile
+before indexing and 0.021 ms with indexing. The index retained about
+120 KB of traced allocations. This measures the in-process server on one
+synthetic input, excluding transport and compilation.
+[Discovery tests](../../tools/tests/test_holdfast_lsp_discovery.py)
+
+On two-module fixtures, eight [proof alternatives](../../tools/tests/test_holdfast_lsp_package_proof.py#_proof_replay)
+required 11 parser calls including the locked build and hole, down from 19.
+Eight [argument alternatives](../../tools/tests/test_holdfast_lsp_workspace.py#_argument_replay)
+with warm navigation required nine calls, down from 16. Fresh and shared
+parses yielded identical ordered edits and every candidate elaborated both
+modules. Changing the provider during a final rejected argument suppressed
+earlier matches. [Wider editor trial](../../PLAN.md#q25ci)
+
+## Scheduling independent Rocq units
+
+The [support scheduler](../../tools/toolchain/rocq_cache.py#_schedule_units)
+prioritizes ready jobs by the largest remaining sum of source bytes along
+a dependency path. [Tests](../../tools/tests/test_holdfast_rocq_schedule.py)
+exercise a fork and join with a busy worker and compare the first error
+with one, two and four workers. A cold parallel build and warm serial build
+of two definitions and their importing theorem passed the assumption audit
+and kernel check. The priority estimates work only. [Compiler trials](../../PLAN.md#q25de)
+
+## Compact reachability frontiers
+
+The [frontier profiler](../tooling/model-checking.md#profiling-reachability)
+reported seven layers with peak width three for the 15-state arena and
+nine layers with peak width ten for the 49-state copy history.
+On Windows Python 3.15.3, independently incrementing two bytes from zero
+until each reached 255 explored 65,536 states and 130,560 transitions.
+Peak Python allocations traced during the search fell from 8.89 MB to
+0.88 MB. Padding the same state with 30 idle bytes selected sparse
+membership and used 5.27 MB. These readings exclude parsing and native
+allocators. [Budget and predecessor controls](../../tools/tests/test_holdfast_model_check.py#_frontiers)
+cover both tables, partial layers, competing shortest paths and the top bit
+of a 256-bit state. [Arena trial](../../PLAN.md#q25bs)
+
+## Ordered checksum reduction and scan
+
+The [checksum model](../../tools/rocq/streaming_checksum.v) proves identity
+on byte summaries, associative composition, ordered reduction and every
+chunk-end prefix for a byte seed. The [source checks](../../tools/tests/test_holdfast_streaming_checksum.py)
+also cover wrapping arithmetic in `Advance` and `Compose`. At both `-O0`
+and `-O2` the [native harness](../../tools/tests/fixtures/streaming_checksum.c)
+checked 65,536 seed and partition combinations with and without empty
+chunks, totaling 851,968 prefix observations per build. Reversing
+composition, truncating chunks and dropping a left offset were detected.
+
+A second run splits 275 bytes into four 64-byte chunks and a 19-byte tail.
+Two threads reduce and scan disjoint subtrees with a join in each phase.
+The independent oracle checks both subtrees, the combined result and all
+1,280 prefixes across 256 seeds. Faults remove the tail byte, lose an
+incoming offset or discard join confirmation. The last test still joins
+the worker to avoid a race. The harness exercises a particular schedule.
+The [portable speedup trial](../../PLAN.md#q25if) still requires a checked
+schedule derived from source and measurements on two targets.

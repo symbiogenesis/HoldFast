@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
 from collections.abc import Callable, Generator
 from functools import cache
@@ -2061,6 +2062,8 @@ def _argument_parser() -> argparse.ArgumentParser:
     model_check_mode = model.add_mutually_exclusive_group()
     model_check_mode.add_argument("--max-states", type=int, help="maximum number of distinct states to discover")
     model_check_mode.add_argument("--trace", type=Path, help="check every recorded event and resulting state against the machine")
+    model.add_argument("--profile-frontier", action="store_true",
+                       help="measure breadth-first search layers, work, parser, setup and search time")
     model.add_argument("--observer", type=Path, help="run this trusted executable from reset for each reachable edge")
     model.add_argument("--leads-to", nargs=2, metavar=("TRIGGER", "GOAL"),
                        help="check that each FIELD=VALUE trigger eventually reaches the FIELD=VALUE goal")
@@ -2977,9 +2980,13 @@ def _dispatch_parsed(
                 parser.error("--leads-to requires exploration without --trace or --observer")
             if args.leads_to is None and (args.weak_fair or args.strong_fair):
                 parser.error("fairness assumptions require --leads-to")
+            if args.profile_frontier and (args.trace is not None or args.observer is not None):
+                parser.error("--profile-frontier requires exploration without --trace or --observer")
             snapshot = read_source(args.source)
+            started = time.perf_counter_ns() if args.profile_frontier else 0
             with holdfast_parser.cached_build(root) as compiled:
                 parsed = holdfast_parser.parse_source(compiled, snapshot.data, surface=True)
+            parse_ns = time.perf_counter_ns() - started if args.profile_frontier else 0
             if args.trace is not None:
                 recording = read_source(args.trace, max_bytes=model_check.MAX_TRACE_BYTES)
                 result = model_check.replay(snapshot.data, parsed, args.machine, recording.data)
@@ -2988,11 +2995,14 @@ def _dispatch_parsed(
                 limit = model_check.DEFAULT_MAX_STATES if args.max_states is None else args.max_states
                 if args.observer is not None:
                     result = model_check.conform(snapshot.data, parsed, args.machine, args.observer, max_states=limit)
-                elif args.leads_to is not None:
-                    progress = model_check.Progress(*args.leads_to, tuple(args.weak_fair), tuple(args.strong_fair))
-                    result = model_check.check(snapshot.data, parsed, args.machine, max_states=limit, progress=progress)
                 else:
-                    result = model_check.check(snapshot.data, parsed, args.machine, max_states=limit)
+                    progress = None
+                    if args.leads_to is not None:
+                        progress = model_check.Progress(*args.leads_to, tuple(args.weak_fair), tuple(args.strong_fair))
+                    result = model_check.check(snapshot.data, parsed, args.machine, max_states=limit,
+                                               progress=progress, profile_frontier=args.profile_frontier)
+                    if args.profile_frontier:
+                        result["parse_ns"] = parse_ns
             ensure_unchanged(snapshot)
             print(json.dumps(result, indent=2, sort_keys=True))
             return {"safe": 0, "prefix-checked": 0, "edges-checked": 0, "progress-checked": 0,

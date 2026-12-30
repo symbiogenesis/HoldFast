@@ -660,12 +660,33 @@ the accepted bytes as the ordered concatenation of each borrowed chunk's
 `Model`. The [Rocq model](../../tools/rocq/streaming_checksum.v) proves that
 feeding any partition, including empty chunks, gives the same checksum as
 feeding the concatenated bytes, and that the state still represents the
-accepted history. The emitted function carries a single checksum byte
-between calls. The [behavioral checks](../../tools/tests/test_holdfast_streaming_checksum.py)
-replay the source in Rocq, compare emitted C across a proof-only change, and
-run the function against an independent oracle. The partition theorem concerns
-the Rocq model, and the native checks exercise the emitted function over a
-bounded input corpus.
+accepted history. `Update` carries a single checksum byte between calls.
+
+#### Ordered checksum scan
+
+`Summarize` reads a chunk once without knowing its incoming state. It
+returns the offset and writes the weight. `Advance` applies the pair
+$(a,b)$ to a byte $s$ as $a s + b$ modulo 256. The empty chunk has
+summary $(1,0)$ and a single byte $x$ has summary $(31,x)$.
+`Compose` combines a left summary $(a,b)$ and right summary $(c,d)$
+as $(c a,c b+d)$ modulo 256. Grouping may change, but order matters.
+Starting at zero, bytes 2 and 3 produce 65. Reversing them produces 95.
+
+First combine summaries up the tree. Then pass the incoming state down
+to each left child and the state after its left sibling to each right
+child. Each leaf yields the checksum through the end of its chunk.
+For every byte seed the [reduction](../../tools/rocq/streaming_checksum.v#reduction_correct)
+and [prefix theorem](../../tools/rocq/streaming_checksum.v#scan_prefix)
+establish agreement with ordered sequential execution in the model.
+The [balanced construction](../../tools/rocq/streaming_checksum.v#balanced_correct)
+splits the chunk list at its midpoint.
+
+The [behavioral checks](../../tools/tests/test_holdfast_streaming_checksum.py)
+replay source obligations in Rocq, compare emitted C across a proof-only
+change and check the native helpers against an independent reverse-weighted
+oracle on a bounded corpus. The model proofs cover arbitrary input lengths.
+The [parallel trial](../../PLAN.md#q25if) requires separate schedule and
+target evidence.
 
 #### Bounded paired sort
 

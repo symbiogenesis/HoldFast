@@ -215,9 +215,16 @@ intact. [Recovery controls](../../tools/tests/test_holdfast_lsp_recovery.py)
 
 ### Signature help
 
-Opening parentheses and commas trigger signature help. The server uses a
-bounded delimiter pass over concrete tokens to find the innermost checked call
-at the cursor. It shows the resolved signature, parameter names and `const`
+Opening parentheses and commas trigger signature help. The first request
+for a checked snapshot builds a [call index](../../tools/toolchain/lsp_discovery.py#index_calls)
+over concrete tokens. Starting outside any call, it records changes to the
+innermost resolved call and argument just after each relevant delimiter.
+The index has at most 16,384 changes, plus the initial entry. Subsequent
+requests binary search the byte offsets. Replacing the snapshot, inspector
+or inspection generation discards the index with its facts.
+[Invalidation tests](../../tools/tests/test_holdfast_lsp_discovery.py)
+
+The server shows the resolved signature, parameter names and `const`
 qualifiers, with plain-text documentation when available. The active parameter
 follows the argument position. Zero-argument calls omit `activeParameter` and
 a trailing comma selects the last parameter. Requests outside checked calls
@@ -404,6 +411,15 @@ uses outside that argument still resolve to their original declarations.
 More than eight matches returns `RequestFailed`. Applying a different
 argument changes the module. Restore it or save and refresh the lock
 before requesting navigation.
+
+For these edits and [proof names](#completing-a-proof-name), one request
+holds one parser build and keeps at most one raw syntax tree per module.
+The [package checker](../../tools/toolchain/packages.py#checked_modules)
+reuses a tree only for the same parser object and exact module bytes.
+Each alternative still receives a fresh elaboration of the entire closure.
+The worker checks locked inputs again before publishing choices, even
+when the last alternative failed. Request-local syntax and proof contexts
+expire together. Only the navigation snapshot can survive the request.
 
 Clients supporting literal `quickfix` actions and versioned document changes
 can also request a quick fix at the same cursor, with an empty selection.

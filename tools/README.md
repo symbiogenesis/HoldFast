@@ -253,6 +253,9 @@ budget reports `incomplete` (exit 2) with its reason. The checker accepts up
 to 256 packed state bits. Source and evaluation errors exit 1 with located
 diagnostics.
 
+Add `--profile-frontier` to a search to measure [layer widths and search cost](../docs/tooling/model-checking.md#profiling-reachability).
+This also works with `--leads-to`. The timings exclude the progress analysis.
+
 Use `--trace FILE` to check a [recording](../docs/tooling/model-checking.md#checking-every-event).
 Replay returns `prefix-checked` (exit 0), `mismatch` for a disabled action or
 incorrect snapshot, `counterexample` for a failed property (both exit 1), or
@@ -339,6 +342,17 @@ context key and recomputes each entry's SHA-256 over the context, module,
 dependency records and case counts. Timing only affects scheduling. These
 checks detect corruption and misplaced entries. Local caches assume trusted
 writers.
+
+The [Rocq support cache](toolchain/rocq_cache.py#materialize_units) builds a
+dependency graph before scheduling independent units. Among ready units,
+the [scheduler](toolchain/rocq_cache.py#_schedule_units) favors the path with
+the most remaining source bytes. It submits at most one task per available
+worker. The estimate affects scheduling alone. For deterministic unit
+failures the reported error is the first in serial dependency order, even
+if another worker fails sooner. An independent unit may populate its cache
+before the failure is reported. Clean-room replay keeps the supplied serial
+order. [Scheduler tests](tests/test_holdfast_rocq_schedule.py) ·
+[Cache trust boundary](../docs/assurance/threat-model.md)
 
 File SHA-256 and Git blob+SHA-256 digests are also cached persistently across
 processes (`HOLDFAST_DIGEST_CACHE`, defaulting to `file-digest-cache/` under
