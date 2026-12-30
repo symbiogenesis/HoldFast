@@ -23,6 +23,7 @@
     "Option", "MapOption", "MapResult", "MapError", "PreserveSuccess", "TransformError",
     "Missing", "PreserveError", "Lookup", "Narrow", "TryByte", "AddBytes",
 ]
+"Math.Bounds" = ["TryIndex", "Columns", "ReadPair", "NonZero", "TryNonZero", "Divide", "RoundTrip", "Boundaries"]
 "Math.Wire" = ["Word", "ReadLittleEndian", "ReadBigEndian", "WriteBigEndian", "WriteLittleEndian", "TranscodeInto"]
 "Math.Selection" = ["Gather", "GatherEmpty", "Pair", "GatherPair", "RepeatValue", "ReversePair", "ReverseTwice"]
 "Math.Text" = ["SliceError", "Slice", "Append"]
@@ -50,6 +51,10 @@
 "Math.Values.MapOption" = ["Math.Values.Missing"]
 "Math.Values.MapResult" = ["Math.Values.PreserveError"]
 "Math.Values.MapError" = ["Math.Values.PreserveSuccess", "Math.Values.TransformError"]
+"Math.Bounds.TryIndex" = ["Math.Bounds.Boundaries"]
+"Math.Bounds.ReadPair" = ["Math.Bounds.Boundaries"]
+"Math.Bounds.TryNonZero" = ["Math.Bounds.RoundTrip"]
+"Math.Bounds.Divide" = ["Math.Bounds.RoundTrip"]
 "Math.Selection.Gather" = ["Math.Selection.GatherEmpty", "Math.Selection.GatherPair", "Math.Selection.RepeatValue"]
 "Math.Selection.ReversePair" = ["Math.Selection.ReverseTwice"]
 "Client.Frames.FrameSize" = ["Client.Frames.FrameCases"]
@@ -69,6 +74,9 @@
 "Sequences.Search.Find" = ["Sequences.Search.Any", "Guide.Buffer.Fill"]
 "Client.Encoding.LookupByte" = ["Math.Values.Lookup", "Math.Values.Narrow"]
 "Math.Values.MapError" = ["Client.Frames.FrameSize", "Math.Values.MapResult"]
+"Math.Bounds.TryIndex" = ["Math.Bounds.ReadPair", "Math.Values.Option", "Math.Selection.Gather"]
+"Math.Bounds.ReadPair" = ["Math.Bounds.Columns", "Math.Values.MapOption"]
+"Math.Bounds.TryNonZero" = ["Math.Bounds.NonZero", "Math.Bounds.Divide", "Math.Values.Option"]
 "Client.Frames.FrameSize" = ["Client.Frames.CheckFrameSize", "Client.Frames.FrameError"]
 "Client.Encoding.Transcode" = ["Math.Wire.TranscodeInto"]
 "Math.Wire.TranscodeInto" = ["Client.Encoding.Transcode", "Math.Wire.ReadLittleEndian", "Math.Wire.WriteBigEndian"]

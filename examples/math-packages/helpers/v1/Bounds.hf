@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: Apache-2.0
+// [Checked positions and divisors](../../../../docs/tooling/elaboration-prototype.md#gathering-vector-elements)
+module Math.Bounds;
+
+import Math.Values
+{
+    Option, None, Some, MapOption
+};
+
+/// Check a position once and reuse it with any vector of the same length.
+public definition Option<Fin<n>> TryIndex(Nat n, Nat i)
+    decreases n
+=> match (n) as size: Option<Fin<size>>
+{
+    0 => None<Fin<0>>, Succ(k) => match (i)
+    {
+        0 => Some(FZero<k>()), Succ(j) => MapOption(TryIndex(k, j), index => FSucc(index)),
+    },
+};
+
+/// Entries in two columns at a shared position.
+public record Columns<A, B>(A First, B Second);
+
+/// Use one checked position to read two columns of equal length.
+public definition Option<Columns<A, B>> ReadPair<A, B, ghost Nat n>(Vec<A, n> left, Vec<B, n> right, Nat i) => MapOption(TryIndex(n, i), index => Columns(At(left, index), At(right, index)));
+
+/// A positive natural is the successor of its stored predecessor.
+public record NonZero(Nat Predecessor);
+
+/// Reject zero. Every successful result represents the original divisor.
+public definition Option<NonZero> TryNonZero(Nat value) => match (value)
+{
+    0 => None<NonZero>, Succ(k) => Some(NonZero(k)),
+};
+
+/// Divide by a previously checked divisor.
+public definition Nat Divide(Nat value, NonZero divisor) => value / Succ(divisor.Predecessor);
+
+/// Division by the checked successor agrees with division by the original input.
+public lemma RoundTrip(Nat value, Nat k)
+    ensures TryNonZero(Succ(k)) == Some(NonZero(k))
+    ensures TryNonZero(0) == (None<NonZero>)
+    ensures Divide(value, NonZero(k)) == value / Succ(k)
+proof
+{
+    assert TryNonZero(Succ(k)) == Some(NonZero(k));
+    assert TryNonZero(0) == (None<NonZero>);
+    assert Divide(value, NonZero(k)) == value / Succ(k);
+}
+
+/// A one-element table admits position zero and rejects the end sentinel.
+public lemma Boundaries<A, B>(A a, B b)
+    ensures TryIndex(0, 0) == (None<Fin<0>>)
+    ensures ReadPair(VCons(a, VNil<A>()), VCons(b, VNil<B>()), 0) == Some(Columns(a, b))
+    ensures TryIndex(1, 1) == (None<Fin<1>>)
+proof
+{
+    assert TryIndex(0, 0) == (None<Fin<0>>);
+    assert ReadPair(VCons(a, VNil<A>()), VCons(b, VNil<B>()), 0) == Some(Columns(a, b));
+    assert TryIndex(1, 1) == (None<Fin<1>>);
+}
