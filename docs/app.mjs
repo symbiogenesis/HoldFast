@@ -3206,8 +3206,9 @@ class BrowserLspSession {
       };
     }
     try {
-      const translation = translatePureSource(this.document.text, true);
-      this.cachedFacts = translation.facts;
+      const text = this.document.text;
+      const facts = cachedBrowserCompilation?.sourceText === text ? cachedBrowserCompilation?.facts : null;
+      this.cachedFacts = facts ?? translatePureSource(text, true).facts;
       return {
         jsonrpc: "2.0",
         method: "textDocument/publishDiagnostics",
@@ -7259,7 +7260,7 @@ function compileBrowserModule(sourceText, sourceHash) {
   let pureTranslation;
   let editorServices = false;
   try {
-    pureTranslation = translatePureSource(sourceText, false, { sourceHash });
+    pureTranslation = translatePureSource(sourceText, true, { sourceHash });
     editorServices = !error;
   } catch (pureError) {
     const outsideEditorScope = pureError instanceof HoldFastError &&
@@ -7282,7 +7283,7 @@ function compileBrowserModule(sourceText, sourceHash) {
         sourceStatus: pureTranslation ? "pure-translation" : "evaluation-preview",
         gallina: pureTranslation?.gallina ?? null,
       };
-  cachedBrowserCompilation = { sourceText, result, editorServices, elaborator };
+  cachedBrowserCompilation = { sourceText, result, editorServices, elaborator, facts: pureTranslation?.facts };
   return cachedBrowserCompilation;
 }
 
