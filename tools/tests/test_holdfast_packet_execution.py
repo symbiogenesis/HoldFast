@@ -34,7 +34,7 @@ def _transcripts() -> None:
                and f"ExecutedPacket.metadata_{key}" in refs and f"ExecutedPacket.callbacks_{key}" in refs
                and f"ExecutedPacket.resumed_metadata_{key}" in refs
                and f"ExecutedPacket.startup_{key}" in refs and f"ExecutedPacket.boundary_{key}" in refs
-               and f"ExecutedPacket.order_{key}" in refs
+               and f"ExecutedPacket.order_{key}" in refs and f"ExecutedPacket.schedule_{key}" in refs
                and f"ExecutedPacket.execution_{key}" in refs and f"ExecutedPacket.independent_{key}" in refs
                and f"transcript_{key}".encode() in proof,
                f"missing packet retirement evidence for {name}")
@@ -383,6 +383,65 @@ def _roundtrip() -> list[str]:
     ]
 
 
+def _schedule() -> list[str]:
+    """Put two callbacks at entry and a third at return. Only the first writes the external byte."""
+    store = dialect.encode("sb", [6, 0, 5], 0)
+    read = dialect.encode("lbu", [7, 0, 5], 0)
+    linked = dialect.encode("addi", [7, 0, 13], 0)
+    return [
+        "Require Import packet_schedule packet_callback_order packet_registers packet_scrub.",
+        "Module ScheduledControls.",
+        "Import PacketCallbackOrder PacketSchedule.",
+        "Definition before hidden := machine F.base (fun _ => C.Scalar 0)",
+        "  [(4096, Some 7); (C.stack, Some hidden)] (fun _ => C.Unknown) [] false.",
+        "Definition regs r := if r =? 5 then C.Data 4096 4096 4104 6",
+        "  else if r =? 6 then C.Scalar 42 else C.Scalar 0.",
+        f"Definition put := call regs [] [{store}] [retired F.base {store} [Store 4096 1 0 42]].",
+        f"Definition get waiting value := call regs waiting [{read}]",
+        f"  [retired F.base {read} [Load 4096 1 0 value; Register 7 0 value]].",
+        "Definition blocked := [[C.E.mkCapArg 1 0 C.stack C.stack 8 2]].",
+        "Definition plan := [(0%nat,put); (0%nat,get [] 42); (1%nat,get [] 42)].",
+        "Definition observe h p := option_map (fun s => bank s 7) (check 1 (before h) p).",
+        "Example repeated : observe 77 plan = Some (C.Scalar 42) /\\ observe 78 plan = Some (C.Scalar 42) /\\",
+        "  observe 77 (rev plan) = None /\\ observe 77 (tl plan) = None /\\",
+        "  observe 77 [(1%nat,put); (0%nat,get [] 7)] = None /\\",
+        "  observe 77 [(1%nat,put); (1%nat,get [] 42)] = None /\\",
+        "  observe 77 [(1%nat,put); (0%nat,get blocked 42)] = None.",
+        "Proof. vm_compute. repeat split. Qed.",
+        "Definition across n m value := option_map (fun s => bank s 7)",
+        "  (both (before 77) n m [(1%nat,put)] [(0%nat,get [] value); (2%nat,get [] value)]).",
+        "Example boundary : across 1 2 42 = Some (C.Scalar 42) /\\ across 1 2 7 = None /\\",
+        "  across 0 3 42 = None /\\ across 2 1 42 = None /\\",
+        "  observe 77 [(0%nat,get [] 7)] = Some (C.Scalar 7).",
+        "Proof. vm_compute. repeat split. Qed.",
+        f"Definition program := [{linked}].",
+        f"Definition rows := [retired F.base {linked} [Register 7 0 13]].",
+        "Example switched : exists log v, visit program plan (before 77) rows log v /\\",
+        "  length log = 373%nat /\\ bank v 7 = C.Scalar 13 /\\ PacketScrub.blank v /\\",
+        "  B.last_write (memory v) 4096 = Some 42.",
+        "Proof.",
+        "  set (last := machine (F.base+4) (replace (bank (before 77)) 7 (C.Scalar 13))",
+        "    (memory (before 77)) (tags (before 77)) [] false).",
+        "  assert (ran : Steps program (before 77) rows last).",
+        "  { unfold rows. econstructor; [reflexivity|reflexivity|reflexivity|constructor]. }",
+        "  assert (ok : PacketRegisters.legal (before 77)) by (split; [reflexivity|intros; reflexivity]).",
+        "  assert (outside : P.external (before 77) (before 77)) by (intros; now split).",
+        "  pose proof (scheduled _ _ _ _ (fun v => bank v 7 = C.Scalar 13) ok ran (Forall_nil _)",
+        "    (fun v aligned => I.registers _ _ aligned 7 eq_refl)) as policy.",
+        "  destruct (decision _ _ _ _ policy plan _ outside) as [exists_run every].",
+        "  assert (admitted : exists y, check (length rows) (before 77) plan = Some y) by",
+        "    (vm_compute; eexists; reflexivity).",
+        "  destruct (proj1 exists_run admitted) as [seen [log [v [count actual]]]].",
+        "  destruct (every _ _ _ count actual) as [-> [cost [cleaned [answer [y [verify kept]]]]]].",
+        "  exists log,v. split; [exact actual|]. split; [exact cost|]. split; [exact answer|].",
+        "  split; [apply cleaned; left; discriminate|].",
+        "  rewrite <- (proj1 (kept 4096 (or_introl eq_refl))).",
+        "  vm_compute in verify. injection verify as <-. reflexivity.",
+        "Qed.",
+        "End ScheduledControls.",
+    ]
+
+
 def _kernel() -> None:
     # The [caller](../toolchain/packet_protected.py#assembly) checks only
     # status and error. The independent oracle below also checks overwritten
@@ -463,7 +522,7 @@ def _kernel() -> None:
             "packet_caller_switch.v", "packet_registers.v", "packet_scrub.v", "packet_callback.v",
             "packet_callback_privacy.v", "packet_callback_context.v", "packet_interruption.v",
             "packet_sentry_switch.v", "packet_startup.v", "packet_roundtrip.v", "packet_abi.v", "packet_handoff.v",
-            "packet_restart.v", "packet_callback_order.v",
+            "packet_restart.v", "packet_callback_order.v", "packet_schedule.v",
         ))
         statements.extend(_guard())
         statements.extend(_startup(image))
@@ -473,6 +532,7 @@ def _kernel() -> None:
         statements.extend(_handoff())
         statements.extend(_dispatch())
         statements.extend(_sessions())
+        statements.extend(_schedule())
         units.append(("ExecutionControls.v", ("\n".join(statements) + "\n").encode()))
         rocq_cache.materialize_units(path, units)
         check = b"""From Stdlib Require Import NArith.NArith.
