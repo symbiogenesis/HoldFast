@@ -11185,3 +11185,77 @@ overread by one byte traps at the expected instruction. This binds a
 development image and simulator profile. Installed capability provenance
 remains an external requirement.
 [Remaining Q25ej obligations](../../PLAN.md#q25ej)
+
+## Provider reuse for locked edits
+
+The [argument](../../tools/tests/test_holdfast_lsp_workspace.py#_argument_replay)
+and [proof](../../tools/tests/test_holdfast_lsp_package_proof.py#_proof_replay)
+fixtures compared ordered edits against fresh checking. For eight alternatives,
+the unchanged provider ran once instead of eight times. The edited module
+ran eight times. Proof inspection has a separate initial build. Changing a
+provider during the last rejected edit suppressed earlier matches.
+
+Twenty alternating pairs of warm in-process requests in WSL compared
+syntax sharing alone with [provider reuse](../tooling/tooling-protocols.md#locked-edit-alternatives)
+and batched lock checks. Times exclude transport. The table gives medians
+and nearest-rank 95th percentiles. Peak Python allocation came from a
+separate traced run. A single choice uses the same path in both modes.
+Concurrent workloads varied, particularly during the single-proof run.
+
+| Edits | Median ms before / after | p95 ms before / after | Peak MB before / after |
+| --- | --- | --- | --- |
+| One argument | 81 / 81 | 119 / 109 | 1.89 / 1.89 |
+| Eight arguments | 1,143 / 354 | 4,458 / 807 | 1.90 / 2.24 |
+| One proof | 963 / 1,138 | 4,177 / 3,532 | 3.75 / 3.75 |
+| Eight proofs | 918 / 586 | 1,387 / 790 | 3.93 / 3.69 |
+
+These observations cover the two-module fixtures. [Editor qualification](../../PLAN.md#q25ci)
+also requires end-to-end measurements after edits.
+
+## Surface parenthesis lookup
+
+The [bounded lookahead](../tooling/parser.md#parentheses-in-surface-expressions)
+produced identical parser responses for 82 examples and 4,017 additional
+inputs in both surface modes, including 4,000 seeded edits. In 11 alternating
+warm native batch runs in WSL, the median for the 82 examples fell from
+81.29 to 76.66 ms. For 150 parses of 220 groups around `42`, it fell from
+151.62 to 34.35 ms. With 60,000 comment bytes inside the groups, one parse
+fell from 85.06 to 1.62 ms. Timings include batch I/O and exclude startup.
+[Native compiler trial](../../PLAN.md#q25de)
+
+## Ordered UTF-8 summaries
+
+Rocq and `rocqchk` checked the [ordered reduction](../../tools/rocq/runtime_primitives.v#utf8_ordered_validation)
+and [generated certificate](../../tools/toolchain/utf8_scan.py#Tables)
+without reported axioms. The certificate covers all 256 byte actions,
+3,136 ordered joins and 56 final bits. The [table controls](../../tools/tests/test_holdfast_runtime_primitives.py#_utf8_tables)
+checked all 175,616 triples. At both `-O0` and `-O2` the native comparison
+covered 1,604,041 splits of sequences up to five bytes long over twelve
+byte classes, plus longer inputs around four-way splits. Reversing
+composition failed the oracle.
+The [word counter caller](../tooling/bounded-collections.md#counting-words-in-borrowed-storage)
+refused six malformed words at every split without changing the table,
+spans or storage. [Runtime acceptance](../../PLAN.md#q25aw) still requires
+the deployed caller and translation evidence.
+
+## Sharing checked declarations in MiniCIC
+
+On the two [map versions](../tooling/map-replay.md#measuring-checker-work),
+two workers received 42 and 44 checked prefixes for 69 and 74 bodies.
+Four workers received 64 and 68. On Windows ARM64 Python 3.15.3,
+serializing each two-worker task's arguments with `ForkingPickler.dumps`
+reduced the total from 3,454,123 to 2,010,049 bytes for the first version
+and from 3,846,929 to 2,219,076 for the second. These sizes exclude
+transport framing and replies. The accepted proofs and the `WrongGap`
+refusals matched serial checking through the first error, including work,
+memo and arithmetic counts. [Resident checker trial](../../PLAN.md#q25dk)
+
+## Wide and narrow reachability frontiers
+
+The [width comparison](../tooling/model-checking.md#comparing-frontier-widths)
+reached 65,536 states in each direct search. Two counters reached a peak
+of 256 in 511 layers and charged 851,968 work units. Sixteen flags reached
+12,870 in 17 layers and charged 3,211,264 units. Capping the flag search
+at 39,202 states stopped it one state short of completing the widest layer
+after 262,081 transitions. These synthetic controls exercise the
+[CPU baseline](../../PLAN.md#q25bs).

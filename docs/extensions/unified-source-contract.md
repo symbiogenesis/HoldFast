@@ -1045,6 +1045,11 @@ motivates the trial. Any chunked tokenizer must preserve the
 [surface grammar](../language/surface-grammar.md#entry-points), including
 split UTF-8 sequences, nested comments, raw quote runs and template holes.
 Compare every split with serial token spans and the first refusal location.
+The [surface parser](../tooling/parser.md#parentheses-in-surface-expressions)
+indexes nested parentheses while looking ahead. The separate
+[runtime UTF-8 scan](../language/first-release.md#ordered-utf-8-validation)
+composes byte transitions. It only decides encoding validity. Tokenization
+also needs the lexical context and the position of the first error.
 
 Compare a two-wave pipeline with serial checking. The first wave indexes
 headers and establishes declarations, explicit recursion groups and dependency
@@ -1061,9 +1066,12 @@ and median and 95th-percentile latency. Compare a static partition with a
 bounded ready queue on closures with skewed body sizes. Allow workers to
 take unstarted independent jobs. Preserve the serial resource charges,
 first failure and output order even when a later job finishes first.
-The [editor](../tooling/lsp-prototype.md#signature-help) and
+The [editor](../tooling/tooling-protocols.md#locked-edit-alternatives)
+branches from checked providers within one request. The
+[MiniCIC checker](../tooling/map-replay.md#measuring-checker-work)
+shares checked declarations across independent bodies in one task.
 [Rocq support builds](../../tools/README.md#test-and-digest-caching)
-exercise these techniques at different boundaries.
+schedule whole compilation units.
 
 Run the [support trial](../../tools/tests/test_holdfast_rocq_schedule_trial.py#_compare)
 in Linux or WSL with
