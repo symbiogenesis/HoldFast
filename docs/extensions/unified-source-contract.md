@@ -1000,6 +1000,17 @@ preservation of checked references. Bind transient IDs to their snapshot and
 preserve the stable external identities consumed by proofs, diagnostics and
 incremental rebuilds.
 
+For variable-length tables, compare allocating per item with counting
+outputs, computing exclusive prefix sums and filling disjoint slices.
+Check counts, byte offsets, overflow and arena capacity before writing.
+Reconcile every slice with the corresponding serial output. Include empty
+slices, uneven final blocks and an exhausted arena in the comparison.
+The [gpucc front end](https://github.com/kklemon/gpucc/blob/master/docs/architecture.md)
+motivates the trial. Any chunked tokenizer must preserve the
+[surface grammar](../language/surface-grammar.md#entry-points), including
+split UTF-8 sequences, nested comments, raw quote runs and template holes.
+Compare every split with serial token spans and the first refusal location.
+
 Compare a two-wave pipeline with serial checking. The first wave indexes
 headers and establishes declarations, explicit recursion groups and dependency
 order. The second checks independent bodies against that fixed environment,
@@ -1008,6 +1019,16 @@ checked output and refusal equivalence across worker counts and a clean rebuild.
 Exercise a body-only edit, a changed contract, an instance selection change and
 a stale proof. Include implementation and evidence edges where a consumer uses
 more than the published signature.
+
+Measure cold startup, repeated queries on one snapshot and the first query
+after each edit separately. Include retained bytes, peak temporary storage
+and median and 95th-percentile latency. Compare a static partition with a
+bounded ready queue on closures with skewed body sizes. Allow workers to
+take unstarted independent jobs. Preserve the serial resource charges,
+first failure and output order even when a later job finishes first.
+The [editor](../tooling/lsp-prototype.md#signature-help) and
+[Rocq support builds](../../tools/README.md#test-and-digest-caching)
+exercise these techniques at different boundaries.
 
 Measure direct development emission and overlap of proof replay with code
 generation separately from admitted artifact latency. Publication and admission
