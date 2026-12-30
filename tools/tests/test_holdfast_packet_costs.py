@@ -3,9 +3,12 @@
 
 import json
 import re
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
+from copy import deepcopy
 from dataclasses import replace
 from io import StringIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import cast
 from unittest.mock import patch
 
@@ -14,7 +17,7 @@ from toolchain import packet_costs
 from toolchain.cli import holdfast_parser
 from toolchain.hashing import sha256_bytes
 from toolchain.jsonutil import json_digest
-from toolchain.packet_costs import Row
+from toolchain.packet_costs import Program, Row, Trial
 
 ROOT = TOOLS.parent
 
@@ -34,11 +37,104 @@ def _walkthrough() -> None:
            "the cost trial diverged from the walkthrough")
 
 
+def _ratchet(program: Program, trials: list[Trial], directory: Path) -> None:
+    baseline = directory / "baseline.json"
+    source = directory / "candidate.hf"
+    source.write_bytes(program.source)
+
+    def cli(*args: str, status: int = 0) -> Row:
+        with redirect_stderr(err := StringIO()), redirect_stdout(out := StringIO()):
+            code = holdfast_parser.main(["packet-costs", "--source", str(source), *args])
+        ensure(code == status, f"unexpected packet cost result {code} {err.getvalue()}")
+        return _row(json.loads(out.getvalue())) if out.getvalue() else {}
+
+    def updated(report: Row) -> bytes:
+        report.pop("evidence_sha256")
+        report["evidence_sha256"] = json_digest(report)
+        return json.dumps(report).encode()
+
+    with (patch.object(packet_costs, "prepare", return_value=program),
+          patch.object(packet_costs.math_inspection, "current_producer",
+                       return_value={"version": program.binding["producer_sha256"]}),
+          patch.object(packet_costs, "observe", return_value=trials)):
+        saved = cli("--save-baseline", str(baseline))
+        ensure(saved == json.loads(baseline.read_bytes()), "saved a different packet cost report")
+        result = cli("--ratchet", str(baseline))
+        ensure(result["status"] == "passed" and result["changes"] == [] and result["current"] == saved,
+               "a repeated walkthrough regressed")
+        cli("--save-baseline", str(baseline), "--path", "success", status=1)
+        cli("--ratchet", str(baseline), "--operation", "disjoint", status=1)
+        ensure(saved == json.loads(baseline.read_bytes()), "a partial report replaced a complete baseline")
+        cli("--save-baseline", str(source), status=1)
+
+        # Keep the path totals equal. Previously the first guard ran twice and the second never ran.
+        changed = deepcopy(saved)
+        short = _rows(changed["paths"])["short-header"]
+        for name, events in (("dst-min", ["check dst-min 0"] * 2), ("pkt-min", [])):
+            op = _rows(short["operations"])[name]
+            for row in (_row(op["source"]), *_rows(op["runs"]).values()):
+                row.update(count=len(events), events=events)
+        baseline.write_bytes(updated(changed))
+        result = cli("--ratchet", str(baseline), status=1)
+        ensure(result["status"] == "regressed" and result["accepted"] is False
+               and result["changes"] == [
+                   {"path": "short-header", "optimization": opt, "metric": f"operations.{name}",
+                    "baseline": 1 - delta, "current": 1, "delta": delta}
+                   for opt in ("-O0", "-O2") for name, delta in (("dst-min", -1), ("pkt-min", 1))
+               ], "site regression was offset by a saving elsewhere")
+
+        # A different build identity from another revision must still pair by optimization.
+        revised = replace(program, binding={**program.binding, "producer_sha256": "f" * 64})
+        revised_trials = []
+        for trial in trials:
+            build = {**trial.build, "input_sha256": json_digest(revised.binding)}
+            runs = {k: replace(v, build_id=json_digest(build)) for k, v in trial.runs.items()}
+            revised_trials.append(replace(trial, build=build, runs=runs))
+        old = packet_costs.explain(revised, packet_costs.mappings(revised), revised_trials)
+        builds = _rows(old["builds"])
+        opt = next(k for k, b in builds.items() if cast("list[str]", b["command"])[2] == "-O2")
+        path = _rows(old["paths"])["success"]
+        store = _row(_rows(path["runs"])[opt]["storage"])
+        for size, status in ((74, 0), (72, 1)):
+            _row(store["locals"])["validator"] = size
+            store["peak_live"] = 329 - 73 + size
+            baseline.write_bytes(updated(old))
+            result = cli("--ratchet", str(baseline), status=status)
+            ensure(result["changes"] == [
+                {"path": "success", "optimization": "-O2", "metric": f"storage.{metric}",
+                 "baseline": current + size - 73, "current": current, "delta": 73 - size}
+                for metric, current in (("locals.validator", 73), ("peak_live", 329))
+            ], "per-build storage comparison changed")
+
+        # Even correctly re-digested reports must cover every observation, including measured zero.
+        bad = deepcopy(saved)
+        path = _rows(bad["paths"])["successive"]
+        site = _rows(path["operations"])["payload-copy"]
+        run = next(iter(_rows(site["runs"]).values()))
+        for row, key, value in (
+            (run, "count", False), (run, "status", "unknown"), (site, "unit", "checks"),
+            (path, "packet_hex", ""), (path, "runs", {}), (path, "operations", {}),
+            (_row(path["source_totals"]), "payload_bytes_copied", None),
+            (bad, "paths", {}), (bad, "builds", {}), (bad, "schema", 2), (bad, "map_sha256", "0" * 64),
+            (next(iter(_rows(path["runs"]).values())), "trace_sha256", None),
+        ):
+            previous = row[key]
+            row[key] = value
+            with raises(ValueError, msg=f"accepted incompatible baseline {key}"):
+                packet_costs.inspect(ROOT, program.source, ratchet=updated(bad))
+            row[key] = previous
+        for raw in (b'{"schema":1,"schema":1}', b"[" * 40, b"{}", json.dumps(bad).encode()):
+            with raises(ValueError):
+                packet_costs.inspect(ROOT, program.source, ratchet=raw)
+
+
 def _profile() -> None:
     source = (ROOT / "examples/first_slice.hf").read_bytes()
     program = packet_costs.prepare(ROOT, source)
     mapping = packet_costs.mappings(program)
     trials = packet_costs.observe(program)
+    with TemporaryDirectory() as temporary:
+        _ratchet(program, trials, Path(temporary))
     report = packet_costs.explain(program, mapping, trials)
     ensure(report.pop("evidence_sha256") == json_digest(report), "cost evidence identity mismatch")
     ensure(_row(report["binding"])["source_sha256"] == sha256_bytes(source)

@@ -1069,6 +1069,37 @@ Each run identifies its input, compiler, options, instrumented sources and
 executable. Machine stack, instruction counts and deployed costs remain
 unknown pending [image correspondence](#verification-at-a-source-site).
 
+#### Catching packet cost regressions
+
+Keep a full report from a trusted checkout. Run the second command on the
+candidate with the same C compiler and target. Supply the saved file from
+the first run in a directory visible to both checkouts.
+
+```console
+python tools/run.py holdfast-parser packet-costs --save-baseline out/packet.json
+python tools/run.py holdfast-parser packet-costs --ratchet out/packet.json
+```
+
+The saved file contains the ordinary JSON report. Both options require
+all four inputs and all operations, so omit `--path` and `--operation`.
+For each input and optimization, the earlier count sets a ceiling for
+each operation, each traffic and check total, the measured storage sizes
+and the validator's allocation counts. Two fewer reads on one path cannot
+cover an extra read elsewhere. The command reports every change with its
+path, optimization, metric, old and new counts and signed difference.
+It returns the fresh evidence under `current` and exits 1 on any increase.
+
+The comparison pairs builds by optimization and operations by name,
+declaration, metric and unit. Source positions and build identities can
+change. The validator and helper signatures and contract text, driver,
+inputs, expected outputs and compiler environment must agree. Older
+reports without the interface digest require identical contract blocks
+and spans. A changed workload, missing observation, unknown count or
+damaged report stops comparison with exit 1. The reader accepts up to
+1 MiB of UTF-8 JSON and 32 nesting levels. Digests detect stale records.
+The comparison assumes the earlier producer and the saved file are trusted.
+These ceilings apply only to the four instrumented walkthroughs.
+
 ## Debug Adapter Protocol
 
 ### Packet assembly simulator

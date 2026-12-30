@@ -3,6 +3,8 @@
 with [source operations](../../docs/tooling/tooling-protocols.md#runtime-costs-at-a-source-site).
 """
 
+import json
+import re
 import shutil
 import subprocess
 import tempfile
@@ -12,7 +14,7 @@ from typing import cast
 
 from toolchain import math_inspection, packet_source_core
 from toolchain.hashing import file_sha256, sha256_bytes
-from toolchain.jsonutil import json_digest
+from toolchain.jsonutil import exceeds_nesting, json_digest, unique_object
 
 type Row = dict[str, object]
 
@@ -30,6 +32,10 @@ _COMPONENT = "f240028016bc8179f0dca06d01ffcae00e8308c88829613c0cec4ad0e8b32665"
 _DRIVER = "12ebb0b9878562c847b1739363cbcb6ad59d800dffa452971e1dd2f431ae14b3"
 _VALIDATOR = "PrepareAndValidatePacket"
 _HEADER = ("magic", "rawLen", "expectedChecksum", "flags")
+_OPTIMIZATIONS = ("-O0", "-O2")
+_SCOPE = "authored conditions and backing bytes within the validator call, excluding metadata and loop mechanics"
+_STORAGE_SCOPE = "walkthrough call, named automatic objects excluding parameters, probes and stack overhead"
+MAX_BASELINE_BYTES = 2 ** 20
 
 
 @dataclass(frozen=True)
@@ -106,11 +112,15 @@ def prepare(root: Path, source: bytes) -> Program:
                           f"holdfast_span_write(backing, dst, {i}UL, {name})"))
     sites.append(Site("payload-copy", "copy", *span("copy_sites", -1),
                       "holdfast_span_copy_prefix(backing, &payloadView, &pktPayload, payloadLen)", "CopyPacketToDst"))
+    headers = cast("dict[str, Row]", core["declaration_headers"])
+    contracts = cast("dict[str, Row]", core["contract_blocks"])
     binding: Row = {
         **cast("Row", core["source_package"]),
         "runtime_projection_sha256": core["runtime_projection_sha256"],
         "producer_sha256": math_inspection.current_producer(root)["version"],
-        "contract_sha256": json_digest(core["contract_blocks"]),
+        "contract_sha256": json_digest(contracts),
+        "interface_sha256": json_digest({name: [headers[name]["header_hex"], block["contract_hex"]]
+                                         for name, block in contracts.items()}),
         "driver_sha256": _DRIVER, "component_sha256": _COMPONENT,
         "coordinate_unit": "UTF-8 byte, half-open", "c_line_base": 1,
         "proof_status": "checked elaboration and projection, no cost theorem replayed",
@@ -218,7 +228,7 @@ def observe(program: Program) -> list[Trial]:
         directory = Path(tmp)
         (directory / "packet.c").write_bytes(code)
         (directory / "walk.c").write_bytes(driver)
-        for opt in ("-O0", "-O2"):
+        for opt in _OPTIMIZATIONS:
             command = [compiler, "-std=c11", opt, "walk.c", "-o", "walk"]
             compilation = subprocess.run(command, cwd=directory, timeout=30, capture_output=True, check=False)
             if compilation.returncode:
@@ -346,19 +356,13 @@ def _measurement(run: Run, expected: list[str], output: str) -> tuple[dict[str, 
     if sizes != local_bytes:
         raise ValueError("missing or inconsistent live storage observation")
     _, backing, descriptors, result = lines[len(setup)].split()
-    scopes = [("validator",)]
-    if "checksum" in local_bytes:
-        scopes.extend([("validator", "fill-loop"), ("validator", "checksum")])
-    if "copy" in local_bytes:
-        scopes.append(("validator", "copy", "copy-loop"))
-    peaks = {scope: sum(local_bytes[name] for name in scope) for scope in scopes}
-    at_peak = max(peaks, key=peaks.__getitem__)
-    peak = int(backing) + int(descriptors) + int(result) + peaks[at_peak]
+    peak, at_peak = _peak_locals(local_bytes)
     storage: Row = {
         "unit": "bytes", "status": "observed C11 object sizes",
-        "scope": "walkthrough call, named automatic objects excluding parameters, probes and stack overhead",
+        "scope": _STORAGE_SCOPE,
         "caller_backing": int(backing), "caller_descriptors": int(descriptors), "caller_result": int(result),
-        "caller_span_reservations": [[0, 9], [16, 24]], "locals": local_bytes, "peak_live": peak,
+        "caller_span_reservations": [[0, 9], [16, 24]], "locals": local_bytes,
+        "peak_live": int(backing) + int(descriptors) + int(result) + peak,
         "peak_scopes": ["caller", *at_peak],
         "validator_span_allocations": 0, "validator_heap_calls": 0,
         "allocation_evidence": {"unit": "calls", "span": "two observed caller reservations before entry",
@@ -366,6 +370,23 @@ def _measurement(run: Run, expected: list[str], output: str) -> tuple[dict[str, 
         "stack_peak": {"status": "unknown", "reason": "object sizes do not measure machine stack frames"},
     }
     return _by_site(traffic), storage
+
+
+def _peak_locals(local_bytes: dict[str, int]) -> tuple[int, tuple[str, ...]]:
+    scopes = [("validator",)]
+    if "checksum" in local_bytes:
+        scopes.extend([("validator", "fill-loop"), ("validator", "checksum")])
+    if "copy" in local_bytes:
+        scopes.append(("validator", "copy", "copy-loop"))
+    if local_bytes.keys() != set().union(*scopes):
+        raise ValueError("incomplete packet local storage inventory")
+    peaks = {scope: sum(local_bytes[name] for name in scope) for scope in scopes}
+    at_peak = max(peaks, key=peaks.__getitem__)
+    return peaks[at_peak], at_peak
+
+
+def _unit(site: Site) -> str:
+    return "evaluations" if site.metric in ("bounds", "overlap", "validation") else "bytes"
 
 
 def _totals(sites: tuple[Site, ...], events: dict[str, list[str]], known: set[str]) -> Row:
@@ -451,7 +472,7 @@ def explain(
             rows[site.name] = {
                 "declaration": site.declaration, "span": [site.start, site.end],
                 "text": program.source[site.start:site.end].decode(), "metric": site.metric,
-                "unit": "evaluations" if site.metric in ("bounds", "overlap", "validation") else "bytes",
+                "unit": _unit(site),
                 "source": {"status": "model", "count": len(records), "events": records},
                 "C11": lowered,
                 "runs": costs,
@@ -464,7 +485,7 @@ def explain(
     report: Row = {
         "schema": 1, "binding": program.binding, "map_sha256": json_digest(mapping),
         "builds": builds, "paths": paths,
-        "scope": "authored conditions and backing bytes within the validator call, excluding metadata and loop mechanics",
+        "scope": _SCOPE,
         "source_storage": {"status": "model", "allocation_calls": 0, "scope": "validator and its two helpers",
                            "evidence": "closed runtime projection, backing supplied by caller"},
         "target": {"status": "unknown", "reason": "no exact-image correspondence"},
@@ -472,10 +493,181 @@ def explain(
     return {**report, "evidence_sha256": json_digest(report)}
 
 
-def inspect(root: Path, source: bytes, *, path: str | None = None, operation: str | None = None) -> Row:
+type Counters = dict[tuple[str, str, str], int]
+
+
+def _row(value: object) -> Row:
+    if not isinstance(value, dict):
+        raise TypeError("expected a packet cost record")
+    return cast("Row", value)
+
+
+def _count(value: object) -> int:
+    if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+        raise ValueError(f"invalid packet cost {value!r}")
+    return value
+
+
+def _require_digests(record: Row, *fields: str) -> None:
+    for field in fields:
+        value = record[field]
+        if not isinstance(value, str) or not re.fullmatch("[a-f0-9]{64}", value):
+            raise ValueError(f"invalid packet cost evidence for {field}")
+
+
+def _storage_counts(storage: Row) -> dict[str, int]:
+    if (storage["status"] != "observed C11 object sizes" or storage["unit"] != "bytes"
+            or storage["scope"] != _STORAGE_SCOPE or _row(storage["allocation_evidence"])["unit"] != "calls"):
+        raise ValueError("missing C11 storage sizes")
+    caller = ("caller_backing", "caller_descriptors", "caller_result")
+    counts = {key: _count(storage[key]) for key in (*caller, "peak_live", "validator_span_allocations",
+                                                    "validator_heap_calls")}
+    sizes = {name: _count(value) for name, value in _row(storage["locals"]).items()}
+    peak, scope = _peak_locals(sizes)
+    if (counts["peak_live"] != sum(counts[key] for key in caller) + peak
+            or storage["peak_scopes"] != ["caller", *scope]):
+        raise ValueError("inconsistent peak live storage")
+    counts.update({f"locals.{key}": value for key, value in sizes.items()})
+    return counts
+
+
+def _builds(builds: Row, binding: Row) -> tuple[dict[str, str], Row]:
+    profiles: dict[str, str] = {}
+    environment: Row = {}
+    for key, value in builds.items():
+        build = _row(value)
+        _require_digests(build, "compiler_sha256", "instrumented_c_sha256", "executable_sha256",
+                         "instrumented_driver_sha256")
+        command = build["command"]
+        if (json_digest(build) != key or build["input_sha256"] != json_digest(binding)
+                or not isinstance(command, list) or len(command) != 6 or command[2] not in _OPTIMIZATIONS
+                or command[1:] != ["-std=c11", command[2], "walk.c", "-o", "walk"]
+                or command[2] in profiles):
+            raise ValueError("invalid or repeated packet cost build")
+        profiles[command[2]] = key
+        settings = {name: build[name] for name in ("compiler", "compiler_sha256", "host_target",
+                                                   "instrumented_driver_sha256")}
+        if environment and environment != settings:
+            raise ValueError("inconsistent packet cost build environments")
+        environment = settings
+    if profiles.keys() != set(_OPTIMIZATIONS):
+        raise ValueError("packet costs require both -O0 and -O2 builds")
+    return profiles, environment
+
+
+def _check_sites(sites: tuple[Site, ...], operations: Row, builds: Row, binding: Row,
+                 map_digest: object) -> dict[str, list[str]]:
+    if operations.keys() != {s.name for s in sites}:
+        raise ValueError("packet cost operation inventory changed")
+    events: dict[str, list[str]] = {}
+    mapping: dict[str, Row] = {}
+    for site in sites:
+        op = _row(operations[site.name])
+        c, model, runs = _row(op["C11"]), _row(op["source"]), _row(op["runs"])
+        mapping[site.name] = {k: v for k, v in c.items() if k not in {"decision", "additional_bounds_check"}}
+        records = model["events"]
+        if (op["metric"] != site.metric or op["declaration"] != site.declaration or op["unit"] != _unit(site)
+                or c["decision"] != "retained" or c["lowered_c_sha256"] != binding["lowered_c_sha256"]
+                or c["span"] != op["span"] or runs.keys() != builds.keys()
+                or model["status"] != "model" or not isinstance(records, list)
+                or _count(model["count"]) != len(records) or any(not isinstance(e, str) for e in records)
+                or (records and _by_site(records) != {site.name: records})):
+            raise ValueError(f"incompatible packet cost operation {site.name}")
+        for value in runs.values():
+            run = _row(value)
+            if (run["status"] != "observed" or _count(run["count"]) != len(records)
+                    or run["events"] != records):
+                raise ValueError(f"missing or inconsistent packet cost observation at {site.name}")
+        events[site.name] = records
+    if json_digest(mapping) != map_digest:
+        raise ValueError("inconsistent packet cost mapping")
+    return events
+
+
+def _counters(program: Program, report: Row) -> tuple[Counters, Row]:
+    content = {k: v for k, v in report.items() if k != "evidence_sha256"}
+    if (type(report["schema"]) is not int or report["schema"] != 1 or report["scope"] != _SCOPE
+            or report["evidence_sha256"] != json_digest(content)):
+        raise ValueError("invalid packet cost schema, scope or evidence digest")
+    binding, paths, builds = _row(report["binding"]), _row(report["paths"]), _row(report["builds"])
+    # Schema 1 reports predating the position-independent interface digest require the exact contract spans.
+    contract = "interface_sha256" if "interface_sha256" in binding else "contract_sha256"
+    for field in ("module", "driver_sha256", contract):
+        if binding[field] != program.binding[field]:
+            raise ValueError(f"packet cost comparison changed {field}")
+    _require_digests(binding, "source_sha256", "lowered_c_sha256", "contract_sha256", "producer_sha256",
+                     "model_sha256", "sites_sha256", "component_sha256", "syntax_sha256", "elaboration_sha256")
+    if paths.keys() != PACKETS.keys():
+        raise ValueError("incomplete packet path inventory")
+    profiles, environment = _builds(builds, binding)
+    counters: Counters = {}
+    for name, packet in PACKETS.items():
+        path = _row(paths[name])
+        runs = _row(path["runs"])
+        _, output = _predict(program, packet)
+        if (path["packet_hex"] != _bytes(packet) or path["expected_output"] != output
+                or runs.keys() != builds.keys()):
+            raise ValueError(f"incompatible packet workload or missing runs on {name}")
+        events = _check_sites(program.sites, _row(path["operations"]), builds, binding, report["map_sha256"])
+        totals = _totals(program.sites, events, set(events))
+        if json_digest(totals) != json_digest(path["source_totals"]):
+            raise ValueError(f"inconsistent packet source totals on {name}")
+        for opt, key in profiles.items():
+            run = _row(runs[key])
+            _require_digests(run, "trace_sha256")
+            if (run["status"] != "observed" or run["input_sha256"] != sha256_bytes(packet)
+                    or run["stdout_sha256"] != sha256_bytes(output.encode())
+                    or json_digest(run["totals"]) != json_digest(totals)):
+                raise ValueError(f"inconsistent packet observations on {name} at {opt}")
+            for site, records in events.items():
+                counters[name, opt, f"operations.{site}"] = len(records)
+            for metric, count in totals.items():
+                counters[name, opt, f"totals.{metric}"] = _count(count)
+            for field, count in _storage_counts(_row(run["storage"])).items():
+                counters[name, opt, f"storage.{field}"] = count
+    return counters, environment
+
+
+def _ratchet(program: Program, report: Row, baseline: bytes | None) -> Row:
+    try:
+        current, environment = _counters(program, report)
+        if baseline is None:
+            return report
+        if len(baseline) > MAX_BASELINE_BYTES or exceeds_nesting(baseline, 32):
+            raise ValueError("packet cost baseline exceeds size or nesting limit")
+        previous = _row(json.loads(baseline.decode(), object_pairs_hook=unique_object))
+        limits, settings = _counters(program, previous)
+    except KeyError as exc:
+        raise ValueError(f"missing packet cost evidence {exc}") from exc
+    except TypeError as exc:
+        raise ValueError(f"invalid packet cost evidence {exc}") from exc
+    if environment != settings or current.keys() != limits.keys():
+        raise ValueError("packet cost build environment or measured counters changed")
+    changes: list[Row] = []
+    regressed = False
+    for key, before in sorted(limits.items()):
+        path, opt, metric = key
+        after = current[key]
+        if before != after:
+            regressed |= after > before
+            changes.append({"path": path, "optimization": opt, "metric": metric,
+                            "baseline": before, "current": after, "delta": after - before})
+    return {
+        "schema": 1, "status": "regressed" if regressed else "passed", "accepted": not regressed,
+        "baseline_sha256": previous["evidence_sha256"], "baseline_source_sha256": _row(previous["binding"])["source_sha256"],
+        "counters_checked": len(current), "changes": changes, "current": report,
+    }
+
+
+def inspect(root: Path, source: bytes, *, path: str | None = None, operation: str | None = None,
+            save_baseline: bool = False, ratchet: bytes | None = None) -> Row:
+    if (save_baseline or ratchet is not None) and (path is not None or operation is not None):
+        raise ValueError("packet cost baselines require all paths and operations")
     program = prepare(root, source)
     report = explain(program, mappings(program), observe(program), path=path, operation=operation)
     if (file_sha256(root / "tools/toolchain/packet_example.c") != _DRIVER
             or math_inspection.current_producer(root)["version"] != program.binding["producer_sha256"]):
         raise ValueError("packet producer or driver changed during inspection")
+    if save_baseline or ratchet is not None:
+        return _ratchet(program, report, ratchet)
     return report
