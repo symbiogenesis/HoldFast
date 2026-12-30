@@ -32,6 +32,7 @@ from toolchain.ast import HoldFastError
 from toolchain.elaborate_types import CheckedElaboration, runtime_site
 from toolchain.hashing import sha256_bytes
 from toolchain.jsonutil import canonical_bytes
+from toolchain.source import SourceIndex
 
 type JsonObject = dict[str, object]
 
@@ -227,15 +228,6 @@ int main(void) {
 """
 
 
-def _line_col(source: bytes, offset: int) -> tuple[int, int]:
-    clamped = max(0, min(offset, len(source)))
-    prefix = source[:clamped]
-    line = prefix.count(b"\n") + 1
-    last_nl = prefix.rfind(b"\n")
-    col = len(prefix[last_nl + 1 :].decode("utf-8", errors="replace")) + 1
-    return line, col
-
-
 def _node_text(node: object) -> str:
     if isinstance(node, dict):
         if isinstance(text := node.get("text"), str):
@@ -394,7 +386,7 @@ def _find_enclosing_map(
 
 
 def _extract_partial_word_guards(
-    source: bytes,
+    index: SourceIndex,
     ast_root: Mapping[str, object],
     checked: CheckedElaboration,
     lowered: sync_lowering.LoweredModule,
@@ -422,7 +414,7 @@ def _extract_partial_word_guards(
         _collect_runtime_partial_ops(body, sites)
         for kind, op, node in sites:
             span = cast("list[int]", node["span"])
-            line, col = _line_col(source, span[0])
+            line, col = index.line_col(span[0])
             matching_receipt = next(
                 (
                     r
@@ -522,7 +514,7 @@ def _extract_partial_word_guards(
 
 
 def _verify_lowered_module_receipt(
-    source: bytes,
+    index: SourceIndex,
     ast_root: Mapping[str, object],
     checked: CheckedElaboration,
     lowered: sync_lowering.LoweredModule,
@@ -595,7 +587,7 @@ def _verify_lowered_module_receipt(
     if not isinstance(pending, dict) or not {"Q25am", "Q25an", "Q25ao", "Q25aq"} <= set(pending):
         raise ValueError(f"receipt missing required pending_external_producers: {pending!r}")
 
-    partial_word_guards = _extract_partial_word_guards(source, ast_root, checked, lowered)
+    partial_word_guards = _extract_partial_word_guards(index, ast_root, checked, lowered)
     return {
         "executable_signatures": exec_sigs,
         "resolved_calls": resolved_calls,
@@ -631,8 +623,9 @@ def check_module_correspondence(
     envelope = json.loads(checked.syntax)
     ast_root = cast("dict[str, object]", envelope.get("ast", envelope))
 
+    index = SourceIndex(source)
     try:
-        lowered = sync_lowering.lower_module(source, parsed, checked=checked)
+        lowered = sync_lowering.lower_module(index, parsed, checked=checked)
     except ValueError as exc:
         if "unconstrained Nat type is outside executable C11 lowering" not in str(exc):
             raise
@@ -644,7 +637,7 @@ def check_module_correspondence(
         for decl in decls:
             if decl.get("kind") in _PROOF_DECL_KINDS:
                 span = cast("list[int]", decl["span"])
-                line, col = _line_col(source, span[0])
+                line, col = index.line_col(span[0])
                 spec_erased.append({
                     "declaration": _node_text(decl["name"]),
                     "kind": decl["kind"],
@@ -673,7 +666,7 @@ def check_module_correspondence(
             "pending_external_producers": dict(PENDING_EXTERNAL_PRODUCERS),
         }
 
-    verified = _verify_lowered_module_receipt(source, ast_root, checked, lowered)
+    verified = _verify_lowered_module_receipt(index, ast_root, checked, lowered)
     compcert_compile: JsonObject = {"available": False, "reason": "FreeHold ccomp executable not available"}
     if resolved_ccomp is not None:
         with tempfile.TemporaryDirectory(prefix="holdfast-frontend-corr-ccomp-") as tmp:
@@ -787,13 +780,14 @@ def _check_partial_word_fixture(
     _verify_source_package(proof_src, proof_parsed, proof_checked)
 
     clean_low = sync_lowering.lower_module(clean_src, clean_parsed, checked=clean_checked)
-    proof_low = sync_lowering.lower_module(proof_src, proof_parsed, checked=proof_checked)
+    proof_index = SourceIndex(proof_src)
+    proof_low = sync_lowering.lower_module(proof_index, proof_parsed, checked=proof_checked)
     if clean_low.c_source != proof_low.c_source:
         raise ValueError("proof/assert erasure did not preserve byte-identical C11 output")
 
     envelope = json.loads(proof_checked.syntax)
     ast_root = cast("dict[str, object]", envelope.get("ast", envelope))
-    verified = _verify_lowered_module_receipt(proof_src, ast_root, proof_checked, proof_low)
+    verified = _verify_lowered_module_receipt(proof_index, ast_root, proof_checked, proof_low)
     guards = cast("list[dict[str, object]]", verified["partial_word_guards"])
     observed_ops = {cast("str", g["operator"]) for g in guards}
     expected_ops = {"+", "-", "*", "/", "%", "unary-", "ShiftLeft", "ShiftRight"}

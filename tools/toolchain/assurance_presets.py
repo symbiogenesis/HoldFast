@@ -8,7 +8,7 @@ import re
 import subprocess
 import tomllib
 from bisect import bisect_left
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from functools import cache
@@ -22,6 +22,7 @@ from toolchain.elaborate_types import PROOF_PRELUDE, CheckedElaboration
 from toolchain.hashing import inner_worker_budget, sha256_bytes
 from toolchain.jsonutil import canonical_bytes, exceeds_nesting, json_digest, unique_object
 from toolchain.package_navigation import Navigation, Site
+from toolchain.source import SourceIndex
 
 Preset = Literal["safe", "contracted", "complete"]
 ClaimStatus = Literal["established", "checked-on-success", "conditional", "unestablished"]
@@ -482,10 +483,6 @@ def _span_tuple(node: Mapping[str, object]) -> tuple[int, int]:
     return 0, 0
 
 
-def _line_of_offset(source: bytes, offset: int) -> int:
-    return source[:offset].count(b"\n") + 1
-
-
 def _collect_module_declarations(
     package_name: str,
     module_name: str,
@@ -866,7 +863,7 @@ def _match_ledger_obligation(
     obligation: solver_ledger.TrustedObligation,
     prefix_to_module: Mapping[str, str],
     exports_by_module: Mapping[str, tuple[_ExportedDecl, ...]],
-    sources: Mapping[str, bytes],
+    source_index: Callable[[str], SourceIndex],
 ) -> tuple[str, _ExportedDecl | None, str | None]:
     """Identify the owning module and exported declaration (if any) for a ledger axiom."""
     owner_module = ""
@@ -876,7 +873,7 @@ def _match_ledger_obligation(
             break
     if not owner_module:
         return "", None, None
-    source = sources[owner_module]
+    index = source_index(owner_module)
     tail = obligation.export[len(f"{next(p for p, m in prefix_to_module.items() if m == owner_module)}"):]
     match = re.match(r"d\d+_(.+)$", tail)
     stem = match.group(1) if match is not None else tail
@@ -895,12 +892,12 @@ def _match_ledger_obligation(
         else:
             for c_node in (*exp.ensures_nodes, *exp.restores_nodes, *exp.invariant_nodes):
                 start, _ = _span_tuple(c_node)
-                if _line_of_offset(source, start) == obligation.line:
+                if index.line_col(start)[0] == obligation.line:
                     clause_role = str(c_node.get("role", "ensures"))
                     break
             if clause_role is None and exp.kind in {"theorem", "lemma"}:
                 d_start, d_end = exp.decl_span
-                if _line_of_offset(source, d_start) <= obligation.line <= _line_of_offset(source, d_end):
+                if index.line_col(d_start)[0] <= obligation.line <= index.line_col(d_end)[0]:
                     clause_role = str(exp.kind)
         if clause_role is not None:
             return owner_module, exp, clause_role
@@ -1200,13 +1197,17 @@ def evaluate_package_assurance(
         for m in closure.sources
     }
 
+    @cache
+    def source_index(module: str) -> SourceIndex:
+        return SourceIndex(closure.sources[module])
+
     # Map every ledgered solver-trust obligation to its owning module and declaration.
     unestablished_clauses: dict[tuple[str, str, str], list[solver_ledger.TrustedObligation]] = {}
     internal_solver_axioms: dict[str, list[solver_ledger.TrustedObligation]] = {}
     for mod_name, entries in ledgers_by_module.items():
         for entry in entries:
             owner_mod, exp, clause_role = _match_ledger_obligation(
-                entry, prefix_to_module, exports_by_module, closure.sources
+                entry, prefix_to_module, exports_by_module, source_index
             )
             if not owner_mod:
                 owner_mod = mod_name
@@ -1390,7 +1391,7 @@ def evaluate_package_assurance(
             if output is None:
                 claim_error = elaboration_error or "checked frontend output is missing"
             if empty_domains and (offset := _empty_caller_domain(exp, empty_domains)) is not None:
-                line = _line_of_offset(closure.sources[mod_name], offset)
+                line, _ = source_index(mod_name).line_col(offset)
                 claim_error = f"{mod_name}:{line}: public callable '{exp.declaration}' has an empty caller domain"
                 violations.append(claim_error)
             if claim_error is not None:

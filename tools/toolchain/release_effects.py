@@ -29,6 +29,7 @@ from toolchain.ast import HoldFastError
 from toolchain.elaborate_types import runtime_site
 from toolchain.hashing import sha256_bytes
 from toolchain.jsonutil import canonical_bytes, exceeds_nesting, unique_object
+from toolchain.source import SourceIndex
 from toolchain.surface_syntax import nodes
 
 if TYPE_CHECKING:
@@ -58,15 +59,6 @@ PENDING_EXTERNAL_PRODUCERS: Final[dict[str, str]] = {
 }
 
 _MODULE_HEADER_RE = re.compile(r"^Module ([^\s.]+)\.$", re.MULTILINE)
-
-
-def _line_col(source: bytes, offset: int) -> tuple[int, int]:
-    clamped = max(0, min(offset, len(source)))
-    prefix = source[:clamped]
-    line = prefix.count(b"\n") + 1
-    last_nl = prefix.rfind(b"\n")
-    col = len(prefix[last_nl + 1 :].decode("utf-8", errors="replace")) + 1
-    return line, col
 
 
 def _module_owners(closure: packages.Closure) -> dict[str, str]:
@@ -379,6 +371,7 @@ def check_locked_release_effects(
         pkg_name = owners.get(mod_name, "<unknown>")
         pkg_instance = closure.scopes[mod_name].instance
         source_bytes = closure.sources[mod_name]
+        index = SourceIndex(source_bytes)
         gallina_sha256 = sha256_bytes(checked.gallina.encode("utf-8"))
 
         if ledger := solver_ledger.ledger(checked.gallina):
@@ -412,7 +405,7 @@ def check_locked_release_effects(
                 name_node = cast("dict[str, object]", decl["name"])
                 decl_name = cast("str", name_node["text"])
                 span = [int(x) for x in cast("Sequence[int]", decl["span"])]
-                line, col = _line_col(source_bytes, span[0])
+                line, col = index.line_col(span[0])
                 visibility = _visibility(decl.get("modifiers"))
                 has_explicit = _has_explicit_effects_clause(decl)
                 binding = elab.globals.get(decl_name)
@@ -471,7 +464,7 @@ def check_locked_release_effects(
                     if method_obj is None:
                         continue
                     m_span = [int(x) for x in cast("Sequence[int]", member["span"])]
-                    line, col = _line_col(source_bytes, m_span[0])
+                    line, col = index.line_col(m_span[0])
                     m_vis = _visibility(member.get("modifiers"))
                     m_has_explicit = _has_explicit_effects_clause(member)
                     m_emitted = method_obj.method_const
@@ -530,7 +523,7 @@ def check_locked_release_effects(
         if lower_modules:
             parsed = json.loads(checked.syntax)
             try:
-                lowered = sync_lowering.lower_module(source_bytes, parsed, checked=checked)
+                lowered = sync_lowering.lower_module(index, parsed, checked=checked)
             except ValueError as err:
                 module_entry["lowering_scope"] = (
                     "cross-module-refused" if has_imports else "sync-lowering-refused"
@@ -764,9 +757,10 @@ public bool Receive(ref Service.RingHeader header, ref Span<byte> slots, in Span
     with parser.cached_build(root) as compiled:
         parsed = parser.parse_source(compiled, source, surface=True)
     frontend = frontend_correspondence._verify_source_package(source, parsed, checked[service_module])
-    lowered = sync_lowering.lower_module(source, parsed, checked=checked[service_module])
+    index = SourceIndex(source)
+    lowered = sync_lowering.lower_module(index, parsed, checked=checked[service_module])
     ast = cast("Mapping[str, object]", parsed["ast"])
-    verified = frontend_correspondence._verify_lowered_module_receipt(source, ast, checked[service_module], lowered)
+    verified = frontend_correspondence._verify_lowered_module_receipt(index, ast, checked[service_module], lowered)
     for key in ("source_sha256", "syntax_sha256", "gallina_sha256"):
         if frontend[key] != provider[key]:
             raise ValueError(f"copy-service release receipt differs from the checked frontend {key}")

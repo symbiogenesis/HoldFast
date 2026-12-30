@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import copy
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import cast
 
 from tests.harness import TOOLS, Case, ensure, raises
@@ -87,6 +89,13 @@ def _examples_module_correspondence_case() -> None:
     )
     wc_lemmas = cast("list[str]", wc_rep.get("word_proof_lemmas", []))
     ensure(len(wc_lemmas) >= 1, f"expected word_proof_lemmas for word_count.hf: {wc_lemmas!r}")
+
+    with TemporaryDirectory() as tmp:
+        path = Path(tmp) / "mixed.hf"
+        path.write_bytes("module Mixed;\r\npublic u32 Sub(u32 a, u32 b) requires a >= b\r    => a - b;\n".encode())
+        mixed = frontend_correspondence.check_module_correspondence(ROOT, path, replay_rocq=False)
+        guard, = cast("list[dict[str, object]]", mixed["partial_word_guards"])
+        ensure((guard["source_line"], guard["source_column"]) == (3, 8), "incorrect mixed-newline guard site")
 
 
 def _qualify_end_to_end_case() -> None:

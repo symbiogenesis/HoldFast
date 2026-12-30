@@ -94,12 +94,14 @@ def _omitted_export_bound_refused() -> None:
             ensure("stale package lock: inputs for pkg@v1 changed" in str(edited.exception), str(edited.exception))
             ensure(bundle.read_bytes() == retained, "a stale input replaced the replayed bundle")
 
-        source_path.write_text(source.replace(" ~> reads(x)", ""), encoding="utf-8", newline="\n")
+        source_path.write_bytes(source.replace(" ~> reads(x)", "").replace("\n", "\r").encode())
         packages.lock_package(ROOT, workspace, "pkg", "v1", lock)
         with raises(HoldFastError) as raised:
             release_effects.check_locked_release_effects(
                 ROOT, workspace, lock, lower_modules=False, bundle_path=bundle,
             )
+        ensure((raised.exception.line, raised.exception.column) == (3, 1),
+               "bare CR changed the location of the exported function")
         ensure(
             "release policy requires an explicit effects clause on public callable 'Exported'"
             in raised.exception.message,
