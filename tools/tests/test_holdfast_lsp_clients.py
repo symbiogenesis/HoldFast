@@ -491,7 +491,10 @@ def _synthetic_session(
 
 
 def _scenario_oracle_and_observation_controls() -> None:
-    oracle, observation, _ = _synthetic_session(incremental=True)
+    with patch.object(lsp_clients, "validate_inspection", wraps=lsp_clients.validate_inspection) as validate:
+        oracle, observation, _ = _synthetic_session(incremental=True)
+    ensure([call.args[0].version for call in validate.call_args_list] == [1, 2, 3, 6],
+           "oracle must validate each inspected snapshot once before projecting its observations")
     lsp_clients.verify_client_observation(observation, oracle)
     identified = copy.deepcopy(observation)
     tokens = cast("dict[str, object]", cast("dict[str, object]", identified["stage1"])["semantic_tokens_initial"])

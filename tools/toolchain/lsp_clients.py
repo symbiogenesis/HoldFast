@@ -25,11 +25,12 @@ from toolchain.atomic import atomic_path
 from toolchain.authoring import format_source
 from toolchain.compiler_services import diagnose, format_document
 from toolchain.hashing import file_sha256, read_bounded, sha256_bytes
+from toolchain.inspection_facts import validate_inspection
 from toolchain.lsp_format import formatting_edits
 from toolchain.lsp_services import (
     SEMANTIC_TOKEN_MODIFIERS,
     SEMANTIC_TOKEN_TYPES,
-    project_worker_inspection,
+    project_inspection,
 )
 from toolchain.source import SourceSnapshot
 
@@ -1202,18 +1203,18 @@ def _recovery_completion_expectation() -> dict[str, object]:
 def expected_scenario_oracle(uri: str) -> dict[str, object]:
     """Compute the independent pure HoldFast oracle expectations for the 6-stage scenario."""
     snap1 = SourceSnapshot(uri, 1, INITIAL_SOURCE, 1)
-    facts1 = inspect_source(INITIAL_SOURCE.encode("utf-8"))
-    fmt1 = format_document(INITIAL_SOURCE.encode("utf-8"))
+    facts1 = validate_inspection(snap1, inspect_source(snap1.source))
+    fmt1 = format_document(snap1.source)
 
     snap2 = SourceSnapshot(uri, 2, FORMATTED_SOURCE, 2)
-    facts2 = inspect_source(FORMATTED_SOURCE.encode("utf-8"))
-    fmt2 = format_document(FORMATTED_SOURCE.encode("utf-8"))
+    facts2 = validate_inspection(snap2, inspect_source(snap2.source))
+    fmt2 = format_document(snap2.source)
 
     snap3 = SourceSnapshot(uri, 3, UNICODE_DOC_SOURCE, 3)
-    facts3 = inspect_source(UNICODE_DOC_SOURCE.encode("utf-8"))
+    facts3 = validate_inspection(snap3, inspect_source(snap3.source))
 
     snap4 = SourceSnapshot(uri, 4, TYPE_ERROR_SOURCE, 4)
-    diag4_raw = diagnose(TYPE_ERROR_SOURCE.encode("utf-8"))
+    diag4_raw = diagnose(snap4.source)
     if diag4_raw is None or diag4_raw.get("kind") != "type":
         raise ValueError("oracle missing type error")
     diag4_pos = snap4.diagnostic_position(
@@ -1222,7 +1223,7 @@ def expected_scenario_oracle(uri: str) -> dict[str, object]:
     )
 
     snap5 = SourceSnapshot(uri, 5, UNSUPPORTED_ERROR_SOURCE, 5)
-    diag5_raw = diagnose(UNSUPPORTED_ERROR_SOURCE.encode("utf-8"))
+    diag5_raw = diagnose(snap5.source)
     if diag5_raw is None or diag5_raw.get("kind") != "unsupported":
         raise ValueError("oracle missing unsupported error")
     diag5_pos = snap5.diagnostic_position(
@@ -1231,9 +1232,9 @@ def expected_scenario_oracle(uri: str) -> dict[str, object]:
     )
 
     snap6 = SourceSnapshot(uri, 6, RECOVERED_SOURCE, 6)
-    facts6 = inspect_source(RECOVERED_SOURCE.encode("utf-8"))
-    _require(diagnose(RECOVERED_SOURCE.encode("utf-8")) is None, "oracle recovery source failed")
-    _require(translate(RECOVERED_SOURCE.encode("utf-8")).module == "Interop", "oracle module mismatch")
+    facts6 = validate_inspection(snap6, inspect_source(snap6.source))
+    _require(diagnose(snap6.source) is None, "oracle recovery source failed")
+    _require(translate(snap6.source).module == "Interop", "oracle module mismatch")
 
     return {
         "uri": uri,
@@ -1265,25 +1266,25 @@ def expected_scenario_oracle(uri: str) -> dict[str, object]:
         },
         "stage1": {
             **_discovery_expectations(),
-            "hover_limit": project_worker_inspection(snap1, facts1, "textDocument/hover", (2, 17), False),
-            "hover_square_call": project_worker_inspection(snap1, facts1, "textDocument/hover", (6, 20), False),
-            "hover_multiplier": project_worker_inspection(snap1, facts1, "textDocument/hover", (6, 27), False),
-            "hover_scaled": project_worker_inspection(snap1, facts1, "textDocument/hover", (7, 6), False),
-            "hover_non_symbol": project_worker_inspection(snap1, facts1, "textDocument/hover", (0, 3), False),
-            "hover_half_open_end": project_worker_inspection(snap1, facts1, "textDocument/hover", (6, 26), False),
-            "definition_square_call": project_worker_inspection(snap1, facts1, "textDocument/definition", (6, 20), False),
-            "definition_branch_then": project_worker_inspection(snap1, facts1, "textDocument/definition", (11, 11), False),
-            "definition_branch_else": project_worker_inspection(snap1, facts1, "textDocument/definition", (14, 11), False),
-            "references_explicit_incl": project_worker_inspection(snap1, facts1, "textDocument/references", (8, 10), True),
-            "references_explicit_excl": project_worker_inspection(snap1, facts1, "textDocument/references", (8, 10), False),
-            "document_symbols": project_worker_inspection(snap1, facts1, "textDocument/documentSymbol", None, False),
-            "inlay_hints_full": project_worker_inspection(
+            "hover_limit": project_inspection(snap1, facts1, "textDocument/hover", (2, 17), False),
+            "hover_square_call": project_inspection(snap1, facts1, "textDocument/hover", (6, 20), False),
+            "hover_multiplier": project_inspection(snap1, facts1, "textDocument/hover", (6, 27), False),
+            "hover_scaled": project_inspection(snap1, facts1, "textDocument/hover", (7, 6), False),
+            "hover_non_symbol": project_inspection(snap1, facts1, "textDocument/hover", (0, 3), False),
+            "hover_half_open_end": project_inspection(snap1, facts1, "textDocument/hover", (6, 26), False),
+            "definition_square_call": project_inspection(snap1, facts1, "textDocument/definition", (6, 20), False),
+            "definition_branch_then": project_inspection(snap1, facts1, "textDocument/definition", (11, 11), False),
+            "definition_branch_else": project_inspection(snap1, facts1, "textDocument/definition", (14, 11), False),
+            "references_explicit_incl": project_inspection(snap1, facts1, "textDocument/references", (8, 10), True),
+            "references_explicit_excl": project_inspection(snap1, facts1, "textDocument/references", (8, 10), False),
+            "document_symbols": project_inspection(snap1, facts1, "textDocument/documentSymbol", None, False),
+            "inlay_hints_full": project_inspection(
                 snap1, facts1, "textDocument/inlayHint", None, False, ((0, 0), (17, 0))
             ),
-            "inlay_hints_subrange": project_worker_inspection(
+            "inlay_hints_subrange": project_inspection(
                 snap1, facts1, "textDocument/inlayHint", None, False, ((7, 0), (8, 0))
             ),
-            "semantic_tokens_initial": project_worker_inspection(
+            "semantic_tokens_initial": project_inspection(
                 snap1, facts1, "textDocument/semanticTokens/full", None, False
             ),
             "rename_prepared": {"range": {"start": {"line": 7, "character": 6},
@@ -1298,12 +1299,12 @@ def expected_scenario_oracle(uri: str) -> dict[str, object]:
             "formatting_edits_initial": formatting_edits(snap1, fmt1),
             "formatted_buffer_text": FORMATTED_SOURCE,
             "formatting_edits_idempotent": formatting_edits(snap2, fmt2),
-            "semantic_tokens_formatted": project_worker_inspection(
+            "semantic_tokens_formatted": project_inspection(
                 snap2, facts2, "textDocument/semanticTokens/full", None, False
             ),
         },
         "stage3": {
-            "hover_square_unicode_doc": project_worker_inspection(snap3, facts3, "textDocument/hover", (6, 17), False),
+            "hover_square_unicode_doc": project_inspection(snap3, facts3, "textDocument/hover", (6, 17), False),
         },
         "stage4": {
             "diagnostic": {
@@ -1337,14 +1338,14 @@ def expected_scenario_oracle(uri: str) -> dict[str, object]:
             },
         },
         "stage6": {
-            "recovered_hover_square": project_worker_inspection(snap6, facts6, "textDocument/hover", (11, 22), False),
-            "recovered_definition_multiplier": project_worker_inspection(
+            "recovered_hover_square": project_inspection(snap6, facts6, "textDocument/hover", (11, 22), False),
+            "recovered_definition_multiplier": project_inspection(
                 snap6, facts6, "textDocument/definition", (11, 29), False
             ),
-            "recovered_inlay_hints": project_worker_inspection(
+            "recovered_inlay_hints": project_inspection(
                 snap6, facts6, "textDocument/inlayHint", None, False, ((0, 0), (25, 0))
             ),
-            "recovered_semantic_tokens": project_worker_inspection(
+            "recovered_semantic_tokens": project_inspection(
                 snap6, facts6, "textDocument/semanticTokens/full", None, False
             ),
         },
