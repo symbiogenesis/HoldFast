@@ -10,8 +10,6 @@ Contract owners:
 
 from __future__ import annotations
 
-import argparse
-import json
 import re
 import shutil
 import subprocess
@@ -985,18 +983,9 @@ def qualify_secret_tag(
 
 
 def main(argv: list[str] | None = None) -> int:
-    argp = argparse.ArgumentParser(description="Run Q25ek secret-tag verification and zeroization trial")
-    argp.add_argument("--ccomp", type=Path, default=None, help="Optional path to FreeHold ccomp executable")
-    argp.add_argument("--no-rocq", "--skip-rocq", dest="replay_rocq", action="store_false", help="Skip Rocq compilation/rocqchk replay")
-    parsed_args = argp.parse_args(argv)
-    root = Path(__file__).resolve().parents[2]
-    report = qualify_secret_tag(
-        root,
-        ccomp_path=parsed_args.ccomp,
-        replay_rocq=parsed_args.replay_rocq,
-    )
-    print(json.dumps(report, indent=2, sort_keys=True))
-    return 0
+    from toolchain.cli.holdfast_parser import run_subcommand
+
+    return run_subcommand("check-secret-tag", argv)
 
 
 if __name__ == "__main__":

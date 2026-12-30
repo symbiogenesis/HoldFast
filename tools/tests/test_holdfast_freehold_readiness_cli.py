@@ -118,6 +118,12 @@ def _help_and_dispatch_controls() -> None:
             )
             ensure(json.loads(out) == copy_rep, "qualify-copy-service stdout mismatch")
 
+            with redirect_stdout(standalone := StringIO()):
+                status = copy_service_trial.main(["--ccomp", str(fake_ccomp), "--skip-rocq"])
+            ensure(status == code and standalone.getvalue() == out,
+                   "the standalone copy trial must retain the replay flag alias and canonical report")
+            mock_copy.assert_called_with(ROOT, ccomp_path=fake_ccomp, replay_rocq=False)
+
         tp_rep: dict[str, object] = {"schema": 1, "item": "Q25cd", "accepted": True}
         with patch.object(two_phase_lowering, "qualify_two_phase_lowering", return_value=tp_rep) as mock_tp:
             code, out, err = _invoke(["check-two-phase-lowering", "--ccomp", str(fake_ccomp), "--no-rocq"])

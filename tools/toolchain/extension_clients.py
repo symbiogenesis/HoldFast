@@ -12,8 +12,6 @@ Contract owners:
 
 from __future__ import annotations
 
-import argparse
-import json
 import subprocess
 import tempfile
 from collections.abc import Sequence
@@ -2294,15 +2292,9 @@ def qualify_extension_clients(
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """CLI entrypoint to run local Q25bg/Q25bi/Q25bl extension-client qualification."""
-    parser_cli = argparse.ArgumentParser(description="Qualify HoldFast Q25bg/Q25bi/Q25bl extension clients.")
-    parser_cli.add_argument("--ccomp", type=Path, default=None, help="Optional FreeHold ccomp path.")
-    parser_cli.add_argument("--no-rocq", dest="replay_rocq", action="store_false", help="Skip Rocq kernel replay.")
-    parsed = parser_cli.parse_args(list(argv) if argv is not None else None)
-    root = Path(__file__).resolve().parents[2]
-    report = qualify_extension_clients(root, ccomp_path=parsed.ccomp, replay_rocq=parsed.replay_rocq)
-    print(json.dumps(report, indent=2, sort_keys=True))
-    return 0 if cast("bool", report["accepted"]) else 1
+    from toolchain.cli.holdfast_parser import run_subcommand
+
+    return run_subcommand("check-extension-clients", argv)
 
 
 if __name__ == "__main__":

@@ -9,12 +9,9 @@ Contract owners:
 
 from __future__ import annotations
 
-import argparse
-import json
 import os
 import re
 import struct
-import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -924,24 +921,10 @@ def audit_packet_entry(
 
 
 def main(argv: list[str] | None = None) -> int:
-    """CLI entry point for the Q25ap/Q25aq protected-entry audit."""
-    parser = argparse.ArgumentParser(description="Audit protected packet entry exclusion, guards, and scalar profile.")
-    parser.add_argument("--ccomp", type=Path, default=None, help="Path to FreeHold typed CompCert executable")
-    parser.add_argument("--simulator", type=Path, default=None, help="Path to sail_riscv_sim executable")
-    parser.add_argument("--profile", type=Path, default=None, help="Path to the FreeHold scalar profile")
-    parser.add_argument("--no-rocq", dest="replay_rocq", action="store_false", help="Skip Rocq/rocqchk replay")
-    args = parser.parse_args(argv)
-    root = Path(__file__).resolve().parents[2]
-    report = audit_packet_entry(
-        root,
-        ccomp_path=args.ccomp,
-        simulator_path=args.simulator,
-        profile_path=args.profile,
-        replay_rocq=args.replay_rocq,
-    )
-    print(json.dumps(report, indent=2, sort_keys=True))
-    return 0
+    from toolchain.cli.holdfast_parser import run_subcommand
+
+    return run_subcommand("audit-packet-entry", argv)
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main())

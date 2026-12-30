@@ -1039,11 +1039,9 @@ int main(void) {
 
 
 def main(argv: list[str] | None = None) -> int:
-    _ = argv
-    root = Path(__file__).resolve().parents[2]
-    report = qualify_frontend_correspondence(root, replay_rocq=True)
-    print(json.dumps(report, indent=2, sort_keys=True))
-    return 0
+    from toolchain.cli.holdfast_parser import run_subcommand
+
+    return run_subcommand("check-frontend-correspondence", argv)
 
 
 if __name__ == "__main__":
