@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: Apache-2.0
+// [Overlapping recovery after a confirmed first append](../../../docs/language/application-profile.md#testing-recovery-across-providers).
+module Trial.AppendHistory;
+
+public machine AppendHistory
+    invariant Prefix: count == 1u8 || count == 2u8
+    always Durable: old(count) <= count
+{
+    state u8 count = 1u8;
+    state u8 reply = 0u8;
+
+    transition Append()
+    {
+        next count = 2u8;
+        next reply = 2u8;
+    }
+
+    transition Recover()
+    {
+        next reply = if (count == 2u8) 2u8 else 0u8;
+    }
+}

@@ -166,6 +166,66 @@ identifies the first failure by zero-based index. The result binds the trace
 digest. Success covers just the supplied prefix. Establishing that an observer
 reported every event of an implementation requires separate evidence.
 
+## Checking overlapping calls
+
+Use `model-check SOURCE MACHINE --history FILE` when a second call can start
+before the first one finishes. The [checker](../../tools/toolchain/model_history.py)
+looks for a sequential execution that explains the observed replies.
+Use the [event checker](#checking-every-event) when the order and complete
+snapshots are already known.
+
+Supply a UTF-8 JSON object of at most 4 MiB. Set `machine` and `source_sha256`
+as for a trace. The third field, `calls`, is an array of 1 to 64 calls. Its
+zero-based indices identify calls even when the same operation repeats.
+Each entry has exactly these fields.
+
+| Field | Meaning |
+| --- | --- |
+| `client` | Nonblank program stream name of at most 128 characters. Calls on one stream have distinct start ticks and follow start order. |
+| `start`, `end` | Nonnegative integer ticks below `2^63` on one clock. The start precedes the end. A null end leaves the call pending. |
+| `action` | A machine transition encoding the operation and its input. |
+| `result` | A nonempty object mapping observed output fields to their exact Boolean or byte values after the step. Null marks an indeterminate call and is required for a pending call. |
+
+If a call ends at or before another starts, it must come first. Overlapping
+calls on independent streams can occur in either order. An indeterminate
+call can take effect once or be omitted. Record a definite refusal as an
+explicit action with its observed result. For an uncertain commit, give
+the latest possible commit time as the end, or leave it pending if a
+timeout only ended the wait.
+
+For example, these calls use the [append model](../../tools/tests/fixtures/append_history.hf).
+The first record has a lost reply. A recovery during the append finds no
+event, and the next recovery sees event 2.
+
+```json
+[
+  {"client":"writer","start":0,"end":3,"action":"Append","result":null},
+  {"client":"reader","start":1,"end":2,"action":"Recover","result":{"reply":0}},
+  {"client":"reader","start":4,"end":5,"action":"Recover","result":{"reply":2}}
+]
+```
+
+The only possible order is `[1, 0, 2]`. Changing the final reply to 3
+leaves no legal order. Run the [SQLite test](../../tools/tests/test_holdfast_model_history.py#_sqlite)
+to record the intervals, recover the key, retry the append and check the
+durable record count independently.
+
+- `history-checked` (exit 0) returns a possible `order`, the indices
+  `omitted` and a full `recording` rechecked by `--trace`. Only the supplied
+  fields constrain the replies. An all-indeterminate history may omit every
+  call. A witness cannot identify which outcome actually happened.
+- `mismatch` (exit 1) means every admissible order failed. The report shows
+  one rejected step after a valid prefix. Guards, invariants and
+  `always` clauses must hold along the chosen order. A broken reset property
+  gives `counterexample` before any calls.
+- `incomplete` (exit 2) covers excess calls, more than 100,000 search
+  configurations, exhausted evaluation work or an oversized witness.
+  The search remembers the packed state and remaining calls together.
+
+Reports bind the model source and exact history bytes. Establishing that
+the recording covers every call, captures all relevant outputs and uses a
+valid clock requires separate evidence.
+
 ## Checking every edge
 
 Use `model-check SOURCE MACHINE --observer EXE` with a trusted local executable.
