@@ -17,7 +17,7 @@ from toolchain.ast import MAX_SOURCE_BYTES
 from toolchain.atomic import atomic_path
 from toolchain.authoring import OPT_IN_MATHEMATICAL_LINTS, Finding
 from toolchain.content_mapping import MappedModule, map_input
-from toolchain.elaborate import FRONTEND_SOURCES, _Elaborator, elaborate_package
+from toolchain.elaborate import FRONTEND_SOURCES, ProviderReplay, _Elaborator, elaborate_package
 from toolchain.elaborate_types import (
     PROOF_PRELUDE,
     CheckedElaboration,
@@ -370,6 +370,53 @@ def _check_authoring(compiled: parser.Build, path: Path, source: bytes, document
                  if finding.code not in OPT_IN_MATHEMATICAL_LINTS)
 
 
+def _elaborate_sources(
+    active_parser: parser.Build, closure: Closure, navigation: Navigation | None, syntax_cache: SyntaxCache | None,
+    *, authoring_paths: dict[str, Path] | None = None, linked_proofs: bool = False,
+    parsed_modules: Mapping[str, Mapping[str, object]] | None = None,
+    observe_borrow_origins: bool = False, inspection: Inspection | None = None, providers: ProviderReplay | None = None,
+) -> tuple[dict[str, CheckedElaboration], dict[str, mathematical_authoring.Document]]:
+    """Check in-memory sources. The caller validates the lock before publishing any result."""
+    modules = []
+    documents = {}
+    for module, source in closure.sources.items():
+        collect_layout = inspection is not None and module in inspection.origins
+        cached = syntax_cache.get(module) if syntax_cache is not None else None
+        if authoring_paths is not None and module in authoring_paths:
+            documents[module] = document = mathematical_authoring.Document.read(active_parser, source)
+            parsed = document.parsed
+            if collect_layout:
+                inspection.layouts[module] = [
+                    (token.start, token.start + len(token.spelling)) for token in document.layout_tokens
+                ]
+        elif collect_layout:
+            parsed = parser.parse_source(active_parser, source, layout=True)
+            inspection.layouts[module] = cast("Sequence[Sequence[int]]", parsed.pop("layout"))
+        elif parsed_modules is not None and module in parsed_modules:
+            parsed = dict(parsed_modules[module])
+        elif cached is not None and cached[0] is active_parser and cached[1] == source:
+            parsed = dict(cached[2])
+        else:
+            parsed = parser.parse_source(active_parser, source, surface=True)
+        ast = _object(parsed["ast"], "parsed source")
+        if _object(ast["name"], "module name").get("text") != module:
+            raise ValueError(f"manifest module {module} differs from the source declaration")
+        if syntax_cache is not None and parsed_modules is None:
+            # Retain one parse per module. [Elaboration](elaborate.py#_prepare_module) detaches its own tree.
+            syntax_cache[module] = active_parser, source, parsed
+        if inspection is not None:
+            inspection.asts[module] = ast
+        modules.append((source, parsed))
+    outputs = elaborate_package(modules, scopes=closure.scopes, require_word_proofs=True,
+                                linked_proofs=linked_proofs,
+                                output_limit=MAX_GENERATED_BYTES, navigation=navigation,
+                                observe_borrow_origins=observe_borrow_origins,
+                                inspection_origins=inspection.origins if inspection is not None else None,
+                                inspection_contexts=inspection.contexts if inspection is not None else None,
+                                _providers=providers)
+    return outputs, documents
+
+
 def checked_modules(
     root: Path,
     workspace: Path,
@@ -399,42 +446,11 @@ def checked_modules(
                 inspection.origins[inspection.module] = []
             else:
                 raise ValueError(f"unknown module {inspection.module!r} in locked package closure")
-        modules = []
-        documents = {}
-        for module, source in closure.sources.items():
-            collect_layout = inspection is not None and module in inspection.origins
-            cached = syntax_cache.get(module) if syntax_cache is not None else None
-            if module in authoring_paths:
-                documents[module] = document = mathematical_authoring.Document.read(active_parser, source)
-                parsed = document.parsed
-                if collect_layout:
-                    inspection.layouts[module] = [
-                        (token.start, token.start + len(token.spelling)) for token in document.layout_tokens
-                    ]
-            elif collect_layout:
-                parsed = parser.parse_source(active_parser, source, layout=True)
-                inspection.layouts[module] = cast("Sequence[Sequence[int]]", parsed.pop("layout"))
-            elif parsed_modules is not None and module in parsed_modules:
-                parsed = dict(parsed_modules[module])
-            elif cached is not None and cached[0] is active_parser and cached[1] == source:
-                parsed = dict(cached[2])
-            else:
-                parsed = parser.parse_source(active_parser, source, surface=True)
-            ast = _object(parsed["ast"], "parsed source")
-            if _object(ast["name"], "module name").get("text") != module:
-                raise ValueError(f"manifest module {module} differs from the source declaration")
-            if syntax_cache is not None and parsed_modules is None:
-                # Retain one parse per module. [Elaboration](elaborate.py#_prepare_module) detaches its own tree.
-                syntax_cache[module] = active_parser, source, parsed
-            if inspection is not None:
-                inspection.asts[module] = ast
-            modules.append((source, parsed))
-        outputs = elaborate_package(modules, scopes=closure.scopes, require_word_proofs=True,
-                                    linked_proofs=linked_proofs,
-                                    output_limit=MAX_GENERATED_BYTES, navigation=navigation,
-                                    observe_borrow_origins=observe_borrow_origins,
-                                    inspection_origins=inspection.origins if inspection is not None else None,
-                                    inspection_contexts=inspection.contexts if inspection is not None else None)
+        outputs, documents = _elaborate_sources(
+            active_parser, closure, navigation, syntax_cache, authoring_paths=authoring_paths,
+            linked_proofs=linked_proofs, parsed_modules=parsed_modules, observe_borrow_origins=observe_borrow_origins,
+            inspection=inspection,
+        )
         findings = {
             path: _check_authoring(active_parser, path, closure.sources[module], documents[module], outputs[module])
             for module, path in authoring_paths.items()

@@ -6,7 +6,7 @@ import re
 import sys
 from bisect import bisect_right
 from collections.abc import Callable, Mapping, Sequence, Set
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from os.path import normpath
 from pathlib import Path
 from types import MappingProxyType
@@ -32,6 +32,7 @@ from toolchain.surface_syntax import nodes
 if TYPE_CHECKING:
     from toolchain import packages, parser
     from toolchain.content_mapping import MappedModule
+    from toolchain.elaborate import ProviderReplay
 
 type Result = dict[str, object] | list[dict[str, object]] | None
 # False means the document is outside this closure. Null is a checked miss within it.
@@ -250,13 +251,19 @@ class _NavigationSnapshot:
 
 @dataclass(frozen=True)
 class _PackageRequest:
-    """Share a leased parser and raw syntax only for the duration of one lookup."""
+    """Share a parser, raw syntax and a provider prefix within one lookup."""
 
     root: Path
     workspace: Path
     lock: Path
     compiled: parser.Build
     syntax: packages.SyntaxCache = field(default_factory=dict)
+    providers: ProviderReplay | None = None
+
+    def alternatives(self, module: str, count: int) -> _PackageRequest:
+        from toolchain.elaborate import ProviderReplay
+
+        return replace(self, providers=ProviderReplay(module)) if count > 1 else self
 
     def check(self, navigation: Navigation, *, closure: packages.Closure | None = None,
               inspection: packages.Inspection | None = None) -> tuple[bytes, packages.Closure, dict[str, CheckedElaboration]]:
@@ -460,6 +467,14 @@ def _replay_edit(snapshot: _NavigationSnapshot, batch: _PackageRequest,
     candidate = packages.Closure(json.loads(snapshot.lock_bytes), sources, dict(snapshot.scopes), set(),
                                  mappings=dict(snapshot.mappings))
     navigation = Navigation()
+    if batch.providers is not None:
+        # Every candidate uses the same locked bytes. The argument and proof
+        # handlers revalidate the full closure before returning any choices.
+        if packages._read(batch.lock, packages.MAX_INPUT_BYTES) != snapshot.lock_bytes:
+            raise InspectionError("Lock changed while checking an edit")
+        outputs, _ = packages._elaborate_sources(batch.compiled, candidate, navigation, batch.syntax,
+                                                providers=batch.providers)
+        return navigation, outputs
     raw, _, outputs = batch.check(navigation, closure=candidate)
     if raw != snapshot.lock_bytes:
         raise InspectionError("Lock changed while checking an edit")
@@ -532,21 +547,21 @@ def _argument_choices(snapshot: _NavigationSnapshot, module: str, document: Sour
                 raise InspectionError("Call argument exceeds the completion candidate budget")
             span = {"start": document.byte_to_lsp_position(arg.start), "end": document.byte_to_lsp_position(offset)}
             choices = []
+            alternatives = batch.alternatives(module, len(candidates))
             for site in candidates:
                 try:
-                    _check_argument(snapshot, batch, arg, site)
+                    _check_argument(snapshot, alternatives, arg, site)
                 except HoldFastError as error:
                     if error.kind != "type":
                         raise
-                    # A refusal exits before the builder rechecks the locked files.
-                    if choices and site == candidates[-1]:
-                        batch.recheck(snapshot)
                     continue
                 name = snapshot.declarations[site].name
                 title = f"Pass {name} as argument {index} of {snapshot.declarations[target].name}"
                 detail = f"{snapshot.signatures[site].label}\n{snapshot.signatures[target].label}\nModule {target.module}"
                 choices.append(_Repair(title, name, 6, detail, {"range": span, "newText": name}))
             if choices:
+                if len(candidates) > 1:
+                    batch.recheck(snapshot)
                 return choices, arg.start
     raise InspectionError("No checked parameter matches this argument prefix")
 
@@ -662,6 +677,7 @@ def _proof_choices(snapshot: _NavigationSnapshot, inspection: packages.Inspectio
             raise InspectionError("Narrow the proof name prefix")
         return []
     choices = []
+    batch = batch.alternatives(module, len(names))
     for name, target in names:
         replacement = name.encode("utf-8")
         expression = replacement + source[site.end:end]

@@ -24,6 +24,7 @@ from toolchain import (
     lsp_workspace,
     lsp_workspace_clients,
     packages,
+    parser,
     proof_probe,
     rocq_cache,
     solver_ledger,
@@ -142,6 +143,20 @@ def _proof_replay() -> None:
             choices = cast("list[dict[str, object]]", result["items"])
             ensure([item["label"] for item in choices] == [f"P.{name}" for name in expected],
                    "proof replay retained a wrong premise or lost a valid proof")
+
+        path = workspace / "provider" / "v1" / "editor.hf"
+        parse = parser.parse_source
+
+        def change_provider(build: parser.Build, data: bytes, **options: bool) -> dict[str, parser.Json]:
+            if b"P.FourOther(n)" in data:
+                path.write_bytes(trial.DIRTY.encode())
+            return parse(build, data, **options)
+
+        with (patch.object(parser, "parse_source", change_provider),
+              raises(ValueError, msg="published proof edits after a last rejected candidate changed a provider")):
+            session.lookup(request)
+        path.write_bytes(provider.encode())
+        ensure(session.lookup(request) == result, "failed proof request poisoned the next batch")
 
 
 def _proof_alternatives() -> None:
@@ -285,7 +300,7 @@ def cases() -> list[Case]:
         Case("LSP suppresses a package proof if an imported overlay changes during the request", _changed_during_attempt),
         Case("LSP probes a single reopened proof with fresh locked dependencies", _locked_goals, lane="toolchain"),
         Case("LSP checks proof alternatives and refuses stale locked edits", _proof_alternatives, lane="toolchain"),
-        Case("LSP shares unchanged parses within a proof completion request", _proof_replay, lane="toolchain"),
+        Case("LSP shares unchanged providers within a proof completion request", _proof_replay, lane="toolchain"),
         Case("LSP checks local and aliased proofs with preserved arguments", _local_proof_alternatives, lane="toolchain"),
         Case("Rocq checks both applied proof edits against the original claim", _kernel_replay,
              slow=True, lane="toolchain"),
