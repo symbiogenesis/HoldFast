@@ -9,6 +9,7 @@ import tempfile
 from contextlib import nullcontext, redirect_stderr, redirect_stdout
 from io import StringIO
 from itertools import product
+from math import comb
 from pathlib import Path
 from typing import cast
 from unittest.mock import patch
@@ -22,6 +23,7 @@ from tests.test_holdfast_elaborate import (
     _Fixture,
     _natural,
     _type,
+    _unary_op,
     _variable,
 )
 from toolchain import HoldFastError, model_check, parser
@@ -183,6 +185,49 @@ def _frontiers() -> None:
         failed = model_check.check(source, tree, "Demo")
         ensure(failed["status"] == "counterexample" and failed["states"] == 2,
                f"lost high bit of {width}-byte state: {failed}")
+
+
+def _frontier_widths() -> str:
+    counters = ("x", "y")
+    grid = _machine(
+        _boolean(True), tuple((name, "u8", _natural(0)) for name in counters),
+        tuple((f"Increment{name}", _binary("<", _variable(name), _natural(255)),
+               ((name, _binary("+", _variable(name), _natural(1))),)) for name in counters),
+    )
+    flags = tuple(f"bit{i}" for i in range(16))
+    cube = _machine(
+        _boolean(True), tuple((name, "bool", _boolean(False)) for name in flags),
+        tuple((f"Set{i}", _unary_op("!", _variable(name)), ((name, _boolean(True)),))
+              for i, name in enumerate(flags)),
+    )
+    size = 1 << 16
+    timings: list[str] = []
+    # Charge one invariant per state and every guard and update, even for disabled actions.
+    for label, (source, tree), layers, peak, edges, work in (
+        ("counters", grid, 511, 256, 2 * 255 * 256, 1 + 2 * 6),
+        ("flags", cube, 17, comb(16, 8), 16 * (size // 2), 1 + 16 * 3),
+    ):
+        result = model_check.check(source, tree, "Demo", max_states=size, profile_frontier=True)
+        profile = cast("dict[str, Json]", result["frontier"])
+        ensure(result["status"] == "safe" and result["states"] == profile["expanded_states"] == size
+               and result["transitions"] == edges and profile["state_bits"] == 16 and profile["membership"] == "direct"
+               and profile["completed_layers"] == layers and profile["peak_width"] == peak
+               and profile["work_requested"] == size * work, f"wrong {label} coverage or cost: {result}")
+        timings.append(f"{label} peak {peak}, {edges} edges, {size * work} work, {profile['search_ns']} ns")
+
+    # Stop one state short of the widest layer. The last subset (bits 8 through 15)
+    # has the final eight parents in declaration order. The first takes its last
+    # action to reach that subset, leaving seven parents with nine edges each.
+    before_peak = sum(comb(16, i) for i in range(8))
+    edges_to_peak = sum(comb(16, i) * (16 - i) for i in range(8))
+    cap = before_peak + comb(16, 8) - 1
+    cut = model_check.check(*cube, "Demo", max_states=cap, profile_frontier=True)
+    partial = cast("dict[str, Json]", cut["frontier"])
+    ensure(cut["status"] == "incomplete" and cut["reason"] == "state-limit" and cut["states"] == cap
+           and partial["completed_layers"] == 7 and partial["peak_width"] == comb(16, 7)
+           and partial["expanded_states"] == before_peak - 8 and cut["transitions"] == edges_to_peak - 7 * 9
+           and partial["work_requested"] == cap + (before_peak - 7) * 16 * 3, f"wrong peak cutoff: {cut}")
+    return "CPU frontier search " + " / ".join(timings)
 
 
 def _witnesses() -> None:
@@ -704,6 +749,7 @@ def _observer_process_limits() -> None:
 def cases() -> list[Case]:
     return [Case("simultaneous transition writes, closure and exact search limit", _reachable_states),
             Case("exact frontier profiles, work limits and dense and wide predecessors", _frontiers),
+            Case("frontier width and search work at equal state counts", _frontier_widths, slow=True),
             Case("complete reachability refuses never-enabled transitions", _transition_coverage),
             Case("shortest deterministic and initial-state witnesses", _witnesses),
             Case("work and witness output budgets report incomplete search", _search_limits),
