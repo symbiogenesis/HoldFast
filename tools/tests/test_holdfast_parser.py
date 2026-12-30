@@ -495,6 +495,68 @@ def _qualified_local_constructor_spans() -> None:
                 surface._exact_span(source, name, b"Library.Data.Frame")
 
 
+def _parenthesis_lookahead() -> None:
+    prefix = b"module M; Nat F() => "
+    head = b"Call((x) /* /* => ) */ */ // )=>\r\n"
+    arrow = head + b"=> x, (x));"
+    grouped = head + b"+  x, (x));"
+    block = rb'''(n) => { let raw = """ )=> /* ( """; let marker = ")\"("; let ch = ')'; return n; }'''
+    callback = b"Call(" + block + b");"
+    # Alternate sources at the same byte offsets in a single native worker.
+    examples = (
+        (arrow, ("lambda", "group")),
+        (grouped, ("group", "group")),
+        (arrow, ("lambda", "group")),
+        (b"Call((data[0]), ((Nat) x) => x, ((Nat, bool) pair) => pair);",
+         ("group", "lambda", "group_type", "lambda", "tuple_type")),
+        (b"Call(Apply<(x < y)>((x) => x), (y));", ("generic_application", "group", "lambda", "group")),
+        (callback, ("lambda",)),
+        (b'Call((x), $"test {F((x) => x)}");', ("group", "interpolated_string", "lambda")),
+        (b"Call((x)" + b"/*" * 256 + b"*/" * 256 + b"=> x);", ("lambda",)),
+    )
+    roles = ("group", "group_type", "tuple_type", "lambda", "generic_application", "interpolated_string")
+    with parser.cached_build(TOOLS.parent) as compiled:
+        for layout in (False, True):
+            for body, expected in examples:
+                source = prefix + body
+                tree = parser.parse_source(compiled, source, surface=True, layout=layout)["ast"]
+                actual = [node for node in nodes(tree) if node["kind"] in roles]
+                ensure(tuple(node["kind"] for node in actual) == expected, f"wrong parenthesis roles in {body!r}")
+                if body == arrow:
+                    surface._exact_span(source, actual[0], head[5:] + b"=> x")
+                if body == callback:
+                    surface._exact_span(source, actual[0], block)
+
+        source = prefix + b"(" * 220 + b"/*" + b"a" * 60_000 + b"*/42" + b")" * 220 + b";"
+        tree = parser.parse_source(compiled, source, surface=True)["ast"]
+        groups = [node["span"] for node in nodes(tree) if node["kind"] == "group"]
+        ensure(groups == [[len(prefix) + i, len(source) - 1 - i] for i in range(220)],
+               "nested parentheses changed group spans around a long comment")
+
+
+def _parenthesis_refusals() -> None:
+    prefix = b"module M; Nat F() => "
+    deep_comment = b"/*" * 257
+    with parser.cached_build(TOOLS.parent) as compiled:
+        for source, kind, column, message in (
+            (prefix + b"Call((x)] => x);", "syntax", 30, "unexpected token or incomplete input"),
+            (prefix + b"Call((x) => x;", "syntax", 35, "unexpected token or incomplete input"),
+            (prefix + b"Call((x) /* unfinished", "syntax", 31, "unterminated block comment"),
+            (prefix + b"Call((x];);" + deep_comment, "syntax", 29, "unexpected token or incomplete input"),
+            (prefix + b"Call((x)])" + deep_comment, "limit", 26, "annotation comment nesting exceeds 256"),
+            (prefix + b"Call((x)" + deep_comment, "limit", 26, "lambda comment nesting exceeds 256"),
+            (prefix + b"(" * 257 + b"1" + b")" * 257 + b";", "limit", 22, "lambda delimiter nesting exceeds 256"),
+            (prefix + b"(" * 256 + b"1" + b")" * 256 + b";", "limit", 22, "syntax tree exceeds depth 256"),
+            (b"module M; Nat F() { return " + b"(" * 256 + b"1" + b")" * 256 + b"; }",
+             "limit", 283, "delimiter nesting exceeds 256"),
+        ):
+            with raises(HoldFastError, msg=f"accepted malformed parentheses in {source!r}") as raised:
+                parser.parse_source(compiled, source, surface=True)
+            error = raised.exception
+            ensure((error.kind, error.line, error.column, error.message) == (kind, 1, column, message),
+                   f"first parenthesis refusal changed for {source!r}: {error}")
+
+
 def cases() -> list[Case]:
     return [Case("constant-callable-oracle-is-required", _constant_callable_oracle_required),
             Case("extended-expression-oracle-is-required", _extended_expression_oracle_required),
@@ -510,4 +572,6 @@ def cases() -> list[Case]:
             Case("replay options are local to one command", _cli_options_are_local),
             Case("batch-worker-validates-retry-and-receipt", _batch_worker_identity),
             Case("batch-worker-matches-single-shot-modes", _batch_worker_parity, lane="toolchain"),
+            Case("parenthesis roles and spans across lookahead and edits", _parenthesis_lookahead, lane="toolchain"),
+            Case("first parenthesis refusal and limits", _parenthesis_refusals, lane="toolchain"),
             Case("qualified local constructor name spans", _qualified_local_constructor_spans, lane="toolchain")]
