@@ -134,6 +134,54 @@ with Rocq and `rocqchk`. This evidence covers source contracts. The
 [public library](../language/first-release.md#public-standard-library)
 also has independent execution and representation requirements.
 
+### Search by signature and contract
+
+In the [offline reference](#offline-library-reference), choose **Try a signature**
+or paste the following query into **Search the library**.
+
+```text
+module:Sequences.Search sig:"(in Span<byte>, byte) -> usize" effect:reads requires:forall
+```
+
+Compare the two results in the [search module](../../examples/math-packages/sequences/v1/Search.hf).
+Looking for 6 in the sorted bytes 3, 8, 8 gives an insertion point of 1 with
+`LowerBound`. The same lookup with `BinarySearch` returns the length, 3, to
+signal a miss. Append `ensures:"result <= keys.Length"` to find the explicit
+bound on `LowerBound`. Remove both contract filters to include `Find`, which
+also works with unsorted input.
+
+Combine any number of filters. Bare words search names, documentation and
+displayed headers without regard to case. Filter values preserve case.
+Use double quotes around values with spaces.
+
+| Filter | Match |
+| --- | --- |
+| `module:Sequences.Search`, `package:sequences@v1`, `kind:lemma` | Exact module, package with optional revision, or declaration kind |
+| `mode:in`, `type:Span<byte>`, `returns:usize` | A parameter modifier, a parameter type without its modifiers or the result type, or just the result type |
+| `sig:"(Option<?x>, Fn(?x) -> ?y) -> Option<?y>"` | Ordered parameter types with modes and result. Each distinct placeholder names a different declared type parameter. This query finds [MapOption](../../examples/math-packages/helpers/v1/Values.hf). |
+| `effect:reads`, `effect:reads(keys)` | An individual declared effect by name or full spelling |
+| `requires:forall`, `ensures:"result <="`, `restores:owner` | Consecutive tokens in one clause of that kind |
+
+The [reader](../../tools/toolchain/offline_search.mjs) compares written types
+and clauses from the public interface. It ignores spacing between tokens.
+It does not infer that one contract implies another or check the caller.
+The query limit is 2,048 UTF-16 code units.
+
+For a JSON result in PowerShell or a Linux shell, run this command with
+Node.js in the bundle's `artifacts/reference` directory or the installed
+`reference` directory.
+
+```console
+node search.mjs 'module:Sequences.Search sig:"(in Span<byte>, byte) -> usize" requires:forall'
+```
+
+The page embeds the same reader and `search.json` data. The CLI checks the
+index digest and guide lock. Each result identifies the package instance,
+module, source digest and half-open UTF-8 byte span. The report carries the
+lock digest and tells you whether the build replayed the proofs. Use the
+[bundle verifier](../../tools/README.md#offline-release-closure) to check the
+reader and the underlying sources. Search results have no proof authority.
+
 ## Compiler commands and publication
 
 The default build of a [locked root package](#locked-package-authoring)
