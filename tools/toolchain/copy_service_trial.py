@@ -28,7 +28,7 @@ from toolchain import (
     compiler_diff,
     copy_live_id_binding,
     elaborate,
-    first_slice,
+    env,
     gallina_module_name,
     mathematical_authoring,
     package_evidence,
@@ -999,7 +999,7 @@ def run_adapter_footprint_control(
                 "reason": "skipped duplicate CompCert check",
             }
         elif mutate_fault is None:
-            resolved_ccomp = first_slice._resolve_ccomp(ccomp_path)
+            resolved_ccomp = env.resolve_ccomp(ccomp_path)
             if resolved_ccomp is not None:
                 ccomp_sha = file_sha256(resolved_ccomp)
                 comp_res = _compile_bound_ccomp(
@@ -1062,7 +1062,7 @@ def run_frozen_c_client(
         )
 
         if mutate_fault is None:
-            resolved_ccomp = first_slice._resolve_ccomp(ccomp_path)
+            resolved_ccomp = env.resolve_ccomp(ccomp_path)
             if resolved_ccomp is not None:
                 ccomp_sha = file_sha256(resolved_ccomp)
                 comp_res = _compile_bound_ccomp(
@@ -1376,11 +1376,10 @@ public u32 ObserveStageWord(u32 word)
         )
 
         # Check overlapping-view sibling refusal against baseline closure
-        _, b_closure, _ = packages.checked_modules(root, base_ws, b_lock)
+        baseline = package_evidence._CheckedClosure(*packages.checked_modules(root, base_ws, b_lock))
         overlap_checked, _, overlap_err = package_evidence._elaborate_client_against_closure(
             root,
-            b_closure,
-            {},
+            baseline,
             client_source=overlapping_probe_src,
             client_module="OverlappingProbe",
         )

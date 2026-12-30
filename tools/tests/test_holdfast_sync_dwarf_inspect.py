@@ -22,6 +22,7 @@ from tests.harness import TOOLS, Case, ensure, raises
 from toolchain import (
     dwarf_debug,
     elaborate,
+    env,
     first_slice,
     lowering_inspection,
     parser,
@@ -368,7 +369,7 @@ def _replay_sync_dwarf() -> None:
         with patch.object(sync_lowering, "lower_module", wraps=sync_lowering.lower_module) as lower:
             bundle = sync_dwarf.emit_sync_debug_bundle(ROOT, source, directory)
             ensure(lower.call_count == 1, "emission repeated checked lowering")
-            with patch.object(first_slice, "_resolve_ccomp", side_effect=AssertionError("unexpected ccomp lookup")):
+            with patch.object(env, "resolve_ccomp", side_effect=AssertionError("unexpected ccomp lookup")):
                 status, report = _invoke_lowering_cli("verify-sync-dwarf", str(source), str(directory))
             ensure(status == 0 and lower.call_count == 2 and report["scope"] == "synchronous-mapping-control"
                    and report["readelf_verified"] is True, "verification did not replay the exact source and reader")

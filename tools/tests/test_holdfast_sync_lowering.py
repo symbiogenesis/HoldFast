@@ -13,6 +13,7 @@ from unittest.mock import patch
 from tests.harness import TOOLS, Case, ensure, raises
 from toolchain import (
     elaborate,
+    env,
     first_slice,
     parser,
     rocq_cache,
@@ -1538,14 +1539,14 @@ int main(void) {
     )
     ensure(exec_report["stdout"] == expected, f"first_slice parity mismatch:\n{exec_report['stdout']!r}")
     compcert_sail = exec_report["compcert_sail"]
-    if first_slice.default_freehold_ccomp() is not None:
+    if env.resolve_ccomp() is not None:
         ensure(
             isinstance(compcert_sail, dict)
             and compcert_sail["available"] is True
             and compcert_sail["exit_code"] == 0,
             f"expected compcert_sail.available=True with default ccomp, got {compcert_sail!r}",
         )
-        with patch.object(first_slice, "DEFAULT_CCOMP_CANDIDATES", ()):
+        with patch.object(env, "DEFAULT_CCOMP_CANDIDATES", ()):
             no_ccomp_report = sync_lowering.verify_lowered_c(lowered, driver_c)
         compcert_sail = no_ccomp_report["compcert_sail"]
     ensure(

@@ -19,7 +19,7 @@ from typing import Final, cast
 from toolchain import (
     HoldFastError,
     elaborate,
-    first_slice,
+    env,
     parser,
     rocq_cache,
     solver_ledger,
@@ -28,7 +28,6 @@ from toolchain import (
 
 TOOLS_DIR: Final = Path(__file__).resolve().parents[1]
 LENDING_LOOP_LOWERING_V: Final = TOOLS_DIR / "rocq" / "lending_loop_lowering.v"
-FREEHOLD_CCOMP_DEFAULT: Final = first_slice.default_freehold_ccomp() or first_slice.QUALIFIED_Q39_CCOMP
 
 LENDING_LOOP_LOWERING_THEOREMS: Final[tuple[str, ...]] = (
     "lending_filter_hit_exit_preserves_writeback_frame_and_restores",
@@ -362,17 +361,6 @@ int main(void) {{
 """
 
 
-def resolve_ccomp(ccomp_path: Path | None) -> Path | None:
-    """Resolve an explicit or FreeHold-installed CompCert ``ccomp`` binary."""
-    if ccomp_path is not None:
-        if not ccomp_path.is_file():
-            raise ValueError(f"--ccomp requires the FreeHold typed compiler executable at {ccomp_path}")
-        return ccomp_path.resolve()
-    if FREEHOLD_CCOMP_DEFAULT.is_file():
-        return FREEHOLD_CCOMP_DEFAULT.resolve()
-    return first_slice._resolve_ccomp(None)
-
-
 def _oracle_filter_range(
     backing: list[int],
     base: int,
@@ -610,7 +598,7 @@ def qualify_lending_loop_lowering(
     replay_rocq: bool = True,
 ) -> dict[str, object]:
     """Qualify Q25fa carried-loan and lending-loop lowering with Rocq/rocqchk and C11 execution."""
-    resolved_ccomp = resolve_ccomp(ccomp_path)
+    resolved_ccomp = env.resolve_ccomp(ccomp_path)
     rocq_text = LENDING_LOOP_LOWERING_V.read_text(encoding="utf-8")
     solver_ledger.check_kernel_profile(rocq_text)
     if ledger := solver_ledger.ledger(rocq_text):

@@ -10,6 +10,7 @@ from typing import cast
 
 from tests.harness import TOOLS, Case, ensure, raises
 from toolchain import (
+    env,
     meta_construction,
     meta_descriptors,
     proofenv,
@@ -732,7 +733,7 @@ def _qualify_codec_derivation_c11_and_ccomp_case() -> None:
            "C11 codec output differed between -O0 and -O2")
 
     compcert = cast("dict[str, object]", c11["compcert_sail"])
-    if meta_construction.FREEHOLD_CCOMP_PATH.is_file():
+    if env.resolve_ccomp() is not None:
         ensure(compcert.get("available") is True and compcert.get("exit_code") == 0,
                f"FreeHold ccomp failed on derived codec C11: {compcert!r}")
 

@@ -329,12 +329,8 @@ def _optimize_node(node: dict[str, object], counts: dict[str, int]) -> dict[str,
 def _rewrite_once(ir_doc: Mapping[str, object]) -> tuple[dict[str, object], dict[str, int]]:
     counts = dict.fromkeys(PASS_NAMES, 0)
     out = copy.deepcopy(dict(ir_doc))
-    optimized_functions: list[dict[str, object]] = []
     for function in cast("list[dict[str, object]]", out.get("functions", [])):
-        function_copy = copy.deepcopy(function)
-        function_copy["frame"] = _optimize_node(cast("dict[str, object]", function["frame"]), counts)
-        optimized_functions.append(function_copy)
-    out["functions"] = optimized_functions
+        function["frame"] = _optimize_node(cast("dict[str, object]", function["frame"]), counts)
     return out, counts
 
 
@@ -397,23 +393,22 @@ def _live_observations(module: Mapping[str, object]) -> list[tuple[str, str, str
     return observations
 
 
-def verify_optimization_step(before_ir: Mapping[str, object], after_ir: Mapping[str, object]) -> None:
-    """Reject unsound optimization steps that drop capability traps, bounds, or loan restoration."""
-    native_stage0_ir._validate_stage0_ir(after_ir)
+def _nodes_by_site(ir: Mapping[str, object]) -> dict[str, dict[str, object]]:
+    return {
+        str(node["site_id"]): node
+        for function in cast("list[dict[str, object]]", ir.get("functions", []))
+        for node in native_stage0_ir._collect_ir_nodes(function.get("frame"))
+        if node.get("site_id")
+    }
 
-    before_by_site = {
-        str(node.get("site_id", "")): node
-        for function in cast("list[dict[str, object]]", before_ir.get("functions", []))
-        for node in native_stage0_ir._collect_ir_nodes(function.get("frame"))
-        if node.get("site_id")
-    }
-    after_by_site = {
-        str(node.get("site_id", "")): node
-        for function in cast("list[dict[str, object]]", after_ir.get("functions", []))
-        for node in native_stage0_ir._collect_ir_nodes(function.get("frame"))
-        if node.get("site_id")
-    }
-    for site_id, before_node in before_by_site.items():
+
+def verify_optimization_step(
+    before_ir: Mapping[str, object], after_ir: Mapping[str, object],
+) -> tuple[dict[str, object], dict[str, object]]:
+    """Check capability, loan and observation preservation and return the output census and frame check."""
+    validation = native_stage0_ir._validate_stage0_ir(after_ir)
+    after_by_site = _nodes_by_site(after_ir)
+    for site_id, before_node in _nodes_by_site(before_ir).items():
         after_node = after_by_site.get(site_id)
         if after_node is None:
             continue
@@ -452,6 +447,7 @@ def verify_optimization_step(before_ir: Mapping[str, object], after_ir: Mapping[
             str(before_ir.get("module", "<module>")),
             "optimization changed reachable register reads, capability accesses or loan effects",
         )
+    return validation
 
 
 def optimize_stage0_ir(ir_doc: Mapping[str, object]) -> dict[str, object]:
@@ -461,11 +457,11 @@ def optimize_stage0_ir(ir_doc: Mapping[str, object]) -> dict[str, object]:
     nodes_before = _count_nodes(ir_doc)
 
     optimized, counts = _rewrite_once(ir_doc)
-    verify_optimization_step(ir_doc, optimized)
-    census, frame_check = native_stage0_ir._validate_stage0_ir(optimized)
+    census, frame_check = verify_optimization_step(ir_doc, optimized)
+    opt_bytes = canonical_bytes(optimized)
 
     re_optimized, second_counts = _rewrite_once(optimized)
-    idempotent = canonical_bytes(re_optimized) == canonical_bytes(optimized) and not any(second_counts.values())
+    idempotent = canonical_bytes(re_optimized) == opt_bytes and not any(second_counts.values())
     if not idempotent:
         raise Stage0OptRefusalError(
             "opt_not_idempotent",
@@ -473,7 +469,6 @@ def optimize_stage0_ir(ir_doc: Mapping[str, object]) -> dict[str, object]:
             f"second optimization pass still rewrote nodes: {second_counts}",
         )
 
-    opt_bytes = canonical_bytes(optimized)
     return {
         "schema": 1,
         "scope": "holdfast-native-stage0-opt-v1",

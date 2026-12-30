@@ -19,7 +19,7 @@ from typing import Final, cast
 from toolchain import (
     HoldFastError,
     elaborate,
-    first_slice,
+    env,
     graded_exchange,
     graded_fold_source,
     graded_source,
@@ -34,7 +34,6 @@ from toolchain.hashing import sha256_bytes
 TOOLS_DIR: Final = Path(__file__).resolve().parents[1]
 ROCQ_DIR: Final = TOOLS_DIR / "rocq"
 GRADED_LOWERING_ERASURE_V: Final = ROCQ_DIR / "graded_lowering_erasure.v"
-FREEHOLD_CCOMP_PATH: Final = first_slice.default_freehold_ccomp() or first_slice.QUALIFIED_Q39_CCOMP
 
 ROCQ_DEPENDENCIES: Final[tuple[str, ...]] = (
     "graded_pure",
@@ -282,16 +281,6 @@ int main(void) {
     return 0;
 }
 """
-
-
-def _resolve_optional_ccomp(ccomp_path: Path | None) -> Path | None:
-    """Resolve explicit ``ccomp_path`` or gate cleanly on optional FreeHold ``ccomp``."""
-    resolved = first_slice._resolve_ccomp(ccomp_path)
-    if resolved is not None:
-        return resolved
-    if ccomp_path is None and FREEHOLD_CCOMP_PATH.is_file():
-        return FREEHOLD_CCOMP_PATH.resolve()
-    return None
 
 
 def _instantiate_runtime_source(mapping: dict[str, str]) -> bytes:
@@ -571,7 +560,7 @@ def qualify_graded_lowering_erasure(
     replay_rocq: bool = True,
 ) -> dict[str, object]:
     """Qualify Q25be graded lowering and erasure with Rocq/rocqchk and C11/CompCert."""
-    resolved_ccomp = _resolve_optional_ccomp(ccomp_path)
+    resolved_ccomp = env.resolve_ccomp(ccomp_path)
     rocq_text = GRADED_LOWERING_ERASURE_V.read_text(encoding="utf-8")
     solver_ledger.check_kernel_profile(rocq_text)
     if ledger := solver_ledger.ledger(rocq_text):

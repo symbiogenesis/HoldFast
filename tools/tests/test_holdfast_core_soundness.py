@@ -7,6 +7,7 @@ import json
 import tempfile
 from dataclasses import replace
 from pathlib import Path
+from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure
 from toolchain import rocq_cache, solver_ledger
@@ -581,7 +582,11 @@ def _spec_json_roundtrip() -> None:
 
 
 def _packet_validator_sync_core_checks_without_rocq() -> None:
-    report = qualify_packet_core(replay_rocq=False)
+    with patch.object(CoreSoundnessChecker, "verify_program", autospec=True,
+                      side_effect=CoreSoundnessChecker.verify_program) as verify:
+        report = qualify_packet_core(replay_rocq=False)
+    checked = [call.args[1].name for call in verify.call_args_list]
+    ensure(len(checked) == len(set(checked)), f"packet cases checked more than once: {checked}")
     ensure(
         report["accepted"] is True and report["proof_erasure_verified"] is True,
         f"packet core observations or proof erasure check failed: {report}",

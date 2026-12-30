@@ -749,6 +749,12 @@ class CoreSoundnessChecker:
         self, prog_a: CoreProgram, prog_b: CoreProgram
     ) -> tuple[bool, str]:
         """Check that proof erasure preserves the runtime program and its observed state."""
+        return self._compare_erasure(prog_a, self.verify_program(prog_a), prog_b, self.verify_program(prog_b))
+
+    @staticmethod
+    def _compare_erasure(
+        prog_a: CoreProgram, verdict_a: CoreVerdict, prog_b: CoreProgram, verdict_b: CoreVerdict,
+    ) -> tuple[bool, str]:
         def runtime_steps(steps: tuple[CoreStep, ...]) -> tuple[CoreStep, ...]:
             return tuple(
                 replace(
@@ -758,8 +764,6 @@ class CoreSoundnessChecker:
                 if step.kind not in _ERASED_STEPS
             )
 
-        verdict_a = self.verify_program(prog_a)
-        verdict_b = self.verify_program(prog_b)
         if not verdict_a.accepted or not verdict_b.accepted:
             return (False, "both programs must be well-typed before erasure comparison")
         if replace(prog_a, name="", steps=runtime_steps(prog_a.steps)) != replace(
@@ -1358,8 +1362,9 @@ def qualify_packet_core(*, replay_rocq: bool = True) -> dict[str, object]:
                 or verdict.final_init.get(3) != "Init" or verdict.remaining_duties != ((20,) if code is None else ())):
             raise ValueError(f"packet core case {case} does not establish the expected exit observations")
 
-    erasure_ok, message = checker.check_proof_erasure_equivalence(
-        programs["success_returned_view"], programs["success_with_inline_proof"],
+    plain, annotated = "success_returned_view", "success_with_inline_proof"
+    erasure_ok, message = checker._compare_erasure(
+        programs[plain], verdicts[plain], programs[annotated], verdicts[annotated],
     )
     if not erasure_ok:
         raise ValueError(f"packet core proof erasure check failed: {message}")
@@ -1379,7 +1384,7 @@ def qualify_packet_core(*, replay_rocq: bool = True) -> dict[str, object]:
 
     rocq_units = checker.verify_in_rocq(
         tuple(verdicts.values()), packet_outcomes=outcomes,
-        packet_erasure_pair=(programs["success_returned_view"].name, programs["success_with_inline_proof"].name),
+        packet_erasure_pair=(programs[plain].name, programs[annotated].name),
     ) if replay_rocq else ()
     return {
         "accepted": True,

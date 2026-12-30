@@ -10,7 +10,7 @@ from typing import cast
 from tests.harness import TOOLS, Case, ensure, raises
 from toolchain import (
     elaborate,
-    first_slice,
+    env,
     gallina_module_name,
     parser,
     rocq_cache,
@@ -21,7 +21,6 @@ from toolchain import (
 
 INDEPENDENT_CASES = True
 ROOT = TOOLS.parent
-FREEHOLD_CCOMP = first_slice.default_freehold_ccomp() or first_slice.QUALIFIED_Q39_CCOMP
 
 
 def _host_assets_profiles_and_ifc_policy() -> None:
@@ -57,7 +56,7 @@ def _host_assets_profiles_and_ifc_policy() -> None:
     )
 
     with raises(ValueError):
-        secret_tag_trial._resolve_ccomp(Path("/nonexistent/holdfast-missing-ccomp"))
+        env.resolve_ccomp(Path("/nonexistent/holdfast-missing-ccomp"))
     with raises(ValueError):
         secret_tag_trial._build_c_oracle_source("/* empty */", mode="unsupported")
 
@@ -145,7 +144,7 @@ def _c11_oracle_functional_traces_zeroize_and_negative_controls() -> None:
 
 
 def _full_qualify_secret_tag_and_compcert() -> None:
-    ccomp_arg = FREEHOLD_CCOMP if FREEHOLD_CCOMP.is_file() else None
+    ccomp_arg = env.resolve_ccomp()
     report = secret_tag_trial.qualify_secret_tag(ROOT, ccomp_path=ccomp_arg, replay_rocq=True)
 
     ensure(report["schema"] == 1 and report["item"] == "Q25ek" and report["accepted"] is True, f"bad report: {report}")

@@ -12,7 +12,7 @@ from typing import cast
 from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure, raises
-from toolchain import arena_systems_trial, model_check, parser, rocq_cache, solver_ledger
+from toolchain import arena_systems_trial, env, model_check, parser, rocq_cache, solver_ledger
 from toolchain.hashing import sha256_bytes
 from toolchain.jsonutil import canonical_bytes
 
@@ -129,11 +129,7 @@ def _device_usage_byte_union_case() -> None:
 
 
 def _c11_oracle_and_fault_controls_case() -> None:
-    ccomp = (
-        arena_systems_trial.FREEHOLD_CCOMP_PATH
-        if arena_systems_trial.FREEHOLD_CCOMP_PATH.is_file()
-        else None
-    )
+    ccomp = env.resolve_ccomp()
     report = arena_systems_trial.qualify_arena_trial(ROOT, ccomp_path=ccomp, replay_rocq=True)
     ensure(report.get("accepted") is True, f"qualify_arena_trial failed: {report!r}")
     ensure(report.get("production_admission") is False, "production_admission must stay False")

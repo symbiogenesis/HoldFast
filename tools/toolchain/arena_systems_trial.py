@@ -17,7 +17,7 @@ from typing import Final, cast
 
 from toolchain import (
     c11_oracle,
-    first_slice,
+    env,
     model_check,
     mutation_laws,
     parser,
@@ -29,7 +29,6 @@ from toolchain.hashing import sha256_bytes
 TOOLS_DIR: Final = Path(__file__).resolve().parents[1]
 ROCQ_DIR: Final = TOOLS_DIR / "rocq"
 ARENA_SYSTEMS_TRIAL_V: Final = ROCQ_DIR / "arena_systems_trial.v"
-FREEHOLD_CCOMP_PATH: Final = first_slice.default_freehold_ccomp() or first_slice.QUALIFIED_Q39_CCOMP
 DMA_THEOREMS: Final = (
     "issued", "completion_exact", "confirmed_retirement", "stable_until_completion", "blocked", "reissue",
     "staged_bytes", "joint_reuse", "cancelled_transfer",
@@ -848,15 +847,6 @@ _ARENA_FAULT_CONTROLS: Final[tuple[tuple[str, str, int], ...]] = (
 )
 
 
-def _resolve_optional_ccomp(ccomp_path: Path | None) -> Path | None:
-    resolved = first_slice._resolve_ccomp(ccomp_path)
-    if resolved is not None:
-        return resolved
-    if ccomp_path is None and FREEHOLD_CCOMP_PATH.is_file():
-        return FREEHOLD_CCOMP_PATH.resolve()
-    return None
-
-
 def _run_model_check(root: Path) -> dict[str, object]:
     example_path = root / "examples" / "arena_lifecycle.hf"
     source = example_path.read_bytes()
@@ -925,8 +915,7 @@ def _run_rocq_replay(root: Path, *, replay_rocq: bool) -> dict[str, object]:
     }
 
 
-def _run_c_arena_oracle(*, ccomp_path: Path | None = None) -> dict[str, object]:
-    resolved_ccomp = _resolve_optional_ccomp(ccomp_path)
+def _run_c_arena_oracle(ccomp: Path | None) -> dict[str, object]:
     return c11_oracle.replay(
         label="Q25bs",
         stem="arena",
@@ -936,13 +925,13 @@ def _run_c_arena_oracle(*, ccomp_path: Path | None = None) -> dict[str, object]:
         expected_stdout=_ARENA_EXPECTED_STDOUT,
         controls=_ARENA_FAULT_CONTROLS,
         fault_body=lambda macro: f"hf_arena_obs_t obs; return hf_run_arena_trial({macro}, &obs);",
-        ccomp=resolved_ccomp,
+        ccomp=ccomp,
         ccomp_driver=_ARENA_CCOMP_DRIVER_C,
         include_macro=False,
     )
 
 
-def _publication_replay(root: Path, ccomp_path: Path | None) -> dict[str, object]:
+def _publication_replay(root: Path, ccomp: Path | None) -> dict[str, object]:
     driver = "int main(void) { return hf_run_dma(0); }"
     combined = "\n".join((
         _ARENA_ORACLE_C, mutation_laws._MUTATION_ORACLE_C,
@@ -951,7 +940,7 @@ def _publication_replay(root: Path, ccomp_path: Path | None) -> dict[str, object
     report = c11_oracle.replay(
         label="packet DMA", stem="publication", prefix="holdfast-dma-", oracle=combined,
         positive_driver=driver, expected_stdout="", ccomp_driver=driver,
-        ccomp=_resolve_optional_ccomp(ccomp_path),
+        ccomp=ccomp,
         controls=(
             ("ignore_generation", "HF_DMA_IGNORE_GENERATION", 41),
             ("ignore_event", "HF_DMA_IGNORE_EVENT", 42),
@@ -983,7 +972,8 @@ def qualify_arena_trial(
     resolved_root = root.resolve()
     model_report = _run_model_check(resolved_root)
     rocq_report = _run_rocq_replay(resolved_root, replay_rocq=replay_rocq)
-    c11_report = _run_c_arena_oracle(ccomp_path=ccomp_path)
+    ccomp = env.resolve_ccomp(ccomp_path)
+    c11_report = _run_c_arena_oracle(ccomp)
     observed = {name: value for name, _, value in
                 (field.partition("=") for field in cast("str", c11_report["stdout"]).split())}
     peak_live = int(observed["peak_live"])
@@ -1039,7 +1029,7 @@ def qualify_arena_trial(
             "right_boundary_usage": _device_usage(observed["usage_right_boundary"]),
         },
         "c11_oracle": c11_report,
-        "publication_dma": _publication_replay(resolved_root, ccomp_path),
+        "publication_dma": _publication_replay(resolved_root, ccomp),
     }
 
 

@@ -23,7 +23,7 @@ from typing import Final, cast
 from toolchain import (
     compiler_diff,
     elaborate,
-    first_slice,
+    env,
     gallina_module_name,
     parser,
     proofenv,
@@ -55,16 +55,11 @@ PENDING_EXTERNAL_PRODUCERS: Final[dict[str, str]] = {
     "Q25aq": "independently checked TAL and exact-image admission receipt (FreeHold Q35/Q39)",
 }
 
-_FALLBACK_FREEHOLD_CCOMP: Final = first_slice.QUALIFIED_Q39_CCOMP
 _EXTRA_HELPERS_END: Final = "#endif /* HOLDFAST_SYNC_EXTRA_HELPERS_H */"
 _FORBIDDEN_CT_LOOP_TOKEN_RE: Final = re.compile(r"\b(?:return|break|goto|if)\b")
 
 _EXIT_EARLY_EXIT_CAUGHT: Final = 41
 _EXIT_INCOMPLETE_ZEROIZE_CAUGHT: Final = 42
-
-
-def _resolve_ccomp(ccomp_path: Path | None) -> Path | None:
-    return first_slice._resolve_ccomp(ccomp_path)
 
 
 def _compile_rocq_laws(
@@ -646,7 +641,7 @@ def _run_compcert_oracle(
     *,
     ccomp_path: Path | None,
 ) -> dict[str, object]:
-    resolved_ccomp = _resolve_ccomp(ccomp_path)
+    resolved_ccomp = env.resolve_ccomp(ccomp_path)
     if resolved_ccomp is None:
         return {
             "available": False,

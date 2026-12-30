@@ -23,6 +23,7 @@ from toolchain import (
     asm,
     compiler_diff,
     dwarf_debug,
+    env,
     first_slice,
     solver_ledger,
     sync_lowering,
@@ -1012,7 +1013,7 @@ def emit_sync_debug_bundle(
     exe_path.write_bytes(artifacts.executable)
     dbg_path.write_bytes(artifacts.sidecar)
 
-    resolved_ccomp = first_slice._resolve_ccomp(ccomp_path)
+    resolved_ccomp = env.resolve_ccomp(ccomp_path)
     if resolved_ccomp is not None:
         comp_res = compiler_diff.compile_c([str(resolved_ccomp)], c_path, output_dir / "ccomp")
         if comp_res.exit_code != 0 or comp_res.stream is None:

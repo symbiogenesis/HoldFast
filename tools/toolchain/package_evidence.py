@@ -7,6 +7,7 @@ import subprocess
 from collections import deque
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from functools import cached_property
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import cast
@@ -247,6 +248,26 @@ class _WitnessProbe:
     navigation: Navigation = field(default_factory=Navigation)
     parsed: dict[str, Json] | None = None
     error: HoldFastError | None = None
+
+
+@dataclass(frozen=True)
+class _CheckedClosure:
+    """Keep each lock's syntax and outputs together for one comparison."""
+
+    raw: bytes
+    closure: packages.Closure
+    outputs: dict[str, CheckedElaboration]
+
+    @cached_property
+    def trees(self) -> dict[str, contract_diff.Node]:
+        return {module: json.loads(output.syntax) for module, output in self.outputs.items()}
+
+    @cached_property
+    def exports(self) -> dict[str, set[str]]:
+        return {
+            module: set(_public_declarations_in_ast(cast("contract_diff.Node", tree["ast"])))
+            for module, tree in self.trees.items()
+        }
 
 
 def _normalize_export_name(export: str) -> str:
@@ -662,8 +683,7 @@ def _caller_postcondition_uses(
 
 def _elaborate_client_against_closure(
     root: Path,
-    closure: packages.Closure,
-    outputs: dict[str, CheckedElaboration],
+    locked: _CheckedClosure,
     *,
     client_source: bytes | None,
     client_module: str | None,
@@ -671,6 +691,7 @@ def _elaborate_client_against_closure(
     postcondition_uses: dict[str, set[int]] | None = None,
 ) -> tuple[CheckedElaboration | None, str | None, str | None]:
     """Elaborate a frozen client module against a locked closure with sealed provider bodies."""
+    closure, outputs = locked.closure, locked.outputs
     if client_source is None:
         if client_module is None:
             return None, None, "no client_source or client_module specified"
@@ -679,52 +700,55 @@ def _elaborate_client_against_closure(
         return outputs[client_module], client_module, None
 
     try:
-        with parser.cached_build(root) as compiled:
-            client_parsed = parser.parse_source(compiled, client_source, surface=True)
-            if witness_probe is not None:
-                witness_probe.parsed = client_parsed
-            probe_ast = client_parsed.get("ast")
-            name_node = probe_ast.get("name") if isinstance(probe_ast, dict) else None
-            parsed_name = name_node.get("text") if isinstance(name_node, dict) else None
-            if not isinstance(parsed_name, str):
-                return None, client_module, "client source does not declare a module name"
-            if client_module is not None and parsed_name != client_module:
-                return None, parsed_name, f"client module '{parsed_name}' does not match '{client_module}'"
-            target_mod = parsed_name
+        if client_module is not None and closure.sources.get(client_module) == client_source:
+            client_parsed = locked.trees[client_module]
+        else:
+            with parser.cached_build(root) as compiled:
+                client_parsed = parser.parse_source(compiled, client_source, surface=True)
+        if witness_probe is not None:
+            witness_probe.parsed = client_parsed
+        probe_ast = client_parsed.get("ast")
+        name_node = probe_ast.get("name") if isinstance(probe_ast, dict) else None
+        parsed_name = name_node.get("text") if isinstance(name_node, dict) else None
+        if not isinstance(parsed_name, str):
+            return None, client_module, "client source does not declare a module name"
+        if client_module is not None and parsed_name != client_module:
+            return None, parsed_name, f"client module '{parsed_name}' does not match '{client_module}'"
+        target_mod = parsed_name
 
-            locked_source = closure.sources.get(target_mod)
-            if locked_source is not None and locked_source != client_source:
-                return None, target_mod, f"frozen client module '{target_mod}' has different source bytes from the lock"
-            if locked_source is not None and postcondition_uses is None:
-                return outputs[target_mod], target_mod, None
+        locked_source = closure.sources.get(target_mod)
+        if locked_source is not None and locked_source != client_source:
+            return None, target_mod, f"frozen client module '{target_mod}' has different source bytes from the lock"
+        if locked_source is not None and postcondition_uses is None:
+            return outputs[target_mod], target_mod, None
 
-            modules: list[tuple[bytes, object]] = [
-                (mod_src, client_parsed if mod_name == target_mod else parser.parse_source(compiled, mod_src, surface=True))
-                for mod_name, mod_src in closure.sources.items()
-            ]
-            scopes = dict(closure.scopes)
-            if locked_source is None:
-                modules.append((client_source, client_parsed))
-                scopes[target_mod] = PackageScope(
-                    sha256_bytes(b"frozen-client-probe"),
-                    frozenset({target_mod, *closure.sources.keys()}),
-                    "math-2",
-                )
-            navigation = witness_probe.navigation if witness_probe is not None else None
-            origins: list[GallinaOrigin] = []
-            if postcondition_uses is not None:
-                navigation = Navigation()
-            rebuilt = elaborate.elaborate_package(
-                modules,
-                scopes=scopes,
-                require_word_proofs=True,
-                output_limit=packages.MAX_GENERATED_BYTES,
-                navigation=navigation,
-                inspection_origins={target_mod: origins} if postcondition_uses is not None else None,
+        # [Elaboration](elaborate.py#_prepare_module) detaches and checks each tree against its source.
+        modules: list[tuple[bytes, object]] = [
+            (mod_src, locked.trees[mod_name]) for mod_name, mod_src in closure.sources.items()
+        ]
+        scopes = dict(closure.scopes)
+        if locked_source is None:
+            modules.append((client_source, client_parsed))
+            scopes[target_mod] = PackageScope(
+                sha256_bytes(b"frozen-client-probe"),
+                frozenset({target_mod, *closure.sources.keys()}),
+                "math-2",
             )
-            if postcondition_uses is not None and navigation is not None:
-                postcondition_uses.update(_caller_postcondition_uses(rebuilt[target_mod], navigation, origins))
-            return rebuilt[target_mod], target_mod, None
+        navigation = witness_probe.navigation if witness_probe is not None else None
+        origins: list[GallinaOrigin] = []
+        if postcondition_uses is not None:
+            navigation = Navigation()
+        rebuilt = elaborate.elaborate_package(
+            modules,
+            scopes=scopes,
+            require_word_proofs=True,
+            output_limit=packages.MAX_GENERATED_BYTES,
+            navigation=navigation,
+            inspection_origins={target_mod: origins} if postcondition_uses is not None else None,
+        )
+        if postcondition_uses is not None and navigation is not None:
+            postcondition_uses.update(_caller_postcondition_uses(rebuilt[target_mod], navigation, origins))
+        return rebuilt[target_mod], target_mod, None
     except (ValueError, TypeError, HoldFastError, OSError, RuntimeError) as err:
         if witness_probe is not None and isinstance(err, HoldFastError):
             cause = err.__cause__
@@ -734,16 +758,12 @@ def _elaborate_client_against_closure(
 
 def _resolve_witness_target_module(
     witness: DomainWitness,
-    outputs: dict[str, CheckedElaboration],
+    locked: _CheckedClosure,
 ) -> tuple[str | None, str | None]:
-    matches: list[str] = []
-    for mod_name, checked in outputs.items():
-        if witness.module and mod_name != witness.module:
-            continue
-        tree = cast("contract_diff.Node", json.loads(checked.syntax))
-        pub_decls = _public_declarations_in_ast(cast("contract_diff.Node", tree["ast"]))
-        if witness.declaration in pub_decls:
-            matches.append(mod_name)
+    matches = [
+        name for name, exports in locked.exports.items()
+        if (not witness.module or name == witness.module) and witness.declaration in exports
+    ]
     if len(matches) == 1:
         return matches[0], None
     if not matches:
@@ -815,15 +835,14 @@ def _witness_call_sites(
 
 def _evaluate_witness(
     root: Path,
-    closure: packages.Closure,
-    outputs: dict[str, CheckedElaboration],
+    locked: _CheckedClosure,
     witness: DomainWitness,
     *,
     index: int,
     batch: rocq_cache.BatchChecker | None,
     batch_allowed_axioms: list[str],
 ) -> tuple[bool | None, str | None, str | None]:
-    target_mod, target_err = _resolve_witness_target_module(witness, outputs)
+    target_mod, target_err = _resolve_witness_target_module(witness, locked)
     if target_mod is None:
         return None, target_err, None
     probe_mod = f"HoldFastWitnessProbe{index}"
@@ -831,8 +850,7 @@ def _evaluate_witness(
     probe = _WitnessProbe()
     checked, _, err = _elaborate_client_against_closure(
         root,
-        closure,
-        outputs,
+        locked,
         client_source=probe_src,
         client_module=probe_mod,
         witness_probe=probe,
@@ -893,9 +911,9 @@ def _load_checked_closure(
     root: Path,
     workspace: Path,
     lock_path: Path,
-) -> tuple[bytes, packages.Closure, dict[str, CheckedElaboration]] | str:
+) -> _CheckedClosure | str:
     try:
-        return packages.checked_modules(root, workspace, lock_path)
+        return _CheckedClosure(*packages.checked_modules(root, workspace, lock_path))
     except (ValueError, TypeError, HoldFastError, OSError) as err:
         return str(err)
 
@@ -978,14 +996,12 @@ def _refusal_report(
 
 
 def _aggregate_contract_diffs(
-    baseline_closure: packages.Closure,
-    baseline_outputs: dict[str, CheckedElaboration],
-    candidate_closure: packages.Closure,
-    candidate_outputs: dict[str, CheckedElaboration],
+    baseline: _CheckedClosure,
+    candidate: _CheckedClosure,
     *, semantic: bool,
 ) -> tuple[Object, set[str], list[str]]:
-    b_mods = set(baseline_closure.sources)
-    c_mods = set(candidate_closure.sources)
+    b_mods = set(baseline.closure.sources)
+    c_mods = set(candidate.closure.sources)
     shared_modules = sorted(b_mods & c_mods)
     added_modules = sorted(c_mods - b_mods)
     removed_modules = sorted(b_mods - c_mods)
@@ -1011,13 +1027,9 @@ def _aggregate_contract_diffs(
         named_clauses.extend({**clause, "declaration": f"{module}.{clause['declaration']}"} for clause in clauses)
 
     for mod in shared_modules:
-        b_tree = cast("contract_diff.Node", json.loads(baseline_outputs[mod].syntax))
-        c_tree = cast("contract_diff.Node", json.loads(candidate_outputs[mod].syntax))
         mod_diff = contract_diff.compare(
-            baseline_closure.sources[mod],
-            b_tree,
-            candidate_closure.sources[mod],
-            c_tree,
+            baseline.closure.sources[mod], baseline.trees[mod],
+            candidate.closure.sources[mod], candidate.trees[mod],
             semantic=semantic,
         )
         module_diffs[mod] = mod_diff
@@ -1078,14 +1090,14 @@ def _aggregate_contract_diffs(
                 breaking_reasons.append(f"public signature/type changed on '{qname}': {', '.join(sorted(remaining))}")
 
     for mod in added_modules:
-        tree = cast("contract_diff.Node", json.loads(candidate_outputs[mod].syntax))
+        tree = candidate.trees[mod]
         pub_decls, _ = contract_diff.public_interface(cast("contract_diff.Node", tree["ast"]))
         record_names(mod, contract_diff.label_changes({}, pub_decls))
         for name, decl in pub_decls.items():
             added_public[f"{mod}.{name}"] = strip_spans(decl)
 
     for mod in removed_modules:
-        tree = cast("contract_diff.Node", json.loads(baseline_outputs[mod].syntax))
+        tree = baseline.trees[mod]
         pub_decls, _ = contract_diff.public_interface(cast("contract_diff.Node", tree["ast"]))
         record_names(mod, contract_diff.label_changes(pub_decls, {}))
         for name, decl in pub_decls.items():
@@ -1227,11 +1239,11 @@ def compare_locked_packages(
             reasons.append(f"candidate lock/elaboration failed: {c_err}")
         return _refusal_report(reasons, baseline_error=b_err, candidate_error=c_err)
 
-    b_raw, b_closure, b_outputs = b_loaded
-    c_raw, c_closure, c_outputs = c_loaded
+    b_raw, b_closure, b_outputs = b_loaded.raw, b_loaded.closure, b_loaded.outputs
+    c_raw, c_closure, c_outputs = c_loaded.raw, c_loaded.closure, c_loaded.outputs
 
     diff_summary, risk_flags, breaking_reasons = _aggregate_contract_diffs(
-        b_closure, b_outputs, c_closure, c_outputs, semantic=review_api and replay_rocq,
+        b_loaded, c_loaded, semantic=review_api and replay_rocq,
     )
     changed_prior_postconditions = cast("dict[str, list[int]]", diff_summary["changed_prior_postconditions"])
     if match_theorems:
@@ -1314,11 +1326,11 @@ def compare_locked_packages(
     try:
         if client_source is not None:
             b_checked, b_mod, b_elab_err = _elaborate_client_against_closure(
-                root, b_closure, b_outputs, client_source=client_source, client_module=client_module,
+                root, b_loaded, client_source=client_source, client_module=client_module,
                 postcondition_uses=b_postcondition_uses if changed_prior_postconditions else None,
             )
             c_checked, c_mod, c_elab_err = _elaborate_client_against_closure(
-                root, c_closure, c_outputs, client_source=client_source, client_module=client_module,
+                root, c_loaded, client_source=client_source, client_module=client_module,
                 postcondition_uses=c_postcondition_uses if changed_prior_postconditions else None,
             )
             resolved_client_mod = b_mod or c_mod or client_module
@@ -1382,8 +1394,7 @@ def compare_locked_packages(
         for idx, witness in enumerate(domain_witnesses):
             b_ok, b_w_err, b_target = _evaluate_witness(
                 root,
-                b_closure,
-                b_outputs,
+                b_loaded,
                 witness,
                 index=idx,
                 batch=batch,
@@ -1391,8 +1402,7 @@ def compare_locked_packages(
             )
             c_ok, c_w_err, c_target = _evaluate_witness(
                 root,
-                c_closure,
-                c_outputs,
+                c_loaded,
                 witness,
                 index=idx,
                 batch=batch,

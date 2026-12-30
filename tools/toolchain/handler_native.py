@@ -5,7 +5,7 @@ against the full tree of expected observations at every cut.
 
 from pathlib import Path
 
-from toolchain import c11_oracle, first_slice
+from toolchain import c11_oracle, env
 from toolchain.hashing import sha256_bytes
 
 _DRIVER = """\
@@ -86,7 +86,6 @@ static const struct hf_observation hf_expected[HF_LENGTH] = {{
 }};
 {_DRIVER}"""
     positive = "int main(void) { return hf_trial(0u); }"
-    ccomp = first_slice.default_freehold_ccomp() or first_slice.QUALIFIED_Q39_CCOMP
     result = c11_oracle.replay(
         label="snapshot choice", stem="handler_choice", prefix="holdfast-choice-c11-",
         oracle=oracle, positive_driver=positive, expected_stdout="",
@@ -95,7 +94,7 @@ static const struct hf_observation hf_expected[HF_LENGTH] = {{
             ("changed_owner", "13", 13), ("lost_calls", "14", 14), ("exhaustion", "15", 3),
         ),
         fault_body=lambda fault: f"return hf_trial({fault}u);", include_macro=False,
-        ccomp=ccomp if ccomp.is_file() else None, ccomp_driver=positive, trace_events=len(code),
+        ccomp=env.resolve_ccomp(), ccomp_driver=positive, trace_events=len(code),
     )
     return result | {
         "cuts": len(code) + 1, "image_sha256": sha256_bytes(image.encode()),

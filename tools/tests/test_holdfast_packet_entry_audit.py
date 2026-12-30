@@ -15,6 +15,7 @@ from tests.harness import TOOLS, Case, ensure, raises
 from tests.test_holdfast_packet_protected import BOUND_CHECK, GUARD, REFUSAL, SYMBOLS, _trace
 from toolchain import (
     commit_trace,
+    env,
     first_slice,
     packet_entry_audit,
     packet_protected,
@@ -270,7 +271,7 @@ def _cold_branch_trace_collision() -> None:
     process = {"returncode": 0}
     changed = [*trace[:-1], "T 0 1"]
     with (
-        patch.object(first_slice, "_resolve_ccomp", return_value=None),
+        patch.object(env, "resolve_ccomp", return_value=None),
         patch.object(packet_entry_audit, "_resolve_sail", return_value=(Path(__file__), Path(__file__))),
         patch.object(packet_entry_audit, "ADVERSARIAL_CASES", packet_entry_audit.ADVERSARIAL_CASES[:1]),
         patch.object(packet_entry_audit, "_run_sail_case", side_effect=[(trace, process), (changed, process)]),
@@ -340,7 +341,7 @@ def _end_to_end_audit_with_rocq_and_sail_case() -> None:
 
 
 def _ccomp_backed_audit_case() -> None:
-    ccomp = first_slice.default_freehold_ccomp()
+    ccomp = env.resolve_ccomp()
     if ccomp is None:
         return
     report = packet_entry_audit.audit_packet_entry(ROOT, ccomp_path=ccomp, replay_rocq=False)

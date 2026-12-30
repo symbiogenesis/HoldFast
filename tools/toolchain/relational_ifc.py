@@ -600,12 +600,9 @@ class IfcChecker:
 
 def verify_ct_c11_oracle(*, ccomp_path: Path | None = None) -> dict[str, object]:
     """Compile and execute the freestanding C11 CT/IFC oracle, fault controls, and optional CompCert 3.17 build."""
-    from toolchain import c11_oracle, first_slice
+    from toolchain import c11_oracle, env
 
-    freehold_ccomp = first_slice.default_freehold_ccomp() or first_slice.QUALIFIED_Q39_CCOMP
-    resolved_ccomp = first_slice._resolve_ccomp(ccomp_path)
-    if resolved_ccomp is None and ccomp_path is None and freehold_ccomp.is_file():
-        resolved_ccomp = freehold_ccomp.resolve()
+    resolved_ccomp = env.resolve_ccomp(ccomp_path)
 
     return c11_oracle.replay(
         label="IFC",

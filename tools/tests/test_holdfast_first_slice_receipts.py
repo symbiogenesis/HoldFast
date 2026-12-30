@@ -1717,15 +1717,19 @@ def _explicit_compiler_path() -> None:
     with tempfile.TemporaryDirectory() as temporary:
         directory = Path(temporary)
         missing = directory / "ccomp"
-        with patch.object(slice_harness, "DEFAULT_CCOMP_CANDIDATES", (str(missing),)):
-            ensure(slice_harness._resolve_ccomp(None) is None, "optional compiler discovery changed")
+        fallback = directory / "fallback"
+        with patch.object(env, "DEFAULT_CCOMP_CANDIDATES", (missing, fallback)):
+            ensure(env.resolve_ccomp() is None, "optional compiler discovery changed")
+            fallback.touch()
+            ensure(env.resolve_ccomp() == fallback.resolve(), "late compiler installation missed")
             for invalid in (missing, directory):
                 with raises(ValueError, msg="explicit compiler replay silently skipped") as raised:
                     slice_harness._execution_inputs(invalid)
                 error = raised.exception
                 ensure(str(invalid) in str(error) and "--ccomp" in str(error), "compiler path diagnostic lost")
             missing.touch()
-            ensure(slice_harness._resolve_ccomp(missing) == missing.resolve(), "explicit compiler path changed")
+            ensure(env.resolve_ccomp() == missing.resolve(), "compiler discovery retained an old fallback")
+            ensure(env.resolve_ccomp(fallback) == fallback.resolve(), "explicit compiler must override discovery")
 
 
 @patch("toolchain.env.typed_ccomp_flag", new=lambda: "-ftest-typed")

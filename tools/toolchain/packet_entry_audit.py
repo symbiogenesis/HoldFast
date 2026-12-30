@@ -780,7 +780,7 @@ def audit_packet_entry(
         rocq_verified = True
 
     entry_bridge = entry_bridge_proof_audit(root, replay_rocq=replay_rocq)
-    ccomp = first_slice._resolve_ccomp(ccomp_path)
+    ccomp = env.resolve_ccomp(ccomp_path)
     sail = _resolve_sail(simulator_path, profile_path)
     target_paths = {"ccomp": ccomp, "simulator": sail[0] if sail else None, "profile": sail[1] if sail else None}
 

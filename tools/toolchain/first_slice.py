@@ -175,14 +175,6 @@ _VIEW_PERTURBATIONS: Final = {
 _VIEW_CONTROL_SITE: Final = re.compile(r"^( *)\x00\n", re.MULTILINE)
 _HARNESS_CHECKS: Final = 20
 
-QUALIFIED_Q39_CCOMP: Final = Path("/root/build/lane-q39-replan-20261203/qual-v2-1/qualified/compiler/ccomp")
-DEFAULT_CCOMP_CANDIDATES: Final[tuple[str, ...]] = (
-    "/root/build/lane-q39-replan-20261203/qual-v2-1/qualified/compiler/ccomp",
-    "/root/build/lane-hf-q25ba-85b9462-20261127/ccomp-readonly/compiler/ccomp",
-    "/root/build/lane-scalar-effects-20260926/kernel-protected-final/plain/ccomp",
-    "/root/build/compiler-unblock-integration-20260921/compiler/ccomp",
-)
-
 EXPECTED_LAWS: Final[tuple[str, ...]] = (
     "LawInhabitedByteCase",
     "LawAllocZeroedRead",
@@ -534,7 +526,7 @@ def _revision(root: Path) -> str:
 
 
 def _execution_inputs(ccomp_path: Path | None) -> dict[str, object]:
-    compiler = _resolve_ccomp(ccomp_path)
+    compiler = env.resolve_ccomp(ccomp_path)
     loaded = env.load(toolchain=False)
     files = {"simulator": loaded.simulator, "profile": loaded.profile,
              "python": Path(sys.executable)}
@@ -2689,23 +2681,6 @@ def _verify_retained_scalar_cold_branch(row: object, directory: Path, artifacts:
         raise ValueError("purecap error-branch control changed the passing Sail trace")
 
 
-def default_freehold_ccomp() -> Path | None:
-    """Return the first installed FreeHold typed CompCert binary from `DEFAULT_CCOMP_CANDIDATES`."""
-    return _resolve_ccomp(None)
-
-
-def _resolve_ccomp(ccomp_path: Path | None) -> Path | None:
-    if ccomp_path is not None:
-        if not ccomp_path.is_file():
-            raise ValueError(f"--ccomp requires the FreeHold typed compiler executable at {ccomp_path}")
-        return ccomp_path.resolve()
-    for candidate in DEFAULT_CCOMP_CANDIDATES:
-        path = Path(candidate)
-        if path.is_file():
-            return path.resolve()
-    return None
-
-
 def _run_negative_controls(compiled: holdfast_parser.Build, directory: Path) -> list[dict[str, object]]:
     results: list[dict[str, object]] = []
     sources = directory / "negative-controls"
@@ -2830,7 +2805,7 @@ def _qualify_attempt(
 ) -> dict[str, object]:
     source_path = root / EXAMPLE
     source = holdfast_parser.read_source(source_path)
-    resolved_ccomp = _resolve_ccomp(ccomp_path)
+    resolved_ccomp = env.resolve_ccomp(ccomp_path)
     controls = PERTURBED_CASES if resolved_ccomp is not None else ()
     phase = nullcontext if timing is None else timing.span
     with phase("packet"):

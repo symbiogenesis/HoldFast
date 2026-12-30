@@ -6,6 +6,7 @@ from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import cast
+from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure
 from tests.test_holdfast_packages import _write
@@ -673,9 +674,13 @@ public definition bool Flag(bool code) => code;
             invalid_short, name="short-2-byte-packet",
             call_args_hf=short.call_args_hf.replace("3usize", "2usize"),
         )
-        baseline_ok = package_evidence.compare_locked_packages(
-            ROOT, base_dir, b_lock, base_dir, b_lock, domain_witnesses=[*witnesses, invalid_two_byte],
-        )
+        with patch.object(parser, "parse_source", wraps=parser.parse_source) as parse:
+            baseline_ok = package_evidence.compare_locked_packages(
+                ROOT, base_dir, b_lock, base_dir, b_lock, domain_witnesses=[*witnesses, invalid_two_byte],
+            )
+        provider = (base_dir / "validator/v1/module.hf").read_bytes()
+        ensure(sum(call.args[1] == provider for call in parse.call_args_list) == 2,
+               "each lock should parse its provider once across all probes")
         ensure(baseline_ok["verdict"] == "compatible-source-verified",
                f"legal and invalid witnesses did not meet baseline expectations: {baseline_ok}")
         baseline_domain = _as_dict(baseline_ok["domain_checks"], "domain_checks")

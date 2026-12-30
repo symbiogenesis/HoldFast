@@ -4,13 +4,13 @@
 from __future__ import annotations
 
 import copy
-from typing import Final, cast
+from typing import cast
 
 from tests.harness import TOOLS, Case, ensure, raises
 from toolchain import (
     HoldFastError,
     elaborate,
-    first_slice,
+    env,
     frontend_correspondence,
     parser,
     rocq_cache,
@@ -21,7 +21,6 @@ from toolchain.elaborate_types import CheckedElaboration
 
 INDEPENDENT_CASES = True
 ROOT = TOOLS.parent
-CCOMP_PATH: Final = first_slice.default_freehold_ccomp() or first_slice.QUALIFIED_Q39_CCOMP
 
 
 def _rocq_proofs_case() -> None:
@@ -51,7 +50,7 @@ def _rocq_proofs_case() -> None:
 
 
 def _examples_module_correspondence_case() -> None:
-    optional_ccomp = CCOMP_PATH if CCOMP_PATH.is_file() else None
+    optional_ccomp = env.resolve_ccomp()
 
     fs_rep = frontend_correspondence.check_module_correspondence(
         ROOT, ROOT / "examples" / "first_slice.hf", replay_rocq=False, ccomp_path=optional_ccomp,
@@ -92,7 +91,7 @@ def _examples_module_correspondence_case() -> None:
 
 
 def _qualify_end_to_end_case() -> None:
-    optional_ccomp = CCOMP_PATH if CCOMP_PATH.is_file() else None
+    optional_ccomp = env.resolve_ccomp()
     report = frontend_correspondence.qualify_frontend_correspondence(
         ROOT, replay_rocq=True, ccomp_path=optional_ccomp,
     )
