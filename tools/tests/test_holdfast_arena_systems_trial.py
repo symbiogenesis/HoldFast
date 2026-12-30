@@ -6,11 +6,15 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import tempfile
+from pathlib import Path
 from typing import cast
+from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure, raises
-from toolchain import arena_systems_trial, rocq_cache, solver_ledger
+from toolchain import arena_systems_trial, model_check, parser, rocq_cache, solver_ledger
 from toolchain.hashing import sha256_bytes
+from toolchain.jsonutil import canonical_bytes
 
 INDEPENDENT_CASES = True
 ROOT = TOOLS.parent
@@ -67,12 +71,46 @@ def _rocq_arena_proofs_case() -> None:
 
 def _arena_lifecycle_model_check_case() -> None:
     report = arena_systems_trial._run_model_check(ROOT)
-    expected_sha = sha256_bytes((ROOT / "examples" / "arena_lifecycle.hf").read_bytes())
+    source = (ROOT / "examples" / "arena_lifecycle.hf").read_bytes()
+    expected_sha = sha256_bytes(source)
     ensure(report["machine"] == "ArenaLifecycle", f"unexpected machine: {report!r}")
     ensure(report["verdict"] == "safe", f"ArenaLifecycle model check failed: {report!r}")
     ensure(report["states_explored"] == 15, f"unexpected state count: {report!r}")
     ensure(report["transitions_evaluated"] == 14, f"unexpected transition count: {report!r}")
     ensure(report["source_sha256"] == expected_sha, f"source_sha256 mismatch: {report!r}")
+    reach = cast("dict[str, object]", report["reach"])
+    ensure(reach["condition"] == ["resetRefused=true", "staleCompletion=true"]
+           and reach["status"] == "reachable" and reach["matching_states"] == 1,
+           f"missing combined reset and completion scenario: {reach!r}")
+    ensure(report["deadlock_free"] == {
+        "condition": ["staleCompletion=false"], "matching_states": 12, "status": "deadlock-free",
+    }, f"unexpected pre-completion deadlock check: {report!r}")
+    with parser.cached_build(ROOT) as compiled:
+        tree = parser.parse_source(compiled, source, surface=True)
+    replay = model_check.replay(source, tree, "ArenaLifecycle", canonical_bytes(reach["recording"]))
+    ensure(replay["status"] == "prefix-checked" and replay["events"] == 6, f"bad arena witness: {replay!r}")
+
+
+def _arena_lifecycle_query_refusals() -> None:
+    source = (ROOT / "examples" / "arena_lifecycle.hf").read_bytes()
+    with tempfile.TemporaryDirectory() as tmp, parser.cached_build(ROOT) as compiled:
+        path = Path(tmp) / "examples" / "arena_lifecycle.hf"
+        path.parent.mkdir()
+        for status, change in (
+            ("unreachable-state", source.replace(b"next deviceGrant = false;",
+                                                b"next deviceGrant = false; next resetRefused = false;")),
+            ("deadlock", source.replace(b"&& !staleCompletion)", b"&& !staleCompletion && cancelled)")),
+        ):
+            path.write_bytes(change)
+            tree = parser.parse_source(compiled, change, surface=True)
+            safety = model_check.check(change, tree, "ArenaLifecycle")
+            ensure(safety["status"] == "safe", f"{status} control lost ordinary safety: {safety!r}")
+            with (
+                patch.object(parser, "cached_build", return_value=contextlib.nullcontext(compiled)),
+                raises(ValueError) as failure,
+            ):
+                arena_systems_trial.qualify_arena_trial(Path(tmp), replay_rocq=False)
+            ensure(f"model check failed ({status})" in str(failure.exception), str(failure.exception))
 
 
 def _device_usage_byte_union_case() -> None:
@@ -251,6 +289,9 @@ def _cli_main_case() -> None:
     payload = json.loads(buf.getvalue())
     ensure(payload["item"] == "Q25bs" and payload["accepted"] is True, f"unexpected CLI payload: {payload!r}")
     ensure(payload["production_admission"] is False, "CLI payload must preserve production_admission=False")
+    model = payload["model_check"]
+    ensure(model["reach"]["recording"]["source_sha256"] == model["source_sha256"]
+           and model["deadlock_free"]["status"] == "deadlock-free", "CLI lost the lifecycle query evidence")
 
 
 def cases() -> list[Case]:
@@ -266,8 +307,13 @@ def cases() -> list[Case]:
             lane="toolchain",
         ),
         Case(
-            "Q25bs ArenaLifecycle CPU model checker safe verdict",
+            "Q25bs ArenaLifecycle safety, combined scenario and deadlock check",
             _arena_lifecycle_model_check_case,
+            lane="toolchain",
+        ),
+        Case(
+            "Q25bs rejects missing lifecycle scenarios and premature deadlocks independently",
+            _arena_lifecycle_query_refusals,
             lane="toolchain",
         ),
         Case(

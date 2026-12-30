@@ -67,6 +67,11 @@ and satisfy the [release gate](../extensions/handlers-async.md#cancellation-comm
 before resetting the arena and reissuing the backing. Replay a late completion
 for the previous grant and verify that the new grant stays live.
 
+The trial [checks the lifecycle model](../tooling/model-checking.md#finding-states-and-deadlocks)
+for a single history with both reset refusal and late completion, retains
+the replayable witness in `model_check.reach.recording` and requires an
+enabled transition in every reachable state before late completion.
+
 The local C11 trial preserves the represented state on an overlapping
 submission and accepts half-open grants that touch either end of a live
 allocation. The model records the granted offset, size and alignment.
