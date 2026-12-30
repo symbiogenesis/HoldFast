@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Bounded value and callable discovery from checked pure compiler facts."""
 
+from bisect import bisect_right
 from dataclasses import dataclass
 from typing import cast
 
@@ -61,48 +62,67 @@ def _completion(snapshot: SourceSnapshot, inspection: Inspection, position: Posi
     return {"isIncomplete": True, "items": items}
 
 
-@dataclass(frozen=True)
-class _CallSite:
-    open_end: int
-    close_start: int
+@dataclass(frozen=True, slots=True)
+class _Call:
     callee: int
-    comma_offsets: tuple[int, ...]
+    parameter: int
 
 
-def _call_sites(snapshot: SourceSnapshot, inspection: Inspection) -> list[_CallSite]:
+@dataclass(frozen=True, slots=True)
+class CallIndex:
+    """The innermost checked call changes only just after a call delimiter."""
+
+    inspection: Inspection
+    offsets: tuple[int, ...]
+    calls: tuple[_Call | None, ...]
+
+    def at(self, cursor: int) -> _Call | None:
+        return self.calls[bisect_right(self.offsets, cursor) - 1]
+
+
+def index_calls(snapshot: SourceSnapshot, inspection: Inspection) -> CallIndex:
+    """Keep an initial empty state and at most one change per concrete token."""
+    if inspection.snapshot_id != snapshot.identity:
+        raise InspectionError("Callable facts differ from the current snapshot")
     resolved = {item.start: item.symbol
                 for item in inspection.occurrences
                 if not item.declaration and inspection.symbols[item.symbol].kind == "function"}
     try:
-        tokens = [piece for piece in concrete.parts(snapshot.source)
-                  if piece["kind"] in concrete.TOKEN_KINDS]
+        pieces = concrete.parts(snapshot.source)
     except (ValueError, HoldFastError) as error:
         raise InspectionError("Callable token context unavailable or exceeds bounds") from error
-    stack: list[tuple[int, int | None, list[int]]] = []
-    result: list[_CallSite] = []
-    previous: dict[str, object] | None = None
-    for token in tokens:
+    offsets = [0]
+    calls: list[_Call | None] = [None]
+    stack: list[tuple[bool, _Call | None]] = []
+    active = None
+    previous = -1
+    for token in pieces:
+        if token["kind"] not in concrete.TOKEN_KINDS:
+            continue
         first, last = cast("list[int]", token["span"])
         spelling = token["text"]
         if spelling == "(":
-            identity = None if previous is None else resolved.get(cast("list[int]", previous["span"])[0])
-            stack.append((last, identity, []))
-        elif spelling == "," and stack:
-            stack[-1][2].append(first)
+            identity = resolved.get(previous)
+            stack.append((identity is not None, active))
+            if identity is not None:
+                active = _Call(identity, 0)
+        elif spelling == "," and stack and stack[-1][0] and active is not None:
+            active = _Call(active.callee, active.parameter + 1)
         elif spelling == ")":
             if not stack:
                 raise InspectionError("Unbalanced callable token context")
-            start, identity, comma_offsets = stack.pop()
-            if identity is not None:
-                result.append(_CallSite(start, first, identity, tuple(comma_offsets)))
-        previous = token
+            _, active = stack.pop()
+        if active is not calls[-1]:
+            offsets.append(last)
+            calls.append(active)
+        previous = first
     if stack:
         raise InspectionError("Unbalanced callable token context")
-    return result
+    return CallIndex(inspection, tuple(offsets), tuple(calls))
 
 
 def project_discovery(snapshot: SourceSnapshot, inspection: Inspection | None, method: str,
-                      position: Position | None) -> object:
+                      position: Position | None, *, calls: CallIndex | None = None) -> object:
     """Project current checked call identities; completion publishes only explicit edits."""
     if inspection is not None and inspection.snapshot_id != snapshot.identity:
         raise InspectionError("Callable facts differ from the current snapshot")
@@ -115,8 +135,11 @@ def project_discovery(snapshot: SourceSnapshot, inspection: Inspection | None, m
     if method != "textDocument/signatureHelp":
         raise InspectionError("Unknown callable discovery method")
     cursor = snapshot.lsp_position_to_byte(*position)
-    selected = min((call for call in _call_sites(snapshot, inspection) if call.open_end <= cursor <= call.close_start),
-                   key=lambda call: call.close_start - call.open_end, default=None)
+    if calls is None:
+        calls = index_calls(snapshot, inspection)
+    elif calls.inspection is not inspection:
+        raise InspectionError("Call index differs from the current inspection")
+    selected = calls.at(cursor)
     if selected is None:
         return None
     symbol = inspection.symbols[selected.callee]
@@ -127,5 +150,5 @@ def project_discovery(snapshot: SourceSnapshot, inspection: Inspection | None, m
         signature["documentation"] = {"kind": "plaintext", "value": symbol.documentation}
     result: dict[str, object] = {"signatures": [signature], "activeSignature": 0}
     if parameters:
-        result["activeParameter"] = min(sum(offset < cursor for offset in selected.comma_offsets), len(parameters) - 1)
+        result["activeParameter"] = min(selected.parameter, len(parameters) - 1)
     return result

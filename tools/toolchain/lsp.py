@@ -5,6 +5,7 @@ import subprocess
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass, replace
+from functools import cached_property
 from typing import BinaryIO, Never, cast
 
 from toolchain import lsp_actions, lsp_discovery, lsp_proofs, lsp_workspace
@@ -50,10 +51,14 @@ type VerificationHover = Callable[[bytes, int], dict[str, object] | None]
 
 @dataclass(frozen=True)
 class _CachedInspection:
-    snapshot_id: str
+    snapshot: SourceSnapshot
     inspection_generation: int
     producer: Inspector
     facts: Inspection
+
+    @cached_property
+    def calls(self) -> lsp_discovery.CallIndex:
+        return lsp_discovery.index_calls(self.snapshot, self.facts)
 
 
 @dataclass(frozen=True)
@@ -185,7 +190,7 @@ class Server:
     def _inspect_snapshot(self, snapshot: SourceSnapshot) -> Inspection | None:
         inspector, inspection_generation = self.inspector, self._inspection_generation
         cached = self._inspection_cache.get(snapshot.uri)
-        if (cached is not None and cached.snapshot_id == snapshot.identity
+        if (cached is not None and cached.snapshot is snapshot
                 and cached.inspection_generation == inspection_generation and cached.producer is inspector):
             return cached.facts
         self._inspection_cache.pop(snapshot.uri, None)
@@ -196,7 +201,7 @@ class Server:
             raise InspectionError("Inspection producer or source changed during inspection")
         if facts is not None:
             self._inspection_cache[snapshot.uri] = _CachedInspection(
-                snapshot.identity, inspection_generation, inspector, facts)
+                snapshot, inspection_generation, inspector, facts)
         return facts
 
     def _new_snapshot(self, uri: str, version: int, text: str) -> SourceSnapshot:
@@ -303,7 +308,9 @@ class Server:
         if method == "textDocument/completion" and facts is None and completer is not None and position is not None:
             cursor = snapshot.lsp_position_to_byte(*position)
             return project_recovery(snapshot, position, completer(snapshot.source, cursor))
-        return lsp_discovery.project_discovery(snapshot, facts, method, position)
+        calls = (self._inspection_cache[snapshot.uri].calls
+                 if method == "textDocument/signatureHelp" and facts is not None else None)
+        return lsp_discovery.project_discovery(snapshot, facts, method, position, calls=calls)
 
     def _handle_document_request(self, request_id: object, method: str,
                                  params: dict[str, object]) -> dict[str, object]:
