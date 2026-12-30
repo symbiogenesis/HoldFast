@@ -58,7 +58,7 @@ def function(image: bytes, name: str) -> tuple[int, int, int]:
     section = elf.get_section(symbol["st_shndx"])
     start, size = symbol["st_value"], symbol["st_size"]
     if not isinstance(start, int) or not isinstance(size, int):
-        raise ValueError("non-integer search function address or size")
+        raise TypeError("non-integer search function address or size")
     offset = section["sh_offset"] + start - section["sh_addr"]
     if (not isinstance(offset, int) or start % 4 or size <= 0 or size % 4 or offset < 0 or offset + size > len(image)
             or not section["sh_flags"] & SH_FLAGS.SHF_EXECINSTR
