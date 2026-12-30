@@ -29,6 +29,7 @@ from toolchain.elaborate_types import CheckedElaboration
 from toolchain.hashing import sha256_bytes
 from toolchain.jsonutil import canonical_bytes
 from toolchain.signature_fields import search_fields
+from toolchain.source import SourceIndex
 from toolchain.source_file import ensure_unchanged, read_source
 
 WORKSPACE = "examples/math-packages"
@@ -43,6 +44,15 @@ MAP_LOCKS = {"v1": f"{UPGRADE}/baseline.lock", "v2": f"{UPGRADE}/candidate.lock"
 FILES = (LOCK, PAGE, SEARCH, INDEX, STARTER_LOCK, SIGNATURES, *MAP_LOCKS.values(),
          *(f"{UPGRADE}/{name}" for name in release_upgrade.FILES))
 _TASKS = {"Look up a key", "Fill a buffer", "Decode bytes", "Find a proof"}
+
+
+@dataclass(frozen=True)
+class ReleaseSignatures:
+    """The current invocation's public interface projection and lock for freshness checks."""
+
+    workspace: str
+    raw_lock: bytes
+    signatures: dict[str, object]
 
 
 @dataclass(frozen=True)
@@ -115,7 +125,8 @@ def _refusal(root: Path, spec: dict[str, str], entries: Mapping[str, Entry], clo
     original = closure.sources[module]
     change = entry.start + len(entry.source[:entry.source.index(spec["remove"])].encode())
     edited = original[:change] + original[change + len(spec["remove"].encode()):]
-    line = original[:entry.start].count(b"\n") + entry.source[:entry.source.index(spec["at"])].count("\n") + 1
+    site = entry.start + len(entry.source[:entry.source.index(spec["at"])].encode())
+    line, _ = SourceIndex(original).line_col(site)
     with parser.cached_build(root) as compiled:
         parsed = parser.parse_source(compiled, edited, surface=True)
     modules = [(edited, parsed) if key == module else (source, json.loads(outputs[key].syntax))
@@ -200,7 +211,7 @@ def _upgrade(root: Path, artifacts: Path, *, replay_rocq: bool) -> dict[str, byt
 
 
 def render(
-    root: Path, artifacts: Path, *, replay_rocq: bool, release_locks: Mapping[str, str] | None = None,
+    root: Path, artifacts: Path, *, replay_rocq: bool, releases: Mapping[str, ReleaseSignatures] | None = None,
 ) -> dict[str, bytes]:
     """Reconstruct a page only after checking the imports, examples and reviewed catalog."""
     workspace, lock = artifacts / WORKSPACE, artifacts / LOCK
@@ -232,9 +243,9 @@ def render(
                         sha256_bytes(raw), replay_rocq=replay_rocq)
     packages.recheck_locked_inputs(root, workspace, lock, raw)
     inventory = {LOCK: package_evidence.public_signatures(raw, closure, outputs)}
-    for path, base in (release_locks or {}).items():
-        checked = packages.checked_modules(root, artifacts / base, artifacts / path)
-        inventory[path] = package_evidence.public_signatures(*checked)
+    for path, release in (releases or {}).items():
+        packages.recheck_locked_inputs(root, artifacts / release.workspace, artifacts / path, release.raw_lock)
+        inventory[path] = release.signatures
     return {
         **reference, SIGNATURES: canonical_bytes({"schema": 1, "locks": inventory}) + b"\n",
         **_upgrade(root, artifacts, replay_rocq=replay_rocq),
@@ -242,7 +253,7 @@ def render(
 
 
 def publish(
-    root: Path, artifacts: Path, *, replay_rocq: bool, release_locks: Mapping[str, str] | None = None,
+    root: Path, artifacts: Path, *, replay_rocq: bool, releases: Mapping[str, ReleaseSignatures] | None = None,
 ) -> None:
     if any((artifacts / rel).resolve() != artifacts.resolve() / rel for rel in FILES):
         raise ValueError("reference destination follows a filesystem alias")
@@ -251,7 +262,7 @@ def publish(
     packages.lock_package(root, artifacts / WORKSPACE, "settings", "v1", artifacts / STARTER_LOCK)
     for revision, rel in MAP_LOCKS.items():
         packages.lock_package(root, artifacts / WORKSPACE, "finite-maps", revision, artifacts / rel)
-    for path, data in render(root, artifacts, replay_rocq=replay_rocq, release_locks=release_locks).items():
+    for path, data in render(root, artifacts, replay_rocq=replay_rocq, releases=releases).items():
         with atomic_path(artifacts / path) as pending:
             pending.write_bytes(data)
 

@@ -179,9 +179,18 @@ def _release_closure_verifier_refusals() -> None:
     with TemporaryDirectory(prefix="holdfast-q25bc-neg-") as tmp_dir:
         tmp = Path(tmp_dir)
         clean = tmp / "clean"
-        release_closure.build_release_closure(ROOT, clean, replay_rocq=False)
+        artifacts = clean / "artifacts"
+        workspace = artifacts / release_closure.PACKAGE_WORKSPACE
+        locks = [artifacts / release_closure._package_lock_path(name, "v1") for name in ("scale", "weights")]
+        with patch.object(packages, "checked_modules", wraps=packages.checked_modules) as checks:
+            release_closure.build_release_closure(ROOT, clean, replay_rocq=False)
+        ensure([call.args[2] for call in checks.call_args_list if call.args[1] == workspace] == locks,
+               "building release signatures must reuse the effect check for each package")
         (clean / "artifacts/tools/toolchain/packet.c").write_bytes(b"#error unbundled packet implementation\n")
-        verified = release_closure.verify_release_closure(ROOT, clean, replay_rocq=False)
+        with patch.object(packages, "checked_modules", wraps=packages.checked_modules) as checks:
+            verified = release_closure.verify_release_closure(ROOT, clean, replay_rocq=False)
+        ensure([call.args[2] for call in checks.call_args_list if call.args[1] == workspace] == locks,
+               "the verifier must independently check each release package once")
         ensure(verified["status"] == "verified", f"clean bundle failed verification: {verified}")
         ensure(verified["package_claims"] == {"scale@v1": None, "weights@v1": None}
                and verified["package_claim_replay"] is False, "skipped replay claimed source evidence")
@@ -193,6 +202,15 @@ def _release_closure_verifier_refusals() -> None:
         clean_manifest = clean_manifest_path.read_bytes()
         ensure(verified["walkthrough"] == json.loads(clean_manifest)["walkthrough"],
                "verified packet replay differs from the published walkthrough")
+
+        lock = locks[0]
+        signatures = release_closure._release_signatures(ROOT, workspace, lock)
+        lock.write_bytes(signatures.raw_lock + b"\n")
+        with raises(ValueError) as stale:
+            offline_reference.render(ROOT, artifacts, replay_rocq=False,
+                                     releases={lock.relative_to(artifacts).as_posix(): signatures})
+        ensure("package lock changed" in str(stale.exception), "reference accepted signatures for a changed lock")
+        lock.write_bytes(signatures.raw_lock)
 
         manifest = json.loads(clean_manifest)
         manifest["guarantee_endpoints"] = release_closure.GUARANTEE_ENDPOINTS
