@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Tests for bounded grade-directed program synthesis (Q25ca)."""
+"""Test how usage limits constrain program synthesis."""
 
 from tests.harness import Case, ensure, raises
 from toolchain import graded_combinators as gc
@@ -60,7 +60,7 @@ def _test_grade_pruning_and_oracle_selection() -> None:
     ensure(res.behavioral_rejections >= 1, f"expected oracle to reject add(x, x) first: {res}")
     ensure(res.pruned_branches >= 1, f"expected immediate grade pruning on over-use: {res}")
 
-    # Linear domain: variable with allowance 1 cannot be duplicated into f(x)=2*x
+    # Computing twice the input with this library would use a linear variable twice.
     lin_x = gs.ContextVar("x", gc.NAT_TYPE, allowance=1, duplicable=False, disposable=False)
     lin_res = gs.synthesize(
         gc.NAT_TYPE,
@@ -78,7 +78,7 @@ def _test_behavioral_rejection_and_budget_exhaustion() -> None:
     lib = _nat_library()
     x = gs.ContextVar("x", gc.NAT_TYPE, allowance=2)
 
-    # Behaviorally wrong candidates: oracle always rejects -> unsatisfiable with NO accepted partial result!
+    # No expression at this depth produces 999 for input 1.
     rejected = gs.synthesize(
         gc.NAT_TYPE,
         domain="NatBound",
@@ -91,7 +91,7 @@ def _test_behavioral_rejection_and_budget_exhaustion() -> None:
            and rejected.behavioral_rejections >= 1,
            f"expected unsatisfiable residual after behavioral rejections: {rejected}")
 
-    # Budget exhaustion: tiny max_nodes=2 must stop and return SynthesisResidual(status="exhausted")
+    # Stopping after two nodes leaves the goal open.
     exhausted = gs.synthesize(
         gc.NAT_TYPE,
         domain="NatExact",
@@ -104,7 +104,7 @@ def _test_behavioral_rejection_and_budget_exhaustion() -> None:
            and exhausted.explored_nodes <= 2 and bool(exhausted.remaining_goals),
            f"expected exhausted residual: {exhausted}")
 
-    # Box promotion + unboxing synthesis in Affine / NatBound
+    # Under NatExact, open the box once and use its contents twice to build a pair.
     bx = gs.ContextVar("bx", gc.BoxType(gc.NAT_TYPE, gs.gi.GradeLit(2)), allowance=1)
     pair_res = gs.synthesize(
         gc.PairType(gc.NAT_TYPE, gc.NAT_TYPE),
@@ -131,7 +131,7 @@ def _test_rocq_synthesis_replay_and_tamper() -> None:
     if not isinstance(res, gs.SynthesisSuccess):
         raise TypeError(f"Rocq synthesis replay failed: {res}")
 
-    # Box unboxing into pair with Rocq kernel replay
+    # Replay the box-to-pair proof in Rocq.
     bx = gs.ContextVar("bx", gc.BoxType(gc.NAT_TYPE, gs.gi.GradeLit(2)), allowance=1)
     box_res = gs.synthesize(
         gc.PairType(gc.NAT_TYPE, gc.NAT_TYPE),
@@ -143,7 +143,7 @@ def _test_rocq_synthesis_replay_and_tamper() -> None:
     )
     ensure(isinstance(box_res, gs.SynthesisSuccess), f"Rocq box synthesis replay failed: {box_res}")
 
-    # Tampering with allowance in generated Gallina (2 -> 1) MUST be rejected by Rocq!
+    # The proof uses x twice. Lowering its allowance to one must invalidate the proof.
     tampered_gallina = res.gallina.replace("(GLit 2)", "(GLit 1)", 1)
     ensure(tampered_gallina != res.gallina, "tamper did not alter synthesis Gallina")
     tampered = gs.SynthesisSuccess(

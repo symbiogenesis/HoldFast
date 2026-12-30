@@ -2,7 +2,8 @@
 """Replay the [copy-service trial](../README.md#copy-service-trial-replay).
 
 Compare the [frozen caller](../tests/fixtures/q25bb-copy-client.c) with the
-[Rocq laws](../rocq/copy_service_laws.v) and exercise the C11 and CompCert ABIs.
+[Rocq laws](../rocq/copy_service_laws.v). Run the C11 tests at -O0 and -O2.
+The optional CompCert check stops at assembly.
 """
 
 from __future__ import annotations
@@ -966,7 +967,7 @@ def run_adapter_footprint_control(
     mutate_fault: str | None = None,
     run_ccomp: bool = True,
 ) -> dict[str, object]:
-    """Compile and run the revised adapter footprint observation harness at -O0/-O2 and optional ccomp."""
+    """Run the C11 footprint checks at -O0 and -O2 and optionally compile them with CompCert."""
     adapter_h = _render_vos_copy_service_header(lowered.c_source, mutate_fault=mutate_fault)
     footprint_c_bytes = _ADAPTER_FOOTPRINT_C.encode("utf-8")
 
@@ -1032,7 +1033,7 @@ def run_frozen_c_client(
     ccomp_path: Path | None = None,
     mutate_fault: str | None = None,
 ) -> dict[str, object]:
-    """Compile and run the untouched frozen q25bb-copy-client.c at -O0/-O2 and optional ccomp."""
+    """Run the frozen C11 client at -O0 and -O2 and optionally compile both tests with CompCert."""
     adapter_h = _render_vos_copy_service_header(lowered.c_source, mutate_fault=mutate_fault)
     client_h_src = (root / COPY_CLIENT_H).read_bytes()
     client_c_src = (root / COPY_CLIENT_C).read_bytes()
@@ -1250,7 +1251,7 @@ public bool StageCopyByte(
 
 
 def run_package_evolution_protocol(root: Path, *, replay_rocq: bool = True) -> dict[str, object]:
-    """Test contract changes and measure repair effort in a locked workspace."""
+    """Check package compatibility, stale locks and changes in dependency trust."""
     frozen_client = b"""module FrozenCopyClient;
 import CopyService.API as Svc;
 

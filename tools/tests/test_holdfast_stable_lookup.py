@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Replay an [independent caller](../../docs/language/first-release.md#composing-sort-and-lookup) on both layouts."""
+"""Replay an [independent caller](../../docs/language/first-release.md#composing-sort-and-lookup) with both sorting networks."""
 
 import shutil
 import tempfile

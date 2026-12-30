@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Check [handler](../../docs/extensions/handlers-async.md#proof-and-admission-obligations)
-and [cell](../../docs/extensions/interior-mutability.md#qualification-cases-and-rejection-neighbors)
-clients against the [Rocq model](../rocq/extension_clients.v), C11 and CompCert.
+"""Check [handlers](../../docs/extensions/handlers-async.md#proof-and-admission-obligations),
+[cells](../../docs/extensions/interior-mutability.md#qualification-cases-and-rejection-neighbors)
+and counters against their [Rocq model](../rocq/extension_clients.v).
+Only the counter also runs in C11, with an optional CompCert compilation check.
 """
 
 from __future__ import annotations
@@ -1567,7 +1568,7 @@ def qualify_q25bi_mut_client(
     ccomp_path: Path | None = None,
     replay_rocq: bool = True,
 ) -> dict[str, object]:
-    """Compare the counter protocol with C11 and, when available, CompCert."""
+    """Run the C11 counter oracle and optionally compile it with CompCert."""
     checker = mutation_laws.MutationCellChecker()
     scenario_a = mutation_laws.MutationScenario(
         name="MutClientOrderAB",
@@ -2234,7 +2235,7 @@ def qualify_extension_clients(
     ccomp_path: Path | None = None,
     replay_rocq: bool = True,
 ) -> dict[str, object]:
-    """Check handlers, counters and cells against Rocq, C11 and CompCert."""
+    """Combine the handler, counter and cell checks into one report."""
     ext_text = EXTENSION_CLIENTS_V.read_text(encoding="utf-8")
     if "graded_cbv_span_carrier" in ext_text:
         raise ValueError("extension_clients.v must not import graded_cbv_span_carrier")

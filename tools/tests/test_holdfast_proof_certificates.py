@@ -1287,12 +1287,10 @@ def _finite_domain_unit_limits() -> None:
     )
     elab.unions_by_type["U_t"] = uinfo
     u_ty = _constant("U_t")
-    # 4^4 = 256 > MAX_FINITE_CASE_COMBINATIONS (64) must refuse without exploding.
     vs = [elab.fresh(u_ty) for _ in range(4)]
     goal = _apps(_constant("Eq"), _BOOL, _term("bool", value=1), _term("bool", value=1))
-    # Build a goal referencing vs[0] and pull all 4 finite variables via equality facts.
+    # Chained equalities bring all four variables into a goal that mentions only vs[0].
     goal_4 = _apps(_constant("Eq"), u_ty, vs[0], vs[0])
-    # Use facts to pull all 4 finite variables into the candidate set.
     facts = tuple(
         _Binding(_constant(f"h{i}"), _apps(_constant("Eq"), u_ty, vs[i], vs[i + 1]))
         for i in range(3)

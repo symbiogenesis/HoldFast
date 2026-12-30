@@ -2,7 +2,7 @@
 """Run the behavioral suite in isolated worker processes.
 
 Cases must restore shared state because workers run multiple cases.
-Sharding preserves module order. Only independent modules split their
+Reports preserve module order. Only independent modules split their
 cases across shards. See the [tool guide](../../README.md#commands).
 """
 
