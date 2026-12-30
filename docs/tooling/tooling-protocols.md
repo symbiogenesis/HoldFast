@@ -540,6 +540,12 @@ and can include `binding.snapshot_sha256` as `snapshot` to require that exact
 publication. Re-export schema-1 snapshots to bind the complete projection and
 receipt payload in schema 2.
 
+To [compare two retained lowerings](semantic-inspection.md#compare-retained-lowerings),
+run `holdfast-parser diff-lowering --base OLD.hf OLD.json OLD.c --head NEW.hf NEW.json NEW.c`.
+Each side must pass the same offline checks below. The comparison uses the
+verified C syntax trees and full receipts, including erased sites and pending
+external producers. Query result limits do not truncate the inputs.
+
 | Operation | Selector and result |
 | --- | --- |
 | `c-line-origin` | Select a one-based `c_line` and return the authored span, generated line and associated operation receipts. |

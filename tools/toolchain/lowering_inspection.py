@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Final, cast
 
 import tree_sitter_c
-from tree_sitter import Language, Parser, Query, QueryCursor
+from tree_sitter import Language, Node, Parser, Query, QueryCursor
 
 from toolchain import (
     elaborate as holdfast_elaborate,
@@ -73,18 +73,25 @@ _IDENT_BYTES: Final = re.compile(rb"[A-Za-z_][A-Za-z0-9_]*")
 
 
 @dataclass(frozen=True, slots=True)
-class _VerifiedSnapshot:
+class VerifiedSnapshot:
     binding: dict[str, object]
     c_lines: list[str]
     signatures: list[dict[str, object]]
     function_ends: dict[str, int]
+    publication: Mapping[str, object]
+    source: bytes
+    structure: _CStructure
 
 
 @dataclass(frozen=True, slots=True)
 class _CStructure:
     headers: list[tuple[str, str, int, int]]
     calls: dict[str, list[int]]
-    has_error: bool
+    root: Node
+    splices: list[int]
+
+    def line(self, node: Node) -> int:
+        return node.start_point.row + 1 + bisect_right(self.splices, node.start_byte)
 
 
 def _parse_c(c_source: bytes) -> _CStructure:
@@ -116,7 +123,7 @@ def _parse_c(c_source: bytes) -> _CStructure:
                 and not code[callee.end_byte:args.start_byte].strip()):
             name = code[callee.start_byte:callee.end_byte].decode()
             calls.setdefault(name, []).append(callee.start_point.row + 1 + before)
-    return _CStructure(headers, calls, root.has_error)
+    return _CStructure(headers, calls, root, splices)
 
 
 def _snapshot_digest(snapshot: Mapping[str, object], binding: Mapping[str, object]) -> str:
@@ -244,7 +251,7 @@ def _verify_snapshot_binding(
     source: bytes,
     c_source: bytes,
     operation: str | None,
-) -> tuple[_VerifiedSnapshot | None, dict[str, object] | None]:
+) -> tuple[VerifiedSnapshot | None, dict[str, object] | None]:
     if len(source) > MAX_SOURCE_BYTES or len(c_source) > MAX_C_SOURCE_BYTES:
         return None, _refuse("input-limit", "source or lowered C exceeds its byte limit", operation=operation)
     if type(snapshot.get("schema")) is not int or snapshot.get("schema") != SCHEMA_VERSION:
@@ -355,11 +362,11 @@ def _verify_snapshot_binding(
         )
     except ValueError as error:
         return None, _refuse("malformed-snapshot", str(error), operation=operation, binding=binding)
-    if structure.has_error:
+    if structure.root.has_error:
         return None, _refuse(
             "malformed-snapshot", "Tree-sitter found invalid C syntax", operation=operation, binding=binding,
         )
-    return _VerifiedSnapshot(binding, c_lines, signatures, function_ends), None
+    return VerifiedSnapshot(binding, c_lines, signatures, function_ends, snapshot, source, structure), None
 
 
 def _valid_locations(
@@ -682,21 +689,39 @@ def _c_function_at(
     return items
 
 
+def _decode_publication(publication: bytes) -> tuple[dict[str, object] | None, dict[str, object] | None]:
+    if len(publication) > MAX_EXPORT_BYTES:
+        return None, _refuse("export-limit", f"snapshot exceeds {MAX_EXPORT_BYTES} bytes")
+    if exceeds_nesting(publication, 32):
+        return None, _refuse("malformed-json", "snapshot exceeds the JSON nesting limit")
+    try:
+        snapshot = json.loads(publication.decode("utf-8"), object_pairs_hook=unique_object)
+    except (UnicodeError, ValueError):
+        return None, _refuse("malformed-json", "snapshot must be unique-key UTF-8 JSON")
+    if not isinstance(snapshot, dict):
+        return None, _refuse("malformed-json", "snapshot must be a JSON object")
+    return cast("dict[str, object]", snapshot), None
+
+
+def verify_retained(publication: bytes, source: bytes, c_source: bytes) -> VerifiedSnapshot:
+    """Return the checked publication and the same C tree used for origin verification."""
+    data, refusal = _decode_publication(publication)
+    if data is not None:
+        verified, refusal = _verify_snapshot_binding(data, source, c_source, None)
+        if verified is not None:
+            return verified
+    assert refusal is not None  # noqa: S101
+    raise ValueError(f"{refusal['code']}: {refusal['message']}")
+
+
 def read_snapshot_query(
     publication: bytes, source: bytes, c_source: bytes, request: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     """Verify retained snapshot bytes and optionally query them without compiler replay."""
-    if len(publication) > MAX_EXPORT_BYTES:
-        return _refuse("export-limit", f"snapshot exceeds {MAX_EXPORT_BYTES} bytes")
-    if exceeds_nesting(publication, 32):
-        return _refuse("malformed-json", "snapshot exceeds the JSON nesting limit")
-    try:
-        snapshot = json.loads(publication.decode("utf-8"), object_pairs_hook=unique_object)
-    except (UnicodeError, ValueError):
-        return _refuse("malformed-json", "snapshot must be unique-key UTF-8 JSON")
-    if not isinstance(snapshot, dict):
-        return _refuse("malformed-json", "snapshot must be a JSON object")
-    data = cast("dict[str, object]", snapshot)
+    data, refusal = _decode_publication(publication)
+    if data is None:
+        assert refusal is not None  # noqa: S101
+        return refusal
     if request is not None:
         return query_lowering_snapshot(data, source, c_source, request)
     _, refusal = _verify_snapshot_binding(data, source, c_source, None)
