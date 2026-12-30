@@ -301,9 +301,44 @@ tagged storage describe all potential grants. The
 validator scratch bytes and models six private capability saves at guard
 entry. At [instruction cuts](../../tools/rocq/packet_interruption.v#every_cut)
 the model executes the register saves and reloads and checks resumption
-after finitely many callbacks. The installed switcher still has to
+after finitely many callbacks.
+
+The [instruction-level callback check](../../tools/rocq/packet_callback.v#census)
+reads the callback's 32 registers and the current tags at aligned slots
+whose first byte is initialized. It includes the supplied suspended banks.
+It follows data grants transitively, even where narrower permissions would
+prevent a load. It rejects any reachable grant into the validator's entire
+16 KiB stack. The callback uses the [same instruction decoder](../../tools/rocq/packet_steps.v#execute_with)
+with ordinary memory enabled outside the harness. For every admitted prefix,
+[the reachable ranges cannot grow](../../tools/rocq/packet_callback_context.v#retained),
+including after tagged spills and reloads. Every read and write projects to
+a permitted [byte history](../../tools/rocq/packet_callback_context.v#refinement).
+The [paired executions](../../tools/rocq/packet_callback_privacy.v#indistinguishable)
+keep callback admission, register and memory effects and next-instruction
+refusal identical across changes to any private stack bytes and tags.
+They fix the callback's text, starting registers and external memory.
+
+For all ten development cases, the [order proof](../../tools/rocq/packet_callback_order.v#serialize)
+moves any finite sequence of callback prefixes from instruction boundaries
+between startup and return to just after return. Each callback sees earlier
+writes. Both schedules produce the same per-program instruction traces,
+final bytes and tags. The [nine validator returns](../../tools/rocq/packet_callback_order.v#linked)
+satisfy the source result and loan guarantees. The
+[truncated descriptor](../../tools/rocq/packet_callback_order.v#refusal)
+returns status 1 without entering the validator. The comparison keeps
+programs' registers separate. The
+[resumption proof](../../tools/rocq/packet_interruption.v#suspend_prefix)
+also executes the switcher's saves and private erasure. The remaining
+validator instructions preserve the callback's external bytes and tags.
+The [controls](../../tools/tests/test_holdfast_packet_registers.py#_callback)
+follow two tagged loads into a grant, spill it, reload it and write a byte.
+Redirecting that grant to the private stack fails admission. Without
+the check the same instructions can read the private byte.
+
+The installed switcher still has to
 identify and isolate all accessible roots and connect each machine step
-to the model. Trap entry and return, transfer selection, timing,
+to the model. The linked proofs use fixed code and ordinary data memory.
+Device traffic, code authority, trap entry and return, transfer selection, timing,
 progress under repeated interruption and observable stack traffic need
 their own arguments.
 

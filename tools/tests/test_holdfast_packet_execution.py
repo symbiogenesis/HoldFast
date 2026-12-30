@@ -34,6 +34,7 @@ def _transcripts() -> None:
                and f"ExecutedPacket.metadata_{key}" in refs and f"ExecutedPacket.callbacks_{key}" in refs
                and f"ExecutedPacket.resumed_metadata_{key}" in refs
                and f"ExecutedPacket.startup_{key}" in refs and f"ExecutedPacket.boundary_{key}" in refs
+               and f"ExecutedPacket.order_{key}" in refs
                and f"ExecutedPacket.execution_{key}" in refs and f"ExecutedPacket.independent_{key}" in refs
                and f"transcript_{key}".encode() in proof,
                f"missing packet retirement evidence for {name}")
@@ -459,9 +460,10 @@ def _kernel() -> None:
             "packet_residue.v", "packet_view.v", "packet_scratch.v", "packet_consumer.v",
             "packet_privacy.v", "packet_revocation.v", "packet_owner.v", "packet_readers.v", "packet_dispatch.v",
             "packet_session.v", "packet_guard_execution.v", "packet_sentry.v",
-            "packet_caller_switch.v", "packet_registers.v", "packet_scrub.v", "packet_interruption.v",
+            "packet_caller_switch.v", "packet_registers.v", "packet_scrub.v", "packet_callback.v",
+            "packet_callback_privacy.v", "packet_callback_context.v", "packet_interruption.v",
             "packet_sentry_switch.v", "packet_startup.v", "packet_roundtrip.v", "packet_abi.v", "packet_handoff.v",
-            "packet_restart.v",
+            "packet_restart.v", "packet_callback_order.v",
         ))
         statements.extend(_guard())
         statements.extend(_startup(image))

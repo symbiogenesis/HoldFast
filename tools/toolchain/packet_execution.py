@@ -54,6 +54,14 @@ _LAWS = (
     "PacketSession.chain_stale", "PacketSession.retired_across_returns", "ExecutedPacket.successive_calls",
     "PacketRegisters.round_trip", "PacketRegisters.controls",
     "PacketScrub.scrub", "PacketScrub.stale",
+    "PacketCallback.separate", "PacketCallback.derived", "PacketCallback.contained",
+    "PacketCallback.census", "PacketCallback.initial", "PacketCallback.instruction", "PacketCallback.isolation",
+    "PacketCallbackPrivacy.admission", "PacketCallbackPrivacy.instruction", "PacketCallbackPrivacy.replay",
+    "PacketCallbackPrivacy.indistinguishable", "PacketCallbackPrivacy.save_private",
+    "PacketCallback.sound", "PacketCallbackContext.retained", "PacketCallbackContext.refinement",
+    "PacketCallbackOrder.external", "PacketCallbackOrder.commute", "PacketCallbackOrder.transport",
+    "PacketCallbackOrder.serialize", "PacketCallbackOrder.sequences", "PacketCallbackOrder.linked",
+    "PacketCallbackOrder.refusal",
     "PacketInterruption.suspend_prefix", "PacketInterruption.every_cut",
 )
 
@@ -215,6 +223,7 @@ def render(records: dict[str, list[str]]) -> tuple[bytes, list[str]]:
         "Require Import packet_interruption packet_consumer packet_privacy packet_owner packet_readers.",
         "Require Import packet_dispatch packet_session packet_guard_execution packet_sentry.",
         "Require Import packet_sentry_switch packet_startup packet_roundtrip packet_abi packet_handoff.",
+        "Require Import packet_callback_order.",
         "Require PacketAuthoredBinding.",
         "Require LinkedPacket ReviewedPacket CallerPacket.",
         "Import ListNotations PacketSteps PacketExecution PacketAuthoredBinding.PacketAuthoredBinding.",
@@ -238,6 +247,7 @@ def render(records: dict[str, list[str]]) -> tuple[bytes, list[str]]:
         refs.extend((f"ExecutedPacket.guard_{key}", f"ExecutedPacket.sentry_{key}", f"ExecutedPacket.metadata_{key}"))
         refs.extend((f"ExecutedPacket.callbacks_{key}", f"ExecutedPacket.resumed_metadata_{key}"))
         refs.extend((f"ExecutedPacket.startup_{key}", f"ExecutedPacket.boundary_{key}"))
+        refs.append(f"ExecutedPacket.order_{key}")
         if case == "truncated":
             lines.extend(_bootstrap(key, image, "CallerPacket.truncated_args"))
             lines.extend((
@@ -250,6 +260,9 @@ def render(records: dict[str, list[str]]) -> tuple[bytes, list[str]]:
                 "  CallerPacket.truncated_args CallerPacket.truncated_stores.",
                 f"Proof. exact (PacketStartup.refusal _ _ _ _ checked_sentry_{key} startup_{key}",
                 f"  eq_refl exact_{key}). Qed.",
+                f"Theorem order_{key} : PacketCallbackOrder.rejected {image} transcript_{key}",
+                "  CallerPacket.truncated_args CallerPacket.truncated_stores.",
+                f"Proof. exact (PacketCallbackOrder.refusal _ _ _ _ boundary_{key}). Qed.",
                 f"Theorem independent_{key} : PacketResidue.independent {image} false",
                 f"  transcript_{key} CallerPacket.truncated_args CallerPacket.truncated_stores [].",
                 "Proof. apply PacketResidue.arbitrary_state.",
@@ -307,6 +320,10 @@ def render(records: dict[str, list[str]]) -> tuple[bytes, list[str]]:
                 f"  transcript_{key} {args} {stores} {trace}.",
                 f"Proof. exact (PacketRoundtrip.through_validator _ _ _ _ _ _ _ _ checked_sentry_{key}",
                 f"  startup_{key} CallerPacket.switch_{key} execution_{key} funded_{key}). Qed.",
+                f"Theorem order_{key} : PacketCallbackOrder.serializable erased_run {image}",
+                f"  transcript_{key} {args} {stores} {trace}.",
+                f"Proof. exact (PacketCallbackOrder.linked _ _ _ _ _ _ _ _ startup_{key}",
+                f"  CallerPacket.switch_{key} execution_{key} funded_{key}). Qed.",
                 f"Lemma footprint_{key} : PacketHandoff.check reader (tl owner) {image} {args} {stores} = true.",
                 "Proof. vm_compute. reflexivity. Qed.",
                 f"Theorem handoff_{key} : PacketHandoff.complete reader (tl owner) erased_run {image}",
@@ -337,12 +354,13 @@ def units(
     generated, refs = render(records)
     sources = [(name, (root / "tools/rocq" / name).read_bytes())
                for name in ("packet_steps.v", "packet_execution.v", "packet_residue.v", "packet_view.v",
-                            "packet_scratch.v", "packet_registers.v", "packet_scrub.v", "packet_interruption.v",
+                            "packet_scratch.v", "packet_registers.v", "packet_scrub.v", "packet_callback.v",
+                            "packet_callback_privacy.v", "packet_callback_context.v", "packet_interruption.v",
                             "packet_consumer.v", "packet_privacy.v",
                             "packet_revocation.v", "packet_owner.v", "packet_readers.v", "packet_dispatch.v",
                             "packet_session.v", "packet_guard_execution.v", "packet_sentry.v",
                             "packet_sentry_switch.v", "packet_startup.v", "packet_roundtrip.v",
-                            "packet_abi.v", "packet_handoff.v", "packet_restart.v")]
+                            "packet_callback_order.v", "packet_abi.v", "packet_handoff.v", "packet_restart.v")]
     sources.append((GENERATED, generated))
     for name, data in sources:
         source = data.decode()

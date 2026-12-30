@@ -102,7 +102,10 @@ Definition store_value s addr width v : Result :=
         machine (pc s + 4) (bank s) (store_bytes (N.to_nat width) addr bits (memory s))
           (replace (tags s) (addr / 8) saved) (returns s) (addr =? host)).
 
-Definition transfer s w rd src base_reg : Result :=
+(* The harness confines ordinary traffic to its stack. The
+   [callback proof](packet_callback.v#instruction) also considers
+   external memory with the same decoder, permission and tag rules. *)
+Definition transfer_in (region : N -> N -> bool) s w rd src base_reg : Result :=
   let mode := F.bits w 12 3 in
   let opcode := F.bits w 0 7 in
   let writing := opcode =? 0x23 in
@@ -112,7 +115,7 @@ Definition transfer s w rd src base_reg : Result :=
   match base_reg with
   | Data lo pos hi perm =>
       let addr := advance pos (signed 12 displacement) in
-      let ordinary := (stack <=? addr) && (addr + width <=? top) in
+      let ordinary := region addr width in
       if (lo <=? addr) && (addr + width <=? hi) && (addr mod width =? 0) &&
          N.testbit perm (if writing then 2 else 1) && (negb tagged || (254 <=? perm)) then
         if writing then
@@ -123,6 +126,9 @@ Definition transfer s w rd src base_reg : Result :=
       else None
   | _ => None
   end.
+
+Definition transfer := Eval cbv beta delta [transfer_in] in
+  (transfer_in (fun addr width => (stack <=? addr) && (addr + width <=? top))).
 
 Definition bit (b : bool) := if b then 1 else 0.
 
@@ -195,7 +201,7 @@ Definition branch s w x y : Result :=
   | _, _ => None
   end.
 
-Definition execute s w : Result :=
+Definition execute_with (access : Machine -> N -> N -> Value -> Value -> Result) s w : Result :=
   let rd := F.bits w 7 5 in
   let x := bank s (F.bits w 15 5) in
   let y := bank s (F.bits w 20 5) in
@@ -205,7 +211,7 @@ Definition execute s w : Result :=
   let assign := write s next (returns s) rd in
   let upper := signed 32 (4096 * F.bits w 12 20) in
   if existsb (N.eqb (N.land w 0x707f)) [0x200f;0x4003;0x2003;0x3003;0x4023;0x23;0x2023;0x3023]
-  then transfer s w rd y x
+  then access s w rd y x
   else if op =? 0x63 then branch s w x y
   else if op =? 0x6f then
     if rd =? 1 then call (F.jump_pc (pc s) w)
@@ -225,6 +231,8 @@ Definition execute s w : Result :=
       if target =? F.base + 136 then Some ([Special 28 1 (packed x)], jump s next) else None
     | _ => None end
   else assign (compute w x y).
+
+Definition execute := Eval cbv beta delta [execute_with] in (execute_with transfer).
 
 Definition fetch (text : list N) addr :=
   if (F.base <=? addr) && F.aligned addr

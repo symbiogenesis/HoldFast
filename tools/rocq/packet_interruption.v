@@ -3,7 +3,7 @@
 From Stdlib Require Import Lists.List Bool.Bool NArith.NArith Lia.
 Require Import packet_registers packet_scrub packet_residue packet_switcher packet_steps packet_execution
   packet_scratch packet_authored_core packet_history_review packet_context_roots packet_context
-  packet_reentry packet_caller_switch.
+  packet_reentry packet_caller_switch packet_callback packet_callback_privacy packet_callback_context.
 Import ListNotations PacketAuthoredCore.
 
 Module PacketInterruption.
@@ -11,6 +11,9 @@ Import PacketSteps PacketExecution.
 Module S := PacketCallerSwitch.
 Module R := PacketContextRoots.
 Module V := PacketRegisters.
+Module K := PacketCallback.
+Module KP := PacketCallbackPrivacy.
+Module KC := PacketCallbackContext.
 Local Open Scope N_scope.
 
 (* The external inventory includes the data capabilities actually present
@@ -47,19 +50,6 @@ Fixpoint written_tags (initial : N -> C.Value) ctx :=
 Definition callback t regs ctx :=
   machine F.base regs (H.effects (memory t) ctx) (written_tags (tags t) ctx) [] false.
 
-Lemma stack_granule a q : a / 8 = q / 8 -> C.stack <= q < C.top ->
-  C.stack <= a < C.top.
-Proof.
-  intros same [lo hi].
-  assert (C.stack / 8 <= q / 8) by (apply N.Div0.div_le_mono; assumption).
-  assert (q / 8 < (C.top / 8)) by (apply N.Div0.div_lt_upper_bound; exact hi).
-  split.
-  - destruct (N.le_gt_cases C.stack a); [assumption|].
-    assert (a / 8 < C.stack / 8) by (apply N.Div0.div_lt_upper_bound; assumption). lia.
-  - destruct (N.lt_ge_cases a C.top); [assumption|].
-    assert ((C.top / 8) <= a / 8) by (apply N.div_le_lower_bound; [discriminate|assumption]). lia.
-Qed.
-
 Lemma outside ctx q :
   Forall (fun e => R.owns S.stack (A.address e) = false) ctx ->
   C.stack <= q < C.top -> forall m initial,
@@ -70,7 +60,7 @@ Proof.
     intros m initial; [now split|apply ih|].
   assert (different : a / 8 <> q / 8).
   { intro same. apply Bool.diff_false_true. rewrite <- far. apply A.interval.
-    exact (stack_granule a q same inside). }
+    exact (K.stack_granule a q same inside). }
   cbn [H.effects written_tags].
   destruct (ih ((a, Some b) :: m) (replace initial (a / 8) C.Unknown)) as [bytes tags].
   rewrite bytes, tags. cbn [B.last_write]. unfold replace.
@@ -99,23 +89,31 @@ Record aligned s t : Prop := {
   bytes_and_tags : stack_agreement s t
 }.
 
-Lemma expanded q n bits :
-  Forall local_access (expand H.Read q n bits) ->
+Lemma expanded make q n bits :
+  (forall addr value, A.address (make addr value) = addr) ->
+  Forall local_access (expand make q n bits) ->
   forall addr, q <= addr < q + N.of_nat n -> C.stack + 256 <= addr < C.top.
 Proof.
-  revert q bits. induction n as [|n ih]; intros q bits all addr range; [lia|].
+  intros location. revert q bits. induction n as [|n ih]; intros q bits all addr range; [lia|].
   cbn [expand] in all. inversion all; subst.
+  unfold local_access in *. rewrite location in *.
   destruct (N.eq_dec q addr) as [->|neq]; [assumption|]. eapply ih; [eassumption|lia].
 Qed.
 
+(* The validator leaves the save window and all external callback data,
+   including every capability the callback stored, exactly as received. *)
+Definition unaffected s t :=
+  forall q, q < C.stack + 256 \/ C.top <= q ->
+    B.last_write (memory t) q = B.last_write (memory s) q /\ tags t (q/8) = tags s (q/8).
+
 Definition sim before (x y : Result) := forall es u, x = Some (es,u) ->
   Forall local_access (flat_map access es) ->
-  exists v, y = Some (es,v) /\ aligned u v /\ V.intact before v.
+  exists v, y = Some (es,v) /\ aligned u v /\ unaffected before v.
 
 Lemma refused before r : sim before None r.
 Proof. intros es u. discriminate. Qed.
 
-Lemma step before es s t : V.intact before t -> aligned s t ->
+Lemma step before es s t : unaffected before t -> aligned s t ->
   sim before (Some (es,s)) (Some (es,t)).
 Proof. intros kept agreement e u eq _. injection eq as <- <-. now exists t. Qed.
 
@@ -137,13 +135,6 @@ Proof.
   intros k small. unfold replace. destruct (k =? r); auto.
 Qed.
 
-Lemma same_byte q n x y addr bits : B.last_write y q = B.last_write x q ->
-  B.last_write (C.store_bytes n addr bits y) q = B.last_write (C.store_bytes n addr bits x) q.
-Proof.
-  revert x y addr bits. induction n as [|n ih]; intros x y addr bits equal; [exact equal|].
-  cbn [C.store_bytes]. apply ih. cbn [B.last_write]. now rewrite equal.
-Qed.
-
 Lemma spilled addr width v : 0 < width ->
   sim t (store_value s addr width v) (store_value t addr width v).
 Proof.
@@ -151,16 +142,20 @@ Proof.
   intros es u eq local. injection eq as <- <-.
   eexists. split; [reflexivity|]. split.
   - unchanged. intros q inside. destruct (frame q inside) as [byte cap]. unfold replace.
-    cbn [tags memory]. split; [|now rewrite cap]. now apply same_byte.
-  - assert (high : C.stack + 256 <= addr).
-    { cbn [flat_map access] in local.
-      destruct (N.to_nat width) as [|n] eqn:size; [lia|].
-      inversion local as [|event tail [low _] _]. exact low. }
-    intros q inside. cbn [memory tags]. split; [apply V.frame; lia|].
-    unfold replace. destruct (N.eqb_spec (q/8) (addr/8)); [|reflexivity].
-    assert (q/8 < 0x10001040) by (apply N.Div0.div_lt_upper_bound; exact (proj2 inside)).
-    assert (0x10001040 <= addr/8) by (apply N.div_le_lower_bound; [discriminate|exact high]).
-    lia.
+    cbn [tags memory]. split; [|now rewrite cap]. now apply KP.same_byte.
+  - cbn [flat_map access] in local. rewrite app_nil_r in local.
+    pose proof (expanded H.Write _ _ _ (fun _ _ => eq_refl) local) as footprint.
+    destruct (footprint addr ltac:(lia)) as [high upper].
+    intros q outside. cbn [memory tags]. split.
+    + apply V.frame. destruct (N.lt_ge_cases q addr); [now left|right].
+      destruct (N.le_gt_cases (addr + N.of_nat (N.to_nat width)) q); [assumption|].
+      specialize (footprint q ltac:(lia)). lia.
+    + unfold replace. destruct (N.eqb_spec (q/8) (addr/8)) as [eq|]; [|reflexivity].
+      destruct outside as [low|above].
+      * assert (q/8 < 0x10001040) by (apply N.Div0.div_lt_upper_bound; exact low).
+        assert (0x10001040 <= addr/8) by (apply N.div_le_lower_bound; [discriminate|exact high]).
+        lia.
+      * pose proof (K.stack_granule q addr eq ltac:(lia)). lia.
 Qed.
 
 Lemma loading r addr width bits v :
@@ -182,7 +177,7 @@ Lemma addresses r addr width bits v es u :
 Proof.
   unfold loaded. destruct (write s _ _ _ _) as [[changes next]|]; [|discriminate].
   intros eq local. injection eq as <- <-. cbn [flat_map access] in local.
-  apply Forall_app in local as [bytes _]. exact (expanded _ _ _ bytes).
+  apply Forall_app in local as [bytes _]. exact (expanded H.Read _ _ _ (fun _ _ => eq_refl) bytes).
 Qed.
 
 Lemma reading r addr width cap : 0 < width ->
@@ -247,7 +242,7 @@ End Frame.
 
 Theorem replay text s rows final :
   Steps text s rows final -> Forall local_access (transfers rows) ->
-  forall t, aligned s t -> exists last, Steps text t rows last /\ aligned final last /\ V.intact t last.
+  forall t, aligned s t -> exists last, Steps text t rows last /\ aligned final last /\ unaffected t last.
 Proof.
   induction 1 as [s|s w es u tail final active fetch exec rest ih]; intros all t same.
   - exists t. split; [constructor|]. split; [exact same|intros; now split].
@@ -261,20 +256,31 @@ Proof.
     now rewrite (position _ _ same).
 Qed.
 
-Definition protected text s tail final (more : Machine -> Machine -> Prop) :=
-  exists t, V.ran (V.save_code (V.modes (bank s))) (V.armed s) t /\
-    (forall r, r < 32 -> bank t r = C.Scalar 0) /\ V.preserves s t /\ V.record s t /\
-    forall inventory, R.permit S.stack inventory = true ->
-    let exposed := R.expose (capture t inventory) in
-    R.permit S.stack (capture t inventory) = true /\ R.same_grants (R.expose inventory) exposed /\
-    forall ctx w regs, PacketContext.Path exposed ctx w -> regs 0 = C.Scalar 0 ->
-    let u := callback t regs ctx in
+Definition restore text s tail final (more : Machine -> Machine -> Prop) u :=
     exists v, V.ran (V.load_code (V.modes (bank s))) (V.armed u) v /\
       memory v = memory u /\ tags v = tags u /\ aligned s (V.resume s v) /\
       exists w, V.ran PacketScrub.code (V.armed v) w /\ V.preserves v w /\
         PacketScrub.blank w /\ aligned s (V.resume s w) /\
         exists last, Steps text (V.resume s w) tail last /\ aligned final last /\
-          PacketScrub.blank last /\ more (V.resume s w) last.
+          PacketScrub.blank last /\ KP.external u last /\ more (V.resume s w) last.
+
+(* Resume after either an abstract context path or an actual callback
+   instruction prefix on the saved memory, including its tag updates. *)
+Definition protected text s tail final (more : Machine -> Machine -> Prop) :=
+  exists t, V.ran (V.save_code (V.modes (bank s))) (V.armed s) t /\
+    (forall r, r < 32 -> bank t r = C.Scalar 0) /\ V.preserves s t /\ V.record s t /\
+    (forall inventory, R.permit S.stack inventory = true ->
+      let exposed := R.expose (capture t inventory) in
+      R.permit S.stack (capture t inventory) = true /\ R.same_grants (R.expose inventory) exposed /\
+      forall ctx w regs, PacketContext.Path exposed ctx w -> regs 0 = C.Scalar 0 ->
+        restore text s tail final more (callback t regs ctx)) /\
+    KP.private_run s t /\
+    (forall regs waiting code rows u,
+      K.admitted (KP.startup s regs) waiting -> K.Trace code (KP.startup t regs) rows u ->
+      K.admitted u waiting /\
+      PacketContext.bounded_by (K.grants (K.inventory u waiting))
+        (K.grants (K.inventory (KP.startup t regs) waiting)) /\
+      restore text s tail final more u).
 
 Theorem suspend_prefix text initial seen s tail final (more : Machine -> Machine -> Prop) :
   Steps text initial seen s -> V.legal initial ->
@@ -286,13 +292,24 @@ Proof.
   destruct (V.round_trip _ (V.prefix_legal _ _ _ _ execution valid_initial))
     as [t [ran [cleared [framed [saved resume]]]]].
   exists t. split; [exact ran|]. split; [exact cleared|]. split; [exact framed|]. split; [exact saved|].
-  intros inventory approved exposed.
-  destruct (R.private_tags _ _ _ approved (private_saves t inventory)) as [permitted same].
-  split; [exact permitted|]. split; [exact same|]. intros ctx result regs path fixed u.
-  destruct (PacketSwitcher.suspended _ _ _ _ (R.check _ _ permitted) path) as [_ external].
-  assert (preserved : forall q, C.stack <= q < C.top ->
-    B.last_write (memory u) q = B.last_write (memory t) q /\ tags u (q/8) = tags t (q/8)).
-  { intros q here. exact (outside _ q external here (memory t) (tags t)). }
+  enough (forall u, bank u 0 = C.Scalar 0 -> K.preserved t u -> restore text s tail final more u)
+    as returns_clean.
+  { split.
+    - intros inventory approved exposed.
+      destruct (R.private_tags _ _ _ approved (private_saves t inventory)) as [permitted same].
+      split; [exact permitted|]. split; [exact same|]. intros ctx result regs path fixed.
+      destruct (PacketSwitcher.suspended _ _ _ _ (R.check _ _ permitted) path) as [_ external].
+      apply returns_clean; [exact fixed|].
+      intros q here. exact (outside _ q external here (memory t) (tags t)).
+    - pose proof (KP.save_private _ _ framed) as same. split; [exact same|].
+      intros regs waiting code rows u [fixed approved] steps.
+      rewrite (proj1 (same regs waiting)) in approved.
+      assert (entry : K.admitted (KP.startup t regs) waiting) by now split.
+      destruct (KC.retained _ _ _ _ _ entry steps) as [next subset].
+      split; [exact next|]. split; [exact subset|].
+      destruct (K.isolation _ _ _ _ _ entry steps) as [safe [_ [kept _]]].
+      exact (returns_clean u (K.zero _ _ safe) kept). }
+  intros u fixed preserved.
   destruct (resume u fixed) as [v [loaded [restored [unchanged tag_map]]]].
   - intros q here. apply preserved. unfold C.top. lia.
   - exists v. split; [exact loaded|]. split; [exact unchanged|]. split; [exact tag_map|].
@@ -314,9 +331,13 @@ Proof.
         cbn [V.resume memory tags]. rewrite b, c. exact (bytes_and_tags _ _ related q inside). }
     split; [exact clean|].
     destruct (replay _ _ _ _ post accesses _ clean) as [last [steps [stable untouched]]].
-    exists last. split; [exact steps|]. split; [exact stable|]. split; [|now apply continue].
-    intros q inside. destruct (untouched q inside) as [byte tag].
-    rewrite byte, tag. exact (blank q inside).
+    exists last. split; [exact steps|]. split; [exact stable|]. split.
+    + intros q inside. destruct (untouched q ltac:(lia)) as [byte tag].
+      rewrite byte, tag. exact (blank q inside).
+    + split; [|now apply continue]. intros q far. unfold K.outside, C.top in far.
+      destruct (untouched q ltac:(unfold C.top; lia)) as [byte tag].
+      destruct (kept q ltac:(lia)) as [stored cap].
+      cbn [V.resume memory tags] in byte, tag. now rewrite byte, tag, stored, cap, unchanged, tag_map.
 Qed.
 
 (* Byte contents outside the argument objects are arbitrary. In particular
