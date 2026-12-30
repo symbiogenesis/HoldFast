@@ -180,13 +180,18 @@ def _compare_modes(
                 raise ValueError("shadow replay missed an optimization")
             timings.update(shadow_memo_hits=verdict.memo_hits, shadow_arithmetic_hits=verdict.arithmetic_hits,
                            shadow_beta_fusions=verdict.work.beta_fusions)
-        if jobs > 1:
-            if not verdict.parallel_bodies:
-                raise ValueError("map replay exercised no parallel bodies")
-            timings["parallel_bodies"] = verdict.parallel_bodies
         refusal = minicic_checker.check_gallina_package("WrongGap", wrong, jobs=jobs, reference=reference, shadow=shadow)
         if refusal != expected:
             raise ValueError(f"{mode} wrong gap diagnosis changed: {refusal}")
+        if jobs > 1:
+            for label, parallel, serial in (("", verdict, result.verdict), ("wrong_gap_", refusal, expected)):
+                if not 0 < parallel.parallel_prefixes < parallel.parallel_bodies:
+                    raise ValueError("map replay did not share checked prefixes between bodies")
+                if (parallel.work != serial.work or parallel.memo_hits != serial.memo_hits
+                        or parallel.arithmetic_hits != serial.arithmetic_hits):
+                    raise ValueError("parallel map replay changed the work through the first refusal")
+                timings[label + "parallel_bodies"] = parallel.parallel_bodies
+                timings[label + "parallel_prefixes"] = parallel.parallel_prefixes
     return {**timings, "serial_ns": result.minicic_ns, "memo_hits": result.verdict.memo_hits,
             "arithmetic_hits": result.verdict.arithmetic_hits, "beta_fusions": result.verdict.work.beta_fusions}
 

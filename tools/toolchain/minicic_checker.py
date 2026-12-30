@@ -14,12 +14,13 @@ from concurrent.futures import BrokenExecutor, CancelledError, ProcessPoolExecut
 from contextlib import contextmanager
 from copy import copy
 from dataclasses import dataclass, field
-from itertools import repeat
+from itertools import count, pairwise, repeat
 from typing import Literal
 
 MAX_CONV_FUEL = 20_000
 MAX_CHECK_JOBS = 8
 MAX_MEMO_ENTRIES = 4096
+_GROUP_IDS = count()
 
 
 class MiniCicError(ValueError):
@@ -247,6 +248,7 @@ class MiniCicVerdict:
     memo_hits: int = field(default=0, compare=False)
     arithmetic_hits: int = field(default=0, compare=False)
     parallel_bodies: int = field(default=0, compare=False)
+    parallel_prefixes: int = field(default=0, compare=False)
     work: MiniCicWork = field(default_factory=MiniCicWork, compare=False)
 
     @property
@@ -261,7 +263,7 @@ class MiniCicVerdict:
         elif isinstance(error, UnsupportedError):
             status = "unsupported"
         return cls(status, (), (), "", str(error), memo_hits=env.memo_hits, arithmetic_hits=env.arithmetic_hits,
-                   parallel_bodies=env.parallel_bodies, work=env.work)
+                   parallel_bodies=env.parallel_bodies, parallel_prefixes=env.parallel_prefixes, work=env.work)
 
 
 # ================================================================= #
@@ -468,6 +470,7 @@ class MiniCicEnv:
         self.arithmetic = not reference
         self.arithmetic_hits = 0
         self.parallel_bodies = 0
+        self.parallel_prefixes = 0
         self._memo: _Memo | None = None
 
     def add_inductive(self, decl: InductiveDecl) -> None:
@@ -560,13 +563,19 @@ class MiniCicEnv:
         clone.order = list(self.order)
         return clone
 
-    def _clone_with_ind(self, decl: InductiveDecl) -> MiniCicEnv:
+    def _copy_prefix(self) -> MiniCicEnv:
+        """Share frozen syntax only. Give each check private tables and counters."""
         clone = self._reference()
         clone.shadow = self.shadow
-        clone._checking = decl.name
+        clone.memo_limit = self.memo_limit
         clone.fuse_beta = self.fuse_beta
-        clone.arithmetic = self.arithmetic
         clone.memoize = self.memoize
+        clone.arithmetic = self.arithmetic
+        return clone
+
+    def _clone_with_ind(self, decl: InductiveDecl) -> MiniCicEnv:
+        clone = self._copy_prefix()
+        clone._checking = decl.name
         clone.work = self.work
         clone.inductives[decl.name] = decl
         return clone
@@ -1252,14 +1261,20 @@ class _BodyResult:
     error: MiniCicError | RecursionError | None = None
 
 
-def _check_body(env: MiniCicEnv, decl: DefDecl) -> _BodyResult:
-    env.memo_hits = env.arithmetic_hits = 0
-    env.work = MiniCicWork()
-    try:
-        env._check_definition(decl)
-    except (MiniCicError, RecursionError) as exc:
-        return _BodyResult(decl, env.memo_hits, env.arithmetic_hits, env.work, exc)
-    return _BodyResult(decl, env.memo_hits, env.arithmetic_hits, env.work)
+def _check_bundle(
+    group: int, prefix: MiniCicEnv, declarations: tuple[DefDecl, ...],
+) -> tuple[int, list[_BodyResult]]:
+    """Deserialize one checked prefix per task. Never publish a sibling to another body."""
+    results: list[_BodyResult] = []
+    for decl in declarations:
+        env = prefix._copy_prefix()
+        try:
+            env._check_definition(decl)
+        except (MiniCicError, RecursionError) as exc:
+            results.append(_BodyResult(decl, env.memo_hits, env.arithmetic_hits, env.work, exc))
+            break
+        results.append(_BodyResult(decl, env.memo_hits, env.arithmetic_hits, env.work))
+    return group, results
 
 
 def parse_and_check_gallina(
@@ -1270,14 +1285,15 @@ def parse_and_check_gallina(
     env = MiniCicEnv(reference=reference, shadow=shadow, memo_limit=memo_limit)
     try:
         with _workers(jobs) as pool:
-            _GallinaKernelModuleParser(source, env, pool=pool).parse_module()
+            _GallinaKernelModuleParser(source, env, pool=pool, jobs=jobs).parse_module()
         return MiniCicVerdict(
             status="accepted",
             checked_declarations=tuple(f"{kind}:{name.rsplit('.', 1)[-1]}"
                                        for kind, name in (row.split(":", 1) for row in env.order)),
             assumptions=(),
             digest_sha256=hashlib.sha256(source.encode("utf-8")).hexdigest(),
-            memo_hits=env.memo_hits, arithmetic_hits=env.arithmetic_hits, parallel_bodies=env.parallel_bodies, work=env.work,
+            memo_hits=env.memo_hits, arithmetic_hits=env.arithmetic_hits, parallel_bodies=env.parallel_bodies,
+            parallel_prefixes=env.parallel_prefixes, work=env.work,
         )
     except (MiniCicError, RecursionError) as exc:
         return MiniCicVerdict.failure(exc, env)
@@ -1313,7 +1329,7 @@ def check_gallina_package(
             raise MiniCicError(f"missing Gallina unit {unit!r}")
         active.add(unit)
         try:
-            parser = _GallinaKernelModuleParser(units[unit].decode("utf-8"), env, unit=unit, pool=pool)
+            parser = _GallinaKernelModuleParser(units[unit].decode("utf-8"), env, unit=unit, pool=pool, jobs=jobs)
             for dependency in parser.parse_requires():
                 visit(dependency)
             parser.parse_module()
@@ -1335,7 +1351,8 @@ def check_gallina_package(
     order = tuple(checked)
     digest = package_digest(order, {unit: hashlib.sha256(units[unit]).hexdigest() for unit in order})
     return MiniCicVerdict("accepted", tuple(env.order), (), digest, checked_units=order, work=env.work,
-                          memo_hits=env.memo_hits, arithmetic_hits=env.arithmetic_hits, parallel_bodies=env.parallel_bodies)
+                          memo_hits=env.memo_hits, arithmetic_hits=env.arithmetic_hits,
+                          parallel_bodies=env.parallel_bodies, parallel_prefixes=env.parallel_prefixes)
 
 
 class _GallinaKernelModuleParser:
@@ -1343,6 +1360,7 @@ class _GallinaKernelModuleParser:
 
     def __init__(
         self, source: str, env: MiniCicEnv, *, unit: str = "", pool: ProcessPoolExecutor | None = None,
+        jobs: int = MAX_CHECK_JOBS,
     ) -> None:
         self.tokens = _tokenize(_profile_source(source))
         self.pos = 0
@@ -1354,6 +1372,7 @@ class _GallinaKernelModuleParser:
         self.required: set[str] = set()
         self.imported: list[str] = []
         self.pool = pool
+        self.jobs = jobs
         self.pending: dict[str, DefDecl] = {}
 
     def _define(self, decl: DefDecl) -> None:
@@ -1373,21 +1392,34 @@ class _GallinaKernelModuleParser:
             for decl in batch.values():
                 self.env.add_definition(decl)
             return
-        # Workers receive a private copy. No unverified definition can reduce
-        # in another check, even if its structural guard is invalid.
+        # Keep contiguous ranges so a worker can stop at its first refusal.
+        # Only the parent owns this group number. It never enters a receipt.
         requested = tuple(batch.values())
+        width = min(len(requested), self.jobs)
+        bounds = (i * len(requested) // width for i in range(width + 1))
+        bundles = tuple(requested[lo:hi] for lo, hi in pairwise(bounds))
+        group = next(_GROUP_IDS)
+        # Serialization runs asynchronously as the parent charges completed work.
+        prefix = self.env._copy_prefix()
+        self.env.parallel_prefixes += width
         received = 0
-        for result in self.pool.map(_check_body, repeat(self.env), requested, timeout=180):
-            if received == len(requested) or result.decl != requested[received]:
-                raise ExhaustedError("mismatched definition worker result")
+        for token, results in self.pool.map(_check_bundle, repeat(group), repeat(prefix), bundles, timeout=180):
+            if token != group or received == width:
+                raise ExhaustedError("stale or extra definition worker result")
+            expected = bundles[received]
+            for i, result in enumerate(results):
+                if i >= len(expected) or result.decl != expected[i]:
+                    raise ExhaustedError("mismatched definition worker result")
+                self.env.parallel_bodies += 1
+                self.env.memo_hits += result.memo_hits
+                self.env.arithmetic_hits += result.arithmetic_hits
+                self.env.work.include(result.work)
+                if result.error is not None:
+                    raise result.error
+            if len(results) != len(expected):
+                raise ExhaustedError("incomplete definition worker result")
             received += 1
-            self.env.parallel_bodies += 1
-            self.env.memo_hits += result.memo_hits
-            self.env.arithmetic_hits += result.arithmetic_hits
-            self.env.work.include(result.work)
-            if result.error is not None:
-                raise result.error
-        if received != len(requested):
+        if received != width:
             raise ExhaustedError("incomplete or mismatched definition worker results")
         for decl in requested:
             self.env._publish(decl)
