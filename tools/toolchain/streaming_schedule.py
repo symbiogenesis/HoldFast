@@ -10,6 +10,7 @@ from io import BytesIO
 from itertools import accumulate
 from pathlib import Path
 
+from elftools.elf.constants import SH_FLAGS
 from elftools.elf.elffile import ELFFile
 
 from toolchain import elaborate, host_link, parser, rocq_cache, solver_ledger, sync_lowering
@@ -20,6 +21,7 @@ SOURCE = "examples/streaming_checksum.hf"
 _SUBJECT = "f633a208566cc1cd93bf63fcfc9daf7a03e68d8886976fab73a4debaaa7c1483"
 _FLAGS = ("-std=c11", "-pthread", "-Wall", "-Wextra", "-Werror")
 _PEER_FLAGS = ("-std=c++17", "-Wall", "-Wextra", "-Werror")
+_SIZE_FLAGS = ("-O2", "-DSIZE_PROBE", "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections")
 _ROUTES = {1: "forced scalar", 2: "automatic threaded", 3: "C++ striped",
            4: "packed scalar", 5: "packed threaded"}
 type Ranges = tuple[tuple[int, int], ...]
@@ -215,6 +217,40 @@ def _build(directory: Path, helpers: str, program: bytes, opt: str, cc: str, cxx
     return (directory / "scan").read_bytes()
 
 
+def _footprint(directory: Path, cc: str, plans: list[Schedule]) -> dict[str, object]:
+    """Compare like-for-like probe images, excluding timing code and the C++ peer."""
+    sizes: dict[str, object] = {}
+    code_sizes: list[int] = []
+    answers = [_oracle(p.widths, 0) for p in plans]
+    for label, flags in (("baseline", ("-DSCALAR_ONLY",)), ("combined", ())):
+        command = (cc, *_FLAGS, *_SIZE_FLAGS, *flags, "scan.c", "-o", "probe")
+        host_link.output(directory, *command)
+        probe = directory / "probe"
+        image = probe.read_bytes()
+        host_link.output(directory, *command)
+        if image != probe.read_bytes():
+            raise ValueError("size probe did not reproduce")
+        elf = ELFFile(BytesIO(image))
+        allocated = [s for s in elf.iter_sections() if s["sh_flags"] & SH_FLAGS.SHF_ALLOC]
+        executable = sum(s.data_size for s in allocated if s["sh_flags"] & SH_FLAGS.SHF_EXECINSTR)
+        writable = sum(s.data_size for s in allocated if s["sh_flags"] & SH_FLAGS.SHF_WRITE)
+        code_sizes.append(executable)
+        sizes[label] = {"image_sha256": sha256_bytes(image), "extra_flags": flags, "elf_bytes": len(image),
+                        "executable_bytes": executable, "writable_bytes": writable}
+        for mode in (1, 2, 4, 5, 255):
+            expected = bytearray()
+            for plan, answer in zip(plans, answers, strict=True):
+                enabled = mode == 1 or (label == "combined" and mode != 255)
+                mask = (1 << len(plan.workers)) - 1 if enabled and mode in (2, 5) else 0
+                expected.extend((mode if enabled else 0, mask, mask))
+                expected.extend(answer if enabled else b"\xa5" * len(answer))
+            run = subprocess.run([str(probe)], cwd=directory, input=bytes([mode]), capture_output=True,
+                                 timeout=60, check=False)
+            if run.returncode or run.stdout != expected:
+                raise ValueError(f"unexpected {label} size probe result at selector {mode}")
+    return {"flags": _SIZE_FLAGS, "images": sizes, "growth_bytes": code_sizes[1] - code_sizes[0]}
+
+
 def replay(root: Path, lowered: sync_lowering.LoweredModule, plans: list[Schedule],
            *, measure: bool, cc: str = "cc", cxx: str = "c++") -> dict[str, object]:
     driver = (root / "tools" / "toolchain" / "streaming_schedule.c").read_text(encoding="utf-8")
@@ -242,6 +278,7 @@ def replay(root: Path, lowered: sync_lowering.LoweredModule, plans: list[Schedul
             reports[opt] = {
                 "image_sha256": sha256_bytes(image), "elf_bytes": len(image), "text_bytes": code.data_size, "rebuilt": True,
                 "workspace_bytes": scratch, "input_bytes": data, "output_bytes": output,
+                "footprint": _footprint(directory, cc, plans) if measure else None,
                 "observations": result, "samples": _samples(plans, records) if measure else [],
             }
     return {"program_sha256": sha256_bytes(program), "tables_sha256": sha256_bytes(tables.encode("ascii")),

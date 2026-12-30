@@ -112,6 +112,11 @@ static unsigned char phase(int kind, int drop) {
 static unsigned char dispatch(int request, int available, int drop, unsigned char seed,
                               unsigned char *up, unsigned char *down) {
     *up = *down = 0;
+    if (request != AUTO && request != SCALAR && request != THREADED &&
+        request != PACKED && request != PACKED_THREADED) return 0;
+#ifdef SCALAR_ONLY
+    if (request != SCALAR) return 0;
+#endif
     if (!available && (request == THREADED || request == PACKED_THREADED)) return 0;
     if (request == PACKED) {
         for (unsigned i = 0; i < current->parts; ++i) {
@@ -206,10 +211,18 @@ static void sample(unsigned trial) {
 #endif
 
 int main(void) {
+#ifdef SIZE_PROBE
+    int request = getchar();
+    if (request == EOF) abort();
+#else
     fprintf(stderr, "%zu %zu %zu\n", sizeof(scratch), sizeof(data), sizeof(published));
+#endif
     for (unsigned i = 0; i < sizeof(schedules) / sizeof(schedules[0]); ++i) {
         current = &schedules[i];
         for (unsigned j = 0; j < current->bytes; ++j) data[j] = octet(j);
+#ifdef SIZE_PROBE
+        report(request, 1, 0, 0);
+#else
 #ifdef COMPARE_PEER
         sample(i);
         const unsigned seeds = 1;
@@ -226,6 +239,7 @@ int main(void) {
             report(PACKED_THREADED, 1, 0, (unsigned char)s);
             report(PACKED_THREADED, 0, 0, (unsigned char)s);
         }
+#endif
         for (unsigned j = 0; j < current->bytes; ++j)
             if (data[j] != octet(j)) abort();
     }

@@ -730,7 +730,12 @@ chunks and a 19-byte tail the timer covers dispatch, worker creation,
 computation, joins and publication. The buffers and schedule already
 exist in host memory. The report gives the first timed observation and
 five samples after a warm-up, rotating the five routes. It records the
-linked text size and static buffers separately. Thread stacks, runtime
+linked text size and static buffers separately. The [size comparison](../../tools/toolchain/streaming_schedule.py#_footprint)
+builds two more images without the timer or C++ loop. One accepts only
+the scalar selector. The other also accepts packed and threaded scans.
+The report measures growth across allocated executable sections with
+unused sections removed. It records writable sections separately.
+Thread stacks, runtime
 allocations, process startup and compiler time are outside these figures.
 The two builds share a host and workload.
 [Cost protocol](systems-profile.md#runtime-costs-and-reproducibility)
