@@ -10,7 +10,15 @@ from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure, raises
 from tests.test_holdfast_lsp_projection import _notice, _request
-from tests.test_holdfast_lsp_workspace import _at, _change, _column, _fix, _open, _session
+from tests.test_holdfast_lsp_workspace import (
+    _at,
+    _change,
+    _column,
+    _compare_replays,
+    _fix,
+    _open,
+    _session,
+)
 from toolchain import (
     lsp_clients,
     lsp_workspace,
@@ -112,6 +120,28 @@ def _locked_goals() -> None:
         stale = _session(workspace, lock, [_open(client, trial.OPEN), attempt(2, 1)])
         ensure(cast("dict[str, object]", stale[2].get("error", {})).get("code") == -32803,
                "stale on-disk dependency supplied a goal")
+
+
+def _proof_replay() -> None:
+    with TemporaryDirectory(prefix="holdfast-proof-replay-") as tmp:
+        workspace = Path(tmp)
+        extra = [f"FourExtra{i}" for i in range(4)]
+        provider = trial.PROVIDER + "".join(
+            f"public lemma {name}(Nat n) requires n == 4 ensures n < 5 proof {{}}\n" for name in extra
+        )
+        client, _ = lsp_workspace_clients._setup(workspace, provider=provider, client=trial.DISK)
+        session = lsp_workspace._WorkspaceSession(workspace, workspace / "lock.json")
+        for prefix, count, expected in (("?FourL", 1, ["FourLimit"]), ("?Fo", 8, ["FourBound", *extra, "FourLimit"])):
+            source = trial.PREFIX.replace("?Fo", prefix)
+            request: dict[str, object] = {
+                "uri": client.as_uri(), "method": "textDocument/completion",
+                "proof": {"source": source, "offset": source.encode().index(b"?Fo")},
+                "overlays": {client.as_uri(): sha256_bytes(source.encode())},
+            }
+            result = cast("dict[str, object]", _compare_replays(session, request, provider.encode(), count))
+            choices = cast("list[dict[str, object]]", result["items"])
+            ensure([item["label"] for item in choices] == [f"P.{name}" for name in expected],
+                   "proof replay retained a wrong premise or lost a valid proof")
 
 
 def _proof_alternatives() -> None:
@@ -255,6 +285,7 @@ def cases() -> list[Case]:
         Case("LSP suppresses a package proof if an imported overlay changes during the request", _changed_during_attempt),
         Case("LSP probes a single reopened proof with fresh locked dependencies", _locked_goals, lane="toolchain"),
         Case("LSP checks proof alternatives and refuses stale locked edits", _proof_alternatives, lane="toolchain"),
+        Case("LSP shares unchanged parses within a proof completion request", _proof_replay, lane="toolchain"),
         Case("LSP checks local and aliased proofs with preserved arguments", _local_proof_alternatives, lane="toolchain"),
         Case("Rocq checks both applied proof edits against the original claim", _kernel_replay,
              slow=True, lane="toolchain"),
