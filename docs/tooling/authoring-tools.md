@@ -137,6 +137,28 @@ with Rocq and `rocqchk`. This evidence covers source contracts. The
 [public library](../language/first-release.md#public-standard-library)
 also has independent execution and representation requirements.
 
+### Quick guides
+
+Open **Quick guides** in the [offline reference](#offline-library-reference).
+Each question opens a worked example. Follow its declaration link to inspect
+the module, related laws and full contract. In the lookup guide the linked
+example also shows the diagnostic from removing the sorting requirement.
+
+For the same guides in a terminal with Node.js, run these commands from
+the directory containing `index.html`.
+
+```console
+node search.mjs --guide
+node search.mjs --guide ownership
+```
+
+Choose `ownership`, `contracts`, `proofs`, `errors` or `traps`. The generator
+reads the lesson from the locked [catalog](../../examples/math-packages/guide/v1/catalog.toml)
+and takes the entire declaration from the checked source span. It rejects a
+missing topic, a stale example or a guide over 24 lines of 96 characters.
+The CLI verifies the same index and lock as search. The replay status refers
+to the source declarations. The explanatory text is editorial.
+
 ### Search by signature and contract
 
 In the [offline reference](#offline-library-reference), choose **Try a signature**

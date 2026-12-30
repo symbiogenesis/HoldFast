@@ -95,3 +95,48 @@ example = "Settings.Lookup.Locate"
 remove = "    requires (forall (usize i, usize j) when i <= j < keys.Length => keys[i] <= keys[j])"
 at = "return Search.LowerBound(in keys, query);"
 kind = "type"
+
+[guides.ownership]
+title = "When can I lend a buffer again?"
+example = "Guide.Buffer.Fill"
+lesson = """
+Pass an initialized buffer by ref to let Fill change its contents. The writes
+clause names the buffer it may change. After the last write, Find can borrow
+the same bytes for reading with in. The caller gets an index back, so no view
+of the buffer needs to stay live. An empty buffer gives index zero."""
+
+[guides.contracts]
+title = "Why did the lookup call fail?"
+example = "Settings.Lookup.Locate"
+lesson = """
+The caller supplies each requires clause. Reading keys is only half the job.
+LowerBound also needs the keys in order. Remove the second requirement and
+the return line fails. Restore it and the two quantified guarantees describe
+both sides of the insertion point. For 6 in [3, 8, 8], the result is 1."""
+
+[guides.proofs]
+title = "How do I prove an index is in range?"
+example = "Math.Common.InRange"
+lesson = """
+Use a lemma to give the argument a name. In the proof, combine both bounds
+to establish Contains. The lower endpoint belongs to a nonempty range and
+the upper endpoint never does. With start 2 and limit 5, index 2 works.
+Index 5 fails the second requirement before the lemma can be used."""
+
+[guides.errors]
+title = "What happens when a value does not fit?"
+example = "Math.Values.TryByte"
+lesson = """
+TryFrom records success or failure in a Result. For 255 the success case
+carries the byte. For 256 the error case carries OutOfRange. Match both
+cases before using a byte, or return the Result to let your caller decide.
+The equality in ensures preserves the exact outcome of the conversion."""
+
+[guides.traps]
+title = "How can I rule out division by zero?"
+example = "Math.Bounds.RoundTrip"
+lesson = """
+TryNonZero checks once and returns None for zero. For 5 it returns Some
+with a NonZero storing 4. Divide takes that checked value and reconstructs
+the positive divisor with Succ. The last equality explains why dividing
+17 by that value gives 3. The proof covers every natural numerator."""

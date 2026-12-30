@@ -43,6 +43,7 @@ MAP_LOCKS = {"v1": f"{UPGRADE}/baseline.lock", "v2": f"{UPGRADE}/candidate.lock"
 FILES = (LOCK, PAGE, SEARCH, INDEX, STARTER_LOCK, SIGNATURES, *MAP_LOCKS.values(),
          *(f"{UPGRADE}/{name}" for name in release_upgrade.FILES))
 _TASKS = {"Look up a key", "Fill a buffer", "Decode bytes", "Find a proof"}
+_GUIDES = {"ownership", "contracts", "proofs", "errors", "traps"}
 
 
 @dataclass(frozen=True)
@@ -80,7 +81,7 @@ def _entries(closure: packages.Closure, outputs: Mapping[str, CheckedElaboration
 
 
 def _links(catalog: dict[str, object], entries: Mapping[str, Entry]) -> dict[str, set[str]]:
-    if set(catalog) != {"exports", "tasks", "laws", "related", "refusal"}:
+    if set(catalog) != {"exports", "tasks", "laws", "related", "refusal", "guides"}:
         raise ValueError("incomplete library reference catalog")
     exports = cast("dict[str, list[str]]", catalog["exports"])
     names = [f"{module}.{name}" for module, items in exports.items() for name in items]
@@ -131,7 +132,28 @@ def _refusal(root: Path, spec: dict[str, str], entries: Mapping[str, Entry], clo
     raise ValueError(f"expected example refusal for {name}, but the edited caller passed")
 
 
+def _guides(specs: dict[str, dict[str, str]], entries: Mapping[str, Entry],
+            refusal: str) -> dict[str, dict[str, str]]:
+    """Keep each [quick guide](../../docs/tooling/authoring-tools.md#quick-guides) within one terminal screen."""
+    if specs.keys() != _GUIDES:
+        raise ValueError("incomplete quick guide inventory")
+    guides = {}
+    for name, spec in specs.items():
+        if (not isinstance(spec, dict) or spec.keys() != {"title", "lesson", "example"}
+                or not all(isinstance(value, str) and value.strip() for value in spec.values())
+                or spec["example"] not in entries or (name == "contracts" and spec["example"] != refusal)):
+            raise ValueError(f"invalid quick guide for {name}")
+        source = entries[spec["example"]].source
+        text = "\n\n".join((spec["title"], spec["lesson"], spec["example"], source))
+        lines = text.split("\n")
+        if len(lines) > 22 or any(len(line) > 96 or not line.isprintable() for line in lines):
+            raise ValueError(f"quick guide exceeds display limits for {name}")
+        guides[name] = {**spec, "source": source}
+    return guides
+
+
 def _render(entries: Mapping[str, Entry], tasks: dict[str, str], links: Mapping[str, set[str]],
+            guides: dict[str, dict[str, str]],
             refusal: dict[str, str], lock_digest: str, *, replay_rocq: bool) -> dict[str, bytes]:
     def link(key: str, label: str) -> str:
         return f'<a href="#{escape(key)}">{escape(label)}</a>'
@@ -167,6 +189,7 @@ def _render(entries: Mapping[str, Entry], tasks: dict[str, str], links: Mapping[
     template = Template(Path(__file__).with_name("offline_reference.html").read_text(encoding="utf-8"))
     data = canonical_bytes({
         "schema": 1, "lock_sha256": lock_digest, "kernel_replayed": replay_rocq, "declarations": rows,
+        "guides": guides,
     }) + b"\n"
     engine = Path(__file__).with_name("offline_search.mjs").read_text(encoding="utf-8")
     engine = engine.replace("INDEX_SHA256", sha256_bytes(data))
@@ -175,6 +198,12 @@ def _render(entries: Mapping[str, Entry], tasks: dict[str, str], links: Mapping[
         engine=engine, library=data.decode("ascii").replace("<", r"\u003c"),
         verdict="Rocq and rocqchk passed" if replay_rocq else "Diagnostic build · kernel replay skipped",
         tasks="".join(link(key, label) for label, key in tasks.items()),
+        guides="\n".join(
+            f'<details name="guide"><summary>{escape(item["title"])}</summary>'
+            f'<p>{escape(item["lesson"])}</p>{link(item["example"], item["example"])}'
+            f'<pre><code>{escape(item["source"])}</code></pre></details>'
+            for item in guides.values()
+        ),
         modules="".join(f'<section><h3>{escape(module)}</h3>{"".join(items)}</section>'
                         for module, items in index.items()),
         articles="\n".join(cards),
@@ -228,7 +257,8 @@ def render(
         errors, _ = assurance_presets._replay_outputs_in_rocq(outputs, use_cache=False)
         if errors:
             raise ValueError("reference kernel replay failed: " + "; ".join(errors))
-    reference = _render(entries, catalog["tasks"], links, {spec["example"]: refusal},
+    guides = _guides(catalog["guides"], entries, spec["example"])
+    reference = _render(entries, catalog["tasks"], links, guides, {spec["example"]: refusal},
                         sha256_bytes(raw), replay_rocq=replay_rocq)
     packages.recheck_locked_inputs(root, workspace, lock, raw)
     inventory = {LOCK: package_evidence.public_signatures(raw, closure, outputs)}
