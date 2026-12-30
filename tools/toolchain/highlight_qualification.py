@@ -37,7 +37,11 @@ ONIGURUMA_PINS = {
 
 def check_generated(root: Path) -> list[str]:
     findings: list[str] = []
-    for name, expected in highlight.generated_assets(root).items():
+    try:
+        assets = highlight.generated_assets(root)
+    except (OSError, ValueError) as error:
+        return [f"cannot generate editor assets: {error}"]
+    for name, expected in assets.items():
         path = root / highlight.ASSETS / name
         if not path.is_file() or path.read_bytes() != expected.encode():
             findings.append(f"{highlight.ASSETS}/{name}: generated asset differs from canonical syntax")

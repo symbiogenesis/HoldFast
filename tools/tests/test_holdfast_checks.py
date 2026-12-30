@@ -374,12 +374,6 @@ def _prepare_selection_controls() -> None:
 
 def _javascript_and_playground_controls() -> None:
     repo_root = corpus.find_root()
-    repo_corpus = corpus.load(repo_root)
-    committed = checks.javascript_findings(repo_root, repo_corpus, native_examples=False)
-    ensure(
-        committed == [],
-        f"committed JavaScript modules and playground assets must pass: {committed!r}",
-    )
     executable = javascript.executable(repo_root)
 
     with tempfile.TemporaryDirectory(prefix="holdfast-js-check-") as td:
@@ -414,7 +408,8 @@ def _javascript_and_playground_controls() -> None:
             '<button data-load-example="squares"></button>\n'
             '<select id="examples"><option value="squares">Squares</option></select>\n'
         )
-        tracked = [app, "docs/index.html"]
+        tracked = [app, "docs/index.html", node]
+        clean_corpus = corpus.Corpus(root, [], {}, tracked)
         for rel, content in (
             (app, clean_js),
             (node, "process.stdout.write('ready');\n"),
@@ -426,7 +421,7 @@ def _javascript_and_playground_controls() -> None:
         template_js = clean_js + "export const message = `${MISSING_TPL_VAR}`;\n"
         block_js = "if (true) { const LOCAL_SCOPE = 1; }\nexport const value = LOCAL_SCOPE;\n"
         with patch.object(javascript, "executable", return_value=executable):
-            findings = javascript.lint_findings(root, [app, node])
+            findings = checks.javascript_findings(root, clean_corpus, native_examples=False)
             ensure(findings == [], f"browser and Node globals must work in their owners: {findings!r}")
             for path, source, expected in (
                 (app, undeclared_js, "HOLDFAST_GRAMMAR_TYPE_KEYWORD_SET"),
@@ -457,13 +452,6 @@ def _javascript_and_playground_controls() -> None:
                    "comment-like strings must pass the inline directive check")
 
         (root / app).write_text(clean_js, encoding="utf-8", newline="\n")
-        clean_corpus = corpus.Corpus(root, [], {}, tracked, set(tracked))
-        clean_assets = checks._playground_asset_findings(root, clean_corpus, native_examples=False)
-        ensure(
-            clean_assets == [],
-            f"synchronized playground DOM bindings must pass: {clean_assets!r}",
-        )
-
         duplicate = "tools/toolchain/playground/app.mjs"
         (root / duplicate).parent.mkdir(parents=True)
         (root / duplicate).write_text(clean_js, encoding="utf-8", newline="\n")
@@ -500,11 +488,6 @@ def _javascript_and_playground_controls() -> None:
 
 def _rocq_kernel_profile_controls() -> None:
     repo_root = corpus.find_root()
-    repo_corpus = corpus.load(repo_root)
-    ensure(
-        checks.rocq_kernel_profile_findings(repo_root, repo_corpus) == [],
-        "committed Rocq support theories and rocq.lock must pass rocq_kernel_profile_findings",
-    )
     lock_text = (repo_root / "tools/opam/rocq.lock").read_text(encoding="utf-8")
     with tempfile.TemporaryDirectory(prefix="holdfast-rocq-profile-") as td:
         root = Path(td)
@@ -516,6 +499,11 @@ def _rocq_kernel_profile_controls() -> None:
         clean_corpus = corpus.Corpus(root, [], {}, tracked, set(tracked))
         ensure(checks.rocq_kernel_profile_findings(root, clean_corpus) == [],
                "clean minimal-CIC support fixture must pass")
+
+        damaged = {"tools/opam/rocq.lock": "invalid lock"}
+        lock_findings = checks.rocq_kernel_profile_findings(root, clean_corpus, text_cache=damaged)
+        ensure(len(lock_findings) == 1 and "tools/opam/rocq.lock" in lock_findings[0],
+               f"invalid lock in the gate's shared sources was accepted: {lock_findings!r}")
 
         (root / "tools/rocq/bad.v").write_text("Definition bad : SProp := True.\n", encoding="utf-8", newline="\n")
         bad_tracked = [*tracked, "tools/rocq/bad.v"]

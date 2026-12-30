@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from tests.harness import Case, ensure, raises
-from toolchain import checks, corpus, markdown, proofenv
+from toolchain import checks, corpus, highlight, markdown, proofenv
 from toolchain.cli import gate
 from toolchain.report import Reporter
 
@@ -96,11 +96,11 @@ def _portable_playground_checks() -> None:
             "export const EXAMPLES = {\n"
             "  example: { source: `module Example;` },\n"
             "};\n"
-            "const UTF8_ENCODER = new TextEncoder();\n",
+            "const unrelated = 0;\n",
             encoding="utf-8",
         )
         (root / tracked[1]).write_text(
-            '<select id="examples"><option value="missing">Missing</option></select>\n',
+            '<select id="examples"><option value="missing">A</option><option value="missing">B</option></select>\n',
             encoding="utf-8",
         )
         loaded = corpus.Corpus(root, [], {}, tracked)
@@ -113,10 +113,81 @@ def _portable_playground_checks() -> None:
             full = checks._playground_asset_findings(root, loaded, native_examples=True)
             parse.assert_called_once_with(b"module Example;")
             format_checked.assert_called_once_with(parse.return_value)
-        ensure(any("option value='missing'" in finding for finding in portable),
+        ensure(any("option value='missing'" in finding for finding in portable)
+               and any("duplicate #examples option" in finding for finding in portable)
+               and any("EXAMPLES.example has no #examples option" in finding for finding in portable),
                "portable checks skipped playground catalog consistency")
         ensure(full == [*portable, "docs/app.mjs: EXAMPLES.example is not canonically formatted"],
                "the native gate lost its playground source format check")
+
+
+def _playground_literals() -> None:
+    script = """export const EXAMPLES = {
+  first: {
+    summary: ";;,} source: 'decoy'",
+    ranges: { nested: { value: [0, 9] } },
+    source: `module First;
+};
+`,
+  },
+  "second": {source: "module Second;\\n"},
+};
+export const outside = { source: "ignored" };
+"""
+    ensure(checks._playground_sources(script) == {"first": b"module First;\n};\n", "second": b"module Second;\n"},
+           "catalog sources must retain literal bytes and ignore unrelated properties")
+    for edit in (
+        script.replace('"second"', "first"),
+        script.replace('source: "module Second;', 'source: "a", source: "module Second;'),
+        script.replace("source: `", "other: `"),
+        script.replace("module First;", "${dynamic}"),
+        script.replace('"module Second;\\n"', "loadExample()"),
+        script.replace("export const", "const"),
+    ):
+        with raises(ValueError, msg="ambiguous or computed catalog passed the portable gate"):
+            checks._playground_sources(edit)
+
+
+def _playground_keyword_controls() -> None:
+    with tempfile.TemporaryDirectory(prefix="holdfast-keywords-") as directory:
+        root = Path(directory)
+        tracked = ["docs/app.mjs", "docs/index.html", highlight.LEXER]
+        loaded = corpus.Corpus(root, [], {}, tracked)
+        lexer = root / highlight.LEXER
+        lexer.parent.mkdir(parents=True)
+        lexer.write_text(
+            "let identifier state lexbuf =\n"
+            '| "public" -> PUBLIC | "true" -> TRUE\n'
+            '| "Nat" -> if annotation_name lexbuf then ANNOTATION_NAME word else NAT\n'
+            '| "old" -> refuse "syntax" lexbuf "retired"\n'
+            "let digit_run lexbuf = 0\n", encoding="utf-8")
+        (root / "docs").mkdir()
+        (root / tracked[1]).write_text('<select id="examples"><option value="ok">OK</option></select>', encoding="utf-8")
+        script = """export const EXAMPLES = {ok: {source: "module Ok;"}};
+export const HOLDFAST_GRAMMAR = Object.freeze({
+  keywords: Object.freeze(["public"]),
+  typeKeywords: Object.freeze(["Nat", "byte"]),
+  constants: Object.freeze(["true"]),
+  retiredKeywords: Object.freeze(["old"]),
+});
+"""
+
+        def findings(text: str) -> list[str]:
+            (root / tracked[0]).write_text(text, encoding="utf-8")
+            return checks._playground_asset_findings(root, loaded, native_examples=False)
+
+        ensure(not findings(script), "a synchronized keyword inventory was refused")
+        for before, after, diagnostic in (
+            ("HOLDFAST_GRAMMAR", "OTHER", "expected one exported"),
+            ('"Nat", ', "", "omitted lexer keyword 'Nat'"),
+            ('"old"', '"gone"', "retiredKeywords drifted"),
+            ('"byte"', '"old"', "repeats 'old'"),
+            ('"byte"', '"public"', "repeats 'public'"),
+            ('"byte"', '"Nat"', "repeats 'Nat'"),
+            ('"true"', '"byte2"', "omitted lexer keyword 'true'"),
+        ):
+            found = findings(script.replace(before, after))
+            ensure(len(found) == 1 and diagnostic in found[0], f"{diagnostic} lost: {found!r}")
 
 
 def _documentation_examples() -> None:
@@ -196,6 +267,8 @@ def cases() -> list[Case]:
             Case("static gate shares load failure without hiding independent checks", _shared_load_failure),
             Case("gate CLI selects portable or native checks", _portable_cli_selection),
             Case("portable playground checks preserve catalog consistency", _portable_playground_checks),
+            Case("playground catalog is unambiguous literal data", _playground_literals),
+            Case("playground keyword categories follow the lexer", _playground_keyword_controls),
             Case("marked documentation examples retain their intended verdicts", _documentation_examples),
             Case("Git index probe has a deadline", _git_deadline),
             Case("Git discovers the tracked worktree without leaking environment overrides", _git_worktree_environment),

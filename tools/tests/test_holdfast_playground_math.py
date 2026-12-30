@@ -457,32 +457,6 @@ def _playground_formatting_example_assets() -> None:
            "playground selector omitted the records, properties, updates and guards example")
     ensure("ergonomics: {" in script and "counter with {" in script and "previous is Succ(" in script,
            "playground app.mjs omitted the records, properties, updates and guards example source")
-    lexer_source = (root / "tools/toolchain/parser/lexer.mll").read_text(encoding="utf-8")
-    identifier_table = lexer_source.split("let identifier state lexbuf =", 1)[1].split("let digit_run", 1)[0]
-    lexer_active: set[str] = set()
-    lexer_retired: set[str] = set()
-    for word, action in re.findall(r'\|\s*"([A-Za-z0-9_]+)"\s*->\s*([^|\n]+)', identifier_table):
-        if action.strip().startswith("refuse "):
-            lexer_retired.add(word)
-        else:
-            lexer_active.add(word)
-    grammar_block = script.split("export const HOLDFAST_GRAMMAR = Object.freeze({", 1)[1].split("});", 1)[0]
-
-    def _grammar_words(field: str) -> set[str]:
-        section = grammar_block.split(f"{field}: Object.freeze([", 1)[1].split("]),", 1)[0]
-        return set(re.findall(r'"([^"]+)"', section))
-
-    js_keywords = _grammar_words("keywords")
-    js_types = _grammar_words("typeKeywords")
-    js_constants = _grammar_words("constants")
-    js_retired = _grammar_words("retiredKeywords")
-    js_active = js_keywords | js_types | js_constants
-    ensure(lexer_active <= js_active,
-           f"playground HOLDFAST_GRAMMAR omitted lexer keywords: {sorted(lexer_active - js_active)}")
-    ensure(js_retired == lexer_retired and not (js_active & js_retired),
-           "playground HOLDFAST_GRAMMAR drifted on retired lexer keywords")
-    ensure(not (js_keywords & js_types) and not (js_keywords & js_constants) and not (js_types & js_constants),
-           "playground HOLDFAST_GRAMMAR keyword sets overlapped")
     ensure("export function buildHoldFastMonarchLanguage()" in script
            and "export const HOLDFAST_LEXICAL_PATTERNS = Object.freeze({" in script
            and "export function createTicketTracker(" in script

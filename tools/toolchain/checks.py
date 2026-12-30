@@ -5,6 +5,7 @@ import ast
 import configparser
 import contextlib
 import io
+import json
 import posixpath
 import re
 import subprocess
@@ -13,6 +14,7 @@ from collections import deque
 from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path, PurePosixPath
+from typing import cast
 
 import gitfanout_bootstrap
 import toolchain as holdfast
@@ -22,6 +24,7 @@ from toolchain import (
     corpus,
     estimates,
     hashing,
+    highlight,
     highlight_qualification,
     javascript,
     licensing,
@@ -30,6 +33,7 @@ from toolchain import (
     solver_ledger,
 )
 from toolchain.cli import typecheck
+from toolchain.jsonutil import unique_object
 from toolchain.report import Reporter
 
 _LINK_RE = re.compile(r"(?<!!)\[([^\]\n]+)\]\(([^)\s]+)\)")
@@ -78,24 +82,6 @@ _FORBIDDEN_CHAR_RE = re.compile(f"[{_FORBIDDEN_CHARS}]")
 # One scan can rule out both forbidden characters and every start of a mojibake sequence.
 _MOJIBAKE_STARTS = re.escape("".join(token[0] for token in _MOJIBAKE_TOKENS))
 _GLYPH_CANDIDATE_RE = re.compile(f"[{_FORBIDDEN_CHARS}{_MOJIBAKE_STARTS}]")
-
-_JS_REGEX_PREV_PUNC = frozenset({
-    "(", ",", "=", ":", "[", "!", "&", "|", "?", "{", "}", ";", "${",
-    "+", "-", "*", "/", "%", "~", "^", "<", ">", "<=", ">=", "==", "!=",
-    "===", "!==", "&&", "||", "??", "=>", "...", "+=", "-=", "*=", "/=",
-    "%=", "&&=", "||=", "??=",
-})
-
-_JS_REGEX_PREV_KW = frozenset({
-    "return", "throw", "case", "in", "of", "typeof", "void", "delete",
-    "new", "instanceof", "yield", "await", "else", "do",
-})
-
-_JS_MULTI_OP_RE = re.compile("|".join(map(re.escape, (
-    "===", "!==", ">>>", "<<=", ">>=", "&&=", "||=", "??=", "...",
-    "<=", ">=", "==", "!=", "&&", "||", "??", "=>", "++", "--",
-    "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<", ">>", "?.",
-))))
 
 _HTML_ID_RE = re.compile(r'\bid="([^"]+)"')
 _HTML_TAB_RE = re.compile(r'\bdata-tab="([^"]+)"')
@@ -362,245 +348,79 @@ def holdfast_documentation_findings(documents: Sequence[corpus.Document]) -> lis
     return findings
 
 
-def _tokenize_js(relative_path: str, source: str) -> tuple[list[tuple[str, str, int, int]], list[str]]:
-    tokens: list[tuple[str, str, int, int]] = []
-    findings: list[str] = []
-    delimiters: list[tuple[str, int, int, bool]] = []
-    length = len(source)
-    offset = 0
-    line = 1
-    column = 1
-
-    def scan_template(cursor: int, template_line: int, template_column: int) -> tuple[int, int, int]:
-        segment_line, segment_column = template_line, template_column
-        while cursor < length:
-            current = source[cursor]
-            if current == "\\":
-                if cursor + 1 < length and source[cursor + 1] == "\n":
-                    template_line += 1
-                    template_column = 1
-                else:
-                    template_column += 2
-                cursor += 2
-                continue
-            if current == "`":
-                tokens.append(("tpl", "``", segment_line, segment_column))
-                return cursor + 1, template_line, template_column + 1
-            if current == "$" and cursor + 1 < length and source[cursor + 1] == "{":
-                tokens.append(("tpl", "``", segment_line, segment_column))
-                tokens.append(("punc", "${", template_line, template_column))
-                delimiters.append(("}", template_line, template_column, True))
-                return cursor + 2, template_line, template_column + 2
-            if current == "\n":
-                template_line += 1
-                template_column = 1
-            else:
-                template_column += 1
-            cursor += 1
-        findings.append(f"{relative_path}:{segment_line}:{segment_column}: unterminated template literal")
-        return cursor, template_line, template_column
-
-    while offset < length:
-        character = source[offset]
-        if character == "\n":
-            line += 1
-            column = 1
-            offset += 1
-            continue
-        if character in " \t\r":
-            column += 1
-            offset += 1
-            continue
-        if character == "/" and offset + 1 < length and source[offset + 1] == "/":
-            while offset < length and source[offset] != "\n":
-                offset += 1
-            continue
-        if character == "/" and offset + 1 < length and source[offset + 1] == "*":
-            start_line, start_column = line, column
-            offset += 2
-            column += 2
-            closed = False
-            while offset < length:
-                if source[offset] == "*" and offset + 1 < length and source[offset + 1] == "/":
-                    offset += 2
-                    column += 2
-                    closed = True
-                    break
-                if source[offset] == "\n":
-                    line += 1
-                    column = 1
-                else:
-                    column += 1
-                offset += 1
-            if not closed:
-                findings.append(f"{relative_path}:{start_line}:{start_column}: unterminated block comment")
-            continue
-        if character in ('"', "'"):
-            quote = character
-            start_line, start_column = line, column
-            offset += 1
-            column += 1
-            string_parts: list[str] = []
-            closed = False
-            while offset < length:
-                current = source[offset]
-                if current == "\\":
-                    if offset + 1 < length:
-                        string_parts.append(source[offset : offset + 2])
-                    offset += 2
-                    column += 2
-                    continue
-                if current == quote:
-                    offset += 1
-                    column += 1
-                    closed = True
-                    break
-                if current == "\n":
-                    break
-                string_parts.append(current)
-                offset += 1
-                column += 1
-            if not closed:
-                findings.append(f"{relative_path}:{start_line}:{start_column}: unterminated string literal")
-            tokens.append(("str", "".join(string_parts), start_line, start_column))
-            continue
-        if character == "`":
-            offset, line, column = scan_template(offset + 1, line, column + 1)
-            continue
-        if character == "/":
-            previous = tokens[-1] if tokens else None
-            is_regex = (
-                previous is None
-                or (previous[0] == "punc" and previous[1] in _JS_REGEX_PREV_PUNC)
-                or (previous[0] == "id" and previous[1] in _JS_REGEX_PREV_KW)
-            )
-            if is_regex and not (
-                offset + 1 < length and source[offset + 1] == "=" and previous is not None and previous[0] in {"id", "num"}
-            ):
-                start_line, start_column = line, column
-                offset += 1
-                column += 1
-                in_character_class = False
-                closed = False
-                while offset < length:
-                    current = source[offset]
-                    if current == "\\":
-                        offset += 2
-                        column += 2
-                        continue
-                    if current == "[":
-                        in_character_class = True
-                    elif current == "]":
-                        in_character_class = False
-                    elif current == "/" and not in_character_class:
-                        offset += 1
-                        column += 1
-                        while offset < length and source[offset].isalpha():
-                            offset += 1
-                            column += 1
-                        closed = True
-                        break
-                    elif current == "\n":
-                        break
-                    offset += 1
-                    column += 1
-                if not closed:
-                    findings.append(f"{relative_path}:{start_line}:{start_column}: unterminated regular expression literal")
-                tokens.append(("rx", "//", start_line, start_column))
-                continue
-        if character.isalpha() or character in "_$":
-            start_line, start_column = line, column
-            start = offset
-            offset += 1
-            column += 1
-            while offset < length and (source[offset].isalnum() or source[offset] in "_$"):
-                offset += 1
-                column += 1
-            tokens.append(("id", source[start:offset], start_line, start_column))
-            continue
-        if character.isdigit():
-            start_line, start_column = line, column
-            start = offset
-            offset += 1
-            column += 1
-            while offset < length and (source[offset].isalnum() or source[offset] in "_."):
-                offset += 1
-                column += 1
-            tokens.append(("num", source[start:offset], start_line, start_column))
-            continue
-        if operator := _JS_MULTI_OP_RE.match(source, offset):
-            tokens.append(("punc", operator.group(), line, column))
-            column += operator.end() - offset
-            offset = operator.end()
-            continue
-        if character in "({[":
-            close = {"(": ")", "{": "}", "[": "]"}[character]
-            delimiters.append((close, line, column, False))
-            tokens.append(("punc", character, line, column))
-            offset += 1
-            column += 1
-            continue
-        if character in ")}]":
-            if not delimiters or delimiters[-1][0] != character:
-                findings.append(f"{relative_path}:{line}:{column}: unmatched delimiter {character!r}")
-                tokens.append(("punc", character, line, column))
-                offset += 1
-                column += 1
-                continue
-            _, _, _, in_template = delimiters.pop()
-            tokens.append(("punc", character, line, column))
-            offset += 1
-            column += 1
-            if in_template:
-                offset, line, column = scan_template(offset, line, column)
-            continue
-        tokens.append(("punc", character, line, column))
-        offset += 1
-        column += 1
-
-    findings.extend(
-        f"{relative_path}:{delimiter_line}:{delimiter_column}: unclosed delimiter expecting {expected!r}"
-        for expected, delimiter_line, delimiter_column, _ in delimiters
-    )
-    return tokens, findings
+# Read only the exported data literals. Oxlint owns JavaScript syntax and scope.
+_PLAYGROUND_DATA = re.compile(
+    r'(?P<string>"(?:[^"\\]|\\.)*")|(?P<template>`[^`]*`)'
+    r"|(?P<key>[A-Za-z_][A-Za-z_0-9]*)(?=\s*:)"
+    r"|(?P<skip>Object\.freeze\((?=[{\[])|(?<=[}\]])\)|,(?=\s*[}\]]))"
+    r"|(?P<end>;)|[\s{}\[\]:,0-9-]"
+)
 
 
-def _extract_js_object_keys(
-    tokens: Sequence[tuple[str, str, int, int]],
-    const_name: str,
-) -> set[str] | None:
-    token_count = len(tokens)
-    for index in range(token_count - 2):
-        if (
-            tokens[index][0] == "id"
-            and tokens[index][1] == const_name
-            and tokens[index + 1][0] == "punc"
-            and tokens[index + 1][1] == "="
-            and tokens[index + 2][0] == "punc"
-            and tokens[index + 2][1] == "{"
-        ):
-            keys: set[str] = set()
-            depth = 1
-            cursor = index + 3
-            while cursor < token_count and depth > 0:
-                kind, text, _, _ = tokens[cursor]
-                if kind == "punc" and text in {"{", "(", "[", "${"}:
-                    depth += 1
-                elif kind == "punc" and text in {"}", ")", "]"}:
-                    depth -= 1
-                elif (
-                    depth == 1
-                    and kind == "id"
-                    and cursor + 1 < token_count
-                    and tokens[cursor + 1][0] == "punc"
-                    and tokens[cursor + 1][1] == ":"
-                    and tokens[cursor - 1][0] == "punc"
-                    and tokens[cursor - 1][1] in {"{", ","}
-                ):
-                    keys.add(text)
-                cursor += 1
-            return keys
-    return None
+def _playground_table(script: str, name: str) -> dict[str, object]:
+    """Normalize identifier keys, trailing commas and plain templates into unique-key JSON."""
+    starts = list(re.finditer(rf"(?m)^export const {name}\s*=\s*", script))
+    if len(starts) != 1:
+        raise ValueError(f"expected one exported {name} definition")
+    cursor = starts[0].end()
+    parts: list[str] = []
+    while token := _PLAYGROUND_DATA.match(script, cursor):
+        cursor = token.end()
+        if token.lastgroup == "end":
+            data = json.loads("".join(parts), object_pairs_hook=unique_object)
+            if not isinstance(data, dict) or not data or "__proto__" in data:
+                raise ValueError(f"expected a non-empty {name} object with ordinary keys")
+            return cast("dict[str, object]", data)
+        if token.lastgroup == "skip":
+            continue
+        if token.lastgroup == "template":
+            if "${" in token[0] or "\\" in token[0]:
+                raise ValueError(f"{name} templates must contain literal text without escapes")
+            parts.append(json.dumps(token[0][1:-1]))
+        elif token.lastgroup == "key":
+            parts.append(json.dumps(token[0]))
+        else:
+            parts.append(token[0])
+    raise ValueError(f"expected literal data in {name} at line {script.count('\n', 0, cursor) + 1}")
+
+
+def _playground_sources(script: str) -> dict[str, bytes]:
+    sources: dict[str, bytes] = {}
+    for key, example in _playground_table(script, "EXAMPLES").items():
+        source = example.get("source") if isinstance(example, dict) else None
+        if not isinstance(source, str) or not source.strip():
+            raise ValueError(f"EXAMPLES.{key} requires a nonempty source string")
+        sources[key] = source.encode("utf-8")
+    return sources
+
+
+def _playground_keywords(root: Path, script: str) -> list[str]:
+    grammar = _playground_table(script, "HOLDFAST_GRAMMAR")
+    words: dict[str, set[str]] = {}
+    seen: set[str] = set()
+    for field in ("keywords", "typeKeywords", "constants", "retiredKeywords"):
+        entries = grammar.get(field)
+        if not isinstance(entries, list) or not all(isinstance(word, str) for word in entries):
+            raise ValueError(f"{field} must be an array of strings")
+        for word in entries:
+            if word in seen:
+                raise ValueError(f"{field} repeats {word!r} in HOLDFAST_GRAMMAR")
+            seen.add(word)
+        words[field] = set(entries)
+    lexer = highlight.lexer_vocabulary(root)
+    findings = []
+    for word, token in lexer.active.items():
+        if token in {"NAT", "BOOL", "FN", "FNMUT", "FNONCE"}:
+            field = "typeKeywords"
+        elif token in {"TRUE", "FALSE"}:
+            field = "constants"
+        else:
+            field = "keywords"
+        if word not in words[field]:
+            findings.append(f"HOLDFAST_GRAMMAR.{field} omitted lexer keyword {word!r}")
+    if words["retiredKeywords"] != lexer.retired:
+        findings.append("HOLDFAST_GRAMMAR.retiredKeywords drifted from the lexer")
+    return findings
 
 
 def _playground_asset_findings(root: Path, loaded: corpus.Corpus, *, native_examples: bool) -> list[str]:
@@ -646,11 +466,18 @@ def _playground_asset_findings(root: Path, loaded: corpus.Corpus, *, native_exam
         for target in sorted(set(_HTML_ARIA_CONTROLS_RE.findall(html_text)) - html_ids)
     )
 
-    app_tokens, _ = _tokenize_js(app_rel, app_text)
-    example_keys = _extract_js_object_keys(app_tokens, "EXAMPLES")
-    if example_keys is None:
-        findings.append(f"{app_rel}: missing EXAMPLES catalog definition")
+    if highlight.LEXER in indexed:
+        try:
+            findings.extend(f"{app_rel}: {issue}" for issue in _playground_keywords(root, app_text))
+        except (OSError, ValueError, RecursionError) as err:
+            findings.append(f"{app_rel}: cannot verify HOLDFAST_GRAMMAR against {highlight.LEXER}: {err}")
+
+    try:
+        examples = _playground_sources(app_text)
+    except (ValueError, RecursionError) as err:
+        findings.append(f"{app_rel}: invalid EXAMPLES catalog: {err}")
         return findings
+    example_keys = examples.keys()
     findings.extend(
         f"{html_rel}: data-load-example={key!r} is not defined in {app_rel} EXAMPLES"
         for key in sorted(set(_HTML_LOAD_EXAMPLE_RE.findall(html_text)) - example_keys)
@@ -659,20 +486,21 @@ def _playground_asset_findings(root: Path, loaded: corpus.Corpus, *, native_exam
     if select_match is None:
         findings.append(f"{html_rel}: missing #examples <select> element")
     else:
-        option_keys = set(_HTML_OPTION_VALUE_RE.findall(select_match.group(1)))
+        options = _HTML_OPTION_VALUE_RE.findall(select_match.group(1))
+        option_keys = set(options)
+        if len(option_keys) != len(options):
+            findings.append(f"{html_rel}: duplicate #examples option value")
         findings.extend(
             f"{html_rel}: #examples option value={key!r} is not defined in {app_rel} EXAMPLES"
             for key in sorted(option_keys - example_keys)
         )
+        findings.extend(
+            f"{html_rel}: EXAMPLES.{key} has no #examples option"
+            for key in sorted(example_keys - option_keys)
+        )
 
-    if native_examples and "export const EXAMPLES = {" in app_text and "\nconst UTF8_ENCODER" in app_text:
-        examples_block = app_text.split("export const EXAMPLES = {", 1)[1].split("\nconst UTF8_ENCODER", 1)[0]
-        for key, raw_source in re.findall(
-            r"^\s{2}([A-Za-z_][A-Za-z0-9_]*):\s*\{.*?source:\s*`([^`]*)`",
-            examples_block,
-            re.MULTILINE | re.DOTALL,
-        ):
-            raw_bytes = raw_source.encode("utf-8")
+    if native_examples:
+        for key, raw_bytes in examples.items():
             try:
                 checked = holdfast.check_source(raw_bytes)
             except holdfast.HoldFastError:
@@ -683,31 +511,6 @@ def _playground_asset_findings(root: Path, loaded: corpus.Corpus, *, native_exam
             except holdfast.HoldFastError as err:
                 findings.append(f"{app_rel}: EXAMPLES.{key} failed canonical formatting: {err}")
 
-    lexer_rel = "tools/toolchain/parser/lexer.mll"
-    if lexer_rel in indexed and "export const HOLDFAST_GRAMMAR = Object.freeze({" in app_text:
-        try:
-            lexer_source = (root / lexer_rel).read_text(encoding="utf-8")
-            ident_table = lexer_source.split("let identifier state lexbuf =", 1)[1].split("let digit_run", 1)[0]
-            lexer_active: set[str] = set()
-            lexer_retired: set[str] = set()
-            for word, action in re.findall(r'\|\s*"([A-Za-z0-9_]+)"\s*->\s*([^|\n]+)', ident_table):
-                if action.strip().startswith("refuse "):
-                    lexer_retired.add(word)
-                else:
-                    lexer_active.add(word)
-            grammar_block = app_text.split("export const HOLDFAST_GRAMMAR = Object.freeze({", 1)[1].split("});", 1)[0]
-            js_sets: dict[str, set[str]] = {}
-            for field in ("keywords", "typeKeywords", "constants", "retiredKeywords"):
-                section = grammar_block.split(f"{field}: Object.freeze([", 1)[1].split("]),", 1)[0]
-                js_sets[field] = set(re.findall(r'"([^"]+)"', section))
-            js_active = js_sets["keywords"] | js_sets["typeKeywords"] | js_sets["constants"]
-            missing_active = sorted(lexer_active - js_active)
-            if missing_active:
-                findings.append(f"{app_rel}: HOLDFAST_GRAMMAR omitted lexer keywords: {', '.join(missing_active)}")
-            if js_sets["retiredKeywords"] != lexer_retired:
-                findings.append(f"{app_rel}: HOLDFAST_GRAMMAR retiredKeywords drifted from {lexer_rel}")
-        except (OSError, UnicodeDecodeError, IndexError) as err:
-            findings.append(f"{app_rel}: cannot verify HOLDFAST_GRAMMAR against {lexer_rel}: {err}")
     return findings
 
 
