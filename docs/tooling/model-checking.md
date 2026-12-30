@@ -170,12 +170,28 @@ reported every event of an implementation requires separate evidence.
 
 Use `model-check SOURCE MACHINE --observer EXE` with a trusted local executable.
 The [checker](../../tools/toolchain/model_check.py) first requires a complete
-safe search, including coverage of every declared transition. It then starts a
-fresh process for each enabled pair of source state and action. Each run takes
+safe search, including coverage of every declared transition. By default it
+starts a fresh process for each enabled pair of state and action. Each run takes
 a shortest path from reset to that state and one final step. Breadth-first
 discovery and declaration order break ties. Even self-loops and different
 actions leading to the same state get separate runs. A machine with no actions
 gets a single reset check.
+
+Add `--observer-depth 2` to test every adjacent pair of enabled actions from
+each reachable state. For example, after `Submit` in
+[CopyCalls](../../examples/copy_history.hf), `Duplicate`, `WrongGeneration`
+and `ShortTake` lead to the same model state. The shortest path to that state
+uses `Duplicate`. The pair check also tests `Take` immediately after each of
+the other refusals, revealing a failure that depends on which call failed.
+
+`--observer-depth N` accepts 1 through 100,000. Each run follows the chosen
+shortest path to a state and then an enabled sequence of N actions. The
+[path generator](../../tools/toolchain/model_check.py#_paths) also includes
+every path from reset that ends in a terminal state before N actions. It
+checks shorter sequences as prefixes and keeps different actions distinct
+even if every intermediate model state is identical. A run can revisit a
+state within its sequence. Depth bounds the sequence after the shortest
+path. The campaign limits below still apply.
 
 The observer reads one action name per line on standard input. It writes one
 UTF-8 JSON object per line on standard output using the
@@ -186,8 +202,11 @@ enabled action with an explicit result and expected poststate. A disabled
 guard excludes that input from the test. For example, a two-request model
 cannot infer that the service must refuse a third request.
 
-`edges-checked` (exit 0) counts checked edges, runs and matched calls including
-repeated prefixes. The report binds the source and observer bytes and hashes
+`edges-checked` (exit 0) reports `observer_depth`, distinct `checked_edges`
+in complete runs, `runs` and matched calls (`events`) including repeated
+prefixes. `checked_sequences` counts the completed runs that reached the
+requested depth. It is zero if every path ended earlier.
+The report binds the source and observer bytes and hashes
 the ordered sequence of binary SHA-256 digests of the observed outputs.
 A missing, extra or substituted step or a wrong snapshot produces `mismatch`
 (exit 1) with the requested actions and first divergent index. For a wrong
@@ -210,6 +229,10 @@ require separate evidence.
 Run `python3 tools/run.py test --only holdfast_model_check_copy --require-toolchain`
 in Linux or WSL to compile and exercise the copy observer. The 11 reachable
 states have 45 enabled edges, requiring 156 calls across the reset runs.
+Depth two covers 188 pairs in 812 calls. A test wrapper remembers a rejected
+generation while one request is live and refuses the next delivery. It passes
+the default check. At depth two the checker reports and replays a mismatch
+on `Submit`, `WrongGeneration`, `Take` at both optimization levels.
 The test also keeps the six-call history that submits twice, tries a duplicate,
 offers a short buffer and takes both requests. Six injected faults change
 staging on a rejected submit, overwrite the length or destination on refusal,
