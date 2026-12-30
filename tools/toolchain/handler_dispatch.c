@@ -96,3 +96,32 @@ void hf_measure(const struct hf_service *service, struct hf_capacity *usage) {
         else ++usage->free;
     }
 }
+
+/* The [paired calls](../rocq/handler_batch.v#admission) require exclusive
+   access and separate owner buffers. Check both seats before consuming a
+   generation or writing any output. No callback runs between these steps. */
+enum hf_reply hf_start_pair(struct hf_service *service, struct hf_key out[2]) {
+    struct hf_capacity usage;
+    unsigned i;
+    hf_measure(service, &usage);
+    if (usage.busy || usage.held) return HF_CAPACITY;
+    if (usage.spent) return HF_EXHAUSTED;
+    for (i = 0u; i < 2u; ++i)
+        if (hf_start(service, i, &out[i]) != HF_ISSUED) return HF_FAULT;
+    return HF_ISSUED;
+}
+
+/* Validate the two keys in slot order before revealing readiness. A stale
+   peer or a pending request leaves even a completed receipt unread. */
+enum hf_reply hf_collect_pair(struct hf_service *service, const struct hf_key keys[2],
+                              struct hf_receipt out[2]) {
+    unsigned i;
+    for (i = 0u; i < 2u; ++i)
+        if (keys[i].epoch != service->epoch ||
+            !hf_matches(&service->pool.slots[i], i, &keys[i].ticket)) return HF_STALE;
+    for (i = 0u; i < 2u; ++i)
+        if (!service->pool.slots[i].request.done) return HF_PENDING;
+    for (i = 0u; i < 2u; ++i)
+        if (hf_collect(service, &keys[i], &out[i]) != HF_RECEIPT) return HF_FAULT;
+    return HF_RECEIPT;
+}
