@@ -12,7 +12,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Literal, cast
 
-from toolchain import lsp_actions
+from toolchain import lsp_actions, lsp_symbol_search
 from toolchain._isolated_worker import IsolatedBatchWorker, write_batch_reply
 from toolchain.ast import MAX_SOURCE_BYTES, HoldFastError, SourceSites, trivia_end
 from toolchain.elaborate_types import CheckedElaboration, PackageScope
@@ -242,6 +242,7 @@ class _NavigationSnapshot:
     mappings: Mapping[str, MappedModule]
     overlay_sha256: Mapping[str, str]
     declarations: Mapping[Site, Declaration]
+    search: Mapping[Site, lsp_symbol_search.Fields]
     references: frozenset[tuple[Site, Site]]
     complete_references: bool
     signatures: Mapping[Site, _Signature]
@@ -284,8 +285,11 @@ def _build_snapshot(batch: _PackageRequest, inspection: packages.Inspection | No
     nav = Navigation()
     lock_bytes, closure, outputs = batch.check(nav, inspection=inspection)
     paths = {}
+    owners = {}
     for name, raw in packages._object(closure.lock["packages"], "packages").items():
         package = packages._object(raw, "package")
+        for module in packages.module_names(package):
+            owners[module] = f"{name}@{package['revision']}"
         for module, filename in packages._object(package["modules"], "modules").items():
             paths[module] = batch.workspace / name / str(package["revision"]) / str(filename)
     digests = {module: output.source_sha256 for module, output in outputs.items()}
@@ -304,12 +308,18 @@ def _build_snapshot(batch: _PackageRequest, inspection: packages.Inspection | No
     signatures: dict[Site, _Signature] = {}
     calls: dict[str, tuple[_Call, ...]] = {}
     targets = dict(nav.references) if complete else {}
+    search = {}
     for module, output in outputs.items():
+        for node in json.loads(output.syntax)["ast"]["declarations"]:
+            if node["kind"] in _SYMBOL_KINDS:
+                site = Site.at(module, node["name"])
+                if site in nav.declarations:
+                    search[site] = lsp_symbol_search.extract(owners[module], module, closure.sources[module], node)
         if complete or module in closure.mappings:
             calls[module] = _scalar_discovery(module, output, closure.sources[module], targets, signatures)
     return _NavigationSnapshot(lock_bytes, MappingProxyType(paths), MappingProxyType(closure.sources.copy()),
                                MappingProxyType(closure.mappings), MappingProxyType(digests),
-                               MappingProxyType(nav.declarations.copy()), frozenset(nav.references), complete,
+                               MappingProxyType(nav.declarations.copy()), MappingProxyType(search), frozenset(nav.references), complete,
                                MappingProxyType(signatures), MappingProxyType(calls), MappingProxyType(closure.scopes))
 
 
@@ -370,13 +380,23 @@ def _locations(snapshot: _NavigationSnapshot, sites: Sequence[tuple[Site, str]])
 
 
 def _symbols(snapshot: _NavigationSnapshot, query: str, module: str | None = None) -> list[dict[str, object]]:
+    filters = lsp_symbol_search.filters(query)
     folded = query.casefold()
-    matches = [(site, declaration) for site, declaration in sorted(snapshot.declarations.items())
-               if (module is None or site.module == module)
-               and declaration.emitted is not None and declaration.kind in _SYMBOL_KINDS
-               and folded in declaration.name.casefold()]
-    if len(matches) > _MAX_SYMBOL_LOCATIONS:
-        raise InspectionError("Package symbol result exceeds its location budget")
+    matches = []
+    for site, declaration in sorted(snapshot.declarations.items()):
+        if (module is not None and site.module != module) or declaration.emitted is None or declaration.kind not in _SYMBOL_KINDS:
+            continue
+        if filters:
+            fields = snapshot.search.get(site)
+            if fields is None:
+                raise InspectionError("Missing checked signature for workspace symbol")
+            if not all(test(fields) for test in filters):
+                continue
+        elif folded not in declaration.name.casefold():
+            continue
+        matches.append((site, declaration))
+        if len(matches) > _MAX_SYMBOL_LOCATIONS:
+            raise InspectionError("Package symbol result exceeds its location budget")
     locations = _locations(snapshot, [(site, declaration.name) for site, declaration in matches])
     return [{"name": declaration.name, "kind": _SYMBOL_KINDS[declaration.kind],
              "containerName": site.module, "location": location}
