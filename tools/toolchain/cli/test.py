@@ -488,7 +488,8 @@ def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
             baseline = test_selection.baseline_path(baseline_root, slow=slow, require_toolchain=require_toolchain)
             previous = test_selection.load(baseline) if affected else None
             if not affected or previous is not None:
-                cache_dir = test_cache.cache_root(primary_root or baseline_root)
+                if use_cache or affected:
+                    cache_dir = test_cache.cache_root(primary_root or baseline_root)
                 cache_ctx = test_cache.capture_context(
                     test_selection.observe(baseline_root), lanes, slow=slow, require_toolchain=require_toolchain,
                 )
@@ -660,13 +661,18 @@ def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
                           "skipped_lane": part.skipped_lane,
                           "share": str(shard) if name in splits else None,
                           "seconds": round(part.seconds, 3)})
-        if cache_dir is not None and cache_ctx is not None and to_store and baseline_root is not None:
+        if cache_ctx is not None and to_store and baseline_root is not None:
             if test_cache.capture_context(
                 test_selection.observe(baseline_root), lanes, slow=slow, require_toolchain=require_toolchain,
             ) == cache_ctx:
-                verdict_ids.update(test_cache.store_many(cache_dir, cache_ctx, to_store, sources=cache_ctx.sources))
+                try:
+                    verdict_ids.update(test_cache.store_many(cache_dir, cache_ctx, to_store, sources=cache_ctx.sources))
+                except OSError as error:
+                    reporter.line(f"       test verdicts and affected-test baseline not saved: {error}")
+                    baseline = None
             else:
-                reporter.line("       test-verdict cache not updated: tracked inputs changed during run")
+                reporter.line("       test verdicts and affected-test baseline not saved: tracked inputs changed during run")
+                baseline = None
         hashing.flush_persistent_cache()
         if canaries is not None:
             if preview:

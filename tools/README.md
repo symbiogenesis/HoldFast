@@ -349,7 +349,9 @@ invalidating a verdict for the checkout. The
 [worktree process checks](tests/test_worktree_process.py) run separately
 from [reusable Git fixtures](tests/test_worktree.py). Pass `--no-cache` to
 `test` or `validate` (or run `validate --full`) to execute every selected
-module fresh.
+module fresh. A full `--no-cache` run records fresh verdict identities in the
+affected baseline without reading or writing the verdict cache. A later
+`--affected` run executes modules whose exact entries are unavailable.
 
 The [verdict cache](toolchain/test_cache.py) uses a 16-digit directory prefix
 to find candidates. Before consulting their dependencies it checks the full

@@ -1556,13 +1556,13 @@ def _expand_flag_repo_files(ctx: ContextSnapshot, prov: ModuleProvenance) -> set
 
 
 def store_many(
-    cache_dir: Path,
+    cache_dir: Path | None,
     ctx: ContextSnapshot,
     records: Mapping[str, tuple[int, int, int, float, ModuleProvenance]],
     *,
     sources: test_selection.Sources | None = None,
 ) -> dict[str, str]:
-    """Return exact persisted verdict identities for modules with sound provenance."""
+    """Bind passing verdicts to their inputs. Publish entries only when the cache is enabled."""
     cacheable = {
         name: item
         for name, item in records.items()
@@ -1611,9 +1611,10 @@ def store_many(
 
     live = _dependencies(ctx.root, sources, all_repo_files, all_external_files, all_repo_dirs,
                          rocq=needs_rocq_fp, rustc=rustc_exes)
-    bucket = cache_dir / ctx.context_key[:16]
-    bucket.mkdir(parents=True, exist_ok=True)
-    stored: dict[str, str] = {}
+    bucket = cache_dir / ctx.context_key[:16] if cache_dir is not None else None
+    if bucket is not None:
+        bucket.mkdir(parents=True, exist_ok=True)
+    identities: dict[str, str] = {}
     for name, (cases, skipped_slow, skipped_lane, worker_seconds, prov) in cacheable.items():
         py_map = {rel: live.repo[rel] for rel in expanded_python[name]}
         rf_map = {rel: live.repo[rel] for rel in sorted(expanded_repo_files[name])}
@@ -1639,6 +1640,9 @@ def store_many(
         if prov.uses_repo_git_head:
             entry["git_head"] = ctx.git_head
         entry_digest = _entry_digest(ctx.context_key, name, entry)
+        identities[name] = entry_digest
+        if bucket is None:
+            continue
         entry["entry_digest"] = entry_digest
         target = bucket / f"{name}.json"
         existing = [
@@ -1651,5 +1655,4 @@ def store_many(
             "context_key": ctx.context_key,
             "entries": entries,
         })
-        stored[name] = entry_digest
-    return stored
+    return identities

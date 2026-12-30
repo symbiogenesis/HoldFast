@@ -792,7 +792,8 @@ def _runner_cache_lifecycle() -> None:
                 changed.write_bytes(original)
                 calls.clear()
                 pool.reset_mock()
-                no_cache = runner.run(baseline_root=repo, use_cache=False)
+                with patch.object(test_cache, "cache_root", side_effect=AssertionError("verdict cache accessed")):
+                    no_cache = runner.run(baseline_root=repo, use_cache=False)
                 ensure(
                     no_cache.findings == 0 and pool.called and sorted(calls) == ["test_alpha", "test_beta"],
                     f"--no-cache did not force fresh run: {calls!r}",
@@ -805,6 +806,15 @@ def _runner_cache_lifecycle() -> None:
                 ensure(failed.findings == 1 and calls == ["test_beta"], f"edited failure wrong: {calls!r}")
 
                 should_fail = False
+                calls.clear()
+                before = baseline.read_bytes()
+                blocked = tmp_dir / "blocked"
+                blocked.write_bytes(b"not a directory")
+                with patch.object(test_cache, "cache_root", return_value=blocked):
+                    uncached = runner.run(baseline_root=repo, use_cache=True)
+                ensure(uncached.findings == 0 and baseline.read_bytes() == before
+                       and any("affected-test baseline not saved" in line for line in uncached.lines),
+                       f"unwritable cache corrupted a pass or its baseline: {uncached.lines}")
                 calls.clear()
                 # Even an untracked module appearing after the verdict check must prevent baseline publication.
                 shadow = repo / "tools/tests/timings.py"

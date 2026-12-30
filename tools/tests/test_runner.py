@@ -297,7 +297,7 @@ def _affected_baseline_lifecycle() -> None:
                "preview ran tests, wrote a baseline, or missed the complete fallback")
         ensure(runner.run(baseline_root=root, affected=True).findings == 0 and not baseline.exists(),
                "affected fallback replaced the baseline")
-        ensure(runner.run(baseline_root=root).findings == 0 and baseline.is_file(),
+        ensure(runner.run(baseline_root=root, use_cache=True).findings == 0 and baseline.is_file(),
                "complete passing run did not write a baseline")
         accepted = baseline.read_bytes()
         saved = test_selection.load(baseline)
