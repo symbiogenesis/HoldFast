@@ -1172,6 +1172,12 @@ class BatchChecker:
         self._temp_dir = None
 
 
+def _audit_source(imports: Sequence[str], theorem_refs: Sequence[str]) -> bytes:
+    lines = [f"Require Import {' '.join(imports)}."]
+    lines.extend(f"Print Assumptions {ref}." for ref in theorem_refs)
+    return ("\n".join(lines) + "\n").encode("utf-8")
+
+
 def verify_gallina_units(
     units: Sequence[tuple[str, bytes]],
     *,
@@ -1188,8 +1194,6 @@ def verify_gallina_units(
     """Materialize ``units``, run a ``Print Assumptions`` audit, and verify via ``rocqchk``."""
     active_compiler = [*proofenv.rocq_command(), "-q"] if compiler is None else list(compiler)
     solver_ledger.check_prover_flags(active_compiler)
-    audit_lines = [f"Require Import {' '.join(audit_imports)}."]
-    audit_lines.extend(f"Print Assumptions {ref}." for ref in theorem_refs)
     with tempfile.TemporaryDirectory(prefix=prefix) as tmp:
         directory = Path(tmp)
         t_compile_start = time.perf_counter_ns()
@@ -1197,7 +1201,7 @@ def verify_gallina_units(
         report = compile_cached_unit(
             directory,
             audit_filename,
-            ("\n".join(audit_lines) + "\n").encode("utf-8"),
+            _audit_source(audit_imports, theorem_refs),
             compiler=active_compiler,
             timeout=timeout,
             use_default_cache=use_cache,
@@ -1218,6 +1222,47 @@ def verify_gallina_units(
         )
         chk_ns = time.perf_counter_ns() - t_chk_start
     return reported_axioms, compile_ns, chk_ns
+
+
+def measure_law_replay(
+    path: Path, source: bytes, module: str, theorems: Sequence[str], *, replay_rocq: bool,
+) -> tuple[bool, list[str], float, float]:
+    """Time a fresh law and audit kernel check, then a separately primed incremental replay."""
+    if not replay_rocq:
+        return False, [], 0.0, 0.0
+
+    imports = (path.stem,)
+    refs = [f"{module}.{name}" for name in theorems]
+    audit = f"Audit{module}"
+    compiler = [*proofenv.rocq_command(), "-q"]
+    start = time.monotonic()
+    with tempfile.TemporaryDirectory(prefix=f"holdfast-{path.stem}-cold-") as tmp:
+        directory = Path(tmp)
+        for name, data in ((path.name, source), (f"{audit}.v", _audit_source(imports, refs))):
+            result = compile_cached_unit(directory, name, data, compiler=compiler, use_default_cache=False)
+            if result.returncode:
+                detail = (result.stderr or result.stdout).strip()
+                raise RuntimeError(f"cold Rocq compilation of {name} failed: {detail}")
+            if name == f"{audit}.v":
+                solver_ledger.audit(result.stdout, len(refs), module, ())
+        axioms = check_kernel(directory, (path.stem, audit), use_cache=False)
+        if axioms:
+            raise ValueError(f"rocqchk reported axioms in {module}: {axioms}")
+    cold_seconds = round(time.monotonic() - start, 3)
+
+    def incremental() -> list[str]:
+        reported, _, _ = verify_gallina_units(
+            [(path.name, source)], audit_imports=imports, theorem_refs=refs, module_name=module,
+            audit_filename=f"{audit}.v", prefix=f"holdfast-{path.stem}-warm-",
+        )
+        if reported:
+            raise ValueError(f"warm rocqchk reported axioms in {module}: {reported}")
+        return reported
+
+    incremental()
+    start = time.monotonic()
+    warm_axioms = incremental()
+    return True, warm_axioms, cold_seconds, round(time.monotonic() - start, 3)
 
 
 def replay_gallina(

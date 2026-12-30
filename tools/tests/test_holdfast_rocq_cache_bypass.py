@@ -9,7 +9,7 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
-from tests.harness import Case, ensure
+from tests.harness import Case, ensure, raises
 from toolchain import proof_harness, rocq_cache
 from toolchain.cli import holdfast, holdfast_parser, validate
 
@@ -117,6 +117,35 @@ def _explicit_cache_dir_bypassed() -> None:
         ensure(len(calls) == 3, f"expected 3 live uncached calls, got {len(calls)}: {calls!r}")
 
 
+def _law_measurement() -> None:
+    def measure(*, enabled: bool = True) -> tuple[bool, list[str], float, float]:
+        return rocq_cache.measure_law_replay(Path("laws.v"), b"laws", "Laws", ("one",), replay_rocq=enabled)
+
+    complete = subprocess.CompletedProcess(["rocq"], 0, "Closed under the global context\n", "")
+    with (
+        patch.object(rocq_cache.proofenv, "rocq_command", return_value=["rocq"]),
+        patch.object(rocq_cache, "compile_cached_unit", return_value=complete) as compile_unit,
+        patch.object(rocq_cache, "check_kernel", return_value=[]) as kernel,
+        patch.object(rocq_cache, "verify_gallina_units", return_value=([], 0, 0)) as warm,
+    ):
+        ensure(measure(enabled=False) == (False, [], 0.0, 0.0), "skipped replay reported measurements")
+        ensure(not (compile_unit.called or kernel.called or warm.called), "skipped replay ran Rocq")
+        ensure(measure()[:2] == (True, []), "law replay failed")
+        ensure([call.args[1:] for call in compile_unit.call_args_list] == [
+            ("laws.v", b"laws"), ("AuditLaws.v", b"Require Import laws.\nPrint Assumptions Laws.one.\n"),
+        ] and all(call.kwargs["use_default_cache"] is False for call in compile_unit.call_args_list),
+               "cold law or assumption audit used a cache")
+        ensure(kernel.call_args.args[1] == ("laws", "AuditLaws") and kernel.call_args.kwargs["use_cache"] is False,
+               "cold kernel measurement must check both law and audit units without a cached verdict")
+        ensure(warm.call_count == 2 and warm.call_args_list[0] == warm.call_args_list[1],
+               "incremental replay must be primed with the same inputs")
+        compile_unit.return_value = subprocess.CompletedProcess(["rocq"], 0, "", "")
+        with raises(ValueError) as refused:
+            measure()
+        ensure("expected 1 assumption reports" in str(refused.exception) and kernel.call_count == 1,
+               "missing assumption report reached kernel check")
+
+
 def _validate_and_cli_flags() -> None:
     with tempfile.TemporaryDirectory(prefix="holdfast-bypass-validate-") as tmp:
         seen_envs: list[dict[str, str] | None] = []
@@ -191,6 +220,7 @@ def cases() -> list[Case]:
     return [
         Case("HOLDFAST_NO_CACHE and bypass_cache disable all Rocq cache roots", _env_and_context_bypass),
         Case("bypass_cache skips explicit cache_dir on materialize/compile/check_kernel", _explicit_cache_dir_bypassed),
+        Case("law replay measures a cold kernel and a primed incremental replay", _law_measurement),
         Case("validate, holdfast-parser, and holdfast audit propagate --no-cache", _validate_and_cli_flags),
         Case("tools/run.py forwards HOLDFAST_NO_CACHE through WSLENV", _guest_env_forwarding),
         Case("proof_harness query_rocq_cache reports cache_bypassed state", _proof_harness_reports_bypass),
