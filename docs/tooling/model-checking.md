@@ -1,10 +1,17 @@
 # Finite-state model checking
 
-The development checker explores authored finite machines with exact state
-identity. It checks invariants and transition reachability, and it replays a
-shortest invariant counterexample from the initial state.
-[Machine semantics](../language/reference.md#finite-state-model-checking) ·
-[Command and verdicts](../../tools/README.md#finite-state-model-checking)
+The checker explores a [finite machine](../language/reference.md#finite-state-model-checking)
+from its initial state. The [default search](../../tools/README.md#finite-state-model-checking)
+checks invariants and whether every transition can run. Choose a further
+check by the question you want to answer.
+
+| Question | Option |
+| --- | --- |
+| Can the machine reach a particular state or get stuck? | [`--reach` or `--deadlock-free`](#finding-states-and-deadlocks) |
+| How wide are the search layers and how long does the search take? | [`--profile-frontier`](#profiling-reachability) |
+| Does a recording agree with the model? | [`--trace`](#checking-every-event) |
+| Does a program match the model on every reachable transition? | [`--observer`](#checking-every-edge) |
+| Must a request eventually receive a response? | [`--leads-to`](#checking-progress) |
 
 ## Finding states and deadlocks
 
@@ -48,8 +55,7 @@ all its tests in the same state. Each field can appear once per option.
 Use `FIELD=true` or `FIELD=false` for a Boolean and a decimal value from
 0 through 255 for a byte. Queries require a complete safe search and
 coverage of every declared transition. They support `--profile-frontier`
-and `--max-states` and run separately from `--trace`, `--observer` and
-`--leads-to`.
+and `--max-states`. Run `--trace`, `--observer` and `--leads-to` separately.
 
 Each result gives the `condition`, count of `matching_states` and a
 `status`. A reachable target or a deadlock gives a shortest `recording`
@@ -80,9 +86,10 @@ The [checker](../../tools/toolchain/model_check.py#check) stores states in
 discovery order. Each breadth-first layer occupies a contiguous range of that
 array. Parallel arrays of parent and action indices reconstruct a shortest
 path. The indices are private to one search. Tests of `always` still precede
-membership checks on every edge, including duplicates. Membership uses a
-byte per possible state if the domain fits in 64 KiB and in four bytes per
-permitted state. Larger domains use a set of exact packed integers.
+membership checks on every edge, including duplicates. For small domains,
+a table stores one byte per possible state. The table must fit in 64 KiB
+and its size in bytes must be at most four times the state limit.
+Larger domains use a set of exact packed integers.
 
 The flag adds `parse_ns` for acquiring and running the surface parser, and
 a `frontier` object. Its `setup_ns` covers compilation and search setup.

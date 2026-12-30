@@ -53,9 +53,11 @@ public Nat Scale(Nat count)
 
 ## Numeric separators
 
-The compiler ignores separators when interpreting a number and counts only
-its digits against the literal limit. Formatters retain the original spelling.
-[Numeric syntax](../language/surface-grammar.md)
+Put a single `_` between digits of the same base, as in `1_024` or `0xFF_00`.
+The [lexer](../../tools/toolchain/parser/lexer.mll) rejects `1__024`,
+`0x_FF` and `10_u8`. Only digits count toward the literal limit.
+Formatters retain the spelling. See [literal types and suffixes](../language/first-release.md#primitive-semantics)
+and the [pure decimal subset](pure-prototype.md#source-fragment).
 
 ## Documentation comments
 

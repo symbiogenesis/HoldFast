@@ -4,17 +4,16 @@
 
 ## Experiment
 
-The integration reviewer selected the following inputs before adapting the
-[finite map](elaboration-prototype.md#finite-maps) packages at `4f5eec4f`.
-This is the local implementation and replay part of the
-[comparative trial](../../PLAN.md#q25hz).
+Does a change to a [finite map](elaboration-prototype.md#finite-maps)
+force a caller to rewrite its proof? The [local comparison](../../PLAN.md#q25hz)
+uses the cases and criteria fixed at `4f5eec4f`. Both the HoldFast caller
+and the handwritten Rocq caller need [zero proof edits](#what-the-kernels-check).
 
 - Keep the [roster](../../examples/math-packages/roster/v1/Shifts.hf)
   unchanged. Preserve the five public map laws, the universal two-shift
-  frame and every boundary observation. Withhold a second concrete case
-  that checks a point immediately before the second fill and a point
-  inside it after a first fill. Both representations must preserve the
-  gap and select the second fill at its start.
+  frame and every boundary observation. The second, held-out schedule
+  checks two hours after both fills. The hour before the second shift
+  must retain its original value and the next must show the new assignment.
 - Shift entry storage by one position, reserving position zero. Preserve
   the public size, domain, update behavior and frame. If this would
   change the public contract, record a witness and wrap the entry
@@ -40,14 +39,16 @@ retain both locks, the two roster manifests, the proof units and a report.
 python tools/run.py holdfast-parser check-map-replay --output out/maps
 ```
 
-For each version, use the retained closure to repeat verification without
-the frontend or any search. Substitute `v1` to check the earlier representation.
+Use the retained files to repeat verification without the frontend or
+proof search. The command below checks the second representation. Replace
+every `v2` with `v1` to check the first.
 
 ```console
 python tools/run.py holdfast-parser check-minicic out/maps/v2/MapClaims.v --dependency out/maps/v2/MapKernel.v --dependency out/maps/v2/Provider.v --dependency out/maps/v2/Roster.v --dependency out/maps/v2/MapReference.v --dual
 ```
 
-Compare `digest_sha256` with `versions.v2.digest` in `report.json`.
+Compare `digest_sha256` with the matching `versions.v2.digest` or
+`versions.v1.digest` in `report.json`.
 The negative input `WrongGap.v` expects hour 12 to be a morning shift.
 It is kept outside the accepted closure. To try it, add
 `--dependency out/maps/v2/MapClaims.v` and change the root to

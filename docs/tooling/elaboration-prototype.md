@@ -5,10 +5,14 @@
 
 ## Elaboration boundary
 
-The elaborator interprets supported schema-2 syntax by translating it to
-Gallina. A digest binds the exact source bytes. Kernel replay checks the
-generated term. [Menhir surface parser](parser.md) ·
-[Source and machine correspondence](../extensions/unified-source-contract.md)
+Run `python tools/run.py holdfast-parser elaborate SOURCE` to translate
+one module from [Menhir surface syntax](parser.md#acceptance-and-commands)
+to Gallina. The translation includes a digest of the exact source bytes.
+Use [`holdfast audit`](authoring-tools.md#compiler-commands-and-publication)
+for a separate kernel check of a standalone module, or
+[build a locked package](#locked-mathematical-packages) for imports.
+The [correspondence contract](../extensions/unified-source-contract.md)
+defines what links the source to the executable.
 
 The prototype supports type-valued parameters, definitional reduction and
 compositional constants. The metaprogramming design covers general descriptor
@@ -886,13 +890,13 @@ A wrong conclusion or an unproved premise rejects the justification.
 
 ## Finite-domain case splitting
 
-For Booleans and monomorphic nullary unions (up to 16 constructors, 4 variables,
-and 64 combinations), `FiniteDomainCaseProver` performs stateless exhaustive
-case splitting with convoy equality specialization. It delegates symbolic
-leaves to the propositional and arithmetic engines and emits pure Gallina
-terms for Rocq replay. See the
-[agent proof-authoring playbook](agent-proof-playbook.md) for the recommended
-proof workflow.
+`FiniteDomainCaseProver` tries every combination of values for up to four
+variables. Each must be a Boolean or a union with no type parameters,
+no payloads and at most 16 constructors. The combined search may cover
+at most 64 combinations. Each branch uses the equality between a variable
+and its chosen constructor to specialize the goal. Propositional and
+arithmetic search handle the remaining symbolic goals. The prover emits
+Gallina terms for [Rocq replay](#commands-and-acceptance).
 
 ## Natural arithmetic
 
@@ -1000,11 +1004,9 @@ frontend, parser, target and transitive sources.
 
 ## Commands and acceptance
 
-Run `holdfast-parser elaborate SOURCE` to parse and elaborate a module.
-Use `--output FILE` to publish atomically after validation. Publication
-refuses source aliases and preserves the existing output on an elaboration
-error. The playground console uses the bounded closed-expression evaluator.
-[Playground console](playground.md#dependent-mathematics-increment)
+Add `--output FILE` to [`elaborate`](#elaboration-boundary) to publish
+Gallina atomically after validation. The destination cannot alias the
+source. An elaboration error leaves existing output intact.
 
 Run `holdfast-parser elaborate-qualify` to build the pinned parser and
 replay the examples and independent controls in the locked Rocq environment.
@@ -1015,13 +1017,13 @@ The report binds the source, parser, elaborator, proof tools and OCaml, Zarith
 and GMP runtime. A late input change withdraws the receipt.
 [Kernel qualification](../assurance/verification-strategy.md)
 
-The composed Span fixture holds a read-only slice live across a disjoint
+The first [span fixture](../../tools/toolchain/elaboration_check.py#fixtures)
+keeps a read-only slice live across a disjoint
 owner write. It passes the observed bytes through a graded function whose
 length indexes its input and output vectors with zero computation demand,
 then selects an element with a bounded index. Rocq checks both selections
 and the caller's post-state. Three source edits exercise an insufficient
 grade, a mismatched index and a write overlapping the live slice.
-[Replay fixtures](../../tools/toolchain/elaboration_check.py#fixtures)
 
 The indexed variant selects a different read-only slice on each branch and
 updates a disjoint owner byte before reading the slice. Each indexed-union
@@ -1029,7 +1031,6 @@ arm transports the sampled vector to its constructor's extent before calling
 the exact-grade function. Rocq checks the selected byte and all three owner
 bytes for both branches. The nearby refusals change the computation allowance,
 the constructor-specific extent or the write's byte offset.
-[Replay fixtures](../../tools/toolchain/elaboration_check.py#fixtures)
 
 Each `assert`, including its `by` steps, emits a span-indexed
 Gallina definition for the assumption audit. The natural-bound checker

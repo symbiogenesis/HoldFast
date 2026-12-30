@@ -83,49 +83,29 @@ arguments := argument (',' argument)* ','?
 argument  := (name ':')? expression
 ```
 
-Arithmetic and ordering take naturals; equality and inequality take two operands
-of the same type. Negation, conjunction and disjunction take booleans.
-A condition must be Boolean. The compiler checks both branches of a definition
-against the declared return type, even when the condition is a literal.
-An expression body checks like a single return and evaluates its expression
-once. Nonempty parameter and argument lists allow
-a trailing comma. A block ends with a return or returning conditional. Calls
-must match the declared arity and argument types. A positional prefix may be
-followed by a labeled suffix. Each label must name the next declared parameter. Reordered,
-duplicate or unknown labels, omitted arguments and positional arguments after a
-label are refused. Labels preserve once-only left-to-right evaluation and do
-not change the emitted application. The supported qualified call,
-`Nat.SaturatingSub(a, b)`, takes two positional `Nat` arguments.
-Local annotations must match the initializer's
-`Nat` or `bool` type exactly; unannotated locals infer it. Bare `type name = expression;`
-locals are refused as syntax, directing authors to explicit `let`.
-Duplicate functions, parameters, local bindings in an active
-scope (including active parameters) and unbound values are errors. Function and
-value namespaces are separate. Natural arithmetic and comparisons emit `Corelib.Init.Nat` operations.
-Boolean equality emits nested conditionals. Types and constructors come from
-`Corelib.Init.Datatypes`.
-Constants follow the [required-static contract](../language/surface-grammar.md#required-static-constants):
-their typed initializers evaluate from earlier constants and pure calls with
-static arguments, under finite work and numeric bounds. The supported constant
-types are `Nat` and `bool`. Unmarked runtime parameters and
-ordinary outer locals are refused before evaluation, including ignored or dead
-dependencies. Constants denote evaluated values and cannot be reassigned or
-called. Compiler-recorded constant symbols support the existing editor services.
-An ordinary local inside a pure function evaluated with static arguments belongs
-to that evaluation; it is not an outer runtime dependency. Constants with machine
-types such as `usize` require the wider selected-target interpretation and are
-outside this pure prototype.
+An expression body works like a single return. A block must end in a
+return or an `if` with two returning branches. The condition must be Boolean.
+The compiler checks both branches against the declared return type, even
+when the condition is a literal.
 
-The function modifier records constant-evaluation support without restricting
-runtime calls. A static parameter is checked symbolically in its definition and
-requires a static argument at every call. Instantiation substitutes that argument
-and computes the required local constants. The definition checks both branches
-before instantiation, which computes local constants only in the reachable branch
-when the condition is known. Ordinary data arguments retain their original order.
-Forwarding a static parameter preserves its availability;
-neither a ghost binder nor a runtime local acquires that availability implicitly.
-Logical template definitions may retain symbolic static expressions; this host
-prototype establishes no target erasure or source-correspondence theorem.
+Calls must match the declared arity and parameter types. Use
+[argument labels](../language/surface-grammar.md#concise-authoring-syntax)
+in declaration order. Labels leave the emitted application unchanged.
+The only qualified call, `Nat.SaturatingSub(a, b)`, takes two positional
+`Nat` arguments. Nonempty parameter and argument lists allow a trailing comma.
+
+Use `let` for a local. A type annotation must match the initializer exactly.
+Without it, the compiler infers `Nat` or `bool`. A local cannot reuse an
+active local or parameter name. Duplicate functions, duplicate parameters
+and unbound values are errors. Functions and values have separate namespaces.
+
+The [required-static contract](../language/surface-grammar.md#required-static-constants)
+defines `const` on values, functions and parameters. Here, `Scale` checks
+symbolically. At the call from `Runtime`, the compiler substitutes `Limit`
+(16) for `factor` and computes `multiplier` (32). When a condition is known
+at instantiation, only the reachable branch needs its local constants
+evaluated. Logical templates can retain symbolic static expressions.
+This prototype makes no claim about erasure on a target.
 
 The return type is checked before Gallina emission. This complete example
 reaches a type error at the Boolean result.
@@ -135,8 +115,10 @@ module ReturnType;
 public Nat Count() => true;
 ```
 
-Every user name is mapped to a generated identifier so Gallina keywords and
+The emitter maps user names to fresh identifiers so Gallina keywords and
 library names cannot capture source references. There is no raw Gallina escape.
+Types and constructors come from `Corelib.Init.Datatypes`. Natural arithmetic
+and comparisons use `Corelib.Init.Nat`. Boolean equality uses nested conditionals.
 
 The development frontend reports limit diagnostics for excessive source bytes,
 block and expression nesting, binding depth or decimal-literal length. Target
@@ -149,7 +131,7 @@ parentheses to nest. Repeated negation is permitted within the existing
 expression bounds.
 
 `!`, `&&` and `||` require Boolean operands. Equality and inequality require
-two operands of the same supported type. Ordering and subtraction require
+two operands of the same supported type. Ordering and arithmetic require
 naturals. For `a - b` the checker establishes `b <= a` using a known
 operand bound or a matching fact from a branch or short-circuit condition.
 The true branch of `if (used <= total)` can return `total - used`. For intentional truncation,
@@ -260,12 +242,12 @@ replay also checks emitted terms. [Playground examples](playground.md#division-a
 
 ## Command and publication
 
-Run `python tools/run.py holdfast check SOURCE` to check a file, or
-`python tools/run.py holdfast emit SOURCE` to print its Gallina. Use `--output FILE`
-to publish Gallina atomically after successful checking. The destination's parent directory must exist, and the destination cannot alias
-the source. Diagnostics identify
-the source position and the kind of failure. Formatting and lint behavior
-follow the [authoring command policy](authoring-tools.md#compiler-commands-and-publication).
+[`holdfast check` and `holdfast emit`](#try-the-prototype) report the
+location and kind of each failure. With `--output FILE`, `emit` publishes
+Gallina atomically after a successful check. The parent directory must
+exist and the destination cannot alias the source.
+The [authoring policy](authoring-tools.md#compiler-commands-and-publication)
+governs formatting and lints.
 
 The emitter generates deterministic Gallina definitions with fully qualified
 CIC operations. The source SHA-256 binds the exact input used for emission,
@@ -283,7 +265,8 @@ governs production correspondence.
 
 ## Try the prototype
 
-From the repository root on Windows (use `python3` on Linux):
+Install the [native tools](../../tools/README.md#native-tooling) and run
+these commands from the repository root. Use `python3` on Linux or in WSL.
 
 ```console
 python tools/run.py holdfast check examples/pure.hf

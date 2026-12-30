@@ -1,22 +1,25 @@
 <!-- seo-title: HoldFast language server setup and LSP features -->
-<!-- description: Connect an editor over LSP 3.17 and use HoldFast diagnostics, navigation, formatting, inlay hints, and semantic tokens for the checked pure subset. -->
+<!-- description: Connect an editor to HoldFast over LSP 3.17. Check pure source, inspect a proof goal or follow a call across locked packages. -->
 
 # HoldFast host language server prototype
 
 ## Connect an editor
 
-`python tools/run.py holdfast-lsp` starts an LSP 3.17-compatible stdio server
-for pure `Nat` and `bool` buffers. For mathematical source, choose one optional
-mode at startup. Use `--proof-hover` to inspect goals in a standalone unsaved
-buffer, `--clause-diagnostics` to publish [failed clauses](tooling-protocols.md#standalone-clause-diagnostics)
-or `--package-definition WORKSPACE LOCK` to navigate a locked package and
-[try a proof with imports](#locked-package-proof-attempts).
-[Pure compiler](pure-prototype.md) · [Proof hover](#mathematical-proof-hover) ·
-[Package navigation](#locked-mathematical-package-navigation)
+Run `python tools/run.py holdfast-lsp` for an LSP 3.17 server that checks
+[pure `Nat` and `bool` buffers](pure-prototype.md). To work with other
+source, choose one of these modes at startup.
 
-Configure stdio with `python` (`python3` on Linux), the absolute path to
-`tools/run.py` and `holdfast-lsp`. Register `.hf` as language `holdfast` in the
-editor without a dedicated extension. Pure diagnostics and navigation use buffers.
+| Mode | What it adds |
+| --- | --- |
+| `--proof-hover` | Inspect [proof goals](#mathematical-proof-hover) in a standalone buffer and try proof expressions. |
+| `--clause-diagnostics` | Show [failed clauses](tooling-protocols.md#standalone-clause-diagnostics) in a standalone buffer. Add `--smt` to try Z3 for counterexamples. |
+| `--verification-hover` | Inspect the [mask and guard](tooling-protocols.md#verification-at-a-source-site) in the copy service. |
+| `--package-definition WORKSPACE LOCK` | [Navigate locked sources](#locked-mathematical-package-navigation) and [try proofs with imports](#locked-package-proof-attempts). Add `--package-diagnostics` to [check unsaved modules](#diagnosing-a-failed-call-across-packages). |
+
+In the editor, register `.hf` as language `holdfast`. Configure stdio with
+`python` (`python3` on Linux or in WSL), the absolute path to `tools/run.py`,
+`holdfast-lsp` and any mode arguments. Windows runs these optional modes in
+WSL, so use guest paths for the workspace and lock.
 
 For Neovim 0.11, adapt the path in `init.lua` and reopen a `.hf` file.
 [Neovim configuration API](https://github.com/neovim/neovim/blob/v0.11.0/runtime/doc/lsp.txt) ·
@@ -50,39 +53,33 @@ Selected unfinished expressions get bounded value proposals.
 
 ## Interface and bounds
 
-Support initialize/initialized, shutdown/exit, incremental document synchronization
-(open/change/save/close), push diagnostics and cancellation notifications over
-stdio. Advertise UTF-16 positions and incremental synchronization. Unknown requests
-return method-not-found; pre-initialization requests return server-not-initialized.
-Refuse repeated initialization and requests after shutdown. EOF or exit before
-shutdown is an unsuccessful session. Logs use stderr. Editor commands operate on
-open documents. The server exposes no client-selected file, process or network access.
+Start with `initialize` and `initialized`. End with `shutdown` and `exit`.
+Requests before initialization return server-not-initialized. The server
+rejects repeated initialization and requests after shutdown. Unknown requests
+return method-not-found. EOF or an early exit fails the session. Messages
+use stdio and logs go to stderr. A document URI identifies a buffer and
+grants no file, process or network access.
 
-Immutable snapshots bind URI, document version, source bytes and a monotonically
-increasing session generation. URIs are opaque identifiers, never authority to
-read disk. Diagnostics use the existing checker's one-based Unicode code-point
-coordinates after newline normalization, converted explicitly to zero-based
-UTF-16 positions. Shared source utilities also convert half-open UTF-8 byte
-offsets, rejecting offsets inside encoded characters or CRLF. Handle LF, CRLF,
-bare CR and supplementary characters. Full unsaved text replaces earlier text;
-ranged edits use zero-based UTF-16 positions in the preceding edit's result.
-Convert positions back to exact UTF-8 boundaries without normalizing stored text.
-Clamp character offsets beyond a line's end as LSP requires; refuse negative or
-non-integer coordinates, nonexistent lines, reversed ranges and positions inside
-a supplementary character. An optional deprecated `rangeLength` must match the
-removed UTF-16 units, counting CRLF as two units. Apply each notification's edits
-in order and publish only its final snapshot. Versions strictly increase, and an
-invalid edit anywhere in a notification leaves the previous snapshot and session
-generation unchanged.
-Remember a newer received version even when its replacement text is refused;
-an older later update cannot restore synchronization.
-Close clears diagnostics. Save rechecks the overlay. Configuration and watched-file
-changes invalidate and recheck all open snapshots conservatively. The optional
-[proof hover profile](#mathematical-proof-hover) adds display of standalone goals.
-The [local rename preview](#local-rename-previews)
-and [Boolean comparison action](authoring-tools.md#checked-boolean-comparison-previews)
-return edits for a specific document version. Navigation consumes the pure
-compiler's resolution facts.
+The [server](../../tools/toolchain/lsp.py) advertises incremental synchronization
+and UTF-16 positions. Each immutable snapshot records the URI, document
+version, source bytes and an increasing session generation. The server
+converts [compiler coordinates](parser.md#bounded-increment) and half-open
+UTF-8 byte spans to zero-based UTF-16 positions. It preserves LF, CRLF and
+bare CR in the stored text. Offsets inside an encoded character or CRLF
+are invalid.
+
+Each change replaces the entire buffer or a range in the preceding edit's
+result. Character offsets beyond the end of a line clamp to its end.
+The server rejects negative or non-integer coordinates, missing lines,
+reversed ranges and positions inside a supplementary character. If supplied,
+the deprecated `rangeLength` must equal the number of removed UTF-16 units,
+counting CRLF as two.
+
+The server publishes only the final snapshot of a successful notification.
+Save rechecks the open buffer. Configuration and watched-file changes
+invalidate and recheck all synchronized buffers. Close clears diagnostics.
+[Rename previews](#local-rename-previews) and [Boolean comparison fixes](authoring-tools.md#checked-boolean-comparison-previews)
+apply to a specific document version.
 
 | Resource | Bound and refusal |
 | --- | --- |
@@ -103,14 +100,15 @@ session. Error replies retain correlation when a bounded refusal can carry the
 request ID; if even the shortest correlated refusal cannot fit, return a bounded
 RequestFailed with null ID. Either refusal leaves the session usable for later
 bounded requests.
-Cancellation has no outstanding asynchronous work to cancel; it cannot undo a
-published notification. A worker timeout produces a diagnostic for that snapshot.
-Invalid document notifications clear diagnostics for the affected open document,
-are logged and leave overlays unchanged.
-Save and invalidation cannot republish diagnostics for a refused edit's old text;
-a valid full replacement or close/reopen restores synchronization. A ranged edit
-cannot use a desynchronized overlay; a change batch must begin with a full
-replacement before any subsequent ranged edits can restore synchronization.
+Checks run synchronously. Cancellation cannot undo a published notification.
+A pure worker timeout produces a diagnostic for that snapshot.
+
+Document versions must strictly increase. A single invalid edit leaves
+the previous snapshot and generation intact. The server logs the rejected
+notification, remembers the newest received version and clears diagnostics
+for the affected buffer. Save and invalidation cannot restore old diagnostics.
+To resume, close and reopen the document or send a newer change whose first
+edit replaces the full text. Subsequent edits can use ranges again.
 
 ## Pure navigation increment
 

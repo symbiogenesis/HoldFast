@@ -3,20 +3,20 @@
 
 # HoldFast development parser qualification
 
-The Rocq-extracted parser serves the pure compiler. The Menhir code backend
-also accepts the wider surface for mathematical elaboration. Both emit located
-JSON syntax for separate resolution, typing and elaboration.
-[Pure compiler](pure-prototype.md) · [Surface grammar](../language/surface-grammar.md) ·
-[Mathematical elaborator](elaboration-prototype.md)
+The [pure compiler](pure-prototype.md) uses a parser extracted from Rocq.
+The [mathematical elaborator](elaboration-prototype.md) uses Menhir's code
+backend with a wider grammar. To inspect syntax directly, use
+[`holdfast-parser parse`](#acceptance-and-commands). This command uses
+the code backend for both [grammar entry points](../language/surface-grammar.md#entry-points).
 
 ## Bounded increment
 
 Both parser entry points consume a complete file. Parsing can succeed for
 duplicate declarations or `true + 1`. The compiler checks names and types
 after parsing. Unsupported keywords, invalid UTF-8, incomplete input
-and resource exhaustion yield located refusals. Surface expression generics
-use a bounded token-only probe.
-[Angle-argument rule](../language/surface-grammar.md#bindings-match-arms-and-generic-calls)
+and resource exhaustion produce errors with source locations. The surface
+parser uses a [bounded lookahead](../language/surface-grammar.md#bindings-match-arms-and-generic-calls)
+to distinguish generic calls from comparisons.
 
 The Menhir grammar and OCaml AST define nodes with half-open source byte spans.
 Diagnostics use one-based lines and code-point columns, recognizing LF, CRLF and
@@ -57,18 +57,19 @@ error when delimiters or limits fail.
 
 ## Acceptance and commands
 
-`python tools/run.py holdfast-parser build` generates and compiles the parser in
-the native guest lane. `holdfast-parser parse SOURCE` uses the Menhir code backend
-and emits schema-1 JSON for the pure grammar. Add `--surface` to parse the wider
-development grammar and emit schema-2 JSON.
-`holdfast-parser qualify` builds it and runs independent expected-tree fixtures,
-whole-file positive/refusal cases, source spans, LF/CRLF/bare-CR positions,
-UTF-8 comments and invalid encoding, decimal spelling, precedence and
-associativity, incomplete editor input, excessive nesting and oversized input.
-Qualification checks that name and type errors parse as syntax and compares
-two fresh builds, including executable bytes and native runtime identity. The development-syntax receipt binds the surface oracle
-and the example bytes it exercised. Checked parsing, lexical correctness, source
-correspondence and frontend acceptance have their own obligations.
+Run `python tools/run.py holdfast-parser build` to compile a fresh development
+parser in Linux or WSL. Use `holdfast-parser parse SOURCE` for the pure
+grammar (schema-1 JSON) or add `--surface` for the wider grammar (schema 2).
+Both report source locations.
+
+`holdfast-parser qualify` compares two fresh builds, including executable
+bytes and native runtime identity. Independent fixtures check whole files,
+expected trees, spans across newline conventions, UTF-8 comments, decimal
+spelling, precedence and associativity. They cover invalid encoding,
+incomplete editor input, excessive nesting and oversized files. They also
+check that name and type errors still parse. The receipt identifies the
+surface oracle and the exact examples it checked. See the
+[checked parser boundary](#checked-parser-boundary) for the separate proofs.
 
 ### Ordinary build cache
 
