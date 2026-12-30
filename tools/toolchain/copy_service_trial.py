@@ -1376,11 +1376,10 @@ public u32 ObserveStageWord(u32 word)
         )
 
         # Check overlapping-view sibling refusal against baseline closure
-        _, b_closure, _ = packages.checked_modules(root, base_ws, b_lock)
+        baseline = package_evidence._CheckedClosure(*packages.checked_modules(root, base_ws, b_lock))
         overlap_checked, _, overlap_err = package_evidence._elaborate_client_against_closure(
             root,
-            b_closure,
-            {},
+            baseline,
             client_source=overlapping_probe_src,
             client_module="OverlappingProbe",
         )
