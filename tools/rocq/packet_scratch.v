@@ -74,14 +74,18 @@ Proof.
   cbn [flat_map access memory]. rewrite app_nil_r. apply stored_bytes.
 Qed.
 
-Lemma transfer_bytes s w rd src base : represents s (transfer s w rd src base).
+Lemma transfer_bytes_in region s w rd src base :
+  represents s (transfer_in region s w rd src base).
 Proof.
-  unfold transfer. destruct base; try apply refused.
+  unfold transfer_in. destruct base; try apply refused.
   cbv zeta. destruct (_ && _); [|apply refused].
   destruct (F.bits w 0 7 =? 0x23).
   - destruct (_ && _); [apply storing|apply refused].
-  - destruct (_ && _); [apply reading|apply refused].
+  - destruct (region _ _); [apply reading|apply refused].
 Qed.
+
+Lemma transfer_bytes s w rd src base : represents s (transfer s w rd src base).
+Proof. exact (transfer_bytes_in (fun a n => (C.stack <=? a) && (a+n <=? C.top)) s w rd src base). Qed.
 
 Lemma branching s w x y : represents s (branch s w x y).
 Proof.
@@ -93,10 +97,10 @@ Qed.
 Lemma special s next bits : represents s (Some ([Special 28 1 bits], jump s next)).
 Proof. intros es t eq. injection eq as <- <-. repeat split. Qed.
 
-Lemma instruction s w : represents s (execute s w).
+Lemma instruction_in region s w : represents s (execute_with (transfer_in region) s w).
 Proof.
-  unfold execute. cbv zeta.
-  destruct (existsb _ _); [apply transfer_bytes|].
+  unfold execute_with. cbv zeta.
+  destruct (existsb _ _); [apply transfer_bytes_in|].
   destruct (F.bits w 0 7 =? 0x63); [apply branching|].
   destruct (F.bits w 0 7 =? 0x6f).
   - destruct (F.bits w 7 5 =? 1); [apply written |].
@@ -112,6 +116,9 @@ Proof.
         destruct (bank s _); try apply refused. destruct (_ =? _); [|apply refused].
         apply special.
 Qed.
+
+Lemma instruction s w : represents s (execute s w).
+Proof. exact (instruction_in (fun a n => (C.stack <=? a) && (a+n <=? C.top)) s w). Qed.
 
 Lemma join m first t second u :
   reflects m first t -> reflects t second u -> reflects m (first ++ second) u.
