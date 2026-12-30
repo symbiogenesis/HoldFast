@@ -37,11 +37,11 @@ def _priority() -> None:
 
 def _failure_order() -> None:
     units = [
+        ("Base.v", b"Definition base := 1.\n"),
         ("Child.v", b"Require Import Base.\n"),
         ("HeavyFail.v", b" " * 128),
         ("Heavy.v", b" " * 96),
         ("Medium.v", b" " * 64),
-        ("Base.v", b"Definition base := 1.\n"),
         ("Blocked.v", b"Require Import HeavyFail.\n"),
     ]
 
