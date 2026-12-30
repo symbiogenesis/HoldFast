@@ -263,6 +263,36 @@ def _premises() -> None:
                 checked_premises(invalid)
 
 
+def _premise_aliases() -> None:
+    parameter = b"""module Probe;
+public lemma Use(Nat a, Nat b, type[Eq<Nat>(a, b)] h) ensures a == b
+proof { assert a == b by ?step; }
+"""
+    record = b"""module Probe;
+public record Slot(Nat Value, Nat Other) invariant Value == 4 invariant Other == 4;
+public Nat Need(Nat n) requires n == 4 => n;
+public lemma Reflexive(Nat n) ensures true proof {}
+public Nat Read(Slot s) { assert true by ?step; return s.Value; }
+"""
+    with parser.cached_build(_ROOT) as compiled:
+        post = parameter.replace(b"Use(Nat", b"Use(ref Nat")
+        for source, candidates in ((parameter, ["h", "old(h)"]), (post, ["final(h)"]),
+                                   (record, ["Reflexive(Need(s.Value))", "Reflexive(Need(s.Other))"])):
+            snapshot = capture_goal(source, source.index(b"?step"), compiled.executable)
+            full = probe_candidates(snapshot, candidates, premises="all")
+            hidden = probe_candidates(snapshot, candidates, premises=[])
+            if source == record:
+                [value] = [row for row in cast("list[Node]", full["premises"]) if "Value" in str(row["proposition"])]
+                one = probe_candidates(snapshot, candidates, premises=[cast("str", value["id"])])
+                ensure([item["fits"] for item in cast("list[Node]", one["results"])] == [True, False],
+                       f"record invariants could not be selected separately: {one}")
+            release_goal(snapshot)
+            ensure(all(item["fits"] for item in cast("list[Node]", full["results"])),
+                   f"missing proof premise: {full}")
+            ensure(not any(item["fits"] for item in cast("list[Node]", hidden["results"])),
+                   f"hidden premise remained available: {hidden}")
+
+
 def _provisional() -> None:
     source = _SOURCE.replace("assert n == n by ?step;", "assert n == 4 by ?first; assert n == 4;").replace(
         "if (n == 4) { assert n == 4 by ?step; }", "assert n == 4 by ?step;")
@@ -320,5 +350,6 @@ def cases() -> list[Case]:
         Case("Proof branches retain independent pending cleanup callbacks", _pending_cleanup, lane="toolchain"),
         Case("MCP validates all proof candidates against a single open goal", _batch_protocol, lane="toolchain"),
         Case("Proof filters isolate branch guards and reject stale premise IDs", _premises, lane="toolchain"),
+        Case("Hidden premises stay hidden through state lookups and record invariants", _premise_aliases, lane="toolchain"),
         Case("MCP excludes earlier holes and their Boolean projections", _provisional, lane="toolchain"),
     ]

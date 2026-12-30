@@ -143,8 +143,9 @@ branch guard. Outside the guard the open assertion alone no longer suffices.
 
 The reply echoes `premiseFilter`. Its `premises` array lists up to 128 facts
 with `id`, `kind`, `proposition`, `provisional` and `selected`. Equal propositions
-with the same provisional status share a row. The filter also controls their
-Boolean forms used for call preconditions. The original `context` stays
+with the same provisional status share a row. The filter also covers
+`old` and `final` lookups and Boolean call preconditions, including
+invariants derived from record values. The original `context` stays
 visible for comparison. An edit, another hole or a changed lock invalidates
 the IDs. Unknown and repeated IDs fail the request.
 

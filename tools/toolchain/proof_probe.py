@@ -137,6 +137,19 @@ class _Probe(elaborate._Elaborator):
     target: list[int]
     inferred: _Term | None = None
     premise: _Term | None = None
+    withheld_projections: frozenset[_Term] = frozenset()
+
+    @override
+    def _fact_bool_terms(self, facts: tuple[_Binding, ...] | list[_Binding],
+                         environment: dict[str, _Binding]) -> list[_Term]:
+        terms = super()._fact_bool_terms(facts, environment)
+        if not environment or self.withheld_projections.isdisjoint(terms):
+            return terms
+        # The [contract solver](elaborate_solver.py#_SolverMixin) also derives invariants
+        # from live record values. Keep a fresh proof inside the candidate usable.
+        proofs = [b for b in environment.values() if b.term != self.current_rec_var and self._is_prop_type(b.type)]
+        hidden = self.withheld_projections.difference(super()._fact_bool_terms([*facts, *proofs], {}))
+        return [term for term in terms if term not in hidden]
 
     @override
     def expression(self, node: Node, environment: dict[str, _Binding], *, standalone_call: bool = False) -> _Binding:
@@ -248,7 +261,8 @@ def _select_premises(state: _GoalState, identity: Node, selection: PremiseFilter
                          "provisional": provisional})
         return indices[key]
 
-    for binding in (*state.facts, *checker.induction_facts, *checker.call_guards, *state.environment.values()):
+    for binding in (*state.facts, *checker.induction_facts, *checker.call_guards, *state.environment.values(),
+                    *checker.entry_env.values(), *checker.post_env.values()):
         if (binding not in bindings and binding.term != checker.current_rec_var
                 and checker._is_prop_type(binding.type)):
             index = register(binding.type, binding.term)
@@ -267,10 +281,18 @@ def _select_premises(state: _GoalState, identity: Node, selection: PremiseFilter
     selected = {i for i, row in enumerate(catalog) if row["selected"]}
     hidden = {binding for binding, index in bindings.items() if index not in selected}
     filtered = copy.deepcopy(state)
-    filtered.checker.active_facts = [term for term in checker.active_facts if not projections[term].isdisjoint(selected)]
+    withheld = frozenset(term for term, owners in projections.items() if owners.isdisjoint(selected))
+    filtered.checker.withheld_projections = withheld
+    filtered.checker.active_facts = [term for term in checker.active_facts if term not in withheld]
     filtered.checker.induction_facts = tuple(b for b in checker.induction_facts if b not in hidden)
     filtered.checker.call_guards = tuple(b for b in checker.call_guards if b not in hidden)
-    return replace(filtered, environment={k: b for k, b in state.environment.items() if b not in hidden},
+
+    def visible(env: dict[str, _Binding]) -> dict[str, _Binding]:
+        return {name: binding for name, binding in env.items() if binding not in hidden}
+
+    filtered.checker.entry_env = visible(checker.entry_env)
+    filtered.checker.post_env = visible(checker.post_env)
+    return replace(filtered, environment=visible(state.environment),
                    facts=tuple(b for b in state.facts if b not in hidden)), catalog
 
 
