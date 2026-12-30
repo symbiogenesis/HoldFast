@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Graded dependent declarations (`domain`, `inductive`, `<grade q : D>`), Q25cb skipping, and CBV erasure."""
+"""Elaborate [graded declarations](../../docs/tooling/elaboration-prototype.md#default-grade-checking) and erase type-only arguments."""
 
 from __future__ import annotations
 
@@ -44,7 +44,7 @@ _GRADE_DOMAIN_PRELUDE = """Record holdfast_GradeDomain : Type := holdfast_mkGrad
 
 
 class _GradedMixin:
-    """Mixin implementing first-class `domain`, `inductive`, Q25cb skip, and CBV erasure."""
+    """Track grade domains, indexed constructors and type dependencies during elaboration."""
 
     def _init_graded_state(self: _Elaborator) -> None:
         self.domains: dict[str, _DomainInfo] = {}
@@ -376,12 +376,11 @@ class _GradedMixin:
             declaration = re.sub(r"\bholdfast_v[0-9]+\b", r"\g<0>_", declaration)
         self.output.append(declaration)
 
-        # Generate Arguments directives so implicit/explicit applications align cleanly with HoldFast arity
+        # Each wrapper exposes the constructor's HoldFast arity. Only indices
+        # free in a field or the result need their own arguments.
         for ctor_info, (_ctor_node, cname, _, field_vars, _, ret_ty, _) in zip(inductive_ctors_info, parsed_ctors, strict=True):
-            # Register global constructor binding with wrapper Definition taking ALL HoldFast generics if nullary or extra indices
             free_extra_cnt = ctor_info.ctor_binding.generics - len(param_vars)
             wrapper_const = f"{self.emission_prefix}_d{len(self.output)}_{cname}"
-            # The wrapper takes generic_vars and passes param_vars, free extras and fields to raw_ctor.
             seen_g_set = {cast("int", pv.value) for pv in param_vars}
             free_extra_vars: list[_Term] = []
             for t in [*[self.types[cast("int", fv.value)] for fv in field_vars], ret_ty]:
@@ -389,8 +388,7 @@ class _GradedMixin:
                     if fid not in seen_g_set and fid in {cast("int", iv.value) for iv in index_vars}:
                         seen_g_set.add(fid)
                         free_extra_vars.append(_term("var", value=fid))
-            # For VNil<Nat>(), explicit results supply the indices. Pass T (one param_var)
-            # plus free_extra_vars to the constructor.
+            # For VNil<Nat>(), the result fixes the length, leaving only the element type.
             ctor_all_gens = [*param_vars, *free_extra_vars]
             _ = free_extra_cnt
             w_args = ctor_all_gens + field_vars
@@ -619,7 +617,7 @@ class _GradedMixin:
         zero_names: frozenset[str],
         pi_type: _Term,
     ) -> None:
-        """Tag checked `r = 0` binder variables and codomain terms for Q25cb skipping."""
+        """Mark where a [substitution](../rocq/graded_erasure.v) cannot change the result type."""
         cur = self.resolve(pi_type)
         chain: list[tuple[int, _Term, str | None]] = []
         while cur.kind == "pi":

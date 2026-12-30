@@ -570,7 +570,7 @@ class _GradedBinderInfo:
 
 @dataclass
 class _ZeroTypeUseSummary:
-    """Q25cb telemetry tracking zero-type-use substitution skips for a declaration."""
+    """Count substitutions skipped because a declaration's result type ignores the binder."""
 
     decl_name: str
     zero_binders: tuple[int, ...] = ()

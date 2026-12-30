@@ -3,26 +3,14 @@
 From Stdlib Require Import Arith.PeanoNat Bool.Bool FSets.FMapPositive Lists.List NArith.NArith PArith.PArith ZArith.ZArith Lia.
 Import ListNotations.
 
-(* Clean-room Apache-2.0 reflective SMT certificate checker for Q25fe:
-   - Fixed-width signed/unsigned integer bounds (IntWidth);
-   - Quantifier-free linear integer arithmetic over Z with Farkas witnesses;
-   - Equality and uninterpreted-function congruence closure certificates;
-   - LRAT-style reverse unit propagation (RUP) clausal refutation certificates;
-   - Combined CDCL(T) theory-lemma + RUP checker (QFCdcl);
-   - Constructive fixed-width bitvector bit-blasting + RUP checker (QFBV);
-   - Unified QFObligation / QFCert checker with zero-axiom soundness proofs.
-
-   Contract owners:
-   - [Certificate-producing SMT](../../docs/assurance/verification-strategy.md#certificate-producing-smt)
-   - [SMT solver trial](../../docs/assurance/workflow-contract.md#smt-solver-trial)
-   - [Q25fe](../../docs/assurance/completion-log.md#q25fe-trial-certificate-producing-smt-on-release-obligations) *)
+(* The [certificate checker](../../docs/assurance/verification-strategy.md#certificate-producing-smt)
+   checks quantifier-free obligations without rerunning the solver. Each
+   certificate format has a soundness proof used by the combined checker. *)
 Module SmtReflect.
 
 Open Scope Z_scope.
 
-(* ================================================================= *)
-(* Part 1: Fixed-Width Integer Bounds                                *)
-(* ================================================================= *)
+(* Fixed-width integer bounds *)
 
 Inductive IntWidth : Type :=
 | W_u8
@@ -98,9 +86,7 @@ Proof.
   destruct w; unfold width_lo, width_hi; lia.
 Qed.
 
-(* ================================================================= *)
-(* Part 2: Linear Integer Arithmetic and Farkas Certificates         *)
-(* ================================================================= *)
+(* Farkas certificates for linear integer arithmetic *)
 
 Record LinExpr : Type := mkLinExpr {
   lin_const : Z;
@@ -331,9 +317,7 @@ Proof.
   eapply check_farkas_cert_sound; eauto.
 Qed.
 
-(* ================================================================= *)
-(* Part 3: Equality and Congruence Closure Certificates              *)
-(* ================================================================= *)
+(* Equality and congruence closure *)
 
 Inductive EUFTerm : Type :=
 | EVar (id : nat)
@@ -523,9 +507,7 @@ Proof.
   eapply infer_congr_atom_sound; eauto.
 Qed.
 
-(* ================================================================= *)
-(* Part 4: Propositional CNF and LRAT-Style RUP Certificates         *)
-(* ================================================================= *)
+(* Reverse unit propagation (RUP) for clauses *)
 
 Close Scope Z_scope.
 
@@ -870,9 +852,7 @@ Proof.
   exfalso. eapply check_rup_cert_sound; eauto.
 Qed.
 
-(* ================================================================= *)
-(* Part 4B: Combined CDCL(T) Theory-Lemma + RUP Certificates         *)
-(* ================================================================= *)
+(* CDCL(T) theory lemmas and RUP certificates *)
 
 Open Scope Z_scope.
 
@@ -1076,9 +1056,7 @@ Proof.
   rewrite eval_cnf_app, Hcnf, Hlem_cnf. reflexivity.
 Qed.
 
-(* ================================================================= *)
-(* Part 4C: Fixed-Width Unsigned Bitvectors & Certified Bit-Blasting *)
-(* ================================================================= *)
+(* Certified bit-blasting for unsigned words *)
 
 Close Scope Z_scope.
 Open Scope N_scope.
@@ -2654,9 +2632,7 @@ Proof.
   rewrite Htrue in Hfalse. discriminate.
 Qed.
 
-(* ================================================================= *)
-(* Part 5: Unified QFObligation / QFCert Checker                     *)
-(* ================================================================= *)
+(* Combined obligation and certificate checker *)
 
 Close Scope N_scope.
 Open Scope Z_scope.

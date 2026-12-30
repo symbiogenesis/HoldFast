@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Run locked `ty` (per platform) and Ruff with explicit paths against JSON-schema-validated configs, plus bounded execution, suppression, and platform-import checks."""
+"""Check Python types, lint rules and platform-specific imports with the pinned tools."""
 
 import argparse
 import ast

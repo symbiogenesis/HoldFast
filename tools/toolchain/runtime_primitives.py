@@ -1,10 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Represented scalar, Unicode scalar/UTF-8, TextBuilder<cap>, and IFormat<T> library (Q25aw).
-
-Contract owners:
-- [Primitive semantics](../../docs/language/first-release.md#primitive-semantics)
-- [Bytes and text](../../docs/language/first-release.md#bytes-and-text)
-- [Q25aw](../../PLAN.md#q25aw)
+"""Check [scalar operations](../../docs/language/first-release.md#primitive-semantics),
+[UTF-8 and bounded formatting](../../docs/language/first-release.md#bytes-and-text).
 """
 
 from __future__ import annotations
@@ -1120,7 +1116,7 @@ def _run_c11_oracle_and_wordcount(*, mutate_fault: str | None = None) -> dict[st
 
 
 def qualify_primitives(root: Path, *, verify_rocq: bool = True) -> dict[str, object]:
-    """Qualify Q25aw represented scalar, Unicode/UTF-8, TextBuilder, IFormat, and WordCount laws."""
+    """Check scalar and UTF-8 operations, bounded formatting and word counts."""
     rocq_path = root / "tools" / "rocq" / "runtime_primitives.v"
     rocq_text = rocq_path.read_text(encoding="utf-8")
     if ledger := solver_ledger.ledger(rocq_text):

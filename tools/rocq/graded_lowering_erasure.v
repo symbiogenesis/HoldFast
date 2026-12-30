@@ -6,19 +6,11 @@ Require Import graded_pure graded_domains graded_domain_exprs graded_cbv graded_
 Import ListNotations GradedPure GradedDomains GradedDomainExprs GradedCbv GradedCbvSpan
   GradedModal GradedModalCbv GradedCbvErasure.
 
-(* Q25be graded lowering and erasure onto concrete byte/record runtime
-   representations, symbolic grade-indexed type conversion and weakening,
-   and generic record field allowance substitution.
-
-   Contract owners:
-   - [Q25be](../../PLAN.md#q25be)
-   - [Dimensions and lawful domains](../../docs/extensions/graded-foundation.md#dimensions-and-lawful-domains)
-   - [Evidence for each deployed claim](../../docs/assurance/compiler-route-contract.md#evidence-for-each-deployed-claim) *)
+(* Model the runtime bytes of [graded calls](../../docs/extensions/graded-foundation.md#graded-calls-on-represented-bytes)
+   and prove that erasing type-only arguments preserves runtime behavior. *)
 Module GradedLoweringErasure.
 
-(* ================================================================= *)
-(* Part 1: Concrete Byte/Record Runtime State and Zero-Byte Erasure  *)
-(* ================================================================= *)
+(* Record layout and erased fields *)
 
 Record source_record := {
   src_erased_binder : nat;
@@ -74,9 +66,7 @@ Proof.
   unfold lower_record. rewrite same_byte, same_count. reflexivity.
 Qed.
 
-(* ================================================================= *)
-(* Part 2: NatExact and NatBound CBV Lowering and Erasure Simulation *)
-(* ================================================================= *)
+(* Call-by-value evaluation for NatExact and NatBound *)
 
 Record graded_lowering_arg := {
   arg_slice : slice_argument;
@@ -314,9 +304,7 @@ Proof.
   repeat split; reflexivity.
 Qed.
 
-(* ================================================================= *)
-(* Part 3: Symbolic Grade-Indexed Type Conversion and Weakening      *)
-(* ================================================================= *)
+(* Type conversion and weakening with symbolic grades *)
 
 Inductive indexed_ty (D : Domain) : Type :=
 | ITNat
@@ -435,9 +423,7 @@ Proof.
   - intros [h _]. specialize (h (fun _ => 0)). cbn in h. apply Nat.leb_le in h. discriminate h.
 Qed.
 
-(* ================================================================= *)
-(* Part 4: Generic Record Field Allowance Substitution & Soundness   *)
-(* ================================================================= *)
+(* Substituting allowances for generic record fields *)
 
 Fixpoint subst_gexpr {D : Domain} (sigma : nat -> GradeExpr D) (e : GradeExpr D) : GradeExpr D :=
   match e with

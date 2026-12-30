@@ -1,10 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Mandatory release effect checking, correspondence binding, and Q25em/Q25ey qualification.
-
-Contract owners:
-- [Package effect contracts](../../docs/language/first-release.md#package-effect-contracts)
-- [Public API evolution](../../docs/language/first-release.md#public-api-evolution)
-- [Package effect evidence](../../docs/assurance/completion-log.md#q25em-qualify-closed-effect-inference-within-release-packages)
+"""Check [package effect bounds](../../docs/language/first-release.md#package-effect-contracts)
+and their [compatibility across revisions](../../docs/language/first-release.md#public-api-evolution).
 """
 
 from __future__ import annotations
@@ -861,7 +857,7 @@ Example release_span_preserved input : {mod_matches[0]}.{span_matches[0]} input 
 
 
 def qualify_release_effects(root: Path, *, replay_rocq: bool = True) -> dict[str, object]:
-    """Run the complete Q25em/Q25ey release effects qualification suite."""
+    """Check package effect inference and compatibility across releases."""
     rocq_report: dict[str, object]
     if replay_rocq:
         rocq_report = verify_release_effects_rocq()

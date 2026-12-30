@@ -3,17 +3,13 @@
 From Stdlib Require Import Arith.PeanoNat Bool.Bool Lists.List NArith.NArith Lia.
 Import ListNotations.
 
-(* Serialized FreeHold 498127d6 copy-service laws for Q25bb.
-   Contract owners:
-   - [Q25bb](../../PLAN.md#q25bb)
-   - [Frozen client header](../../tools/tests/fixtures/q25bb-copy-client.h) *)
+(* Model the [frozen copy-service interface](../tests/fixtures/q25bb-copy-client.h)
+   at FreeHold revision 498127d6. *)
 Module CopyServiceLaws.
 
 Open Scope N_scope.
 
-(* ================================================================= *)
-(* Part 1: Frozen Constants, Wire Indices, and Payload Limits        *)
-(* ================================================================= *)
+(* Wire indices and payload limits *)
 
 Definition CAPACITY : N := 64.
 Definition INDEX_SPAN : N := 256.
@@ -73,9 +69,7 @@ Proof.
   - unfold CAPACITY; lia.
 Qed.
 
-(* ================================================================= *)
-(* Part 2: Slot Lifecycle Transitions                                *)
-(* ================================================================= *)
+(* Slot lifecycle *)
 
 Inductive SlotState : Type :=
 | SlFree
@@ -108,9 +102,7 @@ Proof.
   - reflexivity.
 Qed.
 
-(* ================================================================= *)
-(* Part 3: Caller Views, Staged Queue Model, and Operations          *)
-(* ================================================================= *)
+(* Caller views, staging and queue operations *)
 
 Record CallerView : Type := mkView {
   vw_base : N;
@@ -402,9 +394,7 @@ Definition take_step
       else (false, r, dst, len_in, req_in)
   end.
 
-(* ================================================================= *)
-(* Part 4: FIFO, Snapshot Immunity, Prefix/Suffix Framing            *)
-(* ================================================================= *)
+(* FIFO order, stable snapshots and unchanged regions *)
 
 Lemma copied_prefix {A : Type} (staged dst : list A) :
   firstn (length staged) (staged ++ skipn (length staged) dst) = staged.
@@ -503,9 +493,7 @@ Proof.
   - intro Hle. rewrite length_app, length_skipn. lia.
 Qed.
 
-(* ================================================================= *)
-(* Part 5: Exhaustive Refusal Preservation                           *)
-(* ================================================================= *)
+(* Preservation on refusal *)
 
 Theorem refusals_preserve_ring_and_outputs :
   forall r gen req op src ext len sig_in dst cap len_in req_in,
@@ -567,9 +555,7 @@ Proof.
     rewrite !andb_false_r, andb_false_l. reflexivity.
 Qed.
 
-(* ================================================================= *)
-(* Part 6: Disjoint Caller Views Preserved / Overlapping Refused     *)
-(* ================================================================= *)
+(* Disjoint and overlapping caller views *)
 
 Theorem disjoint_views_preserved :
   forall r gen req op src dst ext len cap sig_in r1 sig_out r2 dst' len_out req_out,
@@ -620,9 +606,7 @@ Proof.
   apply views_disjoint_b_iff in Hb. contradiction.
 Qed.
 
-(* ================================================================= *)
-(* Part 7: Opaque Caller Survival Under Private Rep Change           *)
-(* ================================================================= *)
+(* Caller proofs after a private representation change *)
 
 Record ServiceImpl : Type := mkService {
   svc_state : Type;
@@ -799,9 +783,7 @@ Proof.
   repeat split; assumption.
 Qed.
 
-(* ================================================================= *)
-(* Part 8: Weakened Law Refusal and Tightened Limit Exclusion        *)
-(* ================================================================= *)
+(* Weaker guarantees and stricter limits *)
 
 Definition weakened_service_contract (S : ServiceImpl) : Prop :=
   forall gen req op src dst len,

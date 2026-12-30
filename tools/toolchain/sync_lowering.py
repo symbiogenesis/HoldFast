@@ -1,13 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""General synchronous HoldFast lowering to freestanding C11/Clight with source map and receipts.
-
-Contract owners:
-- [Primitive semantics](../../docs/language/first-release.md#primitive-semantics)
-- [Ownership libraries](../../docs/language/first-release.md#ownership-libraries)
-- [Qualification](../../docs/language/first-release.md#qualification)
-- [Two-phase receiver borrows](../../docs/language/core-design.md#two-phase-receiver-borrows)
-- [Q25az](../../PLAN.md#q25az)
-- [Q25cd](../../PLAN.md#q25cd)
+"""Lower synchronous HoldFast to freestanding C11/Clight and record the
+[source map and evidence](../../docs/tooling/tooling-protocols.md#retained-lowering-snapshots).
 """
 
 from __future__ import annotations
@@ -4858,7 +4851,7 @@ def lower_file(
 
 
 def qualify_sync_lowering(root: Path, *, ccomp_path: Path | None = None) -> dict[str, object]:
-    """Qualify Q25az general synchronous lowering against examples/first_slice.hf and represented libs."""
+    """Check lowering of the [packet validator](../../examples/first_slice.hf) and library operations."""
     packet_path = root / first_slice.EXAMPLE
     source = holdfast_parser.read_source(packet_path)
     with holdfast_parser.cached_build(root) as compiled:

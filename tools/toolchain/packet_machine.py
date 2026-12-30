@@ -1,13 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 """Independently execute the finite [packet histories](../README.md#protected-packet-histories).
 
-Fetch from linked text and predict the next PC and all effects from prior state.
-Assume the development harness starts with a tagged data root at zero and
-the privileged code root. Predict all 64 bits of the capabilities it derives.
-Restrict replay to exact bounds, in-range or one-past cursors, the two sentry
-types and the permission shapes used by the harness.
+Predict the next PC and all effects from linked instructions and prior state,
+including all 64 capability bits. The harness starts with a tagged data root
+at zero and privileged code authority. Replay covers exact bounds, in-range
+or one-past cursors and the harness's two sentry types and permission masks.
 [Machine qualification](../../docs/extensions/unified-source-contract.md#machine-model)
-still requires the full model, including rounding, traps and other configurations.
+also requires rounding, traps and other configurations.
 """
 
 import struct
@@ -253,12 +252,9 @@ class _Run:
 
 
 def data_authority(run: _Run) -> dict[str, object]:
-    """Count live sources of data authority at the guard, before it reads any field.
-
-    Compare full object extents, including padding, with capability bounds
-    even if the cursor lies outside. The [separation premise](../rocq/packet_publication.v#separated)
-    concerns an external context. This census only identifies which harness
-    capabilities would break that premise if retained by such a context.
+    """Identify harness grants that would violate [separation](../rocq/packet_publication.v#separated)
+    if an external context retained them at guard entry. Compare full object
+    extents, including padding, against bounds regardless of cursor position.
     """
     frame = run.cap(2).cursor
     extents = (

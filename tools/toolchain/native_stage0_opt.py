@@ -1,13 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Verified optimizing passes for HoldFast Stage-0 explicit-memory capability IR.
+"""Optimize a [Stage 0 export](native_stage0_ir.py) without changing the original.
 
-Mirrors the zero-axiom Rocq specification in
-[native_stage0_opt.v](../rocq/native_stage0_opt.v) without altering the frozen
-Stage-0 exports in [native_stage0_ir.py](native_stage0_ir.py).
-
-Contract owners:
-- [Route boundaries and closed emission family](../../docs/assurance/compiler-route-contract.md#route-boundaries-and-closed-emission-family)
-- [Native verified compiler and self-hosting](../../docs/extensions/unified-source-contract.md#native-verified-compiler-and-self-hosting)
+The [replay](../../docs/extensions/unified-source-contract.md#stage-0-optimizer-replay)
+compares the result with the [Rocq optimizer](../rocq/native_stage0_opt.v).
 """
 
 from __future__ import annotations

@@ -1,15 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Q25fg separate-package opaque loan interface trial and Rocq replay driver.
-
-Checks borrow origins and client exports in locked HoldFast packages
-and compares independent and joint summaries on checked paired views.
-Separate finite fixtures exercise larger cleanup alphabets.
-
-Contract owners:
-- [Opaque loan interfaces](../../docs/language/loan-analysis.md#opaque-loan-interfaces)
-- [Loan disclosure](../../docs/language/loan-disclosure.md)
-- [Q25fg](../../docs/assurance/completion-log.md#q25fg-evaluate-opaque-loan-interfaces-in-separate-checked-packages)
-- [Rocq trial](../rocq/opaque_loan_trial.v)
+"""Check [opaque loan interfaces](../../docs/language/loan-analysis.md#opaque-loan-interfaces)
+across locked packages. Compare separate and joint summaries for pairs of
+views, then test larger [cleanup alphabets](../../docs/language/loan-disclosure.md) on finite examples.
 """
 
 from __future__ import annotations

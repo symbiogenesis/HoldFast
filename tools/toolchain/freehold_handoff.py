@@ -1,10 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Q25ar FreeHold readiness handoff manifest builder and strict receipt/claim verifier.
+"""Build and verify the [FreeHold handoff](../../docs/assurance/compiler-route-contract.md#what-the-development-handoff-checks).
 
-Contract owners:
-- [Q25ar](../../PLAN.md#q25ar)
-- [Evidence for each deployed claim](../../docs/assurance/compiler-route-contract.md#evidence-for-each-deployed-claim)
-- [First-slice qualification](../../docs/language/first-release.md#first-slice-qualification)
+The manifest records local evidence and keeps deployment claims open.
 """
 
 from __future__ import annotations
@@ -1338,8 +1335,8 @@ def _collect_local_producers(
             return _run_producer_live_check(spec, root, ccomp_path=ccomp_path, replay_rocq=replay_rocq)
 
         present_specs = [spec for spec, present, _, _ in metadata if present]
-        # Q25au (diagnostic_session.qualify_diagnostic_session) temporarily patches module-level
-        # elaborate hooks (`elaborate.elaborate`, `MAX_WORK`), so run it outside the thread pool.
+        # The [diagnostic trial](diagnostic_session.py#qualify_diagnostic_session) temporarily
+        # changes global elaboration hooks. Other workers must not see those changes.
         serial_items = {"Q25au"}
         parallel_specs = [spec for spec in present_specs if spec.item not in serial_items]
         serial_specs = [spec for spec in present_specs if spec.item in serial_items]

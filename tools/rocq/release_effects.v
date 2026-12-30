@@ -3,16 +3,12 @@
 From Stdlib Require Import Arith.PeanoNat Bool.Bool Lists.List Lia.
 Import ListNotations.
 
-(* Closed release effect lattice, helper composition, opaque client
-   preservation, write-and-restore refusal, mandatory export bounds, and
-   alias-invariant call identities for Q25em.
-   Contract owners: [Package effect contracts](../../docs/language/first-release.md#package-effect-contracts)
-   and [package effect evidence](../../docs/assurance/completion-log.md#q25em-qualify-closed-effect-inference-within-release-packages). *)
+(* [Package effects](../../docs/language/first-release.md#package-effect-contracts)
+   track writes even when a helper restores the original value. An import
+   alias must preserve the identity of each call. *)
 Module ReleaseEffects.
 
-(* ================================================================= *)
-(* Part 1: Canonical Call Identities and Alias Invariance            *)
-(* ================================================================= *)
+(* Call identity across aliases *)
 
 Record CallIdentity : Type := mkCallId {
   ci_pkg_instance : nat;
@@ -63,9 +59,7 @@ Proof.
     + reflexivity.
 Qed.
 
-(* ================================================================= *)
-(* Part 2: Closed Effect Footprint Lattice                           *)
-(* ================================================================= *)
+(* Effect lattice *)
 
 Record Footprint : Type := mkFootprint {
   fp_reads : list nat;
@@ -180,9 +174,7 @@ Proof.
   - apply fp_compose_mono; assumption.
 Qed.
 
-(* ================================================================= *)
-(* Part 3: Visibility, Release Effect Bounds, and Helper Composition *)
-(* ================================================================= *)
+(* Export bounds and helper composition *)
 
 Inductive Visibility : Type :=
 | VisPublic
@@ -258,9 +250,7 @@ Proof.
     exact Hhelpers.
 Qed.
 
-(* ================================================================= *)
-(* Part 4: Opaque Client Preservation and Evolution Refusals         *)
-(* ================================================================= *)
+(* Effects visible to clients across revisions *)
 
 Definition client_effect_checked
   (client_local provider_export_bound client_bound : Footprint) : Prop :=
@@ -347,9 +337,7 @@ Proof.
   apply in_or_app. right. exact Hcin.
 Qed.
 
-(* ================================================================= *)
-(* Part 5: Mandatory Release Policy Covers All Public Exports        *)
-(* ================================================================= *)
+(* Coverage of all public exports *)
 
 Definition release_policy_checked (require_explicit : bool) (decls : list DeclSig) : Prop :=
   Forall (fun d =>

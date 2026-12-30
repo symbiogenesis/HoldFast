@@ -1,10 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Run the behavioral suite in isolated worker processes.
 
-The runner reuses workers, so cases restore any state they modify. Reports
-follow module order. Shards stride over the sorted module list. An independent
-module keeps its place in that list and distributes its ordered cases across shards.
-See the [tool guide](../../README.md) for command usage.
+Cases must restore shared state because workers run multiple cases.
+Sharding preserves module order. Only independent modules split their
+cases across shards. See the [tool guide](../../README.md#commands).
 """
 
 import argparse

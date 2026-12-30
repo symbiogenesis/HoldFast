@@ -1,12 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Agentic Rocq proof-engineering harness and clean-room stdio MCP server (Q25fp).
+"""Serve the [proof harness](../../docs/tooling/agent-proof-playbook.md) over stdio.
 
-Exposes HoldFast obligation discovery, read-only [rocq_cache.py](rocq_cache.py)
-inspection, deterministic premise retrieval across tracked ``tools/rocq/*.v``
-units, and a ``ProofCoder``-style continuous-reasoning and proof-golfing loop
-behind the [solver_ledger.py](solver_ledger.py) / ``rocqchk`` / statement-digest
-firewall defined in [the completion log](../../docs/assurance/completion-log.md#q25fp-stand-up-agentic-rocq-proof-engineering-harness) and the
-[verification strategy](../../docs/assurance/verification-strategy.md).
+Search for premises, retry proofs and try shorter scripts. Each candidate
+must preserve the statement digest, pass the [assumption audit](solver_ledger.py)
+and survive a fresh Rocq check.
 """
 
 import contextlib
@@ -970,7 +967,7 @@ def verify_candidate_proof(
     support_units: Sequence[tuple[str, bytes]] = (),
     check_kernel: bool = True,
 ) -> dict[str, object]:
-    """Verify a candidate proof behind HoldFast's license, kernel-profile, digest, and ``rocqchk`` firewall."""
+    """Check the license, kernel profile and statement digest before replay with ``rocqchk``."""
     if not module_name.strip() or not theorem_name.strip():
         return _refusal_verdict(
             module_name, theorem_name, "invalid_target", "module_name and theorem_name must be non-empty",
@@ -980,13 +977,11 @@ def verify_candidate_proof(
             module_name, theorem_name, "invalid_target", "expected_statement must be non-empty",
         )
 
-    # 1. Dependency / reciprocal-license boundary check.
     try:
         check_dependency_licenses([candidate_source])
     except ValueError as err:
         return _refusal_verdict(module_name, theorem_name, "reciprocal_dependency", str(err))
 
-    # 2. Static kernel profile, proof-bypass, and zero-axiom ledger checks.
     stripped = solver_ledger.strip_rocq_comments(candidate_source, strip_strings=True)
     if (admit_hit := _ADMIT_TACTIC_RE.search(stripped)) is not None:
         return _refusal_verdict(
@@ -1070,7 +1065,7 @@ def verify_candidate_proof(
             "error": None,
         }
 
-    # 3. Cold, scrubbed-env, search-off Rocq + Print Assumptions + statement-digest + rocqchk replay.
+    # Recheck the candidate and its assumptions from scratch with proof search disabled.
     compiler = [*proofenv.rocq_command(), "-q", "-disallow-sprop"]
     try:
         solver_ledger.check_prover_flags(compiler)
@@ -2007,7 +2002,7 @@ def qualify_proof_harness(root: Path, *, replay_rocq: bool = True) -> dict[str, 
     agent_loop = 0.0
     interactive_backend = probe_interactive_backend()
 
-    # 1. Obligation discovery + read-only rocq_cache inspection.
+    # Discover obligations without changing the proof cache.
     t_agent = time.perf_counter()
     rocq_obligations = list_obligations(resolved_root, "tools/rocq/packet_span_layout.v")
     cache_overview = query_rocq_cache(resolved_root)
@@ -2020,7 +2015,7 @@ def qualify_proof_harness(root: Path, *, replay_rocq: bool = True) -> dict[str, 
     if cast("int", premises["count"]) < 1:
         raise RuntimeError("premise search returned no matches for packet_span_layout query")
 
-    # 2. ProofCoder-style continuous reasoning + premise search + proof golfing, plus adversarial refusals.
+    # Search for premises, retry and shorten proofs, then test invalid candidates.
     fixture_a_mod = "HarnessSpanBounds"
     fixture_a_thm = "span_bound_add"
     fixture_a_stmt = "forall a b c : nat, a <= b -> b + c <= a + c + (b - a)"
@@ -2189,7 +2184,7 @@ def qualify_proof_harness(root: Path, *, replay_rocq: bool = True) -> dict[str, 
             "error": verdict["error"],
         }
 
-    # 4. Live pyrocq-server interactive stepping & rocq-mcp stdio verification (when provisioned).
+    # Test live stepping and stdio when the external tools are available.
     interactive_stepping: dict[str, object] = {
         "replayed": False,
         "fixture_a": None,

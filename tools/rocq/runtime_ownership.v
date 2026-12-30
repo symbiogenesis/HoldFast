@@ -3,17 +3,13 @@
 From Stdlib Require Import Arith.PeanoNat Bool.Bool Lists.List NArith.NArith Lia.
 Import ListNotations.
 
-(* Represented sequence, Slots<T, capacity>, bounded iterator, selective
-   invariant lifting, and two-step relocation laws for Q25ay.
-   Contract owner: [Ownership libraries](../../docs/language/first-release.md#ownership-libraries)
-   and [Q25ay](../../PLAN.md#q25ay). *)
+(* [Ownership laws](../../docs/language/first-release.md#ownership-libraries)
+   for bounded sequences, slot relocation and iteration at any capacity. *)
 Module RuntimeOwnership.
 
 Open Scope N_scope.
 
-(* ================================================================= *)
-(* Part 1: Seq Model Projections (Take / Skip / At)                  *)
-(* ================================================================= *)
+(* Sequence projections *)
 
 Definition seq_take {A : Type} (xs : list A) (k : N) : list A :=
   firstn (N.to_nat k) xs.
@@ -65,9 +61,7 @@ Proof.
   - apply skipn_nth_error_head. exact Hat.
 Qed.
 
-(* ================================================================= *)
-(* Part 2: Slots<T, capacity> State and Two-Step Relocation          *)
-(* ================================================================= *)
+(* Slots and two-step relocation *)
 
 Record SlotsState : Type := mkSlots {
   sl_base : N;
@@ -346,9 +340,7 @@ Proof.
   rewrite Heq, Hle, Hnone. reflexivity.
 Qed.
 
-(* ================================================================= *)
-(* Part 3: Bounded Iteration & Selective Invariant Lifting           *)
-(* ================================================================= *)
+(* Bounded iteration and selective invariant lifting *)
 
 Inductive LoopExit : Type :=
 | LoopCompleted (processed : list N) (loan_restored : bool)
@@ -417,9 +409,7 @@ Proof.
     split; [reflexivity | split; reflexivity].
 Qed.
 
-(* ================================================================= *)
-(* Part 4: Capacity-Invariance Theorem (Universal in cap : N)        *)
-(* ================================================================= *)
+(* Independence from capacity *)
 
 Theorem slots_capacity_invariant_relocation : forall cap base_src base_dst v0 v1,
   2 <= cap ->

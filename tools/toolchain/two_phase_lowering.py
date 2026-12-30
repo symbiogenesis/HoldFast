@@ -1,10 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Q25cd two-phase receiver lowering qualification and Rocq/C11 verification.
-
-Contract owners:
-- [Two-phase receiver borrows](../../docs/language/core-design.md#two-phase-receiver-borrows)
-- [Receiver qualification](../../docs/language/loan-analysis.md#two-phase-receiver-trial)
-- [Q25cd](../../PLAN.md#q25cd)
+"""Compare [two-phase receiver calls](../../docs/language/core-design.md#two-phase-receiver-borrows)
+in Rocq and C11 using the [receiver trial](../../docs/language/loan-analysis.md#two-phase-receiver-trial).
 """
 
 from __future__ import annotations
@@ -312,7 +308,7 @@ def qualify_two_phase_lowering(
     ccomp_path: Path | None = None,
     replay_rocq: bool = True,
 ) -> dict[str, object]:
-    """Qualify Q25cd two-phase receiver lowering with Rocq/rocqchk and C11 execution."""
+    """Check two-phase receiver calls with Rocq and C11."""
     resolved_ccomp = env.resolve_ccomp(ccomp_path)
     rocq_text = TWO_PHASE_LOWERING_V.read_text(encoding="utf-8")
     if ledger := solver_ledger.ledger(rocq_text):

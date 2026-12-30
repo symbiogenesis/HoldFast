@@ -1,9 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Q25cg bounded CoqEAL/Trocq representation-proof transfer trial over copy-service rings.
-
-Contract owners:
-- [Representation-transfer comparison](../../docs/assurance/workflow-contract.md#representation-transfer-comparison)
-- [Surface quotients and Trocq transfer](../../docs/extensions/quotients-relational-sessions.md#surface-quotients-adaptt-and-trocq-transfer)
+"""Run the [representation transfer trial](../../docs/assurance/workflow-contract.md#representation-transfer-comparison)
+on copy-service rings.
 """
 
 from __future__ import annotations

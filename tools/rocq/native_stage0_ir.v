@@ -3,29 +3,14 @@
 From Stdlib Require Import Arith.PeanoNat Bool.Bool Lists.List NArith.NArith Lia.
 Import ListNotations.
 
-(* Minimal unoptimized Stage-0 explicit-memory capability IR for HoldFast.
-
-   Formalizes:
-   - The 9 closed emission rule families plus the RFUnknown census sentinel
-   - Capability-tagged values (CapVal), explicit-memory byte store, and
-     static purecap stack frame spill slots (SlotCap vs SlotInt)
-   - Proof-annotation markers (IRProofGhost) and proof erasure (erase_ir_proofs)
-   - Bounded step semantics (eval_stage0)
-   - Purecap frame/spill validator (wf_purecap_frame)
-   - Closed-family constructor census (census_closed)
-   - 8 zero-axiom metatheory theorems (NATIVE_STAGE0_IR_THEOREMS)
-
-   Contract owners:
-   - [Route boundaries and closed emission family](../../docs/assurance/compiler-route-contract.md#route-boundaries-and-closed-emission-family)
-   - [Native verified compiler and self-hosting](../../docs/extensions/unified-source-contract.md#native-verified-compiler-and-self-hosting)
-*)
+(* Stage 0 models explicit memory, tagged capabilities and static frames.
+   The [emission rules](../../docs/assurance/compiler-route-contract.md#route-boundaries-and-closed-emission-family)
+   are closed. RFUnknown records unsupported operations so the census can reject them. *)
 Module NativeStage0IR.
 
 Open Scope N_scope.
 
-(* ================================================================= *)
-(* Part 1: Closed 9-Family Emission Grammar & Census                 *)
-(* ================================================================= *)
+(* Emission rules and coverage *)
 
 Inductive RuleFamily : Type :=
 | RFValue
@@ -60,9 +45,7 @@ Definition is_closed_rule_family (rf : RuleFamily) : bool :=
   | _ => true
   end.
 
-(* ================================================================= *)
-(* Part 2: Capability-Tagged Values, Spill Slots, and Expressions    *)
-(* ================================================================= *)
+(* Values, spill slots and expressions *)
 
 Record CapVal : Type := mkCapVal {
   cap_tag : bool;
@@ -266,9 +249,7 @@ Fixpoint eval_expr (regs : nat -> IRVal) (e : IRExpr) : option N :=
       end
   end.
 
-(* ================================================================= *)
-(* Part 3: Stage-0 IR Statements, Proof Ghost Markers, & Erasure     *)
-(* ================================================================= *)
+(* Statements and proof erasure *)
 
 Inductive IRProofGhost : Type :=
 | GhostAssert (id : nat)
@@ -366,9 +347,7 @@ Fixpoint has_unknown_op (s : IRStmt) : bool :=
   | _ => false
   end.
 
-(* ================================================================= *)
-(* Part 4: Purecap Frame/Spill Validator & Loan-Restoration Checker  *)
-(* ================================================================= *)
+(* Frame and loan checks *)
 
 Definition slot_kind_eqb (a b : SlotKind) : bool :=
   match a, b with
@@ -479,9 +458,7 @@ Definition check_loan_exits (body : IRStmt) : bool :=
   | None => false
   end.
 
-(* ================================================================= *)
-(* Part 5: Machine State and Bounded Step Semantics (eval_stage0)    *)
-(* ================================================================= *)
+(* Machine state and bounded evaluation *)
 
 Record Stage0State : Type := mkState {
   st_mem : nat -> N;
@@ -732,11 +709,8 @@ Proof.
       exact Hev.
 Qed.
 
-(* ================================================================= *)
-(* Part 6: Invariants and the 8 Zero-Axiom Theorems                  *)
-(* ================================================================= *)
+(* Execution invariants *)
 
-(* Theorem 1: Proof erasure removes all ghost nodes and preserves semantics. *)
 Theorem stage0_erasure_preserves_semantics : forall fuel env s st,
   no_proof_ghosts (erase_ir_proofs s) = true /\
   eval_stage0 fuel env (erase_ir_proofs s) st = eval_stage0 fuel env s st.
@@ -931,7 +905,6 @@ Proof.
   - (* IRUnknownOp *) inversion Hev; subst; simpl; auto.
 Qed.
 
-(* Theorem 2: Frame / disjoint-store preservation across arbitrary execution. *)
 Theorem stage0_frame_preserves_disjoint_store : forall fuel env s st res k,
   state_caps_disjoint k st ->
   eval_stage0 fuel env s st = Some res ->
@@ -989,7 +962,6 @@ Proof.
   - destruct (Nat.eqb r idx); [apply Hregs | apply IH; exact Hregs].
 Qed.
 
-(* Theorem 3: No capability forgery or outward bound widening from integers or ops. *)
 Theorem stage0_capability_no_forgery : forall fuel env s st res roots,
   state_caps_bounded roots st ->
   eval_stage0 fuel env s st = Some res ->
@@ -1100,7 +1072,6 @@ Proof.
     + exists (ResTrap st1 code); reflexivity.
 Qed.
 
-(* Loan-matching helpers for Theorem 5 *)
 Definition loans_match (active : list nat) (loans : nat -> bool) : Prop :=
   forall id, loans id = in_nat_list id active.
 
@@ -1291,7 +1262,7 @@ Proof.
   intro id. rewrite (Hout id). now apply nat_set_eqb_equiv.
 Qed.
 
-(* Theorem 5: The ordinary join restores the incoming loans. Failure
+(* The ordinary join restores the incoming loans. Failure
    leaves the function, so no local loans may remain. Traps have no
    restoration guarantee. *)
 Theorem stage0_branch_restores_loans_every_exit : forall fuel env cond b1 b2 active norm st res,
@@ -1328,7 +1299,6 @@ Example stage0_branch_needs_restoration :
     (IRLoanRestore 7))) = true.
 Proof. repeat split; reflexivity. Qed.
 
-(* Theorem 6: Closed-family census rejects RFUnknown / any unknown opcode. *)
 Theorem stage0_census_rejects_unknown_op :
   (forall opcode, census_closed (IRUnknownOp opcode) = false) /\
   (forall s, has_unknown_op s = true -> census_closed s = false).
@@ -1347,7 +1317,8 @@ Proof.
     + reflexivity.
 Qed.
 
-(* Theorem 7: Static call preserves caller stack frame slots, loans, and non-return registers. *)
+(* A call can change only the return register in the caller's register bank.
+   The caller's frame slots and loans survive the call. *)
 Theorem stage0_call_preserves_caller_frame : forall fuel env callee args ret_dst st res,
   eval_stage0 fuel env (IRCall callee args ret_dst) st = Some res ->
   st_slots (res_state res) = st_slots st /\
@@ -1364,7 +1335,6 @@ Proof.
     try (rewrite (proj2 (Nat.eqb_neq r ret_dst) Hneq)); reflexivity.
 Qed.
 
-(* Theorem 8: Spilling a capability to an integer slot breaks tag and is refused. *)
 Theorem stage0_integer_spill_breaks_tag_refused :
   (forall slots idx src dst,
     nth_error slots idx = Some SlotInt ->

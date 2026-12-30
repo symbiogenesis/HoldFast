@@ -1,12 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Bounded engines build axiom-free Gallina for independent Rocq replay.
+"""Build Gallina proof terms for bounded arithmetic and equality goals.
 
-- VersionedEGraph tracks branch versions and reconstructs shortest paths by edge count.
-- NatDifferenceLogicProver handles Peano comparisons, guarded offsets and unreachable branches.
-- NatAffineProver combines bounds, including products by natural factors, with checked weights.
-- NatModularProver proves congruence by reducing polynomial differences to exact multiples.
-- FixedWidthIntOrderProver proves order and contradictions for signed and unsigned words
-  (u8 through i64 and usize).
+Each prover supplies evidence for independent Rocq replay. See the
+[proof rules](../../docs/assurance/verification-strategy.md#layered-proof-and-staging).
 """
 
 from collections import defaultdict, deque
@@ -72,7 +68,7 @@ class _ProofEdge:
 
 
 class VersionedEGraph:
-    """Trail-backed versioned e-graph for branch-scoped proof reconstruction."""
+    """Record equalities and proof steps that can be rolled back at a branch boundary."""
 
     def __init__(self, elaborator: _Elaborator) -> None:
         self.elab = elaborator
@@ -1261,7 +1257,7 @@ class VersionedEGraph:
 
 
 class _OrderGraphSearch:
-    """Shared bounded BFS graph composer for natural-difference and fixed-int order provers."""
+    """Find a bounded path of comparisons for naturals or fixed-width integers."""
 
     @staticmethod
     def index_by_source[E](edges: list[E], source_of: Callable[[E], _Term]) -> defaultdict[_Term, list[E]]:
@@ -1317,7 +1313,7 @@ class _NatDifferenceEdge:
 
 
 class NatDifferenceLogicProver:
-    """Bounded proof-producing difference-logic reconstructor over Peano ``nat``."""
+    """Reconstruct proofs of difference constraints over Peano ``nat``."""
 
     def __init__(self, elaborator: _Elaborator) -> None:
         self.elab = elaborator
@@ -2195,7 +2191,7 @@ class _IntOrderEdge:
 
 
 class FixedWidthIntOrderProver:
-    """Bounded proof-producing order and contradiction prover for fixed-width integers."""
+    """Prove comparisons or contradictions from fixed-width integer bounds."""
 
     def __init__(self, elaborator: _Elaborator) -> None:
         self.elab = elaborator
@@ -3749,12 +3745,11 @@ class PropositionalPrechecker:
 
 
 class FiniteDomainCaseProver:
-    """Stateless, proof-producing case splitter over Booleans and monomorphic nullary unions.
+    """Split cases over Booleans and monomorphic unions with no payloads.
 
-    Inspired by Rattle/AnTT's ``grind_qf``, this prover exhaustively splits a bounded
-    set of finite-domain variables (requiring at least one nullary union so pure-Boolean
-    goals remain on :class:`PropositionalPrechecker`) and discharges every leaf by
-    conversion, contradiction, or HoldFast's existing bounded decision engines.
+    Following Rattle/AnTT's ``grind_qf``, prove every branch by conversion,
+    contradiction or a bounded decision procedure. Require at least one
+    union so the propositional checker handles purely Boolean goals.
     """
 
     def __init__(self, elaborator: _Elaborator) -> None:

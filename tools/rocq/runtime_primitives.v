@@ -4,15 +4,11 @@ From Stdlib Require Import Bool.Bool Lists.List NArith.NArith ZArith.ZArith Lia.
 From Stdlib Require Numbers.DecimalString.
 Import ListNotations.
 
-(* Represented scalar, Unicode scalar / UTF-8, TextBuilder<cap>, IFormat,
-   and bounded WordCount laws for Q25aw.
-   Contract owner: [Primitive semantics](../../docs/language/first-release.md#primitive-semantics)
-   and [Bytes and text](../../docs/language/first-release.md#bytes-and-text). *)
+(* Model [scalar operations](../../docs/language/first-release.md#primitive-semantics)
+   and [text processing](../../docs/language/first-release.md#bytes-and-text) with bounded storage. *)
 Module RuntimePrimitives.
 
-(* ================================================================= *)
-(* Part 1: Fixed-Width Integer Domain and Exact / Checked / Modular  *)
-(* ================================================================= *)
+(* Exact, checked and modular integer operations *)
 
 Open Scope Z_scope.
 
@@ -312,9 +308,7 @@ Proof.
   intros dst x. unfold try_from. split; intro H; rewrite H; reflexivity.
 Qed.
 
-(* ================================================================= *)
-(* Part 2: Unicode Scalar char and Strict UTF-8 Byte Validation      *)
-(* ================================================================= *)
+(* Unicode scalars and strict UTF-8 validation *)
 
 Close Scope Z_scope.
 Open Scope N_scope.
@@ -511,9 +505,7 @@ Proof.
   vm_compute. repeat split; reflexivity.
 Qed.
 
-(* ================================================================= *)
-(* Part 3: TextBuilder<capacity>, IFormat<u8>, and Bounded WordCount *)
-(* ================================================================= *)
+(* TextBuilder, u8 formatting and bounded word counts *)
 
 Record TextBuilderState : Type := mkTB {
   tb_cap : N;

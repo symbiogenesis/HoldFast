@@ -1,13 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Q25bg, Q25bi, and Q25bl extension-client local qualification against Rocq, C11, and CompCert.
-
-Contract owners:
-- [Combined handler embedding](../../PLAN.md#q25bg)
-- [Combined mutation client](../../PLAN.md#q25bi)
-- [Cell protocols and snapshot invalidation](../../docs/assurance/completion-log.md#q25bl-check-selected-cell-protocols-and-snapshot-invalidation)
-- [Extension client Rocq proofs](../rocq/extension_clients.v)
-- [Handler and async contract](../../docs/extensions/handlers-async.md#proof-and-admission-obligations)
-- [Interior mutability contract](../../docs/extensions/interior-mutability.md#qualification-cases-and-rejection-neighbors)
+"""Check [handler](../../docs/extensions/handlers-async.md#proof-and-admission-obligations)
+and [cell](../../docs/extensions/interior-mutability.md#qualification-cases-and-rejection-neighbors)
+clients against the [Rocq model](../rocq/extension_clients.v), C11 and CompCert.
 """
 
 from __future__ import annotations
@@ -91,7 +85,7 @@ _SUPPORTED_FEATURES: Final[frozenset[CombinedFeature]] = frozenset({
 
 @dataclass(frozen=True)
 class CombinedEmbeddingSpec:
-    """Q25bg combined handler embedding site checked over concrete resources."""
+    """A handler site with the concrete resources needed to check it."""
 
     name: str
     uses_actual_carrier: bool
@@ -173,7 +167,7 @@ def _embedding_trace_error(spec: CombinedEmbeddingSpec, trace: handler_laws.Hand
 
 
 def check_combined_handler_embedding(spec: CombinedEmbeddingSpec) -> EmbeddingVerdict:
-    """Check HA-combined-embedding over the concrete carrier and returned resources."""
+    """Check how the handler uses and returns its resources."""
     if not spec.uses_actual_carrier:
         return EmbeddingVerdict(
             name=spec.name,
@@ -293,7 +287,7 @@ def check_combined_handler_embedding(spec: CombinedEmbeddingSpec) -> EmbeddingVe
 
 
 def build_q25bg_embedding_fixtures() -> tuple[tuple[CombinedEmbeddingSpec, ...], tuple[tuple[CombinedEmbeddingSpec, str], ...]]:
-    """Build positive and negative Q25bg combined handler embedding fixtures."""
+    """Build accepted and rejected handler examples."""
     r_reply = (handler_laws.ResourceSpec("owned_packet", 40, must_erase=False),)
     sync_service_spec = handler_laws.HandlerAsyncSpec(
         name="SyncNoSuspendService",
@@ -590,7 +584,7 @@ def build_q25bg_embedding_fixtures() -> tuple[tuple[CombinedEmbeddingSpec, ...],
 
 
 def qualify_q25bg_handler_embedding(*, replay_rocq: bool = True) -> dict[str, object]:
-    """Qualify Q25bg combined handler embedding over concrete carriers and returned resources."""
+    """Check resource use and restoration across the combined handler examples."""
     positives, negatives = build_q25bg_embedding_fixtures()
     pos_reports: list[dict[str, object]] = []
     handler_gallina_units: list[tuple[str, str, tuple[str, ...]]] = []
@@ -1575,7 +1569,7 @@ def qualify_q25bi_mut_client(
     ccomp_path: Path | None = None,
     replay_rocq: bool = True,
 ) -> dict[str, object]:
-    """Qualify Q25bi combined scalar-counter MUT-CLIENT across protocol, C11, and optional CompCert."""
+    """Compare the counter protocol with C11 and, when available, CompCert."""
     checker = mutation_laws.MutationCellChecker()
     scenario_a = mutation_laws.MutationScenario(
         name="MutClientOrderAB",
@@ -1918,7 +1912,7 @@ public Span<byte> Copy(in LocalCell<Span<byte>> cell) {
 
 
 def check_q25bl_protocol_suite() -> dict[str, object]:
-    """Run portable Q25bl cell-protocol & snapshot-invalidation checks via MutationCellChecker."""
+    """Check cell protocols and snapshot invalidation without native tools."""
     checker = mutation_laws.MutationCellChecker()
     clauses = [
         {"cid": 0, "name": "ValPos", "kind": "val_min", "bound": 1},
@@ -2164,7 +2158,7 @@ def qualify_q25bl_cell_protocols(
     *,
     replay_rocq: bool = True,
 ) -> dict[str, object]:
-    """Qualify Q25bl source-bound cell protocols and snapshot invalidation."""
+    """Check cell protocols and snapshot invalidation against their source."""
     portable = check_q25bl_protocol_suite()
     source_negatives: list[dict[str, object]] = []
     control_receipt: dict[str, object] | None = None
@@ -2242,7 +2236,7 @@ def qualify_extension_clients(
     ccomp_path: Path | None = None,
     replay_rocq: bool = True,
 ) -> dict[str, object]:
-    """Qualify Q25bg, Q25bi, and Q25bl extension clients against Rocq, C11, and CompCert."""
+    """Check handlers, counters and cells against Rocq, C11 and CompCert."""
     ext_text = EXTENSION_CLIENTS_V.read_text(encoding="utf-8")
     if "graded_cbv_span_carrier" in ext_text:
         raise ValueError("extension_clients.v must not import graded_cbv_span_carrier")
@@ -2294,7 +2288,7 @@ def qualify_extension_clients(
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """CLI entrypoint to run local Q25bg/Q25bi/Q25bl extension-client qualification."""
+    """Run the selected extension trials."""
     parser_cli = argparse.ArgumentParser(description="Qualify HoldFast Q25bg/Q25bi/Q25bl extension clients.")
     parser_cli.add_argument("--ccomp", type=Path, default=None, help="Optional FreeHold ccomp path.")
     parser_cli.add_argument("--no-rocq", dest="replay_rocq", action="store_false", help="Skip Rocq kernel replay.")
