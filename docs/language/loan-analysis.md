@@ -56,6 +56,14 @@ distinct join states and terminal reports. Exhaustion raises
 [Analyzer](../../tools/toolchain/loans.py) ·
 [Promotion contract](core-design.md#borrow-analysis-promotion)
 
+The [iteration-local view check](../../tools/tests/test_holdfast_loans.py#_iteration_local_views)
+models a fallible read into a scoped place. A helper reads a pair of shared
+views through a second wrapper. Computing a count ends both child loans and
+their parent before the loop reuses the buffer. Moving a use past that write
+reports the write and later use. Returning the wrapper instead reports the
+scoped parent at the return. These are graph diagnostics. The language still
+requires a place for an explicit [`in` argument](reference.md#loans-and-parameter-modes).
+
 ### Ownership loop transfers
 
 For an [ownership loop](core-design.md#ownership-loops), map each

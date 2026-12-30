@@ -1273,7 +1273,8 @@ class _State:
         demand_map = self.first_demand.get(node.name, {})
         last_map = self.last_demand.get(node.name, {})
         candidates = [
-            value_name for value_name, value in self.values.items() if canonical_loan in value.captures
+            value_name for value_name, value in self.values.items()
+            if value_name in demand_map and canonical_loan in self.ancestors(value.captures)
         ]
         if canonical_loan in self.reserved:
             candidates.append(canonical_loan)
