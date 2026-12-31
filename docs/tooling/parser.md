@@ -164,12 +164,21 @@ The [type grammar](../../tools/toolchain/parser/Types.hf#Types) expands
 declaration types, generic and parameter annotations, implementation
 targets and interfaces, associated kinds, domain carriers and `where`
 constraints. The `types` array lists each node before its children. A
-`parent` is an index in that array. A root has a null parent and the
-exact range of its declaration field. For example, `Box<type (A, B), (n)>`
+`parent` is an index in that array. A root has a null parent. In a
+signature it covers the exact range of its declaration field.
+For example, `Box<type (A, B), (n)>`
 has an explicit `type_argument` containing a `tuple_type` and a separate
 value `group`. A callable lists its generic binders, parameters, result,
 optional captures and effect types in order. An unnamed parameter and
 its type can have identical ranges.
+
+Inside a declaration body or cancellation block, an explicitly typed
+[local binding](../../tools/toolchain/parser/Types.hf#Annotated) adds
+a root from `let`, `var` or `const` through the binder name. Its child
+is the annotation. This includes `using` bindings, nested lambda blocks
+and [expression-local bindings](../language/surface-grammar.md#expression-local-bindings).
+The pass skips inferred bindings, constructor and tuple patterns,
+iteration modes and the interiors of string templates.
 
 The parser reads [classified tokens](../../tools/toolchain/parser/Declarations.hf#Symbols)
 without trivia. It saves up to 256 continuations in three-byte slots,

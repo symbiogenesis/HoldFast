@@ -249,13 +249,16 @@ _TYPE_KINDS = dict(enumerate((
     "type", "modified_type", "computed_type", "tuple_type", "group_type", "type_argument",
     "lifetime", "function_type", "generic_parameter", "parameter", "capture", "type_constraint",
     "group", "operator", "bool", "nat", "string", "character", "hole",
+    "let", "var", "constant_local",
 ), 11))
 _TYPE_ROOTS = {"type", "modified_type", "computed_type", "tuple_type", "group_type", "function_type"}
+_LOCAL_KEYWORDS = {"let": b"let", "var": b"var", "constant_local": b"const"}
 
 
 def _type_sites(declarations: list[_Node]) -> list[tuple[list[int], str]]:
     sites: list[tuple[list[int], str]] = []
     for row in declarations:
+        sites.extend((cast("list[int]", row[key]), "body") for key in ("body", "cancel") if key in row)
         sites.extend((cast("list[int]", row[key]), "type" if key == "interface" else "")
                      for key in ("type", "target", "interface", "kind_annotation") if key in row)
         for key in ("generics", "parameters", "contracts"):
@@ -269,7 +272,8 @@ def _type_sites(declarations: list[_Node]) -> list[tuple[list[int], str]]:
 
 def _type_shape(kind: str, children: list[str]) -> bool:
     if kind == "type":
-        return all(child not in {"parameter", "generic_parameter", "capture", "type_constraint"} for child in children)
+        return all(child not in {"parameter", "generic_parameter", "capture", "type_constraint"}
+                   and child not in _LOCAL_KEYWORDS for child in children)
     if kind == "type_constraint":
         return bool(children) and all(child == "type" for child in children)
     if kind == "tuple_type":
@@ -287,7 +291,7 @@ def _type_shape(kind: str, children: list[str]) -> bool:
         return all(child in _TYPE_ROOTS for child in children[i:])
     if kind == "generic_parameter" and not children:
         return True
-    if kind in {"group_type", "modified_type", "type_argument", "parameter", "generic_parameter"}:
+    if kind in _LOCAL_KEYWORDS or kind in {"group_type", "modified_type", "type_argument", "parameter", "generic_parameter"}:
         if kind == "modified_type" and children[:1] == ["lifetime"]:
             children = children[1:]
         return len(children) == 1 and children[0] in _TYPE_ROOTS
@@ -329,13 +333,16 @@ def _types(source: bytes, layout: list[list[int]], declarations: list[_Node],
     for code, start, stop, _, last in events:
         if code in _FAILURES and last and failed and not rows and 0 <= start == stop <= len(source):
             _refuse(source, _FAILURES[code], start)
+        while not stack and site < len(sites) and sites[site][1] == "body" and start >= sites[site][0][1]:
+            site += 1
         if code == _ACCEPT and last and not failed and start == stop == len(source) and not stack and site == len(sites):
             return rows
         if site >= len(sites) or start not in starts:
             raise ValueError("unowned type event")
         (lo, hi), expected = sites[site]
         if code == 10 and start == stop:
-            if (len(stack) > ast.MAX_SYNTAX_DEPTH or not floor <= start < hi or (not stack and start != lo)):
+            if (len(stack) > ast.MAX_SYNTAX_DEPTH or not max(floor, lo) <= start < hi
+                    or (not stack and expected != "body" and start != lo)):
                 raise ValueError("misplaced type opening")
             rows.append({"span": [start, start], "parent": stack[-1][0] if stack else None})
             stack.append((len(rows) - 1, []))
@@ -352,6 +359,14 @@ def _types(source: bytes, layout: list[list[int]], declarations: list[_Node],
         rows[index].update(kind=kind, span=[start, stop])
         if stack:
             stack[-1][1].append(index)
+        elif expected == "body":
+            if kind not in _LOCAL_KEYWORDS:
+                raise ValueError("unbound type inside declaration body")
+            left, right = cast("list[int]", rows[children[0]]["span"])
+            if (starts[left] != starts[start] + 1 or ends[right] != ends[stop] - 1
+                    or gap(starts[start], starts[left]) != _LOCAL_KEYWORDS[kind]
+                    or not ast.IDENTIFIER.fullmatch(gap(ends[right], ends[stop]).decode("ascii"))):
+                raise ValueError("misplaced local type or name")
         else:
             actual = "parenthesized_type" if kind in ("group_type", "tuple_type") else kind
             if stop != hi or (actual != expected if expected else kind not in _TYPE_ROOTS):
@@ -735,6 +750,13 @@ def _output_cases(baseline: parser.Build, candidates: list[Build]) -> dict[str, 
 
 
 def _lookahead_cases() -> Iterator[tuple[str, bytes, str]]:
+    yield "local-types", (
+        b"module M; Nat F() { const Nat n = 1; let Box<Vec<T, n>> xs = init; "
+        b"var (T, Nat) pair @ q = (x, n); let (first, second) = pair; let Some(value) = opt; "
+        b"using (let owned File file = Open()) { let data = Read(file); } "
+        b"let callback = (x) => { var T copy = x; return copy; }; "
+        b"return let type[Choose(n)] result = value in result; }"
+    ), "accepted"
     yield "nested-type-arguments", (
         b"module T; alias Args = A.B<Box<C<D>,>, type (scoped shared ref<'r> X, (Y),), "
         b"type[Choose(x)], (a < b), (>=), 'r, 37u8, true, 'x', \"text\", ?size,>;"
@@ -775,6 +797,7 @@ def _lookahead_cases() -> Iterator[tuple[str, bytes, str]]:
         ("missing-callable-grade", b"alias Bad = Fn(Nat x @) -> Nat;"),
         ("missing-callable-parameter", b"alias Bad = Fn(T,,U) -> T;"),
         ("missing-callable-effect", b"alias Bad = Fn() -> T ~> ();"),
+        ("bad-local-constant", b"Nat F() { const Box<> x = y; return 1; }"),
         ("record-no-name", b"record (Nat x);"),
         ("record-no-body", b"record T;"),
         ("constructor-no-fields", b"union Choice { Missing(); }"),
@@ -963,7 +986,27 @@ def _reference_types(tree: dict[str, parser.Json]) -> list[_Node]:
     roots: list[_Node] = []
     rows: list[_Node] = []
 
+    def locals_in(value: object) -> None:
+        if isinstance(value, list):
+            for item in value:
+                locals_in(item)
+        elif isinstance(value, dict):
+            kind = value.get("kind")
+            if kind == "interpolated_string":
+                return
+            if kind in _LOCAL_KEYWORDS and value.get("type") is not None:
+                start, _ = cast("list[int]", value["span"])
+                name = cast("_Node", value["name"])
+                _, end = cast("list[int]", name["span"])
+                roots.append({"kind": kind, "span": [start, end], "type": value["type"]})
+            for key, nested in value.items():
+                if key != "type":
+                    locals_in(nested)
+
     def gather(decl: _Node) -> None:
+        if decl["kind"] not in {"cycle", "domain_entry"}:
+            for key in ("body", "value", "cancel", "canceled_by", "parts"):
+                locals_in(decl.get(key))
         roots.extend(cast("_Node", decl[key])
                      for key in ("type", "result", "definition", "target", "interface", "kind_annotation")
                      if decl.get(key) is not None)
@@ -1081,6 +1124,7 @@ def _check_lookahead(root: Path, baseline: parser.Build, candidates: list[Build]
                      "declarations": len(declarations),
                      "type_nodes": len(types), "types_sha256": json_digest(types),
                      "type_roots": sum(node["parent"] is None for node in types),
+                     "local_types": sum(str(node["kind"]) in _LOCAL_KEYWORDS for node in types),
                      "type_kinds": sorted({str(node["kind"]) for node in types}),
                      "parameters": sum(len(cast("list[object]", row["parameters"])) for row in declarations),
                      "graded_parameters": sum("grade" in item for row in declarations

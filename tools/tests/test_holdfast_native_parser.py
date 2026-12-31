@@ -215,6 +215,30 @@ def _type_sites() -> None:
             parse(bad)
 
 
+def _locals() -> None:
+    source = b"{let T x = 0;}"
+    layout = [[0, 1], [1, 4], [5, 6], [7, 8], [9, 10], [11, 12], [12, 13], [13, 14]]
+    decls: list[dict[str, object]] = [{"cancel": [0, 14], "generics": [], "parameters": [], "contracts": []}]
+    events = b"""10 1 1
+10 5 5
+11 5 6
+30 1 8
+35 14 14
+"""
+
+    def parse(data: bytes) -> list[dict[str, object]]:
+        return native_parser._types(source, layout, decls, native_parser._events(_transcript(data)), False)
+
+    ensure(parse(events) == [
+        {"kind": "let", "span": [1, 8], "parent": None},
+        {"kind": "type", "span": [5, 6], "parent": 0},
+    ], "local name and type escaped cancellation block")
+    for bad in (events.replace(b"30 1 8", b"31 1 8"), events.replace(b"30 1 8", b"30 1 10"),
+                events.replace(b"30 1 8", b"30 1 6"), events.replace(b"10 5 5\n11 5 6\n", b"")):
+        with raises(ValueError, msg="accepted wrong local keyword or extent"):
+            parse(bad)
+
+
 def _comparison() -> str:
     report = native_parser.qualify(TOOLS.parent)
     ensure(report["accepted"] is True, f"native comparison failed: {report['differences']}")
@@ -233,6 +257,7 @@ def _comparison() -> str:
            "changed transcript boundary")
     by_name = {row["name"]: row for row in pairs}
     families = by_name["declaration-families"]
+    ensure(by_name["local-types"]["local_types"] == 6, "typed local lost or inferred pattern counted as a type")
     deep = by_name["deep-type-arguments"]
     ensure((deep["type_roots"], deep["type_nodes"]) == (1, 201), "lost a nested argument")
     arguments = cast("list[str]", by_name["nested-type-arguments"]["type_kinds"])
@@ -281,5 +306,6 @@ def cases() -> list[Case]:
         Case("native surface index source coverage and name ranges", _index),
         Case("native parameter type, grade and constant mode ownership", _parameter_sites),
         Case("native type argument nesting and root ownership", _type_sites),
+        Case("native local annotation and binding ownership", _locals),
         Case("native parser migration corpus and bounded parenthesis indices", _comparison, lane="toolchain"),
     ]

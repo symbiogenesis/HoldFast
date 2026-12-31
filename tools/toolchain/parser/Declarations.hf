@@ -109,6 +109,9 @@ private const byte DomainWord = 159u8;
 private const byte Reserved = 160u8;
 private const byte Boolean = 161u8;
 private const byte CarrierWord = 162u8;
+private const byte LetWord = 169u8;
+private const byte VarWord = 170u8;
+private const byte ForeachWord = 171u8;
 
 // Compare a whole word as its last eight ASCII bytes and any prefix.
 // The spelling alongside each packed value follows the [lexer](lexer.mll).
@@ -203,7 +206,7 @@ private byte Words3(u64 packed, usize width, u64 prefix)
 {
     if (packed == 0x6e74657270726574u64 && width == 9usize && prefix == 0x69u64) { return DomainWord; } // interpret
     if (packed == 0x6c617773u64) { return DomainWord; } // laws
-    if (packed == 0x6c6574u64) { return Reserved; } // let
+    if (packed == 0x6c6574u64) { return LetWord; } // let
     if (packed == 0x72657475726eu64) { return Reserved; } // return
     if (packed == 0x6966u64) { return Reserved; } // if
     if (packed == 0x656c7365u64) { return Reserved; } // else
@@ -234,8 +237,8 @@ private byte Words4(u64 packed, usize width)
     if (packed == 0x737061776eu64) { return Reserved; } // spawn
     if (packed == 0x636f6d6d6974u64) { return Reserved; } // commit
     if (packed == 0x63616e63656c6564u64 && width == 8usize) { return Reserved; } // canceled
-    if (packed == 0x766172u64) { return Reserved; } // var
-    if (packed == 0x666f7265616368u64) { return Reserved; } // foreach
+    if (packed == 0x766172u64) { return VarWord; } // var
+    if (packed == 0x666f7265616368u64) { return ForeachWord; } // foreach
     if (packed == 0x7768696c65u64) { return Reserved; } // while
     if (packed == 0x63617365u64) { return Reserved; } // case
     if (packed == 0x627265616bu64) { return Reserved; } // break
