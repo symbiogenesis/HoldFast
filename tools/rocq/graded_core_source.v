@@ -101,4 +101,73 @@ Fixpoint source_capture_rows {D : JoinDomain} (env : cenv D) (subject : cterm D)
       Ok [ccomp_demand j]
   end.
 
+(* Final [open telescope checks](../../docs/tooling/elaboration-prototype.md#pure-graded-source-replay).
+   Rows run from the newest binder to the oldest. An omitted type allowance
+   skips just that comparison, leaving its annotation in all earlier totals. *)
+Section Open.
+Context {D : JoinDomain}.
+
+Fixpoint add_annotations (xs ys : list (grade D)) : list (grade D) :=
+  match xs, ys with
+  | [], _ => ys
+  | _, [] => xs
+  | x :: xs', y :: ys' => add x y :: add_annotations xs' ys'
+  end.
+
+Fixpoint type_totals (env : cenv D) (acts acc : list (grade D)) :=
+  match env, acts with
+  | b :: rest, a :: more =>
+      add a (hd zero acc) :: type_totals rest more (add_annotations (tl acc) (ctype_uses b))
+  | _, _ => []
+  end.
+
+Fixpoint check_top_comp (env : cenv D) (acts exps : list (grade D)) :
+  result unit (grade_error D) :=
+  match env, acts, exps with
+  | [], [], [] => Ok tt
+  | b :: rest, a :: more, e :: tail =>
+      if allowsb a e then check_top_comp rest more tail
+      else Err (ErrBinderCompMismatch (cbinder b) a e)
+  | _, _, _ => Err (ErrBranchMismatch 7)
+  end.
+
+Fixpoint check_top_type (env : cenv D) (acts acc : list (grade D))
+    (exps : list (option (grade D))) : result unit (grade_error D) :=
+  match env, acts, exps with
+  | [], [], [] => Ok tt
+  | b :: rest, a :: more, e :: tail =>
+      let next := add_annotations (tl acc) (ctype_uses b) in
+      match e with
+      | Some expected =>
+          let total := add a (hd zero acc) in
+          if allowsb total expected then check_top_type rest more next tail
+          else Err (ErrBinderTypeMismatch (cbinder b) total expected)
+      | None => check_top_type rest more next tail
+      end
+  | _, _, _ => Err (ErrBranchMismatch 7)
+  end.
+
+Definition check_open_with_top (env : cenv D) (comp : list (grade D))
+    (typ : list (option (grade D)))
+    (report : result (list (list (grade D))) (grade_error D)) :=
+  let* rows := report in
+  match rows with
+  | u :: v :: _ :: _ =>
+      let* _ := check_top_comp env u comp in
+      let* _ := check_top_type env v [] typ in
+      Ok ([[]; []; []] : list (list (grade D)))
+  | _ => Err (ErrBranchMismatch 7)
+  end.
+
+Fixpoint apply_top_checks
+    (specs : list (cenv D * list (grade D) * list (option (grade D))))
+    (reports : list (result (list (list (grade D))) (grade_error D))) :=
+  match specs, reports with
+  | [], [] => []
+  | (env, comp, typ) :: rest, report :: more =>
+      check_open_with_top env comp typ report :: apply_top_checks rest more
+  | _, _ => [Err (ErrBranchMismatch 7)]
+  end.
+
+End Open.
 End GradedCoreSource.

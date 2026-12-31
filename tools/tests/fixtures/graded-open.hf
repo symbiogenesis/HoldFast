@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: Apache-2.0
+module GradedOpen;
+
+definition Type Extent(
+    Nat n @ NatExact(0, 2),
+    Nat m @ NatExact(0),
+    Vec<Nat, (n + n)> values @ NatExact(0, 0)
+) => type Vec<Nat, m>;
+
+definition Nat Id(Nat x @ NatExact(1)) => x;
+
+definition Type Mixed(Nat n @ NatExact(0)) =>
+    let Nat unused @ NatExact(0) = Id(n) in type Vec<Nat, n>;

@@ -44,7 +44,8 @@ _SAFETY: Group = (
 _LOANS: Group = (
     ("loan_semantics", "loan_saturation", "loan_soundness", "loan_saturation_audit", "loan_saturation_exit",
      "release_effects", "helper_saturation", "graded_pure", "graded_reconstruction",
-     "graded_domains", "graded_modal", "graded_modal_reconstruction"),
+     "graded_domains", "graded_modal", "graded_modal_reconstruction", "graded_core",
+     "graded_core_meta_base", "graded_core_source", "graded_core_reconstruction", "graded_core_review"),
     (
         *(f"LoanSaturationAudit.{name}" for name in (
             "exact", "terminates", "answers", "decision", "validates_iff", "least",
@@ -57,6 +58,12 @@ _LOANS: Group = (
         "GradeAudit.rejection", "GradeAudit.later_type_only",
         "ModalAudit.exact", "ModalAudit.bounded", "ModalAudit.rejection", "ModalAudit.least",
         "ModalAudit.unique_rows", "ModalAudit.controls", "ModalAudit.indexed_slack",
+        *(f"CoreReconstruction.{name}" for name in (
+            "alpha", "indices", "types", "levels", "telescope", "subtype", "infer",
+            "reconstruction", "rejection", "unique", "open_reconstruction", "batch",
+        )),
+        "GradedReplayAudit.exact", "GradedReplayAudit.subgraded", "GradedReplayAudit.open_binders",
+        "GradedReplayAudit.telescope_columns", "GradedReplayAudit.later_type_only", "GradedReplayAudit.controls",
     ),
 )
 _ARITHMETIC: Group = (
@@ -111,7 +118,7 @@ def _groups(section: str | None) -> dict[str, Group]:
 _REVIEW = {
     "contracts": "03026e1454dcebd7f3169cfcbc4e94fdb3cc0f57eaf4d6a62191c8561c811cdd",
     "safety": "bb8c399d436e26d849dfe08bafad1ed3700979aa1b5a7600ae2ffb6438bd23f7",
-    "loans": "4898d9f6788178078ae59e7599e290c03aa7cc2080e96a0459eb21c2b118392e",
+    "loans": "69b17a8f2835812a7d095513cf728866cff795df285d42677b8c33aa738f5a5b",
     "arithmetic": "03b6fc40a0c2b5ff59efa4edbdac34bb1d562cd4ffe5483d3234d6a0ad5bb87b",
     "machines": "eca8b8cde003d0b943fdd6605405840c3deb3e0424547278ade2a7ed4f8247ac",
     "typing": "db44976efea9ab439bfe3c6c5fba78bb91018a19e3c13a67ed9c39b488ac4e59",
