@@ -32,7 +32,7 @@ Theorem recover i s rows t plan linked log v :
   (length linked <= length rows)%nat ->
   S.visit (F.linked i) plan s linked log v ->
   linked = firstn (length linked) rows /\
-  exists u, Steps (F.linked i) s linked u /\ pc v = pc u /\ returns v = returns u.
+  exists u, Steps (F.linked i) s linked u /\ I.aligned u v.
 Proof.
   intros legal ran safe count path.
   destruct (I.split_execution _ _ _ _ ran _ _ (eq_sym (firstn_skipn (length linked) rows)))
@@ -44,7 +44,7 @@ Proof.
   destruct (S.recover _ plan _ _ _ _ linked log v legal first ok external
     ltac:(now rewrite length_firstn, Nat.min_l) path) as [same [matched _]].
   split; [exact same|]. exists u. split; [now rewrite same|].
-  exact (conj (I.position _ _ matched) (I.shadow _ _ matched)).
+  exact matched.
 Qed.
 
 Definition confined args i regions bound entered :=
@@ -69,8 +69,9 @@ Proof.
   { rewrite forallb_forall in ok. apply Forall_forall. intros e member.
     specialize (ok e member). unfold local in ok. now rewrite andb_true_iff, N.leb_le, N.ltb_lt in ok. }
   destruct (recover _ _ _ _ _ _ _ _ (V.init _ _ _ valid_regs) steps safe count visit)
-    as [same [u [actual [pos shadow]]]].
-  split; [exact same|]. unfold K.protection. rewrite pos, shadow. exact (control _ _ _ _ _ actual).
+    as [same [u [actual matched]]].
+  split; [exact same|]. unfold K.protection.
+  rewrite (I.position _ _ matched), (I.shadow _ _ matched). exact (control _ _ _ _ _ actual).
 Qed.
 
 End PacketResumedControl.

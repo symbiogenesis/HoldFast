@@ -25,16 +25,20 @@ Proof.
   - intros bound. exists (N.to_nat r). rewrite in_seq. lia.
 Qed.
 
-Lemma decode r s : In r indices -> bank s 31 = V.window -> bank s 0 = C.Scalar 0 ->
-  execute s (zero r) = store_value s (S.slot r) 8 (C.Scalar 0).
+Lemma decode_store r s : In r indices -> bank s 31 = V.window ->
+  execute s (zero r) = V.storing s (S.slot r) (bank s 0) false.
 Proof.
-  intros member base fixed.
+  intros member base.
   do 32 (destruct member as [<-|member]; [match goal with
     | |- execute _ ?w = ?rhs =>
       change (transfer s w (F.bits w 7 5) (bank s 0) (bank s 31) = rhs)
-    end; rewrite fixed, base; reflexivity|]).
+    end; rewrite base; reflexivity|]).
   contradiction.
 Qed.
+
+Lemma decode r s : In r indices -> bank s 31 = V.window -> bank s 0 = C.Scalar 0 ->
+  execute s (zero r) = store_value s (S.slot r) 8 (C.Scalar 0).
+Proof. intros member base fixed. now rewrite decode_store, fixed by assumption. Qed.
 
 Lemma zero_bytes n addr m q :
   addr <= q < addr + N.of_nat n ->
