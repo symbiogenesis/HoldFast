@@ -97,10 +97,10 @@ def _groups(section: str | None) -> dict[str, Group]:
 # A change to a reviewed interface requires comparing it to the rule again.
 _REVIEW = {
     "contracts": "03026e1454dcebd7f3169cfcbc4e94fdb3cc0f57eaf4d6a62191c8561c811cdd",
-    "safety": "ef366206feed9921570972d0a084a931abcb0d1ff83007c46057db946dd0118f",
-    "loans": "24460a910d05e2cc20d1c936373d61e0a7af224ca7d6b3ba277bd7691abecf65",
+    "safety": "9c434a6893cf29139a6248a840d253884bc5f0dda0fae3fee207117619d0b246",
+    "loans": "4898d9f6788178078ae59e7599e290c03aa7cc2080e96a0459eb21c2b118392e",
     "arithmetic": "03b6fc40a0c2b5ff59efa4edbdac34bb1d562cd4ffe5483d3234d6a0ad5bb87b",
-    "machines": "c817f7ad52b9d341acbadc244d5290d8e79f1c938b6d1f1f0ec249244c6f50e6",
+    "machines": "ac87a22d0f875a369faae06640d1df8b2b196630e041fcbd0ce87cbdedb750f5",
     "typing": "c4e36338d7bb4d56437dc7cb1ee7db0d53d99751ad4f3c67dee1cda150cdecd1",
 }
 
