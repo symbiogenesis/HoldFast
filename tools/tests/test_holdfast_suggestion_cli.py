@@ -8,7 +8,8 @@ import sys
 import tempfile
 from pathlib import Path
 
-from tests.harness import TOOLS, Case, ensure
+from tests.harness import TOOLS, Case, ensure, raises
+from toolchain import proof_suggestions
 
 SCRIPT = TOOLS.parent / "examples/proof-suggestions/suggest.py"
 
@@ -84,5 +85,34 @@ def _discovery() -> None:
         _check(script, "Eq(bool, <=(*(column, width), 101), true)", None)
 
 
+def _batch() -> None:
+    laws = [_law(f"Within{i}", "n size", "n < size") for i in range(10)]
+    payload = {
+        "schema": 1, "producer": "batch", "snapshot": "a" * 64, "alternatives": True,
+        "probe": {"ok": True, "status": "unresolved", "kernelReplayed": False, "module": "Client.Cells",
+                  "lockHash": "b" * 64, "sourceHash": "c" * 64, "hole": "?next", "offset": 1,
+                  "context": "Context: x: Nat, y: Nat", "expected": "Eq(bool, <(x, y), true)"},
+        "laws": [laws[0], *laws],
+    }
+    raw = json.dumps(payload).encode()
+    reply = proof_suggestions._invoke_example(TOOLS.parent, raw)
+    choices = proof_suggestions.candidates(raw, reply)
+    ensure(choices == [f"Grid.Within{i}(x, y)" for i in range(8)], "wrong bound, order or repeated suggestion")
+    empty = json.dumps({**payload, "laws": []}).encode()
+    ensure(not proof_suggestions.candidates(empty, proof_suggestions._invoke_example(TOOLS.parent, empty)),
+           "suggestion with no laws")
+    with raises(ValueError):
+        proof_suggestions.candidates(empty, reply)
+    with raises(ValueError):
+        proof_suggestions.candidate(raw, reply)
+    decoded = json.loads(reply)
+    first = decoded["candidates"][0]
+    for rows in ([first, first], [first] * 9, [{**first, "fits": True}], [{**first, "candidateHash": None}],
+                 [{"candidate": None, "candidateHash": None}], [False]):
+        with raises(ValueError):
+            proof_suggestions.candidates(raw, json.dumps({**decoded, "candidates": rows}).encode())
+
+
 def cases() -> list[Case]:
-    return [Case("imported proof applications follow public binders and goal shapes", _discovery)]
+    return [Case("imported proof applications follow public binders and goal shapes", _discovery),
+            Case("independent alternatives are bounded, distinct and bound to the request", _batch)]

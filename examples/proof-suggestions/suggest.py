@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Suggest a direct application of an imported law from a read-only JSON request."""
+"""Suggest direct applications of imported laws from a read-only JSON request."""
 
 import hashlib
 import json
@@ -7,6 +7,7 @@ import re
 import sys
 
 MAX_REQUEST_BYTES = 1 << 20
+MAX_CANDIDATES = 8
 IDENTIFIER_PATTERN = re.compile(r"[A-Za-z_][A-Za-z_0-9]*")
 SHA256_PATTERN = re.compile(r"[0-9a-f]{64}")
 ATOM_PATTERN = rf"(?:{IDENTIFIER_PATTERN.pattern}|[0-9]+)"
@@ -49,7 +50,7 @@ def match_arguments(
     return ", ".join(bindings[name] for name in parameters)
 
 
-def suggest(probe: dict, laws: list[dict]) -> str | None:
+def suggestions(probe: dict, laws: list[dict], limit: int) -> list[str]:
     if (
         probe["ok"] is not True
         or probe["status"] != "unresolved"
@@ -64,9 +65,10 @@ def suggest(probe: dict, laws: list[dict]) -> str | None:
         raise ValueError("expected a locked open goal")
     tokens = TOKEN_PATTERN.findall(probe["expected"])
     if tokens[:4] != ["Eq", "(", "bool", ","] or tokens[-3:] != [",", "true", ")"]:
-        return None
+        return []
     goal_tokens = tokens[4:-3]
     local_names = set(LOCAL_NAT_PATTERN.findall(probe["context"]))
+    matches = []
     for law in laws:
         declaration = law["declaration"]
         if declaration["visibility"] != "public" or declaration["kind"] not in ("lemma", "theorem"):
@@ -84,9 +86,16 @@ def suggest(probe: dict, laws: list[dict]) -> str | None:
             arguments = match_arguments(statement, parameters, goal_tokens, local_names)
             if arguments is not None:
                 candidate = f"{law['alias']}.{declaration['name']}({arguments})"
-                if len(candidate.encode()) <= 4096:
-                    return candidate
-    return None
+                if len(candidate.encode()) <= 4096 and candidate not in matches:
+                    matches.append(candidate)
+                    if len(matches) == limit:
+                        return matches
+    return matches
+
+
+def application(candidate: str | None) -> dict[str, str | None]:
+    return {"candidate": candidate,
+            "candidateHash": hashlib.sha256(candidate.encode()).hexdigest() if candidate else None}
 
 
 def reject_duplicate_fields(pairs: list[tuple[str, object]]) -> dict:
@@ -108,15 +117,18 @@ def main() -> None:
             raise ValueError("missing producer")
         if not SHA256_PATTERN.fullmatch(request["snapshot"]):
             raise ValueError("missing snapshot")
-        candidate = suggest(request["probe"], request["laws"])
+        batch = request.get("alternatives", False)
+        if type(batch) is not bool:
+            raise ValueError("invalid alternatives option")
+        matches = suggestions(request["probe"], request["laws"], MAX_CANDIDATES if batch else 1)
     except (KeyError, TypeError, ValueError, RecursionError) as error:
         raise SystemExit("invalid suggestion request") from error
-    print(json.dumps({
-        "schema": 1,
-        "requestHash": hashlib.sha256(request_bytes).hexdigest(),
-        "candidate": candidate,
-        "candidateHash": hashlib.sha256(candidate.encode()).hexdigest() if candidate else None,
-    }))
+    reply = {"schema": 1, "requestHash": hashlib.sha256(request_bytes).hexdigest()}
+    if batch:
+        reply["candidates"] = [application(match) for match in matches]
+    else:
+        reply.update(application(matches[0] if matches else None))
+    print(json.dumps(reply))
 
 
 if __name__ == "__main__":
