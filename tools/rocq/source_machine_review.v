@@ -1,7 +1,8 @@
 (* SPDX-License-Identifier: Apache-2.0 *)
 
 From Stdlib Require Import Lists.List Arith.PeanoNat Bool.Bool.
-Require Import source_machine source_machine_progress.
+Require Import source_machine source_machine_progress source_machine_search source_machine_fair
+  source_machine_decision source_machine_model.
 Import ListNotations SourceMachine MachineProgress.
 
 Module MachineReview.
@@ -140,5 +141,137 @@ Theorem sample_progress states acts :
   weakly_fair sample [2] states acts ->
   ~ (forall i, goal (states i) = false).
 Proof. exact (progress sample 1 recorded trigger goal [2] policy2 states acts eq_refl). Qed.
+
+Import MachineSearch MachineFair MachineDecision.
+
+(* State the recurrence condition directly. A fair action cannot cease
+   while every suffix still permits another enabling. *)
+Theorem arbitrary : forall m domain trigger goal weak strong,
+  (forall s, reachable m s -> In s domain) ->
+  ((exists s, reachable m s /\ trigger s = true /\
+    ((exists t wait, path m s wait t /\
+         (forall e, In e wait -> goal (source e) = false) /\
+         goal t = false /\ (forall a u, ~ transition m t a u)) \/
+     (exists states acts, states 0 = s /\
+       (forall i, transition m (states i) (acts i) (states (S i))) /\
+       (forall i, goal (states i) = false) /\
+       (forall a, In a weak -> forall k, (forall i, k <= i -> enabled m (states i) a) ->
+          exists i, k <= i /\ acts i = a) /\
+       (forall a, In a strong ->
+          (forall k, ~ (forall i, k <= i -> ~ enabled m (states i) a)) ->
+          (forall k, ~ (forall i, k <= i -> acts i <> a)))))) <->
+    exists r, verify m trigger goal weak strong r = true).
+Proof. exact MachineFair.equivalence. Qed.
+
+(* One can choose the stronger, positive scheduler witness. Each
+   strongly fair action has an explicit cutoff or an occurrence after
+   every supplied bound. Neither direction requires a stream oracle. *)
+Theorem positive : forall m domain trigger goal weak strong,
+  (forall s, reachable m s -> In s domain) ->
+  (failure m trigger goal weak strong <->
+    exists s, reachable m s /\ trigger s = true /\
+    (terminal m goal s \/ exists states acts, states 0 = s /\
+      (forall i, transition m (states i) (acts i) (states (S i))) /\
+      (forall i, goal (states i) = false) /\ weakly_fair m weak states acts /\
+      (forall a, In a strong ->
+        (exists j, forall i, j <= i -> ~ enabled m (states i) a) \/
+        (forall k, exists i, k <= i /\ acts i = a)))).
+Proof.
+  intros m domain trigger goal weak strong bounded. split.
+  - rewrite (equivalence _ _ _ _ _ _ bounded). intros [r ok]. exists (start r).
+    exact (realize _ _ _ _ _ _ ok).
+  - intros [s [seen [hit [dead|(states & acts & first & moves & absent & w & f)]]]].
+    + exists s. split; [assumption|]. split; [assumption|now left].
+    + exists s. split; [assumption|]. split; [assumption|]. right. exists states,acts.
+      split; [assumption|]. split; [assumption|]. split; [assumption|]. split; [assumption|now apply served].
+Qed.
+
+Theorem nonvacuous : forall m fuel xs s weak strong,
+  explore m fuel = Some xs -> reachable m s ->
+  (exists t wait, path m s wait t /\ forall a u, ~ transition m t a u) \/
+  (exists states acts, states 0 = s /\
+    (forall i, transition m (states i) (acts i) (states (S i))) /\
+    weakly_fair m weak states acts /\ strongly_fair m strong states acts).
+Proof.
+  intros m fuel xs s weak strong done seen.
+  destruct (continuation _ _ _ _ weak strong done seen)
+    as [(t & wait & path & _ & _ & dead)|(states & acts & begins & steps & _ & w & f)].
+  - left. now exists t,wait.
+  - right. exists states,acts. split; [assumption|]. split; [assumption|].
+    split; [assumption|now apply recurring].
+Qed.
+
+Theorem checked : forall m fuel given inv always trigger goal weak strong answer,
+  decide m fuel given inv always trigger goal weak strong = Some answer <->
+  ((exists xs, explore m fuel = Some xs /\ given = edges m xs) /\
+    safe m inv always /\
+    (forall a, In a (actions m) -> exists s, reachable m s /\ enabled m s a) /\
+    (exists s, reachable m s /\ trigger s = true)) /\
+  (answer = false <-> failure m trigger goal weak strong).
+Proof. exact MachineDecision.decision. Qed.
+
+Theorem sufficient : forall m domain given inv always trigger goal weak strong,
+  (forall s, reachable m s -> In s domain) ->
+  exists xs, explore m (length domain) = Some xs /\
+    forall fuel, length domain <= fuel ->
+    decide m fuel given inv always trigger goal weak strong =
+    decide m (length domain) given inv always trigger goal weak strong.
+Proof.
+  intros m domain given inv always trigger goal weak strong bounded.
+  destruct (termination _ _ bounded) as [xs done]. exists xs. split; [assumption|].
+  intros fuel limit. eapply settled; eassumption.
+Qed.
+
+Theorem resolved : forall d graph request response weak strong answer,
+  MachineModel.audit d graph request response weak strong = Some answer <->
+  eligible (MachineModel.interpret d) (length graph) graph
+    (MachineModel.invariant d) (MachineModel.preserved d) (MachineModel.test request) /\
+  (answer = false <-> failure (MachineModel.interpret d)
+    (MachineModel.test request) (MachineModel.test response) weak strong).
+Proof. exact MachineModel.correspondence. Qed.
+
+Definition answer_for fuel given test :=
+  decide sample fuel given invariant (fun _ _ => true) test goal.
+
+Definition paired := program left [0;1;2] (fun _ _ => true)
+  (fun a _ => if a =? 2 then Some (fun _ => 2) else None).
+
+Theorem decisions :
+  answer_for 1 recorded trigger [] [] = Some false /\
+  answer_for 1 recorded trigger [1;3] [] = Some false /\
+  answer_for 1 recorded trigger [1] [3] = Some true /\
+  answer_for 1 recorded trigger [] [3] = Some false /\
+  answer_for 1 recorded trigger [2] [] = Some true /\
+  answer_for 1 omit_delivery trigger [2] [] = None /\
+  answer_for 1 recorded (fun s => head s =? 4) [2] [] = None /\
+  answer_for 0 recorded trigger [2] [] = None /\
+  decide sample 1 recorded (fun s => negb (goal s)) (fun _ _ => true) trigger goal [] [] = None /\
+  decide sample 1 recorded invariant (fun s t => negb (same s t)) trigger goal [] [] = None /\
+  decide no_actions 0 [] invariant (fun _ _ => true) trigger goal [] [] = Some false /\
+  decide paired 1 (edges paired [left;delivered]) invariant (fun _ _ => true) trigger goal [0] [1] = Some false /\
+  decide paired 1 (edges paired [left;delivered]) invariant (fun _ _ => true) trigger goal [0] [1;2] = Some true.
+Proof. vm_compute. repeat split. Qed.
+
+Import MachineModel.
+
+Definition increment := Binary Add (Current 0) (Literal 1).
+Definition pending_first := Binary Eq (Current 0) (Literal 0).
+Definition complete_first := Binary Eq (Current 0) (Literal 1).
+Definition example_machine := resolved [Literal 0]
+  [move pending_first [Some increment]; move (Literal 1) [None]]
+  [Binary Le (Current 0) (Literal 1)] [Binary Le (Prior 0) (Current 0)].
+Definition proposal : list event := [([0],0,[1]); ([0],1,[0]); ([1],1,[1])].
+
+Theorem production_controls :
+  audit example_machine proposal pending_first complete_first [0] [] = Some true /\
+  audit example_machine proposal pending_first complete_first [] [] = Some false /\
+  audit example_machine (tl proposal) pending_first complete_first [0] [] = None /\
+  audit example_machine (([0],0,[0]) :: tl proposal) pending_first complete_first [0] [] = None /\
+  eval [] [255] increment = None /\
+  eval [] [] (Binary Sub (Literal 0) (Literal 1)) = None /\
+  eval [] [] (Binary Mul (Literal 16) (Literal 16)) = None /\
+  eval [] [255] (Binary And (Literal 0) increment) = Some 0 /\
+  eval [] [255] (Choose (Literal 1) (Literal 5) increment) = Some 5.
+Proof. vm_compute. repeat split. Qed.
 
 End MachineReview.

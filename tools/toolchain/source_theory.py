@@ -71,12 +71,19 @@ _ARITHMETIC: Group = (
     )),
 )
 _MACHINES: Group = (
-    ("source_machine", "source_machine_progress", "source_machine_review"),
+    ("source_machine", "source_machine_progress", "source_machine_search", "source_machine_fair",
+     "source_machine_decision", "source_machine_model", "source_machine_review"),
     (
         "SourceMachine.simultaneous", "SourceMachine.termination", "SourceMachine.exact_states",
         "SourceMachine.exact_edges", "SourceMachine.safety", "SourceMachine.coverage", "SourceMachine.deadlocks",
         "MachineProgress.replay", "MachineProgress.fairness", "MachineProgress.counterexample",
         "MachineProgress.certificate", "MachineProgress.progress", "MachineProgress.excludes", "MachineProgress.periodic",
+        "MachineSearch.circle_iff", "MachineSearch.search_iff", "MachineFair.realize", "MachineFair.extract",
+        "MachineFair.complete_run", "MachineFair.exact_search", "MachineFair.equivalence",
+        "MachineDecision.continuation", "MachineDecision.decision", "MachineDecision.budget",
+        "MachineDecision.refusal", "MachineDecision.settled", "MachineModel.correspondence",
+        "MachineReview.arbitrary", "MachineReview.positive", "MachineReview.nonvacuous", "MachineReview.checked",
+        "MachineReview.sufficient", "MachineReview.resolved", "MachineReview.decisions", "MachineReview.production_controls",
         "MachineReview.complete", "MachineReview.graph", "MachineReview.witness", "MachineReview.controls",
         "MachineReview.guarantee", "MachineReview.scheduler", "MachineReview.sample_finite", "MachineReview.sample_progress",
     ),
@@ -106,7 +113,7 @@ _REVIEW = {
     "safety": "bb8c399d436e26d849dfe08bafad1ed3700979aa1b5a7600ae2ffb6438bd23f7",
     "loans": "4898d9f6788178078ae59e7599e290c03aa7cc2080e96a0459eb21c2b118392e",
     "arithmetic": "03b6fc40a0c2b5ff59efa4edbdac34bb1d562cd4ffe5483d3234d6a0ad5bb87b",
-    "machines": "ac87a22d0f875a369faae06640d1df8b2b196630e041fcbd0ce87cbdedb750f5",
+    "machines": "eca8b8cde003d0b943fdd6605405840c3deb3e0424547278ade2a7ed4f8247ac",
     "typing": "db44976efea9ab439bfe3c6c5fba78bb91018a19e3c13a67ed9c39b488ac4e59",
 }
 

@@ -41,6 +41,7 @@ MAX_WORK = 20_000_000
 MAX_TRACE_BYTES = 4 * 1024 * 1024
 MAX_PROGRESS_EDGES = 100_000
 MAX_FAIR_ACTIONS = 16
+MAX_PROGRESS_REPLAY_WORK = 8192
 MAX_CROSSCHECK_STATES = 8
 MAX_CROSSCHECK_EDGES = 256
 MAX_RUNS = 10_000
@@ -554,7 +555,7 @@ def _state_verdict(
 def check(source: bytes, tree: Json, machine: str, *, max_states: int = DEFAULT_MAX_STATES,
           observer: _Observer | None = None, observer_depth: int = 1, progress: Progress | None = None,
           reach: tuple[str, ...] = (), deadlock_free: tuple[str, ...] = (),
-          profile_frontier: bool = False) -> dict[str, Json]:
+          profile_frontier: bool = False, replay_rocq: bool = False) -> dict[str, Json]:
     """Explore the machine before any optional observation or progress analysis."""
     if type(max_states) is not int or not 1 <= max_states <= MAX_STATES:
         raise ValueError(f"max_states must be between 1 and {MAX_STATES}")
@@ -566,6 +567,8 @@ def check(source: bytes, tree: Json, machine: str, *, max_states: int = DEFAULT_
     digest = hashlib.sha256(source).hexdigest()
     compiler = _Compiler(source)
     model = compiler.compile(compiler.declaration(tree, digest, machine))
+    if replay_rocq and progress is None:
+        raise ValueError("Rocq progress replay requires --leads-to")
     if progress is not None and observer is not None:
         raise ValueError("select either observation or progress checking")
     if (reach or deadlock_free) and (progress is not None or observer is not None):
@@ -709,7 +712,15 @@ def check(source: bytes, tree: Json, machine: str, *, max_states: int = DEFAULT_
         return _observe_edges(source, tree, machine, model, history, edges, transitions,
                               observer, observer_depth, report("safe"))
     if progress is not None and predicates is not None:
-        return _check_progress(source, tree, machine, model, edges, report("safe"), progress, *predicates)
+        result = _check_progress(source, tree, machine, model, edges, report("safe"), progress, *predicates)
+        if replay_rocq and result["status"] in ("progress-checked", "counterexample"):
+            from toolchain import model_replay
+
+            if len(edges) * max(1, transitions) * (1 << len(progress.strong_fair)) > MAX_PROGRESS_REPLAY_WORK:
+                return report("incomplete", reason="progress-replay-limit")
+            result["rocq"] = model_replay.audit(compiler, compiler.declaration(tree, digest, machine),
+                                                model, edges, progress, result)
+        return result
     return report("safe")
 
 
