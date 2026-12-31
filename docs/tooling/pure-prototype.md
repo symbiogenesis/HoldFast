@@ -157,6 +157,48 @@ expected values, emitted terms, refusal cases and original-source spans.
 and runtime equalities with the kernel and assumption auditor.
 [Playground examples](playground.md#extended-expression-examples)
 
+## Hosted adapters
+
+[The adapter generator](../../tools/toolchain/hosted.py) links trusted build
+inputs to the synchronous C11 lowering on LP64. Append its output to the
+checked translation in the same compilation unit after verifying the lowering
+receipt. The adapter is additional host code outside that receipt. Compile
+and exercise the complete unit. C11 type checks reject mismatched entry
+signatures. The caller is responsible for source preconditions and for
+matching loan modes to the declared permissions.
+
+- `span_export` exposes `hf_<entry>` with one contiguous allocation and a
+  length for each adjacent byte span, then scalar arguments. Zero spans
+  omits the backing pointer. Select at most one mutable span by index or
+  set `writable` for the last span. Provide a live allocation covering the
+  sum of lengths, exclusive during mutation. Null pointers, length sum
+  overflow and invalid Boolean values return minus one converted to the
+  result type. Reserve that value when a distinct failure code is needed.
+- `decimal_driver` accepts unsigned decimal fields on standard input,
+  separated by ASCII spaces, tabs or carriage returns, one row per line.
+  Empty lines are ignored. A final newline is optional. The entry takes and
+  returns a single unsigned width. The driver prints one result per row.
+  Overflow, malformed rows, stream failure and a configured rejection value
+  terminate the process with failure. Consumers must also check row counts.
+- `truth_table_driver` enumerates Boolean inputs in lexicographic order and
+  writes one byte per result to standard output.
+- `protocol_driver` runs a bounded sequence of calls on one zero-initialized
+  external receiver shared across rows. HoldFast selects a zero-based method
+  with `Operation(step)`, computes each unsigned argument with
+  `Argument(step, column, firstResult, ...fields)` and checks each return
+  with `Accept(step, result, ...fields)`. All values except the Boolean
+  verdict use `u64`. The saved result starts at zero for each row. Foreign
+  results convert to unsigned long. Callers supply a trusted method table
+  with the correct argument widths. Unknown operations, narrowing failures
+  and rejected observations stop execution. Earlier effects remain visible.
+
+For pure sources, pass a checked module and the names of Boolean properties
+to `boolean_proofs`. Each property takes zero through ten Boolean arguments.
+The generated unit states universal truth and requests proof by case analysis
+and reduction. Replay it with the exact source translation, check the kernel
+profile and audit assumptions for every named theorem. Generation alone
+provides no verdict.
+
 ## Offline host bindings
 
 Use [the host emitter](../../tools/toolchain/pure_host.py) during packaging
