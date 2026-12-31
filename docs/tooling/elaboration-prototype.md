@@ -426,8 +426,9 @@ accounts for separately compiled consumers, ABI, and replayed kernel evidence.
 ## Supported mathematical increment
 
 Elaboration checks exact syntax bytes under work and reduction budgets and emits
-hygienic Gallina names. Unresolved types, obligations and unsupported constructs
-yield located refusals.
+hygienic Gallina names. A limit diagnostic identifies which budget ran out,
+including when the same step exhausts both. Unresolved types, obligations
+and unsupported constructs yield located refusals.
 [Surface grammar](../language/surface-grammar.md) · [Elaborator](../../tools/toolchain/elaborate.py)
 
 ### Types, calls and proofs
