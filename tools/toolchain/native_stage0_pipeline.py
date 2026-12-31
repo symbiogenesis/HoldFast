@@ -19,7 +19,8 @@ PASSES = (
     "native_stage0_arguments", "native_stage0_destination", "native_stage0_activation",
     "native_stage0_path", "native_stage0_unwind", "native_stage0_route", "native_stage0_reuse",
     "native_stage0_link", "native_stage0_link_words", "native_stage0_dispatch", "native_stage0_relocations",
-    "native_stage0_branches",
+    "native_stage0_branches", "native_stage0_cursors", "native_stage0_invoke", "native_stage0_envelope",
+    "native_stage0_representation", "native_stage0_low_byte", "native_stage0_low_call",
 )
 THEOREMS = (
     "StagePass.guarded", "StagePass.budget",
@@ -72,6 +73,21 @@ THEOREMS = (
     "packet_effects.links_9", "slots_effects.links_0", "StageBranches.returns",
     "StageBranches.bound", "StageBranches.cost", "StageBranches.controls", "packet_effects.nested",
     "packet_effects.branches_3", "packet_effects.branches_9", "slots_effects.branches_0",
+    "StageCursors.steps", "StageCursors.advance", "StageCursors.decode", "StageCursors.pair",
+    "StageCursors.save", "StageCursors.restore", "StageCursors.controls", "StageCursors.nested",
+    "StageInvoke.linked", "StageInvoke.nested", "StageInvoke.compose",
+    "StageEnvelope.exact", "StageEnvelope.cost", "StageEnvelope.fits", "StageEnvelope.bound",
+    "StageEnvelope.layout", "StageEnvelope.controls", "StageEnvelope.coverage",
+    "packet_effects.control_words", "slots_effects.control_words",
+    "packet_effects.envelope_3", "packet_effects.envelope_9", "slots_effects.envelope_0",
+    "StageRepresentation.exact", "StageRepresentation.flattened", "StageRepresentation.guarantees",
+    "StageRepresentation.physical", "StageRepresentation.admission", "StageRepresentation.refusal",
+    "StageRepresentation.coverage", "StageRepresentation.controls",
+    "StageRepresentation.installation", "StageRepresentation.resident_controls",
+    "StageLowByte.source", "StageLowByte.registers", "StageLowByte.moves", "StageLowByte.represents",
+    "StageLowByte.loaded", "StageLowCall.dispatch", "StageLowCall.placed", "StageLowCall.select",
+    "StageLowCall.installed", "StageLowCall.execute", "StageLowCall.controls", "slots_effects.low_byte",
+    "packet_effects.represented_3", "packet_effects.represented_9", "slots_effects.represented_0",
     "StagePath.work", "StagePath.transfers", "StagePath.exact", "StagePath.storage", "StagePath.layout",
     "StagePath.root", "StageUnwind.propagation", "StageUnwind.refund", "StageUnwind.bound", "StageRoute.discount",
     "StageRoute.allowance", "StageRoute.reduced", "StageRoute.realization", "StageRoute.paired",
@@ -369,6 +385,80 @@ def _branches(registers: Node) -> str:
     return "[" + "; ".join(terms) + "]"
 
 
+def _controls() -> tuple[list[str], Node]:
+    """Assemble both tagged stores, both loads and scrub, and each signed cursor adjustment."""
+    pushes = [dialect.encode("sc", [1, -16, 2], 0), dialect.encode("sc", [6, -8, 2], 0)]
+    pops = [dialect.encode(op, [r, offset, 2], 0)
+            for op, r, offset in (("lc", 1, -16), ("lc", 6, -8), ("sd", 0, -16), ("sd", 0, -8))]
+    rows = [
+        [dialect.encode("cincoffsetimm", [r, 2, delta], 0) for r, delta in ((2, n), (6, -n), (2, -n))]
+        for n in range(16, 1329, 16)
+    ]
+
+    def words(values: list[int], separator: str = "; ") -> str:
+        return separator.join(f"{word:#x}%N" for word in values)
+
+    table = ";\n    ".join(f"({words(row, ', ')})" for row in rows)
+    return [
+        "Theorem control_words :",
+        f"  StageCursors.pushes = [{words(pushes)}] /\\",
+        f"  StageCursors.pops = [{words(pops)}] /\\",
+        f"  StageCursors.table = [{table}].",
+        "Proof. vm_compute. repeat split. Qed.",
+    ], {"pushes": pushes, "pops": pops, "adjustments": rows}
+
+
+def _low_byte(relocations: Node, saves: Node, exchange: Node, controls: Node) -> list[str]:
+    """Place the specialized LowByte routine and each call from WriteU32 at the relocated PCs."""
+    leaf = [dialect.encode("andi", [13, 8, 255], 0), dialect.encode("addi", [9, 13, 0], 0),
+            dialect.encode("addi", [14, 9, 0], 0), relocations["return_word"]]
+    head = [row["sc" if row["register"] == 8 else "sd"] for row in saves["transfers"]]
+    tail = [row["lc" if row["register"] == 8 else "ld"] for row in saves["transfers"]]
+    tail.extend(row["clear"] for row in saves["transfers"])
+    arguments = exchange["arguments"]
+    setup = [controls["adjustments"][24][0], *controls["pushes"], controls["adjustments"][0][1]]
+    finish = [*controls["pops"], controls["adjustments"][24][2], dialect.encode("addi", [5, 14, 0], 0)]
+    sites = [row for row in relocations["calls"] if row["caller"] == "WriteU32"]
+    operations = []
+    parts = [{"address": relocations["entries"]["LowByte"], "words": leaf}]
+    for row, (src, dst) in zip(sites, ((2, 24), (26, 25), (28, 27), (30, 29)), strict=True):
+        args = [arguments[0]["loads"][src][0], *(entry["zero"] for entry in arguments[1:7])]
+        words = [*head, *args, *setup, row["word"], *finish, *tail, exchange["destinations"][dst][0]]
+        parts.append({"address": row["address"] - 140, "words": words})
+        operations.append(f"({row['ordinal']}, {src}, {dst}, {row['word']:#x}%N)")
+    relocations["low_byte"] = parts
+    segments = []
+    for part in parts:
+        code = "; ".join(f"{word:#x}%N" for word in part["words"])
+        segments.append(f"({(part['address'] - 0x80000000) // 4}%N, [{code}])")
+    return [
+        "Require Import native_stage0_low_byte native_stage0_low_call.",
+        f"Definition low_sites := [{'; '.join(operations)}].",
+        "Theorem low_byte :",
+        "  StageDelivery.target emitted_service.service_calls 4 = ([],StageLowByte.body,6) /\\",
+        "  StageReuse.sites (StageDelivery.output emitted_service.service_calls emitted_service.service_WriteU32) =",
+        "    map (fun '(_,src,dst,_) => (4,[src],dst)) low_sites /\\",
+        "  StageLowCall.fragments low_sites = [" + ";\n    ".join(segments) + "] /\\",
+        "  StageLowCall.checked low_sites = true.",
+        "Proof. vm_compute. repeat split. Qed.",
+    ]
+
+
+def _envelope(registers: Node) -> str:
+    """Check simultaneous depth separately from total calls, including repeated serial iterations."""
+    nested = {"CanSubmit": 2, "Submit": 3, "Take": 2}
+    terms = []
+    for name, row in registers.items():
+        calls = row["call_count_bound"]
+        depth = nested.get(name, int(calls > 0))
+        private = [room + 16 * depth for room in row["peak_private_bytes"]]
+        transfers = [words + 11 * calls for words in row["call_word_bound"]]
+        row["linked_calls"] = {"depth_bound": depth, "private_byte_bound": private, "word_bound": transfers}
+        pairs = ", ".join(f"Some ({size}%N,{cost}%N)" for size, cost in zip(private, transfers, strict=True))
+        terms.append(f'("{name}", {depth}%N, {pairs})')
+    return "[" + ";\n    ".join(terms) + "]"
+
+
 def _budgets(ir: Node, capacity: int) -> tuple[str, Node]:
     """Make the reported numbers the exact subject of the Rocq equality."""
     visits = 14 + 4 * capacity
@@ -582,6 +672,7 @@ def proof(
         "Require Import native_stage0_bank native_stage0_window native_stage0_overflow native_stage0_reuse.",
         "Require Import native_stage0_activation native_stage0_destination native_stage0_guard native_stage0_route.",
         "Require Import native_stage0_link native_stage0_dispatch native_stage0_relocations native_stage0_branches.",
+        "Require Import native_stage0_cursors native_stage0_invoke native_stage0_envelope.",
         "Import StagePipeline.",
         native_stage0_projection.erasure(source, after="frozen_json"),
     ]
@@ -604,13 +695,18 @@ def proof(
     exchange_proof, exchange = _exchange()
     links, relocations = _relocations(ir, packet)
     branch_bounds = _branches(registers)
+    control_words, relocations["control_frame"] = _controls()
+    envelope = _envelope(registers)
     if packet:
         nested, relocations["nested_text"] = _nested()
         lines.extend(nested)
+    else:
+        lines.extend(_low_byte(relocations, saves, exchange, relocations["control_frame"]))
     symbols = "packet_names" if packet else "service_names"
     lines.extend((
         *overflow_proof,
         *exchange_proof,
+        *control_words,
         f"Definition relocations := {links}.",
         f"Definition transfers := {transfers}.",
         "Theorem words_checked : StageWindow.table 24 = transfers.",
@@ -651,6 +747,8 @@ def proof(
             f"  StageActivation.report {env} inputs_{capacity} = transfer_bounds /\\",
             f"  forallb (fun row => StageActivation.certified {env} (snd row)) inputs_{capacity} = true.",
             "Proof. vm_compute. split; reflexivity. Qed.",
+            f"Theorem envelope_{capacity} : StageEnvelope.report {env} inputs_{capacity} = {envelope}.",
+            "Proof. vm_compute. reflexivity. Qed.",
             f"Theorem charged_{capacity} name code p st :",
             f"  find (fun row => String.eqb (fst row) name) inputs_{capacity} = Some (name,code) ->",
             "  exists n x m y,",
