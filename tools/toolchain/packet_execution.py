@@ -16,6 +16,9 @@ _LAWS = (
     "PacketObservation.first_difference", "PacketObservation.frequency", "PacketObservation.site",
     "PacketObservation.certify", "PacketCapabilityBits.roundtrip", "PacketCapabilityBits.unique",
     "PacketCapabilityBits.exact_encoding", "PacketCapabilityBits.reload", "PacketCapabilityBits.boundary_cases",
+    "PacketStorage.decodes", "PacketStorage.save", "PacketStorage.other_granule", "PacketStorage.instruction",
+    "PacketStorageReplay.instruction", "PacketStorageReplay.agreement", "PacketStorageReplay.prefix",
+    "PacketStorageReplay.completed", "PacketStorageReplay.certify",
     "PacketGuardExecution.instruction", "PacketGuardExecution.sequence", "PacketGuardExecution.reject",
     "PacketGuardExecution.program_legal", "PacketGuardExecution.bounded", "PacketGuardExecution.guard",
     "PacketGuardExecution.trace", "PacketGuardExecution.raw_inputs",
@@ -270,6 +273,7 @@ def render(records: dict[str, list[str]], visits: dict[str, list[int]]) -> tuple
     lines = [
         "From Stdlib Require Import Lists.List NArith.NArith.",
         "Require Import packet_steps packet_execution packet_residue packet_view packet_scratch packet_observation.",
+        "Require Import packet_storage packet_storage_replay.",
         "Require Import packet_interruption packet_consumer packet_privacy packet_owner packet_readers.",
         "Require Import packet_dispatch packet_session packet_guard_execution packet_sentry.",
         "Require Import packet_sentry_switch packet_startup packet_roundtrip packet_abi packet_handoff.",
@@ -420,6 +424,7 @@ def render(records: dict[str, list[str]], visits: dict[str, list[int]]) -> tuple
             raise ValueError(f"invalid packet retirement counts for {case}")
         groups = ["[" + "; ".join(map(str, group)) + "]" for group in batched(counts, 64, strict=False)]
         lines.extend((
+            f"Definition storage_{key} := PacketStorageReplay.certify _ _ _ _ _ _ independent_{key}.",
             f"Definition visits_{key} : list N := " + " ++\n    ".join(groups) + ".",
             f"Theorem observations_{key} : PacketObservation.certified (F.linked {image})",
             f"    transcript_{key} visits_{key}.",
@@ -427,7 +432,7 @@ def render(records: dict[str, list[str]], visits: dict[str, list[int]]) -> tuple
             "  vm_compute. reflexivity. Qed.",
         ))
         refs.extend((f"ExecutedPacket.execution_{key}", f"ExecutedPacket.independent_{key}",
-                     f"ExecutedPacket.observations_{key}"))
+                     f"ExecutedPacket.observations_{key}", f"ExecutedPacket.storage_{key}"))
     lines.extend(_session())
     return ("\n".join(lines) + "\n").encode(), refs
 
@@ -438,7 +443,8 @@ def units(
     generated, refs = render(records, visits)
     sources = [(name, (root / "tools/rocq" / name).read_bytes())
                for name in ("packet_steps.v", "packet_execution.v", "packet_residue.v", "packet_view.v",
-                            "packet_scratch.v", "packet_capability_bits.v", "packet_observation.v",
+                            "packet_scratch.v", "packet_capability_bits.v", "packet_storage.v",
+                            "packet_storage_replay.v", "packet_observation.v",
                             "packet_registers.v", "packet_scrub.v", "packet_callback.v",
                             "packet_callback_privacy.v", "packet_callback_context.v", "packet_interruption.v",
                             "packet_consumer.v", "packet_privacy.v",
