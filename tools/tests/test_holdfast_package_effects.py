@@ -77,6 +77,8 @@ def _replay_opaque(gallina: str, *, batch: rocq_cache.BatchChecker | None = None
     [client] = re.findall(r"^Definition (\w+_Observe) :", gallina, re.MULTILINE)
     [postcondition] = re.findall(r"^Definition (\w+_Copy_ensures_0)\b", gallina, re.MULTILINE)
     [span_post] = re.findall(r"^Definition (\w+_ObserveSpan_post_input) :", gallina, re.MULTILINE)
+    [restored] = re.findall(r"^Definition \w+_ReadSpan_restores_0_Length : (.*) :=", gallina, re.MULTILINE)
+    ensure(restored.count("_ReadSpan_post_input ") == 1, "the restored length must refer to the original input")
     [module] = re.findall(r"^Module (HoldFastPackage_\w+)\.$", gallina, re.MULTILINE)
     ensure(f"Opaque {provider}." in gallina, "the client could unfold its provider")
     _replay_gallina(gallina, f"""

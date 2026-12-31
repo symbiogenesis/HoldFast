@@ -399,6 +399,14 @@ and position. Clients can rely on exported proofs, public `definition` equations
 and `const` static computations. Imported ordinary function bodies and
 post-state computations are opaque.
 
+The exported theorem names each updated parameter separately, even when two
+updates compute the same value. For example,
+[`Append`](../../examples/math-packages/collections/v1/Bytes.hf) promises
+the state of a single write at the old count when space remains. A full
+buffer keeps its contents and count. The importing
+[`Record`](../../examples/math-packages/containers/v1/Client.hf) proves
+both outcomes from the public guarantees alone.
+
 The check validates [recorded import reads](tooling-protocols.md#rechecking-after-an-edit)
 before reusing local elaboration of an unchanged final client. Both provider
 revisions and their import resolutions run fresh. Use
@@ -1447,6 +1455,13 @@ the successor of its field, so even `NonZero(0)` represents a positive
 divisor. The tests check agreement with natural division by the original
 input on every successful conversion.
 
+`DivCeil` takes the same checked divisor. An empty input needs zero groups.
+For a positive input, divide its last index by the group size and add one.
+With groups of five, 15 entries need three groups and 17 need four.
+`CeilBounds` proves that the groups cover the input and that dropping the
+last group for a positive input leaves an entry uncovered. The Rocq tests
+check every successful divisor conversion and every candidate group count.
+
 Run the proofs and refusal test in Linux or WSL.
 
 ```console
@@ -1496,10 +1511,15 @@ python tools/run.py holdfast-parser check-assurance examples/math-packages encod
 | Task | Operation and outcome |
 | --- | --- |
 | Look up a byte | [`Math.Values`](../../examples/math-packages/helpers/v1/Values.hf) supplies `Lookup` and `Narrow`. The client returns `None` for a missing entry, `Some(Err(OutOfRange))` for 256 and `Some(Ok(255))` for 255. |
+| Propagate a lookup error | `TryLookupByte` applies `Transpose` to `LookupByte`. A missing entry returns `Ok(None)`, 256 returns `Err(OutOfRange)` and 255 returns `Ok(Some(255))`. |
 | Combine failures | `FrameSize(254u16, 1u8)` returns `Ok(255)`. A payload of 255 plus one header byte gives `FrameTooLarge(Overflow)`. A payload of 256 fails earlier with `InvalidLength(OutOfRange)`. |
 | Change byte order | [`Math.Wire`](../../examples/math-packages/helpers/v1/Wire.hf) reads and writes unsigned 16-bit words. `Transcode(2usize, 2usize)` reads `34 12` in little-endian order and writes `12 34` in big-endian order. Reducing either length to one leaves all three destination bytes unchanged. |
 | Slice UTF-8 | [`Math.Text`](../../examples/math-packages/helpers/v1/Text.hf) checks the encoding and then the byte range. In `"aé!"`, two bytes starting at offset one encode `é`. Even an empty slice at offset two splits that scalar. |
 | Append a number | `Append` takes a builder by value. Appending `=255` to `é` needs six bytes in total. With five, the returned builder keeps the prefix and reports `Fits == false`. |
+
+`Transpose` converts `Option<Result<T, E>>` to `Result<Option<T>, E>`.
+Its three laws preserve absence, the success payload and the error payload
+for any `T` and `E`.
 
 In a mathematical definition, use `MapResult` to change the success type
 or `MapError` to change the error type. In `FrameSize`, the expression

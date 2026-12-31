@@ -92,6 +92,10 @@ def _search(bundle: Path, page: str, ids: list[str]) -> None:
     generic = 'sig:"(Option<?x>,Fn(?x)->?y)->Option<?y>"'
     ensure(query(generic) == ["Math.Values.MapOption"] and not query(generic.replace("?y", "?x")),
            "inconsistent generic variable matching")
+    ensure(query('sig:"(Option<Result<?v,?e>>)->Result<Option<?v>,?e>"') == ["Math.Values.Transpose"],
+           "nested optional results lost their generic signature")
+    ensure(query('sig:"(Nat,NonZero)->Nat"') == ["Math.Bounds.DivCeil", "Math.Bounds.Divide"],
+           "checked division signatures missing from the library")
     ensure(query("sliceindex") == ["Client.Slices.SliceIndex", "Sequences.Order.SliceIndex"],
            "text search collapsed qualified declarations")
     query('sig:"(byte', error="matching double quotes")

@@ -36,6 +36,51 @@ public definition Option<NonZero> TryNonZero(Nat value) => match (value)
 /// Divide by a previously checked divisor.
 public definition Nat Divide(Nat value, NonZero divisor) => value / Succ(divisor.Predecessor);
 
+/// Count groups of the given size, including a final partial group.
+public definition Nat DivCeil(Nat value, NonZero divisor) => match (value)
+{
+    0 => 0, Succ(k) => Succ(Divide(k, divisor)),
+};
+
+private lemma CoverLast(Nat n, Nat d)
+    requires d != 0
+    ensures Succ(n) <= Succ(n / d) * d
+proof
+{
+    assert n == (n / d) * d + n % d;
+    assert n % d < d;
+    assert Succ(n) <= Succ(n / d) * d;
+}
+
+/// The groups cover all entries. Removing the last group leaves an entry uncovered.
+public lemma CeilBounds(Nat n, Nat k)
+    ensures DivCeil(0, NonZero(k)) == 0
+    ensures n / Succ(k) * Succ(k) < Succ(n)
+    ensures DivCeil(Succ(n), NonZero(k)) == Succ(n / Succ(k))
+    ensures Succ(n) <= DivCeil(Succ(n), NonZero(k)) * Succ(k)
+proof
+{
+    assert DivCeil(0, NonZero(k)) == 0;
+    assert n == (n / Succ(k)) * Succ(k) + n % Succ(k);
+    assert n / Succ(k) * Succ(k) < Succ(n);
+    assert DivCeil(Succ(n), NonZero(k)) == Succ(n / Succ(k));
+    assert Succ(n) <= DivCeil(Succ(n), NonZero(k)) * Succ(k) by CoverLast(n, Succ(k));
+}
+
+/// Empty, exact and partial groups and the smallest divisor.
+public lemma CeilCases()
+    ensures DivCeil(0, NonZero(4)) == 0
+    ensures DivCeil(15, NonZero(4)) == 3
+    ensures DivCeil(17, NonZero(4)) == 4
+    ensures DivCeil(17, NonZero(0)) == 17
+proof
+{
+    assert DivCeil(0, NonZero(4)) == 0;
+    assert DivCeil(15, NonZero(4)) == 3;
+    assert DivCeil(17, NonZero(4)) == 4;
+    assert DivCeil(17, NonZero(0)) == 17;
+}
+
 /// Division by the checked successor agrees with division by the original input.
 public lemma RoundTrip(Nat value, Nat k)
     ensures TryNonZero(Succ(k)) == Some(NonZero(k))

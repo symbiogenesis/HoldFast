@@ -3,7 +3,7 @@ module Client.Encoding;
 
 import Math.Values
 {
-    Narrow, Lookup, TryByte, AddBytes, Option, None, Some
+    Narrow, Lookup, Transpose, TryByte, AddBytes, Option, None, Some
 };
 
 import Math.Wire
@@ -18,6 +18,21 @@ import Math.Text
 
 /// A missing word, an out-of-range word and an encodable byte give distinct results.
 public definition Option<Result<u8, ConversionError>> LookupByte(Seq<u16> values, Nat index) => Narrow(Lookup(values, index));
+
+/// A missing byte is an ordinary lookup result. Conversion errors stay visible to the caller.
+public definition Result<Option<u8>, ConversionError> TryLookupByte(Seq<u16> values, Nat index) => Transpose(LookupByte(values, index));
+
+/// Look up the largest byte, the first unrepresentable word and an absent entry.
+public lemma LookupCases()
+    ensures TryLookupByte(Seq.Singleton(255u16), 0) == Ok<Option<u8>, ConversionError>(Some(255u8))
+    ensures TryLookupByte(Seq.Singleton(256u16), 0) == Err<Option<u8>, ConversionError>(OutOfRange)
+    ensures TryLookupByte(Seq.Singleton(7u16), 1) == Ok<Option<u8>, ConversionError>(None<u8>)
+proof
+{
+    assert TryLookupByte(Seq.Singleton(255u16), 0) == Ok<Option<u8>, ConversionError>(Some(255u8));
+    assert TryLookupByte(Seq.Singleton(256u16), 0) == Err<Option<u8>, ConversionError>(OutOfRange);
+    assert TryLookupByte(Seq.Singleton(7u16), 1) == Ok<Option<u8>, ConversionError>(None<u8>);
+}
 
 /// Decode a little-endian field, then write network order into a distinct destination.
 /// Return the status, both destination bytes and an untouched suffix byte.

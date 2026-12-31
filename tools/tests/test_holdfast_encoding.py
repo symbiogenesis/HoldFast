@@ -56,6 +56,7 @@ Print Assumptions short_write.
                and not report.coverage["assumptions"], f"invalid assurance: {report.violations}")
         proved = {claim.declaration for claim in report.claims if claim.establishing_outcome == "kernel-proof"}
         required = {"ConversionCases", "CapacityCases", "TextCases", "Missing", "PreserveError",
+                    "TransposeNone", "TransposeSome", "TransposeError", "LookupCases",
                     "PreserveSuccess", "TransformError", "FrameCases", "CheckFrameSize",
                     "TryByte", "AddBytes", "WriteBigEndian", "WriteLittleEndian", "TranscodeInto", "Append"}
         ensure(required <= proved, f"missing kernel proofs: {sorted(required - proved)}")
@@ -130,6 +131,20 @@ def _refusals() -> None:
 
         refuse("Client.Encoding")
         text.write_bytes(provider)
+        values = workspace / "helpers/v1/Values.hf"
+        original = values.read_bytes()
+        dropped = original.replace(b"Err(error) => Err<Option<T>, E>(error)", b"Err(error) => Ok<Option<T>, E>(None<T>)")
+        ensure(original != dropped, "missing transpose failure arm")
+        values.write_bytes(dropped)
+        refuse("Math.Values")
+        values.write_bytes(original)
+        lookup = workspace / "encoding/v1/Encoding.hf"
+        client = lookup.read_bytes()
+        wrong = client.replace(b"Transpose(LookupByte(values, index))", b"Transpose(LookupByte(values, 0))")
+        ensure(client != wrong, "missing transposed lookup")
+        lookup.write_bytes(wrong)
+        refuse("Client.Encoding")
+        lookup.write_bytes(client)
         wire = workspace / "helpers/v1/Wire.hf"
         source = wire.read_bytes()
         wire.write_bytes(source.replace(b"    return false;", b"    return true;", 1))
