@@ -1455,6 +1455,14 @@ the successor of its field, so even `NonZero(0)` represents a positive
 divisor. The tests check agreement with natural division by the original
 input on every successful conversion.
 
+Use `DivRem` when you also need the leftover. For example,
+`let (boxes, loose) = DivRem(17, NonZero(4));` gives three full boxes of
+five and two loose items. For every checked divisor representing `d`,
+`DivRemBounds` proves that the first component agrees with `Divide`,
+`value == boxes * d + loose` and `loose < d`. The Rocq tests also check
+both components against natural division and remainder by the original
+input to `TryNonZero`.
+
 `DivCeil` takes the same checked divisor. An empty input needs zero groups.
 For a positive input, divide its last index by the group size and add one.
 With groups of five, 15 entries need three groups and 17 need four.

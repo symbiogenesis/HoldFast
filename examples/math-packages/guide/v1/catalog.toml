@@ -25,8 +25,8 @@
     "TransposeSome", "TransposeError", "TryByte", "AddBytes",
 ]
 "Math.Bounds" = [
-    "TryIndex", "Columns", "ReadPair", "NonZero", "TryNonZero", "Divide", "DivCeil",
-    "CeilBounds", "CeilCases", "RoundTrip", "Boundaries",
+    "TryIndex", "Columns", "ReadPair", "NonZero", "TryNonZero", "Divide", "DivRem", "DivCeil",
+    "DivRemBounds", "DivRemCases", "CeilBounds", "CeilCases", "RoundTrip", "Boundaries",
 ]
 "Math.Wire" = ["Word", "ReadLittleEndian", "ReadBigEndian", "WriteBigEndian", "WriteLittleEndian", "TranscodeInto"]
 "Math.Selection" = ["Gather", "GatherEmpty", "Pair", "GatherPair", "RepeatValue", "ReversePair", "ReverseTwice"]
@@ -62,6 +62,7 @@
 "Math.Bounds.ReadPair" = ["Math.Bounds.Boundaries"]
 "Math.Bounds.TryNonZero" = ["Math.Bounds.RoundTrip"]
 "Math.Bounds.Divide" = ["Math.Bounds.RoundTrip"]
+"Math.Bounds.DivRem" = ["Math.Bounds.DivRemBounds", "Math.Bounds.DivRemCases"]
 "Math.Bounds.DivCeil" = ["Math.Bounds.CeilBounds", "Math.Bounds.CeilCases"]
 "Math.Selection.Gather" = ["Math.Selection.GatherEmpty", "Math.Selection.GatherPair", "Math.Selection.RepeatValue"]
 "Math.Selection.ReversePair" = ["Math.Selection.ReverseTwice"]
@@ -86,7 +87,8 @@
 "Math.Values.MapError" = ["Client.Frames.FrameSize", "Math.Values.MapResult"]
 "Math.Bounds.TryIndex" = ["Math.Bounds.ReadPair", "Math.Values.Option", "Math.Selection.Gather"]
 "Math.Bounds.ReadPair" = ["Math.Bounds.Columns", "Math.Values.MapOption"]
-"Math.Bounds.TryNonZero" = ["Math.Bounds.NonZero", "Math.Bounds.Divide", "Math.Values.Option"]
+"Math.Bounds.TryNonZero" = ["Math.Bounds.NonZero", "Math.Bounds.Divide", "Math.Bounds.DivRem", "Math.Values.Option"]
+"Math.Bounds.DivRem" = ["Math.Bounds.TryNonZero", "Math.Bounds.Divide", "Math.Bounds.DivCeil"]
 "Math.Bounds.DivCeil" = ["Math.Bounds.TryNonZero", "Math.Bounds.Divide"]
 "Client.Frames.FrameSize" = ["Client.Frames.CheckFrameSize", "Client.Frames.FrameError"]
 "Client.Encoding.Transcode" = ["Math.Wire.TranscodeInto"]
@@ -149,5 +151,5 @@ example = "Math.Bounds.RoundTrip"
 lesson = """
 TryNonZero checks once and returns None for zero. For 5 it returns Some
 with a NonZero storing 4. Divide takes that checked value and reconstructs
-the positive divisor with Succ. The last equality explains why dividing
-17 by that value gives 3. The proof covers every natural numerator."""
+the positive divisor with Succ. Divide(17, NonZero(4)) returns 3.
+DivRem(17, NonZero(4)) also gives the leftover, returning (3, 2)."""
