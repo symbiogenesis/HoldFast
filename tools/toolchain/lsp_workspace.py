@@ -52,7 +52,7 @@ type Probe = Callable[
 SYMBOL_METHOD = "workspace/symbol"
 PROBE_METHOD = "holdfast/probeProof"
 _DIAGNOSTICS = "packageDiagnostics"
-FIX_KIND = "quickfix"
+FIX_KIND = lsp_actions.FIX_KIND
 RENAME_METHODS = frozenset({"textDocument/prepareRename", "textDocument/rename"})
 METHODS = frozenset({"textDocument/definition", "textDocument/references", "textDocument/hover",
                      "textDocument/signatureHelp", "textDocument/documentSymbol", "textDocument/completion"}) | RENAME_METHODS

@@ -77,15 +77,18 @@ def verify_session(wire: dict[str, object], observation: dict[str, object], uri:
     expected_sequence = ["initialize", "preview", "after", "again"]
     doc = {"uri": uri}
     preview_version = -1
+    advertised = [KIND]
 
     def _check_client_caps(caps: dict[str, object]) -> None:
         actions = obj(obj(caps.get("textDocument")).get("codeAction"))
         literal = obj(actions.get("codeActionLiteralSupport"))
         kinds = obj(literal.get("codeActionKind")).get("valueSet")
         require(KIND in clients._array(kinds), "client lacks literal rewrite actions")
+        if "quickfix" in clients._array(kinds) or "" in clients._array(kinds):
+            advertised.append("quickfix")
 
     def _check_server_caps(caps: dict[str, object]) -> None:
-        require(caps.get("codeActionProvider") == {"codeActionKinds": [KIND]}, "rewrite unavailable")
+        require(caps.get("codeActionProvider") == {"codeActionKinds": advertised}, "rewrite unavailable")
 
     def _check_preview(result: object) -> None:
         action = obj(clients._array(result)[0])

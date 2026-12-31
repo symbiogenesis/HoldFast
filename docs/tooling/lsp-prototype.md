@@ -45,8 +45,9 @@ In Neovim, `K` shows hover, `grr` finds references, `gO` lists symbols and
 `:lua vim.lsp.buf.definition()` jumps to a declaration. The default server
 navigates accepted pure source and reports diagnostics on incomplete or
 unsupported code.
-Clients can also request inferred local types, semantic tokens with delta updates,
-explicit formatting edits, callable or value completion and signature help.
+Clients can also request inferred local types and argument names, semantic tokens
+with delta updates, explicit formatting edits, callable or value completion
+and signature help.
 Selected unfinished expressions get bounded value proposals.
 [Hints](#authoring-hints) · [Editor operations](#pure-editor-operations) ·
 [Completion and signatures](#callable-discovery) · [Single-expression recovery](#single-expression-recovery-completion)
@@ -147,12 +148,32 @@ that belong to another source snapshot.
 
 ## Authoring hints
 
-`textDocument/inlayHint` shows `: Nat` or `: bool` at the end of an inferred
-local identifier wholly inside the requested range. The server takes the type
-from the compiler. Hints omit parameters, constants and explicitly typed
-bindings and carry no edits. Constants appear in the outline with symbol kind
-14. The producer checks their static values before publishing facts.
+`textDocument/inlayHint` shows `: Nat` or `: bool` after an inferred local
+identifier. It omits type hints for explicitly typed bindings, parameters
+and constants. Constants appear in the outline with symbol kind 14.
+
+At a checked pure call, the server shows the parameter name before each
+positional argument whose type occurs more than once in the signature.
+It also labels Boolean literals. It skips written labels and a bare name
+identical to its parameter. Each hinted identifier or argument must fit
+entirely inside the requested range. Hints carry no edits.
 [Hint fixtures](../../tools/tests/test_holdfast_lsp_hints.py) · [Wider editor contract](tooling-protocols.md#language-server-protocol)
+
+Use **Add argument names** on the function name in `Groups(17, 5)` to
+write `Groups(count: 17, size: 5)`. On the second argument it writes
+`Groups(17, size: 5)`. The action targets the innermost enclosing call,
+keeps existing labels and only inserts text. It checks the whole module
+and the new label references before returning a versioned `refactor.rewrite`.
+[Labeled calls](../language/reference.md#expressions-and-operators)
+
+For an unresolved name such as `conut`, request a quick fix on the identifier.
+**Did you mean 'count'?** appears only if the corrected reference resolves
+and the complete module checks. The pure worker tries up to eight distinct
+identifiers from the source within one insertion, deletion, substitution or
+adjacent swap. It skips names under three characters, larger candidate sets
+and ties. Both actions require literal code actions and versioned document
+edits. The client decides whether to apply them.
+[Action tests](../../tools/tests/test_holdfast_lsp_actions.py)
 
 ## Pure editor operations
 

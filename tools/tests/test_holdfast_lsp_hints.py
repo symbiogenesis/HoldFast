@@ -118,6 +118,20 @@ def _inferred_types_scopes_and_ranges() -> None:
            "a same-spelled function supplied the type or hint site of a local binding")
 
 
+def _parameter_hints() -> None:
+    call = "public Nat Run(Nat count) => Pack(count, Pack(1 + 2, 4, false), ready: true);"
+    server = _server("// 😀\r\nmodule H;\r\npublic Nat Pack(Nat count, Nat size, bool ready) => count;\r\n" + call)
+    expected = [{"kind": 2, "label": name + ":", "paddingRight": True,
+                 "position": {"line": 3, "character": call.index(token)}}
+                for token, name in (("Pack(1", "size"), ("1 +", "count"), ("4,", "size"), ("false", "ready"))]
+    ensure(_result(server, _params(end=(3, 999))) == expected,
+           "parameter hints lost nesting or repeated the matching name or written label")
+    ensure(_result(server, _params((3, call.index("1 +")), (3, call.index("2,")))) == [],
+           "a partially enclosed argument received a hint")
+    ensure(_result(server, _params((3, call.index("1 +")), (3, call.index("2,") + 1))) == expected[1:2],
+           "hint for an exact argument did not start at its first token")
+
+
 def _explicit_annotations_and_inferred_flags() -> None:
     text = ("module Typed;\r\npublic Nat F() {\r  let Nat count = 1;\n"
             "  let bool ready = true;\r\n  let next = count + 1;\n  return next;\n}")
@@ -319,6 +333,7 @@ def _real_process_hints_and_unsaved_edits() -> None:
 
 def cases() -> list[Case]:
     return [Case("inferred-types-sibling-scopes-and-exact-ranges", _inferred_types_scopes_and_ranges),
+            Case("parameter-hints-nested-arguments-and-suppression", _parameter_hints),
             Case("explicit-local-annotations-and-inference-flags", _explicit_annotations_and_inferred_flags),
             Case("invalid-ranges-lifecycle-and-no-resolve", _invalid_ranges_and_lifecycle),
             Case("incremental-edits-refusal-and-resynchronization", _edits_refusal_and_resynchronization),

@@ -218,9 +218,12 @@ compiler. [Named goals](elaboration-prototype.md#named-goals)
 
 Monarch supplies lexical highlighting. A separate pure LSP session syncs
 versioned overlays for hover, definition, references, symbols, inlay hints and
-semantic tokens. Formatting returns a version-bound edit. Source-derived
-content renders as text. Compile and evaluate survive Monaco failure.
-[Language server](lsp-prototype.md)
+semantic tokens. Choose **Type and argument hints** to see inferred local types
+and parameter names. In Monaco, open Code Actions on a checked call for
+**Add argument names** or on a misspelled name for a
+[checked spelling suggestion](lsp-prototype.md#authoring-hints).
+Formatting and code actions return versioned edits. Source-derived content
+renders as text. Compile and evaluate survive Monaco failure.
 
 ### Repair an inline assertion
 

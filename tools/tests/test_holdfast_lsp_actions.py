@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from tests.harness import Case, ensure
 from tests.test_holdfast_lsp_projection import _error_code, _notice, _request
-from toolchain import authoring_preview, lsp_action_clients, lsp_actions, trace_runtime
+from toolchain import authoring_preview, lsp_action_clients, lsp_actions, trace_runtime, translate
 from toolchain.lsp import Server
 from toolchain.protocol_json import decode_message, encode_message, read_frame
 
@@ -68,12 +68,64 @@ def _stdio() -> None:
            "a comment or an excluded action kind produced a rewrite")
 
 
+def _checked_action(text: str, target: str, kind: str) -> list[dict[str, object]]:
+    server = Server(checker=lambda _: None)
+    server.handle(_initialize(kind=kind))
+    server.handle(_notice("initialized"))
+    server.handle(_open())
+    server.handle(_notice("textDocument/didChange", {"textDocument": {"uri": _URI, "version": 8},
+                                                   "contentChanges": [{"text": text}]}))
+    prefix = text[:text.rindex(target)]
+    row, column = prefix.count("\n"), len(prefix.split("\n")[-1])
+    stale = _action(row, column, column, only=[kind])
+    cast("dict[str, object]", stale["params"])["textDocument"] = {"uri": _URI, "version": 7}
+    ensure(_error_code(server.handle(stale)) == -32801, "old document version produced a checked edit")
+    response = server.handle(_action(row, column, column, only=[kind]))[0]
+    ensure("result" in response, f"action query failed: {response}")
+    ensure(server.documents[_URI].text == text, "a proposed edit mutated the editor buffer")
+    return cast("list[dict[str, object]]", response["result"])
+
+
+def _labels_and_spelling() -> None:
+    prefix = "// 😀\r\nmodule Calls;\r\npublic Nat Pack(Nat count, Nat size, bool ready) => count;\r\n"
+    call = "public Nat Run(Nat n) => Pack(n, // keep,\r\n    (1 + 2), ready: true);"
+    def action(title: str, kind: str, edits: list[dict[str, object]]) -> list[dict[str, object]]:
+        return [{"title": title, "kind": kind, "edit": {"documentChanges": [
+            {"textDocument": {"uri": _URI, "version": 8}, "edits": edits}]}}]
+    count_at = call.index("n,")
+    labels: list[dict[str, object]] = [{"range": _range(3, count_at, count_at), "newText": "count: "},
+                                       {"range": _range(4, 4, 4), "newText": "size: "}]
+    for selected, expected in (("Pack", labels), ("1 +", labels[1:])):
+        ensure(_checked_action(prefix + call, selected, "refactor.rewrite")
+               == action("Add argument names", "refactor.rewrite", expected), "wrong positional suffix or version")
+    named = call.replace("(1 +", "size: (1 +").replace("Pack(n,", "Pack(count: n,")
+    translate((prefix + named).encode())
+    ensure(not _checked_action(prefix + named, "Pack", "refactor.rewrite"), "action duplicated labels")
+    run = "public Nat Run() => Pcak(2, 3, true);"
+    ensure(_checked_action(prefix + run, "Pcak", "quickfix")[0]["title"] == "Did you mean 'Pack'?",
+           "a misspelled function name lost its checked call repair")
+    for word in ("conut", "countt", "cont", "counz"):
+        run = f"public Nat Run(Nat count, bool court) => {word};"
+        start = run.index(word)
+        expected = action("Did you mean 'count'?", "quickfix",
+                          [{"range": _range(3, start, start + len(word)), "newText": "count"}])
+        ensure(_checked_action(prefix + run, word, "quickfix") == expected, f"missed spelling fix for {word}")
+    for source in ("public Nat Run(Nat count, Nat court) => cout;",
+                   "public Nat Run(Nat amount) => count;",
+                   "public Nat Run(Nat count) { const Nat Pick = conut; return Pick; }",
+                   "public Nat Run(Nat count) => counz + missing;",
+                   "public Nat Run(Nat count) => count;"):
+        word = "conut" if "const Nat Pick" in source else source.split("=> ")[1].split()[0].rstrip(";")
+        ensure(not _checked_action(prefix + source, word, "quickfix"),
+               f"speculative or ambiguous edit for {source}")
+
+
 def _selection_and_lifecycle() -> None:
     for expression in ("x == x", "x // retain\n == true", "(x == true) == false"):
         source = f"module M; public bool F(bool x) => {expression};".encode()
         ensure(authoring_preview.selection(source, 0, len(source)) is None,
                "a nonliteral, comment-bearing, or ambiguous range produced an edit")
-    for versions, kind in ((False, "refactor"), (True, "quickfix")):
+    for versions, kind in ((False, "refactor"), (False, "quickfix"), (True, "source")):
         server = Server(checker=lambda _: None)
         response = server.handle(_initialize(versions, kind))[0]
         ensure("codeActionProvider" not in cast("dict[str, dict[str, object]]", response["result"])["capabilities"],
@@ -155,6 +207,7 @@ def _editor_evidence_refusals() -> None:
 
 def cases() -> list[Case]:
     return [Case("checked comparison actions over stdio and unsaved overlays", _stdio),
+            Case("checked argument names and typo fixes on overlays", _labels_and_spelling),
             Case("comparison selection, negotiation and generation refusal", _selection_and_lifecycle),
             Case("mixed interpreter generations with an isolated comparison worker", _interpreter_mismatch),
             Case("client application and stale refusal join editor and wire evidence", _editor_evidence),
