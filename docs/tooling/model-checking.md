@@ -474,16 +474,23 @@ The optional `--preserve-progress` adds three requirements.
    These are assumptions about the scheduler.
 
 These sufficient conditions transfer a [progress result](#checking-progress)
-on the abstract machine to the same predicates on projected states. For
-example, check that a committed request eventually receives an answer.
+on the abstract machine to the same predicates on projected states. Add
+`--leads-to committed=true answered=true` to the comparison to check
+that a committed request eventually receives an answer. Use abstract
+field names. The checker requires the trigger to occur on a reachable
+concrete state and checks the response on the smaller graph. With
+`--replay-rocq` the same kernel run proves trigger reachability and derives
+the concrete response from the abstract result and the transfer theorem.
+To examine the abstract property on its own, run the following command.
 
 ```text
 python tools/run.py holdfast-parser model-check examples/retry_refinement.hf Request --leads-to committed=true answered=true --weak-fair Reply --strong-fair Apply --replay-rocq
 ```
 
-Check trigger reachability on the concrete machine separately if needed.
-A refused progress condition can reflect a limitation of this test, even
-when the concrete machine satisfies a particular response property.
+An abstract counterexample can use a choice unavailable in the concrete
+machine. The report keeps it under `abstract_response`. A refused progress
+condition can reflect a limitation of this test even when the concrete
+machine satisfies a particular response property.
 
 On success, `--replay-rocq` checks the [resolved machines](../../tools/rocq/source_machine_refinement.v#refinement),
 both ordered graphs, the reset and step correspondence and preservation of
@@ -496,12 +503,14 @@ this proof.
 | Verdict | Exit | Meaning |
 | --- | --- | --- |
 | `refinement-checked` | 0 | The requested checks passed for the two finite models. |
-| `refused` | 1 | A search failed or the comparison found a violation. For a failed comparison the `recording` replays with `--trace` on the concrete machine. |
+| `refused` | 1 | A search or comparison failed. A concrete step, stop, fairness or cycle violation includes a `recording` for `--trace` on the concrete machine. |
 | `incomplete` | 2 | A search, recording or proof budget ran out. |
 
 `--max-states` applies to each search. Each graph can retain at most
 100,000 edges. Kernel replay allows a total of 8,192 units across both
 graphs, counting states times edges with a minimum edge count of one.
+With `--leads-to` multiply the abstract cost by two for each strongly
+fair action.
 Malformed inputs and rejected proofs fail the command.
 
 ## Extension contract

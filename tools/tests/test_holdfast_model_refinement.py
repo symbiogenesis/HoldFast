@@ -116,6 +116,30 @@ def _ranks() -> None:
         ensure((bad is None) == (len(heights) == 3), "accepted a hidden cycle")
 
 
+def _response() -> None:
+    optional = _machine(_boolean(True), (("done", "bool", _boolean(False)),), (
+        ("Complete", _binary("==", _variable("done"), _boolean(False)), (("done", _boolean(True)),)),
+        ("Wait", _binary("==", _variable("done"), _boolean(False)), ()),
+    ))
+    query = replace(_SHAPE, leads_to=("done=false", "done=true"))
+    left = _concrete()
+    right = (*optional, "Demo")
+    result = check(left, right, query)
+    ensure(result["reason"] == "abstract-response" and "recording" not in result, str(result))
+    valid = check(left, right, replace(query, weak=("Finish",)))
+    ensure(valid["status"] == "refinement-checked" and valid["concrete_trigger_states"] == 2, str(valid))
+    frozen = _machine(_boolean(True), (("visible", "bool", _boolean(False)),), ())
+    unreachable = check((*frozen, "Demo"), right,
+                        replace(query, actions=(), stutter=(), leads_to=("done=true", "done=true")))
+    ensure(unreachable["reason"] == "premature-stop", "ignored the terminal condition")
+    idle = _machine(_boolean(True), (("visible", "bool", _boolean(False)),), (("Idle", None, ()),))
+    unreachable = check((*idle, "Demo"), right,
+                        replace(query, actions=("Idle=Wait",), stutter=(), leads_to=("done=true", "done=true")))
+    ensure(unreachable["reason"] == "unreachable-concrete-trigger", "accepted a vacuous transfer")
+    with raises(ValueError, msg="tried to transfer a response without checking hidden steps"):
+        check(left, right, replace(query, progress=False))
+
+
 def _limits() -> None:
     left, right = _concrete(), _abstract()
     with patch.object(rocq_cache, "verify_gallina_units") as kernel:
@@ -137,14 +161,15 @@ def _replay() -> None:
     args = ["model-refine", path, "DurableRequest", path, "Request", "--field", "committed=stored",
             "--field", "answered=received", "--action", "Commit=Apply", "--action", "Deliver=Reply",
             "--action", "Observe=Poll", "--stutter", "Retry", "--stutter", "Restart", "--preserve-progress",
-            "--weak-fair", "Deliver", "--strong-fair", "Commit", "--replay-rocq"]
+            "--weak-fair", "Deliver", "--strong-fair", "Commit",
+            "--leads-to", "committed=true", "answered=true", "--replay-rocq"]
     with redirect_stdout(out := StringIO()):
         status = holdfast_parser.main(args)
     result = json.loads(out.getvalue())
     ensure(status == 0 and result["status"] == "refinement-checked" and result["max_consecutive_stutters"] == 2,
            "the retry and restart model was not accepted")
     proof = result["rocq"]
-    ensure(proof["rocqchk"] and proof["assumptions"] == [] and "Comparison.progress" in proof["audited"],
+    ensure(proof["rocqchk"] and proof["assumptions"] == [] and "Comparison.transferred" in proof["audited"],
            "progress passed without a checked instance")
     with (patch.object(model_refinement, "_rank", return_value=(dict.fromkeys(range(4), 0), None)),
           raises(RuntimeError, msg="trusted a false stuttering rank") as error):
@@ -157,6 +182,7 @@ def cases() -> list[Case]:
         Case("refinement binds typed observations and total explicit action maps", _mappings),
         Case("replay failures at reset, hidden and visible steps, stops and fairness", _witnesses),
         Case("compare all 4096 hidden graphs to bounded walk enumeration", _ranks),
+        Case("require a real trigger and a response under the declared fairness", _response),
         Case("refinement refuses incomplete explorations, traces and kernel budgets", _limits),
         Case("audit retry and restart refinement and reject a fabricated rank", _replay, lane="toolchain"),
     ]

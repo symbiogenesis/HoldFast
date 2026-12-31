@@ -93,6 +93,12 @@ def _graph(model: _Model, edges: _Graph) -> tuple[dict[str, int], dict[int, str]
     return actions, terms, graph
 
 
+def _predicate(test: str, fields: dict[str, int]) -> str:
+    field, _, value = test.partition("=")
+    n = int(value == "true") if value in {"true", "false"} else int(value)
+    return f"Binary Eq (Current {fields[field]}) (Literal {n})"
+
+
 def refinement(concrete: Exploration, abstract: Exploration, binding: Binding, heights: dict[int, int] | None) -> Node:
     """Replay both ordered graphs and the proposed simulation in one kernel audit."""
     fields = {name: i for i, name in enumerate(concrete.model.fields)}
@@ -136,6 +142,25 @@ Theorem progress : forall trigger goal,
 Proof. exact (RefinementReview.progress _ _ _ _ _ _ _ _ bounded). Qed.
 """
         refs.extend(("Comparison.bounded", "Comparison.progress"))
+    if binding.response is not None:
+        code += f"""Definition request := {_predicate(binding.response.trigger, spec)}.
+Definition answer := {_predicate(binding.response.goal, spec)}.
+Definition starts s := test request (view projection s).
+Definition responds s := test answer (view projection s).
+Theorem contract : result specification right request answer (map snd weak) (map snd strong) true.
+Proof. apply correspondence. vm_compute. reflexivity. Qed.
+Theorem transferred :
+  match_reached (interpret implementation) starts /\\
+  ~ failure (interpret implementation) starts responds (map fst weak) (map fst strong).
+Proof.
+  split.
+  - apply (proj1 (matches_iff (interpret implementation) (length left)
+      {_list(terms.values())} starts ltac:(vm_compute; reflexivity))). vm_compute. reflexivity.
+  - intro failed. pose proof (progress (test request) (test answer) failed) as impossible.
+    discriminate (proj2 (proj2 contract) impossible).
+Qed.
+"""
+        refs.extend(("Comparison.contract", "Comparison.transferred"))
     unit = (code + "End Comparison.\n").encode()
     report: dict[str, object] = {"accepted": True, "assumptions": [], "rocqchk": True}
     source_theory.replay_units(Path(__file__).resolve().parents[2], "machines",
@@ -149,11 +174,6 @@ def emit(compiler: _Compiler, decl: Node, model: _Model, edges: _Graph, query: P
     fields = {name: i for i, name in enumerate(model.fields)}
     actions, _, graph = _graph(model, edges)
 
-    def predicate(test: str) -> str:
-        field, _, value = test.partition("=")
-        n = int(value == "true") if value in {"true", "false"} else int(value)
-        return f"Binary Eq (Current {fields[field]}) (Literal {n})"
-
     if report["status"] not in ("progress-checked", "counterexample"):
         raise ValueError("Rocq requires a complete progress verdict")
     answer = "true" if report["status"] == "progress-checked" else "false"
@@ -164,8 +184,8 @@ Import ListNotations SourceMachine MachineProgress MachineModel.
 Module Decision.
 Definition specification := {_declaration(compiler, decl, fields)}.
 Definition graph : list event := {graph}.
-Definition request := {predicate(query.trigger)}.
-Definition response_test := {predicate(query.goal)}.
+Definition request := {_predicate(query.trigger, fields)}.
+Definition response_test := {_predicate(query.goal, fields)}.
 Definition weak : list nat := {_list(str(actions[a]) for a in query.weak_fair)}.
 Definition strong : list nat := {_list(str(actions[a]) for a in query.strong_fair)}.
 Theorem answer : result specification graph request response_test weak strong {answer}.

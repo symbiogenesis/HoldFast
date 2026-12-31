@@ -3,7 +3,7 @@
 
 from collections import deque
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from toolchain import model_check
 from toolchain.hashing import sha256_bytes
@@ -26,6 +26,7 @@ class Projection:
     progress: bool = False
     weak: tuple[str, ...] = ()
     strong: tuple[str, ...] = ()
+    leads_to: tuple[str, str] | None = None
 
 
 @dataclass(frozen=True)
@@ -34,6 +35,7 @@ class Binding:
     labels: dict[str, str | None]
     weak: tuple[str, ...]
     strong: tuple[str, ...]
+    response: model_check.Progress | None = None
 
 
 def _pairs(entries: tuple[str, ...]) -> dict[str, str]:
@@ -72,7 +74,13 @@ def _bind(concrete: Exploration, abstract: Exploration, mapping: Projection) -> 
         raise ValueError(f"select up to {model_check.MAX_FAIR_ACTIONS} visible concrete actions for fairness")
     if len({names[action] for action in fair}) != len(fair):
         raise ValueError("use one concrete action for each fair abstract action")
-    return Binding(fields, labels, mapping.weak, mapping.strong)
+    response = None
+    if mapping.leads_to is not None:
+        if not mapping.progress:
+            raise ValueError("--leads-to requires --preserve-progress")
+        response = model_check.Progress(*mapping.leads_to, tuple(names[n] for n in mapping.weak),
+                                        tuple(names[n] for n in mapping.strong))
+    return Binding(fields, labels, mapping.weak, mapping.strong, response)
 
 
 def _rank(graph: model_check._Graph, binding: Binding) -> tuple[dict[int, int], int | None]:
@@ -98,7 +106,7 @@ def _rank(graph: model_check._Graph, binding: Binding) -> tuple[dict[int, int], 
     return {s: h for s, h in height.items() if count[s] == 0}, unresolved
 
 
-def _compare(source: Input, concrete: Exploration, abstract: Exploration,
+def _compare(source: Input, reference: Input, concrete: Exploration, abstract: Exploration,
              binding: Binding, progress: bool, replay_rocq: bool, report: Node) -> Node:
     model, spec = concrete.model, abstract.model
     edges = concrete.edges
@@ -175,10 +183,25 @@ def _compare(source: Input, concrete: Exploration, abstract: Exploration,
                 walk.append((state, actions[name]))
             return reject("stutter-cycle", start, tuple(walk), cycle_length=len(walk) - seen[state])
         report["max_consecutive_stutters"] = max(heights.values())
+    if binding.response is not None:
+        predicates = binding.response.bind(spec)
+        trigger_count = sum(map(predicates[0], view.values()))
+        report["concrete_trigger_states"] = trigger_count
+        if not trigger_count:
+            return {**report, "status": "refused", "reason": "unreachable-concrete-trigger"}
+        response = model_check._check_progress(*reference, spec, abstract.edges, cast("Node", report["abstract"]),
+                                               binding.response, *predicates)
+        report["abstract_response"] = response
+        if response["status"] != "progress-checked":
+            return {**report, "status": "incomplete" if response["status"] == "incomplete" else "refused",
+                    "reason": "abstract-response"}
     if replay_rocq:
         from toolchain import model_replay
 
-        cost = sum(len(g.edges) * max(1, sum(map(len, g.edges.values()))) for g in (concrete, abstract))
+        def cost_of(g: Exploration) -> int:
+            return len(g.edges) * max(1, sum(map(len, g.edges.values())))
+
+        cost = cost_of(concrete) + cost_of(abstract) * (1 if binding.response is None else 1 << len(binding.strong))
         if cost > model_check.MAX_PROGRESS_REPLAY_WORK:
             return {**report, "status": "incomplete", "reason": "refinement-replay-limit"}
         report["rocq"] = model_replay.refinement(concrete, abstract, binding, heights)
@@ -200,5 +223,7 @@ def check(concrete: Input, abstract: Input, mapping: Projection, *,
     binding = _bind(left, right, mapping)
     report.update(fields=dict(binding.fields), actions=dict(binding.labels), weak_fair=list(binding.weak),
                   strong_fair=list(binding.strong))
+    if mapping.leads_to is not None:
+        report["leads_to"] = list(mapping.leads_to)
     report["comparison_sha256"] = json_digest(report)
-    return _compare(concrete, left, right, binding, mapping.progress, replay_rocq, report)
+    return _compare(concrete, abstract, left, right, binding, mapping.progress, replay_rocq, report)

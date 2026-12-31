@@ -2161,6 +2161,8 @@ def _argument_parser() -> argparse.ArgumentParser:
     refine.add_argument("--preserve-progress", action="store_true", help="check termination of hidden steps, stops and fairness")
     refine.add_argument("--weak-fair", action="append", default=[], metavar="CONCRETE")
     refine.add_argument("--strong-fair", action="append", default=[], metavar="CONCRETE")
+    refine.add_argument("--leads-to", nargs=2, metavar=("TRIGGER", "GOAL"),
+                        help="transfer a response between two abstract FIELD=VALUE predicates")
     refine.add_argument("--replay-rocq", action="store_true", help="kernel-check a successful comparison")
     arithmetic = commands.add_parser("check-arithmetic", help="kernel-check partial word operations against their checked variants")
     arithmetic.add_argument("source", type=Path)
@@ -3136,7 +3138,8 @@ def _dispatch_parsed(
                 specification = (implementation if abstract.data == concrete.data else
                                  holdfast_parser.parse_source(compiled, abstract.data, surface=True))
             mapping = model_refinement.Projection(tuple(args.field), tuple(args.action), tuple(args.stutter),
-                                                  args.preserve_progress, tuple(args.weak_fair), tuple(args.strong_fair))
+                                                  args.preserve_progress, tuple(args.weak_fair), tuple(args.strong_fair),
+                                                  (args.leads_to[0], args.leads_to[1]) if args.leads_to else None)
             limit = model_check.DEFAULT_MAX_STATES if args.max_states is None else args.max_states
             result = model_refinement.check((concrete.data, implementation, args.implementation),
                                             (abstract.data, specification, args.specification),
