@@ -324,6 +324,12 @@ public Nat Read(Slot s) { assert true by ?step; return s.Value; }
                 one = probe_candidates(snapshot, candidates, premises=[cast("str", value["id"])])
                 ensure([item["fits"] for item in cast("list[Node]", one["results"])] == [True, False],
                        f"record invariants could not be selected separately: {one}")
+                limit = HoldFastError("limit", 1, 1, "precondition budget exhausted")
+                with patch.object(elaborate._Elaborator, "_prove_bool_precondition", side_effect=limit):
+                    exhausted = probe_candidates(snapshot, candidates[:1])
+                [refusal] = cast("list[Node]", exhausted["results"])
+                ensure(refusal["diagnostic"] == {"kind": "limit", "message": limit.message}
+                       and refusal["missingPremise"] is None, f"precondition limit misreported: {refusal}")
             release_goal(snapshot)
             ensure(all(item["fits"] for item in cast("list[Node]", full["results"])),
                    f"missing proof premise: {full}")
