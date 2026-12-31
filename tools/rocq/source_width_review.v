@@ -14,6 +14,10 @@ Definition range_sound : forall g t (e : expr g t) r x,
 Definition expressions : forall g t (a : expr g t) r,
   execute (lower_expr a) r = source a r := translation.
 
+Theorem natural_subtraction : forall x y : nat,
+  arithmetic SaturatingMinus (Z.of_nat x) (Z.of_nat y) = Z.of_nat (x - y).
+Proof. intros x y. cbn [arithmetic]. lia. Qed.
+
 Definition direct_semantics : forall g (p : formula g) r v,
   direct p r = Some v <-> means p r v := direct_exact.
 

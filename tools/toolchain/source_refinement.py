@@ -124,7 +124,7 @@ class _Projection:
             name = head.value
             if len(args) == 2:
                 if spec is None:
-                    op = _OP.get(name)
+                    op = "SaturatingMinus" if name == "Nat.SaturatingSub" else _OP.get(name)
                 else:
                     op = next((op for key, op in _WORD_OP.items() if name == f"int_{key}_{spec.name}"), None)
                 if op is not None:
@@ -177,7 +177,13 @@ class _Projection:
                 candidates = self.model.candidates()
             for row in islice(candidates, budget):
                 self.checker.reset_budget()
-                if self.model.validate(row) is not None:
+                try:
+                    witness = self.model.validate(row)
+                except HoldFastError as exc:
+                    if exc.budget_exhausted:
+                        return "exhausted", None
+                    raise
+                if witness is not None:
                     return "refuted", row
         return ("proved" if complete else "exhausted"), None
 

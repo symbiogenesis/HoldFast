@@ -16,6 +16,7 @@ from toolchain.cli import holdfast_parser
 ROOT = TOOLS.parent
 SAMPLE = ROOT / "examples/refinement.hf"
 _NAT = b"module M; public Nat F(Nat x) requires x <= 5 ensures x * x != 8 => x;"
+_CLAMP = b"module M; public Nat F(Nat x) requires x <= 5 ensures Nat.SaturatingSub(x, 1) != 0 => x;"
 _SIGNED = b"module M; public i8 F(i8 x, i8 y) requires y != 0i8 => x / y;"
 
 
@@ -35,7 +36,8 @@ def _project() -> None:
             ensure(not emitted and bool(ref) and "Scope.rejects" in text and entry.get("countervaluation") == point,
                    str(entry))
         with patch.object(rocq_cache, "verify_gallina_units", side_effect=AssertionError("exhaustion began proof replay")):
-            for source, budget in [(_NAT, 5), (_SIGNED, 0), (SAMPLE.read_bytes(), 254)]:
+            unbounded = _NAT.replace(b"requires x <= 5 ", b"")
+            for source, budget in [(_NAT, 5), (unbounded, 256), (_SIGNED, 0), (SAMPLE.read_bytes(), 254)]:
                 report = source_refinement.replay(ROOT, compiled, source, budget)
                 ensure(not report["complete"] and not report["accepted"] and not report["audited"]
                        and all(e["status"] == "exhausted" for e in cast("list[source_refinement.Object]", report["obligations"])), str(report))
@@ -72,6 +74,10 @@ def _residual() -> None:
     with parser.cached_build(ROOT) as compiled:
         proof = source_refinement.replay(ROOT, compiled, _NAT, 6)
         ensure(proof["accepted"] is True and proof["scope"] == "residual-clause", str(proof))
+        clamp = source_refinement.replay(ROOT, compiled, _CLAMP, 6)
+        entry, = cast("list[source_refinement.Object]", clamp["obligations"])
+        ensure(entry.get("countervaluation") == {"x": 0} and "Clause0.verdict" in cast("list[str]", clamp["audited"]),
+               str(clamp))
         negative = source_refinement.replay(ROOT, compiled, _SIGNED, 128)
         ensure(negative["complete"] is True and not negative["accepted"] and "Clause0.verdict" in cast("list[str]", negative["audited"]),
                str(negative))

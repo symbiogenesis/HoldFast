@@ -84,7 +84,7 @@ _ARITHMETIC: Group = (
         "invalid_premise", "guarded_division", "natural_cast", "nonlinear_guard", "static_alignment",
         "affine_failure", "clipped_bounds", "truncated", "invalid_row", "forged_claim", "exhausted",
         "scoped", "checked_cover", "checked_witness", "rejects", "outside", "full_word", "unjustified",
-        "checked_scope", "undefined_is_not_false",
+        "checked_scope", "undefined_is_not_false", "natural_subtraction",
     )),
 )
 _MACHINES: Group = (
@@ -129,7 +129,7 @@ _REVIEW = {
     "contracts": "02d84f204044deb13b711862d12813a996217d850cf15c16ba8646da44748b04",
     "safety": "bb8c399d436e26d849dfe08bafad1ed3700979aa1b5a7600ae2ffb6438bd23f7",
     "loans": "69b17a8f2835812a7d095513cf728866cff795df285d42677b8c33aa738f5a5b",
-    "arithmetic": "a7654d0af2c4403fd0adcf85c7715f5898eef4eb93e60778e8989c80216009b6",
+    "arithmetic": "be934922116938456d3e0017efed8c0f62d6856d10c5c604f55038dbdf3cf43e",
     "machines": "eca8b8cde003d0b943fdd6605405840c3deb3e0424547278ade2a7ed4f8247ac",
     "typing": "db44976efea9ab439bfe3c6c5fba78bb91018a19e3c13a67ed9c39b488ac4e59",
 }

@@ -32,12 +32,13 @@ Definition legal (c : column) x :=
   lower c <= x <= upper c /\ fits (kind c) x = true.
 Definition valuation g r := Forall2 legal g r.
 
-Inductive operation := Plus | Minus | Times | Quotient | Remainder.
+Inductive operation := Plus | Minus | Times | Quotient | Remainder | SaturatingMinus.
 
 Definition arithmetic op x y :=
   match op with
   | Plus => x + y | Minus => x - y | Times => x * y
   | Quotient => Z.quot x y | Remainder => Z.rem x y
+  | SaturatingMinus => Z.max 0 (x - y)
   end.
 
 Definition guarded op (y : Z) :=
