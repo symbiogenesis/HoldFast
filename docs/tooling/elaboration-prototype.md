@@ -335,7 +335,17 @@ checking.
 [Symbolic type correspondence](../../tools/tests/test_holdfast_graded_modal.py#_symbolic_type_correspondence) · [Generic record grade substitution](../../tools/tests/test_holdfast_graded.py#_generic_record_grade_substitution) · [Graded frontend record](../assurance/completion-log.md#q25bj-reconstruct-checked-graded-domain-evidence)
 
 Use `--infer-grades` to infer omitted local grades and `@ _`
-placeholders, including parameter allowances, before replay. The `derive-combinator` and
+placeholders, including parameter allowances, before replay.
+`check-grades` lists source edits in `inferred_grades.replacements`. Each
+entry links a binder name and solution key (`hole`) to the UTF-8 byte
+`span` of its underscore and a `replacement` such as `NatBound(3)`.
+Use only the source identified by `source_sha256`. Apply the entries
+together, from the last span to the first. The command leaves the file
+untouched. It offers edits only when whole placeholders cover the solution
+and the explicit source replays with inference off, preserving the core
+terms, types, demand rows and support digests.
+
+The `derive-combinator` and
 `synthesize-graded` commands exercise bounded derivation and search.
 [Grade inference replay](../../tools/tests/test_holdfast_graded_inference.py) · [Derived combinators](../../tools/tests/test_holdfast_graded_combinators.py) · [Grade-directed synthesis](../../tools/tests/test_holdfast_graded_synthesis.py)
 
