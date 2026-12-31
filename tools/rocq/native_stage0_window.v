@@ -114,24 +114,24 @@ Proof.
   remember (a mod 8) as k. lia.
 Qed.
 
-Lemma spill n base s r v zero : reserved n base -> In r (active n) ->
-  stopped s = false -> bank s 2 = root base -> bank s (source zero r) = v -> valid v = true ->
-  exists t, Block [write_word zero r (tagged v)] s t /\ stopped t = false /\ bank t = bank s /\
+Lemma spill_value base s r v w :
+  slot base r mod 8 = 0 -> allowed (slot base r) = true -> (slot base r =? host) = false ->
+  stopped s = false -> valid v = true ->
+  execute s w = storing s (slot base r) v (tagged v) ->
+  exists t, Block [w] s t /\ stopped t = false /\ bank t = bank s /\
     stored t (slot base r) v /\ outside base [r] s t.
 Proof.
-  intros R H live sp value ok.
-  destruct (footprint _ _ _ R H) as [member [align _]].
-  destruct (checked _ _ _ R H) as [addr [guard away]].
-  pose (q := slot base r). fold q in addr,guard,away,align |- *.
+  intros align guard away live ok decoded.
+  pose (q := slot base r). fold q in decoded,guard,away,align |- *.
   pose proof (packed_fits _ ok) as bound.
   pose (t := machine (pc s + 4) (bank s) (C.store_bytes 8 q (packed v) (memory s))
     (replace (tags s) (q/8) (marker v)) (returns s) false).
   exists t. split.
   - apply (Next s _ [Store q 8 (tag v) (packed v)] t); [assumption| |reflexivity|constructor].
-    rewrite (decode_store _ base), addr, value by assumption. unfold storing. rewrite guard.
+    rewrite decoded. unfold storing. rewrite guard.
     unfold allowed in guard. apply andb_true_iff in guard as [range _]. rewrite range,ok.
-    assert (tag v = (if tagged v then 1 else 0)) by (destruct v; reflexivity).
-    rewrite H0,N.eqb_refl,orb_true_r. unfold store_value.
+    assert (mode : tag v = (if tagged v then 1 else 0)) by (destruct v; reflexivity).
+    rewrite mode,N.eqb_refl,orb_true_r. unfold store_value.
     rewrite N.mod_small by exact bound. rewrite away. unfold t,marker. destruct v; reflexivity.
   - split; [reflexivity|]. split; [reflexivity|]. split.
     + split; [apply round_bytes; exact bound|unfold t; cbn [tags]; unfold replace; now rewrite N.eqb_refl].
@@ -142,21 +142,42 @@ Proof.
       destruct (N.eqb_spec (a/8) (q/8)) as [same|]; [pose proof (granule _ _ align same); lia|reflexivity].
 Qed.
 
+Lemma spill n base s r v zero : reserved n base -> In r (active n) ->
+  stopped s = false -> bank s 2 = root base -> bank s (source zero r) = v -> valid v = true ->
+  exists t, Block [write_word zero r (tagged v)] s t /\ stopped t = false /\ bank t = bank s /\
+    stored t (slot base r) v /\ outside base [r] s t.
+Proof.
+  intros R H running sp value ok.
+  destruct (footprint _ _ _ R H) as [member [align _]].
+  destruct (checked _ _ _ R H) as [addr [guard away]].
+  apply spill_value; try assumption.
+  now rewrite (decode_store _ base), addr, value by assumption.
+Qed.
+
+Lemma fill_value s q r v : r <> 0 -> allowed q = true -> stored s q v -> valid v = true ->
+  loading s q r (tagged v) =
+    Some ([Load q 8 (tag v) (packed v); Register r (tag v) (packed v)], assign s r v).
+Proof.
+  intros dest guard [bytes marker_ok] ok.
+  unfold loading. rewrite guard,orb_true_r.
+  unfold allowed in guard. apply andb_true_iff in guard as [range _]. rewrite range.
+  cbn [andb]. unfold read. change (N.to_nat 8) with 8%nat. rewrite bytes,marker_ok.
+  transitivity (loaded s r q 8 (packed v) v).
+  - destruct v; [discriminate|reflexivity| | | |]; unfold marker,tagged;
+      cbn [tag]; repeat rewrite N.eqb_refl; reflexivity.
+  - unfold loaded,write. rewrite ok, (proj2 (N.eqb_neq r 0) dest). reflexivity.
+Qed.
+
 Lemma fill n base s r v : reserved n base -> In r (active n) ->
   bank s 2 = root base -> stored s (slot base r) v -> valid v = true ->
   execute s (load r (tagged v)) =
     Some ([Load (slot base r) 8 (tag v) (packed v); Register r (tag v) (packed v)], assign s r v).
 Proof.
-  intros R H sp [bytes marker_ok] ok.
+  intros R H sp bytes ok.
   destruct (footprint _ _ _ R H) as [member _].
   destruct (checked _ _ _ R H) as [addr [guard _]].
-  rewrite (decode_load _ base), addr by assumption. unfold loading. rewrite guard,orb_true_r.
-  unfold allowed in guard. apply andb_true_iff in guard as [range _]. rewrite range.
-  cbn [andb]. unfold read. change (N.to_nat 8) with 8%nat. rewrite bytes,marker_ok.
-  transitivity (loaded s r (slot base r) 8 (packed v) v).
-  - destruct v; [discriminate|reflexivity| | | |]; unfold marker,tagged;
-      cbn [tag]; repeat rewrite N.eqb_refl; reflexivity.
-  - unfold loaded,write. rewrite ok. apply live in H. rewrite (proj2 (N.eqb_neq r 0) ltac:(lia)). reflexivity.
+  rewrite (decode_load _ base), addr by assumption. apply fill_value; try assumption.
+  apply live in H. lia.
 Qed.
 
 Definition writes zero values rs := map (fun r => write_word zero r (tagged (values (source zero r)))) rs.

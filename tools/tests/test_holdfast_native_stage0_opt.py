@@ -382,6 +382,30 @@ def _clients_and_cli_case() -> None:
                    f"unaccounted {decision} site in {key}")
 
 
+def _callee_transfers(pipeline: dict[str, Any]) -> None:
+    """Decode the selector tables independently of the assembler."""
+    report = pipeline["callee_transfers"]
+    for i, row in zip(range(82), report["slots"], strict=True):
+        offset = 16 * i
+        ensure(row["offset"] == offset, "misplaced overflow row")
+        for op, form in (("clear", 0x3023), ("sd", 0x3023), ("sc", 0x4023), ("ld", 0x3003), ("lc", 0x200F)):
+            word = row[op]
+            store = op in {"clear", "sc", "sd"}
+            displacement = ((word >> 25) << 5) + ((word >> 7) & 31) if store else word >> 20
+            scratch = (word >> (20 if store else 7)) & 31
+            ensure((word & 0x707F) == form and ((word >> 15) & 31) == 2 and displacement == offset
+                   and scratch == (0 if op == "clear" else 5), f"bad callee {op} at c2+{offset}")
+    for r, row in zip(range(8, 32), report["moves"], strict=True):
+        fields = (r << 15) | (5 << 7)
+        ensure(row == {"register": r, "addi": fields | 0x13, "cmove": fields | 0xFEA0005B},
+               f"wrong return move from register {r}")
+    ensure(report["errors"] == [0x293 | (code << 20) for code in range(32)], "wrong error materialization")
+    ensure(report["overflow_counts"] == {
+        name: [max(span - 24, 0) for span in row["register_span"]]
+        for name, row in pipeline["registers"].items()
+    }, "wrong overflow count")
+
+
 def _pipeline_results(checked: dict[str, Any]) -> None:
     ensure({"StageLoops.verified", "StageSpecialize.verified", "StageInline.verified", "StagePipeline.linked",
             "StagePipeline.publication", "StagePipeline.exports", "packet_effects.pipeline_execution_3",
@@ -405,11 +429,16 @@ def _pipeline_results(checked: dict[str, Any]) -> None:
             "packet_effects.words_checked", "slots_effects.words_checked",
             "packet_effects.windows_3", "packet_effects.windows_9", "slots_effects.windows_0"}
            <= set(checked["pipeline_theorems"]), "missing caller transfer or cleanup proof")
+    ensure({"StageOverflow.footprint", "StageOverflow.spill", "StageOverflow.reload", "StageOverflow.charge",
+            "StageOverflow.prologue", "StageOverflow.result", "StageOverflow.epilogue", "StageOverflow.call",
+            "StageOverflow.controls", "packet_effects.transfer_words", "slots_effects.transfer_words",
+            "packet_effects.calls_3", "packet_effects.calls_9", "slots_effects.calls_0"}
+           <= set(checked["pipeline_theorems"]), "missing callee transfer proof")
     ensure({"StageReuse.reproduce", "StageReuse.valid", "StageReuse.exact_rebuild", "StageReuse.replay",
             "StageReuse.controls", "slots_effects.incremental_service"} <= set(checked["pipeline_theorems"]),
            "missing copied-body check or mixed rebuild proof")
     for name in ("loops", "specialize", "inline", "pipeline", "reuse", "layout", "stack", "work", "delivery",
-                 "fault", "placement", "bank", "machine", "realization", "certificate", "window", "return"):
+                 "fault", "placement", "bank", "machine", "realization", "certificate", "window", "return", "overflow"):
         filename = f"native_stage0_{name}.v"
         ensure(checked["pipeline_sha256"][filename] == sha256_bytes((TOOLS / "rocq" / filename).read_bytes()),
                f"wrong proof identity for {filename}")
@@ -422,6 +451,7 @@ def _pipeline_results(checked: dict[str, Any]) -> None:
     for client, capacities in (("first_slice", {"3", "9"}), ("copy_service", {"0"})):
         probe = checked["probes"][client]
         pipeline = probe["pipeline"]
+        _callee_transfers(pipeline)
         placements = pipeline["spill_layouts"]
         registers = pipeline["registers"]
         saves = pipeline["caller_saves"]
@@ -532,6 +562,8 @@ def _stale_caller_case() -> None:
 
 
 def _allocation_refusals_case() -> None:
+    with TestCase().assertRaisesRegex(ValueError, "unsupported Stage 0 register span"):
+        native_stage0_pipeline._overflow({"TooWide": {"register_span": [83, 46]}})
     slot = {"slot": 0, "slot_kind": "cap"}
     ir = {"functions": [{"name": "Test", "frame": {"spill_slots": [slot]}}]}
     for change in ({"slot": 1}, {"slot_kind": "tag"}):
@@ -579,6 +611,20 @@ def _wrong_cleanup_case() -> None:
            f"wrong misplaced cleanup refusal: {detail[:700]}")
 
 
+def _wrong_overflow_case() -> None:
+    """Keep the offset and scratch register but lose the capability tag on the last slot."""
+    encode = dialect.encode
+
+    def change(op: str, args: list[int], pc: int) -> int:
+        return encode("ld" if op == "lc" and args == [5, 1296, 2] else op, args, pc)
+
+    with patch.object(dialect, "encode", change), TestCase().assertRaises(RuntimeError) as refused:
+        native_stage0_opt.qualify_native_stage0_opt(ROOT)
+    detail = str(refused.exception)
+    ensure("packet_effects.v" in detail and "Unable to unify" in detail,
+           f"wrong overflow reload refusal: {detail[:700]}")
+
+
 def _stale_projection_case() -> None:
     """Both Python projections omit one iteration of the payload copy."""
     project = native_service_replay.project_with_slots
@@ -617,6 +663,8 @@ def cases() -> list[Case]:
         Case("NativeStage0Opt refuses an understated stack peak", _undercharged_stack_case, lane="toolchain"),
         Case("NativeStage0Opt refuses a missing caller save", _undercharged_save_case, lane="toolchain"),
         Case("NativeStage0Opt refuses a cleanup word targeting the adjacent slot", _wrong_cleanup_case,
+             lane="toolchain"),
+        Case("NativeStage0Opt refuses a scalar reload in the last capability slot", _wrong_overflow_case,
              lane="toolchain"),
         Case("NativeStage0Opt refuses matching projection errors on both sides", _stale_projection_case, lane="toolchain"),
     ]
