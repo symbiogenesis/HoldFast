@@ -24,6 +24,18 @@ Definition hf_bit (xs : list bool) (n : N) :=
   nth (Nat.pred (N.to_nat n)) xs false.
 Definition hf_max (base : N) (xs : list N) := fold_right N.max base xs.
 Definition hf_sum (xs : list N) := fold_right N.add 0 xs.
+Definition hf_repeat {A} (xs : list A) (n : N) := List.concat (repeat xs (N.to_nat n)).
+Lemma hf_repeat_step {A} (xs : list A) (n : N) :
+    hf_repeat xs (n + 1) = xs ++ hf_repeat xs n.
+Proof. unfold hf_repeat. rewrite N2Nat.inj_add, Nat.add_1_r. reflexivity. Qed.
+Lemma hf_sum_le xs ys : Forall2 N.le xs ys -> hf_sum xs <= hf_sum ys.
+Proof. intro bounds. unfold hf_sum. induction bounds; cbn [fold_right]; lia. Qed.
+Lemma hf_nat_ind (p : N -> Prop) :
+    p 0 -> (forall n, p n -> p (n + 1)) -> forall n, p n.
+Proof.
+  intros base step n. induction n using N.peano_ind; [assumption|].
+  rewrite <- N.add_1_r. auto.
+Qed.
 Fixpoint hf_ascii (s : string) : list N :=
   match s with EmptyString => [] | String c rest => N_of_ascii c :: hf_ascii rest end.
 Definition hf_decimal (n : N) := hf_ascii (NilZero.string_of_uint (N.to_uint n)).
@@ -136,6 +148,7 @@ _BUILTINS = {
     "Contains": "In", "Unique": "NoDup", "Get": "hf_get", "Some": "Some",
     "Select": "filter", "ConcatMap": "flat_map", "Product": "hf_product",
     "Append": "app", "OneBasedBit": "hf_bit", "BitVectors": "hf_bits",
+    "PointwiseLe": "(Forall2 N.le)", "RepeatList": "hf_repeat",
     "Length": "hf_length", "Through": "hf_upto", "MaxFrom": "hf_max", "Sum": "hf_sum",
     "Less": "N.ltb", "AtMost": "N.leb", "Subtract": "N.sub", "Or": "orb", "Find": "find",
     "Prepend": "cons", "Fold": "fold_left", "FoldRight": "fold_right", "ExistsIn": "existsb",
@@ -143,6 +156,7 @@ _BUILTINS = {
     "Every": "every", "Any": "some", "Map": "map",
 }
 _FACTS = {
+    "SumLe": "hf_sum_le", "RepeatStep": "hf_repeat_step", "Refl": "eq_refl",
     "InHead": "in_eq", "FindWitness": "hf_find_witness", "EqSelf": "N.eqb_refl", "EqTrue": "N.eqb_eq",
     "EqFalse": "N.eqb_neq", "NotLess": "N.nlt_ge", "AndTrue": "Bool.andb_true_iff",
     "AtMostTrue": "N.leb_le", "AtMostFalse": "N.leb_gt",
@@ -217,6 +231,8 @@ class _Context:
             name = _name(node)
             if name in bound:
                 return f"hf_v_{name}"
+            if name in {"Nat", "bool"}:
+                return _TYPES[name]
             if name == "None":
                 return "None"
         if kind == "member" and _name(node) in self.members:
@@ -301,6 +317,34 @@ class _Context:
             proof = self._proof(args[1], bound.copy())
             branch = f"{{ {proof} }}" if op == "FlatWitness" else f"2: {{ {proof} }}"
             return f"apply {step}. exists {value(args[0])}. split. {branch}"
+        if op == "Revert" and args and all(a["kind"] == "name" and _name(a) in bound for a in args):
+            names = [value(a) for a in args]
+            bound.difference_update(map(_name, args))
+            return f"revert {' '.join(names)}."
+        if op in {"InductList", "InductNat"} and len(args) == (6 if op == "InductList" else 5):
+            target = value(args[0])
+            base = self._proof(args[1], bound.copy())
+            names = " ".join(map(introduce, args[2:-1]))
+            step = self._proof(args[-1], bound.copy())
+            using = " using hf_nat_ind" if op == "InductNat" else ""
+            return f"induction {target} as [|{names}]{using}. {{ {base} }} {{ {step} }}"
+        if op in {"Branch", "OptionCases"} and len(args) == (4 if op == "Branch" else 5):
+            expr = value(args[0])
+            fact = introduce(args[-3])
+            negative = self._proof(args[-1], bound.copy())
+            pattern = f" as [{introduce(args[1])}|]" if op == "OptionCases" else ""
+            positive = self._proof(args[-2], bound.copy())
+            return f"destruct {expr}{pattern} eqn:{fact}. {{ {positive} }} {{ {negative} }}"
+        if op == "RewriteIn" and len(args) == 2 and args[1]["kind"] == "name":
+            return f"rewrite {value(args[0])} in {value(args[1])}."
+        if op == "Pointwise" and not args:
+            return "repeat (apply Forall2_cons; [lia|]); apply Forall2_nil."
+        if op == "Prove" and len(args) == 3:
+            claim = value(args[0])
+            proof = self._proof(args[2], bound.copy())
+            return f"assert ({claim}) as {introduce(args[1])}. {{ {proof} }}"
+        if op == "Substitute" and len(args) == 1 and args[0]["kind"] == "name":
+            return f"subst {value(args[0])}."
         if op == "Either" and len(args) == 5:
             fact = value(args[0])
             left, right = introduce(args[1]), introduce(args[3])
@@ -423,7 +467,7 @@ def finite_contracts(source: bytes, *extensions: bytes) -> FiniteUnit:
     context = _Context()
     lines = [
         f"(* HoldFast source SHA-256 {sha256_bytes(source)} *)",
-        "From Stdlib Require Import List NArith Lia DecimalString String Ascii.",
+        "From Stdlib Require Import List NArith PeanoNat Lia DecimalString String Ascii.",
         "Import ListNotations.",
         "Local Open Scope N_scope.",
         "Local Open Scope list_scope.",
