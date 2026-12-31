@@ -1,5 +1,5 @@
 (* SPDX-License-Identifier: Apache-2.0 *)
-(* [Finite replay claims](../../PLAN.md#q25te). These statements fix
+(* [Finite replay claims](../../docs/assurance/source-theory.md#contract-rules). These statements fix
    the observable exits, state encoding and executable erasure. *)
 From Stdlib Require Import List Bool.
 Require Import source_contracts source_contracts_manifest source_contracts_locals

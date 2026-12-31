@@ -13,7 +13,8 @@ type Group = tuple[tuple[str, ...], tuple[str, ...]]
 _CORE = ("sync_core", "source_contracts", "source_contracts_review", "source_contracts_core")
 _CONTRACTS: Group = (
     (*_CORE, "source_contracts_manifest", "source_contracts_locals", "source_contracts_tables",
-     "source_contracts_finite_review"),
+     "source_contracts_finite_review", "source_contracts_rank", "source_contracts_language",
+     "source_contracts_rank_review"),
     (
         *(f"ContractReview.{name}" for name in (
             "execution", "derivation", "vc", "ordered", "snapshot", "weakest", "exact",
@@ -30,7 +31,12 @@ _CONTRACTS: Group = (
             "lookup", "executable", "completeness", "supplied", "complete", "missing_error", "cleanup",
             "order", "stale", "framing", "histories",
         )),
-        "Manifest.sufficient", "Tables.correspondence",
+        "Manifest.sufficient", "Tables.correspondence", "Rank.correspondence", "LocalSource.simulation",
+        *(f"RankReview.{name}" for name in (
+            "minimum", "sufficient", "decreasing", "expressions", "case_split", "frame", "summary",
+            "call", "requires_entry", "erasure", "check_final_head", "completeness", "checked", "saved",
+            "nested_valid", "back_edge", "inadequate", "both_exits", "partial",
+        )),
     ),
 )
 _SAFETY: Group = (
@@ -126,7 +132,7 @@ def _groups(section: str | None) -> dict[str, Group]:
 # Bind the exported names, unit order and independent statement files.
 # A change to a reviewed interface requires comparing it to the rule again.
 _REVIEW = {
-    "contracts": "02d84f204044deb13b711862d12813a996217d850cf15c16ba8646da44748b04",
+    "contracts": "d5c659cc0bc15133a9cd5b881c35a340d8266cfb09c618546a5fccf366a0cac5",
     "safety": "bb8c399d436e26d849dfe08bafad1ed3700979aa1b5a7600ae2ffb6438bd23f7",
     "loans": "69b17a8f2835812a7d095513cf728866cff795df285d42677b8c33aa738f5a5b",
     "arithmetic": "be934922116938456d3e0017efed8c0f62d6856d10c5c604f55038dbdf3cf43e",
