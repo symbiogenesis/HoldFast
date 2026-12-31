@@ -3,15 +3,25 @@
 
 import json
 import subprocess
+import tempfile
 from contextlib import redirect_stdout
 from dataclasses import replace
 from io import StringIO
-from typing import cast
+from pathlib import Path
+from typing import Any, cast
 from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure, raises
 from tests.test_holdfast_lsp_projection import _error_code, _notice, _request
-from toolchain import elaborate, lsp, parser, smt_trial, sync_lowering, verification_site
+from toolchain import (
+    elaborate,
+    lsp,
+    native_stage0_rewrite,
+    parser,
+    smt_trial,
+    sync_lowering,
+    verification_site,
+)
 from toolchain.cli import holdfast_parser
 from toolchain.elaborate_types import Node
 from toolchain.hashing import sha256_bytes
@@ -118,6 +128,59 @@ def _checked_paths() -> None:
             _native_branch(lowered, raw=raw, taken=taken)
 
 
+def _stage0_replay() -> None:
+    rule = native_stage0_rewrite.RULE
+    args = ["inspect-verification", str(COPY), "--stage0-rule", rule]
+    with redirect_stdout(output := StringIO()):
+        ensure(holdfast_parser.main(args) == 0, "Stage 0 inspection failed")
+    report = json.loads(output.getvalue())
+    source = COPY.read_bytes()
+    wide = source.replace(b"index & 63u32", b"index & 127u32")
+    with parser.cached_build(ROOT) as compiled:
+        neighbor = cast("dict[str, Any]", verification_site.inspect_site(ROOT, compiled, wide, stage0_rule=rule))
+        for current, record, mask, decision, calls in (
+            (source, report, 63, "eliminated", "inlined"), (wide, neighbor, 127, "retained", "retained"),
+        ):
+            proof = record["stage0"]
+            cert = proof["certificate"]
+            ensure(proof["status"] == "checked" and proof["axioms"] == []
+                   and cert["theorem"] == rule and cert["decision"] == decision and cert["depth"] == 4256
+                   and cert["premise"] == {"register": 1, "upper": mask, "limit": 64, "holds": mask == 63}
+                   and {rule, "local_guard", "rewrite_call", "rewrite_sites", "rewrite_execution"} <= set(cert["theorems"]),
+                   "missing specialized guard replay")
+            ensure(cert["source_sha256"] == sha256_bytes(current)
+                   and cert["guard"]["span"] == record["binding"]["guard_span"]
+                   and cert["mask_expression"]["span"] == record["binding"]["mask_span"]
+                   and record["compiler"]["decision"] == "retained" and record["target"]["decision"] == "unknown",
+                   "rewrite confused the source, C, Stage 0 or target endpoints")
+            ensure(len(cert["calls"]) == 5 and {row["function"] for row in cert["calls"]}
+                   == {"CanSubmit", "Submit", "CanTake", "Take", "HasLiveRequestId"},
+                   "incomplete consumer inventory")
+            for row in cert["calls"]:
+                fn = row["function"]
+                expected = b"wireIdx" if fn == "HasLiveRequestId" else (
+                    b"ring.Produced" if fn.endswith("Submit") else b"ring.Consumed")
+                ensure(row["decision"] == calls and current[slice(*row["span"])] == b"SlotIndex(" + expected + b")"
+                       and row["argument_register"] != row["result_register"], "stale call operand or span")
+        with raises(ValueError) as caught:
+            verification_site.inspect_site(ROOT, compiled, wide, stage0_rule=rule, retained=report)
+        ensure("rewrite certificate" in str(caught.exception), "accepted stale narrow guard at wider mask")
+        with raises(ValueError):
+            verification_site.inspect_site(ROOT, compiled, source, stage0_rule=rule, replay=False)
+        cert = report["stage0"]["certificate"]
+        for change in ({"theorem": "StageSpecialize.checked"}, {"calls": cert["calls"][:-1]},
+                       {"premise": {**cert["premise"], "upper": 62}}):
+            with patch.dict(cert, change), raises(ValueError) as caught:
+                verification_site.inspect_site(ROOT, compiled, source, stage0_rule=rule, retained=report)
+            ensure("rewrite certificate" in str(caught.exception), "changed theorem, copy or premise accepted")
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "inspection.json"
+        path.write_text(output.getvalue(), encoding="utf-8")
+        with redirect_stdout(replayed := StringIO()):
+            ensure(holdfast_parser.main([*args, "--check-stage0", str(path)]) == 0, "certificate replay failed")
+        ensure(json.loads(replayed.getvalue())["stage0"] == report["stage0"], "nonreproducible certificate")
+
+
 def _withdraw_claims() -> None:
     source = COPY.read_bytes()
     with parser.cached_build(ROOT) as compiled:
@@ -154,5 +217,6 @@ def cases() -> list[Case]:
         Case("discard late source verification on an overlay edit", _late_hover),
         Case("a stale slot bound certificate cannot justify the other mask", _stale_proof),
         Case("typed SlotIndex, Rocq replay, both native paths and matching hover", _checked_paths, lane="toolchain"),
+        Case("Stage 0 guarded rewrite and all specialized callers on both masks", _stage0_replay, lane="toolchain"),
         Case("withdraw verification on stale, missing or skipped evidence", _withdraw_claims, lane="toolchain"),
     ]

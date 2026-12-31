@@ -1403,7 +1403,13 @@ def lower_source_to_stage0_ir(root: Path, source_path: Path, *, schema: int = 1)
     source = parser.read_source(resolved)
     with parser.cached_build(root) as compiled:
         parsed = parser.parse_source(compiled, source, surface=True)
-    checked = elaborate.elaborate(source, parsed)
+    return lower_checked_to_stage0_ir(source_rel, elaborate.elaborate(source, parsed), schema=schema)
+
+
+def lower_checked_to_stage0_ir(source_rel: str, checked: CheckedElaboration, *, schema: int) -> dict[str, object]:
+    """Use the same elaboration for a source-site query and both Stage 0 exports."""
+    if type(schema) is not int or schema not in (1, 2):
+        raise ValueError("expected Stage-0 IR schema 1 or 2")
     if ledger := solver_ledger.ledger(checked.gallina):
         raise ValueError(f"{source_rel} relies on solver axioms: {ledger}")
 

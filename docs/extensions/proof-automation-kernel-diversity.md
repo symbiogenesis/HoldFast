@@ -62,6 +62,23 @@ Check the same rewrite under a valid guard and on a reachable unguarded path.
 Replay the certificates for the applied case and refuse a changed theorem or
 stale guard certificate. [Cinch laws and rewrites](https://cinch.systems/learn/19-rewrites-and-performance/)
 
+The [Stage 0 inspection](../../tools/toolchain/native_stage0_rewrite.py)
+supports one rule, [`StageSpecialize.mask_lt`](../../tools/rocq/native_stage0_specialize.v#mask_lt).
+It replaces a register comparison `r < k` by true when the current register
+holds an integer bounded by `b` and `b < k`. The [local proof](../../tools/rocq/native_stage0_specialize.v#apply_mask_lt)
+derives that bound from a successful execution of the preceding assignment.
+For every choice of argument and result registers, the
+[inlined assignment](../../tools/rocq/native_stage0_pipeline.v#slot_copy)
+and the [retained call](../../tools/rocq/native_stage0_pipeline.v#slot_call)
+implement the corresponding masked result and fallback. Both preserve the
+caller's memory, frame slots and loans. Passing a capability traps without
+writing a result. The pass
+[invalidates the bound](../../tools/rocq/native_stage0_specialize.v#post)
+if a load overwrites the register. The inspection matches one guard in
+`SlotIndex` and checks the complete [service projection](unified-source-contract.md#stage-0-specialization-and-inlining)
+at depth 4,256. This opt-in replay uses the existing specialization pass.
+It does not register new rules for packages or alter definitional equality.
+
 <a id="independent-minimal-cic-second-checker"></a>
 
 ## Independent minimal-CIC second proof checker

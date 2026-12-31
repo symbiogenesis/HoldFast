@@ -139,8 +139,11 @@ def _replay(root: Path, site: _Site, *, replay: bool) -> Node:
 
 
 def inspect_site(root: Path, compiled: parser.Build, source: bytes, *,
-                 replay: bool = True, offset: int | None = None) -> Node:
+                 replay: bool = True, offset: int | None = None, stage0_rule: str | None = None,
+                 retained: Node | None = None) -> Node:
     """Produce one live record. No verdict is imported from a prior source revision."""
+    if (retained is not None and stage0_rule is None) or (stage0_rule is not None and not replay):
+        raise ValueError("Stage 0 inspection requires --stage0-rule and enabled proof replay")
     parsed = parser.parse_source(compiled, source, surface=True)
     checked = elaborate.elaborate(source, parsed)
     site = _site(parsed, checked)
@@ -192,6 +195,16 @@ def inspect_site(root: Path, compiled: parser.Build, source: bytes, *,
                                "range_status": status, "index_domain": [0, 2**32 - 1], "assumptions": [],
                                "index_64": sample},
                     "target": {"decision": "unknown", "reason": "missing exact-image correspondence"}}
+    if stage0_rule is not None:
+        from toolchain import native_stage0_rewrite
+
+        stage0 = native_stage0_rewrite.replay(checked, source, binding, stage0_rule, retained)
+        certificate = stage0["certificate"]
+        record["stage0"] = stage0
+        summary.extend((
+            f"Stage 0 guard {certificate['decision']} ({certificate['reason']})",
+            f"{stage0_rule} checked, {len(certificate['calls'])} calls {certificate['call_decision']}",
+        ))
     identity = json_digest(record)
     summary.append(f"Evidence SHA-256 {identity}")
     return {**record, "evidence_sha256": identity, "summary": "\n".join(summary)}
