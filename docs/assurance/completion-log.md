@@ -502,6 +502,18 @@ carry no completed hours.
 | Q25xi | X | 14 | 8–20 | n/a | n/a |
 | Q25xj | X | 16 | 9–23 | n/a | n/a |
 | Q25xk | X | 10 | 6–14 | n/a | n/a |
+| Q25xl | X | 2 | 1–3 | n/a | n/a |
+| Q25xm | X | 4 | 2–6 | n/a | n/a |
+| Q25xn | X | 4 | 2–6 | n/a | n/a |
+| Q25xo | X | 20 | 11–29 | n/a | n/a |
+| Q25xp | X | 8 | 4–12 | n/a | n/a |
+| Q25xq | X | 16 | 9–23 | n/a | n/a |
+| Q25xr | X | 18 | 10–26 | n/a | n/a |
+| Q25xs | X | 18 | 9–27 | n/a | n/a |
+| Q25xt | X | 20 | 10–30 | n/a | n/a |
+| Q25xu | X | 12 | 6–18 | n/a | n/a |
+| Q25xv | X | 16 | 8–24 | n/a | n/a |
+| Q25xw | X | 12 | 6–18 | n/a | n/a |
 
 <a id="q19-qualify-existing-proof-tooling-and-one-reusable-component"></a>
 
@@ -12859,3 +12871,159 @@ in the [sparse text](../../tools/rocq/native_stage0_low_call.v#installed).
 The surrounding shifts, stores, installed stack and whole image need
 separate proofs.
 [Remaining Q25dh obligations](../../PLAN.md#q25dh)
+
+<a id="q25xl-derive-the-guarded-stage-0-word-writer-from-the-optimized-export"></a>
+
+## Q25xl · Derive the guarded Stage 0 word writer from the optimized export
+
+The [writer proof](../../tools/rocq/native_stage0_word.v#guarded)
+uses the normalized `WriteU32` body and the four calls to the low byte
+helper. It checks the four byte writes in order. If the policy refuses
+any write the evaluator publishes no result.
+[Remaining Q25dh obligations](../../PLAN.md#q25dh)
+
+<a id="q25xm-select-the-shifts-and-stores-around-the-four-stage-0-byte-calls"></a>
+
+## Q25xm · Select the shifts and stores around the four Stage 0 byte calls
+
+The [selected calls](../../tools/rocq/native_stage0_word_call.v#publish_byte)
+connect the shifts, spills, reloads and byte stores to the relocated
+helper. The proof retains the destination frame and suspended caller
+across the transfers.
+[Remaining Q25dh obligations](../../PLAN.md#q25dh)
+
+<a id="q25xn-execute-the-complete-stage-0-word-writer-in-one-linked-image"></a>
+
+## Q25xn · Execute the complete Stage 0 word writer in one linked image
+
+The [instruction proof](../../tools/rocq/native_stage0_word_image.v#correspondence)
+connects the four stores to one fetched trace of 405 instructions,
+including cursor cleanup and return. The four bytes agree with the
+little-endian result. The stores clear the affected granule tags and
+preserve the rest of the frame below the spill area. The proof assumes a represented
+caller with 31 registers, a writable span below the spills and a matching
+return. Installed stack authority and the final ABI remain open.
+[Remaining Q25dh obligations](../../PLAN.md#q25dh)
+
+<a id="q25xo-parse-nested-type-arguments-and-callable-signatures-in-holdfast"></a>
+
+## Q25xo · Parse nested type arguments and callable signatures in HoldFast
+
+The [type parser](../../tools/toolchain/parser/Types.hf#Types)
+uses [classified tokens](../../tools/toolchain/parser/Declarations.hf#Symbols)
+at signature and constraint sites. The [Menhir comparison](../../tools/toolchain/native_parser.py#_reference_types)
+checks nesting, spans and ordered children through applications,
+products, callable binders, results, captures and effects.
+The [stack test](../../tools/toolchain/native_parser.py#_type_stack)
+accepts 256 saved frames and refuses the next push. The proof audits
+cover local contracts on 202 type and 292 declaration exports with
+zero open holes and no trusted solver verdict.
+[Remaining Q25de obligations](../../PLAN.md#q25de)
+
+<a id="q25xp-index-explicitly-typed-local-bindings-in-holdfast-bodies"></a>
+
+## Q25xp · Index explicitly typed local bindings in HoldFast bodies
+
+The [body pass](../../tools/toolchain/parser/Types.hf#Annotated)
+finds `let`, `var` and `const` annotations in bodies, cancellation
+blocks, `using` bindings, nested lambdas and expression-local bindings.
+The [controls](../../tools/tests/test_holdfast_native_parser.py)
+distinguish patterns and inferred names, reject malformed type arguments
+and refuse altered binder keywords and spans. The comparison runs at
+both C optimization levels. Iteration modes and template interiors are
+outside the index.
+[Remaining Q25de obligations](../../PLAN.md#q25de)
+
+<a id="q25xq-recover-packet-registers-and-spills-from-words-and-tag-bits"></a>
+
+## Q25xq · Recover packet registers and spills from words and tag bits
+
+The [stored-state step](../../tools/rocq/packet_storage.v#instruction)
+reconstructs operands and saved capabilities using a register word,
+its tag and one bit per memory granule. The [controls](../../tools/tests/test_holdfast_packet_execution.py#_storage)
+check mismatched tags, malformed dormant bits and clearing a tag by
+writing an unchanged scalar byte.
+[Remaining Q25dl obligations](../../PLAN.md#q25dl)
+
+<a id="q25xr-prove-packed-packet-replay-agreement-at-every-retired-prefix"></a>
+
+## Q25xr · Prove packed packet replay agreement at every retired prefix
+
+The [agreement proof](../../tools/rocq/packet_storage_replay.v#agreement)
+preserves the trace and distinguishes normal halt, exhaustion, failed
+fetch and refusal at every instruction budget. The [caller theorem](../../tools/rocq/packet_storage_replay.v#certify)
+allows arbitrary prior scratch words, bytes and tags while retaining the
+initial data root and register zero. It recovers the caller return
+location, rejection status and defined private bytes from the linked
+history. Fresh Sail runs and independent history replay covered ten linked
+development images and 7,411 retired instructions. The kernel audit
+checked 838 theorem references across 86 units with no axioms.
+[Remaining Q25dl obligations](../../PLAN.md#q25dl)
+
+<a id="q25xs-check-finite-machine-refinement-against-typed-projections"></a>
+
+## Q25xs · Check finite machine refinement against typed projections
+
+The [comparison command](../tooling/model-checking.md#comparing-two-machines)
+requires complete safe graphs, type-matched fields and an explicit
+decision for every concrete action. The [trace theorem](../../tools/rocq/source_machine_refinement_review.v#preservation)
+covers all finite paths from reset. Rocq rechecks both ordered graphs.
+[Failure controls](../../tools/tests/test_holdfast_model_refinement.py#_witnesses)
+replay changed resets, disabled actions, incorrect successors and hidden
+writes against the concrete source.
+[Remaining Q25ib obligations](../../PLAN.md#q25ib)
+
+<a id="q25xt-preserve-fair-responses-through-bounded-hidden-steps"></a>
+
+## Q25xt · Preserve fair responses through bounded hidden steps
+
+The [transfer proof](../../tools/rocq/source_machine_refinement.v#transfer)
+maps a concrete terminal or repeating violation to an abstract one.
+The rank decreases on hidden steps. Enabling and occurrence transfer
+separately for weak and strong fairness. [Tests](../../tools/tests/test_holdfast_model_refinement.py#_ranks)
+compare the rank computation with walk enumeration on 4,096 graphs.
+The [kernel controls](../../tools/rocq/source_machine_refinement_review.v#controls)
+reject an unavailable representative, a wrong action, a constant
+rank and an omitted edge on either side.
+[Remaining Q25ib obligations](../../PLAN.md#q25ib)
+
+<a id="q25xu-replay-a-projected-response-and-its-concrete-trigger-in-one-kernel-audit"></a>
+
+## Q25xu · Replay a projected response and its concrete trigger in one kernel audit
+
+The [instance generator](../../tools/toolchain/model_replay.py#refinement)
+proves the abstract response, concrete trigger reachability and absence of
+a concrete violation in the same replay. The [retry example](../../examples/retry_refinement.hf)
+covers nine concrete states, fourteen edges and at most two consecutive
+hidden steps. The audit checks empty assumptions and `rocqchk`.
+The checker [rejects an unreachable concrete trigger](../../tools/tests/test_holdfast_model_refinement.py#_response)
+even when the abstract trigger is reachable.
+[Remaining Q25ib obligations](../../PLAN.md#q25ib)
+
+<a id="q25xv-replay-durable-append-and-ownership-migration-at-every-reachable-cut"></a>
+
+## Q25xv · Replay durable append and ownership migration at every reachable cut
+
+The [SQLite observer](../../tools/tests/test_holdfast_append_upgrade.py#_edges)
+checked 102 edges and 377 operations across 27 states. It caught a
+duplicate effect on the second delivery. The [transaction](../../tools/tests/fixtures/append_upgrade.py#dispatch)
+preserves queued work through rollback and commit, rejects a stale worker,
+recovers the migration identity and requires reconciliation after expiry.
+The response proof covers 24 reachable trigger states under the declared
+fairness and reconciliation assumptions. A separate race checks either
+serialization of a worker and a migration.
+[Remaining Q25ib obligations](../../PLAN.md#q25ib)
+
+<a id="q25xw-check-reordered-append-delivery-and-recovery-through-a-bounded-partition"></a>
+
+## Q25xw · Check reordered append delivery and recovery through a bounded partition
+
+The [delivery model](../../tools/tests/fixtures/append_transport.hf)
+and [SQLite replay](../../tools/tests/test_holdfast_append_upgrade.py#_transport)
+cover both arrival orders, a full inbox and a simulated partition across
+26 states, 46 edges and 156 events. Rocq checks recovery under weak
+fairness for reconnection and first delivery. Removing either assumption
+yields a replayable cycle. The [restart test](../../tools/tests/test_holdfast_append_upgrade.py#_restart)
+recovers both committed identities after process exit. The tests use
+one host and one request key.
+[Remaining Q25ib obligations](../../PLAN.md#q25ib)
