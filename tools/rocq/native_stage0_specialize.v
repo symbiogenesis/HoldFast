@@ -101,16 +101,26 @@ Definition check (facts : Facts) e :=
   | _ => e
   end.
 
+(* The [source-site rule](../../docs/extensions/proof-automation-kernel-diversity.md#opt-in-rewrite-lemmas)
+   requires a fact about the current register contents. An earlier mask
+   literal alone does not justify the replacement. *)
+Lemma mask_lt regs r b k :
+  holds (Upper b) (regs r) -> (b <? k)%N = true ->
+  eval_expr regs (EBin BLt (EVar r) (EConst k)) = eval_expr regs (EConst 1).
+Proof.
+  intros [n [E L]] T. apply N.ltb_lt in T.
+  cbn [eval_expr eval_binop]. rewrite E. now rewrite (proj2 (N.ltb_lt n k) ltac:(lia)).
+Qed.
+
 Lemma checked facts regs e :
   agrees facts regs -> eval_expr regs (check facts e) = eval_expr regs e.
 Proof.
   intro H. destruct e; try reflexivity.
   destruct op; try reflexivity; destruct e1; try reflexivity; destruct e2; try reflexivity;
-    specialize (H reg); cbn [check]; destruct (facts reg); try reflexivity;
-    destruct H as [n [E L]].
-  - destruct (bound <? v)%N eqn:T; [|reflexivity]. apply N.ltb_lt in T.
-    cbn [eval_expr eval_binop]. rewrite E. now rewrite (proj2 (N.ltb_lt n v) ltac:(lia)).
+    specialize (H reg); cbn [check]; destruct (facts reg); try reflexivity.
+  - destruct (bound <? v)%N eqn:T; [|reflexivity]. symmetry. exact (mask_lt regs reg bound v H T).
   - destruct (bound <=? v)%N eqn:T; [|reflexivity]. apply N.leb_le in T.
+    destruct H as [n [E L]].
     cbn [eval_expr eval_binop]. rewrite E. now rewrite (proj2 (N.leb_le n v) ltac:(lia)).
 Qed.
 
@@ -154,6 +164,16 @@ Proof.
   - destruct (env callee) as [[kinds body] src].
     destruct (traced d env body _ log) as [[[] mid]|]; try discriminate;
       injection E as <- <-; apply updated; [exact H|exact I|exact H|exact I].
+Qed.
+
+Lemma apply_mask_lt env depth code st log t seen r b k :
+  post empty code r = Upper b -> (b <? k)%N = true ->
+  traced depth env code st log = Some (ResOk t, seen) ->
+  eval_expr (st_regs t) (EBin BLt (EVar r) (EConst k)) = eval_expr (st_regs t) (EConst 1).
+Proof.
+  intros fact_at_site fits run.
+  pose proof (learned env depth empty code st log t seen (fun _ => I) run r) as bound.
+  rewrite fact_at_site in bound. exact (mask_lt (st_regs t) r b k bound fits).
 Qed.
 
 Fixpoint specialize (f : Facts) code :=

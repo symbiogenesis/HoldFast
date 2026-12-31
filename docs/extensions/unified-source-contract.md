@@ -726,9 +726,37 @@ entries for reuse and rejects the old `SlotIndex` and its five inlined callers.
 digests and call sites. Rocq compares the terms directly. The
 [nested example](../../tools/rocq/native_stage0_reuse.v#controls) retains
 an outer call while regenerating the intermediate function that copied
-the helper. These checks cover the single-module IR. A
-[compiled caller](../assurance/workflow-contract.md#reusing-a-compiled-caller)
-still needs the separate ABI, link and image checks.
+the helper.
+
+The [two-pass comparison](../../tools/rocq/native_stage0_reuse.v#reusable)
+adds a wrapper reached through a package re-export. A second chain leads
+from `Library.Slot` through `Bridge.Slot` to `Provider.Slot`. The
+[resolver](../../tools/rocq/native_stage0_reuse.v#resolve) checks the named
+signature at each step. Missing, duplicate, cyclic and mismatched definitions
+prevent reuse. Both builds must resolve every reachable call within the
+acyclic graph bound, even for a caller that keeps its calls opaque.
+
+The first pass copies the provider into the wrapper. The second copies
+the wrapper into the caller, removing its last call. Reuse checks the
+ordered decisions at each pass and the [original entries and paths](../../tools/rocq/native_stage0_reuse.v#same_copies)
+for both copies. Renaming the owner, bypassing the bridge or changing an
+unreachable fallback from zero to nine invalidates reuse even when the
+optimized instructions stay identical. The [rebuild proof](../../tools/rocq/native_stage0_reuse.v#exact_build)
+checks equality with a clean caller build. [Composition](../../tools/rocq/native_stage0_reuse.v#preservation)
+preserves complete traces and frame bounds with the current dispatch table.
+The [guarded execution proof](../../tools/rocq/native_stage0_reuse.v#guarded)
+also checks ordered accesses under the caller's loan policy.
+
+In `check-native-opt`, see `translation_validation.probes.copy_service.pipeline.package_reuse`.
+The [comparison](../../tools/toolchain/native_stage0_pipeline.py#_package_reuse)
+checks both projected `SlotIndex` entries. `copied_providers` identifies
+the wrapper at dispatch index 8 and its dependency at index 5 with their
+re-export paths. Once the mask changes to 127,
+the caller with two copies needs rebuilding to return zero at index 65.
+An opaque caller retains its original call and returns zero on relinking.
+The re-export table and wrapper are Stage 0 fixtures. Production package
+resolution and the [compiled caller](../assurance/workflow-contract.md#reusing-a-compiled-caller)
+still need ABI, link and exact-image evidence.
 
 ### Stage 0 spill allocation and work bounds
 

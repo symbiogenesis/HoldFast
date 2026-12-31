@@ -1007,6 +1007,26 @@ The reader reports the guard in emitted C only when the mask receipt,
 statement mappings and emitted body agree. Missing mappings leave the C
 decision unknown. Exact-image retention and elimination remain unknown.
 
+To inspect the [Stage 0 rewrite](../extensions/proof-automation-kernel-diversity.md#opt-in-rewrite-lemmas),
+save the JSON output and replay the certificate against the same source.
+
+```console
+python tools/run.py holdfast-parser inspect-verification examples/copy_service.hf --stage0-rule StageSpecialize.mask_lt > slot.json
+python tools/run.py holdfast-parser inspect-verification examples/copy_service.hf --stage0-rule StageSpecialize.mask_lt --check-stage0 slot.json
+```
+
+With mask 63, Stage 0 removes the guard and inlines all five calls.
+Change the mask to 127 and repeat the first command with a new output
+file. Stage 0 keeps the guard and all five calls. Removing the guard
+would return 64 at index 64. In both cases `stage0.certificate` gives
+the local premise, decision, source spans, argument and result registers,
+and the digest of each proof input. The [replay](../../tools/toolchain/native_stage0_rewrite.py#replay)
+rebuilds the certificate from the current elaboration, compares it with
+the saved certificate and checks the regenerated proofs with Rocq and
+`rocqchk`. A different theorem, bound, source or caller list fails the
+comparison. This option requires proof replay and is separate from the
+default hover.
+
 Run `python tools/run.py holdfast-lsp --qualify-verification-hover` to
 repeat the unsaved mask edit in [Neovim and Emacs Eglot](../../tools/toolchain/lsp_verification_clients.py).
 The new hover replaces the proof with the counterexample. The server discards

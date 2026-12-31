@@ -159,6 +159,42 @@ Definition slot m :=
 Definition unchecked m :=
   IRFrame [SlotInt;SlotInt] (IRSeq (IRValAssign 1 (mask m)) (IRValAssign 6 (EVar 1))).
 
+(* Interpret the [source fallback](../../examples/copy_service.hf#SlotIndex)
+   with arbitrary caller registers, including an aliased input and output.
+   A capability in place of the scalar must still trap before publication. *)
+Definition slot_result m arg dst st :=
+  match st_regs st arg with
+  | VInt n =>
+    let raw := N.land n m in
+    let answer := if (raw <? 64)%N then raw else 0%N in
+    Some (ResOk (mkState (st_mem st) (upd_reg (st_regs st) dst (VInt answer))
+                         (st_slots st) (st_loans st)))
+  | VCap _ => Some (ResTrap st 1)
+  end.
+
+Theorem slot_call env m arg dst st :
+  env 5 = ([], slot m, 6) ->
+  eval_stage0 5 env (IRCall 5 [arg] dst) st = slot_result m arg dst st.
+Proof.
+  destruct st as [mem regs slots loans]. intro provider.
+  cbn [eval_stage0]. rewrite provider. unfold slot_result.
+  cbv [slot mask eval_stage0 eval_expr eval_binop st_regs st_mem st_slots st_loans
+       upd_reg init_callee_regs_list with_slots Nat.eqb].
+  destruct (regs arg) as [n|c]; [|reflexivity].
+  destruct (N.ltb (N.land n m) 64); reflexivity.
+Qed.
+
+Theorem slot_copy env arg dst st :
+  eval_stage0 5 env (IRValAssign dst (EBin BAnd (EVar arg) (EConst 63))) st =
+  slot_result 63 arg dst st.
+Proof.
+  destruct st as [mem regs slots loans].
+  cbv [slot_result eval_stage0 eval_expr eval_binop st_regs st_mem st_slots st_loans].
+  destruct (regs arg) as [n|c]; [|reflexivity].
+  rewrite (proj2 (N.ltb_lt _ _) (N.le_lt_trans _ 63 64 (N.land_le_r n 63) ltac:(reflexivity))).
+  reflexivity.
+Qed.
+
 Example controls :
   let env : FuncEnv := fun _ => ([],slot 63,6) in
   let arg := mkState (fun _ => 0%N) (fun _ => VInt 64) (init_frame_slots []) (fun _ => false) in

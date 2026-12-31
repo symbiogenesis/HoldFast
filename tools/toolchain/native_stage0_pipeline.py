@@ -317,6 +317,40 @@ def _index(ir: Node, mask: int, source: bytes) -> Node:
     }
 
 
+def _package_reuse(env: str, alternate: str) -> tuple[list[str], Node]:
+    """Connect both re-exported leaves to the projected service dispatch entries."""
+    rows = []
+    paths = [
+        (8, ["Public.Index", "Adapter.Index"]),
+        (5, ["Library.Slot", "Bridge.Slot", "Provider.Slot"]),
+    ]
+    lineage = "; ".join(str(index) for index, _ in paths)
+    checks = [
+        f"  StageProviders.linked StageProviders.original 5 = {env} 5",
+        f"  StageProviders.linked StageProviders.changed 5 = {alternate} 5",
+        f"  StageProviders.lineage (StageProviders.linked StageProviders.original) StageProviders.client = [{lineage}]",
+    ]
+    for index, names in paths:
+        path = "; ".join(f'"{name}"' for name in names)
+        checks.extend(f"  option_map fst (StageProviders.provider StageProviders.{version} {index}) = Some [{path}]"
+                      for version in ("original", "changed"))
+    for policy, reuse, remaining, stale in (("TwoPass", False, 0, 1), ("OpaqueCall", True, 1, 0)):
+        mode = f"StageProviders.{policy}"
+        old, fresh, code = "StageProviders.original", "StageProviders.changed", "StageProviders.client"
+        build = f"(StageProviders.compile {mode} (StageProviders.linked {old}) {code})"
+        rebuild = f"(StageProviders.rebuild_one {mode} {old} {fresh} {code} {code})"
+        checks.extend((
+            f"  StageProviders.reusable {mode} {old} {fresh} {code} {code} = {str(reuse).lower()}",
+            f"  List.length (StageReuse.sites {build}) = {remaining}",
+            f"  StageProviders.probe {mode} {fresh} {build} = Some (VInt {stale})",
+            f"  StageProviders.probe {mode} {fresh} {rebuild} = Some (VInt 0)",
+        ))
+        rows.append({"policy": policy, "reuse": reuse, "original_calls_remaining": remaining,
+                     "old_caller_with_changed_provider": stale, "rebuilt_result": 0})
+    providers = [{"id": index, "path": names} for index, names in paths]
+    return checks, {"argument": 65, "copied_providers": providers, "policies": rows}
+
+
 def _service(ir: Node, neighbor: Node, env: str, entries: dict[str, str], source: bytes) -> tuple[list[str], Node]:
     good = _index(ir, 63, source)
     bad = _index(neighbor, 127, source.replace(b"index & 63u32", b"index & 127u32"))
@@ -375,10 +409,12 @@ def _service(ir: Node, neighbor: Node, env: str, entries: dict[str, str], source
             f"  calls 5 (emit alternate {term}) = calls 5 {term}",
             f"  copies (emit alternate {term}) = []",
         ))
+    package_checks, comparison = _package_reuse(env, "alternate")
+    checks.extend(package_checks)
     lines.append("Theorem pipeline_checks :\n" + " /\\\n".join(checks) + ".")
     return lines, {"slot_index": [good, bad], "view_valid_frame_peak": [2, 1],
                    "ring_occupancy": {"provider": occupancy, "calls": occupancy_sites},
-                   "reuse_after_mask_change": reuse}
+                   "reuse_after_mask_change": reuse, "package_reuse": comparison}
 
 
 def proof(

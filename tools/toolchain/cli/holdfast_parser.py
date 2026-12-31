@@ -1508,8 +1508,10 @@ def _run_inspect_verification(root: Path, args: argparse.Namespace) -> dict[str,
     from toolchain import verification_site
 
     source = holdfast_parser.read_source(args.source)
+    retained = None if args.check_stage0 is None else _load_structured_file(args.check_stage0)
     with holdfast_parser.cached_build(root) as compiled:
-        report = verification_site.inspect_site(root, compiled, source, replay=args.replay_rocq)
+        report = verification_site.inspect_site(root, compiled, source, replay=args.replay_rocq,
+                                               stage0_rule=args.stage0_rule, retained=retained)
     if holdfast_parser.read_source(args.source) != source:
         raise ValueError("source changed during verification inspection")
     return report
@@ -2539,6 +2541,9 @@ def _argument_parser() -> argparse.ArgumentParser:
     verification = commands.add_parser("inspect-verification", help="explain the copy-service SlotIndex mask and guard")
     verification.set_defaults(report_handler=_run_inspect_verification)
     verification.add_argument("source", type=Path)
+    verification.add_argument("--stage0-rule", choices=("StageSpecialize.mask_lt",),
+                              help="replay the selected bounds rewrite and all copy-service calls")
+    verification.add_argument("--check-stage0", type=Path, help="recheck a prior inspection's Stage 0 certificate")
     _add_rocq_opt_out(verification, "--no-replay", help_text="leave the bound and redundancy unresolved")
     inspect_lowering = commands.add_parser(
         "inspect-lowering",

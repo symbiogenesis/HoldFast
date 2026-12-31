@@ -325,10 +325,14 @@ def _trace_units(projection: bytes) -> list[tuple[str, bytes]]:
     ]
 
 
-def frame_certificate(ir: Row, source: Row | None = None) -> frames.Certificate:
+def projected_entries() -> dict[str, str]:
     entries = {name: f"emitted_{name}" for name in (*_SCALARS, "ViewValid")}
     entries.update({name: f"service_{name}" for name in _SERVICE})
-    return frames.certificate(ir, entries, "service_calls", "emitted_service", _FUNCTIONS, source=source)
+    return entries
+
+
+def frame_certificate(ir: Row, source: Row | None = None) -> frames.Certificate:
+    return frames.certificate(ir, projected_entries(), "service_calls", "emitted_service", _FUNCTIONS, source=source)
 
 
 def verify_projection(root: Path, projection: bytes, bounds: frames.Certificate | None = None) -> list[str]:
