@@ -28,7 +28,7 @@ _CONTRACTS: Group = (
 _SAFETY: Group = (
     (*_CONTRACTS[0], "source_safety_resources", "source_safety", "source_safety_steps",
      "source_safety_review", "source_contracts_safety", "source_safety_calls", "source_safety_execution",
-     "source_safety_chain", "source_safety_calls_review"),
+     "source_safety_chain", "source_safety_calls_review", "source_safety_vc", "source_safety_vc_review"),
     ("SourceResources.acquire", "SourceResources.close", "SourceResources.finish", "SourceResources.handoff",
      "SourceSafety.progress", "SourceSafety.safety", "SourceSafety.substitution", "SourceSafety.instantiate",
      "SourceSteps.preservation", "SourceSteps.prefixes", "SourceSteps.termination",
@@ -38,7 +38,8 @@ _SAFETY: Group = (
      *(f"CallReview.{name}" for name in (
          "termination", "stable_expansion", "every_prefix", "correspondence", "erasure", "duties",
          "last_reader", "recursive_service", "opaque", "history", "short", "stalled", "undercharged", "strict",
-     ))),
+     )),
+     "ClientReview.independent", "ClientReview.public_only", "ClientReview.no_summary", "ClientReview.required_error"),
 )
 _LOANS: Group = (
     ("loan_semantics", "loan_saturation", "loan_soundness", "loan_saturation_audit", "loan_saturation_exit",
@@ -102,7 +103,7 @@ def _groups(section: str | None) -> dict[str, Group]:
 # A change to a reviewed interface requires comparing it to the rule again.
 _REVIEW = {
     "contracts": "03026e1454dcebd7f3169cfcbc4e94fdb3cc0f57eaf4d6a62191c8561c811cdd",
-    "safety": "5f4569e03d07460e6bd01e358d5392f62ba5697abd79c667d4a4c39879fd3afd",
+    "safety": "bb8c399d436e26d849dfe08bafad1ed3700979aa1b5a7600ae2ffb6438bd23f7",
     "loans": "4898d9f6788178078ae59e7599e290c03aa7cc2080e96a0459eb21c2b118392e",
     "arithmetic": "03b6fc40a0c2b5ff59efa4edbdac34bb1d562cd4ffe5483d3234d6a0ad5bb87b",
     "machines": "ac87a22d0f875a369faae06640d1df8b2b196630e041fcbd0ce87cbdedb750f5",
