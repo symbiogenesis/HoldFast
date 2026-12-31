@@ -84,7 +84,7 @@ _STARTER_MODULES = (
     "commit_trace", "compiler_diff", "compiler_services", "compiler_worker", "completion",
     "contract_diff", "dialect", "elaboration_check", "first_slice", "inspection",
     "inspection_facts", "inspection_reader", "inspection_scopes", "inspection_syntax",
-    "inspection_types", "lower_bound", "lsp", "lsp_action_clients", "lsp_actions", "lsp_clients",
+    "inspection_types", "lower_bound", "lsp", "lsp_action_clients", "lsp_actions", "lsp_arguments", "lsp_clients",
     "lsp_discovery", "lsp_format", "lsp_package_proof_clients", "lsp_proof_clients", "lsp_proofs",
     "lsp_recovery", "lsp_rename", "lsp_rename_clients", "lsp_services", "lsp_symbol_search", "lsp_tokens",
     "lsp_verification_clients", "lsp_workspace", "lsp_workspace_clients", "migration",
