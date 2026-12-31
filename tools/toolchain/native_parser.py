@@ -8,7 +8,7 @@ import tempfile
 from collections.abc import Callable, Generator, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
-from itertools import chain
+from itertools import chain, groupby
 from pathlib import Path
 from typing import NoReturn, cast
 
@@ -55,6 +55,46 @@ _SCHEMA = {
 _KINDS = tuple(_SCHEMA)
 _BINARY = _MARK + len(_KINDS)
 _FAILURES = {5: "unsupported", 6: "syntax", 7: "limit"}
+_HEADER = {64: "module", 65: "import", 66: "path", 67: "alias", 68: "item", 69: "item_alias"}
+
+type _Name = tuple[str, str, int, int]
+
+
+@dataclass(frozen=True, slots=True)
+class SurfaceIndex:
+    pairs: dict[int, tuple[int, str]]
+    layout: list[list[int]]
+    names: list[_Name]
+
+
+def _join_paths(parts: list[_Name]) -> list[_Name]:
+    """Join dotted paths once, preserving trivia inside their original spans."""
+    names: list[_Name] = []
+    for role, group in groupby(parts, key=lambda entry: entry[0]):
+        if role in {"module", "path"}:
+            path = list(group)
+            names.append((role, ".".join(part[1] for part in path), path[0][2], path[-1][3]))
+        else:
+            names.extend(group)
+    # The projection must have a module and one path for each import.
+    # Aliases on selected items are attached to the preceding item.
+    previous = ""
+    for role, *_ in names:
+        if previous == "":
+            valid = role == "module"
+        elif previous == "import":
+            valid = role == "path"
+        else:
+            valid = (role == "import" or (role == "alias" and previous == "path")
+                     or (role == "item_alias" and previous == "item")
+                     or (role == "item" and previous in {"path", "item", "item_alias"}))
+        if not valid:
+            raise ValueError("misplaced surface name")
+        previous = role
+    if previous in {"", "import"}:
+        raise ValueError("missing surface module or import path")
+    return names
+
 
 type _Node = dict[str, object]
 
@@ -161,24 +201,34 @@ def _refuse(source: bytes, kind: str, start: int) -> NoReturn:
     raise toolchain.HoldFastError(kind, site.line, site.column, message)
 
 
+def _events(events: bytes) -> Iterator[tuple[int, int, int, list[int], bool]]:
+    """Decode [the bounded transcript](parser/Pure.hf#Append) without native ABI padding."""
+    index = 0
+    while index < len(events):
+        code = events[index]
+        end = index + (15 if code >= _MARK else 7)
+        if end > len(events):
+            raise ValueError("truncated native event")
+        start = int.from_bytes(events[index + 1:index + 4], "little")
+        stop = int.from_bytes(events[index + 4:index + 7], "little")
+        yield code, start, stop, list(events[index + 7:end]), end == len(events)
+        index = end
+
+
 def _project(source: bytes, events: bytes, exit_code: int) -> dict[str, parser.Json]:
     """Consume the bounded postorder stream iteratively, including deep refusals."""
     stack: list[_Child] = []
     marks: list[int] = []
     cursor = 0
-    lines = events.splitlines()
-    for index, line in enumerate(lines):
-        code, start, stop, *layout = map(int, line.split())
-        if len(layout) != (8 if code >= _MARK else 0):
-            raise ValueError("unexpected native event width")
+    for code, start, stop, layout, last in _events(events):
         if not 0 <= start <= len(source) or not 0 <= stop <= len(source):
             raise ValueError("event outside source")
         if code in _FAILURES:
-            if exit_code != 1 or index + 1 != len(lines) or start != stop:
+            if exit_code != 1 or not last or start != stop:
                 raise ValueError("misplaced native refusal")
             _refuse(source, _FAILURES[code], start)
         if code == _ACCEPT:
-            if (exit_code or index + 1 != len(lines) or marks or len(stack) != 1
+            if (exit_code or not last or marks or len(stack) != 1
                     or stop != start or start != len(source) or ast.trivia_end(source, cursor) != start):
                 raise ValueError("native accept requires one complete file")
             return parser.decode_response(source, 0, canonical_bytes({"schema": 1, "ast": stack[0].syntax}))
@@ -224,36 +274,67 @@ class Build:
             raise ValueError("native parser executable changed")
         result = subprocess.run([str(self.executable), *args], input=source, capture_output=True,
                                 timeout=parser.PARSE_TIMEOUT, check=False)
+        if result.returncode == 3 and not result.stderr and not result.stdout:
+            _refuse(source, "limit", 0)
         if (result.returncode not in {0, 1} or result.stderr
                 or len(result.stdout) > parser.MAX_RESPONSE_BYTES):
             raise ValueError("native parser failed or exceeded the event budget")
         return result
 
-    def parse(self, source: bytes, *, capacity: int | None = None) -> dict[str, parser.Json]:
-        if capacity is not None and not 0 <= capacity <= 2 * ast.MAX_SOURCE_BYTES:
-            raise ValueError("invalid native parser stack capacity")
-        args = () if capacity is None else ("capacity", str(capacity))
+    def parse(self, source: bytes, *, capacity: int | None = None, output: int | None = None) -> dict[str, parser.Json]:
+        args: tuple[str, ...] = ()
+        if capacity is not None:
+            if not 0 <= capacity <= 2 * ast.MAX_SOURCE_BYTES or output is not None:
+                raise ValueError("invalid native parser stack capacity")
+            args = "capacity", str(capacity)
+        elif output is not None:
+            if not 0 <= output <= parser.MAX_RESPONSE_BYTES:
+                raise ValueError("invalid native parser output capacity")
+            args = "output", str(output)
         result = self._run(source, *args)
         return _project(source, result.stdout, result.returncode)
 
-    def pairs(self, source: bytes) -> dict[int, tuple[int, str]]:
-        result = self._run(source, "pairs")
+    def surface(self, source: bytes) -> SurfaceIndex:
+        result = self._run(source, "surface")
         roles = {1: "ordinary", 3: "arrow", 4: "probe"}
         pairs: dict[int, tuple[int, str]] = {}
-        lines = result.stdout.splitlines()
-        for index, line in enumerate(lines):
-            code, start, stop = map(int, line.split())
-            if (code == _ACCEPT and not result.returncode and index + 1 == len(lines)
-                    and start == stop == len(source)):
-                return pairs
-            if (code in _FAILURES and result.returncode and index + 1 == len(lines)
+        layout: list[list[int]] = []
+        names: list[_Name] = []
+        cursor = 0
+        for code, start, stop, _, last in _events(result.stdout):
+            if (code == _ACCEPT and not result.returncode and last
+                    and start == stop == len(source) and not source[cursor:].strip(b" \t\r\n")):
+                return SurfaceIndex(pairs, layout, _join_paths(names))
+            if (code in _FAILURES and result.returncode and last
                     and start == stop and 0 <= start <= len(source)):
                 _refuse(source, _FAILURES[code], start)
+            if code == _SHIFT or code in _HEADER:
+                if not cursor <= start < stop <= len(source) or source[cursor:start].strip(b" \t\r\n"):
+                    raise ValueError(f"invalid surface token range [{start}, {stop}) after byte {cursor}")
+                text = source[start:stop].decode("utf-8")
+                layout.append([start, stop])
+                cursor = stop
+                if code in _HEADER:
+                    role = _HEADER[code]
+                    if (role == "import" and text != "import") or not ast.IDENTIFIER.fullmatch(text):
+                        raise ValueError(f"invalid surface {role} spelling")
+                    names.append((role, text, start, stop))
+                continue
             if (code not in roles or start in pairs or not 0 <= start < stop <= len(source)
                     or source[start] != ord("(") or source[stop - 1] != ord(")")):
                 raise ValueError("invalid parenthesis index")
             pairs[start] = stop, roles[code]
         raise ValueError("missing parenthesis index verdict")
+
+    def index(self, source: bytes) -> dict[str, object]:
+        """Publish lexical facts and import syntax without claiming a full surface parse."""
+        scan = self.surface(source)
+        return {
+            "schema": 1, "scope": "holdfast-surface-index-host-c11", "source_sha256": sha256_bytes(source),
+            "native": self.provenance, "layout": scan.layout,
+            "names": [{"role": role, "text": text, "span": [start, stop]} for role, text, start, stop in scan.names],
+            "pairs": [{"follower": role, "span": [start, stop]} for start, (stop, role) in sorted(scan.pairs.items())],
+        }
 
 
 @contextmanager
@@ -317,6 +398,7 @@ def _pure_cases(root: Path) -> tuple[migration.Fixture, ...]:
         migration.Fixture("embedded-zero", good + b"//\x00", "encoding"),
         migration.Fixture("trailing-hidden-mark", good + b"//\xe2\x80\x8d", "encoding"),
         migration.Fixture("exact-byte-limit", good.ljust(ast.MAX_SOURCE_BYTES), "accepted"),
+        migration.Fixture("repeated-short-lines", b"//\n" * 20000 + good, "accepted"),
         migration.Fixture("complete-literal-limit", expr + b"9_" * 256 + b"1;", "limit"),
         migration.Fixture("non-ascii-identifier", expr + b"\xc3\xa9;", "syntax"),
         migration.Fixture("unsupported-type", b"module M; public Amount F() => 1;", "unsupported"),
@@ -348,7 +430,43 @@ def _stack_cases(baseline: parser.Build, candidates: list[Build]) -> list[dict[s
     return rows
 
 
+def _output_cases(baseline: parser.Build, candidates: list[Build]) -> dict[str, object]:
+    """Count each shift, mark and reduction independently for one complete source."""
+    source = b"module M; public const Nat N = 07;"
+    tree = parser.parse_source(baseline, source)
+    # Ten shifts and a verdict. Four marked reductions including the file.
+    required = 11 * 7 + 8 * 15
+    short = (0, 6, 14, 15, required - 1)
+    for candidate in candidates:
+        for capacity in short:
+            try:
+                candidate.parse(source, output=capacity)
+            except toolchain.HoldFastError as error:
+                if (error.kind, error.line, error.column) == ("limit", 1, 1):
+                    continue
+                raise
+            raise ValueError(f"accepted a {capacity}-byte partial transcript")
+        if candidate.parse(source, output=required) != tree:
+            raise ValueError("wrong parse at the exact transcript boundary")
+    return {"source_sha256": sha256_bytes(source), "limit_bytes": short, "required_bytes": required}
+
+
 def _lookahead_cases() -> Iterator[tuple[str, bytes, str]]:
+    yield "imports", (b"module Test /* hi */ . Main; import A.B as Local; "
+                      b"import X.Y { Name, Seen as Done, }; // tail"), "accepted"
+    yield "comments-after-pair", b"module M; Nat F() => (42); // tail", "accepted"
+    yield "empty-module", b"module M;", "accepted"
+    for name, bad in (
+        ("missing-module", b"import X;"),
+        ("missing-path", b"module M; import ;"),
+        ("unfinished-path", b"module M; import X."),
+        ("missing-alias", b"module M; import X as ;"),
+        ("empty-selection", b"module M; import X {};"),
+        ("missing-item-alias", b"module M; import X { A as };"),
+        ("duplicate-comma", b"module M; import X { A,, B };"),
+        ("missing-import-semicolon", b"module M; import X { A }"),
+    ):
+        yield name, bad, "syntax"
     prefix = b"module M; Nat F() => "
     head = b"Call((x) /* /* => ) */ */ // )=>\r\n"
     valid = {
@@ -359,6 +477,9 @@ def _lookahead_cases() -> Iterator[tuple[str, bytes, str]]:
         "quoted": b'Call((n) => { let raw = """ )=> /* ( """; let marker = ")\\"("; '
                   b"let ch = ')'; return n; });",
         "holes": b'Call((x), $"test {{(}} {F((x) => x)}");',
+        "bases": b"Call(0byte, 0xA_f, 0b10_01u8, 0B1, 0X1, 37_000u32);",
+        "exact-digits": b"0x" + b"F_" * 255 + b"F;",
+        "holes-and-comment": b'Call($"before {F((x), /* ) */ 2):X} after", 1);',
         "comments": b"Call((x)" + b"/*" * 256 + b"*/" * 256 + b"=> x);",
         "depth": b"(" * 220 + b"/*" + b"a" * 60_000 + b"*/42" + b")" * 220 + b";",
         "last-offset": b"(1);".rjust(ast.MAX_SOURCE_BYTES - len(prefix)),
@@ -369,11 +490,22 @@ def _lookahead_cases() -> Iterator[tuple[str, bytes, str]]:
         ("mismatched", b"Call((x)] => x);"),
         ("unfinished", b"Call((x) => x"),
         ("unfinished-comment", b"Call((x) /* unfinished"),
+        ("invalid-binary", b"0b102;"),
+        ("missing-hex", b"0x;"),
+        ("leading-separator", b"0x_1;"),
+        ("double-separator", b"0b1__0;"),
+        ("trailing-separator", b"1_000_u32;"),
+        ("implicit-optional", b"x?.Field;"),
+        ("wrong-generic-prefix", b"Call::<T>(x);"),
+        ("unexpected-symbol", b"Call(#x);"),
+        ("unicode-outside-literal", b"Call(\xc3\xa9);"),
+        ("lone-apostrophe", b"Call(');"),
         ("mismatch-before-limit", b"Call((x];);" + b"/*" * 257),
     ):
         yield name, prefix + body, "syntax"
     yield "comment-limit", prefix + b"Call((x)" + b"/*" * 257, "limit"
     yield "nesting-limit", prefix + b"(" * 257 + b"1" + b")" * 257 + b";", "limit"
+    yield "digit-limit", prefix + b"Call(0b" + b"1_" * 256 + b"0);", "limit"
 
 
 def _reference_pairs(source: bytes, tree: dict[str, parser.Json]) -> dict[int, tuple[int, str]]:
@@ -397,12 +529,37 @@ def _reference_pairs(source: bytes, tree: dict[str, parser.Json]) -> dict[int, t
     return pairs
 
 
+def _reference_names(tree: dict[str, parser.Json]) -> list[_Name]:
+    """Use the independent schema-2 grammar's located paths, aliases and selected items."""
+    names: list[_Name] = []
+
+    def add(role: str, node: object) -> None:
+        part = cast("_Node", node)
+        first, stop = cast("list[int]", part["span"])
+        names.append((role, cast("str", part["text"]), first, stop))
+
+    root = cast("dict[str, parser.Json]", tree["ast"])
+    add("module", root["name"])
+    for decl in cast("Sequence[dict[str, parser.Json]]", root["declarations"]):
+        if decl["kind"] == "import":
+            add("path", decl["name"])
+            if "alias" in decl:
+                add("alias", decl["alias"])
+            for item in cast("Sequence[dict[str, parser.Json]]", decl.get("items", [])):
+                add("item", item["name"])
+                if item["alias"] is not None:
+                    add("item_alias", item["alias"])
+    return names
+
+
 def _check_lookahead(root: Path, baseline: parser.Build, candidates: list[Build],
                      corpus: tuple[str, ...]) -> list[dict[str, object]]:
     rows: list[dict[str, object]] = []
     authored = ((name, parser.read_source(root / name), "accepted") for name in corpus)
     for name, source, expected in chain(_lookahead_cases(), authored):
         locations: dict[int, tuple[int, str]] = {}
+        layout: list[list[int]] = []
+        names: list[_Name] = []
         templates: list[tuple[int, int]] = []
         try:
             tree = parser.parse_source(baseline, source, surface=True, layout=True)
@@ -410,6 +567,8 @@ def _check_lookahead(root: Path, baseline: parser.Build, candidates: list[Build]
             reference = error.kind, error.line, error.column
         else:
             reference = "accepted", 0, 0
+            layout = [list(span) for span in cast("Sequence[Sequence[int]]", tree["layout"])]
+            names = _reference_names(tree)
             locations = _reference_pairs(source, tree)
             # A template occupies a single token. Its expression children
             # retain their original byte coordinates in the full syntax tree.
@@ -431,14 +590,22 @@ def _check_lookahead(root: Path, baseline: parser.Build, candidates: list[Build]
         observations: list[str] = []
         for candidate in candidates:
             try:
-                pairs = candidate.pairs(source)
+                scan = candidate.surface(source)
+                pairs, spans = scan.pairs, scan.layout
+                if ([entry for entry in scan.names if entry[0] != "import"] != names
+                        or sum(x[0] == "import" for x in scan.names) != sum(x[0] == "path" for x in names)):
+                    raise ValueError(f"module or import mismatch at {name}: {scan.names}, expected {names}")
             except toolchain.HoldFastError as error:
                 outcome = error.kind, error.line, error.column
-                pairs = {}
+                pairs, spans = {}, []
             else:
                 outcome = "accepted", 0, 0
             if outcome != reference:
                 raise ValueError(f"surface pair outcome at {name}: {outcome}, expected {reference}")
+            if spans != layout:
+                first = next((i for i, (a, b) in enumerate(zip(spans, layout, strict=False)) if a != b),
+                             min(len(spans), len(layout)))
+                raise ValueError(f"surface token {first} at {name}: {spans[first:first+2]}, expected {layout[first:first+2]}")
             if any(pairs.get(first) != pair for first, pair in locations.items()):
                 raise ValueError(f"missing or changed surface pairs at {name}: {locations.items() - pairs.items()}")
             if any(not any(lo < first < hi for lo, hi in templates) for first in pairs.keys() - locations.keys()):
@@ -447,13 +614,16 @@ def _check_lookahead(root: Path, baseline: parser.Build, candidates: list[Build]
         if len(set(observations)) != 1:
             raise ValueError(f"surface pair builds disagree at {name}")
         rows.append({"name": name, "source_sha256": sha256_bytes(source), "outcome": reference,
-                     "matched_pairs": len(locations), "pairs_sha256": observations[0]})
+                     "matched_pairs": len(locations), "pairs_sha256": observations[0],
+                     "names": names,
+                     "matched_tokens": len(layout), "layout_sha256": json_digest(layout)})
     return rows
 
 
 def _surface_corpus(root: Path) -> tuple[str, ...]:
     examples = sorted(path.relative_to(root).as_posix() for path in (root / "examples").rglob("*.hf"))
-    return _GRAMMAR, parser.SURFACE_FIXTURE, *examples
+    fixtures = sorted(path.relative_to(root).as_posix() for path in (root / "tools/tests/fixtures").glob("*.hf"))
+    return _GRAMMAR, *fixtures, *examples
 
 
 def qualify(root: Path) -> dict[str, object]:
@@ -471,10 +641,12 @@ def qualify(root: Path) -> dict[str, object]:
             rows.append({"name": case.name, "source_sha256": sha256_bytes(case.source),
                          "expected": case.expected, "menhir": expected, "holdfast": observed})
         stack_cases = _stack_cases(baseline, native)
+        output_cases = _output_cases(baseline, native)
         pairs = _check_lookahead(root, baseline, native, corpus)
         if corpus != _surface_corpus(root) or inputs != {name: file_sha256(root / name) for name in inputs}:
             raise ValueError("native parser comparison inputs changed")
         return {"schema": 1, "scope": "holdfast-pure-parser-host-c11", "accepted": not differences,
                 "inputs": inputs, "native": [candidate.provenance for candidate in native],
                 "menhir_sha256": file_sha256(baseline.executable), "surface_pairs": pairs,
-                "pending_stack": stack_cases, "cases": len(rows), "differences": differences, "fixtures": rows}
+                "pending_stack": stack_cases, "transcript": output_cases, "cases": len(rows),
+                "differences": differences, "fixtures": rows}

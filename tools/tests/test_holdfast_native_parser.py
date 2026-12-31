@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Independent controls for [the HoldFast parser seed](../../docs/tooling/parser.md)."""
 
+import subprocess
 import tempfile
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -10,6 +11,17 @@ from unittest.mock import patch
 from tests.harness import TOOLS, Case, ensure, raises
 from toolchain import HoldFastError, native_parser
 from toolchain.hashing import sha256_bytes
+
+
+def _transcript(text: bytes) -> bytes:
+    encoded = bytearray()
+    for line in text.splitlines():
+        code, start, stop, *fields = map(int, line.split())
+        encoded.append(code)
+        encoded.extend(start.to_bytes(3, "little"))
+        encoded.extend(stop.to_bytes(3, "little"))
+        encoded.extend(fields)
+    return bytes(encoded)
 
 
 def _stream() -> None:
@@ -35,7 +47,7 @@ def _stream() -> None:
 193 34 34 16 128 59 129 0 0 0 0
 35 34 34
 """
-    tree = native_parser._project(source, events, 0)
+    tree = native_parser._project(source, _transcript(events), 0)
     ensure(tree["source_sha256"] == sha256_bytes(source), "envelope lost source identity")
     root = cast("Mapping[str, object]", tree["ast"])
     [decl] = cast("Sequence[Mapping[str, object]]", root["declarations"])
@@ -62,19 +74,22 @@ def _stream() -> None:
         events + b"35 34 34\n",
     ):
         with raises(ValueError, msg=f"accepted corrupted event stream {bad!r}"):
-            native_parser._project(source, bad, 0)
+            native_parser._project(source, _transcript(bad), 0)
+    for cut in range(1, 22):
+        with raises(ValueError, msg="truncated event accepted"):
+            native_parser._project(source, _transcript(events)[:-cut], 0)
     with raises(ValueError, msg="accepted a stale source with trailing bytes"):
-        native_parser._project(source + b"?", events, 0)
+        native_parser._project(source + b"?", _transcript(events), 0)
     with raises(ValueError, msg="failure status accepted"):
-        native_parser._project(source, events, 1)
+        native_parser._project(source, _transcript(events), 1)
 
 
 def _refusals() -> None:
     source = b"// caf\xc3\xa9\r\n  await"
     with raises(ValueError, msg="accepted nonempty refusal span"):
-        native_parser._project(source, b"5 12 13\n", 1)
+        native_parser._project(source, _transcript(b"5 12 13\n"), 1)
     with raises(HoldFastError) as caught:
-        native_parser._project(source, b"5 12 12\n", 1)
+        native_parser._project(source, _transcript(b"5 12 12\n"), 1)
     error = caught.exception
     ensure((error.kind, error.line, error.column) == ("unsupported", 2, 3), "byte and column mismatch")
     with tempfile.TemporaryDirectory() as temp:
@@ -85,6 +100,40 @@ def _refusals() -> None:
             with raises(ValueError, msg="changed executable used"):
                 candidate.parse(source)
             run.assert_not_called()
+
+
+def _index() -> None:
+    source = b"module A.B; import X;"
+    transcript = b"""32 0 6
+64 7 8
+32 8 9
+64 9 10
+32 10 11
+65 12 18
+66 19 20
+32 20 21
+35 21 21
+"""
+    build = native_parser.Build(Path("parser"), "unexecuted", {"flags": ["-O2"]})
+
+    def read(events: bytes) -> dict[str, object]:
+        observed = subprocess.CompletedProcess(["parser"], 0, stdout=_transcript(events), stderr=b"")
+        with patch.object(native_parser.Build, "_run", return_value=observed):
+            return build.index(source)
+
+    index = read(transcript)
+    ensure(index["source_sha256"] == sha256_bytes(source), "index lost input binding")
+    ensure(index["names"] == [
+        {"role": "module", "text": "A.B", "span": [7, 10]},
+        {"role": "import", "text": "import", "span": [12, 18]},
+        {"role": "path", "text": "X", "span": [19, 20]},
+    ], "module path assembly failed")
+    for bad in (transcript.replace(b"64 7 8", b"65 7 8"), transcript.replace(b"32 8 9\n", b""),
+                transcript.replace(b"65 12 18", b"32 12 18"), transcript.replace(b"66 19 20", b"69 19 20"),
+                transcript.replace(b"66 19 20", b"32 19 20"), transcript.replace(b"32 20 21", b"66 20 21"),
+                transcript.replace(b"35 21 21", b"35 20 20"), transcript + b"35 21 21\n"):
+        with raises(ValueError, msg="accepted malformed surface events"):
+            read(bad)
 
 
 def _comparison() -> str:
@@ -100,10 +149,21 @@ def _comparison() -> str:
            [(0, 0), (7, 0), (8, 10), (12, 31), (13, None)], "wrong stack boundary or refusal")
     ensure(bool(stack[-1]["tree_sha256"]) and not any(row["tree_sha256"] for row in stack[:-1]),
            "partial tree accepted at capacity")
+    transcript = cast("dict[str, object]", report["transcript"])
+    ensure(transcript["required_bytes"] == 197 and transcript["limit_bytes"] == (0, 6, 14, 15, 196),
+           "changed transcript boundary")
     by_name = {row["name"]: row for row in pairs}
     ensure(by_name["last-offset"]["matched_pairs"] == 2, "truncated high byte in parenthesis index")
     ensure(by_name["depth"]["matched_pairs"] == 221, "missing nested surface pairs")
     ensure(by_name["holes"]["matched_pairs"] == 5, "lost interpolation hole or leaked into text")
+    ensure(by_name["imports"]["names"] == [
+        ("module", "Test.Main", 7, 27), ("path", "A.B", 36, 39), ("alias", "Local", 43, 48),
+        ("path", "X.Y", 57, 60), ("item", "Name", 63, 67), ("item", "Seen", 69, 73),
+        ("item_alias", "Done", 77, 81),
+    ], "lost module, selection, alias or original byte position")
+    ensure(by_name["imports"]["matched_tokens"] == 27, "lost nested or trailing comments")
+    ensure(by_name["missing-alias"]["outcome"] == ("syntax", 1, 23), "wrong missing alias diagnosis")
+    ensure(by_name["digit-limit"]["outcome"] == ("limit", 1, 27), "wrong nested literal limit")
     ensure(by_name["comment-limit"]["outcome"] == ("limit", 1, 26), "comment limit moved")
     ensure(by_name["mismatch-before-limit"]["outcome"] == ("syntax", 1, 29), "first syntax error changed")
     return f"{len(fixtures)} pure cases and {len(pairs)} surface indices at -O0 and -O2"
@@ -113,5 +173,6 @@ def cases() -> list[Case]:
     return [
         Case("native event source coverage, reduction balance and terminal verdicts", _stream),
         Case("native parser UTF-8 diagnostics and executable identity", _refusals),
+        Case("native surface index source coverage and name ranges", _index),
         Case("native parser migration corpus and bounded parenthesis indices", _comparison, lane="toolchain"),
     ]
