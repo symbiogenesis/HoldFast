@@ -65,7 +65,7 @@ For example, if a buffer is used only on ticks 0 and 4, the exported
 interval still reserves it on ticks 1 through 3. This can rule out reuse
 even when two buffers are used on mutually exclusive branches.
 
-The [ArenaPlan instance](https://github.com/symbiogenesis/ArenaPlan/blob/e03007bda0e5eb78d5e32084c4aef829d904e7dd/docs/planning.md#input-format)
+The [ArenaPlan instance](https://github.com/symbiogenesis/ArenaPlan/blob/447f16227f79a882bb50dc5177a88eb7cf59f69c/docs/planning.md#input-format)
 uses one pool, `arena`. Buffer index `i` maps to `b` followed by its decimal
 index. The instance carries the exact source digest and its assumptions.
 This profile has no aliases, explicit conflict edges, reservations or
