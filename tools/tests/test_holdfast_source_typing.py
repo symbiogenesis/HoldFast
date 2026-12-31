@@ -10,7 +10,7 @@ from toolchain.hashing import sha256_bytes
 
 # Pin the separately written expected types and executable distinguishing cases.
 # Changes to proof scripts alone do not require a new review of these statements.
-_REVIEW = "bcb4f8dbaa43e5c58dfa4654fff5b67c0993164ef27748ae089856d99cbd875a"
+_REVIEW = "6e341c933a58710f83569f396394ea0270e667004418ff10a5e26ed9134c1849"
 
 
 def _inventory(review: bytes, refs: tuple[str, ...]) -> None:
@@ -32,6 +32,12 @@ def _controls() -> None:
         _inventory(review.replace(b"<-> Mixed.typed env d g t A", b"-> Mixed.typed env d g t A", 1), refs)
     with raises(ValueError, msg="missing evaluation budget guarantee accepted"):
         _inventory(review.replace(b"forall h, exists k, forall fuel", b"forall h, exists k fuel", 1), refs)
+    with raises(ValueError, msg="missing branch scope accepted"):
+        _inventory(review.replace(b"Branch.scoped_context g d /\\ ", b"", 1), refs)
+    with raises(ValueError, msg="missing polymorphic erasure accepted"):
+        _inventory(review.replace(b"= observe _ v :=", b"= observe _ v -> True :=", 1), refs)
+    with raises(ValueError, msg="missing compatible provider guarantee accepted"):
+        _inventory(review.replace(b"matches env e G s f H ->", b"True ->", 1), refs)
     with raises(ValueError, msg="missing theorem accepted"):
         _inventory(review, refs[1:])
     with raises(ValueError, msg="additional premise accepted"):

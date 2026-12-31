@@ -272,14 +272,9 @@ Proof.
     change (has d g (Var i) (inst (lift Y) x)). rewrite plug_lift. apply exact_has, DVar. exact L.
 Qed.
 
-Lemma successor_motive : forall B n, same env (inst (after B) (K n)) (inst B (K (S n))).
+Lemma equivalent_inst : forall B x y, equivalent env x y -> same env (inst B x) (inst B y).
 Proof.
-  intros B n.
-  assert (P : inst (after B) (K n) = inst B (succ (K n))).
-  { transitivity (subst (plug (succ (K n))) (subst LocalVar B)).
-    - apply exchange. intros [|i]; reflexivity.
-    - rewrite (identity B LocalVar) by reflexivity. reflexivity. }
-  rewrite P.
+  intros B a b E.
   assert (F : forall s f, (forall i, equivalent env (s i) (f i)) ->
           forall x, equivalent env (replace s x) (replace f x)).
   { intros s f H x. induction x; cbn [replace]; try apply H; apply conversion_exact; try reflexivity.
@@ -287,7 +282,17 @@ Proof.
   assert (T : forall A s f, (forall i, equivalent env (s i) (f i)) -> same env (subst s A) (subst f A)).
   { induction A; intros s f H; cbn; constructor; eauto;
       first [apply F; assumption | apply IHA; intros [|i]; cbn [up]; [apply conversion_exact; reflexivity|apply replace_equiv, H]]. }
-  apply T. intros [|i]; apply conversion_exact; reflexivity.
+  apply T. intros [|i]; [exact E|apply conversion_exact; reflexivity].
+Qed.
+
+Lemma successor_motive : forall B n, same env (inst (after B) (K n)) (inst B (K (S n))).
+Proof.
+  intros B n.
+  assert (P : inst (after B) (K n) = inst B (succ (K n))).
+  { transitivity (subst (plug (succ (K n))) (subst LocalVar B)).
+    - apply exchange. intros [|i]; reflexivity.
+    - rewrite (identity B LocalVar) by reflexivity. reflexivity. }
+  rewrite P. apply equivalent_inst, conversion_exact. reflexivity.
 Qed.
 
 Inductive redex : expr -> expr -> Prop :=
