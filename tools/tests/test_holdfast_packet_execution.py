@@ -37,6 +37,7 @@ def _transcripts() -> None:
                and f"ExecutedPacket.order_{key}" in refs and f"ExecutedPacket.schedule_{key}" in refs
                and f"ExecutedPacket.progress_{key}" in refs and f"ExecutedPacket.control_{key}" in refs
                and f"ExecutedPacket.resumed_control_{key}" in refs
+               and f"ExecutedPacket.physical_{key}" in refs and f"ExecutedPacket.verdict_{key}" in refs
                and f"ExecutedPacket.execution_{key}" in refs and f"ExecutedPacket.independent_{key}" in refs
                and f"transcript_{key}".encode() in proof,
                f"missing packet retirement evidence for {name}")
@@ -404,6 +405,14 @@ def _schedule() -> list[str]:
         "Definition blocked := [[C.E.mkCapArg 1 0 C.stack C.stack 8 2]].",
         "Definition plan := [(0%nat,put); (0%nat,get [] 42); (1%nat,get [] 42)].",
         "Definition observe h p := option_map (fun s => bank s 7) (check 1 (before h) p).",
+        "Definition near q := call (replace regs 5 (C.Data q q (q+1) 6)) []",
+        f"  [{store}] [retired F.base {store} [Store q 1 0 42]].",
+        "Definition isolated_plan q := option_map (fun s => bank s 6)",
+        "  (PacketVerdict.check_plan 1 (before 77) [(1%nat,near q)]).",
+        "Example protect_verdict : observe 77 [(1%nat,near (host + 7))] <> None /\\",
+        "  isolated_plan (host - 1) = Some (C.Scalar 42) /\\ isolated_plan host = None /\\",
+        "  isolated_plan (host + 7) = None /\\ isolated_plan (host + 8) = Some (C.Scalar 42).",
+        "Proof. vm_compute. repeat split; discriminate. Qed.",
         "Example repeated : observe 77 plan = Some (C.Scalar 42) /\\ observe 78 plan = Some (C.Scalar 42) /\\",
         "  observe 77 (rev plan) = None /\\ observe 77 (tl plan) = None /\\",
         "  observe 77 [(1%nat,put); (0%nat,get [] 7)] = None /\\",
@@ -580,11 +589,12 @@ def _kernel() -> None:
             "packet_sentry_switch.v", "packet_startup.v", "packet_roundtrip.v", "packet_abi.v", "packet_handoff.v",
             "packet_restart.v", "packet_callback_order.v", "packet_schedule.v", "packet_progress.v",
             "packet_transport.v", "packet_control.v", "packet_resumed_control.v",
+            "packet_physical_stack.v", "packet_verdict.v",
         ))
         statements.extend(_guard())
         statements.extend([
             "Require Import packet_control packet_frame_bound packet_frame_integrity.",
-            "Require Import packet_resumed_control.",
+            "Require Import packet_resumed_control packet_physical_stack packet_verdict.",
             "Module FlowControls.",
             "Import PacketFrameBound.",
             f"Definition regions := {packet_flow._frames(image)}.",
@@ -592,6 +602,14 @@ def _kernel() -> None:
             "Proof. vm_compute. reflexivity. Qed.",
             "Definition evidence := PacketFrameIntegrity.checked_components _ _ _ image_checks.",
             *packet_execution._control("fixture", "good", "(from_image good)", "regions", "evidence", entered=True),
+            "Definition count i entered := match evaluate i entered with",
+            "  | Some p => Nat.pred (length (transcript p)) | None => O end.",
+            *packet_execution._physical("fixture", "good", "regions", "count good true"),
+            f"Definition refusal_regions := {packet_flow._frames(truncated)}.",
+            *packet_execution._physical("denied", "bad", "refusal_regions", "count bad false"),
+            "Definition audit i n := PacketPhysicalStack.audit (F.linked i) regions 560 n PacketSteps.start.",
+            "Example short : audit good (Nat.pred (count good true)) = false.",
+            "Proof. vm_compute. reflexivity. Qed.",
             "Example refused_prefix : PacketResumedControl.check bad false = true /\\",
             "  PacketResumedControl.check bad true = false. Proof. vm_compute. now split. Qed.",
             "Definition hidden := layout (before bad) (after bad) (component bad ++ [0x700e7]) (raw bad).",
@@ -601,8 +619,25 @@ def _kernel() -> None:
             "Example audit_controls : PacketControl.audit (from_image good) bad 2000 PacketSteps.start = false /\\",
             "  PacketControl.audit (from_image good) good 1 PacketSteps.start = false.",
             "Proof. vm_compute. now split. Qed.",
-            "End FlowControls.",
         ])
+        for label, body in (
+            ("cursor_excursion", "cincoffsetimm c2, c2, -16\n    cincoffsetimm c2, c2, 16"),
+            ("unallocated", "sb x0, -8(c2)"),
+            ("lost_link", "sb x0, 8(c2)\n    sc c1, 8(c2)"),
+            ("wrong_tagged_link", "sc c2, 8(c2)\n    sc c1, 8(c2)"),
+            ("lost_ancestor", "lc c7, 88(c2)\n    sb x0, 88(c2)\n    sc c7, 88(c2)"),
+        ):
+            # Rebuild the layout so every changed program is checked against its own region boundaries.
+            changed = stub.replace("    lbu x7, 0(c13)", f"    {body}\n    lbu x7, 0(c13)")
+            altered = packet_flow.project(packet_protected._history_image("full", changed)[1])
+            statements.extend((
+                f"Definition {label} := {packet_flow._layout(altered)}.",
+                f"Example {label}_refused : outcome {label} true = expected 128 /\\",
+                f"  PacketPhysicalStack.audit (F.linked {label}) {packet_flow._frames(altered)} 560",
+                f"    (count {label} true) PacketSteps.start = false.",
+                "Proof. vm_compute. now split. Qed.",
+            ))
+        statements.append("End FlowControls.")
         statements.extend(_startup(image))
         statements.extend(_reader())
         statements.extend(_roundtrip())

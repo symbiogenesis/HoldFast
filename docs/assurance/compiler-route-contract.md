@@ -235,9 +235,28 @@ stay invalid across ordinary and resumed calls. The installed implementation
 must protect the counter and table, authenticate handles and keep the
 original roots private.
 The [path analysis](../../tools/README.md#linked-packet-control-flow)
-also covers untaken successors for stack safety. Both rely on the stated
-instruction projections. The deployed proof must relate those projections
-to the admitted machine and bind the actual view consumer and caller.
+also covers untaken successors for stack safety. On each executed path,
+the [frame audit](../../tools/rocq/packet_physical_stack.v#prefixes) checks
+the stack cursor and all live return capabilities at each linked boundary
+from the first call through teardown. It compares the tag, all eight bytes
+and the expected capability of each live spill, including those of suspended
+callers. A temporary write below the current stack pointer fails even if
+it lies within the 560-byte reservation and leaves the answer unchanged.
+The proof covers arbitrary prior stack contents and legal scratch registers,
+including after any finite schedule of completed callback switches.
+
+The [verdict check](../../tools/rocq/packet_verdict.v#check_plan) reserves
+the eight host status bytes for the final store. Ordinary stack isolation
+alone would still let a callback write them. The
+[publication proof](../../tools/rocq/packet_verdict.v#publication) shows
+that the check accepts exactly the schedules with an isolated interleaving
+through caller teardown. The switcher's saves, loads and scrub touch only
+its 256-byte window. Every accepted run can complete from each instruction
+prefix within the linked and switch budgets. Its last instruction writes
+the harness verdict 1 and clears the status tag. This includes the case
+where the guard correctly refuses a truncated descriptor. The deployed proof
+must relate these instruction projections to the admitted machine and bind
+the actual view consumer, caller, trap policy and observation boundary.
 
 #### Interleaving calls and callbacks
 

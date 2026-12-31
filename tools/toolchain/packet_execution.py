@@ -74,6 +74,10 @@ _LAWS = (
     "PacketControl.instruction", "PacketControl.fetched", "PacketControl.sentry",
     "PacketControl.preservation", "PacketControl.prefixes", "PacketControl.arguments",
     "PacketControl.certify", "PacketResumedControl.recover", "PacketResumedControl.carry",
+    "PacketPhysicalStack.certify", "PacketPhysicalStack.cursor", "PacketPhysicalStack.reload",
+    "PacketPhysicalStack.recover", "PacketPhysicalStack.restore", "PacketPhysicalStack.prefixes",
+    "PacketVerdict.save_window", "PacketVerdict.load_window", "PacketVerdict.scrub_window",
+    "PacketVerdict.switch", "PacketVerdict.schedule", "PacketVerdict.retire", "PacketVerdict.publication",
     "PacketInterruption.suspend_prefix", "PacketInterruption.every_cut",
 )
 
@@ -238,6 +242,16 @@ def _control(key: str, image: str, args: str, frames: str, verified: str, *, ent
     ]
 
 
+def _physical(key: str, image: str, frames: str, count: str) -> list[str]:
+    """Audit the [live return chain](../rocq/packet_physical_stack.v#prefixes) through teardown."""
+    return [
+        f"Theorem physical_{key} : PacketPhysicalStack.safe {image} {frames} {packet_flow.FRAME_LIMIT} ({count}).",
+        "Proof. apply PacketPhysicalStack.prefixes. vm_compute. reflexivity. Qed.",
+        f"Theorem verdict_{key} : PacketVerdict.complete {image} ({count}).",
+        f"Proof. exact (PacketVerdict.publication _ _ _ _ physical_{key}). Qed.",
+    ]
+
+
 def render(records: dict[str, list[str]]) -> tuple[bytes, list[str]]:
     cases = [case.name for case in packet_entry.SCENARIOS] + ["truncated"]
     if set(records) != set(cases):
@@ -250,7 +264,7 @@ def render(records: dict[str, list[str]]) -> tuple[bytes, list[str]]:
         "Require Import packet_dispatch packet_session packet_guard_execution packet_sentry.",
         "Require Import packet_sentry_switch packet_startup packet_roundtrip packet_abi packet_handoff.",
         "Require Import packet_callback_order packet_schedule packet_progress packet_transport.",
-        "Require Import packet_control packet_resumed_control.",
+        "Require Import packet_control packet_resumed_control packet_physical_stack packet_verdict.",
         "Require PacketAuthoredBinding.",
         "Require LinkedPacket ReviewedPacket CallerPacket.",
         "Import ListNotations PacketSteps PacketExecution PacketAuthoredBinding.PacketAuthoredBinding.",
@@ -280,6 +294,8 @@ def render(records: dict[str, list[str]]) -> tuple[bytes, list[str]]:
         args = "CallerPacket.truncated_args" if case == "truncated" else f"ReviewedPacket.call_{key}"
         lines.extend(_control(key, image, args, f"LinkedPacket.frames_{key}", f"LinkedPacket.verified_{key}",
                               entered=case != "truncated"))
+        lines.extend(_physical(key, image, f"LinkedPacket.frames_{key}", f"Nat.pred (length transcript_{key})"))
+        refs.extend((f"ExecutedPacket.physical_{key}", f"ExecutedPacket.verdict_{key}"))
         if case == "truncated":
             lines.extend(_bootstrap(key, image, args))
             lines.extend((
@@ -407,7 +423,7 @@ def units(
                             "packet_sentry_switch.v", "packet_startup.v", "packet_roundtrip.v",
                             "packet_callback_order.v", "packet_abi.v", "packet_handoff.v", "packet_restart.v",
                             "packet_schedule.v", "packet_progress.v", "packet_transport.v", "packet_control.v",
-                            "packet_resumed_control.v")]
+                            "packet_resumed_control.v", "packet_physical_stack.v", "packet_verdict.v")]
     sources.append((GENERATED, generated))
     for name, data in sources:
         source = data.decode()
