@@ -468,6 +468,34 @@ def _relocations(pipeline: dict[str, Any], packet: bool) -> None:
                and limits["Take"]["call_count_bound"] == 30, "wrong dynamic branch bound")
 
 
+def _control_frame_case() -> None:
+    """Decode the signed adjustments and control words without reusing the assembler."""
+    _, frame = native_stage0_pipeline._controls()
+    ensure(frame["pushes"] == [0xFE114823, 0xFE614C23], "wrong link or frame cursor store")
+    ensure(frame["pops"] == [0xFF01208F, 0xFF81230F, 0xFE013823, 0xFE013C23],
+           "wrong control reload or scrub")
+    for size, words in zip(range(16, 1329, 16), frame["adjustments"], strict=True):
+        for word, (rd, delta) in zip(words, ((2, size), (6, -size), (2, -size)), strict=True):
+            ensure(word & 0xFFFFF == 0x1105B + 128 * rd and ((word >> 20) ^ 2048) - 2048 == delta,
+                   "wrong signed cursor adjustment")
+    ir = {"functions": [{"name": name} for name in native_stage0_pipeline._SERVICE]}
+    _, table = native_stage0_pipeline._registers(ir)
+    native_stage0_pipeline._branches(table)
+    proof = native_stage0_pipeline._envelope(table)
+    cases = {
+        "HasLiveRequestId": (1, [688, 688], [13376, 13376]),
+        "Submit": (3, [2800, 2224], [16246, 16246]),
+        "Take": (2, [1904, 1584], [2951, 2879]),
+        "InitGeneration": (0, [32, 32], [0, 0]),
+    }
+    for name, (depth, private, transfers) in cases.items():
+        ensure(table[name]["linked_calls"] == {
+            "depth_bound": depth, "private_byte_bound": private, "word_bound": transfers,
+        }, f"wrong control frame envelope for {name}")
+    ensure('("Submit", 3%N, Some (2800%N,16246%N), Some (2224%N,16246%N))' in proof,
+           "the report must supply the replayed bounds")
+
+
 def _relocation_case() -> None:
     def call(name: str, end: int) -> dict[str, Any]:
         return {"op": "call_static", "callee": name, "span": [0, end]}
@@ -492,6 +520,14 @@ def _relocation_case() -> None:
 
 
 def _pipeline_results(checked: dict[str, Any]) -> None:
+    ensure({"StageCursors.steps", "StageCursors.advance", "StageCursors.decode", "StageCursors.pair",
+            "StageCursors.save", "StageCursors.restore", "StageCursors.controls", "StageCursors.nested",
+            "StageInvoke.linked", "StageInvoke.nested", "StageInvoke.compose",
+            "StageEnvelope.exact", "StageEnvelope.cost", "StageEnvelope.fits", "StageEnvelope.bound",
+            "StageEnvelope.layout", "StageEnvelope.controls", "StageEnvelope.coverage",
+            "packet_effects.control_words", "slots_effects.control_words",
+            "packet_effects.envelope_3", "packet_effects.envelope_9", "slots_effects.envelope_0"}
+           <= set(checked["pipeline_theorems"]), "missing control frame or linked call bound")
     ensure({"StageLink.relocate", "StageLink.preserve", "StageLink.invoke", "StageLink.resume",
             "StageLinkWords.prefix", "StageLinkWords.suffix", "StageDispatch.linked", "StageDispatch.executed",
             "StageRelocations.resolved", "StageRelocations.coverage", "StageRelocations.distinct", "StageRelocations.fits",
@@ -550,7 +586,7 @@ def _pipeline_results(checked: dict[str, Any]) -> None:
     for name in ("loops", "specialize", "inline", "pipeline", "reuse", "layout", "stack", "work", "delivery",
                  "fault", "placement", "bank", "machine", "realization", "certificate", "window", "return", "overflow",
                  "arguments", "destination", "activation", "path", "unwind", "route", "link", "link_words",
-                 "dispatch", "relocations", "branches"):
+                 "dispatch", "relocations", "branches", "cursors", "invoke", "envelope"):
         filename = f"native_stage0_{name}.v"
         ensure(checked["pipeline_sha256"][filename] == sha256_bytes((TOOLS / "rocq" / filename).read_bytes()),
                f"wrong proof identity for {filename}")
@@ -832,6 +868,7 @@ def cases() -> list[Case]:
         Case("NativeStage0Opt binds every specialized call to source", _stale_caller_case, lane="toolchain"),
         Case("NativeStage0Opt rejects invalid spill indices and kinds", _allocation_refusals_case),
         Case("NativeStage0Opt binds all four nested call and register routes", _route_table_case),
+        Case("Stage-0 protects tagged link and cursor slots and charges only simultaneous depth", _control_frame_case),
         Case("Stage-0 relocations follow operands and reject missing or overfull targets", _relocation_case),
         Case("NativeStage0Opt refuses an understated stack peak", _undercharged_stack_case, lane="toolchain"),
         Case("NativeStage0Opt refuses a missing caller save", _undercharged_save_case, lane="toolchain"),

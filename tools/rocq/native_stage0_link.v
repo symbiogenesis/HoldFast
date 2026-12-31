@@ -32,23 +32,27 @@ Proof.
   exists log. split; [rewrite app_assoc; now apply extend|assumption].
 Qed.
 
-(* Stores use aligned displacements, so their low field also differs from one. *)
+(* Aligned store displacements also exclude 1, 2 and 6 in the low field. *)
+Definition reserved r := (r =? 1) || (r =? 2) || (r =? 6).
 Definition ordinary w :=
   negb (F.bits w 0 7 =? 0x6f) && negb (w =? 0x700e7) && negb (w =? 0x8067) &&
-  negb (F.bits w 7 5 =? 1) && negb (F.bits w 0 7 =? 0x63) && negb (w =? 0x03c4805b).
-Definition intact s t := P.returns t = P.returns s /\ P.bank t 1 = P.bank s 1.
+  negb (reserved (F.bits w 7 5)) && negb (F.bits w 0 7 =? 0x63) && negb (w =? 0x03c4805b).
+Definition intact s t := P.returns t = P.returns s /\
+  forall r, r = 0 \/ reserved r = true -> P.bank t r = P.bank s r.
 Definition safe s (x : P.Result) := forall es t, x = Some (es,t) -> intact s t.
 
 Lemma write s next rd v :
-  rd <> 1 -> safe s (P.write s next (P.returns s) rd v).
+  reserved rd = false -> safe s (P.write s next (P.returns s) rd v).
 Proof.
   intros away es t. unfold P.write. destruct (P.valid _); [|discriminate].
-  destruct (rd =? 0); injection 1 as <- <-; split; try reflexivity.
-  cbn [P.bank]. unfold P.replace. now rewrite (proj2 (N.eqb_neq 1 rd) ltac:(lia)).
+  destruct (rd =? 0) eqn:zero; injection 1 as <- <-; split; try reflexivity.
+  intros r keep. cbn [P.bank]. unfold P.replace.
+  destruct (N.eqb_spec r rd) as [->|]; [|reflexivity]. apply N.eqb_neq in zero.
+  destruct keep; congruence.
 Qed.
 
 Lemma read s rd addr width tagged :
-  rd <> 1 -> safe s (P.read s rd addr width tagged).
+  reserved rd = false -> safe s (P.read s rd addr width tagged).
 Proof.
   intro away. unfold P.read. destruct (P.B.little_endian _ _ _) as [bits|]; [|intros ? ?; discriminate].
   destruct tagged; [destruct (_ && _); [|intros ? ?; discriminate]|];
@@ -60,10 +64,10 @@ Proof.
 Qed.
 
 Lemma store s addr width v : safe s (P.store_value s addr width v).
-Proof. intros es t. unfold P.store_value. injection 1 as <- <-. now split. Qed.
+Proof. intros es t. unfold P.store_value. injection 1 as <- <-. split; reflexivity. Qed.
 
 Lemma transfer s w x y :
-  (F.bits w 0 7 =? 0x23) || negb (F.bits w 7 5 =? 1) = true ->
+  (F.bits w 0 7 =? 0x23) || negb (reserved (F.bits w 7 5)) = true ->
   safe s (P.transfer s w (F.bits w 7 5) y x).
 Proof.
   unfold P.transfer. destruct x; try (intros _ ? ?; discriminate).
@@ -71,7 +75,7 @@ Proof.
   destruct (F.bits w 0 7 =? 0x23).
   - intros _. destruct (_ && _); [apply store|intros ? ?; discriminate].
   - intro H. apply orb_true_iff in H as [H|H]; [discriminate|].
-    apply negb_true_iff,N.eqb_neq in H.
+    apply negb_true_iff in H.
     destruct (_ && _); [now apply read|intros ? ?; discriminate].
 Qed.
 
@@ -81,7 +85,7 @@ Proof.
   apply negb_true_iff in no_call,a,b,c,d.
   unfold P.execute. rewrite no_call,a,b,c,d.
   destruct (existsb _ _); [apply transfer; now rewrite ok,orb_true_r|].
-  apply negb_true_iff,N.eqb_neq in ok.
+  apply negb_true_iff in ok.
   destruct (F.bits w 0 7 =? 0x37); [now apply write|].
   destruct (F.bits w 0 7 =? 0x17); [now apply write|].
   now apply write.
@@ -91,10 +95,11 @@ Theorem preserve code s t :
   Block code s t -> forallb ordinary code = true -> intact s t.
 Proof.
   induction 1 as [s|s w es u code t ready retired advanced steps ih].
-  - now split.
+  - split; reflexivity.
   - cbn [forallb]. rewrite andb_true_iff. intros [first rest].
     destruct (step _ _ first _ _ retired) as [stack cra].
-    destruct (ih rest) as [stack' cra']. split; congruence.
+    destruct (ih rest) as [stack' cra']. split; [congruence|].
+    intros r protected. rewrite (cra' r protected). now apply cra.
 Qed.
 
 Definition ret := 0x8067.
