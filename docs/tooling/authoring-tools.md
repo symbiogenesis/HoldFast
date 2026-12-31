@@ -74,9 +74,17 @@ content. Documentation has no semantic or proof authority.
 
 ### Checked examples in Markdown
 
-For complete pure modules, use `holdfast-check` for success or
-`holdfast-reject syntax`, `holdfast-reject name` or `holdfast-reject type` for
-refusals. The gate checks the expected verdict and locates discrepancies.
+Mark a complete pure module with `holdfast-check` to require a successful
+translation. To check an example call, put a comment such as
+`// expect Nat Runtime(1) => 32` on its own line inside the fence.
+The [pure evaluator](pure-prototype.md#source-fragment) checks the expression
+against the given type in that module and compares the result with the
+written value. Use a decimal natural without separators or leading zeros,
+or `true` or `false` for `bool`. Each example can check up to eight results.
+Each check covers just the written expression.
+
+Use `holdfast-reject syntax`, `holdfast-reject name` or `holdfast-reject type`
+for refusals. The gate checks the expected verdict and locates discrepancies.
 Append a [rule ID](tooling-protocols.md#package-owned-acceptance-cases)
 to distinguish failures in the same category. For example, a type error
 in the return value alone cannot satisfy this example.

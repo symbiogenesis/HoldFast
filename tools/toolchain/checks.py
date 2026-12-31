@@ -323,6 +323,40 @@ def holdfast_example_findings(
     return findings
 
 
+def _example_values(name: str, example: corpus.HoldFastFence) -> list[str]:
+    """Check [expected results](../../docs/tooling/authoring-tools.md#checked-examples-in-markdown) in this module."""
+    findings = []
+    count = 0
+    for line, text in enumerate(example.source.split("\n"), example.line + 1):
+        marker = re.match(r"[ \t]*//[ \t]*expect\b", text)
+        if not marker:
+            continue
+        location = f"{name}:{line}"
+        count += 1
+        if count > 8:
+            findings.append(f"{location}: at most eight expected results per example")
+            break
+        query, _, expected = text[marker.end():].rpartition("=>")
+        parts = query.split(maxsplit=1)
+        expected = expected.strip()
+        if (len(parts) != 2 or parts[0] not in {"Nat", "bool"}
+                or not re.fullmatch(r"0|[1-9][0-9]*" if parts[0] == "Nat" else "true|false", expected)
+                or len(expected) > holdfast.MAX_LITERAL_DIGITS):
+            findings.append(f"{location}: expected // expect TYPE EXPRESSION => VALUE with a Nat or bool result")
+            continue
+        value_type = parts[0]
+        expression = parts[1].rstrip()
+        try:
+            result = holdfast.evaluate(example.source.encode(), expression, value_type)
+        except holdfast.HoldFastError as error:
+            findings.append(f"{location}: expected {value_type} result, got {error.kind}: {error.message}")
+        else:
+            actual = str(result.value).lower()
+            if actual != expected:
+                findings.append(f"{location}: expected {expression} to return {expected}, got {actual}")
+    return findings
+
+
 def holdfast_documentation_findings(documents: Sequence[corpus.Document]) -> list[str]:
     """Run the pure checker on complete source examples marked in Markdown."""
     findings = []
@@ -355,6 +389,8 @@ def holdfast_documentation_findings(documents: Sequence[corpus.Document]) -> lis
             else:
                 if expected is not None:
                     findings.append(f"{location}: expected {expected}, but the example checked")
+                else:
+                    findings.extend(_example_values(document.name, example))
     return findings
 
 
