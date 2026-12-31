@@ -199,6 +199,37 @@ and reduction. Replay it with the exact source translation, check the kernel
 profile and audit assumptions for every named theorem. Generation alone
 provides no verdict.
 
+Use `predicate_proofs` for Boolean results over up to 24 natural numbers
+and Booleans. Each input ranges over its entire type. Optional case depths
+name the initial natural values to split off, with a final successor case
+for every larger value. Pass zero for Booleans, which split automatically.
+An explicit case split has at most 4,096 branches and depth 64 per input.
+The generated proof unfolds the translated definitions, follows branches,
+and tries integer arithmetic and quotient and remainder laws. A failed
+proof can mean an incomplete tactic. It gives no passing evidence.
+[Collection contracts](hosted-collections.md) lift scalar results to lists.
+
+[Ordered scans](../../tools/toolchain/hosted_scan.py) use natural states, a
+fixed context of one to eight natural fields and list items of one to eight
+natural fields. The named transition reads the current state, context and
+item. `Valid` tests a state in context, `Clear` checks one more item,
+`Ordered` compares two items and `Accept` tests a state in context against a
+limit. Supply these four Boolean laws over the same definitions.
+
+- `Progress` proves a step preserves validity, never decreases the state
+  and clears the current item.
+- `Minimal` bounds the step by every valid later state clearing that item.
+- `Stable` shows that a step preserves clearance of each earlier item.
+- `Down` transfers acceptance to a smaller valid state at the same limit.
+
+The kernel checks the shape of each law by conversion. For a strongly
+sorted list and valid initial state, `scan_spec` gives the least valid
+state at or above the start that clears every item. From a valid zero,
+`fit_exists` equates acceptance of that result with existence of any
+valid accepted state clearing the list. These theorems concern the
+mathematical fold. External iteration needs separate checks.
+[Examples and rejection tests](../../tools/tests/test_holdfast_hosted_adapters.py)
+
 ## Offline host bindings
 
 Use [the host emitter](../../tools/toolchain/pure_host.py) during packaging
