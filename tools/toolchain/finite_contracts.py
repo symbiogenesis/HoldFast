@@ -78,6 +78,14 @@ Proof.
       * left. exists zs. split; [reflexivity|now apply IH].
 Qed.
 Definition hf_get {A} (x : option A) (d : A) := match x with Some a => a | None => d end.
+Lemma hf_find_witness (xs : list N) (p : N -> bool) :
+    (exists v, In v xs /\ p v = true) ->
+    In (hf_get (find p xs) 0) xs /\ p (hf_get (find p xs) 0) = true.
+Proof.
+  intros [v [member ok]]. destruct (find p xs) as [y|] eqn:H.
+  - exact (find_some _ _ H).
+  - rewrite (find_none _ _ H v member) in ok. discriminate.
+Qed.
 Definition Dec (p : Prop) := {p} + {~p}.
 Definition hf_and {p q} (d : Dec p) (e : Dec q) : Dec (p /\ q).
 Proof. destruct d, e; [left|right|right|right]; tauto. Defined.
@@ -135,6 +143,9 @@ _BUILTINS = {
     "Every": "every", "Any": "some", "Map": "map",
 }
 _FACTS = {
+    "InHead": "in_eq", "FindWitness": "hf_find_witness", "EqSelf": "N.eqb_refl", "EqTrue": "N.eqb_eq",
+    "EqFalse": "N.eqb_neq", "NotLess": "N.nlt_ge", "AndTrue": "Bool.andb_true_iff",
+    "AtMostTrue": "N.leb_le", "AtMostFalse": "N.leb_gt",
     "Left": "proj1", "Right": "proj2", "Symmetric": "eq_sym", "Transitive": "eq_trans",
     "UniqueKey": "hf_unique_key", "BitLength": "hf_bits_exact", "ThroughIntro": "hf_upto_intro",
     "MapIntro": "hf_map_intro", "FlatIntro": "hf_flat_intro", "ProductIntro": "hf_product_intro",
@@ -243,7 +254,7 @@ class _Context:
                     target = name
                 elif name in _FACTS:
                     target = _FACTS[name]
-            if target is None or (not args and name not in self.functions):
+            if target is None or (not args and name not in self.functions and name not in self.theorems):
                 raise ValueError(f"unknown or ambiguous finite call {name}")
             return f"({target} {' '.join(self._expr(a, bound, proof=proof) for a in args)})"
         raise ValueError(f"unsupported finite expression {kind}")
@@ -290,6 +301,21 @@ class _Context:
             proof = self._proof(args[1], bound.copy())
             branch = f"{{ {proof} }}" if op == "FlatWitness" else f"2: {{ {proof} }}"
             return f"apply {step}. exists {value(args[0])}. split. {branch}"
+        if op == "Either" and len(args) == 5:
+            fact = value(args[0])
+            left, right = introduce(args[1]), introduce(args[3])
+            one = self._proof(args[2], bound - {_name(args[3])})
+            two = self._proof(args[4], bound - {_name(args[1])})
+            return f"destruct {fact} as [{left}|{right}]. {{ {one} }} {{ {two} }}"
+        if op == "Compare" and len(args) == 5:
+            x, y = value(args[0]), value(args[1])
+            eq = introduce(args[2])
+            yes, no = (self._proof(a, bound.copy()) for a in args[3:])
+            return f"destruct (N.eq_dec {x} {y}) as [{eq}|{eq}]. {{ {yes} }} {{ {no} }}"
+        if op == "ChooseLeft" and not args:
+            return "left."
+        if op == "ChooseRight" and not args:
+            return "right."
         if op in {"Expand", "Compute"} and args and all(
             a["kind"] == "name" and _name(a) in self.functions for a in args
         ):
@@ -297,6 +323,8 @@ class _Context:
             if op == "Compute":
                 return f"cbn [{' '.join(names)}] in *."
             return f"unfold {', '.join(names)} in *."
+        if op == "Reduce" and not args:
+            return "cbn in *."
         if op == "Logic" and not args:
             return "intuition (congruence || lia)."
         if op == "Evaluate" and not args:
@@ -315,10 +343,15 @@ class _Context:
     def declaration(self, node: _Node) -> str:
         name = _name(node)
         kind = node["kind"]
-        if (kind not in {"record", "definition", "theorem"} or node["generics"]
+        if (kind not in {"record", "definition", "theorem", "alias"} or node["generics"]
                 or node["modifiers"] != ["public"] or name in _BUILTINS or name in _TYPES
-                or name in self.functions or name in self.members or name in self.theorems):
+                or name in self.types or name in self.functions or name in self.members or name in self.theorems):
             raise ValueError(f"unsupported or repeated declaration {name}")
+        self.parameters.clear()
+        if kind == "alias" and not node["contracts"]:
+            ty = self._type(node["type"])
+            self.types.add(name)
+            return f"Definition {name} := {ty}."
         self.parameters = {_name(p) for p in node["parameters"] if p.get("type", {}).get("name", {}).get("text") == "Type"}
         if self.parameters.intersection(self.types | set(_TYPES)):
             raise ValueError("type parameter shadows a known type")
