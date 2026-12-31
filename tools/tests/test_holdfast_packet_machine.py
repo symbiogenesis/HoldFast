@@ -102,7 +102,7 @@ def _first_difference() -> None:
     for slot, effects in ((8, []), (9, list(reversed(_EFFECTS[9]))), (19, ["T 0 2"])):
         rejected: list[int] = []
         inputs = _fixture(changes={slot: effects, 17: []})
-        with raises(packet_machine.Disagreement, msg="accepted changed ordered effects") as failed:
+        with raises(packet_machine.DisagreementError, msg="accepted changed ordered effects") as failed:
             packet_machine.cross_check(*inputs, 32, coverage=rejected)
         report = failed.exception.report
         ensure(not rejected and report["pc"] == asm.TEXT_BASE + 4 * slot
@@ -119,7 +119,7 @@ def _first_difference() -> None:
     for path, expected, observed in (
         ((*range(17), 19, 17), 16, 15), (_PATH[:-1], 17, None), ((*_PATH, 18), None, 18),
     ):
-        with raises(packet_machine.Disagreement, msg="accepted a control-flow mismatch") as failed:
+        with raises(packet_machine.DisagreementError, msg="accepted a control-flow mismatch") as failed:
             packet_machine.cross_check(*_fixture(path=path), 32)
         report = failed.exception.report
         for field, index in (("expected", expected), ("observed", observed)):

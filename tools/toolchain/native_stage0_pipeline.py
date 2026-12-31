@@ -1,13 +1,19 @@
 # SPDX-License-Identifier: Apache-2.0
 """Bind the [composed passes](../rocq/native_stage0_pipeline.v) to both client exports."""
 
-from typing import Any
+from typing import Any, TypedDict
 
 from toolchain import dialect, native_service_replay, native_stage0_ir, native_stage0_projection
 from toolchain.hashing import sha256_bytes
 from toolchain.jsonutil import json_digest
 
 type Node = dict[str, Any]
+
+
+class _Segment(TypedDict):
+    address: int
+    words: list[int]
+
 
 PASSES = (
     "native_stage0_loops", "native_stage0_specialize", "native_stage0_inline", "native_stage0_pipeline",
@@ -420,7 +426,7 @@ def _low_byte(relocations: Node, saves: Node, exchange: Node, controls: Node) ->
     finish = [*controls["pops"], controls["adjustments"][24][2], dialect.encode("addi", [5, 14, 0], 0)]
     sites = [row for row in relocations["calls"] if row["caller"] == "WriteU32"]
     operations = []
-    parts = [{"address": relocations["entries"]["LowByte"], "words": leaf}]
+    parts: list[_Segment] = [{"address": relocations["entries"]["LowByte"], "words": leaf}]
     for row, (src, dst) in zip(sites, ((2, 24), (26, 25), (28, 27), (30, 29)), strict=True):
         args = [arguments[0]["loads"][src][0], *(entry["zero"] for entry in arguments[1:7])]
         words = [*head, *args, *setup, row["word"], *finish, *tail, exchange["destinations"][dst][0]]

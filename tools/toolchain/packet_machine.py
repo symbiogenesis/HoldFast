@@ -296,7 +296,7 @@ def data_authority(run: _Run) -> dict[str, object]:
     }
 
 
-class Disagreement(ValueError):
+class DisagreementError(ValueError):
     """First unmatched retirement, with the pre-state of the model and both observations."""
 
     def __init__(self, reason: str, run: _Run, text: memoryview, limit: int,
@@ -338,7 +338,7 @@ def cross_check(
     """Compare a [validated transcript](first_slice.py#validate_simulator_transcript) up to the HTIF store."""
     if (census is None) != (guard is None) or (census is not None and len(census) != 0):
         raise ValueError("packet guard census needs a guard address and an empty output")
-    if len(text) % 4 or coverage:
+    if len(text) % 4 or (coverage is not None and len(coverage) != 0):
         raise ValueError("packet coverage needs complete words and an empty output")
     counts = [0] * (len(text) // 4)
     snapshot = None
@@ -346,13 +346,13 @@ def cross_check(
     run = _Run(symbols["tohost"][1], stack)
     prefix: list[int] = []
 
-    def failure(reason: str, row: str | None, changes: list[str]) -> Disagreement:
+    def failure(reason: str, row: str | None, changes: list[str]) -> DisagreementError:
         # Rebuild only on failure. The failed step may have already changed registers,
         # overwritten bytes or popped a continuation. Replay from linked words alone.
         before = _Run(run.tohost, stack)
         for matched in prefix:
             before.advance(matched)
-        return Disagreement(reason, before, text, limit, row, changes)
+        return DisagreementError(reason, before, text, limit, row, changes)
 
     for index, (instruction, effects) in enumerate(packet_entry._instructions(records)):
         pc = run.pc

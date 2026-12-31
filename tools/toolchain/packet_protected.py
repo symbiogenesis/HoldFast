@@ -134,14 +134,13 @@ def assembly(case: str, *, fault: GuardFault | None = None) -> str:
         f"cincoffsetimm csp, csp, -{FRAME}", f"sc cra, {SAVED_LINK}(csp)",
         *stores,
     ]
-    for name, reg, offset, size, permission in ARGUMENTS:
+    for name, reg, base, size, mask in ARGUMENTS:
         fields = fault if fault is not None and fault.register == reg else GuardFault(reg)
         bound = TRUNCATED if name == "packet_descriptor" and case == "truncated" else size
         if fields.length is not None:
             bound = fields.length
-        if fields.permission is not None:
-            permission = fields.permission
-        offset += fields.base_delta
+        permission = mask if fields.permission is None else fields.permission
+        offset = base + fields.base_delta
         lines.extend((f"cincoffsetimm c{reg}, csp, {offset}", f"li t0, {bound}", f"csetbounds c{reg}, c{reg}, t0",
                       f"li t0, {permission}", f"candperm c{reg}, c{reg}, t0"))
         if fields.tag == 0:
@@ -529,7 +528,7 @@ def simulate(
     )
     try:
         audit = _execution_audit(text, records, labels) if compare else {}
-    except packet_machine.Disagreement as error:
+    except packet_machine.DisagreementError as error:
         fault = elf_path.with_suffix(".disagreement.json")
         publish_report(fault, {"case": case, "elf_sha256": sha256_bytes(linked), "log_sha256": file_sha256(log),
                                "producers": files, "mismatch": error.report})

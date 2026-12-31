@@ -73,7 +73,7 @@ def _diagnosis() -> None:
         target.write_bytes(elf)
         target.with_suffix(".sail.log").write_text(log, encoding="utf-8")
 
-        def simulate(*args: object, observations: list[dict[str, object]], **kwargs: object) -> None:
+        def simulate(*_args: object, observations: list[dict[str, object]], **_kwargs: object) -> None:
             observations.append({"returncode": 1})
 
         with (patch.object(entry.cd, "run_image", side_effect=simulate),
