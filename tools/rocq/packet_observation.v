@@ -1,7 +1,7 @@
 (* SPDX-License-Identifier: Apache-2.0 *)
 
 From Stdlib Require Import Lists.List Bool.Bool NArith.NArith Lia FSets.FMapPositive.
-Require Import packet_steps packet_execution packet_residue packet_scratch.
+Require Import packet_steps packet_execution packet_residue packet_scratch packet_capability_bits.
 Import ListNotations.
 
 (* Reconstruct visible state using only the effects of a retired prefix.
@@ -17,14 +17,15 @@ Definition register v :=
 Definition live v :=
   match v with C.Unknown | C.Scalar _ => false | _ => true end.
 
-Definition update r g (state : option (N*N) * bool) effect :=
+Definition update r g (state : option (N*N) * C.Value * bool) effect :=
   match effect with
-  | Register i flag bits => if r =? i then (Some (flag, bits), snd state) else state
+  | Register i flag bits =>
+      if r =? i then (Some (flag, bits), PacketCapabilityBits.decode flag bits, snd state) else state
   | Store addr _ flag _ => if g =? addr / 8 then (fst state, flag =? 1) else state
   | _ => state
   end.
 
-Definition view s r g := (register (bank s r), live (tags s g)).
+Definition view s r g := (register (bank s r), bank s r, live (tags s g)).
 Definition predicts s (result : Result) :=
   forall changes t, result = Some (changes, t) ->
     forall r g, fold_left (update r g) changes (view s r g) = view t r g.
@@ -37,7 +38,9 @@ Proof.
   unfold write. destruct (valid v) eqn:ok; [|apply refused].
   destruct (rd =? 0); intros es t eq r g; injection eq as <- <-; [reflexivity|].
   cbn [fold_left update view bank tags]. unfold view. cbn [bank tags]. unfold replace.
-  destruct (r =? rd); [destruct v; try reflexivity; discriminate|reflexivity].
+  destruct (r =? rd); [|reflexivity].
+  rewrite (PacketCapabilityBits.roundtrip _ ok).
+  destruct v; try reflexivity; discriminate.
 Qed.
 
 Lemma loaded_register s rd addr width bits v : predicts s (loaded s rd addr width bits v).

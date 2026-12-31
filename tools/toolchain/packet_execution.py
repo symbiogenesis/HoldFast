@@ -14,7 +14,8 @@ _LAWS = (
     "PacketExecution.no_metadata",
     "PacketObservation.instruction", "PacketObservation.recover", "PacketObservation.boundary",
     "PacketObservation.first_difference", "PacketObservation.frequency", "PacketObservation.site",
-    "PacketObservation.certify",
+    "PacketObservation.certify", "PacketCapabilityBits.roundtrip", "PacketCapabilityBits.unique",
+    "PacketCapabilityBits.exact_encoding", "PacketCapabilityBits.reload", "PacketCapabilityBits.boundary_cases",
     "PacketGuardExecution.instruction", "PacketGuardExecution.sequence", "PacketGuardExecution.reject",
     "PacketGuardExecution.program_legal", "PacketGuardExecution.bounded", "PacketGuardExecution.guard",
     "PacketGuardExecution.trace", "PacketGuardExecution.raw_inputs",
@@ -430,7 +431,8 @@ def units(
     generated, refs = render(records, visits)
     sources = [(name, (root / "tools/rocq" / name).read_bytes())
                for name in ("packet_steps.v", "packet_execution.v", "packet_residue.v", "packet_view.v",
-                            "packet_scratch.v", "packet_observation.v", "packet_registers.v", "packet_scrub.v", "packet_callback.v",
+                            "packet_scratch.v", "packet_capability_bits.v", "packet_observation.v",
+                            "packet_registers.v", "packet_scrub.v", "packet_callback.v",
                             "packet_callback_privacy.v", "packet_callback_context.v", "packet_interruption.v",
                             "packet_consumer.v", "packet_privacy.v",
                             "packet_revocation.v", "packet_owner.v", "packet_readers.v", "packet_dispatch.v",

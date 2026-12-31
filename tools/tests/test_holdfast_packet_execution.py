@@ -587,7 +587,8 @@ def _kernel() -> None:
         units.extend((name, data) for name, data in packet_flow._units(TOOLS.parent, b"")[:-1] if name not in known)
         units.extend((name, (TOOLS / "rocq" / name).read_bytes()) for name in (
             "packet_caller_words.v", "packet_caller_projection.v", "packet_steps.v", "packet_execution.v",
-            "packet_residue.v", "packet_view.v", "packet_scratch.v", "packet_observation.v", "packet_consumer.v",
+            "packet_residue.v", "packet_view.v", "packet_scratch.v", "packet_capability_bits.v",
+            "packet_observation.v", "packet_consumer.v",
             "packet_privacy.v", "packet_revocation.v", "packet_owner.v", "packet_readers.v", "packet_dispatch.v",
             "packet_session.v", "packet_guard_execution.v", "packet_sentry.v",
             "packet_caller_switch.v", "packet_registers.v", "packet_scrub.v", "packet_callback.v",
@@ -606,9 +607,10 @@ def _kernel() -> None:
             "Example changed : PacketObservation.coverage [0;0;0;0] loop <> [1;0;2;0].",
             "Proof. vm_compute. discriminate. Qed.",
             "Definition state := fold_left (PacketObservation.update 4 513)",
-            "  [Register 4 1 33; Store 4104 8 1 33; Store 4111 1 0 0; Load 4104 8 0 33]",
-            "  (None, false).",
-            "Example tag_clear : state = (Some (1,33),false). Proof. vm_compute. reflexivity. Qed.",
+            "  [Register 4 1 0xc800000000000000; Store 4104 8 1 33; Store 4111 1 0 0; Load 4104 8 0 33]",
+            "  (None, C.Unknown, false).",
+            "Example tag_clear : state = (Some (1,0xc800000000000000),C.Data 0 0 (2^36) 255,false).",
+            "Proof. vm_compute. reflexivity. Qed.",
             "End Visited.",
         ])
         statements.extend(_guard())
