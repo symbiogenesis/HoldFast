@@ -335,6 +335,320 @@ Proof.
   destruct (check _ _ _) eqn:H; [rewrite (physical _ _ _ _ H); tauto|intuition discriminate].
 Qed.
 
+(* The installed arena carries one initialized byte and one outstanding
+   loan bit per position. The call supplies neither a second origin nor a
+   second list of ranges. Inventory capabilities use arena coordinates. *)
+Record Arena := arena {
+  origin : N;
+  contents : list (N * bool);
+  inventory : list CapVal
+}.
+
+Fixpoint snapshot o j (xs : list (N * bool)) : B.Stores :=
+  match xs with
+  | [] => []
+  | (v,_) :: rest => (address o j, Some v) :: snapshot o (S j) rest
+  end.
+
+Fixpoint outstanding j (xs : list (N * bool)) :=
+  match xs with
+  | [] => []
+  | (_,b) :: rest =>
+      let later := outstanding (S j) rest in
+      if b then (j,1) :: later else later
+  end.
+
+Definition history_of a := snapshot (origin a) 0 (contents a).
+Definition loans_of a := outstanding 0 (contents a).
+
+Lemma lookup o xs j i :
+  B.last_write (snapshot o j xs) (address o (j+i)) = option_map fst (nth_error xs i) /\
+  held (outstanding j xs) (j+i) =
+    match nth_error xs i with Some (_,b) => b | None => false end.
+Proof.
+  revert i j. induction xs as [|[v b] xs IH]; intros [|i] j; try now split.
+  - rewrite Nat.add_0_r. cbn [snapshot B.last_write nth_error outstanding].
+    rewrite N.eqb_refl. split; [reflexivity|]. destruct b.
+    + unfold held. cbn [existsb]. rewrite Nat.leb_refl, (proj2 (Nat.ltb_lt j (j+1)) ltac:(lia)). reflexivity.
+    + clear IH. assert (above : j < S j) by lia. generalize dependent (S j).
+      induction xs as [|[x y] xs IH]; intros k above; [reflexivity|].
+      cbn [outstanding]. destruct y.
+      * unfold held. cbn [existsb]. rewrite (proj2 (Nat.leb_gt k j) above). apply IH. lia.
+      * apply IH. lia.
+  - cbn [snapshot B.last_write nth_error outstanding].
+    rewrite (proj2 (N.eqb_neq (address o j) (address o (j + S i))) ltac:(unfold address; lia)).
+    replace (j + S i) with (S j + i) by lia.
+    destruct (IH i (S j)) as [byte loan]. split; [exact byte|].
+    destruct b; [|exact loan]. unfold held. cbn [existsb].
+    rewrite (proj2 (Nat.ltb_ge (S j+i) (j+1)) ltac:(lia)), andb_false_r. exact loan.
+Qed.
+
+(* An absent slot has been retired. Project every remaining interval
+   independently, so retiring one of two overlapping loans cannot reopen
+   the shared bytes. A slot may also cover addresses outside this arena. *)
+Definition live_at i (slot : option (nat * nat)) :=
+  match slot with
+  | Some (base,len) => (base <=? i) && (i <? base+len)
+  | None => false
+  end.
+
+Definition mark (bytes : list N) table :=
+  map (fun i => (nth i bytes 0%N, existsb (live_at i) table)) (seq 0 (List.length bytes)).
+
+Definition suspended table i :=
+  exists k base len, nth_error table k = Some (Some (base,len)) /\ base <= i < base+len.
+
+Theorem loan_table a bytes table :
+  contents a = mark bytes table ->
+  forall i,
+    B.last_write (history_of a) (address (origin a) i) = nth_error bytes i /\
+    (held (loans_of a) i = true <-> i < List.length bytes /\ suspended table i).
+Proof.
+  intros image i. destruct (lookup (origin a) (contents a) 0 i) as [values bits].
+  unfold history_of, loans_of. cbn [Nat.add] in values,bits.
+  rewrite values, bits, image. unfold mark. rewrite nth_error_map, nth_error_seq.
+  destruct (i <? List.length bytes) eqn:E.
+  - apply Nat.ltb_lt in E. cbn [option_map fst Nat.add]. split.
+    + symmetry. now apply nth_error_nth'.
+    + rewrite existsb_exists. split.
+      * intros [[[base len]|] [member active]]; [|discriminate].
+        destruct (In_nth_error _ _ member) as [k index]. split; [exact E|].
+        exists k,base,len. split; [exact index|].
+        cbn [live_at] in active. now rewrite andb_true_iff, Nat.leb_le, Nat.ltb_lt in active.
+      * intros [_ [k [base [len [index inside]]]]].
+        exists (Some (base,len)). split; [exact (nth_error_In _ _ index)|].
+        cbn [live_at]. now rewrite andb_true_iff, Nat.leb_le, Nat.ltb_lt.
+  - apply Nat.ltb_ge in E. rewrite (proj2 (nth_error_None _ _) E).
+    split; [reflexivity|]. split; [discriminate|lia].
+Qed.
+
+Definition installed a :=
+  (origin a < 2^36 /\ address (origin a) (List.length (contents a)) <= 2^36)%N /\
+  Forall (fun x => (fst x < 256)%N) (contents a) /\
+  Forall (fun c => cap_tag c = true /\ cap_addr c = cap_base c /\
+    cap_base c + cap_length c <= List.length (contents a)) (inventory a).
+
+Definition delegated a args :=
+  forall c, In (Buffer c) args ->
+    exists parent, In parent (inventory a) /\ cap_authority_leq c parent.
+
+Definition subset c parent :=
+  cap_tag c &&
+  implb (cap_perm_read c) (cap_perm_read parent) &&
+  implb (cap_perm_write c) (cap_perm_write parent) &&
+  (cap_base parent <=? cap_base c) &&
+  (cap_base c + cap_length c <=? cap_base parent + cap_length parent).
+
+Definition install fn capacity a args :=
+  in_range (origin a) &&
+  (address (origin a) (List.length (contents a)) <=? 2^36)%N &&
+  forallb (fun x => (fst x <? 256)%N) (contents a) &&
+  forallb (fun c => cap_tag c && (cap_addr c =? cap_base c) &&
+    (cap_base c + cap_length c <=? List.length (contents a))) (inventory a) &&
+  negb (String.eqb (snd (contract fn)) "") &&
+  check (origin a) (fst (contract fn)) args &&
+  sufficient fn capacity args &&
+  forallb (fun c => existsb (subset c) (inventory a)) (roots (registers args)).
+
+Lemma bounded_span a args c :
+  installed a -> delegated a args -> In (Buffer c) args -> cap_tag c = true ->
+  cap_base c + cap_length c <= List.length (contents a).
+Proof.
+  intros [_ [_ parents]] delegation member tag.
+  destruct (delegation _ member) as [parent [hit bound]].
+  rewrite Forall_forall in parents. specialize (parents _ hit).
+  specialize (bound tag). lia.
+Qed.
+
+Lemma arena_byte a i :
+  installed a -> i < List.length (contents a) ->
+  exists v, B.last_write (history_of a) (address (origin a) i) = Some v /\ (v < 256)%N.
+Proof.
+  intros [_ [bytes _]] inside. apply nth_error_Some in inside.
+  destruct (nth_error (contents a) i) as [[v b]|] eqn:E; [|contradiction].
+  exists v. split.
+  - unfold history_of. exact (eq_trans (proj1 (lookup _ _ 0 i)) (f_equal (option_map fst) E)).
+  - rewrite Forall_forall in bytes. exact (bytes _ (nth_error_In _ _ E)).
+Qed.
+
+Lemma resident_bytes a args params :
+  installed a -> delegated a args -> Forall2 (fits (origin a)) params args ->
+  initialized_bytes (origin a) (history_of a) args.
+Proof.
+  intros valid delegation types c i member inside.
+  destruct (root _ _ _ _ types (proj2 (roots_exact _ _) member)) as [p [_ [_ [_ [tag _]]]]].
+  pose proof (bounded_span _ _ _ valid delegation member tag).
+  apply arena_byte; [exact valid|]. unfold covers in inside. lia.
+Qed.
+
+Lemma implication b d : implb b d = true <-> (b = true -> d = true).
+Proof. destruct b,d; intuition discriminate. Qed.
+
+Theorem installation fn capacity a args :
+  install fn capacity a args = true <->
+  installed a /\ delegated a args /\ legal fn capacity (origin a) (history_of a) args.
+Proof.
+  unfold install, installed, legal, in_range.
+  rewrite !andb_true_iff, N.ltb_lt, N.leb_le, negb_true_iff, String.eqb_neq, exact, enough.
+  rewrite !forallb_forall, !Forall_forall.
+  assert (agree : forall c parent, cap_tag c = true -> cap_tag parent = true ->
+    (subset c parent = true <-> cap_authority_leq c parent)).
+  { intros c parent tag parent_tag. unfold subset, cap_authority_leq.
+    rewrite !andb_true_iff, !implication, !Nat.leb_le. tauto. }
+  split.
+  - intros [[[[[[[base top] bytes] parents] named] types] limit] roots_ok].
+    assert (ready : installed a).
+    { unfold installed. rewrite !Forall_forall. split; [tauto|]. split.
+      - intros x member. now apply N.ltb_lt, bytes.
+      - intros c member. specialize (parents c member).
+        now rewrite !andb_true_iff, Nat.eqb_eq, Nat.leb_le in parents. }
+    assert (auth : delegated a args).
+    { intros c member. specialize (roots_ok c (proj2 (roots_exact _ _) member)).
+      apply existsb_exists in roots_ok as [parent [hit subset_ok]].
+      exists parent. split; [exact hit|].
+      pose proof (parents _ hit) as P. rewrite !andb_true_iff in P.
+      destruct (root _ _ _ _ types (proj2 (roots_exact _ _) member)) as [p [_ [_ [_ [tag _]]]]].
+      now apply (agree _ _ tag (proj1 (proj1 P))). }
+    split; [unfold installed in ready; now rewrite !Forall_forall in ready|].
+    split; [exact auth|]. repeat (split; [assumption|]).
+    exact (resident_bytes _ _ _ ready auth types).
+  - intros [[[base top] [bytes parents]] [auth [named [types [limit _]]]]].
+    repeat split; try assumption.
+    + intros x member. now apply N.ltb_lt, bytes.
+    + intros c member. rewrite !andb_true_iff, Nat.eqb_eq, Nat.leb_le.
+      specialize (parents c member). tauto.
+    + intros c member. destruct (auth _ (proj1 (roots_exact _ _) member)) as [parent [hit bound]].
+      destruct (root _ _ _ _ types member) as [p [_ [_ [_ [tag _]]]]].
+      apply existsb_exists. exists parent. split; [exact hit|].
+      apply (agree c parent tag (proj1 (parents _ hit))). exact bound.
+Qed.
+
+(* Rebuild the resident bytes from the latest writes, retaining the
+   installed authority and caller loans on every completed outcome. *)
+Definition update a after :=
+  arena (origin a)
+    (map (fun i => (loaded (origin a) after i, held (loans_of a) i))
+      (seq 0 (List.length (contents a)))) (inventory a).
+
+Lemma octet o loans before seen after q :
+  record o (fun i => i) loans before seen = Some after ->
+  (exists v, B.last_write before q = Some v /\ (v < 256)%N) ->
+  exists v, B.last_write after q = Some v /\ (v < 256)%N.
+Proof.
+  revert after. induction seen as [|e seen IH]; intros after ran init; [now injection ran as <-|].
+  cbn [record] in ran. destruct (record _ _ _ _ _) as [mid|] eqn:H; [|discriminate].
+  specialize (IH mid eq_refl init). destruct e as [i v|i v].
+  - destruct (B.last_write mid (address o i)); [|discriminate].
+    destruct (_ && _); [now injection ran as <-|discriminate].
+  - destruct (_ && _) eqn:test; [|discriminate]. injection ran as <-.
+    cbn [B.last_write]. destruct (N.eqb _ _); [|exact IH].
+    rewrite !andb_true_iff, (N.ltb_lt v 256) in test. exists v. tauto.
+Qed.
+
+Lemma stable_admission a after loans seen :
+  installed a ->
+  record (origin a) (fun i => i) loans (history_of a) seen = Some after ->
+  forall fn capacity args, install fn capacity (update a after) args = install fn capacity a args.
+Proof.
+  intros ok ran fn capacity args.
+  assert (old : forallb (fun x => (fst x <? 256)%N) (contents a) = true).
+  { destruct ok as [_ [bytes _]]. rewrite Forall_forall in bytes. rewrite forallb_forall.
+    intros x member. now apply N.ltb_lt, bytes. }
+  assert (fresh : forallb (fun x => (fst x <? 256)%N) (contents (update a after)) = true).
+  { rewrite forallb_forall. intros x member. apply in_map_iff in member.
+    destruct member as [i [<- hit]]. apply in_seq in hit.
+    destruct (octet _ _ _ _ _ _ ran (arena_byte a i ok ltac:(lia))) as [v [E byte]].
+    cbn [fst]. unfold loaded. rewrite E. now apply N.ltb_lt. }
+  unfold install. rewrite old, fresh. cbn [update origin inventory contents].
+  now rewrite length_map, length_seq.
+Qed.
+
+Lemma updated_positions a after loans seen :
+  installed a -> record (origin a) (fun i => i) loans (history_of a) seen = Some after ->
+  preserved (inventory a) (origin a) (history_of a) after ->
+  forall i, held (loans_of (update a after)) i = held (loans_of a) i /\
+    B.last_write (history_of (update a after)) (address (origin a) i) =
+    B.last_write after (address (origin a) i).
+Proof.
+  intros ok ran outside i.
+  destruct (lookup (origin a) (contents (update a after)) 0 i) as [bytes bits].
+  cbn [update contents Nat.add] in bytes,bits.
+  rewrite nth_error_map, nth_error_seq in bytes,bits.
+  destruct (i <? List.length (contents a)) eqn:E.
+  - apply Nat.ltb_lt in E.
+    destruct (octet _ _ _ _ _ _ ran (arena_byte a i ok E)) as [v [value _]].
+    split; [exact bits|]. cbn [option_map Nat.add fst] in bytes.
+    unfold loaded in bytes. rewrite value in bytes. rewrite value. exact bytes.
+  - apply Nat.ltb_ge in E.
+    destruct (lookup (origin a) (contents a) 0 i) as [old prior].
+    rewrite (proj2 (nth_error_None _ _) E) in old,prior. split.
+    + exact (eq_trans bits (eq_sym prior)).
+    + rewrite outside.
+      * exact (eq_trans bytes (eq_sym old)).
+      * intros j [c [member [_ [_ inside]]]] eq.
+        destruct ok as [_ [_ parents]]. rewrite Forall_forall in parents.
+        specialize (parents _ member). unfold address in eq. lia.
+Qed.
+
+Lemma parent_grant a args write i :
+  delegated a args -> granted (roots (registers args)) write i ->
+  granted (inventory a) write i.
+Proof.
+  intros auth [c [member [tag [perm inside]]]].
+  destruct (auth _ (proj1 (roots_exact _ _) member)) as [p [hit le]].
+  destruct (le tag) as [valid [read [store [lo hi]]]].
+  exists p. split; [exact hit|]. split; [exact valid|]. split; [destruct write; auto|lia].
+Qed.
+
+Definition committed a params args r seen :=
+  let loans := protected params args (loans_of a) in
+  (forall i, val_bounded_by_roots (inventory a) (st_regs (res_state r) i)) /\
+  Forall (licensed (inventory a)) seen /\
+  exists after,
+    record (origin a) (fun i => i) (held loans) (history_of a) seen = Some after /\
+    preserved (inventory a) (origin a) (history_of a) after /\
+    (forall fn capacity next, install fn capacity (update a after) next = install fn capacity a next) /\
+    (forall bytes table, contents a = mark bytes table -> forall i,
+      held (loans_of (update a after)) i = true <-> i < List.length bytes /\ suspended table i) /\
+    forall i, held (loans_of (update a after)) i = held (loans_of a) i /\
+      B.last_write (history_of (update a after)) (address (origin a) i) =
+        B.last_write after (address (origin a) i) /\
+      (held (loans_of a) i = true ->
+        B.last_write after (address (origin a) i) =
+          B.last_write (history_of a) (address (origin a) i)).
+
+Theorem reentry a params args slots r seen :
+  installed a -> delegated a args -> Forall2 (fits (origin a)) params args ->
+  published (origin a) (history_of a) params args (loans_of a) slots r seen ->
+  committed a params args r seen.
+Proof.
+  intros ok auth types [_ [_ [caps [rights [after [log [_ [outside _]]]]]]]].
+  split.
+  - intro i. specialize (caps i). destruct (st_regs _ i) as [v|c]; [exact I|].
+    intro tag. destruct (caps tag) as [d [member child]].
+    destruct (auth _ (proj1 (roots_exact _ _) member)) as [parent [hit bound]].
+    exists parent. split; [exact hit|now apply (cap_authority_leq_trans _ d)].
+  - split.
+    + rewrite Forall_forall in rights |- *. intros e member. specialize (rights _ member).
+      destruct e; destruct rights as [p [c [hit [_ perm]]]];
+        apply (parent_grant _ _ _ _ auth); exists c;
+        assert (known : In c (roots (registers args))) by
+          (apply roots_exact; now apply in_combine_r in hit);
+        destruct (root _ _ _ _ types known) as [q [_ [_ [_ [tag _]]]]];
+        cbn; unfold covers in *; tauto.
+    + assert (frame : preserved (inventory a) (origin a) (history_of a) after).
+      { intros q H. apply outside. intros i grant. apply H, (parent_grant _ _ _ _ auth), grant. }
+      exists after. split; [exact log|]. split; [exact frame|].
+      split; [exact (stable_admission _ _ _ _ ok log)|].
+      pose proof (updated_positions _ _ _ _ ok log frame) as updated. split.
+      { intros bytes table matches i. rewrite (proj1 (updated i)).
+        exact (proj2 (loan_table _ _ _ matches i)). }
+      intro i. destruct (updated i) as [bits value].
+      split; [exact bits|]. split; [exact value|].
+      intro live. eapply loan_frame; [exact log|]. unfold protected, held.
+      rewrite existsb_app. unfold held in live. now rewrite live, orb_true_r.
+Qed.
+
 (* Outer None is a malformed call. Inner None is denial during execution. *)
 Definition start fn capacity origin history args ranges slots depth env code :=
   if accept_call fn capacity origin history args then
@@ -448,7 +762,7 @@ Proof.
   split; [now apply realizes|]. split; [now apply realizes|]. split; now apply realizes.
 Qed.
 
-Definition represented annotated client path digest capacity rows env depth fn code :=
+Definition ordinary annotated client path digest capacity rows env depth fn code :=
   exists fs f,
     StageExport.decode_document (option_map fst (StageErasure.erased annotated))
       client path digest = Some fs /\
@@ -483,14 +797,14 @@ Proof.
   exists fs,f. auto.
 Qed.
 
-Theorem coverage annotated erased sites client path digest capacity rows env depth fn code :
+Lemma general annotated erased sites client path digest capacity rows env depth fn code :
   StageErasure.matches annotated erased sites ->
   StageExport.load erased client path digest capacity = Some rows ->
   forallb (fun row => StageDelivery.check env depth (snd row)) rows = true ->
   Forall (fun row => snd row <> None) (StageRoute.report env rows) ->
   forallb accepts (StageRoute.report env rows) = true ->
   find (fun row => String.eqb (fst row) fn) rows = Some (fn,code) ->
-  represented annotated client path digest capacity rows env depth fn code.
+  ordinary annotated client path digest capacity rows env depth fn code.
 Proof.
   intros matches after checks costs fit found.
   pose proof (proj1 (find_some _ _ found)) as member.
@@ -518,6 +832,88 @@ Proof.
       exact (StageRoute.coverage _ _ _ _ _ _ _ _ _ _ _ _ _ _ matches after checks costs found).
     + intros r seen H. rewrite H in runs. eapply guarantees; [exact typed|exact runs].
 Qed.
+
+Definition resident fn capacity a args slots depth env code :=
+  if install fn capacity a args then
+    start fn capacity (origin a) (history_of a) args (loans_of a) slots depth env code
+  else None.
+
+Definition represented annotated client path digest capacity rows env depth fn code :=
+  ordinary annotated client path digest capacity rows env depth fn code /\
+  forall a args slots,
+    let params := fst (contract fn) in
+    let loans := protected params args (loans_of a) in
+    let st := initial (origin a) (history_of a) (registers args) loans slots in
+    let p := StageGuard.byte_policy (origin a) (fun i => i) (held loans) in
+    let source := StageErasure.observe
+      (StageErasure.load_before annotated client path digest capacity) fn p depth env st in
+    let call := resident fn capacity a args slots depth env code in
+    (call = None <-> ~ (installed a /\ delegated a args /\
+      legal fn capacity (origin a) (history_of a) args)) /\
+    (install fn capacity a args = true ->
+      call = Some source /\ all_routes env depth rows fn code p st source /\
+      forall r seen, source = Some (r,seen) ->
+        published (origin a) (history_of a) params args (loans_of a) slots r seen /\
+        committed a params args r seen).
+
+Theorem coverage annotated erased sites client path digest capacity rows env depth fn code :
+  StageErasure.matches annotated erased sites ->
+  StageExport.load erased client path digest capacity = Some rows ->
+  forallb (fun row => StageDelivery.check env depth (snd row)) rows = true ->
+  Forall (fun row => snd row <> None) (StageRoute.report env rows) ->
+  forallb accepts (StageRoute.report env rows) = true ->
+  find (fun row => String.eqb (fst row) fn) rows = Some (fn,code) ->
+  represented annotated client path digest capacity rows env depth fn code.
+Proof.
+  intros matches after checks costs fit found.
+  pose proof (general _ _ _ _ _ _ _ _ _ _ _ _ matches after checks costs fit found) as raw.
+  split; [exact raw|]. intros a args slots params loans st p source call.
+  unfold call, resident. rewrite <- installation. destruct (install _ _ _ _) eqn:ok.
+  - apply installation in ok as [ready [auth legal_call]].
+    destruct raw as [fs [f [_ [_ [_ [_ [interface runs]]]]]]].
+    specialize (runs (origin a) (history_of a) args (loans_of a) slots legal_call).
+    assert (keys : inputs f = params) by (unfold params; rewrite <- interface; reflexivity).
+    rewrite keys in runs. destruct runs as [_ [entry [routes publication]]].
+    rewrite entry. split; [intuition discriminate|]. intros _.
+    split; [reflexivity|]. split; [exact routes|].
+    intros r seen finished. specialize (publication r seen finished).
+    split; [exact publication|]. exact (reentry _ _ _ _ _ _ ready auth (proj1 (proj2 legal_call)) publication).
+  - intuition discriminate.
+Qed.
+
+Example resident_controls :
+  let span b n r w := mkCapVal true b n b r w in
+  let root := span 0 3 true true in
+  let image := [(17%N,false); (23%N,true); (41%N,false)] in
+  let a := arena 50%N image [root] in
+  let fn := "PrepareAndValidatePacket" in
+  let env : FuncEnv := fun _ => ([], IRUnknownOp 0, 0) in
+  let args := [Buffer (span 0 2 true true); Buffer (span 2 1 true false)] in
+  let check r := install fn 0 (arena 50%N image r) args in
+  let store k := IRFrame [] (IRWrite 0 (EConst k) (EConst 42)) in
+  let run k := resident fn 0 a args (init_frame_slots []) 8 env (store k) in
+  let observe k := option_map (option_map (@snd StepRes (list event))) (run k) in
+  let changed := update a ((50%N,Some 42%N) :: history_of a) in
+  let project slots := loans_of (arena 50%N (mark [17%N;23%N;41%N] slots) [root]) in
+  project [Some (0,2);Some (1,3)] = [(0,1);(1,1);(2,1)] /\
+  project [None;Some (1,3)] = [(1,1);(2,1)] /\
+  project [Some (0,2);None] = [(0,1);(1,1)] /\
+  project [None;None] = [] /\
+  project [Some (1,0);Some (3,2)] = [] /\
+  check [root] = true /\ check [] = false /\
+  check [span 0 3 true false] = false /\ check [span 0 3 false true] = false /\
+  check [span 0 1 true true; span 1 2 true true] = false /\
+  check [span 0 4 true true] = false /\
+  check [mkCapVal false 0 3 0 true true] = false /\
+  check [mkCapVal true 0 3 1 true true] = false /\
+  check [span 0 2 true true; span 2 1 true false] = true /\
+  install fn 0 (arena 68719476734%N image [root]) args = false /\
+  install fn 0 (arena 68719476733%N image [root]) args = true /\
+  install fn 0 (arena 50%N ((256%N,false) :: tl image) [root]) args = false /\
+  loans_of a = [(1,1)] /\ observe 0%N = Some (Some [Write 0 42]) /\ observe 1%N = Some None /\
+  contents changed = [(42%N,false); (23%N,true); (41%N,false)] /\
+  install fn 0 changed args = true.
+Proof. vm_compute. repeat split. Qed.
 
 (* A writable capability supplied as an input still protects its interval.
    Repeat the same store after replacing the input with an alias. *)
