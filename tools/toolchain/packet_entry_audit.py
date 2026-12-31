@@ -515,6 +515,12 @@ def verify_refusal_trace(
     case = _CASE_BY_NAME.get(case_name)
     if case is None or case.fault is None or case.expect_raw:
         raise ValueError(f"{case_name}: expected a malformed-capability case")
+    return verify_guard_fault(case_name, case.fault, records, symbols)
+
+
+def verify_guard_fault(
+    case_name: str, fault: packet_protected.GuardFault, records: list[str], symbols: dict[str, tuple[str, int]],
+) -> dict[str, object]:
     guard = symbols[packet_protected.GUARD][1]
     refused = symbols[packet_protected.REFUSE][1]
     raw = symbols[packet_protected.RAW][1]
@@ -559,7 +565,7 @@ def verify_refusal_trace(
             frame = cap2 & packet_entry.CURSOR_MASK
             if frame % 8 or frame + packet_protected.FRAME > packet_entry.CURSOR_MASK + 1:
                 raise ValueError(f"{case_name}: caller frame leaves the aligned address range")
-            guard_steps = list(packet_protected._guard_steps(symbols, frame, fault=case.fault))
+            guard_steps = list(packet_protected._guard_steps(symbols, frame, fault=fault))
             guard_cursor = 0
 
         if pc == resume:
@@ -748,6 +754,7 @@ def audit_packet_entry(
     simulator_path: Path | None = None,
     profile_path: Path | None = None,
     replay_rocq: bool = True,
+    all_branches: bool = False,
 ) -> dict[str, object]:
     """Run the Q25ap/Q25aq protected-entry audit across Rocq, ELF encoding/symtab, scalar profile, and Sail."""
     rocq_source = PACKET_ENTRY_EXCLUSION_V.read_text(encoding="utf-8")
@@ -787,6 +794,9 @@ def audit_packet_entry(
     passing_short_elf: bytes | None = None
     passing_short_labels: dict[str, tuple[str, int]] | None = None
     passing_short_records: list[str] | None = None
+    matrix = None
+    if all_branches and (sail is None or ccomp is None):
+        raise ValueError("guard branch coverage requires both the typed compiler and Sail")
 
     with tempfile.TemporaryDirectory(prefix="holdfast-packet-entry-audit-") as tmp:
         workdir = Path(tmp)
@@ -873,6 +883,11 @@ def audit_packet_entry(
                 raise ValueError("cold-branch mutation altered the passing Sail execution trace")
             cold_sail_trace_matches = True
 
+        if all_branches and sail is not None:
+            from toolchain import packet_guard_matrix
+
+            matrix = packet_guard_matrix.qualify(root, raw_stream, *sail, replay_rocq=replay_rocq)
+
     if inputs != target_inputs():
         raise ValueError("packet entry target tools changed during the audit")
     return {
@@ -889,6 +904,7 @@ def audit_packet_entry(
         "theorems": list(PACKET_ENTRY_EXCLUSION_THEOREMS),
         "entry_bridge": entry_bridge,
         "cases": case_reports,
+        **({"guard_branches": matrix} if matrix is not None else {}),
         "raw_entry_exclusion": {
             "guard_binding": "STB_GLOBAL",
             "raw_binding": "STB_LOCAL",

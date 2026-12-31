@@ -116,7 +116,7 @@ def _execution_scope(elf_digests: Mapping[str, str], *, validation: str, all_exi
     }
 
 
-def assembly(case: str) -> str:
+def assembly(case: str, *, fault: GuardFault | None = None) -> str:
     """Derive and check the four concrete argument capabilities before the raw call."""
     scenario = SCENARIOS["short" if case == "truncated" else case]
     dst, pkt = bytes.fromhex(scenario.before), bytes.fromhex(scenario.packet)
@@ -135,11 +135,23 @@ def assembly(case: str) -> str:
         *stores,
     ]
     for name, reg, offset, size, permission in ARGUMENTS:
+        fields = fault if fault is not None and fault.register == reg else GuardFault(reg)
         bound = TRUNCATED if name == "packet_descriptor" and case == "truncated" else size
+        if fields.length is not None:
+            bound = fields.length
+        if fields.permission is not None:
+            permission = fields.permission
+        offset += fields.base_delta
         lines.extend((f"cincoffsetimm c{reg}, csp, {offset}", f"li t0, {bound}", f"csetbounds c{reg}, c{reg}, t0",
                       f"li t0, {permission}", f"candperm c{reg}, c{reg}, t0"))
+        if fields.tag == 0:
+            lines.append(f"addi x{reg}, x0, 0")
+        elif fields.sealed:
+            lines.extend((f"la c{reg}, {GUARD}", f"csealentry c{reg}, c{reg}"))
+        elif fields.cursor_delta:
+            lines.append(f"cincoffsetimm c{reg}, c{reg}, {fields.cursor_delta}")
     lines.extend((f"la c14, {GUARD}", "csealentry c14, c14", "cjalr cra, c14, 0", f"{RESUME}:"))
-    if case == "truncated":
+    if case == "truncated" or fault is not None:
         lines.extend((f"li t0, {REFUSAL}", "bne a0, t0, __holdfast_packet_test_fail"))
     else:
         success_test = "bnez" if scenario.error else "beqz"
