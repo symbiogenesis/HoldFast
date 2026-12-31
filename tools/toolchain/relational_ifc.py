@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final, Literal
@@ -233,6 +234,7 @@ class IfcStmt:
     index: IfcExpr | None = None
     stmts: tuple[IfcStmt, ...] = ()
     policy_id: str = ""
+    region: str = ""
 
 
 @dataclass(frozen=True)
@@ -259,6 +261,7 @@ class IfcVerdict:
     declassifications: tuple[str, ...]
     product_gallina: str
     diagnostics: tuple[IfcDiagnostic, ...]
+    lowering_gallina: str = ""
 
 
 def _join(a: SecLabel, b: SecLabel) -> SecLabel:
@@ -269,7 +272,13 @@ class IfcChecker:
     """Checks noninterference, CT branch/address secrecy, declassification, and emits product programs."""
 
     def label_expr(self, expr: IfcExpr, env: dict[str, SecLabel], diags: list[IfcDiagnostic]) -> SecLabel:
+        arity = {"const": 0, "var": 0, "add": 2, "mask_select": 3}.get(expr.kind)
+        if len(expr.args) != arity:
+            diags.append(IfcDiagnostic("ifc-invalid-expression", f"invalid operands for {expr.kind!r}"))
+            return "Secret"
         if expr.kind == "const":
+            if type(expr.value) is not int or expr.value < 0:
+                diags.append(IfcDiagnostic("ifc-invalid-constant", "expected a natural number"))
             return "Public"
         if expr.kind == "var":
             if expr.name not in env:
@@ -354,10 +363,16 @@ class IfcChecker:
                         "constant-time contract forbids indexing memory by Secret expression",
                     )
                 )
-            if pc == "Secret" and contract.var_labels[stmt.target] == "Public":
+            region = contract.mem_labels.get(stmt.region) if stmt.region else "Public"
+            if region is None:
+                diags.append(IfcDiagnostic("ifc-unknown-mem", f"unknown memory region {stmt.region!r}"))
+                return
+            if contract.var_labels[stmt.target] == "Public" and pc == "Secret":
                 diags.append(
                     IfcDiagnostic("ifc-implicit-load", f"implicit Secret flow into Public {stmt.target!r}")
                 )
+            elif contract.var_labels[stmt.target] == "Public" and _join(idx_lbl, region) == "Secret":
+                diags.append(IfcDiagnostic("ifc-secret-load", "Secret index or contents in Public load"))
             return
         if stmt.kind == "store":
             if stmt.index is None or stmt.expr is None:
@@ -376,7 +391,7 @@ class IfcChecker:
                 )
             val_lbl = self.label_expr(stmt.expr, contract.var_labels, diags)
             region_lbl = contract.mem_labels[stmt.target]
-            if _join(pc, val_lbl) == "Secret" and region_lbl == "Public":
+            if _join(_join(pc, idx_lbl), val_lbl) == "Secret" and region_lbl == "Public":
                 diags.append(
                     IfcDiagnostic(
                         "ifc-secret-to-public-mem",
@@ -384,12 +399,15 @@ class IfcChecker:
                     )
                 )
             return
-        # stmt.kind == "declassify"
+        if stmt.expr is None or stmt.target not in contract.var_labels:
+            diags.append(IfcDiagnostic("ifc-invalid-statement", f"malformed {stmt.kind!r} statement"))
+            return
+        self.label_expr(stmt.expr, contract.var_labels, diags)
         if pc != "Public":
             diags.append(
                 IfcDiagnostic("ifc-declassify-under-secret-pc", "declassify forbidden under Secret control")
             )
-        elif stmt.policy_id not in contract.allowed_policies:
+        elif not stmt.policy_id or stmt.policy_id not in contract.allowed_policies:
             diags.append(
                 IfcDiagnostic(
                     "ifc-unauthorized-declassify",
@@ -401,63 +419,70 @@ class IfcChecker:
 
     def _compile_expr(self, expr: IfcExpr, var_ids: dict[str, int]) -> str:
         if expr.kind == "const":
-            return f"(RelationalIFC.EConst {max(0, expr.value)})"
+            return f"(RelationalIFC.EConst {expr.value})"
         if expr.kind == "var":
             return f"(RelationalIFC.EVar {var_ids[expr.name]})"
-        if expr.kind == "add":
-            a = self._compile_expr(expr.args[0], var_ids) if len(expr.args) > 0 else "(RelationalIFC.EConst 0)"
-            b = self._compile_expr(expr.args[1], var_ids) if len(expr.args) > 1 else "(RelationalIFC.EConst 0)"
-            return f"(RelationalIFC.EAdd {a} {b})"
-        c = self._compile_expr(expr.args[0], var_ids) if len(expr.args) > 0 else "(RelationalIFC.EConst 0)"
-        t = self._compile_expr(expr.args[1], var_ids) if len(expr.args) > 1 else "(RelationalIFC.EConst 0)"
-        f = self._compile_expr(expr.args[2], var_ids) if len(expr.args) > 2 else "(RelationalIFC.EConst 0)"
-        return f"(RelationalIFC.EMaskSelect {c} {t} {f})"
+        op = "EAdd" if expr.kind == "add" else "EMaskSelect"
+        args = " ".join(self._compile_expr(arg, var_ids) for arg in expr.args)
+        return f"(RelationalIFC.{op} {args})"
 
-    def _compile_stmt(self, stmt: IfcStmt, var_ids: dict[str, int]) -> str:
+    def _compile_stmt(
+        self, stmt: IfcStmt, var_ids: dict[str, int], regions: dict[str, int] | None = None,
+    ) -> str:
+        prefix = "RelationalIFC.S" if regions is None else "RelationalIFC.MS"
+
+        def child(s: IfcStmt | None) -> str:
+            return self._compile_stmt(s, var_ids, regions) if s is not None else f"{prefix}Skip"
+
         if stmt.kind == "skip":
-            return "RelationalIFC.SSkip"
+            return f"{prefix}Skip"
         if stmt.kind == "assign":
             if stmt.expr is None:
                 raise ValueError("assign statement requires expr")
-            return f"(RelationalIFC.SAssign {var_ids[stmt.target]} {self._compile_expr(stmt.expr, var_ids)})"
+            return f"({prefix}Assign {var_ids[stmt.target]} {self._compile_expr(stmt.expr, var_ids)})"
         if stmt.kind == "seq":
             if not stmt.stmts:
-                return "RelationalIFC.SSkip"
-            acc = self._compile_stmt(stmt.stmts[-1], var_ids)
-            for child in reversed(stmt.stmts[:-1]):
-                acc = f"(RelationalIFC.SSeq {self._compile_stmt(child, var_ids)} {acc})"
+                return f"{prefix}Skip"
+            acc = child(stmt.stmts[-1])
+            for part in reversed(stmt.stmts[:-1]):
+                acc = f"({prefix}Seq {child(part)} {acc})"
             return acc
         if stmt.kind == "if":
             if stmt.expr is None:
                 raise ValueError("if statement requires expr")
-            t = self._compile_stmt(stmt.then_branch, var_ids) if stmt.then_branch else "RelationalIFC.SSkip"
-            f = self._compile_stmt(stmt.else_branch, var_ids) if stmt.else_branch else "RelationalIFC.SSkip"
-            return f"(RelationalIFC.SIf {self._compile_expr(stmt.expr, var_ids)} {t} {f})"
+            t, f = child(stmt.then_branch), child(stmt.else_branch)
+            return f"({prefix}If {self._compile_expr(stmt.expr, var_ids)} {t} {f})"
         if stmt.kind == "repeat":
             if stmt.expr is None or stmt.body is None:
                 raise ValueError("repeat statement requires expr and body")
-            return f"(RelationalIFC.SRepeat {self._compile_expr(stmt.expr, var_ids)} {self._compile_stmt(stmt.body, var_ids)})"
+            return f"({prefix}Repeat {self._compile_expr(stmt.expr, var_ids)} {child(stmt.body)})"
         if stmt.kind == "load":
             if stmt.expr is None:
                 raise ValueError("load statement requires expr")
+            if regions is not None:
+                addr = f"(address regions {regions[stmt.region]} {self._compile_expr(stmt.expr, var_ids)})"
+                return f"({prefix}Load {var_ids[stmt.target]} {addr})"
             return f"(RelationalIFC.SLoad {var_ids[stmt.target]} {self._compile_expr(stmt.expr, var_ids)} (fun k => k))"
         if stmt.kind == "store":
-            raise ValueError("store statements target RelationalIFC.MStmt, not RelationalIFC.Stmt")
+            if regions is None or stmt.index is None or stmt.expr is None:
+                raise ValueError("store requires a memory region, index and value")
+            addr = f"(address regions {regions[stmt.target]} {self._compile_expr(stmt.index, var_ids)})"
+            return f"({prefix}Store {addr} {self._compile_expr(stmt.expr, var_ids)})"
         if stmt.expr is None:
             raise ValueError("declassify statement requires expr")
         return f"(RelationalIFC.SDeclassify {var_ids[stmt.target]} true {self._compile_expr(stmt.expr, var_ids)})"
 
-    def _has_store(self, stmt: IfcStmt) -> bool:
-        if stmt.kind == "store":
+    def _uses_regions(self, stmt: IfcStmt) -> bool:
+        if stmt.kind == "store" or (stmt.kind == "load" and stmt.region):
             return True
         if stmt.kind == "seq":
-            return any(self._has_store(child) for child in stmt.stmts)
+            return any(self._uses_regions(child) for child in stmt.stmts)
         if stmt.kind == "if":
-            return (stmt.then_branch is not None and self._has_store(stmt.then_branch)) or (
-                stmt.else_branch is not None and self._has_store(stmt.else_branch)
+            return (stmt.then_branch is not None and self._uses_regions(stmt.then_branch)) or (
+                stmt.else_branch is not None and self._uses_regions(stmt.else_branch)
             )
         if stmt.kind == "repeat":
-            return stmt.body is not None and self._has_store(stmt.body)
+            return stmt.body is not None and self._uses_regions(stmt.body)
         return False
 
     def _emit_ct_typing_proof(
@@ -516,9 +541,57 @@ class IfcChecker:
             raise ValueError("declassify statement requires expr")
         return f"(RelationalIFC.DT_Declassify prog_lbl {var_ids[stmt.target]} {self._compile_expr(stmt.expr, var_ids)})"
 
+    def _lowering_certificate(
+        self, contract: RelationalContract, body: IfcStmt, var_ids: dict[str, int], labels: str,
+    ) -> str:
+        regions = {name: i for i, name in enumerate(["", *sorted(contract.mem_labels)])}
+        banks = "; ".join(contract.mem_labels[name] if name else "Public" for name in regions)
+        stmt = self._compile_stmt(body, var_ids, regions)
+        # REUSE-IgnoreStart
+        header = "(* SPDX-License-Identifier: Apache-2.0 *)\n"
+        # REUSE-IgnoreEnd
+        return header + rf"""From Stdlib Require Import Lists.List Arith.PeanoNat Bool.Bool.
+Require Import relational_ifc relational_ifc_lowering.
+Import ListNotations RelationalIFC IfcLowering.
+Module Lowering_{contract.name}.
+Definition labels (x : VarId) : SecLabel :=
+  match x with {labels} | _ => Secret end.
+Definition regions : list SecLabel := [{banks}].
+Definition program : MStmt := {stmt}.
+Definition code := lower labels program.
+Lemma checked : MCTTyped labels (region_labels regions) Public program.
+Proof.
+  unfold program. repeat first [
+    apply load_region; [apply Nat.ltb_lt; reflexivity | reflexivity | reflexivity]
+  | apply save_region; [apply Nat.ltb_lt; reflexivity | reflexivity | reflexivity]
+  | apply MCT_Assign; reflexivity
+  | apply MCT_If; [reflexivity | |]
+  | apply MCT_Repeat; [reflexivity |]
+  | apply MCT_Seq
+  | apply MCT_Skip ].
+Qed.
+Theorem target_typed : Typed (region_labels regions) code.
+Proof. exact (lower_typed _ _ _ _ checked). Qed.
+Theorem one_run : forall f st m, represents labels f st ->
+  omni (structured code) f m (fun r =>
+    refines labels r (eval_mstmt st m program) /\
+    same (region_labels regions) r
+      (run code (redact f) (redact_mem (region_labels regions) m))).
+Proof. exact (single_run_certificate _ _ _ _ _ checked (structured_realizes code)). Qed.
+Theorem product : forall f m g w, agrees f g -> mem_low_equiv (region_labels regions) m w ->
+  omni (structured code) f m (fun r => omni (structured code) g w (same (region_labels regions) r)).
+Proof. exact (all_outcomes_product _ _ _ _ _ checked (structured_realizes code)). Qed.
+End Lowering_{contract.name}.
+"""
+
     def check(self, contract: RelationalContract, body: IfcStmt) -> IfcVerdict:
         diags: list[IfcDiagnostic] = []
         decls: list[str] = []
+        if not re.fullmatch(r"[A-Za-z0-9_]+", contract.name):
+            diags.append(IfcDiagnostic("ifc-invalid-name", "expected an ASCII identifier suffix"))
+        for name, label in (*contract.var_labels.items(), *contract.mem_labels.items()):
+            if not name or label not in ("Public", "Secret"):
+                diags.append(IfcDiagnostic("ifc-invalid-label", f"invalid name or label at {name!r}"))
         self._check_stmt(body, pc="Public", contract=contract, diags=diags, decls=decls)
         if diags:
             return IfcVerdict(
@@ -528,20 +601,23 @@ class IfcChecker:
                 product_gallina="",
                 diagnostics=tuple(diags),
             )
-        # Both product typing relations require public control flow and public indices.
-        if not contract.require_constant_time or self._has_store(body):
+        var_ids = {name: idx for idx, name in enumerate(sorted(contract.var_labels))}
+        lbl_branches = " ".join(
+            f"| {idx} => RelationalIFC.{contract.var_labels[name]}"
+            for name, idx in var_ids.items()
+        )
+        lowering = ""
+        if contract.require_constant_time and not decls:
+            lowering = self._lowering_certificate(contract, body, var_ids, lbl_branches)
+        if not contract.require_constant_time or self._uses_regions(body):
             return IfcVerdict(
                 accepted=True,
                 constant_time=contract.require_constant_time,
                 declassifications=tuple(decls),
                 product_gallina="",
                 diagnostics=(),
+                lowering_gallina=lowering,
             )
-        var_ids = {name: idx for idx, name in enumerate(sorted(contract.var_labels))}
-        lbl_branches = " ".join(
-            f"| {idx} => RelationalIFC.{contract.var_labels[name]}"
-            for name, idx in var_ids.items()
-        )
         compiled_stmt = self._compile_stmt(body, var_ids)
         if decls:
             declass_proof = self._emit_ct_typing_proof(body, "Public", var_ids, allow_declass=True)
@@ -560,6 +636,14 @@ class IfcChecker:
                 "Proof.\n"
                 f"  exact {declass_proof}.\n"
                 "Qed.\n"
+                "Theorem released_program : forall st1 st2,\n"
+                "  RelationalIFC.low_equiv prog_lbl st1 st2 ->\n"
+                "  RelationalIFC.DeclassAgree prog_lbl prog_stmt st1 st2 ->\n"
+                "  RelationalIFC.low_equiv prog_lbl (fst (RelationalIFC.eval_stmt st1 prog_stmt))\n"
+                "    (fst (RelationalIFC.eval_stmt st2 prog_stmt)) /\\\n"
+                "  snd (RelationalIFC.eval_stmt st1 prog_stmt) = snd (RelationalIFC.eval_stmt st2 prog_stmt).\n"
+                "Proof. intros. apply RelationalIFC.declassify_program_noninterference;\n"
+                "  first [exact prog_declass_typed | assumption]. Qed.\n"
                 f"End Product_{contract.name}.\n"
             )
         else:
@@ -595,7 +679,63 @@ class IfcChecker:
             declassifications=tuple(decls),
             product_gallina=product_gallina,
             diagnostics=(),
+            lowering_gallina=lowering,
         )
+
+
+def stateful_example() -> IfcStmt:
+    """Exercise both banks and both memory labels with a public trip count."""
+    secret, index = IfcExpr("var", "sec"), IfcExpr("var", "pub")
+    selection = IfcExpr("mask_select", args=(secret, index, IfcExpr("const")))
+    body = IfcStmt("seq", stmts=(
+        IfcStmt("store", target="private", index=index, expr=selection),
+        IfcStmt("load", target="sec", region="private", expr=index),
+        IfcStmt("if", expr=index,
+                then_branch=IfcStmt("store", target="visible", index=index, expr=index),
+                else_branch=IfcStmt("load", target="pub", region="visible", expr=index)),
+        IfcStmt("assign", target="pub", expr=IfcExpr("add", args=(index, IfcExpr("const", value=1)))),
+    ))
+    return IfcStmt("repeat", expr=index, body=body)
+
+
+def check_with_replay(root: Path, contract: RelationalContract, statement: IfcStmt, *, replay: bool) -> dict[str, object]:
+    """Replay the structured program generated from this exact input."""
+    from toolchain import rocq_cache, solver_ledger
+    from toolchain.hashing import sha256_bytes
+
+    verdict = IfcChecker().check(contract, statement)
+    report: dict[str, object] = {
+        "accepted": verdict.accepted,
+        "constant_time": verdict.constant_time,
+        "diagnostics": [diagnostic.message for diagnostic in verdict.diagnostics],
+        "declassifications": list(verdict.declassifications),
+        "rocq_replayed": False,
+    }
+    if not replay or not verdict.accepted:
+        return report
+    if not verdict.lowering_gallina:
+        raise ValueError("IFC lowering replay requires constant-time checking without declassification")
+    units = [
+        (name, (root / "tools" / "rocq" / name).read_bytes())
+        for name in ("graded_pure.v", "graded_domains.v", "relational_ifc.v", "relational_ifc_lowering.v")
+    ]
+    units.append(("ifc_checked.v", verdict.lowering_gallina.encode("utf-8")))
+    for name, source in units:
+        if solver_ledger.ledger(source.decode("utf-8")):
+            raise ValueError(f"unexpected assumptions in {name}")
+    refs = [f"Lowering_{contract.name}.{name}" for name in ("target_typed", "one_run", "product")]
+    axioms, _, _ = rocq_cache.verify_gallina_units(
+        units, audit_imports=("ifc_checked",), theorem_refs=refs,
+        module_name="IfcChecked", audit_filename="AuditIFCChecked.v", prefix="holdfast-ifc-check-",
+    )
+    if axioms:
+        raise ValueError(f"IFC kernel audit reported assumptions: {axioms}")
+    report.update(
+        rocq_replayed=True, endpoint="structured-blocks", binary_admitted=False,
+        units_sha256={name: sha256_bytes(source) for name, source in units},
+        theorem_refs=refs, rocqchk_axioms=axioms,
+    )
+    return report
 
 
 def verify_ct_c11_oracle(*, ccomp_path: Path | None = None) -> dict[str, object]:

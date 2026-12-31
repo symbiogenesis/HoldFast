@@ -855,27 +855,31 @@ def _run_check_quotient(root: Path, args: argparse.Namespace) -> dict[str, objec
     }
 
 
-def _run_check_ifc(_root: Path, args: argparse.Namespace) -> dict[str, object]:
+def _run_check_ifc(root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import relational_ifc
 
     spec = _load_json_spec(getattr(args, "spec", None))
-    use_secret_branch = bool(spec.get("secret_branch", args.secret_branch)) if spec is not None else args.secret_branch
-    name = str(spec.get("name", "CliIfcCheck")) if spec is not None else "CliIfcCheck"
-    raw_labels = spec.get("var_labels") if spec is not None else None
-    if isinstance(raw_labels, dict):
-        labels: dict[str, relational_ifc.SecLabel] = {
-            str(variable): "Secret" if label == "Secret" else "Public"
-            for variable, label in raw_labels.items()
-        }
-    else:
-        labels = cast("dict[str, relational_ifc.SecLabel]", {"pub": "Public", "sec": "Secret"})
+    options = spec or {}
+    branch = options.get("secret_branch", False)
+    name = options.get("name", "CliIfcCheck")
+    raw_labels = options.get("var_labels", {"pub": "Public", "sec": "Secret"})
+    if not isinstance(branch, bool) or not isinstance(name, str) or not isinstance(raw_labels, dict):
+        raise TypeError("expected Boolean secret_branch, string name and object var_labels")
+    if any(label not in ("Public", "Secret") for label in raw_labels.values()):
+        raise ValueError("IFC labels must be Public or Secret")
+    use_secret_branch = branch or args.secret_branch
+    if args.stateful and use_secret_branch:
+        raise ValueError("select one IFC example")
     contract = relational_ifc.RelationalContract(
         name=name,
-        var_labels=labels,
+        var_labels=cast("dict[str, relational_ifc.SecLabel]", raw_labels),
         require_constant_time=True,
         allowed_policies=frozenset({"AuditTag"}),
+        mem_labels={"private": "Secret", "visible": "Public"} if args.stateful else {},
     )
-    if use_secret_branch:
+    if args.stateful:
+        statement = relational_ifc.stateful_example()
+    elif use_secret_branch:
         statement = relational_ifc.IfcStmt(
             "if",
             expr=relational_ifc.IfcExpr("var", "sec"),
@@ -888,12 +892,7 @@ def _run_check_ifc(_root: Path, args: argparse.Namespace) -> dict[str, object]:
             target="sec",
             expr=relational_ifc.IfcExpr("mask_select", args=(relational_ifc.IfcExpr("var", "sec"), relational_ifc.IfcExpr("var", "pub"), relational_ifc.IfcExpr("const", value=0))),
         )
-    verdict = relational_ifc.IfcChecker().check(contract, statement)
-    return {
-        "accepted": verdict.accepted,
-        "constant_time": verdict.constant_time,
-        "diagnostics": [diagnostic.message for diagnostic in verdict.diagnostics],
-    }
+    return relational_ifc.check_with_replay(root, contract, statement, replay=args.replay_rocq)
 
 
 def _run_check_session(_root: Path, args: argparse.Namespace) -> dict[str, object]:
@@ -2329,6 +2328,8 @@ def _argument_parser() -> argparse.ArgumentParser:
     information_flow.add_argument("--secret-branch", action="store_true",
                                   help="branch on a secret in the built-in example")
     information_flow.add_argument("--spec", type=Path, help="optional JSON input specification")
+    information_flow.add_argument("--stateful", action="store_true", help="check a loop over two memory regions")
+    information_flow.add_argument("--replay-rocq", action="store_true", help="audit structured lowering in Rocq and rocqchk")
     session = commands.add_parser("check-session", help="check CopyRingService choreography projection and linear exit")
     session.set_defaults(report_handler=_run_check_session)
     session.add_argument("--incomplete-trace", "--incomplete", action="store_true",

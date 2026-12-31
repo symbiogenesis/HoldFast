@@ -72,7 +72,8 @@ code. An isomorphism at the mathematical view supplies the value relation.
 The proposed surface adds `Public <= Secret` labels, `relational ensures`
 and policy-gated `declassify(expr, policy_id)` to single-execution contracts.
 The prototype checks the modeled commands and observations below. The
-[target integration item](../../PLAN.md#q25eq) owns the TAL lowering.
+[target integration item](../../PLAN.md#q25eq) owns the connection from
+typed blocks to TAL on the admitted image.
 
 - **Noninterference:** Expressions and commands typed under `CTIfcTyped` (including
   bounded `SRepeat` loops and `SLoad`) with a label environment bridged to
@@ -91,6 +92,53 @@ The prototype checks the modeled commands and observations below. The
   this proof only for constant-time contracts in the supported statement
   fragment. A successful flow check with `require_constant_time` disabled
   or a program containing stores leaves `product_gallina` empty.
+
+### Typed lowering
+
+Run `python tools/run.py holdfast-parser check-ifc --stateful --replay-rocq`
+to compile and audit a loop with public and secret memory regions. The
+public entry value fixes the trip count. Each iteration stores a masked
+selection in the secret region, loads it into a secret slot, branches on
+the public index to access the public region and increments the index.
+The [test](../../tools/tests/test_holdfast_relational_ifc.py) checks the
+access sequence and both banks after one iteration. With a starting index
+of one it sees a write and read at address 4, a taken branch and a write
+at address 5.
+
+The [checker](../../tools/toolchain/relational_ifc.py) emits
+`lowering_gallina` for constant-time programs without declassification.
+This uses [stateful semantics](../../tools/rocq/relational_ifc.v#MStmt)
+even for a read-only program. Region zero supplies an arbitrary public
+read-only table. Named regions follow in sorted order. For `n` regions
+including the table, offset `i` in region `r` has address `r + n * i`.
+The [lowering proof](../../tools/rocq/relational_ifc_lowering.v) checks
+that these natural-number addresses distinguish both regions and offsets.
+Named loads use the region's label. A secret address cannot specify a
+constant-time access. A secret address or secret value cannot update
+public state even when only flow checking is requested.
+
+The structured target uses separate public and secret slots. Its
+postfix operations evaluate both operands of a masked selection before
+choosing the result. The observations include those operations, the slot
+banks and indices, branch outcomes, memory addresses and every loop test
+including the exit. Rocq checks three properties of each generated block.
+
+- `target_typed` derives the target's own operand, branch and memory rules.
+- `one_run` checks the final state and projected source events. Clearing the
+  secret inputs leaves every target observation and public result unchanged.
+- `product` compares every pair of admitted outcomes for inputs that agree
+  on public slots and memory.
+
+The report identifies the checked units and the `structured-blocks`
+endpoint. For another implementation, [realizes](../../tools/rocq/relational_ifc_lowering.v#realizes)
+requires at least one outcome at each entry and a matching result and
+complete observation trace for every outcome. A possible fault, a missing
+loop exit or an empty outcome set fails this requirement. The model uses
+total memory and assumes fixed observations for each primitive. Applying
+the result to [final bytes](../assurance/compiler-route-contract.md#equivalent-artifact-endpoint)
+requires checked word and capability representations, physical stack
+separation, instruction latency and fault coverage under the
+[target leakage model](../assurance/verification-strategy.md#compositional-leakage-obligations).
 
 <a id="dependent-session-types-and-choreographies"></a>
 
