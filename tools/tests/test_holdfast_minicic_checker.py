@@ -17,7 +17,7 @@ from unittest.mock import patch
 from tests.harness import TOOLS, Case, ensure, raises
 from toolchain import minicic_core, proofenv, rocq_cache, solver_ledger
 from toolchain.cli import holdfast_parser as cli
-from toolchain.hashing import sha256_bytes
+from toolchain.hashing import file_sha256, sha256_bytes
 from toolchain.minicic_checker import (
     MAX_MEMO_ENTRIES,
     App,
@@ -211,11 +211,37 @@ def _rocq_minicic_spec_proofs() -> None:
     rocq_source = (TOOLS / "rocq" / "minicic_spec.v").read_text(encoding="utf-8")
     ensure(not solver_ledger.ledger(rocq_source), "minicic_spec.v must declare zero axioms")
 
+    compiler = [*proofenv.rocq_command(), "-q"]
     with tempfile.TemporaryDirectory(prefix="holdfast-minicic-core-") as core:
         checked = minicic_core.replay(Path(core), maps=False)
         ensure(not checked["assumptions"], "verified proof fragment introduced assumptions")
+        support = TOOLS / "toolchain" / "MapKernel.v"
+        transcript, names, symbols = minicic_core._fusion_runs(support.read_bytes())
+        ensure(checked["fusion"] == {
+            "kernel_sha256": file_sha256(support),
+            "checker_sha256": file_sha256(TOOLS / "toolchain" / "minicic_checker.py"),
+            "witness_sha256": sha256_bytes(transcript.encode("utf-8")),
+            "symbols": symbols,
+            "checks": names,
+        }, "fusion report lost the executable or inputs")
+        ensure(len(names) == 7 and len(symbols) == len(set(symbols.values())), "missing replay or collapsed names")
+        # Mutate the retained result alone. Identical inputs must reconstruct
+        # the original branch arity, remaining fuel and lift depth in Rocq.
+        script = (Path(core) / "AuditMiniCore.v").read_text(encoding="utf-8")
+        prefix, body = script.split("Definition expected := ", 1)
+        for label, before, after in (
+            ("arity", "(Arm 2 ", "(Arm 1 "),
+            ("fuel", "(expected, skipn 2 args, 2)", "(expected, skipn 2 args, 3)"),
+            ("depth", "Some (5, ", "Some (4, "),
+        ):
+            ensure(before in body, f"missing {label} control")
+            altered = prefix + "Definition expected := " + body.replace(before, after, 1)
+            path = Path(core) / f"Changed_{label}.v"
+            path.write_text(altered, encoding="utf-8")
+            refused = rocq_cache.compile_minicic_unit(compiler, Path(core), path.name)
+            ensure(refused.returncode == 1 and "Unable to unify" in refused.stderr,
+                   f"{label} did not fail on the checked equality: {refused.stderr}")
 
-    compiler = [*proofenv.rocq_command(), "-q"]
     with tempfile.TemporaryDirectory(prefix="holdfast-minicic-spec-") as tmp:
         directory = Path(tmp)
         rocq_cache.materialize_units(
@@ -552,6 +578,10 @@ def _beta_fusion() -> None:
     ensure("beta fusion" in str(mismatch.exception), "a fused substitution mismatch lost its site")
     with patch("toolchain.minicic_checker._instantiate", side_effect=MiniCicError("bad shortcut")), raises(ShadowError):
         whnf(MiniCicEnv(shadow=True), under)
+    support = (TOOLS / "toolchain" / "MapKernel.v").read_bytes()
+    with patch("toolchain.minicic_checker._fused_beta", return_value=(Rel(31), 2)), raises(ValueError) as bad:
+        minicic_core._fusion_runs(support)
+    ensure("beta agreement failed at scope" in str(bad.exception), "changed executable result survived replay")
 
 
 def _memo_capacity() -> None:

@@ -207,7 +207,7 @@ involving free indices symbolic.
 | Which proof terms does the checker accept? | `checker_exact` proves both directions between acceptance and `HasType` for every context, proof term and expected formula. `conversion_exact` connects comparison to the conversion rules. |
 | Can an optimization change a verdict? | `optimization_exact` proves that checking for syntactic equality before normalization preserves every answer. |
 | What if a table fills? | `bounded_memo_exact` preserves the answer, entry bound and validity, prevents a second reset and leaves the table unchanged on exhaustion. `bounded_trace_exact` covers arbitrary request lists. `bounded_checker_exact` covers conversion during checking and `Dependent.bounded_whnf_exact` covers weak-head requests indexed by revision, position and fuel. |
-| Can consecutive applications be combined? | On trees with arbitrary binder arities, [`Fusion.contract_exact`](../../tools/rocq/minicic_core.v#contract_exact) equates left-to-right contractions with simultaneous substitution, including insufficient fuel and the remaining budget. The model abstracts nonbinding syntax into leaves and pairs. |
+| Can consecutive applications be combined? | [`Fusion.Resident.blocks_exact`](../../tools/rocq/minicic_core.v#blocks_exact) proves the same substituted term, remaining arguments and contraction budget as serial application, including exhaustion. The [executable comparison](#cached-substitution) checks all twelve term constructors. |
 | When can a result be reused? | `reduction_reuse` and `conversion_reuse` preserve the invariant that every entry agrees with the reference function. `cached_checker_exact` preserves every typing answer with valid tables. |
 | Which jobs can publish together? | `pending_sound` reduces the remaining proof obligation after each checked completion. `batch_exact` requires a permutation of the requested jobs and a valid proof for each. `batch_order_independent` preserves the requested output order. |
 | What do accepted proofs mean? | `model_sound` interprets free indices as naturals and atoms as arbitrary propositions. `consistency` rules out closed proofs of falsehood. |
@@ -250,6 +250,39 @@ positivity, recursive guards, compiled executables and the translation from
 HoldFast need their own correspondence proofs. The
 [resident checker contract](unified-source-contract.md#bootstrap-and-qualification)
 governs promotion.
+
+### Cached substitution
+
+[MiniCore](../../tools/rocq/minicic_core.v#quote_injective) encodes the
+[checker's terms](../../tools/toolchain/minicic_checker.py#_instantiate)
+as binding trees. A shared symbol table assigns distinct numbers to distinct
+names. The encoding retains universe levels, constructor and recursion
+indices, binder names, match return flags and every branch arity. Two
+terms with identical encodings are equal.
+
+Rocq checks that shifting and one-at-a-time substitution agree with the
+tree operations. [Simultaneous substitution](../../tools/rocq/minicic_core.v#instantiate_exact)
+threads a table of shifted arguments through every child. Each entry
+matches the original argument at the recorded depth. Only slots in the
+argument list can have an entry, and a use at depth zero leaves the table
+unchanged. In a match, the traversal of each branch adds its own arity to
+the surrounding depth. Moving from one branch to another can therefore
+require a fresh shift of the same argument.
+
+The [selector](../../tools/rocq/minicic_core.v#select_exact) stops when
+the function runs out of lambdas, arguments or fuel. The optimized block
+and ordinary substitution agree on every selected prefix. If the result
+exposes another lambda, both paths consume any remaining arguments with
+the same remaining fuel. This budget counts beta contractions alone.
+Resolving the head, other reductions and the final check for an
+irreducible term have separate costs in the Python checker.
+
+The [map replay](../tooling/map-replay.md#what-the-kernels-check) also
+checks seven calls of the executable reducer. They cover nested scopes,
+an extra argument and partial and complete applications of functions from
+the map support unit. The [controls](../../tools/tests/test_holdfast_minicic_checker.py#_rocq_minicic_spec_proofs)
+change only one result field at a time. Rocq refuses a changed branch
+arity, remaining budget or recorded lift depth.
 
 ## Rocq4All trial
 
