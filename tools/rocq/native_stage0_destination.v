@@ -172,9 +172,9 @@ Theorem epilogue compact ks n child base cold a caller s src out b dst u :
   A.region n cold base -> O.reserved n child base ->
   same compact ks n a caller -> R.represents n (regs caller) s ->
   A.image n cold base (regs caller) u ->
-  P.pc u = P.F.base -> P.stopped u = false -> A.cursors cold base u ->
+  P.stopped u = false -> A.cursors cold base u ->
   O.fits n child base out b u -> place compact src < child -> place compact dst < n ->
-  exists t, ran (suffix compact n child src out b s dst) u t /\ P.stopped t = false /\
+  exists t, Block (suffix compact n child src out b s dst) u t /\ P.stopped t = false /\
     W.erased base (O.area n child ++ W.active n) t /\
     (forall q, ~ W.touches base (O.area n child ++ W.active n) q ->
       ~ W.touches cold (O.area 0 n) q -> W.unchanged u t q) /\
@@ -183,7 +183,7 @@ Theorem epilogue compact ks n child base cold a caller s src out b dst u :
       (option_map (fun '(r,l) => (StageTrace.resume a dst src r,l)) x) (Some y) /\
       represented n cold (file_of y) t.
 Proof.
-  intros frame R initial rep [area saves] entry live [x0 [sp bp]] fit src_ok dst_ok.
+  intros frame R initial rep [area saves] live [x0 [sp bp]] fit src_ok dst_ok.
   destruct (O.epilogue compact ks n child base a caller s src out b u R initial rep)
     as [v [steps [ready [cold_v [active [wiped [far [value back]]]]]]]].
   - intros r hit. rewrite (proj1 (rep r hit)). exact (proj1 (saves r hit)).
@@ -194,7 +194,7 @@ Proof.
   - destruct (commit compact n child src out b dst cold caller v (proj1 frame)
       (conj active (A.preserve _ _ _ _ _ _ _ frame area far)) (eq_trans cold_v bp) dst_ok ready value)
       as [t [step [done [apart realized]]]].
-    exists t. split; [exact (from_words _ _ _ (consecutive _ _ _ _ _ steps step) [] entry)|].
+    exists t. split; [exact (consecutive _ _ _ _ _ steps step)|].
     split; [assumption|]. split.
     + intros r hit. apply (W.keep _ _ _ _ (wiped r hit)). intros q near. apply apart.
       intros [k [slot overlap]]. destruct frame as [region order].

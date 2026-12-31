@@ -425,7 +425,80 @@ def _call_registers(report: dict[str, Any]) -> None:
                        f"bad overflow result at {i}")
 
 
+def _call_target(pc: int, word: int) -> int:
+    """Decode the signed J immediate independently of assembly and Rocq."""
+    ensure(0 <= word < 2**32 and word & 0xFFF == 0xEF, "expected a direct c1 call")
+    low = ((word >> 21) & 1023) << 1
+    middle = ((word >> 20) & 1) << 11
+    return pc + low + middle + (word & 0xFF000) - ((word >> 31) << 20)
+
+
+def _relocations(pipeline: dict[str, Any], packet: bool) -> None:
+    report = pipeline["relocations"]
+    names = set(pipeline["registers"])
+    entries = report["entries"]
+    ensure(set(entries) == names and len(entries) == len(set(entries.values())), "invalid entry directory")
+    ensure(report["return_word"] == 0x8067, "a return must consume the link in c1")
+    calls = report["calls"]
+    ensure(len(calls) == (2 if packet else 38), "incomplete static call list")
+    seen: set[int] = set()
+    order: dict[str, list[str]] = {}
+    for row in calls:
+        pc = row["address"]
+        caller, callee = row["caller"], row["callee"]
+        prior = order.setdefault(caller, [])
+        ensure(row["ordinal"] == len(prior) < 32 and pc == entries[caller] + 512 + 1024 * len(prior)
+               and pc not in seen, "wrong position for the call")
+        seen.add(pc)
+        prior.append(callee)
+        ensure(_call_target(pc, row["word"]) == row["target"] == entries[callee], "stale call target")
+    if packet:
+        ensure(order["PrepareAndValidatePacket"] == ["ComputePacketChecksum", "CopyPacketToDst"],
+               "unexpected validator call order")
+        text = report["nested_text"]
+        ensure(len(text) == 28 and _call_target(16, text[4]) == 48 and _call_target(64, text[16]) == 92
+               and text[22] == text[27] == 0x8067, "wrong nested link or return word")
+    else:
+        ensure(order["Submit"][1:5] == ["DecodeSlotState", "StepSlotTransition", "SlotStateCode",
+                                        "WriteSlotStateBytes"], "inner argument calls must precede their consumer")
+        ensure("InitGeneration" not in order and all("SlotIndex" not in sites for sites in order.values()),
+               "a copied provider should have no remaining branch")
+        limits = pipeline["registers"]
+        ensure(limits["HasLiveRequestId"]["call_count_bound"] == 128 and limits["Submit"]["call_count_bound"] == 159
+               and limits["Take"]["call_count_bound"] == 30, "wrong dynamic branch bound")
+
+
+def _relocation_case() -> None:
+    def call(name: str, end: int) -> dict[str, Any]:
+        return {"op": "call_static", "callee": name, "span": [0, end]}
+
+    nested = {**call("CopyPacketToDst", 88), "args": [call("ComputePacketChecksum", 83)]}
+    functions = [{"name": "Client", "frame": nested},
+                 {"name": "CopyPacketToDst", "frame": {"op": "nop"}},
+                 {"name": "ComputePacketChecksum", "frame": {"op": "nop"}}]
+    _, report = native_stage0_pipeline._relocations({"functions": functions}, True)
+    first, second = report["calls"]
+    ensure([first["dispatch_id"], second["dispatch_id"]] == [0, 1], "caller inventory lost inner call")
+    for row in report["calls"]:
+        ensure(_call_target(row["address"], row["word"]) == row["target"], "forward relocation failure")
+    ensure(_call_target(33280, 0xE01F70EF) == 0, "backward relocation failure")
+    with TestCase().assertRaisesRegex(ValueError, "unresolved"):
+        native_stage0_pipeline._relocations({"functions": functions[:2]}, True)
+    with TestCase().assertRaisesRegex(ValueError, "inventory"):
+        native_stage0_pipeline._relocations({"functions": functions + functions[:1]}, True)
+    overfull = {"op": "seq", "stmts": [call("CopyPacketToDst", i) for i in range(33)]}
+    with patch.dict(functions[0], frame=overfull), TestCase().assertRaisesRegex(ValueError, "unresolved"):
+        native_stage0_pipeline._relocations({"functions": functions}, True)
+
+
 def _pipeline_results(checked: dict[str, Any]) -> None:
+    ensure({"StageLink.relocate", "StageLink.preserve", "StageLink.invoke", "StageLink.resume",
+            "StageLinkWords.prefix", "StageLinkWords.suffix", "StageDispatch.linked", "StageDispatch.executed",
+            "StageRelocations.resolved", "StageRelocations.coverage", "StageRelocations.distinct", "StageRelocations.fits",
+            "StageRelocations.controls", "StageBranches.bound", "StageBranches.cost", "StageBranches.returns",
+            "StageBranches.controls", "packet_effects.links_3", "packet_effects.links_9", "slots_effects.links_0",
+            "packet_effects.branches_3", "packet_effects.branches_9", "slots_effects.branches_0",
+            "packet_effects.nested"} <= set(checked["pipeline_theorems"]), "missing branch and link proof")
     ensure({"StageLoops.verified", "StageSpecialize.verified", "StageInline.verified", "StagePipeline.linked",
             "StagePipeline.publication", "StagePipeline.exports", "packet_effects.pipeline_execution_3",
             "packet_effects.pipeline_execution_9", "slots_effects.pipeline_execution_0"}
@@ -476,7 +549,8 @@ def _pipeline_results(checked: dict[str, Any]) -> None:
            "missing copied-body check or mixed rebuild proof")
     for name in ("loops", "specialize", "inline", "pipeline", "reuse", "layout", "stack", "work", "delivery",
                  "fault", "placement", "bank", "machine", "realization", "certificate", "window", "return", "overflow",
-                 "arguments", "destination", "activation", "path", "unwind", "route"):
+                 "arguments", "destination", "activation", "path", "unwind", "route", "link", "link_words",
+                 "dispatch", "relocations", "branches"):
         filename = f"native_stage0_{name}.v"
         ensure(checked["pipeline_sha256"][filename] == sha256_bytes((TOOLS / "rocq" / filename).read_bytes()),
                f"wrong proof identity for {filename}")
@@ -489,6 +563,7 @@ def _pipeline_results(checked: dict[str, Any]) -> None:
     for client, capacities in (("first_slice", {"3", "9"}), ("copy_service", {"0"})):
         probe = checked["probes"][client]
         pipeline = probe["pipeline"]
+        _relocations(pipeline, client == "first_slice")
         _callee_transfers(pipeline)
         _call_registers(pipeline["call_registers"])
         placements = pipeline["spill_layouts"]
@@ -757,6 +832,7 @@ def cases() -> list[Case]:
         Case("NativeStage0Opt binds every specialized call to source", _stale_caller_case, lane="toolchain"),
         Case("NativeStage0Opt rejects invalid spill indices and kinds", _allocation_refusals_case),
         Case("NativeStage0Opt binds all four nested call and register routes", _route_table_case),
+        Case("Stage-0 relocations follow operands and reject missing or overfull targets", _relocation_case),
         Case("NativeStage0Opt refuses an understated stack peak", _undercharged_stack_case, lane="toolchain"),
         Case("NativeStage0Opt refuses a missing caller save", _undercharged_save_case, lane="toolchain"),
         Case("NativeStage0Opt refuses a missing return move charge", _undercharged_transfer_case, lane="toolchain"),

@@ -208,11 +208,11 @@ Definition prefix compact n child b args s :=
 
 Theorem prologue compact ks n child base cold a b args s :
   region n cold base -> O.reserved n child base ->
-  P.pc s = P.F.base -> P.stopped s = false -> cursors cold base s ->
+  P.stopped s = false -> cursors cold base s ->
   same compact ks n a b -> R.represents n (regs b) s -> O.represents 0 n cold (regs b) s ->
   length args <= window -> arguments compact args <= n ->
   let callee := O.callee compact n child b args in
-  exists t, ran (prefix compact n child b args s) s t /\ P.stopped t = false /\
+  exists t, Block (prefix compact n child b args s) s t /\ P.stopped t = false /\
     cursors cold base t /\ image n cold base (regs b) t /\
     W.outside base (W.active n ++ O.area n child) s t /\
     R.represents child (regs callee) t /\ O.represents n child base (regs callee) t /\
@@ -220,9 +220,9 @@ Theorem prologue compact ks n child base cold a b args s :
       (mkState (st_mem a) (init_callee_regs_list args (st_regs a) 0)
         (init_frame_slots []) (fun _ => false)) callee.
 Proof.
-  intros region_ok R start ready ptrs initial hardware soft_f short fits callee.
+  intros region_ok R ready ptrs initial hardware soft_f short fits callee.
   destruct (O.prologue compact ks n child base a b args s R
-    (conj start (conj ready (proj1 (proj2 ptrs)))) (proj1 ptrs) initial hardware short fits)
+    (conj ready (proj1 (proj2 ptrs))) (proj1 ptrs) initial hardware short fits)
     as [u [steps [live [fixed [held [apart [erased entry]]]]]]].
   assert (data : image n cold base (regs b) u).
   { split; [exact (preserve _ _ _ _ _ _ _ region_ok soft_f apart)|].
@@ -233,7 +233,7 @@ Proof.
   - exact data.
   - exact live.
   - exact fits.
-  - exists t. split; [exact (from_words _ _ _ (consecutive _ _ _ _ _ steps move) [] start)|].
+  - exists t. split; [exact (consecutive _ _ _ _ _ steps move)|].
     split; [assumption|]. split; [assumption|]. split.
     + unfold image,O.represents,W.stored. rewrite mem,marks. exact data.
     + split.

@@ -942,8 +942,9 @@ The [call proof](../../tools/rocq/native_stage0_activation.v#dispatch)
 places the child's overflow immediately above the saves. Child transfers
 at or above this address preserve the caller's saved registers and
 overflow. The child must supply its represented exit and restore both
-cursors. Each instruction block starts at the development decoder's
-entry address.
+cursors. The isolated transfer checks start at the development decoder's
+entry address. The [linked call](#stage-0-direct-calls-and-returns) uses
+the actual positions in a common instruction list.
 
 `pipeline.registers.<name>.call_word_bound` bounds the transfer
 instructions charged to calls along the modeled paths. For `Take` the
@@ -954,6 +955,49 @@ call and return branches. It gives no cycle
 bound. The [native target proof](../../PLAN.md#q25dh) requires the installed ABI,
 code and stack placement, tag selection and execution on the admitted
 machine, including any additional storage or cycle costs.
+
+### Stage 0 direct calls and returns
+
+`check-native-opt` publishes `pipeline.relocations` for each client. The
+[assembler](../../tools/toolchain/native_stage0_pipeline.py#_relocations)
+assigns addresses from `0x80010000` in export order. Each function has
+32 KiB. Each static call gets a 1 KiB slot with the direct `cjal` at its
+midpoint. The [fit proof](../../tools/rocq/native_stage0_relocations.v#fits)
+covers the largest transfer blocks on either side of that word.
+
+The [relocation check](../../tools/rocq/native_stage0_relocations.v#coverage)
+walks the lowered statements after inlining, including both arms of a
+branch and one copy of a loop body. For each call it checks the caller,
+ordinal, dispatch index, callee, instruction address and target address.
+The target's lowered body and result register must match the dispatch
+entry. Rocq decodes each assembled word and requires a link in c1.
+The packet retains two sites and the copy service retains 38. The
+[controls](../../tools/rocq/native_stage0_relocations.v#controls) reject a
+changed destination, a jump without a link and a missing symbol.
+
+Given the selected blocks and child execution in one instruction list,
+the [call proof](../../tools/rocq/native_stage0_dispatch.v#linked)
+composes argument setup, `cjal`, the child, `cjalr`, cleanup and writeback.
+The [transfer selections](../../tools/rocq/native_stage0_link_words.v#prefix)
+preserve the continuation stack and c1. The child must provide its
+matching return link and stack, preserve the suspended storage and
+supply the represented exit and caller cursors. The proof gives one
+fetched trace and the resumed PC, represented caller result, cleared
+reservations and exact trace length.
+
+The packet report also includes a separate
+[two-level example](../../tools/rocq/native_stage0_dispatch.v#control)
+in `relocations.nested_text`. The 27 retired instructions exchange a
+capability and an integer, spill and reload the link and c6, move both
+cursors and recover the capability from the nested frame. The final
+state has the original cursors, an empty continuation stack and five
+cleared words and tags. The example needs 16 private bytes for the link
+and c6 above the caller saves and one higher eight-byte spill. It checks
+a short execution budget, lost link, wrong reload, wrong cursor and
+scalar reload of a capability. These code and stack placements are
+development cases. The client directories supply branch words and
+symbol addresses. Executing complete client bodies and establishing
+installed code authority belong to [native selection](../../PLAN.md#q25dh).
 
 ### Stage 0 nested execution and costs
 
@@ -997,6 +1041,16 @@ rows, the first value uses original register positions and the second
 uses compact positions. Optimizing `InitGeneration` cuts the private
 bound from 448 to 32 bytes and removes all 81 transfer words. The transfer
 bound for `Submit` falls from 20,005 to 14,497 with either assignment.
+
+For optimized code, `pipeline.registers.<name>.call_count_bound` counts
+calls along a path, including the calls inside each loop iteration and
+nested callee. The [branch proof](../../tools/rocq/native_stage0_branches.v#cost)
+adds two words per call to the transfer bound. A stopped call and every
+suspended ancestor omit one return each. A modeled trap still returns
+through the caller cleanup. The scan allows 128 calls, `Submit` allows
+159 and `Take` allows 30. Including the branches gives `Submit` a bound of
+14,815 words. Body instructions, cursor changes, spills of the link
+and c6, and target timing remain separate charges.
 
 ### Optimization stages and evidence
 
