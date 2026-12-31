@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: Apache-2.0
+module Refinement;
+
+/// The final slot has no successor in a byte-sized table.
+public u8 Successor(u8 slot)
+    requires slot < 255u8
+=> slot + 1u8;
+
+/// The signed minimum has remainder zero even though its quotient would overflow.
+public i8 Remainder(i8 value) => value % -1i8;

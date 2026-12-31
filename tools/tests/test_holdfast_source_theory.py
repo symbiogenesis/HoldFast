@@ -37,7 +37,9 @@ def _review() -> None:
     ensure(code == 0 and report["accepted"] and not report["assumptions"], "contract replay failed")
     ensure(set(report["units"]) == {f"{m}.v" for m in subjects["modules"]}
            and {"ContractCore.exact", "ContractReview.vc", "ContractReview.exact", "ContractReview.width", "ContractReview.witness",
-                "Contracts.Guarded.missing_cleanup", "Contracts.Nested.saved_outer"} <= set(subjects["statements"]),
+                "Contracts.Guarded.missing_cleanup", "Contracts.Nested.saved_outer", "FiniteReview.inventory",
+                "FiniteReview.completeness", "FiniteReview.supplied", "FiniteReview.histories",
+                "FiniteReview.missing_error"} <= set(subjects["statements"]),
            "incomplete contract audit")
     with tempfile.TemporaryDirectory() as temp:
         path = Path(temp) / "earlier.json"
@@ -60,7 +62,8 @@ def _refusals() -> None:
         root = Path(temp)
         folder = root / "tools/rocq"
         folder.mkdir(parents=True)
-        for name in ("sync_core.v", "source_contracts.v", "source_contracts_review.v", "source_contracts_core.v"):
+        for unit in source_theory._groups("contracts")["contracts"][0]:
+            name = f"{unit}.v"
             (folder / name).write_bytes((ROOT / "tools/rocq" / name).read_bytes())
         review = folder / "source_contracts_review.v"
         text = review.read_text(encoding="utf-8")

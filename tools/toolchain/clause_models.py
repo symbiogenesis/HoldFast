@@ -9,7 +9,7 @@ from typing import cast
 
 from toolchain import smt_trial
 from toolchain.ast import HoldFastError
-from toolchain.elaborate_holes import FailedClause, HoleInspection
+from toolchain.elaborate_holes import FailedClause, HoleInspection, WordClause
 from toolchain.elaborate_types import _BOOL, _NAT, _int_term, _Term, _term
 from toolchain.hashing import file_sha256
 
@@ -18,7 +18,7 @@ _MAX_VARIABLES = 8
 _COMPARISONS = {"lt": "<", "le": "<=", "gt": ">", "ge": ">=", "eq": "==", "ne": "!="}
 
 
-def _predicate(clause: FailedClause, term: _Term) -> _Term:
+def _predicate(clause: FailedClause | WordClause, term: _Term) -> _Term:
     checker = clause.checker
     equation = checker._extract_equality(term)
     if equation is not None and equation[0] == _BOOL and checker.whnf(equation[2]) == _term("bool", value=1):
@@ -26,7 +26,7 @@ def _predicate(clause: FailedClause, term: _Term) -> _Term:
     return term
 
 
-def residual(clause: FailedClause) -> tuple[str, list[str]]:
+def residual(clause: FailedClause | WordClause) -> tuple[str, list[str]]:
     """Use the same resolved binders and term printer as hole inspection."""
     checker = clause.checker
     renderer = HoleInspection(checker)
@@ -62,8 +62,12 @@ def _query(solver: Path, script: str) -> subprocess.CompletedProcess[str]:
                           capture_output=True, timeout=3, check=False)
 
 
+class UnsupportedModelError(ValueError):
+    """A free variable falls outside the supported scalar domain."""
+
+
 class _Model:
-    def __init__(self, clause: FailedClause) -> None:
+    def __init__(self, clause: FailedClause | WordClause) -> None:
         self.clause = clause
         self.checker = checker = clause.checker
         self.goal = clause.goal
@@ -73,7 +77,7 @@ class _Model:
         self.terms = terms
         self.ids = sorted({variable for t in terms for variable in checker.free(t)})
         if len(self.ids) > _MAX_VARIABLES:
-            raise ValueError("too many variables")
+            raise UnsupportedModelError("too many variables")
         self.domains: list[tuple[int, int]] = []
         self.names: list[str] = []
         names = {**checker.parameter_names, **HoleInspection._names(clause.environment)}
@@ -86,7 +90,7 @@ class _Model:
             elif spec := checker._int_spec(ty):
                 self.domains.append((spec.min_val, spec.max_val))
             else:
-                raise ValueError("non-scalar variable")
+                raise UnsupportedModelError("non-scalar variable")
             name = names.get(variable, f"#{variable}")
             self.names.append(name if name not in self.names else f"#{variable}")
 

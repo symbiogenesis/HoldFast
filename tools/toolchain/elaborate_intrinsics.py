@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Literal, cast
 from toolchain import loans
 from toolchain.ast import DiagnosticRule, HoldFastError
 from toolchain.elaborate_flow_lints import checked_operation, report, short_circuit
-from toolchain.elaborate_holes import observe_clause
+from toolchain.elaborate_holes import WordClause, observe_clause, word_observer
 from toolchain.elaborate_solver import _NEGATE_INT_FLIP, _NEGATE_NAT_FLIP
 from toolchain.elaborate_types import (
     _BOOL,
@@ -1042,6 +1042,11 @@ class _IntrinsicsMixin:
         if key not in self.word_proofs:
             name = f"{self.emission_prefix}_word_{start}_{end}_{len(self.word_proofs)}"
             self.word_proofs[key] = f"Lemma {name} : {statement}.\nProof. {script} Qed."
+            if (observer := word_observer.get()) is not None:
+                symbol = {"add": "+", "sub": "-", "mul": "*", "div": "/", "rem": "%"}.get(operation)
+                if symbol is not None:
+                    observer.append(WordClause(self, (start, end), operands[0], tuple(facts), environment.copy(),
+                                               (symbol, spec, operands[1]), name, statement))
         return result
 
     def _copied_byte_equation(

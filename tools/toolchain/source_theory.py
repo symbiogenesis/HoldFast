@@ -10,8 +10,10 @@ from toolchain.hashing import file_sha256, sha256_bytes
 from toolchain.jsonutil import unique_object
 
 type Group = tuple[tuple[str, ...], tuple[str, ...]]
+_CORE = ("sync_core", "source_contracts", "source_contracts_review", "source_contracts_core")
 _CONTRACTS: Group = (
-    ("sync_core", "source_contracts", "source_contracts_review", "source_contracts_core"),
+    (*_CORE, "source_contracts_manifest", "source_contracts_locals", "source_contracts_tables",
+     "source_contracts_finite_review"),
     (
         *(f"ContractReview.{name}" for name in (
             "execution", "derivation", "vc", "ordered", "snapshot", "weakest", "exact",
@@ -23,10 +25,16 @@ _CONTRACTS: Group = (
         "Contracts.Guarded.swapped", "Contracts.Guarded.stale", "Contracts.Guarded.unavailable",
         "ContractCore.simulation", "ContractCore.weakest", "ContractCore.exact", "ContractCore.derivable",
         "ContractCore.error_prefix", "ContractCore.unreachable_write", "ContractCore.missing",
+        *(f"FiniteReview.{name}" for name in (
+            "public_calls", "execution", "inventory", "omission", "encoding", "locals", "express", "saved",
+            "lookup", "executable", "completeness", "supplied", "complete", "missing_error", "cleanup",
+            "order", "stale", "framing", "histories",
+        )),
+        "Manifest.sufficient", "Tables.correspondence",
     ),
 )
 _SAFETY: Group = (
-    (*_CONTRACTS[0], "source_safety_resources", "source_safety", "source_safety_steps",
+    (*_CORE, "source_safety_resources", "source_safety", "source_safety_steps",
      "source_safety_review", "source_contracts_safety", "source_safety_calls", "source_safety_execution",
      "source_safety_chain", "source_safety_calls_review", "source_safety_vc", "source_safety_vc_review"),
     ("SourceResources.acquire", "SourceResources.close", "SourceResources.finish", "SourceResources.handoff",
@@ -67,7 +75,7 @@ _LOANS: Group = (
     ),
 )
 _ARITHMETIC: Group = (
-    ("source_width", "source_width_decide", "source_width_review"),
+    ("source_width", "source_width_decide", "source_width_scope", "source_width_review"),
     tuple(f"WidthReview.{name}" for name in (
         "range_sound", "expressions", "direct_semantics", "lowered_semantics", "rounding", "signed_edge",
         "normalize_affine", "linear_semantics", "coverage", "witness_checked", "arbitrary_replay", "preprocessed",
@@ -75,6 +83,8 @@ _ARITHMETIC: Group = (
         "enough_fuel", "changed_width", "changed_sign", "rounding_example", "min_overflow", "zero_divisor",
         "invalid_premise", "guarded_division", "natural_cast", "nonlinear_guard", "static_alignment",
         "affine_failure", "clipped_bounds", "truncated", "invalid_row", "forged_claim", "exhausted",
+        "scoped", "checked_cover", "checked_witness", "rejects", "outside", "full_word", "unjustified",
+        "checked_scope", "undefined_is_not_false",
     )),
 )
 _MACHINES: Group = (
@@ -116,10 +126,10 @@ def _groups(section: str | None) -> dict[str, Group]:
 # Bind the exported names, unit order and independent statement files.
 # A change to a reviewed interface requires comparing it to the rule again.
 _REVIEW = {
-    "contracts": "03026e1454dcebd7f3169cfcbc4e94fdb3cc0f57eaf4d6a62191c8561c811cdd",
+    "contracts": "02d84f204044deb13b711862d12813a996217d850cf15c16ba8646da44748b04",
     "safety": "bb8c399d436e26d849dfe08bafad1ed3700979aa1b5a7600ae2ffb6438bd23f7",
     "loans": "69b17a8f2835812a7d095513cf728866cff795df285d42677b8c33aa738f5a5b",
-    "arithmetic": "03b6fc40a0c2b5ff59efa4edbdac34bb1d562cd4ffe5483d3234d6a0ad5bb87b",
+    "arithmetic": "a7654d0af2c4403fd0adcf85c7715f5898eef4eb93e60778e8989c80216009b6",
     "machines": "eca8b8cde003d0b943fdd6605405840c3deb3e0424547278ade2a7ed4f8247ac",
     "typing": "db44976efea9ab439bfe3c6c5fba78bb91018a19e3c13a67ed9c39b488ac4e59",
 }
