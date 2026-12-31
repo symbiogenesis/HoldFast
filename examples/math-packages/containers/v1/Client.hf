@@ -8,6 +8,8 @@ public bool Record(ref Span<byte> items, ref usize count, byte value)
     ~> writes(items, count)
     requires items.CanRead && items.CanWrite && count <= items.Length
     ensures result == (old(count) < items.Length)
+    ensures count == (if (old(count) < old(items).Length) old(count) + 1usize else old(count))
+    ensures items == (if (old(count) < old(items).Length) old(items).Write(old(count), value) else old(items))
 {
     return Bytes.Append(ref items, ref count, value);
 }

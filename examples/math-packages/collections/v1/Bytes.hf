@@ -22,8 +22,8 @@ public bool Append(ref Span<byte> items, ref usize count, byte value)
     ~> writes(items, count)
     requires items.CanRead && items.CanWrite && count <= items.Length
     ensures result == (old(count) < items.Length)
-    ensures result ==> count == old(count) + 1usize
-    ensures !result ==> count == old(count)
+    ensures count == (if (old(count) < old(items).Length) old(count) + 1usize else old(count))
+    ensures items == (if (old(count) < old(items).Length) old(items).Write(old(count), value) else old(items))
     ensures (forall (usize i) when !result && i < items.Length => items[i] == old(items)[i])
 {
     if (count < items.Length)

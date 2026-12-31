@@ -70,6 +70,15 @@ def _refusals() -> None:
             ensure(error.kind == "type" and owner in error.message, f"line {error.line}: {error}")
 
         reject("Collections.Bytes")
+        store = b"items[count] = value;"
+        ensure(accepted.count(store) == 1, "missing append store")
+        for replacement in (b"", b"items[count] = 0u8;",
+                            b"items[count] = value; if (0usize < count) { items[0usize] = value; }"):
+            provider.write_bytes(accepted.replace(store, replacement))
+            reject("Collections.Bytes")
+        [frame] = [line for line in accepted.splitlines(keepends=True) if b"old(items).Write(old(count), value)" in line]
+        provider.write_bytes(accepted.replace(frame, b""))
+        reject("Containers.Client")
         for site, bad in ((b"if (current < 255u8)", b"if (current <= 255u8)"),
                           (b"return CountOverflow;", b"return TableFull;")):
             ensure(accepted.count(site) == 1, f"missing counter mutation: {site}")
