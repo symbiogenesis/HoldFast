@@ -10,14 +10,15 @@ coverage against the compiled Gallina definitions before JSON publication.
 ## Try the pipeline
 
 Run from the HoldFast checkout with the [native tools](../../tools/README.md#native-tooling).
-Install [ArenaPlan](https://github.com/symbiogenesis/ArenaPlan) separately
-in the Python environment that runs the planner. Use a fresh output
-directory and continue only when each command succeeds.
+Use a fresh output directory and continue only when each command succeeds.
+This example runs the JSON command line from a pinned ArenaPlan checkout.
+The `main` branch of ArenaPlan no longer includes that interface.
 
 ```sh
 mkdir -p out/arena
 python3 tools/run.py arena-lifetimes examples/arena_lifetimes.hf > out/arena/instance.json
-python3 -m arenaplan solve --instance out/arena/instance.json --json > out/arena/result.json
+git clone --revision=46470a0f549370f586ac1cb3cab9f5631783d16f https://github.com/symbiogenesis/ArenaPlan.git out/arena/ArenaPlan
+PYTHONPATH=out/arena/ArenaPlan python3 -m arenaplan solve --instance out/arena/instance.json --json > out/arena/result.json
 python3 -c 'import json, sys; p = json.load(sys.stdin)["placement"]; json.dump(p, sys.stdout) if p is not None else sys.exit("no placement")' < out/arena/result.json > out/arena/placement.json
 python3 tools/run.py arena-placement out/arena/instance.json out/arena/placement.json
 ```
@@ -65,7 +66,7 @@ For example, if a buffer is used only on ticks 0 and 4, the exported
 interval still reserves it on ticks 1 through 3. This can rule out reuse
 even when two buffers are used on mutually exclusive branches.
 
-The [ArenaPlan instance](https://github.com/symbiogenesis/ArenaPlan/blob/3b4be87b0eed700544a5bfa32f987f668a368c52/docs/planning.md#input-format)
+The [ArenaPlan instance](https://github.com/symbiogenesis/ArenaPlan/blob/46470a0f549370f586ac1cb3cab9f5631783d16f/docs/planning.md#input-format)
 uses one pool, `arena`. Buffer index `i` maps to `b` followed by its decimal
 index. The instance carries the exact source digest and its assumptions.
 This profile has no aliases, explicit conflict edges, reservations or
