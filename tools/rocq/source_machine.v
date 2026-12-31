@@ -74,12 +74,12 @@ Proof.
 Qed.
 
 Definition grow m xs :=
-  nodup (list_eq_dec Nat.eq_dec) (xs ++ map snd (edges m xs)).
+  rev (nodup (list_eq_dec Nat.eq_dec) (rev (xs ++ map snd (edges m xs)))).
 
 Lemma layer m xs t :
   In t (grow m xs) <-> In t xs \/ exists s a, In s xs /\ transition m s a t.
 Proof.
-  unfold grow. rewrite nodup_In, in_app_iff, in_map_iff. split.
+  unfold grow. rewrite <- in_rev, nodup_In, <- in_rev, in_app_iff, in_map_iff. split.
   - intros [member|[[[s a] u] [<- found]]]; [now left|].
     right. exists s,a. now apply edge.
   - intros [member|(s & a & from & step)]; [now left|].
@@ -120,7 +120,7 @@ Proof.
   - assert (covered : incl (grow m xs) domain).
     { intros t member. apply bounded. now apply (grows_sound _ _ valid). }
     assert (short : length (grow m xs) <= length domain).
-    { apply NoDup_incl_length; [apply NoDup_nodup|exact covered]. }
+    { apply NoDup_incl_length; [apply NoDup_rev, NoDup_nodup|exact covered]. }
     apply Nat.leb_gt in full. lia.
   - apply ih; [now apply grows_sound|]. apply Nat.leb_gt in full.
     eapply Nat.le_trans; [exact room|]. rewrite Nat.add_succ_r, <- Nat.add_succ_l.
@@ -145,7 +145,7 @@ Proof.
   - discriminate.
   - injection 1 as <-. repeat (split; [assumption|]).
     apply NoDup_length_incl; [assumption|now apply Nat.leb_le|apply extends_layer].
-  - apply ih; [apply NoDup_nodup|now apply extends_layer|now apply grows_sound].
+  - apply ih; [apply NoDup_rev, NoDup_nodup|now apply extends_layer|now apply grows_sound].
 Qed.
 
 Theorem exact_states m fuel xs :

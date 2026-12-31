@@ -377,15 +377,28 @@ Definition strongly_fair m strong (states : nat -> state) (acts : nat -> nat) :=
     (forall k, exists i, k <= i /\ enabled m (states i) a) ->
     forall k, exists i, k <= i /\ acts i = a.
 
+Definition streett m strong (states : nat -> state) (acts : nat -> nat) :=
+  forall a, In a strong ->
+    (exists j, forall i, j <= i -> ~ enabled m (states i) a) \/
+    (forall k, exists i, k <= i /\ acts i = a).
+
+Lemma recurring m strong states acts :
+  streett m strong states acts -> strongly_fair m strong states acts.
+Proof.
+  intros scheduled a listed often.
+  destruct (scheduled _ listed) as [[j off]|taken]; [|exact taken].
+  destruct (often j) as [i [later on]]. now destruct (off i later on).
+Qed.
+
 (* A replayed nonempty closed walk yields an actual fair infinite suffix.
    Index each occurrence separately, even when a state repeats. *)
-Theorem periodic m trigger goal weak strong r :
+Theorem repeat_walk m trigger goal weak strong r :
   verify m trigger goal weak strong r = true -> loop r <> [] ->
   exists states acts,
     states 0 = stop r /\ reachable m (states 0) /\
     (forall i, transition m (states i) (acts i) (states (S i))) /\
     (forall i, goal (states i) = false) /\
-    weakly_fair m weak states acts /\ strongly_fair m strong states acts.
+    weakly_fair m weak states acts /\ streett m strong states acts.
 Proof.
   rewrite counterexample. intros [prefix [_ [route [_ [_ [absent end_ok]]]]]] nonempty.
   pose proof (reaches _ _ _ _ route (reaches _ _ _ _ prefix (Initial m))) as reached.
@@ -420,12 +433,29 @@ Proof.
       destruct (weak_ok _ listed all) as [e [occurs taken]].
       destruct (recurs (stop r) _ _ occurs k) as [i [late same]].
       exists i. now rewrite same.
-    + intros a listed often k. destruct (often k) as [i [_ enabled_now]].
-      assert (some : intermittent m a log).
-      { exists (repeat_event (stop r) log i). split; [apply member|exact enabled_now]. }
-      destruct (strong_ok _ listed some) as [e [occurs taken]].
-      destruct (recurs (stop r) _ _ occurs k) as [j [late same]].
-      exists j. now rewrite same.
+    + intros a listed.
+      destruct (existsb (fun e => allows m (source e) a) log) eqn:on.
+      * apply sometimes in on. destruct (strong_ok _ listed on) as [e [occurs taken]].
+        right. intros k. destruct (recurs (stop r) _ _ occurs k) as [j [late same]].
+        exists j. now rewrite same.
+      * left. exists 0. intros i _ enabled_now.
+        assert (some : intermittent m a log).
+        { exists (repeat_event (stop r) log i). split; [apply member|exact enabled_now]. }
+        apply sometimes in some. congruence.
+Qed.
+
+Theorem periodic m trigger goal weak strong r :
+  verify m trigger goal weak strong r = true -> loop r <> [] ->
+  exists states acts,
+    states 0 = stop r /\ reachable m (states 0) /\
+    (forall i, transition m (states i) (acts i) (states (S i))) /\
+    (forall i, goal (states i) = false) /\
+    weakly_fair m weak states acts /\ strongly_fair m strong states acts.
+Proof.
+  intros ok nonempty. destruct (repeat_walk _ _ _ _ _ _ ok nonempty)
+    as (states & acts & begins & seen & steps & absent & weak_ok & strong_ok).
+  exists states,acts. split; [assumption|]. split; [assumption|]. split; [assumption|].
+  split; [assumption|]. split; [assumption|now apply recurring].
 Qed.
 
 End MachineProgress.
