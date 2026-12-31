@@ -82,6 +82,23 @@ def _clause_name(node: Node) -> str | None:
 clause_observer: ContextVar[list[FailedClause] | None] = ContextVar("clause_observer", default=None)
 
 
+@dataclass(frozen=True)
+class WordClause:
+    """Resolved operands and ordered premises at an emitted word equation."""
+
+    checker: _Elaborator
+    span: tuple[int, int]
+    goal: _Term
+    hypotheses: tuple[_Term, ...]
+    environment: dict[str, _Binding]
+    arithmetic: tuple[str, _IntSpec, _Term]
+    export: str
+    statement: str
+
+
+word_observer: ContextVar[list[WordClause] | None] = ContextVar("word_observer", default=None)
+
+
 def observe_clause(checker: _Elaborator, error: HoldFastError, role: ClauseRole, node: Node,
                    goal: _Term, environment: dict[str, _Binding], *, extra: tuple[_Term, ...] = (),
                    arithmetic: tuple[str, _IntSpec, _Term] | None = None, operation: Node | None = None,

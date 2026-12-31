@@ -1175,6 +1175,16 @@ def _run_source_theory(root: Path, args: argparse.Namespace) -> dict[str, object
     return source_theory.qualify(root, section=args.section, check=args.check)
 
 
+def _run_refinement(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import source_refinement
+
+    source = read_source(args.source)
+    with holdfast_parser.cached_build(root) as compiled:
+        report = source_refinement.replay(root, compiled, source.data, args.max_models, args.check)
+    ensure_unchanged(source)
+    return report
+
+
 def _run_check_core_soundness(_root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import core_soundness
 
@@ -2121,6 +2131,11 @@ def _argument_parser() -> argparse.ArgumentParser:
     arithmetic.add_argument("source", type=Path)
     arithmetic.add_argument("--portable", action="store_true",
                             help="require separate kernel replays with 32-bit and 64-bit usize")
+    refinement = commands.add_parser("check-refinement", help="check bounded word equations or the first residual scalar clause in Rocq")
+    refinement.set_defaults(report_handler=_run_refinement)
+    refinement.add_argument("source", type=Path)
+    refinement.add_argument("--max-models", type=int, default=256, help="valuation budget per obligation (0 to 4096)")
+    refinement.add_argument("--check", type=Path, help="bind fresh replay to an earlier JSON report")
     grading = commands.add_parser("check-grades", help="replay a graded definition and report its binder demand")
     grading.add_argument("source", type=Path)
     grading.add_argument("definition", help="mathematical definition to check")

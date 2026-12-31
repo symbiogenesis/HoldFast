@@ -54,7 +54,7 @@ _LOANS: Group = (
     ),
 )
 _ARITHMETIC: Group = (
-    ("source_width", "source_width_decide", "source_width_review"),
+    ("source_width", "source_width_decide", "source_width_scope", "source_width_review"),
     tuple(f"WidthReview.{name}" for name in (
         "range_sound", "expressions", "direct_semantics", "lowered_semantics", "rounding", "signed_edge",
         "normalize_affine", "linear_semantics", "coverage", "witness_checked", "arbitrary_replay", "preprocessed",
@@ -62,6 +62,8 @@ _ARITHMETIC: Group = (
         "enough_fuel", "changed_width", "changed_sign", "rounding_example", "min_overflow", "zero_divisor",
         "invalid_premise", "guarded_division", "natural_cast", "nonlinear_guard", "static_alignment",
         "affine_failure", "clipped_bounds", "truncated", "invalid_row", "forged_claim", "exhausted",
+        "scoped", "checked_cover", "checked_witness", "rejects", "outside", "full_word", "unjustified",
+        "checked_scope", "undefined_is_not_false",
     )),
 )
 _MACHINES: Group = (
@@ -99,7 +101,7 @@ _REVIEW = {
     "contracts": "03026e1454dcebd7f3169cfcbc4e94fdb3cc0f57eaf4d6a62191c8561c811cdd",
     "safety": "9c434a6893cf29139a6248a840d253884bc5f0dda0fae3fee207117619d0b246",
     "loans": "4898d9f6788178078ae59e7599e290c03aa7cc2080e96a0459eb21c2b118392e",
-    "arithmetic": "03b6fc40a0c2b5ff59efa4edbdac34bb1d562cd4ffe5483d3234d6a0ad5bb87b",
+    "arithmetic": "a7654d0af2c4403fd0adcf85c7715f5898eef4eb93e60778e8989c80216009b6",
     "machines": "ac87a22d0f875a369faae06640d1df8b2b196630e041fcbd0ce87cbdedb750f5",
     "typing": "c4e36338d7bb4d56437dc7cb1ee7db0d53d99751ad4f3c67dee1cda150cdecd1",
 }

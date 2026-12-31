@@ -1,8 +1,8 @@
 (* SPDX-License-Identifier: Apache-2.0 *)
 (* [Arithmetic checks](../../PLAN.md#q25tf). Independent statement types
    and controls bind the reference algorithm to its original propositions. *)
-From Stdlib Require Import List ZArith Bool.
-Require Import source_width source_width_decide.
+From Stdlib Require Import List ZArith Bool Lia.
+Require Import source_width source_width_decide source_width_scope.
 Import ListNotations Width WidthDecision.
 Open Scope Z_scope.
 
@@ -185,6 +185,48 @@ Example exhausted :
   answer (render implication) 14 = Some (Cover (rows box)) /\
   answer (Defined quotient) 128 = None /\
   answer (Defined quotient) 129 = Some (Witness [0]).
+Proof. vm_compute. repeat split. Qed.
+
+Definition scoped : forall g (ps tail : list (formula g)) q, Scope.bounds ps ->
+  (decide (Scope.under (ps ++ tail) q) = Cover (rows g) <->
+   forall r, @Scope.typed g r -> Scope.holds (ps ++ tail) q r) := @Scope.decision.
+
+Definition checked_cover : forall g (ps tail : list (formula g)) q, Scope.bounds ps ->
+  (Scope.cover (ps ++ tail) q = true <-> Scope.satisfied (ps ++ tail) q) := @Scope.coverage.
+
+Definition checked_witness : forall g (ps : list (formula g)) q r,
+  Scope.witness ps q r = true <->
+  valuation g r /\ Forall (fun p => means p r true) ps /\ means q r false := @Scope.refutation.
+
+Definition rejects : forall g (ps : list (formula g)) q r,
+  Scope.witness ps q r = true -> ~ Scope.satisfied ps q := @Scope.rejects.
+
+Definition short := [Column Natural 0 4].
+Definition n := Slot short Natural O eq_refl.
+Definition bound := Compare Less n (Literal short Natural 5).
+Definition claim := Compare AtMostValue n (Literal short Natural 4).
+
+Example outside : Scope.bounds [bound].
+Proof.
+  unfold Scope.bounds, bound, n, short. Scope.check_bounds.
+Qed.
+
+Example full_word : @Scope.bounds [full true 7; full false 63] [].
+Proof. unfold Scope.bounds, full. Scope.check_bounds. Qed.
+
+Example unjustified : ~ @Scope.bounds short [].
+Proof.
+  intros B. destruct (B [5]) as [S|V]; [repeat constructor|exact S|].
+  inversion V. unfold legal in *. cbn [upper] in *. lia.
+Qed.
+
+Example checked_scope : Scope.satisfied [bound] claim.
+Proof. apply (proj1 (Scope.coverage [bound] [] claim outside)). reflexivity. Qed.
+
+Example undefined_is_not_false :
+  let bad := Compare Equal (closed Quotient 2 0) (Literal [] i8 0) in
+  Scope.witness [bad] (Neg (add_one i16)) [] = false /\
+  Scope.witness [] bad [] = false /\ Scope.cover [bad] (add_one i16) = false.
 Proof. vm_compute. repeat split. Qed.
 
 End WidthReview.
