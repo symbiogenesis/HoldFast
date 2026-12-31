@@ -1896,6 +1896,7 @@ def _run_audit_packet_entry(root: Path, args: argparse.Namespace) -> dict[str, o
         simulator_path=args.simulator,
         profile_path=args.profile,
         replay_rocq=args.replay_rocq,
+        all_branches=args.all_branches,
     )
 
 
@@ -2751,6 +2752,8 @@ def _argument_parser() -> argparse.ArgumentParser:
     packet_audit.add_argument("--ccomp", type=Path, help="optional FreeHold ccomp executable")
     packet_audit.add_argument("--simulator", type=Path, help="optional FreeHold sail_riscv_sim executable")
     packet_audit.add_argument("--profile", type=Path, help="optional FreeHold profile JSON")
+    packet_audit.add_argument("--all-branches", action="store_true",
+                              help="exercise every guard refusal branch with the typed compiler and Sail")
     _add_rocq_opt_out(packet_audit)
     secret_tag = commands.add_parser(
         "check-secret-tag",

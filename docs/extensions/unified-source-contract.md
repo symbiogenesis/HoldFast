@@ -341,6 +341,29 @@ declarations. It checks the parameter slots, bindings, frame layout,
 instruction families and loan and capability flags. Duplicate keys,
 unexpected fields and stale constant uses fail the replay.
 
+The [signature table](../../tools/rocq/native_stage0_projection.v#contract)
+includes each parameter's name, mode, type and spill class, and the
+result type. The [argument check](../../tools/rocq/native_stage0_representation.v#admission)
+requires representable values, initialized backing for spans and enough
+capacity for the header helper. Its outer rejection is distinct from
+a policy denial after entry. The checker adds each `in` span to the
+caller's protected ranges. [Route comparison](../../tools/rocq/native_stage0_representation.v#coverage)
+covers the flattened argument and output positions, including ring
+fields and in-place updates, for both programs under both register
+assignments. The frontend still owes the correspondence between the
+source bodies and these exports.
+
+The [arena check](../../tools/rocq/native_stage0_representation.v#installation)
+requires a single tagged parent for each span. Two adjacent grants
+cannot justify a span crossing their boundary. A byte is protected by
+the [loan table](../../tools/rocq/native_stage0_representation.v#loan_table)
+when at least one active slot covers it. On a completed call the
+[reconstructed arena](../../tools/rocq/native_stage0_representation.v#reentry)
+has the latest bytes and the same loan bits. Every future entry check
+on the same grants and signatures gives the same decision. The caller
+must establish the origin, installed parent grants, contents and
+completeness of the live slots.
+
 For both clients, the [erasure check](../../tools/rocq/native_stage0_erasure.v#matches)
 also reads the annotated export. It removes only well-formed proof
 markers inside statement lists. It checks the entire remaining document
@@ -985,6 +1008,27 @@ supply the represented exit and caller cursors. The proof gives one
 fetched trace and the resumed PC, represented caller result, cleared
 reservations and exact trace length.
 
+The [control frame](../../tools/rocq/native_stage0_cursors.v#save)
+provides two private eight-byte slots for the caller's link in c1 and
+cursor in c6. [Invocation](../../tools/rocq/native_stage0_invoke.v#linked)
+saves them before the direct call, adjusts c2 and sets up c6.
+On return it reloads and clears both slots and restores c2.
+The child can change c6. It must return with the expected c1,
+c2 and continuation stack, preserve suspended storage and establish
+its represented exit. The proof takes that child execution and the
+placements of all selected instructions in one text as inputs.
+The [nested example](../../tools/rocq/native_stage0_cursors.v#nested)
+examines all six live control slots at the innermost call.
+
+For the four calls from `WriteU32` to `LowByte`, the
+[child proof](../../tools/rocq/native_stage0_low_byte.v#represents)
+derives the byte result for arbitrary represented inputs.
+The [caller proof](../../tools/rocq/native_stage0_low_call.v#dispatch)
+includes the three child instructions, caller saves, return and cleanup
+in a 95-word execution. The [address check](../../tools/rocq/native_stage0_low_call.v#installed)
+uses four relocated call blocks and a shared callee. The sparse image
+leaves the surrounding shifts and stores to the enclosing function.
+
 The packet report also includes a separate
 [two-level example](../../tools/rocq/native_stage0_dispatch.v#control)
 in `relocations.nested_text`. The 27 retired instructions exchange a
@@ -1022,6 +1066,17 @@ increase in the register span, private storage, visit or transfer bounds
 along either change. [Symbolic costs](../../tools/rocq/native_stage0_route.v#allowance)
 allow independent weights for visits, transfer words and a single terminal
 trap or denial.
+
+The `linked_calls` table in each function's register report adds the
+[control-frame bounds](../../tools/rocq/native_stage0_envelope.v#coverage).
+The arrays list the original and compact register assignments in that
+order. A call reserves 16 more bytes, so the additional storage depends
+on peak simultaneous depth. Each completed call adds 11 instructions to
+the transfer count, including its branches. A denied call executes five
+and skips six. The [cost equation](../../tools/rocq/native_stage0_envelope.v#cost)
+accounts for these omissions separately from the transfer cleanup.
+The bounds exclude child body instructions outside these transfers,
+hardware cycles and physical trap handling.
 
 On each route the [exit proof](../../tools/rocq/native_stage0_unwind.v#propagation)
 shows that every interrupted call shares the final trap or denial.

@@ -116,7 +116,7 @@ def _execution_scope(elf_digests: Mapping[str, str], *, validation: str, all_exi
     }
 
 
-def assembly(case: str) -> str:
+def assembly(case: str, *, fault: GuardFault | None = None) -> str:
     """Derive and check the four concrete argument capabilities before the raw call."""
     scenario = SCENARIOS["short" if case == "truncated" else case]
     dst, pkt = bytes.fromhex(scenario.before), bytes.fromhex(scenario.packet)
@@ -135,11 +135,23 @@ def assembly(case: str) -> str:
         *stores,
     ]
     for name, reg, offset, size, permission in ARGUMENTS:
+        fields = fault if fault is not None and fault.register == reg else GuardFault(reg)
         bound = TRUNCATED if name == "packet_descriptor" and case == "truncated" else size
+        if fields.length is not None:
+            bound = fields.length
+        if fields.permission is not None:
+            permission = fields.permission
+        offset += fields.base_delta
         lines.extend((f"cincoffsetimm c{reg}, csp, {offset}", f"li t0, {bound}", f"csetbounds c{reg}, c{reg}, t0",
                       f"li t0, {permission}", f"candperm c{reg}, c{reg}, t0"))
+        if fields.tag == 0:
+            lines.append(f"addi x{reg}, x0, 0")
+        elif fields.sealed:
+            lines.extend((f"la c{reg}, {GUARD}", f"csealentry c{reg}, c{reg}"))
+        elif fields.cursor_delta:
+            lines.append(f"cincoffsetimm c{reg}, c{reg}, {fields.cursor_delta}")
     lines.extend((f"la c14, {GUARD}", "csealentry c14, c14", "cjalr cra, c14, 0", f"{RESUME}:"))
-    if case == "truncated":
+    if case == "truncated" or fault is not None:
         lines.extend((f"li t0, {REFUSAL}", "bne a0, t0, __holdfast_packet_test_fail"))
     else:
         success_test = "bnez" if scenario.error else "beqz"
@@ -487,8 +499,44 @@ def _execution_audit(
     text: memoryview, records: list[str], labels: dict[str, tuple[str, int]],
 ) -> dict[str, object]:
     census: dict[str, object] = {}
-    counts = packet_machine.cross_check(text, records, labels, INSTRUCTION_LIMIT, guard=labels[GUARD][1], census=census)
-    return {"replayed_instructions": counts, "guard_data_authority": census}
+    visits: list[int] = []
+    counts = packet_machine.cross_check(text, records, labels, INSTRUCTION_LIMIT, guard=labels[GUARD][1],
+                                        census=census, coverage=visits)
+    return {"replayed_instructions": counts, "retirements_by_word": visits, "guard_data_authority": census}
+
+
+def simulate(
+    elf_path: Path, linked: bytes, labels: dict[str, tuple[str, int]], files: dict[str, dict[str, str]],
+    *, compare: bool,
+) -> tuple[list[str], dict[str, object], dict[str, object]]:
+    case = elf_path.stem
+    simulator, profile = files["simulator"]["path"], Path(files["configuration"]["path"])
+    processes: list[dict[str, object]] = []
+    cd.run_image([simulator], profile, elf_path, elf_path.parent, inst_limit=INSTRUCTION_LIMIT, observations=processes)
+    if len(processes) != 1:
+        raise ValueError("packet protected entry run produced no simulator transcript")
+    log = elf_path.with_suffix(".sail.log")
+    code = processes[0].get("returncode")
+    if not isinstance(code, int):
+        raise TypeError("packet protected entry simulator exit is missing")
+    if elf_path.read_bytes() != linked:
+        raise ValueError("packet history image changed during simulation")
+    text = first_slice._linked_text(linked)
+    # After transcript syntax, compare in retirement order. A later wrong
+    # word or terminal failure cannot mask an earlier effect discrepancy.
+    verdict, htif, records = first_slice.validate_simulator_transcript(
+        log.read_text(encoding="utf-8"), code, text=None if compare else text,
+    )
+    try:
+        audit = _execution_audit(text, records, labels) if compare else {}
+    except packet_machine.Disagreement as error:
+        fault = elf_path.with_suffix(".disagreement.json")
+        publish_report(fault, {"case": case, "elf_sha256": sha256_bytes(linked), "log_sha256": file_sha256(log),
+                               "producers": files, "mismatch": error.report})
+        raise ValueError(f"{case}: {error}. See {fault}") from error
+    if (verdict, htif) != ("pass", 0):
+        raise ValueError(f"packet protected entry case {case} failed: {verdict}, {htif}")
+    return records, processes[0], audit
 
 
 def _proof(
@@ -498,7 +546,8 @@ def _proof(
     linked, flow_refs = packet_flow.render(images)
     flow_units = packet_flow._units(root, linked)
     units, refs = packet_caller_words.replay_units(root, directory, flow_units, histories, cases)
-    execution, steps = packet_execution.units(root, directory, retirements)
+    visits = {case: cast("list[int]", record["retirements_by_word"]) for case, record in cases.items()}
+    execution, steps = packet_execution.units(root, directory, retirements, visits)
     proof = packet_history.replay(root, directory, histories, caller=([*units, *execution], [*flow_refs, *refs, *steps]))
     proof["linked_control_flow"] = packet_flow.evidence(directory, images, flow_units, flow_refs)
     return proof
@@ -507,7 +556,6 @@ def _proof(
 def qualify(root: Path, ccomp: Path, *, all_exits: bool = False) -> dict[str, object]:
     """Retain the compiler subjects and finite compiled development runs."""
     files = _tools(ccomp)
-    simulator, profile = files["simulator"]["path"], Path(files["configuration"]["path"])
     directory = Path(tempfile.mkdtemp(prefix="protected-entry-", dir=first_slice._work_root(root)))
     prepared = root / first_slice.EXAMPLE
     revision = first_slice._revision(root)
@@ -538,32 +586,19 @@ def qualify(root: Path, ccomp: Path, *, all_exits: bool = False) -> dict[str, ob
         asm_path = directory / f"{case}.s"
         asm_path.write_text(stream, encoding="utf-8", newline="\n")
         verify_guard_elf(linked, labels)
-        processes: list[dict[str, object]] = []
-        cd.run_image([simulator], profile, elf_path, directory, inst_limit=INSTRUCTION_LIMIT, observations=processes)
-        if len(processes) != 1:
-            raise ValueError("packet protected entry run produced no simulator transcript")
-        log = directory / f"{case}.sail.log"
-        code = processes[0].get("returncode")
-        if not isinstance(code, int):
-            raise TypeError("packet protected entry simulator exit is missing")
-        if elf_path.read_bytes() != linked:
-            raise ValueError("packet history image changed during simulation")
-        text = first_slice._linked_text(linked)
-        verdict, htif, records = first_slice.validate_simulator_transcript(log.read_text(encoding="utf-8"), code, text=text)
-        if (verdict, htif) != ("pass", 0):
-            raise ValueError(f"packet protected entry case {case} failed: {verdict}, {htif}")
+        records, process, replay = simulate(elf_path, linked, labels, files, compare=all_exits)
         elf_digests[case] = sha256_bytes(linked)
         history = None
         if all_exits:
-            audit.update(_execution_audit(text, records, labels))
+            audit.update(replay)
             retirements[case] = records
             images[case] = packet_flow.with_grants(images[case], records, labels["__holdfast_stack_top"][1])
             history = histories[case] = packet_history.Trace()
         results[case] = {**observe(case, records, labels, history=history), **audit,
                          "symbols": {label: labels[label][1] for label in CASE_SYMBOLS},
                          "assembly_sha256": file_sha256(asm_path),
-                         "elf_sha256": elf_digests[case], "log_sha256": file_sha256(log),
-                         "normalized_trace_digest": commit_trace.digest(records), "process": processes[0]}
+                         "elf_sha256": elf_digests[case], "log_sha256": file_sha256(elf_path.with_suffix(".sail.log")),
+                         "normalized_trace_digest": commit_trace.digest(records), "process": process}
     proof = _proof(root, directory, images, histories, results, retirements) if all_exits else None
     for file in files.values():
         if file_sha256(Path(file["path"])) != file["sha256"]:

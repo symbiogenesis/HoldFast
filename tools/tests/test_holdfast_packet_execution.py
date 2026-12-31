@@ -24,8 +24,10 @@ def _transcripts() -> None:
         "I 0000000080000058 00128293", "R 000000008000C000 1 0 FF", "X 5 0 00000000000000FF",
         "I 000000008000005C 005FB023", "W 0000000080008000 8 0 0000000000000001",
     ]
+    visits = {name: [1] for name in records}
+    visits["full"] = [1, *([0] * 21), 1, 1]
     with tempfile.TemporaryDirectory(prefix="packet-statements-") as work:
-        units, refs = packet_execution.units(TOOLS.parent, Path(work), records)
+        units, refs = packet_execution.units(TOOLS.parent, Path(work), records, visits)
         proof = (Path(work) / packet_execution.GENERATED).read_bytes()
         ensure(units[-1] == (packet_execution.GENERATED, proof), "retained execution proof changed")
     for name in records:
@@ -39,7 +41,8 @@ def _transcripts() -> None:
                and f"ExecutedPacket.resumed_control_{key}" in refs
                and f"ExecutedPacket.physical_{key}" in refs and f"ExecutedPacket.verdict_{key}" in refs
                and f"ExecutedPacket.execution_{key}" in refs and f"ExecutedPacket.independent_{key}" in refs
-               and f"transcript_{key}".encode() in proof,
+               and f"ExecutedPacket.observations_{key}" in refs
+               and f"transcript_{key} visits_{key}".encode() in proof,
                f"missing packet retirement evidence for {name}")
         for result in ("view", "confined", "private", "reuse", "readers", "dispatch", "lifetime", "scratch",
                        "interrupted", "funded", "roundtrip", "footprint", "handoff"):
@@ -47,15 +50,18 @@ def _transcripts() -> None:
                    f"wrong {result} case {name}")
     ensure(b"retired 0x80000058 0x128293 [Load 0x8000c000 1 0 0xff; Register 5 0 0xff]" in proof
            and b"Store 0x80008000 8 0 0x1" in proof, "simulator fields or effect order changed")
+    for wrong in ([], [3, -1, 1], [1, 1], [True, 1, 1]):
+        with raises(ValueError, msg="malformed or incomplete coverage accepted"):
+            packet_execution.render(records, {**visits, "full": wrong})
     records["full"].append("T 0 2")
     with raises(ValueError, msg="trap accepted as a packet retirement"):
-        packet_execution.render(records)
+        packet_execution.render(records, visits)
     records["full"] = []
     with raises(ValueError, msg="empty validator run"):
-        packet_execution.render(records)
+        packet_execution.render(records, visits)
     del records["truncated"]
     with raises(ValueError, msg="omitted descriptor refusal"):
-        packet_execution.render(records)
+        packet_execution.render(records, visits)
 
 
 def _reader() -> list[str]:
@@ -581,7 +587,8 @@ def _kernel() -> None:
         units.extend((name, data) for name, data in packet_flow._units(TOOLS.parent, b"")[:-1] if name not in known)
         units.extend((name, (TOOLS / "rocq" / name).read_bytes()) for name in (
             "packet_caller_words.v", "packet_caller_projection.v", "packet_steps.v", "packet_execution.v",
-            "packet_residue.v", "packet_view.v", "packet_scratch.v", "packet_consumer.v",
+            "packet_residue.v", "packet_view.v", "packet_scratch.v", "packet_capability_bits.v",
+            "packet_observation.v", "packet_consumer.v",
             "packet_privacy.v", "packet_revocation.v", "packet_owner.v", "packet_readers.v", "packet_dispatch.v",
             "packet_session.v", "packet_guard_execution.v", "packet_sentry.v",
             "packet_caller_switch.v", "packet_registers.v", "packet_scrub.v", "packet_callback.v",
@@ -591,6 +598,21 @@ def _kernel() -> None:
             "packet_transport.v", "packet_control.v", "packet_resumed_control.v",
             "packet_physical_stack.v", "packet_verdict.v",
         ))
+        statements.extend([
+            "Require Import packet_observation.",
+            "Module Visited.",
+            "Definition loop := [retired F.base 0 []; retired (F.base+8) 0 []; retired F.base 0 []].",
+            "Example exact : PacketObservation.coverage [0;0;0;0] loop = [2;0;1;0].",
+            "Proof. vm_compute. reflexivity. Qed.",
+            "Example changed : PacketObservation.coverage [0;0;0;0] loop <> [1;0;2;0].",
+            "Proof. vm_compute. discriminate. Qed.",
+            "Definition state := fold_left (PacketObservation.update 4 513)",
+            "  [Register 4 1 0xc800000000000000; Store 4104 8 1 33; Store 4111 1 0 0; Load 4104 8 0 33]",
+            "  (None, C.Unknown, false).",
+            "Example tag_clear : state = (Some (1,0xc800000000000000),C.Data 0 0 (2^36) 255,false).",
+            "Proof. vm_compute. reflexivity. Qed.",
+            "End Visited.",
+        ])
         statements.extend(_guard())
         statements.extend([
             "Require Import packet_control packet_frame_bound packet_frame_integrity.",

@@ -12,9 +12,16 @@ _LAWS = (
     "PacketSteps.sound", "PacketSteps.compose", "PacketExecution.evaluated",
     "PacketExecution.object_byte", "PacketExecution.evidence", "PacketExecution.to_memory",
     "PacketExecution.no_metadata",
+    "PacketObservation.instruction", "PacketObservation.recover", "PacketObservation.boundary",
+    "PacketObservation.first_difference", "PacketObservation.frequency", "PacketObservation.site",
+    "PacketObservation.certify", "PacketCapabilityBits.roundtrip", "PacketCapabilityBits.unique",
+    "PacketCapabilityBits.exact_encoding", "PacketCapabilityBits.reload", "PacketCapabilityBits.boundary_cases",
     "PacketGuardExecution.instruction", "PacketGuardExecution.sequence", "PacketGuardExecution.reject",
     "PacketGuardExecution.program_legal", "PacketGuardExecution.bounded", "PacketGuardExecution.guard",
     "PacketGuardExecution.trace", "PacketGuardExecution.raw_inputs",
+    "PacketGuardExecution.schedule", "PacketGuardExecution.finished", "PacketGuardExecution.budget",
+    "PacketGuardExecution.recover_site", "PacketGuardExecution.disclosure",
+    "PacketGuardExecution.equal_lengths", "PacketGuardExecution.first_fault",
     "PacketSentry.enter", "PacketSentry.safe", "PacketSentry.prefix", "PacketSentry.dispatch",
     "PacketSentry.stack", "PacketSentry.progress", "PacketSentry.first_exit", "PacketSentry.before_metadata",
     "PacketSentrySwitch.through_switches", "PacketSentrySwitch.stable", "PacketSentrySwitch.descriptor",
@@ -211,6 +218,9 @@ def _sentry(key: str, image: str) -> list[str]:
         f"Proof. exact (PacketSentry.progress _ checked_sentry_{key}). Qed.",
         f"Definition guard_{key} s args caller := PacketGuardExecution.guard {image} s args caller",
         f"  (proj1 (PacketSentry.layout _ checked_sentry_{key})).",
+        f"Definition disclosure_{key} s a c rows t s' a' c' rows' t' :=",
+        f"  PacketGuardExecution.disclosure {image} s a c rows t s' a' c' rows' t'",
+        f"    (proj1 (PacketSentry.layout _ checked_sentry_{key})).",
         f"Definition metadata_{key} s args rows last dst pkt :=",
         f"  PacketSentry.before_metadata {image} s args rows last dst pkt checked_sentry_{key}.",
         f"Theorem callbacks_{key} : PacketSentrySwitch.interruptible {image}.",
@@ -252,14 +262,14 @@ def _physical(key: str, image: str, frames: str, count: str) -> list[str]:
     ]
 
 
-def render(records: dict[str, list[str]]) -> tuple[bytes, list[str]]:
+def render(records: dict[str, list[str]], visits: dict[str, list[int]]) -> tuple[bytes, list[str]]:
     cases = [case.name for case in packet_entry.SCENARIOS] + ["truncated"]
-    if set(records) != set(cases):
+    if set(records) != set(cases) or visits.keys() != records.keys():
         raise ValueError("incomplete packet retirement inventory")
     refs = list(_LAWS)
     lines = [
         "From Stdlib Require Import Lists.List NArith.NArith.",
-        "Require Import packet_steps packet_execution packet_residue packet_view packet_scratch.",
+        "Require Import packet_steps packet_execution packet_residue packet_view packet_scratch packet_observation.",
         "Require Import packet_interruption packet_consumer packet_privacy packet_owner packet_readers.",
         "Require Import packet_dispatch packet_session packet_guard_execution packet_sentry.",
         "Require Import packet_sentry_switch packet_startup packet_roundtrip packet_abi packet_handoff.",
@@ -286,6 +296,7 @@ def render(records: dict[str, list[str]]) -> tuple[bytes, list[str]]:
         image = f"LinkedPacket.image_{key}"
         lines.extend(_sentry(key, image))
         refs.extend((f"ExecutedPacket.guard_{key}", f"ExecutedPacket.sentry_{key}", f"ExecutedPacket.metadata_{key}"))
+        refs.append(f"ExecutedPacket.disclosure_{key}")
         refs.extend((f"ExecutedPacket.callbacks_{key}", f"ExecutedPacket.resumed_metadata_{key}"))
         refs.extend((f"ExecutedPacket.startup_{key}", f"ExecutedPacket.boundary_{key}"))
         refs.extend((f"ExecutedPacket.order_{key}", f"ExecutedPacket.schedule_{key}"))
@@ -404,18 +415,31 @@ def render(records: dict[str, list[str]]) -> tuple[bytes, list[str]]:
                          f"ExecutedPacket.scratch_{key}", f"ExecutedPacket.interrupted_{key}",
                          f"ExecutedPacket.funded_{key}", f"ExecutedPacket.roundtrip_{key}",
                          f"ExecutedPacket.footprint_{key}", f"ExecutedPacket.handoff_{key}"))
-        refs.extend((f"ExecutedPacket.execution_{key}", f"ExecutedPacket.independent_{key}"))
+        counts = visits[case]
+        if (not counts or any(type(n) is not int or n < 0 for n in counts) or sum(counts) != len(samples)):
+            raise ValueError(f"invalid packet retirement counts for {case}")
+        groups = ["[" + "; ".join(map(str, group)) + "]" for group in batched(counts, 64, strict=False)]
+        lines.extend((
+            f"Definition visits_{key} : list N := " + " ++\n    ".join(groups) + ".",
+            f"Theorem observations_{key} : PacketObservation.certified (F.linked {image})",
+            f"    transcript_{key} visits_{key}.",
+            f"Proof. apply (PacketObservation.certify _ _ _ _ _ _ _ independent_{key}).",
+            "  vm_compute. reflexivity. Qed.",
+        ))
+        refs.extend((f"ExecutedPacket.execution_{key}", f"ExecutedPacket.independent_{key}",
+                     f"ExecutedPacket.observations_{key}"))
     lines.extend(_session())
     return ("\n".join(lines) + "\n").encode(), refs
 
 
 def units(
-    root: Path, directory: Path, records: dict[str, list[str]],
+    root: Path, directory: Path, records: dict[str, list[str]], visits: dict[str, list[int]],
 ) -> tuple[list[tuple[str, bytes]], list[str]]:
-    generated, refs = render(records)
+    generated, refs = render(records, visits)
     sources = [(name, (root / "tools/rocq" / name).read_bytes())
                for name in ("packet_steps.v", "packet_execution.v", "packet_residue.v", "packet_view.v",
-                            "packet_scratch.v", "packet_registers.v", "packet_scrub.v", "packet_callback.v",
+                            "packet_scratch.v", "packet_capability_bits.v", "packet_observation.v",
+                            "packet_registers.v", "packet_scrub.v", "packet_callback.v",
                             "packet_callback_privacy.v", "packet_callback_context.v", "packet_interruption.v",
                             "packet_consumer.v", "packet_privacy.v",
                             "packet_revocation.v", "packet_owner.v", "packet_readers.v", "packet_dispatch.v",
