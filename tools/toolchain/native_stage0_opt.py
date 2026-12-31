@@ -24,6 +24,12 @@ from toolchain.jsonutil import canonical_bytes
 
 TOOLS_DIR: Final = Path(__file__).resolve().parents[1]
 NATIVE_STAGE0_OPT_V: Final = TOOLS_DIR / "rocq" / "native_stage0_opt.v"
+PROVIDER_THEOREMS: Final = (
+    "StageProviders.linked_inputs", "StageProviders.same_copies", "StageProviders.exact_build",
+    "StageProviders.preservation", "StageProviders.guarded",
+    "StageProviders.relocation_free", "StageProviders.opaque_relink", "StageProviders.origin_controls",
+    "StageProviders.malformed",
+)
 
 NATIVE_STAGE0_OPT_THEOREMS: Final[tuple[str, ...]] = (
     "opt_expr_preserves_eval",
@@ -769,6 +775,7 @@ def qualify_native_stage0_opt(root: Path, *, replay_rocq: bool = True) -> dict[s
             + list(native_stage0_opt_replay.REFERENCE_THEOREMS)
             + list(native_stage0_opt_replay.TRACE_THEOREMS)
             + list(native_stage0_pipeline.THEOREMS)
+            + list(PROVIDER_THEOREMS)
             + [f"NativeOptClients.{name}" for name in native_stage0_opt_replay.CLIENT_THEOREMS],
             module_name="NativeStage0Opt",
             audit_filename="AuditNativeStage0Opt.v",
@@ -810,7 +817,7 @@ def qualify_native_stage0_opt(root: Path, *, replay_rocq: bool = True) -> dict[s
             "proof_sha256": sha256_bytes(client_proof),
             "theorems": list(native_stage0_opt_replay.CLIENT_THEOREMS),
             "effect_theorems": list(native_stage0_opt_replay.TRACE_THEOREMS),
-            "pipeline_theorems": list(native_stage0_pipeline.THEOREMS),
+            "pipeline_theorems": [*native_stage0_pipeline.THEOREMS, *PROVIDER_THEOREMS],
             "pipeline_sha256": {name: sha256_bytes(data) for name, data in pipeline},
             "reference_theorems": list(native_stage0_opt_replay.REFERENCE_THEOREMS),
             "probes": {"first_slice": packet, "copy_service": slots},
