@@ -56,7 +56,7 @@ Adapted from HoldFast and FreeHold.
 ## ArenaPlan placement cases
 
 The [shared placement cases](examples/arena_placement_expanded.json) are a
-verbatim copy of the [expanded cases](https://github.com/symbiogenesis/ArenaPlan/blob/33f2d982ca951db489b737ba8b5a2186fd0832fc/examples/cross-check/expanded.json) from
+verbatim copy of the [expanded cases](https://github.com/symbiogenesis/ArenaPlan/blob/bfaeb4385cc4956627f383ea277b96117224f123/examples/cross-check/expanded.json) from
 [ArenaPlan](https://github.com/symbiogenesis/ArenaPlan), copyright 2026
 Edward Miller. The file has SHA-256
 `1addb708ebbf46725aa63295908caf42694e3162c09072f9bc2cd5f1c0c0e98b`.
