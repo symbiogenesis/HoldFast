@@ -55,6 +55,51 @@ probes share it, while each interpolation hole gets its own bounded view.
 byte spans across edits, nested comments and literals, and the first reported
 error when delimiters or limits fail.
 
+## HoldFast-authored parser experiment
+
+Run `python tools/run.py holdfast-parser parse-native examples/constants.hf`
+to inspect a schema-1 tree from the experimental
+[pure parser](../../tools/toolchain/parser/Pure.hf). Its scanner reads
+original bytes and recognizes a keyword only if the entire identifier matches.
+The predictive rules inspect at most two tokens. They distinguish calls from
+names, labelled arguments from expressions and constant functions from
+constant declarations. Binary operations reduce left to right within each
+precedence level. A comparison permits only one operator.
+
+The [C11 adapter](../../tools/toolchain/parser/pure_driver.c) supplies
+bounded input, token windows and a stack of pending symbols. The
+[host reader](../../tools/toolchain/native_parser.py) checks UTF-8,
+checks that token shifts cover the source between comments and whitespace,
+and converts reductions to the existing located tree format. The scanner
+contract bounds a step to three bytes and requires a positive advance on
+every step without an output. Run
+`python tools/run.py holdfast audit tools/toolchain/parser/Pure.hf`
+to replay its contracts. Grammar correctness and completeness are separate
+from these local guarantees.
+
+Use `python tools/run.py holdfast-parser check-native-parser` for the
+[migration corpus](#pure-parser-comparison) and additional lexical controls.
+One synchronous lowering feeds two host builds at `-O0` and `-O2`. The report
+compares the entire located tree with Menhir, including spellings and spans.
+The same semantic consumer checks the trees. The comparison requires matching
+Gallina bytes on acceptance and matching categories and positions on refusal.
+It records the input, executable and output digests.
+
+A separate surface scan compares [parenthesis pairs](#parentheses-in-surface-expressions)
+and the first nontrivia follower against Menhir token ranges in the examples
+and the parser's own source. It distinguishes an arrow, a possible binder
+and other followers. The [controls](../../tools/tests/test_holdfast_native_parser.py)
+include quoted delimiters, nested comments, malformed delimiters, long
+trivia and a lambda inside an interpolation hole. Menhir returns the whole
+template as one token. The hole test checks its inner pairs separately.
+An arrow after a parameter list still needs grammar context to distinguish
+a function declaration from a lambda.
+
+This experiment uses the existing surface parser and checked elaborator
+to build the seed. The [checked pure parser](#checked-parser-boundary)
+remains the compiler default. The [self-hosting requirements](../extensions/unified-source-contract.md#bootstrap-and-qualification)
+also cover the wider grammar, compiler and executable correspondence.
+
 ## Acceptance and commands
 
 Run `python tools/run.py holdfast-parser build` to compile a fresh development

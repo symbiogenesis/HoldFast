@@ -2864,6 +2864,9 @@ def _argument_parser() -> argparse.ArgumentParser:
     bsp_server.add_argument("workspace", type=Path)
     bsp_server.add_argument("locks", type=Path, nargs="+", metavar="LOCK")
     commands.add_parser("migration", help="compare pure parser outputs against independent fixtures")
+    commands.add_parser("check-native-parser", help="compare the HoldFast-authored pure grammar with Menhir")
+    native_parser = commands.add_parser("parse-native", help="run the experimental HoldFast-authored pure parser")
+    native_parser.add_argument("source", type=Path)
     syntax_campaigns = commands.add_parser(
         "syntax-campaigns",
         help="qualify Menhir-generated syntax campaigns and independent AST/span oracles",
@@ -3270,6 +3273,16 @@ def _dispatch_parsed(
             from toolchain import migration as holdfast_migration
 
             output = holdfast_migration.qualify(root)
+        elif args.command == "check-native-parser":
+            from toolchain import native_parser
+
+            output = native_parser.qualify(root)
+        elif args.command == "parse-native":
+            from toolchain import native_parser
+
+            source = holdfast_parser.read_source(args.source)
+            with native_parser.builds(root, "-O2") as candidates:
+                output = candidates[0].parse(source)
         elif args.command == "syntax-campaigns":
             from toolchain import syntax_campaigns as holdfast_syntax_campaigns
 
