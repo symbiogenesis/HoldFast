@@ -30,6 +30,8 @@ def _transcripts() -> None:
         units, refs = packet_execution.units(TOOLS.parent, Path(work), records, visits)
         proof = (Path(work) / packet_execution.GENERATED).read_bytes()
         ensure(units[-1] == (packet_execution.GENERATED, proof), "retained execution proof changed")
+        ensure("PacketStorage.instruction" in refs and "packet_storage.v" in dict(units),
+               "missing packed register and tag reconstruction proof")
     for name in records:
         key = name.replace("-", "_")
         ensure(f"ExecutedPacket.guard_{key}" in refs and f"ExecutedPacket.sentry_{key}" in refs
@@ -62,6 +64,39 @@ def _transcripts() -> None:
     del records["truncated"]
     with raises(ValueError, msg="omitted descriptor refusal"):
         packet_execution.render(records, visits)
+
+
+def _storage() -> list[str]:
+    """Reload a tagged spill, then overwrite its unchanged low byte through a scalar store."""
+    load = dialect.encode("lc", [4, 0, 2], 0)
+    save = dialect.encode("sc", [1, 0, 2], 0)
+    clear = dialect.encode("sb", [0, 0, 2], 0)
+    return [
+        "Require Import packet_storage.",
+        "Module Encoded.",
+        "Import PacketStorage.",
+        "Definition root := 0xc800000000000000.",
+        "Definition regs r : Word := if r =? 0 then Some (false, 0) else",
+        "  if r =? 1 then Some (true, root) else if r =? 2 then Some (true, root + C.stack)",
+        "  else Some (true, 0xe980000080000044).",
+        "Definition initial := state F.base regs [] (fun _ => false) [] false.",
+        f"Definition spill := match step initial {save} with Some (_, p) => p | None => initial end.",
+        f"Definition cleared := match step spill {clear} with Some (_, p) => p | None => spill end.",
+        "Definition reload p : Word :=",
+        f"  match step p {load} with Some (_, q) => registers q 4 | None => None end.",
+        "Example full_word : reload initial = None /\\ reload spill = Some (true, root) /\\",
+        "  registers spill 5 = Some (true, 0xe980000080000044).",
+        "Proof. vm_compute. repeat split. Qed.",
+        "Example same_bits : B.little_endian (bytes cleared) C.stack 8 = Some root /\\",
+        "  marks cleared (C.stack/8) = false /\\ reload cleared = None.",
+        "Proof. vm_compute. repeat split. Qed.",
+        "Definition supplied bits := state F.base regs (C.store_bytes 8 C.stack bits [])",
+        "  (fun _ => true) [] false.",
+        "Example raw : reload (supplied root) = Some (true, root) /\\",
+        "  reload (supplied 0xe980000080000044) = None.",
+        "Proof. vm_compute. repeat split. Qed.",
+        "End Encoded.",
+    ]
 
 
 def _reader() -> list[str]:
@@ -588,7 +623,7 @@ def _kernel() -> None:
         units.extend((name, (TOOLS / "rocq" / name).read_bytes()) for name in (
             "packet_caller_words.v", "packet_caller_projection.v", "packet_steps.v", "packet_execution.v",
             "packet_residue.v", "packet_view.v", "packet_scratch.v", "packet_capability_bits.v",
-            "packet_observation.v", "packet_consumer.v",
+            "packet_storage.v", "packet_observation.v", "packet_consumer.v",
             "packet_privacy.v", "packet_revocation.v", "packet_owner.v", "packet_readers.v", "packet_dispatch.v",
             "packet_session.v", "packet_guard_execution.v", "packet_sentry.v",
             "packet_caller_switch.v", "packet_registers.v", "packet_scrub.v", "packet_callback.v",
@@ -613,6 +648,7 @@ def _kernel() -> None:
             "Proof. vm_compute. reflexivity. Qed.",
             "End Visited.",
         ])
+        statements.extend(_storage())
         statements.extend(_guard())
         statements.extend([
             "Require Import packet_control packet_frame_bound packet_frame_integrity.",

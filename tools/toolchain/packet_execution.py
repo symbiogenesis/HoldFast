@@ -16,6 +16,7 @@ _LAWS = (
     "PacketObservation.first_difference", "PacketObservation.frequency", "PacketObservation.site",
     "PacketObservation.certify", "PacketCapabilityBits.roundtrip", "PacketCapabilityBits.unique",
     "PacketCapabilityBits.exact_encoding", "PacketCapabilityBits.reload", "PacketCapabilityBits.boundary_cases",
+    "PacketStorage.decodes", "PacketStorage.save", "PacketStorage.other_granule", "PacketStorage.instruction",
     "PacketGuardExecution.instruction", "PacketGuardExecution.sequence", "PacketGuardExecution.reject",
     "PacketGuardExecution.program_legal", "PacketGuardExecution.bounded", "PacketGuardExecution.guard",
     "PacketGuardExecution.trace", "PacketGuardExecution.raw_inputs",
@@ -270,6 +271,7 @@ def render(records: dict[str, list[str]], visits: dict[str, list[int]]) -> tuple
     lines = [
         "From Stdlib Require Import Lists.List NArith.NArith.",
         "Require Import packet_steps packet_execution packet_residue packet_view packet_scratch packet_observation.",
+        "Require Import packet_storage.",
         "Require Import packet_interruption packet_consumer packet_privacy packet_owner packet_readers.",
         "Require Import packet_dispatch packet_session packet_guard_execution packet_sentry.",
         "Require Import packet_sentry_switch packet_startup packet_roundtrip packet_abi packet_handoff.",
@@ -438,7 +440,7 @@ def units(
     generated, refs = render(records, visits)
     sources = [(name, (root / "tools/rocq" / name).read_bytes())
                for name in ("packet_steps.v", "packet_execution.v", "packet_residue.v", "packet_view.v",
-                            "packet_scratch.v", "packet_capability_bits.v", "packet_observation.v",
+                            "packet_scratch.v", "packet_capability_bits.v", "packet_storage.v", "packet_observation.v",
                             "packet_registers.v", "packet_scrub.v", "packet_callback.v",
                             "packet_callback_privacy.v", "packet_callback_context.v", "packet_interruption.v",
                             "packet_consumer.v", "packet_privacy.v",
