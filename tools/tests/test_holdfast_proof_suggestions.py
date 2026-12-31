@@ -12,6 +12,7 @@ from typing import cast
 from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure, raises
+from tests.test_holdfast_elaboration_cli import _invoke as invoke_cli
 from tests.test_holdfast_lsp_projection import _request
 from tests.test_holdfast_lsp_workspace import _open, _session
 from toolchain import assurance_presets, packages, proof_suggestions
@@ -143,5 +144,55 @@ def _trial() -> None:
                    for claim in report.claims), f"unproved repair: {report.violations}")
 
 
+def _alternatives() -> None:
+    with TemporaryDirectory() as tmp:
+        workspace = Path(tmp) / "packages"
+        for name in ("common", "slices"):
+            shutil.copytree(ROOT / "examples/math-packages" / name / "v1", workspace / name / "v1")
+        client = workspace / "slices/v1/Slices.hf"
+        provider = workspace / "common/v1/Common.hf"
+        lock = Path(tmp) / "slices.lock"
+        source = provider.read_bytes()
+        start = source.index(b"/// Offsets in a slice")
+        lemma = source[start:source.index(b"///", start + 3)]
+        stricter = lemma.replace(b"OffsetBound", b"AtStart").replace(
+            b"    ensures start + offset", b"    requires offset == 0\n    ensures start + offset")
+        provider.write_bytes(source[:start] + stricter + source[start:])
+        packages.lock_package(ROOT, workspace, "slices", "v1", lock)
+        inputs = (client.read_bytes(), provider.read_bytes(), lock.read_bytes())
+        arguments = ["suggest-proof", str(workspace), str(lock), str(client), "--line", "17"]
+        code, out, err = invoke_cli(arguments)
+        ensure(code == 0 and not err, f"independent suggestions failed: {err}")
+        report = json.loads(out)
+        first, second = report["attempts"]
+        ensure(first["candidate"] == "Common.AtStart(start, limit, offset)" and first["fits"] is False
+               and first["missingPremise"] and second["fits"] is True
+               and report["candidate"] == second["candidate"] == "Common.OffsetBound(start, limit, offset)"
+               and report["premiseFilter"] == "established" and report["goal"]["status"] == "unresolved"
+               and report["goal"]["kernelReplayed"] is False and report["goal"]["lockHash"] == sha256_bytes(inputs[2])
+               and inputs[0][slice(*report["span"])] == report["candidate"].encode(),
+               f"a stricter lemma hid the fitting application: {report}")
+        code, out, err = invoke_cli([*arguments, "--column", "20", "--human"])
+        ensure(code == 0 and not err and "Skipped Common.AtStart" in out and "Try Common.OffsetBound" in out
+               and "goal remains open" in out, f"missing proof guidance: {out}, {err}")
+        code, out, err = invoke_cli([*arguments, "--column", "1"])
+        ensure(code == 1 and not out and "select one expression" in err, "ignored the selected column")
+        code, out, err = invoke_cli([*arguments[:-1], "39"])
+        ensure(code == 0 and not err and json.loads(out)["candidate"] is None and not json.loads(out)["attempts"],
+               "the limited matcher claimed a proof of a compound equality")
+        ensure((client.read_bytes(), provider.read_bytes(), lock.read_bytes()) == inputs, "suggestion changed a file")
+        invoke = proof_suggestions._invoke_example
+
+        def edit_during_search(root: Path, payload: bytes) -> bytes:
+            reply = invoke(root, payload)
+            provider.write_bytes(inputs[1] + b"\n")
+            return reply
+
+        with patch.object(proof_suggestions, "_invoke_example", side_effect=edit_during_search):
+            code, out, err = invoke_cli(arguments)
+        ensure(code == 1 and not out and bool(err), "suggested a proof against a stale lock")
+
+
 def cases() -> list[Case]:
-    return [Case("independent suggestion, MCP and LSP probes, cold proof replay", _trial, lane="toolchain")]
+    return [Case("independent suggestion, MCP and LSP probes, cold proof replay", _trial, lane="toolchain"),
+            Case("a stricter imported lemma cannot hide a fitting application", _alternatives, lane="toolchain")]

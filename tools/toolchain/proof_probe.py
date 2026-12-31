@@ -3,6 +3,7 @@
 
 import copy
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Never, cast, override
@@ -304,13 +305,16 @@ class GoalSnapshot:
     _build: parser.Build
 
 
-def _direct_by(root: object, span: list[int]) -> Node | None:
+def direct_justifications(root: object) -> Iterator[Node]:
     for item in nodes(cast("parser.Json", root)):
         if item["kind"] in {"assert", "calc_step", "proof_by"}:
             operand = item.get("value" if item["kind"] == "proof_by" else "by")
-            if isinstance(operand, dict) and operand.get("span") == span and operand["kind"] != "block":
-                return dict(operand)
-    return None
+            if isinstance(operand, dict) and operand["kind"] != "block":
+                yield dict(operand)
+
+
+def _direct_by(root: object, span: list[int]) -> Node | None:
+    return next((operand for operand in direct_justifications(root) if operand.get("span") == span), None)
 
 
 def _candidate(candidate: str) -> bytes:

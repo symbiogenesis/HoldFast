@@ -532,6 +532,12 @@ in the caller, an ambiguous overlay or an unsupported site returns
 
 #### Completing a proof name
 
+When you know the goal but need help finding an imported lemma and its
+arguments, try [`holdfast-parser suggest-proof`](../../examples/proof-suggestions/README.md)
+on the locked source. It reopens the proof in memory, tries applications
+against established premises and reports the first fit. No name prefix
+or open editor is required.
+
 When the locked justification is a direct call, use the hole name as a
 case-sensitive prefix to find other lemmas and theorems that prove the same
 goal. For instance, replace `P.Four(n)` with `?Fo` and request completion

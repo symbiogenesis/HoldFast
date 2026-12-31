@@ -2967,6 +2967,13 @@ def _argument_parser() -> argparse.ArgumentParser:
     shorten = commands.add_parser("shorten-proof", help="preview a shorter proof of one postcondition without writes")
     shorten.add_argument("source", type=Path)
     shorten.add_argument("declaration", help="top-level lemma or theorem name")
+    suggest = commands.add_parser("suggest-proof", help="try imported lemmas at a locked proof without editing it")
+    suggest.add_argument("workspace", type=Path)
+    suggest.add_argument("lock", type=Path)
+    suggest.add_argument("source", type=Path)
+    suggest.add_argument("--line", type=int, required=True, help="one-based line of the expression after 'by'")
+    suggest.add_argument("--column", type=int, help="one-based expression column when the line contains several")
+    suggest.add_argument("--human", action="store_true", help="show the first fit and any earlier failed attempts")
     motive = commands.add_parser("motive-preview", help="preview a replayed motive for a Boolean expression match")
     motive.add_argument("source", type=Path)
     motive.add_argument("--line", type=int, required=True, help="one-based match line")
@@ -3127,6 +3134,13 @@ def _dispatch_parsed(
             output = _qualify_compilation_database(root, args.scanner)
         elif args.command == "lint-preview":
             output = _lint_preview(root, args.source, args.line, args.column)
+        elif args.command == "suggest-proof":
+            from toolchain import proof_suggestions
+
+            output = proof_suggestions.suggest(root, args.workspace, args.lock, args.source, args.line, args.column)
+            if args.human:
+                print(proof_suggestions.format_human(output))
+                return 0
         elif args.command in ("motive-preview", "shorten-proof"):
             from toolchain import mathematical_preview
 
