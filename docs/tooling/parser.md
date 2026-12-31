@@ -153,26 +153,48 @@ A ghost annotation precedes its name. A grade annotation follows the
 colon. For function parameters, `const` is separate from the type range.
 The [outer type category](../../tools/toolchain/parser/Declarations.hf#TypeShape)
 distinguishes named, modified, callable, computed and parenthesized types.
-Groups and tuples share the parenthesized category.
+Groups and tuples share the parenthesized category in the binder summary.
 The `contracts` entries preserve clause order, roles and labels. A
 [quantified clause](../../tools/toolchain/parser/Declarations.hf#ClauseEnd)
 consumes its own arrow. The index reports the result or field type, the
 implementation target and interface, expression or block bodies and the
 separate cancellation block where applicable.
 
-The index tracks balanced groups inside types, clauses, expressions and
-blocks. Use the [full grammar](../language/surface-grammar.md#entry-points)
+The [type grammar](../../tools/toolchain/parser/Types.hf#Types) expands
+declaration types, generic and parameter annotations, implementation
+targets and interfaces, associated kinds, domain carriers and `where`
+constraints. The `types` array lists each node before its children. A
+`parent` is an index in that array. A root has a null parent and the
+exact range of its declaration field. For example, `Box<type (A, B), (n)>`
+has an explicit `type_argument` containing a `tuple_type` and a separate
+value `group`. A callable lists its generic binders, parameters, result,
+optional captures and effect types in order. An unnamed parameter and
+its type can have identical ranges.
+
+The parser reads [classified tokens](../../tools/toolchain/parser/Declarations.hf#Symbols)
+without trivia. It saves up to 256 continuations in three-byte slots,
+each holding a rule and the opening source offset. Overflow reports a
+limit at the next child. The [reader](../../tools/toolchain/native_parser.py#_types)
+checks nesting, child categories, named argument separators and root
+ownership before publishing the index.
+
+The index tracks balanced groups inside computed types, value arguments,
+grades, callable contracts, expressions and blocks.
+Use the [full grammar](../language/surface-grammar.md#entry-points)
 to validate their contents and resolve ambiguous expression boundaries.
 A successful index can include a malformed expression. The compiler checks
 name resolution, types and effects separately.
 
 `check-native-parser` compares these [names](../../tools/toolchain/native_parser.py#_reference_names),
 token and comment ranges, [parenthesis pairs](#parentheses-in-surface-expressions),
-the first nontrivia follower and the [declaration projection](../../tools/toolchain/native_parser.py#_reference_declarations)
+the first nontrivia follower, the [declaration projection](../../tools/toolchain/native_parser.py#_reference_declarations)
+and [nested types](../../tools/toolchain/native_parser.py#_reference_types)
 against Menhir on the examples, [fixtures](../../tools/tests/fixtures/)
-and both parser sources. Run
+and all three parser sources. Run
 `python tools/run.py holdfast audit tools/toolchain/parser/Declarations.hf`
-to replay the declaration driver's local contracts.
+and `python tools/run.py holdfast audit tools/toolchain/parser/Types.hf`
+to replay the local contracts. The type stack and publication checks
+cover capacity and completion. Grammar agreement uses differential tests.
 The [HoldFast index](../../tools/toolchain/parser/Pure.hf#IndexPair)
 stores the expected delimiter and two bytes of opening offset in each of
 256 slots. It delays publication until it can distinguish an arrow, a

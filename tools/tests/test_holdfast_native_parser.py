@@ -117,6 +117,7 @@ def _index() -> None:
 107 19 20
 112 21 21
 35 21 21
+35 21 21
 """
     build = native_parser.Build(Path("parser"), "unexecuted", {"flags": ["-O2"]})
 
@@ -180,6 +181,40 @@ def _parameter_sites() -> None:
             parse(bad)
 
 
+def _type_sites() -> None:
+    source = b"module M; T F(Box<T> x);"
+    layout = [[0, 6], [7, 8], [8, 9], [10, 11], [12, 13], [13, 14], [14, 17], [17, 18], [18, 19],
+              [19, 20], [21, 22], [22, 23], [23, 24]]
+    declarations: list[dict[str, object]] = [
+        {"type": [10, 11], "parameters": [{"type": [14, 20], "type_kind": "type"}],
+         "generics": [], "contracts": []},
+    ]
+    events = b"""10 10 10
+11 10 11
+10 14 14
+10 18 18
+11 18 19
+11 14 20
+35 24 24
+"""
+
+    def parse(data: bytes) -> list[dict[str, object]]:
+        return native_parser._types(source, layout, declarations, native_parser._events(_transcript(data)), False)
+
+    ensure(parse(events) == [
+        {"kind": "type", "span": [10, 11], "parent": None},
+        {"kind": "type", "span": [14, 20], "parent": None},
+        {"kind": "type", "span": [18, 19], "parent": 1},
+    ], "lost result, parameter or nested argument site")
+    for bad in (events.replace(b"10 10 10\n11 10 11\n", b""), events.replace(b"10 18 18", b"10 15 15"),
+                events.replace(b"11 18 19", b"11 18 22"), events.replace(b"11 14 20", b"11 14 19"),
+                events.replace(b"11 14 20", b"12 14 20"), events.replace(b"11 18 19", b"20 18 19"),
+                events.replace(b"11 18 19\n", b""), events.replace(b"10 18 18\n11 18 19\n", b""),
+                events.replace(b"35 24 24", b"35 23 23"), events + b"35 24 24\n"):
+        with raises(ValueError, msg="accepted a missing, detached or misplaced type argument"):
+            parse(bad)
+
+
 def _comparison() -> str:
     report = native_parser.qualify(TOOLS.parent)
     ensure(report["accepted"] is True, f"native comparison failed: {report['differences']}")
@@ -198,6 +233,17 @@ def _comparison() -> str:
            "changed transcript boundary")
     by_name = {row["name"]: row for row in pairs}
     families = by_name["declaration-families"]
+    deep = by_name["deep-type-arguments"]
+    ensure((deep["type_roots"], deep["type_nodes"]) == (1, 201), "lost a nested argument")
+    arguments = cast("list[str]", by_name["nested-type-arguments"]["type_kinds"])
+    ensure({"type_argument", "tuple_type", "group_type", "computed_type", "lifetime", "operator", "group",
+            "nat", "bool", "character", "string", "hole", "modified_type"} <= set(arguments),
+           "nested type and value argument roles were conflated")
+    callables = cast("list[str]", by_name["callable-types"]["type_kinds"])
+    ensure({"generic_parameter", "parameter", "function_type", "capture", "type_constraint"} <= set(callables),
+           "callable or constraint ownership lost")
+    type_stack = cast("dict[str, object]", report["type_stack"])
+    ensure(type_stack["capacity"] == 256, "type index stack boundary changed")
     ensure(families["declarations"] == 17, "lost a nested declaration or hardware entry")
     sites = by_name["binder-types"]
     ensure(sites["generic_modes"] == ["captures", "effect", "ghost", "grade", "region", "type"],
@@ -234,5 +280,6 @@ def cases() -> list[Case]:
         Case("native parser UTF-8 diagnostics and executable identity", _refusals),
         Case("native surface index source coverage and name ranges", _index),
         Case("native parameter type, grade and constant mode ownership", _parameter_sites),
+        Case("native type argument nesting and root ownership", _type_sites),
         Case("native parser migration corpus and bounded parenthesis indices", _comparison, lane="toolchain"),
     ]
