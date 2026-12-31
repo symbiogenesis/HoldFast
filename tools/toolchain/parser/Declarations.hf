@@ -1,0 +1,1253 @@
+// SPDX-License-Identifier: Apache-2.0
+module Compiler.Declarations;
+
+// The [surface scan](Pure.hf#Surface) supplies ordered tokens and balanced
+// delimiters. Keep offsets into the original bytes, including internal trivia.
+private const byte Eof = 0u8;
+private const byte Id = 1u8;
+private const byte Noise = 2u8;
+private const byte Arrow = 3u8;
+private const byte FatArrow = 4u8;
+private const byte Error = 6u8;
+private const byte Limit = 7u8;
+private const byte Accepted = 35u8;
+private const byte Paren = 40u8;
+private const byte EndParen = 41u8;
+private const byte Comma = 44u8;
+private const byte Dot = 46u8;
+private const byte Colon = 58u8;
+private const byte Semi = 59u8;
+private const byte Less = 60u8;
+private const byte Assign = 61u8;
+private const byte Greater = 62u8;
+private const byte AtSign = 64u8;
+private const byte Bracket = 8u8;
+private const byte EndBracket = 9u8;
+private const byte Brace = 123u8;
+private const byte EndBrace = 125u8;
+
+private const byte ImportDecl = 70u8;
+private const byte AliasDecl = 71u8;
+private const byte NamespaceDecl = 72u8;
+private const byte MachineDecl = 73u8;
+private const byte InterfaceDecl = 74u8;
+private const byte HardwareDecl = 75u8;
+private const byte ImplDecl = 76u8;
+private const byte RecordDecl = 77u8;
+private const byte DistinctDecl = 78u8;
+private const byte UnionDecl = 79u8;
+private const byte InductiveDecl = 80u8;
+private const byte CoinductiveDecl = 81u8;
+private const byte DomainDecl = 82u8;
+private const byte EffectDecl = 83u8;
+private const byte EffectSet = 84u8;
+private const byte ViewDecl = 85u8;
+private const byte Associated = 86u8;
+private const byte UniverseDecl = 87u8;
+private const byte DefinitionDecl = 88u8;
+private const byte TheoremDecl = 89u8;
+private const byte LemmaDecl = 90u8;
+private const byte StateDecl = 91u8;
+private const byte RegisterDecl = 92u8;
+private const byte TransitionDecl = 93u8;
+private const byte RuleDecl = 94u8;
+private const byte ScheduleDecl = 95u8;
+private const byte CycleDecl = 96u8;
+private const byte FunctionDecl = 97u8;
+private const byte PropertyDecl = 98u8;
+private const byte FieldDecl = 99u8;
+private const byte ConstantDecl = 100u8;
+private const byte Constructor = 101u8;
+private const byte Operation = 102u8;
+private const byte DomainEntry = 103u8;
+private const byte ScheduleEntry = 104u8;
+private const byte NameEvent = 107u8;
+private const byte ResultEvent = 108u8;
+private const byte GenericEvent = 109u8;
+private const byte ParamEvent = 110u8;
+private const byte BinderEvent = 111u8;
+private const byte EndEvent = 112u8;
+private const byte CancelEvent = 113u8;
+private const byte BodyEvent = 114u8;
+private const byte EffectsWord = 115u8;
+private const byte ClauseName = 116u8;
+private const byte TargetEvent = 117u8;
+private const byte InterfaceEvent = 118u8;
+private const byte ModifierEvent = 119u8;
+private const byte KindEvent = 120u8;
+
+private const byte ModuleWord = 130u8;
+private const byte Modifier = 131u8;
+private const byte AsyncWord = 132u8;
+private const byte ConstWord = 133u8;
+private const byte OnWord = 134u8;
+private const byte CancelWord = 135u8;
+private const byte WhenWord = 136u8;
+private const byte ResumesWord = 137u8;
+private const byte ProofWord = 138u8;
+private const byte ByWord = 139u8;
+private const byte GhostWord = 140u8;
+private const byte RefWord = 141u8;
+private const byte SharedWord = 142u8;
+private const byte TypeMode = 143u8;
+private const byte CapturesWord = 144u8;
+private const byte GradeWord = 145u8;
+private const byte RegionWord = 146u8;
+private const byte Callable = 147u8;
+private const byte WithWord = 148u8;
+private const byte Quantifier = 149u8;
+private const byte RequiresWord = 150u8;
+private const byte EnsuresWord = 151u8;
+private const byte RestoresWord = 152u8;
+private const byte DecreasesWord = 153u8;
+private const byte InvariantWord = 154u8;
+private const byte ProgressWord = 155u8;
+private const byte WhereWord = 156u8;
+private const byte AlwaysWord = 157u8;
+private const byte MatchWord = 158u8;
+private const byte DomainWord = 159u8;
+private const byte Reserved = 160u8;
+
+// Compare a whole word as its last eight ASCII bytes and any prefix.
+// The spelling alongside each packed value follows the [lexer](lexer.mll).
+private byte Words0(u64 packed, usize width, u64 prefix)
+{
+    if (packed == 0x6d6f64756c65u64) { return ModuleWord; } // module
+    if (packed == 0x7075626c6963u64) { return Modifier; } // public
+    if (packed == 0x70726976617465u64) { return Modifier; } // private
+    if (packed == 0x696e7465726e616cu64 && width == 8usize) { return Modifier; } // internal
+    if (packed == 0x6173796e63u64) { return AsyncWord; } // async
+    if (packed == 0x636f6e7374u64) { return ConstWord; } // const
+    if (packed == 0x696d706f7274u64) { return ImportDecl; } // import
+    if (packed == 0x616c696173u64) { return AliasDecl; } // alias
+    if (packed == 0x616d657370616365u64 && width == 9usize && prefix == 0x6eu64) { return NamespaceDecl; } // namespace
+    if (packed == 0x6d616368696e65u64) { return MachineDecl; } // machine
+    if (packed == 0x6e74657266616365u64 && width == 9usize && prefix == 0x69u64) { return InterfaceDecl; } // interface
+    if (packed == 0x6861726477617265u64 && width == 8usize) { return HardwareDecl; } // hardware
+    if (packed == 0x696d706cu64) { return ImplDecl; } // impl
+    if (packed == 0x7265636f7264u64) { return RecordDecl; } // record
+    if (packed == 0x64697374696e6374u64 && width == 8usize) { return DistinctDecl; } // distinct
+    if (packed == 0x756e696f6eu64) { return UnionDecl; } // union
+    if (packed == 0x6e64756374697665u64 && width == 9usize && prefix == 0x69u64) { return InductiveDecl; } // inductive
+    if (packed == 0x6e64756374697665u64 && width == 11usize && prefix == 0x636f69u64) { return CoinductiveDecl; } // coinductive
+    if (packed == 0x646f6d61696eu64) { return DomainDecl; } // domain
+    if (packed == 0x656666656374u64) { return EffectDecl; } // effect
+    if (packed == 0x76696577u64) { return ViewDecl; } // view
+    if (packed == 0x74797065u64) { return Associated; } // type
+    if (packed == 0x756e697665727365u64 && width == 8usize) { return UniverseDecl; } // universe
+    if (packed == 0x66696e6974696f6eu64 && width == 10usize && prefix == 0x6465u64) { return DefinitionDecl; } // definition
+    return Id;
+}
+
+private byte Words1(u64 packed, usize width, u64 prefix)
+{
+    if (packed == 0x7468656f72656du64) { return TheoremDecl; } // theorem
+    if (packed == 0x6c656d6d61u64) { return LemmaDecl; } // lemma
+    if (packed == 0x7374617465u64) { return StateDecl; } // state
+    if (packed == 0x7265676973746572u64 && width == 8usize) { return RegisterDecl; } // register
+    if (packed == 0x616e736974696f6eu64 && width == 10usize && prefix == 0x7472u64) { return TransitionDecl; } // transition
+    if (packed == 0x72756c65u64) { return RuleDecl; } // rule
+    if (packed == 0x7363686564756c65u64 && width == 8usize) { return ScheduleDecl; } // schedule
+    if (packed == 0x6379636c65u64) { return CycleDecl; } // cycle
+    if (packed == 0x6f6eu64) { return OnWord; } // on
+    if (packed == 0x63616e63656cu64) { return CancelWord; } // cancel
+    if (packed == 0x7768656eu64) { return WhenWord; } // when
+    if (packed == 0x726573756d6573u64) { return ResumesWord; } // resumes
+    if (packed == 0x70726f6f66u64) { return ProofWord; } // proof
+    if (packed == 0x6279u64) { return ByWord; } // by
+    if (packed == 0x67686f7374u64) { return GhostWord; } // ghost
+    if (packed == 0x726566u64) { return RefWord; } // ref
+    if (packed == 0x736861726564u64) { return SharedWord; } // shared
+    if (packed == 0x6f776e6564u64) { return TypeMode; } // owned
+    if (packed == 0x696eu64) { return TypeMode; } // in
+    if (packed == 0x6f7574u64) { return TypeMode; } // out
+    if (packed == 0x747261636b6564u64) { return TypeMode; } // tracked
+    if (packed == 0x73636f706564u64) { return TypeMode; } // scoped
+    if (packed == 0x6361707475726573u64 && width == 8usize) { return CapturesWord; } // captures
+    if (packed == 0x6772616465u64) { return GradeWord; } // grade
+    return Id;
+}
+
+private byte Words2(u64 packed, usize width, u64 prefix)
+{
+    if (packed == 0x726567696f6eu64) { return RegionWord; } // region
+    if (packed == 0x466eu64) { return Callable; } // Fn
+    if (packed == 0x466e4f6e6365u64) { return Callable; } // FnOnce
+    if (packed == 0x466e4d7574u64) { return Callable; } // FnMut
+    if (packed == 0x77697468u64) { return WithWord; } // with
+    if (packed == 0x666f72616c6cu64) { return Quantifier; } // forall
+    if (packed == 0x657869737473u64) { return Quantifier; } // exists
+    if (packed == 0x7265717569726573u64 && width == 8usize) { return RequiresWord; } // requires
+    if (packed == 0x656e7375726573u64) { return EnsuresWord; } // ensures
+    if (packed == 0x726573746f726573u64 && width == 8usize) { return RestoresWord; } // restores
+    if (packed == 0x6563726561736573u64 && width == 9usize && prefix == 0x64u64) { return DecreasesWord; } // decreases
+    if (packed == 0x6e76617269616e74u64 && width == 9usize && prefix == 0x69u64) { return InvariantWord; } // invariant
+    if (packed == 0x70726f6772657373u64 && width == 8usize) { return ProgressWord; } // progress
+    if (packed == 0x7768657265u64) { return WhereWord; } // where
+    if (packed == 0x616c77617973u64) { return AlwaysWord; } // always
+    if (packed == 0x6d61746368u64) { return MatchWord; } // match
+    if (packed == 0x68616e646c65u64) { return MatchWord; } // handle
+    if (packed == 0x726568616e646c65u64 && width == 8usize) { return MatchWord; } // rehandle
+    if (packed == 0x63617272696572u64) { return DomainWord; } // carrier
+    if (packed == 0x7a65726fu64) { return DomainWord; } // zero
+    if (packed == 0x6f6e65u64) { return DomainWord; } // one
+    if (packed == 0x616464u64) { return DomainWord; } // add
+    if (packed == 0x6d756cu64) { return DomainWord; } // mul
+    if (packed == 0x61646d697473u64) { return DomainWord; } // admits
+    return Id;
+}
+
+private byte Words3(u64 packed, usize width, u64 prefix)
+{
+    if (packed == 0x6e74657270726574u64 && width == 9usize && prefix == 0x69u64) { return DomainWord; } // interpret
+    if (packed == 0x6c617773u64) { return DomainWord; } // laws
+    if (packed == 0x6c6574u64) { return Reserved; } // let
+    if (packed == 0x72657475726eu64) { return Reserved; } // return
+    if (packed == 0x6966u64) { return Reserved; } // if
+    if (packed == 0x656c7365u64) { return Reserved; } // else
+    if (packed == 0x74727565u64) { return Reserved; } // true
+    if (packed == 0x66616c7365u64) { return Reserved; } // false
+    if (packed == 0x737472756374u64) { return Reserved; } // struct
+    if (packed == 0x7573696e67u64) { return Reserved; } // using
+    if (packed == 0x7472616974u64) { return Reserved; } // trait
+    if (packed == 0x6173u64) { return Reserved; } // as
+    if (packed == 0x6d6f7665u64) { return Reserved; } // move
+    if (packed == 0x6e756c6cu64) { return Reserved; } // null
+    if (packed == 0x766f6964u64) { return Reserved; } // void
+    if (packed == 0x65666665637473u64) { return Reserved; } // effects
+    if (packed == 0x67726f7773u64) { return Reserved; } // grows
+    if (packed == 0x7065726174696f6eu64 && width == 9usize && prefix == 0x6fu64) { return Reserved; } // operation
+    if (packed == 0x7368616c6c6f77u64) { return Reserved; } // shallow
+    if (packed == 0x726573756d65u64) { return Reserved; } // resume
+    if (packed == 0x646973706f7365u64) { return Reserved; } // dispose
+    if (packed == 0x6177616974u64) { return Reserved; } // await
+    if (packed == 0x73636f7065u64) { return Reserved; } // scope
+    if (packed == 0x6f70656eu64) { return Reserved; } // open
+    return Id;
+}
+
+private byte Words4(u64 packed, usize width)
+{
+    if (packed == 0x6c69667473u64) { return Reserved; } // lifts
+    if (packed == 0x737061776eu64) { return Reserved; } // spawn
+    if (packed == 0x636f6d6d6974u64) { return Reserved; } // commit
+    if (packed == 0x63616e63656c6564u64 && width == 8usize) { return Reserved; } // canceled
+    if (packed == 0x766172u64) { return Reserved; } // var
+    if (packed == 0x666f7265616368u64) { return Reserved; } // foreach
+    if (packed == 0x7768696c65u64) { return Reserved; } // while
+    if (packed == 0x63617365u64) { return Reserved; } // case
+    if (packed == 0x627265616bu64) { return Reserved; } // break
+    if (packed == 0x636f6e74696e7565u64 && width == 8usize) { return Reserved; } // continue
+    if (packed == 0x617373657274u64) { return Reserved; } // assert
+    if (packed == 0x6973u64) { return Reserved; } // is
+    if (packed == 0x6e6f74u64) { return Reserved; } // not
+    if (packed == 0x6f72u64) { return Reserved; } // or
+    return Id;
+}
+
+private byte Lookup(u64 packed, usize width, u64 prefix)
+    ~> calls(Words0, Words1, Words2, Words3, Words4)
+{
+    let w0 = Words0(packed, width, prefix);
+    if (w0 != Id) { return w0; }
+    let w1 = Words1(packed, width, prefix);
+    if (w1 != Id) { return w1; }
+    let w2 = Words2(packed, width, prefix);
+    if (w2 != Id) { return w2; }
+    let w3 = Words3(packed, width, prefix);
+    if (w3 != Id) { return w3; }
+    let w4 = Words4(packed, width);
+    if (w4 != Id) { return w4; }
+    return Id;
+}
+
+private byte Keyword(in Span<byte> src, usize start, usize width)
+    ~> reads(src), calls(Lookup)
+    requires src.CanRead
+{
+    if (width > 11usize) { return Id; }
+    var packed = 0u64;
+    var prefix = 0u64;
+    var left = width;
+    var i = start;
+    while (left > 0usize)
+        decreases left
+    {
+        if (i < src.Length) {
+            if (left > 8usize) {
+                prefix = prefix.WrappingMul(256u64).WrappingAdd(u64.From(src[i]));
+            } else {
+                packed = packed.WrappingMul(256u64).WrappingAdd(u64.From(src[i]));
+            }
+        }
+        i = i.WrappingAdd(1usize);
+        left = left - 1usize;
+    }
+    return Lookup(packed, width, prefix);
+}
+
+private byte Read(in Span<byte> data, usize i)
+    ~> reads(data)
+    requires data.CanRead
+{
+    if (i < data.Length) { return data[i]; }
+    return 0u8;
+}
+
+private byte Classify(in Span<byte> src, usize first, usize last)
+    ~> reads(src), calls(Read, Keyword)
+    requires src.CanRead
+{
+    if (first >= last || last > src.Length) { return Error; }
+    let a = Read(in src, first);
+    let b = Read(in src, first.WrappingAdd(1usize));
+    if (a == 47u8 && (b == 47u8 || b == 42u8)) { return Noise; }
+    if (a == 95u8 || (a >= 65u8 && a <= 90u8) || (a >= 97u8 && a <= 122u8)) {
+        return Keyword(in src, first, last - first);
+    }
+    if (last - first == 2usize && b == Greater) {
+        if (a == Assign) { return FatArrow; }
+        if (a == 126u8) { return EffectsWord; }
+        if (a == 45u8) { return Arrow; }
+    }
+    if (last - first > 1usize && a != 39u8) { return Reserved; }
+    if (a == 91u8) { return Bracket; }
+    if (a == 93u8) { return EndBracket; }
+    return a;
+}
+
+private record Token(byte Tag, usize First, usize Last, usize Next, usize Prior);
+
+private Token Fail(Token t)
+{
+    if (t.Tag == Limit) { return t; }
+    return Token(Error, t.First, t.First, t.Next, t.Prior);
+}
+
+private usize Offset(in Span<byte> tape, usize i)
+    ~> reads(tape), calls(Read)
+    requires tape.CanRead
+{
+    return usize.From(Read(in tape, i)) |
+           usize.From(Read(in tape, i.WrappingAdd(1usize))).ShiftLeft(8usize) |
+           usize.From(Read(in tape, i.WrappingAdd(2usize))).ShiftLeft(16usize);
+}
+
+private Token Advance(in Span<byte> src, in Span<byte> tape, Token t)
+    ~> reads(src, tape), calls(Offset, Classify)
+    requires src.CanRead && tape.CanRead
+{
+    if (t.Tag == Error || t.Tag == Limit || t.Tag == Eof) { return t; }
+    var i = t.Next;
+    var remaining = tape.Length;
+    var next = Token(Noise, src.Length, src.Length, i, t.Last);
+    while (remaining >= 7usize && i < tape.Length && next.Tag == Noise)
+        decreases remaining
+    {
+        let code = tape[i];
+        let start = Offset(in tape, i.WrappingAdd(1usize));
+        let stop = Offset(in tape, i.WrappingAdd(4usize));
+        i = i.WrappingAdd(7usize);
+        if (code == Accepted) {
+            next = Token(Eof, start, stop, i, t.Last);
+        } else if (code >= 32u8) {
+            next = Token(Classify(in src, start, stop), start, stop, i, t.Last);
+        }
+        remaining = remaining - 7usize;
+    }
+    if (next.Tag == Noise) { return Token(Error, src.Length, src.Length, i, t.Last); }
+    return next;
+}
+
+private bool Live(byte tag)
+{
+    return tag != Eof && tag != Error && tag != Limit;
+}
+
+private Token Expect(in Span<byte> src, in Span<byte> tape, Token t, byte tag)
+    ~> reads(src, tape), calls(Advance, Fail)
+    requires src.CanRead && tape.CanRead
+{
+    if (t.Tag != tag) { return Fail(t); }
+    return Advance(in src, in tape, t);
+}
+
+private bool IsName(byte tag)
+{
+    return tag == Id || tag == MachineDecl || tag == HardwareDecl || tag == StateDecl ||
+           tag == RegisterDecl || tag == TransitionDecl || tag == RuleDecl || tag == CycleDecl ||
+           tag == ScheduleDecl || tag == DomainWord || tag == SharedWord || tag == AlwaysWord;
+}
+
+private Token Path(in Span<byte> src, in Span<byte> tape, Token t)
+    ~> reads(src, tape), calls(IsName, Advance, Fail)
+    requires src.CanRead && tape.CanRead
+{
+    if (!IsName(t.Tag)) { return Fail(t); }
+    var next = Advance(in src, in tape, t);
+    var fuel = src.Length;
+    while (fuel > 0usize && next.Tag == Dot)
+        decreases fuel
+    {
+        let item = Advance(in src, in tape, next);
+        next = if (IsName(item.Tag)) Advance(in src, in tape, item) else Fail(item);
+        fuel = fuel - 1usize;
+    }
+    return next;
+}
+
+// Parentheses and brackets are balanced by the scanner. In type argument
+// lists only count angle brackets outside those delimiters, so a comparison
+// inside a parenthesized index does not close the application.
+private bool Opens(byte tag)
+{
+    return tag == Paren || tag == Brace || tag == Bracket;
+}
+
+private bool Closes(byte tag)
+{
+    return tag == EndParen || tag == EndBrace || tag == EndBracket;
+}
+
+private Token Group(in Span<byte> src, in Span<byte> tape, Token t)
+    ~> reads(src, tape), calls(Opens, Closes, Live, Advance, Fail)
+    requires src.CanRead && tape.CanRead
+{
+    if (!Opens(t.Tag) && t.Tag != Less) { return Fail(t); }
+    var nest = if (t.Tag == Less) 0usize else 1usize;
+    var angles = if (t.Tag == Less) 1usize else 0usize;
+    var here = Advance(in src, in tape, t);
+    var fuel = src.Length;
+    while (fuel > 0usize && Live(here.Tag) && (nest > 0usize || angles > 0usize))
+        decreases fuel
+    {
+        if (Opens(here.Tag)) {
+            nest = nest.WrappingAdd(1usize);
+        } else if (Closes(here.Tag)) {
+            if (nest == 0usize) { here = Fail(here); } else { nest = nest - 1usize; }
+        } else if (nest == 0usize) {
+            if (here.Tag == Less) { angles = angles.WrappingAdd(1usize); }
+            if (here.Tag == Greater && angles > 0usize) { angles = angles - 1usize; }
+            if (here.Tag == Semi) { here = Fail(here); }
+        }
+        here = Advance(in src, in tape, here);
+        fuel = fuel - 1usize;
+    }
+    if (nest != 0usize || angles != 0usize) { return Fail(here); }
+    return here;
+}
+
+private Token Applied(in Span<byte> src, in Span<byte> tape, Token t)
+    ~> reads(src, tape), calls(Path, Group)
+    requires src.CanRead && tape.CanRead
+{
+    let tail = Path(in src, in tape, t);
+    if (tail.Tag == Less) { return Group(in src, in tape, tail); }
+    return tail;
+}
+
+private Token Unwrap(in Span<byte> src, in Span<byte> tape, Token t)
+    ~> reads(src, tape), calls(Advance, Group)
+    requires src.CanRead && tape.CanRead
+{
+    var here = t;
+    var fuel = src.Length;
+    var mode = true;
+    while (fuel > 0usize && mode && (here.Tag == GhostWord || here.Tag == SharedWord ||
+           here.Tag == TypeMode || here.Tag == RefWord))
+        decreases fuel
+    {
+        let next = Advance(in src, in tape, here);
+        if (here.Tag == SharedWord && next.Tag != RefWord) {
+            mode = false;
+        } else {
+            here = if (next.Tag == Less) Group(in src, in tape, next) else next;
+        }
+        fuel = fuel - 1usize;
+    }
+    return here;
+}
+
+private Token TypeAtom(in Span<byte> src, in Span<byte> tape, Token t)
+    ~> reads(src, tape), calls(Advance, Group, Applied, Fail)
+    requires src.CanRead && tape.CanRead
+{
+    if (t.Tag == Paren) { return Group(in src, in tape, t); }
+    if (t.Tag == Associated) {
+        let openToken = Advance(in src, in tape, t);
+        if (openToken.Tag != Bracket) { return Fail(openToken); }
+        return Group(in src, in tape, openToken);
+    }
+    if (t.Tag != Id && t.Tag != SharedWord && t.Tag != AlwaysWord) { return Fail(t); }
+    return Applied(in src, in tape, t);
+}
+
+private Token TypeEffects(in Span<byte> src, in Span<byte> tape, Token t)
+    ~> reads(src, tape), calls(Advance, Group, Applied, Fail)
+    requires src.CanRead && tape.CanRead
+{
+    var suffix = t;
+    if (t.Tag == EffectsWord) {
+        let value = Advance(in src, in tape, t);
+        suffix = if (value.Tag == Paren) Group(in src, in tape, value) else Applied(in src, in tape, value);
+    }
+    if (suffix.Tag == WithWord) {
+        let clauses = Advance(in src, in tape, suffix);
+        if (clauses.Tag != Brace) { return Fail(clauses); }
+        return Group(in src, in tape, clauses);
+    }
+    return suffix;
+}
+
+private Token TypeEnd(in Span<byte> src, in Span<byte> tape, Token t)
+    ~> reads(src, tape), calls(Advance, Expect, Group, Unwrap, TypeAtom, TypeEffects, Path, Fail)
+    requires src.CanRead && tape.CanRead
+{
+    let core = Unwrap(in src, in tape, t);
+    if (core.Tag != Callable) { return TypeAtom(in src, in tape, core); }
+    let tail = Advance(in src, in tape, core);
+    let args = if (tail.Tag == Less) Group(in src, in tape, tail) else tail;
+    if (args.Tag != Paren) { return Fail(args); }
+    let arrow = Group(in src, in tape, args);
+    let ty = Expect(in src, in tape, arrow, Arrow);
+    let atom = Unwrap(in src, in tape, ty);
+    let end = TypeAtom(in src, in tape, atom);
+    if (end.Tag == CapturesWord) {
+        let capture = Advance(in src, in tape, end);
+        let suffix = Path(in src, in tape, capture);
+        return TypeEffects(in src, in tape, suffix);
+    }
+    return TypeEffects(in src, in tape, end);
+}
+
+private byte Octet(usize n)
+{
+    match (u8.TryFrom(n & 255usize))
+    {
+        Ok(b) => { return b; },
+        Err(_) => { return 0u8; }
+    }
+}
+
+// Reuse the [seven-byte encoding](Pure.hf#AppendRange) for the outline.
+// Zero is reserved for output failure after the first event.
+private usize Put(ref Span<byte> dst, usize offset, byte code, usize first, usize last)
+    ~> writes(dst), calls(Octet)
+    requires dst.CanRead && dst.CanWrite
+{
+    if (first > last || last > 65536usize || offset > 8388608usize) { return 0usize; }
+    if (offset + 7usize > dst.Length) { return 0usize; }
+    var entry = dst.Slice(offset, 7usize);
+    entry[0usize] = code;
+    entry[1usize] = Octet(first);
+    entry[2usize] = Octet(first.ShiftRight(8usize));
+    entry[3usize] = Octet(first.ShiftRight(16usize));
+    entry[4usize] = Octet(last);
+    entry[5usize] = Octet(last.ShiftRight(8usize));
+    entry[6usize] = Octet(last.ShiftRight(16usize));
+    return offset + 7usize;
+}
+
+// A step emits at most the declaration, its modifiers, its type and its
+// name. Store the events in the step until all of its checks have passed.
+private record Entry(byte Code, usize First, usize Last);
+private record Batch(Entry A, Entry B, Entry C, Entry D);
+private record Cursor(Token Here, Batch Written);
+
+private Batch Empty()
+{
+    let none = Entry(0u8, 0usize, 0usize);
+    return Batch(none, none, none, none);
+}
+
+private Cursor Emit(Cursor position, byte code, usize first, usize last)
+{
+    let t = position.Here;
+    if (t.Tag == Error || t.Tag == Limit) { return position; }
+    let entry = Entry(code, first, last);
+    let w = position.Written;
+    if (w.A.Code == 0u8) { return Cursor(t, Batch(entry, w.B, w.C, w.D)); }
+    if (w.B.Code == 0u8) { return Cursor(t, Batch(w.A, entry, w.C, w.D)); }
+    if (w.C.Code == 0u8) { return Cursor(t, Batch(w.A, w.B, entry, w.D)); }
+    if (w.D.Code == 0u8) { return Cursor(t, Batch(w.A, w.B, w.C, entry)); }
+    return Cursor(Token(Limit, t.First, t.First, t.Next, t.Prior), w);
+}
+
+private Cursor Failure(Cursor position)
+    ~> calls(Fail)
+{
+    return Cursor(Fail(position.Here), position.Written);
+}
+
+private Token GradeEnd(in Span<byte> src, in Span<byte> tape, Token t)
+    ~> reads(src, tape), calls(Advance, Group, Opens, Live, Fail)
+    requires src.CanRead && tape.CanRead
+{
+    var here = Advance(in src, in tape, t);
+    if (here.Tag == Comma || here.Tag == EndParen) { return Fail(here); }
+    var fuel = src.Length;
+    while (fuel > 0usize && Live(here.Tag) && here.Tag != Comma && here.Tag != EndParen)
+        decreases fuel
+    {
+        here = if (Opens(here.Tag)) Group(in src, in tape, here) else Advance(in src, in tape, here);
+        fuel = fuel - 1usize;
+    }
+    return here;
+}
+
+private record Binding(Token Name, Token After);
+
+private Binding Parameter(in Span<byte> src, in Span<byte> tape, Token first)
+    ~> reads(src, tape), calls(Advance, TypeEnd, IsName, GradeEnd)
+    requires src.CanRead && tape.CanRead
+{
+    let head = if (first.Tag == ConstWord) Advance(in src, in tape, first) else first;
+    let name = TypeEnd(in src, in tape, head);
+    let next = if (IsName(name.Tag)) Advance(in src, in tape, name) else name;
+    let tail = if (next.Tag == AtSign) GradeEnd(in src, in tape, next) else next;
+    return Binding(name, tail);
+}
+
+private Token GenericName(in Span<byte> src, in Span<byte> tape, Token first)
+    ~> reads(src, tape), calls(Advance, TypeEnd)
+    requires src.CanRead && tape.CanRead
+{
+    if (first.Tag == GhostWord) {
+        let ty = Advance(in src, in tape, first);
+        return TypeEnd(in src, in tape, ty);
+    }
+    if (first.Tag == CapturesWord || first.Tag == GradeWord || first.Tag == EffectDecl) {
+        return Advance(in src, in tape, first);
+    }
+    return first;
+}
+
+private Binding Generic(in Span<byte> src, in Span<byte> tape, Token first)
+    ~> reads(src, tape), calls(Advance, TypeEnd, IsName, Fail, GenericName)
+    requires src.CanRead && tape.CanRead
+{
+    if (first.Tag == RegionWord) {
+        let life = Advance(in src, in tape, first);
+        if (life.Tag != 39u8) { return Binding(life, Fail(life)); }
+        return Binding(life, Advance(in src, in tape, life));
+    }
+    let name = GenericName(in src, in tape, first);
+    if (!IsName(name.Tag)) { return Binding(name, Fail(name)); }
+    let separator = Advance(in src, in tape, name);
+    if (first.Tag == GradeWord && separator.Tag != Colon) { return Binding(name, Fail(separator)); }
+    if (separator.Tag == Colon && (first.Tag == GradeWord || IsName(first.Tag))) {
+        let annotation = Advance(in src, in tape, separator);
+        return Binding(name, TypeEnd(in src, in tape, annotation));
+    }
+    return Binding(name, separator);
+}
+
+private Cursor BindOne(in Span<byte> src, in Span<byte> tape, Cursor pos, bool generic, byte end)
+    ~> reads(src, tape), calls(Advance, IsName, Generic, Parameter, Emit, Failure)
+    requires src.CanRead && tape.CanRead
+{
+    let t = pos.Here;
+    let item = if (generic) Generic(in src, in tape, t) else Parameter(in src, in tape, t);
+    let tail = item.After;
+    if (tail.Tag != end && tail.Tag != Comma) { return Failure(Cursor(tail, pos.Written)); }
+    let tag = if (generic) GenericEvent else ParamEvent;
+    let after = if (tail.Tag == Comma) Advance(in src, in tape, tail) else tail;
+    let entry = Emit(Cursor(after, pos.Written), tag, t.First, tail.Prior);
+    if (generic || IsName(item.Name.Tag)) {
+        return Emit(entry, BinderEvent, item.Name.First, item.Name.Last);
+    }
+    return entry;
+}
+
+private record Head(byte Kind, Token Tail, usize NameStart, usize NameEnd, usize TypeStart, usize TypeStop);
+
+private Head Reject(Token t)
+    ~> calls(Fail)
+{
+    return Head(Error, Fail(t), 0usize, 0usize, 0usize, 0usize);
+}
+
+private bool IsSum(byte kind)
+{
+    return kind == InductiveDecl || kind == CoinductiveDecl || kind == UnionDecl;
+}
+
+private Head Typed(in Span<byte> src, in Span<byte> tape, Token first, byte kind, bool constant)
+    ~> reads(src, tape), calls(TypeEnd, IsName, Reject, Advance)
+    requires src.CanRead && tape.CanRead
+{
+    let name = TypeEnd(in src, in tape, first);
+    if (!IsName(name.Tag)) { return Reject(name); }
+    let tail = Advance(in src, in tape, name);
+    var category = kind;
+    if (kind == FunctionDecl && tail.Tag != Paren && tail.Tag != Less) {
+        if (constant) {
+            category = ConstantDecl;
+        } else if (tail.Tag == Assign || tail.Tag == Semi || tail.Tag == AtSign) {
+            category = FieldDecl;
+        } else {
+            category = PropertyDecl;
+        }
+    }
+    return Head(category, tail, name.First, name.Last, first.First, name.Prior);
+}
+
+private Head Identify(in Span<byte> src, in Span<byte> tape, Token start, byte parent, bool constant)
+    ~> reads(src, tape), calls(IsSum, IsName, Reject, Advance, Path, Typed, Read)
+    requires src.CanRead && tape.CanRead
+{
+    let next = Advance(in src, in tape, start);
+    if (parent == ScheduleDecl) {
+        let following = Path(in src, in tape, start);
+        return Head(ScheduleEntry, following, start.First, following.Prior, 0usize, 0usize);
+    }
+    if (IsSum(parent)) {
+        let initial = Read(in src, start.First);
+        if (!IsName(start.Tag) || initial < 65u8 || initial > 90u8) { return Reject(start); }
+        return Head(Constructor, next, start.First, start.Last, 0usize, 0usize);
+    }
+    if (parent == DomainDecl) {
+        if (start.Tag != DomainWord) { return Reject(start); }
+        return Head(DomainEntry, next, 0usize, 0usize, 0usize, 0usize);
+    }
+    if (parent == EffectDecl) { return Typed(in src, in tape, start, Operation, false); }
+    if (start.Tag == DefinitionDecl || start.Tag == StateDecl || start.Tag == RegisterDecl) {
+        return Typed(in src, in tape, next, start.Tag, constant);
+    }
+    if (start.Tag == ImportDecl || start.Tag == NamespaceDecl) {
+        let after = Path(in src, in tape, next);
+        return Head(start.Tag, after, next.First, after.Prior, 0usize, 0usize);
+    }
+    if (start.Tag == ImplDecl || start.Tag == CycleDecl) {
+        return Head(start.Tag, next, 0usize, 0usize, 0usize, 0usize);
+    }
+    if ((start.Tag >= AliasDecl && start.Tag <= LemmaDecl && !(start.Tag == Associated && next.Tag == Bracket)) ||
+        start.Tag == TransitionDecl || start.Tag == RuleDecl || start.Tag == ScheduleDecl) {
+        if (!IsName(next.Tag)) { return Reject(next); }
+        let tail = Advance(in src, in tape, next);
+        let kind = if (start.Tag == EffectDecl && tail.Tag == Assign) EffectSet else start.Tag;
+        return Head(kind, tail, next.First, next.Last, 0usize, 0usize);
+    }
+    return Typed(in src, in tape, start, FunctionDecl, constant);
+}
+
+private bool AllowsGenerics(byte kind)
+    ~> calls(IsSum)
+{
+    return kind == AliasDecl || kind == MachineDecl || kind == InterfaceDecl || kind == HardwareDecl ||
+           kind == ImplDecl || kind == RecordDecl || kind == DistinctDecl || IsSum(kind) || kind == DomainDecl ||
+           kind == EffectDecl || kind == Associated || kind == DefinitionDecl || kind == TheoremDecl ||
+           kind == LemmaDecl || kind == FunctionDecl || kind == Operation;
+}
+
+private bool NeedsParameters(byte kind)
+{
+    return kind == DefinitionDecl || kind == TheoremDecl || kind == LemmaDecl || kind == TransitionDecl ||
+           kind == RuleDecl || kind == FunctionDecl || kind == Operation;
+}
+
+private Cursor Implementation(in Span<byte> src, in Span<byte> tape, Cursor position)
+    ~> reads(src, tape), calls(Expect, TypeEnd, Applied)
+    requires src.CanRead && tape.CanRead
+{
+    let target = position.Here;
+    let colon = TypeEnd(in src, in tape, target);
+    let iface = Expect(in src, in tape, colon, Colon);
+    let tail = Applied(in src, in tape, iface);
+    let start = Entry(TargetEvent, target.First, colon.Prior);
+    let finish = Entry(InterfaceEvent, iface.First, tail.Prior);
+    let empty = Entry(0u8, 0usize, 0usize);
+    return Cursor(tail, Batch(start, finish, empty, empty));
+}
+
+private Cursor Signature(in Span<byte> src, in Span<byte> tape, Cursor position, byte kind)
+    ~> reads(src, tape), calls(Advance, Expect, Failure, Implementation, TypeEnd, Group, Emit)
+    requires src.CanRead && tape.CanRead
+{
+    if (kind == ImplDecl) { return Implementation(in src, in tape, position); }
+    var pos = position;
+    if (kind == DistinctDecl || ((kind == Constructor || kind == Associated) && pos.Here.Tag == Colon)) {
+        let op = if (kind == DistinctDecl) Assign else Colon;
+        let start = Expect(in src, in tape, pos.Here, op);
+        let tail = TypeEnd(in src, in tape, start);
+        let event = if (kind == Associated) KindEvent else ResultEvent;
+        return Emit(Cursor(tail, pos.Written), event, start.First, tail.Prior);
+    }
+    if ((kind == Operation && pos.Here.Tag == ResumesWord) ||
+        ((kind == TransitionDecl || kind == RuleDecl) && pos.Here.Tag == WhenWord)) {
+        let group = Advance(in src, in tape, pos.Here);
+        if (group.Tag != Paren) { return Failure(Cursor(group, pos.Written)); }
+        pos = Cursor(Group(in src, in tape, group), pos.Written);
+    }
+    return pos;
+}
+
+private bool Clause(byte tag, byte kind)
+{
+    return tag == EffectsWord || (tag >= RequiresWord && tag <= WhereWord) ||
+           (kind == MachineDecl && tag == AlwaysWord);
+}
+
+// A quantified predicate owns its arrow. Keep it inside the clause instead
+// of starting an expression body. Grouped expressions are opaque here.
+private Token ClauseEnd(in Span<byte> src, in Span<byte> tape, Token first, byte kind)
+    ~> reads(src, tape), calls(Advance, Live, Clause, Opens, Group, Fail)
+    requires src.CanRead && tape.CanRead
+{
+    var here = first;
+    var fuel = src.Length;
+    var arrows = 0usize;
+    var blocks = 0usize;
+    let valueFollows = kind == FieldDecl || kind == Associated || kind == AliasDecl;
+    while (fuel > 0usize && Live(here.Tag) && !Clause(here.Tag, kind) &&
+           (!valueFollows || here.Tag != Assign) && here.Tag != Semi && here.Tag != EndBrace && here.Tag != ProofWord &&
+           (here.Tag != FatArrow || arrows > 0usize) && (here.Tag != Brace || blocks > 0usize))
+        decreases fuel
+    {
+        if (here.Tag == Quantifier) { arrows = arrows.WrappingAdd(1usize); }
+        if (here.Tag == FatArrow && arrows > 0usize) { arrows = arrows - 1usize; }
+        if (here.Tag == MatchWord || here.Tag == WithWord) { blocks = blocks.WrappingAdd(1usize); }
+        if (here.Tag == Brace && blocks > 0usize) { blocks = blocks - 1usize; }
+        here = if (Opens(here.Tag)) Group(in src, in tape, here) else Advance(in src, in tape, here);
+        fuel = fuel - 1usize;
+    }
+    if (here.First == first.First || arrows != 0usize || blocks != 0usize) { return Fail(here); }
+    return here;
+}
+
+private Cursor OneClause(in Span<byte> src, in Span<byte> tape, Cursor position, byte kind)
+    ~> reads(src, tape), calls(Advance, IsName, ClauseEnd, Emit, Failure)
+    requires src.CanRead && tape.CanRead
+{
+    let keyword = position.Here;
+    let first = Advance(in src, in tape, keyword);
+    let second = Advance(in src, in tape, first);
+    let named = IsName(first.Tag) && second.Tag == Colon;
+    if (!named && (keyword.Tag == WhereWord || keyword.Tag == AlwaysWord)) {
+        return Failure(Cursor(second, position.Written));
+    }
+    let value = if (named) Advance(in src, in tape, second) else first;
+    let next = ClauseEnd(in src, in tape, value, kind);
+    let pos = Emit(Cursor(next, position.Written), keyword.Tag, keyword.First, next.Prior);
+    if (named) { return Emit(pos, ClauseName, first.First, first.Last); }
+    return pos;
+}
+
+private bool ProofDecl(byte kind)
+{
+    return kind == TheoremDecl || kind == LemmaDecl;
+}
+
+private bool Container(byte kind)
+    ~> calls(IsSum)
+{
+    return kind == MachineDecl || kind == InterfaceDecl || kind == RecordDecl || IsSum(kind) ||
+           kind == HardwareDecl || kind == NamespaceDecl || kind == ImplDecl || kind == DistinctDecl ||
+           kind == ScheduleDecl || kind == EffectDecl || kind == DomainDecl;
+}
+
+private Token UntilSemi(in Span<byte> src, in Span<byte> tape, Token first)
+    ~> reads(src, tape), calls(Advance, Live, Group, Opens, Closes, Fail)
+    requires src.CanRead && tape.CanRead
+{
+    var fuel = src.Length;
+    var here = first;
+    while (fuel > 0usize && Live(here.Tag) && here.Tag != Semi && !Closes(here.Tag))
+        decreases fuel
+    {
+        here = if (Opens(here.Tag)) Group(in src, in tape, here) else Advance(in src, in tape, here);
+        fuel = fuel - 1usize;
+    }
+    if (here.Tag != Semi || here.First == first.First) { return Fail(here); }
+    return here;
+}
+
+private Cursor Value(in Span<byte> src, in Span<byte> tape, Cursor pos, bool typed)
+    ~> reads(src, tape), calls(Advance, TypeEnd, UntilSemi, Expect, Emit)
+    requires src.CanRead && tape.CanRead
+{
+    let first = Advance(in src, in tape, pos.Here);
+    let last = if (typed) TypeEnd(in src, in tape, first) else UntilSemi(in src, in tape, first);
+    let next = Expect(in src, in tape, last, Semi);
+    let event = if (typed) ResultEvent else BodyEvent;
+    return Emit(Cursor(next, pos.Written), event, first.First, last.Prior);
+}
+
+private Cursor Block(in Span<byte> src, in Span<byte> tape, Cursor pos, byte event)
+    ~> reads(src, tape), calls(Group, Emit, Failure)
+    requires src.CanRead && tape.CanRead
+{
+    if (pos.Here.Tag != Brace) { return Failure(pos); }
+    let tail = Group(in src, in tape, pos.Here);
+    return Emit(Cursor(tail, pos.Written), event, pos.Here.First, tail.Prior);
+}
+
+private Cursor Proof(in Span<byte> src, in Span<byte> tape, Cursor pos)
+    ~> reads(src, tape), calls(Expect, Block, Value)
+    requires src.CanRead && tape.CanRead
+{
+    let start = Expect(in src, in tape, pos.Here, ProofWord);
+    if (start.Tag == ByWord) { return Value(in src, in tape, Cursor(start, pos.Written), false); }
+    return Block(in src, in tape, Cursor(start, pos.Written), BodyEvent);
+}
+
+private Cursor MainBody(in Span<byte> src, in Span<byte> tape, Cursor pos, byte kind)
+    ~> reads(src, tape), calls(Advance, Block, Value)
+    requires src.CanRead && tape.CanRead
+{
+    if (pos.Here.Tag == FatArrow) { return Value(in src, in tape, pos, false); }
+    if (pos.Here.Tag == Semi && kind == FunctionDecl) {
+        return Cursor(Advance(in src, in tape, pos.Here), pos.Written);
+    }
+    return Block(in src, in tape, pos, BodyEvent);
+}
+
+private Cursor FunctionBody(in Span<byte> src, in Span<byte> tape, Cursor pos, byte kind)
+    ~> reads(src, tape), calls(Expect, Advance, MainBody, Block)
+    requires src.CanRead && tape.CanRead
+{
+    let next = MainBody(in src, in tape, pos, kind);
+    if (kind == FunctionDecl && next.Here.Tag == OnWord) {
+        let cancelToken = Advance(in src, in tape, next.Here);
+        let body = Expect(in src, in tape, cancelToken, CancelWord);
+        return Block(in src, in tape, Cursor(body, next.Written), CancelEvent);
+    }
+    return next;
+}
+
+private Token FieldGrade(in Span<byte> src, in Span<byte> tape, Token first, byte kind)
+    ~> reads(src, tape), calls(Advance, ClauseEnd)
+    requires src.CanRead && tape.CanRead
+{
+    if (kind == FieldDecl && first.Tag == AtSign) {
+        let annotation = Advance(in src, in tape, first);
+        return ClauseEnd(in src, in tape, annotation, kind);
+    }
+    return first;
+}
+
+private Cursor Simple(in Span<byte> src, in Span<byte> tape, Cursor pos, byte kind)
+    ~> reads(src, tape), calls(Advance, UntilSemi, Expect, Value, Failure, FieldGrade)
+    requires src.CanRead && tape.CanRead
+{
+    let first = pos.Here;
+    if (kind == CycleDecl || kind == DomainEntry || (kind == ImportDecl && first.Tag != Semi)) {
+        let last = UntilSemi(in src, in tape, first);
+        return Cursor(Expect(in src, in tape, last, Semi), pos.Written);
+    }
+    let here = FieldGrade(in src, in tape, first, kind);
+    if ((kind == Associated || kind == FieldDecl) && here.Tag == Semi) {
+        return Cursor(Advance(in src, in tape, here), pos.Written);
+    }
+    if (kind == AliasDecl || kind == Associated || kind == ViewDecl || kind == EffectSet ||
+        kind == ConstantDecl || kind == FieldDecl || kind == StateDecl || kind == RegisterDecl) {
+        if (here.Tag != Assign) { return Failure(Cursor(here, pos.Written)); }
+        return Value(in src, in tape, Cursor(here, pos.Written), kind == AliasDecl || kind == Associated);
+    }
+    if (kind == PropertyDecl) {
+        if (here.Tag != FatArrow) { return Failure(pos); }
+        return Value(in src, in tape, pos, false);
+    }
+    return Cursor(Expect(in src, in tape, here, Semi), pos.Written);
+}
+
+private Cursor Finish(in Span<byte> src, in Span<byte> tape, Cursor pos, byte kind)
+    ~> reads(src, tape), calls(ProofDecl, Proof, FunctionBody, Simple, Block, Container, Failure)
+    requires src.CanRead && tape.CanRead
+{
+    if (Container(kind) && kind != RecordDecl && kind != DistinctDecl) { return Failure(pos); }
+    if (kind == FunctionDecl || kind == DefinitionDecl) {
+        return FunctionBody(in src, in tape, pos, kind);
+    }
+    if (ProofDecl(kind) && pos.Here.Tag != Semi) {
+        return Proof(in src, in tape, pos);
+    }
+    if (kind == TransitionDecl || kind == RuleDecl) {
+        return Block(in src, in tape, pos, BodyEvent);
+    }
+    return Simple(in src, in tape, pos, kind);
+}
+
+private bool IsModifier(byte tag)
+{
+    return tag == Modifier || tag == AsyncWord || tag == ConstWord;
+}
+
+private record Prefix(Token Start, bool Constant, bool Async, bool ConstLast);
+
+private Prefix Modifiers(in Span<byte> src, in Span<byte> tape, Token first)
+    ~> reads(src, tape), calls(Advance, IsModifier, Fail)
+    requires src.CanRead && tape.CanRead
+{
+    var current = first;
+    var constant = false;
+    var task = false;
+    var last = false;
+    var fuel = src.Length;
+    while (fuel > 0usize && IsModifier(current.Tag))
+        decreases fuel
+    {
+        last = current.Tag == ConstWord;
+        task = task || current.Tag == AsyncWord;
+        current = if (last && constant) Fail(first) else Advance(in src, in tape, current);
+        constant = constant || last;
+        fuel = fuel - 1usize;
+    }
+    return Prefix(current, constant, task, last);
+}
+
+private bool Allowed(Prefix prefix, byte kind)
+{
+    if (kind == PropertyDecl && prefix.Async) { return false; }
+    if (!prefix.Constant) { return true; }
+    return kind == DefinitionDecl || kind == FunctionDecl || (kind == ConstantDecl && prefix.ConstLast);
+}
+
+private Cursor Describe(Batch offset, Token first, Prefix prefix, Head head)
+    ~> calls(Allowed, Failure)
+{
+    if (!Allowed(prefix, head.Kind)) { return Failure(Cursor(first, offset)); }
+    let start = prefix.Start;
+    let decl = Entry(head.Kind, first.First, start.Last);
+    let mods = if (start.First != first.First) Entry(ModifierEvent, first.First, start.Prior) else offset.B;
+    let ty = if (head.TypeStart < head.TypeStop) Entry(ResultEvent, head.TypeStart, head.TypeStop) else offset.C;
+    let name = if (head.NameStart < head.NameEnd) Entry(NameEvent, head.NameStart, head.NameEnd) else offset.D;
+    return Cursor(head.Tail, Batch(decl, mods, ty, name));
+}
+
+private const byte Begin = 0u8;
+private const byte Generics = 1u8;
+private const byte Parameters = 2u8;
+private const byte Params = 3u8;
+private const byte Suffix = 4u8;
+private const byte Clauses = 5u8;
+
+private record Step(Cursor Pos, byte Phase, byte Kind, usize Posts, byte Push);
+
+private Step BeginDecl(in Span<byte> src, in Span<byte> tape, Cursor position, byte parent)
+    ~> reads(src, tape), calls(Modifiers, Identify, Describe, AllowsGenerics, Advance, Failure)
+    requires src.CanRead && tape.CanRead
+{
+    let first = position.Here;
+    let prefix = Modifiers(in src, in tape, first);
+    let head = Identify(in src, in tape, prefix.Start, parent, prefix.Constant);
+    let decl = Describe(position.Written, first, prefix, head);
+    if (AllowsGenerics(head.Kind) && decl.Here.Tag == Less) {
+        let item = Advance(in src, in tape, decl.Here);
+        let pos = Cursor(item, decl.Written);
+        if (item.Tag == Greater) { return Step(Failure(pos), Begin, 0u8, 0usize, 0u8); }
+        return Step(pos, Generics, head.Kind, 0usize, 0u8);
+    }
+    return Step(decl, Parameters, head.Kind, 0usize, 0u8);
+}
+
+private Step ParametersStart(in Span<byte> src, in Span<byte> tape, Step s)
+    ~> reads(src, tape), calls(Advance, NeedsParameters, Failure)
+    requires src.CanRead && tape.CanRead
+{
+    let t = s.Pos.Here;
+    if (NeedsParameters(s.Kind) || ((s.Kind == RecordDecl || s.Kind == Constructor) && t.Tag == Paren)) {
+        if (t.Tag != Paren) { return Step(Failure(s.Pos), Begin, 0u8, 0usize, 0u8); }
+        let item = Advance(in src, in tape, t);
+        if (s.Kind == Constructor && item.Tag == EndParen) {
+            return Step(Failure(s.Pos), Begin, 0u8, 0usize, 0u8);
+        }
+        return Step(Cursor(item, s.Pos.Written), Params, s.Kind, 0usize, 0u8);
+    }
+    if (s.Kind == RecordDecl && t.Tag == Semi) { return Step(Failure(s.Pos), Begin, 0u8, 0usize, 0u8); }
+    return Step(s.Pos, Suffix, s.Kind, 0usize, 0u8);
+}
+
+private Step ListStep(in Span<byte> src, in Span<byte> tape, Step s)
+    ~> reads(src, tape), calls(Advance, BindOne)
+    requires src.CanRead && tape.CanRead
+{
+    let generic = s.Phase == Generics;
+    let end = if (generic) Greater else EndParen;
+    if (s.Pos.Here.Tag == end) {
+        let after = Advance(in src, in tape, s.Pos.Here);
+        let phase = if (generic) Parameters else Suffix;
+        return Step(Cursor(after, s.Pos.Written), phase, s.Kind, 0usize, 0u8);
+    }
+    let pos = BindOne(in src, in tape, s.Pos, generic, end);
+    return Step(pos, s.Phase, s.Kind, 0usize, 0u8);
+}
+
+private Step Closed(Cursor next)
+    ~> calls(Emit)
+{
+    let end = next.Here.Prior;
+    return Step(Emit(next, EndEvent, end, end), Begin, 0u8, 0usize, 0u8);
+}
+
+private Step FinalStep(in Span<byte> src, in Span<byte> tape, Step s)
+    ~> reads(src, tape), calls(ProofDecl, Clause, OneClause, Container, Finish, Advance, Closed, Failure)
+    requires src.CanRead && tape.CanRead
+{
+    let t = s.Pos.Here;
+    if (Clause(t.Tag, s.Kind)) {
+        if (ProofDecl(s.Kind) && s.Posts > 0usize && t.Tag != EnsuresWord) {
+            return Step(Failure(s.Pos), Begin, 0u8, 0usize, 0u8);
+        }
+        let count = if (t.Tag == EnsuresWord) s.Posts.WrappingAdd(1usize) else s.Posts;
+        let clause = OneClause(in src, in tape, s.Pos, s.Kind);
+        return Step(clause, Clauses, s.Kind, count, 0u8);
+    }
+    if (ProofDecl(s.Kind)) {
+        if (s.Posts == 0usize) { return Step(Failure(s.Pos), Begin, 0u8, 0usize, 0u8); }
+        if (t.Tag == ProofWord && s.Posts != 1usize) {
+            let tail = Advance(in src, in tape, t);
+            if (tail.Tag == ByWord) { return Step(Failure(s.Pos), Begin, 0u8, 0usize, 0u8); }
+        }
+    }
+    if (Container(s.Kind) && t.Tag == Brace) {
+        let nested = Advance(in src, in tape, t);
+        return Step(Cursor(nested, s.Pos.Written), Begin, 0u8, 0usize, s.Kind);
+    }
+    return Closed(Finish(in src, in tape, s.Pos, s.Kind));
+}
+
+private Step Continue(in Span<byte> src, in Span<byte> tape, Step s, byte parent)
+    ~> reads(src, tape), calls(BeginDecl, ParametersStart, ListStep, Signature, FinalStep)
+    requires src.CanRead && tape.CanRead
+{
+    if (s.Phase == Begin) { return BeginDecl(in src, in tape, s.Pos, parent); }
+    if (s.Phase == Parameters) { return ParametersStart(in src, in tape, s); }
+    if (s.Phase == Generics || s.Phase == Params) { return ListStep(in src, in tape, s); }
+    if (s.Phase == Suffix) {
+        let pos = Signature(in src, in tape, s.Pos, s.Kind);
+        return Step(pos, Clauses, s.Kind, 0usize, 0u8);
+    }
+    return FinalStep(in src, in tape, s);
+}
+
+private record State(Step Job, usize Depth);
+
+private State Dispatch(in Span<byte> src, in Span<byte> tape, in Span<byte> stack, State s)
+    ~> reads(src, tape, stack), calls(Advance, Continue, Emit, Failure, Read)
+    requires src.CanRead && tape.CanRead && stack.CanRead
+{
+    let pos = s.Job.Pos;
+    let t = pos.Here;
+    let depth = s.Depth;
+    if (s.Job.Phase == Begin && t.Tag == EndBrace) {
+        if (depth == 0usize) { return State(Step(Failure(pos), Begin, 0u8, 0usize, 0u8), depth); }
+        let next = Advance(in src, in tape, t);
+        let closed = Emit(Cursor(next, pos.Written), EndEvent, t.Last, t.Last);
+        return State(Step(closed, Begin, 0u8, 0usize, 0u8), depth - 1usize);
+    }
+    let parent = if (depth == 0usize) 0u8 else Read(in stack, depth.WrappingSub(1usize));
+    return State(Continue(in src, in tape, s.Job, parent), depth);
+}
+
+private State Push(ref Span<byte> stack, State s)
+    ~> writes(stack)
+    requires stack.CanRead && stack.CanWrite
+{
+    let step = s.Job;
+    let depth = s.Depth;
+    if (step.Push == 0u8) { return s; }
+    if (depth < stack.Length && depth < 256usize) {
+        stack[depth] = step.Push;
+        return State(step, depth + 1usize);
+    }
+    let pos = step.Pos;
+    let t = pos.Here;
+    let failed = Cursor(Token(Limit, t.First, t.First, t.Next, t.Prior), pos.Written);
+    return State(Step(failed, Begin, 0u8, 0usize, 0u8), depth);
+}
+
+private Cursor Start(in Span<byte> src, in Span<byte> tape)
+    ~> reads(src, tape), calls(Advance, Expect, Path, Empty)
+    requires src.CanRead && tape.CanRead
+{
+    let first = Advance(in src, in tape, Token(Noise, 0usize, 0usize, 0usize, 0usize));
+    let name = Expect(in src, in tape, first, ModuleWord);
+    let last = Path(in src, in tape, name);
+    return Cursor(Expect(in src, in tape, last, Semi), Empty());
+}
+
+private usize AddEntry(ref Span<byte> dst, usize written, Entry event)
+    ~> writes(dst), calls(Put)
+    requires dst.CanRead && dst.CanWrite
+{
+    if (event.Code == 0u8) { return written; }
+    let next = Put(ref dst, written, event.Code, event.First, event.Last);
+    if (next == 0usize) { return 8388609usize; }
+    return next;
+}
+
+private Entry Select(Batch batch, usize remaining)
+{
+    if (remaining == 4usize) { return batch.A; }
+    if (remaining == 3usize) { return batch.B; }
+    if (remaining == 2usize) { return batch.C; }
+    return batch.D;
+}
+
+private State Clear(State s)
+    ~> calls(Empty)
+{
+    let j = s.Job;
+    return State(Step(Cursor(j.Pos.Here, Empty()), j.Phase, j.Kind, j.Posts, 0u8), s.Depth);
+}
+
+private Entry Verdict(State s)
+{
+    let t = s.Job.Pos.Here;
+    if (t.Tag == Eof && s.Depth == 0usize && s.Job.Phase == Begin) {
+        return Entry(Accepted, t.First, t.First);
+    }
+    return Entry(Error, t.First, t.First);
+}
+
+private bool Publishable(bool done, usize written, usize capacity)
+    ensures result ==> written <= capacity
+    ensures result ==> done
+{
+    if (!done) { return false; }
+    if (written > capacity) { return false; }
+    return true;
+}
+
+public usize Outline(in Span<byte> src, in Span<byte> tape, ref Span<byte> stack, ref Span<byte> dst)
+    ~> reads(src, tape), writes(stack, dst), calls(Start, Dispatch, Live, Publishable, AddEntry, Select, Clear, Push, Verdict)
+    requires src.CanRead && tape.CanRead && stack.CanRead && stack.CanWrite && dst.CanRead && dst.CanWrite
+{
+    if (src.Length > 65536usize || tape.Length > 8388608usize || dst.Length > 8388608usize ||
+        !src.Disjoint(stack) || !src.Disjoint(dst) || !tape.Disjoint(stack) ||
+        !tape.Disjoint(dst) || !stack.Disjoint(dst)) {
+        return 0usize;
+    }
+    let capacity = dst.Length;
+    var state = State(Step(Start(in src, in tape), Begin, 0u8, 0usize, 0u8), 0usize);
+    // At most five phases per source byte. Each phase reserves one
+    // transition and four pending event slots. Reserve the final verdict.
+    var fuel = src.Length.WrappingMul(25usize).WrappingAdd(1usize);
+    var pending = 0usize;
+    var written = 0usize;
+    var done = false;
+    while (fuel > 0usize && written <= capacity && !done && state.Job.Pos.Here.Tag != Limit)
+        invariant stack.CanRead && stack.CanWrite && dst.CanRead && dst.CanWrite
+        decreases fuel
+    {
+        if (pending > 0usize && state.Job.Pos.Here.Tag != Error) {
+            let event = Select(state.Job.Pos.Written, pending);
+            written = AddEntry(ref dst, written, event);
+            pending = pending - 1usize;
+        } else if (Live(state.Job.Pos.Here.Tag)) {
+            let fresh = Clear(state);
+            let job = Dispatch(in src, in tape, in stack, fresh);
+            state = Push(ref stack, job);
+            pending = 4usize;
+        } else {
+            let terminal = Verdict(state);
+            let offset = if (terminal.Code == Accepted) written else 0usize;
+            written = AddEntry(ref dst, offset, terminal);
+            done = true;
+        }
+        fuel = fuel - 1usize;
+    }
+    if (Publishable(done, written, capacity)) { return written; }
+    return 0usize;
+}

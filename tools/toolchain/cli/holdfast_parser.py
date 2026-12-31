@@ -2922,7 +2922,7 @@ def _argument_parser() -> argparse.ArgumentParser:
     native_parser = commands.add_parser("parse-native", help="run the experimental HoldFast-authored parser")
     native_parser.add_argument("source", type=Path)
     native_parser.add_argument("--surface-index", action="store_true",
-                               help="index surface tokens, parentheses and top-level imports without checking bodies")
+                               help="index surface tokens, imports and nested declaration signatures without checking bodies")
     syntax_campaigns = commands.add_parser(
         "syntax-campaigns",
         help="qualify Menhir-generated syntax campaigns and independent AST/span oracles",

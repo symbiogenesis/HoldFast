@@ -113,6 +113,10 @@ def _index() -> None:
 66 19 20
 32 20 21
 35 21 21
+70 12 18
+107 19 20
+112 21 21
+35 21 21
 """
     build = native_parser.Build(Path("parser"), "unexecuted", {"flags": ["-O2"]})
 
@@ -123,6 +127,9 @@ def _index() -> None:
 
     index = read(transcript)
     ensure(index["source_sha256"] == sha256_bytes(source), "index lost input binding")
+    ensure(index["declarations"] == [{"kind": "import", "name": [19, 20], "span": [12, 21], "parent": None,
+                                      "parameters": [], "generics": [], "contracts": [], "modifiers": []}],
+           "import declaration omitted or shifted")
     ensure(index["names"] == [
         {"role": "module", "text": "A.B", "span": [7, 10]},
         {"role": "import", "text": "import", "span": [12, 18]},
@@ -131,7 +138,12 @@ def _index() -> None:
     for bad in (transcript.replace(b"64 7 8", b"65 7 8"), transcript.replace(b"32 8 9\n", b""),
                 transcript.replace(b"65 12 18", b"32 12 18"), transcript.replace(b"66 19 20", b"69 19 20"),
                 transcript.replace(b"66 19 20", b"32 19 20"), transcript.replace(b"32 20 21", b"66 20 21"),
-                transcript.replace(b"35 21 21", b"35 20 20"), transcript + b"35 21 21\n"):
+                transcript.replace(b"35 21 21", b"35 20 20"), transcript + b"35 21 21\n",
+                transcript.replace(b"107 19 20", b"111 19 20"), transcript.replace(b"107 19 20\n", b""),
+                transcript.replace(b"112 21 21", b"112 20 20"), transcript.replace(b"112 21 21\n", b""),
+                transcript.replace(b"70 12 18", b"70 13 18"), transcript.replace(b"107 19 20", b"107 7 8"),
+                transcript.replace(b"107 19 20", b"107 20 21"),
+                transcript.replace(b"107 19 20", b"107 19 20\n107 19 20"), transcript[:-9]):
         with raises(ValueError, msg="accepted malformed surface events"):
             read(bad)
 
@@ -153,6 +165,15 @@ def _comparison() -> str:
     ensure(transcript["required_bytes"] == 197 and transcript["limit_bytes"] == (0, 6, 14, 15, 196),
            "changed transcript boundary")
     by_name = {row["name"]: row for row in pairs}
+    families = by_name["declaration-families"]
+    ensure(families["declarations"] == 17, "lost a nested declaration or hardware entry")
+    parameters = by_name["nested-parameters"]
+    ensure((parameters["declarations"], parameters["generics"], parameters["parameters"],
+            parameters["contracts"]) == (4, 4, 5, 2), "lost parameters, generic binders or contracts")
+    ensure(by_name["constructor-no-fields"]["outcome"] == ("syntax", 1, 33),
+           "constructor refusal moved away from the empty argument list")
+    ensure(by_name["proof-many-ensures"]["outcome"] == ("syntax", 1, 63),
+           "invalid proof justification was accepted or misplaced")
     ensure(by_name["last-offset"]["matched_pairs"] == 2, "truncated high byte in parenthesis index")
     ensure(by_name["depth"]["matched_pairs"] == 221, "missing nested surface pairs")
     ensure(by_name["holes"]["matched_pairs"] == 5, "lost interpolation hole or leaked into text")
