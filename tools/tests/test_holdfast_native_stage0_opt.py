@@ -520,6 +520,11 @@ def _relocation_case() -> None:
 
 
 def _pipeline_results(checked: dict[str, Any]) -> None:
+    ensure({"StageRepresentation.exact", "StageRepresentation.flattened", "StageRepresentation.guarantees",
+            "StageRepresentation.physical", "StageRepresentation.admission", "StageRepresentation.refusal",
+            "StageRepresentation.coverage", "StageRepresentation.controls",
+            "packet_effects.represented_3", "packet_effects.represented_9", "slots_effects.represented_0"}
+           <= set(checked["pipeline_theorems"]), "missing typed entry or client coverage proof")
     ensure({"StageCursors.steps", "StageCursors.advance", "StageCursors.decode", "StageCursors.pair",
             "StageCursors.save", "StageCursors.restore", "StageCursors.controls", "StageCursors.nested",
             "StageInvoke.linked", "StageInvoke.nested", "StageInvoke.compose",
@@ -586,7 +591,7 @@ def _pipeline_results(checked: dict[str, Any]) -> None:
     for name in ("loops", "specialize", "inline", "pipeline", "reuse", "layout", "stack", "work", "delivery",
                  "fault", "placement", "bank", "machine", "realization", "certificate", "window", "return", "overflow",
                  "arguments", "destination", "activation", "path", "unwind", "route", "link", "link_words",
-                 "dispatch", "relocations", "branches", "cursors", "invoke", "envelope"):
+                 "dispatch", "relocations", "branches", "cursors", "invoke", "envelope", "representation"):
         filename = f"native_stage0_{name}.v"
         ensure(checked["pipeline_sha256"][filename] == sha256_bytes((TOOLS / "rocq" / filename).read_bytes()),
                f"wrong proof identity for {filename}")

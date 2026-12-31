@@ -20,6 +20,7 @@ PASSES = (
     "native_stage0_path", "native_stage0_unwind", "native_stage0_route", "native_stage0_reuse",
     "native_stage0_link", "native_stage0_link_words", "native_stage0_dispatch", "native_stage0_relocations",
     "native_stage0_branches", "native_stage0_cursors", "native_stage0_invoke", "native_stage0_envelope",
+    "native_stage0_representation",
 )
 THEOREMS = (
     "StagePass.guarded", "StagePass.budget",
@@ -79,6 +80,10 @@ THEOREMS = (
     "StageEnvelope.layout", "StageEnvelope.controls", "StageEnvelope.coverage",
     "packet_effects.control_words", "slots_effects.control_words",
     "packet_effects.envelope_3", "packet_effects.envelope_9", "slots_effects.envelope_0",
+    "StageRepresentation.exact", "StageRepresentation.flattened", "StageRepresentation.guarantees",
+    "StageRepresentation.physical", "StageRepresentation.admission", "StageRepresentation.refusal",
+    "StageRepresentation.coverage", "StageRepresentation.controls",
+    "packet_effects.represented_3", "packet_effects.represented_9", "slots_effects.represented_0",
     "StagePath.work", "StagePath.transfers", "StagePath.exact", "StagePath.storage", "StagePath.layout",
     "StagePath.root", "StageUnwind.propagation", "StageUnwind.refund", "StageUnwind.bound", "StageRoute.discount",
     "StageRoute.allowance", "StageRoute.reduced", "StageRoute.realization", "StageRoute.paired",
