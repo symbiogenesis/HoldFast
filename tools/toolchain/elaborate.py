@@ -157,6 +157,16 @@ class _ForwardingCall:
     target: _Term | None = None
 
 
+@dataclass(frozen=True)
+class IndexTransport:
+    """The contextual type and actual elaborator answer for an indexed branch."""
+
+    span: tuple[int, int]
+    value: _Binding
+    expected: _Term
+    result: _Term
+
+
 class _Elaborator(
     _GradedMixin,
     _WhnfMixin,
@@ -328,6 +338,7 @@ class _Elaborator(
         }
         self.active_facts: list[_Term] = []
         self.active_index_equations: list[tuple[_Term, _Term, _Term]] = []
+        self.index_transports: list[IndexTransport] | None = None
         self.callable_preconditions: dict[str, list[tuple[tuple[int, ...], _Term]]] = (
             {} if builtins is None else {
                 name: conditions.copy() for name, conditions in builtins.callable_preconditions.items()
@@ -3398,6 +3409,9 @@ class _Elaborator(
         self.site = node
         if self.active_index_equations:
             term = self._convert_indexed_branch_value(value, expected, self.active_index_equations)
+            if self.index_transports is not None and term is not value.term:
+                start, end = cast("list[int]", node["span"])
+                self.index_transports.append(IndexTransport((start, end), value, expected, term))
         else:
             self.unify(value.type, expected)
             term = value.term
@@ -3692,11 +3706,13 @@ def _checked_elaboration(
     inspect_assertions: bool = False,
     synchronous_controls: bool = False,
     observe_borrow_origins: bool = False,
+    index_transports: list[IndexTransport] | None = None,
     loan_reports: list[tuple[loans.LoweredFunction, loans.Report]] | None = None,
     unfolding_trace: UnfoldingRecorder | None = None,
 ) -> tuple[CheckedElaboration, _Elaborator]:
     prepared = _prepare_module(source, parsed, synchronous_controls=synchronous_controls)
     prepared.elaborator.loan_reports = loan_reports
+    prepared.elaborator.index_transports = index_transports
     prepared.elaborator.unfolding_trace = unfolding_trace
     if inspect_assertions:
         prepared.elaborator.assertion_inspection = AssertionInspection(prepared.elaborator)

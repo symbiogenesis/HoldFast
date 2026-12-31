@@ -1127,6 +1127,16 @@ def _run_check_map_replay(root: Path, args: argparse.Namespace) -> dict[str, obj
     return map_replay.qualify(root, args.output, measure=args.measure)
 
 
+def _run_check_transports(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import source_typing_replay
+
+    source = read_source(args.source)
+    with holdfast_parser.cached_build(root) as compiled:
+        report = source_typing_replay.replay(root, compiled, source.data, args.check)
+    ensure_unchanged(source)
+    return report
+
+
 def _run_check_minicic(_root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import kernel_verdict, minicic_checker
 
@@ -2144,6 +2154,10 @@ def _argument_parser() -> argparse.ArgumentParser:
                          default="NatExact", help="select the computation grade domain (default: NatExact)")
     grading.add_argument("--infer-grades", action="store_true",
                          help="infer omitted or '@ _' local grades before Rocq Core replay")
+    transports = commands.add_parser("check-transports", help="replay indexed vector casts and impossible arms in Rocq")
+    transports.set_defaults(report_handler=_run_check_transports)
+    transports.add_argument("source", type=Path)
+    transports.add_argument("--check", type=Path, help="bind fresh replay to an earlier JSON report")
     derive_combinator = commands.add_parser("derive-combinator", help="derive a distributive Box/Pair/Sum/Mode combinator with Rocq replay")
     derive_combinator.set_defaults(report_handler=_run_derive_combinator)
     derive_combinator.add_argument("combinator", choices=(
