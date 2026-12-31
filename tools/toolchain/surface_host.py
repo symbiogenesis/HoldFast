@@ -75,8 +75,9 @@ def _annotation(node: Node, imports: set[str]) -> str:
             return _annotation(_node(node["type"]), imports)
         case "tuple_type":
             parts = [_annotation(part, imports) for part in _children(node, "types")]
-            if len(parts) >= 2:
-                return f"tuple[{', '.join(parts)}]"
+            if len(parts) < 2:
+                raise _unsupported(node)
+            return f"tuple[{', '.join(parts)}]"
         case "type":
             path = _text(_node(node["name"])["text"]).split(".")
             name = ".".join(map(_identifier, path))
@@ -90,7 +91,8 @@ def _annotation(node: Node, imports: set[str]) -> str:
             if len(path) > 1 and path[0] in imports:
                 return name + (f"[{', '.join(args)}]" if args else "")
             raise ValueError(f"unsupported host type {name!r} with {len(args)} arguments")
-    raise _unsupported(node)
+        case _:
+            raise _unsupported(node)
 
 
 class _Function:
@@ -120,7 +122,8 @@ class _Function:
                 return self.bind(node, mutable=mutable)
             case "wildcard_pattern":
                 return "_"
-        raise _unsupported(node)
+            case _:
+                raise _unsupported(node)
 
     def argument(self, node: Node) -> str:
         if node["kind"] != "argument":
@@ -185,7 +188,8 @@ class _Function:
                 return f"{self.expr(node['callee'])}({', '.join(args)})"
             case "if_expression":
                 return f"({self.expr(node['then'])} if {self.expr(node['condition'])} else {self.expr(node['else'])})"
-        raise _unsupported(node)
+            case _:
+                raise _unsupported(node)
 
     def line(self, text: str) -> None:
         self.lines.append("    " * self.indent + text)
@@ -225,7 +229,7 @@ class _Function:
             case "assignment":
                 target = _node(node["target"])
                 if target["kind"] == "name":
-                    if not self.locals.get(_name(target)):
+                    if not self.locals.get(_name(target), False):
                         raise ValueError(f"cannot assign to {_name(target)}")
                 elif target["kind"] not in {"index", "member"}:
                     raise _unsupported(target)
