@@ -65,6 +65,30 @@ else None<u16>;
 /// Apply a checked conversion only when an entry is present.
 public definition Option<Result<u8, ConversionError>> Narrow(Option<u16> item) => MapOption(item, value => u8.TryFrom(value));
 
+/// Return absence as a success and keep the original error if a present value failed.
+public definition Result<Option<T>, E> Transpose<T, E>(Option<Result<T, E>> item) => match (item)
+{
+    None => Ok<Option<T>, E>(None<T>), Some(entry) => match (entry)
+    {
+        Ok(value) => Ok<Option<T>, E>(Some(value)), Err(error) => Err<Option<T>, E>(error),
+    },
+};
+
+/// An absent input has no error.
+public lemma TransposeNone<T, E>()
+    ensures Transpose(None<Result<T, E>>) == Ok<Option<T>, E>(None<T>)
+proof {}
+
+/// Success preserves the present payload.
+public lemma TransposeSome<T, E>(T value)
+    ensures Transpose(Some(Ok<T, E>(value))) == Ok<Option<T>, E>(Some(value))
+proof {}
+
+/// An error is never silently converted to absence.
+public lemma TransposeError<T, E>(E error)
+    ensures Transpose(Some(Err<T, E>(error))) == Err<Option<T>, E>(error)
+proof {}
+
 /// Narrow a word to a byte or return OutOfRange. No truncation.
 public Result<u8, ConversionError> TryByte(u16 value)
     ensures result == u8.TryFrom(value)

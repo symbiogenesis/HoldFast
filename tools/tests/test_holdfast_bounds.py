@@ -32,6 +32,7 @@ def _bounds() -> None:
     nonzero = exported("TryNonZero")
     predecessor = exported("NonZero_Predecessor")
     divide = exported("Divide")
+    ceiling = exported("DivCeil")
     proof = rf"""Import {module}.
 Fixpoint position (n : nat) (p : holdfast_Fin n) : nat :=
   match p with
@@ -86,8 +87,24 @@ Theorem checked_division (value d : nat) :
   | inr x => d = S ({predecessor} x) /\ {divide} value x = Nat.div value d
   end.
 Proof. destruct d; [reflexivity | split; reflexivity]. Qed.
+
+From Stdlib Require Import Arith.PeanoNat Lia.
+
+Theorem smallest_cover (n d groups : nat) :
+  match {nonzero} d with
+  | inl _ => d = 0
+  | inr x => {ceiling} n x <= groups <-> n <= groups * d
+  end.
+Proof.
+  destruct d as [|k]; [reflexivity |].
+  destruct n as [|n].
+  - change (0 <= groups <-> 0 <= groups * S k). lia.
+  - change (S (n / S k) <= groups <-> S n <= groups * S k).
+    pose proof (Nat.div_mod n (S k) ltac:(lia)).
+    pose proof (Nat.mod_upper_bound n (S k) ltac:(lia)). nia.
+Qed.
 """
-    audited = [*exports, "index_step", "index_missing", "index_position", "read_both", "checked_division"]
+    audited = [*exports, "index_step", "index_missing", "index_position", "read_both", "checked_division", "smallest_cover"]
     proof += "".join(f"Print Assumptions {name}.\n" for name in audited)
     rocq_cache.replay_gallina("Bounds", gallina, proof, expected_reports=len(audited), audit_module=module)
 
@@ -102,6 +119,8 @@ def _refusals() -> None:
         for old, new, site in (
             (b"Vec<B, n> right", b"Vec<B, 1> right", b"At(right, index)"),
             (b"Divide(value, NonZero(k))", b"Divide(value, k)", b"Divide(value, k)"),
+            (b"DivCeil(17, NonZero(4)) == 4", b"DivCeil(17, NonZero(4)) == 3", b"DivCeil(17, NonZero(4)) == 3"),
+            (b"DivCeil(15, NonZero(4))", b"DivCeil(15, 5)", b"DivCeil(15, 5)"),
         ):
             mutant = source.replace(old, new)
             ensure(source != mutant, f"missing mutation target {old!r}")
