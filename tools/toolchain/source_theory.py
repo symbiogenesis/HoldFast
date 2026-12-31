@@ -196,3 +196,44 @@ def qualify(root: Path, *, section: str | None = None, check: Path | None = None
             or _executable(compiler) != report["rocq_sha256"] or _executable(kernel) != report["rocqchk_sha256"]):
         raise ValueError("source theory inputs changed during replay")
     return report
+
+
+def replay_units(root: Path, section: str, extra: list[tuple[str, bytes]], refs: list[str],
+                 report: dict[str, object], check: Path | None) -> dict[str, object]:
+    """Replay the reviewed rules and their per-input instances in a single kernel run."""
+    groups = _groups(section)
+    stems, statements = groups[section]
+    base = root / "tools/rocq"
+    rules = [(f"{stem}.v", (base / f"{stem}.v").read_bytes()) for stem in stems]
+    units = rules + extra
+    digests = {name: sha256_bytes(data) for name, data in units}
+    subjects = [*statements, *refs]
+    if len(digests) != len(units) or len(set(subjects)) != len(subjects):
+        raise ValueError("duplicate source theory unit or statement")
+    if report.get("accepted") and not refs:
+        raise ValueError("missing source theory instance proof")
+    _review(groups, digests)
+    for name, data in units:
+        if solver_ledger.ledger(data.decode()):
+            raise ValueError(f"unexpected trust in {name}")
+    report.update(units=digests, rocq_sha256=_executable(proofenv.rocq_command()),
+                  rocqchk_sha256=_executable(proofenv.rocqchk_command()), audited=subjects if refs else [])
+    if check is not None:
+        previous = json.loads(check.read_bytes(), object_pairs_hook=unique_object)
+        if json.dumps(report, sort_keys=True) != json.dumps(previous, sort_keys=True):
+            raise ValueError(f"changed {section} inputs, budget, or evidence")
+    if refs:
+        try:
+            assumptions, _, _ = rocq_cache.verify_gallina_units(
+                units, audit_imports=[Path(name).stem for name, _ in units], theorem_refs=subjects,
+                module_name="SourceInstance", prefix=f"holdfast-{section}-", use_cache=False,
+            )
+        except subprocess.CalledProcessError as exc:
+            raise ValueError(f"{section} audit failed: {exc.stderr}") from exc
+        if assumptions:
+            raise ValueError(f"unexpected {section} assumptions: {assumptions}")
+    if (any((base / name).read_bytes() != data for name, data in rules)
+            or report["rocq_sha256"] != _executable(proofenv.rocq_command())
+            or report["rocqchk_sha256"] != _executable(proofenv.rocqchk_command())):
+        raise ValueError(f"{section} inputs changed during replay")
+    return report
