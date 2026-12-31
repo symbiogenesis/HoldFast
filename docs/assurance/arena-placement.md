@@ -1,7 +1,7 @@
 # Check a placement and consume it on a device
 
 Give the [placement command](../../tools/toolchain/arena_placement.py)
-an [ArenaPlan instance](https://github.com/symbiogenesis/ArenaPlan/blob/fc66877ba51655c0770c8db5387e5101c431fd78/docs/planning.md#input-format)
+an [ArenaPlan instance](https://github.com/symbiogenesis/ArenaPlan/blob/3b4be87b0eed700544a5bfa32f987f668a368c52/docs/planning.md#input-format)
 and an array of proposed offsets and pools. The [HoldFast checker](../../examples/arena_placement.hf)
 validates the layout independently of the solver. You can then use the
 generated C11 header on a device without Python or a solver.
@@ -129,7 +129,7 @@ under `accepted` and `rejected`. The tests also check that the generator
 declines each accepted layout in this file.
 
 Run the [focused cases](../../tools/tests/test_holdfast_arena_placement.py)
-in Linux or WSL. Set `HOLDFAST_ARENAPLAN` to the [reviewed checkout](https://github.com/symbiogenesis/ArenaPlan/tree/fc66877ba51655c0770c8db5387e5101c431fd78) to run
+in Linux or WSL. Set `HOLDFAST_ARENAPLAN` to the [reviewed checkout](https://github.com/symbiogenesis/ArenaPlan/tree/3b4be87b0eed700544a5bfa32f987f668a368c52) to run
 the Python oracle on the same accepted and rejected plans. Without the
 variable the tests use their recorded expected decisions. The suite also
 requires rejection of weakened byte and reservation bounds and exercises generated C
