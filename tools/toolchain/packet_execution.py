@@ -66,6 +66,11 @@ _LAWS = (
     "PacketSchedule.progress", "PacketSchedule.recover", "PacketSchedule.scheduled",
     "PacketSchedule.handoff", "PacketSchedule.refusal", "PacketSchedule.serial", "PacketSchedule.decision",
     "PacketSchedule.compose", "PacketSchedule.link",
+    "PacketProgress.switched", "PacketProgress.replay", "PacketProgress.progress",
+    "PacketProgress.across", "PacketProgress.validator", "PacketProgress.refusal",
+    "PacketTransport.advance", "PacketTransport.finish", "PacketTransport.preserve",
+    "PacketTransport.transfer", "PacketTransport.bounded", "PacketTransport.delayed",
+    "PacketTransport.divergent", "PacketTransport.aborted",
     "PacketInterruption.suspend_prefix", "PacketInterruption.every_cut",
 )
 
@@ -227,7 +232,7 @@ def render(records: dict[str, list[str]]) -> tuple[bytes, list[str]]:
         "Require Import packet_interruption packet_consumer packet_privacy packet_owner packet_readers.",
         "Require Import packet_dispatch packet_session packet_guard_execution packet_sentry.",
         "Require Import packet_sentry_switch packet_startup packet_roundtrip packet_abi packet_handoff.",
-        "Require Import packet_callback_order packet_schedule.",
+        "Require Import packet_callback_order packet_schedule packet_progress packet_transport.",
         "Require PacketAuthoredBinding.",
         "Require LinkedPacket ReviewedPacket CallerPacket.",
         "Import ListNotations PacketSteps PacketExecution PacketAuthoredBinding.PacketAuthoredBinding.",
@@ -252,6 +257,7 @@ def render(records: dict[str, list[str]]) -> tuple[bytes, list[str]]:
         refs.extend((f"ExecutedPacket.callbacks_{key}", f"ExecutedPacket.resumed_metadata_{key}"))
         refs.extend((f"ExecutedPacket.startup_{key}", f"ExecutedPacket.boundary_{key}"))
         refs.extend((f"ExecutedPacket.order_{key}", f"ExecutedPacket.schedule_{key}"))
+        refs.append(f"ExecutedPacket.progress_{key}")
         if case == "truncated":
             lines.extend(_bootstrap(key, image, "CallerPacket.truncated_args"))
             lines.extend((
@@ -270,6 +276,9 @@ def render(records: dict[str, list[str]]) -> tuple[bytes, list[str]]:
                 f"Theorem schedule_{key} : PacketSchedule.denied {image} transcript_{key}",
                 "  CallerPacket.truncated_args CallerPacket.truncated_stores.",
                 f"Proof. exact (PacketSchedule.refusal _ _ _ _ boundary_{key}). Qed.",
+                f"Theorem progress_{key} : PacketProgress.rejected {image} transcript_{key}",
+                "  CallerPacket.truncated_args CallerPacket.truncated_stores.",
+                f"Proof. exact (PacketProgress.refusal _ _ _ _ schedule_{key}). Qed.",
                 f"Theorem independent_{key} : PacketResidue.independent {image} false",
                 f"  transcript_{key} CallerPacket.truncated_args CallerPacket.truncated_stores [].",
                 "Proof. apply PacketResidue.arbitrary_state.",
@@ -343,6 +352,9 @@ def render(records: dict[str, list[str]]) -> tuple[bytes, list[str]]:
                 f"Proof. apply PacketSchedule.link. exact (PacketSchedule.handoff _ _ _ _ _ _ _ _ _ _ checked_sentry_{key}",
                 f"  startup_{key} CallerPacket.switch_{key} execution_{key} funded_{key}",
                 f"  access_{key} footprint_{key}). Qed.",
+                f"Theorem progress_{key} : PacketProgress.served reader (tl owner) erased_run {image}",
+                f"  transcript_{key} {args} {stores} {trace}.",
+                f"Proof. exact (PacketProgress.validator _ _ _ _ _ _ _ _ schedule_{key}). Qed.",
                 f"Theorem interrupted_{key} : PacketInterruption.joined erased_run {image}",
                 f"  transcript_{key} {args} {stores} {trace}.",
                 "Proof. exact (PacketInterruption.interrupt _ _ _ _ _ _ _ _ binding_erasure_canonical",
@@ -373,7 +385,7 @@ def units(
                             "packet_session.v", "packet_guard_execution.v", "packet_sentry.v",
                             "packet_sentry_switch.v", "packet_startup.v", "packet_roundtrip.v",
                             "packet_callback_order.v", "packet_abi.v", "packet_handoff.v", "packet_restart.v",
-                            "packet_schedule.v")]
+                            "packet_schedule.v", "packet_progress.v", "packet_transport.v")]
     sources.append((GENERATED, generated))
     for name, data in sources:
         source = data.decode()

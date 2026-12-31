@@ -1347,6 +1347,23 @@ and measures no cycles. A [control](tests/test_holdfast_packet_execution.py#_sch
 checks a total of 373 retirements for one linked instruction and three callbacks,
 including a read that depends on a previous callback's store.
 
+After the public schedule check, the [instruction replay](rocq/packet_progress.v#issue)
+uses just the callback code, register inputs and instruction counts.
+It retains a continuation after each instruction, even midway through
+saving, reloading or clearing registers. For the [nine returns](rocq/packet_progress.v#validator)
+and [guard refusal](rocq/packet_progress.v#refusal), every prefix has
+the predicted effects and can finish within the original instruction count.
+The two-phase replay retains the machine state at the metadata boundary.
+
+The [transport theorem](rocq/packet_transport.v#transfer) allows additional
+target steps. It requires a state relation, progress at each related state,
+agreement on returns and a matching projection for every possible step.
+An unobserved step must consume at least one unit of the supplied reserve.
+No step can replenish it. Under these premises every prefix can finish
+within the instruction count plus the initial reserve. These units count
+steps. Binding the relation and reserve to the installed switcher remains
+part of [compiler refinement](../PLAN.md#q25ao).
+
 For each of the nine validator histories, [interleaving](rocq/packet_interruption.v#interrupt)
 with a permitted callback preserves context byte observations, the
 caller result and loan rights. The six saved guard capabilities are
