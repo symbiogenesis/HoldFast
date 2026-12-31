@@ -780,6 +780,8 @@ def qualify_native_stage0_opt(root: Path, *, replay_rocq: bool = True) -> dict[s
             module_name="NativeStage0Opt",
             audit_filename="AuditNativeStage0Opt.v",
             prefix="holdfast-native-stage0-opt-",
+            # One kernel invocation checks both clients and all four execution routes.
+            timeout=600,
         )
         axioms = list(reported_axioms)
         if axioms:
