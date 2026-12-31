@@ -107,6 +107,11 @@ private const byte AlwaysWord = 157u8;
 private const byte MatchWord = 158u8;
 private const byte DomainWord = 159u8;
 private const byte Reserved = 160u8;
+private const byte Boolean = 161u8;
+private const byte CarrierWord = 162u8;
+private const byte LetWord = 169u8;
+private const byte VarWord = 170u8;
+private const byte ForeachWord = 171u8;
 
 // Compare a whole word as its last eight ASCII bytes and any prefix.
 // The spelling alongside each packed value follows the [lexer](lexer.mll).
@@ -188,7 +193,7 @@ private byte Words2(u64 packed, usize width, u64 prefix)
     if (packed == 0x6d61746368u64) { return MatchWord; } // match
     if (packed == 0x68616e646c65u64) { return MatchWord; } // handle
     if (packed == 0x726568616e646c65u64 && width == 8usize) { return MatchWord; } // rehandle
-    if (packed == 0x63617272696572u64) { return DomainWord; } // carrier
+    if (packed == 0x63617272696572u64) { return CarrierWord; } // carrier
     if (packed == 0x7a65726fu64) { return DomainWord; } // zero
     if (packed == 0x6f6e65u64) { return DomainWord; } // one
     if (packed == 0x616464u64) { return DomainWord; } // add
@@ -201,12 +206,12 @@ private byte Words3(u64 packed, usize width, u64 prefix)
 {
     if (packed == 0x6e74657270726574u64 && width == 9usize && prefix == 0x69u64) { return DomainWord; } // interpret
     if (packed == 0x6c617773u64) { return DomainWord; } // laws
-    if (packed == 0x6c6574u64) { return Reserved; } // let
+    if (packed == 0x6c6574u64) { return LetWord; } // let
     if (packed == 0x72657475726eu64) { return Reserved; } // return
     if (packed == 0x6966u64) { return Reserved; } // if
     if (packed == 0x656c7365u64) { return Reserved; } // else
-    if (packed == 0x74727565u64) { return Reserved; } // true
-    if (packed == 0x66616c7365u64) { return Reserved; } // false
+    if (packed == 0x74727565u64) { return Boolean; } // true
+    if (packed == 0x66616c7365u64) { return Boolean; } // false
     if (packed == 0x737472756374u64) { return Reserved; } // struct
     if (packed == 0x7573696e67u64) { return Reserved; } // using
     if (packed == 0x7472616974u64) { return Reserved; } // trait
@@ -232,8 +237,8 @@ private byte Words4(u64 packed, usize width)
     if (packed == 0x737061776eu64) { return Reserved; } // spawn
     if (packed == 0x636f6d6d6974u64) { return Reserved; } // commit
     if (packed == 0x63616e63656c6564u64 && width == 8usize) { return Reserved; } // canceled
-    if (packed == 0x766172u64) { return Reserved; } // var
-    if (packed == 0x666f7265616368u64) { return Reserved; } // foreach
+    if (packed == 0x766172u64) { return VarWord; } // var
+    if (packed == 0x666f7265616368u64) { return ForeachWord; } // foreach
     if (packed == 0x7768696c65u64) { return Reserved; } // while
     if (packed == 0x63617365u64) { return Reserved; } // case
     if (packed == 0x627265616bu64) { return Reserved; } // break
@@ -376,7 +381,7 @@ private bool IsName(byte tag)
 {
     return tag == Id || tag == MachineDecl || tag == HardwareDecl || tag == StateDecl ||
            tag == RegisterDecl || tag == TransitionDecl || tag == RuleDecl || tag == CycleDecl ||
-           tag == ScheduleDecl || tag == DomainWord || tag == SharedWord || tag == AlwaysWord;
+           tag == ScheduleDecl || tag == DomainWord || tag == CarrierWord || tag == SharedWord || tag == AlwaysWord;
 }
 
 private Token Path(in Span<byte> src, in Span<byte> tape, Token t)
@@ -740,7 +745,7 @@ private Head Typed(in Span<byte> src, in Span<byte> tape, Token first, byte kind
 }
 
 private Head Identify(in Span<byte> src, in Span<byte> tape, Token start, byte parent, bool constant)
-    ~> reads(src, tape), calls(IsSum, IsName, Reject, Advance, Path, Typed, Read)
+    ~> reads(src, tape), calls(IsSum, IsName, Reject, Advance, Path, Typed, Read, TypeEnd)
     requires src.CanRead && tape.CanRead
 {
     let next = Advance(in src, in tape, start);
@@ -754,6 +759,11 @@ private Head Identify(in Span<byte> src, in Span<byte> tape, Token start, byte p
         return Head(Constructor, next, start.First, start.Last, 0usize, 0usize);
     }
     if (parent == DomainDecl) {
+        if (start.Tag == CarrierWord) {
+            let end = TypeEnd(in src, in tape, next);
+            if (end.Tag != Semi) { return Reject(end); }
+            return Head(DomainEntry, next, 0usize, 0usize, next.First, end.Prior);
+        }
         if (start.Tag != DomainWord) { return Reject(start); }
         return Head(DomainEntry, next, 0usize, 0usize, 0usize, 0usize);
     }
@@ -1296,5 +1306,50 @@ public usize Outline(in Span<byte> src, in Span<byte> tape, ref Span<byte> stack
         fuel = fuel - 1usize;
     }
     if (Publishable(done, written, capacity)) { return written; }
+    return 0usize;
+}
+
+// Materialize the nontrivia stream once for the [type grammar](Types.hf).
+// Preserve punctuation, classify values and retain contextual names only
+// where a qualified segment or a binder permits them.
+private byte Symbol(in Span<byte> src, Token t)
+    ~> reads(src), calls(Read, IsName)
+    requires src.CanRead
+{
+    let tag = t.Tag;
+    if (tag == Eof) { return Eof; }
+    if (tag == AlwaysWord) { return Id; }
+    if (tag != Id && tag != SharedWord && IsName(tag)) { return 163u8; }
+    let a = Read(in src, t.First);
+    if (a >= 48u8 && a <= 57u8) { return 164u8; }
+    if (a == 34u8) { return 165u8; }
+    if (a == 39u8 && Read(in src, t.Last.WrappingSub(1usize)) == 39u8) { return 166u8; }
+    if (a == 63u8 && t.First.WrappingAdd(1usize) < t.Last) { return 167u8; }
+    if (tag == Reserved && (a == 33u8 || a == 38u8 || a == 60u8 || a == 61u8 ||
+        a == 62u8 || (a == 124u8 && Read(in src, t.First.WrappingAdd(1usize)) == 124u8))) {
+        return 168u8;
+    }
+    return tag;
+}
+
+public usize Symbols(in Span<byte> src, in Span<byte> tape, ref Span<byte> dst)
+    ~> reads(src, tape), writes(dst), calls(Advance, Live, Put, Symbol)
+    requires src.CanRead && tape.CanRead && dst.CanRead && dst.CanWrite
+{
+    if (src.Length > 65536usize || !src.Disjoint(dst) || !tape.Disjoint(dst)) { return 0usize; }
+    var t = Token(Noise, 0usize, 0usize, 0usize, 0usize);
+    var written = 0usize;
+    var fuel = src.Length + 1usize;
+    while (fuel > 0usize && Live(t.Tag))
+        invariant dst.CanRead && dst.CanWrite
+        decreases fuel
+    {
+        t = Advance(in src, in tape, t);
+        let code = Symbol(in src, t);
+        written = Put(ref dst, written, code, t.First, t.Last);
+        if (written == 0usize) { return 0usize; }
+        fuel = fuel - 1usize;
+    }
+    if (t.Tag == Eof) { return written; }
     return 0usize;
 }

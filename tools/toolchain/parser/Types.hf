@@ -1,0 +1,688 @@
+// SPDX-License-Identifier: Apache-2.0
+module Compiler.Types;
+
+// Read the [classified stream](Declarations.hf#Symbols) and the independent
+// declaration ranges in lockstep. Positions are byte offsets into seven-byte
+// records, each carrying a tag and two original source offsets.
+private const byte Eof = 0u8;
+private const byte Id = 1u8;
+private const byte Arrow = 3u8;
+private const byte Syntax = 6u8;
+private const byte Limit = 7u8;
+private const byte Bracket = 8u8;
+private const byte EndBracket = 9u8;
+private const byte Accepted = 35u8;
+private const byte Lifetime = 39u8;
+private const byte Paren = 40u8;
+private const byte EndParen = 41u8;
+private const byte Comma = 44u8;
+private const byte Dot = 46u8;
+private const byte Colon = 58u8;
+private const byte Less = 60u8;
+private const byte Greater = 62u8;
+private const byte AtSign = 64u8;
+private const byte Effect = 83u8;
+private const byte TypeWord = 86u8;
+private const byte Effects = 115u8;
+private const byte Brace = 123u8;
+private const byte EndBrace = 125u8;
+private const byte ConstWord = 133u8;
+private const byte Ghost = 140u8;
+private const byte RefWord = 141u8;
+private const byte Shared = 142u8;
+private const byte Mode = 143u8;
+private const byte Captures = 144u8;
+private const byte Grade = 145u8;
+private const byte Region = 146u8;
+private const byte Callable = 147u8;
+private const byte WithWord = 148u8;
+private const byte Contextual = 163u8;
+private const byte Symbolic = 168u8;
+private const byte LetWord = 169u8;
+private const byte VarWord = 170u8;
+private const byte ForeachWord = 171u8;
+
+// Each push opens one node. Each pop emits its final kind and complete
+// byte range. Even an unnamed parameter and its equal-span type have
+// different frames.
+private const byte OpenNode = 10u8;
+private const byte NamedNode = 11u8;
+private const byte ModifiedNode = 12u8;
+private const byte ComputedNode = 13u8;
+private const byte TupleNode = 14u8;
+private const byte GroupNode = 15u8;
+private const byte ExplicitNode = 16u8;
+private const byte LifetimeNode = 17u8;
+private const byte FunctionNode = 18u8;
+private const byte GenericNode = 19u8;
+private const byte ParameterNode = 20u8;
+private const byte CaptureNode = 21u8;
+private const byte ConstraintNode = 22u8;
+private const byte ValueNode = 23u8;
+private const byte OperatorNode = 24u8;
+private const byte BoolNode = 25u8;
+private const byte NatNode = 26u8;
+private const byte StringNode = 27u8;
+private const byte CharNode = 28u8;
+private const byte HoleNode = 29u8;
+private const byte LetNode = 30u8;
+private const byte VarNode = 31u8;
+private const byte ConstNode = 32u8;
+
+private byte Read(in Span<byte> data, usize i)
+    ~> reads(data)
+    requires data.CanRead
+{
+    if (i < data.Length) { return data[i]; }
+    return Eof;
+}
+
+private usize Offset(in Span<byte> data, usize i)
+    ~> reads(data), calls(Read)
+    requires data.CanRead
+{
+    return usize.From(Read(in data, i)) |
+           usize.From(Read(in data, i.WrappingAdd(1usize))).ShiftLeft(8usize) |
+           usize.From(Read(in data, i.WrappingAdd(2usize))).ShiftLeft(16usize);
+}
+
+private byte Octet(usize n)
+{
+    match (u8.TryFrom(n & 255usize))
+    {
+        Ok(b) => { return b; },
+        Err(_) => { return 0u8; }
+    }
+}
+
+private record Event(byte Code, usize First, usize Last);
+
+private Event Fetch(in Span<byte> data, usize i)
+    ~> reads(data), calls(Read, Offset)
+    requires data.CanRead
+{
+    return Event(Read(in data, i), Offset(in data, i.WrappingAdd(1usize)), Offset(in data, i.WrappingAdd(4usize)));
+}
+
+private usize Put(ref Span<byte> dst, usize i, Event e)
+    ~> writes(dst), calls(Octet)
+    requires dst.CanRead && dst.CanWrite
+{
+    if (i > 8388608usize || i + 7usize > dst.Length || e.First > e.Last || e.Last > 65536usize) {
+        return 8388609usize;
+    }
+    var outBytes = dst.Slice(i, 7usize);
+    outBytes[0usize] = e.Code;
+    outBytes[1usize] = Octet(e.First);
+    outBytes[2usize] = Octet(e.First.ShiftRight(8usize));
+    outBytes[3usize] = Octet(e.First.ShiftRight(16usize));
+    outBytes[4usize] = Octet(e.Last);
+    outBytes[5usize] = Octet(e.Last.ShiftRight(8usize));
+    outBytes[6usize] = Octet(e.Last.ShiftRight(16usize));
+    return i + 7usize;
+}
+
+private bool Name(byte tag)
+{
+    return tag == Id || tag == Shared || tag == Contextual;
+}
+
+private usize Path(in Span<byte> tape, usize pos)
+    ~> reads(tape), calls(Read, Name)
+    requires tape.CanRead
+{
+    var i = pos.WrappingAdd(7usize);
+    var fuel = tape.Length;
+    while (fuel >= 14usize && Read(in tape, i) == Dot && Name(Read(in tape, i.WrappingAdd(7usize))))
+        decreases fuel
+    {
+        i = i.WrappingAdd(14usize);
+        fuel = fuel - 14usize;
+    }
+    return i;
+}
+
+// The [scanner](Pure.hf#Surface) has matched the delimiter kinds.
+// Comparisons in a computed type, contract, grade or parenthesized
+// value argument therefore never change the type argument depth.
+private usize Balanced(in Span<byte> tape, usize pos)
+    ~> reads(tape), calls(Read)
+    requires tape.CanRead
+{
+    var i = pos.WrappingAdd(7usize);
+    var depth = 1usize;
+    var fuel = tape.Length;
+    while (fuel >= 7usize && depth > 0usize && i < tape.Length)
+        decreases fuel
+    {
+        let tag = Read(in tape, i);
+        if (tag == Paren || tag == Bracket || tag == Brace) {
+            depth = depth.WrappingAdd(1usize);
+        } else if (tag == EndParen || tag == EndBracket || tag == EndBrace) {
+            depth = depth - 1usize;
+        }
+        i = i.WrappingAdd(7usize);
+        fuel = fuel - 7usize;
+    }
+    if (depth > 0usize) { return pos; }
+    return i;
+}
+
+private usize GradeEnd(in Span<byte> tape, usize pos)
+    ~> reads(tape), calls(Read, Balanced)
+    requires tape.CanRead
+{
+    var i = pos;
+    var fuel = tape.Length;
+    var tag = Read(in tape, i);
+    while (fuel >= 7usize && tag != Eof && tag != Comma && tag != EndParen)
+        decreases fuel
+    {
+        if (tag == Paren || tag == Brace || tag == Bracket) {
+            i = Balanced(in tape, i);
+        } else {
+            i = i.WrappingAdd(7usize);
+        }
+        tag = Read(in tape, i);
+        fuel = fuel - 7usize;
+    }
+    return i;
+}
+
+private const byte Full = 1u8;
+private const byte Nonfunction = 2u8;
+private const byte Named = 3u8;
+private const byte Argument = 4u8;
+private const byte Bare = 5u8;
+private const byte Arguments = 6u8;
+private const byte Loan = 7u8;
+private const byte AfterLifetime = 8u8;
+private const byte AfterResultLifetime = 9u8;
+private const byte AfterBareLifetime = 10u8;
+private const byte Modified = 11u8;
+private const byte Explicit = 12u8;
+private const byte Product = 13u8;
+private const byte Tuple = 14u8;
+private const byte Constraint = 15u8;
+private const byte Bounds = 16u8;
+
+private const byte Generic = 20u8;
+private const byte GhostName = 21u8;
+private const byte EndGeneric = 22u8;
+private const byte Parameter = 23u8;
+private const byte ParameterName = 24u8;
+private const byte MoreGenerics = 25u8;
+private const byte Parameters = 26u8;
+private const byte MoreParameters = 27u8;
+private const byte Returns = 28u8;
+private const byte Suffix = 29u8;
+private const byte Capture = 30u8;
+private const byte Bound = 31u8;
+private const byte MoreEffects = 32u8;
+private const byte Contracts = 33u8;
+private const byte Local = 34u8;
+private const byte LetName = 35u8;
+private const byte VarName = 36u8;
+private const byte ConstName = 37u8;
+
+// Continue with Resume after Child returns. A zero Resume completes
+// the current production at Next, using Code for the closing event.
+private record Action(usize Next, byte Resume, byte Child, byte Code);
+
+private Action Error(usize pos)
+{
+    return Action(pos, 0u8, 0u8, Syntax);
+}
+
+private Action Done(usize pos, byte code)
+{
+    return Action(pos, 0u8, 0u8, code);
+}
+
+private Action Descend(usize pos, byte continuation, byte child)
+{
+    return Action(pos, continuation, child, 0u8);
+}
+
+private Action Applied(in Span<byte> tape, usize pos)
+    ~> reads(tape), calls(Path, Read, Done, Descend)
+    requires tape.CanRead
+{
+    let end = Path(in tape, pos);
+    if (Read(in tape, end) == Less) { return Descend(end.WrappingAdd(7usize), Arguments, Argument); }
+    return Done(end, NamedNode);
+}
+
+private Action Prefix(in Span<byte> tape, usize pos, byte rule, byte tag)
+    ~> reads(tape), calls(Read, Descend)
+    requires tape.CanRead
+{
+    let next = if (tag == Shared) pos.WrappingAdd(14usize) else pos.WrappingAdd(7usize);
+    if (Read(in tape, next) == Less) {
+        if (rule == Nonfunction) { return Descend(next, AfterResultLifetime, Loan); }
+        if (rule == Bare) { return Descend(next, AfterBareLifetime, Loan); }
+        return Descend(next, AfterLifetime, Loan);
+    }
+    return Descend(next, Modified, rule);
+}
+
+private Action Head(in Span<byte> tape, usize pos, byte rule, byte tag, byte second)
+    ~> reads(tape), calls(Prefix, Applied, Descend, Error, Done, Read, Balanced)
+    requires tape.CanRead
+{
+    let next = pos.WrappingAdd(7usize);
+    if (rule != Named && (tag == Mode || tag == RefWord || tag == Ghost || (tag == Shared && second == RefWord))) {
+        return Prefix(in tape, pos, rule, tag);
+    }
+    if (tag == Id || tag == Shared) { return Applied(in tape, pos); }
+    if (rule == Named) { return Error(pos); }
+    if (tag == TypeWord) {
+        if (second != Bracket) { return Error(next); }
+        let inner = next.WrappingAdd(7usize);
+        if (Read(in tape, inner) == EndBracket) { return Error(inner); }
+        let end = Balanced(in tape, next);
+        if (end == next) { return Error(next); }
+        return Done(end, ComputedNode);
+    }
+    if (tag == Paren && rule != Bare) { return Descend(next, Product, Full); }
+    if (tag == Callable && rule != Nonfunction) {
+        if (second == Less) { return Descend(next.WrappingAdd(7usize), MoreGenerics, Generic); }
+        return Descend(next, Parameters, 0u8);
+    }
+    return Error(pos);
+}
+
+private bool Operator(byte tag)
+{
+    return tag == Symbolic || tag == 33u8 || tag == 37u8 || tag == 38u8 ||
+           tag == 42u8 || tag == 43u8 || tag == 45u8 || tag == 47u8 ||
+           tag == Less || tag == Greater || tag == 94u8 || tag == 124u8 || tag == 126u8;
+}
+
+private Action TypeArgument(in Span<byte> tape, usize pos, byte tag, byte second)
+    ~> reads(tape), calls(Done, Descend, Head, Error, Balanced, Operator)
+    requires tape.CanRead
+{
+    let next = pos.WrappingAdd(7usize);
+    if (tag == Lifetime) { return Done(next, LifetimeNode); }
+    if (tag == 161u8) { return Done(next, BoolNode); }
+    if (tag == 164u8) { return Done(next, NatNode); }
+    if (tag == 165u8) { return Done(next, StringNode); }
+    if (tag == 166u8) { return Done(next, CharNode); }
+    if (tag == 167u8) { return Done(next, HoleNode); }
+    if (tag == TypeWord && second != Bracket) { return Descend(next, Explicit, Full); }
+    if (tag == Paren) {
+        if (second == EndParen) { return Error(next); }
+        let end = Balanced(in tape, pos);
+        if (end == pos) { return Error(pos); }
+        if (Operator(second) && end == pos.WrappingAdd(21usize)) { return Done(end, OperatorNode); }
+        return Done(end, ValueNode);
+    }
+    return Head(in tape, pos, Bare, tag, second);
+}
+
+private Action Structure(in Span<byte> tape, usize pos, byte rule, byte tag, byte second)
+    ~> reads(tape), calls(Error, Descend, Done, Read, Name)
+    requires tape.CanRead
+{
+    let next = pos.WrappingAdd(7usize);
+    let after = next.WrappingAdd(7usize);
+    if (rule == Loan) {
+        if (second != Lifetime) { return Error(next); }
+        if (Read(in tape, after) != Greater) { return Error(after); }
+        return Done(after.WrappingAdd(7usize), LifetimeNode);
+    }
+    if (rule == AfterLifetime) { return Descend(pos, Modified, Full); }
+    if (rule == AfterResultLifetime) { return Descend(pos, Modified, Nonfunction); }
+    if (rule == AfterBareLifetime) { return Descend(pos, Modified, Bare); }
+    if (rule == Modified) { return Done(pos, ModifiedNode); }
+    if (rule == Explicit) { return Done(pos, ExplicitNode); }
+    if (rule == Constraint) {
+        if (tag != 156u8 || !Name(second)) { return Error(next); }
+        if (Read(in tape, after) != Colon) { return Error(after); }
+        return Descend(after.WrappingAdd(7usize), Bounds, Named);
+    }
+    if (rule == Bounds) {
+        if (tag == Comma) { return Descend(next, Bounds, Named); }
+        return Done(pos, ConstraintNode);
+    }
+    if (rule == Arguments) {
+        if (tag == Greater) { return Done(next, NamedNode); }
+        if (tag != Comma) { return Error(pos); }
+        if (second == Greater) { return Done(after, NamedNode); }
+        return Descend(next, Arguments, Argument);
+    }
+    if (tag == EndParen && rule == Product) { return Done(next, GroupNode); }
+    if (tag == EndParen && rule == Tuple) { return Done(next, TupleNode); }
+    if (tag != Comma) { return Error(pos); }
+    if (second == EndParen && rule == Tuple) { return Done(after, TupleNode); }
+    return Descend(next, Tuple, Full);
+}
+
+private Action Binder(in Span<byte> tape, usize pos, byte rule, byte tag, byte second)
+    ~> reads(tape), calls(Name, Error, Descend, Done, Read, GradeEnd)
+    requires tape.CanRead
+{
+    let next = pos.WrappingAdd(7usize);
+    let after = next.WrappingAdd(7usize);
+    if (rule == Parameter) {
+        let head = if (tag == ConstWord) next else pos;
+        return Descend(head, ParameterName, Full);
+    }
+    if (rule == ParameterName) {
+        let tail = if (Name(tag)) next else pos;
+        if (Read(in tape, tail) == AtSign) {
+            let start = tail.WrappingAdd(7usize);
+            let end = GradeEnd(in tape, start);
+            if (end == start) { return Error(start); }
+            return Done(end, ParameterNode);
+        }
+        return Done(tail, ParameterNode);
+    }
+    if (rule == EndGeneric) { return Done(pos, GenericNode); }
+    if (rule == GhostName) {
+        if (!Name(tag)) { return Error(pos); }
+        return Done(next, GenericNode);
+    }
+    if (tag == Ghost) { return Descend(next, GhostName, Full); }
+    if (tag == Region) {
+        if (second != Lifetime) { return Error(next); }
+        return Done(after, GenericNode);
+    }
+    if (tag == Grade || tag == Captures || tag == Effect) {
+        if (!Name(second)) { return Error(next); }
+        if (tag != Grade) { return Done(after, GenericNode); }
+        if (Read(in tape, after) != Colon) { return Error(after); }
+        return Descend(after.WrappingAdd(7usize), EndGeneric, Full);
+    }
+    if (!Name(tag)) { return Error(pos); }
+    if (second == Colon) { return Descend(after, EndGeneric, Nonfunction); }
+    return Done(next, GenericNode);
+}
+
+private Action Signature(usize pos, byte rule, byte tag, byte second)
+    ~> calls(Error, Descend)
+{
+    let next = pos.WrappingAdd(7usize);
+    let after = next.WrappingAdd(7usize);
+    if (rule == MoreGenerics) {
+        if (tag == Greater) { return Descend(next, Parameters, 0u8); }
+        if (tag != Comma) { return Error(pos); }
+        if (second == Greater) { return Descend(after, Parameters, 0u8); }
+        return Descend(next, MoreGenerics, Generic);
+    }
+    if (rule == Parameters) {
+        if (tag != Paren) { return Error(pos); }
+        if (second == EndParen) { return Descend(after, Returns, 0u8); }
+        return Descend(next, MoreParameters, Parameter);
+    }
+    if (rule == MoreParameters) {
+        if (tag == EndParen) { return Descend(next, Returns, 0u8); }
+        if (tag != Comma) { return Error(pos); }
+        if (second == EndParen) { return Descend(after, Returns, 0u8); }
+        return Descend(next, MoreParameters, Parameter);
+    }
+    if (tag != Arrow) { return Error(pos); }
+    return Descend(next, Suffix, Nonfunction);
+}
+
+private Action Qualifiers(in Span<byte> tape, usize pos, byte rule, byte tag, byte second)
+    ~> reads(tape), calls(Error, Descend, Done, Name, Path, Balanced)
+    requires tape.CanRead
+{
+    let next = pos.WrappingAdd(7usize);
+    let after = next.WrappingAdd(7usize);
+    if (rule == Suffix && tag == Captures) { return Descend(pos, Bound, Capture); }
+    if (rule == Capture) {
+        if (!Name(second)) { return Error(next); }
+        return Done(Path(in tape, next), CaptureNode);
+    }
+    if ((rule == Suffix || rule == Bound) && tag == Effects) {
+        if (second == Paren) { return Descend(after, MoreEffects, Full); }
+        return Descend(next, Contracts, Named);
+    }
+    if (rule == MoreEffects) {
+        if (tag == EndParen) { return Descend(next, Contracts, 0u8); }
+        if (tag != Comma) { return Error(pos); }
+        if (second == EndParen) { return Descend(after, Contracts, 0u8); }
+        return Descend(next, MoreEffects, Full);
+    }
+    if (tag == WithWord) {
+        if (second != Brace) { return Error(next); }
+        let end = Balanced(in tape, next);
+        if (end == next) { return Error(next); }
+        return Done(end, FunctionNode);
+    }
+    return Done(pos, FunctionNode);
+}
+
+private Action Binding(usize pos, byte rule, byte tag, byte second)
+    ~> calls(Descend, Error, Done, Name)
+{
+    let next = pos.WrappingAdd(7usize);
+    if (rule == Local) {
+        if (tag == ConstWord) { return Descend(next, ConstName, Full); }
+        if (tag == VarWord) { return Descend(next, VarName, Full); }
+        return Descend(next, LetName, Full);
+    }
+    if (!Name(tag)) { return Error(pos); }
+    if (second != 61u8 && (rule == ConstName || second != AtSign)) { return Error(next); }
+    if (rule == ConstName) { return Done(next, ConstNode); }
+    if (rule == VarName) { return Done(next, VarNode); }
+    return Done(next, LetNode);
+}
+
+private Action Step(in Span<byte> tape, usize pos, byte rule)
+    ~> reads(tape), calls(Read, Head, TypeArgument, Structure, Binder, Signature, Qualifiers, Binding)
+    requires tape.CanRead
+{
+    let tag = Read(in tape, pos);
+    let second = Read(in tape, pos.WrappingAdd(7usize));
+    if (rule == Argument) { return TypeArgument(in tape, pos, tag, second); }
+    if (rule <= Bare) { return Head(in tape, pos, rule, tag, second); }
+    if (rule <= Bounds) { return Structure(in tape, pos, rule, tag, second); }
+    if (rule <= ParameterName) { return Binder(in tape, pos, rule, tag, second); }
+    if (rule <= Returns) { return Signature(pos, rule, tag, second); }
+    if (rule >= Local) { return Binding(pos, rule, tag, second); }
+    return Qualifiers(in tape, pos, rule, tag, second);
+}
+
+// Type ranges from [the declaration events](Declarations.hf#Describe)
+// include results, implementation targets, interface and kind annotations,
+// generic and parameter sites, and each entire where clause.
+private byte Root(byte code)
+{
+    if (code == 117u8 || code == 120u8) { return Nonfunction; }
+    if (code == 118u8) { return Named; }
+    if (code == 156u8) { return Constraint; }
+    if (code == 108u8 || (code >= 123u8 && code <= 127u8)) { return Full; }
+    return 0u8;
+}
+
+private record Frame(byte Rule, usize First);
+
+private bool Fits(usize depth, usize capacity, usize start)
+    ensures result ==> depth <= 255usize
+    ensures result ==> start <= 65535usize
+{
+    if (depth > 255usize) { return false; }
+    if (start > 65535usize) { return false; }
+    if (depth.WrappingMul(3usize).WrappingAdd(3usize) > capacity) { return false; }
+    return true;
+}
+
+private bool Save(ref Span<byte> stack, usize depth, Frame f)
+    ~> writes(stack), calls(Fits, Octet)
+    requires stack.CanRead && stack.CanWrite
+{
+    if (!Fits(depth, stack.Length, f.First)) { return false; }
+    let i = depth.WrappingMul(3usize);
+    if (i > 768usize || i + 3usize > stack.Length) { return false; }
+    var slot = stack.Slice(i, 3usize);
+    slot[0usize] = f.Rule;
+    slot[1usize] = Octet(f.First);
+    slot[2usize] = Octet(f.First.ShiftRight(8usize));
+    return true;
+}
+
+private Frame Restore(in Span<byte> stack, usize depth)
+    ~> reads(stack), calls(Read)
+    requires stack.CanRead
+{
+    let i = depth.WrappingMul(3usize);
+    let first = usize.From(Read(in stack, i.WrappingAdd(1usize))) |
+                usize.From(Read(in stack, i.WrappingAdd(2usize))).ShiftLeft(8usize);
+    return Frame(Read(in stack, i), first);
+}
+
+private bool Publishable(bool done, usize written, usize capacity)
+    ensures result ==> written <= capacity
+    ensures result ==> done
+{
+    if (!done) { return false; }
+    if (written > capacity) { return false; }
+    return true;
+}
+
+private record State(Frame Current, usize Depth, usize Pos, usize Cursor, Event Output);
+
+private bool Body(byte code)
+{
+    return code == 113u8 || code == 114u8;
+}
+
+// Distinguish an annotation from a tuple or constructor pattern and an
+// inferred binding. Iteration modes and callable parameters have their
+// own introducers and do not start a local initializer here.
+private bool Annotated(in Span<byte> tape, usize pos, byte keyword)
+    ~> reads(tape), calls(Read, Name, Path, Balanced)
+    requires tape.CanRead
+{
+    if (keyword != LetWord && keyword != VarWord && keyword != ConstWord) { return false; }
+    let prior = Read(in tape, pos.WrappingSub(7usize));
+    if (keyword == ConstWord) { return prior != Paren && prior != Comma; }
+    if (prior == Paren && Read(in tape, pos.WrappingSub(14usize)) == ForeachWord) { return false; }
+    let head = pos.WrappingAdd(7usize);
+    let tag = Read(in tape, head);
+    if (tag == Paren) { return Name(Read(in tape, Balanced(in tape, head))); }
+    if (tag == Mode || tag == Ghost || tag == RefWord || tag == TypeWord || tag == Callable) { return true; }
+    if (!Name(tag)) { return false; }
+    let tail = Read(in tape, Path(in tape, head));
+    return Name(tail) || tail == Less || (tag == Shared && tail == RefWord);
+}
+
+private State InBody(in Span<byte> tape, State s, Event site, Event token)
+    ~> reads(tape), calls(Annotated)
+    requires tape.CanRead
+{
+    let none = Event(0u8, 0usize, 0usize);
+    if (token.First >= site.Last || token.Code == Eof) {
+        return State(s.Current, 0usize, s.Pos, s.Cursor.WrappingAdd(7usize), none);
+    }
+    if (token.First >= site.First && Annotated(in tape, s.Pos, token.Code)) {
+        let local = Frame(Local, token.First);
+        return State(local, 0usize, s.Pos, s.Cursor, Event(OpenNode, token.First, token.First));
+    }
+    return State(s.Current, 0usize, s.Pos.WrappingAdd(7usize), s.Cursor, none);
+}
+
+private State Seek(State s, Event site, Event token)
+    ~> calls(Root)
+{
+    let rule = Root(site.Code);
+    let none = Event(0u8, 0usize, 0usize);
+    if (site.Code == Accepted) { return State(s.Current, 0usize, s.Pos, s.Cursor, site); }
+    if (rule == 0u8) { return State(s.Current, 0usize, s.Pos, s.Cursor.WrappingAdd(7usize), none); }
+    if (token.First < site.First && token.Code != Eof) {
+        return State(s.Current, 0usize, s.Pos.WrappingAdd(7usize), s.Cursor, none);
+    }
+    if (token.First != site.First || token.Code == Eof) {
+        return State(s.Current, 0usize, s.Pos, s.Cursor, Event(Syntax, token.First, token.First));
+    }
+    return State(Frame(rule, site.First), 0usize, s.Pos, s.Cursor, Event(OpenNode, site.First, site.First));
+}
+
+private State Apply(in Span<byte> tape, ref Span<byte> stack, State s, Event site)
+    ~> reads(tape), writes(stack), calls(Step, Save, Restore, Offset, Body)
+    requires tape.CanRead && stack.CanRead && stack.CanWrite
+{
+    let action = Step(in tape, s.Pos, s.Current.Rule);
+    let pos = action.Next;
+    let start = Offset(in tape, pos.WrappingAdd(1usize));
+    let end = Offset(in tape, pos.WrappingSub(3usize));
+    if (action.Code == Syntax || end > site.Last ||
+        (action.Resume == 0u8 && s.Depth == 0usize && !Body(site.Code) && end != site.Last)) {
+        return State(s.Current, s.Depth, pos, s.Cursor, Event(Syntax, start, start));
+    }
+    if (action.Resume == 0u8) {
+        let node = Event(action.Code, s.Current.First, end);
+        if (s.Depth > 0usize) {
+            let depth = s.Depth - 1usize;
+            return State(Restore(in stack, depth), depth, pos, s.Cursor, node);
+        }
+        let cursor = if (Body(site.Code)) s.Cursor else s.Cursor.WrappingAdd(7usize);
+        return State(Frame(0u8, 0usize), 0usize, pos, cursor, node);
+    }
+    let frame = Frame(action.Resume, s.Current.First);
+    if (action.Child == 0u8) {
+        return State(frame, s.Depth, pos, s.Cursor, Event(0u8, 0usize, 0usize));
+    }
+    if (!Save(ref stack, s.Depth, frame)) {
+        return State(frame, s.Depth, pos, s.Cursor, Event(Limit, start, start));
+    }
+    let child = Frame(action.Child, start);
+    return State(child, s.Depth.WrappingAdd(1usize), pos, s.Cursor, Event(OpenNode, start, start));
+}
+
+private State Advance(in Span<byte> tape, ref Span<byte> stack, State s, Event site)
+    ~> reads(tape), writes(stack), calls(Fetch, Seek, Apply, Body, InBody)
+    requires tape.CanRead && stack.CanRead && stack.CanWrite
+{
+    if (s.Current.Rule == 0u8) {
+        let token = Fetch(in tape, s.Pos);
+        if (Body(site.Code)) { return InBody(in tape, s, site, token); }
+        return Seek(s, site, token);
+    }
+    return Apply(in tape, ref stack, s, site);
+}
+
+private record Receipt(usize Written, bool Done);
+
+private Receipt Emit(ref Span<byte> dst, usize written, Event event)
+    ~> writes(dst), calls(Put)
+    requires dst.CanRead && dst.CanWrite
+{
+    if (event.Code == 0u8) { return Receipt(written, false); }
+    let refused = event.Code == Syntax || event.Code == Limit;
+    let offset = if (refused) 0usize else written;
+    let end = Put(ref dst, offset, event);
+    return Receipt(end, refused || event.Code == Accepted);
+}
+
+public usize Types(in Span<byte> tape, in Span<byte> declarations, ref Span<byte> stack, ref Span<byte> dst)
+    ~> reads(tape, declarations), writes(stack, dst), calls(Fetch, Advance, Emit, Publishable)
+    requires tape.CanRead && declarations.CanRead && stack.CanRead && stack.CanWrite && dst.CanRead && dst.CanWrite
+{
+    if (tape.Length > 8388608usize || declarations.Length > 8388608usize || dst.Length > 8388608usize ||
+        !tape.Disjoint(stack) || !tape.Disjoint(dst) || !declarations.Disjoint(stack) ||
+        !declarations.Disjoint(dst) || !stack.Disjoint(dst)) {
+        return 0usize;
+    }
+    let capacity = dst.Length;
+    var s = State(Frame(0u8, 0usize), 0usize, 0usize, 0usize, Event(0u8, 0usize, 0usize));
+    var output = Receipt(0usize, false);
+    // One declaration scan and one token scan. Allow sixteen transitions
+    // per token, including continuations that consume no new input.
+    var fuel = tape.Length.WrappingMul(3usize).WrappingAdd(declarations.Length);
+    while (fuel > 0usize && !output.Done && output.Written <= capacity && s.Cursor < declarations.Length)
+        invariant stack.CanRead && stack.CanWrite && dst.CanRead && dst.CanWrite
+        decreases fuel
+    {
+        let site = Fetch(in declarations, s.Cursor);
+        s = Advance(in tape, ref stack, s, site);
+        output = Emit(ref dst, output.Written, s.Output);
+        fuel = fuel - 1usize;
+    }
+    if (Publishable(output.Done, output.Written, capacity)) { return output.Written; }
+    return 0usize;
+}

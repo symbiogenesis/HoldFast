@@ -22,8 +22,11 @@ _GRAMMAR = "tools/toolchain/parser/Pure.hf"
 _DRIVER = "tools/toolchain/parser/pure_driver.c"
 _DECLARATIONS = "tools/toolchain/parser/Declarations.hf"
 _DECL_DRIVER = "tools/toolchain/parser/declarations_driver.c"
+_TYPES = "tools/toolchain/parser/Types.hf"
+_TYPE_DRIVER = "tools/toolchain/parser/types_driver.c"
 _INPUTS = (
-    _GRAMMAR, _DRIVER, _DECLARATIONS, _DECL_DRIVER, "tools/toolchain/native_parser.py", "tools/toolchain/sync_lowering.py",
+    _GRAMMAR, _DRIVER, _DECLARATIONS, _DECL_DRIVER, _TYPES, _TYPE_DRIVER,
+    "tools/toolchain/native_parser.py", "tools/toolchain/sync_lowering.py",
     "tools/toolchain/ast.py", "tools/toolchain/__init__.py", "tools/toolchain/migration.py",
     *parser.INPUT_PATHS, "tools/toolchain/surface_syntax.py",
 )
@@ -68,6 +71,7 @@ class SurfaceIndex:
     layout: list[list[int]]
     names: list[_Name]
     declarations: list[dict[str, object]]
+    types: list[dict[str, object]]
 
 
 def _join_paths(parts: list[_Name]) -> list[_Name]:
@@ -153,7 +157,7 @@ def _check_binders(row: _Node) -> None:
 
 
 def _outline(source: bytes, layout: list[list[int]], events: Iterator[tuple[int, int, int, list[int], bool]],
-             failed: bool) -> list[_Node]:
+             failed: bool, *, typed: bool = False) -> list[_Node]:
     """Validate ownership, nesting and token alignment before publishing a declaration index."""
     tokens = {a: i for i, (a, b) in enumerate(layout) if not source[a:b].startswith((b"//", b"/*"))}
     ends = {b: i for i, (a, b) in enumerate(layout) if a in tokens}
@@ -163,7 +167,7 @@ def _outline(source: bytes, layout: list[list[int]], events: Iterator[tuple[int,
     for code, start, stop, _, last in events:
         if code in _FAILURES and last and failed and not rows and 0 <= start == stop <= len(source):
             _refuse(source, _FAILURES[code], start)
-        if code == _ACCEPT and last and not failed and start == stop == len(source) and not stack:
+        if code == _ACCEPT and last != typed and (typed or not failed) and start == stop == len(source) and not stack:
             return rows
         if code == 112 and stack and start == stop and stop in ends and stop >= final:
             row = rows[stack.pop()]
@@ -237,6 +241,139 @@ def _outline(source: bytes, layout: list[list[int]], events: Iterator[tuple[int,
         else:
             raise ValueError("invalid declaration event")
     raise ValueError("missing declaration verdict")
+
+
+# [Type events](parser/Types.hf#Types) distinguish equal-span nodes by
+# explicit pushes, including callable parameters without names or grades.
+_TYPE_KINDS = dict(enumerate((
+    "type", "modified_type", "computed_type", "tuple_type", "group_type", "type_argument",
+    "lifetime", "function_type", "generic_parameter", "parameter", "capture", "type_constraint",
+    "group", "operator", "bool", "nat", "string", "character", "hole",
+    "let", "var", "constant_local",
+), 11))
+_TYPE_ROOTS = {"type", "modified_type", "computed_type", "tuple_type", "group_type", "function_type"}
+_LOCAL_KEYWORDS = {"let": b"let", "var": b"var", "constant_local": b"const"}
+
+
+def _type_sites(declarations: list[_Node]) -> list[tuple[list[int], str]]:
+    sites: list[tuple[list[int], str]] = []
+    for row in declarations:
+        sites.extend((cast("list[int]", row[key]), "body") for key in ("body", "cancel") if key in row)
+        sites.extend((cast("list[int]", row[key]), "type" if key == "interface" else "")
+                     for key in ("type", "target", "interface", "kind_annotation") if key in row)
+        for key in ("generics", "parameters", "contracts"):
+            for part in cast("list[_Node]", row[key]):
+                if part.get("role") == "where":
+                    sites.append((cast("list[int]", part["span"]), "type_constraint"))
+                elif "type" in part:
+                    sites.append((cast("list[int]", part["type"]), str(part["type_kind"])))
+    return sorted(sites)
+
+
+def _type_shape(kind: str, children: list[str]) -> bool:
+    if kind == "type":
+        return all(child not in {"parameter", "generic_parameter", "capture", "type_constraint"}
+                   and child not in _LOCAL_KEYWORDS for child in children)
+    if kind == "type_constraint":
+        return bool(children) and all(child == "type" for child in children)
+    if kind == "tuple_type":
+        return len(children) >= 2 and all(child in _TYPE_ROOTS for child in children)
+    if kind == "function_type":
+        i = 0
+        for role in ("generic_parameter", "parameter"):
+            while i < len(children) and children[i] == role:
+                i += 1
+        if i == len(children) or children[i] not in _TYPE_ROOTS - {"function_type"}:
+            return False
+        i += 1
+        if children[i:i + 1] == ["capture"]:
+            i += 1
+        return all(child in _TYPE_ROOTS for child in children[i:])
+    if kind == "generic_parameter" and not children:
+        return True
+    if kind in _LOCAL_KEYWORDS or kind in {"group_type", "modified_type", "type_argument", "parameter", "generic_parameter"}:
+        if kind == "modified_type" and children[:1] == ["lifetime"]:
+            children = children[1:]
+        return len(children) == 1 and children[0] in _TYPE_ROOTS
+    return not children
+
+
+def _types(source: bytes, layout: list[list[int]], declarations: list[_Node],
+           events: Iterator[tuple[int, int, int, list[int], bool]], failed: bool) -> list[_Node]:
+    """Check every type root against its declaration and each child against the open frame."""
+    tokens = [(a, b) for a, b in layout if not source[a:b].startswith((b"//", b"/*"))]
+    starts = {a: i for i, (a, _) in enumerate(tokens)}
+    ends = {b: i + 1 for i, (_, b) in enumerate(tokens)}
+    sites = _type_sites(declarations)
+    site = floor = 0
+    rows: list[_Node] = []
+    stack: list[tuple[int, list[int]]] = []
+
+    def gap(first: int, end: int) -> bytes:
+        return b"".join(source[a:b] for a, b in tokens[first:end])
+
+    def named(first: int, end: int, children: list[int]) -> bool:
+        i = first
+        while i < end:
+            a, b = tokens[i]
+            if not ast.IDENTIFIER.fullmatch(source[a:b].decode("ascii")):
+                return False
+            i += 1
+            if i == end or gap(i, i + 1) != b".":
+                break
+            i += 1
+        if not children:
+            return i == end
+        for index, child in enumerate(children):
+            left, right = cast("list[int]", rows[child]["span"])
+            if gap(i, starts[left]) != (b"<" if index == 0 else b","):
+                return False
+            i = ends[right]
+        return gap(i, end) in (b">", b",>")
+    for code, start, stop, _, last in events:
+        if code in _FAILURES and last and failed and not rows and 0 <= start == stop <= len(source):
+            _refuse(source, _FAILURES[code], start)
+        while not stack and site < len(sites) and sites[site][1] == "body" and start >= sites[site][0][1]:
+            site += 1
+        if code == _ACCEPT and last and not failed and start == stop == len(source) and not stack and site == len(sites):
+            return rows
+        if site >= len(sites) or start not in starts:
+            raise ValueError("unowned type event")
+        (lo, hi), expected = sites[site]
+        if code == 10 and start == stop:
+            if (len(stack) > ast.MAX_SYNTAX_DEPTH or not max(floor, lo) <= start < hi
+                    or (not stack and expected != "body" and start != lo)):
+                raise ValueError("misplaced type opening")
+            rows.append({"span": [start, start], "parent": stack[-1][0] if stack else None})
+            stack.append((len(rows) - 1, []))
+            floor = start
+            continue
+        if not stack or code not in _TYPE_KINDS or stop not in ends or not start < stop <= hi or stop < floor:
+            raise ValueError("invalid type completion")
+        index, children = stack.pop()
+        kind = _TYPE_KINDS[code]
+        kinds = [str(rows[child]["kind"]) for child in children]
+        if (rows[index]["span"] != [start, start] or not _type_shape(kind, kinds)
+                or (kind == "type" and not named(starts[start], ends[stop], children))):
+            raise ValueError("invalid type children or opening")
+        rows[index].update(kind=kind, span=[start, stop])
+        if stack:
+            stack[-1][1].append(index)
+        elif expected == "body":
+            if kind not in _LOCAL_KEYWORDS:
+                raise ValueError("unbound type inside declaration body")
+            left, right = cast("list[int]", rows[children[0]]["span"])
+            if (starts[left] != starts[start] + 1 or ends[right] != ends[stop] - 1
+                    or gap(starts[start], starts[left]) != _LOCAL_KEYWORDS[kind]
+                    or not ast.IDENTIFIER.fullmatch(gap(ends[right], ends[stop]).decode("ascii"))):
+                raise ValueError("misplaced local type or name")
+        else:
+            actual = "parenthesized_type" if kind in ("group_type", "tuple_type") else kind
+            if stop != hi or (actual != expected if expected else kind not in _TYPE_ROOTS):
+                raise ValueError("type root disagrees with declaration")
+            site += 1
+        floor = stop
+    raise ValueError("missing type verdict")
 
 
 @dataclass(frozen=True, slots=True)
@@ -445,8 +582,9 @@ class Build:
         for code, start, stop, _, last in events:
             if (code == _ACCEPT and not last
                     and start == stop == len(source) and not source[cursor:].strip(b" \t\r\n")):
-                declarations = _outline(source, layout, events, bool(result.returncode))
-                return SurfaceIndex(pairs, layout, _join_paths(names), declarations)
+                declarations = _outline(source, layout, events, bool(result.returncode), typed=True)
+                types = _types(source, layout, declarations, events, bool(result.returncode))
+                return SurfaceIndex(pairs, layout, _join_paths(names), declarations, types)
             if (code in _FAILURES and result.returncode and last
                     and start == stop and 0 <= start <= len(source)):
                 _refuse(source, _FAILURES[code], start)
@@ -473,7 +611,7 @@ class Build:
         scan = self.surface(source)
         return {
             "schema": 1, "scope": "holdfast-surface-index-host-c11", "source_sha256": sha256_bytes(source),
-            "native": self.provenance, "layout": scan.layout, "declarations": scan.declarations,
+            "native": self.provenance, "layout": scan.layout, "declarations": scan.declarations, "types": scan.types,
             "names": [{"role": role, "text": text, "span": [start, stop]} for role, text, start, stop in scan.names],
             "pairs": [{"follower": role, "span": [start, stop]} for start, (stop, role) in sorted(scan.pairs.items())],
         }
@@ -501,11 +639,18 @@ def builds(root: Path, *optimizations: str) -> Generator[list[Build]]:
             raise ValueError("declaration parser lowering identity mismatch")
         link = (root / _DECL_DRIVER).read_bytes()
         outline.write_bytes(outline.read_bytes() + b"\n" + link)
+        grammar = folder / "types.c"
+        types = sync_lowering.lower_file(root, root / _TYPES, output_c=grammar)
+        if (types["source_sha256"] != file_sha256(root / _TYPES)
+                or types["lowered_c_sha256"] != file_sha256(grammar)):
+            raise ValueError("type parser lowering identity mismatch")
+        adapter = (root / _TYPE_DRIVER).read_bytes()
+        grammar.write_bytes(grammar.read_bytes() + b"\n" + adapter)
         results: list[Build] = []
         for optimization in optimizations:
             name = "parser" + optimization
             flags = ["-std=c11", optimization, "-Wall", "-Wextra", "-Werror"]
-            result = subprocess.run([compiler, *flags, "parser.c", "declarations.c", "-o", name], cwd=folder,
+            result = subprocess.run([compiler, *flags, "parser.c", "declarations.c", "types.c", "-o", name], cwd=folder,
                                     capture_output=True, timeout=60, text=True, check=False)
             if result.returncode:
                 raise RuntimeError(f"native parser failed to compile: {result.stderr}")
@@ -517,6 +662,8 @@ def builds(root: Path, *optimizations: str) -> Generator[list[Build]]:
                 "driver_sha256": sha256_bytes(driver), "compiler_sha256": file_sha256(Path(compiler)),
                 "declaration_source_sha256": declarations["source_sha256"],
                 "declaration_lowering_sha256": json_digest(declarations), "link_sha256": sha256_bytes(link),
+                "type_source_sha256": types["source_sha256"], "type_lowering_sha256": json_digest(types),
+                "type_driver_sha256": sha256_bytes(adapter),
                 "flags": flags, "executable_sha256": digest,
             }))
         yield results
@@ -603,6 +750,25 @@ def _output_cases(baseline: parser.Build, candidates: list[Build]) -> dict[str, 
 
 
 def _lookahead_cases() -> Iterator[tuple[str, bytes, str]]:
+    yield "local-types", (
+        b"module M; Nat F() { const Nat n = 1; let Box<Vec<T, n>> xs = init; "
+        b"var (T, Nat) pair @ q = (x, n); let (first, second) = pair; let Some(value) = opt; "
+        b"using (let owned File file = Open()) { let data = Read(file); } "
+        b"let callback = (x) => { var T copy = x; return copy; }; "
+        b"return let type[Choose(n)] result = value in result; }"
+    ), "accepted"
+    yield "nested-type-arguments", (
+        b"module T; alias Args = A.B<Box<C<D>,>, type (scoped shared ref<'r> X, (Y),), "
+        b"type[Choose(x)], (a < b), (>=), 'r, 37u8, true, 'x', \"text\", ?size,>;"
+    ), "accepted"
+    yield "callable-types", (
+        b"module T; alias Callback = FnMut<region 'a, T : Type<u>, grade q : Exact, ghost Nat n>("
+        b"const Nat count, in<'a> Vec<T, n> xs @ q, FnOnce() -> Unit, (T, Nat)) -> "
+        b"Result<type (Nat, T), Error> captures A.Env ~> (Read<T>, Write) "
+        b"with { requires count > 0; ensures true; }; "
+        b"impl<T> Box<T> : I<T> where T : Key<Box<T>>, Equal<T> {}"
+    ), "accepted"
+    yield "deep-type-arguments", b"module D; alias Nested = " + b"X<" * 200 + b"Nat" + b">" * 200 + b";", "accepted"
     yield "declaration-families", (
         b"module D; namespace Nested.Name { import A.Path as Module; "
         b"public distinct Count = u32; public effect Quiet = reads(a) canceled by stop; "
@@ -622,6 +788,16 @@ def _lookahead_cases() -> Iterator[tuple[str, bytes, str]]:
         b"public theorem Same(Nat x) ensures x == x proof by Eq(x);"
     ), "accepted"
     for name, bad in (
+        ("empty-type-arguments", b"alias Bad = Box<>;"),
+        ("missing-nested-argument", b"alias Bad = Box<X<T,,U>>;"),
+        ("singleton-type-comma", b"alias Bad = Box<type (Nat,)>;"),
+        ("empty-computed-type", b"alias Bad = Box<type[]>;"),
+        ("invalid-lifetime", b"alias Bad = Box<ref<T> X>;"),
+        ("missing-callable-result", b"alias Bad = Box<Fn(Nat) -> >;"),
+        ("missing-callable-grade", b"alias Bad = Fn(Nat x @) -> Nat;"),
+        ("missing-callable-parameter", b"alias Bad = Fn(T,,U) -> T;"),
+        ("missing-callable-effect", b"alias Bad = Fn() -> T ~> ();"),
+        ("bad-local-constant", b"Nat F() { const Box<> x = y; return 1; }"),
         ("record-no-name", b"record (Nat x);"),
         ("record-no-body", b"record T;"),
         ("constructor-no-fields", b"union Choice { Missing(); }"),
@@ -782,6 +958,8 @@ def _reference_declarations(tree: dict[str, parser.Json]) -> list[_Node]:
         for key in ("type", "result", "definition"):
             if decl.get(key) is not None:
                 row["type"] = span(decl[key])
+        if kind == "domain_entry" and decl["role"] == "carrier":
+            row["type"] = span(decl["value"])
         body = decl.get("body", decl.get("value"))
         if body and kind not in {"cycle", "domain_entry"}:
             value = cast("_Node", body)
@@ -803,6 +981,67 @@ def _reference_declarations(tree: dict[str, parser.Json]) -> list[_Node]:
     return rows
 
 
+def _reference_types(tree: dict[str, parser.Json]) -> list[_Node]:
+    """Flatten Menhir types in original source order, keeping expression interiors opaque."""
+    roots: list[_Node] = []
+    rows: list[_Node] = []
+
+    def locals_in(value: object) -> None:
+        if isinstance(value, list):
+            for item in value:
+                locals_in(item)
+        elif isinstance(value, dict):
+            kind = value.get("kind")
+            if kind == "interpolated_string":
+                return
+            if kind in _LOCAL_KEYWORDS and value.get("type") is not None:
+                start, _ = cast("list[int]", value["span"])
+                name = cast("_Node", value["name"])
+                _, end = cast("list[int]", name["span"])
+                roots.append({"kind": kind, "span": [start, end], "type": value["type"]})
+            for key, nested in value.items():
+                if key != "type":
+                    locals_in(nested)
+
+    def gather(decl: _Node) -> None:
+        if decl["kind"] not in {"cycle", "domain_entry"}:
+            for key in ("body", "value", "cancel", "canceled_by", "parts"):
+                locals_in(decl.get(key))
+        roots.extend(cast("_Node", decl[key])
+                     for key in ("type", "result", "definition", "target", "interface", "kind_annotation")
+                     if decl.get(key) is not None)
+        if decl["kind"] == "domain_entry" and decl["role"] == "carrier":
+            roots.append(cast("_Node", decl["value"]))
+        for key in ("generics", "parameters", "contracts"):
+            for item in cast("list[_Node]", decl.get(key, [])):
+                if item.get("type") is not None:
+                    roots.append(cast("_Node", item["type"]))
+                elif item["kind"] == "type_constraint":
+                    roots.append(item)
+        for key in ("declarations", "constructors", "operations", "entries", "rules"):
+            for nested in cast("list[_Node]", decl.get(key, [])):
+                gather(nested)
+
+    def visit(node: _Node, parent: int | None) -> None:
+        here = len(rows)
+        rows.append({"kind": node["kind"], "span": node["span"], "parent": parent})
+        for key in ("arguments", "types", "bounds", "generics", "parameters"):
+            for child in cast("list[_Node]", node.get(key, [])):
+                visit(child, here)
+        for key in ("lifetime", "type", "result", "captures"):
+            if node.get(key) is not None:
+                visit(cast("_Node", node[key]), here)
+        for child in cast("list[_Node]", node.get("effects", [])):
+            visit(child, here)
+
+    root = cast("dict[str, parser.Json]", tree["ast"])
+    for item in cast("Sequence[_Node]", root["declarations"]):
+        gather(item)
+    for annotation in sorted(roots, key=lambda node: cast("list[int]", node["span"])):
+        visit(annotation, None)
+    return rows
+
+
 def _check_lookahead(root: Path, baseline: parser.Build, candidates: list[Build],
                      corpus: tuple[str, ...]) -> list[dict[str, object]]:
     rows: list[dict[str, object]] = []
@@ -813,6 +1052,7 @@ def _check_lookahead(root: Path, baseline: parser.Build, candidates: list[Build]
         layout: list[list[int]] = []
         names: list[_Name] = []
         declarations: list[_Node] = []
+        types: list[_Node] = []
         templates: list[tuple[int, int]] = []
         try:
             tree = parser.parse_source(baseline, source, surface=True, layout=True)
@@ -823,6 +1063,7 @@ def _check_lookahead(root: Path, baseline: parser.Build, candidates: list[Build]
             layout = [list(span) for span in cast("Sequence[Sequence[int]]", tree["layout"])]
             names = _reference_names(tree)
             declarations = _reference_declarations(tree)
+            types = _reference_types(tree)
             kinds.update(str(row["kind"]) for row in declarations)
             locations = _reference_pairs(source, tree)
             # A template occupies a single token. Its expression children
@@ -852,6 +1093,10 @@ def _check_lookahead(root: Path, baseline: parser.Build, candidates: list[Build]
                                  if a != b), min(len(scan.declarations), len(declarations)))
                     raise ValueError(f"declaration {diff} at {name}: {scan.declarations[diff:diff+1]}, "
                                      f"expected {declarations[diff:diff+1]}")
+                if scan.types != types:
+                    diff = next((i for i, (a, b) in enumerate(zip(scan.types, types, strict=False)) if a != b),
+                                min(len(scan.types), len(types)))
+                    raise ValueError(f"type {diff} at {name}: {scan.types[diff:diff+1]}, expected {types[diff:diff+1]}")
                 if ([entry for entry in scan.names if entry[0] != "import"] != names
                         or sum(x[0] == "import" for x in scan.names) != sum(x[0] == "path" for x in names)):
                     raise ValueError(f"module or import mismatch at {name}: {scan.names}, expected {names}")
@@ -877,6 +1122,10 @@ def _check_lookahead(root: Path, baseline: parser.Build, candidates: list[Build]
                      "matched_pairs": len(locations), "pairs_sha256": observations[0],
                      "names": names, "declarations_sha256": json_digest(declarations),
                      "declarations": len(declarations),
+                     "type_nodes": len(types), "types_sha256": json_digest(types),
+                     "type_roots": sum(node["parent"] is None for node in types),
+                     "local_types": sum(str(node["kind"]) in _LOCAL_KEYWORDS for node in types),
+                     "type_kinds": sorted({str(node["kind"]) for node in types}),
                      "parameters": sum(len(cast("list[object]", row["parameters"])) for row in declarations),
                      "graded_parameters": sum("grade" in item for row in declarations
                                               for item in cast("list[_Node]", row["parameters"])),
@@ -889,13 +1138,39 @@ def _check_lookahead(root: Path, baseline: parser.Build, candidates: list[Build]
                      "matched_tokens": len(layout), "layout_sha256": json_digest(layout)})
     if missing := set(_DECL_KINDS.values()) - kinds:
         raise ValueError(f"missing surface declaration controls: {sorted(missing)}")
+    observed = {kind for row in rows for kind in cast("list[str]", row["type_kinds"])}
+    if missing := set(_TYPE_KINDS.values()) - observed:
+        raise ValueError(f"missing surface type controls: {sorted(missing)}")
     return rows
+
+
+def _type_stack(candidates: list[Build]) -> dict[str, object]:
+    """Exercise the type stack independently of Menhir's whole-tree depth budget."""
+    prefix = b"module D; alias Nested = "
+    capacity = ast.MAX_SYNTAX_DEPTH
+    full = prefix + b"X<" * capacity + b"Nat" + b">" * capacity + b";"
+    overflow = prefix + b"X<" * (capacity + 1) + b"Nat" + b">" * (capacity + 1) + b";"
+    offset = len(prefix) + 2 * (capacity + 1)
+    for build in candidates:
+        types = build.surface(full).types
+        if len(types) != capacity + 1 or any(node["kind"] != "type" or node["parent"] != (i - 1 if i else None)
+                                             for i, node in enumerate(types)):
+            raise ValueError("native type stack lost a frame at capacity")
+        try:
+            build.surface(overflow)
+        except toolchain.HoldFastError as error:
+            if (error.kind, error.line, error.column) != ("limit", 1, offset + 1):
+                raise ValueError("native type stack reported the wrong limit") from error
+        else:
+            raise ValueError("native type stack accepted overflow")
+    return {"capacity": capacity, "limit_offset": offset, "accepted_sha256": sha256_bytes(full),
+            "refused_sha256": sha256_bytes(overflow)}
 
 
 def _surface_corpus(root: Path) -> tuple[str, ...]:
     examples = sorted(path.relative_to(root).as_posix() for path in (root / "examples").rglob("*.hf"))
     fixtures = sorted(path.relative_to(root).as_posix() for path in (root / "tools/tests/fixtures").glob("*.hf"))
-    return _GRAMMAR, _DECLARATIONS, *fixtures, *examples
+    return _GRAMMAR, _DECLARATIONS, _TYPES, *fixtures, *examples
 
 
 def qualify(root: Path) -> dict[str, object]:
@@ -915,10 +1190,11 @@ def qualify(root: Path) -> dict[str, object]:
         stack_cases = _stack_cases(baseline, native)
         output_cases = _output_cases(baseline, native)
         pairs = _check_lookahead(root, baseline, native, corpus)
+        type_stack = _type_stack(native)
         if corpus != _surface_corpus(root) or inputs != {name: file_sha256(root / name) for name in inputs}:
             raise ValueError("native parser comparison inputs changed")
         return {"schema": 1, "scope": "holdfast-pure-parser-host-c11", "accepted": not differences,
                 "inputs": inputs, "native": [candidate.provenance for candidate in native],
                 "menhir_sha256": file_sha256(baseline.executable), "surface_pairs": pairs,
-                "pending_stack": stack_cases, "transcript": output_cases, "cases": len(rows),
+                "pending_stack": stack_cases, "type_stack": type_stack, "transcript": output_cases, "cases": len(rows),
                 "differences": differences, "fixtures": rows}

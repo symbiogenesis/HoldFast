@@ -10,12 +10,18 @@ _Static_assert(ULONG_MAX >= 0xffffffffffffffffUL, "use the LP64 lowering");
 enum { MAX_BYTES = 65536, MAX_STACK = 2 * MAX_BYTES, MAX_OUTPUT = 8 * 1024 * 1024 };
 enum { STACK = MAX_BYTES + 1, OUTPUT = STACK + MAX_STACK + 2, PAIR_BYTES = 3 * 256 };
 enum { LIMIT = 7, ACCEPT = 35 };
+enum { SYMBOLS = OUTPUT + MAX_OUTPUT + 2, SYMBOL_BYTES = 7 * (MAX_BYTES + 1) };
 
-static unsigned char backing[OUTPUT + MAX_OUTPUT + 1];
+static unsigned char backing[SYMBOLS + SYMBOL_BYTES + 1];
 
 unsigned long holdfast_outline(unsigned char *, struct holdfast_span_byte *,
                                struct holdfast_span_byte *, struct holdfast_span_byte *,
                                struct holdfast_span_byte *);
+unsigned long holdfast_symbols(unsigned char *, struct holdfast_span_byte *,
+                               struct holdfast_span_byte *, struct holdfast_span_byte *);
+unsigned long holdfast_types(unsigned char *, struct holdfast_span_byte *,
+                             struct holdfast_span_byte *, struct holdfast_span_byte *,
+                             struct holdfast_span_byte *);
 
 int main(int argc, char **argv)
 {
@@ -57,6 +63,24 @@ int main(int argc, char **argv)
         if (!n) return 3;
         result.Written += n;
         result.Verdict = backing[offset + n - 7];
+        if (result.Verdict == ACCEPT) {
+            struct holdfast_span_byte symbols = {SYMBOLS, SYMBOLS, SYMBOL_BYTES, 1, 1, 1};
+            backing[SYMBOLS - 1] = backing[SYMBOLS + SYMBOL_BYTES] = 255;
+            size_t count = holdfast_symbols(backing, &input, &tape, &symbols);
+            if (!count || count > SYMBOL_BYTES || count % 7 ||
+                backing[SYMBOLS - 1] != 255 || backing[SYMBOLS + SYMBOL_BYTES] != 255) return 2;
+            size_t start = offset + n;
+            struct holdfast_span_byte words = {SYMBOLS, SYMBOLS, count, 1, 1, 0};
+            struct holdfast_span_byte decls = {offset, offset, n, 1, 1, 0};
+            struct holdfast_span_byte types = {start, start, output - result.Written, 1, 1, 1};
+            size_t m = holdfast_types(backing, &words, &decls, &stack, &types);
+            if (backing[STACK - 1] != 255 || backing[STACK + capacity] != 255 ||
+                backing[OUTPUT - 1] != 255 || backing[OUTPUT + output] != 255 ||
+                m > output - result.Written || m % 7) return 2;
+            if (!m) return 3;
+            result.Written += m;
+            result.Verdict = backing[start + m - 7];
+        }
     }
     if (fwrite(backing + OUTPUT, 1, result.Written, stdout) != result.Written ||
         fflush(stdout)) return 2;
