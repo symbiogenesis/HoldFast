@@ -186,6 +186,38 @@ public Step Scan(byte mode, byte ch, byte follower, byte third, usize width, u64
     return Step(NoneYet, Syntax, 0u8, 0u64);
 }
 
+// Source is an exact-length read-only span. End padding is virtual and
+// does not require the caller to supply readable bytes after the input.
+public record Token(byte Tag, usize Start, usize Stop, byte Mode, u64 Value);
+
+private byte Peek(in Span<byte> src, usize position)
+    ~> reads(src)
+    requires src.CanRead
+{
+    if (position < src.Length) { return src[position]; }
+    return NoneYet;
+}
+
+public Token NextByte(in Span<byte> src, usize start, usize cursor, byte mode, u64 packed)
+    ~> reads(src), calls(Peek, Scan)
+    requires src.CanRead
+{
+    if (start > cursor || cursor > src.Length || src.Length > 65536usize) {
+        return Token(Limit, start, start, NoneYet, 0u64);
+    }
+    let ch = Peek(in src, cursor);
+    let second = Peek(in src, cursor.WrappingAdd(1usize));
+    let third = Peek(in src, cursor.WrappingAdd(2usize));
+    let step = Scan(mode, ch, second, third, cursor - start, packed);
+    let stop = cursor.WrappingAdd(usize.From(step.Advance));
+    if (stop > src.Length) { return Token(Limit, start, start, NoneYet, 0u64); }
+    if (step.Output == Whitespace) {
+        if (stop <= start) { return Token(Limit, start, start, NoneYet, 0u64); }
+        return Token(NoneYet, stop, stop, NoneYet, 0u64);
+    }
+    return Token(step.Output, start, stop, step.Mode, step.Value);
+}
+
 // Predictive grammar. Each production schedules at most eight symbols in
 // reading order. Mark starts a node, Build closes it, and BuildBinary folds
 // the last operand pair into the left operand of the next iteration.
@@ -209,7 +241,6 @@ public const byte FunctionBody = 133u8;
 public const byte Parameters = 134u8;
 public const byte MoreParams = 135u8;
 public const byte Parameter = 136u8;
-public const byte OptionalConst = 137u8;
 public const byte ValueType = 138u8;
 public const byte Block = 139u8;
 public const byte Statements = 140u8;
@@ -254,6 +285,11 @@ public const byte BuildCall = 209u8;
 public const byte BuildGroup = 210u8;
 public const byte BuildUnary = 211u8;
 public const byte BuildBinary = 212u8;
+public const byte BuildConstFunction = 213u8;
+public const byte BuildConstParameter = 214u8;
+public const byte BuildTypedLet = 215u8;
+public const byte BuildNamedArgument = 216u8;
+public const byte BuildQualifiedCall = 217u8;
 
 public record Production(byte A, byte B, byte C, byte D, byte E, byte F, byte G, byte H);
 
@@ -293,7 +329,7 @@ private Production Six(byte a, byte b, byte c, byte d, byte e, byte f)
 }
 
 private Production Declarations(byte symbol, byte token, byte following)
-    ~> calls(Empty, One, Two, Three, Five, Six)
+    ~> calls(Empty, One, Two, Three, Four, Five, Six)
 {
     if (symbol == File) {
         return Production(Mark, KwModule, Identifier, Semicolon, Declaration, MoreDecls, BuildFile, End);
@@ -310,7 +346,7 @@ private Production Declarations(byte symbol, byte token, byte following)
     }
     if (symbol == ConstantTail) {
         if (token == Assign) { return Two(Initializer, BuildConstant); }
-        return One(Body);
+        return Five(OpenParen, Parameters, CloseParen, FunctionBody, BuildConstFunction);
     }
     if (symbol == Body) {
         return Five(OpenParen, Parameters, CloseParen, FunctionBody, BuildFunction);
@@ -328,11 +364,8 @@ private Production Declarations(byte symbol, byte token, byte following)
         return Empty();
     }
     if (symbol == Parameter) {
-        return Five(Mark, OptionalConst, ValueType, Identifier, BuildParameter);
-    }
-    if (symbol == OptionalConst) {
-        if (token == KwConst) { return One(KwConst); }
-        return Empty();
+        if (token == KwConst) { return Five(Mark, KwConst, ValueType, Identifier, BuildConstParameter); }
+        return Four(Mark, ValueType, Identifier, BuildParameter);
     }
     if (symbol == ValueType) {
         if (token == KwNat || token == KwBool) { return Three(Mark, token, BuildType); }
@@ -351,7 +384,7 @@ private Production Blocks(byte symbol, byte token, byte following)
     if (symbol == Binding) {
         if (token == KwLet) {
             if (following == KwNat || following == KwBool) {
-                return Six(Mark, KwLet, ValueType, Identifier, Initializer, BuildLet);
+                return Six(Mark, KwLet, ValueType, Identifier, Initializer, BuildTypedLet);
             }
             return Five(Mark, KwLet, Identifier, Initializer, BuildLet);
         }
@@ -382,7 +415,7 @@ private Production Operands(byte symbol, byte token, byte following)
     }
     if (symbol == Argument) {
         if (token == Identifier && following == Colon) {
-            return Five(Mark, Identifier, Colon, Expression, BuildArgument);
+            return Five(Mark, Identifier, Colon, Expression, BuildNamedArgument);
         }
         return Three(Mark, Expression, BuildArgument);
     }
@@ -395,7 +428,7 @@ private Production Operands(byte symbol, byte token, byte following)
         if (token == KwTrue || token == KwFalse) { return Three(Mark, token, BuildBool); }
         if (token == OpenParen) { return Five(Mark, OpenParen, Expression, CloseParen, BuildGroup); }
         if (token == KwNat) {
-            return Production(Mark, KwNat, Dot, Identifier, OpenParen, Arguments, CloseParen, BuildCall);
+            return Production(Mark, KwNat, Dot, Identifier, OpenParen, Arguments, CloseParen, BuildQualifiedCall);
         }
         if (token == Identifier) {
             if (following == OpenParen) { return Six(Mark, Identifier, OpenParen, Arguments, CloseParen, BuildCall); }
@@ -450,6 +483,85 @@ public Production Expand(byte symbol, byte token, byte following)
     return Operands(symbol, token, following);
 }
 
+// Reduction layouts describe the schema-1 children in source order.
+// Terminal codes consume punctuation and keywords, fields retain tokens
+// or nodes, and a list field consumes all children before the fixed suffix.
+private const byte FieldName = 128u8;
+private const byte FieldDecls = 129u8;
+private const byte FieldConst = 130u8;
+private const byte FieldResult = 131u8;
+private const byte FieldParams = 132u8;
+private const byte FieldBody = 133u8;
+private const byte FieldType = 134u8;
+private const byte FieldTypeName = 135u8;
+private const byte FieldValue = 136u8;
+private const byte FieldBindings = 137u8;
+private const byte FieldExit = 138u8;
+private const byte FieldCondition = 139u8;
+private const byte FieldThen = 140u8;
+private const byte FieldElse = 141u8;
+private const byte FieldLabel = 142u8;
+private const byte FieldPositional = 143u8;
+private const byte FieldDecimal = 144u8;
+private const byte FieldBoolean = 145u8;
+private const byte FieldQualifier = 146u8;
+private const byte FieldCallee = 147u8;
+private const byte FieldArguments = 148u8;
+private const byte FieldOperator = 149u8;
+private const byte FieldLeft = 150u8;
+private const byte FieldRight = 151u8;
+
+public byte Kind(byte rule)
+{
+    if (rule == BuildConstFunction) { return BuildFunction; }
+    if (rule == BuildConstParameter) { return BuildParameter; }
+    if (rule == BuildTypedLet) { return BuildLet; }
+    if (rule == BuildNamedArgument) { return BuildArgument; }
+    if (rule == BuildQualifiedCall) { return BuildCall; }
+    return rule;
+}
+
+public Production Fields(byte rule)
+    ~> calls(Empty, One, Two, Three, Four, Five, Six)
+{
+    if (rule == BuildFile) { return Four(KwModule, FieldName, Semicolon, FieldDecls); }
+    if (rule == BuildFunction) {
+        return Production(KwPublic, FieldResult, FieldName, OpenParen, FieldParams, CloseParen, FieldBody, NoneYet);
+    }
+    if (rule == BuildConstFunction) {
+        return Production(KwPublic, FieldConst, FieldResult, FieldName, OpenParen, FieldParams, CloseParen, FieldBody);
+    }
+    if (rule == BuildConstant) {
+        return Production(KwPublic, KwConst, FieldType, FieldName, Assign, FieldValue, Semicolon, NoneYet);
+    }
+    if (rule == BuildParameter) { return Two(FieldType, FieldName); }
+    if (rule == BuildConstParameter) { return Three(FieldConst, FieldType, FieldName); }
+    if (rule == BuildType) { return One(FieldTypeName); }
+    if (rule == BuildExpressionBody) { return Three(Arrow, FieldValue, Semicolon); }
+    if (rule == BuildBlock) { return Four(OpenBlock, FieldBindings, FieldExit, CloseBlock); }
+    if (rule == BuildLet) { return Five(KwLet, FieldName, Assign, FieldValue, Semicolon); }
+    if (rule == BuildTypedLet) { return Six(KwLet, FieldType, FieldName, Assign, FieldValue, Semicolon); }
+    if (rule == BuildLocal) { return Six(KwConst, FieldType, FieldName, Assign, FieldValue, Semicolon); }
+    if (rule == BuildAssignment) { return Four(FieldName, Assign, FieldValue, Semicolon); }
+    if (rule == BuildReturn) { return Three(KwReturn, FieldValue, Semicolon); }
+    if (rule == BuildIf) {
+        return Production(KwIf, OpenParen, FieldCondition, CloseParen, FieldThen, KwElse, FieldElse, NoneYet);
+    }
+    if (rule == BuildNamedArgument) { return Three(FieldLabel, Colon, FieldValue); }
+    if (rule == BuildArgument) { return One(FieldPositional); }
+    if (rule == BuildNat) { return One(FieldDecimal); }
+    if (rule == BuildBool) { return One(FieldBoolean); }
+    if (rule == BuildName) { return One(FieldName); }
+    if (rule == BuildCall) { return Four(FieldCallee, OpenParen, FieldArguments, CloseParen); }
+    if (rule == BuildQualifiedCall) {
+        return Six(FieldQualifier, Dot, FieldCallee, OpenParen, FieldArguments, CloseParen);
+    }
+    if (rule == BuildGroup) { return Three(OpenParen, FieldValue, CloseParen); }
+    if (rule == BuildUnary) { return Two(FieldOperator, FieldValue); }
+    if (rule == BuildBinary) { return Three(FieldLeft, FieldOperator, FieldRight); }
+    return Empty();
+}
+
 // The stack driver uses these actions only. It never guesses a production or
 // consumes a token on a reduction. Zero at the top denotes an empty stack.
 public const byte Shift = 32u8;
@@ -480,6 +592,173 @@ public usize Nesting(usize depth, byte token)
         return depth.WrappingSub(1usize);
     }
     return depth;
+}
+
+// The caller owns only the storage. The active prefix holds the remaining
+// grammar in reverse order, with the next symbol at Height - 1.
+// A production is pushed one symbol per call. Remaining counts symbols of
+// Symbol still to push. During a push the token window stays fixed.
+public record Frame(byte Action, byte Symbol, usize Height, usize Depth, usize Fuel, usize Remaining);
+
+private usize Width(Production p)
+{
+    if (p.H != NoneYet) { return 8usize; }
+    if (p.G != NoneYet) { return 7usize; }
+    if (p.F != NoneYet) { return 6usize; }
+    if (p.E != NoneYet) { return 5usize; }
+    if (p.D != NoneYet) { return 4usize; }
+    if (p.C != NoneYet) { return 3usize; }
+    if (p.B != NoneYet) { return 2usize; }
+    if (p.A != NoneYet) { return 1usize; }
+    return 0usize;
+}
+
+private byte Select(Production p, usize count)
+{
+    if (count == 8usize) { return p.H; }
+    if (count == 7usize) { return p.G; }
+    if (count == 6usize) { return p.F; }
+    if (count == 5usize) { return p.E; }
+    if (count == 4usize) { return p.D; }
+    if (count == 3usize) { return p.C; }
+    if (count == 2usize) { return p.B; }
+    return p.A;
+}
+
+public Frame StartParse(ref Span<byte> pending, usize size)
+    ~> writes(pending)
+    requires pending.CanRead && pending.CanWrite
+{
+    if (pending.Length < 1usize || size > 65536usize) {
+        return Frame(Limit, NoneYet, 0usize, 0usize, 0usize, 0usize);
+    }
+    pending[0usize] = File;
+    return Frame(Predict, NoneYet, 1usize, 0usize, (size + 1usize).WrappingMul(64usize), 0usize);
+}
+
+public Frame NextAction(ref Span<byte> pending, usize height, usize depth, usize fuel,
+                        byte symbol, usize remaining, byte previous, byte token, byte following)
+    ~> writes(pending), calls(Dispatch, Expand, Width, Select, Nesting)
+    requires pending.CanRead && pending.CanWrite
+{
+    if (remaining > 0usize) {
+        if (height >= pending.Length || remaining > 8usize) {
+            return Frame(Limit, symbol, 0usize, depth, 0usize, 0usize);
+        }
+        let part = Select(Expand(symbol, token, following), remaining);
+        pending[height] = part;
+        return Frame(Predict, symbol, height + 1usize, depth, fuel, remaining - 1usize);
+    }
+    if (height == 0usize || height > pending.Length || fuel == 0usize || depth > 256usize) {
+        return Frame(Limit, NoneYet, 0usize, depth, 0usize, 0usize);
+    }
+    let base = height - 1usize;
+    let top = pending[base];
+    let action = Dispatch(top, previous, token, following);
+    let left = fuel - 1usize;
+    if (action == Predict) {
+        let count = Width(Expand(top, token, following));
+        if (count > pending.Length - base) { return Frame(Limit, top, base, depth, left, 0usize); }
+        return Frame(Predict, top, base, depth, left, count);
+    }
+    if (action == Shift) {
+        let level = Nesting(depth, token);
+        if (level > 256usize) { return Frame(Limit, top, base, depth, left, 0usize); }
+        return Frame(Shift, top, base, level, left, 0usize);
+    }
+    if (action == Accept && base != 0usize) { return Frame(Syntax, top, base, depth, left, 0usize); }
+    return Frame(action, top, base, depth, left, 0usize);
+}
+
+// Each call either consumes one unit of grammar fuel or pushes one
+// remaining symbol. Check the lexicographic decrease before continuing.
+public bool Advances(Frame before, Frame after, usize capacity)
+    ensures result ==> after.Height <= capacity
+    ensures result ==> after.Fuel < before.Fuel || (after.Fuel == before.Fuel && after.Remaining < before.Remaining)
+{
+    if (after.Height > capacity) { return false; }
+    if (after.Fuel < before.Fuel) { return true; }
+    if (after.Fuel == before.Fuel && after.Remaining < before.Remaining) { return true; }
+    return false;
+}
+
+// Only the Shift event advances the token window. Empty token slots ask
+// for another scanner transition. Reductions carry their field layout.
+public record ParseState(Frame Stack, Token Prior, Token Current, Token Following);
+public record Event(ParseState Next, byte Code, usize Start, usize Stop, Production Layout);
+
+private Token Fresh(usize start)
+{
+    return Token(NoneYet, start, start, NoneYet, 0u64);
+}
+
+public ParseState Initialize(ref Span<byte> pending, usize size)
+    ~> writes(pending), calls(StartParse, Fresh)
+    requires pending.CanRead && pending.CanWrite
+{
+    let frame = StartParse(ref pending, size);
+    let unused = Fresh(0usize);
+    return ParseState(frame, unused, unused, unused);
+}
+
+private Event Refusal(ParseState state, byte code, usize position)
+    ~> calls(Empty)
+{
+    return Event(state, code, position, position, Empty());
+}
+
+public Event Emit(ParseState state, Frame frame, usize size, usize capacity)
+    ~> calls(Advances, Refusal, Fresh, Empty, Kind, Fields)
+{
+    let prior = state.Prior;
+    let current = state.Current;
+    let following = state.Following;
+    if (frame.Action == Limit || !Advances(state.Stack, frame, capacity)) {
+        return Refusal(state, Limit, current.Start);
+    }
+    if (frame.Action == Shift) {
+        let shifted = ParseState(frame, current, following, Fresh(following.Stop));
+        return Event(shifted, Shift, current.Start, current.Stop, Empty());
+    }
+    let same = ParseState(frame, prior, current, following);
+    if (frame.Action == Predict) { return Event(same, NoneYet, 0usize, 0usize, Empty()); }
+    if (frame.Action == Reduce) {
+        return Event(same, Kind(frame.Symbol), current.Start, prior.Stop, Fields(frame.Symbol));
+    }
+    if (frame.Action == Accept) {
+        if (current.Tag != End || current.Start != size) { return Refusal(state, Syntax, current.Start); }
+        return Event(same, Accept, size, size, Empty());
+    }
+    if (frame.Action == PriorType) { return Refusal(state, Unsupported, prior.Start); }
+    return Refusal(state, frame.Action, current.Start);
+}
+
+public bool NeedsInput(ParseState state)
+{
+    return state.Current.Tag == NoneYet || state.Following.Tag == NoneYet;
+}
+
+public ParseState ReadInput(in Span<byte> src, ParseState state)
+    ~> reads(src), calls(NextByte, Fresh)
+    requires src.CanRead
+{
+    let current = state.Current;
+    if (current.Tag == NoneYet) {
+        let t = NextByte(in src, current.Start, current.Stop, current.Mode, current.Value);
+        return ParseState(state.Stack, state.Prior, t, Fresh(t.Stop));
+    }
+    let following = state.Following;
+    let future = NextByte(in src, following.Start, following.Stop, following.Mode, following.Value);
+    return ParseState(state.Stack, state.Prior, current, future);
+}
+
+public Frame AdvanceFrame(ref Span<byte> pending, ParseState state)
+    ~> writes(pending), calls(NextAction)
+    requires pending.CanRead && pending.CanWrite
+{
+    let stack = state.Stack;
+    return NextAction(ref pending, stack.Height, stack.Depth, stack.Fuel,
+                      stack.Symbol, stack.Remaining, state.Prior.Tag, state.Current.Tag, state.Following.Tag);
 }
 
 // [Surface lookahead](../../../docs/tooling/parser.md#parentheses-in-surface-expressions)
@@ -584,4 +863,146 @@ public Probe Lookahead(byte mode, usize count, byte ch, byte second, byte third,
     if (ch == 47u8 && second == 47u8) { return Skip(Line, 0usize, 2usize); }
     if (ch == 47u8 && second == 42u8) { return Skip(Nested, 1usize, 2usize); }
     return SurfaceToken(ch, second, third, fourth, quotes, expected);
+}
+
+// One slot holds an expected delimiter and a little-endian opening offset.
+// An opening is strictly before the 65536-byte source limit.
+public record Window(usize Cursor, byte Mode, usize Count, usize Depth, usize Holes,
+                     usize CommentStart, usize First, usize Open, usize Close);
+public record PairEvent(Window Next, byte Role, usize Start, usize Stop);
+
+private byte Octet(usize n)
+{
+    match (u8.TryFrom(n & 255usize))
+    {
+        Ok(b) => { return b; },
+        Err(_) => { return NoneYet; }
+    }
+}
+
+private bool Save(ref Span<byte> slots, usize depth, usize cursor, byte expected)
+    ~> writes(slots), calls(Octet)
+    requires slots.CanRead && slots.CanWrite
+{
+    if (depth >= 256usize || cursor >= 65536usize) { return false; }
+    let offset = depth.WrappingMul(3usize);
+    if (offset <= 765usize && 768usize <= slots.Length) {
+        var entry = slots.Slice(offset, 3usize);
+        entry[0usize] = expected;
+        entry[1usize] = Octet(cursor);
+        entry[2usize] = Octet(cursor.ShiftRight(8usize));
+        return true;
+    }
+    return false;
+}
+
+public byte Expected(in Span<byte> slots, usize depth)
+    ~> reads(slots)
+    requires slots.CanRead
+{
+    if (depth == 0usize || depth > 256usize) { return NoneYet; }
+    let offset = (depth - 1usize).WrappingMul(3usize);
+    if (offset < slots.Length) { return slots[offset]; }
+    return NoneYet;
+}
+
+private usize Opening(in Span<byte> slots, usize depth)
+    ~> reads(slots)
+    requires slots.CanRead
+{
+    let offset = depth.WrappingMul(3usize);
+    if (offset <= 765usize && 768usize <= slots.Length) {
+        let entry = slots.Slice(offset, 3usize);
+        return usize.From(entry[1usize]) | (usize.From(entry[2usize])).ShiftLeft(8usize);
+    }
+    return 0usize;
+}
+
+public bool CountQuote(in Span<byte> src, Window w, usize count)
+    ~> reads(src), calls(Peek)
+    requires src.CanRead
+{
+    if (w.Mode != Raw && w.Mode != Plain) { return false; }
+    if (w.Cursor < src.Length && count < src.Length - w.Cursor) {
+        return Peek(in src, w.Cursor.WrappingAdd(count)) == 34u8;
+    }
+    return false;
+}
+
+public Probe ProbeAt(in Span<byte> src, Window w, usize quotes, byte expected)
+    ~> reads(src), calls(Peek, Lookahead)
+    requires src.CanRead
+{
+    let i = w.Cursor;
+    let a = Peek(in src, i);
+    let b = Peek(in src, i.WrappingAdd(1usize));
+    let c = Peek(in src, i.WrappingAdd(2usize));
+    let d = Peek(in src, i.WrappingAdd(3usize));
+    return Lookahead(w.Mode, w.Count, a, b, c, d, quotes, expected, w.Holes != 0usize);
+}
+
+private PairEvent PairFailure(Window w, byte code, usize position)
+{
+    return PairEvent(w, code, position, position);
+}
+
+private PairEvent PublishPair(Window w, Window updated, byte action)
+{
+    if (w.Close == 0usize) { return PairEvent(updated, Ignore, 0usize, 0usize); }
+    if (action == Lambda || action == AnnotationProbe) {
+        return PairEvent(updated, action, w.Open, w.Close);
+    }
+    return PairEvent(updated, Other, w.Open, w.Close);
+}
+
+public PairEvent IndexPair(ref Span<byte> slots, Window w, Probe step, byte expected, usize size)
+    ~> writes(slots), calls(Save, Opening, PairFailure, PublishPair)
+    requires slots.CanRead && slots.CanWrite
+{
+    let first = if (w.Depth == 0usize) w.Cursor else w.First;
+    if (step.Action == Limit || w.Depth > 256usize || size > 65536usize) {
+        return PairFailure(w, Limit, first);
+    }
+    if (step.Action == Syntax || step.Advance == 0usize || w.Cursor > size) {
+        return PairFailure(w, Syntax, w.Cursor);
+    }
+    if (step.Advance > size - w.Cursor) { return PairFailure(w, Syntax, w.Cursor); }
+    let end = w.Cursor.WrappingAdd(step.Advance);
+    if (step.Action == Ignore) {
+        let comment = if (step.Mode == Nested && w.Mode != Nested) w.Cursor else w.CommentStart;
+        let skipped = Window(end, step.Mode, step.Count, w.Depth, w.Holes, comment, w.First, w.Open, w.Close);
+        return PairEvent(skipped, Ignore, 0usize, 0usize);
+    }
+    if (step.Action == Closing) {
+        if (w.Depth == 0usize) { return PairFailure(w, Syntax, w.Cursor); }
+        let level = w.Depth - 1usize;
+        let holes = if (expected == HoleEnd) w.Holes.WrappingSub(1usize) else w.Holes;
+        let left = Opening(in slots, level);
+        let right = if (expected == CloseParen) end else 0usize;
+        let closed = Window(end, step.Mode, step.Count, level, holes, w.CommentStart, first, left, right);
+        return PublishPair(w, closed, step.Action);
+    }
+    if (step.Action > Limit) {
+        if (!Save(ref slots, w.Depth, w.Cursor, step.Action)) { return PairFailure(w, Limit, first); }
+        let count = if (step.Action == HoleEnd) w.Holes.WrappingAdd(1usize) else w.Holes;
+        let opened = Window(end, step.Mode, step.Count, w.Depth.WrappingAdd(1usize), count,
+                            w.CommentStart, first, 0usize, 0usize);
+        return PublishPair(w, opened, step.Action);
+    }
+    let advanced = Window(end, step.Mode, step.Count, w.Depth, w.Holes, w.CommentStart, first, 0usize, 0usize);
+    return PublishPair(w, advanced, step.Action);
+}
+
+public PairEvent EndWindow(Window w)
+    ~> calls(PairFailure)
+{
+    if (w.Mode == Nested) { return PairFailure(w, Syntax, w.CommentStart); }
+    if (w.Depth != 0usize || (w.Mode != Plain && w.Mode != Line)) {
+        return PairFailure(w, Syntax, w.Cursor);
+    }
+    if (w.Close != 0usize) {
+        let done = Window(w.Cursor, w.Mode, w.Count, 0usize, 0usize, 0usize, 0usize, 0usize, 0usize);
+        return PairEvent(done, Other, w.Open, w.Close);
+    }
+    return PairEvent(w, Accept, w.Cursor, w.Cursor);
 }

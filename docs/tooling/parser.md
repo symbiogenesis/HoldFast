@@ -66,16 +66,32 @@ names, labelled arguments from expressions and constant functions from
 constant declarations. Binary operations reduce left to right within each
 precedence level. A comparison permits only one operator.
 
-The [C11 adapter](../../tools/toolchain/parser/pure_driver.c) supplies
-bounded input, token windows and a stack of pending symbols. The
-[host reader](../../tools/toolchain/native_parser.py) checks UTF-8,
-checks that token shifts cover the source between comments and whitespace,
-and converts reductions to the existing located tree format. The scanner
-contract bounds a step to three bytes and requires a positive advance on
-every step without an output. Run
-`python tools/run.py holdfast audit tools/toolchain/parser/Pure.hf`
-to replay its contracts. Grammar correctness and completeness are separate
-from these local guarantees.
+The seed [reads tokens](../../tools/toolchain/parser/Pure.hf#ReadInput)
+from an exact-length byte span. Peeks past the end yield zero. Only a
+shift moves the token window. The [pending stack](../../tools/toolchain/parser/Pure.hf#NextAction)
+starts with room for 131,072 symbols. Each prediction checks that the
+whole expansion fits before pushing one symbol per step in reverse order.
+The initial budget is 64 times the input length plus 64. Each step must
+spend budget or decrease the number of symbols still to push at the same
+budget. A failed [progress check](../../tools/toolchain/parser/Pure.hf#Advances)
+or exhausted stack produces a limit refusal.
+
+The seed [emits](../../tools/toolchain/parser/Pure.hf#Emit) shifts, marks,
+reductions and a terminal verdict. Each reduction specifies the
+[field layout](../../tools/toolchain/parser/Pure.hf#Fields) for its production,
+including punctuation, optional fields and lists. The
+[C11 adapter](../../tools/toolchain/parser/pure_driver.c) handles bounded I/O,
+provides storage, checks guard bytes and drives the transitions. The
+[host reader](../../tools/toolchain/native_parser.py) checks UTF-8, token
+coverage between comments and whitespace, reduction balance and field names.
+It assembles the located schema-1 tree from the postorder events.
+
+Run `python tools/run.py holdfast audit tools/toolchain/parser/Pure.hf`
+to replay the contracts. The scanner contract bounds a step to three bytes
+and requires a positive advance on every step without an output. A successful
+progress check implies the stack height fits and the budget or push count
+decreases as described above. These local guarantees leave grammar correctness
+and completeness open.
 
 Use `python tools/run.py holdfast-parser check-native-parser` for the
 [migration corpus](#pure-parser-comparison) and additional lexical controls.
@@ -83,15 +99,21 @@ One synchronous lowering feeds two host builds at `-O0` and `-O2`. The report
 compares the entire located tree with Menhir, including spellings and spans.
 The same semantic consumer checks the trees. The comparison requires matching
 Gallina bytes on acceptance and matching categories and positions on refusal.
-It records the input, executable and output digests.
+It records the input, executable and output digests. A separate control
+parses one constant declaration with space for 0, 7, 8, 12 and 13 pending
+symbols. It checks refusal offsets on the first four runs and the complete
+Menhir tree at capacity 13.
 
 A separate surface scan compares [parenthesis pairs](#parentheses-in-surface-expressions)
 and the first nontrivia follower against Menhir token ranges in the examples
-and the parser's own source. It distinguishes an arrow, a possible binder
-and other followers. The [controls](../../tools/tests/test_holdfast_native_parser.py)
+and the parser's own source. The [HoldFast index](../../tools/toolchain/parser/Pure.hf#IndexPair)
+stores the expected delimiter and two bytes of opening offset in each of
+256 slots. It delays publication until it can distinguish an arrow, a
+possible binder and other followers. The [controls](../../tools/tests/test_holdfast_native_parser.py)
 include quoted delimiters, nested comments, malformed delimiters, long
-trivia and a lambda inside an interpolation hole. Menhir returns the whole
-template as one token. The hole test checks its inner pairs separately.
+trivia, an opening at byte 65,532 and a lambda inside an interpolation
+hole. Menhir returns the whole template as one token. The hole test checks
+its inner pairs separately.
 An arrow after a parameter list still needs grammar context to distinguish
 a function declaration from a lambda.
 

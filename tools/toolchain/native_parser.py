@@ -28,11 +28,31 @@ _INPUTS = (
 
 # Shared action numbers in [the predictive grammar](parser/Pure.hf).
 _SHIFT, _ACCEPT, _MARK = 32, 35, 192
-_KINDS = (
-    "file", "function", "constant", "parameter", "type", "expression_body", "block", "let",
-    "constant_local", "reassignment", "return", "if", "argument", "nat", "bool", "name",
-    "call", "group", "unary", "binary",
-)
+# Check the emitted field names in source order, independently of their
+# child positions, punctuation and list widths.
+_SCHEMA = {
+    "file": {"name declarations"},
+    "function": {"result name parameters body", "const result name parameters body"},
+    "constant": {"type name value"},
+    "parameter": {"type name", "const type name"},
+    "type": {"name"},
+    "expression_body": {"value"},
+    "block": {"bindings exit"},
+    "let": {"name value", "type name value"},
+    "constant_local": {"type name value"},
+    "reassignment": {"name value"},
+    "return": {"value"},
+    "if": {"condition then else"},
+    "argument": {"label value"},
+    "nat": {"value"},
+    "bool": {"value"},
+    "name": {"name"},
+    "call": {"callee arguments", "qualifier callee arguments"},
+    "group": {"value"},
+    "unary": {"operator value"},
+    "binary": {"left operator right"},
+}
+_KINDS = tuple(_SCHEMA)
 _BINARY = _MARK + len(_KINDS)
 _FAILURES = {5: "unsupported", 6: "syntax", 7: "limit"}
 
@@ -47,54 +67,87 @@ class _Child:
     depth: int = 0
 
 
-def _fields(kind: str, children: list[_Child]) -> _Node:
-    """Project one completed reduction to the schema-1 field names."""
-    parts = [child.syntax for child in children]
-    nodes = [child.syntax for child in children if child.depth]
-    if kind == "file":
-        return {"name": parts[1], "declarations": nodes}
-    if kind in {"function", "parameter"}:
-        offset = int(kind == "function")
-        constant = parts[offset].get("text") == "const"
-        name = parts[offset + int(constant) + 1]
-        fields: _Node = {"name": name}
-        if constant:
-            fields["const"] = True
-        if kind == "function":
-            fields.update(result=nodes[0], parameters=nodes[1:-1], body=nodes[-1])
+# [Field codes](parser/Pure.hf#Fields) consume children left to right.
+# Variable lists end before the fixed suffix of the emitted layout.
+_TERMINALS = {
+    9: "=>", 16: "module", 17: "public", 18: "let", 19: "const", 20: "if", 21: "else", 22: "return",
+    40: "(", 41: ")", 46: ".", 58: ":", 59: ";", 61: "=", 123: "{", 125: "}",
+}
+_LISTS = {129: "declarations", 132: "parameters", 137: "bindings", 148: "arguments"}
+_TOKENS = {128: "name", 142: "label", 146: "qualifier", 147: "callee", 149: "operator"}
+_NODES = {
+    131: "result", 133: "body", 134: "type", 136: "value", 138: "exit", 139: "condition",
+    140: "then", 141: "else", 143: "value", 150: "left", 151: "right",
+}
+
+
+def _field_list(key: str, items: list[_Child]) -> list[_Node]:
+    separated = key in {"arguments", "parameters"}
+    values: list[_Node] = []
+    for index, child in enumerate(items):
+        if separated and index % 2:
+            if child.syntax.get("text") != ",":
+                raise ValueError("missing native list separator")
+        elif child.depth:
+            values.append(child.syntax)
         else:
-            fields["type"] = nodes[0]
-        return fields
-    if kind == "type":
-        return {"name": parts[0]["text"]}
-    if kind == "block":
-        return {"bindings": nodes[:-1], "exit": nodes[-1]}
-    if kind in {"constant", "constant_local", "let", "reassignment"}:
-        fields = {"name": parts[-4], "value": nodes[-1]}
-        if len(nodes) == 2:
-            fields["type"] = nodes[0]
-        return fields
-    if kind == "if":
-        return {"condition": nodes[0], "then": nodes[1], "else": nodes[2]}
-    if kind == "argument":
-        return {"label": parts[0] if len(parts) > 1 else None, "value": nodes[0]}
-    if kind == "call":
-        if parts[0]["text"] == "Nat":
-            return {"qualifier": parts[0], "callee": parts[2], "arguments": nodes}
-        return {"callee": parts[0], "arguments": nodes}
-    if kind == "name":
-        return {"name": parts[0]}
-    if kind == "nat":
-        return {"value": parts[0]["text"]}
-    if kind == "bool":
-        return {"value": parts[0]["text"] == "true"}
-    if kind == "binary":
-        return {"left": nodes[0], "operator": parts[1], "right": nodes[1]}
-    if kind == "unary":
-        return {"operator": parts[0], "value": nodes[0]}
-    if kind in {"group", "expression_body", "return"}:
-        return {"value": nodes[0]}
-    raise ValueError(f"unknown native reduction {kind}")
+            raise ValueError("token in native node list")
+    if key == "declarations" and not values:
+        raise ValueError("empty native declaration list")
+    return values
+
+
+def _fields(layout: list[int], children: list[_Child]) -> _Node:
+    """Interpret the grammar's layout without choosing a production on the host."""
+    while layout and not layout[-1]:
+        layout.pop()
+    if not layout or 0 in layout or sum(role in _LISTS for role in layout) > 1:
+        raise ValueError("invalid native reduction layout")
+    fields: _Node = {}
+    cursor = 0
+    for index, role in enumerate(layout):
+        if role in _LISTS:
+            stop = len(children) - (len(layout) - index - 1)
+            if stop < cursor:
+                raise ValueError("missing native reduction suffix")
+            key = _LISTS[role]
+            fields[key] = _field_list(key, children[cursor:stop])
+            cursor = stop
+            continue
+        if cursor >= len(children):
+            raise ValueError("missing native reduction child")
+        child = children[cursor]
+        cursor += 1
+        text = child.syntax.get("text")
+        if role in _TERMINALS:
+            if text != _TERMINALS[role]:
+                raise ValueError("native terminal differs from source")
+            continue
+        value: object
+        if role in _NODES and child.depth:
+            key, value = _NODES[role], child.syntax
+            if role == 143:
+                if "label" in fields:
+                    raise ValueError("conflicting native argument labels")
+                fields["label"] = None
+        elif role in _TOKENS and isinstance(text, str):
+            key, value = _TOKENS[role], child.syntax
+        elif role == 130 and text == "const":
+            key, value = "const", True
+        elif role == 135 and text in ("Nat", "bool"):
+            key, value = "name", text
+        elif role == 144 and isinstance(text, str) and ast.DECIMAL.fullmatch(text):
+            key, value = "value", text
+        elif role == 145 and text in ("true", "false"):
+            key, value = "value", text == "true"
+        else:
+            raise ValueError("invalid native field role")
+        if key in fields:
+            raise ValueError("duplicate native field")
+        fields[key] = value
+    if cursor != len(children):
+        raise ValueError("unassigned native reduction child")
+    return fields
 
 
 def _refuse(source: bytes, kind: str, start: int) -> NoReturn:
@@ -115,11 +168,13 @@ def _project(source: bytes, events: bytes, exit_code: int) -> dict[str, parser.J
     cursor = 0
     lines = events.splitlines()
     for index, line in enumerate(lines):
-        code, start, stop = map(int, line.split())
+        code, start, stop, *layout = map(int, line.split())
+        if len(layout) != (8 if code >= _MARK else 0):
+            raise ValueError("unexpected native event width")
         if not 0 <= start <= len(source) or not 0 <= stop <= len(source):
             raise ValueError("event outside source")
         if code in _FAILURES:
-            if exit_code != 1 or index + 1 != len(lines):
+            if exit_code != 1 or index + 1 != len(lines) or start != stop:
                 raise ValueError("misplaced native refusal")
             _refuse(source, _FAILURES[code], start)
         if code == _ACCEPT:
@@ -134,6 +189,8 @@ def _project(source: bytes, events: bytes, exit_code: int) -> dict[str, parser.J
             cursor = stop
             continue
         if code == _MARK:
+            if any(layout) or stop != cursor:
+                raise ValueError("invalid native mark")
             marks.append(len(stack))
             continue
         if not marks or not _MARK < code <= _BINARY:
@@ -148,10 +205,9 @@ def _project(source: bytes, events: bytes, exit_code: int) -> dict[str, parser.J
         first = children[0].start
         if depth > ast.MAX_SYNTAX_DEPTH or (kind == "block" and len(children) - 3 > 64):
             _refuse(source, "limit", first)
-        try:
-            fields = _fields(kind, children)
-        except (KeyError, IndexError) as error:
-            raise ValueError(f"malformed native {kind} reduction") from error
+        fields = _fields(layout, children)
+        if " ".join(fields) not in _SCHEMA[kind]:
+            raise ValueError("native reduction fields differ from schema")
         stack.append(_Child(first, stop, {"kind": kind, "span": [first, stop], **fields}, depth))
     raise ValueError("native parse ended without a verdict")
 
@@ -173,8 +229,11 @@ class Build:
             raise ValueError("native parser failed or exceeded the event budget")
         return result
 
-    def parse(self, source: bytes) -> dict[str, parser.Json]:
-        result = self._run(source)
+    def parse(self, source: bytes, *, capacity: int | None = None) -> dict[str, parser.Json]:
+        if capacity is not None and not 0 <= capacity <= 2 * ast.MAX_SOURCE_BYTES:
+            raise ValueError("invalid native parser stack capacity")
+        args = () if capacity is None else ("capacity", str(capacity))
+        result = self._run(source, *args)
         return _project(source, result.stdout, result.returncode)
 
     def pairs(self, source: bytes) -> dict[int, tuple[int, str]]:
@@ -269,6 +328,26 @@ def _pure_cases(root: Path) -> tuple[migration.Fixture, ...]:
     )
 
 
+def _stack_cases(baseline: parser.Build, candidates: list[Build]) -> list[dict[str, object]]:
+    """Exercise the first expansion, declaration and final operand at exact capacities."""
+    source = b"module M; public const Nat N = 07;"
+    tree = parser.parse_source(baseline, source)
+    rows: list[dict[str, object]] = []
+    for capacity, offset in ((0, 0), (7, 0), (8, 10), (12, 31), (13, None)):
+        for candidate in candidates:
+            try:
+                observed = candidate.parse(source, capacity=capacity)
+            except toolchain.HoldFastError as error:
+                if offset is None or (error.kind, error.line, error.column) != ("limit", 1, offset + 1):
+                    raise ValueError(f"wrong refusal with {capacity} pending symbols") from error
+            else:
+                if offset is not None or observed != tree:
+                    raise ValueError(f"wrong parse with {capacity} pending symbols")
+        rows.append({"capacity": capacity, "source_sha256": sha256_bytes(source),
+                     "limit_offset": offset, "tree_sha256": json_digest(tree) if offset is None else None})
+    return rows
+
+
 def _lookahead_cases() -> Iterator[tuple[str, bytes, str]]:
     prefix = b"module M; Nat F() => "
     head = b"Call((x) /* /* => ) */ */ // )=>\r\n"
@@ -282,6 +361,7 @@ def _lookahead_cases() -> Iterator[tuple[str, bytes, str]]:
         "holes": b'Call((x), $"test {{(}} {F((x) => x)}");',
         "comments": b"Call((x)" + b"/*" * 256 + b"*/" * 256 + b"=> x);",
         "depth": b"(" * 220 + b"/*" + b"a" * 60_000 + b"*/42" + b")" * 220 + b";",
+        "last-offset": b"(1);".rjust(ast.MAX_SOURCE_BYTES - len(prefix)),
     }
     for name, body in valid.items():
         yield name, prefix + body, "accepted"
@@ -390,10 +470,11 @@ def qualify(root: Path) -> dict[str, object]:
                 differences.append(case.name)
             rows.append({"name": case.name, "source_sha256": sha256_bytes(case.source),
                          "expected": case.expected, "menhir": expected, "holdfast": observed})
+        stack_cases = _stack_cases(baseline, native)
         pairs = _check_lookahead(root, baseline, native, corpus)
         if corpus != _surface_corpus(root) or inputs != {name: file_sha256(root / name) for name in inputs}:
             raise ValueError("native parser comparison inputs changed")
         return {"schema": 1, "scope": "holdfast-pure-parser-host-c11", "accepted": not differences,
                 "inputs": inputs, "native": [candidate.provenance for candidate in native],
                 "menhir_sha256": file_sha256(baseline.executable), "surface_pairs": pairs,
-                "cases": len(rows), "differences": differences, "fixtures": rows}
+                "pending_stack": stack_cases, "cases": len(rows), "differences": differences, "fixtures": rows}

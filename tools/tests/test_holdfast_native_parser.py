@@ -15,24 +15,24 @@ from toolchain.hashing import sha256_bytes
 def _stream() -> None:
     # Postorder grammar events for a complete constant declaration.
     source = b"module M; public const Nat N = 07;"
-    events = b"""192 0 0
+    events = b"""192 0 0 0 0 0 0 0 0 0 0
 32 0 6
 32 7 8
 32 8 9
-192 10 9
+192 10 9 0 0 0 0 0 0 0 0
 32 10 16
 32 17 22
-192 23 22
+192 23 22 0 0 0 0 0 0 0 0
 32 23 26
-197 27 26
+197 27 26 135 0 0 0 0 0 0 0
 32 27 28
 32 29 30
-192 31 30
+192 31 30 0 0 0 0 0 0 0 0
 32 31 33
-206 33 33
+206 33 33 144 0 0 0 0 0 0 0
 32 33 34
-195 34 34
-193 34 34
+195 34 34 17 19 134 128 61 136 59 0
+193 34 34 16 128 59 129 0 0 0 0
 35 34 34
 """
     tree = native_parser._project(source, events, 0)
@@ -45,9 +45,19 @@ def _stream() -> None:
         events.replace(b"32 7 8", b"32 8 9"),
         events.replace(b"32 31 33", b"32 31 32"),
         events.replace(b"206 33 33", b"206 33 31"),
+        events.replace(b"206 33 33", b"208 33 33"),
         events.replace(b"206 33 33", b"212 33 33"),
         events.replace(b"206 33 33", b"255 33 33"),
-        events.replace(b"192 23 22\n", b""),
+        events.replace(b"192 23 22 0 0 0 0 0 0 0 0\n", b""),
+        events.replace(b"192 23 22 0", b"192 23 22 128"),
+        events.replace(b"144 0", b"145 0"),
+        events.replace(b"135 0", b"135"),
+        events.replace(b"17 19 134", b"17 18 134"),
+        events.replace(b"17 19 134", b"17 0 134"),
+        events.replace(b"134 128 61", b"128 134 61"),
+        events.replace(b"134 128 61", b"136 128 61"),
+        events.replace(b"61 136 59", b"61 150 59"),
+        events.replace(b"16 128 59", b"129 128 59"),
         events.replace(b"35 34 34\n", b""),
         events + b"35 34 34\n",
     ):
@@ -61,6 +71,8 @@ def _stream() -> None:
 
 def _refusals() -> None:
     source = b"// caf\xc3\xa9\r\n  await"
+    with raises(ValueError, msg="accepted nonempty refusal span"):
+        native_parser._project(source, b"5 12 13\n", 1)
     with raises(HoldFastError) as caught:
         native_parser._project(source, b"5 12 12\n", 1)
     error = caught.exception
@@ -83,7 +95,13 @@ def _comparison() -> str:
     builds = cast("list[dict[str, object]]", report["native"])
     ensure(len(builds) == 2 and builds[0]["flags"] != builds[1]["flags"], "missing optimization comparison")
     ensure(all(row["holdfast"] == [row["menhir"], row["menhir"]] for row in fixtures), "fixture replay drift")
+    stack = cast("list[dict[str, object]]", report["pending_stack"])
+    ensure([(row["capacity"], row["limit_offset"]) for row in stack] ==
+           [(0, 0), (7, 0), (8, 10), (12, 31), (13, None)], "wrong stack boundary or refusal")
+    ensure(bool(stack[-1]["tree_sha256"]) and not any(row["tree_sha256"] for row in stack[:-1]),
+           "partial tree accepted at capacity")
     by_name = {row["name"]: row for row in pairs}
+    ensure(by_name["last-offset"]["matched_pairs"] == 2, "truncated high byte in parenthesis index")
     ensure(by_name["depth"]["matched_pairs"] == 221, "missing nested surface pairs")
     ensure(by_name["holes"]["matched_pairs"] == 5, "lost interpolation hole or leaked into text")
     ensure(by_name["comment-limit"]["outcome"] == ("limit", 1, 26), "comment limit moved")
