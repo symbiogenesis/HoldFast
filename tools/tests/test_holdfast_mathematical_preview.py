@@ -142,8 +142,7 @@ def _kernel_replay() -> None:
                    and result["status"] == "kernel-checked", "independent bitwise observations failed kernel replay")
 
 
-def _shorten_proof() -> None:
-    source = """module Short;
+SHORT = """module Short;
 /// café
 public lemma Same(Nat x)
     ensures Equal: x == x
@@ -154,6 +153,10 @@ proof
 public theorem Forward(Nat x) ensures x == x
 proof { assert x == x by Same( x ); } // retained
 """.replace("\n", "\r\n").encode()
+
+
+def _shorten_proof() -> None:
+    source = SHORT
     with tempfile.TemporaryDirectory() as tmp, parser.cached_build(ROOT) as compiled:
         path = Path(tmp) / "short.hf"
         path.write_bytes(source)
@@ -192,8 +195,29 @@ proof { assert x == x by Same( x ); } // retained
             _refuses(lambda: mathematical_preview.shorten_proof(compiled, source, "Same"), "changed the checked")
 
 
+def _short_proof_replay() -> None:
+    with parser.cached_build(ROOT) as compiled:
+        candidate = SHORT
+        for name in ("Same", "Forward"):
+            edit = mathematical_preview.shorten_proof(compiled, candidate, name)
+            candidate = mathematical_preview.validate(edit, compiled, candidate)
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "short.hf"
+        path.write_bytes(SHORT)
+        original = elaboration_check.check_arithmetic(ROOT, path)
+        path.write_bytes(candidate)
+        result = elaboration_check.check_arithmetic(ROOT, path)
+        ensure(result["source_sha256"] == hashlib.sha256(candidate).hexdigest()
+               and original["source_sha256"] != result["source_sha256"]
+               and original["statements_sha256"] == result["statements_sha256"]
+               and result["status"] == original["status"] == "kernel-checked",
+               "shorter proofs changed the claims checked by Rocq")
+
+
 def cases() -> list[Case]:
     return [Case("checked mathematical grouping and retained preview integrity", _host_preview),
             Case("short proof previews preserve evidence, comments and source identity", _shorten_proof, lane="toolchain"),
+            Case("Rocq checks the same claims after both proof contractions", _short_proof_replay,
+                 slow=True, lane="toolchain"),
             Case("native precedence previews preserve UTF-8 comments and CRLF", _native_edits, lane="toolchain"),
             Case("original and grouped independent bitwise outcomes replay", _kernel_replay, slow=True, lane="toolchain")]
