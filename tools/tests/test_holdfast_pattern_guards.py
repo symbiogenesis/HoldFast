@@ -356,6 +356,9 @@ public Nat Mutate(ref Nat x) ~> writes(x) => x;
         ("non-exhaustive-guarded-last",
          "public Nat F(Option<Nat> x) => match (x) { Some(v) when v > 0 => v, None => 0 };",
          "type"),
+        ("non-exhaustive-payload",
+         "public Nat F(Option<Nat> x) => match (x) { Some(0) => 1, None => 0 };",
+         "type"),
         ("non-exhaustive-pins-only",
          "public Nat F(Nat x, Nat a, Nat b) => match (x) { == a => 1, == b => 2 };",
          "type"),
@@ -402,6 +405,9 @@ public Nat Mutate(ref Nat x) ~> writes(x) => x;
             with raises(HoldFastError, msg=f"{label} unexpectedly succeeded") as raised:
                 elaborate.elaborate(bad, parser.parse_source(compiled, bad, surface=True))
             ensure(raised.exception.kind == expected_kind, f"{label} wrong error kind: {raised.exception}")
+            if label.startswith("non-exhaustive-"):
+                ensure(raised.exception.message == "non-exhaustive match: missing pattern case",
+                       f"{label} misreported a whole case as missing: {raised.exception}")
 
         # Contrast: guarded wildcard followed by unguarded wildcard is accepted.
         good = (prefix + "public Nat F(Nat x) => match (x) { n when n > 0 => n, _ => 0 };").encode("utf-8")

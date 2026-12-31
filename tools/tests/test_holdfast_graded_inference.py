@@ -1,10 +1,17 @@
 # SPDX-License-Identifier: Apache-2.0
 """Tests for symbolic grade constraint inference and Rocq certificate replay."""
 
+import hashlib
+import json
+import tempfile
 from dataclasses import replace
+from pathlib import Path
+from unittest.mock import patch
 
 from tests.harness import Case, ensure, raises
+from tests.test_holdfast_graded import _source_command
 from toolchain import graded_inference as gi
+from toolchain import graded_source
 
 
 def _test_exact_and_linear_propagation() -> None:
@@ -459,6 +466,71 @@ def _test_rocq_certificate_replay_and_tamper_refusal() -> None:
            f"axiom did not reach the replay audit: {rejection.exception}")
 
 
+def _source_replacements() -> None:
+    source = """module GradeOffset;
+// Δ @ _ in a comment
+definition Nat InferOffset(Nat x @ _, Nat marker @ NatBound(0)) =>
+    let y @ _ = x in y + y + x;
+""".replace("\n", "\r\n").encode()
+    with tempfile.TemporaryDirectory(prefix="holdfast-grade-replacements-") as temporary:
+        path = Path(temporary) / "GradeOffset.hf"
+        path.write_bytes(source)
+        options = ("--domain", "NatBound")
+        with patch.object(graded_source, "_replay_check", wraps=graded_source._replay_check) as replay:
+            status, output, error = _source_command(path, "InferOffset", *options, "--infer-grades")
+        ensure(status == 0, error)
+        report = json.loads(output)
+        ensure(path.read_bytes() == source and report["source_sha256"] == hashlib.sha256(source).hexdigest(),
+               "grade suggestions changed their input")
+        ensure([call.args[2].infer_grades for call in replay.call_args_list] == [True, False],
+               "explicit grades were not replayed with inference off")
+        inferred = report["inferred_grades"]
+        edits = inferred["replacements"]
+        ensure([(edit["name"], edit["replacement"]) for edit in edits]
+               == [("x", "NatBound(3)"), ("y", "NatBound(2)")], f"wrong inferred grade edits: {edits}")
+        candidate = source
+        for edit in reversed(edits):
+            start, end = edit["span"]
+            ensure(source[start:end] == b"_" and source[start - 4:start] == f"{edit['name']} @ ".encode()
+                   and edit["replacement"] == f"NatBound({inferred['solution'][edit['hole']]})",
+                   f"lost the original grade hole or solution: {edit}")
+            candidate = candidate[:start] + edit["replacement"].encode() + candidate[end:]
+        path.write_bytes(candidate)
+        status, output, error = _source_command(path, "InferOffset", *options)
+        ensure(status == 0, error)
+        explicit = json.loads(output)
+        ensure("inferred_grades" not in explicit and explicit["binders"][0]["computation"] == 3,
+               "the explicit edit still requires inference or changed demand")
+
+        path.write_bytes(source.replace(b"x @ _", b"x"))
+        status, output, error = _source_command(path, "InferOffset", *options, "--infer-grades")
+        ensure(status == 0 and json.loads(output)["inferred_grades"]["replacements"] == [],
+               f"offered a partial edit for an omitted grade: {error}")
+
+        path.write_bytes(source)
+        project = graded_source._project
+
+        def altered_projection(
+            root: Path, data: bytes, declaration: str, domain: graded_source.GradeDomain, *, infer_grades: bool,
+        ) -> graded_source._CoreLowerer:
+            if not infer_grades:
+                if stale:
+                    path.write_bytes(source + b" ")
+                else:
+                    # This weaker allowance still checks, but changes the published type.
+                    data = data.replace(b"NatBound(3)", b"NatBound(4)")
+            return project(root, data, declaration, domain, infer_grades=infer_grades)
+
+        with patch.object(graded_source, "_project", side_effect=altered_projection):
+            stale = False
+            status, output, error = _source_command(path, "InferOffset", *options, "--infer-grades")
+            ensure(status == 0 and json.loads(output)["inferred_grades"]["replacements"] == [],
+                   f"offered a grade replacement after its type changed: {error}")
+            stale = True
+            status, output, error = _source_command(path, "InferOffset", *options, "--infer-grades")
+        ensure(status == 1 and not output and "source changed" in error, f"published stale suggestions: {error}")
+
+
 def cases() -> list[Case]:
     return [
         Case("exact and linear constraint propagation without weakening", _test_exact_and_linear_propagation),
@@ -471,4 +543,5 @@ def cases() -> list[Case]:
              _test_residuals_and_negative_controls),
         Case("Rocq certificate kernel replay and tampered certificate refusal",
              _test_rocq_certificate_replay_and_tamper_refusal, lane="toolchain"),
+        Case("checked source replacements for explicit grade placeholders", _source_replacements, lane="toolchain"),
     ]

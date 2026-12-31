@@ -2040,15 +2040,21 @@ def _pattern_matching_refusals_and_protocol() -> None:
             ensure(failure.exception.kind == "protocol" and "at least two" in failure.exception.message,
                    "singleton escaped the tuple arity check")
 
+    for selected in (True, False):
+        missing = _Fixture("BooleanCoverage")
+        missing.definition("Only", _NAT, (("flag", _BOOL),),
+                           _match_expr(_variable("flag"), ((_pat_bool(selected), _natural(0)),)))
+        _refuses(missing, "type", f"missing pattern case '{str(not selected).lower()}'")
+
     for name, body, kind, fragment in (
         ("NonExhaustiveZero", _match_expr(_variable("value"), ((_pat_nat(0), _natural(0)),)),
-         "type", "non-exhaustive"),
+         "type", "missing pattern case 'Succ(_)'"),
         ("NonExhaustiveOne", _match_expr(_variable("value"),
                                          ((_pat_nat(0), _natural(0)), (_pat_nat(1), _natural(1)))),
          "type", "non-exhaustive"),
         ("NonExhaustiveSucc", _match_expr(_variable("value"),
                                           ((_pat_ctor("Succ", _pat_bind("k")), _variable("k")),)),
-         "type", "non-exhaustive"),
+         "type", "missing pattern case '0'"),
         ("EmptyMatch", _match_expr(_variable("value"), ()), "type", "non-exhaustive"),
         ("RefutableLocal", _let_pattern(_pat_ctor("Succ", _pat_bind("k")), _variable("value"), _variable("k")),
          "type", "irrefutable"),
@@ -2842,7 +2848,8 @@ def _union_declarations_and_elimination() -> None:
            "elaborated Gallina omitted sum type or injection constructors for union")
 
     for name, body, kind, fragment in (
-        ("NonExhaustiveUnion", _match_expr(_variable("item"), ((_pat_ctor("None"), _natural(0)),)), "type", "non-exhaustive"),
+        ("NonExhaustiveUnion", _match_expr(_variable("item"), ((_pat_ctor("None"), _natural(0)),)),
+         "type", "missing pattern case 'Some(_)'"),
         ("NullaryUnionCtorCall", _match_expr(_call("None", generics=(_NAT,)), ((_pat_ctor("None"), _natural(0)), (_pat_ctor("Some", _pat_bind("v")), _variable("v")))), "type", "written bare"),
         ("UppercaseUnknownCtorPattern", _match_expr(_variable("item"), ((_pat_ctor("UnknownUpper"), _natural(0)),)), "name", "unknown constructor"),
         ("RefutableUnionLet", _let_pattern(_pat_ctor("Some", _pat_bind("v")), _variable("item"), _variable("v")), "type", "irrefutable"),
@@ -6658,8 +6665,8 @@ def _upgrade_client_replay() -> None:
     report = language.check_client_upgrade(old.response(), compatible.response(), [client.response()])
     ensure(report["status"] == "clients-elaborated" and report["clients"] == ["Client"], "upgrade replay lost its client")
     for baseline, candidate, observer, diagnosis in (
-        (old, expanded, client, "candidate replay: module 'Client': non-exhaustive"),
-        (expanded, old, client, "baseline replay: module 'Client': non-exhaustive"),
+        (old, expanded, client, "candidate replay: module 'Client': non-exhaustive match: missing pattern case 'S.Pending'"),
+        (expanded, old, client, "baseline replay: module 'Client': non-exhaustive match: missing pattern case 'S.Pending'"),
         (old, compatible, _Fixture("Unrelated"), "does not import"),
     ):
         with raises(HoldFastError, msg="an incomplete or incompatible upgrade replay was accepted") as raised:
@@ -6681,6 +6688,14 @@ def _selective_imports() -> None:
     client.theorem("SelectedConstructor", (), law, _assert(law))
     client.definition("RoundTrip", _type("Count"), (("x", _type("Count")),), _variable("x"))
     elaborate_package([client.response(), lib.response()])
+    for selected, expected in (((("Busy", "Occupied"),), "missing pattern case 'Occupied'"), ((), "missing pattern case")):
+        partial = _Fixture("Partial")
+        _import_decl(partial, "Flags", items=(("State", None), ("Idle", None), *selected))
+        partial.definition("Code", _NAT, (("s", _type("State")),),
+                           _match_expr(_variable("s"), ((_pat_ctor("Idle"), _natural(0)),)))
+        with raises(HoldFastError, msg="accepted missing branch in selective import") as missing:
+            elaborate_package([partial.response(), lib.response()])
+        ensure(missing.exception.message.endswith(expected), f"wrong case visibility: {missing.exception.message}")
     client.definition("ImplicitOpen", _NAT, (), _call("Status"))
     with raises(HoldFastError, msg="selective import exposed an unselected export") as raised:
         elaborate_package([client.response(), lib.response()])

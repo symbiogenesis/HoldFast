@@ -172,14 +172,19 @@ certificates.
 Run `python tools/run.py holdfast-parser check-grades tools/tests/fixtures/graded-bounded.hf Specialize --domain NatBound`
 to replay explicit `@ NatBound(n)` allowances on all binders in the definition
 and its dependencies. Rocq checks reconstructed computation demand against the
-allowance. The report gives the order in `domain` and the advertised allowance
-in each `computation` entry. Calls scale demand by the advertised bound.
+allowance. Each binder reports its `allowance` and the source of its
+`computation` entry. When `computation_source` is `body`, the entry gives the
+static demand checked for the body. When it is `signature`, the entry gives
+the allowance from a returned function type. Calls scale demand by that
+advertised bound. For symbolic definitions, `sample_grades` identifies the
+valuation used for these rows. Symbolic obligations are checked separately.
 Type-use and telescope rows remain exact in both natural domains.
 [`NatBound` admission order](../extensions/graded-foundation.md#dimensions-and-lawful-domains)
 
-In `Specialize`, `n` has computation bound zero and four type uses. The returned
-function uses `values` once against a bound of two. Replay rejects a third use
-and catches changed type rows by equality.
+In `Specialize`, `n` has computation bound zero and four type uses. Its
+returned signature allows two uses of `values`. Run the same command with
+`PreserveLength` to see that its body uses `values` once. Replay rejects
+a third use and catches changed type rows by equality.
 [Bounded source fixture](../../tools/tests/fixtures/graded-bounded.hf) ·
 [Core source replay predicate](../../tools/rocq/graded_core_source.v)
 
@@ -330,7 +335,17 @@ checking.
 [Symbolic type correspondence](../../tools/tests/test_holdfast_graded_modal.py#_symbolic_type_correspondence) · [Generic record grade substitution](../../tools/tests/test_holdfast_graded.py#_generic_record_grade_substitution) · [Graded frontend record](../assurance/completion-log.md#q25bj-reconstruct-checked-graded-domain-evidence)
 
 Use `--infer-grades` to infer omitted local grades and `@ _`
-placeholders, including parameter allowances, before replay. The `derive-combinator` and
+placeholders, including parameter allowances, before replay.
+`check-grades` lists source edits in `inferred_grades.replacements`. Each
+entry links a binder name and solution key (`hole`) to the UTF-8 byte
+`span` of its underscore and a `replacement` such as `NatBound(3)`.
+Use only the source identified by `source_sha256`. Apply the entries
+together, from the last span to the first. The command leaves the file
+untouched. It offers edits only when whole placeholders cover the solution
+and the explicit source replays with inference off, preserving the core
+terms, types, demand rows and support digests.
+
+The `derive-combinator` and
 `synthesize-graded` commands exercise bounded derivation and search.
 [Grade inference replay](../../tools/tests/test_holdfast_graded_inference.py) · [Derived combinators](../../tools/tests/test_holdfast_graded_combinators.py) · [Grade-directed synthesis](../../tools/tests/test_holdfast_graded_synthesis.py)
 
@@ -505,6 +520,12 @@ yield located refusals.
   constructor patterns, declaration-order labels and bounded `Nat`
   patterns. A match can state a dependent motive with `as name : Type`.
   Irrefutable product and record patterns also work in `let` bindings.
+  When the first split finds a whole case missing, the diagnostic names
+  the Boolean, natural pattern or visible constructor, including its import
+  alias. For example, a [client upgrade](#client-upgrade-replay) can report
+  a newly added `S.Pending`. A gap inside a payload or after a
+  [guard](../language/surface-grammar.md#bindings-match-arms-and-generic-calls)
+  keeps the general coverage diagnostic.
   The mathematical checker also accepts nonrecursive unions with uniform type
   parameters, one trailing `ghost Nat` index, and an explicit constructor
   result for every constructor. Indexed matches use a direct scrutinee and an

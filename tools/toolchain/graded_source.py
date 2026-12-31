@@ -10,13 +10,16 @@ from types import MappingProxyType
 from typing import cast
 
 from toolchain import parser, proofenv
+from toolchain.ast import MAX_SOURCE_BYTES, HoldFastError
 from toolchain.elaborate_intrinsics import _IntrinsicsMixin
 from toolchain.elaborate_protocol import _SurfaceSyntaxDecoder, syntax_nodes
 from toolchain.elaborate_types import Node
 from toolchain.graded_domains import (
     CustomDomainSpec,
+    GHole,
     GradeDomain,
     _add_grades,
+    _domain_spec,
     _eval_gexpr,
     _is_gzero,
     _name,
@@ -322,19 +325,12 @@ class ModuleReplay:
             )
 
 
-def check(
-    root: Path,
-    path: Path,
-    declaration: str,
-    *,
-    domain: GradeDomain = GradeDomain.EXACT,
-    infer_grades: bool = False,
-) -> dict[str, object]:
-    """Check one graded HoldFast declaration via GradedCoreSource in Rocq."""
-    snapshot = read_source(path)
+def _project(
+    root: Path, source: bytes, declaration: str, domain: GradeDomain, *, infer_grades: bool,
+) -> _CoreLowerer:
     with parser.cached_build(root) as compiled:
-        parsed = parser.parse_source(compiled, snapshot.data, surface=True)
-    protocol = _SurfaceSyntaxDecoder(snapshot.data)
+        parsed = parser.parse_source(compiled, source, surface=True)
+    protocol = _SurfaceSyntaxDecoder(source)
     decoded = protocol.decode(parsed)
     lowerer = _CoreLowerer(protocol, decoded, domain, infer_grades=infer_grades)
     if (
@@ -355,15 +351,76 @@ def check(
                                 custom_domains=lowerer.custom_domains,
                             )
                             break
-    effective_domain = lowerer.domain
     selected = lowerer.definition(declaration)
     lowerer.capture_graph = _stable_capture_graph(selected)
+    return lowerer
+
+
+def _checked_replacements(
+    root: Path, source: bytes, domain: GradeDomain, original: _CoreLowerer, compiler: list[str],
+    kernel_hashes: dict[str, str], demand: list[list[object]],
+) -> list[dict[str, object]]:
+    """Offer whole grade holes together, only after replaying the explicit source."""
+    selected = original.definitions[-1]
+    domain_name = selected.domain.name if isinstance(selected.domain, CustomDomainSpec) else selected.domain.value
+    solution = cast("dict[str, str]", selected.inferred_grades["solution"])
+    spans = {tuple(_span(grade)) for node in syntax_nodes(selected.source)
+             if isinstance(grade := node.get("grade"), dict)}
+    edits: list[dict[str, object]] = []
+    parts: list[bytes] = []
+    cursor = 0
+    for binder in sorted(selected.binders.values(), key=lambda b: b.span):
+        hole = binder.s
+        if not isinstance(hole, GHole) or hole.span not in spans or hole.hole_id not in solution:
+            continue
+        start, end = hole.span
+        if start < cursor or source[start:end] != b"_":
+            return []
+        replacement = f"{domain_name}({solution[hole.hole_id]})"
+        edits.append({"name": binder.name, "hole": hole.hole_id, "span": [start, end], "replacement": replacement})
+        parts.extend((source[cursor:start], replacement.encode()))
+        cursor = end
+    if not edits or len(edits) != len(solution):
+        return []
+    parts.append(source[cursor:])
+    candidate = b"".join(parts)
+    if len(candidate) > MAX_SOURCE_BYTES:
+        return []
+
+    def terms(lowerer: _CoreLowerer) -> list[tuple[str, str, str]]:
+        return [(d.name, d.closed_term_gallina, d.closed_expected_gallina) for d in lowerer.definitions]
+
+    try:
+        explicit = _project(root, candidate, selected.name, domain, infer_grades=False)
+        if (any(d.inferred_grades for d in explicit.definitions)
+                or explicit.domain != original.domain or terms(explicit) != terms(original)):
+            return []
+        proof = _certificate(explicit.protocol, explicit.definitions, explicit.protocol.source_sha256, explicit.domain)
+        hashes, rows, _ = _replay_check(root, compiler, explicit, proof)
+    except HoldFastError:
+        return []
+    return edits if hashes == kernel_hashes and rows == demand else []
+
+
+def check(
+    root: Path,
+    path: Path,
+    declaration: str,
+    *,
+    domain: GradeDomain = GradeDomain.EXACT,
+    infer_grades: bool = False,
+) -> dict[str, object]:
+    """Check one graded HoldFast declaration via GradedCoreSource in Rocq."""
+    snapshot = read_source(path)
+    lowerer = _project(root, snapshot.data, declaration, domain, infer_grades=infer_grades)
+    protocol = lowerer.protocol
+    effective_domain = lowerer.domain
+    selected = lowerer.definitions[-1]
     definitions = lowerer.definitions
     source_hash = protocol.source_sha256
     certificate = _certificate(protocol, definitions, source_hash, effective_domain)
     compiler = proofenv.rocq_command()
     kernel_hashes, demand, certificate = _replay_check(root, compiler, lowerer, certificate)
-    ensure_unchanged(snapshot)
 
     params_decl = list(selected.top_params)
     n_params = len(params_decl)
@@ -398,6 +455,8 @@ def check(
         binders_out.append({
             "name": param.name,
             "span": param.span,
+            "allowance": _format_grade_atom(param.allowance),
+            "computation_source": "body",
             "computation": comp_decl[idx] if idx < len(comp_decl) else 0,
             "type": total_type,
             "annotation_type_uses": _core_dependency_row(older_db_params, older_ann_counts),
@@ -408,6 +467,8 @@ def check(
         binders_out.append({
             "name": t_param.name,
             "span": list(t_span),
+            "allowance": t_s_atom,
+            "computation_source": "signature",
             "computation": t_s_atom,
             "type": t_r_atom,
             "annotation_type_uses": t_ann,
@@ -454,8 +515,18 @@ def check(
             for uid, bname, bspan in selected.zero_type_use_binders
         ],
     }
+    if selected.symbolic_gvars:
+        output["sample_grades"] = {
+            name: _format_grade_atom(_domain_spec(effective_domain).one) for name, _ in selected.symbolic_gvars
+        }
     if selected.inferred_grades:
-        output["inferred_grades"] = selected.inferred_grades
+        inferred = selected.inferred_grades.copy()
+        if infer_grades:
+            inferred["replacements"] = _checked_replacements(
+                root, snapshot.data, domain, lowerer, compiler, kernel_hashes, demand,
+            )
+        output["inferred_grades"] = inferred
     if lowerer.capture_graph is not None:
         output["capture_demand"] = lowerer.capture_graph.report(comp_decl)
+    ensure_unchanged(snapshot)
     return output
