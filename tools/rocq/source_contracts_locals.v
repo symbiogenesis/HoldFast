@@ -1,5 +1,5 @@
 (* SPDX-License-Identifier: Apache-2.0 *)
-(* [Finite local assertions](../../PLAN.md#q25te). A schema lists the bit
+(* [Finite local assertions](../../docs/assurance/source-theory.md#contract-rules). A schema lists the bit
    widths of successive locals. A Boolean occupies one bit. *)
 From Stdlib Require Import List Bool Lia.
 Require Import source_contracts source_contracts_manifest.

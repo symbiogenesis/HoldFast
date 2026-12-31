@@ -51,6 +51,9 @@ interprets opaque natural heads using a valuation. Conversion still treats
 those heads as opaque. The [omission relation](../../tools/rocq/source_typing_review.v#omission_exact)
 specifies which nested annotations an expected type recovers. It does
 not infer arbitrary implicit arguments or assign meanings to open proofs.
+For [indexed matches](../tooling/elaboration-prototype.md#checking-indexed-branches),
+use `holdfast-parser check-transports tools/tests/fixtures/indexed-union.hf`
+to replay the elaborated branch evidence.
 
 A command can be well typed with no backing for a read. The
 [entry relation](../../tools/rocq/source_safety_review.v#entry) rules this
@@ -110,6 +113,28 @@ use the enclosing allowances as part of the key. In the
 the same inner state needs different answers depending on the outer budget.
 Loading the tables recovers sufficient annotations and preserves erasure.
 
+The [resolved assertion language](../../tools/rocq/source_contracts_language.v#expressions)
+uses Boolean constants, individual field comparisons with word literals,
+conjunction and disjunction to express every such case. At a loop head, the
+[measure](../../tools/rocq/source_contracts_rank.v#least) is the least
+remaining allowance with a true case for the current state and the saved
+outer measures. The invariant says that a case exists. Rank zero requires
+a defined false guard. At rank `j + 1`, fallthrough and `continue` must
+restore the invariant at rank at most `j`. The body can use `j` in a
+nested loop even if it has changed the outer counter.
+
+The [relative completeness theorem](../../tools/rocq/source_contracts_rank_review.v#completeness)
+applies to bounded programs over any such finite layout. It assumes an
+executable test representing the exit predicate and valid implications
+between assertions. Every valid triple has a derivation and an annotation
+with valid entry, preservation and decrease conditions. Erasing the
+annotation recovers the same command. A [public call](../../tools/rocq/source_contracts_rank_review.v#summary)
+requires a nonempty reply set and checks every permitted exit and state.
+The [examples](../../tools/rocq/source_contracts_rank_review.v#saved) distinguish
+two outer ranks, a missing key, an inadequate invariant and a stationary
+back edge. This construction can enumerate exponentially many cases.
+It supplies no general invariant search for the elaborator.
+
 [Manifest replay](../../tools/rocq/source_contracts_manifest.v#exact)
 regenerates the ordered outcomes for every entry, including faults and
 the snapshot used by exit clauses. Removing an
@@ -125,6 +150,42 @@ store, resource state and ordered footprint. Here the postcondition can be
 any Rocq predicate. The [guarded update](../../tools/rocq/source_contracts.v#guarded)
 also exercises a separate, nondeterministic public summary. Its error
 outcome must clear the loan before propagation.
+
+### Replay a finite contract
+
+Run the [two-function example](../../examples/finite_contract.hf) on Windows
+with the command below. Use `python3` on Linux or in WSL.
+
+```text
+python tools/run.py holdfast-parser check-finite-contract examples/finite_contract.hf
+```
+
+`Sweep` calls `Relay` inside two countdown loops. Its caller must supply
+equal inputs. The [reader](../../tools/toolchain/source_contracts.py#replay)
+compares resolved call sites and the ordered function and proof exports
+against the elaborator. The generated Rocq unit checks each proof against
+the expected type and compares a separate inventory of both branch arms,
+back edges, writes, calls and exits with the projected program.
+It checks each function on all allowed inputs. At a call it uses only
+the [provider's public equalities](../../tools/rocq/source_contracts_language.v#application).
+Every permitted execution must return the emitted function's result and
+satisfy every authored postcondition. The [erasure proof](../../tools/rocq/source_contracts_language.v#erasure)
+preserves the full ordered outcomes after removing authored loop checks.
+Pass `--check REPORT` to compare an earlier JSON report before fresh replay.
+
+This command accepts up to 16 public Boolean functions in one file.
+Use parameter equalities in `requires`, and `result == parameter` in
+`ensures`. Declare helpers before callers. Use positional Boolean
+arguments, initial `var` declarations, Boolean tests, assignments,
+`if`, `break` and returns. A loop tests `counter > 0usize`, uses Boolean
+invariants, declares `decreases counter` and ends with `counter -= 1usize;`.
+Counters take literals through 15 and cannot otherwise change while
+active. The reader limits each function to ten state bits and a conservative
+100,000 statement visits across the state space. A limit or unsupported
+construct stops replay. Parsing, resolution and projection to the reviewed
+syntax remain trusted. This check covers the emitted mathematical functions
+and their source results. General package and resource correspondence
+remain with [contract soundness](../../PLAN.md#q25td).
 
 ## Finite analyses
 

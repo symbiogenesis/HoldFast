@@ -1,9 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Reify [located arithmetic obligations](../../docs/assurance/source-theory.md) for kernel replay."""
 
-import json
 import math
-import subprocess
 from dataclasses import replace
 from itertools import islice, product
 from pathlib import Path
@@ -15,8 +13,6 @@ from toolchain import (
     gallina_module_name,
     math_inspection,
     parser,
-    proofenv,
-    rocq_cache,
     solver_ledger,
     source_theory,
 )
@@ -24,7 +20,6 @@ from toolchain.ast import HoldFastError
 from toolchain.elaborate_holes import FailedClause, WordClause, clause_observer, word_observer
 from toolchain.elaborate_types import _INT_SPECS, _NAT, _IntSpec, _Term
 from toolchain.hashing import sha256_bytes
-from toolchain.jsonutil import unique_object
 
 type Object = dict[str, object]
 type Clause = FailedClause | WordClause
@@ -298,40 +293,13 @@ def replay(root: Path, compiled: parser.Build, source: bytes, budget: int, check
         "max_models": budget, "scope": "word-equations" if gallina else "residual-clause",
         "obligations": entries, "complete": complete, "accepted": complete and all(e["status"] == "proved" for e in entries),
     }
-    groups = source_theory._groups("arithmetic")
-    stems, statements = groups["arithmetic"]
-    base = root / "tools/rocq"
-    units = [(f"{stem}.v", (base / f"{stem}.v").read_bytes()) for stem in stems]
-    source_theory._review(groups, {name: sha256_bytes(data) for name, data in units})
+    units: list[tuple[str, bytes]] = []
     if gallina:
         units.append(("Emitted.v", gallina.encode()))
         if refs:
             refs.extend(f"Emitted.{module}.{name}" for name in solver_ledger.word_exports(gallina))
     units.append(("Obligations.v", ("\n".join(body) + "\n").encode()))
-    for name, data in units:
-        if solver_ledger.ledger(data.decode()):
-            raise ValueError(f"unexpected trust in {name}")
-    report.update(units={name: sha256_bytes(data) for name, data in units},
-                  rocq_sha256=source_theory._executable(proofenv.rocq_command()),
-                  rocqchk_sha256=source_theory._executable(proofenv.rocqchk_command()),
-                  audited=[*statements, *refs] if refs else [])
-    if check is not None:
-        previous = json.loads(check.read_bytes(), object_pairs_hook=unique_object)
-        if json.dumps(report, sort_keys=True) != json.dumps(previous, sort_keys=True):
-            raise ValueError("changed source refinement inputs, budget, or evidence")
-    if refs:
-        try:
-            assumptions, _, _ = rocq_cache.verify_gallina_units(
-                units, audit_imports=[Path(name).stem for name, _ in units], theorem_refs=[*statements, *refs],
-                module_name="SourceRefinement", prefix="holdfast-refinement-", use_cache=False,
-            )
-        except subprocess.CalledProcessError as exc:
-            raise ValueError(f"source refinement audit failed: {exc.stderr}") from exc
-        if assumptions:
-            raise ValueError(f"unexpected source refinement assumptions: {assumptions}")
-    if (any((base / name).read_bytes() != data for name, data in units[:len(stems)])
-            or producer != math_inspection.producer_identity(root, compiled)["version"]
-            or report["rocq_sha256"] != source_theory._executable(proofenv.rocq_command())
-            or report["rocqchk_sha256"] != source_theory._executable(proofenv.rocqchk_command())):
+    source_theory.replay_units(root, "arithmetic", units, refs, report, check)
+    if producer != math_inspection.producer_identity(root, compiled)["version"]:
         raise ValueError("refinement inputs changed during replay")
     return report

@@ -13,7 +13,8 @@ type Group = tuple[tuple[str, ...], tuple[str, ...]]
 _CORE = ("sync_core", "source_contracts", "source_contracts_review", "source_contracts_core")
 _CONTRACTS: Group = (
     (*_CORE, "source_contracts_manifest", "source_contracts_locals", "source_contracts_tables",
-     "source_contracts_finite_review"),
+     "source_contracts_finite_review", "source_contracts_rank", "source_contracts_language",
+     "source_contracts_rank_review"),
     (
         *(f"ContractReview.{name}" for name in (
             "execution", "derivation", "vc", "ordered", "snapshot", "weakest", "exact",
@@ -30,7 +31,12 @@ _CONTRACTS: Group = (
             "lookup", "executable", "completeness", "supplied", "complete", "missing_error", "cleanup",
             "order", "stale", "framing", "histories",
         )),
-        "Manifest.sufficient", "Tables.correspondence",
+        "Manifest.sufficient", "Tables.correspondence", "Rank.correspondence", "LocalSource.simulation",
+        *(f"RankReview.{name}" for name in (
+            "minimum", "sufficient", "decreasing", "expressions", "case_split", "frame", "summary",
+            "call", "requires_entry", "erasure", "check_final_head", "completeness", "checked", "saved",
+            "nested_valid", "back_edge", "inadequate", "both_exits", "partial",
+        )),
     ),
 )
 _SAFETY: Group = (
@@ -126,7 +132,7 @@ def _groups(section: str | None) -> dict[str, Group]:
 # Bind the exported names, unit order and independent statement files.
 # A change to a reviewed interface requires comparing it to the rule again.
 _REVIEW = {
-    "contracts": "02d84f204044deb13b711862d12813a996217d850cf15c16ba8646da44748b04",
+    "contracts": "d5c659cc0bc15133a9cd5b881c35a340d8266cfb09c618546a5fccf366a0cac5",
     "safety": "bb8c399d436e26d849dfe08bafad1ed3700979aa1b5a7600ae2ffb6438bd23f7",
     "loans": "69b17a8f2835812a7d095513cf728866cff795df285d42677b8c33aa738f5a5b",
     "arithmetic": "be934922116938456d3e0017efed8c0f62d6856d10c5c604f55038dbdf3cf43e",
@@ -195,4 +201,45 @@ def qualify(root: Path, *, section: str | None = None, check: Path | None = None
     if (any((base / name).read_bytes() != data for name, data in sources)
             or _executable(compiler) != report["rocq_sha256"] or _executable(kernel) != report["rocqchk_sha256"]):
         raise ValueError("source theory inputs changed during replay")
+    return report
+
+
+def replay_units(root: Path, section: str, extra: list[tuple[str, bytes]], refs: list[str],
+                 report: dict[str, object], check: Path | None) -> dict[str, object]:
+    """Replay the reviewed rules and their per-input instances in a single kernel run."""
+    groups = _groups(section)
+    stems, statements = groups[section]
+    base = root / "tools/rocq"
+    rules = [(f"{stem}.v", (base / f"{stem}.v").read_bytes()) for stem in stems]
+    units = rules + extra
+    digests = {name: sha256_bytes(data) for name, data in units}
+    subjects = [*statements, *refs]
+    if len(digests) != len(units) or len(set(subjects)) != len(subjects):
+        raise ValueError("duplicate source theory unit or statement")
+    if report.get("accepted") and not refs:
+        raise ValueError("missing source theory instance proof")
+    _review(groups, digests)
+    for name, data in units:
+        if solver_ledger.ledger(data.decode()):
+            raise ValueError(f"unexpected trust in {name}")
+    report.update(units=digests, rocq_sha256=_executable(proofenv.rocq_command()),
+                  rocqchk_sha256=_executable(proofenv.rocqchk_command()), audited=subjects if refs else [])
+    if check is not None:
+        previous = json.loads(check.read_bytes(), object_pairs_hook=unique_object)
+        if json.dumps(report, sort_keys=True) != json.dumps(previous, sort_keys=True):
+            raise ValueError(f"changed {section} inputs, budget, or evidence")
+    if refs:
+        try:
+            assumptions, _, _ = rocq_cache.verify_gallina_units(
+                units, audit_imports=[Path(name).stem for name, _ in units], theorem_refs=subjects,
+                module_name="SourceInstance", prefix=f"holdfast-{section}-", use_cache=False,
+            )
+        except subprocess.CalledProcessError as exc:
+            raise ValueError(f"{section} audit failed: {exc.stderr}") from exc
+        if assumptions:
+            raise ValueError(f"unexpected {section} assumptions: {assumptions}")
+    if (any((base / name).read_bytes() != data for name, data in rules)
+            or report["rocq_sha256"] != _executable(proofenv.rocq_command())
+            or report["rocqchk_sha256"] != _executable(proofenv.rocqchk_command())):
+        raise ValueError(f"{section} inputs changed during replay")
     return report
