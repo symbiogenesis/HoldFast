@@ -172,14 +172,19 @@ certificates.
 Run `python tools/run.py holdfast-parser check-grades tools/tests/fixtures/graded-bounded.hf Specialize --domain NatBound`
 to replay explicit `@ NatBound(n)` allowances on all binders in the definition
 and its dependencies. Rocq checks reconstructed computation demand against the
-allowance. The report gives the order in `domain` and the advertised allowance
-in each `computation` entry. Calls scale demand by the advertised bound.
+allowance. Each binder reports its `allowance` and the source of its
+`computation` entry. When `computation_source` is `body`, the entry gives the
+static demand checked for the body. When it is `signature`, the entry gives
+the allowance from a returned function type. Calls scale demand by that
+advertised bound. For symbolic definitions, `sample_grades` identifies the
+valuation used for these rows. Symbolic obligations are checked separately.
 Type-use and telescope rows remain exact in both natural domains.
 [`NatBound` admission order](../extensions/graded-foundation.md#dimensions-and-lawful-domains)
 
-In `Specialize`, `n` has computation bound zero and four type uses. The returned
-function uses `values` once against a bound of two. Replay rejects a third use
-and catches changed type rows by equality.
+In `Specialize`, `n` has computation bound zero and four type uses. Its
+returned signature allows two uses of `values`. Run the same command with
+`PreserveLength` to see that its body uses `values` once. Replay rejects
+a third use and catches changed type rows by equality.
 [Bounded source fixture](../../tools/tests/fixtures/graded-bounded.hf) ·
 [Core source replay predicate](../../tools/rocq/graded_core_source.v)
 

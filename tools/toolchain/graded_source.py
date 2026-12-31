@@ -17,6 +17,7 @@ from toolchain.graded_domains import (
     CustomDomainSpec,
     GradeDomain,
     _add_grades,
+    _domain_spec,
     _eval_gexpr,
     _is_gzero,
     _name,
@@ -398,6 +399,8 @@ def check(
         binders_out.append({
             "name": param.name,
             "span": param.span,
+            "allowance": _format_grade_atom(param.allowance),
+            "computation_source": "body",
             "computation": comp_decl[idx] if idx < len(comp_decl) else 0,
             "type": total_type,
             "annotation_type_uses": _core_dependency_row(older_db_params, older_ann_counts),
@@ -408,6 +411,8 @@ def check(
         binders_out.append({
             "name": t_param.name,
             "span": list(t_span),
+            "allowance": t_s_atom,
+            "computation_source": "signature",
             "computation": t_s_atom,
             "type": t_r_atom,
             "annotation_type_uses": t_ann,
@@ -454,6 +459,10 @@ def check(
             for uid, bname, bspan in selected.zero_type_use_binders
         ],
     }
+    if selected.symbolic_gvars:
+        output["sample_grades"] = {
+            name: _format_grade_atom(_domain_spec(effective_domain).one) for name, _ in selected.symbolic_gvars
+        }
     if selected.inferred_grades:
         output["inferred_grades"] = selected.inferred_grades
     if lowerer.capture_graph is not None:

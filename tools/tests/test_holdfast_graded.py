@@ -410,6 +410,9 @@ def _source_replay() -> None:
     ensure(result["source_sha256"] == hashlib.sha256(raw).hexdigest(), "source bytes were lost")
     n, values = result["binders"]
     ensure(_demand([n, values]) == [("n", 0, 4), ("values", 1, 0)], "wrong specialized grades")
+    ensure(n["allowance"] == 0 and n["computation_source"] == "body"
+           and values["allowance"] == 1 and values["computation_source"] == "signature",
+           "exact grade origins changed")
     row = [{"name": "n", "uses": 2, "span": n["span"]}]
     ensure(n["annotation_type_uses"] == [] and values["annotation_type_uses"] == row
            and result["result_type_uses"] == row, "specialized domain and codomain dependencies differ")
@@ -465,10 +468,20 @@ def _bounded_source_replay() -> None:
            "bounded certificate lost its grade domain or source bytes")
     n, values = result["binders"]
     ensure(_demand([n, values]) == [("n", 0, 4), ("values", 2, 0)], "wrong bounded signature")
+    ensure(n["allowance"] == 0 and n["computation_source"] == "body"
+           and values["allowance"] == 2 and values["computation_source"] == "signature",
+           "a returned parameter's published bound was reported as body demand")
     row = [{"name": "n", "uses": 2, "span": n["span"]}]
     ensure(values["annotation_type_uses"] == row and result["result_type_uses"] == row,
            "bounded checking changed exact type dependencies")
     ensure(result["dependencies"] == ["PreserveLength"], "bounded source dependency was lost")
+
+    status, output, error = _source_command(source, "PreserveLength", *domain)
+    ensure(status == 0, error)
+    _, body_values = json.loads(output)["binders"]
+    ensure(body_values["name"] == "values" and body_values["computation_source"] == "body"
+           and body_values["computation"] == 1 and body_values["allowance"] == 2,
+           f"body demand and allowance must remain distinct: {body_values}")
 
     status, output, error = _source_command(source, "ScalePublishedBound", *domain)
     ensure(status == 0, error)
@@ -729,6 +742,8 @@ public definition Nat Apply<grade q : NatBound, grade r : NatBound>(
         ensure(status == 0, error)
         report = json.loads(output)
         ensure("BoundMax" in report["gallina"], "symbolic replay lost the branch maximum")
+        ensure(report["sample_grades"] == {"q": 1, "r": 1} and report["binders"][-1]["allowance"] == 2,
+               "symbolic bounds lost their sample valuation")
         verify_source_certificate(directory, report["kernel_sha256"], report["gallina"], "source_check_core_sub_sound")
         status, output, error = _elaborate_command(candidate)
         ensure(status == 0 and bool(output), error)
