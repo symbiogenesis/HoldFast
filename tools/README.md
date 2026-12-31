@@ -1401,8 +1401,25 @@ Rocq reconstructs the sentry setup and 70 guard words and compares the
 whole text with the linked words. The [control-flow proof](rocq/packet_image_flow.v#no_bypass)
 starts at the harness entry and considers both directions of every
 conditional outside the guard. Every reachable component frame belongs
-to a call whose guard succeeded. The projection assumes uninterrupted
-sentry and guard execution and ordinary scalar fallthrough.
+to a call whose guard succeeded.
+
+The [instruction proof](rocq/packet_control.v#instruction) derives the
+successor from the decoded step, including an indirect return through a
+saved link. A [text check](rocq/packet_control.v#check) compares every
+address and word outside the sentry and guard with the projection.
+Within those two regions the proof keeps the remaining memory-free
+instructions to the checked exit. A [caller replay](rocq/packet_control.v#arguments)
+checks the four arguments at every sentry invocation through halt.
+It covers arbitrary prior stack contents, tags and scratch registers.
+
+At every [linked instruction boundary](rocq/packet_control.v#certify)
+outside the sentry and guard, the actual PC and entire return stack
+match reachable frames. Entry to the component requires the guard to
+have accepted that image's arguments. The [resumption proof](rocq/packet_resumed_control.v#carry)
+also covers any prefix through return with completed callback switches
+and valid initial registers. It derives the linked effects and continuation
+stack from the interrupted run. The bound below charges linked frames
+separately from the fixed switcher window.
 
 The [frame proof](rocq/packet_frame_bound.v#frame_bound) checks frame
 setup, teardown, branch targets, call destinations and budgets. Simultaneous

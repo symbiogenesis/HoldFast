@@ -71,6 +71,9 @@ _LAWS = (
     "PacketTransport.advance", "PacketTransport.finish", "PacketTransport.preserve",
     "PacketTransport.transfer", "PacketTransport.bounded", "PacketTransport.delayed",
     "PacketTransport.divergent", "PacketTransport.aborted",
+    "PacketControl.instruction", "PacketControl.fetched", "PacketControl.sentry",
+    "PacketControl.preservation", "PacketControl.prefixes", "PacketControl.arguments",
+    "PacketControl.certify", "PacketResumedControl.recover", "PacketResumedControl.carry",
     "PacketInterruption.suspend_prefix", "PacketInterruption.every_cut",
 )
 
@@ -221,6 +224,20 @@ def _bootstrap(key: str, image: str, args: str) -> list[str]:
     ]
 
 
+def _control(key: str, image: str, args: str, frames: str, verified: str, *, entered: bool) -> list[str]:
+    """Bind every [decoded prefix](../rocq/packet_control.v#certify) to the same entry and frame table."""
+    return [
+        f"Theorem control_{key} : PacketControl.confined {args} {image} {frames} {packet_flow.FRAME_LIMIT}.",
+        "Proof.",
+        f"  apply (PacketControl.certify _ _ _ _ 2000); [exact (proj1 {verified})|",
+        f"    |exact checked_sentry_{key}|exact (proj1 (proj2 {verified}))|]; vm_compute; reflexivity.",
+        "Qed.",
+        f"Theorem resumed_control_{key} : PacketResumedControl.confined {args} {image}",
+        f"  {frames} {packet_flow.FRAME_LIMIT} {str(entered).lower()}.",
+        f"Proof. apply (PacketResumedControl.carry _ _ _ _ _ control_{key}). vm_compute. reflexivity. Qed.",
+    ]
+
+
 def render(records: dict[str, list[str]]) -> tuple[bytes, list[str]]:
     cases = [case.name for case in packet_entry.SCENARIOS] + ["truncated"]
     if set(records) != set(cases):
@@ -233,6 +250,7 @@ def render(records: dict[str, list[str]]) -> tuple[bytes, list[str]]:
         "Require Import packet_dispatch packet_session packet_guard_execution packet_sentry.",
         "Require Import packet_sentry_switch packet_startup packet_roundtrip packet_abi packet_handoff.",
         "Require Import packet_callback_order packet_schedule packet_progress packet_transport.",
+        "Require Import packet_control packet_resumed_control.",
         "Require PacketAuthoredBinding.",
         "Require LinkedPacket ReviewedPacket CallerPacket.",
         "Import ListNotations PacketSteps PacketExecution PacketAuthoredBinding.PacketAuthoredBinding.",
@@ -257,9 +275,13 @@ def render(records: dict[str, list[str]]) -> tuple[bytes, list[str]]:
         refs.extend((f"ExecutedPacket.callbacks_{key}", f"ExecutedPacket.resumed_metadata_{key}"))
         refs.extend((f"ExecutedPacket.startup_{key}", f"ExecutedPacket.boundary_{key}"))
         refs.extend((f"ExecutedPacket.order_{key}", f"ExecutedPacket.schedule_{key}"))
-        refs.append(f"ExecutedPacket.progress_{key}")
+        refs.extend((f"ExecutedPacket.progress_{key}", f"ExecutedPacket.control_{key}"))
+        refs.append(f"ExecutedPacket.resumed_control_{key}")
+        args = "CallerPacket.truncated_args" if case == "truncated" else f"ReviewedPacket.call_{key}"
+        lines.extend(_control(key, image, args, f"LinkedPacket.frames_{key}", f"LinkedPacket.verified_{key}",
+                              entered=case != "truncated"))
         if case == "truncated":
-            lines.extend(_bootstrap(key, image, "CallerPacket.truncated_args"))
+            lines.extend(_bootstrap(key, image, args))
             lines.extend((
                 f"Lemma exact_{key} : project {image} false =",
                 f"  Some (report transcript_{key} CallerPacket.truncated_args CallerPacket.truncated_stores",
@@ -285,7 +307,6 @@ def render(records: dict[str, list[str]]) -> tuple[bytes, list[str]]:
                 "  destruct (proj2 execution_truncated) as [p [matching _]]. now exists p. Qed.",
             ))
         else:
-            args = f"ReviewedPacket.call_{key}"
             stores = f"ReviewedPacket.stores_{key}"
             trace = f"ReviewedPacket.trace_{key}"
             lines.extend(_bootstrap(key, image, args))
@@ -385,7 +406,8 @@ def units(
                             "packet_session.v", "packet_guard_execution.v", "packet_sentry.v",
                             "packet_sentry_switch.v", "packet_startup.v", "packet_roundtrip.v",
                             "packet_callback_order.v", "packet_abi.v", "packet_handoff.v", "packet_restart.v",
-                            "packet_schedule.v", "packet_progress.v", "packet_transport.v")]
+                            "packet_schedule.v", "packet_progress.v", "packet_transport.v", "packet_control.v",
+                            "packet_resumed_control.v")]
     sources.append((GENERATED, generated))
     for name, data in sources:
         source = data.decode()

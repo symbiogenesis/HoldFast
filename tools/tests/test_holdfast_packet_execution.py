@@ -35,7 +35,8 @@ def _transcripts() -> None:
                and f"ExecutedPacket.resumed_metadata_{key}" in refs
                and f"ExecutedPacket.startup_{key}" in refs and f"ExecutedPacket.boundary_{key}" in refs
                and f"ExecutedPacket.order_{key}" in refs and f"ExecutedPacket.schedule_{key}" in refs
-               and f"ExecutedPacket.progress_{key}" in refs
+               and f"ExecutedPacket.progress_{key}" in refs and f"ExecutedPacket.control_{key}" in refs
+               and f"ExecutedPacket.resumed_control_{key}" in refs
                and f"ExecutedPacket.execution_{key}" in refs and f"ExecutedPacket.independent_{key}" in refs
                and f"transcript_{key}".encode() in proof,
                f"missing packet retirement evidence for {name}")
@@ -578,9 +579,30 @@ def _kernel() -> None:
             "packet_callback_privacy.v", "packet_callback_context.v", "packet_interruption.v",
             "packet_sentry_switch.v", "packet_startup.v", "packet_roundtrip.v", "packet_abi.v", "packet_handoff.v",
             "packet_restart.v", "packet_callback_order.v", "packet_schedule.v", "packet_progress.v",
-            "packet_transport.v",
+            "packet_transport.v", "packet_control.v", "packet_resumed_control.v",
         ))
         statements.extend(_guard())
+        statements.extend([
+            "Require Import packet_control packet_frame_bound packet_frame_integrity.",
+            "Require Import packet_resumed_control.",
+            "Module FlowControls.",
+            "Import PacketFrameBound.",
+            f"Definition regions := {packet_flow._frames(image)}.",
+            "Lemma image_checks : PacketFrameIntegrity.checked good regions 560 = true.",
+            "Proof. vm_compute. reflexivity. Qed.",
+            "Definition evidence := PacketFrameIntegrity.checked_components _ _ _ image_checks.",
+            *packet_execution._control("fixture", "good", "(from_image good)", "regions", "evidence", entered=True),
+            "Example refused_prefix : PacketResumedControl.check bad false = true /\\",
+            "  PacketResumedControl.check bad true = false. Proof. vm_compute. now split. Qed.",
+            "Definition hidden := layout (before bad) (after bad) (component bad ++ [0x700e7]) (raw bad).",
+            "Example dormant : PacketControl.audit (from_image bad) hidden 2000 PacketSteps.start = true /\\",
+            "  PacketControl.check hidden = false /\\ PacketControl.check bad = true.",
+            "Proof. vm_compute. repeat split. Qed.",
+            "Example audit_controls : PacketControl.audit (from_image good) bad 2000 PacketSteps.start = false /\\",
+            "  PacketControl.audit (from_image good) good 1 PacketSteps.start = false.",
+            "Proof. vm_compute. now split. Qed.",
+            "End FlowControls.",
+        ])
         statements.extend(_startup(image))
         statements.extend(_reader())
         statements.extend(_roundtrip())
