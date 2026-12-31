@@ -166,7 +166,9 @@ def _reference() -> None:
         ensure('href="http' not in page and "<script>bad()" not in page and "&lt;script&gt;bad()" in page,
                "attached documentation must remain local plain text")
         ensure(file_sha256(lock) in page and "kernel replay skipped" in page
-               and "Checked refusal" in page and "return Search.LowerBound" in page,
+               and "Checked refusal" in page and "unproved precondition at <code>Search.LowerBound" in page
+               and 'href="#Sequences.Search.LowerBound">Sequences.Search.LowerBound</a> requires '
+                   '<code>(forall (usize i, usize j) when i &lt;= j &lt; keys.Length =&gt; keys[i] &lt;= keys[j])</code>' in page,
                "example verdicts or input identity lost")
         ensure("import Sequences.Search;" in page and "public usize LowerBound(in Span&lt;byte&gt;" in page,
                "wrong import or signature")
@@ -188,6 +190,11 @@ def _reference() -> None:
             (b'["Math.Common.InRange"]', b'["Math.Common.Gone"]', "stale laws link"),
             (b'["Math.Common.InRange"]', b'["Math.Common.Min"]', "stale laws link"),
             (b'kind = "type"', b'kind = "name"', "wrong example refusal"),
+            (b'at = "Search.LowerBound', b'at = "LowerBound', "wrong example refusal"),
+            (b'provider = "Sequences.Search.LowerBound"', b'provider = "Sequences.Search.BinarySearch"',
+             "wrong example refusal"),
+            (b'requirement = "requires (forall (usize i, usize j) when i <= j < keys.Length => keys[i] <= keys[j])"',
+             b'requirement = "requires keys.CanRead"', "wrong example refusal"),
             (b"[guides.proofs]", b"[guides.more]", "incomplete quick guide"),
             (b'example = "Math.Common.InRange"', b'example = "Gone"', "invalid quick guide"),
             (b"Use a lemma", b"x" * 100, "display limits"),

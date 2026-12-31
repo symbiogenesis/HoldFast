@@ -25,6 +25,7 @@ from toolchain.ast import HoldFastError
 from toolchain.atomic import atomic_path
 from toolchain.documentation import DocumentationSource
 from toolchain.elaborate import elaborate_package
+from toolchain.elaborate_holes import FailedClause, clause_observer
 from toolchain.elaborate_types import CheckedElaboration
 from toolchain.hashing import sha256_bytes
 from toolchain.jsonutil import canonical_bytes
@@ -117,29 +118,51 @@ def _links(catalog: dict[str, object], entries: Mapping[str, Entry]) -> dict[str
 def _refusal(root: Path, spec: dict[str, str], entries: Mapping[str, Entry], closure: packages.Closure,
              outputs: Mapping[str, CheckedElaboration]) -> str:
     """Replay one edit to the selected caller against its original providers, in memory."""
+    if (spec.keys() != {"example", "remove", "at", "kind", "provider", "requirement"}
+            or not all(isinstance(value, str) and value.strip() for value in spec.values())):
+        raise ValueError("incomplete refusal example")
     name = spec["example"]
     entry = entries.get(name)
-    if (entry is None or not spec["remove"].strip() or entry.source.splitlines().count(spec["remove"]) != 1
-            or not spec["at"].strip() or entry.source.count(spec["at"]) != 1):
+    provider = entries.get(spec["provider"])
+    if (entry is None or entry.source.splitlines().count(spec["remove"]) != 1
+            or entry.source.count(spec["at"]) != 1 or provider is None
+            or provider.source.count(spec["requirement"]) != 1):
         raise ValueError(f"stale refusal example for {name}")
     module = entry.module
     original = closure.sources[module]
-    change = entry.start + len(entry.source[:entry.source.index(spec["remove"])].encode())
+    change = entry.start + entry.source.encode().index(spec["remove"].encode())
     edited = original[:change] + original[change + len(spec["remove"].encode()):]
-    site = entry.start + len(entry.source[:entry.source.index(spec["at"])].encode())
-    line, _ = SourceIndex(original).line_col(site)
+    callee = spec["at"].encode()
+    site = entry.start + entry.source.replace(spec["remove"], "", 1).encode().index(callee)
+    line, column = SourceIndex(edited).line_col(site)
+    requirement = spec["requirement"].encode()
+    start = provider.start + provider.source.encode().index(requirement)
+    expected = (provider.module, closure.sources[provider.module], start, start + len(requirement))
     with parser.cached_build(root) as compiled:
         parsed = parser.parse_source(compiled, edited, surface=True)
     modules = [(edited, parsed) if key == module else (source, json.loads(outputs[key].syntax))
                for key, source in closure.sources.items()]
+    failures: list[FailedClause] = []
     try:
-        elaborate_package(modules, scopes=closure.scopes, linked_proofs=True,
-                          require_word_proofs=True, output_limit=packages.MAX_GENERATED_BYTES)
+        with clause_observer.set(failures):
+            elaborate_package(modules, scopes=closure.scopes, linked_proofs=True,
+                              require_word_proofs=True, output_limit=packages.MAX_GENERATED_BYTES)
     except HoldFastError as error:
-        if error.source_bytes != edited or error.kind != spec["kind"] or error.line != line:
-            raise ValueError(f"wrong example refusal for {name} at line {error.line}: {error}") from error
+        clause = failures[0] if len(failures) == 1 else None
+        if (error.source_module != module or error.source_bytes != edited or error.kind != spec["kind"]
+                or (error.line, error.column) != (line, column) or clause is None
+                or clause.error is not error.__cause__ or clause.error.budget_exhausted):
+            raise ValueError(f"wrong example refusal for {name} at {error.line}:{error.column}: {error}") from error
+        if clause.role != "precondition" or clause.span != (site, site + len(callee)):
+            raise ValueError(f"wrong example refusal for {name}: got {clause.role} at {clause.span}, "
+                             f"expected a precondition at {(site, site + len(callee))}") from error
+        if clause.provider_requirement() != expected:
+            raise ValueError(f"wrong example refusal for {name}: expected the locked requirement "
+                             f"of {spec['provider']} at {expected[2:]}") from error
         return (f'<p><strong>Checked refusal</strong> Removing <code>{escape(spec["remove"].strip())}</code> '
-                f'causes a {escape(error.kind)} error on line {line} at <code>{escape(spec["at"])}</code>.</p>')
+                f'leaves an unproved precondition at <code>{escape(spec["at"])}</code> on line {line}. '
+                f'<a href="#{escape(spec["provider"])}">{escape(spec["provider"])}</a> requires '
+                f'<code>{escape(spec["requirement"].removeprefix("requires "))}</code>.</p>')
     raise ValueError(f"expected example refusal for {name}, but the edited caller passed")
 
 

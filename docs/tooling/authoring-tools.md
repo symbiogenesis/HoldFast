@@ -146,8 +146,10 @@ spans from the checked public interface, displays the authored clauses
 and [attached comments](#documentation-comments), and checks the public
 inventory in both directions. Law links must point to a public lemma or
 theorem. They express editorial relationships. Only the checked statements
-supply proof evidence. The refusal example removes sortedness from one
-caller and must fail at its lower-bound call.
+supply proof evidence. The refusal example removes sortedness from
+`Settings.Lookup.Locate`. The checker must identify the edited call and
+the exact [sortedness requirement](../../examples/math-packages/sequences/v1/Search.hf)
+of `Sequences.Search.LowerBound` in the locked provider.
 
 The bundle verifier regenerates the page from the locked sources and
 compares its exact bytes. A diagnostic build with `--no-rocq` labels the

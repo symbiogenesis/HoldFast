@@ -104,8 +104,10 @@
 [refusal]
 example = "Settings.Lookup.Locate"
 remove = "    requires (forall (usize i, usize j) when i <= j < keys.Length => keys[i] <= keys[j])"
-at = "return Search.LowerBound(in keys, query);"
+at = "Search.LowerBound"
 kind = "type"
+provider = "Sequences.Search.LowerBound"
+requirement = "requires (forall (usize i, usize j) when i <= j < keys.Length => keys[i] <= keys[j])"
 
 [guides.ownership]
 title = "When can I lend a buffer again?"
