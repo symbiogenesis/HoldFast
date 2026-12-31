@@ -191,9 +191,12 @@ proves that each typing rule preserves semantic validity, then derives
 operational safety from it. This split lets a library supply a semantic
 contract for an opaque operation. HoldFast's
 [command theorem](../../tools/rocq/sync_core.v#cmd_judg_sound) bounds effects and
-establishes the exit predicate **given a successful evaluation**. For a read,
-the missing link is concrete. An initialization flag and permission must imply
-that the represented store supplies a value of the right type.
+establishes the exit predicate **given a successful evaluation**. The
+[resource proof](../../tools/rocq/source_safety_review.v#every_prefix)
+derives execution from a closing substitution and a represented entry.
+A read needs backing for every initialized location. Removing the backing
+[breaks the entry relation](../../tools/rocq/source_safety_review.v#missing)
+even when the command still type checks.
 
 [Eriksson, Abel and Danielsson (ICFP 2026)](https://doi.org/10.1145/3828677)
 relate grades to accesses on an abstract machine.
@@ -207,7 +210,9 @@ proves termination and minimality as well as closure. A closed set contains
 every derivable fact but may contain extras. [Checked derivation graphs](https://doi.org/10.4230/LIPIcs.ITP.2025.36)
 justify membership in the other direction. Together these techniques fit
 [loan flow](../../tools/rocq/loan_semantics.v#polonius_closure_sound) on a fixed
-graph. Exact flow can still overestimate behavior on infeasible paths.
+graph. The [saturation proof](../../tools/rocq/loan_saturation_audit.v#exact)
+supplies both directions there. Exact flow can still overestimate behavior
+on infeasible paths.
 
 ##### Contract proofs and their limits
 
@@ -223,6 +228,11 @@ logical variables to remember outer loop measures across inner loops.
 shows how adding a disjoint heap can leave too few free addresses for
 allocation. In bounded storage, HoldFast must reserve capacity or model
 exhaustion.
+
+The [bounded contract calculus](source-theory.md#contract-rules) constructs
+annotations for nested loops and checks every allowed call outcome.
+[Command correspondence](../../tools/rocq/source_contracts_safety.v#all_exits)
+compares the generated conditions before and after proof erasure.
 
 [The verified Dafny subset](https://doi.org/10.1145/3779031.3779092)
 connects a weakest-precondition calculus, a verification condition generator

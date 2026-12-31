@@ -1,0 +1,168 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Recheck the [source metatheory](../../PLAN.md#type-system-and-verifier-metatheory) in one fresh Rocq directory."""
+
+import json
+import subprocess
+from pathlib import Path
+
+from toolchain import proofenv, rocq_cache, solver_ledger
+from toolchain.hashing import file_sha256, sha256_bytes
+from toolchain.jsonutil import unique_object
+
+type Group = tuple[tuple[str, ...], tuple[str, ...]]
+_CONTRACTS: Group = (
+    ("sync_core", "source_contracts", "source_contracts_review", "source_contracts_core"),
+    (
+        *(f"ContractReview.{name}" for name in (
+            "execution", "derivation", "vc", "ordered", "snapshot", "weakest", "exact",
+            "decorate", "width", "answer", "witness", "protected", "nested",
+        )),
+        "Contracts.Nested.saved_outer", "Contracts.Nested.not_enough",
+        "Contracts.Nested.no_decrease", "Contracts.Nested.insufficient",
+        "Contracts.Guarded.both", "Contracts.Guarded.missing_cleanup",
+        "Contracts.Guarded.swapped", "Contracts.Guarded.stale", "Contracts.Guarded.unavailable",
+        "ContractCore.simulation", "ContractCore.weakest", "ContractCore.exact", "ContractCore.derivable",
+        "ContractCore.error_prefix", "ContractCore.unreachable_write", "ContractCore.missing",
+    ),
+)
+_SAFETY: Group = (
+    (*_CONTRACTS[0], "source_safety_resources", "source_safety", "source_safety_steps",
+     "source_safety_review", "source_contracts_safety"),
+    ("SourceResources.acquire", "SourceResources.close", "SourceResources.finish", "SourceResources.handoff",
+     "SourceSafety.progress", "SourceSafety.safety", "SourceSafety.substitution", "SourceSafety.instantiate",
+     "SourceSteps.preservation", "SourceSteps.prefixes", "SourceSteps.termination",
+     "SourceReview.every_prefix", "SourceReview.read", "SourceReview.missing", "SourceReview.accepted",
+     "SourceSafety.blocked", "SourceReview.reborrow", "SourceReview.malformed", "SourceReview.completion",
+     "CoreReview.exact", "CoreReview.rules", "CoreReview.all_exits", "CoreReview.read_view", "CoreReview.writer_blocked"),
+)
+_LOANS: Group = (
+    ("loan_semantics", "loan_saturation", "loan_soundness", "loan_saturation_audit", "loan_saturation_exit",
+     "release_effects", "helper_saturation", "graded_pure", "graded_reconstruction",
+     "graded_domains", "graded_modal", "graded_modal_reconstruction"),
+    (
+        *(f"LoanSaturationAudit.{name}" for name in (
+            "exact", "terminates", "answers", "decision", "validates_iff", "least",
+            "all_paths", "certificate_exact", "scoped_exact",
+        )),
+        "LoanExitAudit.correspondence", "LoanExitAudit.validation", "LoanExitAudit.decision",
+        "HelperAudit.terminates", "HelperAudit.exact", "HelperAudit.least", "HelperAudit.restored",
+        "HelperAudit.decision", "HelperAudit.controls",
+        "GradeAudit.telescope", "GradeAudit.reconstruction", "GradeAudit.exact", "GradeAudit.bounded",
+        "GradeAudit.rejection", "GradeAudit.later_type_only",
+        "ModalAudit.exact", "ModalAudit.bounded", "ModalAudit.rejection", "ModalAudit.least",
+        "ModalAudit.unique_rows", "ModalAudit.controls", "ModalAudit.indexed_slack",
+    ),
+)
+_ARITHMETIC: Group = (
+    ("source_width", "source_width_decide", "source_width_review"),
+    tuple(f"WidthReview.{name}" for name in (
+        "range_sound", "expressions", "direct_semantics", "lowered_semantics", "rounding", "signed_edge",
+        "normalize_affine", "linear_semantics", "coverage", "witness_checked", "arbitrary_replay", "preprocessed",
+        "exact_cover", "evidence", "complete", "refutation", "linear_complete", "linear_replay", "fuel_sound",
+        "enough_fuel", "changed_width", "changed_sign", "rounding_example", "min_overflow", "zero_divisor",
+        "invalid_premise", "guarded_division", "natural_cast", "nonlinear_guard", "static_alignment",
+        "affine_failure", "clipped_bounds", "truncated", "invalid_row", "forged_claim", "exhausted",
+    )),
+)
+_MACHINES: Group = (
+    ("source_machine", "source_machine_progress", "source_machine_review"),
+    (
+        "SourceMachine.simultaneous", "SourceMachine.termination", "SourceMachine.exact_states",
+        "SourceMachine.exact_edges", "SourceMachine.safety", "SourceMachine.coverage", "SourceMachine.deadlocks",
+        "MachineProgress.replay", "MachineProgress.fairness", "MachineProgress.counterexample",
+        "MachineProgress.certificate", "MachineProgress.progress", "MachineProgress.excludes", "MachineProgress.periodic",
+        "MachineReview.complete", "MachineReview.graph", "MachineReview.witness", "MachineReview.controls",
+        "MachineReview.guarantee", "MachineReview.scheduler", "MachineReview.sample_finite", "MachineReview.sample_progress",
+    ),
+)
+
+
+def _groups(section: str | None) -> dict[str, Group]:
+    groups: dict[str, Group] = {
+        "contracts": _CONTRACTS, "safety": _SAFETY, "loans": _LOANS,
+        "arithmetic": _ARITHMETIC, "machines": _MACHINES,
+    }
+    if section in (None, "typing"):
+        from toolchain import source_typing
+
+        groups["typing"] = (source_typing.MODULES, source_typing.THEOREMS)
+    if section is None:
+        return groups
+    if section not in groups:
+        raise ValueError(f"unknown source theory section {section}")
+    return {section: groups[section]}
+
+
+# Bind the exported names, unit order and independent statement files.
+# A change to a reviewed interface requires comparing it to the rule again.
+_REVIEW = {
+    "contracts": "03026e1454dcebd7f3169cfcbc4e94fdb3cc0f57eaf4d6a62191c8561c811cdd",
+    "safety": "ef366206feed9921570972d0a084a931abcb0d1ff83007c46057db946dd0118f",
+    "loans": "24460a910d05e2cc20d1c936373d61e0a7af224ca7d6b3ba277bd7691abecf65",
+    "arithmetic": "03b6fc40a0c2b5ff59efa4edbdac34bb1d562cd4ffe5483d3234d6a0ad5bb87b",
+    "machines": "c817f7ad52b9d341acbadc244d5290d8e79f1c938b6d1f1f0ec249244c6f50e6",
+    "typing": "c4e36338d7bb4d56437dc7cb1ee7db0d53d99751ad4f3c67dee1cda150cdecd1",
+}
+
+
+def _review(groups: dict[str, Group], hashes: dict[str, str]) -> None:
+    for key, (units, refs) in groups.items():
+        reviewed = {
+            name: hashes[f"{name}.v"] for name in units
+            if name.endswith(("_review", "_audit", "_exit", "_reconstruction"))
+            or name in ("source_contracts_safety", "helper_saturation")
+        }
+        identity = json.dumps([units, refs, reviewed], sort_keys=True).encode()
+        if sha256_bytes(identity) != _REVIEW[key]:
+            raise ValueError(f"changed {key} source theory statement inventory")
+
+
+def _executable(command: list[str]) -> str:
+    digest = rocq_cache.compiler_sha256(command)
+    if digest is None:
+        raise ValueError(f"cannot bind proof tool {command[0]}")
+    return digest
+
+
+def qualify(root: Path, *, section: str | None = None, check: Path | None = None) -> dict[str, object]:
+    """An earlier report can constrain a new run, never replace kernel replay."""
+    groups = _groups(section)
+    stems = tuple(dict.fromkeys(unit for units, _ in groups.values() for unit in units))
+    statements = [name for _, refs in groups.values() for name in refs]
+    if not statements or len(set(statements)) != len(statements):
+        raise ValueError("empty or duplicate source theory inventory")
+    base = root / "tools" / "rocq"
+    sources = [(f"{unit}.v", (base / f"{unit}.v").read_bytes()) for unit in stems]
+    for name, data in sources:
+        if solver_ledger.ledger(data.decode("utf-8")):
+            raise ValueError(f"source theory requires an empty assumption ledger in {name}")
+    hashes = {name: sha256_bytes(data) for name, data in sources}
+    _review(groups, hashes)
+    compiler = proofenv.rocq_command()
+    kernel = proofenv.rocqchk_command()
+    report: dict[str, object] = {
+        "schema": "holdfast-source-theory/1",
+        "producer_sha256": file_sha256(Path(__file__)),
+        "units": hashes,
+        "subjects": {key: {"modules": list(units), "statements": list(refs)}
+                     for key, (units, refs) in groups.items()},
+        "rocq_sha256": _executable(compiler), "rocqchk_sha256": _executable(kernel),
+        "assumptions": [], "accepted": True,
+    }
+    if check is not None:
+        earlier = json.loads(check.read_bytes(), object_pairs_hook=unique_object)
+        if json.dumps(earlier, sort_keys=True) != json.dumps(report, sort_keys=True):
+            raise ValueError("source theory inputs, expected statements or verdict changed")
+    try:
+        assumptions, _, _ = rocq_cache.verify_gallina_units(
+            sources, audit_imports=stems, theorem_refs=statements, module_name="SourceTheory",
+            audit_filename="AuditSourceTheory.v", prefix="holdfast-source-theory-", use_cache=False,
+        )
+    except subprocess.CalledProcessError as exc:
+        raise ValueError(f"source theory statement audit failed: {exc.stderr}") from exc
+    if assumptions:
+        raise ValueError(f"source theory introduced assumptions: {assumptions}")
+    if (any((base / name).read_bytes() != data for name, data in sources)
+            or _executable(compiler) != report["rocq_sha256"] or _executable(kernel) != report["rocqchk_sha256"]):
+        raise ValueError("source theory inputs changed during replay")
+    return report

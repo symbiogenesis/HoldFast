@@ -1169,6 +1169,12 @@ def _run_check_minicic(_root: Path, args: argparse.Namespace) -> dict[str, objec
     return report
 
 
+def _run_source_theory(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import source_theory
+
+    return source_theory.qualify(root, section=args.section, check=args.check)
+
+
 def _run_check_core_soundness(_root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import core_soundness
 
@@ -2429,6 +2435,10 @@ def _argument_parser() -> argparse.ArgumentParser:
     obligations.add_argument("--audit-assumptions", action="store_true", help="downgrade conditional proofs to assumed")
     obligations.add_argument("--format", choices=("json", "text"), default="json")
     obligations.add_argument("--ratchet", type=Path, help="baseline obligations JSON file to guard against regressions")
+    theory = commands.add_parser("check-source-theory", help="replay source rules and their independent statements")
+    theory.set_defaults(report_handler=_run_source_theory)
+    theory.add_argument("--section", choices=("typing", "safety", "loans", "contracts", "arithmetic", "machines"))
+    theory.add_argument("--check", type=Path, help="require the same inputs and statements as a previous report")
     core_soundness = commands.add_parser(
         "check-core-soundness", help="check synchronous core judgments and inline proof isolation",
     )
