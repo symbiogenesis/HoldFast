@@ -20,7 +20,7 @@ PASSES = (
     "native_stage0_path", "native_stage0_unwind", "native_stage0_route", "native_stage0_reuse",
     "native_stage0_link", "native_stage0_link_words", "native_stage0_dispatch", "native_stage0_relocations",
     "native_stage0_branches", "native_stage0_cursors", "native_stage0_invoke", "native_stage0_envelope",
-    "native_stage0_representation",
+    "native_stage0_representation", "native_stage0_low_byte", "native_stage0_low_call",
 )
 THEOREMS = (
     "StagePass.guarded", "StagePass.budget",
@@ -83,6 +83,10 @@ THEOREMS = (
     "StageRepresentation.exact", "StageRepresentation.flattened", "StageRepresentation.guarantees",
     "StageRepresentation.physical", "StageRepresentation.admission", "StageRepresentation.refusal",
     "StageRepresentation.coverage", "StageRepresentation.controls",
+    "StageRepresentation.installation", "StageRepresentation.resident_controls",
+    "StageLowByte.source", "StageLowByte.registers", "StageLowByte.moves", "StageLowByte.represents",
+    "StageLowByte.loaded", "StageLowCall.dispatch", "StageLowCall.placed", "StageLowCall.select",
+    "StageLowCall.installed", "StageLowCall.execute", "StageLowCall.controls", "slots_effects.low_byte",
     "packet_effects.represented_3", "packet_effects.represented_9", "slots_effects.represented_0",
     "StagePath.work", "StagePath.transfers", "StagePath.exact", "StagePath.storage", "StagePath.layout",
     "StagePath.root", "StageUnwind.propagation", "StageUnwind.refund", "StageUnwind.bound", "StageRoute.discount",
@@ -404,6 +408,42 @@ def _controls() -> tuple[list[str], Node]:
     ], {"pushes": pushes, "pops": pops, "adjustments": rows}
 
 
+def _low_byte(relocations: Node, saves: Node, exchange: Node, controls: Node) -> list[str]:
+    """Place the specialized LowByte routine and each call from WriteU32 at the relocated PCs."""
+    leaf = [dialect.encode("andi", [13, 8, 255], 0), dialect.encode("addi", [9, 13, 0], 0),
+            dialect.encode("addi", [14, 9, 0], 0), relocations["return_word"]]
+    head = [row["sc" if row["register"] == 8 else "sd"] for row in saves["transfers"]]
+    tail = [row["lc" if row["register"] == 8 else "ld"] for row in saves["transfers"]]
+    tail.extend(row["clear"] for row in saves["transfers"])
+    arguments = exchange["arguments"]
+    setup = [controls["adjustments"][24][0], *controls["pushes"], controls["adjustments"][0][1]]
+    finish = [*controls["pops"], controls["adjustments"][24][2], dialect.encode("addi", [5, 14, 0], 0)]
+    sites = [row for row in relocations["calls"] if row["caller"] == "WriteU32"]
+    operations = []
+    parts = [{"address": relocations["entries"]["LowByte"], "words": leaf}]
+    for row, (src, dst) in zip(sites, ((2, 24), (26, 25), (28, 27), (30, 29)), strict=True):
+        args = [arguments[0]["loads"][src][0], *(entry["zero"] for entry in arguments[1:7])]
+        words = [*head, *args, *setup, row["word"], *finish, *tail, exchange["destinations"][dst][0]]
+        parts.append({"address": row["address"] - 140, "words": words})
+        operations.append(f"({row['ordinal']}, {src}, {dst}, {row['word']:#x}%N)")
+    relocations["low_byte"] = parts
+    segments = []
+    for part in parts:
+        code = "; ".join(f"{word:#x}%N" for word in part["words"])
+        segments.append(f"({(part['address'] - 0x80000000) // 4}%N, [{code}])")
+    return [
+        "Require Import native_stage0_low_byte native_stage0_low_call.",
+        f"Definition low_sites := [{'; '.join(operations)}].",
+        "Theorem low_byte :",
+        "  StageDelivery.target emitted_service.service_calls 4 = ([],StageLowByte.body,6) /\\",
+        "  StageReuse.sites (StageDelivery.output emitted_service.service_calls emitted_service.service_WriteU32) =",
+        "    map (fun '(_,src,dst,_) => (4,[src],dst)) low_sites /\\",
+        "  StageLowCall.fragments low_sites = [" + ";\n    ".join(segments) + "] /\\",
+        "  StageLowCall.checked low_sites = true.",
+        "Proof. vm_compute. repeat split. Qed.",
+    ]
+
+
 def _envelope(registers: Node) -> str:
     """Check simultaneous depth separately from total calls, including repeated serial iterations."""
     nested = {"CanSubmit": 2, "Submit": 3, "Take": 2}
@@ -660,6 +700,8 @@ def proof(
     if packet:
         nested, relocations["nested_text"] = _nested()
         lines.extend(nested)
+    else:
+        lines.extend(_low_byte(relocations, saves, exchange, relocations["control_frame"]))
     symbols = "packet_names" if packet else "service_names"
     lines.extend((
         *overflow_proof,
