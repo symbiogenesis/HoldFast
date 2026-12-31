@@ -39,8 +39,7 @@ class FailedClause:
     clause_name: str | None = None
     imported: tuple[str, int] | None = None
 
-    def provider_requirement(self) -> tuple[str, bytes, int, int] | None:
-        """Locate a resolved imported requirement without applying its span to the caller's bytes."""
+    def _provider_site(self) -> tuple[str, bytes, Node] | None:
         if self.imported is None:
             return None
         symbol, index = self.imported
@@ -54,9 +53,28 @@ class FailedClause:
             sites = provider.precondition_sites.get(symbol)
             if (provider.callable_preconditions.get(symbol) is requirements
                     and sites is not None and len(sites) == len(requirements)):
-                start, end = cast("list[int]", sites[index]["span"])
-                matches.append((module, provider.protocol.source, start, end))
+                matches.append((module, provider.protocol.source, sites[index]))
         return matches[0] if len(matches) == 1 else None
+
+    def provider_requirement(self) -> tuple[str, bytes, int, int] | None:
+        """Locate a resolved imported requirement without applying its span to the caller's bytes."""
+        site = self._provider_site()
+        if site is None:
+            return None
+        module, source, node = site
+        start, end = cast("list[int]", node["span"])
+        return module, source, start, end
+
+    def authored_name(self) -> str | None:
+        if self.imported is None:
+            return self.clause_name
+        site = self._provider_site()
+        return _clause_name(site[2]) if site is not None else None
+
+
+def _clause_name(node: Node) -> str | None:
+    label = node.get("name") if node.get("kind") == "contract" else None
+    return cast("str", label["text"]) if isinstance(label, dict) else None
 
 
 # A speculative proof can fail and be retried. Only consume the observation if
@@ -75,11 +93,9 @@ def observe_clause(checker: _Elaborator, error: HoldFastError, role: ClauseRole,
         if operation is not None:
             first, last = cast("list[int]", operation["span"])
             operation_span = first, last
-        label = node.get("name") if node.get("kind") == "contract" else None
-        clause_name = cast("str", label["text"]) if isinstance(label, dict) else None
         observer[:] = [FailedClause(error, checker, role, (start, end), goal,
                                     (*checker.active_facts, *extra), environment.copy(), arithmetic, operation_span,
-                                    clause_name, imported)]
+                                    _clause_name(node), imported)]
 
 
 @dataclass(frozen=True)

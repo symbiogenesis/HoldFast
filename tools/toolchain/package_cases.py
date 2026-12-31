@@ -22,7 +22,8 @@ from toolchain import (
     solver_ledger,
     sync_lowering,
 )
-from toolchain.ast import MAX_SOURCE_BYTES, DiagnosticRule, HoldFastError
+from toolchain.ast import IDENTIFIER, MAX_SOURCE_BYTES, DiagnosticRule, HoldFastError
+from toolchain.elaborate_holes import FailedClause, clause_observer
 from toolchain.elaborate_types import CheckedElaboration
 from toolchain.hashing import sha256_bytes
 from toolchain.package_navigation import Navigation
@@ -38,6 +39,7 @@ class Diagnostic:
     message_contains: str | None = field(default=None, repr=False)
     rule: DiagnosticRule | None = None
     module: str | None = None
+    clause: str | None = None
 
     def report(self) -> dict[str, object]:
         result: dict[str, object] = {"kind": self.kind, "line": self.line, "column": self.column}
@@ -45,6 +47,8 @@ class Diagnostic:
             result["rule"] = self.rule.value
         if self.module is not None:
             result["module"] = self.module
+        if self.clause is not None:
+            result["clause"] = self.clause
         return result
 
     def matches(self, observed: Diagnostic, message: str) -> bool:
@@ -93,7 +97,8 @@ def _path(directory: Path, value: object, label: str) -> Path:
 
 
 def _diagnostic(value: object, name: str, *, locked: bool) -> Diagnostic:
-    if not isinstance(value, dict) or set(value) - {"message_contains", "rule", "module"} != {"kind", "line", "column"}:
+    optional = {"message_contains", "rule", "module", "clause"}
+    if not isinstance(value, dict) or set(value) - optional != {"kind", "line", "column"}:
         raise ValueError(f"case {name!r} requires a diagnostic kind and positive line and column")
     kind, line, column = value["kind"], value["line"], value["column"]
     message, rule, module = value.get("message_contains"), value.get("rule"), value.get("module")
@@ -105,7 +110,10 @@ def _diagnostic(value: object, name: str, *, locked: bool) -> Diagnostic:
         raise ValueError(f"case {name!r} has unknown diagnostic rule {rule!r}")
     if module is not None and (not locked or not isinstance(module, str) or not packages.MODULE.fullmatch(module)):
         raise ValueError(f"case {name!r} requires a locked source and a qualified diagnostic module name")
-    return Diagnostic(kind, line, column, message, DiagnosticRule(rule) if rule is not None else None, module)
+    clause = value.get("clause")
+    if clause is not None and (not isinstance(clause, str) or not IDENTIFIER.fullmatch(clause)):
+        raise ValueError(f"case {name!r} requires a diagnostic clause identifier")
+    return Diagnostic(kind, line, column, message, DiagnosticRule(rule) if rule is not None else None, module, clause)
 
 
 def _required_observations(value: object, name: str) -> tuple[str, ...]:
@@ -286,9 +294,17 @@ def _run_case(
     source = _read_input(case.source) if case.source is not None else None
     locked: bytes | None = None
     report: dict[str, object]
+    failures: list[FailedClause] = []
+
+    def check(inputs: bytes) -> CheckedCase:
+        if case.diagnostic is not None and case.diagnostic.clause is not None:
+            with clause_observer.set(failures):
+                return CheckedCase.check(root, compiled, case, inputs)
+        return prepared or CheckedCase.check(root, compiled, case, inputs)
+
     try:
         if source is not None:
-            build = prepared or CheckedCase.check(root, compiled, case, source.data)
+            build = check(source.data)
             if build.inputs != source.data:
                 raise ValueError("source changed after selection")
             checked, = build.outputs.values()
@@ -308,7 +324,7 @@ def _run_case(
             if case.workspace is None or case.lock is None:
                 raise ValueError("locked package case requires a workspace and lock")
             locked, _, _, _ = packages.read_lock(case.lock)
-            build = prepared or CheckedCase.check(root, compiled, case, locked)
+            build = check(locked)
             if build.inputs != locked:
                 raise ValueError("package lock changed during the case")
             outputs = build.outputs
@@ -331,7 +347,16 @@ def _run_case(
                     packages.recheck_locked_inputs(root, case.workspace, case.production_lock, production, compiled=compiled)
                 packages.recheck_locked_inputs(root, case.workspace, case.lock, locked, compiled=compiled)
     except HoldFastError as error:
-        observed = Diagnostic(error.kind, error.line, error.column, rule=error.rule, module=error.source_module)
+        label = None
+        if len(failures) == 1:
+            failure = failures[0]
+            if (source is not None and failure.error is error) or (
+                    source is None and failure.error is error.__cause__
+                    and failure.checker.module_name == error.source_module
+                    and failure.checker.protocol.source == error.source_bytes):
+                label = failure.authored_name()
+        observed = Diagnostic(error.kind, error.line, error.column, rule=error.rule, module=error.source_module,
+                              clause=label)
         if case.diagnostic is None:
             raise ValueError(f"{error.line}:{error.column}: {error.kind}: {error.message}") from error
         expected = case.diagnostic

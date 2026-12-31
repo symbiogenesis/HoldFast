@@ -7,9 +7,11 @@ kind = "native"
 source = "copy_service.hf"
 harness = "copy_service_cases/observations.c"
 required_observations = [
-    "wire-wrap", "payload-limits", "view-bounds", "submitted",
+    "wire-wrap", "payload-limits", "view-bounds", "zero-generation-refused",
+    "submitted", "busy-renewal-refused",
     "short-buffer-refused", "refusal-preserved-outputs", "retry-succeeded",
     "staged-snapshot-delivered", "destination-suffix-preserved",
+    "drained-renewal-succeeded",
 ]
 
 [[case]]

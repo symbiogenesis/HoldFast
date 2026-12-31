@@ -2546,6 +2546,24 @@ class _IntrinsicsMixin:
                     site,
                 )
 
+    def _argument_interval(self: _Elaborator, extent: tuple[_Term, _Term] | None) -> tuple[int, int] | None:
+        if extent is None:
+            return None
+        start, length = (self.whnf(term) for term in extent)
+        if start.kind != "int" or length.kind != "int":
+            return None
+        offset = cast("int", start.value)
+        return offset, offset + cast("int", length.value)
+
+    def _describe_span_argument(
+        self: _Elaborator, arg: Node, number: int, name: str, exclusive: bool, owner: str,
+        bounds: tuple[int, int] | None,
+    ) -> str:
+        site = self.protocol.sites.at(runtime_site(arg)[1])
+        extent = "[unknown]" if bounds is None else f"[{bounds[0]}..{bounds[1]})"
+        mode = "ref" if exclusive else "in"
+        return f"argument {number} '{mode} {name}' at {site.line}:{site.column} uses {owner}{extent}"
+
     def _check_slice_argument_overlap(
         self: _Elaborator, args: list[Node], val_args: list[_Term], environment: dict[str, _Binding],
     ) -> None:
@@ -2591,12 +2609,24 @@ class _IntrinsicsMixin:
                     ext_i[0], ext_i[1], ext_j[0], ext_j[1], environment
                 ):
                     continue
-                raise self.fail(
+                first = self._argument_interval(ext_i)
+                second = self._argument_interval(ext_j)
+
+                left = self._describe_span_argument(args[i], i + 1, vname_i, is_ref_i, owner_i, first)
+                right = self._describe_span_argument(args[j], j + 1, vname_j, is_ref_j, owner_j, second)
+                details = f"{left}, {right}"
+                if first is not None and second is not None:
+                    start, end = max(first[0], second[0]), min(first[1], second[1])
+                    if start < end:
+                        details += f", overlapping bytes {owner_i}[{start}..{end})"
+                error = self.fail(
                     "type",
-                    f"cannot prove Span slice loan '{vname_i}' is disjoint from argument {j + 1}",
+                    f"cannot prove Span slice loan '{vname_i}' is disjoint from argument {j + 1}. {details}",
                     args[i],
                     rule=DiagnosticRule.SPAN_ARGUMENT_DISJOINTNESS,
                 )
+                error.related_spans = (runtime_site(args[i])[1:], runtime_site(args[j])[1:])
+                raise error
 
     def _record_returned_span_slices(
         self: _Elaborator, emitted: str, variables: list[_Term], result: _Term, body: _Term,
