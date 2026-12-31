@@ -886,7 +886,8 @@ def audit_packet_entry(
         if all_branches and sail is not None:
             from toolchain import packet_guard_matrix
 
-            matrix = packet_guard_matrix.qualify(root, raw_stream, *sail, replay_rocq=replay_rocq)
+            files = {"ccomp": inputs["ccomp"], "simulator": inputs["simulator"], "configuration": inputs["profile"]}
+            matrix = packet_guard_matrix.qualify(root, raw_stream, files, replay_rocq=replay_rocq)
 
     if inputs != target_inputs():
         raise ValueError("packet entry target tools changed during the audit")

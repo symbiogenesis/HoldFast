@@ -1,7 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """Independent controls for [protected entry branches](../rocq/packet_guard_matrix.v)."""
 
+import json
 import struct
+import tempfile
+from pathlib import Path
+from unittest.mock import patch
 
 from tests.harness import Case, ensure, raises
 from tests.test_holdfast_packet_flow import _assembly
@@ -56,5 +60,33 @@ def _branches() -> None:
     ensure(len(names) == len(_SITES), "duplicate caller overwrote a branch witness")
 
 
+def _diagnosis() -> None:
+    stream = f".globl {entry.GUARD}\n" + entry.assembly("truncated") + _assembly()
+    elf, labels = packet_entry_audit.assemble_protected_bytes(stream, "truncated")
+    text = first_slice._linked_text(elf)
+    initial, = struct.unpack_from("<I", text)
+    log = (f"I 0 {asm.TEXT_BASE:016X} {initial:08X}\nX 4 0 0000000000000001\n"
+           f"I 1 {asm.TEXT_BASE + 4:016X} 00000000\nFAILURE: 1\n")
+    files = {"simulator": {"path": "sail"}, "configuration": {"path": "profile"}}
+    with tempfile.TemporaryDirectory() as tmp:
+        target = Path(tmp) / "truncated.elf"
+        target.write_bytes(elf)
+        target.with_suffix(".sail.log").write_text(log, encoding="utf-8")
+
+        def simulate(*args: object, observations: list[dict[str, object]], **kwargs: object) -> None:
+            observations.append({"returncode": 1})
+
+        with (patch.object(entry.cd, "run_image", side_effect=simulate),
+              raises(ValueError, msg="failed simulator terminal should refuse the history")):
+            entry.simulate(target, elf, labels, files, compare=True)
+        report = json.loads(target.with_suffix(".disagreement.json").read_bytes())
+        ensure(report["producers"] == files and report["mismatch"]["index"] == 0
+               and report["mismatch"]["observed_effects"] == ["X 4 0 0000000000000001"],
+               "later bad word or failing terminal masked the first effect divergence")
+
+
 def cases() -> list[Case]:
-    return [Case("packet callers refuse at each of the 27 distinct conditional sites", _branches)]
+    return [
+        Case("packet callers refuse at each of the 27 distinct conditional sites", _branches),
+        Case("preserve the first changed effect before a bad linked word and failure", _diagnosis),
+    ]

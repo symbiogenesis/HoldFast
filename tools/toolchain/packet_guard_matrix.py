@@ -14,12 +14,10 @@ from toolchain import (
     packet_entry_audit,
     packet_execution,
     packet_flow,
-    packet_machine,
     packet_protected,
     rocq_cache,
     solver_ledger,
 )
-from toolchain.atomic import publish_report
 from toolchain.hashing import file_sha256, sha256_bytes
 from toolchain.packet_protected import GuardFault
 
@@ -92,7 +90,7 @@ def _audit(root: Path, directory: Path, lines: list[str], names: list[str], *, r
             "unit_sha256": {name: sha256_bytes(data) for name, data in units}}
 
 
-def qualify(root: Path, component: str, simulator: Path, profile: Path, *, replay_rocq: bool) -> dict[str, object]:
+def qualify(root: Path, component: str, files: dict[str, dict[str, str]], *, replay_rocq: bool) -> dict[str, object]:
     directory = Path(tempfile.mkdtemp(prefix="guard-branches-", dir=first_slice._work_root(root)))
     lines = [
         "From Stdlib Require Import Lists.List NArith.NArith.",
@@ -117,15 +115,7 @@ def qualify(root: Path, component: str, simulator: Path, profile: Path, *, repla
             raise ValueError(f"{name}: conditional guard layout changed")
         target = directory / f"{name}.elf"
         target.write_bytes(elf)
-        records, process = packet_entry_audit._run_sail_case(simulator, profile, target, directory, elf)
-        if target.read_bytes() != elf:
-            raise ValueError(f"{name}: linked image changed during guard replay")
-        try:
-            replay = packet_protected._execution_audit(first_slice._linked_text(elf), records, labels)
-        except packet_machine.Disagreement as error:
-            path = directory / f"{name}.disagreement.json"
-            publish_report(path, {"case": name, "elf_sha256": sha256_bytes(elf), "mismatch": error.report})
-            raise ValueError(f"{name}: {error}. See {path}") from error
+        records, process, replay = packet_protected.simulate(target, elf, labels, files, compare=True)
         observed = packet_entry_audit.verify_guard_fault(name, fault, records, labels)
         count = observed["guard_steps_executed"]
         if not isinstance(count, int) or count < 1:
