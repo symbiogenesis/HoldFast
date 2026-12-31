@@ -179,6 +179,8 @@ The [command registry](toolchain/commands.py) selects the environment for each i
 | `python tools/run.py holdfast-parser saturate-slotted` | guest | Run binder-aware slotted e-graph alpha/beta equality saturation ([slotted e-graphs](../docs/extensions/proof-automation-kernel-diversity.md#slotted-e-graphs-for-binders)); accepts optional `--spec FILE` |
 | `python tools/run.py holdfast-parser check-minicic SOURCE [--dependency UNIT ...] [--reference\|--shadow] [--jobs N] [--dual]` | guest | Check a [minimal-CIC Gallina unit or package](../docs/extensions/proof-automation-kernel-diversity.md#local-gallina-packages). Compare [ordinary and optimized reduction](../docs/extensions/proof-automation-kernel-diversity.md#conversion-and-parallel-checking) or require exact-byte Rocq replay. |
 | `python tools/run.py holdfast-parser trace-elaboration SOURCE [--measure-terms] [--shadow]` | guest | [Trace definition unfoldings](../docs/tooling/elaboration-prototype.md#tracing-elaboration), measure term sharing or compare speculative inference and normalization with fresh replay. |
+| `python tools/run.py holdfast-parser check-source-theory [--section NAME] [--check REPORT]` | guest | Rebuild the [source theory and independent statements](../docs/assurance/source-theory.md) and recheck them with Rocq and `rocqchk`. |
+| `python tools/run.py holdfast-parser parse-native SOURCE` or `check-native-parser` | guest | Inspect a [HoldFast-authored parse](../docs/tooling/parser.md#holdfast-authored-parser-experiment) or compare the pure corpus and surface parenthesis windows against Menhir. |
 | `python tools/run.py holdfast-parser check-core-soundness [--spec FILE \| --packet-validator]` | guest | Check synchronous core judgments, inline proof isolation, kinded authority, and all-exit loan restoration. `--packet-validator` replays the packet exit models in Rocq. [Core obligations](../docs/language/core-design.md#proof-obligations-and-proposed-work-packages) |
 | `python tools/run.py holdfast-parser run-repair-trial [--spec FILE] [--replay-rocq]` | guest | Run the `PrepareAndInspect` positive oracle, intended negative neighbors, and 3-scenario repair trial ([composed fixture](../docs/language/core-design.md#composed-qualification-fixture)) |
 | `python tools/run.py holdfast-parser check-arithmetic SOURCE [--portable]` | guest | Replay partial word-operation equations and audit their kernel assumptions, optionally [at both word widths](../docs/tooling/elaboration-prototype.md#checking-arithmetic-at-two-word-widths) |
@@ -1420,6 +1422,15 @@ also covers any prefix through return with completed callback switches
 and valid initial registers. It derives the linked effects and continuation
 stack from the interrupted run. The bound below charges linked frames
 separately from the fixed switcher window.
+
+The [physical stack check](rocq/packet_physical_stack.v#prefixes) follows
+the stack cursor and live reservations through allocation and release.
+At a callback boundary [recovery](rocq/packet_physical_stack.v#recover)
+requires the saved link's tag, bytes and capability for each suspended
+caller. The [verdict proof](rocq/packet_verdict.v#publication) checks
+switch traffic and the final scalar store to the host after release,
+including the refusal image. This store reports completion of the harness.
+The validator's result is separate.
 
 The [frame proof](rocq/packet_frame_bound.v#frame_bound) checks frame
 setup, teardown, branch targets, call destinations and budgets. Simultaneous
