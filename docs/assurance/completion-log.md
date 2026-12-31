@@ -470,6 +470,18 @@ carry no completed hours.
 | Q25wd | X | 14 | 8–20 | n/a | n/a |
 | Q25we | X | 14 | 8–20 | n/a | n/a |
 | Q25wf | X | 12 | 7–17 | n/a | n/a |
+| Q25te | X | 4 | 2–6 | n/a | n/a |
+| Q25wg | X | 8 | 4–12 | n/a | n/a |
+| Q25wh | X | 12 | 6–18 | n/a | n/a |
+| Q25wi | X | 10 | 5–15 | n/a | n/a |
+| Q25wj | X | 8 | 4–12 | n/a | n/a |
+| Q25wk | X | 12 | 7–17 | n/a | n/a |
+| Q25wl | X | 16 | 9–23 | n/a | n/a |
+| Q25wm | X | 14 | 8–20 | n/a | n/a |
+| Q25wn | X | 10 | 6–14 | n/a | n/a |
+| Q25wo | X | 14 | 8–20 | n/a | n/a |
+| Q25wp | X | 16 | 9–23 | n/a | n/a |
+| Q25wq | X | 10 | 6–14 | n/a | n/a |
 
 <a id="q19-qualify-existing-proof-tooling-and-one-reusable-component"></a>
 
@@ -12057,7 +12069,7 @@ quantify over every permitted outcome. The
 equates semantic validity and derivability for representable exit
 predicates. [Loop-free commands](../../tools/rocq/source_contracts_core.v#derivable)
 admit arbitrary Rocq postconditions.
-[Remaining Q25te obligations](../../PLAN.md#q25te)
+[Bounded completeness](#q25te-establish-relative-completeness-of-the-contract-rules)
 
 <a id="q25vb-construct-nested-loop-annotations-with-preserved-outer-measures"></a>
 
@@ -12068,7 +12080,7 @@ produces valid goals and erases to the same program. A nested example
 [retains the outer allowance](../../tools/rocq/source_contracts.v#saved_outer).
 A weaker invariant fails on that valid program and an undecreasing
 back edge exhausts the bound.
-[Remaining Q25te obligations](../../PLAN.md#q25te)
+[Bounded completeness](#q25te-establish-relative-completeness-of-the-contract-rules)
 
 <a id="q25vc-represent-bounded-invariants-by-finite-cases-and-decide-triples"></a>
 
@@ -12080,7 +12092,7 @@ represent all Boolean tests, for every bit width. The
 every initial state fits. A [refusal](../../tools/rocq/source_contracts.v#counterexample)
 has an initial state and a failing outcome. The finite construction
 can grow exponentially.
-[Remaining Q25te obligations](../../PLAN.md#q25te)
+[Bounded completeness](#q25te-establish-relative-completeness-of-the-contract-rules)
 
 <a id="q25vd-prove-least-computation-demand-for-modal-grades"></a>
 
@@ -12291,7 +12303,7 @@ denote every Boolean predicate. For a
 [public summary](../../tools/rocq/source_contracts_finite_review.v#public_calls)
 safety requires at least one outcome and the postcondition on every
 permitted outcome.
-[Remaining Q25te obligations](../../PLAN.md#q25te)
+[Bounded completeness](#q25te-establish-relative-completeness-of-the-contract-rules)
 
 <a id="q25vv-construct-executable-invariant-tables-indexed-by-enclosing-loops"></a>
 
@@ -12304,7 +12316,7 @@ makes verification equivalent to semantic validity for representable exit
 tests and [erases](../../tools/rocq/source_contracts_finite_review.v#executable)
 to the input. The [nested example](../../tools/rocq/source_contracts_finite_review.v#histories)
 uses different rows for the same inner state.
-[Remaining Q25te obligations](../../PLAN.md#q25te)
+[Bounded completeness](#q25te-establish-relative-completeness-of-the-contract-rules)
 
 <a id="q25vw-prove-arithmetic-coverage-from-scoped-bounds-and-defined-premises"></a>
 
@@ -12441,4 +12453,142 @@ omitted cleanup on refusal. [Charging](../../tools/rocq/native_stage0_route.v#di
 deducts these words from the certified bound. A
 [refusal after a return](../../tools/rocq/native_stage0_route.v#denied_after_return)
 uses 469 of 628 transfer words. Target latency requires a separate machine law.
+[Remaining Q25di obligations](../../PLAN.md#q25di)
+
+<a id="q25te-establish-relative-completeness-of-the-contract-rules"></a>
+
+## Q25te · Establish relative completeness of the contract rules
+
+For the [bounded fragment](source-theory.md#contract-rules), Rocq
+[relates validity to derivability](../../tools/rocq/source_contracts_rank_review.v#completeness)
+and constructs annotations that erase to the same program. The
+[case expressions](../../tools/rocq/source_contracts_rank_review.v#case_split)
+select the least sufficient rank from local fields and saved outer measures.
+[Every continuing edge](../../tools/rocq/source_contracts_rank.v#conditions)
+must strictly reduce that rank. The proof covers every outcome the public
+summary permits. [Controls](../../tools/rocq/source_contracts_rank_review.v#saved)
+check nested ranks, insufficient invariants and stationary back edges.
+The result assumes expressible exit tests and valid implications. It
+gives no general procedure for discovering invariants.
+
+<a id="q25wg-bind-bounded-contract-proofs-to-emitted-boolean-functions-and-public-calls"></a>
+
+## Q25wg · Bind bounded contract proofs to emitted Boolean functions and public calls
+
+The [finite checker](../../tools/toolchain/source_contracts.py#replay)
+compares the elaborated calls, functions and proof exports with the
+[authored contract](source-theory.md#replay-a-finite-contract).
+Rocq checks every permitted entry and call result and proves
+[loop check erasure](../../tools/rocq/source_contracts_language.v#erasure).
+The [tests](../../tools/tests/test_holdfast_source_contracts.py)
+reject a missing branch with an unchanged result, altered assignment,
+missing export and stale evidence. Parsing and projection remain trusted.
+[Remaining Q25td obligations](../../PLAN.md#q25td)
+
+<a id="q25wh-validate-scoped-transports-in-elaborated-indexed-branches"></a>
+
+## Q25wh · Validate scoped transports in elaborated indexed branches
+
+The [path proof](../../tools/rocq/source_typing_review.v#branch_path)
+checks the equality evidence in order. It preserves
+[vector contents](../../tools/rocq/source_typing_review.v#branch_contents)
+and excludes [impossible arms](../../tools/rocq/source_typing_review.v#branch_impossible)
+under the branch equalities. The [source replay](../tooling/elaboration-prototype.md#checking-indexed-branches)
+checks emitted definitions and the projected evidence together.
+[Remaining Q25ta obligations](../../PLAN.md#q25ta)
+
+<a id="q25wi-recover-generic-vector-indices-and-check-dependent-branch-calls"></a>
+
+## Q25wi · Recover generic vector indices and check dependent branch calls
+
+The [call checker](../../tools/rocq/source_typing_review.v#branch_calls)
+handles transported arguments and [recovered indices](../../tools/rocq/source_typing_review.v#branch_recovered).
+An explicit index must convert to the recovered one. The
+[indexed client](../../tools/tests/fixtures/indexed-union.hf) exercises
+callback applications and generic calls.
+[Remaining Q25ta obligations](../../PLAN.md#q25ta)
+
+<a id="q25wj-preserve-transported-applications-under-simultaneous-substitution"></a>
+
+## Q25wj · Preserve transported applications under simultaneous substitution
+
+The [substitution law](../../tools/rocq/source_typing_review.v#branch_substitution)
+and [provider evaluation](../../tools/rocq/source_typing_review.v#branch_provider)
+transport checked calls through compatible indices and values.
+The [negative case](../../tools/rocq/source_typing_review.v#branch_unreachable)
+shows why a well-typed impossible branch still needs its equality context.
+[Remaining Q25ta obligations](../../PLAN.md#q25ta)
+
+<a id="q25wk-preserve-span-descriptors-across-symbolic-parser-loops"></a>
+
+## Q25wk · Preserve span descriptors across symbolic parser loops
+
+The [loop check](../../tools/toolchain/elaborate_statements.py#_loop_preserves_span)
+tracks descriptors through the parser's mutable spans.
+[Regression cases](../../tools/tests/test_holdfast_parser_loops.py)
+distinguish byte changes from replacement of the borrowed span.
+[Remaining Q25de obligations](../../PLAN.md#q25de)
+
+<a id="q25wl-drive-the-complete-pure-parser-and-bounded-event-output-in-holdfast"></a>
+
+## Q25wl · Drive the complete pure parser and bounded event output in HoldFast
+
+[Parse](../../tools/toolchain/parser/Pure.hf#Parse) drives the input,
+predictive stack and transcript to completion. The
+[adapter](../../tools/toolchain/parser/pure_driver.c) supplies storage and
+I/O. The [comparison](../tooling/parser.md#holdfast-authored-parser-experiment)
+checks the located tree and outcomes at two optimization levels.
+[Remaining Q25de obligations](../../PLAN.md#q25de)
+
+<a id="q25wm-scan-complete-surface-inputs-and-compare-token-and-comment-extents"></a>
+
+## Q25wm · Scan complete surface inputs and compare token and comment extents
+
+[Surface](../../tools/toolchain/parser/Pure.hf#Surface) drives the wider
+scan and delimiter index, including quoted regions and interpolation.
+The [native parser checks](../../tools/tests/test_holdfast_native_parser.py)
+compare source ranges and refusals with the seed.
+[Remaining Q25de obligations](../../PLAN.md#q25de)
+
+<a id="q25wn-index-surface-module-and-import-paths-in-holdfast"></a>
+
+## Q25wn · Index surface module and import paths in HoldFast
+
+[Header recognition](../../tools/toolchain/parser/Pure.hf#ReadHeader)
+selects module and import components, aliases and selected names.
+The [reference reader](../../tools/toolchain/native_parser.py#_reference_names)
+compares the index against complete surface parses. Name resolution
+and broader declaration parsing still use the seed.
+[Remaining Q25de obligations](../../PLAN.md#q25de)
+
+<a id="q25wo-check-stage-0-direct-relocations-against-lowered-dispatch-bodies"></a>
+
+## Q25wo · Check Stage 0 direct relocations against lowered dispatch bodies
+
+The [coverage proof](../../tools/rocq/native_stage0_relocations.v#coverage)
+checks the caller, target and dispatch body for every retained call after
+inlining, including both branch arms. The [two clients](../extensions/unified-source-contract.md#stage-0-direct-calls-and-returns)
+supply two packet sites and 38 copy-service sites.
+[Remaining Q25dh obligations](../../PLAN.md#q25dh)
+
+<a id="q25wp-execute-relocated-stage-0-argument-and-result-blocks-on-one-call-trace"></a>
+
+## Q25wp · Execute relocated Stage 0 argument and result blocks on one call trace
+
+[Relocated transfers](../../tools/rocq/native_stage0_link_words.v#prefix)
+and [linked dispatch](../../tools/rocq/native_stage0_dispatch.v#linked)
+compose fetched argument words, a direct call, the child execution,
+the checked return and result handling. The nested control preserves a
+tagged capability. The child body and installed authority still need
+the target proof.
+[Remaining Q25dh obligations](../../PLAN.md#q25dh)
+
+<a id="q25wq-bound-nested-stage-0-call-and-return-branches-through-denial"></a>
+
+## Q25wq · Bound nested Stage 0 call and return branches through denial
+
+The [cost proof](../../tools/rocq/native_stage0_branches.v#cost)
+adds branches to the existing transfer bounds and accounts for missing
+returns on interrupted paths. The [nested execution model](../extensions/unified-source-contract.md#stage-0-nested-execution-and-costs)
+counts words separately from hardware latency and whole-body cost.
 [Remaining Q25di obligations](../../PLAN.md#q25di)
