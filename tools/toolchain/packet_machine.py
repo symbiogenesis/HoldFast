@@ -162,7 +162,7 @@ class _Run:
         event = f"{'W' if store else 'R'} {address:016X} {width} {tag} {value:0{width * 2}X}"
         return [event], result
 
-    def step(self, word: int, effects: list[str]) -> None:
+    def advance(self, word: int) -> list[str]:
         op = _decode(word)
         self.counts[op] += 1
         rd, left, right = (word >> 7) & 31, (word >> 15) & 31, (word >> 20) & 31
@@ -248,7 +248,12 @@ class _Run:
             else:
                 expected.append(f"X {rd} 1 {result.bits():016X}")
             self.registers[rd] = result
+        return expected
+
+    def step(self, word: int, effects: list[str]) -> None:
+        expected = self.advance(word)
         if expected != effects:
+            op = _decode(word)
             raise ValueError(f"{op} expected {expected}, got {effects}")
 
 
@@ -291,38 +296,90 @@ def data_authority(run: _Run) -> dict[str, object]:
     }
 
 
+class Disagreement(ValueError):
+    """First unmatched retirement, with the pre-state of the model and both observations."""
+
+    def __init__(self, reason: str, run: _Run, text: memoryview, limit: int,
+                 actual: str | None, effects: list[str]) -> None:
+        index = run.counts.total()
+        pc = run.pc
+        super().__init__(f"packet retirement {index} at {pc:#x}: {reason}")
+
+        def describe(value: int | _Cap) -> dict[str, object]:
+            if isinstance(value, int):
+                return {"tag": 0, "bits": f"{value:016X}"}
+            return {"tag": 1, "bits": f"{value.bits():016X}", "kind": value.kind}
+
+        self.report: dict[str, object] = {
+            "index": index, "reason": reason, "pc": pc, "stopped": run.exited,
+            "registers": {str(r): describe(v) for r, v in run.registers.items()},
+            "memory": {f"{a:#x}": byte for a, byte in run.memory.items()},
+            "spills": {f"{a:#x}": describe(v) for a, v in run.spills.items()},
+            "continuations": [link.cursor for link in run.continuations],
+            "observed": actual, "observed_effects": effects,
+            "expected": None, "expected_effects": None,
+        }
+        offset = pc - asm.TEXT_BASE
+        if run.exited or index >= limit or offset % 4 or not 0 <= offset <= len(text) - 4:
+            return
+        word, = struct.unpack_from("<I", text, offset)
+        self.report["expected"] = f"I {pc:016X} {word:08X}"
+        try:
+            self.report["expected_effects"] = run.advance(word)
+        except (TypeError, ValueError) as error:
+            self.report["unsupported"] = str(error)
+
+
 def cross_check(
     text: memoryview, records: list[str], symbols: dict[str, tuple[str, int]], limit: int,
     *, guard: int | None = None, census: dict[str, object] | None = None,
+    coverage: list[int] | None = None,
 ) -> dict[str, int]:
     """Compare a [validated transcript](first_slice.py#validate_simulator_transcript) up to the HTIF store."""
     if (census is None) != (guard is None) or (census is not None and len(census) != 0):
         raise ValueError("packet guard census needs a guard address and an empty output")
+    if len(text) % 4 or coverage:
+        raise ValueError("packet coverage needs complete words and an empty output")
+    counts = [0] * (len(text) // 4)
     snapshot = None
     stack = range(symbols["__holdfast_stack"][1], symbols["__holdfast_stack_top"][1])
     run = _Run(symbols["tohost"][1], stack)
+    prefix: list[int] = []
+
+    def failure(reason: str, row: str | None, changes: list[str]) -> Disagreement:
+        # Rebuild only on failure. The failed step may have already changed registers,
+        # overwritten bytes or popped a continuation. Replay from linked words alone.
+        before = _Run(run.tohost, stack)
+        for matched in prefix:
+            before.advance(matched)
+        return Disagreement(reason, before, text, limit, row, changes)
+
     for index, (instruction, effects) in enumerate(packet_entry._instructions(records)):
         pc = run.pc
         offset = pc - asm.TEXT_BASE
         if run.exited or index >= limit or offset % 4 or not 0 <= offset <= len(text) - 4:
-            raise ValueError(f"unexpected packet retirement {index} at {pc:#x}")
+            raise failure("unexpected packet retirement", instruction, effects)
         word, = struct.unpack_from("<I", text, offset)
         if instruction != f"I {pc:016X} {word:08X}":
-            raise ValueError(f"packet retirement {index} expected PC {pc:#x} and word {word:#010x}")
+            raise failure(f"expected PC {pc:#x} and word {word:#010x}", instruction, effects)
         if pc == guard and snapshot is not None:
-            raise ValueError(f"packet retirement {index} at {pc:#x}: multiple packet guard entries")
+            raise failure("multiple packet guard entries", instruction, effects)
         try:
             if pc == guard:
                 snapshot = data_authority(run)
             run.step(word, effects)
         except (TypeError, ValueError) as error:
-            raise ValueError(f"packet retirement {index} at {pc:#x}: {error}") from error
+            raise failure(str(error), instruction, effects) from error
+        prefix.append(word)
+        counts[offset // 4] += 1
     if not run.exited or run.pc != symbols["__holdfast_halt"][1]:
-        raise ValueError("packet execution ended before the HTIF store")
+        raise failure("packet execution ended before the HTIF store", None, [])
     if run.continuations:
-        raise ValueError("HTIF store with pending packet continuations")
+        raise failure("HTIF store with pending packet continuations", None, [])
     if census is not None:
         if snapshot is None:
             raise ValueError("packet guard entry missing from execution")
         census.update(snapshot)
+    if coverage is not None:
+        coverage.extend(counts)
     return dict(run.counts)

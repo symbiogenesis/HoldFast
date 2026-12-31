@@ -93,6 +93,42 @@ def _execution() -> None:
         packet_machine.cross_check(*_fixture(), len(_PATH) - 1)
 
 
+def _first_difference() -> None:
+    text, records, labels = _fixture()
+    visits: list[int] = []
+    packet_machine.cross_check(text, records, labels, 32, coverage=visits)
+    ensure(len(visits) == len(text) // 4 and visits == [_PATH.count(i) for i in range(20)],
+           "coverage must retain zeroes for dormant instructions")
+    for slot, effects in ((8, []), (9, list(reversed(_EFFECTS[9]))), (19, ["T 0 2"])):
+        rejected: list[int] = []
+        inputs = _fixture(changes={slot: effects, 17: []})
+        with raises(packet_machine.Disagreement, msg="accepted changed ordered effects") as failed:
+            packet_machine.cross_check(*inputs, 32, coverage=rejected)
+        report = failed.exception.report
+        ensure(not rejected and report["pc"] == asm.TEXT_BASE + 4 * slot
+               and report["index"] == _PATH.index(slot) and report["observed_effects"] == effects
+               and report["expected_effects"] == _EFFECTS.get(slot, []) and report["expected"] == report["observed"],
+               "published partial evidence or attributed a later discrepancy")
+        if slot == 8:
+            ensure(report["memory"] == {} and report["spills"] == {}, "failed store changed its own pre-state")
+        elif slot == 9:
+            ensure(report["spills"] == {"0x80008008": {"tag": 1, "bits": "C800000080008000", "kind": "data"}},
+                   "pre-state omitted the tagged spill")
+        else:
+            ensure(report["continuations"] == [asm.TEXT_BASE + 17 * 4], "failed return popped the saved link")
+    for path, expected, observed in (
+        ((*range(17), 19, 17), 16, 15), (_PATH[:-1], 17, None), ((*_PATH, 18), None, 18),
+    ):
+        with raises(packet_machine.Disagreement, msg="accepted a control-flow mismatch") as failed:
+            packet_machine.cross_check(*_fixture(path=path), 32)
+        report = failed.exception.report
+        for field, index in (("expected", expected), ("observed", observed)):
+            row = report[field]
+            ensure(row is None if index is None else
+                   isinstance(row, str) and row.startswith(f"I {asm.TEXT_BASE + index * 4:016X} "),
+                   f"wrong {field} instruction in control-flow diagnostic")
+
+
 def _changed_effects() -> None:
     for slot, effects, reason in (
         (0, ["X 4 1 4800000000000000"], "cmove"),
@@ -242,6 +278,7 @@ def _guard_census() -> None:
 def cases() -> list[Case]:
     return [
         Case("packet execution predicts every PC from entry through HTIF", _execution),
+        Case("packet replay preserves the first disagreement and its pre-state", _first_difference),
         Case("packet execution refuses altered effects including consistent fake reloads", _changed_effects),
         Case("packet execution refuses incorrect semantics on matching linked words", _changed_words),
         Case("packet returns restore links in call order through host exit", _links),

@@ -487,8 +487,10 @@ def _execution_audit(
     text: memoryview, records: list[str], labels: dict[str, tuple[str, int]],
 ) -> dict[str, object]:
     census: dict[str, object] = {}
-    counts = packet_machine.cross_check(text, records, labels, INSTRUCTION_LIMIT, guard=labels[GUARD][1], census=census)
-    return {"replayed_instructions": counts, "guard_data_authority": census}
+    visits: list[int] = []
+    counts = packet_machine.cross_check(text, records, labels, INSTRUCTION_LIMIT, guard=labels[GUARD][1],
+                                        census=census, coverage=visits)
+    return {"replayed_instructions": counts, "retirements_by_word": visits, "guard_data_authority": census}
 
 
 def _proof(
@@ -498,7 +500,8 @@ def _proof(
     linked, flow_refs = packet_flow.render(images)
     flow_units = packet_flow._units(root, linked)
     units, refs = packet_caller_words.replay_units(root, directory, flow_units, histories, cases)
-    execution, steps = packet_execution.units(root, directory, retirements)
+    visits = {case: cast("list[int]", record["retirements_by_word"]) for case, record in cases.items()}
+    execution, steps = packet_execution.units(root, directory, retirements, visits)
     proof = packet_history.replay(root, directory, histories, caller=([*units, *execution], [*flow_refs, *refs, *steps]))
     proof["linked_control_flow"] = packet_flow.evidence(directory, images, flow_units, flow_refs)
     return proof
@@ -549,13 +552,23 @@ def qualify(root: Path, ccomp: Path, *, all_exits: bool = False) -> dict[str, ob
         if elf_path.read_bytes() != linked:
             raise ValueError("packet history image changed during simulation")
         text = first_slice._linked_text(linked)
-        verdict, htif, records = first_slice.validate_simulator_transcript(log.read_text(encoding="utf-8"), code, text=text)
+        # For the full comparison the independent fetch below checks every PC and word
+        # in order, so a later bad word cannot mask an earlier effect discrepancy.
+        verdict, htif, records = first_slice.validate_simulator_transcript(
+            log.read_text(encoding="utf-8"), code, text=None if all_exits else text,
+        )
         if (verdict, htif) != ("pass", 0):
             raise ValueError(f"packet protected entry case {case} failed: {verdict}, {htif}")
         elf_digests[case] = sha256_bytes(linked)
         history = None
         if all_exits:
-            audit.update(_execution_audit(text, records, labels))
+            try:
+                audit.update(_execution_audit(text, records, labels))
+            except packet_machine.Disagreement as error:
+                fault = directory / f"{case}.disagreement.json"
+                publish_report(fault, {"case": case, "elf_sha256": elf_digests[case], "log_sha256": file_sha256(log),
+                                       "producers": files, "mismatch": error.report})
+                raise ValueError(f"{case}: {error}. See {fault}") from error
             retirements[case] = records
             images[case] = packet_flow.with_grants(images[case], records, labels["__holdfast_stack_top"][1])
             history = histories[case] = packet_history.Trace()
