@@ -3,13 +3,21 @@
 
 from __future__ import annotations
 
+import json
+import tempfile
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
+from pathlib import Path
+
 from tests.harness import TOOLS, Case, ensure
 from toolchain import rocq_cache, solver_ledger
+from toolchain.cli import holdfast_parser
 from toolchain.relational_ifc import (
     IfcChecker,
     IfcExpr,
     IfcStmt,
     RelationalContract,
+    stateful_example,
     verify_ct_c11_oracle,
 )
 
@@ -33,22 +41,48 @@ _IFC_PROOFS = (
     "secret_to_public_mem_breaks_ni",
 )
 
+_LOWERING_PROOFS = (
+    "secret_write_preserves_public",
+    "emit_exact",
+    "produces_exact",
+    "lower_typed",
+    "lower_refines",
+    "typed_secure",
+    "single_run_certificate",
+    "all_outcomes_product",
+    "structured_realizes",
+    "distinct_regions",
+    "same_region_offset",
+    "loop_trace",
+    "secret_loop_refused",
+    "secret_address_refused",
+    "crossed_bank_refused",
+    "missing_loop_exit_refused",
+    "possible_fault_refused",
+    "absent_outcomes_refused",
+)
+
 
 def _ifc_rocq_deps() -> list[tuple[str, bytes]]:
     return [
         ("graded_pure.v", (TOOLS / "rocq" / "graded_pure.v").read_bytes()),
         ("graded_domains.v", (TOOLS / "rocq" / "graded_domains.v").read_bytes()),
         ("relational_ifc.v", (TOOLS / "rocq" / "relational_ifc.v").read_bytes()),
+        ("relational_ifc_lowering.v", (TOOLS / "rocq" / "relational_ifc_lowering.v").read_bytes()),
     ]
 
 
 def _rocq_relational_ifc_proofs() -> None:
-    rocq_source = (TOOLS / "rocq" / "relational_ifc.v").read_text(encoding="utf-8")
-    ensure(not solver_ledger.ledger(rocq_source), "relational_ifc.v must declare zero axioms")
+    units = _ifc_rocq_deps()
+    for name, source in units:
+        ensure(not solver_ledger.ledger(source.decode("utf-8")), f"{name} must declare zero axioms")
     reported_axioms, _, _ = rocq_cache.verify_gallina_units(
-        _ifc_rocq_deps(),
-        audit_imports=("relational_ifc",),
-        theorem_refs=[f"RelationalIFC.{name}" for name in _IFC_PROOFS],
+        units,
+        audit_imports=("relational_ifc", "relational_ifc_lowering"),
+        theorem_refs=(
+            *(f"RelationalIFC.{name}" for name in _IFC_PROOFS),
+            *(f"IfcLowering.{name}" for name in _LOWERING_PROOFS),
+        ),
         module_name="RelationalIFC",
         audit_filename="AuditIFC.v",
         prefix="holdfast-ifc-",
@@ -120,6 +154,32 @@ def _product_program_rocq_replay() -> None:
     solver_ledger.check_kernel_profile(verdict1.product_gallina)
     solver_ledger.check_kernel_profile(verdict2.product_gallina)
     solver_ledger.check_kernel_profile(verdict3.product_gallina)
+    release = checker.check(contract1, IfcStmt(
+        "repeat", expr=IfcExpr("var", "pub"),
+        body=IfcStmt("declassify", target="pub", expr=IfcExpr("var", "key"), policy_id="AuditTag"),
+    ))
+    ensure(release.accepted and not release.lowering_gallina, "claimed unconditional CT after release")
+    stateful = checker.check(_stateful_contract(), stateful_example())
+    ensure(stateful.accepted and not stateful.product_gallina, "stores used stateless typing")
+    for verdict in (stateful, verdict1, verdict2, verdict3):
+        ensure(bool(verdict.lowering_gallina), "missing structured lowering")
+        solver_ledger.check_kernel_profile(verdict.lowering_gallina)
+
+    # Replay an independently calculated source observation. At count one,
+    # offset one in regions 1 and 2 maps to 4 and 5. Only the first bank
+    # receives the masked value and the public index increments once.
+    history = r"""From Stdlib Require Import Lists.List.
+Require Import relational_ifc relational_ifc_lowering ifc_state.
+Import ListNotations RelationalIFC IfcLowering Lowering_TwoBanks.
+Definition start : Frame := fun b x => match b with Public => 1 | Secret => 0 end.
+Definition out := run code start zeros.
+Example observed :
+  project (snd out) =
+    [MEvStoreAddr 4; MEvLoadAddr 4; MEvBranch true; MEvStoreAddr 5] /\
+  fst (fst out) Public 0 = 2 /\ fst (fst out) Secret 1 = 0 /\
+  snd (fst out) 5 = 1 /\ snd (fst out) 4 = 0.
+Proof. repeat split; reflexivity. Qed.
+"""
 
     reported_axioms, _, _ = rocq_cache.verify_gallina_units(
         [
@@ -127,18 +187,77 @@ def _product_program_rocq_replay() -> None:
             ("ifc_product1.v", verdict1.product_gallina.encode("utf-8")),
             ("ifc_product2.v", verdict2.product_gallina.encode("utf-8")),
             ("ifc_product3.v", verdict3.product_gallina.encode("utf-8")),
+            ("ifc_release.v", release.product_gallina.encode("utf-8")),
+            ("ifc_lower1.v", verdict1.lowering_gallina.encode("utf-8")),
+            ("ifc_lower2.v", verdict2.lowering_gallina.encode("utf-8")),
+            ("ifc_lower3.v", verdict3.lowering_gallina.encode("utf-8")),
+            ("ifc_state.v", stateful.lowering_gallina.encode("utf-8")),
+            ("ifc_observed.v", history.encode("utf-8")),
         ],
-        audit_imports=("ifc_product1", "ifc_product2", "ifc_product3"),
+        audit_imports=(
+            "ifc_product1", "ifc_product2", "ifc_product3", "ifc_release",
+            "ifc_lower1", "ifc_lower2", "ifc_lower3", "ifc_state", "ifc_observed",
+        ),
         theorem_refs=(
-            "Product_MaskedKey.product_public_output_and_ct_equal",
+            "ifc_product1.Product_MaskedKey.product_public_output_and_ct_equal",
             "Product_PublicBranch.product_public_output_and_ct_equal",
             "Product_BoundedRepeat.product_public_output_and_ct_equal",
+            "ifc_release.Product_MaskedKey.released_program",
+            "observed",
+            *(f"Lowering_{name}.{theorem}"
+              for name in ("MaskedKey", "PublicBranch", "BoundedRepeat", "TwoBanks")
+              for theorem in ("target_typed", "one_run", "product")),
         ),
         module_name="Product_Compiled",
         audit_filename="AuditProduct.v",
         prefix="holdfast-ifc-prod-",
     )
     ensure(not reported_axioms, f"rocqchk reported unexpected axioms: {reported_axioms}")
+
+
+def _stateful_contract() -> RelationalContract:
+    return RelationalContract(
+        name="TwoBanks",
+        var_labels={"pub": "Public", "sec": "Secret"},
+        mem_labels={"private": "Secret", "visible": "Public"},
+    )
+
+
+def _lowering_refusals() -> None:
+    checker = IfcChecker()
+    user = IfcExpr("var", "pub")
+    secret = IfcExpr("var", "sec")
+    for stmt, code in (
+        (IfcStmt("load", target="pub", expr=user, region="private"), "ifc-secret-load"),
+        (IfcStmt("load", target="sec", expr=user, region="missing"), "ifc-unknown-mem"),
+        (IfcStmt("load", target="sec", expr=secret, region="private"), "ifc-ct-secret-index"),
+        (IfcStmt("assign", target="sec", expr=IfcExpr("mask_select", args=(secret, user))), "ifc-invalid-expression"),
+        (IfcStmt("assign", target="pub", expr=IfcExpr("const", value=-1)), "ifc-invalid-constant"),
+        (IfcStmt("declassify", target="pub"), "ifc-invalid-statement"),
+    ):
+        result = checker.check(_stateful_contract(), stmt)
+        ensure(not result.accepted and result.diagnostics[0].code == code, f"missed {code}")
+        ensure(not result.product_gallina and not result.lowering_gallina, "published refused code")
+    flow_only = RelationalContract(
+        "NoCT", {"sec": "Secret", "pub": "Public"}, False, mem_labels={"visible": "Public"},
+    )
+    for stmt in (
+        IfcStmt("store", target="visible", index=secret, expr=user),
+        IfcStmt("load", target="pub", region="visible", expr=secret),
+    ):
+        ensure(not checker.check(flow_only, stmt).accepted, "public state revealed a secret index")
+    malformed = RelationalContract("not a module name", {})
+    ensure(not checker.check(malformed, IfcStmt("skip")).accepted, "malformed module accepted")
+    with tempfile.TemporaryDirectory(prefix="ifc-cli-") as temp:
+        spec = Path(temp) / "bad.json"
+        spec.write_text(json.dumps({"var_labels": {"sec": "Secrett", "pub": "Public"}}), encoding="utf-8")
+        with redirect_stderr(StringIO()) as err:
+            status = holdfast_parser.main(["check-ifc", "--spec", str(spec)])
+        ensure(status != 0 and "Public or Secret" in err.getvalue(), "CLI coerced a malformed label")
+    with redirect_stdout(StringIO()) as out:
+        status = holdfast_parser.main(["check-ifc", "--secret-branch", "--replay-rocq"])
+    report = json.loads(out.getvalue())
+    ensure(status == 1 and not report["accepted"] and not report["rocq_replayed"], "replayed refused branch")
 
 
 def _ifc_and_ct_refusals() -> None:
@@ -302,5 +421,6 @@ def cases() -> list[Case]:
         Case("Rocq RelationalIFC proofs under minimal CIC and rocqchk", _rocq_relational_ifc_proofs, lane="toolchain"),
         Case("product-program Gallina replay in Rocq and rocqchk", _product_program_rocq_replay, lane="toolchain"),
         Case("CT secret branch/index/repeat/store, direct leak, and declassify policy checks", _ifc_and_ct_refusals),
+        Case("refuse malformed lowering, mislabeled regions and implicit index leaks", _lowering_refusals),
         Case("freestanding C11 CT/IFC oracle, 4 fault controls, and optional CompCert 3.17", _ct_c11_oracle_replay, lane="toolchain"),
     ]

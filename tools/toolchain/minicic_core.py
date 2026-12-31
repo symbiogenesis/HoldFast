@@ -4,8 +4,9 @@
 from pathlib import Path
 from time import perf_counter_ns
 
+from toolchain import minicic_checker as checker
 from toolchain import proofenv, rocq_cache, solver_ledger
-from toolchain.hashing import sha256_bytes
+from toolchain.hashing import file_sha256, sha256_bytes
 
 _CORE = Path(__file__).resolve().parents[1] / "rocq" / "minicic_core.v"
 _MAP = Path(__file__).with_name("MapCore.v")
@@ -16,11 +17,21 @@ _CORE_THEOREMS = (
     "bounded_memo_exact", "bounded_trace_exact", "bounded_checker_exact",
     "Fusion.lift_add", "Fusion.skip_lifted", "Fusion.fuse_one", "Fusion.fusion_exact",
     "Fusion.outer_first", "Fusion.contract_exact",
+    "Fusion.Resident.quote_injective", "Fusion.Resident.quote_shift", "Fusion.Resident.quote_replace",
+    "Fusion.Resident.ordinary_exact", "Fusion.Resident.slot_bound", "Fusion.Resident.pick_exact",
+    "Fusion.Resident.cache_preserved", "Fusion.Resident.instantiate_exact", "Fusion.Resident.optimize_exact",
+    "Fusion.Resident.select_exact", "Fusion.Resident.dispatch_exact", "Fusion.Resident.dispatch_progress",
+    "Fusion.Resident.blocks_exact", "Fusion.Resident.changing_depth", "Fusion.Resident.stale_depth",
+    "Fusion.Resident.over_application",
     "model_sound", "accepted_valid", "consistency", "round_trip", "canonical",
     "encode_injective", "replay_exact", "replay_valid", "unpack_pack", "byte_round_trip",
     "replay_bytes_exact", "replay_bytes_valid", "refuse_truncated_word",
     "take_sound", "take_complete", "discharge_sound", "pending_sound", "discharge_complete",
     "batch_exact", "batch_order_independent", "batch_refusals",
+    "Ordered.consume_worker", "Ordered.ranges_exact", "Ordered.fetch_exact",
+    "Ordered.completion_order", "Ordered.first_failure", "Ordered.serial_publishes",
+    "Ordered.consume_complete", "Ordered.publication_exact", "Ordered.certificate_publication",
+    "Ordered.failure_and_missing",
     "compose_open_equalities", "apply_bound_congruence", "refuse_bad_chain",
     "refuse_convertible_replacement", "refuse_bad_stream",
     "Dependent.conv_refl", "Dependent.conv_sym", "Dependent.conv_trans", "Dependent.transport",
@@ -80,6 +91,23 @@ Definition audit_beta : forall args fuel body,
   Fusion.contract fuel args body =
   if Nat.leb (length args) fuel then Some (Fusion.fused 0 (rev args) body, fuel - length args) else None
   := Fusion.contract_exact.
+Module AuditFusion.
+Import Fusion.Resident.
+Definition audit_injective : forall x y, quote x = quote y -> x = y := quote_injective.
+Definition audit_slots : forall args c, valid args c ->
+  forall k d v, c k = Some (d,v) -> k < length args := slot_bound.
+Definition audit_cache : forall args d t c, valid args c ->
+  let '(v,next) := instantiate args d t c in
+  quote v = Fusion.sequential d (map quote args) (quote t) /\\ valid args next
+  := instantiate_exact.
+Definition audit_optimization : forall args fn body fuel, Prefix (length args) fn body ->
+  optimize fuel args body = ordinary fuel args fn := optimize_exact.
+Definition audit_selection : forall fuel fn args,
+  let '(v,rest,n) := dispatch fuel fn args in
+  serial n v rest = serial fuel fn args := dispatch_exact.
+Definition audit_full : forall rounds fuel fn args, fuel <= rounds ->
+  blocks rounds fuel fn args = serial fuel fn args := blocks_exact.
+End AuditFusion.
 Definition audit_consistency :
   forall p, checks fast_compare [] p Bot = false := consistency.
 Definition audit_wire :
@@ -95,6 +123,28 @@ Definition audit_batch : forall requested finished published,
       evidence t = pack (encode (goal t) p) /\\ HasType [] p (goal t)) requested := batch_exact.
 Definition audit_schedules : forall requested xs ys, Permutation xs ys ->
   batch requested xs = batch requested ys := batch_order_independent.
+Module AuditOrdered.
+Import Ordered.
+Definition audit_packets : forall gen ranges replies out,
+  publish (settle gen ranges replies) = Some out <->
+  out = concat ranges /\\ Forall2 (aligned gen) ranges replies := publication_exact.
+Definition audit_completion : forall gen run jobs requested finished,
+  Permutation requested finished ->
+  settle gen (map jobs requested)
+    (map (fetch gen (delivered gen run jobs finished)) requested) =
+  serial run (concat (map jobs requested)) := completion_order.
+Definition audit_failure : forall run prefix t tail cost why,
+  Forall (ok run) prefix -> run t = Result cost (Some why) ->
+  serial run (prefix ++ t :: tail) =
+  fold_right (fun u next => Charged u (work (run u)) next) (Failed t cost why) prefix
+  := first_failure.
+Definition audit_certificate : forall gen jobs requested finished,
+  Permutation requested finished ->
+  let ranges := map jobs requested in
+  let replies := map (fetch gen (delivered gen verify jobs finished)) requested in
+  publish (settle gen ranges replies) = Some (concat ranges) <->
+  Forall Verified (concat ranges) := certificate_publication.
+End AuditOrdered.
 Module AuditDependent.
 Import MiniCore.Dependent.
 Definition audit_products : forall a b c d, Converts (Pi a b) (Pi c d) ->
@@ -196,6 +246,193 @@ def _quote(certificates: dict[str, bytes]) -> bytes:
     return ("\n".join(lines) + "\n").encode("ascii")
 
 
+def _term(t: checker.Term, symbols: dict[str, int]) -> str:
+    """Intern names once per trial and preserve every field of the executable syntax."""
+    def name(s: str) -> int:
+        return symbols.setdefault(s, len(symbols))
+
+    def quote(value: checker.Term) -> str:
+        return _term(value, symbols)
+
+    match t:
+        case checker.PropSort():
+            return "Proposition"
+        case checker.TypeSort(level):
+            return f"(Universe {level})"
+        case checker.Rel(idx):
+            return f"(Local {idx})"
+        case checker.Const(n):
+            return f"(Constant {name(n)})"
+        case checker.Ind(n):
+            return f"(Family {name(n)})"
+        case checker.Ctor(ind, index):
+            return f"(Construct {name(ind)} {index})"
+        case checker.Prod(binder, dom, body):
+            return f"(Product {name(binder)} {quote(dom)} {quote(body)})"
+        case checker.Lam(binder, dom, body):
+            return f"(Lambda {name(binder)} {quote(dom)} {quote(body)})"
+        case checker.App(fn, arg):
+            return f"(Apply {quote(fn)} {quote(arg)})"
+        case checker.LetIn(binder, val, ty, body):
+            return f"(LetValue {name(binder)} {quote(val)} {quote(ty)} {quote(body)})"
+        case checker.Match(ind, scrut, motive, branches, flag):
+            arms = "Done"
+            for branch in reversed(branches):
+                arms = f"(Arm {branch.arity} {quote(branch.body)} {arms})"
+            return f"(Inspect {name(ind)} {quote(scrut)} {quote(motive)} {arms} {str(flag).lower()})"
+        case checker.Fix(n, arg, ty, body):
+            return f"(Recursive {name(n)} {arg} {quote(ty)} {quote(body)})"
+
+
+def _fusion_runs(kernel: bytes) -> tuple[str, list[str], dict[str, int]]:
+    """Replay selected calls of the executable beta reducer in the independent formal model."""
+    env = checker.MiniCicEnv(reference=True)
+    checker._GallinaKernelModuleParser(kernel.decode("utf-8"), env, unit="MapKernel").parse_module()
+    local, prop = checker.Rel, checker.PropSort()
+    nat, zero = checker.Ind("MapKernel.mnat"), checker.Ctor("MapKernel.mnat", 0)
+    one = checker.App(checker.Ctor("MapKernel.mnat", 1), zero)
+    branch = checker.MatchBranch(2, checker.App(local(4), local(5)))
+    inspect = checker.Match("pair", local(2), local(3), (checker.MatchBranch(0, local(2)), branch))
+    nested = checker.LetIn("v", local(1), local(0), checker.Fix("f", 1, local(2), inspect))
+    bind = checker.Lam("x", prop, checker.Lam("y", local(0), checker.Prod("z", local(1), nested)))
+    identity = checker.Lam("i", checker.TypeSort(1), local(0))
+    head = checker.Lam("x", prop, checker.Lam("y", prop, local(1)))
+    yes = checker.Ctor("MapKernel.mbool", 0)
+    equality = checker.Const("MapKernel.same_refl")
+    proof = checker.App(checker.App(equality, nat), zero)
+    cases: list[tuple[str, checker.Term, list[checker.Term], int]] = [
+        ("scope", bind, [local(3), checker.App(local(0), local(1))], 4),
+        ("extra", head, [identity, local(3), local(7)], 2),
+        ("partial", env.defs["MapKernel.choose"].body, [nat, yes], 6),
+        ("limited", env.defs["MapKernel.choose"].body, [nat, yes, zero, one], 3),
+        ("choice", env.defs["MapKernel.choose"].body, [nat, yes, zero, one], 6),
+        ("projection", env.defs["MapKernel.mfst"].body, [nat, prop, local(0)], 4),
+        ("transitive", env.defs["MapKernel.same_trans"].body, [nat, zero, zero, zero, proof, proof], 7),
+    ]
+    symbols: dict[str, int] = {}
+    lines = ["Module FusionRuns.", "Import Fusion.Resident."]
+    names = []
+    for label, fn, args, fuel in cases:
+        if not isinstance(fn, checker.Lam):
+            raise TypeError(f"expected a lambda at {label}")
+        fast, count = checker._fused_beta(checker.MiniCicEnv(), fn, args, fuel)
+        if not 2 <= count <= min(fuel, len(args)):
+            raise ValueError(f"invalid fusion length at {label}")
+        ordinary: checker.Term = fn
+        core: checker.Term = fn
+        for arg in args[:count]:
+            if not isinstance(ordinary, checker.Lam) or not isinstance(core, checker.Lam):
+                raise TypeError(f"invalid lambda prefix at {label}")
+            ordinary = checker.subst(0, arg, ordinary.body)
+            core = core.body
+        cache: dict[int, tuple[int, checker.Term]] = {}
+        direct = checker._instantiate(core, tuple(args[:count]), cache)
+        if direct != fast or fast != ordinary or not cache.keys() <= set(range(count)):
+            raise ValueError(f"beta agreement failed at {label}")
+        slots = ["None"] * count
+        for slot, (depth, value) in cache.items():
+            slots[slot] = f"Some ({depth}, {_term(value, symbols)})"
+        actuals = "; ".join(_term(arg, symbols) for arg in args)
+        lines.extend((
+            f"Module Run_{label}.",
+            f"Definition input := {_term(fn, symbols)}.",
+            f"Definition args := [{actuals}].",
+            f"Definition expected := {_term(fast, symbols)}.",
+            f"Definition body := {_term(core, symbols)}.",
+            "Example agreement :",
+            f"  select args {fuel} input = (firstn {count} args, body, skipn {count} args) /\\",
+            f"  dispatch {fuel} input args = (expected, skipn {count} args, {fuel - count}) /\\",
+            f"  ordinary {fuel} (firstn {count} args) input = Some (expected, {fuel - count}) /\\",
+            f"  map (snd (instantiate (rev (firstn {count} args)) 0 body empty)) (seq 0 {count}) =",
+            f"    [{'; '.join(slots)}].",
+            "Proof. repeat split; reflexivity. Qed.",
+            f"End Run_{label}.",
+        ))
+        names.append(f"FusionRuns.Run_{label}.agreement")
+    lines.append("End FusionRuns.")
+    return "\n".join(lines) + "\n", names, symbols
+
+
+def _ordered_runs() -> tuple[str, list[str]]:
+    """Check exact worker rows against individual executions with one immutable prefix."""
+    prefix = checker.MiniCicEnv()
+    prop, ty = checker.PropSort(), checker.TypeSort(0)
+    prefix.add_definition(checker.DefDecl("A", ty, prop))
+    declarations = (
+        checker.DefDecl("a", ty, checker.Const("A")),
+        checker.DefDecl("b", ty, prop),
+        checker.DefDecl("c", ty, checker.Prod("x", prop, ty)),
+        checker.DefDecl("d", ty, checker.Const("A")),
+        checker.DefDecl("e", prop, prop),
+    )
+    indices = {decl: i for i, decl in enumerate(declarations)}
+    diagnostics: dict[tuple[str, str], int] = {}
+
+    def row(work: checker.MiniCicWork, hits: int, arithmetic: int, error: Exception | None) -> str:
+        counts = [hits, arithmetic, *vars(work).values()]
+        cause = "None"
+        if error is not None:
+            key = (type(error).__name__, str(error))
+            if isinstance(error, (checker.ExhaustedError, RecursionError)):
+                tag = "Exhausted"
+            elif isinstance(error, checker.UnsupportedError):
+                tag = "Unsupported"
+            else:
+                tag = "Denied"
+            cause = f"(Some ({tag} {diagnostics.setdefault(key, len(diagnostics))}))"
+        return f"Result [{'; '.join(map(str, counts))}] {cause}"
+
+    lines = ["Module OrderedRuns.", "Import Ordered.", "Definition job n := Task n Bot [].",
+             "Definition answer (t : task) : result := match slot t with"]
+    for i, decl in enumerate(declarations):
+        env = prefix._copy_prefix()
+        error = None
+        try:
+            env.add_definition(decl)
+        except checker.MiniCicError as exc:
+            error = exc
+        lines.append(f"| {i} => {row(env.work, env.memo_hits, env.arithmetic_hits, error)}")
+    lines.append("| _ => Result [] (Some (Exhausted 0)) end.")
+    names = []
+    for name, ranges, failure in (
+        ("all_pass", ((0,), (1, 3)), None),
+        ("first_error", ((0, 2, 1), (3, 4)), (2, 0)),
+        ("last_error", ((0, 1), (3, 4)), (4, 1)),
+    ):
+        groups, packets = [], []
+        for slots in ranges:
+            groups.append("[" + "; ".join(f"job {i}" for i in slots) + "]")
+            token, rows = checker._check_bundle(17, prefix, tuple(declarations[i] for i in slots))
+            entries = [
+                f"(job {indices[r.decl]}, {row(r.work, r.memo_hits, r.arithmetic_hits, r.error)})" for r in rows
+            ]
+            packets.append(f"({token}, [{'; '.join(entries)}])")
+        published, trace = "Some (concat groups)", "Complete"
+        jobs = [i for slots in ranges for i in slots]
+        if failure is not None:
+            slot, diagnostic = failure
+            published = "None"
+            trace = f"Failed (job {slot}) (work (answer (job {slot}))) (Denied {diagnostic})"
+            jobs = jobs[:jobs.index(slot)]
+        for i in reversed(jobs):
+            trace = f"Charged (job {i}) (work (answer (job {i}))) ({trace})"
+        lines.extend((
+            f"Module Run_{name}.",
+            f"Definition groups := [{'; '.join(groups)}].",
+            f"Definition replies := [{'; '.join(packets)}].",
+            "Example agreement :",
+            "  replies = map (bundle 17 answer) groups /\\",
+            "  settle 17 groups replies = serial answer (concat groups) /\\",
+            f"  settle 17 groups replies = {trace} /\\",
+            f"  publish (settle 17 groups replies) = {published}.",
+            "Proof. repeat split; reflexivity. Qed.",
+            f"End Run_{name}.",
+        ))
+        names.append(f"OrderedRuns.Run_{name}.agreement")
+    lines.append("End OrderedRuns.")
+    return "\n".join(lines) + "\n", names
+
+
 def replay(directory: Path, *, maps: bool) -> dict[str, object]:
     """Audit the core alone or in the fresh directory of the previously compiled map units."""
     started = perf_counter_ns()
@@ -213,7 +450,12 @@ def replay(directory: Path, *, maps: bool) -> dict[str, object]:
         compile_fn=rocq_cache.compile_minicic_unit, use_default_cache=False,
     )
     names = [f"MiniCore.{name}" for name in _CORE_THEOREMS]
-    header = _STATEMENTS
+    kernel = ((directory if maps else _MAP.parent) / "MapKernel.v").read_bytes()
+    runs, run_names, symbols = _fusion_runs(kernel)
+    ordered, jobs = _ordered_runs()
+    header = _STATEMENTS + runs + ordered
+    names.extend(run_names)
+    names.extend(jobs)
     if maps:
         header += _MAP_STATEMENTS
         names.extend(f"MapBridge.{name}" for name in _MAP_THEOREMS)
@@ -228,6 +470,14 @@ def replay(directory: Path, *, maps: bool) -> dict[str, object]:
     assumptions = rocq_cache.check_kernel(directory, units, use_cache=False, timeout=180)
     return {
         "units": digests, "audit_sha256": sha256_bytes(audit.encode("utf-8")),
+        "fusion": {
+            "kernel_sha256": sha256_bytes(kernel), "checker_sha256": file_sha256(Path(checker.__file__)),
+            "witness_sha256": sha256_bytes(runs.encode("utf-8")), "symbols": symbols, "checks": run_names,
+        },
+        "ordered_workers": {
+            "witness_sha256": sha256_bytes(ordered.encode("utf-8")), "checks": jobs,
+            "producer_sha256": file_sha256(Path(__file__)),
+        },
         "theorems": names, "assumptions": assumptions,
         "certificates_hex": {name: data.hex() for name, data in certificates.items()},
         "replay_ns": perf_counter_ns() - started,

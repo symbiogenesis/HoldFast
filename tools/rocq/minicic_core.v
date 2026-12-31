@@ -1020,8 +1020,459 @@ Proof.
   induction args as [|x xs IH]; intros fuel body.
   - cbn [contract length rev]. rewrite fusion_exact, Nat.sub_0_r. now destruct fuel.
   - destruct fuel; [reflexivity |]. cbn [length contract rev Nat.leb Nat.sub].
-    rewrite IH, !fusion_exact, outer_first, rev_length. reflexivity.
+    rewrite IH, !fusion_exact, outer_first, length_rev. reflexivity.
 Qed.
+
+(* Coarse machine words are outside this model. Names are interned in a
+   common namespace. Each [MiniCIC constructor](../toolchain/minicic_checker.py)
+   has a separate tag and keeps every binder and branch field. *)
+Module Resident.
+
+Inductive node :=
+| Proposition
+| Universe (level : nat)
+| Local (i : nat)
+| Constant (name : nat)
+| Family (name : nat)
+| Construct (name number : nat)
+| Product (name : nat) (dom body : node)
+| Lambda (name : nat) (dom body : node)
+| Apply (fn arg : node)
+| LetValue (name : nat) (v ty body : node)
+| Inspect (name : nat) (scrut motive : node) (arms : branches) (returns : bool)
+| Recursive (name arg : nat) (ty body : node)
+with branches :=
+| Done
+| Arm (arity : nat) (body : node) (tail : branches).
+
+Scheme node_recursion := Induction for node Sort Prop
+  with branch_recursion := Induction for branches Sort Prop.
+Combined Scheme syntax_induction from node_recursion, branch_recursion.
+
+Fixpoint quote (t : node) : tree :=
+  match t with
+  | Proposition => Leaf 0
+  | Universe l => Fork (Leaf 1) (Leaf l)
+  | Local i => Var i
+  | Constant n => Fork (Leaf 2) (Leaf n)
+  | Family n => Fork (Leaf 3) (Leaf n)
+  | Construct n i => Fork (Leaf 4) (Fork (Leaf n) (Leaf i))
+  | Product n a b => Fork (Leaf 5) (Fork (Leaf n) (Fork (quote a) (Scope 1 (quote b))))
+  | Lambda n a b => Fork (Leaf 6) (Fork (Leaf n) (Fork (quote a) (Scope 1 (quote b))))
+  | Apply a b => Fork (Leaf 7) (Fork (quote a) (quote b))
+  | LetValue n v a b =>
+      Fork (Leaf 8) (Fork (Leaf n) (Fork (quote v) (Fork (quote a) (Scope 1 (quote b)))))
+  | Inspect n scr mot arms ret =>
+      Fork (Leaf 9) (Fork (Leaf n) (Fork (quote scr)
+        (Fork (quote mot) (Fork (quote_arms arms) (Leaf (if ret then 1 else 0))))))
+  | Recursive n i a b =>
+      Fork (Leaf 10) (Fork (Leaf n) (Fork (Leaf i) (Fork (quote a) (Scope 1 (quote b)))))
+  end
+with quote_arms (bs : branches) : tree :=
+  match bs with
+  | Done => Leaf 0
+  | Arm k b rest => Fork (Scope k (quote b)) (quote_arms rest)
+  end.
+
+Lemma syntax_injective :
+  (forall x y, quote x = quote y -> x = y) /\
+  (forall x y, quote_arms x = quote_arms y -> x = y).
+Proof.
+  apply syntax_induction; intros; match goal with
+  | H : _ = quote ?y |- _ => destruct y
+  | H : _ = quote_arms ?y |- _ => destruct y
+  end; cbn in *; match goal with H : _ = _ |- _ => inversion H; subst end;
+    f_equal; auto.
+  destruct returns, returns0; congruence.
+Qed.
+
+Theorem quote_injective x y : quote x = quote y -> x = y.
+Proof. apply (proj1 syntax_injective). Qed.
+
+(* Each traversal encounters the value, type and body of a local in that
+   order. Only the body lies under a binder. A branch opens all its fields
+   at once. The motive term contains its own binders. *)
+Fixpoint walk (at_var : nat -> nat -> node) (d : nat) (t : node) : node :=
+  match t with
+  | Local i => at_var d i
+  | Product n a b => Product n (walk at_var d a) (walk at_var (d+1) b)
+  | Lambda n a b => Lambda n (walk at_var d a) (walk at_var (d+1) b)
+  | Apply a b => Apply (walk at_var d a) (walk at_var d b)
+  | LetValue n v a b => LetValue n (walk at_var d v) (walk at_var d a) (walk at_var (d+1) b)
+  | Inspect n scr mot arms ret =>
+      Inspect n (walk at_var d scr) (walk at_var d mot) (walk_arms at_var d arms) ret
+  | Recursive n i a b => Recursive n i (walk at_var d a) (walk at_var (d+1) b)
+  | _ => t
+  end
+with walk_arms (at_var : nat -> nat -> node) (d : nat) (bs : branches) : branches :=
+  match bs with
+  | Done => Done
+  | Arm k b rest => Arm k (walk at_var (d+k) b) (walk_arms at_var d rest)
+  end.
+
+Definition shift n cutoff :=
+  walk (fun d i => if i <? d then Local i else Local (i+n)) cutoff.
+
+Lemma shift_spec n :
+  (forall t d, quote (shift n d t) = lift n d (quote t)) /\
+  (forall b d, quote_arms (walk_arms
+    (fun d i => if i <? d then Local i else Local (i+n)) d b) = lift n d (quote_arms b)).
+Proof.
+  unfold shift. apply syntax_induction; intros; cbn [walk walk_arms quote quote_arms lift]; try reflexivity;
+    try (destruct (i <? d); reflexivity);
+    repeat match goal with H : forall d : nat, _ |- _ => progress rewrite H end; reflexivity.
+Qed.
+
+Theorem quote_shift n d t : quote (shift n d t) = lift n d (quote t).
+Proof. apply (proj1 (shift_spec n)). Qed.
+
+Definition replace_var (x : node) d i :=
+  if i <? d then Local i else if i =? d then shift d 0 x else Local (i-1).
+
+Definition replace d x := walk (replace_var x) d.
+
+Lemma replace_spec x :
+  (forall t d, quote (replace d x t) = single d (lift d 0 (quote x)) (quote t)) /\
+  (forall bs d, quote_arms (walk_arms (replace_var x) d bs) =
+     single d (lift d 0 (quote x)) (quote_arms bs)).
+Proof.
+  unfold replace. apply syntax_induction; intros; cbn [walk walk_arms quote quote_arms single]; try reflexivity;
+    rewrite ?lift_add; try (unfold replace_var; destruct (i <? d), (i =? d);
+      cbn; auto using quote_shift);
+    repeat match goal with H : forall d : nat, _ |- _ => progress rewrite H end; reflexivity.
+Qed.
+
+Theorem quote_replace d x t : quote (replace d x t) = single d (lift d 0 (quote x)) (quote t).
+Proof. apply (proj1 (replace_spec x)). Qed.
+
+(* The reference path consumes the actual lambda chain. Domains, which
+   may depend on earlier arguments, are substituted as ordinary syntax. *)
+Inductive Prefix : nat -> node -> node -> Prop :=
+| Here body : Prefix 0 body body
+| Next k n dom body core : Prefix k body core -> Prefix (S k) (Lambda n dom body) core.
+
+Lemma shift_zero t : shift 0 0 t = t.
+Proof.
+  apply quote_injective. rewrite quote_shift.
+  assert (L : forall v d, lift 0 d v = v).
+  { induction v; intros; cbn [lift]; try reflexivity.
+    - rewrite Nat.add_0_r. destruct (i <? d); reflexivity.
+    - now rewrite IHv1, IHv2.
+    - now rewrite IHv. }
+  apply L.
+Qed.
+
+Lemma prefix_replace k fn body x :
+  Prefix k fn body -> forall d, Prefix k (replace d x fn) (replace (d+k) x body).
+Proof.
+  induction 1; intro d.
+  - rewrite Nat.add_0_r. constructor.
+  - replace (d + S k) with (d+1+k) by lia. constructor. apply IHPrefix.
+Qed.
+
+Fixpoint ordinary fuel (args : list node) (fn : node) {struct args} : option (node * nat) :=
+  match args with
+  | [] => Some (fn, fuel)
+  | x :: xs =>
+      match fuel, fn with
+      | S f, Lambda _ _ b => ordinary f xs (replace 0 x b)
+      | _, _ => None
+      end
+  end.
+
+Definition quote_result := option_map (fun p : node * nat => (quote (fst p), snd p)).
+
+Theorem ordinary_exact args : forall fn body fuel,
+  Prefix (length args) fn body ->
+  quote_result (ordinary fuel args fn) = contract fuel (map quote args) (quote body).
+Proof.
+  induction args as [|x xs IH]; intros fn body fuel P; inversion P; subst.
+  - reflexivity.
+  - destruct fuel; [reflexivity|]. cbn [ordinary map contract]. rewrite length_map.
+    rewrite (IH _ (replace (length xs) x body)); [now rewrite quote_replace|].
+    match goal with H : Prefix _ _ _ |- _ => exact (prefix_replace _ _ _ x H 0) end.
+Qed.
+
+(* At most one shifted value per slot survives, and a zero-depth use
+   neither reads nor replaces it. Scope changes invalidate a hit unless
+   the exact lifting depth matches. Arguments are innermost first. *)
+Definition latest := nat -> option (nat * node).
+Definition empty : latest := fun _ => None.
+Definition valid (args : list node) (cache : latest) :=
+  forall slot d v, cache slot = Some (d, v) ->
+    exists x, nth_error args slot = Some x /\ v = shift d 0 x.
+
+Lemma empty_valid args : valid args empty.
+Proof. intros slot d v H. discriminate. Qed.
+
+Theorem slot_bound args cache :
+  valid args cache -> forall slot d v, cache slot = Some (d,v) -> slot < length args.
+Proof.
+  intros V slot d v H. destruct (V _ _ _ H) as (x & E & _).
+  apply nth_error_Some. rewrite E. discriminate.
+Qed.
+
+Definition remember_shift (cache : latest) slot d x : node * latest :=
+  let v := shift d 0 x in
+  (v, fun k => if k =? slot then Some (d,v) else cache k).
+
+Lemma remember_valid args cache slot d x :
+  valid args cache -> nth_error args slot = Some x ->
+  valid args (snd (remember_shift cache slot d x)).
+Proof.
+  intros V E k h y H. cbn in H. destruct (k =? slot) eqn:A.
+  - apply Nat.eqb_eq in A. subst k. inversion H. exists x. auto.
+  - now apply V.
+Qed.
+
+Definition pick (args : list node) d i (cache : latest) : node * latest :=
+  if i <? d then (Local i,cache) else
+  let slot := i-d in
+  match nth_error args slot with
+  | None => (Local (i - length args), cache)
+  | Some x =>
+      if d =? 0 then (x,cache) else
+      match cache slot with
+      | Some (seen,v) =>
+          if seen =? d then (v,cache) else remember_shift cache slot d x
+      | None => remember_shift cache slot d x
+      end
+  end.
+
+Lemma pick_exact args d i cache :
+  valid args cache ->
+  let '(v,next) := pick args d i cache in
+    quote v = fused d (map quote args) (Var i) /\ valid args next.
+Proof.
+  intro V. unfold pick. cbn [fused]. destruct (i <? d); [auto|].
+  rewrite nth_error_map, length_map. destruct (nth_error args (i-d)) as [x|] eqn:E; [|auto].
+  cbn [option_map]. rewrite <- quote_shift.
+  destruct (d =? 0) eqn:D.
+  - apply Nat.eqb_eq in D. subst d. rewrite shift_zero. auto.
+  - pose proof (remember_valid args cache (i-d) d x V E) as R.
+    destruct (cache (i-d)) as [[seen v]|] eqn:F; [|split; [reflexivity|exact R]].
+    destruct (seen =? d) eqn:A; [|split; [reflexivity|exact R]].
+    apply Nat.eqb_eq in A. subst seen. destruct (V _ _ _ F) as (y & B & C).
+    rewrite E in B. inversion B; subst. auto.
+Qed.
+
+Fixpoint instantiate (args : list node) (d : nat) (t : node) (cache : latest)
+    : node * latest :=
+  match t with
+  | Local i => pick args d i cache
+  | Product n a b =>
+      let '(a',ca) := instantiate args d a cache in
+      let '(b',cb) := instantiate args (d+1) b ca in (Product n a' b', cb)
+  | Lambda n a b =>
+      let '(a',ca) := instantiate args d a cache in
+      let '(b',cb) := instantiate args (d+1) b ca in (Lambda n a' b', cb)
+  | Apply a b =>
+      let '(a',ca) := instantiate args d a cache in
+      let '(b',cb) := instantiate args d b ca in (Apply a' b', cb)
+  | LetValue n v a b =>
+      let '(v',cv) := instantiate args d v cache in
+      let '(a',ca) := instantiate args d a cv in
+      let '(b',cb) := instantiate args (d+1) b ca in (LetValue n v' a' b', cb)
+  | Inspect n scr mot arms ret =>
+      let '(s',cs) := instantiate args d scr cache in
+      let '(m',cm) := instantiate args d mot cs in
+      let '(arms',ca) := instantiate_arms args d arms cm in (Inspect n s' m' arms' ret, ca)
+  | Recursive n i a b =>
+      let '(a',ca) := instantiate args d a cache in
+      let '(b',cb) := instantiate args (d+1) b ca in (Recursive n i a' b', cb)
+  | _ => (t,cache)
+  end
+with instantiate_arms (args : list node) (d : nat) (bs : branches) (cache : latest)
+    : branches * latest :=
+  match bs with
+  | Done => (Done,cache)
+  | Arm k b rest =>
+      let '(b',cb) := instantiate args (d+k) b cache in
+      let '(tail,ct) := instantiate_arms args d rest cb in (Arm k b' tail, ct)
+  end.
+
+Lemma cache_preserved args :
+  (forall t d c, valid args c ->
+    let '(u,next) := instantiate args d t c in
+    quote u = fused d (map quote args) (quote t) /\ valid args next) /\
+  (forall bs d c, valid args c ->
+    let '(arms,next) := instantiate_arms args d bs c in
+    quote_arms arms = fused d (map quote args) (quote_arms bs) /\ valid args next).
+Proof.
+  apply syntax_induction; intros;
+    cbn [instantiate instantiate_arms]; try apply pick_exact; try assumption;
+    repeat match goal with
+    | IH : forall d c, valid args c -> _, V : valid args ?c |- context [instantiate args ?dep ?t ?c] =>
+        match type of IH with context [instantiate args _ t _] =>
+          specialize (IH dep c V); destruct (instantiate args dep t c); destruct IH
+        end
+    | IH : forall d c, valid args c -> _, V : valid args ?c |- context [instantiate_arms args ?dep ?t ?c] =>
+        match type of IH with context [instantiate_arms args _ t _] =>
+          specialize (IH dep c V); destruct (instantiate_arms args dep t c); destruct IH
+        end
+    end; cbn [quote quote_arms fused]; (split; [congruence|assumption]).
+Qed.
+
+Theorem instantiate_exact args d t c :
+  valid args c -> let '(v,next) := instantiate args d t c in
+  quote v = sequential d (map quote args) (quote t) /\ valid args next.
+Proof. rewrite <- fusion_exact. apply (proj1 (cache_preserved args)). Qed.
+
+Definition optimize (fuel : nat) (args : list node) (body : node) :=
+  if length args <=? fuel
+  then Some (fst (instantiate (rev args) 0 body empty), fuel - length args)
+  else None.
+
+Lemma result_injective x y : quote_result x = quote_result y -> x = y.
+Proof.
+  destruct x as [[v d]|], y as [[w e]|]; cbn; try discriminate; [|reflexivity].
+  inversion 1. f_equal. f_equal. apply quote_injective. assumption.
+Qed.
+
+Theorem optimize_exact args fn body fuel :
+  Prefix (length args) fn body ->
+  optimize fuel args body = ordinary fuel args fn.
+Proof.
+  intro P. apply result_injective. rewrite (ordinary_exact args _ _ _ P), contract_exact, length_map.
+  unfold optimize. destruct (length args <=? fuel); [|reflexivity].
+  pose proof (proj1 (cache_preserved (rev args)) body 0 empty (empty_valid _)) as H.
+  destruct (instantiate (rev args) 0 body empty) as [v c]. destruct H as [E _].
+  unfold quote_result. cbn. rewrite E, map_rev. reflexivity.
+Qed.
+
+
+(* Select a maximal syntactic lambda prefix. An extra actual argument
+   must survive when the substituted body itself becomes a function. *)
+Fixpoint select (args : list node) fuel fn {struct args} : list node * node * list node :=
+  match args, fuel, fn with
+  | x :: xs, S n, Lambda _ _ b =>
+      let '(used,body,rest) := select xs n b in (x :: used,body,rest)
+  | _, _, _ => ([],fn,args)
+  end.
+
+Lemma select_exact args : forall fuel fn,
+  let '(used,body,rest) := select args fuel fn in
+  args = used ++ rest /\ Prefix (length used) fn body /\ length used <= fuel /\
+  (rest = [] \/ length used = fuel \/ forall n a b, body <> Lambda n a b).
+Proof.
+  induction args as [|x xs IH]; intros fuel fn.
+  - cbn [select]. repeat split; auto using Here, Nat.le_0_l.
+  - destruct fuel; [cbn; repeat split; auto using Here|].
+    destruct fn as [|l|i|n|n|n i|n a b|n a b|a b|n v a b|n u m bs r|n i a b];
+      cbn [select]; try solve [
+      split; [reflexivity|]; split; [constructor|]; split; [apply Nat.le_0_l|];
+        right; right; discriminate ].
+    specialize (IH fuel b).
+    destruct (select xs fuel b) as [[used core] rest].
+    destruct IH as (A & B & C & D). cbn [length app]. split; [congruence|].
+    split; [now constructor|]. split; [lia|]. destruct D as [D|[D|D]]; auto.
+Qed.
+
+(* Count beta steps alone. Head lookup, reassembly and other reductions
+   in the full checker have separate costs. *)
+Fixpoint serial (fuel : nat) (fn : node) (args : list node) {struct fuel}
+    : option (node * list node * nat) :=
+  match fn,args with
+  | Lambda _ _ b, x :: xs =>
+      match fuel with
+      | 0 => None
+      | S n => serial n (replace 0 x b) xs
+      end
+  | _,_ => Some (fn,args,fuel)
+  end.
+
+Definition resume (result : option (node * nat)) (rest : list node) :=
+  match result with
+  | None => None
+  | Some (v,n) => serial n v rest
+  end.
+
+Lemma serial_prefix args : forall fn body fuel rest,
+  Prefix (length args) fn body ->
+  resume (ordinary fuel args fn) rest = serial fuel fn (args ++ rest).
+Proof.
+  induction args as [|x xs IH]; intros fn body fuel rest P; inversion P; subst.
+  - reflexivity.
+  - destruct fuel; [reflexivity|]. cbn [serial app ordinary].
+    eapply IH. match goal with H : Prefix _ _ _ |- _ => exact (prefix_replace _ _ _ x H 0) end.
+Qed.
+
+Definition dispatch fuel fn args :=
+  let '(used,body,rest) := select args fuel fn in
+  (fst (instantiate (rev used) 0 body empty),rest,fuel - length used).
+
+Theorem dispatch_exact fuel fn args :
+  let '(v,rest,n) := dispatch fuel fn args in
+  serial n v rest = serial fuel fn args.
+Proof.
+  unfold dispatch. pose proof (select_exact args fuel fn) as H.
+  destruct (select args fuel fn) as [[used b] rest].
+  destruct H as (A & P & B & _).
+  rewrite A, <- (serial_prefix _ _ _ _ _ P), <- (optimize_exact _ _ _ _ P).
+  unfold optimize. rewrite (proj2 (Nat.leb_le _ _) B). reflexivity.
+Qed.
+
+Lemma dispatch_progress fuel n d b x xs :
+  let '(_,_,remaining) := dispatch (S fuel) (Lambda n d b) (x :: xs) in remaining <= fuel.
+Proof.
+  unfold dispatch. cbn [select]. destruct (select xs fuel b) as [[used u] rest].
+  cbn [length Nat.sub]. apply Nat.le_sub_l.
+Qed.
+
+Fixpoint blocks (rounds fuel : nat) (fn : node) (args : list node) {struct rounds}
+    : option (node * list node * nat) :=
+  match fn, args with
+  | Lambda _ _ _, _ :: _ =>
+      match rounds, fuel with
+      | S k, S _ =>
+          let '(v,rest,n) := dispatch fuel fn args in blocks k n v rest
+      | _, _ => None
+      end
+  | _,_ => Some (fn,args,fuel)
+  end.
+
+Theorem blocks_exact rounds : forall fuel fn args, fuel <= rounds ->
+  blocks rounds fuel fn args = serial fuel fn args.
+Proof.
+  induction rounds as [|rounds IH]; intros fuel fn args bound.
+  - assert (fuel = 0) by lia. subst. destruct fn, args; reflexivity.
+  - destruct fuel, fn, args; try reflexivity.
+    pose proof (dispatch_exact (S fuel) (Lambda name fn1 fn2) (n :: args)) as E.
+    pose proof (dispatch_progress fuel name fn1 fn2 n args) as L.
+    cbn [blocks]. destruct (dispatch (S fuel) (Lambda name fn1 fn2) (n :: args))
+      as [[v rest] k]. rewrite IH; [exact E|lia].
+Qed.
+
+Example changing_depth :
+  let args := [Local 2] in
+  let body := Apply (Lambda 1 Proposition (Local 1))
+                    (Inspect 3 (Local 0) Proposition (Arm 2 (Local 2) Done) true) in
+  let '(out,c) := instantiate args 0 body empty in
+  out = Apply (Lambda 1 Proposition (Local 3))
+              (Inspect 3 (Local 2) Proposition (Arm 2 (Local 4) Done) true) /\
+  c 0 = Some (2, Local 4) /\ c 1 = None.
+Proof. repeat split. Qed.
+
+Example stale_depth :
+  pick [Local 2] 2 2 (fun _ => Some (1, Local 3)) =
+    remember_shift (fun _ => Some (1, Local 3)) 0 2 (Local 2) /\
+  ~ valid [Local 2] (fun i => if i =? 0 then Some (2, Local 3) else None).
+Proof.
+  split; [reflexivity|]. intro H.
+  destruct (H 0 2 (Local 3) eq_refl) as (x & E & F). inversion E. subst. discriminate.
+Qed.
+
+Example over_application :
+  let id := Lambda 1 Proposition (Local 0) in
+  let f := Lambda 1 Proposition (Lambda 2 Proposition (Local 1)) in
+  let args := [id; Local 2; Local 7] in
+  dispatch 2 f args = (id,[Local 7],0) /\
+  blocks 2 2 f args = None /\ blocks 3 3 f args = Some (Local 7,[],0).
+Proof. repeat split. Qed.
+
+
+End Resident.
+
 End Fusion.
 
 (* Products over natural indices. A caller supplies an index and a MiniCore
@@ -1337,5 +1788,252 @@ Example refuse_stale_whnf :
 Proof. repeat split. Qed.
 
 End Dependent.
+
+(* [Ordered worker ranges](../../docs/extensions/proof-automation-kernel-diversity.md#ordered-worker-results).
+   A fixed checked prefix supplies the same deterministic per-body judgment
+   to each worker. The trace retains the complete per-body work vectors,
+   so accounting need not assume an additive measure for peaks. *)
+Module Ordered.
+
+Inductive reason :=
+| Denied (diagnostic : nat)
+| Unsupported (diagnostic : nat)
+| Exhausted (diagnostic : nat).
+
+Record result := Result { work : list nat; error : option reason }.
+Definition row := (task * result)%type.
+Definition packet := (nat * list row)%type.
+
+Inductive trace :=
+| Complete
+| Missing
+| Charged (job : task) (cost : list nat) (rest : trace)
+| Failed (job : task) (cost : list nat) (why : reason).
+
+Fixpoint join (a b : trace) :=
+  match a with
+  | Complete => b
+  | Charged t cost tail => Charged t cost (join tail b)
+  | _ => a
+  end.
+
+Fixpoint publish (history : trace) : option (list task) :=
+  match history with
+  | Complete => Some []
+  | Charged t _ rest => option_map (cons t) (publish rest)
+  | _ => None
+  end.
+
+Fixpoint serial (run : task -> result) (jobs : list task) : trace :=
+  match jobs with
+  | [] => Complete
+  | t :: ts =>
+      match run t with
+      | Result cost None => Charged t cost (serial run ts)
+      | Result cost (Some r) => Failed t cost r
+      end
+  end.
+
+Fixpoint worker (run : task -> result) (jobs : list task) : list row :=
+  match jobs with
+  | [] => []
+  | t :: ts =>
+      let answer := run t in
+      (t,answer) :: match error answer with Some _ => [] | None => worker run ts end
+  end.
+
+Fixpoint consume (jobs : list task) (rows : list row) : trace :=
+  match jobs, rows with
+  | [], [] => Complete
+  | t :: ts, (u,answer) :: tail =>
+      if task_dec t u then
+        match answer with
+        | Result cost None => Charged t cost (consume ts tail)
+        | Result cost (Some r) => Failed t cost r
+        end
+      else Missing
+  | _, _ => Missing
+  end.
+
+Fixpoint settle (generation : nat) (ranges : list (list task)) (answers : list packet) :=
+  match ranges, answers with
+  | [], [] => Complete
+  | jobs :: xs, (token,rows) :: ys =>
+      if token =? generation
+      then join (consume jobs rows) (settle generation xs ys)
+      else Missing
+  | _, _ => Missing
+  end.
+
+Definition bundle generation run jobs : packet := (generation,worker run jobs).
+
+Lemma consume_worker run jobs : consume jobs (worker run jobs) = serial run jobs.
+Proof.
+  induction jobs as [|t ts IH]; [reflexivity|]. cbn [worker consume serial].
+  destruct (task_dec t t); [|contradiction].
+  destruct (run t) as [cost [r|]]; cbn; congruence.
+Qed.
+
+Lemma serial_app run xs ys : serial run (xs ++ ys) = join (serial run xs) (serial run ys).
+Proof.
+  induction xs as [|t ts IH]; [reflexivity|]. cbn [app serial].
+  destruct (run t) as [cost [r|]]; cbn; congruence.
+Qed.
+
+Theorem ranges_exact generation run ranges :
+  settle generation ranges (map (bundle generation run) ranges) =
+  serial run (concat ranges).
+Proof.
+  induction ranges as [|jobs xs IH]; [reflexivity|].
+  cbn [map bundle settle concat]. rewrite Nat.eqb_refl, consume_worker, IH, serial_app. reflexivity.
+Qed.
+
+(* A worker may finish a later range first. The pool delivers each range
+   under its original ticket. Missing tickets cannot supply an empty success. *)
+Definition delivered gen run (jobs : nat -> list task) tickets :=
+  map (fun i => (i, bundle gen run (jobs i))) tickets.
+
+Definition fetch gen (finished : list (nat * packet)) (i : nat) : packet :=
+  match find (fun entry => fst entry =? i) finished with
+  | Some (_,answer) => answer
+  | None => (S gen, [])
+  end.
+
+Lemma fetch_exact gen run jobs tickets i :
+  In i tickets -> fetch gen (delivered gen run jobs tickets) i = bundle gen run (jobs i).
+Proof.
+  induction tickets as [|k ks IH]; [contradiction|]. intros [H|H].
+  - subst. unfold fetch, delivered. cbn [map find fst]. now rewrite Nat.eqb_refl.
+  - unfold fetch, delivered. cbn [map find fst]. destruct (k =? i) eqn:E.
+    + apply Nat.eqb_eq in E. now subst.
+    + exact (IH H).
+Qed.
+
+Theorem completion_order gen run jobs requested finished :
+  Permutation requested finished ->
+  settle gen (map jobs requested)
+    (map (fetch gen (delivered gen run jobs finished)) requested) =
+  serial run (concat (map jobs requested)).
+Proof.
+  intro P. rewrite <- (ranges_exact gen run (map jobs requested)).
+  rewrite map_map. f_equal. apply map_ext_in. intros i H.
+  apply fetch_exact. eapply Permutation_in; eauto.
+Qed.
+
+Definition ok (run : task -> result) (t : task) := error (run t) = None.
+
+Theorem first_failure run prefix t tail cost why :
+  Forall (ok run) prefix -> run t = Result cost (Some why) ->
+  serial run (prefix ++ t :: tail) =
+    fold_right (fun u next => Charged u (work (run u)) next) (Failed t cost why) prefix.
+Proof.
+  intro H. induction H; intro E; cbn [app serial fold_right].
+  - now rewrite E.
+  - unfold ok in H. destruct (run x) as [w [r|]]; [discriminate|]. cbn. now rewrite IHForall.
+Qed.
+
+Lemma serial_publishes run jobs :
+  publish (serial run jobs) = Some jobs <-> Forall (ok run) jobs.
+Proof.
+  induction jobs as [|t ts IH]; [split; constructor|].
+  rewrite Forall_cons_iff, <- IH. cbn [serial]. unfold ok.
+  destruct (run t) as [cost [r|]]; cbn.
+  - split; [discriminate|intros [H _]; discriminate].
+  - destruct (publish (serial run ts)); cbn; split; intuition congruence.
+Qed.
+
+(* The sequence of worker declarations must match exactly, even when a
+   submitted proof is valid for some other statement. *)
+Definition matches (t : task) (entry : row) :=
+  t = fst entry /\ error (snd entry) = None.
+
+Definition aligned gen (jobs : list task) (answer : packet) :=
+  fst answer = gen /\ Forall2 matches jobs (snd answer).
+
+Lemma consume_complete jobs rows : forall published,
+  publish (consume jobs rows) = Some published <->
+  published = jobs /\ Forall2 matches jobs rows.
+Proof.
+  revert rows. induction jobs as [|t ts IH]; intros [|[u [w err]] rest] pub.
+  - split; [inversion 1; subst; auto using Forall2_nil|intros [-> _]; reflexivity].
+  - split; [discriminate|intros [_ H]; inversion H].
+  - split; [discriminate|intros [_ H]; inversion H].
+  - cbn [consume]. split.
+    + destruct (task_dec t u) as [->|]; [|discriminate]. destruct err; [discriminate|].
+      cbn [publish]. destruct (publish (consume ts rest)) as [tail|] eqn:E; [|discriminate].
+      intro A. apply IH in E as [-> H]. inversion A. split; [reflexivity|].
+      constructor; [split; reflexivity|exact H].
+    + intros [-> H]. inversion H as [|? ? ? ? [E A] B]. cbn in E,A. subst.
+      destruct (task_dec u u); [|contradiction]. cbn [publish].
+      rewrite (proj2 (IH rest ts) (conj eq_refl B)). reflexivity.
+Qed.
+
+Lemma publish_join a b :
+  publish (join a b) =
+  match publish a, publish b with Some x, Some y => Some (x ++ y) | _,_ => None end.
+Proof.
+  induction a; cbn [join publish].
+  - now destruct (publish b).
+  - reflexivity.
+  - rewrite IHa. destruct (publish a), (publish b); reflexivity.
+  - reflexivity.
+Qed.
+
+Theorem publication_exact gen ranges replies : forall out,
+  publish (settle gen ranges replies) = Some out <->
+  out = concat ranges /\ Forall2 (aligned gen) ranges replies.
+Proof.
+  revert replies. induction ranges as [|jobs ranges IH]; intros [|[id rows] replies] out.
+  - split; [inversion 1; subst; auto using Forall2_nil|intros [-> _]; reflexivity].
+  - split; [discriminate|intros [_ H]; inversion H].
+  - split; [discriminate|intros [_ H]; inversion H].
+  - cbn [settle concat]. split.
+    + destruct (id =? gen) eqn:E; [|discriminate]. apply Nat.eqb_eq in E.
+      rewrite publish_join.
+      destruct (publish (consume jobs rows)) as [xs|] eqn:A; [|discriminate].
+      destruct (publish (settle gen ranges replies)) as [ys|] eqn:B; [|discriminate].
+      intro C. apply consume_complete in A as [-> R]. apply IH in B as [-> T].
+      inversion C. split; [reflexivity|]. constructor; [split; assumption|exact T].
+    + intros [-> H]. inversion H as [|? ? ? ? [A B] C]. cbn in A,B. subst.
+      rewrite Nat.eqb_refl, publish_join, (proj2 (consume_complete jobs rows jobs) (conj eq_refl B)),
+        (proj2 (IH replies _) (conj eq_refl C)). reflexivity.
+Qed.
+
+Definition verify (t : task) :=
+  Result [length (evidence t)]
+    (if replay_bytes (goal t) (evidence t) then None else Some (Denied (slot t))).
+
+Theorem certificate_publication gen jobs requested finished :
+  Permutation requested finished ->
+  let ranges := map jobs requested in
+  let replies := map (fetch gen (delivered gen verify jobs finished)) requested in
+  publish (settle gen ranges replies) = Some (concat ranges) <->
+    Forall Verified (concat ranges).
+Proof.
+  intro P. cbn. rewrite (completion_order _ _ _ _ _ P), serial_publishes.
+  assert (A : forall t, ok verify t <-> Verified t).
+  { intro t. unfold ok, verify, Verified. cbn [error]. rewrite <- replay_bytes_exact.
+    destruct (replay_bytes (goal t) (evidence t)); split; congruence. }
+  rewrite !Forall_forall. split; intros F t H; apply A, F, H.
+Qed.
+
+Example failure_and_missing :
+  let x := Task 0 Bot [] in let y := Task 1 Bot [] in
+  let z := Task 2 Bot [] in let changed := Task 1 Bot [Byte.x00] in
+  let pass := Result [1; 2] None in
+  let fail := Result [3; 5] (Some (Denied 4)) in
+  let late := Result [6; 7] (Some (Exhausted 8)) in
+  let a := (7, [(x,pass);(y,fail)]) in let b := (7, [(z,late)]) in
+  let groups := [[x;y];[z]] in
+  settle 7 groups [a;b] = Charged x [1;2] (Failed y [3;5] (Denied 4)) /\
+  settle 7 groups [a] = settle 7 groups [a;b] /\
+  settle 7 groups [(6,snd a);b] = Missing /\
+  settle 7 groups [(7,[(x,pass);(changed,pass)]);b] = Charged x [1;2] Missing /\
+  publish (settle 7 groups [(7,[(x,pass);(y,pass)])]) = None /\
+  publish (settle 7 [[x]] [(7,[(x,pass)]);b]) = None.
+Proof. repeat split. Qed.
+
+
+End Ordered.
 
 End MiniCore.

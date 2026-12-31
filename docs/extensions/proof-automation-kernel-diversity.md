@@ -207,9 +207,9 @@ involving free indices symbolic.
 | Which proof terms does the checker accept? | `checker_exact` proves both directions between acceptance and `HasType` for every context, proof term and expected formula. `conversion_exact` connects comparison to the conversion rules. |
 | Can an optimization change a verdict? | `optimization_exact` proves that checking for syntactic equality before normalization preserves every answer. |
 | What if a table fills? | `bounded_memo_exact` preserves the answer, entry bound and validity, prevents a second reset and leaves the table unchanged on exhaustion. `bounded_trace_exact` covers arbitrary request lists. `bounded_checker_exact` covers conversion during checking and `Dependent.bounded_whnf_exact` covers weak-head requests indexed by revision, position and fuel. |
-| Can consecutive applications be combined? | On trees with arbitrary binder arities, [`Fusion.contract_exact`](../../tools/rocq/minicic_core.v#contract_exact) equates left-to-right contractions with simultaneous substitution, including insufficient fuel and the remaining budget. The model abstracts nonbinding syntax into leaves and pairs. |
+| Can consecutive applications be combined? | [`Fusion.Resident.blocks_exact`](../../tools/rocq/minicic_core.v#blocks_exact) proves the same substituted term, remaining arguments and contraction budget as serial application, including exhaustion. The [executable comparison](#cached-substitution) checks all twelve term constructors. |
 | When can a result be reused? | `reduction_reuse` and `conversion_reuse` preserve the invariant that every entry agrees with the reference function. `cached_checker_exact` preserves every typing answer with valid tables. |
-| Which jobs can publish together? | `pending_sound` reduces the remaining proof obligation after each checked completion. `batch_exact` requires a permutation of the requested jobs and a valid proof for each. `batch_order_independent` preserves the requested output order. |
+| Which jobs can publish together? | `pending_sound` reduces the remaining proof obligation after each checked completion. `batch_exact` requires a permutation of the requested jobs and a valid proof for each. [Ordered worker results](#ordered-worker-results) also preserve the first refusal and charged work. |
 | What do accepted proofs mean? | `model_sound` interprets free indices as naturals and atoms as arbitrary propositions. `consistency` rules out closed proofs of falsehood. |
 | What does a byte stream certify? | `replay_bytes_exact` accepts exactly canonical encodings of the expected formula paired with a derivable closed proof. `replay_bytes_valid` gives the semantic result. The claimed formula must match even when another formula converts to it. |
 
@@ -245,11 +245,75 @@ expression slot, environment version and budget. These rules are separate
 from the byte decoder.
 
 The results apply to the Rocq functions on these terms and lists of bytes.
-The Python matcher, cache keys, worker protocol, Gallina parser, general dependent conversion,
+The Python matcher, cache keys, process transport, Gallina parser, general dependent conversion,
 positivity, recursive guards, compiled executables and the translation from
 HoldFast need their own correspondence proofs. The
 [resident checker contract](unified-source-contract.md#bootstrap-and-qualification)
 governs promotion.
+
+### Cached substitution
+
+[MiniCore](../../tools/rocq/minicic_core.v#quote_injective) encodes the
+[checker's terms](../../tools/toolchain/minicic_checker.py#_instantiate)
+as binding trees. A shared symbol table assigns distinct numbers to distinct
+names. The encoding retains universe levels, constructor and recursion
+indices, binder names, match return flags and every branch arity. Two
+terms with identical encodings are equal.
+
+Rocq checks that shifting and one-at-a-time substitution agree with the
+tree operations. [Simultaneous substitution](../../tools/rocq/minicic_core.v#instantiate_exact)
+threads a table of shifted arguments through every child. Each entry
+matches the original argument at the recorded depth. Only slots in the
+argument list can have an entry, and a use at depth zero leaves the table
+unchanged. In a match, the traversal of each branch adds its own arity to
+the surrounding depth. Moving from one branch to another can therefore
+require a fresh shift of the same argument.
+
+The [selector](../../tools/rocq/minicic_core.v#select_exact) stops when
+the function runs out of lambdas, arguments or fuel. The optimized block
+and ordinary substitution agree on every selected prefix. If the result
+exposes another lambda, both paths consume any remaining arguments with
+the same remaining fuel. This budget counts beta contractions alone.
+Resolving the head, other reductions and the final check for an
+irreducible term have separate costs in the Python checker.
+
+The [map replay](../tooling/map-replay.md#what-the-kernels-check) also
+checks seven calls of the executable reducer. They cover nested scopes,
+an extra argument and partial and complete applications of functions from
+the map support unit. The [controls](../../tools/tests/test_holdfast_minicic_checker.py#_rocq_minicic_spec_proofs)
+change only one result field at a time. Rocq refuses a changed branch
+arity, remaining budget or recorded lift depth.
+
+### Ordered worker results
+
+[MiniCore's ordered model](../../tools/rocq/minicic_core.v#completion_order)
+fixes one checking function for a group of independent jobs. A job's
+answer includes its work counters and any diagnostic. Each worker checks
+a contiguous range, stopping at its first failure. When ranges finish
+out of order, the pool supplies their replies by the original ticket.
+For every permutation of completions, joining those replies gives exactly
+the serial history. This includes the diagnostic and all counters through
+the first failure in source order. Later speculative work contributes
+nothing to that history.
+
+The [publication rule](../../tools/rocq/minicic_core.v#publication_exact)
+requires the current group number, the exact jobs in each range, no
+missing or extra rows and no failure. A stale or substituted result
+cannot complete a group. This rule checks the structure of replies.
+The [certificate instance](../../tools/rocq/minicic_core.v#certificate_publication)
+also checks the canonical proof bytes for each expected statement and
+proves that publication succeeds exactly when every job is valid.
+
+For the [executable comparison](../../tools/toolchain/minicic_core.py#_ordered_runs),
+the producer assigns each distinct declaration an index. It checks each
+one in isolation against the same prefix, then runs the
+[bundle worker](../../tools/toolchain/minicic_checker.py#_check_bundle).
+Rocq compares complete replies, diagnostics and work vectors in three
+cases. One group succeeds, one fails in both ranges and one fails only
+at its last job. Changing a returned job, work count or group number
+breaks agreement. This comparison uses the host checker for the individual
+judgments. The general proof requires that the workers use the same
+judgment and immutable prefix.
 
 ## Rocq4All trial
 

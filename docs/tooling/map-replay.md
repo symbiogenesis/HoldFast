@@ -182,6 +182,20 @@ to derive the frame from the public `ReadOutside` proofs and check all six
 observations at their specified hours and values. This evidence covers
 those claims. The Python checker's general soundness remains unproved.
 
+The `verified_fragment.fusion` record binds the Python checker source,
+`MapKernel.v`, the generated witness, the interned names and the seven
+checked applications. The [producer](../../tools/toolchain/minicic_core.py#_fusion_runs)
+uses bodies parsed from this version of the support unit for `choose`,
+`mfst` and `same_trans`. Rocq compares each selected lambda prefix,
+result, unused arguments, remaining fuel and final shift table with the
+[cached substitution model](../extensions/proof-automation-kernel-diversity.md#cached-substitution).
+The calls probe substitution on syntax, including open terms. Only the
+separate package checks certify the types of the authored applications.
+
+The `verified_fragment.ordered_workers` record identifies the producer,
+generated witness and three [ordered worker checks](../extensions/proof-automation-kernel-diversity.md#ordered-worker-results).
+They exercise successful publication and failure in the first or last range.
+
 The [second provider](../../examples/math-packages/finite-maps/v2/Maps.hf)
 uses a private shifted lookup. Shifting the public lookup directly would
 make a caller-supplied identity function return 1 for key 0. The wrapper
