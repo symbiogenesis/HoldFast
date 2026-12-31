@@ -955,6 +955,49 @@ bound. The [native target proof](../../PLAN.md#q25dh) requires the installed ABI
 code and stack placement, tag selection and execution on the admitted
 machine, including any additional storage or cycle costs.
 
+### Stage 0 nested execution and costs
+
+The [path interpreter](../../tools/rocq/native_stage0_path.v#profile)
+records the statement visits, local frames and calls reached during
+one guarded execution. Its [visit count](../../tools/rocq/native_stage0_path.v#work)
+and [transfer count](../../tools/rocq/native_stage0_path.v#transfers)
+agree with the separate meters. The [nested controls](../../tools/rocq/native_stage0_route.v#controls)
+exercise a successful read, a trap and a denial inside two calls. The
+counts are 314, 310 and 155 transfer words respectively. Two consecutive
+successful runs need 628 words and reuse the same 1,728 private bytes.
+
+Given aligned storage in the development stack area, the
+[placement proof](../../tools/rocq/native_stage0_path.v#layout)
+locates each child's overflow, protects suspended words and tags from
+higher transfers and places nested frames above the live reservations.
+The [comparison](../../tools/rocq/native_stage0_route.v#coverage) uses
+the same annotated export, entry, execution depth and policy for the original
+and optimized code, each with both register assignments. It checks the
+result and access trace against each register machine and rejects any
+increase in the register span, private storage, visit or transfer bounds
+along either change. [Symbolic costs](../../tools/rocq/native_stage0_route.v#allowance)
+allow independent weights for visits, transfer words and a single terminal
+trap or denial.
+
+On each route the [exit proof](../../tools/rocq/native_stage0_unwind.v#propagation)
+shows that every interrupted call shares the final trap or denial.
+[Repricing](../../tools/rocq/native_stage0_unwind.v#refund) just the
+calls reached on this path gives the exact saving. A trap omits the two
+result instructions for each interrupted call. A refusal also omits
+their reloads and cleanup. The [weighted bound](../../tools/rocq/native_stage0_route.v#discount)
+deducts these omissions and still charges earlier completed calls in full.
+For example, [a denial after one successful nested call](../../tools/rocq/native_stage0_route.v#denied_after_return)
+costs 469 of 628 transfer words. The first read is permitted, and the
+second is refused. The two interrupted calls omit four result instructions
+and 155 words of reloads and cleanup.
+
+`pipeline.registers.<name>.before_optimization` gives the original
+`peak_private_bytes` and `call_word_bound` pairs. As in the optimized
+rows, the first value uses original register positions and the second
+uses compact positions. Optimizing `InitGeneration` cuts the private
+bound from 448 to 32 bytes and removes all 81 transfer words. The transfer
+bound for `Submit` falls from 20,005 to 14,497 with either assignment.
+
 ### Optimization stages and evidence
 
 Native compilation uses intermediate representations suited to each optimization

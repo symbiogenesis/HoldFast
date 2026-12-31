@@ -463,12 +463,20 @@ def _pipeline_results(checked: dict[str, Any]) -> None:
             "StageActivation.relocated", "StageActivation.descend", "StageActivation.dispatch",
             "packet_effects.exchange_words", "slots_effects.exchange_words"} <= set(checked["pipeline_theorems"]),
            "missing hardware argument or result proof")
+    ensure({"StagePath.work", "StagePath.transfers", "StagePath.exact", "StagePath.storage",
+            "StagePath.layout", "StagePath.root", "StageRoute.allowance", "StageRoute.reduced",
+            "StageUnwind.propagation", "StageUnwind.refund", "StageUnwind.bound", "StageRoute.discount",
+            "StageRoute.realization", "StageRoute.paired", "StageRoute.coverage", "StageRoute.controls",
+            "StageRoute.denied_after_return", "packet_effects.routes_3", "packet_effects.routes_9",
+            "slots_effects.routes_0",
+            "packet_effects.executed_3", "packet_effects.executed_9", "slots_effects.executed_0"}
+           <= set(checked["pipeline_theorems"]), "incomplete register route or dynamic stack proof")
     ensure({"StageReuse.reproduce", "StageReuse.valid", "StageReuse.exact_rebuild", "StageReuse.replay",
             "StageReuse.controls", "slots_effects.incremental_service"} <= set(checked["pipeline_theorems"]),
            "missing copied-body check or mixed rebuild proof")
     for name in ("loops", "specialize", "inline", "pipeline", "reuse", "layout", "stack", "work", "delivery",
                  "fault", "placement", "bank", "machine", "realization", "certificate", "window", "return", "overflow",
-                 "arguments", "destination", "activation"):
+                 "arguments", "destination", "activation", "path", "unwind", "route"):
         filename = f"native_stage0_{name}.v"
         ensure(checked["pipeline_sha256"][filename] == sha256_bytes((TOOLS / "rocq" / filename).read_bytes()),
                f"wrong proof identity for {filename}")
@@ -508,6 +516,11 @@ def _pipeline_results(checked: dict[str, Any]) -> None:
                    f"wrong transfer count for {function}")
             ensure(n >= m > 0 and before >= after and before % 16 == after % 16 == 0,
                    f"invalid register compaction for {function}")
+            prior = registers[function]["before_optimization"]
+            for key in ("peak_private_bytes", "call_word_bound"):
+                x, y = prior[key]
+                a, b = registers[function][key]
+                ensure(x >= y >= b >= 0 and x >= a >= b, f"unexpected route increase for {function} {key}")
             occupied: set[int] = set()
             size = layout["local_spill_bytes"]
             for slot in layout["slots"]:
@@ -607,6 +620,27 @@ def _allocation_refusals_case() -> None:
             native_stage0_pipeline._placements(ir)
     with TestCase().assertRaisesRegex(ValueError, "budget inventory"):
         native_stage0_pipeline._budgets(ir, 0)
+
+
+def _route_table_case() -> None:
+    """Check the four orderings and retain the cost of calls removed by inlining."""
+    ir = {"functions": [{"name": name} for name in native_stage0_pipeline._SERVICE]}
+    _, table = native_stage0_pipeline._registers(ir)
+    _, budgets = native_stage0_pipeline._budgets(ir, 0)
+    routes = native_stage0_pipeline._routes(table, budgets)
+    expected = [
+        "StageRoute.Limits 43 1872 24991%N 2864%N", "StageRoute.Limits 43 1552 24991%N 2792%N",
+        "StageRoute.Limits 43 1872 24964%N 2621%N", "StageRoute.Limits 43 1552 24964%N 2549%N",
+    ]
+    ensure(f'("Take", Some ({", ".join(expected)}))' in routes, "mixed up optimization and register assignment")
+    ensure(table["InitGeneration"]["before_optimization"] == {
+        "peak_private_bytes": [448, 448], "call_word_bound": [81, 81],
+    } and table["InitGeneration"]["call_word_bound"] == [0, 0], "lost the removed call's stack or charge")
+    ensure(table["Submit"]["before_optimization"]["call_word_bound"] == [20005, 20005],
+           "missing nested costs in original Submit")
+    with patch.dict(table["Take"]["before_optimization"], {"call_word_bound": [2864]}), \
+            TestCase().assertRaises(ValueError):
+        native_stage0_pipeline._routes(table, budgets)
 
 
 def _undercharged_stack_case() -> None:
@@ -722,6 +756,7 @@ def cases() -> list[Case]:
         Case("NativeStage0Opt real clients and CLI subcommands", _clients_and_cli_case, lane="toolchain"),
         Case("NativeStage0Opt binds every specialized call to source", _stale_caller_case, lane="toolchain"),
         Case("NativeStage0Opt rejects invalid spill indices and kinds", _allocation_refusals_case),
+        Case("NativeStage0Opt binds all four nested call and register routes", _route_table_case),
         Case("NativeStage0Opt refuses an understated stack peak", _undercharged_stack_case, lane="toolchain"),
         Case("NativeStage0Opt refuses a missing caller save", _undercharged_save_case, lane="toolchain"),
         Case("NativeStage0Opt refuses a missing return move charge", _undercharged_transfer_case, lane="toolchain"),
