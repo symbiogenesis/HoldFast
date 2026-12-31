@@ -539,12 +539,13 @@ def _raise_decoded_grade_error(
             defn.source,
         )
     if ctor == "ErrBranchMismatch":
-        # [branch_vec](../rocq/graded_core.v#branch_vec) uses tag 0 for both conditionals and indices.
+        # [branch_vec](../rocq/graded_core.v#branch_vec) carries the demand row on failure.
         tag = err_tuple[1] if len(err_tuple) > 1 else None
         reason = {
-            0: "computation demand or natural-index checking",
+            0: "computation demand",
             1: "type-use demand",
             2: "computation demand",
+            3: "natural-index demand",
             4: "computation demand (zero match demand)",
             5: "record field demand count",
             6: "record field binder count",

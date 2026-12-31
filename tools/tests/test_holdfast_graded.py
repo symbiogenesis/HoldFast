@@ -729,8 +729,8 @@ Print Assumptions keep_double_id.
 def _branch_diagnostics() -> None:
     protocol = _SurfaceSyntaxDecoder(b"module M;\n")
     definition = Mock(source={"span": [0, 6]})
-    for tag, reason in ((0, "computation demand or natural-index checking"), (1, "type-use demand"),
-                        (2, "computation demand")):
+    for tag, reason in ((0, "computation demand"), (1, "type-use demand"),
+                        (2, "computation demand"), (3, "natural-index demand")):
         with raises(HoldFastError) as mismatch:
             graded_replay._raise_decoded_grade_error(
                 protocol, definition, ("ErrBranchMismatch", tag), GradeDomain.EXACT,
@@ -745,6 +745,26 @@ def _branch_diagnostics() -> None:
         demand = GMul(demand, demand)
     ensure(not graded_replay._symbolic_relation(demand, q, GradeDomain.EXACT, False),
            "a large grade expression escaped the display budget")
+
+
+def _index_branch_demand() -> None:
+    source = """module IndexBranches;
+union Choice { Left(Nat value); Right(Nat value); }
+public definition Nat Ignore(
+    Choice item @ NatExact(0),
+    Nat size @ NatExact(0),
+    Vec<Nat, (match (item) { Left(n) => size, Right(n) => size, })> samples @ NatExact(0)
+) => 0;
+"""
+    with tempfile.TemporaryDirectory(prefix="holdfast-index-branches-") as temporary:
+        candidate = Path(temporary) / "IndexBranches.hf"
+        candidate.write_text(source, encoding="utf-8")
+        status, output, error = _source_command(candidate, "Ignore")
+        ensure(status == 0 and bool(output), error)
+        candidate.write_text(source.replace("Right(n) => size", "Right(n) => 0"), encoding="utf-8")
+        status, output, error = _source_command(candidate, "Ignore")
+        ensure(status == 1 and not output and "fails exact natural-index demand in branch checking" in error,
+               error)
 
 
 def _symbolic_bound_branches() -> None:
@@ -1765,6 +1785,8 @@ def cases() -> list[Case]:
             Case("cached HoldFastPrelude rewrites elaborate output cleanly", _cached_prelude_controls),
             Case("ModuleReplay defers prover lookup until graded replay", _lazy_replay_context_without_prover),
             Case("grade diagnostics distinguish branch rows and bound expression display", _branch_diagnostics),
+            Case("grade diagnostics locate unequal branches in vector indices", _index_branch_demand,
+                 lane="toolchain"),
             Case("pure dependent usage, ordered grade domains, and kernel check",
                  _replay_graded_support_units, lane="toolchain"),
             Case("source-bound exact grades and dependent partial application replay", _source_replay, lane="toolchain"),

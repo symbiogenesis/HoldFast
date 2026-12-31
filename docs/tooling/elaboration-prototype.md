@@ -292,7 +292,10 @@ the bound under every grade assignment, including when a callable consumes
 that demand. An allowance of `q` requires evidence that it also bounds `r`.
 Failed symbolic checks report the binder's source span and the required
 relation, such as `max(q, r) <= q`. The display omits a relation that exceeds
-its rendering budget. Computation and type-use demands are reported separately.
+its rendering budget. Branch diagnostics distinguish computation, type-use
+and natural-index demands. For example, using a size parameter on just one
+side of a `match` in a vector length can fail exact natural-index demand.
+[Index branch controls](../../tools/tests/test_holdfast_graded.py#_index_branch_demand) ·
 [Branch replay](../../tools/tests/test_holdfast_graded.py#_symbolic_bound_branches) · [Bound checker soundness](../../tools/rocq/graded_domain_exprs.v#bound_expr_allows_sound)
 
 The frontend checks up to 256 pairs of demand and allowance polynomial

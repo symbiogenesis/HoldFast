@@ -1272,7 +1272,7 @@ Fixpoint cidx_demand {D : JoinDomain} (env : cenv D) (i : cidx D)
           | CSum A B =>
               let* dl := cidx_demand ({| cbinder := 0; cannotation := A; ctype_uses := vec_zero (length env) |} :: env) l in
               let* dr := cidx_demand ({| cbinder := 0; cannotation := B; ctype_uses := vec_zero (length env) |} :: env) r in
-              let* d_br := branch_vec 0 (tl dl) (tl dr) in
+              let* d_br := branch_vec 3 (tl dl) (tl dr) in
               Ok (vec_add (vec_single (length env) s one) d_br)
           | actual => Err (ErrNotSum actual)
           end
@@ -1315,7 +1315,7 @@ Proof.
     destruct (cidx_demand ({| cbinder := 0; cannotation := B; ctype_uses := vec_zero (length env) |} :: env) i2)
       as [dr |] eqn:Hdr; [| discriminate].
     cbn in H.
-    destruct (branch_vec 0 (tl dl) (tl dr)) as [d_br |] eqn:Hbr; inversion H; subst.
+    destruct (branch_vec 3 (tl dl) (tl dr)) as [d_br |] eqn:Hbr; inversion H; subst.
     eapply CIdxDemandCase; eauto using branch_vec_sound.
     change (ren_cty (plus (S s)) (cannotation e)) with (ren_cty (fun m : nat => S (s + m)) (cannotation e)).
     rewrite Hsum. apply cty_alpha_eq_refl.
