@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: Apache-2.0
+module FiniteContract;
+
+public bool Relay(bool actual, bool expected)
+    requires actual == expected
+    ensures result == actual
+{
+    return actual;
+}
+
+public bool Sweep(bool full, bool expected)
+    requires full == expected
+    ensures result == expected
+{
+    var outer = 2usize;
+    var inner = 0usize;
+    var flag = full;
+    while (outer > 0usize)
+        invariant flag == full
+        decreases outer
+    {
+        inner = 2usize;
+        while (inner > 0usize)
+            invariant flag == full
+            decreases inner
+        {
+            flag = Relay(full, expected);
+            inner -= 1usize;
+        }
+        outer -= 1usize;
+    }
+    return flag;
+}

@@ -1175,6 +1175,16 @@ def _run_source_theory(root: Path, args: argparse.Namespace) -> dict[str, object
     return source_theory.qualify(root, section=args.section, check=args.check)
 
 
+def _run_finite_contract(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import source_contracts
+
+    source = read_source(args.source)
+    with holdfast_parser.cached_build(root) as compiled:
+        report = source_contracts.replay(root, compiled, source.data, args.check)
+    ensure_unchanged(source)
+    return report
+
+
 def _run_refinement(root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import source_refinement
 
@@ -2132,6 +2142,10 @@ def _argument_parser() -> argparse.ArgumentParser:
     arithmetic.add_argument("source", type=Path)
     arithmetic.add_argument("--portable", action="store_true",
                             help="require separate kernel replays with 32-bit and 64-bit usize")
+    finite = commands.add_parser("check-finite-contract", help="replay a finite Boolean contract against the emitted function in Rocq")
+    finite.set_defaults(report_handler=_run_finite_contract)
+    finite.add_argument("source", type=Path)
+    finite.add_argument("--check", type=Path, help="bind fresh replay to an earlier JSON report")
     refinement = commands.add_parser("check-refinement", help="check bounded word equations or the first residual scalar clause in Rocq")
     refinement.set_defaults(report_handler=_run_refinement)
     refinement.add_argument("source", type=Path)
