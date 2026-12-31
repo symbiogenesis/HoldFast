@@ -38,7 +38,8 @@ _SAFETY: Group = (
 _LOANS: Group = (
     ("loan_semantics", "loan_saturation", "loan_soundness", "loan_saturation_audit", "loan_saturation_exit",
      "release_effects", "helper_saturation", "graded_pure", "graded_reconstruction",
-     "graded_domains", "graded_modal", "graded_modal_reconstruction"),
+     "graded_domains", "graded_modal", "graded_modal_reconstruction", "graded_core",
+     "graded_core_meta_base", "graded_core_source", "graded_core_reconstruction", "graded_core_review"),
     (
         *(f"LoanSaturationAudit.{name}" for name in (
             "exact", "terminates", "answers", "decision", "validates_iff", "least",
@@ -51,6 +52,12 @@ _LOANS: Group = (
         "GradeAudit.rejection", "GradeAudit.later_type_only",
         "ModalAudit.exact", "ModalAudit.bounded", "ModalAudit.rejection", "ModalAudit.least",
         "ModalAudit.unique_rows", "ModalAudit.controls", "ModalAudit.indexed_slack",
+        *(f"CoreReconstruction.{name}" for name in (
+            "alpha", "indices", "types", "levels", "telescope", "subtype", "infer",
+            "reconstruction", "rejection", "unique", "open_reconstruction", "batch",
+        )),
+        "GradedReplayAudit.exact", "GradedReplayAudit.subgraded", "GradedReplayAudit.open_binders",
+        "GradedReplayAudit.telescope_columns", "GradedReplayAudit.later_type_only", "GradedReplayAudit.controls",
     ),
 )
 _ARITHMETIC: Group = (
@@ -98,7 +105,7 @@ def _groups(section: str | None) -> dict[str, Group]:
 _REVIEW = {
     "contracts": "03026e1454dcebd7f3169cfcbc4e94fdb3cc0f57eaf4d6a62191c8561c811cdd",
     "safety": "9c434a6893cf29139a6248a840d253884bc5f0dda0fae3fee207117619d0b246",
-    "loans": "4898d9f6788178078ae59e7599e290c03aa7cc2080e96a0459eb21c2b118392e",
+    "loans": "69b17a8f2835812a7d095513cf728866cff795df285d42677b8c33aa738f5a5b",
     "arithmetic": "03b6fc40a0c2b5ff59efa4edbdac34bb1d562cd4ffe5483d3234d6a0ad5bb87b",
     "machines": "ac87a22d0f875a369faae06640d1df8b2b196630e041fcbd0ce87cbdedb750f5",
     "typing": "c4e36338d7bb4d56437dc7cb1ee7db0d53d99751ad4f3c67dee1cda150cdecd1",

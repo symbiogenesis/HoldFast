@@ -18,7 +18,6 @@ from toolchain.graded_domains import (
     CustomDomainSpec,
     GHole,
     GradeDomain,
-    _add_grades,
     _domain_spec,
     _eval_gexpr,
     _is_gzero,
@@ -54,6 +53,7 @@ from toolchain.graded_replay import (
     _replay,
     _replay_check,
     _rocq_top_command,
+    _type_totals,
     check_certificate_refusal,
 )
 from toolchain.jsonutil import json_digest
@@ -425,13 +425,12 @@ def check(
     params_decl = list(selected.top_params)
     n_params = len(params_decl)
     comp_row = demand[0] if len(demand) >= 1 else []
-    type_row = demand[1] if len(demand) >= 2 else []
     exp_row = demand[2] if len(demand) >= 3 else []
     ann_rows = demand[3:]
 
     # GradedCore returns open_env in De Bruijn order (innermost first), reverse back to decl order for binders!
     comp_decl = list(reversed(comp_row))
-    type_decl = list(reversed(type_row))
+    type_decl = list(reversed(_type_totals(demand, effective_domain)))
     ann_decl = list(reversed(ann_rows))
     env_db_params = list(reversed(params_decl))
 
@@ -441,24 +440,13 @@ def check(
         # param at declaration index `idx` has `idx` older params (De Bruijn slice `env_db_params[n_params - idx :]`)
         older_db_params = env_db_params[n_params - idx:]
         older_ann_counts = ann_decl[idx] if idx < len(ann_decl) else []
-        base_type = type_decl[idx] if idx < len(type_decl) else 0
-        # Total type-use of param[idx] includes uses in subsequent parameter annotations (ann_decl[j][j - 1 - idx])!
-        total_type = base_type
-        for j in range(idx + 1, n_params):
-            pos_in_j = j - 1 - idx
-            if j < len(ann_decl) and pos_in_j < len(ann_decl[j]):
-                use_val = ann_decl[j][pos_in_j]
-                if isinstance(total_type, int) and isinstance(use_val, int):
-                    total_type = total_type + use_val
-                else:
-                    total_type = _add_grades(domain, str(total_type), str(use_val))
         binders_out.append({
             "name": param.name,
             "span": param.span,
             "allowance": _format_grade_atom(param.allowance),
             "computation_source": "body",
             "computation": comp_decl[idx] if idx < len(comp_decl) else 0,
-            "type": total_type,
+            "type": type_decl[idx],
             "annotation_type_uses": _core_dependency_row(older_db_params, older_ann_counts),
         })
 

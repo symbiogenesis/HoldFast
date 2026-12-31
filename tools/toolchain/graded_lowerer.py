@@ -172,7 +172,6 @@ class _Definition:
     symbolic_sum_demands: tuple[tuple[GExpr, tuple[int, ...]], ...] = ()
     inferred_grades: dict[str, object] = field(default_factory=dict)
     context: str | None = None
-    open_uids_db: tuple[int, ...] = ()
     open_expected_s: tuple[str, ...] = ()
     open_expected_r: tuple[str | None, ...] = ()
     trailing_pi_params: tuple[tuple[_Parameter, tuple[int, object, list[int], object]], ...] = ()
@@ -2273,7 +2272,6 @@ class _CoreLowerer:
             symbolic_sum_demands=tuple(symbolic_sum_demands),
             inferred_grades=inferred_info,
             context="core" if closed_compatible else "core-open",
-            open_uids_db=tuple(open_uids_db),
             open_expected_s=tuple(open_expected_s),
             open_expected_r=tuple(open_expected_r),
             trailing_pi_params=tuple(trailing_meta),

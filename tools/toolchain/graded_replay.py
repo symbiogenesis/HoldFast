@@ -33,6 +33,7 @@ from toolchain.graded_domains import (
     GMul,
     GradeDomain,
     GVar,
+    _add_grades,
     _bound_alternative_count,
     _domain_spec,
     _format_grade_atom,
@@ -102,58 +103,6 @@ def _certificate(
         f"Definition _D : JoinDomain := {d_name}.",
         f"Definition accepted (r : result (list (list (grade {d_name}))) (grade_error {d_name})) : bool :=",
         "  match r with Ok _ => true | Err _ => false end.",
-        f"Fixpoint _vec_add_opt (xs ys : list (grade {d_name})) : list (grade {d_name}) :=",
-        "  match xs, ys with",
-        "  | [], _ => ys",
-        "  | _, [] => xs",
-        f"  | x :: xs', y :: ys' => (@add {d_name} x y) :: _vec_add_opt xs' ys'",
-        "  end.",
-        f"Fixpoint _check_top_comp (uids : list nat) (acts exps : list (grade {d_name})) : result unit (grade_error {d_name}) :=",
-        "  match uids, acts, exps with",
-        "  | [], _, _ => Ok tt",
-        "  | u :: us, a :: acs, e :: exs =>",
-        f"      if (@allowsb {d_name} a e) then _check_top_comp us acs exs",
-        "      else Err (ErrBinderCompMismatch u a e)",
-        "  | _, _, _ => Ok tt",
-        "  end.",
-        f"Fixpoint _check_top_type (uids : list nat) (acts : list (grade {d_name})) (ann_rows : list (list (grade {d_name})))",
-        f"    (acc : list (grade {d_name})) (exps : list (option (grade {d_name}))) : result unit (grade_error {d_name}) :=",
-        "  match uids, acts, exps with",
-        "  | [], _, _ => Ok tt",
-        "  | u :: us, a :: acs, Some e :: exs =>",
-        f"      let tot := @add {d_name} a (hd (@zero {d_name}) acc) in",
-        "      let next_acc := _vec_add_opt (tl acc) (hd [] ann_rows) in",
-        f"      if (@allowsb {d_name} tot e) then _check_top_type us acs (tl ann_rows) next_acc exs",
-        "      else Err (ErrBinderTypeMismatch u tot e)",
-        "  | _ :: us, _ :: acs, None :: exs =>",
-        "      let next_acc := _vec_add_opt (tl acc) (hd [] ann_rows) in",
-        "      _check_top_type us acs (tl ann_rows) next_acc exs",
-        "  | _, _, _ => Ok tt",
-        "  end.",
-        f"Definition _check_open_with_top (uids : list nat) (exps_s : list (grade {d_name})) (exps_r : list (option (grade {d_name})))",
-        f"    (res : result (list (list (grade {d_name}))) (grade_error {d_name})) : result (list (list (grade {d_name}))) (grade_error {d_name}) :=",
-        "  match res with",
-        "  | Err e => Err e",
-        "  | Ok rows =>",
-        "      let comp := hd [] rows in",
-        "      let typ := hd [] (tl rows) in",
-        "      let anns := tl (tl (tl rows)) in",
-        "      match _check_top_comp uids comp exps_s with",
-        "      | Err e => Err e",
-        "      | Ok tt =>",
-        "          match _check_top_type uids typ anns [] exps_r with",
-        "          | Err e => Err e",
-        "          | Ok tt => Ok [[]; []; []]",
-        "          end",
-        "      end",
-        "  end.",
-        f"Fixpoint _apply_top_checks_aux (specs : list (list nat * list (grade {d_name}) * list (option (grade {d_name}))))",
-        f"    (reps : list (result (list (list (grade {d_name}))) (grade_error {d_name})))",
-        f"    : list (result (list (list (grade {d_name}))) (grade_error {d_name})) :=",
-        "  match specs, reps with",
-        "  | (uids, es, er) :: srest, r :: rrest => _check_open_with_top uids es er r :: _apply_top_checks_aux srest rrest",
-        "  | _, _ => []",
-        "  end.",
     ])
 
     all_non_core = all(defn.context != "core" for defn in definitions)
@@ -177,16 +126,16 @@ def _certificate(
                 f"({checker_name} (D := {d_name}) [] source_closed_term_{num} source_closed_type_{num})"
             )
         else:
-            uids_str = "[" + "; ".join(str(u) for u in defn.open_uids_db) + "]"
+            telescope = f"source_open_env_{num}"
             es_str = "[" + "; ".join(defn.open_expected_s) + "]"
             er_str = "[" + "; ".join(
                 f"Some ({er})" if er is not None else "None"
                 for er in defn.open_expected_r
             ) + "]"
-            top_specs.append(f"({uids_str}, {es_str}, {er_str})")
+            top_specs.append(f"({telescope}, {es_str}, {er_str})")
             if not all_non_core:
                 closed_reports.append(
-                    f"(_check_open_with_top {uids_str} {es_str} {er_str} {open_call})"
+                    f"(check_open_with_top {telescope} {es_str} {er_str} {open_call})"
                 )
         for demand, span in defn.symbolic_sum_demands:
             if domain in (GradeDomain.EXACT, GradeDomain.BOUND):
@@ -243,11 +192,11 @@ def _certificate(
             f"Definition source_reports : list (result (list (list (grade {d_name}))) (grade_error {d_name})) :=",
             f"  [{'; '.join(open_reports)}].",
             f"Definition source_checks : list (result (list (list (grade {d_name}))) (grade_error {d_name})) :=",
-            f"  _apply_top_checks_aux {specs_lit} source_reports.",
+            f"  apply_top_checks (D := {d_name}) {specs_lit} source_reports.",
             f"Definition source_symbolic : list bool := [{'; '.join(symbolic_checks)}].",
             "Set Printing Width 100000.",
             "Set Printing Depth 100000.",
-            f"Eval vm_compute in (let r := source_reports in [_apply_top_checks_aux {specs_lit} r; r]).",
+            f"Eval vm_compute in (let r := source_reports in [apply_top_checks (D := {d_name}) {specs_lit} r; r]).",
             "Eval vm_compute in source_symbolic.",
         ])
     else:
@@ -541,6 +490,8 @@ def _raise_decoded_grade_error(
     if ctor == "ErrBranchMismatch":
         # [branch_vec](../rocq/graded_core.v#branch_vec) carries the demand row on failure.
         tag = err_tuple[1] if len(err_tuple) > 1 else None
+        if tag == 7:
+            raise protocol.error("grade", "open grade rows disagree with the binder count", defn.source)
         reason = {
             0: "computation demand",
             1: "type-use demand",
@@ -647,6 +598,20 @@ def _format_rocq_row_literal(row: list[object], domain: GradeDomain | CustomDoma
     return "[" + "; ".join(fmt(v) for v in row) + "]"
 
 
+def _type_totals(rows: list[list[object]], domain: GradeDomain | CustomDomainSpec) -> list[object]:
+    """Sum each body column with the annotations of newer binders in de Bruijn order."""
+    _, body, _, *annotations = rows
+    totals = body.copy()
+    for index, row in reversed(list(enumerate(annotations))):
+        for older, value in enumerate(row, index + 1):
+            previous = totals[older]
+            if isinstance(previous, int) and isinstance(value, int):
+                totals[older] = previous + value
+            else:
+                totals[older] = _add_grades(domain, str(previous), str(value))
+    return totals
+
+
 def _pinned_theorems(lowerer: _CoreLowerer, rows: list[list[list[object]]]) -> str:
     domain = lowerer.domain
     spec = _domain_spec(domain)
@@ -709,6 +674,15 @@ def _pinned_theorems(lowerer: _CoreLowerer, rows: list[list[list[object]]]) -> s
             "  - exact (f_equal (fun rows => last rows (Ok [])) source_rows_match).\n"
             f"  - exists j, exp_row. repeat split; assumption.\n"
             f"Qed.\n"
+        )
+    if domain in (GradeDomain.EXACT, GradeDomain.BOUND):
+        totals = _format_rocq_row_literal(_type_totals(rows[-1], domain), domain)
+        pinned_theorems += (
+            "Example source_type_totals_match :\n"
+            "  match last source_reports (Ok []) with\n"
+            f"  | Ok (_ :: body :: _) => type_totals source_open_env_{last_idx} body []\n"
+            f"  | _ => [] end = {totals}.\n"
+            "Proof. rewrite source_rows_match. vm_compute. reflexivity. Qed.\n"
         )
     if (graph := lowerer.capture_graph) is not None:
         direct_rows = (*graph.captures[graph.parameter_count:], graph.result)
