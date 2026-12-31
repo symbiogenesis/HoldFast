@@ -17,7 +17,7 @@ PASSES = (
     "packet_guard_words", "packet_image_flow", "packet_caller_words", "packet_steps",
     "native_stage0_window", "native_stage0_return", "native_stage0_overflow",
     "native_stage0_arguments", "native_stage0_destination", "native_stage0_activation",
-    "native_stage0_reuse",
+    "native_stage0_path", "native_stage0_route", "native_stage0_reuse",
 )
 THEOREMS = (
     "StagePass.guarded", "StagePass.budget",
@@ -62,6 +62,10 @@ THEOREMS = (
     "StageActivation.covered", "StageActivation.stack", "StageActivation.measured", "StageActivation.exact",
     "StageActivation.bound", "StageActivation.suspended", "StageActivation.execution", "StageActivation.coverage",
     "StageActivation.controls", "packet_effects.charged_3", "packet_effects.charged_9", "slots_effects.charged_0",
+    "StagePath.work", "StagePath.transfers", "StagePath.exact", "StagePath.storage", "StagePath.layout",
+    "StagePath.root", "StageRoute.allowance", "StageRoute.reduced", "StageRoute.realization", "StageRoute.paired",
+    "StageRoute.coverage", "StageRoute.controls", "packet_effects.routes_3", "packet_effects.routes_9",
+    "slots_effects.routes_0", "packet_effects.executed_3", "packet_effects.executed_9", "slots_effects.executed_0",
     "packet_effects.windows_3", "packet_effects.windows_9", "slots_effects.windows_0",
     "packet_effects.registers_3", "packet_effects.registers_9", "slots_effects.registers_0",
     "packet_effects.machine_3", "packet_effects.machine_9", "slots_effects.machine_0",
@@ -151,6 +155,35 @@ _CALL_WORDS = {
 }
 
 
+# Differences from the optimized table when all static calls are retained.
+# [Comparison](../rocq/native_stage0_route.v#compare) computes and checks
+# all four complete sets of limits, including rows with identical bounds.
+_PRIOR_PRIVATE = {"ViewValid": (160, 160), "InitGeneration": (448, 448)}
+_PRIOR_CALL_WORDS = {
+    "ViewValid": (30, 30),
+    "InitGeneration": (81, 81),
+    "HasLiveRequestId": (17233, 17233),
+    "CanSubmit": (17659, 17659),
+    "Submit": (20005, 20005),
+    "CanTake": (349, 349),
+    "Take": (2864, 2792),
+}
+
+
+def _routes(registers: Node, budgets: Node) -> str:
+    """Pair the actual entry and caller budgets across both passes and assignments."""
+    rows = []
+    for name, register in registers.items():
+        terms = []
+        for stage, visits in zip((register["before_optimization"], register),
+                                 budgets[name]["statement_visit_bound"], strict=True):
+            for n, room, words in zip(register["register_span"], stage["peak_private_bytes"],
+                                      stage["call_word_bound"], strict=True):
+                terms.append(f"StageRoute.Limits {n} {room} {visits}%N {words}%N")
+        rows.append(f'("{name}", Some ({", ".join(terms)}))')
+    return "[\n    " + ";\n    ".join(rows) + "]"
+
+
 def _registers(ir: Node) -> tuple[str, Node]:
     """Replay the same terms with and without register compaction."""
     rows = []
@@ -159,8 +192,14 @@ def _registers(ir: Node) -> tuple[str, Node]:
         name = function["name"]
         n, before, m, after = _REGISTERS[name]
         rows.append(f'("{name}", Some (({n},{before}),({m},{after})))')
-        report[name] = {"register_span": [n, m], "peak_private_bytes": [before, after],
-                        "call_word_bound": list(_CALL_WORDS.get(name, (0, 0)))}
+        words = _CALL_WORDS.get(name, (0, 0))
+        report[name] = {
+            "register_span": [n, m], "peak_private_bytes": [before, after], "call_word_bound": list(words),
+            "before_optimization": {
+                "peak_private_bytes": list(_PRIOR_PRIVATE.get(name, (before, after))),
+                "call_word_bound": list(_PRIOR_CALL_WORDS.get(name, words)),
+            },
+        }
     return "[\n    " + ";\n    ".join(rows) + "]", report
 
 
@@ -462,7 +501,7 @@ def proof(
         "Require Import native_stage0_pipeline native_stage0_erasure native_stage0_frames native_stage0_depth.",
         "Require Import native_stage0_delivery native_stage0_placement native_stage0_certificate.",
         "Require Import native_stage0_bank native_stage0_window native_stage0_overflow native_stage0_reuse.",
-        "Require Import native_stage0_activation native_stage0_destination native_stage0_guard.",
+        "Require Import native_stage0_activation native_stage0_destination native_stage0_guard native_stage0_route.",
         "Import StagePipeline.",
         native_stage0_projection.erasure(source, after="frozen_json"),
     ]
@@ -534,6 +573,20 @@ def proof(
             f"  eapply StageActivation.coverage; [| |exact (proj2 charges_{capacity})|exact found].",
             f"  - apply StageDelivery.accepted. rewrite budgets_{capacity}. repeat constructor; discriminate.",
             f"  - rewrite registers_{capacity}. repeat constructor; discriminate.",
+            "Qed.",
+            f"Theorem routes_{capacity} : StageRoute.report {env} inputs_{capacity} =",
+            f"  {_routes(registers, budgets[str(capacity)])}.",
+            "Proof. vm_compute. reflexivity. Qed.",
+            f"Theorem executed_{capacity} name code p st :",
+            f"  find (fun row => String.eqb (fst row) name) inputs_{capacity} = Some (name,code) ->",
+            f"  StageRoute.covered {env} {limit} inputs_{capacity} name code p st",
+            f"    (StageErasure.observe (StageErasure.load_before annotated_json {native_stage0_projection.identity(ir)}",
+            f"      {capacity}) name p {limit} {env} st).",
+            "Proof.",
+            "  intro found. eapply StageRoute.coverage; [exact client_erasure| | | |exact found].",
+            f"  - exact {bound}.",
+            f"  - apply StageDelivery.accepted. rewrite budgets_{capacity}. repeat constructor; discriminate.",
+            f"  - rewrite routes_{capacity}. repeat constructor; discriminate.",
             "Qed.",
             f"Theorem machine_{capacity} name code p st :",
             f"  find (fun row => String.eqb (fst row) name) inputs_{capacity} = Some (name,code) ->",
