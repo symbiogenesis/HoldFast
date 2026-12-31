@@ -224,6 +224,25 @@ class HoleInspection:
             if term.args:
                 self._args(chunks, term.args, names)
 
+    def proof_comparison(self, goal: _Term, other: _Term, environment: dict[str, _Binding], *,
+                         missing: bool) -> str:
+        """Render both sides together, without spending any remaining proof search work."""
+        checker = self.elaborator
+        saved_work = checker.work
+        checker.work = MAX_ASSERTION_COMPARISON_BYTES
+        try:
+            names = self._names(environment)
+            chunks: list[str] = []
+            self._write(chunks, ". Expected ")
+            self._term(chunks, goal, names)
+            self._write(chunks, ". Missing premise " if missing else ". Supplied ")
+            self._term(chunks, other, names)
+            return "".join(chunks)
+        except (HoldFastError, RecursionError):
+            return ""
+        finally:
+            checker.work = saved_work
+
     def _args(self, chunks: list[str], args: list[_Term] | tuple[_Term, ...], names: dict[int, str]) -> None:
         self._write(chunks, "(")
         for index, argument in enumerate(args):

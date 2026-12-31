@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, cast
 from toolchain.ast import HoldFastError
 from toolchain.elaborate_existentials import ExistentialScope, introduce
 from toolchain.elaborate_flow_lints import observe
-from toolchain.elaborate_holes import HoleInspection
+from toolchain.elaborate_holes import MAX_ASSERTION_COMPARISON_BYTES, HoleInspection
 from toolchain.elaborate_quantifiers import universal_instances
 from toolchain.elaborate_ranges import prove_range
 from toolchain.elaborate_types import (
@@ -1790,9 +1790,10 @@ class _ProofsMixin:
         goal_whnf: _Term,
         environment: dict[str, _Binding],
         facts: tuple[_Binding, ...],
-    ) -> _Binding:
+    ) -> tuple[_Binding, tuple[_Term, HoldFastError] | None]:
         # Check once before inserting any implicit arguments that could hide a bare self-reference.
         inserting_arguments = False
+        pending = None
         while (pi_type := self.whnf(justification.type)).kind == "pi":
             if cast("int", pi_type.value) in self.nullary_parameters:
                 break
@@ -1810,8 +1811,9 @@ class _ProofsMixin:
                 saved_pi = self.snapshot_metas()
                 try:
                     arg = self._prove_proposition(domain, environment, facts, by_node)
-                except HoldFastError:
+                except HoldFastError as failure:
                     self.restore_metas(saved_pi)
+                    pending = (domain, failure)
                     break
             else:
                 arg = self.meta(domain, environment)
@@ -1821,7 +1823,7 @@ class _ProofsMixin:
             )
         if not self._is_prop_type(justification.type):
             raise self.fail("type", "assert 'by' justification must be a proof of a proposition", by_node)
-        return justification
+        return justification, pending
 
     def _discharge_by_facts(
         self: _Elaborator,
@@ -2072,7 +2074,7 @@ class _ProofsMixin:
             justifications = tuple(
                 self._instantiate_by_justification(
                     self.expression(item, environment), item, goal_whnf, environment, facts,
-                )
+                )[0]
                 for item in tuple_nodes
             )
             for justification in justifications:
@@ -2099,7 +2101,7 @@ class _ProofsMixin:
         justification = self.expression(by_node, environment)
         if goal_whnf.kind == "ex" and not self._is_prop_type(justification.type):
             return introduce(self, goal_whnf, by_node, environment, facts, assert_node)
-        justification = self._instantiate_by_justification(justification, by_node, goal_whnf, environment, facts)
+        justification, pending = self._instantiate_by_justification(justification, by_node, goal_whnf, environment, facts)
         if goal_whnf.kind == "ex":
             if self._try_unify(justification.type, goal):
                 return justification.term
@@ -2114,7 +2116,15 @@ class _ProofsMixin:
         discharged = self._discharge_by_facts(goal, by_facts, facts, (justification,))
         if discharged is not None:
             return discharged
-        raise self.fail("type", "assert justification does not establish the asserted proposition", assert_node)
+        # A failed implicit argument is speculative until direct and fact-based proofs have both failed.
+        other = justification.type
+        if pending is not None:
+            other, failure = pending
+            if failure.budget_exhausted or failure.kind != "type":
+                raise failure
+        renderer = HoleInspection(self, budget=MAX_ASSERTION_COMPARISON_BYTES)
+        detail = renderer.proof_comparison(goal, other, environment, missing=pending is not None)
+        raise self.fail("type", "assert justification does not establish the asserted proposition" + detail, assert_node)
 
     def _elaborate_by_block(
         self: _Elaborator,

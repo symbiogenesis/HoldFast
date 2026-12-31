@@ -7,7 +7,7 @@ from typing import cast
 from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure, raises
-from toolchain import HoldFastError, elaborate, parser, proof_harness
+from toolchain import HoldFastError, elaborate, elaborate_proofs, parser, proof_harness
 from toolchain.elaborate_holes import OpenGoalsError
 from toolchain.elaborate_types import Node
 from toolchain.hashing import sha256_bytes
@@ -77,6 +77,28 @@ def _probe() -> None:
         mismatch = probe(data.replace(b"assert n == 4", b"assert n == 5"), second_offset, "Four(n)", executable)
         ensure(mismatch["fits"] is False and mismatch["missingPremise"] is None,
                f"a proved premise was reported as missing: {mismatch}")
+        direct = data.replace(b"?step", b"Identity(n)", 1).replace(b"?step", b"Four(n)")
+        wrong = direct.replace(b"assert n == 4", b"assert n == 5")
+        missing = direct.replace(b"if (n == 4)", b"if (n == 5)")
+        for source, comparison in (
+            (wrong, "Expected Eq(Nat, n, 5). Supplied Eq(Nat, n, 4)"),
+            (missing, "Expected Eq(Nat, n, 4). Missing premise Eq(Nat, n, 4)"),
+        ):
+            with raises(HoldFastError) as failure:
+                elaborate.elaborate(source, parser.parse_source(compiled, source, surface=True))
+            ensure(failure.exception.kind == "type" and comparison in failure.exception.message,
+                   f"wrong proof comparison: {failure.exception}")
+        with patch.object(elaborate_proofs, "MAX_ASSERTION_COMPARISON_BYTES", 32), raises(HoldFastError) as bounded:
+            elaborate.elaborate(wrong, parser.parse_source(compiled, wrong, surface=True))
+        ensure(bounded.exception.message == "assert justification does not establish the asserted proposition",
+               f"partial or misleading comparison: {bounded.exception}")
+        snapshot = capture_goal(data.replace(b"if (n == 4)", b"if (n == 5)"), second_offset, executable)
+        limit = HoldFastError("limit", 1, 1, "implicit proof budget exhausted")
+        with patch.object(elaborate._Elaborator, "_prove_proposition", side_effect=limit):
+            results = cast("list[Node]", probe_candidates(snapshot, ["Four(n)"])["results"])
+        release_goal(snapshot)
+        ensure(results[0]["diagnostic"] == {"kind": "limit", "message": limit.message}
+               and results[0]["missingPremise"] is None, f"proof limit misreported: {results}")
         for candidate in ("?another", "Identity(n); assert true by Identity(n)", "Identity(", "x" * 4097):
             with raises(HoldFastError):
                 probe(data, offset, candidate, executable)

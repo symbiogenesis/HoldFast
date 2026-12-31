@@ -233,6 +233,13 @@ required type. The original buffer keeps its diagnostic.
 [Pure navigation](lsp-prototype.md#pure-navigation-increment) ·
 [Recovery completion](lsp-prototype.md#single-expression-recovery-completion)
 
+When a direct `by` proof fails to establish the goal, the checker shows the
+expected proposition and the proposition supplied after argument substitution.
+If implicit proof search stopped at a premise, the diagnostic shows that premise
+in place of the supplied proposition. Search limits retain their own diagnostic.
+The comparison is omitted if rendering both terms exceeds the diagnostic budget.
+See [proof probes](agent-proof-playbook.md#trying-a-proof-expression).
+
 Show resolved receiver modes/views, explicit argument modes and inferred types on
 request. Resource conflicts show both accesses and the exit obligation. Snapshot
 suggestions are version-bound edits that preserve order, effects and lifetimes,
