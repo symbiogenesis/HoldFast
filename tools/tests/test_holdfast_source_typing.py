@@ -10,7 +10,7 @@ from toolchain.hashing import sha256_bytes
 
 # Pin the separately written expected types and executable distinguishing cases.
 # Changes to proof scripts alone do not require a new review of these statements.
-_REVIEW = "fdeccd7bdddab553f627b971f1ea8acf30f6e0ac0b283a5bdcf8e53ac78d30e8"
+_REVIEW = "bcb4f8dbaa43e5c58dfa4654fff5b67c0993164ef27748ae089856d99cbd875a"
 
 
 def _inventory(review: bytes, refs: tuple[str, ...]) -> None:
@@ -28,6 +28,10 @@ def _controls() -> None:
     _inventory(review, refs)
     with raises(ValueError, msg="one-sided checking theorem accepted"):
         _inventory(review.replace(b"<-> typed env d t A", b"-> typed env d t A", 1), refs)
+    with raises(ValueError, msg="one-sided mixed checking theorem accepted"):
+        _inventory(review.replace(b"<-> Mixed.typed env d g t A", b"-> Mixed.typed env d g t A", 1), refs)
+    with raises(ValueError, msg="missing evaluation budget guarantee accepted"):
+        _inventory(review.replace(b"forall h, exists k, forall fuel", b"forall h, exists k fuel", 1), refs)
     with raises(ValueError, msg="missing theorem accepted"):
         _inventory(review, refs[1:])
     with raises(ValueError, msg="additional premise accepted"):
@@ -53,4 +57,4 @@ def _audit() -> None:
 
 def cases() -> list[Case]:
     return [Case("refuse stale statements, assumptions and incomplete audits", _controls),
-            Case("explicit source types and conversions", _audit, lane="toolchain")]
+            Case("explicit and mixed types, guarded recursion and closure evaluation", _audit, lane="toolchain")]
