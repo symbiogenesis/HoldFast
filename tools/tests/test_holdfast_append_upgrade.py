@@ -2,6 +2,8 @@
 """Compare every reachable [upgrade cut](fixtures/append_upgrade.hf) to independently read SQLite state."""
 
 import sqlite3
+import subprocess
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
@@ -16,6 +18,7 @@ from toolchain.jsonutil import canonical_bytes
 from toolchain.parser import Json
 
 _MODEL = TOOLS / "tests/fixtures/append_upgrade.hf"
+_TRANSPORT = TOOLS / "tests/fixtures/append_transport.hf"
 _REQUEST = TOOLS.parent / "examples/retry_refinement.hf"
 _POLL = ("RefuseMigration", "ReplayMigration", "StaleWorker", "OldPeer", "Incompatible", "Full",
          "RetryExpired", "WrongContent")
@@ -141,8 +144,112 @@ def _races() -> None:
             ensure(final["writes"] == 1 and final["received"] is True and not final["confirmed"], str(final))
 
 
+def _deliver(actions: tuple[str, ...], limit: int) -> bytes:
+    """Two envelope IDs share a single durable key. Each handler gets a fresh connection."""
+    with TemporaryDirectory() as folder:
+        path = Path(folder) / "remote.db"
+        append_upgrade.provision(path)
+        inbox = ["original"]
+        sent, connection = 1, "open"
+
+        def snapshot(label: str | None) -> bytes:
+            saved = _snapshot(path)
+            state = {"original": "original" in inbox, "copied": sent == 2, "duplicate": "copy" in inbox,
+                     "stored": saved["stored"], "writes": saved["writes"], "received": saved["received"],
+                     "partitioned": connection == "closed", "healed": connection == "restored"}
+            return canonical_bytes({"action": label, "state": state})
+
+        lines = [snapshot(None)]
+        for action in actions:
+            match action:
+                case "SendAgain" | "Full":
+                    if len(inbox) < 2:
+                        inbox.append("copy")
+                        sent += 1
+                    else:
+                        ensure(action == "Full", "accepted a third envelope")
+                case "Disconnect":
+                    connection = "closed"
+                case "Heal":
+                    connection = "restored"
+                case "Timeout":
+                    ensure(connection == "closed", "unexpected partition timeout")
+                case "Recover":
+                    ensure(connection != "closed", "read through a partition")
+                    ensure(append_upgrade.dispatch(path, "Resolve", 1) == "delivered 1", "lost acknowledgement")
+                case "First" | "LateFirst" | "Second" | "LateSecond":
+                    ensure(connection != "closed", "wrote through a partition")
+                    inbox.remove("original" if action.endswith("First") else "copy")
+                    # The receiver does not know which envelope arrived first.
+                    observed = append_upgrade.dispatch(path, "Execute", 1)
+                    expected = "retry unavailable" if _snapshot(path)["received"] else "indeterminate"
+                    ensure(observed == expected, "unexpected commit response")
+                case _:
+                    raise ValueError(f"unknown envelope operation {action}")
+            lines.append(snapshot(action))
+        data = b"\n".join(lines) + b"\n"
+        ensure(len(data) <= limit, "transport recording exceeded the observer limit")
+        return data
+
+
+def _transport() -> str:
+    raw = _TRANSPORT.read_bytes()
+    contract = _REQUEST.read_bytes()
+    with parser.cached_build(TOOLS.parent) as compiled:
+        tree = parser.parse_source(compiled, raw, surface=True)
+        specification = parser.parse_source(compiled, contract, surface=True)
+    subject = raw, tree, "AppendTransport"
+    mapping = model_refinement.Projection(
+        ("committed=stored", "answered=received"),
+        ("First=Apply", "Second=Apply", "Recover=Reply", "Full=Poll", "Timeout=Poll"),
+        ("SendAgain", "Disconnect", "Heal", "LateFirst", "LateSecond"), True,
+    )
+    comparison = model_refinement.check(subject, (contract, specification, "Request"), mapping)
+    ensure(comparison["status"] == "refinement-checked", str(comparison))
+    result = model_check.check(*subject, observer=_deliver)
+    ensure(result["status"] == "edges-checked", str(result))
+    for fair in (("First",), ("Heal",), ("First", "Heal")):
+        query = model_check.Progress("received=false", "received=true", fair)
+        proof = model_check.check(*subject, progress=query, replay_rocq=len(fair) == 2)
+        if len(fair) == 2:
+            ensure(proof["status"] == "progress-checked"
+                   and cast("dict[str, Json]", proof["rocq"])["assumptions"] == [], str(proof))
+        else:
+            ensure(proof["status"] == "counterexample" and model_check.trace_bytes(*subject, proof) is not None,
+                   "missing a reachable counterexample to unconditional recovery")
+    return f"{result['states']} delivery states, {result['checked_edges']} edges, {result['events']} events"
+
+
+def _restart() -> None:
+    # The committing process exits without relaying either acknowledgement.
+    with TemporaryDirectory() as folder:
+        path = Path(folder) / "events.db"
+        append_upgrade.provision(path)
+        worker = """
+import sys
+from pathlib import Path
+from tests.fixtures.append_upgrade import dispatch
+from tests.harness import ensure
+db = Path(sys.argv[1])
+ensure(dispatch(db, "Execute", 1) == "indeterminate", "commit failed")
+ensure(dispatch(db, "Migrate", 1) == "indeterminate", "migration failed")
+"""
+        subprocess.run([sys.executable, "-c", worker, str(path)], cwd=TOOLS, timeout=15, check=True)
+        before = _snapshot(path)
+        ensure(before["version"] == 2 and before["writes"] == 1 and not before["confirmed"]
+               and not before["received"], str(before))
+        for action, expected in (("RecoverMigration", "recovered"), ("StaleWorker", "stale worker"),
+                                 ("Duplicate", "indeterminate"), ("Resolve", "delivered 1")):
+            generation = 1 if action == "StaleWorker" else 2
+            ensure(append_upgrade.dispatch(path, action, generation) == expected, action)
+        after = _snapshot(path)
+        ensure(after["writes"] == 1 and after["received"] is True and after["confirmed"] is True, str(after))
+
+
 def cases() -> list[Case]:
     return [
         Case("serialize ownership migration and a concurrent old worker", _races),
+        Case("recover both durable identities after the committing process exits", _restart),
         Case("refine and replay SQLite migration from every reachable cut", _edges, lane="toolchain"),
+        Case("replay both arrival orders and prove progress after a temporary partition", _transport, lane="toolchain"),
     ]

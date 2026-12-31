@@ -449,9 +449,19 @@ worker against the migration and injects a duplicate effect. The
 [refinement check](../tooling/model-checking.md#comparing-two-machines)
 transfers the eventual reply from the [request model](../../examples/retry_refinement.hf)
 under weak fairness for resolution and strong fairness for execution.
-The model assumes the evidence for reconciliation is available. This
-local test covers neither a network partition nor scheduling on separate
-hosts.
+The model assumes the evidence for reconciliation is available.
+
+A [second machine](../../tools/tests/fixtures/append_transport.hf) sends
+up to two copies of one request. A bounded inbox can deliver either first.
+It can also refuse a third copy and hold messages through one simulated
+partition. The receiver sees the same durable key in either order. After
+commit a copy may arrive before or after the reply. In the
+[delivery test](../../tools/tests/test_holdfast_append_upgrade.py#_transport),
+weak fairness for the original delivery and reconnection suffices for
+eventual recovery. Removing either assumption allows a repeating timeout
+or full inbox. A separate [process test](../../tools/tests/test_holdfast_append_upgrade.py#_restart)
+recovers both the append and migration after the committing process exits
+without sending either acknowledgement. All tests run on one host.
 
 The [overlapping-call trial](../../tools/tests/test_holdfast_model_history.py#_sqlite)
 uses separate SQLite connections. A recovery starts during a pending append

@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: Apache-2.0
+// [Two pending copies of the same submission](../../../docs/language/application-profile.md#testing-recovery-across-providers).
+module Trial.AppendTransport;
+
+public machine AppendTransport
+    invariant Unique: writes <= 1u8 && (stored == (writes == 1u8))
+    invariant Queue: stored || original
+    invariant Response: !received || stored
+    invariant Copy: !duplicate || copied
+    invariant Connected: !healed || !partitioned
+    always Durable: old(writes) <= writes
+{
+    state bool original = true;
+    state bool copied = false;
+    state bool duplicate = false;
+    state bool stored = false;
+    state u8 writes = 0u8;
+    state bool received = false;
+    state bool partitioned = false;
+    state bool healed = false;
+
+    transition SendAgain() when (original && !copied && !received)
+    {
+        next copied = true;
+        next duplicate = true;
+    }
+
+    transition Full() when (original && duplicate) {}
+
+    transition Disconnect() when (!partitioned && !healed && !received)
+    {
+        next partitioned = true;
+    }
+
+    transition Timeout() when (partitioned) {}
+
+    transition Heal() when (partitioned)
+    {
+        next partitioned = false;
+        next healed = true;
+    }
+
+    transition First() when (!partitioned && !stored && original)
+    {
+        next original = false;
+        next writes = writes + 1u8;
+        next stored = true;
+    }
+
+    transition Second() when (!partitioned && !stored && duplicate)
+    {
+        next duplicate = false;
+        next writes = writes + 1u8;
+        next stored = true;
+    }
+
+    transition LateFirst() when (!partitioned && stored && original)
+    {
+        next original = false;
+    }
+
+    transition LateSecond() when (!partitioned && stored && duplicate)
+    {
+        next duplicate = false;
+    }
+
+    transition Recover() when (!partitioned && stored && !received)
+    {
+        next received = true;
+    }
+}
