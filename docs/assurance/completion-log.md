@@ -411,6 +411,42 @@ carry no completed hours.
 | Q25sf | X | 26 | 14–38 | n/a | n/a |
 | Q25sg | X | 12 | 7–17 | n/a | n/a |
 | Q25sh | X | 16 | 8–24 | n/a | n/a |
+| Q25ua | X | 20 | 10–30 | n/a | n/a |
+| Q25ub | X | 25 | 14–36 | n/a | n/a |
+| Q25uc | X | 17 | 9–25 | n/a | n/a |
+| Q25ud | X | 18 | 10–26 | n/a | n/a |
+| Q25ue | X | 34 | 20–48 | n/a | n/a |
+| Q25uf | X | 16 | 9–23 | n/a | n/a |
+| Q25ug | X | 30 | 16–44 | n/a | n/a |
+| Q25uh | X | 22 | 12–32 | n/a | n/a |
+| Q25ui | X | 16 | 9–23 | n/a | n/a |
+| Q25uj | X | 22 | 12–32 | n/a | n/a |
+| Q25uk | X | 24 | 14–34 | n/a | n/a |
+| Q25ul | X | 14 | 8–20 | n/a | n/a |
+| Q25um | X | 24 | 12–36 | n/a | n/a |
+| Q25un | X | 32 | 16–48 | n/a | n/a |
+| Q25uo | X | 36 | 18–54 | n/a | n/a |
+| Q25up | X | 12 | 6–18 | n/a | n/a |
+| Q25uq | X | 20 | 10–30 | n/a | n/a |
+| Q25ur | X | 28 | 14–42 | n/a | n/a |
+| Q25us | X | 24 | 12–36 | n/a | n/a |
+| Q25ut | X | 32 | 16–48 | n/a | n/a |
+| Q25uu | X | 24 | 12–36 | n/a | n/a |
+| Q25uv | X | 20 | 10–30 | n/a | n/a |
+| Q25uw | X | 20 | 10–30 | n/a | n/a |
+| Q25ux | X | 42 | 21–63 | n/a | n/a |
+| Q25uy | X | 20 | 10–30 | n/a | n/a |
+| Q25uz | X | 36 | 18–54 | n/a | n/a |
+| Q25va | X | 40 | 20–60 | n/a | n/a |
+| Q25vb | X | 34 | 17–51 | n/a | n/a |
+| Q25vc | X | 26 | 13–39 | n/a | n/a |
+| Q25vd | X | 10 | 5–15 | n/a | n/a |
+| Q25ve | X | 24 | 12–36 | n/a | n/a |
+| Q25vf | X | 18 | 9–27 | n/a | n/a |
+| Q25vg | X | 24 | 12–36 | n/a | n/a |
+| Q25vh | X | 28 | 14–42 | n/a | n/a |
+| Q25vi | X | 16 | 8–24 | n/a | n/a |
+| Q25vj | X | 14 | 7–21 | n/a | n/a |
 
 <a id="q19-qualify-existing-proof-tooling-and-one-reusable-component"></a>
 
@@ -11691,3 +11727,412 @@ cover complete success, failures in both ranges and failure on the last
 job. Substituting a job, work count or generation breaks agreement.
 The process transport and general checker correspondence remain open.
 [Remaining Q25dk obligations](../../PLAN.md#q25dk)
+
+<a id="q25ua-prove-host-verdict-publication-after-packet-switches"></a>
+
+## Q25ua · Prove host verdict publication after packet switches
+
+The [verdict proof](../../tools/rocq/packet_verdict.v#publication)
+relates accepted schedules to isolated callbacks and accounts for the
+last instruction after releasing the stack. The harness stores one and
+clears the destination tag, including on guard refusal. Replay covers
+the ten [development images](../../tools/README.md#linked-packet-control-flow)
+and confines switch saves to their own window. The installed trap and
+compiler semantics remain separate.
+[Remaining Q25ao obligations](../../PLAN.md#q25ao)
+
+<a id="q25ub-check-live-packet-allocations-through-caller-teardown"></a>
+
+## Q25ub · Check live packet allocations through caller teardown
+
+The [prefix proof](../../tools/rocq/packet_physical_stack.v#prefixes)
+follows the physical stack cursor, return registers, access bounds and
+release for every linked prefix across completed switches. The ten
+image checks bound simultaneous reservations at 560 bytes and reject
+a transient bad cursor and a write outside an allocated frame.
+[Remaining Q25aq obligations](../../PLAN.md#q25aq)
+
+<a id="q25uc-preserve-tagged-packet-spills-across-callback-schedules"></a>
+
+## Q25uc · Preserve tagged packet spills across callback schedules
+
+[Reload](../../tools/rocq/packet_physical_stack.v#reload) checks a
+saved capability against the tag and all eight bytes.
+[Recovery](../../tools/rocq/packet_physical_stack.v#recover) covers active
+and suspended callers over arbitrary prior contents. Wrong links,
+lost tags and a damaged ancestor fail the development checks.
+[Switcher and caller assumptions](../../tools/README.md#linked-packet-caller)
+[Remaining Q25aq obligations](../../PLAN.md#q25aq)
+
+<a id="q25ud-run-the-holdfast-pure-scanner-with-bounded-byte-transitions"></a>
+
+## Q25ud · Run the HoldFast pure scanner with bounded byte transitions
+
+The [scanner](../../tools/toolchain/parser/Pure.hf) handles original
+bytes and whole identifiers. The [adapter](../../tools/toolchain/parser/pure_driver.c)
+bounds input and pending symbols. Audit discharges the three scanner
+postconditions without holes or solver trust. The other routines still
+need contracts. [Experiment](../tooling/parser.md#holdfast-authored-parser-experiment)
+[Remaining Q25de obligations](../../PLAN.md#q25de)
+
+<a id="q25ue-compare-holdfast-predictive-parses-with-located-menhir-trees"></a>
+
+## Q25ue · Compare HoldFast predictive parses with located Menhir trees
+
+[Native comparison](../../tools/toolchain/native_parser.py#qualify)
+covers 266 inputs, including the 180 migration cases, at two C11
+optimization levels. It compares all 173 accepted trees, the 68 accepted
+Gallina outputs and refusal categories and locations. It retains the
+host stack adapter and semantic consumer.
+[Remaining Q25de obligations](../../PLAN.md#q25de)
+
+<a id="q25uf-compare-surface-parenthesis-indices-across-native-source-windows"></a>
+
+## Q25uf · Compare surface parenthesis indices across native source windows
+
+[Surface controls](../../tools/tests/test_holdfast_native_parser.py)
+compare 7,344 reference pairs and six refusals across 99 inputs,
+including the parser's own source. Template holes have separate
+checks. Deciding whether a parameter list binds a lambda still requires
+[surrounding grammar](../tooling/parser.md#holdfast-authored-parser-experiment).
+[Remaining Q25de obligations](../../PLAN.md#q25de)
+
+<a id="q25ug-permute-stage-0-arguments-from-caller-saves-and-overflow"></a>
+
+## Q25ug · Permute Stage 0 arguments from caller saves and overflow
+
+The [prologue](../../tools/rocq/native_stage0_arguments.v#prologue)
+handles duplicated and aliased positions, loads overflow through the
+modeled capability and zeroes nonarguments. Both assignments use the
+[selector comparison](../../tools/toolchain/native_stage0_pipeline.py#_exchange).
+Rocq checks 3,936 load words and 24 zeroing words against CheriAsm.
+[Remaining Q25dh obligations](../../PLAN.md#q25dh)
+
+<a id="q25uh-write-stage-0-results-to-registers-and-tagged-overflow"></a>
+
+## Q25uh · Write Stage 0 results to registers and tagged overflow
+
+The [epilogue](../../tools/rocq/native_stage0_destination.v#epilogue)
+places ordinary and error results after cleanup and preserves the
+destination on a trap. The comparison covers 164 transfer words.
+[Controls](../../tools/rocq/native_stage0_destination.v#controls)
+exercise wrong assignments, stale sources and tag loss.
+[Remaining Q25dh obligations](../../PLAN.md#q25dh)
+
+<a id="q25ui-account-for-stage-0-register-transfers-at-nested-calls"></a>
+
+## Q25ui · Account for Stage 0 register transfers at nested calls
+
+[Dispatch](../../tools/rocq/native_stage0_activation.v#dispatch)
+and [coverage](../../tools/rocq/native_stage0_activation.v#coverage)
+compose both transfer blocks under the cursor, child representation
+and write premises. Replay covers 25 exports. The compact probe charges
+142 transfer instructions on success and error, 140 on trap and 70
+on denial. These counts exclude setup, branches, bodies and timing.
+[Replay](../extensions/unified-source-contract.md#stage-0-caller-transfer-instructions)
+[Remaining Q25di obligations](../../PLAN.md#q25di)
+
+<a id="q25uj-recognize-minicic-arithmetic-on-resident-terms-with-bounded-visits"></a>
+
+## Q25uj · Recognize MiniCIC arithmetic on resident terms with bounded visits
+
+The [operation check](../../tools/rocq/minicic_arithmetic.v#checked_exact)
+binds the types, bodies, constructor positions and auxiliary definitions.
+The [operand scan](../../tools/rocq/minicic_arithmetic.v#scan_exact) and
+[reducer](../../tools/rocq/minicic_arithmetic.v#reduce_exact) characterize
+acceptance in both directions. Successful folds survive
+[compatible prefix extension](../../tools/rocq/minicic_arithmetic.v#stable).
+[Remaining Q25dk obligations](../../PLAN.md#q25dk)
+
+<a id="q25uk-derive-bounded-ordinary-conversions-for-resident-arithmetic"></a>
+
+## Q25uk · Derive bounded ordinary conversions for resident arithmetic
+
+The [conversion theorem](../../tools/rocq/minicic_arithmetic.v#shortcut)
+unfolds definitions, applies beta reduction, unfolds recursive bodies
+and selects constructor branches. It constructs one derivation within
+the charged fuel even for nested sums. Other strategies can have
+different costs. [Limits](../extensions/proof-automation-kernel-diversity.md#arithmetic-shortcuts)
+[Remaining Q25dk obligations](../../PLAN.md#q25dk)
+
+<a id="q25ul-check-captured-minicic-arithmetic-calls-against-the-conversion-proof"></a>
+
+## Q25ul · Check captured MiniCIC arithmetic calls against the conversion proof
+
+The [witness producer](../../tools/toolchain/minicic_witness.py#arithmetic_runs)
+records arithmetic folds in the serial map replay, including a false
+claim. The [transcript proof](../../tools/rocq/minicic_arithmetic.v#calls)
+requires each result to follow by conversion. Both map layouts pass
+the focused replays. General executable and exporter correspondence
+remain open.
+[Remaining Q25dk obligations](../../PLAN.md#q25dk)
+
+<a id="q25um-normalize-open-and-opaque-natural-indices"></a>
+
+## Q25um · Normalize open and opaque natural indices
+
+The [index review](../../tools/rocq/source_typing_review.v#strict_descent)
+checks termination, a reachable normal form, uniqueness, scope and exact
+conversion on natural indices. Closed transparent indices reduce to a
+numeral. A variable or opaque head can block reduction.
+[Remaining Q25ta obligations](../../PLAN.md#q25ta)
+
+<a id="q25un-decide-explicit-natural-dependent-functions-and-indexed-data"></a>
+
+## Q25un · Decide explicit natural dependent functions and indexed data
+
+[Synthesis](../../tools/rocq/source_typing_review.v#exact_synthesis)
+and [checking](../../tools/rocq/source_typing_review.v#exact_checking)
+match the declarative fragment in both directions. Review includes Pi
+inversion, exact levels, indexed matching, explicit equality transport
+and a [model excluding closed falsehood](../../tools/rocq/source_typing_review.v#no_falsehood).
+[Remaining Q25ta obligations](../../PLAN.md#q25ta)
+
+<a id="q25uo-preserve-explicit-typing-under-substitution-and-canonical-evaluation"></a>
+
+## Q25uo · Preserve explicit typing under substitution and canonical evaluation
+
+[Closing and open substitutions](../../tools/rocq/source_typing_review.v#substitution_typing)
+preserve judgments. Review checks principal reduction and deterministic
+[closed vector evaluation](../../tools/rocq/source_typing_review.v#canonical_data),
+including a transport whose proof computes. Closed evaluation requires
+transparent natural globals.
+[Remaining Q25ta obligations](../../PLAN.md#q25ta)
+
+<a id="q25up-separate-typing-exhaustion-from-rejection-and-recover-literal-widths"></a>
+
+## Q25up · Separate typing exhaustion from rejection and recover literal widths
+
+[Finite budgets](../../tools/rocq/source_typing_review.v#finite_budget)
+stabilize both answers. [Literal recovery](../../tools/rocq/source_typing_review.v#literal_agreement)
+agrees with explicit widths. The controls separate unsupported input,
+ambiguity, missing proofs and exhaustion. The
+[statement tests](../../tools/tests/test_holdfast_source_typing.py)
+reject a missing export and a one-sided claim.
+[Remaining Q25ta obligations](../../PLAN.md#q25ta)
+
+<a id="q25uq-represent-initialized-reads-owners-loans-and-exact-duties"></a>
+
+## Q25uq · Represent initialized reads, owners, loans and exact duties
+
+The [resource relation](../../tools/rocq/source_safety_resources.v#resources)
+tracks compatible owners and unique duties across acquisition, closure
+and handoff. An [initialized read](../../tools/rocq/source_safety_review.v#read)
+needs backing. [Omitting it](../../tools/rocq/source_safety_review.v#missing)
+or duplicating a duty fails the entry check.
+[Remaining Q25tb obligations](../../PLAN.md#q25tb)
+
+<a id="q25ur-derive-synchronous-command-safety-under-closing-substitutions"></a>
+
+## Q25ur · Derive synchronous command safety under closing substitutions
+
+The [safety proof](../../tools/rocq/source_safety.v#safety) covers every
+command rule, typed and exit-specific results, postconditions, effect
+bounds, the untouched frame and proof erasure. A
+[shared reborrow](../../tools/rocq/source_safety_review.v#reborrow)
+crosses a signature call. Writes remain blocked through the first close.
+[Remaining Q25tb obligations](../../PLAN.md#q25tb)
+
+<a id="q25us-prove-progress-and-preservation-at-every-synchronous-command-prefix"></a>
+
+## Q25us · Prove progress and preservation at every synchronous command prefix
+
+The [prefix theorem](../../tools/rocq/source_safety_review.v#every_prefix)
+types the residual, splits and recomposes ordered footprints and excludes
+a stuck configuration. [Completion](../../tools/rocq/source_safety_steps.v#termination)
+uses structural descent. Separate callee bodies and recursive measures
+fall outside the command grammar.
+[Remaining Q25tb obligations](../../PLAN.md#q25tb)
+
+<a id="q25ut-compute-and-validate-the-least-finite-loan-flow"></a>
+
+## Q25ut · Compute and validate the least finite loan flow
+
+[Saturation](../../tools/rocq/loan_saturation_audit.v#terminates)
+terminates at a finite budget and returns exactly the derivable facts.
+[Table validation](../../tools/rocq/loan_saturation_audit.v#validates_iff)
+rejects a missing consequence and a self-supporting cycle with no issue.
+The certificate checks require both directions.
+[Remaining Q25tc obligations](../../PLAN.md#q25tc)
+
+<a id="q25uu-cover-executed-loan-paths-and-distinguish-predecessor-kills"></a>
+
+## Q25uu · Cover executed loan paths and distinguish predecessor kills
+
+[Path coverage](../../tools/rocq/loan_saturation_audit.v#all_paths)
+uses node consistency to witness flow on every executed CFG path.
+The [split graph](../../tools/rocq/loan_saturation_exit.v#correspondence)
+implements predecessor kills at exit. The [producer](../../tools/toolchain/loan_saturation.py#verify_region_loans) tests change kills
+and reject stale rows in both directions. Precision is relative to the
+resolved graph.
+[Remaining Q25tc obligations](../../PLAN.md#q25tc)
+
+<a id="q25uv-compute-least-helper-effects-under-resolved-substitutions"></a>
+
+## Q25uv · Compute least helper effects under resolved substitutions
+
+[Minimality](../../tools/rocq/helper_saturation.v#least) and
+[decision](../../tools/rocq/helper_saturation.v#decision) cover finite
+place mappings and callback forwarding. The controls include recursive
+edges and a restored write. The input supplies the resolved substitutions.
+[Remaining Q25tc obligations](../../PLAN.md#q25tc)
+
+<a id="q25uw-reconstruct-pure-grade-judgments-with-explicit-allowances"></a>
+
+## Q25uw · Reconstruct pure grade judgments with explicit allowances
+
+[Reconstruction](../../tools/rocq/graded_reconstruction.v#reconstruction)
+checks the telescope and both demand rows. Exact and upper-bound uses
+are separate instances. A later type can demand an index without adding
+a computational use. [Pure rules](../../tools/rocq/graded_pure.v#DerivesWith)
+[Remaining Q25tc obligations](../../PLAN.md#q25tc)
+
+<a id="q25ux-generate-sound-obligations-for-every-bounded-exit"></a>
+
+## Q25ux · Generate sound obligations for every bounded exit
+
+The [rule proof](../../tools/rocq/source_contracts.v#generate_derivation)
+derives a triple from the entry condition and every generated goal.
+[Execution](../../tools/rocq/source_contracts.v#obligations_sound)
+is nonempty and free of faults for every allowed outcome. The loop
+rule covers entry, maintenance, break and a strict decrease on every
+continuing edge.
+[Remaining Q25td obligations](../../PLAN.md#q25td)
+
+<a id="q25uy-check-ordered-guards-public-outcomes-and-entry-snapshots"></a>
+
+## Q25uy · Check ordered guards, public outcomes and entry snapshots
+
+[Ordered clauses](../../tools/rocq/source_contracts.v#source_contract)
+evaluate against a fixed entry snapshot. A
+[guarded operation](../../tools/rocq/source_contracts.v#verified)
+preserves a frame across success and propagated error. Removing cleanup,
+reversing guard order, withholding a summary or reusing an old snapshot
+fails. The [producer controls](../../tools/tests/test_holdfast_source_theory.py)
+also change an expected theorem and add an axiom.
+[Remaining Q25td obligations](../../PLAN.md#q25td)
+
+<a id="q25uz-relate-generated-command-conditions-to-both-sides-of-proof-erasure"></a>
+
+## Q25uz · Relate generated command conditions to both sides of proof erasure
+
+[Structural translation](../../tools/rocq/source_contracts_core.v#simulation)
+preserves sequencing, branches, early exits and accumulated effects
+using the exact evaluator for atoms. [All exits](../../tools/rocq/source_contracts_safety.v#all_exits)
+give the same condition before and after erasure for every represented
+closing instance. A returned view reads successfully while its owner
+cannot write. Emitted package goals need a separate correspondence proof.
+[Remaining Q25td obligations](../../PLAN.md#q25td)
+
+<a id="q25va-derive-bounded-triples-from-expressible-weakest-preconditions"></a>
+
+## Q25va · Derive bounded triples from expressible weakest preconditions
+
+[Weakest preconditions](../../tools/rocq/source_contracts.v#wp_exact)
+quantify over every permitted outcome. The
+[relative theorem](../../tools/rocq/source_contracts.v#relative)
+equates semantic validity and derivability for representable exit
+predicates. [Loop-free commands](../../tools/rocq/source_contracts_core.v#derivable)
+admit arbitrary Rocq postconditions.
+[Remaining Q25te obligations](../../PLAN.md#q25te)
+
+<a id="q25vb-construct-nested-loop-annotations-with-preserved-outer-measures"></a>
+
+## Q25vb · Construct nested loop annotations with preserved outer measures
+
+[Annotation synthesis](../../tools/rocq/source_contracts.v#annotations)
+produces valid goals and erases to the same program. A nested example
+[retains the outer allowance](../../tools/rocq/source_contracts.v#saved_outer).
+A weaker invariant fails on that valid program and an undecreasing
+back edge exhausts the bound.
+[Remaining Q25te obligations](../../PLAN.md#q25te)
+
+<a id="q25vc-represent-bounded-invariants-by-finite-cases-and-decide-triples"></a>
+
+## Q25vc · Represent bounded invariants by finite cases and decide triples
+
+[Fixed-width tables](../../tools/rocq/source_contracts.v#fixed_width)
+represent all Boolean tests, for every bit width. The
+[decision](../../tools/rocq/source_contracts.v#enough) stabilizes once
+every initial state fits. A [refusal](../../tools/rocq/source_contracts.v#counterexample)
+has an initial state and a failing outcome. The finite construction
+can grow exponentially.
+[Remaining Q25te obligations](../../PLAN.md#q25te)
+
+<a id="q25vd-prove-least-computation-demand-for-modal-grades"></a>
+
+## Q25vd · Prove least computation demand for modal grades
+
+The [modal proof](../../tools/rocq/graded_modal_reconstruction.v#principal)
+covers all modal constructors. Exact uses agree extensionally.
+With slack, computation demand is least and the type row still agrees
+exactly. Rejection excludes a legal derivation in that fragment.
+[Remaining Q25tc obligations](../../PLAN.md#q25tc)
+
+<a id="q25ve-preserve-guarded-arithmetic-across-checked-integer-translation"></a>
+
+## Q25ve · Preserve guarded arithmetic across checked integer translation
+
+The [typed translation](../../tools/rocq/source_width.v#preserves_reflects)
+preserves and reflects defined results under explicit signs, widths,
+casts and short-circuit guards. At every positive signed width the
+[minimum divided by minus one](../../tools/rocq/source_width.v#signed_minimum)
+overflows and the corresponding remainder is zero.
+[Remaining Q25tf obligations](../../PLAN.md#q25tf)
+
+<a id="q25vf-normalize-bounded-affine-refinements-with-static-congruences"></a>
+
+## Q25vf · Normalize bounded affine refinements with static congruences
+
+[Affine normalization](../../tools/rocq/source_width.v#affine_exact)
+produces a constant and coefficient vector. The
+[condition theorem](../../tools/rocq/source_width.v#linear_exact)
+proves agreement with the source semantics on admissible valuations.
+The decision domain uses finite integer intervals.
+[Remaining Q25tf obligations](../../PLAN.md#q25tf)
+
+<a id="q25vg-check-exhaustive-arithmetic-proofs-and-original-countervaluations"></a>
+
+## Q25vg · Check exhaustive arithmetic proofs and original countervaluations
+
+[Search](../../tools/rocq/source_width_decide.v#exact_decision) either
+covers the domain or returns a failing row. [Replay](../../tools/rocq/source_width_decide.v#replay_sound)
+rechecks the original formula even on proposed evidence from another
+producer. The [controls](../../tools/rocq/source_width_review.v) include
+truncation, changed widths and signs, forged claims and exhaustion.
+[Remaining Q25tf obligations](../../PLAN.md#q25tf)
+
+<a id="q25vh-decide-reachable-states-enabled-edges-and-finite-machine-safety"></a>
+
+## Q25vh · Decide reachable states, enabled edges and finite machine safety
+
+[Simultaneous updates](../../tools/rocq/source_machine.v#simultaneous)
+read only the pre-state. A finite closed domain supplies a sufficient
+budget. [Edge coverage](../../tools/rocq/source_machine.v#exact_edges)
+includes self-loops. The invariant and deadlock checks account for
+the complete reachable graph.
+[Remaining Q25tg obligations](../../PLAN.md#q25tg)
+
+<a id="q25vi-replay-terminal-and-fair-closed-walk-violations"></a>
+
+## Q25vi · Replay terminal and fair closed walk violations
+
+The [witness theorem](../../tools/rocq/source_machine_progress.v#counterexample)
+checks the prefix through a trigger, goal avoidance and a terminal
+state or nonempty closed walk. [Fairness](../../tools/rocq/source_machine_progress.v#fairness)
+examines enabled actions, including exits from the walk. Repeated
+states are permitted. A [periodic run](../../tools/rocq/source_machine_progress.v#periodic)
+realizes every accepted nonempty walk as an infinite execution that
+satisfies both fairness assumptions and avoids the goal.
+[Remaining Q25tg obligations](../../PLAN.md#q25tg)
+
+<a id="q25vj-check-progress-ranks-under-weak-fairness"></a>
+
+## Q25vj · Check progress ranks under weak fairness
+
+The [rank certificate](../../tools/rocq/source_machine_progress.v#certificate)
+checks the graph and requires a reachable trigger. Strict descent or a
+continuously enabled weak response excludes an
+[infinite goal-free suffix](../../tools/rocq/source_machine_progress.v#progress).
+This is a sufficient criterion. General fair search remains open.
+[Remaining Q25tg obligations](../../PLAN.md#q25tg)
