@@ -159,6 +159,15 @@ def _locked_inferred_contract() -> None:
         client = _write(workspace, "consumer", "v1", {"readings": "v1"}, "Consumer")
         (provider / "module.hf").write_text("""module Readings;
 public Result<Nat, bool> Read(Nat n) ensures result == Ok(n) => Ok(n);
+public bool SetPair(ref bool first, ref bool second, bool value)
+    ~> writes(first, second)
+    ensures first == value
+    ensures second == value
+{
+    first = value;
+    second = value;
+    return true;
+}
 """, encoding="utf-8")
         consumer_hf = client / "module.hf"
         consumer_hf.write_text("""module Consumer;
@@ -175,8 +184,18 @@ public lemma Observed()
     }
 
 public definition bool UsedMarker() => Marker() is Ok(_);
+
+public bool SetBoth(ref bool first, ref bool second, bool value)
+    ~> writes(first, second)
+    ensures first == value
+    ensures second == value
+{
+    return Readings.SetPair(ref first, ref second, value);
+}
 """, encoding="utf-8")
         with parser.cached_build(TOOLS.parent) as compiled:
+            table = provider / "module.hf"
+            table.write_bytes(mathematical_authoring.format_syntax(compiled, table.read_bytes()))
             consumer_hf.write_bytes(mathematical_authoring.format_syntax(compiled, consumer_hf.read_bytes()))
         lock, output = workspace / "lock.json", workspace / "bundle.json"
         packages.lock_package(TOOLS.parent, workspace, "consumer", "v1", lock)
@@ -195,6 +214,11 @@ public definition bool UsedMarker() => Marker() is Ok(_);
         ensure(f"Opaque {operation}." in files[client_file]
                and f"Definition {operation} " not in files[client_file],
                "linked importer lost provider opacity or copied its body")
+        for owner, unit in (("SetPair", provider_file), ("SetBoth", client_file)):
+            for index, field in enumerate(("first", "second")):
+                [signature] = re.findall(rf"^Definition \w+_{owner}_ensures_{index} : (.*) :=", files[unit], re.MULTILINE)
+                ensure(signature.count("_post_") == 1 and f"_{owner}_post_{field} " in signature,
+                       f"{owner} lost the distinct post-state for {field}: {signature}")
         units = [(name, files[name].encode("utf-8")) for name in linked["file_order"]]
         ensure(sum(len(source) for _, source in units) < sum(len(source) for source in standalone["modules"].values()),
                "the linked proof graph duplicated standalone support")

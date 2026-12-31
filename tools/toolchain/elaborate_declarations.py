@@ -383,16 +383,15 @@ class _DeclarationsMixin:
     ) -> None:
         """Emit a contract obligation with a kernel proof or as a solver-trusted assumption."""
         bound = {cast("int", v.value) for v in binders}
-        stated = self._replace_images(prop, images or [])
         if proof is not None and self.free(prop) <= bound and self.free(proof) <= bound:
-            signature = self.wrap("pi", binders, stated)
+            signature = self.wrap("pi", binders, prop)
             definition = self.wrap("lam", binders, self._replace_images(proof, images or []))
             signature = self.complete(signature)
             definition = self.complete(definition)
             self.output.append(f"Definition {emitted} : {self.render(signature)} :=\n  {self.render(definition)}.")
         else:
             facts = [self._replace_images(fact, images or []) for fact in fact_bools]
-            signature, generalized = self._solver_statement(binders, stated, facts)
+            signature, generalized = self._solver_statement(binders, prop, facts)
             if generalized:
                 reason = f"{reason}; generalized over elaboration-local state with its facts"
             definition = self._emit_solver_trusted(emitted, signature, node, reason, generic_count)
@@ -3804,6 +3803,7 @@ class _DeclarationsMixin:
             post_env_binders: list[_Term] = []
             post_env_facts: list[_Term] = []
             post_state_images: list[tuple[_Term, _Term]] = []
+            named_updates: dict[str, _Binding] = {}
             self_var: _Term | None = None
             induction: _NatInduction | None = None
             candidates: list[tuple[int, int]] = []
@@ -4354,6 +4354,7 @@ class _DeclarationsMixin:
                     self.definitions[post_name] = post_def
                     post_call = _apps(_constant(post_name), *variables)
                     post_state_images.append((fin_t, post_call))
+                    named_updates[pname] = _Binding(post_call, post_type)
                     if sealed:
                         self.sealed_bodies.add(post_name)
                         if not witness_vars:
@@ -4504,7 +4505,11 @@ class _DeclarationsMixin:
                         *self._fact_bool_terms((), post_env),
                     ]
                 )
-                self.post_env = dict(post_env)
+                # Publish each post-state by name. Folding concrete terms in a
+                # statement can rewrite an independent expression with the same
+                # value, including the expected result or an unchanged input.
+                self.post_env = {**post_env, **named_updates}
+                unfold_updates = [(image, value) for value, image in post_state_images]
                 try:
                     for next_rest_idx, (target_param_name, p_node) in enumerate(auto_restores_params):
                         self._emit_param_descriptor_restores(
@@ -4546,7 +4551,8 @@ class _DeclarationsMixin:
                         self.reset_budget()
                         ens_val_node = self.node(ens_contract["value"])
                         with self._clause_facts(earlier):
-                            ens_prop = self.asserted_proposition(ens_val_node, post_env)
+                            statement = self.asserted_proposition(ens_val_node, self.post_env)
+                        ens_prop = self._replace_images(statement, unfold_updates)
                         ens_proof: _Term | None
                         try:
                             search = self.search_folds.get(body) if self.search_folds else None
@@ -4602,7 +4608,7 @@ class _DeclarationsMixin:
                         self._emit_obligation(
                             f"{emitted}_ensures_{ens_idx}",
                             post_vars,
-                            ens_prop,
+                            statement,
                             ens_proof,
                             ens_contract,
                             "postcondition discharged by the untrusted solver",
@@ -4712,7 +4718,7 @@ class _DeclarationsMixin:
         p_head, p_args = self.spine(param_ty_w)
         final = self.final_ref_bindings.get(target_param_name) if target_param_name in ref_param_names else None
         final_term = final.term if final is not None and self.free(final.term) <= post_var_ids else None
-        restored = final_term
+        restored = self.post_env[target_param_name].term if final_term is not None else None
         if final_term is None or final_term == param_b.term:
             if self.whnf(result) == param_ty_w:
                 restored = call_term
@@ -4733,13 +4739,15 @@ class _DeclarationsMixin:
         if restored is None:
             raise self.fail("type", f"cannot identify a unique restored descriptor for '{target_param_name}'; "
                             "specify its restoration predicate on the result explicitly", rest_site)
+        unfold_updates = [(image, value) for value, image in post_state_images]
         if param_ty_w == span_u8:
             for field_tag, eq_ty in _RESTORED_SPAN_FIELDS:
                 self.reset_budget()
                 lhs_f = _apps(_constant(f"Span_{field_tag}"), _U8, restored)
                 rhs_f = _apps(_constant(f"Span_{field_tag}"), _U8, param_b.term)
                 rest_prop = _apps(_constant("Eq"), eq_ty, lhs_f, rhs_f)
-                rest_proof = self._prove_proposition(rest_prop, post_env, post_req_facts, rest_site)
+                goal = self._replace_images(rest_prop, unfold_updates)
+                rest_proof = self._prove_proposition(goal, post_env, post_req_facts, rest_site)
                 self._emit_obligation(
                     f"{emitted}_restores_{rest_idx}_{field_tag}",
                     post_vars,
@@ -4762,7 +4770,8 @@ class _DeclarationsMixin:
                     lhs_f = _apps(_constant(f"Slots_{field_tag}"), elem_t, cap_t, restored)
                     rhs_f = _apps(_constant(f"Slots_{field_tag}"), elem_t, cap_t, param_b.term)
                 rest_prop = _apps(_constant("Eq"), eq_ty, lhs_f, rhs_f)
-                rest_proof = self._prove_proposition(rest_prop, post_env, post_req_facts, rest_site)
+                goal = self._replace_images(rest_prop, unfold_updates)
+                rest_proof = self._prove_proposition(goal, post_env, post_req_facts, rest_site)
                 self._emit_obligation(
                     f"{emitted}_restores_{rest_idx}_{field_tag}",
                     post_vars,
