@@ -1,7 +1,7 @@
 (* SPDX-License-Identifier: Apache-2.0 *)
 
 From Stdlib Require Import List Arith.PeanoNat Bool.Bool Lia.
-Require Import loan_semantics.
+Require Import loan_semantics loan_saturation.
 Import ListNotations LoanSemantics.
 
 Module LoanSoundness.
@@ -1921,7 +1921,7 @@ Definition check_fact_b (st : machine_state) (fid : fact_id) : bool :=
 
 Definition check_loan_certificate (cert : loan_cert) : bool :=
   state_wf_b (lc_init_state cert) &&
-  check_polonius_closure (lc_cfg cert) &&
+  (check_polonius_closure (lc_cfg cert) && LoanSaturation.validate (lc_cfg cert)) &&
   forallb (polonius_node_consistent (lc_cfg cert)) (cfg_nodes (lc_cfg cert)) &&
   match exec_cfg_path (lc_init_state cert) (lc_cfg cert) (cfg_entry (lc_cfg cert)) (lc_successors cert) with
   | None => false
@@ -1961,7 +1961,7 @@ Proof.
   intros cert Hcheck.
   unfold check_loan_certificate in Hcheck.
   rewrite !andb_true_iff in Hcheck.
-  destruct Hcheck as [[[Hwf0 Hpol] Hnodes] Htrace].
+  destruct Hcheck as [[[Hwf0 [Hpol _]] Hnodes] Htrace].
   destruct (exec_cfg_path (lc_init_state cert) (lc_cfg cert) (cfg_entry (lc_cfg cert)) (lc_successors cert))
     as [[exit st_final] |] eqn:Hexec; [| discriminate].
   rewrite andb_true_iff in Htrace. destruct Htrace as [Hobs Hfacts].
@@ -1983,7 +1983,7 @@ Qed.
 
 Definition check_scoped_loan_exit (st : machine_state) (cfg : polonius_cfg)
     (successors : list point_id) (restored : list loan_id) : option (point_id * machine_state) :=
-  if state_wf_b st && check_polonius_closure cfg &&
+  if state_wf_b st && check_polonius_closure cfg && LoanSaturation.validate cfg &&
      forallb (polonius_node_consistent cfg) (cfg_nodes cfg) then
     match exec_cfg_path st cfg (cfg_entry cfg) successors with
     | Some (exit, st_final) =>
@@ -2003,7 +2003,7 @@ Theorem check_scoped_loan_exit_sound : forall st cfg successors restored exit st
 Proof.
   intros st cfg successors restored exit st_final Hcheck.
   unfold check_scoped_loan_exit in Hcheck.
-  destruct (state_wf_b st && check_polonius_closure cfg &&
+  destruct (state_wf_b st && check_polonius_closure cfg && LoanSaturation.validate cfg &&
             forallb (polonius_node_consistent cfg) (cfg_nodes cfg)) eqn:Hcfg; [| discriminate].
   destruct (exec_cfg_path st cfg (cfg_entry cfg) successors) as [[done out] |] eqn:Hexec;
     [| discriminate].
@@ -2011,12 +2011,95 @@ Proof.
                              | None => true | Some _ => false end) restored) eqn:Hrest;
     [| discriminate].
   inversion Hcheck; subst done out.
-  apply andb_true_iff in Hcfg as [Hcfg _]. apply andb_true_iff in Hcfg as [Hwf _].
+  rewrite !andb_true_iff in Hcfg. destruct Hcfg as [[[Hwf _] _] _].
   apply state_wf_b_sound in Hwf.
   destruct (exec_cfg_path_sound _ _ _ _ _ _ Hwf Hexec) as [Hpath [Hexit Hfinal]].
   split_and; [reflexivity | exact Hpath | exact Hexit | exact Hfinal |].
   intros l Hin. apply forallb_forall with (x := l) in Hrest; [| exact Hin].
   destruct (lookup_loan (st_loans st_final) l); [discriminate | reflexivity].
+Qed.
+
+(* Every explicit access instruction on an executed path must have a
+   live, finitely derived witness. The graph can include infeasible
+   branches. This predicate only asks for the chosen successors. *)
+Definition justified (g : polonius_cfg) (node : cfg_node) :=
+  let p := cn_point node in
+  match cn_instr node with
+  | IStep (OpRead _ (Some l))
+  | IStep (OpStableWrite _ (Some l) _)
+  | IStep (OpTagPreservingUnionWrite _ (Some l) _ _)
+  | IStep (OpCapPreservingPush _ (Some l) _) =>
+      exists o, origin_live_at g p o /\ polonius_flow g p o l
+  | IStep (OpBorrow l o _ _ _) | IStep (OpReserve l o _ _) => issued_at g p o l /\ polonius_flow g p o l
+  | _ => True
+  end.
+
+Fixpoint covered (g : polonius_cfg) p successors : Prop :=
+  match successors with
+  | [] => In p (cfg_exits g)
+  | q :: rest => exists node, find_cfg_node g p = Some node /\ In q (cn_succs node) /\
+      justified g node /\ covered g q rest
+  end.
+
+Lemma justified_node g node :
+  LoanSaturation.precise g (cfg_contains g) -> polonius_node_consistent g node = true -> justified g node.
+Proof.
+  intros exact. unfold polonius_node_consistent,justified.
+  destruct (cn_instr node) as [|op]; [auto|].
+  destruct op; try solve [auto]; try match goal with
+    | |- context[match ?x with Some _ => _ | None => _ end] => destruct x; [|auto]
+    end.
+  all: try (intro issue; apply mem_triple_In in issue; split; [assumption|now apply PFIssue]).
+  all: intro live; apply mem_loan_live_b_sound in live as [o [H K]]; exists o;
+    split; [assumption|now apply exact].
+Qed.
+
+Theorem all_paths g :
+  LoanSaturation.validate g = true ->
+  forallb (polonius_node_consistent g) (cfg_nodes g) = true ->
+  forall st p successors exit final,
+    exec_cfg_path st g p successors = Some (exit,final) -> covered g p successors.
+Proof.
+  intros valid nodes st p successors. apply LoanSaturation.validates_iff in valid.
+  rewrite forallb_forall in nodes. revert st p. induction successors as [|q rest ih];
+    intros st p exit final H; cbn [covered exec_cfg_path] in *.
+  - destruct (existsb (Nat.eqb p) (cfg_exits g)) eqn:E; [|discriminate].
+    apply existsb_exists in E as [x [hit eq]]. now apply Nat.eqb_eq in eq; subst.
+  - destruct (existsb (Nat.eqb p) (cfg_exits g)); [discriminate|].
+    destruct (find_cfg_node g p) as [node|] eqn:E; [|discriminate].
+    destruct (existsb (Nat.eqb q) (cn_succs node)) eqn:edge; [|discriminate].
+    apply existsb_exists in edge as [x [hit eq]]. apply Nat.eqb_eq in eq. subst x.
+    exists node. split; [reflexivity|]. split; [assumption|]. split.
+    + apply justified_node; [exact valid|]. apply nodes. eapply find_some; exact E.
+    + destruct (cn_instr node) as [|op]; [eapply ih; exact H|].
+      destruct (exec_step st op); [eapply ih; exact H|discriminate].
+Qed.
+
+Theorem certificate_exact cert :
+  check_loan_certificate cert = true ->
+  let g := lc_cfg cert in
+  LoanSaturation.precise g (cfg_contains g) /\
+  covered g (cfg_entry g) (lc_successors cert) /\
+  forall st p path exit final, exec_cfg_path st g p path = Some (exit,final) -> covered g p path.
+Proof.
+  intro checked. destruct (check_loan_certificate_sound cert checked) as [exit [final [path _]]].
+  unfold check_loan_certificate in checked. rewrite !andb_true_iff in checked.
+  destruct checked as [[[_ [_ exact]] nodes] _].
+  split; [now apply LoanSaturation.validates_iff|]. split.
+  - eapply all_paths; eassumption.
+  - exact (all_paths _ exact nodes).
+Qed.
+
+Theorem scoped_exact st g path restored exit final :
+  check_scoped_loan_exit st g path restored = Some (exit,final) ->
+  LoanSaturation.precise g (cfg_contains g) /\ covered g (cfg_entry g) path.
+Proof.
+  intro H. destruct (check_scoped_loan_exit_sound _ _ _ _ _ _ H) as [ran _].
+  unfold check_scoped_loan_exit in H.
+  destruct (state_wf_b st && check_polonius_closure g && LoanSaturation.validate g &&
+    forallb (polonius_node_consistent g) (cfg_nodes g)) eqn:checked; [|discriminate].
+  rewrite !andb_true_iff in checked. destruct checked as [[[_ _] exact] nodes].
+  split; [now apply LoanSaturation.validates_iff|eapply all_paths; eassumption].
 Qed.
 
 (* Concrete positive and negative certificate sanity examples *)
