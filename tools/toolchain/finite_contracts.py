@@ -151,7 +151,7 @@ _BUILTINS = {
     "PointwiseLe": "(Forall2 N.le)", "RepeatList": "hf_repeat",
     "Length": "hf_length", "Through": "hf_upto", "MaxFrom": "hf_max", "Sum": "hf_sum",
     "Less": "N.ltb", "AtMost": "N.leb", "Subtract": "N.sub", "Or": "orb", "Find": "find",
-    "Prepend": "cons", "Fold": "fold_left", "FoldRight": "fold_right", "ExistsIn": "existsb",
+    "Tail": "List.tl", "Prepend": "cons", "Fold": "fold_left", "FoldRight": "fold_right", "ExistsIn": "existsb",
     "Decimal": "hf_decimal", "Equal": "N.eqb", "And": "andb", "Not": "negb",
     "Every": "every", "Any": "some", "Map": "map",
 }
@@ -165,6 +165,10 @@ _FACTS = {
     "MapIntro": "hf_map_intro", "FlatIntro": "hf_flat_intro", "ProductIntro": "hf_product_intro",
 }
 _TYPES = {"Type": "Type", "Arrow": "Arrow", "Nat": "N", "bool": "bool", "Prop": "Prop", "List": "list", "Option": "option", "Pair": "prod"}
+_RESERVED = {
+    *_FACTS, *_BUILTINS.values(), *_TYPES.values(), *_FACTS.values(), "Items", "None", "Invoke",
+    "Decide", "true", "false", "Dec", "N", "Bool", "List", "and", "or", "not", "eq", "nil",
+}
 type _Node = dict[str, Any]
 
 
@@ -392,7 +396,11 @@ class _Context:
                 or name in self.types or name in self.functions or name in self.members or name in self.theorems):
             raise ValueError(f"unsupported or repeated declaration {name}")
         self.parameters.clear()
-        if kind == "alias" and not node["contracts"]:
+        if name in _RESERVED:
+            raise ValueError(f"reserved finite name {name}")
+        if kind == "alias" and node["contracts"]:
+            raise ValueError("finite aliases cannot carry contracts")
+        if kind == "alias":
             ty = self._type(node["type"])
             self.types.add(name)
             return f"Definition {name} := {ty}."
@@ -415,6 +423,8 @@ class _Context:
             if node["declarations"] or not name[0].isupper() or self.members.intersection(params):
                 raise ValueError("expected plain record with distinct field names")
             ctor = name[0].lower() + name[1:]
+            if ctor in _RESERVED or _RESERVED.intersection(params):
+                raise ValueError("reserved finite record constructor or field")
             self.types.add(name)
             self.members.update(params)
             self.functions[name] = ctor
@@ -474,6 +484,8 @@ def finite_contracts(source: bytes, *extensions: bytes) -> FiniteUnit:
         _LIBRARY,
     ]
     for index, tree in enumerate(trees):
+        if _name(tree) in {_name(t) for t in trees[:index]}:
+            raise ValueError("duplicate finite module")
         decls = tree["declarations"]
         if index:
             if (not decls or decls[0]["kind"] != "import" or decls[0]["modifiers"]
