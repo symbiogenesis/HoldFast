@@ -186,7 +186,7 @@ Theorem reload compact n child base s b src :
   let v := read compact child b src in
   exists t, Block [load r (W.tagged (R.physical v))] s t /\
     P.stopped t = false /\ P.bank t 2 = W.root base /\
-    R.logical (P.bank t 5) = v /\ (forall j, j <> 5%N -> P.bank t j = P.bank s j) /\
+    P.bank t 5 = R.physical v /\ P.valid (P.bank t 5) = true /\ (forall j, j <> 5%N -> P.bank t j = P.bank s j) /\
     represents n child base (regs b) t /\ W.outside base [] s t.
 Proof.
   intros R data bound running sp r v.
@@ -199,7 +199,7 @@ Proof.
   exists (PacketBlock.assign s 5 x). split.
   - eapply Next with (t := PacketBlock.assign s 5 x); [exact running| |reflexivity|constructor].
     rewrite (decode_load _ base),addr by assumption. eapply W.fill_value; [discriminate|assumption|exact stored|exact ok].
-  - split; [reflexivity|]. split; [exact sp|]. split; [now apply R.inverse|]. split.
+  - split; [reflexivity|]. split; [exact sp|]. split; [reflexivity|]. split; [exact ok|]. split.
     + intros j neq. cbn [PacketBlock.assign P.bank]. unfold P.replace. now rewrite (proj2 (N.eqb_neq j 5) neq).
     + split; [exact data|intros q _; now split].
 Qed.
@@ -238,7 +238,7 @@ Theorem prologue compact ks n child base a b args s :
   reserved n child base -> W.entry base s -> P.bank s 0 = C.Scalar 0 ->
   same compact ks n a b -> R.represents n (regs b) s ->
   length args <= window -> arguments compact args <= n ->
-  exists t, ran (prefix n child s) s t /\ P.stopped t = false /\ P.bank t = P.bank s /\
+  exists t, Block (prefix n child s) s t /\ P.stopped t = false /\ P.bank t = P.bank s /\
     W.saved base (W.active n) (P.bank s) t /\
     W.outside base (W.active n ++ area n child) s t /\
     represents n child base (regs (callee compact n child b args)) t /\
@@ -247,14 +247,14 @@ Theorem prologue compact ks n child base a b args s :
         (init_frame_slots []) (fun _ => false))
       (callee compact n child b args).
 Proof.
-  intros R [start [running sp]] x0 agrees rep short fits.
+  intros R [_ [running sp]] x0 agrees rep short fits.
   destruct (W.save n base s _ false (proj1 R) (incl_refl _) running sp
     (fun r hit => proj2 (rep r hit))) as [u [saved [live [same_u [records away]]]]].
   destruct (sweep n child base u _ R (incl_refl _) live)
     as [t [cleared [ready [same_t [zero far]]]]]; [now rewrite same_u|now rewrite same_u|].
   exists t. split.
   - unfold prefix. rewrite (proj1 (W.selection _ _)).
-    exact (from_words _ _ _ (consecutive _ _ _ _ _ saved cleared) [] start).
+    exact (consecutive _ _ _ _ _ saved cleared).
   - split; [assumption|]. split; [congruence|]. split.
     + intros r hit. apply (W.keep _ _ _ _ (records r hit)).
       intros q near. apply (protected _ _ _ _ _ R far). exists r. auto.
@@ -359,11 +359,12 @@ Definition fits n child base out b s :=
   | Failed e => (e < 32)%N
   | Done => R.represents child (regs b) s /\ represents n child base (regs b) s
   end.
+Definition transfer t v := P.bank t 5 = R.physical v /\ P.valid (P.bank t 5) = true.
 Definition carried compact child src out b t :=
   match out with
   | Fault _ => True
-  | Failed e => R.logical (P.bank t 5) = VInt e
-  | Done => R.logical (P.bank t 5) = read compact child b src
+  | Failed e => transfer t (VInt e)
+  | Done => transfer t (read compact child b src)
   end.
 
 Theorem result compact n child base src out b s :
@@ -371,7 +372,7 @@ Theorem result compact n child base src out b s :
   P.stopped s = false -> P.bank s 2 = W.root base -> P.bank s 0 = C.Scalar 0 ->
   exists t, Block (select compact n child src out b) s t /\ P.stopped t = false /\
     P.bank t 2 = W.root base /\ P.bank t 0 = C.Scalar 0 /\ W.outside base [] s t /\
-    carried compact child src out b t.
+    P.bank t 6 = P.bank s 6 /\ carried compact child src out b t.
 Proof.
   intros R fit bound running sp x0. destruct out as [|e|e].
   - destruct fit as [hardware soft_regs]. cbn [select carried].
@@ -385,16 +386,19 @@ Proof.
       rewrite (proj2 (Nat.ltb_lt _ _) hard_reg).
       eexists. split; [exact (fetch_hard _ _ _ all value ok running)|].
       split; [reflexivity|]. split; [exact sp|]. split; [exact x0|].
-      split; [intros q _; now split|]. rewrite value in ok. now apply R.inverse.
+      split; [intros q _; now split|]. split; [reflexivity|]. rewrite value in ok. now split.
     + apply Nat.ltb_ge in hard_reg.
       destruct (reload compact n child base s b src R soft_regs (conj hard_reg bound) running sp)
-        as [t [step [ready [stack [value [other [_ away]]]]]]].
+        as [t [step [ready [stack [value [ok [other [_ away]]]]]]]].
       exists t. split; [exact step|]. split; [assumption|]. split; [assumption|].
+      split; [now rewrite other by discriminate|]. split; [assumption|].
       split; [now rewrite other by discriminate|now split].
   - eexists. split; [exact (fetch_error _ _ fit x0 running)|]. split; [reflexivity|].
-    split; [exact sp|]. split; [exact x0|]. split; [intros q _; now split|reflexivity].
+    split; [exact sp|]. split; [exact x0|]. split; [intros q _; now split|].
+    split; [reflexivity|]. split; [reflexivity|]. change ((e <? 2^64)%N = true).
+    apply N.ltb_lt. exact (N.lt_trans _ 32 (2^64) fit eq_refl).
   - exists s. split; [constructor|]. split; [assumption|]. split; [assumption|]. split; [assumption|].
-    split; [intros q _; now split|exact I].
+    split; [intros q _; now split|now split].
 Qed.
 
 Definition suffix compact n child src out b s :=
@@ -422,9 +426,10 @@ Proof.
   destruct x as [[[] l]|],out; cbn [outcome]; try contradiction.
   all: intros [E [[M [_ [U _]]] F]]; try contradiction; cbn [res_state] in U;
     cbn [carried] in value;
+    try (match type of value with transfer _ _ => destruct value as [value valid]; rewrite value in valid end);
     cbn [option_map StageTrace.resume publish outcome res_state]; unfold same;
     cbn [st_regs st_slots st_mem st_loans write regs memory loans private];
-    try rewrite (lookup _ _ _ _ src U bound); try rewrite value; try subst;
+    try rewrite (lookup _ _ _ _ src U bound); try rewrite value; try rewrite R.inverse by assumption; try subst;
     repeat split; try assumption; now apply updated.
 Qed.
 
@@ -442,7 +447,8 @@ Theorem epilogue compact ks n child base a caller s src out b u :
   W.saved base (W.active n) (P.bank s) u ->
   W.entry base u -> P.bank u 0 = C.Scalar 0 ->
   fits n child base out b u -> place compact src < child ->
-  exists t, ran (suffix compact n child src out b s) u t /\ P.stopped t = false /\
+  exists t, Block (suffix compact n child src out b s) u t /\ P.stopped t = false /\
+    P.bank t 6 = P.bank u 6 /\ R.represents n (regs caller) t /\
     W.erased base (area n child ++ W.active n) t /\
     W.outside base (area n child ++ W.active n) u t /\
     carried compact child src out b t /\
@@ -452,7 +458,7 @@ Theorem epilogue compact ks n child base a caller s src out b u :
 Proof.
   intros R initial rep records [start [running sp]] x0 fit bound.
   destruct (result compact n child base src out b u R fit bound running sp x0)
-    as [v [get [live [stack [fixed [far value]]]]]].
+    as [v [get [live [stack [fixed [far [cold value]]]]]]].
   destruct (sweep n child base v _ R (incl_refl _) live stack fixed)
     as [w [cleared [ready [regs_w [zero apart]]]]].
   pose proof (combine _ _ _ _ _ _ far apart) as untouched. cbn [app] in untouched.
@@ -463,22 +469,25 @@ Proof.
   - intros r hit. apply (W.keep _ _ _ _ (records r hit)).
     intros q near. apply (protected _ _ _ _ _ R untouched). exists r. auto.
   - pose proof (R.reloaded compact ks n a caller s w y initial rep loaded) as reloaded.
-    destruct loaded as [active [mem [tags [_ other]]]].
+    destruct loaded as [active [mem [tags [restored_regs other]]]].
     destruct (W.cleanup n base y (proj1 R) active)
       as [t [wipe [done [same_t [clean_t outside]]]]].
     + rewrite other,regs_w; [assumption|rewrite W.live; lia].
     + rewrite other,regs_w; [assumption|rewrite W.live; lia].
     + exists t. split.
       * unfold suffix. rewrite (proj1 (proj2 (W.selection _ _))), W.wipe_words.
-        exact (from_words _ _ _ (consecutive _ _ _ _ _ get
-          (consecutive _ _ _ _ _ cleared (consecutive _ _ _ _ _ restored wipe))) [] start).
+        exact (consecutive _ _ _ _ _ get
+          (consecutive _ _ _ _ _ cleared (consecutive _ _ _ _ _ restored wipe))).
       * assert (last : W.outside base (W.active n) w t).
         { intros q disjoint. specialize (outside q disjoint). unfold W.unchanged in outside.
           now rewrite mem,tags in outside. }
         assert (delivered : carried compact child src out b t).
-        { destruct out; cbn [carried] in *; try exact I.
+        { destruct out; cbn [carried] in *; try exact I; unfold transfer in *.
           all: rewrite same_t,other,regs_w; [assumption|rewrite W.live; lia]. }
-        split; [assumption|]. split.
+        split; [assumption|].
+        split; [rewrite same_t,other,regs_w; [assumption|rewrite W.live; lia]|].
+        split; [intros r hit; rewrite same_t,restored_regs by assumption; now apply rep|].
+        split.
         -- intros r hit. apply in_app_or in hit as [slot|slot]; [|now apply clean_t].
            apply (W.keep _ _ _ _ (zero r slot)). intros q near. apply last.
            intros [k [caller_slot overlap]].
@@ -549,17 +558,19 @@ Proof.
   split; [assumption|].
   destruct (prologue _ _ _ _ _ _ _ _ _ reserve entry x0 source caller small granted)
     as [t [steps [_ [regs_t [values [_ [represented match_entry]]]]]]].
-  exists t. split; [assumption|]. split; [assumption|]. split; [assumption|]. split; [assumption|].
+  exists t. split; [exact (from_words _ _ _ steps [] (proj1 entry))|].
+  split; [assumption|]. split; [assumption|]. split; [assumption|].
   intros u out final log x ready fixed frame fit returned.
   destruct (epilogue compact ks n (span compact args body src) base a b s src out final u
-    reserve source caller) as [v [ran_v [_ [erased [away [_ back]]]]]].
+    reserve source caller) as [v [ran_v [_ [_ [_ [erased [away [_ back]]]]]]]].
   - intros r hit. apply (W.keep _ _ _ _ (values r hit)).
     intros q near. apply frame. exists r. auto.
   - exact ready.
   - exact fixed.
   - exact fit.
   - unfold span. lia.
-  - exists v. split; [assumption|]. split; [assumption|]. split; [assumption|]. now apply back.
+  - exists v. split; [exact (from_words _ _ _ ran_v [] (proj1 ready))|].
+    split; [assumption|]. split; [assumption|]. now apply back.
 Qed.
 
 Local Open Scope N_scope.

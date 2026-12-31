@@ -406,6 +406,25 @@ def _callee_transfers(pipeline: dict[str, Any]) -> None:
     }, "wrong overflow count")
 
 
+def _call_registers(report: dict[str, Any]) -> None:
+    """Decode both directions without using the assembler or its operand builders."""
+    for r, row in zip(range(8, 32), report["arguments"], strict=True):
+        ensure(row["register"] == r and row["zero"] == (r << 7) | 0x13, f"bad initialization of x{r}")
+        for i, pair in zip(range(82), row["loads"], strict=True):
+            base, displacement = (2, i * 16) if i < 24 else (6, (i - 24) * 16)
+            fields = (displacement << 20) | (base << 15) | (r << 7)
+            ensure(pair == [fields | 0x3003, fields | 0x200F], f"bad argument {i} to register {r}")
+    for i, pair in zip(range(82), report["destinations"], strict=True):
+        if i < 24:
+            fields = (5 << 15) | ((8 + i) << 7)
+            ensure(pair == [fields | 0x13, fields | 0xFEA0005B], f"bad register result at {i}")
+        else:
+            for word, mode in zip(pair, (0x3023, 0x4023), strict=True):
+                delta = ((word >> 25) << 5) | ((word >> 7) & 31)
+                ensure(word & 0x1FFF07F == (5 << 20) | (6 << 15) | mode and delta == 16 * (i - 24),
+                       f"bad overflow result at {i}")
+
+
 def _pipeline_results(checked: dict[str, Any]) -> None:
     ensure({"StageLoops.verified", "StageSpecialize.verified", "StageInline.verified", "StagePipeline.linked",
             "StagePipeline.publication", "StagePipeline.exports", "packet_effects.pipeline_execution_3",
@@ -438,12 +457,18 @@ def _pipeline_results(checked: dict[str, Any]) -> None:
             "StageActivation.bound", "StageActivation.suspended", "StageActivation.execution", "StageActivation.coverage",
             "StageActivation.controls", "packet_effects.charged_3", "packet_effects.charged_9", "slots_effects.charged_0"}
            <= set(checked["pipeline_theorems"]), "missing stack or call transfer bound")
+    ensure({"StageArguments.checked", "StageArguments.decode", "StageArguments.selected",
+            "StageArguments.permutation", "StageArguments.prologue", "StageDestination.writeback",
+            "StageDestination.commit", "StageDestination.epilogue", "StageDestination.controls",
+            "StageActivation.relocated", "StageActivation.descend", "StageActivation.dispatch",
+            "packet_effects.exchange_words", "slots_effects.exchange_words"} <= set(checked["pipeline_theorems"]),
+           "missing hardware argument or result proof")
     ensure({"StageReuse.reproduce", "StageReuse.valid", "StageReuse.exact_rebuild", "StageReuse.replay",
             "StageReuse.controls", "slots_effects.incremental_service"} <= set(checked["pipeline_theorems"]),
            "missing copied-body check or mixed rebuild proof")
     for name in ("loops", "specialize", "inline", "pipeline", "reuse", "layout", "stack", "work", "delivery",
                  "fault", "placement", "bank", "machine", "realization", "certificate", "window", "return", "overflow",
-                 "activation"):
+                 "arguments", "destination", "activation"):
         filename = f"native_stage0_{name}.v"
         ensure(checked["pipeline_sha256"][filename] == sha256_bytes((TOOLS / "rocq" / filename).read_bytes()),
                f"wrong proof identity for {filename}")
@@ -457,6 +482,7 @@ def _pipeline_results(checked: dict[str, Any]) -> None:
         probe = checked["probes"][client]
         pipeline = probe["pipeline"]
         _callee_transfers(pipeline)
+        _call_registers(pipeline["call_registers"])
         placements = pipeline["spill_layouts"]
         registers = pipeline["registers"]
         saves = pipeline["caller_saves"]
@@ -499,9 +525,9 @@ def _pipeline_results(checked: dict[str, Any]) -> None:
                 ensure(after >= b + max(0, m - 24) * 16, f"missing overflow charge for {function}")
     ensure(packet["registers"]["PrepareAndValidatePacket"]["peak_private_bytes"] == [320, 320],
            "validator must reserve the caller register window in addition to its spill frames")
-    ensure(packet["registers"]["PrepareAndValidatePacket"]["call_word_bound"] == [62, 62]
-           and service["registers"]["Submit"]["call_word_bound"] == [12020, 12020]
-           and service["registers"]["Take"]["call_word_bound"] == [2229, 2157]
+    ensure(packet["registers"]["PrepareAndValidatePacket"]["call_word_bound"] == [77, 77]
+           and service["registers"]["Submit"]["call_word_bound"] == [14497, 14497]
+           and service["registers"]["Take"]["call_word_bound"] == [2621, 2549]
            and service["registers"]["CopyStagedPrefix"]["call_word_bound"] == [0, 0],
            "call blocks count both cleanups and no caller saves in a leaf")
     savings = {name: before - after for name, row in service["registers"].items()
@@ -607,7 +633,7 @@ def _undercharged_save_case() -> None:
 
 def _undercharged_transfer_case() -> None:
     """Keep the stack intact but omit a result move in the compact call charge."""
-    with patch.dict(native_stage0_pipeline._CALL_WORDS, {"PrepareAndValidatePacket": (62, 61)}), \
+    with patch.dict(native_stage0_pipeline._CALL_WORDS, {"PrepareAndValidatePacket": (77, 76)}), \
             TestCase().assertRaises(RuntimeError) as refused:
         native_stage0_opt.qualify_native_stage0_opt(ROOT)
     detail = str(refused.exception)
@@ -643,6 +669,22 @@ def _wrong_overflow_case() -> None:
     detail = str(refused.exception)
     ensure("packet_effects.v" in detail and "Unable to unify" in detail,
            f"wrong overflow reload refusal: {detail[:700]}")
+
+
+def _wrong_caller_cursor_case() -> None:
+    """Point a capability argument at the save area instead of the caller's overflow."""
+    encode = dialect.encode
+
+    def change(op: str, args: list[int], pc: int) -> int:
+        if op == "lc" and args == [8, 0, 6]:
+            return encode(op, [8, 0, 2], pc)
+        return encode(op, args, pc)
+
+    with patch.object(dialect, "encode", change), TestCase().assertRaises(RuntimeError) as refused:
+        native_stage0_opt.qualify_native_stage0_opt(ROOT)
+    detail = str(refused.exception)
+    ensure("packet_effects.v" in detail and "Unable to unify" in detail,
+           f"wrong argument cursor refusal: {detail[:700]}")
 
 
 def _stale_projection_case() -> None:
@@ -686,6 +728,8 @@ def cases() -> list[Case]:
         Case("NativeStage0Opt refuses a cleanup word targeting the adjacent slot", _wrong_cleanup_case,
              lane="toolchain"),
         Case("NativeStage0Opt refuses a scalar reload in the last capability slot", _wrong_overflow_case,
+             lane="toolchain"),
+        Case("NativeStage0Opt refuses an overflow argument from the save cursor", _wrong_caller_cursor_case,
              lane="toolchain"),
         Case("NativeStage0Opt refuses matching projection errors on both sides", _stale_projection_case, lane="toolchain"),
     ]

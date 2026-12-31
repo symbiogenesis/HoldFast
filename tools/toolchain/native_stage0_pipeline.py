@@ -15,7 +15,8 @@ PASSES = (
     "native_stage0_fault", "native_stage0_placement", "native_stage0_bank", "native_stage0_machine",
     "native_stage0_realization", "native_stage0_certificate",
     "packet_guard_words", "packet_image_flow", "packet_caller_words", "packet_steps",
-    "native_stage0_window", "native_stage0_return", "native_stage0_overflow", "native_stage0_activation",
+    "native_stage0_window", "native_stage0_return", "native_stage0_overflow",
+    "native_stage0_arguments", "native_stage0_destination", "native_stage0_activation",
     "native_stage0_reuse",
 )
 THEOREMS = (
@@ -52,6 +53,12 @@ THEOREMS = (
     "StageOverflow.prologue", "StageOverflow.charge", "StageOverflow.result", "StageOverflow.epilogue",
     "StageOverflow.call", "StageOverflow.controls", "packet_effects.transfer_words", "slots_effects.transfer_words",
     "packet_effects.calls_3", "packet_effects.calls_9", "slots_effects.calls_0",
+    "StageArguments.checked", "StageArguments.decode", "StageArguments.reset", "StageArguments.one",
+    "StageArguments.selected", "StageArguments.permutation", "StageArguments.preserve", "StageArguments.prologue",
+    "StageDestination.decode_store", "StageDestination.decode_move", "StageDestination.writeback",
+    "StageDestination.commit", "StageDestination.epilogue", "StageDestination.controls",
+    "packet_effects.exchange_words", "slots_effects.exchange_words", "StageActivation.relocated",
+    "StageActivation.descend", "StageActivation.preserved", "StageActivation.dispatch",
     "StageActivation.covered", "StageActivation.stack", "StageActivation.measured", "StageActivation.exact",
     "StageActivation.bound", "StageActivation.suspended", "StageActivation.execution", "StageActivation.coverage",
     "StageActivation.controls", "packet_effects.charged_3", "packet_effects.charged_9", "slots_effects.charged_0",
@@ -133,14 +140,14 @@ _REGISTERS = {
 # Upper bounds on executed words in the two [call blocks](../rocq/native_stage0_activation.v#measured).
 # Every other entry is a leaf after optimization.
 _CALL_WORDS = {
-    "PrepareAndValidatePacket": (62, 62),
-    "StepSlotTransition": (22, 22),
-    "WriteU32": (292, 292),
-    "HasLiveRequestId": (9856, 9856),
-    "CanSubmit": (10079, 10079),
-    "Submit": (12020, 12020),
-    "CanTake": (154, 154),
-    "Take": (2229, 2157),
+    "PrepareAndValidatePacket": (77, 77),
+    "StepSlotTransition": (30, 30),
+    "WriteU32": (324, 324),
+    "HasLiveRequestId": (11968, 11968),
+    "CanSubmit": (12232, 12232),
+    "Submit": (14497, 14497),
+    "CanTake": (187, 187),
+    "Take": (2621, 2549),
 }
 
 
@@ -215,6 +222,33 @@ def _overflow(registers: Node) -> tuple[list[str], Node]:
         "Proof. vm_compute. split; [reflexivity|split; reflexivity]. Qed.",
     ]
     return proof, {"slots": slots, "moves": moves, "errors": errors, "overflow_counts": counts}
+
+
+def _exchange() -> tuple[list[str], Node]:
+    """Match every scalar/capability pair in the [selector](../rocq/native_stage0_destination.v#table)."""
+    def location(i: int) -> tuple[int, int]:
+        return (16 * i, 2) if i < 24 else (16 * (i - 24), 6)
+
+    def literals(pairs: list[list[int]]) -> str:
+        return "[" + "; ".join(f"({a:#x}%N,{b:#x}%N)" for a, b in pairs) + "]"
+
+    arguments = []
+    rows = []
+    for r in range(8, 32):
+        zero = dialect.encode("addi", [r, 0, 0], 0)
+        pairs = [[dialect.encode(op, [r, *location(i)], 0) for op in ("ld", "lc")] for i in range(82)]
+        arguments.append({"register": r, "zero": zero, "loads": pairs})
+        rows.append(f"({zero:#x}%N, {literals(pairs)})")
+    destinations = [
+        [dialect.encode("addi", [8 + i, 5, 0], 0), dialect.encode("cmove", [8 + i, 5], 0)]
+        if i < 24 else [dialect.encode(op, [5, *location(i)], 0) for op in ("sd", "sc")]
+        for i in range(82)
+    ]
+    return [
+        "Theorem exchange_words : StageDestination.table =",
+        "  ([" + ";\n    ".join(rows) + "], " + literals(destinations) + ").",
+        "Proof. vm_compute. reflexivity. Qed.",
+    ], {"arguments": arguments, "destinations": destinations}
 
 
 def _budgets(ir: Node, capacity: int) -> tuple[str, Node]:
@@ -428,7 +462,7 @@ def proof(
         "Require Import native_stage0_pipeline native_stage0_erasure native_stage0_frames native_stage0_depth.",
         "Require Import native_stage0_delivery native_stage0_placement native_stage0_certificate.",
         "Require Import native_stage0_bank native_stage0_window native_stage0_overflow native_stage0_reuse.",
-        "Require Import native_stage0_activation native_stage0_guard.",
+        "Require Import native_stage0_activation native_stage0_destination native_stage0_guard.",
         "Import StagePipeline.",
         native_stage0_projection.erasure(source, after="frozen_json"),
     ]
@@ -448,8 +482,10 @@ def proof(
     register_terms, registers = _registers(ir)
     transfers, windows, saves = _windows(registers)
     overflow_proof, overflow = _overflow(registers)
+    exchange_proof, exchange = _exchange()
     lines.extend((
         *overflow_proof,
+        *exchange_proof,
         f"Definition transfers := {transfers}.",
         "Theorem words_checked : StageWindow.table 24 = transfers.",
         "Proof. vm_compute. reflexivity. Qed.",
@@ -542,4 +578,4 @@ def proof(
         ))
     return lines, {**report, "annotated_sha256": json_digest(source["pre_erasure_ir"]), "depth": limit,
                    "ir_budgets": budgets, "spill_layouts": placements, "registers": registers,
-                   "caller_saves": saves, "callee_transfers": overflow}
+                   "caller_saves": saves, "callee_transfers": overflow, "call_registers": exchange}

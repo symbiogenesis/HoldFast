@@ -1,11 +1,13 @@
 (* SPDX-License-Identifier: Apache-2.0 *)
-(* Charge both [transfer blocks](native_stage0_overflow.v#call) along the
+(* Charge [argument initialization](native_stage0_arguments.v#prefix)
+   and [result writeback](native_stage0_destination.v#suffix) along the
    guarded execution. These are decoded block lengths, excluding body
    instructions, control transfers and any later ABI adaptation. *)
 From Stdlib Require Import Strings.String Lists.List NArith.NArith Arith.PeanoNat Bool.Bool Lia.
 Require Import native_stage0_ir native_stage0_trace native_stage0_guard native_stage0_frames
   native_stage0_layout native_stage0_bank native_stage0_machine native_stage0_realization
   native_stage0_window native_stage0_return native_stage0_overflow packet_steps
+  native_stage0_arguments native_stage0_destination
   native_stage0_certificate native_stage0_delivery native_stage0_erasure.
 Import ListNotations NativeStage0IR StageBank StageMachine StageTrace.
 Local Open Scope nat_scope.
@@ -13,6 +15,8 @@ Local Open Scope nat_scope.
 Module StageActivation.
 Module O := StageOverflow.
 Module W := StageWindow.
+Module A := StageArguments.
+Module D := StageDestination.
 Module C := PacketSteps.C.
 
 Section Nesting.
@@ -114,21 +118,21 @@ Qed.
 
 End Nesting.
 
-Definition enter n child := Nat.min window n + (child-window).
+Definition enter n child := Nat.min window n + (child-window) + Nat.min window child.
 Definition leave n child := 2 * Nat.min window n + (child-window).
 
-Lemma prefix n child s : length (O.prefix n child s) = enter n child.
+Lemma prefix compact n child caller args s : length (A.prefix compact n child caller args s) = enter n child.
 Proof.
-  unfold O.prefix,O.clean,W.select,W.table,W.active,O.area,enter.
-  rewrite length_app,!length_map,!length_seq. reflexivity.
+  unfold A.prefix,A.words,O.prefix,O.clean,W.select,W.table,W.active,O.area,enter.
+  rewrite !length_app,!length_map,!length_seq. reflexivity.
 Qed.
 
-Lemma suffix compact n child src out b s :
-  length (O.suffix compact n child src out b s) =
-    leave n child + match out with Fault _ => 0 | _ => 1 end.
+Lemma suffix compact n child src out b s dst :
+  length (D.suffix compact n child src out b s dst) =
+    leave n child + match out with Fault _ => 0 | _ => 2 end.
 Proof.
-  unfold O.suffix,O.clean,W.select,W.table,W.active,O.area,leave.
-  rewrite !length_app,!length_map,!length_seq. destruct out; cbn [length O.select]; lia.
+  unfold D.suffix,O.suffix,O.clean,W.select,W.table,W.active,O.area,leave.
+  rewrite !length_app,!length_map,!length_seq. destruct out; cbn [length O.select D.finish D.result]; lia.
 Qed.
 
 Local Open Scope N_scope.
@@ -137,13 +141,14 @@ Definition answer := option (StepRes * list event).
 Definition charge n child (x : answer) := N.of_nat (enter n child) +
   match x with
   | None => 0
-  | Some (r,_) => N.of_nat (leave n child) + match r with ResTrap _ _ => 0 | _ => 1 end
+  | Some (r,_) => N.of_nat (leave n child) + match r with ResTrap _ _ => 0 | _ => 2 end
   end.
 
-Theorem measured compact n child src out b s x log :
+Theorem measured compact n child src out b s x log caller args dst :
   StageRealization.outcome compact [] child x (Some (out,b,log)) ->
   charge n child x =
-    N.of_nat (length (O.prefix n child s) + length (O.suffix compact n child src out b s)).
+    N.of_nat (length (A.prefix compact n child caller args s) +
+              length (D.suffix compact n child src out b s dst)).
 Proof.
   rewrite prefix,suffix,!Nat2N.inj_add.
   destruct x as [[[] l]|], out; cbn [StageRealization.outcome]; try tauto.
@@ -228,7 +233,7 @@ Fixpoint limit compact search (env : FuncEnv) n code :=
     | IRCall f args _ =>
       let '(_,body,src) := env f in
       let child := span compact args body src in
-      limit compact d env child body + N.of_nat (enter n child + leave n child) + 1
+      limit compact d env child body + N.of_nat (enter n child + leave n child) + 2
     | _ => 0
     end
   end.
@@ -301,6 +306,85 @@ Proof.
     unfold bill. lia.
 Qed.
 
+Definition cursor n pos := pos + N.of_nat (saved n).
+
+Lemma relocated n child pos f t :
+  O.represents n child pos f t <-> O.represents 0 child (cursor n pos) f t.
+Proof.
+  unfold O.represents. assert (addr : forall i, W.slot pos (O.row n i) = W.slot (cursor n pos) (O.row 0 i)).
+  { intro i. unfold W.slot,W.offset,O.row,O.first,cursor,saved. change (Nat.min window 0) with 0%nat.
+    lia. }
+  split; intros data i range; [rewrite <- addr|rewrite addr]; exact (data _ range).
+Qed.
+
+Theorem descend n child pos :
+  O.reserved n child pos ->
+  A.region child (cursor n pos) (pos + N.of_nat (bill n child)).
+Proof.
+  intros [[lo [align hi]] [width enough]]. unfold A.region,O.reserved,W.reserved,cursor,bill.
+  change (saved 0) with 0%nat. repeat split; try lia.
+  rewrite N.Div0.add_mod,align,N.add_0_l. change 16 with (N.of_nat 16).
+  rewrite <- Nat2N.inj_mod. unfold saved. rewrite Nat.mul_comm,Nat.Div0.mod_mul. reflexivity.
+Qed.
+
+Lemma preserved n child cold pos f s t :
+  A.region n cold pos -> O.reserved n child pos -> A.image n cold pos f s ->
+  changes (cursor n pos) s t -> A.image n cold pos f t.
+Proof.
+  intros [R order] [start _] [overflow_data saves] steps. split.
+  - intros i range. destruct (overflow_data i range) as [stored ok]. split; [|exact ok].
+    apply (W.keep _ _ _ _ stored). intros q near. apply (below _ _ _ _ steps).
+    destruct (O.footprint _ _ _ _ R (O.location 0 _ _ range)) as [_ [_ [_ last]]].
+    change (saved 0) with 0%nat in last. unfold cursor. lia.
+  - intros r hit. destruct (saves _ hit) as [stored ok]. split; [|exact ok].
+    apply (W.keep _ _ _ _ stored). intros q near. apply (below _ _ _ _ steps).
+    destruct (W.footprint _ _ _ start hit) as [_ [_ [_ last]]]. unfold cursor. lia.
+Qed.
+
+(* The call body may write its entire overflow area, then needs to supply
+   its represented exit and restore both cursors. The frame property above
+   derives preservation of the saves and the caller's lower overflow. *)
+Definition transfers compact n child pos := forall cold ks a b args src dst s,
+  A.region n cold pos -> StageRealization.same compact ks n a b ->
+  D.represented n cold (regs b) s ->
+  PacketSteps.pc s = PacketSteps.F.base -> PacketSteps.stopped s = false -> A.cursors cold pos s ->
+  (length args <= window)%nat -> (arguments compact args <= n)%nat ->
+  (place compact src < child)%nat -> (place compact dst < n)%nat ->
+  let callee := O.callee compact n child b args in
+  exists t, PacketBlock.ran (A.prefix compact n child b args s) s t /\
+    D.represented child (cursor n pos) (regs callee) t /\
+    StageRealization.same compact [] child
+      (mkState (st_mem a) (init_callee_regs_list args (st_regs a) 0)
+        (init_frame_slots []) (fun _ => false)) callee /\
+    forall u out final log x,
+      changes (cursor n pos) t u ->
+      PacketSteps.pc u = PacketSteps.F.base -> PacketSteps.stopped u = false -> A.cursors cold pos u ->
+      O.fits n child pos out final u ->
+      StageRealization.outcome compact [] child x (Some (out,final,log)) ->
+      exists v y, PacketBlock.ran (D.suffix compact n child src out final s dst) u v /\
+        W.erased pos (O.area n child ++ W.active n) v /\
+        StageRealization.outcome compact ks n (option_map (fun '(r,l) => (resume a dst src r,l)) x)
+          (Some y) /\ D.represented n cold (D.file_of y) v /\
+        charge n child x = N.of_nat (length (A.prefix compact n child b args s) +
+          length (D.suffix compact n child src out final s dst)).
+
+Theorem dispatch compact n child pos : O.reserved n child pos -> transfers compact n child pos.
+Proof.
+  intros R cold ks a b args src dst s region initial [hardware area] start live state
+    short granted src_ok dst_ok callee.
+  destruct (A.prologue compact ks n child pos cold a b args s region R start live state
+    initial hardware area short granted) as [t [ran [_ [_ [data [_ [active [overflowed same]]]]]]]].
+  exists t. split; [assumption|]. split; [split; [exact active|exact (proj1 (relocated n child pos _ t) overflowed)]|].
+  split; [exact same|].
+  intros u out final log x changed pc ready ptrs fit outcome.
+  destruct (D.epilogue compact ks n child pos cold a b s src out final dst u region R initial hardware
+    (preserved _ _ _ _ _ _ _ region R data changed) pc ready ptrs fit src_ok dst_ok)
+    as [v [returning [_ [zero [_ exit_ok]]]]].
+  destruct (exit_ok log x outcome) as [y [resumed stored]].
+  exists v,y. split; [exact returning|]. split; [exact zero|]. split; [exact resumed|].
+  split; [exact stored|]. exact (measured _ _ _ _ _ _ _ _ _ _ _ _ outcome).
+Qed.
+
 Definition cost_at compact search env code :=
   let compiled := StageDelivery.output env code in
   limit compact search (StageDelivery.target env) (count compact compiled) compiled.
@@ -327,7 +411,8 @@ Definition accounted_at compact search env d code p st n room original :=
   forall base, (C.stack <= base /\ base mod 16 = 0 /\ base + N.of_nat room <= C.top) ->
   forall delta caller child, site compact target n compiled delta caller child ->
     let pos := base + N.of_nat (overflow n + delta) in
-    O.reserved caller child pos /\
+    O.reserved caller child pos /\ transfers compact caller child pos /\
+    A.region child (cursor caller pos) (pos + N.of_nat (bill caller child)) /\
     forall q, W.touches pos (W.active caller ++ O.area caller child) q ->
       base + N.of_nat (overflow n) <= pos <= q /\
       q < pos + N.of_nat (bill caller child) <= base + N.of_nat room.
@@ -364,7 +449,8 @@ Proof.
   unfold accounted_at. cbn zeta. rewrite exact, <- (StageDelivery.execution _ _ _ _ _ valid).
   split; [reflexivity|]. split; [assumption|]. split; [unfold cost_at; now apply bound|].
   intros base fits delta caller child hit.
-  exact (stack _ _ _ _ _ _ _ _ _ _ budget ok pad hit fits).
+  destruct (stack _ _ _ _ _ _ _ _ _ _ budget ok pad hit fits) as [reserve touches].
+  split; [exact reserve|]. split; [now apply dispatch|]. split; [now apply descend|exact touches].
 Qed.
 
 Local Opaque checks O.eligible padded accounted_at.
@@ -413,10 +499,10 @@ Example controls :
     end,81) in
   let one f := IRCall f [0] 0 in
   let run compact f := snd (meter compact (fun _ _ => false) 4 env 24 (one f) st []) in
-  run false 0 = 189%N /\ run true 0 = 117%N /\
-  run true 1 = 117%N /\ run true 2 = 116%N /\ run true 3 = 46%N /\
-  limit true 4 env 24 (IRLoop 3 (EConst 1) (one 2)) = 351%N /\
-  snd (meter true (fun _ _ => true) 8 env 24 (IRLoop 3 (EConst 1) (one 2)) st []) = 116%N /\
+  run false 0 = 214%N /\ run true 0 = 142%N /\
+  run true 1 = 142%N /\ run true 2 = 140%N /\ run true 3 = 70%N /\
+  limit true 4 env 24 (IRLoop 3 (EConst 1) (one 2)) = 426%N /\
+  snd (meter true (fun _ _ => true) 8 env 24 (IRLoop 3 (EConst 1) (one 2)) st []) = 140%N /\
   padded env 4 (IRFrame [SlotInt] (one 1)) = false /\
   padded env 4 (IRFrame [SlotInt;SlotInt] (one 1)) = true.
 Proof. vm_compute. repeat split. Qed.
