@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: Apache-2.0
+// [Queued append across an ownership change](../../../docs/language/application-profile.md#testing-recovery-across-providers).
+module Trial.AppendUpgrade;
+
+public machine AppendUpgrade
+    invariant Once: writes <= 1u8 && (stored == (writes == 1u8))
+    invariant Queue: queued != stored
+    invariant Delivery: (!expired && !retried && !received) || stored
+    invariant Authority: version == 1u8 || version == 2u8
+    invariant Recovered: !confirmed || version == 2u8
+    always NoRollback: old(writes) <= writes && old(version) <= version
+{
+    state u8 version = 1u8;
+    state bool confirmed = false;
+    state bool queued = true;
+    state bool stored = false;
+    state u8 writes = 0u8;
+    state bool received = false;
+    state bool retried = false;
+    state bool expired = false;
+
+    transition Execute() when (queued)
+    {
+        next queued = false;
+        next stored = true;
+        next writes = writes + 1u8;
+    }
+
+    transition Duplicate() when (stored && !retried && !expired && !received)
+    {
+        next retried = true;
+    }
+
+    transition Expire() when (stored && !expired && !received)
+    {
+        next expired = true;
+    }
+
+    transition Resolve() when (stored && !received)
+    {
+        next received = true;
+    }
+
+    transition Migrate() when (version == 1u8)
+    {
+        next version = 2u8;
+    }
+
+    transition RecoverMigration() when (version == 2u8 && !confirmed)
+    {
+        next confirmed = true;
+    }
+
+    transition RefuseMigration() when (version == 1u8 && !received) {}
+    transition ReplayMigration() when (confirmed && !received) {}
+    transition StaleWorker() when (version == 2u8 && !received) {}
+    transition OldPeer() when (version == 2u8 && !received) {}
+    transition Incompatible() when (!received) {}
+    transition Full() when (queued) {}
+    transition RetryExpired() when (expired && !received) {}
+    transition WrongContent() when (stored && !expired && !received) {}
+}

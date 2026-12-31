@@ -430,6 +430,29 @@ ABI qualification follow the acceptance contract below.
 
 ### Testing recovery across providers
 
+The [upgrade trial](../../tools/tests/fixtures/append_upgrade.py) uses a
+one-slot SQLite queue with one request, one retry and two generations of
+workers. A migration adds a priority column and transfers the queue in one
+transaction. An injected refusal after the schema change rolls back both.
+If the acknowledgement is lost, repeating the migration identity retrieves
+the committed generation. An old peer can negotiate the previous version
+but its worker can no longer execute the request. A separate event expires
+the replay receipt. The caller must then reconcile against the durable event
+number and payload.
+
+The [behavioral test](../../tools/tests/test_holdfast_append_upgrade.py)
+uses a fresh connection for each operation. It independently reads the
+queue, schema, worker generation, receipt, effect and reconciliation tables
+after each step. It exercises every enabled edge of the
+[upgrade model](../../tools/tests/fixtures/append_upgrade.hf), races a
+worker against the migration and injects a duplicate effect. The
+[refinement check](../tooling/model-checking.md#comparing-two-machines)
+transfers the eventual reply from the [request model](../../examples/retry_refinement.hf)
+under weak fairness for resolution and strong fairness for execution.
+The model assumes the evidence for reconciliation is available. This
+local test covers neither a network partition nor scheduling on separate
+hosts.
+
 The [overlapping-call trial](../../tools/tests/test_holdfast_model_history.py#_sqlite)
 uses separate SQLite connections. A recovery starts during a pending append
 and sees no key. After a lost reply, a second recovery sees the original
