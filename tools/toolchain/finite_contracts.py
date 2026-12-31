@@ -365,9 +365,9 @@ class _Context:
         if op == "ChooseRight" and not args:
             return "right."
         if op in {"Expand", "Compute"} and args and all(
-            a["kind"] == "name" and _name(a) in self.functions for a in args
+            a["kind"] == "name" and (_name(a) in self.functions or _name(a) == "Sum") for a in args
         ):
-            names = [_name(a) for a in args]
+            names = [_BUILTINS.get(_name(a), _name(a)) for a in args]
             if op == "Compute":
                 return f"cbn [{' '.join(names)}] in *."
             return f"unfold {', '.join(names)} in *."

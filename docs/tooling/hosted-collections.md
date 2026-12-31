@@ -59,3 +59,65 @@ Boolean state and up to seven additional Boolean inputs. The observed fold
 equals the expected result on the initial state OR any true list member.
 Induction handles list length. Case analysis on the state, item and remaining
 flags checks both the empty list and the inductive step.
+
+## Finite mathematical modules
+
+[Finite contracts](../../tools/toolchain/finite_contracts.py) take one HoldFast
+source and an optional ordered chain of clients. Each client imports its
+immediate predecessor. The API `finite_contracts(source, *clients)` uses
+the surface parser and returns one proof unit, its module name and its
+theorem names. Every input contributes its own source digest. Only the
+compiler supplies proof-language syntax. The input contains typed expressions
+and named proof operations.
+
+The caller must check the expected theorem inventory, replay the complete
+unit, inspect the assumptions of every theorem and run the independent kernel
+checker. Translation alone gives no proof verdict. The surface parser,
+elaboration, mathematical library mapping and interpretation of external
+data remain trusted. [Positive and negative controls](../../tools/tests/test_holdfast_finite_contracts.py)
+
+### Data and decisions
+
+The fragment has public aliases, records with positional constructors,
+definitions and theorems. Its mathematical `Nat` uses unbounded binary
+naturals. `Subtract` truncates at zero. `Equal`, `Less` and `AtMost` compute
+Booleans. Propositional comparisons, conjunction, disjunction, negation,
+implication and equivalence occur in `Prop`. An `Arrow<A, B>` maps `A` to
+`B`. A type parameter may precede the values that depend on it.
+
+`Every` and `Any` quantify over list members. `Decide` builds a constructive
+decision for a supported proposition. Unsupported decisions fail replay.
+The proof of a Boolean characterization can use `Decision` when its
+parameters match the method's inputs in order and name.
+
+```hf
+module Capacity;
+public record Entry(Nat used, Nat limit);
+public definition Prop fits(List<Entry> xs) =>
+    Every(xs, (Entry x) => x.used <= x.limit);
+public definition bool check(List<Entry> xs) => Decide(fits(xs));
+public theorem accepts(List<Entry> xs)
+    ensures check(xs) == true <==> fits(xs)
+    proof by Decision(check);
+```
+
+### Enumeration and proof operations
+
+Lists support constructors, map, concatenation, filter, left and right
+folds, membership and uniqueness. `Through(n)` includes both zero and
+`n`. `Product(xs, choices)` enumerates one choice per member in order,
+including the empty tuple for an empty input. `BitVectors(n)` enumerates
+exactly the Boolean lists of length `n`. `OneBasedBit` takes a positive
+index and defaults to false beyond the list. Callers must check numbering
+separately. No implicit bound limits the Cartesian product. Check concrete
+replay budgets before enumerating.
+
+Theorems use a single `ensures` clause and `proof by` expression.
+`Steps` composes operations. `Given`, `Unpack`, `Keep` and `Prove` introduce
+hypotheses. `By` supplies a proof term, `Use` applies a lemma and `Both`
+checks the two children independently. `Branch`, `OptionCases` and `Either`
+require both cases. `InductList` and `InductNat` require a base case and a
+step with its induction hypothesis. `Arithmetic` checks linear arithmetic
+and `Evaluate` checks closed computations. All operations must produce
+terms accepted by the kernel. This fragment does not claim a correspondence
+to a machine representation or to a foreign implementation.
