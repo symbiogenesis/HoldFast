@@ -235,7 +235,8 @@ Fixpoint parameters slots i xs :=
   | [], _ => Some []
   | Object (("mode", Text m) :: fields) :: rest, row :: tail =>
     if conforms row i (Object fields) then
-      option_map (cons m) (parameters tail (N.succ i) rest)
+      option_map (cons (Param (local row) m (annotation row) (storage row)))
+        (parameters tail (N.succ i) rest)
     else None
   | _, _ => None
   end.
@@ -405,17 +406,17 @@ Fixpoint tree fuel constants slots (node : json) : option term :=
 Definition function constants node :=
   match node with
   | Object fields =>
-    do [frame; Text key; Array params; Text _; Array [Number a; Number b]] <-
+    do [frame; Text key; Array params; Text result; Array [Number a; Number b]] <-
       values fields ["frame"; "name"; "parameters"; "result_type"; "span"];
     do ("frame", "frame", Array [Number x; Number y], args) <- instruction frame;
     do [stmt; Bit false; Text fn; Number 0; Bit true; Array rows] <- values args
       ["body"; "dynamic_allocation"; "function"; "integer_capability_spills";
        "loan_disciplined"; "spill_slots"];
     do slots <- read_slots 0 rows;
-    do modes <- parameters slots 0 params;
+    do formals <- parameters slots 0 params;
     do code <- tree 64 constants slots stmt;
     if (String.eqb key fn && N.eqb a x && N.eqb b y)%bool then
-      Some (Frame key modes (map (fun r => (local r, storage r)) slots) code)
+      Some (Frame key formals result (map (fun r => (local r, storage r)) slots) code)
     else None
   | _ => None
   end.

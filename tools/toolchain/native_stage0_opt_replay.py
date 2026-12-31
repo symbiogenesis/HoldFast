@@ -390,6 +390,22 @@ def _trace_proof(
         source, env[1], {name: projected(new, name) for name in functions}, neighbor, frozen_proof, authored,
     )
     lines.extend(proof)
+    lines.append("Require Import native_stage0_representation.")
+    for capacity in ((3, 9) if packet else (0,)):
+        bound = frozen_proof.replace("packet_bindings", f"(packet_bindings {capacity})")
+        lines.extend((
+            f"Theorem represented_{capacity} name code :",
+            f"  find (fun row => String.eqb (fst row) name) inputs_{capacity} = Some (name,code) ->",
+            f"  StageRepresentation.represented annotated_json {native_stage0_projection.identity(source['erased_ir'])}",
+            f"    {capacity} inputs_{capacity} {env[1]} {pipeline['depth']} name code.",
+            "Proof.",
+            "  intro found. eapply StageRepresentation.coverage; [exact client_erasure| | | | |exact found].",
+            f"  - exact {bound}.",
+            f"  - apply StageDelivery.accepted. rewrite budgets_{capacity}. repeat constructor; discriminate.",
+            f"  - rewrite routes_{capacity}. repeat constructor; discriminate.",
+            f"  - rewrite routes_{capacity}. vm_compute. reflexivity.",
+            "Qed.",
+        ))
     return ("\n".join(lines) + "\n").encode(), functions, pipeline
 
 
