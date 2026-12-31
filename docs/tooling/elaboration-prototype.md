@@ -1161,6 +1161,52 @@ For a `u32` slot, `usize.From(slot) * 16usize` fits at both widths under
 The [regression](../../tools/tests/test_holdfast_copy_word_replay.py#_portable_offsets)
 also checks a shift, the reversed product and the default width after refusal.
 
+### Checking indexed branches
+
+Run the [indexed match fixture](../../tools/tests/fixtures/indexed-union.hf)
+through the elaborator and the [source typing rules](../assurance/source-theory.md#explicit-terms-and-commands).
+
+```text
+python tools/run.py holdfast-parser check-transports tools/tests/fixtures/indexed-union.hf
+```
+
+In `ReadFromSibling`, each constructor supplies an equality between
+successors. To pass the right vector to the callback at the left length,
+the elaborator takes predecessors, follows one equality to the enclosing
+length and reverses the other. The [report](../../tools/toolchain/source_typing_replay.py#replay)
+identifies the source value, enclosing natural binders, equality witnesses,
+ordered casts and emitted declaration. Save the JSON and pass `--check REPORT`
+to require the same inputs and evidence on fresh replay.
+
+The [path checker](../../tools/rocq/source_typing_transport.v#exact) validates
+each supplied proof and motive. The [call checker](../../tools/rocq/source_typing_calls.v#checking)
+reconstructs applications including casts on their arguments. A vector
+parameter indexed directly by a generic natural determines that argument
+from the vector's principal type. For the same transport path, a
+[written index](../../tools/rocq/source_typing_instantiation.v#agreement)
+checks exactly when it converts to the recovered index. Both calls give
+the same evaluation answer at every budget. The
+[provider theorem](../../tools/rocq/source_typing_instantiation.v#evaluation)
+allows simultaneous substitution of indices and compatible values. Erasing
+the casts preserves the modeled result under the branch equalities.
+The [impossible arm rule](../../tools/rocq/source_typing_transport.v#impossible)
+excludes a branch only with evidence of disjoint constructors or distinct
+literals. A [negative case](../../tools/rocq/source_typing_review.v#branch_unreachable)
+shows why execution needs the equalities even when the branch typechecks.
+
+Replay covers standalone definitions with homogeneous vectors, empty
+vectors, natural literals, variables, successors, addition and dependent
+vector calls. An operation can take one uniform element parameter at
+`Type<0>`. The Python projection checks that every vector in its signature
+uses that parameter. Rocq checks the emitted definitions and replays the
+projected indices with an empty assumption ledger. The mixed evaluator
+models vector lengths. The [payload law](../../tools/rocq/source_typing_transport.v#contents)
+separately preserves every observation of a vector across an index
+transport. Replay refuses ambiguous source spans for identical emitted
+terms. Parsing, resolution and projection remain trusted. A refused
+path does not rule out another proof. The checker makes no completeness
+claim for the elaborator's transport search.
+
 ### Tracing elaboration
 
 Run `holdfast-parser trace-elaboration SOURCE --measure-terms` for an input-bound

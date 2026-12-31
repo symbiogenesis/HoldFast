@@ -4,6 +4,8 @@
 From Stdlib Require Import Arith.PeanoNat Lists.List.
 Require Import source_typing_index source_typing source_typing_beta.
 Require Import source_typing_mixed source_typing_substitution source_typing_closures.
+Require Import source_typing_transport source_typing_calls.
+Require Import source_typing_instantiation.
 Import StableIndex SourceTyping SourceReduction.
 
 Module TypingReview.
@@ -250,5 +252,171 @@ Example no_capture :
   redex (Rec (K 2) family (Build (K 0)) (Extend (Var 0)))
         (Extend (Rec (K 1) family (Build (K 0)) (Extend (Var 0)))).
 Proof. split; [reflexivity|apply Step]. Qed.
+
+Definition branch_proof : forall g p x y,
+  Branch.infer g p = Some (x,y) <-> Branch.proves g p x y := Branch.proof_exact.
+Definition branch_equality : forall g env p x y, Branch.proves g p x y ->
+  forall h r, Branch.holds g env h r -> interp env h r x = interp env h r y :=
+  Branch.consequence.
+Definition branch_path : forall g env d A steps B,
+  Branch.check g env d A steps B = true <->
+  Branch.scoped_context g d /\ formed d A /\ formed d B /\ Branch.path g env d A steps B :=
+  Branch.exact.
+Definition branch_budget : forall g env d A steps B fuel, length steps <= fuel ->
+  (Branch.bounded g env d A steps B fuel = Some true <-> Branch.accepted g env d A steps B) /\
+  (Branch.bounded g env d A steps B fuel = Some false <-> ~ Branch.accepted g env d A steps B) :=
+  Branch.decision.
+Definition branch_erasure : forall g env d A steps B, Branch.path g env d A steps B ->
+  forall h r, Branch.holds g env h r -> forall v, member env h r A v <-> member env h r B v :=
+  Branch.erasure.
+Definition branch_evaluation : forall g env d G t A steps B, Mixed.check env d G t A = true ->
+  Branch.check g env d A steps B = true -> forall h r vs,
+  Branch.holds g env h r -> closing env h r G vs ->
+  exists v k, member env h r B v /\ forall fuel, k <= fuel -> eval env h fuel r vs (Run t) = Some v :=
+  Branch.evaluation.
+Definition branch_extent : forall g env d x steps y,
+  Branch.check g env d (Vec x) steps (Vec y) = true ->
+  forall h r, Branch.holds g env h r -> interp env h r x = interp env h r y :=
+  Branch.extent.
+Definition branch_contents : forall g env d x steps y
+  (C : Branch.check g env d (Vec x) steps (Vec y) = true) h r (E : Branch.holds g env h r)
+  (V : nat -> Type) (A : Type) (observe : forall n, V n -> A) (v : V (interp env h r x)),
+  observe _ (eq_rect _ V v _ (branch_extent g env d x steps y C h r E)) = observe _ v :=
+  Branch.contents.
+Definition branch_impossible : forall g env d p x y, Branch.excludes g d p x y = true ->
+  forall h r, ~ Branch.holds g env h r := Branch.impossible.
+
+Definition left := LocalVar 0.
+Definition right := LocalVar 1.
+Definition outer := LocalVar 2.
+Definition refinements := [(succ left, succ outer); (succ right, succ outer)].
+Definition first := Branch.Cast (Branch.Peel (Branch.Use 0)) left outer (Vec (Add left outer)).
+Definition second := Branch.Cast (Branch.Peel (Branch.Use 1)) right outer
+  (Vec (Add (LocalVar 3) left)).
+Definition src := Vec (Add left right).
+Definition dst := Vec (Add outer outer).
+
+Example branch_nested :
+  Branch.check refinements hidden 3 src [first; second] dst = true /\
+  Branch.check refinements hidden 3 src [second; first] dst = false /\
+  Branch.check refinements hidden 3 src [first] dst = false /\
+  Branch.check (tl refinements) hidden 3 src [first; second] dst = false /\
+  Branch.check refinements hidden 2 src [first; second] dst = false /\
+  Branch.bounded refinements hidden 3 src [first; second] dst 1 = None /\
+  Branch.bounded refinements hidden 3 src [first; second] dst 2 = Some true.
+Proof. repeat split. Qed.
+
+Definition back := Branch.Cast (Branch.Flip (Branch.Peel (Branch.Use 0))) outer left family.
+Example branch_reverse :
+  Branch.check refinements hidden 3 (Vec outer) [back] (Vec left) = true /\
+  Branch.check refinements hidden 3 (Vec left) [back] (Vec outer) = false /\
+  Branch.check refinements hidden 3 (Vec outer) [back] (Vec right) = false /\
+  Branch.excludes [(K 1, succ (succ left))] 1 (Branch.Peel (Branch.Use 0)) (K 0) (succ left) = true /\
+  Branch.excludes [(K 0, left)] 1 (Branch.Use 0) (K 0) left = false /\
+  Branch.excludes [(K 0, left)] 1 (Branch.Use 0) (K 0) (succ left) = false.
+Proof. repeat split. Qed.
+
+Module C := BranchCalls.
+Definition branch_synthesis : forall g env d G t A,
+  C.infer g env d G t = Some A <-> C.derives g env d G t A := C.exact.
+Definition branch_checking : forall g env d G t A, C.check g env d G t A = true <->
+  Branch.scoped_context g d /\ valid_context d G /\
+  exists B, C.derives g env d G t B /\ same env B A := C.checking.
+Definition branch_recovery : forall g env d G f a t,
+  C.recover g env d G f a = Some t <-> C.omission g env d G f a t := C.recovery.
+Definition branch_recovered : forall g env d G f a t, C.recover g env d G f a = Some t ->
+  forall steps B, C.check g env d G (C.Convert t steps B) B = true ->
+  exists x F, C.derives g env d G t (inst F x) /\ Branch.accepted g env d (inst F x) steps B /\
+    forall u, C.omission g env d G f a u -> u = t := C.recovered_cast.
+Definition branch_answers : forall g env d G t A, exists k, forall fuel,
+  (fuel < k -> C.decide g env d G t A fuel = None) /\
+  (k <= fuel ->
+    (C.decide g env d G t A fuel = Some true <-> C.typed g env d G t A) /\
+    (C.decide g env d G t A fuel = Some false <-> ~ C.typed g env d G t A)) :=
+  C.sufficient.
+Definition branch_calls : forall g env d G t A, C.check g env d G t A = true ->
+  forall h r vs, Branch.holds g env h r -> closing env h r G vs ->
+  exists v k, member env h r A v /\ forall fuel, k <= fuel ->
+    eval env h fuel r vs (Run (C.erase t)) = Some v.
+Proof. intros. eapply C.total; eassumption. Qed.
+
+Definition callback_types := [Pi (Arrow family family); Vec left; Vec outer].
+Definition identity := C.Plain (Var 0).
+Definition item := C.Plain (Var 1).
+Definition specialize := C.Apply (C.Specialize identity left).
+Definition revised := C.Convert (C.Plain (Var 2)) [back] (Vec left).
+Definition backward := [Branch.Cast (Branch.Peel (Branch.Use 0)) left outer family].
+Definition restore_type := C.Convert (specialize revised) backward (Vec outer).
+Example branch_arguments :
+  C.recover refinements hidden 3 callback_types identity item = Some (specialize item) /\
+  C.recover refinements hidden 3 callback_types identity revised = Some (specialize revised) /\
+  C.check refinements hidden 3 callback_types restore_type (Vec outer) = true /\
+  C.check refinements hidden 3 callback_types (specialize (C.Plain (Var 2))) (Vec left) = false /\
+  C.check refinements hidden 3 callback_types restore_type (Vec left) = false /\
+  C.check refinements hidden 3 callback_types (C.Apply (C.Specialize identity outer) item) (Vec outer) = false /\
+  C.recover refinements hidden 3 callback_types item identity = None /\
+  C.decide refinements hidden 3 callback_types restore_type (Vec outer) 2 = None.
+Proof. repeat split. Qed.
+
+Module SCall := BranchSubstitution.
+Definition branch_substitution : forall s d e, (forall i, i < d -> scoped e (s i)) ->
+  forall env g G H f, matches env e G s f H -> valid_context e H ->
+  forall t A, C.check g env d G t A = true ->
+  C.check (SCall.context s g) env e H (SCall.expression s f t) (subst s A) = true :=
+  SCall.accepted.
+Definition branch_commutation : forall s f t,
+  C.erase (SCall.expression s f t) = transform replacement s f (C.erase t) := SCall.erased.
+Definition branch_provider : forall g env d G t A, C.check g env d G t A = true ->
+  forall e H s f, (forall i, i < d -> scoped e (s i)) -> matches env e G s f H ->
+  valid_context e H -> forall h r vs,
+  Branch.holds g env h (fun i => interp env h r (s i)) -> closing env h r H vs ->
+  exists v k, member env h (fun i => interp env h r (s i)) A v /\
+    forall fuel, k <= fuel -> eval env h fuel r vs (Run (transform replacement s f (C.erase t))) = Some v :=
+  SCall.evaluation.
+
+Definition readings (n : nat) i := K (if Nat.eqb i 2 then n else 2).
+Definition provider (callback : Mixed.expr) n i :=
+  match i with 0 => callback | 1 => Build (K 2) | _ => Build (K n) end.
+Definition keep := Bind (Fn family (Var 0)).
+Definition wrong := Bind (Fn family (Build (K 3))).
+Definition published := C.Convert (specialize item) backward (Vec outer).
+Definition linked n callback := SCall.expression (readings n) (provider callback n) published.
+Definition assumptions n := SCall.context (readings n) refinements.
+Example branch_link :
+  C.check refinements hidden 3 callback_types published (Vec outer) = true /\
+  C.check (assumptions 2) hidden 0 [] (linked 2 keep) (Vec (K 2)) = true /\
+  eval hidden empty 8 empty [] (Run (C.erase (linked 2 keep))) = Some (Data 2) /\
+  C.check (assumptions 2) hidden 0 [] (linked 2 wrong) (Vec (K 2)) = false /\
+  C.check (assumptions 2) hidden 0 [] (linked 3 keep) (Vec (K 3)) = false.
+Proof. repeat split. Qed.
+
+(* The hypothetical arm still checks, but no input can select it. Removing
+   the branch premise would promise the wrong length for its erased term. *)
+Example branch_unreachable :
+  C.check (assumptions 3) hidden 0 [] (linked 3 keep) (Vec (K 3)) = true /\
+  ~ Branch.holds (assumptions 3) hidden empty empty /\
+  eval hidden empty 8 empty [] (Run (C.erase (linked 3 keep))) = Some (Data 2) /\
+  ~ member hidden empty empty (Vec (K 3)) (Data 2).
+Proof.
+  repeat split; [intro H; inversion H; discriminate|discriminate].
+Qed.
+
+Definition annotation_agreement : forall g env d G f a t, C.recover g env d G f a = Some t ->
+  forall steps B, C.check g env d G (C.Convert t steps B) B = true ->
+  forall x, (C.check g env d G (SCall.written f a x steps B) B = true <->
+    exists y, C.infer g env d G a = Some (Vec y) /\ equivalent env x y) /\
+  (C.check g env d G (SCall.written f a x steps B) B = true ->
+    forall h r vs fuel, eval env h fuel r vs (Run (C.erase (SCall.written f a x steps B))) =
+      eval env h fuel r vs (Run (C.erase (C.Convert t steps B)))) := SCall.agreement.
+
+Definition generic := C.Plain keep.
+Definition two := C.Plain (Build (K 2)).
+Definition annotate env x := C.check [] env 0 [] (SCall.written generic two x [] (Vec (K 2))) (Vec (K 2)).
+Example annotation_cases :
+  C.recover [] hidden 0 [] generic two = Some (C.Apply (C.Specialize generic (K 2)) two) /\
+  annotate hidden (Add (K 1) (K 1)) = true /\
+  annotate visible (Head 2) = true /\ annotate hidden (Head 2) = false /\
+  annotate hidden (LocalVar 0) = false /\ annotate hidden (K 3) = false.
+Proof. repeat split. Qed.
 
 End TypingReview.
