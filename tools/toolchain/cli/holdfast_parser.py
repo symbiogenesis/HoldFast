@@ -2113,6 +2113,7 @@ def _argument_parser() -> argparse.ArgumentParser:
                        help="require an enabled transition wherever all repeated --deadlock-free tests hold")
     model.add_argument("--leads-to", nargs=2, metavar=("TRIGGER", "GOAL"),
                        help="check that each FIELD=VALUE trigger eventually reaches the FIELD=VALUE goal")
+    model.add_argument("--replay-rocq", action="store_true", help="kernel-check a --leads-to verdict on the resolved machine")
     model.add_argument("--weak-fair", action="append", default=[], metavar="ACTION",
                        help="assume a continuously enabled transition eventually runs (repeatable)")
     model.add_argument("--strong-fair", action="append", default=[], metavar="ACTION",
@@ -3081,6 +3082,8 @@ def _dispatch_parsed(
                 parser.error("--reach and --deadlock-free require exploration without --trace, --observer or --leads-to")
             if args.leads_to is not None and (args.trace is not None or args.observer is not None):
                 parser.error("--leads-to requires exploration without --trace or --observer")
+            if args.replay_rocq and args.leads_to is None:
+                parser.error("--replay-rocq requires --leads-to")
             if args.leads_to is None and (args.weak_fair or args.strong_fair):
                 parser.error("fairness assumptions require --leads-to")
             if args.profile_frontier and (args.trace is not None or args.observer is not None):
@@ -3109,7 +3112,7 @@ def _dispatch_parsed(
                         progress = model_check.Progress(*args.leads_to, tuple(args.weak_fair), tuple(args.strong_fair))
                     result = model_check.check(snapshot.data, parsed, args.machine, max_states=limit,
                                                reach=tuple(args.reach), deadlock_free=tuple(args.deadlock_free),
-                                               progress=progress, profile_frontier=args.profile_frontier)
+                                               progress=progress, profile_frontier=args.profile_frontier, replay_rocq=args.replay_rocq)
                     if args.profile_frontier:
                         result["parse_ns"] = parse_ns
             if args.save_trace is not None:

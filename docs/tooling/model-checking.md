@@ -395,6 +395,47 @@ weak, strong or absent fairness for those actions.
   16 distinct fairness assumptions. It runs separately from `--observer`
   and `--trace`, which check finite recordings.
 
+### Replay a progress verdict in Rocq
+
+Add `--replay-rocq` to a `--leads-to` query. For example, check why weak
+fairness for `Deliver` suffices for the first request.
+
+```text
+python tools/run.py holdfast-parser model-check examples/copy_history.hf CopyHistory --leads-to published=1 firstOutcomes=1 --weak-fair Deliver --replay-rocq
+```
+
+The [translator](../../tools/toolchain/model_replay.py#emit) takes the typed
+machine and its resolved field and action indices. The
+[interpreter](../../tools/rocq/source_machine_model.v#interpret) recomputes
+initial values, guards and simultaneous assignments. It checks definedness
+of byte arithmetic in evaluated expressions, the invariants, the initial
+and subsequent `always` clauses, coverage and the full ordered list of
+enabled edges. A changed edge, missing transition to a goal or unreachable
+trigger prevents a progress proof.
+
+The [decision](../../tools/rocq/source_machine_decision.v#decision) checks
+the reported answer independently. For a counterexample it also checks the
+exact trigger, waiting path and terminal state or repeating walk. The
+`rocq` object records the instance and proof unit digests, checked statements,
+empty assumption list and `rocqchk` result. A failed proof stops the command.
+A truncated graph, failed safety check or unreachable trigger gets no progress
+proof. Replay accepts at most 8,192 units of work, calculated as the state
+count times the edge count (at least one) times two to the power of the
+number of strongly fair actions. Exceeding this bound reports `incomplete`
+with reason `progress-replay-limit`.
+
+The [search](../../tools/rocq/source_machine_search.v#circle_iff) considers
+each set of strongly fair actions a violating walk might omit. It excludes
+states enabling any of them, then checks the full component of each
+possible return point. A tour may revisit states to take different actions.
+The [proof](../../tools/rocq/source_machine_review.v#arbitrary) relates this
+finite search to arbitrary fair executions. An event recurs if no suffix
+excludes it. A witness can also give a [positive schedule](../../tools/rocq/source_machine_review.v#positive)
+with an occurrence after each bound or a cutoff for enabling. Every reachable
+state has a [fair maximal continuation](../../tools/rocq/source_machine_review.v#nonvacuous).
+These results concern the resolved machine. Parsing, type checking and the
+translation into Rocq remain outside the proof, as does the deployed scheduler.
+
 ## Extension contract
 
 Use the same checked pure, total transition bodies for exhaustive exploration,
