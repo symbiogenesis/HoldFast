@@ -263,6 +263,15 @@ module M; public Nat One() => 1;
            and findings[1] == "example.md:15: expected type, but the example checked"
            and findings[2] == "example.md:18: expected holdfast-check or holdfast-reject CATEGORY",
            f"documentation did not discriminate accepted examples and intended refusals: {findings}")
+    for operator, rule in (("-", "nat-subtraction-bound"), ("/", "nonzero-divisor"), ("%", "nonzero-divisor")):
+        text = (f"```holdfast-reject type refinement.{rule}\n"
+                f"module M; public Nat Wrong(Nat n, Nat m) => n {operator} m;\n```\n")
+        for marker, failure in ((rule, ""), ("unknown", "unknown diagnostic rule"),
+                                ("other", f"got refinement.{rule}")):
+            alternate = "nonzero-divisor" if operator == "-" else "nat-subtraction-bound"
+            changed = text.replace(rule, alternate if marker == "other" else marker)
+            results = checks.holdfast_documentation_findings([corpus.from_text(changed, "rule.md")])
+            ensure((len(results) == 1 and failure in results[0]) if failure else not results, str(results))
 
 
 def _git_deadline() -> None:

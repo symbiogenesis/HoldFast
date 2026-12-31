@@ -196,6 +196,12 @@ def _tokens(source: bytes) -> list[_Token]:
     return result
 
 
+def _nat_error(operator: str, site: syntax.Site) -> HoldFastError:
+    rule = (syntax.DiagnosticRule.NAT_SUBTRACTION_BOUND if operator == "-"
+            else syntax.DiagnosticRule.NONZERO_DIVISOR)
+    return HoldFastError("type", site.line, site.column, _NAT_PREMISES[operator], rule=rule)
+
+
 def _error(kind: str, message: str, site: syntax.Site) -> HoldFastError:
     return HoldFastError(kind, site.line, site.column, message)
 
@@ -455,7 +461,7 @@ class _Elaborator:
             raise _error("limit", f"constant result exceeds {MAX_LITERAL_DIGITS} decimal digits", expression.site)
         result = _evaluate_nat_binary(name, first, second)
         if result is None:
-            raise _error("type", _NAT_PREMISES[name], expression.site)
+            raise _nat_error(name, expression.site)
         return _StaticValue("Nat", result)
 
     def _evaluate_block(self, block: syntax.Block, environment: dict[str, _StaticValue], depth: int) -> _StaticValue:
@@ -750,7 +756,7 @@ class _Elaborator:
                 # Required static evaluation can still use its remaining work.
                 self.static_work = work
                 self.guard_evaluation_exhausted = True
-            elif error.message not in _NAT_PREMISES.values():
+            elif error.rule not in (syntax.DiagnosticRule.NAT_SUBTRACTION_BOUND, syntax.DiagnosticRule.NONZERO_DIVISOR):
                 raise
             return None
         return None if value is None else int(value.value)
@@ -772,7 +778,7 @@ class _Elaborator:
                         actual = self._static_value(expression.children[0], environment)
                         proven = actual is not None and actual.value >= bound.value
             if not proven:
-                raise _error("type", _NAT_PREMISES[op], expression.site)
+                raise _nat_error(op, expression.site)
         elif op in {"/", "%"}:
             zero, one, divisor = _nat_term(0), _nat_term(1), right.proof_term
             proven = (right.nat_lower_bound > 0 or ("<", zero, divisor) in premises
@@ -782,7 +788,7 @@ class _Elaborator:
             if not proven:
                 bound = self._static_value(expression.children[1], environment)
                 if bound is None or bound.value == 0:
-                    raise _error("type", _NAT_PREMISES[op], expression.site)
+                    raise _nat_error(op, expression.site)
         known_nat = (_evaluate_nat_binary(op, left.known_nat, right.known_nat)
                      if left.known_nat is not None and right.known_nat is not None else None)
         if known_nat is not None and known_nat > MAX_STATIC_NAT:

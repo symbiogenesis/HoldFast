@@ -32,6 +32,7 @@ from toolchain import (
     markguard_pin,
     solver_ledger,
 )
+from toolchain.ast import DiagnosticRule
 from toolchain.cli import typecheck
 from toolchain.jsonutil import unique_object
 from toolchain.report import Reporter
@@ -329,10 +330,16 @@ def holdfast_documentation_findings(documents: Sequence[corpus.Document]) -> lis
         for example in document.holdfast_examples:
             location = f"{document.name}:{example.line}"
             marker = example.info.split()
+            rule = None
             if marker == ["holdfast-check"]:
                 expected = None
-            elif len(marker) == 2 and marker[0] == "holdfast-reject" and marker[1] in ("syntax", "name", "type"):
+            elif len(marker) in (2, 3) and marker[0] == "holdfast-reject" and marker[1] in ("syntax", "name", "type"):
                 expected = marker[1]
+                if len(marker) == 3:
+                    if marker[2] not in DiagnosticRule:
+                        findings.append(f"{location}: unknown diagnostic rule {marker[2]!r}")
+                        continue
+                    rule = DiagnosticRule(marker[2])
             else:
                 findings.append(f"{location}: expected holdfast-check or holdfast-reject CATEGORY")
                 continue
@@ -341,6 +348,9 @@ def holdfast_documentation_findings(documents: Sequence[corpus.Document]) -> lis
             except holdfast.HoldFastError as error:
                 if error.kind != expected:
                     findings.append(f"{location}: expected {expected or 'acceptance'}, got {error.kind} "
+                                    f"at example line {error.line}: {error.message}")
+                elif rule is not None and error.rule != rule:
+                    findings.append(f"{location}: expected {rule}, got {error.rule or 'no rule'} "
                                     f"at example line {error.line}: {error.message}")
             else:
                 if expected is not None:

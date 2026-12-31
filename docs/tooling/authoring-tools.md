@@ -77,6 +77,15 @@ content. Documentation has no semantic or proof authority.
 For complete pure modules, use `holdfast-check` for success or
 `holdfast-reject syntax`, `holdfast-reject name` or `holdfast-reject type` for
 refusals. The gate checks the expected verdict and locates discrepancies.
+Append a [rule ID](tooling-protocols.md#package-owned-acceptance-cases)
+to distinguish failures in the same category. For example, a type error
+in the return value alone cannot satisfy this example.
+
+```holdfast-reject type refinement.nonzero-divisor
+module UnsafeDivision;
+public Nat Groups(Nat count, Nat size) => count / size;
+```
+
 Use ordinary fences for fragments and illustrations. Keep minimized generated
 failures as replayable regressions in the owning tests.
 [Pure compiler](pure-prototype.md#source-fragment)
