@@ -300,7 +300,25 @@ Checked failure returns never hide panics, illegal accesses, or missed quiescenc
 
 Cancellable children declare frame-incarnation identity, checkpoints, commit, bounded masks, cleanup/join graph, quiescence, and terminal bound (service cancellation also uses R-12-097 generation/request IDs and control plane without new wire fields or rings; local `Task` does not restore deleted IDL `future`).
 
-Delivery latches a persistent bit and marks descendants in bounded graph order (separate from terminal completion); post-latch registrations start marked and take the unstarted path (only owner graphs register into scopes; cleanup registers none and may run sync steps, [cleanup-compatible sequential helpers](#sequential-async-composition), child joins, and declared service/control ops; grandchildren stay in their live parent's scope/`B_terminal`). Control-plane delivery may wait for a scheduled visit (bounded transfer refusal/reoffer only; receipt ≠ release or quiescence; `too_late`/`not_live` are control replies, while `cancel_cancelled` enters cancelled completion keeping storage owned until release):
+Check the target identity and liveness before delivering a cancellation
+request. A `not_live` reply leaves the target and scope unchanged. In
+particular it preserves any earlier cancellation and cannot cancel a
+later registration in an otherwise active scope. Delivery to a live
+cancellable target latches a persistent bit even when the target has
+committed and replies `too_late`. The [scope replay](../../tools/rocq/handler_async_laws.v#replay_cancellations)
+checks the ordered replies and unstarted cancellations from registration,
+commit, completion and request events in each accepted trace.
+
+Delivery marks descendants in bounded graph order. Children registered
+after the latch take the unstarted path. Only owner graphs register into
+scopes. Cleanup can run synchronous steps, [sequential helpers](#sequential-async-composition),
+child joins and declared service or control operations. It registers no
+children. Grandchildren stay in their live parent's scope and count toward
+its `B_terminal`.
+
+Control-plane delivery may wait for a scheduled visit under bounded transfer
+refusal and reoffer. Receipt alone establishes neither release nor quiescence.
+`cancel_cancelled` enters cancelled completion and keeps storage owned until release.
 
 | Target state at cancellation decision | Required continuation |
 | --- | --- |
