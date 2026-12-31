@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 """Compare [map shortcuts](../toolchain/minicic_arithmetic.py) with ordinary reduction."""
 
+from dataclasses import replace
 from itertools import product
 from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure, raises
-from toolchain import minicic_arithmetic
+from toolchain import minicic_arithmetic, minicic_witness
 from toolchain import minicic_checker as cic
 
 INDEPENDENT_CASES = True
@@ -180,8 +181,46 @@ def _shadow() -> None:
            f"lost the first divergent site: {mismatch.exception}")
 
 
+def _capture() -> None:
+    kernel = (TOOLS / "toolchain/MapKernel.v").read_bytes()
+    client = b"""Require Import MapKernel.
+Definition one : mnat := ms mz.
+Definition first : same mbool (mltb mz one) yes := same_refl mbool yes.
+Definition later : mnat := madd one one.
+Definition second : same mbool (mleb one later) yes := same_refl mbool yes.
+"""
+    units = {"MapKernel": kernel, "Client": client}
+    log: list[cic.ArithmeticFold] = []
+    checked = cic.check_gallina_package("Client", units, folds=log)
+    ordinary = cic.check_gallina_package("Client", units)
+    ensure(checked.accepted and checked == ordinary and checked.work == ordinary.work
+           and checked.arithmetic_hits == len(log) == ordinary.arithmetic_hits,
+           "recording folds changed checking or dropped a result")
+    first = next(row for row in log if row.owner == "Client.first")
+    last = next(row for row in log if row.owner == "Client.second")
+    ensure("Client.later" not in first.prefix.defs and "Client.later" in last.prefix.defs
+           and all(row.owner not in row.prefix.defs for row in log), "an earlier call saw a future declaration")
+    for row in log:
+        ensure(row.result == minicic_arithmetic.reduce_closed(
+            row.prefix, row.operation, row.a, row.b, row.fuel,
+        ), "detached prefix cannot reconstruct the recorded shortcut")
+    with raises(ValueError):
+        cic.check_gallina_package("Client", units, folds=log)
+    with raises(ValueError):
+        cic.check_gallina_package("Client", units, jobs=2, folds=[])
+    with raises(ValueError):
+        cic.check_gallina_package("Client", units, shadow=True, folds=[])
+    with raises(ValueError):
+        minicic_witness.arithmetic_runs(kernel, log, [*log[:-1], replace(last, fuel=last.fuel - 1), last])
+    with raises(ValueError):
+        minicic_witness.arithmetic_runs(kernel, log, log)
+    first.prefix.defs.clear()
+    ensure(bool(last.prefix.defs), "recorded prefixes share mutable definitions")
+
+
 def cases() -> list[Case]:
     return [
+        Case("serial arithmetic replay retains each exact checked prefix", _capture),
         Case("closed map arithmetic agrees with ordinary conversion", _closed_equivalence),
         Case("changed map arithmetic invalidates a dependent claim", _changed_operations),
         Case("map arithmetic checks scope, constructor layout and work bounds", _boundaries),

@@ -450,6 +450,19 @@ class _Memo:
     conversion_reset: bool = False
 
 
+@dataclass(frozen=True)
+class ArithmeticFold:
+    """A completed shortcut and its detached checked prefix, for serial replay."""
+
+    prefix: MiniCicEnv
+    owner: str
+    operation: str
+    a: Term
+    b: Term
+    fuel: int
+    result: Term
+
+
 class MiniCicEnv:
     def __init__(self, *, reference: bool = False, shadow: bool = False, memo_limit: int = MAX_MEMO_ENTRIES) -> None:
         if reference and shadow:
@@ -469,6 +482,7 @@ class MiniCicEnv:
         self.memo_hits = 0
         self.arithmetic = not reference
         self.arithmetic_hits = 0
+        self.folds: list[ArithmeticFold] | None = None
         self.parallel_bodies = 0
         self.parallel_prefixes = 0
         self._memo: _Memo | None = None
@@ -571,6 +585,7 @@ class MiniCicEnv:
         clone.fuse_beta = self.fuse_beta
         clone.memoize = self.memoize
         clone.arithmetic = self.arithmetic
+        clone.folds = self.folds
         return clone
 
     def _clone_with_ind(self, decl: InductiveDecl) -> MiniCicEnv:
@@ -883,6 +898,10 @@ def _reduce(env: MiniCicEnv, term: Term, fuel: int) -> Term:
                     folded = (_shadow_arithmetic(env, head.name, args, cur, remaining) if env.shadow
                               else reduce_closed(env, head.name, args[0], args[1], remaining))
                     if folded is not None:
+                        if env.folds is not None:
+                            env.folds.append(ArithmeticFold(
+                                env._reference(), env._checking, head.name, args[0], args[1], remaining, folded,
+                            ))
                         env.arithmetic_hits += 1
                         return folded
                 cur = _rebuild_app(env.defs[head.name].body, args)
@@ -1309,10 +1328,13 @@ def package_digest(order: Sequence[str], source_sha256: Mapping[str, str]) -> st
 
 def check_gallina_package(
     root: str, units: Mapping[str, bytes], *, jobs: int = 1, reference: bool = False, shadow: bool = False,
-    memo_limit: int = MAX_MEMO_ENTRIES,
+    memo_limit: int = MAX_MEMO_ENTRIES, folds: list[ArithmeticFold] | None = None,
 ) -> MiniCicVerdict:
     """Check a closed package of named Gallina compilation units, without Rocq."""
+    if folds is not None and (jobs != 1 or reference or shadow or folds):
+        raise ValueError("fold capture requires an empty log and optimized serial checking")
     env = MiniCicEnv(reference=reference, shadow=shadow, memo_limit=memo_limit)
+    env.folds = folds
     units = dict(units)
     if any(re.fullmatch(_IDENTIFIER, unit) is None for unit in units):
         return MiniCicVerdict("rejected", (), (), "", "Gallina unit names must be unqualified identifiers")

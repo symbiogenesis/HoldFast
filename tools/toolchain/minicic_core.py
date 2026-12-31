@@ -7,6 +7,7 @@ from time import perf_counter_ns
 from toolchain import minicic_checker as checker
 from toolchain import proofenv, rocq_cache, solver_ledger
 from toolchain.hashing import file_sha256, sha256_bytes
+from toolchain.minicic_witness import _term, arithmetic_runs
 
 _CORE = Path(__file__).resolve().parents[1] / "rocq" / "minicic_core.v"
 _MAP = Path(__file__).with_name("MapCore.v")
@@ -42,7 +43,14 @@ _CORE_THEOREMS = (
     "Dependent.whnf_total", "Dependent.whnf_more_fuel", "Dependent.cached_whnf_exact",
     "Dependent.cached_whnf_preserves_type", "Dependent.refuse_stale_whnf", "Dependent.bounded_whnf_exact",
 )
+_ARITHMETIC_THEOREMS = (
+    "checked_exact", "expand_intro", "expand_cases", "expand_elim", "scan_exact", "literal_exact",
+    "reduce_exact", "charged", "reads_extend", "stable", "transcript",
+    "Conversion.add_steps", "Conversion.le_steps", "Conversion.eq_steps", "Conversion.lt_steps",
+    "Conversion.primitives", "Conversion.read_steps", "Conversion.shortcut", "Conversion.calls",
+)
 _MAP_THEOREMS = (
+    "Calls.denote", "Calls.derive", "Calls.operation_exact", "Calls.correct", "Calls.replay",
     "numeral_exact", "code_exact", "truth_exact", "unit_exact", "product_exact", "pair_exact",
     "same_iff", "choose_exact", "and_exact", "not_exact", "add_exact", "leb_exact", "ltb_exact",
     "eqb_exact", "ne_exact", "read_repeat", "read_fill", "read_set", "read_roster",
@@ -54,8 +62,27 @@ _MAP_THEOREMS = (
 
 # Instantiate the independent statements before the assumption audit.
 _STATEMENTS = """From Stdlib Require Import Lists.List Sorting.Permutation.
-Require Import minicic_core.
+Require Import minicic_core minicic_arithmetic.
 Import MiniCore ListNotations.
+Module AuditArithmetic.
+Import Arithmetic.
+Definition audit_recognition : forall e op a b fuel r,
+  reduce e op a b fuel = Some r <->
+  Declared e op /\\ reserve <= fuel /\\
+  exists x y, Operand e (Nat.div2 (fuel - reserve)) a x /\\
+    Operand e (Nat.div2 (fuel - reserve)) b y /\\ (op = Add -> x+y <= 128) /\\
+    r = result op x y := reduce_exact.
+Definition audit_charge : forall e op a b fuel r, reduce e op a b fuel = Some r ->
+  exists x y v w c d, Reads e a x v c /\\ Reads e b y w d /\\
+    v + w <= 512 /\\ reserve + c + d <= fuel /\\ r = result op x y := charged.
+Definition audit_prefix : forall e f op a b fuel more r, Extends e f -> fuel <= more ->
+  reduce e op a b fuel = Some r -> reduce f op a b more = Some r := stable.
+Definition audit_shortcut : forall e op a b fuel r, reduce e op a b fuel = Some r ->
+  Conversion.Steps e (Fusion.Resident.Apply (Fusion.Resident.Apply
+    (Fusion.Resident.Constant (symbol op)) a) b) r fuel := Conversion.shortcut.
+Definition audit_events : forall rows, forallb agrees rows = true ->
+  Forall Conversion.Converts rows := Conversion.calls.
+End AuditArithmetic.
 Definition audit_types :
   forall g p a, checks compare_types g p a = true <-> HasType g p a := checker_exact.
 Definition audit_optimization :
@@ -176,6 +203,13 @@ End AuditDependent.
 """
 _MAP_STATEMENTS = r"""Require Import MapKernel Provider Roster MapCore.
 Import MapBridge.
+Definition audit_calls : forall rows, forallb Arithmetic.agrees rows = true ->
+  Forall Calls.Interprets rows := Calls.replay.
+Definition audit_call : forall ev, Arithmetic.Valid ev ->
+  let e := Arithmetic.before ev in
+  Arithmetic.Declared e (Arithmetic.op ev) /\
+  exists x y, Calls.Denotes e (Arithmetic.left ev) x /\ Calls.Denotes e (Arithmetic.right ev) y /\
+    Arithmetic.answer ev = Calls.apply_map (Arithmetic.op ev) x y := Calls.correct.
 Definition audit_roster_batch :
   batch roster_jobs (rev roster_jobs) = Some roster_jobs := roster_batch.
 Definition audit_same :
@@ -244,44 +278,6 @@ def _quote(certificates: dict[str, bytes]) -> bytes:
         encoded = "; ".join(f"Byte.x{b:02x}" for b in data)
         lines.append(f"Definition {name} : list byte := [{encoded}].")
     return ("\n".join(lines) + "\n").encode("ascii")
-
-
-def _term(t: checker.Term, symbols: dict[str, int]) -> str:
-    """Intern names once per trial and preserve every field of the executable syntax."""
-    def name(s: str) -> int:
-        return symbols.setdefault(s, len(symbols))
-
-    def quote(value: checker.Term) -> str:
-        return _term(value, symbols)
-
-    match t:
-        case checker.PropSort():
-            return "Proposition"
-        case checker.TypeSort(level):
-            return f"(Universe {level})"
-        case checker.Rel(idx):
-            return f"(Local {idx})"
-        case checker.Const(n):
-            return f"(Constant {name(n)})"
-        case checker.Ind(n):
-            return f"(Family {name(n)})"
-        case checker.Ctor(ind, index):
-            return f"(Construct {name(ind)} {index})"
-        case checker.Prod(binder, dom, body):
-            return f"(Product {name(binder)} {quote(dom)} {quote(body)})"
-        case checker.Lam(binder, dom, body):
-            return f"(Lambda {name(binder)} {quote(dom)} {quote(body)})"
-        case checker.App(fn, arg):
-            return f"(Apply {quote(fn)} {quote(arg)})"
-        case checker.LetIn(binder, val, ty, body):
-            return f"(LetValue {name(binder)} {quote(val)} {quote(ty)} {quote(body)})"
-        case checker.Match(ind, scrut, motive, branches, flag):
-            arms = "Done"
-            for branch in reversed(branches):
-                arms = f"(Arm {branch.arity} {quote(branch.body)} {arms})"
-            return f"(Inspect {name(ind)} {quote(scrut)} {quote(motive)} {arms} {str(flag).lower()})"
-        case checker.Fix(n, arg, ty, body):
-            return f"(Recursive {name(n)} {arg} {quote(ty)} {quote(body)})"
 
 
 def _fusion_runs(kernel: bytes) -> tuple[str, list[str], dict[str, int]]:
@@ -433,11 +429,17 @@ def _ordered_runs() -> tuple[str, list[str]]:
     return "\n".join(lines) + "\n", names
 
 
-def replay(directory: Path, *, maps: bool) -> dict[str, object]:
+def replay(
+    directory: Path, *, maps: bool, accepted: list[checker.ArithmeticFold] | None = None,
+    rejected: list[checker.ArithmeticFold] | None = None,
+) -> dict[str, object]:
     """Audit the core alone or in the fresh directory of the previously compiled map units."""
     started = perf_counter_ns()
     certificates = _certificates() if maps else {}
-    sources = [(_CORE.name, _CORE.read_bytes())]
+    if maps != bool(accepted) or maps != bool(rejected):
+        raise ValueError("map replay requires both arithmetic transcripts")
+    units_to_check = [_CORE, _CORE.with_name("minicic_arithmetic.v")]
+    sources = [(p.name, p.read_bytes()) for p in units_to_check]
     if maps:
         sources.extend([("MapCertificates.v", _quote(certificates)), (_MAP.name, _MAP.read_bytes())])
     for name, source in sources:
@@ -450,6 +452,7 @@ def replay(directory: Path, *, maps: bool) -> dict[str, object]:
         compile_fn=rocq_cache.compile_minicic_unit, use_default_cache=False,
     )
     names = [f"MiniCore.{name}" for name in _CORE_THEOREMS]
+    names.extend(f"Arithmetic.{name}" for name in _ARITHMETIC_THEOREMS)
     kernel = ((directory if maps else _MAP.parent) / "MapKernel.v").read_bytes()
     runs, run_names, symbols = _fusion_runs(kernel)
     ordered, jobs = _ordered_runs()
@@ -459,6 +462,9 @@ def replay(directory: Path, *, maps: bool) -> dict[str, object]:
     if maps:
         header += _MAP_STATEMENTS
         names.extend(f"MapBridge.{name}" for name in _MAP_THEOREMS)
+    transcript, calls, arithmetic = arithmetic_runs(kernel, accepted or [], rejected or [])
+    header += transcript
+    names.extend(calls)
     audit = header + "".join(f"Print Assumptions {name}.\n" for name in names)
     audit_path = directory / "AuditMiniCore.v"
     audit_path.write_bytes(audit.encode("utf-8"))
@@ -470,6 +476,7 @@ def replay(directory: Path, *, maps: bool) -> dict[str, object]:
     assumptions = rocq_cache.check_kernel(directory, units, use_cache=False, timeout=180)
     return {
         "units": digests, "audit_sha256": sha256_bytes(audit.encode("utf-8")),
+        "arithmetic": arithmetic,
         "fusion": {
             "kernel_sha256": sha256_bytes(kernel), "checker_sha256": file_sha256(Path(checker.__file__)),
             "witness_sha256": sha256_bytes(runs.encode("utf-8")), "symbols": symbols, "checks": run_names,

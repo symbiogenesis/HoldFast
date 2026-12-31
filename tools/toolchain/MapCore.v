@@ -3,7 +3,7 @@
 (* Interpret the [checked proof fragment](../rocq/minicic_core.v) in the
    [map support](MapKernel.v). The five dual replay inputs remain unchanged. *)
 From Stdlib Require Import Arith.PeanoNat Bool.Bool Lists.List.
-Require Import MapKernel Provider Roster MapReference MapClaims minicic_core MapCertificates.
+Require Import MapKernel Provider Roster MapReference MapClaims minicic_core minicic_arithmetic MapCertificates.
 Import ListNotations MiniCore.
 
 Module MapBridge.
@@ -145,6 +145,73 @@ Proof.
   - now rewrite reify_ltb, IHe1, IHe2.
   - now rewrite reify_eqb, IHe1, IHe2.
 Qed.
+
+(* Interpret the resident syntax by the actual [map definitions](MapKernel.v),
+   independently of the work list, native arithmetic and fuel checks. *)
+Module Calls.
+Import Fusion.Resident.
+Module A := Arithmetic.
+
+Inductive Denotes (e : A.prefix) : node -> mnat -> Prop :=
+| Dzero : Denotes e A.zero mz
+| Dsucc t a : Denotes e t a -> Denotes e (Apply A.succ t) (ms a)
+| Dalias i t a : A.defs e i = Some (i,A.number,t,false) ->
+    Denotes e t a -> Denotes e (Constant i) a
+| Dplus t u a b : A.defs e 10 = Some (A.template A.Add) ->
+    Denotes e t a -> Denotes e u b ->
+    Denotes e (Apply (Apply (Constant 10) t) u) (madd a b).
+
+Theorem denote e t n v c : A.Reads e t n v c -> Denotes e t (numeral n).
+Proof.
+  intro R. induction R; [constructor|constructor; assumption|econstructor; eassumption|].
+  rewrite reify_add. econstructor; eassumption.
+Qed.
+
+Theorem derive e t a : Denotes e t a -> exists v c, A.Reads e t (code a) v c.
+Proof.
+  intro D. induction D; cbn [code].
+  - exists 1,1. constructor.
+  - destruct IHD as (v & c & R). do 2 eexists. constructor. exact R.
+  - destruct IHD as (v & c & R). do 2 eexists. econstructor; eassumption.
+  - destruct IHD1 as (v & c & R). destruct IHD2 as (w & d & S).
+    rewrite add_exact. do 2 eexists. econstructor; eassumption.
+Qed.
+
+Definition apply_map op a b :=
+  match op with
+  | A.Add => A.numeral (code (madd a b))
+  | A.Le => A.bit (truth (mleb a b))
+  | A.Lt => A.bit (truth (mltb a b))
+  | A.Eq => A.bit (truth (meqb a b))
+  end.
+
+Lemma operation_exact op x y :
+  A.result op x y = apply_map op (numeral x) (numeral y).
+Proof.
+  destruct op; cbn [apply_map A.result];
+    rewrite ?add_exact, ?leb_exact, ?ltb_exact, ?eqb_exact, !numeral_exact; reflexivity.
+Qed.
+
+Definition Interprets ev :=
+  let e := A.before ev in
+  A.Declared e (A.op ev) /\
+  exists x y, Denotes e (A.left ev) x /\ Denotes e (A.right ev) y /\
+    A.answer ev = apply_map (A.op ev) x y.
+
+Theorem correct ev : A.Valid ev -> Interprets ev.
+Proof.
+  unfold A.Valid, Interprets. rewrite A.reduce_exact.
+  intros (D & _ & x & y & (_ & v & c & X & _) & (_ & w & d & Y & _) & _ & R).
+  split; [exact D|]. exists (numeral x),(numeral y). rewrite R, operation_exact.
+  eauto using denote.
+Qed.
+
+Theorem replay rows : forallb A.agrees rows = true -> Forall Interprets rows.
+Proof.
+  rewrite A.transcript, !Forall_forall. intros H ev I. now apply correct, H.
+Qed.
+
+End Calls.
 
 Theorem ne_exact : forall x y, truth (holdfast_ne_nat x y) = negb (Nat.eqb (code x) (code y)).
 Proof. intros x y. unfold holdfast_ne_nat. now rewrite not_exact, eqb_exact. Qed.

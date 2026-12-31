@@ -142,9 +142,10 @@ Definition gap_is_morning : same mnat (Provider_Read mnat tuesday twelve) one :=
 
 
 def _require_refusal(directory: Path, units: dict[str, bytes], root: str,
-                     independent: str, rocq: str, *, line: int | None = None) -> minicic_checker.MiniCicVerdict:
+                     independent: str, rocq: str, *, line: int | None = None,
+                     folds: list[minicic_checker.ArithmeticFold] | None = None) -> minicic_checker.MiniCicVerdict:
     """Run both checkers independently. A timeout or an unrelated failure supplies no refusal."""
-    bad = minicic_checker.check_gallina_package(root, units)
+    bad = minicic_checker.check_gallina_package(root, units, folds=folds)
     if bad.status != "rejected" or not bad.error.startswith(f"{root}: {independent}"):
         raise ValueError(f"expected {root} refusal for {independent}, got {bad}")
     filename = f"{root}.v"
@@ -193,17 +194,23 @@ def _compare_modes(
                 timings[label + "parallel_bodies"] = parallel.parallel_bodies
                 timings[label + "parallel_prefixes"] = parallel.parallel_prefixes
     return {**timings, "serial_ns": result.minicic_ns, "memo_hits": result.verdict.memo_hits,
-            "arithmetic_hits": result.verdict.arithmetic_hits, "beta_fusions": result.verdict.work.beta_fusions}
+            "arithmetic_hits": result.verdict.arithmetic_hits, "wrong_gap_arithmetic_hits": expected.arithmetic_hits,
+            "beta_fusions": result.verdict.work.beta_fusions}
 
 
 def replay(units: dict[str, bytes], *, measure_version: str | None = None) -> dict[str, object]:
     with TemporaryDirectory() as temp:
-        result = kernel_verdict.replay("MapClaims", units, Path(temp))
+        accepted: list[minicic_checker.ArithmeticFold] = []
+        rejected: list[minicic_checker.ArithmeticFold] = []
+        result = kernel_verdict.replay("MapClaims", units, Path(temp), folds=accepted)
         if not result.report["accepted"]:
             raise ValueError(f"dual replay refused map proofs: {result.report['error']}")
         wrong_gap = _require_refusal(Path(temp), {**units, "WrongGap": _FALSE_CLAIM}, "WrongGap",
-                                    "type mismatch", "expected to have type")
-        fragment = replay_fragment(Path(temp), maps=True)
+                                    "type mismatch", "expected to have type", folds=rejected)
+        if (len(accepted) != result.verdict.arithmetic_hits or len(rejected) != wrong_gap.arithmetic_hits
+                or not accepted or not any(row.owner.startswith("WrongGap.") for row in rejected)):
+            raise ValueError("incomplete map arithmetic transcript")
+        fragment = replay_fragment(Path(temp), maps=True, accepted=accepted, rejected=rejected)
     claims = [d.removeprefix("Definition:MapClaims.") for d in result.declarations
               if d.startswith("Definition:MapClaims.")]
     if set(claims) != set(_CLAIMS):

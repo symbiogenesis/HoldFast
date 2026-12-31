@@ -15,7 +15,7 @@ from typing import cast
 from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure, raises
-from toolchain import minicic_core, proofenv, rocq_cache, solver_ledger
+from toolchain import minicic_core, minicic_witness, proofenv, rocq_cache, solver_ledger
 from toolchain.cli import holdfast_parser as cli
 from toolchain.hashing import file_sha256, sha256_bytes
 from toolchain.minicic_checker import (
@@ -231,6 +231,24 @@ def _rocq_minicic_spec_proofs() -> None:
             "checks": worker_names,
             "producer_sha256": file_sha256(Path(minicic_core.__file__)),
         } and len(worker_names) == 3, "worker transcript was not bound to the checker trial")
+        arithmetic, controls, report = minicic_witness.arithmetic_runs(support.read_bytes(), [], [])
+        ensure(checked["arithmetic"] == report and len(controls) == 9,
+               "missing operator, fuel, alias, layout or scope controls")
+        for label, before, after in (
+            ("sum", "= Some t2.", "= Some t1."),
+            ("fuel", "+ 364)", "+ 363)"),
+            ("alias", "(14,(Family 0),(Apply (Construct 0 1) (Construct 0 0)),false)",
+             "(14,(Family 0),(Construct 0 0),false)"),
+            ("helper", "(Recursive 11 0 ", "(Recursive 11 1 "),
+        ):
+            ensure(before in arithmetic, f"missing {label} arithmetic control")
+            path = Path(core) / f"ChangedArithmetic_{label}.v"
+            altered = ("From Stdlib Require Import Lists.List. Require Import minicic_core minicic_arithmetic.\n"
+                       "Import MiniCore ListNotations.\n" + arithmetic.replace(before, after, 1))
+            path.write_text(altered, encoding="utf-8")
+            refused = rocq_cache.compile_minicic_unit(compiler, Path(core), path.name)
+            ensure(refused.returncode == 1 and "Unable to unify" in refused.stderr,
+                   f"{label} survived arithmetic replay: {refused.stderr}")
         # Mutate the retained result alone. Identical inputs must reconstruct
         # the original branch arity, remaining fuel and lift depth in Rocq.
         script = (Path(core) / "AuditMiniCore.v").read_text(encoding="utf-8")
