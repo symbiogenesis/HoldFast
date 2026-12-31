@@ -32,7 +32,7 @@ Definition fixed n := Grade n (fun _ => n).
 Definition charge n g := Grade (n + ceiling g) (fun ex => n + floor g ex).
 
 Section Demand.
-Variable weight : op_id -> nat.
+Context (weight : op_id -> nat).
 
 Fixpoint units (ops : list op_id) : nat :=
   match ops with [] => 0 | op :: rest => weight op + units rest end.
