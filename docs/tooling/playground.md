@@ -119,12 +119,13 @@ python tools/run.py holdfast-site --smoke-browser PATH --browser-sha256 SHA256
 ```
 
 The smoke check serves the generated site under a Pages-style subdirectory.
-Fresh sessions check the overview, direct Playground and example links, and
-a failed editor download. They check when the editor assets transfer, whether
-the editor keeps an early edit, selection and focus, and whether Monaco can
-style the editor and exchange messages with its worker. A test hover checks
-that Monaco retains bold text and strips an unsupported HTML element. Each
-session checks section visibility before scrolling, compiles and evaluates
+Fresh sessions verify that the homepage and direct Playground link show
+syntax highlighting before any interaction. The example link and failed
+download tests check that an early edit, selection and focus survive startup.
+The check also verifies that editor assets transfer once and that Monaco
+exchanges messages with its worker. A test hover checks that Monaco retains
+bold text and strips an unsupported HTML element. Each session checks
+section visibility before scrolling, compiles and evaluates
 the default example using same-origin assets and checks the featured
 examples against the homepage. [Smoke harness](../../tools/toolchain/playground_browser.py)
 
@@ -172,11 +173,10 @@ declaration injection, runtime dependencies and budget exhaustion.
 
 ## Browser behavior
 
-You can type in the text area immediately. On the homepage, Monaco
-starts loading when you focus or click a Playground control or choose
-an example. Links with `?example=` or `#playground` and local compiler
-sessions start the download immediately. Monaco keeps your text,
-selection and focus. If the download fails, the text area stays usable.
+Monaco starts loading when the page opens and highlights the initial example
+automatically. You can type in the text area while it loads. Monaco keeps
+your text, selection and focus. If the download fails, the text area stays
+usable.
 
 The editor updates diagnostics as you type. Edits clear results for the old
 source, including diagnostics, inspection, console results and the downloadable
