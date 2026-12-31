@@ -777,6 +777,7 @@ public const byte Closing = 2u8;
 public const byte Lambda = 3u8;
 public const byte AnnotationProbe = 4u8;
 public const byte HoleEnd = 126u8;
+private const byte LiteralLimit = 127u8;
 
 public record Probe(byte Mode, usize Count, usize Advance, byte Action);
 
@@ -960,6 +961,7 @@ public PairEvent IndexPair(ref Span<byte> slots, Window w, Probe step, byte expe
     requires slots.CanRead && slots.CanWrite
 {
     let first = if (w.Depth == 0usize) w.Cursor else w.First;
+    if (step.Action == LiteralLimit) { return PairFailure(w, Limit, w.Cursor); }
     if (step.Action == Limit || w.Depth > 256usize || size > 65536usize) {
         return PairFailure(w, Limit, first);
     }
@@ -1005,4 +1007,479 @@ public PairEvent EndWindow(Window w)
         return PairEvent(done, Other, w.Open, w.Close);
     }
     return PairEvent(w, Accept, w.Cursor, w.Cursor);
+}
+
+// Bounded transcript. Each record begins with an event code and two
+// little-endian 17-bit offsets. Marks and reductions append eight roles.
+public record Transcript(usize Written, byte Verdict);
+
+// An unfinished computation or exhausted output span publishes no prefix.
+private bool Publishable(Transcript output, usize capacity)
+    ensures result ==> output.Written <= capacity
+    ensures result ==> output.Written != 0usize
+    ensures result ==> output.Verdict != NoneYet
+{
+    if (output.Written > capacity) { return false; }
+    if (output.Written == 0usize) { return false; }
+    if (output.Verdict == NoneYet) { return false; }
+    return true;
+}
+
+private Transcript Complete(Transcript output, usize capacity)
+    ~> calls(Publishable)
+{
+    if (Publishable(output, capacity)) { return output; }
+    return Transcript(0usize, Limit);
+}
+
+private usize AppendRange(ref Span<byte> dst, usize offset, byte code, usize start, usize stop)
+    ~> writes(dst), calls(Octet)
+    requires dst.CanRead && dst.CanWrite
+{
+    if (code == NoneYet) { return offset; }
+    if (start > 65536usize || stop > 65536usize || offset > 8388608usize) { return 0usize; }
+    if (offset + 7usize > dst.Length) { return 0usize; }
+    var header = dst.Slice(offset, 7usize);
+    header[0usize] = code;
+    header[1usize] = Octet(start);
+    header[2usize] = Octet(start.ShiftRight(8usize));
+    header[3usize] = Octet(start.ShiftRight(16usize));
+    header[4usize] = Octet(stop);
+    header[5usize] = Octet(stop.ShiftRight(8usize));
+    header[6usize] = Octet(stop.ShiftRight(16usize));
+    return offset + 7usize;
+}
+
+private usize Append(ref Span<byte> dst, usize offset, byte code, usize start, usize stop, Production p)
+    ~> writes(dst), calls(Octet, AppendRange)
+    requires dst.CanRead && dst.CanWrite
+{
+    if (code == NoneYet) { return offset; }
+    if (start > 65536usize || stop > 65536usize || offset > 8388608usize) { return 0usize; }
+    if (code >= Mark) {
+        if (offset + 15usize > dst.Length) { return 0usize; }
+        var fields = dst.Slice(offset, 15usize);
+        fields[7usize] = p.A;
+        fields[8usize] = p.B;
+        fields[9usize] = p.C;
+        fields[10usize] = p.D;
+        fields[11usize] = p.E;
+        fields[12usize] = p.F;
+        fields[13usize] = p.G;
+        fields[14usize] = p.H;
+        fields[0usize] = code;
+        fields[1usize] = Octet(start);
+        fields[2usize] = Octet(start.ShiftRight(8usize));
+        fields[3usize] = Octet(start.ShiftRight(16usize));
+        fields[4usize] = Octet(stop);
+        fields[5usize] = Octet(stop.ShiftRight(8usize));
+        fields[6usize] = Octet(stop.ShiftRight(16usize));
+        return offset + 15usize;
+    }
+    return AppendRange(ref dst, offset, code, start, stop);
+}
+
+private ParseState ReadTokens(in Span<byte> src, ParseState initial)
+    ~> reads(src), calls(NeedsInput, ReadInput)
+    requires src.CanRead
+{
+    var state = initial;
+    // Comment ends and token ends can spend a step without consuming
+    // another byte. Reserve one such step per byte and two EOF slots.
+    var fuel = src.Length.WrappingMul(2usize).WrappingAdd(2usize);
+    while (fuel > 0usize && NeedsInput(state))
+        decreases fuel
+    {
+        state = ReadInput(in src, state);
+        fuel = fuel - 1usize;
+    }
+    return state;
+}
+
+private Event ParseStep(in Span<byte> src, ref Span<byte> pending, ParseState initial)
+    ~> reads(src), writes(pending), calls(ReadTokens, AdvanceFrame, Emit, NeedsInput, Refusal)
+    requires src.CanRead && pending.CanRead && pending.CanWrite
+{
+    let state = ReadTokens(in src, initial);
+    let capacity = pending.Length;
+    let frame = AdvanceFrame(ref pending, state);
+    if (NeedsInput(state)) { return Refusal(state, Limit, state.Current.Start); }
+    return Emit(state, frame, src.Length, capacity);
+}
+
+private Transcript NextEvent(ref Span<byte> dst, usize written, Event event)
+    ~> writes(dst), calls(Append)
+    requires dst.CanRead && dst.CanWrite
+{
+    let offset = Append(ref dst, written, event.Code, event.Start, event.Stop, event.Layout);
+    if (event.Code == NoneYet) { return Transcript(written, NoneYet); }
+    if (offset == 0usize) { return Transcript(0usize, Limit); }
+    if (event.Code < Mark && event.Code != Shift) { return Transcript(offset, event.Code); }
+    return Transcript(offset, NoneYet);
+}
+
+public Transcript Parse(in Span<byte> src, ref Span<byte> pending, ref Span<byte> dst)
+    ~> reads(src), writes(pending, dst), calls(Initialize, ParseStep, NextEvent, Complete)
+    requires src.CanRead && pending.CanRead && pending.CanWrite && dst.CanRead && dst.CanWrite
+{
+    if (src.Length > 65536usize || dst.Length > 8388608usize ||
+        !src.Disjoint(pending) || !src.Disjoint(dst) || !pending.Disjoint(dst)) {
+        return Transcript(0usize, Limit);
+    }
+    let capacity = dst.Length;
+    var state = Initialize(ref pending, src.Length);
+    var output = Transcript(0usize, NoneYet);
+    // Each of 64 grammar actions per input byte can push up to eight symbols.
+    var budget = (src.Length + 1usize).WrappingMul(576usize);
+    while (budget > 0usize && output.Verdict == NoneYet)
+        invariant pending.CanRead && pending.CanWrite && dst.CanRead && dst.CanWrite
+        decreases budget
+    {
+        let event = ParseStep(in src, ref pending, state);
+        output = NextEvent(ref dst, output.Written, event);
+        state = event.Next;
+        budget = budget - 1usize;
+    }
+    return Complete(output, capacity);
+}
+
+// Extend a surface token in the original byte window. Classification of
+// contextual words, generic applications and annotations belongs to parsing.
+private bool WordPart(byte current, byte next, bool lifetime)
+    ~> calls(Initial, Digit)
+{
+    return Initial(current) || Digit(current) || (lifetime && current == Dot && Initial(next));
+}
+
+private usize WordWidth(in Span<byte> src, usize start, bool lifetime)
+    ~> reads(src), calls(Peek, WordPart)
+    requires src.CanRead
+{
+    var width = 1usize;
+    var left = src.Length;
+    while (left > 0usize && WordPart(Peek(in src, start.WrappingAdd(width)),
+                                      Peek(in src, start.WrappingAdd(width).WrappingAdd(1usize)), lifetime))
+        decreases left
+    {
+        left = left - 1usize;
+        width = width.WrappingAdd(1usize);
+    }
+    return width;
+}
+
+private bool BeforeAssign(byte a)
+{
+    return a == Assign || a == 60u8 || a == 62u8 || a == Not ||
+           a == 43u8 || a == 45u8 || a == 42u8 || a == 47u8 || a == 37u8 ||
+           a == 38u8 || a == 124u8 || a == 94u8;
+}
+
+private usize DoubleSymbol(byte a, byte b)
+    ~> calls(BeforeAssign)
+{
+    if (a == 63u8 && (b == 63u8 || b == Dot)) { return 0usize; }
+    if (a == Dot && b == Dot) { return 2usize; }
+    if (b == 62u8 && (a == 45u8 || a == 126u8 || a == 124u8)) { return 2usize; }
+    if ((a == 38u8 || a == 124u8) && a == b) { return 2usize; }
+    if (b == Assign && BeforeAssign(a)) { return 2usize; }
+    return 1usize;
+}
+
+private usize Punctuation(byte a, byte b, byte c, byte d)
+    ~> calls(DoubleSymbol, BeforeAssign)
+{
+    if (!BeforeAssign(a) && a != Semicolon && a != Comma && a != Dot && a != Colon &&
+        a != 64u8 && a != 63u8 && a != 36u8 && a != 126u8) { return 0usize; }
+    if (a == 60u8 && b == Assign && c == Assign && d == 62u8) { return 4usize; }
+    if (a == Assign && b == Assign && c == 62u8) { return 3usize; }
+    if (a == Colon && b == Colon && c == 60u8) { return 0usize; }
+    return DoubleSymbol(a, b);
+}
+
+private bool BaseDigit(byte ch, byte base)
+    ~> calls(Digit)
+{
+    if (base == 2u8) { return ch == 48u8 || ch == 49u8; }
+    if (Digit(ch)) { return true; }
+    return base == 16u8 && ((ch >= 65u8 && ch <= 70u8) || (ch >= 97u8 && ch <= 102u8));
+}
+
+private byte Base(in Span<byte> src, usize start, usize width)
+    ~> reads(src), calls(Peek)
+    requires src.CanRead
+{
+    if (Peek(in src, start) != 48u8) { return 10u8; }
+    let b = Peek(in src, start.WrappingAdd(1usize));
+    if (b == 120u8 || b == 88u8) { return 16u8; }
+    if (b != 98u8 && b != 66u8) { return 10u8; }
+    // The byte suffix on decimal zero starts with the binary prefix.
+    if (width == 5usize && b == 98u8 && Peek(in src, start.WrappingAdd(2usize)) == 121u8 &&
+        Peek(in src, start.WrappingAdd(3usize)) == 116u8 && Peek(in src, start.WrappingAdd(4usize)) == 101u8) {
+        return 10u8;
+    }
+    return 2u8;
+}
+
+private record Digits(usize Count, byte Status);
+
+private Digits ReadDigit(byte ch, byte next, byte base, usize digits)
+    ~> calls(Digit, BaseDigit)
+{
+    if (ch == 95u8) {
+        if (digits == 0usize || !BaseDigit(next, base)) { return Digits(digits, Syntax); }
+        return Digits(digits, Ignore);
+    }
+    if (BaseDigit(ch, base)) { return Digits(digits.WrappingAdd(1usize), Ignore); }
+    if (digits == 0usize) { return Digits(digits, Syntax); }
+    if (digits > 256usize) { return Digits(digits, LiteralLimit); }
+    if (Digit(ch)) { return Digits(digits, Syntax); }
+    return Digits(digits, Other);
+}
+
+private Probe Number(in Span<byte> src, usize start, usize width)
+    ~> reads(src), calls(Peek, Base, ReadDigit)
+    requires src.CanRead
+{
+    let base = Base(in src, start, width);
+    let prefix = if (base == 10u8) 0usize else 2usize;
+    if (width <= prefix) { return Probe(Plain, 0usize, 0usize, Syntax); }
+    var digits = Digits(0usize, Ignore);
+    var left = width.WrappingAdd(1usize);
+    var i = start.WrappingAdd(prefix);
+    while (left > 0usize && digits.Status == Ignore)
+        decreases left
+    {
+        let next = i.WrappingAdd(1usize);
+        digits = ReadDigit(Peek(in src, i), Peek(in src, next), base, digits.Count);
+        i = next;
+        left = left - 1usize;
+    }
+    if (digits.Status == Other) { return Probe(Plain, 0usize, width, Other); }
+    return Probe(Plain, 0usize, 0usize, digits.Status);
+}
+
+private Probe Lexeme(in Span<byte> src, Window w, Probe step)
+    ~> reads(src), calls(Peek, Initial, Digit, WordWidth, Number, Punctuation)
+    requires src.CanRead
+{
+    if (w.Mode != Plain || step.Mode != Plain || step.Advance != 1usize) { return step; }
+    if (step.Action == Ignore || step.Action == Closing || step.Action > Limit) { return step; }
+    let i = w.Cursor;
+    let a = Peek(in src, i);
+    let b = Peek(in src, i.WrappingAdd(1usize));
+    if (Digit(a)) { return Number(in src, i, WordWidth(in src, i, false)); }
+    if (Initial(a) || ((a == 39u8 || a == 63u8) && Initial(b))) {
+        return Probe(Plain, 0usize, WordWidth(in src, i, a == 39u8), step.Action);
+    }
+    let c = Peek(in src, i.WrappingAdd(2usize));
+    let d = Peek(in src, i.WrappingAdd(3usize));
+    return Probe(Plain, 0usize, Punctuation(a, b, c, d), step.Action);
+}
+
+private usize Quotes(in Span<byte> src, Window w)
+    ~> reads(src), calls(CountQuote)
+    requires src.CanRead
+{
+    var count = 0usize;
+    var left = src.Length;
+    while (left > 0usize && CountQuote(in src, w, count))
+        decreases left
+    {
+        left = left - 1usize;
+        count = count.WrappingAdd(1usize);
+    }
+    return count;
+}
+
+// Menhir reports an interpolated template as a single token. Still visit
+// each hole to index parenthesized arguments and lambdas within that token.
+private record SurfaceEvent(PairEvent Pair, usize Literal, usize Start, usize Stop);
+private SurfaceEvent Expose(Window w, Probe step, PairEvent pair, usize literal)
+{
+    if (pair.Role == Syntax || pair.Role == Limit || w.Holes != 0usize ||
+        step.Action == HoleEnd || step.Mode != Plain) {
+        return SurfaceEvent(pair, literal, 0usize, 0usize);
+    }
+    if (w.Mode == Quoted || w.Mode == Raw || w.Mode == Template) {
+        return SurfaceEvent(pair, literal, literal, pair.Next.Cursor);
+    }
+    if (w.Mode == Nested) { return SurfaceEvent(pair, literal, literal, pair.Next.Cursor); }
+    if (w.Mode == Line) { return SurfaceEvent(pair, literal, literal, w.Cursor); }
+    if (step.Action == Ignore) { return SurfaceEvent(pair, literal, 0usize, 0usize); }
+    return SurfaceEvent(pair, literal, w.Cursor, pair.Next.Cursor);
+}
+
+private SurfaceEvent SurfaceStep(in Span<byte> src, ref Span<byte> slots, Window w, usize literal)
+    ~> reads(src), writes(slots), calls(EndWindow, Expected, Quotes, ProbeAt, Lexeme, IndexPair, Expose)
+    requires src.CanRead && slots.CanRead && slots.CanWrite
+{
+    if (w.Cursor == src.Length) {
+        if (w.Mode == Line && w.Holes == 0usize) {
+            let end = Window(w.Cursor, Plain, 0usize, w.Depth, 0usize, 0usize, w.First, w.Open, w.Close);
+            return SurfaceEvent(PairEvent(end, Ignore, 0usize, 0usize), literal, literal, w.Cursor);
+        }
+        return SurfaceEvent(EndWindow(w), literal, 0usize, 0usize);
+    }
+    let top = Expected(in slots, w.Depth);
+    let quotes = Quotes(in src, w);
+    let probe = ProbeAt(in src, w, quotes, top);
+    let step = Lexeme(in src, w, probe);
+    let first = if (w.Mode == Plain && w.Holes == 0usize) w.Cursor else literal;
+    let pair = IndexPair(ref slots, w, step, top, src.Length);
+    return Expose(w, step, pair, first);
+}
+
+// Top-level module and import productions. Mark each name while lexing
+// so a caller can index the original bytes without a second parse.
+private const byte NeedModule = 0u8;
+private const byte ModulePart = 1u8;
+private const byte ModuleTail = 2u8;
+private const byte Decls = 3u8;
+private const byte ImportPart = 4u8;
+private const byte ImportTail = 5u8;
+private const byte NeedAlias = 6u8;
+private const byte NeedSemi = 7u8;
+private const byte NeedItem = 8u8;
+private const byte MoreItems = 9u8;
+private const byte ItemTail = 10u8;
+private const byte ItemAs = 11u8;
+private const byte ItemEnd = 12u8;
+
+private const byte ModuleName = 64u8;
+private const byte ImportHead = 65u8;
+private const byte ImportName = 66u8;
+private const byte ImportAlias = 67u8;
+private const byte SelectedName = 68u8;
+private const byte SelectedAlias = 69u8;
+
+private record Header(byte Phase, byte Role);
+
+private byte HeaderWord(in Span<byte> src, usize start, usize stop)
+    ~> reads(src), calls(Peek, Initial)
+    requires src.CanRead
+{
+    let a = Peek(in src, start);
+    let b = Peek(in src, start.WrappingAdd(1usize));
+    if (a == 47u8 && (b == 47u8 || b == 42u8)) { return Ignore; }
+    if (!Initial(a)) { return a; }
+    if (stop == start.WrappingAdd(2usize) && a == 97u8 && b == 115u8) { return ImportAlias; }
+    if (stop != start.WrappingAdd(6usize)) { return Identifier; }
+    let c = Peek(in src, start.WrappingAdd(2usize));
+    let d = Peek(in src, start.WrappingAdd(3usize));
+    let e = Peek(in src, start.WrappingAdd(4usize));
+    let f = Peek(in src, start.WrappingAdd(5usize));
+    if (a == 109u8 && b == 111u8 && c == 100u8 && d == 117u8 && e == 108u8 && f == 101u8) {
+        return KwModule;
+    }
+    if (a == 105u8 && b == 109u8 && c == 112u8 && d == 111u8 && e == 114u8 && f == 116u8) {
+        return ImportHead;
+    }
+    return Identifier;
+}
+
+private Header ImportList(byte phase, byte tag)
+{
+    if (phase == NeedItem || phase == MoreItems) {
+        if (tag == Identifier) { return Header(ItemTail, SelectedName); }
+        if (phase == MoreItems && tag == CloseBlock) { return Header(NeedSemi, Shift); }
+    }
+    if (phase == ItemTail && tag == ImportAlias) { return Header(ItemAs, Shift); }
+    if (phase == ItemAs && tag == Identifier) { return Header(ItemEnd, SelectedAlias); }
+    if (phase == ItemTail || phase == ItemEnd) {
+        if (tag == Comma) { return Header(MoreItems, Shift); }
+        if (tag == CloseBlock) { return Header(NeedSemi, Shift); }
+    }
+    return Header(phase, Syntax);
+}
+
+private Header ImportPath(byte phase, byte tag)
+    ~> calls(ImportList)
+{
+    if (phase == ModulePart && tag == Identifier) { return Header(ModuleTail, ModuleName); }
+    if (phase == ModuleTail && tag == Dot) { return Header(ModulePart, Shift); }
+    if (phase == ImportPart && tag == Identifier) { return Header(ImportTail, ImportName); }
+    if (phase == ImportTail) {
+        if (tag == Dot) { return Header(ImportPart, Shift); }
+        if (tag == ImportAlias) { return Header(NeedAlias, Shift); }
+        if (tag == OpenBlock) { return Header(NeedItem, Shift); }
+    }
+    if (phase == NeedAlias && tag == Identifier) { return Header(NeedSemi, ImportAlias); }
+    if (tag == Semicolon && (phase == ModuleTail || phase == ImportTail || phase == NeedSemi)) {
+        return Header(Decls, Shift);
+    }
+    return ImportList(phase, tag);
+}
+
+private Header ReadHeader(in Span<byte> src, SurfaceEvent event, byte phase, usize depth)
+    ~> reads(src), calls(HeaderWord, ImportPath)
+    requires src.CanRead
+{
+    if (event.Start == event.Stop) {
+        if (event.Pair.Role == Accept && phase != Decls) { return Header(phase, Syntax); }
+        return Header(phase, Ignore);
+    }
+    if (phase == Decls && depth != 0usize) { return Header(Decls, Shift); }
+    let tag = HeaderWord(in src, event.Start, event.Stop);
+    if (tag == Ignore) { return Header(phase, Shift); }
+    if (phase == NeedModule && tag == KwModule) { return Header(ModulePart, Shift); }
+    if (phase == Decls) {
+        if (tag == ImportHead) { return Header(ImportPart, ImportHead); }
+        return Header(Decls, Shift);
+    }
+    return ImportPath(phase, tag);
+}
+
+private PairEvent CheckedPair(SurfaceEvent event, byte role)
+    ~> calls(PairFailure)
+{
+    let pair = event.Pair;
+    if (role == Syntax) {
+        let at = if (event.Start == event.Stop) pair.Start else event.Start;
+        return PairFailure(pair.Next, Syntax, at);
+    }
+    return pair;
+}
+
+private Transcript SurfaceOutput(ref Span<byte> dst, usize written, PairEvent pair, SurfaceEvent event, byte role)
+    ~> writes(dst), calls(AppendRange)
+    requires dst.CanRead && dst.CanWrite
+{
+    let o = AppendRange(ref dst, written, pair.Role, pair.Start, pair.Stop);
+    if (o == 0usize && pair.Role != Ignore) { return Transcript(0usize, Limit); }
+    if (pair.Role == Accept || pair.Role == Syntax || pair.Role == Limit) { return Transcript(o, pair.Role); }
+    if (event.Start == event.Stop) { return Transcript(o, NoneYet); }
+    let end = AppendRange(ref dst, o, role, event.Start, event.Stop);
+    if (end == 0usize) { return Transcript(0usize, Limit); }
+    return Transcript(end, NoneYet);
+}
+
+public Transcript Surface(in Span<byte> src, ref Span<byte> slots, ref Span<byte> dst)
+    ~> reads(src), writes(slots, dst), calls(SurfaceStep, ReadHeader, CheckedPair, SurfaceOutput, Complete)
+    requires src.CanRead && slots.CanRead && slots.CanWrite && dst.CanRead && dst.CanWrite
+{
+    if (src.Length > 65536usize || dst.Length > 8388608usize ||
+        !src.Disjoint(slots) || !src.Disjoint(dst) || !slots.Disjoint(dst)) {
+        return Transcript(0usize, Limit);
+    }
+    let capacity = dst.Length;
+    var w = Window(0usize, Plain, 0usize, 0usize, 0usize, 0usize, 0usize, 0usize, 0usize);
+    var literal = 0usize;
+    var phase = NeedModule;
+    var output = Transcript(0usize, NoneYet);
+    // At EOF flush a line comment and pending pair, then emit the verdict.
+    var budget = src.Length + 3usize;
+    while (budget > 0usize && output.Verdict == NoneYet)
+        invariant slots.CanRead && slots.CanWrite && dst.CanRead && dst.CanWrite
+        decreases budget
+    {
+        let event = SurfaceStep(in src, ref slots, w, literal);
+        let header = ReadHeader(in src, event, phase, w.Depth);
+        let pair = CheckedPair(event, header.Role);
+        output = SurfaceOutput(ref dst, output.Written, pair, event, header.Role);
+        phase = header.Phase;
+        literal = event.Literal;
+        w = event.Pair.Next;
+        budget = budget - 1usize;
+    }
+    return Complete(output, capacity);
 }

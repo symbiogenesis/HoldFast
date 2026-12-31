@@ -3848,6 +3848,26 @@ class _StatementsMixin:
             self.mutable_locals = saved_mutable
             self.readonly_span_vars = saved_readonly
 
+    def _loop_preserves_span(self: _Elaborator, entry: _Term, after: _Term) -> bool:
+        # A helper can update the store on just one branch. Require
+        # preservation on every path, even one the guard might exclude.
+        pending = [after]
+        seen: set[_Term] = set()
+        while pending:
+            value = self.whnf(pending.pop())
+            if value in seen:
+                continue
+            seen.add(value)
+            if value.kind == "if":
+                pending.extend(value.args[2:])
+            elif not self._same_span_descriptor(entry, value):
+                # An unconditional store may follow a conditional one.
+                head, args = self.spine(value)
+                if head != _constant("Span_Write") or len(args) != 4 or not self._same_span_descriptor(args[1], value):
+                    return False
+                pending.append(args[1])
+        return True
+
     def _elaborate_while_statement(
         self: _Elaborator,
         statement: Node,
@@ -3973,6 +3993,15 @@ class _StatementsMixin:
                 _, measure, spec = measures[0]
                 post_env = self._fold_loop(extended, sym_env, step_env, changed, self._loop_nat(measure, spec),
                                            self.fresh(_NAT), sym_cond)
+                # As for [returning loops](elaborate_borrows.py#_same_span_descriptor),
+                # keep the entry descriptor only when one arbitrary iteration
+                # preserves all its fields. The fold supplies the updated store.
+                for name in changed:
+                    if (name in self.entry_env and self.entry_env[name].term.value in self.ref_parameters
+                            and sym_env[name].type == _app(_constant("Span"), _U8)
+                            and self._loop_preserves_span(sym_env[name].term, step_env[name].term)):
+                        store = _apps(_constant("Span_ReplaceStore"), _U8, extended[name].term, post_env[name].term)
+                        post_env[name] = _Binding(store, extended[name].type)
                 if search is not None:
                     self.search_folds[post_env[changed[0]].term] = search
             post_assumed = self._assume_loop_invariants(contracts, post_env)

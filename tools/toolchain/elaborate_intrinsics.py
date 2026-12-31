@@ -2703,6 +2703,15 @@ class _IntrinsicsMixin:
         }
         if not changed_owners:
             return
+        # An [authority-free record](elaborate_borrows.py#_type_crosses_modes)
+        # cannot return a live view. Avoid expanding every branch of the
+        # computation that built it, especially after writing a parser stack.
+        if (use == "return" and self.current_return_type is not None
+                and self.current_return_type.kind == "const"
+                and self.current_return_type.value in self.records_by_type
+                and self._type_crosses_modes(self.current_return_type, runtime_represented=True)
+                and self.infer(value) == self.current_return_type):
+            return
         skip_ids: set[int] = set()
         val_w = self.whnf(value)
         for vname, updates in self.slice_view_own_updates.items():

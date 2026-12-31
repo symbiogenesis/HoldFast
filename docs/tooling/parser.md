@@ -76,12 +76,19 @@ spend budget or decrease the number of symbols still to push at the same
 budget. A failed [progress check](../../tools/toolchain/parser/Pure.hf#Advances)
 or exhausted stack produces a limit refusal.
 
-The seed [emits](../../tools/toolchain/parser/Pure.hf#Emit) shifts, marks,
-reductions and a terminal verdict. Each reduction specifies the
+The [HoldFast driver](../../tools/toolchain/parser/Pure.hf#Parse) fills the
+token window, advances the stack and [emits](../../tools/toolchain/parser/Pure.hf#Emit)
+shifts, marks, reductions and a terminal verdict. Each reduction specifies the
 [field layout](../../tools/toolchain/parser/Pure.hf#Fields) for its production,
-including punctuation, optional fields and lists. The
-[C11 adapter](../../tools/toolchain/parser/pure_driver.c) handles bounded I/O,
-provides storage, checks guard bytes and drives the transitions. The
+including punctuation, optional fields and lists. A
+[transcript](../../tools/toolchain/parser/Pure.hf#Append) record uses seven
+bytes for the code and two little-endian offsets. Marks and reductions
+add eight field bytes. The output span holds at most 8 MiB. If it fills
+before the verdict, the driver reports a limit and publishes zero bytes.
+
+The [C11 adapter](../../tools/toolchain/parser/pure_driver.c) provides disjoint
+spans in one allocation, calls the selected driver once, checks the guard
+bytes and writes the returned prefix. The
 [host reader](../../tools/toolchain/native_parser.py) checks UTF-8, token
 coverage between comments and whitespace, reduction balance and field names.
 It assembles the located schema-1 tree from the postorder events.
@@ -90,8 +97,13 @@ Run `python tools/run.py holdfast audit tools/toolchain/parser/Pure.hf`
 to replay the contracts. The scanner contract bounds a step to three bytes
 and requires a positive advance on every step without an output. A successful
 progress check implies the stack height fits and the budget or push count
-decreases as described above. These local guarantees leave grammar correctness
-and completeness open.
+decreases as described above. The [publication check](../../tools/toolchain/parser/Pure.hf#Publishable)
+requires a nonzero verdict and a positive byte count within capacity.
+For each mutable span the [loop checker](../../tools/toolchain/elaborate_statements.py#_loop_preserves_span)
+retains the entry descriptor when every branch preserves its fields and
+uses the loop's final store. [Controls](../../tools/tests/test_holdfast_parser_loops.py)
+exercise conditional writes, descriptor changes and an overlapping returned
+view. These local guarantees leave grammar correctness and completeness open.
 
 Use `python tools/run.py holdfast-parser check-native-parser` for the
 [migration corpus](#pure-parser-comparison) and additional lexical controls.
@@ -102,11 +114,37 @@ Gallina bytes on acceptance and matching categories and positions on refusal.
 It records the input, executable and output digests. A separate control
 parses one constant declaration with space for 0, 7, 8, 12 and 13 pending
 symbols. It checks refusal offsets on the first four runs and the complete
-Menhir tree at capacity 13.
+Menhir tree at capacity 13. That tree takes exactly 197 transcript bytes.
+At capacity 196 the caller receives a limit.
 
-A separate surface scan compares [parenthesis pairs](#parentheses-in-surface-expressions)
-and the first nontrivia follower against Menhir token ranges in the examples
-and the parser's own source. The [HoldFast index](../../tools/toolchain/parser/Pure.hf#IndexPair)
+### Surface index
+
+Run the following to inspect a file with a selective import.
+
+```text
+python tools/run.py holdfast-parser parse-native examples/math-packages/helpers/v1/Bounds.hf --surface-index
+```
+
+The [surface driver](../../tools/toolchain/parser/Pure.hf#Surface)
+returns the original byte ranges of tokens and comments in `layout`.
+The [header rules](../../tools/toolchain/parser/Pure.hf#ReadHeader) identify the
+module and top-level imports. In `names`, a qualified name has one spelling
+and its full source interval, including any intervening trivia. The `import`
+role starts a new path with its own optional alias or selection list.
+An `item_alias` renames the preceding `item`. The `pairs` entries give the
+byte ranges of parentheses and classify the following text.
+
+The index helps locate dependencies before resolving them. It checks path
+and selection structure and [numeric separators and digit limits](../../tools/toolchain/parser/Pure.hf#Number).
+Use the [full surface entry](../language/surface-grammar.md#entry-points)
+to validate keyword use, literal contents and declaration bodies. The index
+can succeed for a body that the full grammar rejects.
+
+`check-native-parser` compares these [names](../../tools/toolchain/native_parser.py#_reference_names),
+token and comment ranges, [parenthesis pairs](#parentheses-in-surface-expressions)
+and the first nontrivia follower against Menhir on the examples,
+[fixtures](../../tools/tests/fixtures/) and parser source.
+The [HoldFast index](../../tools/toolchain/parser/Pure.hf#IndexPair)
 stores the expected delimiter and two bytes of opening offset in each of
 256 slots. It delays publication until it can distinguish an arrow, a
 possible binder and other followers. The [controls](../../tools/tests/test_holdfast_native_parser.py)
