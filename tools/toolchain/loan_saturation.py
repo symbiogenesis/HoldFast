@@ -38,7 +38,7 @@ def region_graph(solver: regions.RegionSolver, solution: regions.RegionSolution)
         f"Build_cfg_node {p} INop {_list(str(ids[s]) for s in solver.successors.get(pt, ()))}"
         for pt, p in ids.items()
     )
-    exits = _list(str(p) for pt, p in ids.items() if not solver.successors.get(pt))
+    exits = _list(str(p) for pt, p in ids.items() if not solver.successors.get(pt, ()))
     issues = _list(f"({ids[i.point]},{origin(i.origin)},{loan(i.loan)})" for i in solver.origin_loans)
     subsets = _list(
         f"({p},{origin(a)},{origin(b)})"

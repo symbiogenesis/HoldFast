@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+/* SPDX-License-Identifier: Apache-2.0 */
 // Bounded host for the [predictive grammar](Pure.hf). The generated
 // definitions precede this adapter in one translation unit.
 #include <stdio.h>
