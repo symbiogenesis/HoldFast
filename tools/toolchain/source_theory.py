@@ -10,8 +10,10 @@ from toolchain.hashing import file_sha256, sha256_bytes
 from toolchain.jsonutil import unique_object
 
 type Group = tuple[tuple[str, ...], tuple[str, ...]]
+_CORE = ("sync_core", "source_contracts", "source_contracts_review", "source_contracts_core")
 _CONTRACTS: Group = (
-    ("sync_core", "source_contracts", "source_contracts_review", "source_contracts_core"),
+    (*_CORE, "source_contracts_manifest", "source_contracts_locals", "source_contracts_tables",
+     "source_contracts_finite_review"),
     (
         *(f"ContractReview.{name}" for name in (
             "execution", "derivation", "vc", "ordered", "snapshot", "weakest", "exact",
@@ -23,10 +25,16 @@ _CONTRACTS: Group = (
         "Contracts.Guarded.swapped", "Contracts.Guarded.stale", "Contracts.Guarded.unavailable",
         "ContractCore.simulation", "ContractCore.weakest", "ContractCore.exact", "ContractCore.derivable",
         "ContractCore.error_prefix", "ContractCore.unreachable_write", "ContractCore.missing",
+        *(f"FiniteReview.{name}" for name in (
+            "public_calls", "execution", "inventory", "omission", "encoding", "locals", "express", "saved",
+            "lookup", "executable", "completeness", "supplied", "complete", "missing_error", "cleanup",
+            "order", "stale", "framing", "histories",
+        )),
+        "Manifest.sufficient", "Tables.correspondence",
     ),
 )
 _SAFETY: Group = (
-    (*_CONTRACTS[0], "source_safety_resources", "source_safety", "source_safety_steps",
+    (*_CORE, "source_safety_resources", "source_safety", "source_safety_steps",
      "source_safety_review", "source_contracts_safety"),
     ("SourceResources.acquire", "SourceResources.close", "SourceResources.finish", "SourceResources.handoff",
      "SourceSafety.progress", "SourceSafety.safety", "SourceSafety.substitution", "SourceSafety.instantiate",
@@ -98,7 +106,7 @@ def _groups(section: str | None) -> dict[str, Group]:
 # Bind the exported names, unit order and independent statement files.
 # A change to a reviewed interface requires comparing it to the rule again.
 _REVIEW = {
-    "contracts": "03026e1454dcebd7f3169cfcbc4e94fdb3cc0f57eaf4d6a62191c8561c811cdd",
+    "contracts": "02d84f204044deb13b711862d12813a996217d850cf15c16ba8646da44748b04",
     "safety": "9c434a6893cf29139a6248a840d253884bc5f0dda0fae3fee207117619d0b246",
     "loans": "4898d9f6788178078ae59e7599e290c03aa7cc2080e96a0459eb21c2b118392e",
     "arithmetic": "a7654d0af2c4403fd0adcf85c7715f5898eef4eb93e60778e8989c80216009b6",
