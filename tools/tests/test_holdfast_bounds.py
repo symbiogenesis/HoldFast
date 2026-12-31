@@ -32,6 +32,7 @@ def _bounds() -> None:
     nonzero = exported("TryNonZero")
     predecessor = exported("NonZero_Predecessor")
     divide = exported("Divide")
+    div_rem = exported("DivRem")
     ceiling = exported("DivCeil")
     proof = rf"""Import {module}.
 Fixpoint position (n : nat) (p : holdfast_Fin n) : nat :=
@@ -90,6 +91,20 @@ Proof. destruct d; [reflexivity | split; reflexivity]. Qed.
 
 From Stdlib Require Import Arith.PeanoNat Lia.
 
+Theorem checked_div_rem (n d : nat) :
+  match {nonzero} d with
+  | inl _ => d = 0
+  | inr x =>
+    let '(q, r) := {div_rem} n x in
+    q = n / d /\ r = n mod d /\ n = q * d + r /\ r < d
+  end.
+Proof.
+  destruct d as [|k]; [reflexivity |].
+  change (n / S k = n / S k /\ n mod S k = n mod S k /\
+          n = n / S k * S k + n mod S k /\ n mod S k < S k).
+  repeat split; [rewrite Nat.mul_comm; apply Nat.div_mod | apply Nat.mod_upper_bound]; lia.
+Qed.
+
 Theorem smallest_cover (n d groups : nat) :
   match {nonzero} d with
   | inl _ => d = 0
@@ -104,7 +119,8 @@ Proof.
     pose proof (Nat.mod_upper_bound n (S k) ltac:(lia)). nia.
 Qed.
 """
-    audited = [*exports, "index_step", "index_missing", "index_position", "read_both", "checked_division", "smallest_cover"]
+    audited = [*exports, "index_step", "index_missing", "index_position", "read_both",
+               "checked_division", "checked_div_rem", "smallest_cover"]
     proof += "".join(f"Print Assumptions {name}.\n" for name in audited)
     rocq_cache.replay_gallina("Bounds", gallina, proof, expected_reports=len(audited), audit_module=module)
 
@@ -119,6 +135,8 @@ def _refusals() -> None:
         for old, new, site in (
             (b"Vec<B, n> right", b"Vec<B, 1> right", b"At(right, index)"),
             (b"Divide(value, NonZero(k))", b"Divide(value, k)", b"Divide(value, k)"),
+            (b"DivRem(17, NonZero(4)) == (3, 2)", b"DivRem(17, NonZero(4)) == (2, 3)", b"== (2, 3)"),
+            (b"DivRem(15, NonZero(4))", b"DivRem(15, 5)", b"DivRem(15, 5)"),
             (b"DivCeil(17, NonZero(4)) == 4", b"DivCeil(17, NonZero(4)) == 3", b"DivCeil(17, NonZero(4)) == 3"),
             (b"DivCeil(15, NonZero(4))", b"DivCeil(15, 5)", b"DivCeil(15, 5)"),
         ):

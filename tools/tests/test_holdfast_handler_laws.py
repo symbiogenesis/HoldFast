@@ -39,6 +39,8 @@ _HANDLER_ASYNC_PROOFS = (
     "ha_incarnation_exhaustion_preserves_inputs",
     "ha_stale_incarnation_cannot_observe",
     "ha_commit_cancel_arbitration",
+    "ha_phase_reply",
+    "ha_not_live_preserves_scope",
     "ha_commit_then_cancel_completes_normally",
     "ha_precommit_cancel_never_commits_ok",
     "ha_cleanup_forbids_spawn",
@@ -69,7 +71,7 @@ def _emitted_handler_async_rocq_replay() -> None:
     checker = HandlerAsyncChecker()
     verdicts = checker.run_qualification_suite()
     ensure(len(verdicts) == 3, f"expected 3 qualification specs, got {len(verdicts)}")
-    verdicts += (checker.run_spec(_interleaved_continuations()),)
+    verdicts += (checker.run_spec(_interleaved_continuations()), checker.run_spec(_stale_requests()))
     for verdict in verdicts:
         ensure(verdict.accepted, f"qualification spec {verdict.name} failed: {verdict.errors}")
         ensure(not solver_ledger.ledger(verdict.emitted_gallina), f"{verdict.name} emitted axioms")
@@ -85,6 +87,7 @@ def _emitted_handler_async_rocq_replay() -> None:
         ("HandlerAsyncSpec_OneShotLoanAndDelayWitness", ("spec_computed_matches", "spec_bound_sound", "spec_cont_linear")),
         ("HandlerAsyncSpec_IncarnationAndCancelArbitration", ("spec_computed_matches", "spec_bound_sound", "spec_incarnation_retired", "spec_spawn_after_latch")),
         ("HandlerAsyncSpec_Interleaved", ("spec_resources_separated", "spec_cont_linear", "spec_cont_disposed_1")),
+        ("HandlerAsyncSpec_StaleRequests", ("spec_spawn_after_latch",)),
     )
     reported_axioms, _, _ = rocq_cache.verify_gallina_units(
         [
@@ -95,7 +98,7 @@ def _emitted_handler_async_rocq_replay() -> None:
         audit_imports=unit_names,
         theorem_refs=[f"{stem}.{module}.{name}"
                       for stem, (module, names) in zip(unit_names, audit_targets, strict=True)
-                      for name in (*names, "spec_control_trace")],
+                      for name in (*names, "spec_control_trace", "spec_cancellation_trace")],
         module_name="HandlerAsyncSpec",
         audit_filename="AuditSpecs.v",
         prefix="holdfast-handler-emit-",
@@ -435,8 +438,17 @@ def _continuation_replay_and_separation() -> None:
         "Definition spec_cont_1 : HandlerAsyncLaws.ContState :=\n"
         "  HandlerAsyncLaws.capture_cont [(HandlerAsyncLaws.RKUniqueToken 1)] (HandlerAsyncLaws.mkHandle 4 0) false",
         "HandlerAsyncLaws.dispose_cont spec_cont_1 = Some",
+        "HandlerAsyncLaws.has_active_loans disp = false",
+        "forall reply, HandlerAsyncLaws.resume_cont k' reply = None",
     ):
         ensure(fragment in verdict.emitted_gallina, f"missing matching action: {fragment}")
+
+    pinned = ContEventSpec("capture", "k", (ResourceSpec("pinned_loan", 7),))
+    for closed in ((), (8,)):
+        dispose = ContEventSpec("dispose", "k", closed_loan_ids=closed)
+        missing = checker.run_spec(HandlerAsyncSpec("OpenLoan", cont_events=(pinned, dispose)))
+        ensure(not missing.accepted and not missing.emitted_gallina and "loan-closure" in " ".join(missing.errors),
+               f"disposal did not require the captured loan: {missing.errors}")
 
     token = ResourceSpec("unique_token", 7)
     shared = ResourceSpec("shared_cap", 8)
@@ -453,6 +465,43 @@ def _continuation_replay_and_separation() -> None:
     events_shared = (capture, ContEventSpec("resume", "k", (shared, shared)))
     accepted = checker.run_spec(HandlerAsyncSpec("SharedReply", cont_events=events_shared))
     ensure(accepted.accepted, f"repeated shared capabilities should remain valid: {accepted.errors}")
+
+
+def _stale_requests() -> HandlerAsyncSpec:
+    return HandlerAsyncSpec("StaleRequests", scope_events=(
+        ScopeEventSpec("cancel_request", "first"),
+        ScopeEventSpec("spawn", "first", body_events=1),
+        ScopeEventSpec("complete", "first", outcome="completed_err"),
+        ScopeEventSpec("cancel_request", "first"),
+        ScopeEventSpec("direct_await", "helper", ready=True, body_events=1),
+        ScopeEventSpec("spawn", "second", body_events=1),
+        ScopeEventSpec("commit", "second"),
+        ScopeEventSpec("cancel_request", "second"),
+        ScopeEventSpec("complete", "second", outcome="ok"),
+        ScopeEventSpec("cancel_request", "second"),
+        ScopeEventSpec("cancel_request", "missing"),
+        ScopeEventSpec("spawn", "third", outcome="cancelled"),
+    ))
+
+
+def _stale_cancellation() -> None:
+    checker = HandlerAsyncChecker()
+    verdict = checker.run_spec(_stale_requests())
+    ensure(verdict.accepted and verdict.cancel_replies == (
+        ("first", "not_live"), ("first", "not_live"), ("second", "too_late"),
+        ("second", "not_live"), ("missing", "not_live"),
+    ) and verdict.unstarted_cancelled_tasks == ("third",), f"stale request changed the scope: {verdict}")
+    for terminal in ("ok", "failed"):
+        events = (
+            ScopeEventSpec("spawn", "a"),
+            ScopeEventSpec("complete", "a", outcome=terminal),
+            ScopeEventSpec("cancel_request", "a"),
+            ScopeEventSpec("spawn", "b", body_events=1),
+        )
+        result = checker.run_spec(HandlerAsyncSpec("AfterCompletion", scope_events=events))
+        ensure(result.cancel_replies == (("a", "not_live"),) and result.accepted == (terminal == "ok")
+               and result.sibling_latch_triggered == (terminal == "failed"),
+               f"stale cancellation lost the previous latch state: {result.errors}")
 
 
 def _terminal_outcomes() -> None:
@@ -623,6 +672,7 @@ def cases() -> list[Case]:
             _adversarial_negative_neighbors,
         ),
         Case("cancellation and terminal outcomes cannot be overwritten", _terminal_outcomes),
+        Case("a stale cancellation preserves the scope latch", _stale_cancellation),
         Case("continuation replay pairs captures with separated replies", _continuation_replay_and_separation),
         Case(
             "handler_laws --spec JSON roundtrip",

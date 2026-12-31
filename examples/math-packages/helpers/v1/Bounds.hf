@@ -36,6 +36,36 @@ public definition Option<NonZero> TryNonZero(Nat value) => match (value)
 /// Divide by a previously checked divisor.
 public definition Nat Divide(Nat value, NonZero divisor) => value / Succ(divisor.Predecessor);
 
+/// Return the quotient and remainder, in that order, using one checked divisor.
+public definition (Nat, Nat) DivRem(Nat value, NonZero divisor) => (Divide(value, divisor), value % Succ(divisor.Predecessor));
+
+/// Full groups and a strictly smaller leftover account for every entry.
+public lemma DivRemBounds(Nat value, NonZero divisor)
+    ensures DivRem(value, divisor).Item1 == Divide(value, divisor)
+    ensures value == DivRem(value, divisor).Item1 * Succ(divisor.Predecessor) + DivRem(value, divisor).Item2
+    ensures DivRem(value, divisor).Item2 < Succ(divisor.Predecessor)
+proof
+{
+    assert DivRem(value, divisor).Item1 == Divide(value, divisor);
+    let d = Succ(divisor.Predecessor);
+    assert value == (value / d) * d + value % d;
+    assert value % d < d;
+}
+
+/// Empty, exact and partial groups and division by one.
+public lemma DivRemCases()
+    ensures DivRem(0, NonZero(4)) == (0, 0)
+    ensures DivRem(15, NonZero(4)) == (3, 0)
+    ensures DivRem(17, NonZero(4)) == (3, 2)
+    ensures DivRem(17, NonZero(0)) == (17, 0)
+proof
+{
+    assert DivRem(0, NonZero(4)) == (0, 0);
+    assert DivRem(15, NonZero(4)) == (3, 0);
+    assert DivRem(17, NonZero(4)) == (3, 2);
+    assert DivRem(17, NonZero(0)) == (17, 0);
+}
+
 /// Count groups of the given size, including a final partial group.
 public definition Nat DivCeil(Nat value, NonZero divisor) => match (value)
 {

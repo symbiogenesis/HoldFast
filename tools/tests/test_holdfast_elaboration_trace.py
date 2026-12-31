@@ -66,6 +66,21 @@ def _weak_head_work_charge() -> None:
                "weak-head reduction changed its value or work charge")
 
 
+def _budget_diagnostics() -> None:
+    checker = elaborate._Elaborator(_SurfaceSyntaxDecoder(b""))
+    for work, reductions, message in (
+        (0, 1, "elaboration work budget exhausted"),
+        (1, 0, "definitional reduction budget exhausted"),
+        (0, 0, "elaboration work and definitional reduction budgets exhausted"),
+    ):
+        checker.work, checker.reductions = work, reductions
+        with raises(HoldFastError) as raised:
+            checker.tick(reduction=True)
+        error = raised.exception
+        ensure(error.kind == "limit" and error.budget_exhausted and error.message == message, str(error))
+        ensure((checker.work, checker.reductions) == (work - 1, reductions - 1), "wrong reduction charge")
+
+
 def _limits() -> None:
     tracer = elaboration_trace.Recorder(max_rows=1, max_definitions=1)
     tracer.start({"kind": "definition", "span": [10, 20], "name": {"text": "First"}})
@@ -160,6 +175,7 @@ def cases() -> list[Case]:
     return [Case("bounded sharing preserves free binder identities", _sharing),
             Case("recursive reference scan shares work without changing its budget", _recursive_reference_sharing),
             Case("weak-head reduction retains exact entry and resolution charges", _weak_head_work_charge),
+            Case("limit diagnostics name each exhausted elaboration budget", _budget_diagnostics),
             Case("unfolding truncation preserves retained counters", _limits),
             Case("shadow isolates speculative unification and checks rollback", _shadow),
             Case("native trace binds source, output, and actual unfolding", _source_bound, lane="toolchain")]

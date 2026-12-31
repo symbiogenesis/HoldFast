@@ -11437,3 +11437,84 @@ checked five guides against exact declaration spans. Removing a topic,
 redirecting an example to a missing declaration and exceeding the display
 bound each blocked publication. The [guides](../tooling/authoring-tools.md#quick-guides)
 share the search index and its lock checks.
+
+## Show the goal, supplied proposition and missing premise on direct proof failures
+
+The [proof probes](../../tools/tests/test_holdfast_proof_probe.py) distinguished
+a proof of `n == 4` offered for `n == 5` from a missing precondition of
+`Four(n)`. The bounded comparison preserved the original refusal when
+the propositions were too large to display.
+
+## Identify exhausted elaboration and reduction budgets separately
+
+The [charge tests](../../tools/tests/test_holdfast_elaboration_trace.py)
+exhausted work, reductions and both together. Each refusal identified the
+spent budgets and charged the same final step.
+
+## Explain rejected symbolic grades and branch demand mismatches
+
+The [grade checks](../../tools/tests/test_holdfast_graded.py) reported
+`q + r = q + q` for an exact branch mismatch and `max(q, r) <= q` for
+a bounded allowance. A type-use mismatch pointed to the type row. The
+display limit suppressed an oversized expression.
+
+## Link first use and conflict sites for consuming callbacks and reserved receivers
+
+The [loan checks](../../tools/tests/test_holdfast_loan_returns.py) linked
+a second `FnOnce` call to its first use and a conflicting mutation to
+the reserved receiver. The [diagnostic session](../../tools/tests/test_holdfast_diagnostic_session.py)
+retained the related source ranges.
+
+## Preview shorter single-clause declaration proofs
+
+The [preview checks](../../tools/tests/test_holdfast_mathematical_preview.py)
+preserved generated Gallina for `proof {}` and `proof by e;`. They
+refused changed proof terms, comments inside the edit, intervening steps,
+multiple guarantees and stale source. The source file stayed unchanged.
+
+## Try alternative imported lemmas against established premises
+
+The [suggestion trial](../../tools/tests/test_holdfast_proof_suggestions.py)
+placed a lemma requiring `offset == 0` before `Common.OffsetBound`.
+The probe skipped the unavailable premise and found the applicable lemma.
+The [locked workflow](../../examples/proof-suggestions/README.md) keeps
+the edit and kernel replay separate from the suggestion.
+
+## Spend Playground counterexample trials on referenced parameters
+
+The [Playground checks](../../tools/tests/test_holdfast_playground_math.py)
+found the failing call with the Boolean guard in second and last position
+within the same 128 trials. A reference beyond the scan limit kept its
+full input domain.
+
+## Check example results and the rejected lookup requirement
+
+The [Markdown checks](../../tools/tests/test_gate_execution.py) verified
+the two `Runtime(1)` examples against their respective results of 32 and
+256. The [offline reference](../../tools/tests/test_holdfast_offline_reference.py)
+required the sortedness clause of `LowerBound`. Another position on the
+same line, the same clause on `BinarySearch` and a different requirement
+on `LowerBound` all failed.
+
+## Return the quotient and remainder of checked natural division
+
+The [bounds tests](../../tools/tests/test_holdfast_bounds.py) replayed
+the [DivRem laws](../../examples/math-packages/helpers/v1/Bounds.hf) in
+Rocq for every successful divisor conversion. Both components agreed with
+natural division and remainder. Swapping the expected components and
+passing a raw divisor each failed.
+
+## Prove loan closure and permanent consumption for each disposal
+
+The [handler tests](../../tools/tests/test_holdfast_handler_laws.py)
+replayed disposal with a pinned loan and with interleaved continuations.
+Rocq checked consumption, discharged duties and refusal of every subsequent
+reply. Omitting the loan or closing another loan prevented emission.
+
+## Leave the scope latch unchanged on stale cancellation and replay the replies in Rocq
+
+The [cancellation replay](../../tools/rocq/handler_async_laws.v#replay_cancellations)
+checked ordered replies and children cancelled before starting.
+[Trace tests](../../tools/tests/test_holdfast_handler_laws.py) allowed
+a ready helper and a new child after `not_live`, and preserved earlier
+cancellation after a failed child or a `too_late` reply.

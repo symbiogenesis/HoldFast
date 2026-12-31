@@ -405,8 +405,12 @@ class _Elaborator(
         self.work -= 1
         if reduction:
             self.reductions -= 1
-        if self.work < 0 or self.reductions < 0:
-            raise self.fail("limit", "elaboration work or definitional reduction budget exhausted")
+        if self.work < 0:
+            if self.reductions < 0:
+                raise self.fail("limit", "elaboration work and definitional reduction budgets exhausted")
+            raise self.fail("limit", "elaboration work budget exhausted")
+        if self.reductions < 0:
+            raise self.fail("limit", "definitional reduction budget exhausted")
 
     def fresh(self, value_type: _Term) -> _Term:
         return _term("var", value=self._fresh_binder(value_type))

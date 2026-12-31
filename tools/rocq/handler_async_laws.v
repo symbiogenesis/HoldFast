@@ -728,6 +728,56 @@ Proof.
     + subst. destruct live; reflexivity.
 Qed.
 
+(* Project an accepted [scope trace](../../docs/extensions/handlers-async.md#cancellation-commit-and-all-exits)
+   onto the events that determine cancellation replies and unstarted children.
+   An absent target and a terminal target have the same control reply. *)
+Inductive CancellationEvent :=
+| RegisterChild (id : nat)
+| CommitChild (id : nat)
+| FinishChild (id : nat) (failed : bool)
+| RequestCancel (id : nat).
+
+Definition phase_reply phase :=
+  match phase with
+  | PhasePreCommit => CtrlCancelCancelled
+  | PhaseCommitted => CtrlTooLate
+  | PhaseTerminal => CtrlNotLive
+  end.
+
+Theorem ha_phase_reply t :
+  phase_reply (if tr_live t then tr_phase t else PhaseTerminal) =
+  fst (task_cancel_request t).
+Proof. destruct t as [[] started [] latched be ce out]; reflexivity. Qed.
+
+Definition set_phase (phases : nat -> CommitPhase) id phase :=
+  fun i => if i =? id then phase else phases i.
+
+Fixpoint replay_cancellations (phases : nat -> CommitPhase) (latched : bool)
+    (events : list CancellationEvent) : list (nat * CancelControlReply) * list nat :=
+  match events with
+  | [] => ([], [])
+  | RegisterChild id :: rest =>
+      let phase := if latched then PhaseTerminal else PhasePreCommit in
+      let '(replies, stopped) := replay_cancellations (set_phase phases id phase) latched rest in
+      (replies, if latched then id :: stopped else stopped)
+  | CommitChild id :: rest =>
+      replay_cancellations (set_phase phases id PhaseCommitted) latched rest
+  | FinishChild id failed :: rest =>
+      replay_cancellations (set_phase phases id PhaseTerminal) (latched || failed) rest
+  | RequestCancel id :: rest =>
+      let reply := phase_reply (phases id) in
+      let marked := match reply with CtrlNotLive => latched | _ => true end in
+      let '(replies, stopped) := replay_cancellations phases marked rest in
+      ((id, reply) :: replies, stopped)
+  end.
+
+Theorem ha_not_live_preserves_scope phases latched id rest :
+  phases id = PhaseTerminal ->
+  replay_cancellations phases latched (RequestCancel id :: rest) =
+  let '(replies, stopped) := replay_cancellations phases latched rest in
+  ((id, CtrlNotLive) :: replies, stopped).
+Proof. intro H. cbn [replay_cancellations]. now rewrite H. Qed.
+
 Theorem ha_commit_then_cancel_completes_normally :
   forall t ready cleanup_cost normal_val,
     tr_live t = true ->

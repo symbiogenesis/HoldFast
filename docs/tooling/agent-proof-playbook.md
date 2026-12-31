@@ -17,8 +17,11 @@ The [threat model](../assurance/threat-model.md) explains what the audit can est
 3. Use a [named hole](elaboration-prototype.md#named-goals) such as `by ?step`
    to inspect the expected proposition and local facts. Earlier errors can
    hide later goals. Resolve every hole before building.
-4. Preserve the contract while repairing the proof. Check that the final
-   proof introduces no axioms.
+4. To find an imported lemma for an existing step, use
+   [`suggest-proof`](../../examples/proof-suggestions/README.md). It tries
+   candidates against the premises available at that step.
+5. If the proof repeats its only postcondition, [preview a shorter proof](authoring-tools.md#shorten-a-proof).
+   Preserve the contract and check that the final proof introduces no axioms.
 
 ## 2. Using the firewalled proof harness (MCP)
 

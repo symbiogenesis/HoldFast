@@ -766,17 +766,13 @@ class HandlerAsyncChecker:
                         f"{ev.task_id}: commit-phase violation: cannot reset linearized commit back to pre_commit"
                     )
             elif ev.kind == "cancel_request":
-                cancel_latched = True
                 task = tasks.get(ev.task_id)
                 if task is None or not task.live or task.phase == "terminal":
                     replies.append((ev.task_id, "not_live"))
                     continue
-                if task.phase == "committed":
-                    task.cancel_latched = True
-                    replies.append((ev.task_id, "too_late"))
-                    continue
+                cancel_latched = True
                 task.cancel_latched = True
-                replies.append((ev.task_id, "cancel_cancelled"))
+                replies.append((ev.task_id, "too_late" if task.phase == "committed" else "cancel_cancelled"))
             else:
                 # ev.kind == "complete"
                 task = tasks.get(ev.task_id)
@@ -866,6 +862,40 @@ class HandlerAsyncChecker:
             "Proof. eexists. reflexivity. Qed.\n"
         )
 
+    @staticmethod
+    def _cancellation_trace(
+        events: tuple[ScopeEventSpec, ...],
+        replies: tuple[tuple[str, CancelReply], ...],
+        unstarted: tuple[str, ...],
+    ) -> str:
+        """Check the ordered replies and post-latch registrations against the input events."""
+        names: dict[str, int] = {}
+        trace = []
+        for event in events:
+            identifier = names.setdefault(event.task_id, len(names))
+            match event.kind:
+                case "spawn":
+                    step = f"RegisterChild {identifier}"
+                case "commit":
+                    step = f"CommitChild {identifier}"
+                case "complete":
+                    step = f"FinishChild {identifier} {str(event.outcome == 'failed').lower()}"
+                case "cancel_request":
+                    step = f"RequestCancel {identifier}"
+                case _:
+                    continue
+            trace.append(f"HandlerAsyncLaws.{step}")
+        codes = {"cancel_cancelled": "CtrlCancelCancelled", "too_late": "CtrlTooLate", "not_live": "CtrlNotLive"}
+        expected = "; ".join(f"({names[task]}, HandlerAsyncLaws.{codes[reply]})" for task, reply in replies)
+        stopped = "; ".join(str(names[task]) for task in unstarted)
+        return (
+            "Theorem spec_cancellation_trace :\n"
+            "  HandlerAsyncLaws.replay_cancellations (fun _ => HandlerAsyncLaws.PhaseTerminal) false\n"
+            f"    [{'; '.join(trace)}] =\n"
+            f"    ([{expected}], [{stopped}]).\n"
+            "Proof. reflexivity. Qed.\n"
+        )
+
     def _emit_gallina(
         self,
         spec: HandlerAsyncSpec,
@@ -892,7 +922,10 @@ class HandlerAsyncChecker:
         )
         captures = {ev.cont_id: ev for ev in spec.cont_events if ev.kind == "capture"}
         actions = (ev for ev in spec.cont_events if ev.kind in ("resume", "dispose"))
-        extra_theorems = [self._control_trace(spec.cont_events)]
+        extra_theorems = [
+            self._control_trace(spec.cont_events),
+            self._cancellation_trace(spec.scope_events, cancel_replies, unstarted_cancelled),
+        ]
         for index, action in enumerate(actions):
             capture = captures[action.cont_id]
             suffix = f"_{index}" if index else ""
@@ -929,13 +962,17 @@ class HandlerAsyncChecker:
                     f"Theorem spec_cont_disposed{suffix} :\n"
                     "  exists k' disp,\n"
                     f"    HandlerAsyncLaws.dispose_cont {cont} = Some (k', disp) /\\\n"
+                    "    HandlerAsyncLaws.k_consumed k' = true /\\\n"
                     "    HandlerAsyncLaws.has_pending_erasure disp = false /\\\n"
-                    "    HandlerAsyncLaws.has_pending_verdicts disp = false.\n"
+                    "    HandlerAsyncLaws.has_pending_verdicts disp = false /\\\n"
+                    "    HandlerAsyncLaws.has_active_loans disp = false /\\\n"
+                    "    forall reply, HandlerAsyncLaws.resume_cont k' reply = None.\n"
                     "Proof.\n"
                     f"  destruct (HandlerAsyncLaws.dispose_cont {cont}) as [[k' disp] |] eqn:Hdisp; [| discriminate].\n"
                     "  exists k', disp. split; [reflexivity |].\n"
-                    f"  destruct (HandlerAsyncLaws.ha_zero_shot_dispose_clears_duties {cont} k' disp [] Hdisp) as [_ [He [Hv _]]].\n"
-                    "  split; [exact He | exact Hv].\n"
+                    f"  pose proof (fun reply => HandlerAsyncLaws.ha_zero_shot_dispose_clears_duties {cont} k' disp reply Hdisp) as H.\n"
+                    "  destruct (H []) as [Hc [He [Hv [Hl _]]]].\n"
+                    "  repeat split; try assumption. intro reply. apply (H reply).\n"
                     "Qed."
                 )
 

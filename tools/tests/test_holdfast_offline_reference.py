@@ -96,6 +96,8 @@ def _search(bundle: Path, page: str, ids: list[str]) -> None:
            "nested optional results lost their generic signature")
     ensure(query('sig:"(Nat,NonZero)->Nat"') == ["Math.Bounds.DivCeil", "Math.Bounds.Divide"],
            "checked division signatures missing from the library")
+    ensure(query('sig:"(Nat,NonZero)->(Nat,Nat)"') == ["Math.Bounds.DivRem"],
+           "missing checked quotient and remainder pair")
     ensure(query("sliceindex") == ["Client.Slices.SliceIndex", "Sequences.Order.SliceIndex"],
            "text search collapsed qualified declarations")
     query('sig:"(byte', error="matching double quotes")
