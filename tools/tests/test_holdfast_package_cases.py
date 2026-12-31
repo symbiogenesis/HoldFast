@@ -12,15 +12,26 @@ from typing import cast
 from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure, raises
-from toolchain import package_cases, package_selection, packages, sync_lowering
+from toolchain import (
+    HoldFastError,
+    elaborate,
+    package_cases,
+    package_selection,
+    packages,
+    parser,
+    solver_ledger,
+    sync_lowering,
+)
 from toolchain.elaborate_types import CheckedElaboration
 
 ROOT = TOOLS.parent
 MANIFEST = ROOT / "examples/copy_service.cases.toml"
 COPY_OBSERVATIONS = [
-    "wire-wrap", "payload-limits", "view-bounds", "submitted",
+    "wire-wrap", "payload-limits", "view-bounds", "zero-generation-refused",
+    "submitted", "busy-renewal-refused",
     "short-buffer-refused", "refusal-preserved-outputs", "retry-succeeded",
     "staged-snapshot-delivered", "destination-suffix-preserved",
+    "drained-renewal-succeeded",
 ]
 
 
@@ -122,6 +133,54 @@ def _copy_service() -> None:
         ensure("containing 'uninitialized'" in str(error.exception), str(error.exception))
 
 
+def _generation_contract() -> None:
+    source = (MANIFEST.parent / "copy_service.hf").read_bytes()
+    with parser.cached_build(ROOT) as compiled:
+        for before, after, guarantee in (
+            (b"ring.Generation = generation;\n    return true;", b"return false;", "InitGeneration_ensures"),
+            (b"let raw = (produced.WrappingSub(consumed)) & 0xFFu32;",
+             b"let raw = (produced.WrappingSub(consumed)) & 0x7Fu32;", "RingOccupancy_ensures"),
+        ):
+            ensure(source.count(before) == 1, f"missing generation control for {guarantee}")
+            mutant = source.replace(before, after).split(b"public bool HasLiveRequestId", 1)[0]
+            try:
+                checked = elaborate.elaborate(mutant, parser.parse_source(compiled, mutant, surface=True))
+            except HoldFastError as error:
+                line = mutant.splitlines()[error.line - 1]
+                ensure(error.kind == "type" and b"ensures result ==" in line,
+                       f"unexpected refusal for {guarantee} at {error.line} {line!r}: {error.message}")
+                continue
+            pending = solver_ledger.ledger(checked.gallina)
+            ensure(any(guarantee in entry.export for entry in pending), f"{guarantee} accepted a mutation: {pending}")
+
+
+def _span_conflicts() -> None:
+    original = (MANIFEST.parent / "copy_service_cases/overlapping.hf").read_bytes()
+    nested = original.replace(b"let src = arena.Slice(0usize, 2usize);",
+                              b"let outer = arena.Slice(1usize, 4usize); let src = outer.Slice(1usize, 2usize);")
+    symbolic = original.replace(b"BadOverlap()", b"BadOverlap(usize offset)").replace(
+        b"    ~> none\n{", b"    ~> none\n    requires offset <= 6usize\n{").replace(
+        b"arena.Slice(1usize", b"arena.Slice(offset")
+    with parser.cached_build(ROOT) as compiled:
+        for raw, first, second, overlap in (
+            (original, "[0..2)", "[1..3)", "[1..2)"),
+            (nested, "[2..4)", "[1..3)", "[2..3)"),
+            (symbolic, "[0..2)", "[unknown]", None),
+        ):
+            with raises(HoldFastError) as raised:
+                elaborate.elaborate(raw, parser.parse_source(compiled, raw, surface=True))
+            error = raised.exception
+            line = raw[:raw.index(b"return StageCopyByte")].count(b"\n") + 1
+            ensure([raw[a:b] for a, b in error.related_spans] == [b"in src", b"ref dst"]
+                   and f"'in src' at {line}:26 uses arena{first}" in error.message
+                   and f"'ref dst' at {line}:34 uses arena{second}" in error.message
+                   and (f"overlapping bytes arena{overlap}" in error.message if overlap else
+                        "overlapping bytes" not in error.message), error.message)
+        for replacement in (b"2usize, 2usize", b"1usize, 0usize"):
+            raw = original.replace(b"1usize, 2usize", replacement)
+            elaborate.elaborate(raw, parser.parse_source(compiled, raw, surface=True))
+
+
 def _rule_manifest() -> None:
     with TemporaryDirectory(prefix="holdfast-rule-case-") as temporary:
         directory = Path(temporary)
@@ -137,6 +196,11 @@ diagnostic = { kind = "type", line = 2, column = 1, rule = "refinement.unknown" 
         with raises(ValueError) as error:
             package_cases.run_manifest(ROOT, path, list_only=True)
         ensure("unknown diagnostic rule 'refinement.unknown'" in str(error.exception), str(error.exception))
+        path.write_text(path.read_text(encoding="utf-8").replace('rule = "refinement.unknown"', 'clause = "a.b"'),
+                        encoding="utf-8")
+        with raises(ValueError) as error:
+            package_cases.run_manifest(ROOT, path, list_only=True)
+        ensure("clause identifier" in str(error.exception), str(error.exception))
 
 
 def _typed_rules() -> None:
@@ -250,6 +314,30 @@ def _client_isolation() -> None:
         ensure("Settings.Lookup" in str(invalid.exception), str(invalid.exception))
 
 
+def _clause_identity() -> None:
+    with TemporaryDirectory(prefix="holdfast-named-clause-") as temporary:
+        directory = Path(temporary)
+        manifest = directory / "cases.toml"
+        call = "public definition Nat Call(Nat n) => Reserve(n, 0);"
+        requirements = "    requires Space: used < capacity\n    requires Positive: capacity > 0"
+        body = f"module M;\npublic definition Nat Reserve(Nat used, Nat capacity)\n{requirements}\n    => used;\n{call}\n"
+        source = directory / "reserve.hf"
+        source.write_text(body, encoding="utf-8")
+        manifest.write_text(f"""schema = 1
+[[case]]
+name = "first-failing-clause"
+kind = "reject"
+source = "reserve.hf"
+diagnostic = {{ kind = "type", line = 6, column = {call.index("Reserve") + 1}, rule = "contract.boolean-precondition", clause = "Space" }}
+""", encoding="utf-8")
+        package_cases.run_manifest(ROOT, manifest)
+        source.write_text(body.replace("used < capacity", "used == used"), encoding="utf-8")
+        with raises(ValueError) as error:
+            package_cases.run_manifest(ROOT, manifest)
+        ensure("'clause': 'Space'" in str(error.exception) and "'clause': 'Positive'" in str(error.exception),
+               str(error.exception))
+
+
 def _locked_rule() -> None:
     with TemporaryDirectory(prefix="holdfast-locked-rule-") as temporary:
         directory = Path(temporary)
@@ -284,6 +372,19 @@ diagnostic = {{ kind = "type", line = 5, column = {call.index("Guarded") + 1}, r
             package_cases.run_manifest(ROOT, manifest)
         ensure("Weights.Measure" in str(error.exception) and "Scale.Calibration" in str(error.exception),
                str(error.exception))
+        provider = workspace / "weights/v1/Measure.hf"
+        provider.write_text("module Weights.Measure;\npublic definition Nat Guarded(Nat n) requires Positive: n > 0 => n;\n",
+                            encoding="utf-8")
+        caller = call.replace("Guarded(n)", "Measure.Guarded(n)")
+        source.write_text(f"module Scale.Calibration;\nimport Weights.Measure;\n{caller}\n", encoding="utf-8")
+        packages.lock_package(ROOT, workspace, "scale", "v1", lock)
+        imported = text.replace("line = 5", 'line = 3, clause = "Positive"')
+        manifest.write_text(imported, encoding="utf-8")
+        package_cases.run_manifest(ROOT, manifest)
+        manifest.write_text(imported.replace("Positive", "Space"), encoding="utf-8")
+        with raises(ValueError) as error:
+            package_cases.run_manifest(ROOT, manifest)
+        ensure("'clause': 'Positive'" in str(error.exception), str(error.exception))
 
 
 def cases() -> list[Case]:
@@ -295,6 +396,9 @@ def cases() -> list[Case]:
         Case("copy-service manifest runs, cold-replays, and matches the exact rejection", _copy_service,
              lane="toolchain"),
         Case("mathematical arithmetic rejection cases bind the checker rule", _typed_rules, lane="toolchain"),
+        Case("named clauses distinguish failures at a single call", _clause_identity, lane="toolchain"),
+        Case("span loan diagnostics retain both arguments and exact overlap", _span_conflicts, lane="toolchain"),
+        Case("generation guarantees detect permanent refusal and a narrower mask", _generation_contract, lane="toolchain"),
         Case("package replay case verifies the entire locked proof closure", _locked_proofs, lane="toolchain"),
         Case("an importing client preserves resolution, proofs and emitted C", _client_isolation, lane="toolchain"),
         Case("locked package rejection case binds the module and checker rule", _locked_rule, lane="toolchain"),

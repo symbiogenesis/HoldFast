@@ -17,9 +17,13 @@ int main(void)
     struct holdfast_span_byte input = {source, source, 3, 1, 1, 0};
     struct holdfast_span_byte output = {destination, destination, 4, 1, 1, 1};
     unsigned int signal = 99u;
+    holdfast_expect("zero-generation-refused", !InitGeneration(&ring, 0u)
+        && ring.Generation == 0u && ring.Produced == 0u && ring.Consumed == 0u);
     holdfast_expect("submitted", InitGeneration(&ring, 1u)
         && Submit(backing, &ring, &meta, &staging, 1u, 7u, 0u, &input, 3ul, 3ul, &signal)
         && signal == 0u);
+    holdfast_expect("busy-renewal-refused", !InitGeneration(&ring, 2u)
+        && ring.Generation == 1u && ring.Produced == 1u && ring.Consumed == 0u);
     backing[source] = 0xff;
     unsigned long length = 99ul;
     unsigned int request = 99u;
@@ -35,5 +39,7 @@ int main(void)
         && backing[destination + 1] == 0x34 && backing[destination + 2] == 0x56
         && backing[source] == 0xff);
     holdfast_expect("destination-suffix-preserved", backing[destination + 3] == 0xa5);
+    holdfast_expect("drained-renewal-succeeded", InitGeneration(&ring, 2u)
+        && ring.Generation == 2u && ring.Produced == 1u && ring.Consumed == 1u);
     return 0;
 }

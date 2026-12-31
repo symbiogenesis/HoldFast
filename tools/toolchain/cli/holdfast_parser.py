@@ -28,7 +28,7 @@ from toolchain.ast import MAX_SOURCE_BYTES
 from toolchain.atomic import atomic_path, publish_report
 from toolchain.authoring import MATHEMATICAL_LINT_CODES, OPT_IN_MATHEMATICAL_LINTS, Finding
 from toolchain.cli import report_findings
-from toolchain.hashing import file_sha256
+from toolchain.hashing import file_sha256, sha256_bytes
 from toolchain.jsonutil import unique_object
 from toolchain.source_file import (
     check_destination,
@@ -2092,6 +2092,8 @@ def _argument_parser() -> argparse.ArgumentParser:
     model_check_mode = model.add_mutually_exclusive_group()
     model_check_mode.add_argument("--max-states", type=int, help="maximum number of distinct states to discover")
     model_check_mode.add_argument("--trace", type=Path, help="check every recorded event and resulting state against the machine")
+    model.add_argument("--save-trace", type=Path, metavar="FILE",
+                       help="atomically save a replay-checked witness, when available, for --trace")
     model_check_mode.add_argument("--history", type=Path, help="find a legal sequential order for overlapping calls")
     model.add_argument("--profile-frontier", action="store_true",
                        help="measure breadth-first search layers, work, parser, setup and search time")
@@ -3036,6 +3038,8 @@ def _dispatch_parsed(
         if args.command == "model-check":
             from toolchain import model_check
 
+            if args.save_trace is not None and args.trace is not None:
+                parser.error("--save-trace cannot be combined with --trace")
             if args.observer_depth is not None and args.observer is None:
                 parser.error("--observer-depth requires --observer")
             if args.trace is not None and args.observer is not None:
@@ -3079,6 +3083,16 @@ def _dispatch_parsed(
                                                progress=progress, profile_frontier=args.profile_frontier)
                     if args.profile_frontier:
                         result["parse_ns"] = parse_ns
+            if args.save_trace is not None:
+                from toolchain.source_file import publish_checked
+
+                raw_trace = model_check.trace_bytes(snapshot.data, parsed, args.machine, result)
+                result["saved_trace_sha256"] = None
+                if raw_trace is not None:
+                    inputs = tuple(path for path in (snapshot.path, args.history, args.observer) if path is not None)
+                    publish_checked(args.save_trace, lambda path: path.write_bytes(raw_trace),
+                                    inputs=inputs, verify=lambda: ensure_unchanged(snapshot))
+                    result["saved_trace_sha256"] = sha256_bytes(raw_trace)
             ensure_unchanged(snapshot)
             print(json.dumps(result, indent=2, sort_keys=True))
             return {"safe": 0, "prefix-checked": 0, "history-checked": 0, "edges-checked": 0, "progress-checked": 0,

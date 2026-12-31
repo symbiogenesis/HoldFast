@@ -149,6 +149,10 @@ NONMINIMAL_FAULT_SENTENCES: dict[str, tuple[str, ...]] = {
 class CampaignObservationError(ValueError):
     """Raised when a campaign observation disagrees with the independent oracle."""
 
+    def __init__(self, identity: str, message: str) -> None:
+        super().__init__(message)
+        self.identity = identity
+
 
 @dataclass(frozen=True)
 class RenderedToken:
@@ -1154,15 +1158,15 @@ def verify_cst_against_sentence(cst: CstNode | None, terminals: Sequence[str]) -
     """Verify that Menhir's CST accepted the sentence, rooted at `file`, with exact leaf terminals."""
     validate_terminal_sentence(terminals)
     if cst is None:
-        raise CampaignObservationError("Menhir interpreter rejected a valid sentence")
+        raise CampaignObservationError("cst.refusal", "Menhir interpreter rejected a valid sentence")
     if cst.symbol != ENTRY_POINT:
-        raise CampaignObservationError(f"CST root symbol {cst.symbol!r} != {ENTRY_POINT!r}")
+        raise CampaignObservationError("cst.root", f"CST root symbol {cst.symbol!r} != {ENTRY_POINT!r}")
     leaves = cst.leaf_terminals()
     # The CST leaves include all terminals before EOF (or including EOF depending on grammar).
     expected_without_eof = tuple(terminals[:-1])
     expected_with_eof = tuple(terminals)
     if leaves not in (expected_without_eof, expected_with_eof):
-        raise CampaignObservationError(
+        raise CampaignObservationError("cst.leaves",
             f"CST leaf terminals {leaves!r} do not match sentence {expected_without_eof!r}"
         )
 
@@ -1375,18 +1379,24 @@ def _verify_sentence_with_envelope(
             }
 
     if actual_obs["status"] != expected["status"]:
-        raise CampaignObservationError(
+        raise CampaignObservationError(f"{variant}.status.{actual_obs['status']}",
             f"status mismatch in {variant}: actual={actual_obs['status']!r}, expected={expected['status']!r}"
         )
     if expected["status"] == "refused":
         for key in ("kind", "line", "column"):
             if actual_obs[key] != expected[key]:
-                raise CampaignObservationError(
+                raise CampaignObservationError(f"{variant}.refusal.{key}",
                     f"refusal {key} mismatch in {variant}: actual={actual_obs[key]!r}, expected={expected[key]!r}"
                 )
         envelope = None
     elif actual_obs["envelope"] != expected["envelope"]:
+        actual_tree = cast("dict[str, Json]", actual_obs["envelope"])
+        expected_tree = cast("dict[str, Json]", expected["envelope"])
+        mismatch = "ast"
+        if strip_spans(actual_tree) == strip_spans(expected_tree):
+            mismatch = "source" if actual_tree.get("source_sha256") != expected_tree.get("source_sha256") else "span"
         raise CampaignObservationError(
+            f"{variant}.{mismatch}",
             f"AST/span mismatch in {variant} against IndependentPureAstOracle"
         )
     else:
@@ -1560,9 +1570,9 @@ def replay_sentence_case(
         raise ValueError(f"unsupported replay entry: {entry!r}")
     re_rendered = render_sentence(terminals, variant=variant, seed=seed, entry=entry)
     if re_rendered.source != rendered_text.encode("utf-8") or re_rendered.source_sha256 != expected_sha:
-        raise CampaignObservationError("replay record source or digest drifted from renderer")
+        raise CampaignObservationError("replay.source", "replay record source or digest drifted from renderer")
     if expected_parse_observation(re_rendered.source) != expected_obs:
-        raise CampaignObservationError("replay record expected observation drifted from oracle")
+        raise CampaignObservationError("replay.oracle", "replay record expected observation drifted from oracle")
     return verify_sentence_against_oracle(
         terminals,
         variant=variant,
@@ -1597,14 +1607,15 @@ def evaluate_seeded_fault(
             return
         verify_sentence_against_oracle(sent, fault_name=fault_name)
 
-    def fails(sent: tuple[str, ...]) -> bool:
+    def failure(sent: tuple[str, ...]) -> str | None:
         try:
             run_sentence(sent)
-        except CampaignObservationError:
-            return True
-        return False
+        except CampaignObservationError as error:
+            return error.identity
+        return None
 
-    if not fails(initial_sentence):
+    identity = failure(initial_sentence)
+    if identity is None:
         return {
             "fault": fault_name,
             "held_out": fault_name == HELD_OUT_FAULT,
@@ -1612,7 +1623,9 @@ def evaluate_seeded_fault(
             "initial_tokens": len(initial_sentence),
         }
 
-    shrunk = shrink_failing_sentence(initial_sentence, fails)
+    shrunk = shrink_failing_sentence(initial_sentence, lambda sent: failure(sent) == identity)
+    if failure(shrunk) != identity:
+        raise ValueError(f"shrinking {fault_name} did not preserve {identity}")
     replay = build_replay_record(shrunk)
     # The minimized input must still pass the unmutated parser.
     replay_sentence_case(replay)
@@ -1623,6 +1636,7 @@ def evaluate_seeded_fault(
         "status": "killed",
         "initial_tokens": len(initial_sentence),
         "shrunk_tokens": len(shrunk),
+        "failure_identity": identity,
         "shrunk_replay": replay,
     }
 
@@ -1781,13 +1795,13 @@ def qualify(
                 if first_status is None:
                     first_status = cast("str", obs["status"])
                 elif obs["status"] != first_status:
-                    raise CampaignObservationError("trivia variant changed acceptance vs refusal status")
+                    raise CampaignObservationError("trivia.status", "trivia variant changed acceptance vs refusal status")
                 if obs["status"] == "accepted" and envelope is not None:
                     stripped = strip_spans(envelope["ast"])
                     if base_envelope is None:
                         base_envelope = stripped
                     elif stripped != base_envelope:
-                        raise CampaignObservationError("trivia variant changed span-erased native AST")
+                        raise CampaignObservationError("trivia.ast", "trivia variant changed span-erased native AST")
             if first_status == "accepted":
                 accepted_sentences += 1
             else:

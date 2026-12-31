@@ -2041,6 +2041,11 @@ The [copy-service acceptance manifest](../../examples/copy_service.cases.toml)
 runs native C11 observations, cold Rocq replay, and an overlapping-span
 control that must fail at the declared source diagnostic. The runner supports
 named selection and lists the evidence scope of each completed case.
+The [source contract](../../examples/copy_service.hf) binds generation
+renewal to a nonzero request and zero wire occupancy on entry. The C11
+harness checks that the header survives a refused renewal, the queued
+bytes still arrive and the same renewal succeeds after draining the ring.
+All 12 observations ran at both optimization levels.
 [Package case controls](../../tools/tests/test_holdfast_package_cases.py)
 
 The independent native [copy-service caller](../../tools/tests/fixtures/q25bb-copy-client.c)
@@ -3911,6 +3916,12 @@ original upper bound and the lower bound's source constraints. Unanchored
 chains and incomparable minimal assignments remain residual. Rocq checks
 the emitted certificate against the unchanged constraints.
 [Grade solver replay](../../tools/tests/test_holdfast_graded_inference.py)
+
+The [source checks](../../tools/tests/test_holdfast_graded.py) distinguish
+a single use in `PreserveLength` from the allowance of two advertised by
+the returned function in `Specialize`. The [inference controls](../../tools/tests/test_holdfast_graded_inference.py)
+apply the proposed replacements at the original underscore spans and
+replay the explicit definition without inference.
 
 Bounded inference also propagates inequalities of the form `a + k <= b + m`.
 Controls check least assignments, a positive-offset cycle, an incompatible
@@ -7721,6 +7732,11 @@ uses only the public interfaces. The [proofs](../../tools/rocq/bounded_collectio
 relate the generated states to the four-slot ring model and check
 first-match search, replacement, reinsertion, exhaustion and removal.
 
+The vector's `Append` contract now specifies the entire resulting span.
+On success it writes the requested byte at the old count. On failure
+it preserves every byte. The importing `Record` client can use this
+guarantee without unfolding `Append`.
+
 The [tests](../../tools/tests/test_holdfast_bounded_collections.py) check
 the live element conflict and reuse, operation receipts, access counts
 and scratch bounds. C11 replay at both optimization levels covers
@@ -8903,6 +8919,14 @@ to generation, element type, target selection and pinned-write checks.
 The [allocator milestone](../../PLAN.md#q25bx) remains open.
 
 ## Replayed diagnostics and field inspection
+
+The [editor checks](../../tools/tests/test_holdfast_lsp_actions.py)
+exercise versioned argument labels and unambiguous spelling repairs.
+The [package checks](../../tools/tests/test_holdfast_package_cases.py)
+distinguish named requirements at the same call and report both
+conflicting span arguments with their common byte interval when known.
+The [upgrade tests](../../tools/tests/test_holdfast_elaborate.py) name
+a missing constructor through its import alias.
 
 The [diagnostic controls](../../tools/tests/test_holdfast_clause_diagnostics.py)
 check replayed values for failed scalar comparisons and arithmetic.
@@ -11186,6 +11210,9 @@ requires one [six-action history](../tooling/model-checking.md#finding-states-an
 with both reset refusal and late completion. All 12 earlier states have
 an enabled action. Mutations lose the history or introduce a deadlock
 while preserving safety and coverage of the individual actions.
+The [recording control](../../tools/tests/test_holdfast_model_check.py#_native_command)
+saves a late completion that wrongly revokes the device grant. Replaying
+the saved file finds `StaleCompletionPreservesGrant` at event 4.
 [Device qualification](../../PLAN.md#q25bs) remains open.
 
 ## Offline signature and contract search

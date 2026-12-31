@@ -765,6 +765,41 @@ def replay(source: bytes, tree: Json, machine: str, raw: bytes) -> dict[str, Jso
     return {**report, "status": "prefix-checked", "events": len(trace) - 1}
 
 
+def trace_bytes(source: bytes, tree: Json, machine: str, report: dict[str, Json]) -> bytes | None:
+    """Select one witness and require independent prefix replay before publishing it."""
+    if report["status"] == "incomplete":
+        return None
+    witness = report.get("counterexample")
+    expected: dict[str, Json] = {"status": "prefix-checked"}
+    if isinstance(witness, dict):
+        trace = witness["trace"]
+        if not isinstance(trace, list) or not trace:
+            raise ValueError("missing counterexample trace")
+        recording: Json = {"machine": machine, "source_sha256": report["source_sha256"], "trace": trace}
+        for key in ("invariant", "always"):
+            if key in witness:
+                expected = {"status": "counterexample", key: witness[key], "index": len(trace) - 1}
+    else:
+        recording = report.get("recording")
+        if report["status"] == "mismatch" and recording is not None:
+            expected = {key: report[key] for key in ("status", "reason", "index", "expected")}
+        if recording is None:
+            for key in ("deadlock_free", "reach"):
+                query = report.get(key)
+                if isinstance(query, dict) and "recording" in query:
+                    recording = query["recording"]
+                    break
+    if recording is None:
+        return None
+    raw = canonical_bytes(recording)
+    if len(raw) > MAX_TRACE_BYTES:
+        raise ValueError("recording exceeds trace byte limit")
+    checked = replay(source, tree, machine, raw)
+    if any(checked.get(key) != value for key, value in expected.items()):
+        raise ValueError("recording did not reproduce the reported event prefix")
+    return raw
+
+
 def _small_progress_holds(edges: _Graph, query: Progress, trigger: Callable[[int], bool],
                           goal: Callable[[int], bool]) -> bool | None:
     """Independently check all possible sets of states that recur infinitely often."""

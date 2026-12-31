@@ -38,6 +38,8 @@ public record RingHeader(
 public u32 RingOccupancy(u32 produced, u32 consumed)
     ~> none
     ensures result <= 255u32
+    ensures result == (if (((produced.WrappingSub(consumed)) & 0xFFu32) <= 255u32)
+        (produced.WrappingSub(consumed)) & 0xFFu32 else 0u32)
 {
     let raw = (produced.WrappingSub(consumed)) & 0xFFu32;
     if (raw <= 255u32) {
@@ -207,6 +209,7 @@ private Unit WriteSlotStateBytes(ref Span<byte> meta, usize metaOff, byte stateC
 
 public bool InitGeneration(ref RingHeader ring, u32 generation)
     ~> writes(ring)
+    ensures result == (generation != 0u32 && RingOccupancy(old(ring.Produced), old(ring.Consumed)) == 0u32)
     ensures (generation == 0u32) ==> (!result && ring == old(ring))
     ensures result ==> (ring.Generation == generation
         && ring.Produced == old(ring.Produced) && ring.Consumed == old(ring.Consumed))

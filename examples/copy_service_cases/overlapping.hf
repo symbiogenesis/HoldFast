@@ -9,7 +9,7 @@ public bool StageCopyByte(in Span<byte> src, ref Span<byte> dst)
 public bool BadOverlap()
     ~> none
 {
-    var arena = Span.AllocZeroed(0x1000usize, 8usize);
+    var arena = Span.AllocZeroed(8usize);
     let src = arena.Slice(0usize, 2usize);
     var dst = arena.Slice(1usize, 2usize);
     return StageCopyByte(in src, ref dst);

@@ -157,7 +157,24 @@ The [replay test](../../tools/tests/test_holdfast_model_check_copy.py) checks
 the generated adapter at `-O0` and `-O2`. These observations cover call
 boundaries only. They cannot establish the order of stores inside a call.
 
-To replay a recording, pass `--trace FILE` to `model-check SOURCE MACHINE`.
+Use `--save-trace FILE` to record a witness and `--trace FILE` to replay
+it on the same machine. For example, these commands find a late completion
+and replay the events that led to it.
+
+```console
+python tools/run.py holdfast-parser model-check examples/arena_lifecycle.hf ArenaLifecycle --reach staleCompletion=true --save-trace late.json
+python tools/run.py holdfast-parser model-check examples/arena_lifecycle.hf ArenaLifecycle --trace late.json
+```
+
+The command replays the recording before publishing it atomically.
+For an invariant or `always` failure, replay must identify the same
+property at the final index. Saving preserves the failing exit code.
+A deadlock takes priority over a reachability witness. A checked history,
+an observer state mismatch or a progress counterexample can also supply a
+recording. Replaying a progress trace checks its finite prefix only.
+The report's `saved_trace_sha256` binds the file. If no complete witness
+is available the field is null and the destination stays untouched.
+
 Supply one UTF-8 JSON object of at most 4 MiB, with exactly three fields.
 
 | Field | Value |
@@ -168,9 +185,8 @@ Supply one UTF-8 JSON object of at most 4 MiB, with exactly three fields.
 
 Start with a null action and the complete initial state. Each later entry names
 one enabled transition and records every field after simultaneous updates.
-Encode a Boolean as a JSON Boolean and a byte as an integer. To replay a search
-failure, take `machine` and `source_sha256` from the report and `trace` from
-`counterexample.trace`. Replay checks each guard, snapshot and property and
+Encode a Boolean as a JSON Boolean and a byte as an integer.
+Replay checks each guard, snapshot and property and
 identifies the first failure by zero-based index. The result binds the trace
 digest. Success covers just the supplied prefix. Establishing that an observer
 reported every event of an implementation requires separate evidence.

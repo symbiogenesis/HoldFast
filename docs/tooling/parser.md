@@ -109,6 +109,10 @@ bytes, elapsed time, memory and interpreter output.
 Menhir's interpreter and CST exercise the grammar. An independent oracle checks
 native syntax trees and source spans, including cases the automaton accepts
 and an action refuses. Seeded action and span faults exercise the oracle.
+The reducer preserves the rendering variant and failure category, including
+which refusal field changed. A shorter input that corrupts the syntax tree
+cannot replace one that changed only a span. The report records the
+`failure_identity` reproduced by the minimized input.
 Reports bind the exact tools, grammar, seeds and rendered inputs. Reduced
 failures replay without random generation. [Campaign implementation](../../tools/toolchain/syntax_campaigns.py) · [Fixture checks](../../tools/tests/test_holdfast_syntax_campaigns.py)
 

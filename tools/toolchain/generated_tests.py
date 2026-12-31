@@ -72,6 +72,10 @@ HELD_OUT_FAULT = "publish-early-edit-before-rollback"
 class ObservationMismatchError(AssertionError):
     """Raised when a system observation disagrees with the independent model."""
 
+    def __init__(self, identity: str, message: str) -> None:
+        super().__init__(message)
+        self.identity = identity
+
 
 @dataclass(frozen=True)
 class OracleLine:
@@ -279,7 +283,7 @@ def verify_coordinate_observations(
     snapshot = SourceSnapshot(uri, version, text, 1)
 
     if snapshot.source != oracle.raw or snapshot.text != oracle.text:
-        raise ObservationMismatchError("SourceSnapshot mutated or normalized original source bytes")
+        raise ObservationMismatchError("snapshot.bytes", "SourceSnapshot mutated or normalized original source bytes")
 
     for line, character in queries:
         expected_byte = oracle.expected_byte_offset(line, character)
@@ -290,7 +294,7 @@ def verify_coordinate_observations(
         except ValueError:
             actual_byte = None
         if actual_byte != expected_byte:
-            raise ObservationMismatchError(
+            raise ObservationMismatchError("position.to-byte",
                 f"lsp_position_to_byte mismatch at ({line!r}, {character!r}): "
                 f"actual={actual_byte!r}, expected={expected_byte!r}"
             )
@@ -298,7 +302,7 @@ def verify_coordinate_observations(
             expected_roundtrip = oracle.expected_lsp_position(actual_byte)
             actual_roundtrip = snapshot.byte_to_lsp_position(actual_byte)
             if actual_roundtrip != expected_roundtrip:
-                raise ObservationMismatchError(
+                raise ObservationMismatchError("position.roundtrip",
                     f"byte_to_lsp_position mismatch at byte {actual_byte}: "
                     f"actual={actual_roundtrip!r}, expected={expected_roundtrip!r}"
                 )
@@ -310,7 +314,7 @@ def verify_coordinate_observations(
         except ValueError:
             actual_position = None
         if actual_position != expected_position:
-            raise ObservationMismatchError(
+            raise ObservationMismatchError("position.from-byte",
                 f"byte_to_lsp_position mismatch at offset {byte_offset!r}: "
                 f"actual={actual_position!r}, expected={expected_position!r}"
             )
@@ -322,7 +326,7 @@ def verify_coordinate_observations(
         except ValueError:
             actual_diagnostic = None
         if actual_diagnostic != expected_diagnostic:
-            raise ObservationMismatchError(
+            raise ObservationMismatchError("position.diagnostic",
                 f"diagnostic_position mismatch at ({line}, {column}): "
                 f"actual={actual_diagnostic!r}, expected={expected_diagnostic!r}"
             )
@@ -483,7 +487,7 @@ class OracleOverlayModel:
             "params": {"capabilities": {}},
         })
         if len(init_replies) != 1 or "result" not in init_replies[0]:
-            raise ObservationMismatchError("Server initialize failed")
+            raise ObservationMismatchError("server.initialize", "Server initialize failed")
         server.handle({"jsonrpc": "2.0", "method": "initialized", "params": {}})
         return server
 
@@ -524,26 +528,26 @@ class OracleOverlayModel:
 
     def verify_state(self, server: Server) -> None:
         if server.ready != self.ready or server.shutdown != self.shutdown:
-            raise ObservationMismatchError(
+            raise ObservationMismatchError("server.lifecycle",
                 f"lifecycle mismatch: server=({server.ready}, {server.shutdown}), "
                 f"expected=({self.ready}, {self.shutdown})"
             )
         if server.generation != self.generation:
-            raise ObservationMismatchError(
+            raise ObservationMismatchError("server.generation",
                 f"generation mismatch: actual={server.generation}, expected={self.generation}"
             )
         if set(server.documents) != set(self.open_docs):
-            raise ObservationMismatchError(
+            raise ObservationMismatchError("server.documents",
                 f"open document set mismatch: actual={sorted(server.documents)}, "
                 f"expected={sorted(self.open_docs)}"
             )
         if server.desynchronized != self.desynchronized:
-            raise ObservationMismatchError(
+            raise ObservationMismatchError("server.desynchronized",
                 f"desynchronized set mismatch: actual={sorted(server.desynchronized)}, "
                 f"expected={sorted(self.desynchronized)}"
             )
         if server.received_versions != self.received_versions:
-            raise ObservationMismatchError(
+            raise ObservationMismatchError("server.versions",
                 f"received_versions mismatch: actual={server.received_versions!r}, "
                 f"expected={self.received_versions!r}"
             )
@@ -557,7 +561,7 @@ class OracleOverlayModel:
                 or actual_snap.text != expected_state.model.text
                 or actual_snap.identity != expected_state.identity
             ):
-                raise ObservationMismatchError(
+                raise ObservationMismatchError("overlay.snapshot",
                     f"overlay snapshot mismatch for {uri}: "
                     f"actual=(v={actual_snap.version}, gen={actual_snap.generation}, text={actual_snap.text!r}), "
                     f"expected=(v={expected_state.version}, gen={expected_state.generation}, text={expected_state.model.text!r})"
@@ -608,7 +612,7 @@ class OracleOverlayModel:
                 self.desynchronized.discard(uri)
                 expected_replies = [self._expected_diagnostics_reply(state)]
             if replies != expected_replies:
-                raise ObservationMismatchError(
+                raise ObservationMismatchError("overlay.open",
                     f"didOpen replies mismatch: actual={replies!r}, expected={expected_replies!r}"
                 )
             self.verify_state(server)
@@ -670,7 +674,7 @@ class OracleOverlayModel:
                             self.desynchronized.discard(uri)
                             expected_replies = [self._expected_diagnostics_reply(new_state)]
             if replies != expected_replies:
-                raise ObservationMismatchError(
+                raise ObservationMismatchError("overlay.change",
                     f"didChange replies mismatch: actual={replies!r}, expected={expected_replies!r}"
                 )
             self.verify_state(server)
@@ -690,7 +694,7 @@ class OracleOverlayModel:
             else:
                 expected_replies = [self._expected_diagnostics_reply(self.open_docs[uri])]
             if replies != expected_replies:
-                raise ObservationMismatchError(
+                raise ObservationMismatchError("overlay.save",
                     f"didSave replies mismatch: actual={replies!r}, expected={expected_replies!r}"
                 )
             self.verify_state(server)
@@ -712,7 +716,7 @@ class OracleOverlayModel:
                 self.generation += 1
                 expected_replies = [self._clear_reply(uri)]
             if replies != expected_replies:
-                raise ObservationMismatchError(
+                raise ObservationMismatchError("overlay.close",
                     f"didClose replies mismatch: actual={replies!r}, expected={expected_replies!r}"
                 )
             self.verify_state(server)
@@ -732,7 +736,7 @@ class OracleOverlayModel:
                 self.open_docs[open_uri] = refreshed
                 expected_replies.append(self._expected_diagnostics_reply(refreshed))
             if replies != expected_replies:
-                raise ObservationMismatchError(
+                raise ObservationMismatchError("overlay.invalidate",
                     f"invalidation replies mismatch: actual={replies!r}, expected={expected_replies!r}"
                 )
             self.verify_state(server)
@@ -746,7 +750,7 @@ class OracleOverlayModel:
                 "params": {"id": req_id},
             })
             if replies != []:
-                raise ObservationMismatchError(f"cancelRequest was not a synchronous no-op: {replies!r}")
+                raise ObservationMismatchError("overlay.cancel", f"cancelRequest was not a synchronous no-op: {replies!r}")
             self.verify_state(server)
             return
 
@@ -837,13 +841,13 @@ class OracleOverlayModel:
 
         replies = server.handle({"jsonrpc": "2.0", "id": req_id, "method": method, "params": params})
         if len(replies) != 1 or replies[0].get("id") != req_id:
-            raise ObservationMismatchError(f"query {method} lost request correlation: {replies!r}")
+            raise ObservationMismatchError(f"query.{method}.correlation", f"query {method} lost request correlation: {replies!r}")
         reply = replies[0]
 
         if uri not in self.open_docs:
             err = cast("dict[str, object]", reply.get("error", {}))
             if err.get("code") != -32602:
-                raise ObservationMismatchError(
+                raise ObservationMismatchError(f"query.{method}.closed",
                     f"closed document query {method} did not refuse with -32602: {reply!r}"
                 )
             return
@@ -851,7 +855,7 @@ class OracleOverlayModel:
         if uri in self.desynchronized:
             err = cast("dict[str, object]", reply.get("error", {}))
             if err.get("code") != -32801:
-                raise ObservationMismatchError(
+                raise ObservationMismatchError(f"query.{method}.desynchronized",
                     f"desynchronized document query {method} did not refuse with -32801: {reply!r}"
                 )
             return
@@ -865,7 +869,7 @@ class OracleOverlayModel:
             if byte_offset is None:
                 err = cast("dict[str, object]", reply.get("error", {}))
                 if err.get("code") != -32602:
-                    raise ObservationMismatchError(
+                    raise ObservationMismatchError(f"query.{method}.coordinates",
                         f"invalid coordinate query {method} at ({line}, {character}) did not refuse: {reply!r}"
                     )
                 return
@@ -880,7 +884,7 @@ class OracleOverlayModel:
             if (line, character) > (end_line, end_character):
                 err = cast("dict[str, object]", reply.get("error", {}))
                 if err.get("code") != -32602:
-                    raise ObservationMismatchError(
+                    raise ObservationMismatchError("query.inlayHint.reversed",
                         f"reversed inlayHint range did not refuse with -32602: {reply!r}"
                     )
                 return
@@ -889,7 +893,7 @@ class OracleOverlayModel:
             if start_byte is None or end_byte is None:
                 err = cast("dict[str, object]", reply.get("error", {}))
                 if err.get("code") != -32602:
-                    raise ObservationMismatchError(
+                    raise ObservationMismatchError("query.inlayHint.range",
                         f"invalid inlayHint range did not refuse with -32602: {reply!r}"
                     )
                 return
@@ -903,14 +907,14 @@ class OracleOverlayModel:
             )
 
         if "result" not in reply:
-            raise ObservationMismatchError(f"synchronized query {method} failed unexpectedly: {reply!r}")
+            raise ObservationMismatchError(f"query.{method}.error", f"synchronized query {method} failed unexpectedly: {reply!r}")
 
         actual_result = reply["result"]
         expected_result = self._compute_expected_query_result(
             uri, doc, method, clamped_pos, include_decl, clamped_range
         )
         if actual_result != expected_result:
-            raise ObservationMismatchError(
+            raise ObservationMismatchError(f"query.{method}.result",
                 f"query {method} mismatch on {uri}: actual={actual_result!r}, expected={expected_result!r}"
             )
 
@@ -1198,22 +1202,22 @@ def verify_format_template(template: FormatTemplate) -> None:
     caller_buffer = bytearray(raw)
     formatted = authoring.format_source(bytes(caller_buffer))
     if bytes(caller_buffer) != raw:
-        raise ObservationMismatchError("format_source mutated caller-owned buffer")
+        raise ObservationMismatchError("format.input", "format_source mutated caller-owned buffer")
 
     expected = template.expected_canonical()
     if formatted != expected:
-        raise ObservationMismatchError(
+        raise ObservationMismatchError("format.output",
             f"format_source output disagrees with template oracle:\n"
             f"actual:\n{formatted.decode('utf-8')}\nexpected:\n{expected.decode('utf-8')}"
         )
 
     reformatted = authoring.format_source(formatted)
     if reformatted != formatted:
-        raise ObservationMismatchError("format_source is not idempotent")
+        raise ObservationMismatchError("format.idempotence", "format_source is not idempotent")
 
     actual_tokens = tuple((tok.kind, tok.text) for tok in holdfast._tokens(formatted))
     if actual_tokens != template.expected_tokens():
-        raise ObservationMismatchError(
+        raise ObservationMismatchError("format.tokens",
             f"formatted token sequence drifted: actual={actual_tokens!r}, "
             f"expected={template.expected_tokens()!r}"
         )
@@ -1222,12 +1226,12 @@ def verify_format_template(template: FormatTemplate) -> None:
     symbols = cast("list[dict[str, object]]", facts["symbols"])
     fn_symbol = next((sym for sym in symbols if sym.get("name") == template.fn_name), None)
     if fn_symbol is None:
-        raise ObservationMismatchError(f"missing function symbol {template.fn_name!r} after formatting")
+        raise ObservationMismatchError("format.function", f"missing function symbol {template.fn_name!r} after formatting")
     doc_record = fn_symbol.get("documentation")
     actual_doc = cast("dict[str, object]", doc_record).get("text") if isinstance(doc_record, dict) else None
     expected_doc = template.expected_documentation()
     if actual_doc != expected_doc:
-        raise ObservationMismatchError(
+        raise ObservationMismatchError("format.documentation",
             f"documentation attachment mismatch on {template.fn_name}: "
             f"actual={actual_doc!r}, expected={expected_doc!r}"
         )
@@ -1242,19 +1246,19 @@ def verify_format_template(template: FormatTemplate) -> None:
     edits = formatting_edits(snapshot, worker_payload)
     if raw == expected:
         if edits != []:
-            raise ObservationMismatchError(f"canonical source produced non-empty edits: {edits!r}")
+            raise ObservationMismatchError("format.empty-edit", f"canonical source produced non-empty edits: {edits!r}")
     else:
         oracle_doc = OracleTextModel.from_text(raw_text)
         expected_edits = [{"range": oracle_doc.expected_full_range(), "newText": expected.decode("utf-8")}]
         if edits != expected_edits:
-            raise ObservationMismatchError(
+            raise ObservationMismatchError("format.edits",
                 f"formatting_edits mismatch: actual={edits!r}, expected={expected_edits!r}"
             )
         applied = oracle_doc.expected_apply_change(
             {"range": edits[0]["range"], "text": edits[0]["newText"]}
         )
         if applied is None or applied.raw != expected:
-            raise ObservationMismatchError("applying formatting_edits did not produce canonical source")
+            raise ObservationMismatchError("format.application", "applying formatting_edits did not produce canonical source")
 
 
 @contextlib.contextmanager
@@ -1455,13 +1459,13 @@ def execute_explicit_case(case_data: dict[str, object]) -> None:
 
 def shrink_explicit_case(
     fault_name: str, initial_case: dict[str, object]
-) -> tuple[dict[str, object], str]:
+) -> tuple[dict[str, object], str, str]:
     """Deterministically shrink a failing explicit case while preserving its observation kind."""
     with seeded_fault_context(fault_name):
         try:
             execute_explicit_case(initial_case)
         except ObservationMismatchError as exc:
-            target_prefix = str(exc).split(":", 1)[0]
+            target = exc.identity
         else:
             raise ValueError(f"initial case did not fail under {fault_name}")
 
@@ -1471,7 +1475,7 @@ def shrink_explicit_case(
             try:
                 execute_explicit_case(candidate)
             except ObservationMismatchError as err:
-                return str(err).startswith(target_prefix)
+                return err.identity == target
             return False
 
         if current.get("kind") == "coordinate":
@@ -1505,7 +1509,9 @@ def shrink_explicit_case(
         try:
             execute_explicit_case(current)
         except ObservationMismatchError as final_err:
-            return current, str(final_err)
+            if final_err.identity != target:
+                raise ValueError(f"shrinking {fault_name} changed {target} to {final_err.identity}") from final_err
+            return current, target, str(final_err)
         raise ValueError(f"shrunk case lost failure under {fault_name}")
 
 
@@ -1564,7 +1570,7 @@ def evaluate_seeded_fault(
         }
 
     initial_size = case_complexity(trace)
-    shrunk_case, shrunk_obs = shrink_explicit_case(fault_name, trace)
+    shrunk_case, identity, shrunk_obs = shrink_explicit_case(fault_name, trace)
     shrunk_size = case_complexity(shrunk_case)
     if shrunk_size >= initial_size:
         raise ValueError(
@@ -1576,6 +1582,8 @@ def evaluate_seeded_fault(
         try:
             execute_explicit_case(shrunk_case)
         except ObservationMismatchError as replay_err:
+            if replay_err.identity != identity:
+                raise ValueError(f"replay of {fault_name} changed {identity} to {replay_err.identity}") from replay_err
             replay_obs = str(replay_err)
         else:
             raise ValueError(f"shrunk explicit case failed to replay under {fault_name}")
@@ -1588,6 +1596,7 @@ def evaluate_seeded_fault(
         "held_out": fault_name == HELD_OUT_FAULT,
         "status": "killed",
         "generator_observation": observation,
+        "failure_identity": identity,
         "initial_complexity": initial_size,
         "shrunk_complexity": shrunk_size,
         "observation": replay_obs,
