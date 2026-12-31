@@ -5,14 +5,20 @@ import argparse
 import json
 import subprocess
 import sys
+import tarfile
 from collections.abc import Callable
 from dataclasses import dataclass
+from importlib.machinery import ExtensionFileLoader, PathFinder
+from importlib.util import module_from_spec
+from io import BytesIO
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import toolchain as pure
-from toolchain import rocq_cache, solver_ledger, source_file
+from toolchain import arena_placement, git_source, rocq_cache, solver_ledger, source_file
 from toolchain.hashing import sha256_bytes
 
+_ARENAPLAN = "f8c5a7f979dcdf1d7261a6f75799c97b59a02252"
 _MODEL = Path(__file__).resolve().parents[1] / "rocq" / "arena_lifetimes.v"
 _MAX_BYTES = 4096  # Cap unary naturals used in the concrete kernel checks.
 _EVENTS = ("Idle", "Access", "Submit", "Cancel", "Release")
@@ -139,25 +145,77 @@ Proof. apply coverage_sound. reflexivity. Qed.
         raise ValueError("unexpected kernel assumptions in lifetime replay")
 
 
-def extract(source: bytes) -> dict[str, object]:
-    """Return an ordinary, single-pool ArenaPlan instance or refuse the entire export."""
+def _place(checkout: Path, capacity: int, rows: tuple[_Row, ...]) -> object:
+    """Build the [pinned binding](../../THIRD-PARTY.md#arenaplan-placement-cases) without changing the checkout."""
+    source = git_source.git("-C", str(checkout), "-c", "core.autocrlf=false", "archive",
+                            "--format=tar", _ARENAPLAN, "--", "CMakeLists.txt", "src",
+                            "include", "generated", "bindings/python")
+    with TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        with tarfile.open(fileobj=BytesIO(source)) as archive:
+            archive.extractall(root, filter="data")
+        build = root / "build"
+        subprocess.run(["cmake", "-S", str(root), "-B", str(build), "-DSKBUILD=ON",
+                        f"-DPython_EXECUTABLE={sys.executable}", "-DCMAKE_BUILD_TYPE=Release"],
+                       check=True, stdout=subprocess.DEVNULL, timeout=120)
+        subprocess.run(["cmake", "--build", str(build), "--target", "arenaplan_python"],
+                       check=True, stdout=subprocess.DEVNULL, timeout=120)
+        spec = PathFinder.find_spec("arenaplan", [str(build)])
+        if spec is None or not isinstance(spec.loader, ExtensionFileLoader):
+            raise ValueError("ArenaPlan build did not produce the Python extension")
+        module = module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module.place([(r.size, r.alignment, r.first, r.stop) for r in rows], capacity=capacity)
+
+
+def _export(source: bytes) -> tuple[dict[str, object], int, tuple[_Row, ...]]:
     translation, capacity, rows = _project(source)
     _verify(translation, capacity, rows)
-    return {"name": translation.module, "pools": [{"id": "arena", "capacity": capacity}],
-            "buffers": [row.buffer(i) for i, row in enumerate(rows)],
-            "assumptions": [f"HoldFast event contract SHA256 {sha256_bytes(source)}",
-                            "The event contract covers every execution and release implies quiescence."]}
+    instance: dict[str, object] = {
+        "name": translation.module, "pools": [{"id": "arena", "capacity": capacity}],
+        "buffers": [row.buffer(i) for i, row in enumerate(rows)],
+        "assumptions": [f"HoldFast event contract SHA256 {sha256_bytes(source)}",
+                        "The event contract covers every execution and release implies quiescence."],
+    }
+    return instance, capacity, rows
+
+
+def extract(source: bytes) -> dict[str, object]:
+    """Return the verified single-pool instance for independent placement checks."""
+    return _export(source)[0]
+
+
+def _plan(checkout: Path, instance: dict[str, object], capacity: int,
+          rows: tuple[_Row, ...]) -> list[dict[str, object]]:
+    offsets = _place(checkout, capacity, rows)
+    if offsets is None:
+        raise ValueError("ArenaPlan did not find a placement within capacity")
+    if not isinstance(offsets, tuple) or len(offsets) != len(rows):
+        raise ValueError("ArenaPlan returned the wrong offset count")
+    placement: list[dict[str, object]] = [
+        {"id": f"b{i}", "pool": "arena", "offset": offset} for i, offset in enumerate(offsets)
+    ]
+    checker = arena_placement.Checker()
+    arena_placement.check(checker, instance, placement)
+    checker.replay()
+    return placement
 
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
+    parser.add_argument("--plan", nargs=2, type=Path, metavar=("CHECKOUT", "PLACEMENT"),
+                        help="build pinned ArenaPlan from a local clone and write checked offsets")
     args = parser.parse_args(argv)
     try:
         source = source_file.read_source(args.source)
-        instance = extract(source.data)
+        instance, capacity, rows = _export(source.data)
+        placement = _plan(args.plan[0], instance, capacity, rows) if args.plan else None
         source_file.ensure_unchanged(source)
-    except (OSError, ValueError, RuntimeError, pure.HoldFastError, subprocess.SubprocessError) as error:
+        if placement is not None:
+            with args.plan[1].open("x", encoding="utf-8") as stream:
+                print(json.dumps(placement, indent=2), file=stream)
+    except (ImportError, OSError, ValueError, RuntimeError, pure.HoldFastError, subprocess.SubprocessError) as error:
         print(f"arena-lifetimes: {error}", file=sys.stderr)
         return 1
     print(json.dumps(instance, sort_keys=True, indent=2))
