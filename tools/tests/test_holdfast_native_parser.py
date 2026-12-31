@@ -148,6 +148,38 @@ def _index() -> None:
             read(bad)
 
 
+def _parameter_sites() -> None:
+    source = b"module M; T F(const Nat n, T x @ q);"
+    layout = [[0, 6], [7, 8], [8, 9], [10, 11], [12, 13], [13, 14], [14, 19], [20, 23], [24, 25],
+              [25, 26], [27, 28], [29, 30], [31, 32], [33, 34], [34, 35], [35, 36]]
+    events = b"""97 10 11
+108 10 11
+107 12 13
+122 14 25
+111 24 25
+123 20 23
+110 27 34
+111 29 30
+123 27 28
+128 33 34
+112 36 36
+35 36 36
+"""
+
+    def parse(data: bytes) -> list[dict[str, object]]:
+        return native_parser._outline(source, layout, native_parser._events(_transcript(data)), False)
+
+    ensure(parse(events)[0]["parameters"] == [
+        {"const": True, "type": [20, 23], "type_kind": "type", "name": [24, 25], "span": [14, 25]},
+        {"type": [27, 28], "type_kind": "type", "name": [29, 30], "span": [27, 34], "grade": [33, 34]},
+    ], "constant mode, parameter type or grade lost")
+    for bad in (events.replace(b"123 20 23\n", b""), events.replace(b"122 14 25", b"110 14 25"),
+                events.replace(b"128 33 34\n", b""), events.replace(b"128 33 34", b"128 29 34"),
+                events.replace(b"123 27 28", b"123 20 23"), events.replace(b"123 27 28", b"123 27 30")):
+        with raises(ValueError, msg="accepted misplaced binder component"):
+            parse(bad)
+
+
 def _comparison() -> str:
     report = native_parser.qualify(TOOLS.parent)
     ensure(report["accepted"] is True, f"native comparison failed: {report['differences']}")
@@ -167,6 +199,12 @@ def _comparison() -> str:
     by_name = {row["name"]: row for row in pairs}
     families = by_name["declaration-families"]
     ensure(families["declarations"] == 17, "lost a nested declaration or hardware entry")
+    sites = by_name["binder-types"]
+    ensure(sites["generic_modes"] == ["captures", "effect", "ghost", "grade", "region", "type"],
+           "generic mode coverage lost")
+    ensure(sites["parameter_shapes"] == ["computed_type", "function_type", "modified_type",
+                                         "parenthesized_type", "type"] and sites["graded_parameters"] == 1,
+           "parameter annotation coverage lost")
     parameters = by_name["nested-parameters"]
     ensure((parameters["declarations"], parameters["generics"], parameters["parameters"],
             parameters["contracts"]) == (4, 4, 5, 2), "lost parameters, generic binders or contracts")
@@ -195,5 +233,6 @@ def cases() -> list[Case]:
         Case("native event source coverage, reduction balance and terminal verdicts", _stream),
         Case("native parser UTF-8 diagnostics and executable identity", _refusals),
         Case("native surface index source coverage and name ranges", _index),
+        Case("native parameter type, grade and constant mode ownership", _parameter_sites),
         Case("native parser migration corpus and bounded parenthesis indices", _comparison, lane="toolchain"),
     ]

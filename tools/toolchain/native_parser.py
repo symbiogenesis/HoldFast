@@ -113,8 +113,43 @@ _DECL_KINDS = dict(enumerate((
 ), 70))
 _CLAUSES = {115: "effects", 150: "requires", 151: "ensures", 152: "restores", 153: "decreases",
             154: "invariant", 155: "progress", 156: "where", 157: "always"}
+_GENERICS = {109: "type", 121: "effect", 140: "ghost", 144: "captures", 145: "grade", 146: "region"}
+_ANNOTATIONS = {123: "type", 124: "modified_type", 125: "function_type", 126: "computed_type",
+                127: "parenthesized_type"}
 _FIELDS = {107: "name", 108: "type", 113: "cancel", 114: "body", 117: "target", 118: "interface",
            120: "kind_annotation"}
+
+
+def _check_binders(row: _Node) -> None:
+    for part in cast("list[_Node]", row["parameters"]):
+        if "type" not in part:
+            raise ValueError("missing parameter type")
+        start, stop = cast("list[int]", part["span"])
+        left, right = cast("list[int]", part["type"])
+        if bool(part.get("const")) != (start < left):
+            raise ValueError("misplaced const parameter")
+        for key in ("name", "grade"):
+            if key in part:
+                first, last = cast("list[int]", part[key])
+                if first < right:
+                    raise ValueError("overlapping parameter components")
+                right = last
+        if right != stop:
+            raise ValueError("incomplete parameter")
+    for part in cast("list[_Node]", row["generics"]):
+        if "name" not in part:
+            raise ValueError("missing generic name")
+        mode = part["mode"]
+        if "type" not in part:
+            if mode in ("ghost", "grade"):
+                raise ValueError("missing generic annotation")
+            continue
+        start, stop = cast("list[int]", part["name"])
+        left, right = cast("list[int]", part["type"])
+        if mode == "ghost" and right <= start:
+            continue
+        if mode not in ("grade", "type") or left < stop:
+            raise ValueError("misplaced generic annotation")
 
 
 def _outline(source: bytes, layout: list[list[int]], events: Iterator[tuple[int, int, int, list[int], bool]],
@@ -137,6 +172,7 @@ def _outline(source: bytes, layout: list[list[int]], events: Iterator[tuple[int,
                 raise ValueError("invalid declaration end")
             if "name" not in row and row["kind"] not in ("cycle", "impl", "domain_entry"):
                 raise ValueError("missing declaration name")
+            _check_binders(row)
             span[1] = stop
             final = stop
             continue
@@ -173,21 +209,31 @@ def _outline(source: bytes, layout: list[list[int]], events: Iterator[tuple[int,
                         or any(not ast.IDENTIFIER.fullmatch(word) for word in parts[::2])):
                     raise ValueError("invalid declaration name")
             row[field] = [start, stop]
-        elif code in (109, 110) or code in _CLAUSES:
-            key = "contracts" if code in _CLAUSES else "generics" if code == 109 else "parameters"
+        elif code in (110, 122) or code in _GENERICS or code in _CLAUSES:
             part: _Node = {"span": [start, stop]}
             if code in _CLAUSES:
+                key = "contracts"
                 part["role"] = _CLAUSES[code]
+            elif code in _GENERICS:
+                key = "generics"
+                part["mode"] = _GENERICS[code]
+            else:
+                key = "parameters"
+                if code == 122:
+                    part["const"] = True
             cast("list[_Node]", row[key]).append(part)
-        elif code in (111, 116):
+        elif code in (111, 116, 128) or code in _ANNOTATIONS:
             key = "contracts" if code == 116 else "parameters" if row["parameters"] else "generics"
             items = cast("list[_Node]", row[key])
-            if not items or "name" in items[-1]:
-                raise ValueError("unowned binder or clause name")
+            field = "type" if code in _ANNOTATIONS else "grade" if code == 128 else "name"
+            if not items or field in items[-1] or (field == "grade" and key != "parameters"):
+                raise ValueError("unowned or duplicate binder component")
             lo, hi = cast("list[int]", items[-1]["span"])
-            if not lo <= start < stop <= hi or tokens[start] != ends[stop]:
+            if not lo <= start < stop <= hi or (field == "name" and tokens[start] != ends[stop]):
                 raise ValueError("binder outside declaration field")
-            items[-1]["name"] = [start, stop]
+            items[-1][field] = [start, stop]
+            if code in _ANNOTATIONS:
+                items[-1]["type_kind"] = _ANNOTATIONS[code]
         else:
             raise ValueError("invalid declaration event")
     raise ValueError("missing declaration verdict")
@@ -565,6 +611,10 @@ def _lookahead_cases() -> Iterator[tuple[str, bytes, str]]:
         b"hardware Control { register u32 value = 0; rule Tick() { next value = value + 1; } "
         b"schedule Main { Tick; } cycle 1; }"
     ), "accepted"
+    yield "binder-types", (
+        b"module Bind; public T Select<T : Type<u>, effect E, captures C, region 'a, ghost Nat n, grade q : Exact>("
+        b"const Nat count, in<'a> Seq<T, n> values, Fn(T, T) -> T merge @ q, (T, Nat), type[Choice(n)] x);"
+    ), "accepted"
     yield "nested-parameters", (
         b"module D; public record Bag<T, ghost Nat n, grade q : Grade, region 'r>("
         b"in<'r> Span<T, n> entries, Fn(T, Nat) -> T choose, T item @ q,) { "
@@ -710,6 +760,17 @@ def _reference_declarations(tree: dict[str, parser.Json]) -> list[_Node]:
                 if key == "contracts":
                     part["role"] = {"type_constraint": "where", "effects": "effects"}.get(
                         str(entry["kind"]), str(entry.get("role")))
+                if key == "generics":
+                    part["mode"] = entry["mode"]
+                if entry.get("const"):
+                    part["const"] = True
+                if entry.get("type") is not None:
+                    annotation = cast("_Node", entry["type"])
+                    shape = annotation["kind"]
+                    part["type_kind"] = "parenthesized_type" if shape in ("group_type", "tuple_type") else shape
+                    part["type"] = span(annotation)
+                if entry.get("grade") is not None:
+                    part["grade"] = span(entry["grade"])
                 name = entry.get("name", entry.get("parameter"))
                 if name is not None:
                     part["name"] = span(name)
@@ -817,6 +878,12 @@ def _check_lookahead(root: Path, baseline: parser.Build, candidates: list[Build]
                      "names": names, "declarations_sha256": json_digest(declarations),
                      "declarations": len(declarations),
                      "parameters": sum(len(cast("list[object]", row["parameters"])) for row in declarations),
+                     "graded_parameters": sum("grade" in item for row in declarations
+                                              for item in cast("list[_Node]", row["parameters"])),
+                     "generic_modes": sorted({str(item["mode"]) for row in declarations
+                                              for item in cast("list[_Node]", row["generics"])}),
+                     "parameter_shapes": sorted({str(item["type_kind"]) for row in declarations
+                                                 for item in cast("list[_Node]", row["parameters"])}),
                      "contracts": sum(len(cast("list[object]", row["contracts"])) for row in declarations),
                      "generics": sum(len(cast("list[object]", row["generics"])) for row in declarations),
                      "matched_tokens": len(layout), "layout_sha256": json_digest(layout)})

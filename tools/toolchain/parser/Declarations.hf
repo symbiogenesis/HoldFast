@@ -595,68 +595,115 @@ private Token GradeEnd(in Span<byte> src, in Span<byte> tape, Token t)
     return here;
 }
 
-private record Binding(Token Name, Token After);
+// Type and grade sites belong to their particular generic or parameter.
+// In a ghost binder the type comes first, in a grade binder it follows ':'.
+private const byte EffectBinder = 121u8;
+private const byte ConstBinder = 122u8;
+private const byte TypeSite = 123u8;
+private const byte ModifiedSite = 124u8;
+private const byte CallableSite = 125u8;
+private const byte ComputedSite = 126u8;
+private const byte ParenthesizedSite = 127u8;
+private const byte GradeSite = 128u8;
+
+private byte TypeShape(byte tag)
+{
+    if (tag == Paren) { return ParenthesizedSite; }
+    if (tag == Associated) { return ComputedSite; }
+    if (tag == Callable) { return CallableSite; }
+    if (tag == RefWord || tag == GhostWord || tag == TypeMode) { return ModifiedSite; }
+    return TypeSite;
+}
+
+private Entry Annotation(in Span<byte> src, in Span<byte> tape, Token head, Token tail)
+    ~> reads(src, tape), calls(TypeShape, Advance)
+    requires src.CanRead && tape.CanRead
+{
+    if (head.Tag == SharedWord) {
+        let second = Advance(in src, in tape, head);
+        if (second.Tag == RefWord) { return Entry(ModifiedSite, head.First, tail.Prior); }
+    }
+    return Entry(TypeShape(head.Tag), head.First, tail.Prior);
+}
+
+private record Binding(Token Name, Token After, Entry TypeSiteRange, Entry GradeRange);
 
 private Binding Parameter(in Span<byte> src, in Span<byte> tape, Token first)
-    ~> reads(src, tape), calls(Advance, TypeEnd, IsName, GradeEnd)
+    ~> reads(src, tape), calls(Advance, TypeEnd, IsName, GradeEnd, Annotation)
     requires src.CanRead && tape.CanRead
 {
     let head = if (first.Tag == ConstWord) Advance(in src, in tape, first) else first;
     let name = TypeEnd(in src, in tape, head);
+    let ty = Annotation(in src, in tape, head, name);
     let next = if (IsName(name.Tag)) Advance(in src, in tape, name) else name;
-    let tail = if (next.Tag == AtSign) GradeEnd(in src, in tape, next) else next;
-    return Binding(name, tail);
-}
-
-private Token GenericName(in Span<byte> src, in Span<byte> tape, Token first)
-    ~> reads(src, tape), calls(Advance, TypeEnd)
-    requires src.CanRead && tape.CanRead
-{
-    if (first.Tag == GhostWord) {
-        let ty = Advance(in src, in tape, first);
-        return TypeEnd(in src, in tape, ty);
+    if (next.Tag == AtSign) {
+        let term = Advance(in src, in tape, next);
+        let tail = GradeEnd(in src, in tape, next);
+        return Binding(name, tail, ty, Entry(GradeSite, term.First, tail.Prior));
     }
-    if (first.Tag == CapturesWord || first.Tag == GradeWord || first.Tag == EffectDecl) {
-        return Advance(in src, in tape, first);
-    }
-    return first;
+    return Binding(name, next, ty, Entry(0u8, 0usize, 0usize));
 }
 
 private Binding Generic(in Span<byte> src, in Span<byte> tape, Token first)
-    ~> reads(src, tape), calls(Advance, TypeEnd, IsName, Fail, GenericName)
+    ~> reads(src, tape), calls(Advance, TypeEnd, IsName, Fail, Annotation)
     requires src.CanRead && tape.CanRead
 {
+    let none = Entry(0u8, 0usize, 0usize);
+    let after = Advance(in src, in tape, first);
     if (first.Tag == RegionWord) {
-        let life = Advance(in src, in tape, first);
-        if (life.Tag != 39u8) { return Binding(life, Fail(life)); }
-        return Binding(life, Advance(in src, in tape, life));
+        if (after.Tag != 39u8) { return Binding(after, Fail(after), none, none); }
+        return Binding(after, Advance(in src, in tape, after), none, none);
     }
-    let name = GenericName(in src, in tape, first);
-    if (!IsName(name.Tag)) { return Binding(name, Fail(name)); }
+    if (first.Tag == GhostWord) {
+        let binder = TypeEnd(in src, in tape, after);
+        if (!IsName(binder.Tag)) { return Binding(binder, Fail(binder), none, none); }
+        let ty = Annotation(in src, in tape, after, binder);
+        return Binding(binder, Advance(in src, in tape, binder), ty, none);
+    }
+    let named = first.Tag == CapturesWord || first.Tag == GradeWord || first.Tag == EffectDecl;
+    let name = if (named) after else first;
+    if (!IsName(name.Tag)) { return Binding(name, Fail(name), none, none); }
     let separator = Advance(in src, in tape, name);
-    if (first.Tag == GradeWord && separator.Tag != Colon) { return Binding(name, Fail(separator)); }
+    if (first.Tag == GradeWord && separator.Tag != Colon) { return Binding(name, Fail(separator), none, none); }
     if (separator.Tag == Colon && (first.Tag == GradeWord || IsName(first.Tag))) {
         let annotation = Advance(in src, in tape, separator);
-        return Binding(name, TypeEnd(in src, in tape, annotation));
+        let tail = TypeEnd(in src, in tape, annotation);
+        return Binding(name, tail, Annotation(in src, in tape, annotation, tail), none);
     }
-    return Binding(name, separator);
+    return Binding(name, separator, none, none);
+}
+
+private byte BinderMode(bool generic, byte tag)
+{
+    if (!generic) {
+        if (tag == ConstWord) { return ConstBinder; }
+        return ParamEvent;
+    }
+    if (tag == EffectDecl) { return EffectBinder; }
+    if (tag == GhostWord || tag == RegionWord || tag == GradeWord || tag == CapturesWord) { return tag; }
+    return GenericEvent;
+}
+
+private Batch BinderEvents(Token first, Binding item, bool generic)
+    ~> calls(IsName, BinderMode)
+{
+    let tag = BinderMode(generic, first.Tag);
+    let extent = Entry(tag, first.First, item.After.Prior);
+    let name = item.Name;
+    let event = if (generic || IsName(name.Tag)) BinderEvent else 0u8;
+    return Batch(extent, Entry(event, name.First, name.Last), item.TypeSiteRange, item.GradeRange);
 }
 
 private Cursor BindOne(in Span<byte> src, in Span<byte> tape, Cursor pos, bool generic, byte end)
-    ~> reads(src, tape), calls(Advance, IsName, Generic, Parameter, Emit, Failure)
+    ~> reads(src, tape), calls(Advance, Generic, Parameter, BinderEvents, Failure)
     requires src.CanRead && tape.CanRead
 {
     let t = pos.Here;
     let item = if (generic) Generic(in src, in tape, t) else Parameter(in src, in tape, t);
     let tail = item.After;
     if (tail.Tag != end && tail.Tag != Comma) { return Failure(Cursor(tail, pos.Written)); }
-    let tag = if (generic) GenericEvent else ParamEvent;
     let after = if (tail.Tag == Comma) Advance(in src, in tape, tail) else tail;
-    let entry = Emit(Cursor(after, pos.Written), tag, t.First, tail.Prior);
-    if (generic || IsName(item.Name.Tag)) {
-        return Emit(entry, BinderEvent, item.Name.First, item.Name.Last);
-    }
-    return entry;
+    return Cursor(after, BinderEvents(t, item, generic));
 }
 
 private record Head(byte Kind, Token Tail, usize NameStart, usize NameEnd, usize TypeStart, usize TypeStop);

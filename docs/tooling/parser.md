@@ -147,7 +147,13 @@ first modifier or token through the final semicolon or closing brace.
 
 Each [header](../../tools/toolchain/parser/Declarations.hf#Identify)
 selects the signature grammar. The `generics` and `parameters` entries
-retain binder ranges, including separate name ranges when present.
+retain the ranges of names, type annotations and grades. Each generic
+has a [mode](../../tools/toolchain/parser/Declarations.hf#BinderMode).
+A ghost annotation precedes its name. A grade annotation follows the
+colon. For function parameters, `const` is separate from the type range.
+The [outer type category](../../tools/toolchain/parser/Declarations.hf#TypeShape)
+distinguishes named, modified, callable, computed and parenthesized types.
+Groups and tuples share the parenthesized category.
 The `contracts` entries preserve clause order, roles and labels. A
 [quantified clause](../../tools/toolchain/parser/Declarations.hf#ClauseEnd)
 consumes its own arrow. The index reports the result or field type, the
