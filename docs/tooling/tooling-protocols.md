@@ -1473,9 +1473,12 @@ ends at emitted C. For an intentional code change, use the
 | Rule ID | Checker condition |
 | --- | --- |
 | `contract.boolean-precondition` | Active facts do not establish an invoked callable's Boolean `requires` clause. |
+| `loan.receiver-reservation` | Evaluating an argument conflicts with a reserved receiver. |
 | `loan.span-argument-disjointness` | Arguments from a common byte-span owner cannot be proved disjoint at a call that includes an exclusive loan. |
+| `proof.justification` | A direct `by` proof leaves a premise missing or supplies a proposition that does not establish the goal. |
 | `refinement.nat-subtraction-bound` | The checker cannot establish the operand bound for `Nat` subtraction. |
 | `refinement.nonzero-divisor` | The checker cannot establish a nonzero divisor for `Nat` or fixed-width integer division or remainder. |
+| `resource.fnonce-reuse` | A call invokes an already consumed `FnOnce` callback. |
 
 For a conflicting byte-span call, the diagnostic identifies both argument
 sites, modes and names. The [overlapping slices](../../examples/copy_service_cases/overlapping.hf)

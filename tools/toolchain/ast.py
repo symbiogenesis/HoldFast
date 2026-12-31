@@ -104,9 +104,12 @@ class DiagnosticRule(StrEnum):
     """Stable checker rule identities for source rejection cases."""
 
     BOOLEAN_PRECONDITION = "contract.boolean-precondition"
+    RECEIVER_RESERVATION = "loan.receiver-reservation"
     SPAN_ARGUMENT_DISJOINTNESS = "loan.span-argument-disjointness"
+    PROOF_JUSTIFICATION = "proof.justification"
     NAT_SUBTRACTION_BOUND = "refinement.nat-subtraction-bound"
     NONZERO_DIVISOR = "refinement.nonzero-divisor"
+    FNONCE_REUSE = "resource.fnonce-reuse"
 
 
 class HoldFastError(Exception):

@@ -32,7 +32,7 @@ from toolchain import (
     rocq_cache,
     solver_ledger,
 )
-from toolchain.ast import HoldFastError, SourceSites
+from toolchain.ast import DiagnosticRule, HoldFastError, SourceSites
 from toolchain.elaborate_holes import AssertionGoalError, OpenGoalsError
 from toolchain.elaborate_types import CheckedElaboration, Node
 from toolchain.hashing import file_sha256, sha256_bytes
@@ -440,8 +440,17 @@ def _stable_goal_id(kind: GoalKind, module_name: str, label: str, line: int, col
     return f"{module_name}:{kind}:{label}:{line}:{column}"
 
 
+_RESOURCE_RULES = {
+    DiagnosticRule.RECEIVER_RESERVATION,
+    DiagnosticRule.SPAN_ARGUMENT_DISJOINTNESS,
+    DiagnosticRule.FNONCE_REUSE,
+}
+
+
 def is_loan_or_resource_error(error: HoldFastError) -> bool:
     """Return whether ``error`` reports a loan, copy-guard, cleanup, or exit-obligation refusal."""
+    if error.rule is not None:
+        return error.rule in _RESOURCE_RULES
     lowered = error.message.lower()
     return any(keyword in lowered for keyword in _LOAN_CONFLICT_KEYWORDS)
 
@@ -607,6 +616,8 @@ def extract_loan_conflict(
     callable_node = _find_enclosing_callable(parsed, offset)
     primary_span = _find_operation_span(parsed, offset, error.message)
     spans, obligations = _analyze_loan_diagnostic(parsed, source, error, callable_node, primary_span)
+    if error.rule in _RESOURCE_RULES and error.related_spans:
+        spans = error.related_spans
     if callable_node is None and not obligations:
         _, fallback_obs = _collect_view_and_guard_spans({}, source, (0, 0), error.message)
         obligations = tuple(dict.fromkeys(fallback_obs))
@@ -1065,8 +1076,10 @@ class DiagnosticSession:
             self._status = "pending-budget-exhausted"
             return self._snapshot()
 
-        if error.kind == "type" and not origin.trace and is_loan_or_resource_error(error):
-            op_span = _find_operation_span(parsed_main, offset, error.message)
+        if error.kind == "type" and not origin.trace and is_loan_or_resource_error(origin):
+            op_span = (origin.source_span if origin.rule in _RESOURCE_RULES else None) or _find_operation_span(
+                parsed_main, offset, error.message,
+            )
             conflict_spans, obligations = _analyze_loan_diagnostic(
                 parsed_main, self.source, error, callable_node, op_span
             )

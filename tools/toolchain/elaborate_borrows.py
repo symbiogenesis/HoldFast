@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal, cast
 
 from toolchain import loans, regions
-from toolchain.ast import HoldFastError
+from toolchain.ast import DiagnosticRule, HoldFastError
 from toolchain.elaborate_declarations import _RESTORED_SLOTS_FIELDS, _RESTORED_SPAN_FIELDS
 from toolchain.elaborate_types import (
     _BOOL,
@@ -100,7 +100,7 @@ class _BorrowMixin:
         self.var_region_mode: dict[int, tuple[str, str | None]] = {}
         self.pi_fn_modes: dict[int, str] = {}
         self.var_fn_modes: dict[int, str] = {}
-        self.consumed_fnonce_vars: set[str] = set()
+        self.consumed_fnonce_vars: dict[str, tuple[_Term, Node | None]] = {}
         self.active_lambda_fn_mode: str | None = None
         self.in_callable_signature_kind: str | None = None
         self.fn_region_signatures: dict[str, _CallableRegionSignature] = {}
@@ -2584,26 +2584,28 @@ class _BorrowMixin:
                 end_err = self.fail("type", "", lowered.node_sites[issue.proposed_end_node])
                 use_suffix += f"; proposed loan end at line {end_err.line}, column {end_err.column}"
             if issue.kind == "conflicting-receiver-reservation":
-                return self.fail(
+                error = self.fail(
                     "type",
                     f"operation conflicts with the reserved receiver '{footprint}' "
                     f"selected at line {start.line}, column {start.column}{use_suffix} ({issue.kind})",
                     site,
+                    rule=DiagnosticRule.RECEIVER_RESERVATION,
                 )
-            if issue.kind == "invalidated-by-unstable-mutation":
-                return self.fail(
+            elif issue.kind == "invalidated-by-unstable-mutation":
+                error = self.fail(
                     "type",
                     f"loan '{loan.name}' of '{footprint}' created at line {start.line}, column {start.column} "
                     f"was invalidated by an unstable mutation{use_suffix} ({issue.kind})",
                     site,
                 )
-            operation = "borrow" if issue.kind == "competing-loans" else "access"
-            error = self.fail(
-                "type",
-                f"{operation} conflicts with a live {loan.mode} loan of '{footprint}' "
-                f"created at line {start.line}, column {start.column}{use_suffix} ({issue.kind})",
-                site,
-            )
+            else:
+                operation = "borrow" if issue.kind == "competing-loans" else "access"
+                error = self.fail(
+                    "type",
+                    f"{operation} conflicts with a live {loan.mode} loan of '{footprint}' "
+                    f"created at line {start.line}, column {start.column}{use_suffix} ({issue.kind})",
+                    site,
+                )
             checked_sites = [origin_site, site]
             if issue.live_use_node is not None and issue.live_use_node in lowered.node_sites:
                 checked_sites.append(lowered.node_sites[issue.live_use_node])

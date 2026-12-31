@@ -9,8 +9,8 @@ from tempfile import TemporaryDirectory
 from typing import cast
 
 from tests.harness import TOOLS, Case, ensure, raises
-from toolchain import loans, parser, proofenv, rocq_cache, solver_ledger
-from toolchain.ast import HoldFastError
+from toolchain import diagnostic_session, loans, parser, proofenv, rocq_cache, solver_ledger
+from toolchain.ast import DiagnosticRule, HoldFastError
 from toolchain.elaborate import elaborate, elaborate_package
 from toolchain.elaborate_borrows import _BorrowMixin
 from toolchain.elaborate_types import Node
@@ -2353,6 +2353,27 @@ Proof. vm_compute. repeat split; reflexivity. Qed.
     ], batch=batch)
 
 
+def _linked_resource_error(source: bytes, parsed: object, error: HoldFastError, rule: DiagnosticRule,
+                           origin: int, conflict: int) -> None:
+    spans = error.related_spans
+    ensure(error.rule == rule and len(spans) >= 2 and error.source_span == spans[1]
+           and (spans[0][0], spans[1][0]) == (origin, conflict),
+           f"wrong {rule} sites: {spans}, expected {origin} then {conflict}, got {error}")
+    ensure(diagnostic_session.is_loan_or_resource_error(HoldFastError("type", 1, 1, "", rule=rule)),
+           f"{rule} classification depends on message keywords")
+    report = diagnostic_session.extract_loan_conflict(source, error, parsed=parsed)
+    ensure(report is not None and report["conflictSpans"] == [list(span) for span in spans],
+           f"extraction lost the checked {rule} spans: {report}")
+    session = diagnostic_session.DiagnosticSession()
+    session.update_document(source)
+    result = session.check_current(TOOLS.parent, replay_rocq=False)
+    trace = tuple(source[start:end].decode("utf-8") for start, end in spans)
+    ensure(result.status == "refused" and len(result.goals) == 1 and not result.certificates
+           and result.goals[0].kind == "loan-conflict" and result.goals[0].span == spans[1]
+           and result.goals[0].conflict_spans == spans and result.goals[0].trace == trace,
+           f"diagnostic session lost the {rule} conflict: {result}")
+
+
 def _two_phase_receiver_replay(*, batch: rocq_cache.BatchChecker | None = None) -> None:
     source = b"""// SPDX-License-Identifier: Apache-2.0
 module TwoPhaseReceiver;
@@ -2457,6 +2478,10 @@ public ByteBox TwoPhaseDisjointFieldView(ref ByteBox buf) {
                 error.kind == "type" and (error.line, error.column) == (target_line, target_col) and message in error.message,
                 f"wrong rejection for two-phase receiver conflict: {error.line}:{error.column}: {error}",
             )
+            if message == "conflicting-receiver-reservation":
+                start = invalid.index(new_stmt)
+                _linked_resource_error(invalid, parsed, error, DiagnosticRule.RECEIVER_RESERVATION,
+                                       start + new_stmt.index(b"buf.Update"), start + new_stmt.index(column_needle))
 
     [box_ctor] = re.findall(r"^Definition (holdfast_d\d+_ByteBox_ctor) :", gallina, re.MULTILINE)
     [box_cnt] = re.findall(r"^Definition (holdfast_d\d+_ByteBox_Count) :", gallina, re.MULTILINE)
@@ -2671,9 +2696,19 @@ public byte CallTwice(byte x, FnOnce<region 'r>(in<'r> byte) -> byte cb) {
     return a.WrappingAdd(b);
 }
 """
+        parsed = parser.parse_source(compiled, bad_fnonce, surface=True)
         with raises(HoldFastError, msg="FnOnce invoked twice must fail") as fnonce_err:
-            elaborate(bad_fnonce, parser.parse_source(compiled, bad_fnonce, surface=True))
-        ensure("FnOnce" in fnonce_err.exception.message, f"unexpected FnOnce error: {fnonce_err.exception.message}")
+            elaborate(bad_fnonce, parsed)
+        error = fnonce_err.exception
+        ensure(error.line == 5 and "FnOnce" in error.message and "First invocation at line 4" in error.message,
+               f"unexpected FnOnce error: {error}")
+        call = b"cb(in x)"
+        _linked_resource_error(bad_fnonce, parsed, error, DiagnosticRule.FNONCE_REUSE,
+                               bad_fnonce.index(call), bad_fnonce.rindex(call))
+        ensure([bad_fnonce[start:end] for start, end in error.related_spans] == [call, call],
+               f"expected two complete callback calls: {error.related_spans}")
+        repeatable = bad_fnonce.replace(b"FnOnce<", b"FnMut<")
+        elaborate(repeatable, parser.parse_source(compiled, repeatable, surface=True))
 
         # Negative: higher-ranked region cannot escape through return
         bad_hrtb_escape = b"""// SPDX-License-Identifier: Apache-2.0

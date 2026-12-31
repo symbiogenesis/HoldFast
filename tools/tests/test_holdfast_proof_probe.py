@@ -3,11 +3,20 @@
 
 import io
 import json
+import re
 from typing import cast
 from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure, raises
-from toolchain import HoldFastError, elaborate, elaborate_proofs, parser, proof_harness
+from toolchain import (
+    HoldFastError,
+    diagnostic_session,
+    elaborate,
+    elaborate_proofs,
+    parser,
+    proof_harness,
+)
+from toolchain.ast import DiagnosticRule
 from toolchain.elaborate_holes import OpenGoalsError
 from toolchain.elaborate_types import Node
 from toolchain.hashing import sha256_bytes
@@ -92,6 +101,13 @@ def _probe() -> None:
             elaborate.elaborate(wrong, parser.parse_source(compiled, wrong, surface=True))
         ensure(bounded.exception.message == "assert justification does not establish the asserted proposition",
                f"partial or misleading comparison: {bounded.exception}")
+        named = re.sub(rb"\bn\b", b"loanCount", wrong)
+        with raises(HoldFastError) as nonresource:
+            elaborate.elaborate(named, parser.parse_source(compiled, named, surface=True))
+        ensure(nonresource.exception.rule == DiagnosticRule.PROOF_JUSTIFICATION
+               and "loanCount" in nonresource.exception.message
+               and not diagnostic_session.is_loan_or_resource_error(nonresource.exception),
+               f"proof variable misclassified as a loan: {nonresource.exception}")
         snapshot = capture_goal(data.replace(b"if (n == 4)", b"if (n == 5)"), second_offset, executable)
         limit = HoldFastError("limit", 1, 1, "implicit proof budget exhausted")
         with patch.object(elaborate._Elaborator, "_prove_proposition", side_effect=limit):

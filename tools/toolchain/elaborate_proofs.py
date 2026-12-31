@@ -5,7 +5,7 @@ from collections import deque
 from collections.abc import Iterator
 from typing import TYPE_CHECKING, cast
 
-from toolchain.ast import HoldFastError
+from toolchain.ast import DiagnosticRule, HoldFastError
 from toolchain.elaborate_existentials import ExistentialScope, introduce
 from toolchain.elaborate_flow_lints import observe
 from toolchain.elaborate_holes import MAX_ASSERTION_COMPARISON_BYTES, HoleInspection
@@ -2124,7 +2124,8 @@ class _ProofsMixin:
                 raise failure
         renderer = HoleInspection(self, budget=MAX_ASSERTION_COMPARISON_BYTES)
         detail = renderer.proof_comparison(goal, other, environment, missing=pending is not None)
-        raise self.fail("type", "assert justification does not establish the asserted proposition" + detail, assert_node)
+        raise self.fail("type", "assert justification does not establish the asserted proposition" + detail,
+                        assert_node, rule=DiagnosticRule.PROOF_JUSTIFICATION)
 
     def _elaborate_by_block(
         self: _Elaborator,
