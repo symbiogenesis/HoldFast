@@ -303,7 +303,7 @@ def _page_assets_and_structured_data() -> None:
         homepage = _homepage(template, with_monaco=with_monaco)
         ensure((b"data-monaco" in homepage) == with_monaco
                and not any("monaco/" in asset for asset in _Page(homepage).resources),
-               "the overview must identify verified Monaco assets without starting their transfer")
+               "the homepage must signal Monaco availability and let the app load its assets")
     mark = files["github.svg"]
     ensure(mark.content_type == "image/svg+xml" and mark.body == (_ROOT / "docs/github.svg").read_bytes(),
            "Pages must preserve the standalone GitHub mark and its license notice byte for byte")

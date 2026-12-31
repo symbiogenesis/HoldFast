@@ -29,6 +29,12 @@ const $ = id => document.getElementById(id);
 async function waitFor(predicate) {
   while (!predicate()) await new Promise(resolve => setTimeout(resolve, 25));
 }
+function highlightedModule() {
+  const tokens = [...document.querySelectorAll('#editor .view-line span')];
+  const keyword = tokens.find(token => token.textContent.trim() === 'module');
+  const name = tokens.find(token => token.textContent.trim() === 'Playground');
+  return keyword && name && getComputedStyle(keyword).color !== getComputedStyle(name).color;
+}
 async function runConsole() {
   $('evaluate-button').click();
   await waitFor(() => $('console-result').querySelector('.result-value'));
@@ -80,29 +86,26 @@ async function checkGrouping(edit) {
   const repaired = await runConsole();
   return {groups, full, staged, repaired};
 }
-window.addEventListener('load', async () => {
+// The app module finishes before its dynamic editor import, so an early edit can exercise the handoff.
+$('holdfast-app').addEventListener('load', async () => {
   const result = {};
   const withEditor = location.pathname === '/HoldFast/';
-  const overview = !location.search && !location.hash;
+  const example = new URLSearchParams(location.search).get('example');
+  const earlyEdit = !!example || !withEditor;
   try {
-    await waitFor(() => $('connection-label').textContent === 'In-browser engine ready');
     result.visibleBeforeScroll = ['pillars', 'tour', 'verification', 'specifications']
       .every(id => $(id).checkVisibility({opacityProperty: true, visibilityProperty: true}));
     const source = $('source-fallback');
     const initial = source.value;
     const edited = initial + '\\n// first edit';
-    let activated = 0;
-    if (overview) {
-      result.deferred = !source.hidden && $('editor').hidden && $('editor-notice').hidden &&
-        !performance.getEntriesByType('resource').some(entry => entry.name.includes('/monaco/'));
-      activated = performance.now();
+    if ($('editor-notice').hidden) throw new Error('Editor load did not start with the page');
+    if (earlyEdit) {
       source.focus();
-      if ($('editor-notice').hidden) throw new Error('Keyboard focus did not start the editor');
       source.value = edited;
       source.dispatchEvent(new Event('input', {bubbles: true}));
       source.setSelectionRange(2, 5, 'backward');
-      source.dispatchEvent(new Event('pointerdown', {bubbles: true}));
     }
+    await waitFor(() => $('connection-label').textContent === 'In-browser engine ready');
     let edit;
     if (withEditor) {
       await waitFor(() => document.querySelector('#editor .monaco-editor') && $('source-fallback').hidden);
@@ -110,24 +113,30 @@ window.addEventListener('load', async () => {
       result.singleTransfer = ['editor.css', 'editor.js'].every(name => {
         const url = new URL('./monaco/' + name, document.baseURI).href;
         const transfers = performance.getEntriesByName(url, 'resource').filter(entry => entry.transferSize > 0);
-        return transfers.length === 1 && transfers[0].startTime >= activated;
+        return transfers.length === 1;
       });
       const {editor, languages} = await import('./monaco/editor.js');
       const original = editor.getModels().find(model => model.getLanguageId() === 'holdfast');
+      const active = editor.getEditors().find(item => item.getModel() === original);
+      result.eager = original.getValue() === (earlyEdit ? edited : initial) &&
+        $('examples').value === (example || 'squares');
       edit = source => original.setValue(source);
-      if (overview) {
-        const active = editor.getEditors().find(item => item.getModel() === original);
+      if (earlyEdit) {
         const selection = active.getSelection();
-        result.preserved = original.getValue() === edited && active.hasTextFocus() &&
+        result.preserved = active.hasTextFocus() &&
           selection.selectionStartColumn === 6 && selection.positionColumn === 3;
         result.sanitized = await checkRichHover(languages, active);
         edit(initial);
       } else {
-        result.eager = original.getValue() === initial && $('examples').value ===
-          (new URLSearchParams(location.search).get('example') || 'squares');
-        $('examples').value = 'squares';
-        $('examples').dispatchEvent(new Event('change'));
+        await waitFor(() => {
+          // Flush pending paints since Chromium's virtual clock can outrun animation frames.
+          active.render();
+          return highlightedModule();
+        });
+        result.highlighted = true;
       }
+      $('examples').value = 'squares';
+      $('examples').dispatchEvent(new Event('change'));
       const modified = editor.createModel(original.getValue() + '\\n// a change', 'holdfast');
       const container = document.createElement('div');
       document.body.append(container);
@@ -232,12 +241,12 @@ def smoke(root: Path, executable: Path, sha256: str) -> dict[str, object]:
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:
-                editor = {"styled": True, "worker": True, "singleTransfer": True}
+                editor = {"eager": True, "styled": True, "worker": True, "singleTransfer": True}
                 for name, route, expected_editor_features in (
-                    ("HoldFast", "HoldFast/", {**editor, "deferred": True, "preserved": True, "sanitized": True}),
-                    ("playground", "HoldFast/#playground", {**editor, "eager": True}),
-                    ("example", "HoldFast/?example=division", {**editor, "eager": True}),
-                    ("fallback", "fallback/", {"fallback": True, "deferred": True, "preserved": True}),
+                    ("HoldFast", "HoldFast/", {**editor, "highlighted": True}),
+                    ("playground", "HoldFast/#playground", {**editor, "highlighted": True}),
+                    ("example", "HoldFast/?example=division", {**editor, "preserved": True, "sanitized": True}),
+                    ("fallback", "fallback/", {"fallback": True, "preserved": True}),
                 ):
                     url = f"http://127.0.0.1:{server.server_port}/{route}"
                     browser_process = trace_browser.dump_dom(

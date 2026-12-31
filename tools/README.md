@@ -2090,8 +2090,8 @@ receipt for the other image and reordered source under the original lock.
 
 The site builder combines [common CSS](../docs/common.css) with the
 [Playground](../docs/style.css) or [article](../docs/topic.css) rules. Each
-page requests one stylesheet. The homepage loads the verified Monaco module
-and its stylesheet [when the visitor uses the Playground](../docs/tooling/playground.md#browser-behavior).
+page requests one site stylesheet. The homepage also loads the verified Monaco
+module and its stylesheet [at startup](../docs/tooling/playground.md#browser-behavior).
 
 See the [Pages guide](../docs/tooling/playground.md#language-guides-and-discovery)
 for article metadata, build commands and browser checks.

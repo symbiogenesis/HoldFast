@@ -8746,7 +8746,6 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
       $("examples").value = state.exampleName;
       return;
     }
-    void loadEditor();
     if (state.text !== example.source) state.checkedAssertions = null;
     state.exampleName = name;
     $("examples").value = name;
@@ -9000,14 +8999,11 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
   }
 
   const fallback = $("source-fallback");
-  let editorRequested = false;
   let composing = false;
   fallback.addEventListener("compositionstart", () => { composing = true; });
   fallback.addEventListener("compositionend", () => { composing = false; });
 
   async function loadEditor() {
-    if (editorRequested) return;
-    editorRequested = true;
     $("editor-notice").hidden = false;
     try {
       monaco = await loadMonaco();
@@ -9454,16 +9450,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
   renderSuggestions(initialExample.suggestions);
   updateEditorServiceControls();
   void connect();
-  if (requestedExample !== null || location.hash === "#playground" || accessToken) {
-    void loadEditor();
-  } else {
-    for (const event of ["focusin", "pointerdown", "click"]) {
-      $("playground").addEventListener(event, loadEditor, { once: true });
-    }
-    window.addEventListener("hashchange", () => {
-      if (location.hash === "#playground") void loadEditor();
-    });
-  }
+  void loadEditor();
   document.querySelectorAll(".compact-code code").forEach((codeElement) => {
     try {
       codeElement.innerHTML = highlightHoldFastCodeHtml(codeElement.textContent || "");
