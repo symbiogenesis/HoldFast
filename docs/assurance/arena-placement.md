@@ -1,7 +1,7 @@
 # Check a placement and consume it on a device
 
 Give the [placement command](../../tools/toolchain/arena_placement.py)
-an [ArenaPlan instance](https://github.com/symbiogenesis/ArenaPlan/blob/3b4be87b0eed700544a5bfa32f987f668a368c52/docs/planning.md#input-format)
+an [ArenaPlan instance](https://github.com/symbiogenesis/ArenaPlan/blob/46470a0f549370f586ac1cb3cab9f5631783d16f/docs/planning.md#input-format)
 and an array of proposed offsets and pools. The [HoldFast checker](../../examples/arena_placement.hf)
 validates the layout independently of the solver. You can then use the
 generated C11 header on a device without Python or a solver.
@@ -129,12 +129,13 @@ under `accepted` and `rejected`. The tests also check that the generator
 declines each accepted layout in this file.
 
 Run the [focused cases](../../tools/tests/test_holdfast_arena_placement.py)
-in Linux or WSL. Set `HOLDFAST_ARENAPLAN` to the [reviewed checkout](https://github.com/symbiogenesis/ArenaPlan/tree/3b4be87b0eed700544a5bfa32f987f668a368c52) to run
-the Python oracle on the same accepted and rejected plans. Without the
+in Linux or WSL. Set `HOLDFAST_ARENAPLAN` to the [reviewed checkout](https://github.com/symbiogenesis/ArenaPlan/tree/46470a0f549370f586ac1cb3cab9f5631783d16f) to run
+the Python oracle on the same accepted and rejected plans. The command below
+uses the [pipeline checkout](arena-lifetimes.md#try-the-pipeline). Without the
 variable the tests use their recorded expected decisions. The suite also
 requires rejection of weakened byte and reservation bounds and exercises generated C
 at two optimization levels.
 
 ```sh
-HOLDFAST_ARENAPLAN=../ArenaPlan python3 tools/run.py test --only holdfast_arena_placement --require-toolchain --no-cache
+HOLDFAST_ARENAPLAN="$PWD/out/arena/ArenaPlan" python3 tools/run.py test --only holdfast_arena_placement --require-toolchain --no-cache
 ```
