@@ -435,8 +435,17 @@ def _continuation_replay_and_separation() -> None:
         "Definition spec_cont_1 : HandlerAsyncLaws.ContState :=\n"
         "  HandlerAsyncLaws.capture_cont [(HandlerAsyncLaws.RKUniqueToken 1)] (HandlerAsyncLaws.mkHandle 4 0) false",
         "HandlerAsyncLaws.dispose_cont spec_cont_1 = Some",
+        "HandlerAsyncLaws.has_active_loans disp = false",
+        "forall reply, HandlerAsyncLaws.resume_cont k' reply = None",
     ):
         ensure(fragment in verdict.emitted_gallina, f"missing matching action: {fragment}")
+
+    pinned = ContEventSpec("capture", "k", (ResourceSpec("pinned_loan", 7),))
+    for closed in ((), (8,)):
+        dispose = ContEventSpec("dispose", "k", closed_loan_ids=closed)
+        missing = checker.run_spec(HandlerAsyncSpec("OpenLoan", cont_events=(pinned, dispose)))
+        ensure(not missing.accepted and not missing.emitted_gallina and "loan-closure" in " ".join(missing.errors),
+               f"disposal did not require the captured loan: {missing.errors}")
 
     token = ResourceSpec("unique_token", 7)
     shared = ResourceSpec("shared_cap", 8)

@@ -175,6 +175,9 @@ The [continuation replay](../../tools/rocq/handler_async_laws.v#replay_controls)
 processes interleaved actions in order. A duplication check requires a live
 capture and closed argument loans. The [lifetime law](../../tools/rocq/handler_async_laws.v#ha_consumption_persists)
 keeps a consumed identity retired across all later accepted actions.
+For each disposal the [generated proof](../../tools/toolchain/handler_laws.py)
+shows that the continuation is consumed, no erasure, verdict or loan
+obligation remains and every later resumption attempt fails for any reply.
 The [trace controls](../../tools/tests/test_holdfast_handler_laws.py) include
 duplication before capture, during a loan and after resumption or disposal.
 
