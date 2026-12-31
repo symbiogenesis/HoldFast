@@ -192,6 +192,10 @@ result, unused arguments, remaining fuel and final shift table with the
 The calls probe substitution on syntax, including open terms. Only the
 separate package checks certify the types of the authored applications.
 
+The `verified_fragment.ordered_workers` record identifies the producer,
+generated witness and three [ordered worker checks](../extensions/proof-automation-kernel-diversity.md#ordered-worker-results).
+They exercise successful publication and failure in the first or last range.
+
 The [second provider](../../examples/math-packages/finite-maps/v2/Maps.hf)
 uses a private shifted lookup. Shifting the public lookup directly would
 make a caller-supplied identity function return 1 for key 0. The wrapper

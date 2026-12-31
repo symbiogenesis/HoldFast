@@ -225,6 +225,12 @@ def _rocq_minicic_spec_proofs() -> None:
             "checks": names,
         }, "fusion report lost the executable or inputs")
         ensure(len(names) == 7 and len(symbols) == len(set(symbols.values())), "missing replay or collapsed names")
+        worker_script, worker_names = minicic_core._ordered_runs()
+        ensure(checked["ordered_workers"] == {
+            "witness_sha256": sha256_bytes(worker_script.encode("utf-8")),
+            "checks": worker_names,
+            "producer_sha256": file_sha256(Path(minicic_core.__file__)),
+        } and len(worker_names) == 3, "worker transcript was not bound to the checker trial")
         # Mutate the retained result alone. Identical inputs must reconstruct
         # the original branch arity, remaining fuel and lift depth in Rocq.
         script = (Path(core) / "AuditMiniCore.v").read_text(encoding="utf-8")
@@ -233,6 +239,9 @@ def _rocq_minicic_spec_proofs() -> None:
             ("arity", "(Arm 2 ", "(Arm 1 "),
             ("fuel", "(expected, skipn 2 args, 2)", "(expected, skipn 2 args, 3)"),
             ("depth", "Some (5, ", "Some (4, "),
+            ("job", "(job 1, Result [", "(job 0, Result ["),
+            ("work", "(job 2, Result [0;", "(job 2, Result [1;"),
+            ("generation", "replies := [(17,", "replies := [(16,"),
         ):
             ensure(before in body, f"missing {label} control")
             altered = prefix + "Definition expected := " + body.replace(before, after, 1)

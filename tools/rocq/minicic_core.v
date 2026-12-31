@@ -1789,4 +1789,251 @@ Proof. repeat split. Qed.
 
 End Dependent.
 
+(* [Ordered worker ranges](../../docs/extensions/proof-automation-kernel-diversity.md#ordered-worker-results).
+   A fixed checked prefix supplies the same deterministic per-body judgment
+   to each worker. The trace retains the complete per-body work vectors,
+   so accounting need not assume an additive measure for peaks. *)
+Module Ordered.
+
+Inductive reason :=
+| Denied (diagnostic : nat)
+| Unsupported (diagnostic : nat)
+| Exhausted (diagnostic : nat).
+
+Record result := Result { work : list nat; error : option reason }.
+Definition row := (task * result)%type.
+Definition packet := (nat * list row)%type.
+
+Inductive trace :=
+| Complete
+| Missing
+| Charged (job : task) (cost : list nat) (rest : trace)
+| Failed (job : task) (cost : list nat) (why : reason).
+
+Fixpoint join (a b : trace) :=
+  match a with
+  | Complete => b
+  | Charged t cost tail => Charged t cost (join tail b)
+  | _ => a
+  end.
+
+Fixpoint publish (history : trace) : option (list task) :=
+  match history with
+  | Complete => Some []
+  | Charged t _ rest => option_map (cons t) (publish rest)
+  | _ => None
+  end.
+
+Fixpoint serial (run : task -> result) (jobs : list task) : trace :=
+  match jobs with
+  | [] => Complete
+  | t :: ts =>
+      match run t with
+      | Result cost None => Charged t cost (serial run ts)
+      | Result cost (Some r) => Failed t cost r
+      end
+  end.
+
+Fixpoint worker (run : task -> result) (jobs : list task) : list row :=
+  match jobs with
+  | [] => []
+  | t :: ts =>
+      let answer := run t in
+      (t,answer) :: match error answer with Some _ => [] | None => worker run ts end
+  end.
+
+Fixpoint consume (jobs : list task) (rows : list row) : trace :=
+  match jobs, rows with
+  | [], [] => Complete
+  | t :: ts, (u,answer) :: tail =>
+      if task_dec t u then
+        match answer with
+        | Result cost None => Charged t cost (consume ts tail)
+        | Result cost (Some r) => Failed t cost r
+        end
+      else Missing
+  | _, _ => Missing
+  end.
+
+Fixpoint settle (generation : nat) (ranges : list (list task)) (answers : list packet) :=
+  match ranges, answers with
+  | [], [] => Complete
+  | jobs :: xs, (token,rows) :: ys =>
+      if token =? generation
+      then join (consume jobs rows) (settle generation xs ys)
+      else Missing
+  | _, _ => Missing
+  end.
+
+Definition bundle generation run jobs : packet := (generation,worker run jobs).
+
+Lemma consume_worker run jobs : consume jobs (worker run jobs) = serial run jobs.
+Proof.
+  induction jobs as [|t ts IH]; [reflexivity|]. cbn [worker consume serial].
+  destruct (task_dec t t); [|contradiction].
+  destruct (run t) as [cost [r|]]; cbn; congruence.
+Qed.
+
+Lemma serial_app run xs ys : serial run (xs ++ ys) = join (serial run xs) (serial run ys).
+Proof.
+  induction xs as [|t ts IH]; [reflexivity|]. cbn [app serial].
+  destruct (run t) as [cost [r|]]; cbn; congruence.
+Qed.
+
+Theorem ranges_exact generation run ranges :
+  settle generation ranges (map (bundle generation run) ranges) =
+  serial run (concat ranges).
+Proof.
+  induction ranges as [|jobs xs IH]; [reflexivity|].
+  cbn [map bundle settle concat]. rewrite Nat.eqb_refl, consume_worker, IH, serial_app. reflexivity.
+Qed.
+
+(* A worker may finish a later range first. The pool delivers each range
+   under its original ticket. Missing tickets cannot supply an empty success. *)
+Definition delivered gen run (jobs : nat -> list task) tickets :=
+  map (fun i => (i, bundle gen run (jobs i))) tickets.
+
+Definition fetch gen (finished : list (nat * packet)) (i : nat) : packet :=
+  match find (fun entry => fst entry =? i) finished with
+  | Some (_,answer) => answer
+  | None => (S gen, [])
+  end.
+
+Lemma fetch_exact gen run jobs tickets i :
+  In i tickets -> fetch gen (delivered gen run jobs tickets) i = bundle gen run (jobs i).
+Proof.
+  induction tickets as [|k ks IH]; [contradiction|]. intros [H|H].
+  - subst. unfold fetch, delivered. cbn [map find fst]. now rewrite Nat.eqb_refl.
+  - unfold fetch, delivered. cbn [map find fst]. destruct (k =? i) eqn:E.
+    + apply Nat.eqb_eq in E. now subst.
+    + exact (IH H).
+Qed.
+
+Theorem completion_order gen run jobs requested finished :
+  Permutation requested finished ->
+  settle gen (map jobs requested)
+    (map (fetch gen (delivered gen run jobs finished)) requested) =
+  serial run (concat (map jobs requested)).
+Proof.
+  intro P. rewrite <- (ranges_exact gen run (map jobs requested)).
+  rewrite map_map. f_equal. apply map_ext_in. intros i H.
+  apply fetch_exact. eapply Permutation_in; eauto.
+Qed.
+
+Definition ok (run : task -> result) (t : task) := error (run t) = None.
+
+Theorem first_failure run prefix t tail cost why :
+  Forall (ok run) prefix -> run t = Result cost (Some why) ->
+  serial run (prefix ++ t :: tail) =
+    fold_right (fun u next => Charged u (work (run u)) next) (Failed t cost why) prefix.
+Proof.
+  intro H. induction H; intro E; cbn [app serial fold_right].
+  - now rewrite E.
+  - unfold ok in H. destruct (run x) as [w [r|]]; [discriminate|]. cbn. now rewrite IHForall.
+Qed.
+
+Lemma serial_publishes run jobs :
+  publish (serial run jobs) = Some jobs <-> Forall (ok run) jobs.
+Proof.
+  induction jobs as [|t ts IH]; [split; constructor|].
+  rewrite Forall_cons_iff, <- IH. cbn [serial]. unfold ok.
+  destruct (run t) as [cost [r|]]; cbn.
+  - split; [discriminate|intros [H _]; discriminate].
+  - destruct (publish (serial run ts)); cbn; split; intuition congruence.
+Qed.
+
+(* The sequence of worker declarations must match exactly, even when a
+   submitted proof is valid for some other statement. *)
+Definition matches (t : task) (entry : row) :=
+  t = fst entry /\ error (snd entry) = None.
+
+Definition aligned gen (jobs : list task) (answer : packet) :=
+  fst answer = gen /\ Forall2 matches jobs (snd answer).
+
+Lemma consume_complete jobs rows : forall published,
+  publish (consume jobs rows) = Some published <->
+  published = jobs /\ Forall2 matches jobs rows.
+Proof.
+  revert rows. induction jobs as [|t ts IH]; intros [|[u [w err]] rest] pub.
+  - split; [inversion 1; subst; auto using Forall2_nil|intros [-> _]; reflexivity].
+  - split; [discriminate|intros [_ H]; inversion H].
+  - split; [discriminate|intros [_ H]; inversion H].
+  - cbn [consume]. split.
+    + destruct (task_dec t u) as [->|]; [|discriminate]. destruct err; [discriminate|].
+      cbn [publish]. destruct (publish (consume ts rest)) as [tail|] eqn:E; [|discriminate].
+      intro A. apply IH in E as [-> H]. inversion A. split; [reflexivity|].
+      constructor; [split; reflexivity|exact H].
+    + intros [-> H]. inversion H as [|? ? ? ? [E A] B]. cbn in E,A. subst.
+      destruct (task_dec u u); [|contradiction]. cbn [publish].
+      rewrite (proj2 (IH rest ts) (conj eq_refl B)). reflexivity.
+Qed.
+
+Lemma publish_join a b :
+  publish (join a b) =
+  match publish a, publish b with Some x, Some y => Some (x ++ y) | _,_ => None end.
+Proof.
+  induction a; cbn [join publish].
+  - now destruct (publish b).
+  - reflexivity.
+  - rewrite IHa. destruct (publish a), (publish b); reflexivity.
+  - reflexivity.
+Qed.
+
+Theorem publication_exact gen ranges replies : forall out,
+  publish (settle gen ranges replies) = Some out <->
+  out = concat ranges /\ Forall2 (aligned gen) ranges replies.
+Proof.
+  revert replies. induction ranges as [|jobs ranges IH]; intros [|[id rows] replies] out.
+  - split; [inversion 1; subst; auto using Forall2_nil|intros [-> _]; reflexivity].
+  - split; [discriminate|intros [_ H]; inversion H].
+  - split; [discriminate|intros [_ H]; inversion H].
+  - cbn [settle concat]. split.
+    + destruct (id =? gen) eqn:E; [|discriminate]. apply Nat.eqb_eq in E.
+      rewrite publish_join.
+      destruct (publish (consume jobs rows)) as [xs|] eqn:A; [|discriminate].
+      destruct (publish (settle gen ranges replies)) as [ys|] eqn:B; [|discriminate].
+      intro C. apply consume_complete in A as [-> R]. apply IH in B as [-> T].
+      inversion C. split; [reflexivity|]. constructor; [split; assumption|exact T].
+    + intros [-> H]. inversion H as [|? ? ? ? [A B] C]. cbn in A,B. subst.
+      rewrite Nat.eqb_refl, publish_join, (proj2 (consume_complete jobs rows jobs) (conj eq_refl B)),
+        (proj2 (IH replies _) (conj eq_refl C)). reflexivity.
+Qed.
+
+Definition verify (t : task) :=
+  Result [length (evidence t)]
+    (if replay_bytes (goal t) (evidence t) then None else Some (Denied (slot t))).
+
+Theorem certificate_publication gen jobs requested finished :
+  Permutation requested finished ->
+  let ranges := map jobs requested in
+  let replies := map (fetch gen (delivered gen verify jobs finished)) requested in
+  publish (settle gen ranges replies) = Some (concat ranges) <->
+    Forall Verified (concat ranges).
+Proof.
+  intro P. cbn. rewrite (completion_order _ _ _ _ _ P), serial_publishes.
+  assert (A : forall t, ok verify t <-> Verified t).
+  { intro t. unfold ok, verify, Verified. cbn [error]. rewrite <- replay_bytes_exact.
+    destruct (replay_bytes (goal t) (evidence t)); split; congruence. }
+  rewrite !Forall_forall. split; intros F t H; apply A, F, H.
+Qed.
+
+Example failure_and_missing :
+  let x := Task 0 Bot [] in let y := Task 1 Bot [] in
+  let z := Task 2 Bot [] in let changed := Task 1 Bot [Byte.x00] in
+  let pass := Result [1; 2] None in
+  let fail := Result [3; 5] (Some (Denied 4)) in
+  let late := Result [6; 7] (Some (Exhausted 8)) in
+  let a := (7, [(x,pass);(y,fail)]) in let b := (7, [(z,late)]) in
+  let groups := [[x;y];[z]] in
+  settle 7 groups [a;b] = Charged x [1;2] (Failed y [3;5] (Denied 4)) /\
+  settle 7 groups [a] = settle 7 groups [a;b] /\
+  settle 7 groups [(6,snd a);b] = Missing /\
+  settle 7 groups [(7,[(x,pass);(changed,pass)]);b] = Charged x [1;2] Missing /\
+  publish (settle 7 groups [(7,[(x,pass);(y,pass)])]) = None /\
+  publish (settle 7 [[x]] [(7,[(x,pass)]);b]) = None.
+Proof. repeat split. Qed.
+
+
+End Ordered.
+
 End MiniCore.

@@ -332,6 +332,9 @@ def _dual_replay() -> None:
                    and fusion["checker_sha256"] == checker_sources["minicic_checker.py"]
                    and len(fusion["checks"]) == 7 and set(fusion["checks"]) <= set(fragment["theorems"]),
                    "executable beta replay lost its checked closure")
+            workers = fragment["ordered_workers"]
+            ensure(len(workers["checks"]) == 3 and set(workers["checks"]) <= set(fragment["theorems"]),
+                   "missing ordered worker controls")
             required = {
                 "MiniCore.reduction_reuse", "MiniCore.conversion_reuse", "MiniCore.cached_checker_exact",
                 "MiniCore.bounded_memo_exact", "MiniCore.bounded_trace_exact", "MiniCore.bounded_checker_exact",
@@ -339,6 +342,8 @@ def _dual_replay() -> None:
                 "MiniCore.Fusion.Resident.optimize_exact", "MiniCore.Fusion.Resident.instantiate_exact",
                 "MiniCore.Fusion.Resident.blocks_exact", "MiniCore.Fusion.Resident.quote_injective",
                 "MiniCore.batch_exact", "MiniCore.pending_sound", "MiniCore.batch_order_independent",
+                "MiniCore.Ordered.completion_order", "MiniCore.Ordered.first_failure",
+                "MiniCore.Ordered.publication_exact", "MiniCore.Ordered.certificate_publication",
                 "MiniCore.Dependent.product_inversion", "MiniCore.Dependent.product_not_sort",
                 "MiniCore.Dependent.weak_head_preservation", "MiniCore.Dependent.whnf_total",
                 "MiniCore.Dependent.whnf_more_fuel", "MiniCore.Dependent.cached_whnf_exact",

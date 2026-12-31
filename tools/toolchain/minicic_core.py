@@ -28,6 +28,10 @@ _CORE_THEOREMS = (
     "replay_bytes_exact", "replay_bytes_valid", "refuse_truncated_word",
     "take_sound", "take_complete", "discharge_sound", "pending_sound", "discharge_complete",
     "batch_exact", "batch_order_independent", "batch_refusals",
+    "Ordered.consume_worker", "Ordered.ranges_exact", "Ordered.fetch_exact",
+    "Ordered.completion_order", "Ordered.first_failure", "Ordered.serial_publishes",
+    "Ordered.consume_complete", "Ordered.publication_exact", "Ordered.certificate_publication",
+    "Ordered.failure_and_missing",
     "compose_open_equalities", "apply_bound_congruence", "refuse_bad_chain",
     "refuse_convertible_replacement", "refuse_bad_stream",
     "Dependent.conv_refl", "Dependent.conv_sym", "Dependent.conv_trans", "Dependent.transport",
@@ -119,6 +123,28 @@ Definition audit_batch : forall requested finished published,
       evidence t = pack (encode (goal t) p) /\\ HasType [] p (goal t)) requested := batch_exact.
 Definition audit_schedules : forall requested xs ys, Permutation xs ys ->
   batch requested xs = batch requested ys := batch_order_independent.
+Module AuditOrdered.
+Import Ordered.
+Definition audit_packets : forall gen ranges replies out,
+  publish (settle gen ranges replies) = Some out <->
+  out = concat ranges /\\ Forall2 (aligned gen) ranges replies := publication_exact.
+Definition audit_completion : forall gen run jobs requested finished,
+  Permutation requested finished ->
+  settle gen (map jobs requested)
+    (map (fetch gen (delivered gen run jobs finished)) requested) =
+  serial run (concat (map jobs requested)) := completion_order.
+Definition audit_failure : forall run prefix t tail cost why,
+  Forall (ok run) prefix -> run t = Result cost (Some why) ->
+  serial run (prefix ++ t :: tail) =
+  fold_right (fun u next => Charged u (work (run u)) next) (Failed t cost why) prefix
+  := first_failure.
+Definition audit_certificate : forall gen jobs requested finished,
+  Permutation requested finished ->
+  let ranges := map jobs requested in
+  let replies := map (fetch gen (delivered gen verify jobs finished)) requested in
+  publish (settle gen ranges replies) = Some (concat ranges) <->
+  Forall Verified (concat ranges) := certificate_publication.
+End AuditOrdered.
 Module AuditDependent.
 Import MiniCore.Dependent.
 Definition audit_products : forall a b c d, Converts (Pi a b) (Pi c d) ->
@@ -327,6 +353,86 @@ def _fusion_runs(kernel: bytes) -> tuple[str, list[str], dict[str, int]]:
     return "\n".join(lines) + "\n", names, symbols
 
 
+def _ordered_runs() -> tuple[str, list[str]]:
+    """Check exact worker rows against individual executions with one immutable prefix."""
+    prefix = checker.MiniCicEnv()
+    prop, ty = checker.PropSort(), checker.TypeSort(0)
+    prefix.add_definition(checker.DefDecl("A", ty, prop))
+    declarations = (
+        checker.DefDecl("a", ty, checker.Const("A")),
+        checker.DefDecl("b", ty, prop),
+        checker.DefDecl("c", ty, checker.Prod("x", prop, ty)),
+        checker.DefDecl("d", ty, checker.Const("A")),
+        checker.DefDecl("e", prop, prop),
+    )
+    indices = {decl: i for i, decl in enumerate(declarations)}
+    diagnostics: dict[tuple[str, str], int] = {}
+
+    def row(work: checker.MiniCicWork, hits: int, arithmetic: int, error: Exception | None) -> str:
+        counts = [hits, arithmetic, *vars(work).values()]
+        cause = "None"
+        if error is not None:
+            key = (type(error).__name__, str(error))
+            if isinstance(error, (checker.ExhaustedError, RecursionError)):
+                tag = "Exhausted"
+            elif isinstance(error, checker.UnsupportedError):
+                tag = "Unsupported"
+            else:
+                tag = "Denied"
+            cause = f"(Some ({tag} {diagnostics.setdefault(key, len(diagnostics))}))"
+        return f"Result [{'; '.join(map(str, counts))}] {cause}"
+
+    lines = ["Module OrderedRuns.", "Import Ordered.", "Definition job n := Task n Bot [].",
+             "Definition answer (t : task) : result := match slot t with"]
+    for i, decl in enumerate(declarations):
+        env = prefix._copy_prefix()
+        error = None
+        try:
+            env.add_definition(decl)
+        except checker.MiniCicError as exc:
+            error = exc
+        lines.append(f"| {i} => {row(env.work, env.memo_hits, env.arithmetic_hits, error)}")
+    lines.append("| _ => Result [] (Some (Exhausted 0)) end.")
+    names = []
+    for name, ranges, failure in (
+        ("all_pass", ((0,), (1, 3)), None),
+        ("first_error", ((0, 2, 1), (3, 4)), (2, 0)),
+        ("last_error", ((0, 1), (3, 4)), (4, 1)),
+    ):
+        groups, packets = [], []
+        for slots in ranges:
+            groups.append("[" + "; ".join(f"job {i}" for i in slots) + "]")
+            token, rows = checker._check_bundle(17, prefix, tuple(declarations[i] for i in slots))
+            entries = [
+                f"(job {indices[r.decl]}, {row(r.work, r.memo_hits, r.arithmetic_hits, r.error)})" for r in rows
+            ]
+            packets.append(f"({token}, [{'; '.join(entries)}])")
+        published, trace = "Some (concat groups)", "Complete"
+        jobs = [i for slots in ranges for i in slots]
+        if failure is not None:
+            slot, diagnostic = failure
+            published = "None"
+            trace = f"Failed (job {slot}) (work (answer (job {slot}))) (Denied {diagnostic})"
+            jobs = jobs[:jobs.index(slot)]
+        for i in reversed(jobs):
+            trace = f"Charged (job {i}) (work (answer (job {i}))) ({trace})"
+        lines.extend((
+            f"Module Run_{name}.",
+            f"Definition groups := [{'; '.join(groups)}].",
+            f"Definition replies := [{'; '.join(packets)}].",
+            "Example agreement :",
+            "  replies = map (bundle 17 answer) groups /\\",
+            "  settle 17 groups replies = serial answer (concat groups) /\\",
+            f"  settle 17 groups replies = {trace} /\\",
+            f"  publish (settle 17 groups replies) = {published}.",
+            "Proof. repeat split; reflexivity. Qed.",
+            f"End Run_{name}.",
+        ))
+        names.append(f"OrderedRuns.Run_{name}.agreement")
+    lines.append("End OrderedRuns.")
+    return "\n".join(lines) + "\n", names
+
+
 def replay(directory: Path, *, maps: bool) -> dict[str, object]:
     """Audit the core alone or in the fresh directory of the previously compiled map units."""
     started = perf_counter_ns()
@@ -346,8 +452,10 @@ def replay(directory: Path, *, maps: bool) -> dict[str, object]:
     names = [f"MiniCore.{name}" for name in _CORE_THEOREMS]
     kernel = ((directory if maps else _MAP.parent) / "MapKernel.v").read_bytes()
     runs, run_names, symbols = _fusion_runs(kernel)
-    header = _STATEMENTS + runs
+    ordered, jobs = _ordered_runs()
+    header = _STATEMENTS + runs + ordered
     names.extend(run_names)
+    names.extend(jobs)
     if maps:
         header += _MAP_STATEMENTS
         names.extend(f"MapBridge.{name}" for name in _MAP_THEOREMS)
@@ -365,6 +473,10 @@ def replay(directory: Path, *, maps: bool) -> dict[str, object]:
         "fusion": {
             "kernel_sha256": sha256_bytes(kernel), "checker_sha256": file_sha256(Path(checker.__file__)),
             "witness_sha256": sha256_bytes(runs.encode("utf-8")), "symbols": symbols, "checks": run_names,
+        },
+        "ordered_workers": {
+            "witness_sha256": sha256_bytes(ordered.encode("utf-8")), "checks": jobs,
+            "producer_sha256": file_sha256(Path(__file__)),
         },
         "theorems": names, "assumptions": assumptions,
         "certificates_hex": {name: data.hex() for name, data in certificates.items()},
