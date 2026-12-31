@@ -17,7 +17,7 @@ PASSES = (
     "packet_guard_words", "packet_image_flow", "packet_caller_words", "packet_steps",
     "native_stage0_window", "native_stage0_return", "native_stage0_overflow",
     "native_stage0_arguments", "native_stage0_destination", "native_stage0_activation",
-    "native_stage0_path", "native_stage0_route", "native_stage0_reuse",
+    "native_stage0_path", "native_stage0_unwind", "native_stage0_route", "native_stage0_reuse",
 )
 THEOREMS = (
     "StagePass.guarded", "StagePass.budget",
@@ -63,8 +63,10 @@ THEOREMS = (
     "StageActivation.bound", "StageActivation.suspended", "StageActivation.execution", "StageActivation.coverage",
     "StageActivation.controls", "packet_effects.charged_3", "packet_effects.charged_9", "slots_effects.charged_0",
     "StagePath.work", "StagePath.transfers", "StagePath.exact", "StagePath.storage", "StagePath.layout",
-    "StagePath.root", "StageRoute.allowance", "StageRoute.reduced", "StageRoute.realization", "StageRoute.paired",
-    "StageRoute.coverage", "StageRoute.controls", "packet_effects.routes_3", "packet_effects.routes_9",
+    "StagePath.root", "StageUnwind.propagation", "StageUnwind.refund", "StageUnwind.bound", "StageRoute.discount",
+    "StageRoute.allowance", "StageRoute.reduced", "StageRoute.realization", "StageRoute.paired",
+    "StageRoute.coverage", "StageRoute.controls", "StageRoute.denied_after_return",
+    "packet_effects.routes_3", "packet_effects.routes_9",
     "slots_effects.routes_0", "packet_effects.executed_3", "packet_effects.executed_9", "slots_effects.executed_0",
     "packet_effects.windows_3", "packet_effects.windows_9", "slots_effects.windows_0",
     "packet_effects.registers_3", "packet_effects.registers_9", "slots_effects.registers_0",

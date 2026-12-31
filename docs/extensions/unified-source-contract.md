@@ -979,6 +979,18 @@ along either change. [Symbolic costs](../../tools/rocq/native_stage0_route.v#all
 allow independent weights for visits, transfer words and a single terminal
 trap or denial.
 
+On each route the [exit proof](../../tools/rocq/native_stage0_unwind.v#propagation)
+shows that every interrupted call shares the final trap or denial.
+[Repricing](../../tools/rocq/native_stage0_unwind.v#refund) just the
+calls reached on this path gives the exact saving. A trap omits the two
+result instructions for each interrupted call. A refusal also omits
+their reloads and cleanup. The [weighted bound](../../tools/rocq/native_stage0_route.v#discount)
+deducts these omissions and still charges earlier completed calls in full.
+For example, [a denial after one successful nested call](../../tools/rocq/native_stage0_route.v#denied_after_return)
+costs 469 of 628 transfer words. The first read is permitted, and the
+second is refused. The two interrupted calls omit four result instructions
+and 155 words of reloads and cleanup.
+
 `pipeline.registers.<name>.before_optimization` gives the original
 `peak_private_bytes` and `call_word_bound` pairs. As in the optimized
 rows, the first value uses original register positions and the second

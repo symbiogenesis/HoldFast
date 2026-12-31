@@ -465,8 +465,10 @@ def _pipeline_results(checked: dict[str, Any]) -> None:
            "missing hardware argument or result proof")
     ensure({"StagePath.work", "StagePath.transfers", "StagePath.exact", "StagePath.storage",
             "StagePath.layout", "StagePath.root", "StageRoute.allowance", "StageRoute.reduced",
+            "StageUnwind.propagation", "StageUnwind.refund", "StageUnwind.bound", "StageRoute.discount",
             "StageRoute.realization", "StageRoute.paired", "StageRoute.coverage", "StageRoute.controls",
-            "packet_effects.routes_3", "packet_effects.routes_9", "slots_effects.routes_0",
+            "StageRoute.denied_after_return", "packet_effects.routes_3", "packet_effects.routes_9",
+            "slots_effects.routes_0",
             "packet_effects.executed_3", "packet_effects.executed_9", "slots_effects.executed_0"}
            <= set(checked["pipeline_theorems"]), "incomplete register route or dynamic stack proof")
     ensure({"StageReuse.reproduce", "StageReuse.valid", "StageReuse.exact_rebuild", "StageReuse.replay",
@@ -474,7 +476,7 @@ def _pipeline_results(checked: dict[str, Any]) -> None:
            "missing copied-body check or mixed rebuild proof")
     for name in ("loops", "specialize", "inline", "pipeline", "reuse", "layout", "stack", "work", "delivery",
                  "fault", "placement", "bank", "machine", "realization", "certificate", "window", "return", "overflow",
-                 "arguments", "destination", "activation", "path", "route"):
+                 "arguments", "destination", "activation", "path", "unwind", "route"):
         filename = f"native_stage0_{name}.v"
         ensure(checked["pipeline_sha256"][filename] == sha256_bytes((TOOLS / "rocq" / filename).read_bytes()),
                f"wrong proof identity for {filename}")

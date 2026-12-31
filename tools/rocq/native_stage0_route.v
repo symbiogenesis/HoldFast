@@ -7,13 +7,14 @@ Require Import native_stage0_ir native_stage0_trace native_stage0_guard native_s
   native_stage0_bank native_stage0_layout native_stage0_machine native_stage0_realization
   native_stage0_delivery native_stage0_activation native_stage0_erasure native_stage0_export
   native_stage0_authority native_stage0_stack native_stage0_pipeline native_stage0_path
-  native_stage0_fault native_stage0_overflow.
+  native_stage0_fault native_stage0_overflow native_stage0_unwind.
 Import ListNotations NativeStage0IR StageTrace StageBank StageMachine StageLayout StagePipeline.
 Local Open Scope nat_scope.
 
 Module StageRoute.
 Module A := StageActivation.
 Module P := StagePath.
+Module U := StageUnwind.
 
 Record budget := Limits {
   width : nat;
@@ -72,6 +73,28 @@ Proof.
   - destruct (P.status _); lia.
 Qed.
 
+Definition settled b x source :=
+  let a := snd x in
+  let refund := U.credit (P.status source) a in
+  U.consistent (P.status source) a /\
+  U.complete a = P.words a + refund /\
+  U.complete a <= transfers b /\
+  forall visit word trap denial,
+    amount visit word trap denial x + word * refund <= limit visit word trap denial b.
+
+Lemma discount b x source :
+  U.consistent (P.status source) (snd x) ->
+  P.visits (snd x) <= statements b -> U.complete (snd x) <= transfers b ->
+  settled b x source.
+Proof.
+  intros valid visits total. pose proof (U.refund _ _ valid) as costs.
+  split; [assumption|]. split; [assumption|]. split; [assumption|].
+  intros visit word trap denial. unfold amount,limit.
+  apply N.mul_le_mono_l with (p := word) in total.
+  apply N.mul_le_mono_l with (p := visit) in visits.
+  rewrite costs,N.mul_add_distr_l in total. destruct (P.status (fst x)); lia.
+Qed.
+
 Theorem reduced after before :
   within after before = true ->
   (width after <= width before)%nat /\ (room after <= room before)%nat /\
@@ -91,6 +114,7 @@ Definition verified compact env depth code p st b source :=
   fst x = source /\
   StageRealization.outcome compact [] n source (start compact p depth target n (room b) body st) /\
   P.visits (snd x) <= statements b /\ P.words (snd x) <= transfers b /\
+  settled b x source /\
   (overflow n + P.peak (snd x) <= room b)%nat /\
   (forall visit word trap denial, amount visit word trap denial x <= limit visit word trap denial b) /\
   forall base, A.C.stack <= base -> base mod 16 = 0 -> base + N.of_nat (room b) <= A.C.top ->
@@ -129,9 +153,15 @@ Proof.
   rewrite <- (P.work compact p depth _ (count compact (lower [] code))) in visits.
   pose proof (A.bound compact p depth _ _ (count compact (lower [] code)) _ st [] ok) as calls.
   rewrite <- P.transfers in calls. unfold P.project in visits,calls. cbn [snd] in visits,calls.
-  split; [rewrite P.exact; symmetry; exact (StageDelivery.reframe env 255 code p depth st ready frame)|].
+  assert (result : fst (P.profile compact p depth (link env) (count compact (lower [] code))
+      (lower [] code) st []) = StageGuard.run p depth env code st []).
+  { rewrite P.exact; symmetry; exact (StageDelivery.reframe env 255 code p depth st ready frame). }
+  split; [exact result|].
   split; [exact (machine compact env depth code p st size ready storage)|].
-  split; [assumption|]. split; [assumption|]. split; [lia|]. split; [now apply allowance|].
+  split; [assumption|]. split; [assumption|]. split.
+  { apply discount; [apply U.propagation|assumption|exact (U.bound compact p depth _ _ _ _ st [] ok)].
+    right. now rewrite result. }
+  split; [lia|]. split; [now apply allowance|].
   intros base low aligned high. apply P.root; try assumption; lia.
 Qed.
 
@@ -142,7 +172,9 @@ Definition verified_pair env depth code p st a b c d source :=
   verified false (dispatch env) depth (emit env code) p st c source /\
   verified true (dispatch env) depth (emit env code) p st d source /\
   (source = None <-> exists r seen prior key,
-    traced depth env code st [] = Some (r,seen) /\ StageFault.first p seen = Some (prior,key)).
+    traced depth env code st [] = Some (r,seen) /\ StageFault.first p seen = Some (prior,key) /\
+    exists later e, seen = later ++ e :: prior /\ StageFault.access e = key /\
+      StageGuard.clean p prior = true /\ StageGuard.permits p e = false).
 
 Local Opaque estimate dispatch emit verified.
 Theorem paired env depth code p st a b c d :
@@ -162,7 +194,10 @@ Proof.
   { unfold StageDelivery.check in check. rewrite !andb_true_iff in check. tauto. }
   pose proof (guarded_at _ _ _ _ p st both_valid) as same.
   split; [rewrite same; now apply realization|]. split; [rewrite same; now apply realization|].
-  rewrite (StageDelivery.execution _ _ _ p st check). exact (proj2 (StageFault.refusal _ _ _ p st check)).
+  rewrite (StageDelivery.execution _ _ _ p st check), (proj2 (StageFault.refusal _ _ _ p st check)).
+  split; intros [r [seen [prior [key [run fault]]]]]; exists r,seen,prior,key; split; [exact run| |exact run|].
+  - split; [exact fault|now apply StageFault.earliest].
+  - apply fault.
 Qed.
 
 Definition covered env depth rows name code p st source :=
@@ -210,10 +245,32 @@ Example controls :
   summary (run false true 1%N op) = (P.Trapped,4%N,310%N,1728) /\
   summary (run false false 0%N op) = (P.Stopped,4%N,155%N,1728) /\
   summary (run false true 0%N (IRSeq op op)) = (P.Returned,9%N,628%N,1728) /\
+  U.credit P.Trapped (snd (run false true 1%N op)) = 4%N /\
+  U.credit P.Stopped (snd (run false false 0%N op)) = 159%N /\
+  U.interrupted (snd (run false false 0%N (IRSeq op op))) = 2%N /\
   amount 3 2 11 7 (run false true 1%N op) = 643%N /\
   amount 3 2 11 7 (run false false 0%N op) = 329%N /\
   within (Limits 24 1728 4 314) (Limits 24 1712 4 314) = false /\
   within (Limits 24 1728 4 314) (Limits 24 1728 4 313) = false.
+Proof. vm_compute. repeat split. Qed.
+
+(* A successful sibling has already paid its epilogue. The second call's
+   nested read is refused after the first legal read, before writeback. *)
+Example denied_after_return :
+  let st := mkState (fun _ => 0%N) (fun _ => VCap (mkCapVal true 1 2 1 true true))
+                    (init_frame_slots []) (fun _ => false) in
+  let code := IRSeq (IRCall 0 [0] 1) (IRCall 2 [0] 1) in
+  let env : FuncEnv := fun f =>
+    match f with
+    | 0 | 2 => ([],IRFrame [SlotInt;SlotInt] (IRCall (S f) [0] 1),24)
+    | _ => ([],IRRead 81 0 (EConst (if Nat.eqb f 1 then 0%N else 1%N)),81)
+    end in
+  let policy : StageGuard.Policy := fun i _ => Nat.eqb i 1 in
+  let x := P.profile false policy 10 env 24 code st [] in
+  StageFault.diagnosis policy 10 env code st = Some ([Read 1 0%N],(2,None)) /\
+  fst x = None /\ P.visits (snd x) = 9%N /\ P.words (snd x) = 469%N /\
+  U.complete (snd x) = 628%N /\ U.interrupted (snd x) = 2%N /\ U.cleanup (snd x) = 155%N /\
+  (amount 3 2 11 7 x + 2 * U.credit P.Stopped (snd x))%N = 1290%N.
 Proof. vm_compute. repeat split. Qed.
 
 End StageRoute.
