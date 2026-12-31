@@ -901,6 +901,44 @@ await reuseLsp("textDocument/didChange", {
 });
 const standalone = await reuseLsp("textDocument/documentSymbol", { textDocument: uncompiled }, 3);
 if (standalone.result[0]?.name !== "Standalone") throw new Error("Direct LSP used facts from a different compilation");
+await reuseLsp("initialize", { capabilities: {
+  workspace: { workspaceEdit: { documentChanges: true } },
+  textDocument: { codeAction: { codeActionLiteralSupport: {
+    codeActionKind: { valueSet: ["quickfix", "refactor.rewrite"] },
+  } } },
+} }, 4);
+const callModule = "// 😀\r\nmodule Calls;\r\npublic Nat Pack(Nat count, Nat size, bool ready) => count;\r\n";
+const packCall = "public Nat Run(Nat count) => Pack(count, 3 + 2, true);";
+const callDoc = { uri: doc.uri, version: 4 };
+const callAt = character => ({ line: 3, character });
+const callAction = async (version, column) => (await reuseLsp("textDocument/codeAction", {
+  textDocument: { uri: doc.uri, version }, context: { diagnostics: [] },
+  range: { start: callAt(column), end: callAt(column) },
+}, 5)).result;
+await reuseLsp("textDocument/didChange", {
+  textDocument: callDoc, contentChanges: [{ text: callModule + packCall }],
+});
+const callHints = (await reuseLsp("textDocument/inlayHint", { textDocument: callDoc,
+  range: { start: callAt(0), end: callAt(packCall.length) } }, 6)).result;
+const naming = await callAction(4, packCall.indexOf("3 +"));
+const change = naming[0]?.edit.documentChanges[0];
+if (callHints.map(hint => hint.label).join(",") !== "size:,ready:" || callHints.some(hint => hint.kind !== 2)
+    || change?.textDocument.version !== 4 || change.edits.map(edit => edit.newText).join("") !== "size: ready: "
+    || change.edits[0].range.start.character !== packCall.indexOf("3 +")) {
+  throw new Error("Argument hints or checked suffix edits lost the parameter order");
+}
+const misspelled = "public Nat Run(Nat count) => conut;";
+await reuseLsp("textDocument/didChange", {
+  textDocument: { ...callDoc, version: 5 }, contentChanges: [{ text: callModule + misspelled }],
+});
+const fix = await callAction(5, misspelled.indexOf("conut"));
+if (fix[0]?.kind !== "quickfix" || fix[0].edit.documentChanges[0].edits[0].newText !== "count" ||
+    (await callAction(4, misspelled.indexOf("conut"))).length) throw new Error("Missing or stale typo action");
+const ambiguous = "public Nat Run(Nat count, Nat court) => cout;";
+await reuseLsp("textDocument/didChange", {
+  textDocument: { ...callDoc, version: 6 }, contentChanges: [{ text: callModule + ambiguous }],
+});
+if ((await callAction(6, ambiguous.indexOf("cout"))).length) throw new Error("Ambiguous typo action");
 await mod.browserApi("/api/close", { session: reuseSession });
 
 const weakRef = globalThis.WeakRef;
@@ -1472,13 +1510,17 @@ globalThis.document = Object.assign(new MockElement("document"), {
 
 const mockModel = {
   _val: mod.EXAMPLES.squares.source,
+  uri: doc.uri,
+  _version: 1,
+  getVersionId() { return this._version; },
   getValue() { return this._val; },
   getFullModelRange() { return {}; },
-  setValue(v) { this._val = String(v); this._onChange?.(); },
+  setValue(v) { this._val = String(v); this._version++; this._onChange?.(); },
   onDidChangeContent(handler) { this._onChange = handler; },
   dispose() {},
 };
 let markers = [];
+let hintProvider, actionProvider;
 const mockEditor = {
   updateOptions() {},
   setPosition() {},
@@ -1508,9 +1550,9 @@ globalThis.window = {
     KeyCode: { Enter: 3 },
     MarkerSeverity: { Error: 8, Warning: 4 },
     SymbolKind: { Module: 1, Function: 11, Constant: 13, Variable: 12 },
-    InlayHintKind: { Parameter: 2, Type: 1 },
     Uri: { parse(u) { return u; } },
     languages: {
+      InlayHintKind: { Parameter: 2, Type: 1 },
       register() {},
       setMonarchTokensProvider() {},
       setLanguageConfiguration() {},
@@ -1519,7 +1561,8 @@ globalThis.window = {
       registerReferenceProvider() {},
       registerDocumentHighlightProvider() {},
       registerDocumentSymbolProvider() {},
-      registerInlayHintsProvider() {},
+      registerInlayHintsProvider(_language, provider) { hintProvider = provider; },
+      registerCodeActionProvider(_language, provider) { actionProvider = provider; },
       registerDocumentSemanticTokensProvider() {},
       registerDocumentFormattingEditProvider() {},
     },
@@ -1581,6 +1624,25 @@ if (elementsById.get("examples").value !== "vectors" || mockModel.getValue() !==
   throw new Error("The example deep link did not initialize the editor and console to the indexed vector example");
 }
 await expectConsoleValue("Second()", "20");
+mockModel.setValue(callModule + packCall);
+await elementsById.get("compile-button").dispatchEvent("click");
+const wholeCall = { startLineNumber: 4, endLineNumber: 4, startColumn: packCall.indexOf("Pack") + 1,
+  endColumn: packCall.length };
+const hints = await hintProvider.provideInlayHints(mockModel, wholeCall);
+const labels = await actionProvider.provideCodeActions(mockModel, { ...wholeCall, endColumn: wholeCall.startColumn }, {});
+if (hints.hints[0]?.kind !== 2 || labels.actions[0]?.edit.edits.length !== 3 ||
+    labels.actions[0].edit.edits.some(edit => edit.versionId !== mockModel.getVersionId())) {
+  throw new Error("Monaco lost the checked hint kind or the model version on argument labels");
+}
+const staleLabels = actionProvider.provideCodeActions(mockModel, { ...wholeCall, endColumn: wholeCall.startColumn }, {});
+mockModel.setValue(callModule + misspelled);
+if ((await staleLabels).actions.length) throw new Error("A stale argument naming action survived an edit");
+await elementsById.get("compile-button").dispatchEvent("click");
+const typoColumn = misspelled.indexOf("conut") + 1;
+const fixes = await actionProvider.provideCodeActions(mockModel, { ...wholeCall, startColumn: typoColumn,
+  endColumn: typoColumn }, { only: "quickfix" });
+if (fixes.actions[0]?.edit.edits[0].textEdit.text !== "count") throw new Error("Missing Monaco spelling fix");
+mockModel.setValue(mod.EXAMPLES.vectors.source);
 elementsById.get("examples").value = "squares";
 await elementsById.get("examples").dispatchEvent("change");
 

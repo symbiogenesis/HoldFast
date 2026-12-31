@@ -1424,8 +1424,10 @@ class PureParser {
       if (this.match("symbol", "(")) {
         const args = [];
         const labels = [];
+        const spans = [];
         if (!this.match("symbol", ")")) {
           while (true) {
+            const start = this.current;
             let label = null;
             if (this.current.kind === "word" && this.peek().text === ":") {
               label = this.parseName("argument label");
@@ -1433,12 +1435,14 @@ class PureParser {
             }
             labels.push(label);
             args.push(this.parseExpression());
+            spans.push({ start, end: this.tokens[this.index - 1] });
             if (this.match("symbol", ")")) break;
             this.expect("symbol", ",");
             if (this.match("symbol", ")")) break;
           }
         }
-        return makeExpr("call", name.text, name.site, args, labels);
+        return { ...makeExpr("call", name.text, name.site, args, labels), spans,
+          closing: this.tokens[this.index - 1] };
       }
       if (qualified) this.expect("symbol", "(");
       return makeExpr("name", name.text, name.site);
@@ -1587,6 +1591,7 @@ function checkPureSaturatingSub(item) {
 }
 
 function checkPureCallArguments(call, signature, facts) {
+  if (facts) facts.calls.set(call, signature);
   let seenNamed = false;
   for (let i = 0; i < call.children.length; i += 1) {
     const label = call.labels[i];
@@ -1631,6 +1636,7 @@ class PureFacts {
     this.declarationSites = declarationSites || new Map();
     this.symbols = [];
     this.occurrences = [];
+    this.calls = new Map();
   }
 
   declare(name, kind, detail, { inferred = null } = {}) {
@@ -1676,7 +1682,23 @@ class PureFacts {
         declaration: occurrence.declaration,
       }))
       .sort((a, b) => a.line - b.line || a.column - b.column);
-    return { status: "ok", symbols: orderedSymbols, occurrences: orderedOccurrences };
+    const calls = [];
+    for (const [call, signature] of this.calls) {
+      const repeated = new Set(["Nat", "bool"].filter(
+        type => signature.parameterTypes.filter(value => value === type).length > 1
+      ));
+      const positional = [];
+      for (const [i, span] of call.spans.entries()) {
+        if (call.labels[i]) break;
+        const name = signature.parameterNames[i];
+        const value = call.children[i];
+        const hint = (repeated.has(signature.parameterTypes[i]) || value.kind === "bool")
+          && !(value.kind === "name" && value.value === name);
+        positional.push({ ...span, name, hint });
+      }
+      calls.push({ site: call.site, closing: call.closing, positional });
+    }
+    return { status: "ok", symbols: orderedSymbols, occurrences: orderedOccurrences, calls };
   }
 }
 
@@ -3013,7 +3035,7 @@ function projectPureInspection(sourceText, facts, method, position, includeDecla
 
   if (method === "textDocument/inlayHint") {
     const [first, last] = requestedRange;
-    return symbols
+    const hints = symbols
       .filter(
         (symbol) =>
           symbol.typeHint !== null &&
@@ -3025,6 +3047,17 @@ function projectPureInspection(sourceText, facts, method, position, includeDecla
         label: symbol.typeHint,
         kind: 1,
       }));
+    for (const call of facts.calls) {
+      for (const { start, end, name, hint } of call.positional) {
+        if (!hint) continue;
+        const point = positionAt(start.site.line, start.site.column);
+        const limit = positionAt(end.site.line, end.site.column + end.text.length);
+        if (compareLspPositions(first, point) <= 0 && compareLspPositions(limit, last) <= 0) {
+          hints.push({ position: point, label: name + ":", kind: 2, paddingRight: true });
+        }
+      }
+    }
+    return hints.sort((a, b) => compareLspPositions(a.position, b.position));
   }
 
   if (method === "textDocument/documentSymbol") {
@@ -3073,10 +3106,97 @@ function projectPureInspection(sourceText, facts, method, position, includeDecla
     }));
 }
 
+function oneNameEdit(left, right) {
+  if (left === right || Math.abs(left.length - right.length) > 1) return false;
+  if (left.length > right.length) [left, right] = [right, left];
+  for (let i = 0; i < left.length; i++) {
+    if (left[i] === right[i]) continue;
+    if (left.length !== right.length) return left.slice(i) === right.slice(i + 1);
+    return left.slice(i + 1) === right.slice(i + 1) ||
+      (left[i] === right[i + 1] && left[i + 1] === right[i] && left.slice(i + 2) === right.slice(i + 2));
+  }
+  return true;
+}
+
+function checkedSpelling(text, error, first, last, positionAt) {
+  const word = error?.unresolvedName;
+  if (!word || word.length < 3) return null;
+  const start = positionAt(error.line, error.column);
+  const end = positionAt(error.line, error.column + word.length);
+  if (compareLspPositions(first, start) < 0 || compareLspPositions(last, end) > 0) return null;
+  const tokens = tokenizePureSource(text);
+  const selected = tokens.find(token => token.site.line === error.line && token.site.column === error.column);
+  if (selected?.text !== word) return null;
+  const names = new Set(tokens.filter(token => token.kind === "word" && !PURE_KEYWORDS.has(token.text)
+    && !PURE_UNSUPPORTED.has(token.text) && oneNameEdit(word, token.text)).map(token => token.text));
+  if (names.size > 8) return null;
+  let edit = null;
+  for (const name of names) {
+    try {
+      const candidate = text.slice(0, selected.offset) + name + text.slice(selected.offset + word.length);
+      const { facts } = translatePureSource(candidate, true);
+      if (edit || !facts.occurrences.some(use => !use.declaration && use.line === error.line &&
+          use.column === error.column && facts.symbols[use.symbol].name === name)) return null;
+      edit = { range: { start, end }, newText: name };
+    } catch (reason) {
+      if (!(reason instanceof HoldFastError) || reason.kind === "limit") return null;
+    }
+  }
+  return edit;
+}
+
+function browserActions({ text, uri, version }, facts, error, params, supported) {
+  if (!params.range || params.textDocument?.uri !== uri || (params.textDocument.version !== undefined &&
+      params.textDocument.version !== version)) return [];
+  const { start: first, end: last } = params.range;
+  if (compareLspPositions(first, last) > 0) return [];
+  const positionAt = lspPositionLookup(text);
+  const allows = kind => supported.includes(kind) && (!params.context?.only ||
+    params.context.only.some(parent => !parent || kind === parent || kind.startsWith(parent + ".")));
+  const action = (kind, title, edits) => [{ title, kind, edit: {
+    documentChanges: [{ textDocument: { uri, version }, edits }],
+  } }];
+  if (!facts && allows("quickfix")) {
+    const edit = checkedSpelling(text, error, first, last, positionAt);
+    return edit ? action("quickfix", "Did you mean '" + edit.newText + "'?", [edit]) : [];
+  }
+  if (!facts || !allows("refactor.rewrite")) return [];
+  const at = site => positionAt(site.line, site.column);
+  const after = token => positionAt(token.site.line, token.site.column + token.text.length);
+  let selected = null;
+  for (const call of facts.calls) {
+    if (compareLspPositions(at(call.site), first) <= 0 && compareLspPositions(first, after(call.closing)) < 0 &&
+        compareLspPositions(last, after(call.closing)) <= 0 &&
+        (!selected || call.closing.offset < selected.closing.offset)) selected = call;
+  }
+  if (!selected) return [];
+  const edits = [];
+  const parts = [];
+  let cursor = 0;
+  for (const { start, end, name } of selected.positional) {
+    if (compareLspPositions(first, after(end)) > 0) continue;
+    const point = at(start.site);
+    const newText = name + ": ";
+    edits.push({ range: { start: point, end: point }, newText });
+    parts.push(text.slice(cursor, start.offset), newText);
+    cursor = start.offset;
+  }
+  if (!edits.length) return [];
+  parts.push(text.slice(cursor));
+  try {
+    translatePureSource(parts.join(""));
+  } catch {
+    return [];
+  }
+  return action("refactor.rewrite", "Add argument names", edits);
+}
+
 class BrowserLspSession {
   constructor() {
     this.document = null;
     this.cachedFacts = null;
+    this.failure = null;
+    this.actions = [];
   }
 
   handle(message) {
@@ -3086,6 +3206,12 @@ class BrowserLspSession {
     const params = message.params || {};
 
     if (method === "initialize") {
+      const capabilities = params.capabilities;
+      const kinds = capabilities?.textDocument?.codeAction?.codeActionLiteralSupport?.codeActionKind?.valueSet;
+      this.actions = capabilities?.workspace?.workspaceEdit?.documentChanges && Array.isArray(kinds)
+        ? ["refactor.rewrite", "quickfix"].filter(kind =>
+            kinds.some(parent => !parent || kind === parent || kind.startsWith(parent + ".")))
+        : [];
       return [
         {
           jsonrpc: "2.0",
@@ -3098,6 +3224,7 @@ class BrowserLspSession {
               referencesProvider: true,
               documentSymbolProvider: true,
               inlayHintProvider: true,
+              ...(this.actions.length ? { codeActionProvider: { codeActionKinds: this.actions } } : {}),
               documentFormattingProvider: true,
               semanticTokensProvider: {
                 legend: {
@@ -3131,12 +3258,14 @@ class BrowserLspSession {
         return [this.diagnose()];
       }
       this.cachedFacts = null;
+      this.failure = null;
       return [];
     }
     if (method === "textDocument/didClose") {
       const item = params.textDocument || {};
       this.document = null;
       this.cachedFacts = null;
+      this.failure = null;
       return [
         {
           jsonrpc: "2.0",
@@ -3176,6 +3305,10 @@ class BrowserLspSession {
     if (!this.document) {
       return [{ jsonrpc: "2.0", id, error: { code: -32602, message: "Document is not open" } }];
     }
+    if (method === "textDocument/codeAction") {
+      const result = browserActions(this.document, this.cachedFacts, this.failure, params, this.actions);
+      return [{ jsonrpc: "2.0", id, result }];
+    }
     let position = null;
     let requestedRange = null;
     if (params.position) {
@@ -3197,6 +3330,7 @@ class BrowserLspSession {
   }
 
   diagnose() {
+    this.failure = null;
     if (!this.document) {
       return {
         jsonrpc: "2.0",
@@ -3219,6 +3353,7 @@ class BrowserLspSession {
       };
     } catch (err) {
       this.cachedFacts = null;
+      this.failure = err;
       const line = err instanceof HoldFastError ? err.line : 1;
       const column = err instanceof HoldFastError ? err.column : 1;
       const code = err instanceof HoldFastError ? err.kind : "internal";
@@ -7941,7 +8076,13 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
             params: {
               processId: null,
               rootUri: null,
-              capabilities: { general: { positionEncodings: ["utf-16"] } },
+              capabilities: {
+                general: { positionEncodings: ["utf-16"] },
+                workspace: { workspaceEdit: { documentChanges: true } },
+                textDocument: { codeAction: { codeActionLiteralSupport: {
+                  codeActionKind: { valueSet: ["refactor.rewrite", "quickfix"] },
+                } } },
+              },
             },
           }
         );
@@ -8778,12 +8919,38 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
               column: hint.position.character + 1,
             },
             label: hint.label,
-            kind: monaco.languages.InlayHintKind.Type,
+            kind: hint.kind === 2 ? monaco.languages.InlayHintKind.Parameter : monaco.languages.InlayHintKind.Type,
             paddingLeft: Boolean(hint.paddingLeft),
             paddingRight: Boolean(hint.paddingRight),
           })),
           dispose() {},
         };
+      },
+    });
+    monaco.languages.registerCodeActionProvider("holdfast", {
+      providedCodeActionKinds: ["refactor.rewrite", "quickfix"],
+      async provideCodeActions(model, range, context, cancellation) {
+        const captured = captureSnapshot();
+        const versionId = model.getVersionId();
+        const result = await requestLanguageService("textDocument/codeAction", {
+          textDocument: { uri: DOCUMENT_URI, version: captured.version },
+          range: monacoRangeToLsp(range),
+          context: { diagnostics: [], ...(context.only ? { only: [context.only] } : {}) },
+        }, captured, cancellation);
+        const actions = [];
+        if (model === state.model && model.getVersionId() === versionId && isCurrentSnapshot(captured)) {
+          for (const item of result || []) {
+            const changes = item.edit?.documentChanges;
+            if (changes?.length !== 1 || changes[0].textDocument.uri !== DOCUMENT_URI ||
+                changes[0].textDocument.version !== captured.version) continue;
+            actions.push({ title: item.title, kind: item.kind,
+              edit: { edits: changes[0].edits.map(edit => ({
+                resource: model.uri, versionId,
+                textEdit: { range: lspRangeToMonaco(edit.range), text: edit.newText },
+              })) } });
+          }
+        }
+        return { actions, dispose() {} };
       },
     });
     monaco.languages.registerDocumentSemanticTokensProvider("holdfast", {
