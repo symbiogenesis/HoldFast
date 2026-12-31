@@ -262,7 +262,8 @@ expression slot, environment version and budget. These rules are separate
 from the byte decoder.
 
 The results apply to the Rocq functions on these terms and lists of bytes.
-The Python matcher, cache keys, process transport, Gallina parser, general dependent conversion,
+The [arithmetic replay](#arithmetic-shortcuts) checks recorded folds. The Python exporter,
+cache keys, process transport, Gallina parser, general dependent conversion,
 positivity, recursive guards, compiled executables and the translation from
 HoldFast need their own correspondence proofs. The
 [resident checker contract](unified-source-contract.md#bootstrap-and-qualification)
@@ -300,6 +301,41 @@ an extra argument and partial and complete applications of functions from
 the map support unit. The [controls](../../tools/tests/test_holdfast_minicic_checker.py#_rocq_minicic_spec_proofs)
 change only one result field at a time. Rocq refuses a changed branch
 arity, remaining budget or recorded lift depth.
+
+### Arithmetic shortcuts
+
+The [recognizer](../../tools/rocq/minicic_arithmetic.v#reduce_exact) checks
+the four map operations against independent trees on the resident syntax.
+The prefix contains the natural and Boolean declarations, constructor
+indices, operation types and bodies, and candidate numeral aliases. A
+less-than call needs the less-or-equal definition too. A nested sum needs
+the checked addition body even when the outer call is a comparison.
+
+The [scan theorem](../../tools/rocq/minicic_arithmetic.v#scan_exact) proves
+both directions between scanning pending operands and a finite derivation.
+Every alias use costs a visit, including repeated uses of the same name.
+Each operand has at most 256 visits and 128 successors. The reducer sets
+aside 784 units per operation, including nested additions, and splits the
+remaining outer budget equally between operands. An odd spare unit stays
+unused. A successful result survives an increase in fuel or an extension
+that preserves the layouts and all existing definitions.
+
+The [conversion proof](../../tools/rocq/minicic_arithmetic.v#shortcut)
+constructs a reduction of the original application to the reported
+constructor tree. It unfolds transparent definitions, substitutes actual
+arguments into the two lambda bodies and selects the matching branches.
+A recursive call unfolds only on a numeral. The recorded budget bounds
+the number of these contractions. The proof permits reduction under an
+application, so the bound describes one conversion derivation. The
+Python checker's weak-head strategy, cache work and elapsed time have
+separate measurements.
+
+The [map interpretation](../../tools/toolchain/MapCore.v#correct)
+also relates the same result to the operations in
+[MapKernel](../../tools/toolchain/MapKernel.v). The
+[locked replay](../tooling/map-replay.md#what-the-kernels-check) applies
+both theorems to each captured shortcut. The producer still supplies
+the correspondence between the Python environment and the exported trees.
 
 ### Ordered worker results
 

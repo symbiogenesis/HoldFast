@@ -153,11 +153,11 @@ def minicic_digest() -> str:
 
 def replay(
     root: str, units: dict[str, bytes], directory: Path, *, jobs: int = 1, reference: bool = False,
-    shadow: bool = False,
+    shadow: bool = False, folds: list[minicic_checker.ArithmeticFold] | None = None,
 ) -> Replay:
     """Check both kernels once, leaving compiled units in the caller's fresh directory."""
     started = perf_counter_ns()
-    verdict = minicic_checker.check_gallina_package(root, units, jobs=jobs, reference=reference, shadow=shadow)
+    verdict = minicic_checker.check_gallina_package(root, units, jobs=jobs, reference=reference, shadow=shadow, folds=folds)
     checked = perf_counter_ns()
     report = independent_report(verdict, units)
     checkers = {"minicic": minicic_digest()}

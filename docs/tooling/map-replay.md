@@ -192,6 +192,20 @@ result, unused arguments, remaining fuel and final shift table with the
 The calls probe substitution on syntax, including open terms. Only the
 separate package checks certify the types of the authored applications.
 
+The `verified_fragment.arithmetic` record covers every successful shortcut
+in the optimized serial checks of `MapClaims` and `WrongGap`. The
+[exporter](../../tools/toolchain/minicic_witness.py#arithmetic_runs)
+retains the owning declaration, operation, arguments, fuel, result and
+arithmetic declarations visible at that call. It checks the number of
+events against each run's counter. The refused run must begin with
+the same events in order and continue into the failing declaration.
+Rocq checks the common prefix once and the additional events through
+refusal. It [derives the conversions](../extensions/proof-automation-kernel-diversity.md#arithmetic-shortcuts)
+and checks each value against the map definitions. The audit includes
+the exact fuel boundary of a nested addition, an opaque alias, an open
+operand, a changed helper and a wrong constructor index. This checks
+captured reductions independently of the final package verdict.
+
 The `verified_fragment.ordered_workers` record identifies the producer,
 generated witness and three [ordered worker checks](../extensions/proof-automation-kernel-diversity.md#ordered-worker-results).
 They exercise successful publication and failure in the first or last range.

@@ -263,7 +263,9 @@ def _dual_replay() -> None:
                    and dual["digest_sha256"] == row["digest"] and dual["checker_sha256"] == checkers,
                    "replay identities changed between reports")
             expected_compilations.extend(f"{unit}.v" for unit in [*dual["checked_units"], "WrongGap"])
-            expected_compilations.extend(("minicic_core.v", "MapCertificates.v", "MapCore.v", "AuditMiniCore.v"))
+            expected_compilations.extend((
+                "minicic_core.v", "minicic_arithmetic.v", "MapCertificates.v", "MapCore.v", "AuditMiniCore.v",
+            ))
             mutations = row["mutations"]
             expected = {
                 "swapped_limits": "accepted", "moved_boundary": "accepted", "misbound_gap": "accepted",
@@ -332,6 +334,17 @@ def _dual_replay() -> None:
                    and fusion["checker_sha256"] == checker_sources["minicic_checker.py"]
                    and len(fusion["checks"]) == 7 and set(fusion["checks"]) <= set(fragment["theorems"]),
                    "executable beta replay lost its checked closure")
+            arithmetic = fragment["arithmetic"]
+            ensure(arithmetic["kernel_sha256"] == row["units"]["MapKernel"]
+                   and arithmetic["checker_sha256"] == checker_sources["minicic_checker.py"]
+                   and arithmetic["recognizer_sha256"] == checker_sources["minicic_arithmetic.py"]
+                   and arithmetic["accepted_folds"] == modes["arithmetic_hits"]
+                   and arithmetic["refused_folds"] == modes["wrong_gap_arithmetic_hits"]
+                   and arithmetic["refused_folds"] > arithmetic["accepted_folds"]
+                   and "WrongGap.gap_is_morning" in arithmetic["symbols"]
+                   and {"ArithmeticRuns.all_calls", "ArithmeticRuns.reduced", "ArithmeticRuns.interpreted"}
+                   <= set(arithmetic["checks"]) <= set(fragment["theorems"]),
+                   "arithmetic replay lost an input, prefix or refusal")
             workers = fragment["ordered_workers"]
             ensure(len(workers["checks"]) == 3 and set(workers["checks"]) <= set(fragment["theorems"]),
                    "missing ordered worker controls")
@@ -348,6 +361,10 @@ def _dual_replay() -> None:
                 "MiniCore.Dependent.weak_head_preservation", "MiniCore.Dependent.whnf_total",
                 "MiniCore.Dependent.whnf_more_fuel", "MiniCore.Dependent.cached_whnf_exact",
                 "MiniCore.Dependent.cached_whnf_preserves_type", "MiniCore.Dependent.refuse_stale_whnf",
+                "Arithmetic.checked_exact", "Arithmetic.literal_exact", "Arithmetic.reduce_exact",
+                "Arithmetic.stable", "Arithmetic.charged", "Arithmetic.transcript",
+                "Arithmetic.Conversion.shortcut", "Arithmetic.Conversion.calls",
+                "MapBridge.Calls.correct", "MapBridge.Calls.replay", "MapBridge.Calls.derive",
                 "MapBridge.closed_arithmetic_exact", "MapBridge.roster_batch",
             }
             ensure(required <= set(fragment["theorems"]), "missing checker or arithmetic audit")
