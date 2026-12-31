@@ -1,10 +1,19 @@
 # Check a placement and consume it on a device
 
 Give the [placement command](../../tools/toolchain/arena_placement.py)
-an [ArenaPlan instance](https://github.com/symbiogenesis/ArenaPlan/blob/46470a0f549370f586ac1cb3cab9f5631783d16f/docs/planning.md#input-format)
-and an array of proposed offsets and pools. The [HoldFast checker](../../examples/arena_placement.hf)
-validates the layout independently of the solver. You can then use the
-generated C11 header on a device without Python or a solver.
+a [lifetime export](arena-lifetimes.md#source-contract) and an array of
+proposed offsets and pools. The [HoldFast checker](../../examples/arena_placement.hf)
+validates the layout independently of the planner. You can then use the
+generated C11 header on a device without Python or a planner.
+
+Each JSON instance includes a `name`, a `pools` array and a `buffers` array.
+A pool supplies `id`, `capacity` and optional `reserved` spans. A buffer
+supplies `id`, `size`, `allowed_pools` and `intervals`. It may also specify
+`alignment`, `alias_of`, `alias_offset`, `fixed_pool` and `fixed_offset`.
+Optional `conflicts` pairs and `assumptions` apply to the instance.
+A proposed placement has one row with `id`, `pool` and `offset` per buffer.
+The checker accepts a wider range of constraints than the single-pool
+ArenaPlan binding. Supply a separate layout for those cases.
 
 ## Try the example
 
@@ -129,13 +138,13 @@ under `accepted` and `rejected`. The tests also check that the generator
 declines each accepted layout in this file.
 
 Run the [focused cases](../../tools/tests/test_holdfast_arena_placement.py)
-in Linux or WSL. Set `HOLDFAST_ARENAPLAN` to the [reviewed checkout](https://github.com/symbiogenesis/ArenaPlan/tree/46470a0f549370f586ac1cb3cab9f5631783d16f) to run
-the Python oracle on the same accepted and rejected plans. The command below
-uses the [pipeline checkout](arena-lifetimes.md#try-the-pipeline). Without the
-variable the tests use their recorded expected decisions. The suite also
-requires rejection of weakened byte and reservation bounds and exercises generated C
-at two optimization levels.
+in Linux or WSL. Set `HOLDFAST_ARENAPLAN` to the local clone used in the
+[pipeline](arena-lifetimes.md#try-the-pipeline) to build the pinned extension
+and check its offsets on the scheduling example. Without the variable the
+tests use recorded offsets. Both modes check the same accepted and rejected
+layouts, require rejection of weakened byte and reservation bounds and
+exercise generated C at two optimization levels.
 
 ```sh
-HOLDFAST_ARENAPLAN="$PWD/out/arena/ArenaPlan" python3 tools/run.py test --only holdfast_arena_placement --require-toolchain --no-cache
+HOLDFAST_ARENAPLAN="$PWD/../ArenaPlan" python3 tools/run.py test --only holdfast_arena_placement --require-toolchain --no-cache
 ```

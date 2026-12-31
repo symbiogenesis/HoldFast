@@ -56,14 +56,18 @@ Adapted from HoldFast and FreeHold.
 ## ArenaPlan placement cases
 
 The [shared placement cases](examples/arena_placement_expanded.json) are a
-verbatim copy of the [expanded cases](https://github.com/symbiogenesis/ArenaPlan/blob/46470a0f549370f586ac1cb3cab9f5631783d16f/examples/cross-check/expanded.json) from
+verbatim copy of the [expanded cases](https://github.com/symbiogenesis/ArenaPlan/blob/3b4be87b0eed700544a5bfa32f987f668a368c52/examples/cross-check/expanded.json) from
 [ArenaPlan](https://github.com/symbiogenesis/ArenaPlan), copyright 2026
 Edward Miller. The file has SHA-256
 `1addb708ebbf46725aa63295908caf42694e3162c09072f9bc2cd5f1c0c0e98b`.
 ArenaPlan distributes these synthetic inputs under
 [Apache-2.0](LICENSES/Apache-2.0.txt). HoldFast ships the inputs for
 [placement checks](docs/assurance/arena-placement.md#proof-and-checks).
-The optional ArenaPlan CLI runs from a separate checkout.
+
+The [lifetime exporter](tools/toolchain/arena_lifetimes.py) optionally builds
+the [ArenaPlan binding](https://github.com/symbiogenesis/ArenaPlan/tree/f8c5a7f979dcdf1d7261a6f75799c97b59a02252)
+from a local clone at the pinned commit under Apache-2.0. HoldFast does
+not redistribute the extension or its sources.
 
 ## Documentation highlighting
 

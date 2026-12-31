@@ -9,19 +9,25 @@ coverage against the compiled Gallina definitions before JSON publication.
 
 ## Try the pipeline
 
-Run from the HoldFast checkout with the [native tools](../../tools/README.md#native-tooling).
-Use a fresh output directory and continue only when each command succeeds.
-This example runs the JSON command line from a pinned ArenaPlan checkout.
-The `main` branch of ArenaPlan no longer includes that interface.
+Run from the HoldFast checkout in Linux or WSL with the
+[native tools](../../tools/README.md#native-tooling), CMake 3.18 or later
+and the development headers for the pinned Python interpreter. The optional
+`--plan` argument takes a local [ArenaPlan](https://github.com/symbiogenesis/ArenaPlan)
+clone and a new output file. The clone must contain the
+[reviewed commit](https://github.com/symbiogenesis/ArenaPlan/tree/f8c5a7f979dcdf1d7261a6f75799c97b59a02252).
+The exporter builds that commit's CPython extension in a temporary directory
+without changing the checkout. Use a fresh output directory and stop on error.
 
 ```sh
 mkdir -p out/arena
-python3 tools/run.py arena-lifetimes examples/arena_lifetimes.hf > out/arena/instance.json
-git clone --revision=46470a0f549370f586ac1cb3cab9f5631783d16f https://github.com/symbiogenesis/ArenaPlan.git out/arena/ArenaPlan
-PYTHONPATH=out/arena/ArenaPlan python3 -m arenaplan solve --instance out/arena/instance.json --json > out/arena/result.json
-python3 -c 'import json, sys; p = json.load(sys.stdin)["placement"]; json.dump(p, sys.stdout) if p is not None else sys.exit("no placement")' < out/arena/result.json > out/arena/placement.json
+python3 tools/run.py arena-lifetimes examples/arena_lifetimes.hf --plan ../ArenaPlan out/arena/placement.json > out/arena/instance.json
 python3 tools/run.py arena-placement out/arena/instance.json out/arena/placement.json
 ```
+
+The exporter passes one `(size, alignment, start, end)` tuple per buffer
+and the pool capacity to `arenaplan.place`. It pairs offsets with buffer IDs
+in input order. HoldFast checks the proposal and replays the placement proofs
+before writing it. A refusal by the planner leaves feasibility open.
 
 The [example](../../examples/arena_lifetimes.hf) has two scenarios. In the
 first the device releases `b0` at tick 3. In the second a cancellation at
@@ -30,10 +36,12 @@ layout. The exported interval for `b0` is `[0, 5)`, so scratch `b2` can
 reuse its four bytes at tick 5. Buffer `b1` needs separate space while
 the transfer is active. Keep the planner's result for replay.
 
-To skip the planner, run just the first two commands above. Then
-[check the supplied layout](arena-placement.md#try-the-example) directly.
+To [check the supplied layout](arena-placement.md#try-the-example) without
+ArenaPlan, omit `--plan`.
 
 ```sh
+mkdir -p out/arena
+python3 tools/run.py arena-lifetimes examples/arena_lifetimes.hf > out/arena/instance.json
 python3 tools/run.py arena-placement out/arena/instance.json examples/arena_placement.json
 ```
 
@@ -66,8 +74,7 @@ For example, if a buffer is used only on ticks 0 and 4, the exported
 interval still reserves it on ticks 1 through 3. This can rule out reuse
 even when two buffers are used on mutually exclusive branches.
 
-The [ArenaPlan instance](https://github.com/symbiogenesis/ArenaPlan/blob/46470a0f549370f586ac1cb3cab9f5631783d16f/docs/planning.md#input-format)
-uses one pool, `arena`. Buffer index `i` maps to `b` followed by its decimal
+The [exported instance](arena-placement.md) uses one pool, `arena`. Buffer index `i` maps to `b` followed by its decimal
 index. The instance carries the exact source digest and its assumptions.
 This profile has no aliases, explicit conflict edges, reservations or
 fixed locations.

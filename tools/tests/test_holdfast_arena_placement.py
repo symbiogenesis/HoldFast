@@ -4,14 +4,14 @@
 import json
 import os
 import subprocess
-import sys
+from contextlib import nullcontext
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from tests.harness import Case, ensure, raises
-from toolchain import arena_consumer
+from toolchain import arena_consumer, arena_lifetimes
 from toolchain import arena_placement as ap
 
 
@@ -41,7 +41,7 @@ def _rows(**offsets: int) -> list[dict[str, object]]:
     return [{"id": name, "offset": offset, "pool": "arena"} for name, offset in offsets.items()]
 
 
-def _differential() -> None:
+def _decisions() -> None:
     engine = ap.Checker()
     first = _buffer("a", 6, 0, 3, alignment=3)
     next_slot = _buffer("b", 4, 3, 5)
@@ -73,33 +73,42 @@ def _differential() -> None:
                 for rows in group[decision].values()]
     ensure(len(expanded) == 7 and sum(ok for _, _, ok in expanded) == 4,
            "missing shared arena placement decisions")
-    oracle = os.environ.get("HOLDFAST_ARENAPLAN")
+    for i, (instance, placement, expected) in enumerate((*trials, *expanded)):
+        try:
+            layout = ap.check(engine, instance, placement)
+        except ValueError:
+            accepted = False
+        else:
+            accepted = True
+            if i >= len(trials):
+                with raises(ValueError):
+                    arena_consumer.emit(engine.module, layout)
+        ensure(accepted == expected, f"unexpected placement decision in case {i}")
+
+
+def _planner() -> None:
     with TemporaryDirectory() as tmp:
-        spec = Path(tmp) / "input.json"
-        candidate = Path(tmp) / "candidate.json"
-        for i, (instance, placement, expected) in enumerate((*trials, *expanded)):
-            try:
-                layout = ap.check(engine, instance, placement)
-            except ValueError:
-                accepted = False
-            else:
-                accepted = True
-                if i >= len(trials):
-                    with raises(ValueError):
-                        arena_consumer.emit(engine.module, layout)
-            ensure(accepted == expected, f"unexpected placement decision in case {i}")
-            if oracle is not None:
-                spec.write_text(json.dumps(instance), encoding="utf-8")
-                candidate.write_text(json.dumps(placement), encoding="utf-8")
-                run = subprocess.run(
-                    [sys.executable, "-B", "-m", "arenaplan", "check", "--instance", str(spec),
-                     "--candidate", str(candidate), "--json"],
-                    cwd=oracle, capture_output=True, timeout=30, check=False,
-                )
-                evidence = json.loads(run.stdout)["evidence"]
-                ensure(run.returncode in (0, 1, 2) and (run.returncode == 0) == accepted
-                       and (evidence["status"] == "checked feasible") == accepted,
-                       f"ArenaPlan disagreed on case {i}: {evidence}")
+        path = Path(tmp) / "placement.json"
+        checkout = os.environ.get("HOLDFAST_ARENAPLAN", "")
+        args = [str(ap.ROOT / "examples/arena_lifetimes.hf"), "--plan", checkout or tmp, str(path)]
+        for result in (None, (0,), (0, 0, 0), (1, 4, 0)):
+            out = StringIO()
+            with (patch.object(arena_lifetimes, "_place", return_value=result),
+                  patch("sys.stdout", new=out), patch("sys.stderr", new=StringIO())):
+                ensure(arena_lifetimes.main(args) == 1 and not out.getvalue() and not path.exists(),
+                       f"published a rejected ArenaPlan result: {result}")
+
+        out = StringIO()
+        with (nullcontext() if checkout else patch.object(arena_lifetimes, "_place", return_value=(0, 4, 0)),
+              patch("sys.stdout", new=out)):
+            ensure(arena_lifetimes.main(args) == 0, "ArenaPlan example failed")
+        rows = json.loads(path.read_bytes())
+        ensure(rows == _rows(b0=0, b1=4, b2=0), "lost aligned reuse or input order")
+        ap.check(ap.Checker(), json.loads(out.getvalue()), rows)
+        with (patch.object(arena_lifetimes, "_place", return_value=(0, 4, 0)),
+              patch("sys.stdout", new=StringIO()), patch("sys.stderr", new=StringIO())):
+            ensure(arena_lifetimes.main(args) == 1 and json.loads(path.read_bytes()) == rows,
+                   "replaced a prior placement")
 
 
 def _controls() -> None:
@@ -247,7 +256,8 @@ def _consumer() -> None:
 def cases() -> list[Case]:
     return [
         Case("placement and access proofs on emitted HoldFast", _proofs, lane="toolchain"),
-        Case("layout decisions with optional ArenaPlan differential", _differential, lane="toolchain"),
+        Case("independent decisions on simple and expanded layouts", _decisions, lane="toolchain"),
+        Case("checked ArenaPlan offsets and refusal paths", _planner, lane="toolchain"),
         Case("bounded input, unsupported constraints and malformed rows", _controls, lane="toolchain"),
         Case("pool selection, lifetime unions and C refusal", _expanded, lane="toolchain"),
         Case("aggregate lifetime, reservation and pool limits", _expanded_bounds, lane="toolchain"),
