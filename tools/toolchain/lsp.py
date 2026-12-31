@@ -156,8 +156,8 @@ class Server:
         self._token_result_serial = 0
         self._supports_token_deltas = False
         self._supports_versioned_edits = False
-        self._supports_comparison_actions = False
-        self._supports_package_fixes = False
+        self._supports_rewrites = False
+        self._supports_quick_fixes = False
         self.generation = 0
         self.initialized = False
         self.ready = False
@@ -358,18 +358,21 @@ class Server:
             if _integer(options.get("tabSize")) <= 0 or type(options.get("insertSpaces")) is not bool:
                 _invalid("formatting requires positive tabSize and Boolean insertSpaces")
         new_name = ""
-        wants_comparison = False
+        wants_rewrite = False
+        wants_quick_fix = False
         wants_package_fix = False
         if method == lsp_actions.METHOD and requested_range is not None:
-            if not (self._supports_comparison_actions or self._supports_package_fixes):
+            if "version" in document and _integer(document["version"]) != snapshot.version:
+                return _error(request_id, -32801, "Action needs the current document version")
+            if not (self._supports_rewrites or self._supports_quick_fixes):
                 return _error(request_id, -32803, "Code actions require versioned edits and supported literal actions")
             context = _object(params.get("context"))
             if not isinstance(context.get("diagnostics"), list):
                 _invalid("code action context requires a diagnostics list")
             kinds = context.get("only", [""])
-            wants_comparison = lsp_actions.supports(kinds) and self._supports_comparison_actions
-            wants_package_fix = (self._supports_package_fixes
-                                 and lsp_actions.supports(kinds, lsp_workspace.FIX_KIND)
+            wants_rewrite = lsp_actions.supports(kinds) and self._supports_rewrites
+            wants_quick_fix = self._supports_quick_fixes and lsp_actions.supports(kinds, lsp_actions.FIX_KIND)
+            wants_package_fix = (self.workspace_lookup is not None and wants_quick_fix
                                  and requested_range[0] == requested_range[1])
             if wants_package_fix:
                 position = requested_range[0]
@@ -430,7 +433,15 @@ class Server:
             elif method == "textDocument/formatting":
                 result = formatting_edits(snapshot, self.formatter(snapshot.source))
             elif method == lsp_actions.METHOD and requested_range is not None:
-                result = lsp_actions.actions(snapshot, requested_range) if wants_comparison else []
+                result = []
+                if wants_rewrite or wants_quick_fix:
+                    facts = self._inspect_snapshot(snapshot)
+                    if facts is not None and wants_rewrite:
+                        result.extend(lsp_actions.argument_names(snapshot, requested_range, facts, inspector))
+                        if comparison := lsp_actions.actions(snapshot, requested_range):
+                            result.extend(comparison)
+                    if facts is None and wants_quick_fix and workspace_lookup is None:
+                        result.extend(lsp_actions.spelling(snapshot, requested_range))
             elif method in {_SEMANTIC_FULL, _SEMANTIC_DELTA}:
                 result, token_result = self._semantic_tokens(
                     snapshot, previous_result_id, method == _SEMANTIC_DELTA)
@@ -506,11 +517,8 @@ class Server:
                 literals = _object(code_actions.get("codeActionLiteralSupport", {}))
                 kinds = _object(literals.get("codeActionKind", {}))
                 action_kinds = kinds.get("valueSet", [])
-                supports_comparison_actions = lsp_actions.supports(action_kinds) and supports_versioned_edits
-                supports_package_fixes = (
-                    self.workspace_lookup is not None and supports_versioned_edits
-                    and lsp_actions.supports(action_kinds, lsp_workspace.FIX_KIND)
-                )
+                supports_rewrites = lsp_actions.supports(action_kinds) and supports_versioned_edits
+                supports_quick_fixes = supports_versioned_edits and lsp_actions.supports(action_kinds, lsp_actions.FIX_KIND)
                 semantic_tokens = _object(text_capabilities.get("semanticTokens", {}))
                 token_requests = _object(semantic_tokens.get("requests", {}))
                 full_tokens = token_requests.get("full", False)
@@ -540,10 +548,10 @@ class Server:
                 if supports_versioned_edits:
                     _object(_object(reply.get("result")).get("capabilities"))["renameProvider"] = {
                         "prepareProvider": True}
-                if supports_comparison_actions or supports_package_fixes:
-                    advertised_actions = ([lsp_actions.KIND] if supports_comparison_actions else [])
-                    if supports_package_fixes:
-                        advertised_actions.append(lsp_workspace.FIX_KIND)
+                if supports_rewrites or supports_quick_fixes:
+                    advertised_actions = ([lsp_actions.KIND] if supports_rewrites else [])
+                    if supports_quick_fixes:
+                        advertised_actions.append(lsp_actions.FIX_KIND)
                     _object(_object(reply.get("result")).get("capabilities"))["codeActionProvider"] = {
                         "codeActionKinds": advertised_actions}
                 if self.workspace_symbols is not None:
@@ -560,8 +568,8 @@ class Server:
                 self.initialized = True
                 self._supports_token_deltas = supports_token_deltas
                 self._supports_versioned_edits = supports_versioned_edits
-                self._supports_comparison_actions = supports_comparison_actions
-                self._supports_package_fixes = supports_package_fixes
+                self._supports_rewrites = supports_rewrites
+                self._supports_quick_fixes = supports_quick_fixes
                 return [reply]
             if method == "shutdown" and request:
                 self.invalidate_inspections()

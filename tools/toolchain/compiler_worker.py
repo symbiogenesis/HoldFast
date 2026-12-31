@@ -16,7 +16,7 @@ from toolchain._isolated_worker import (
     write_batch_reply,
 )
 from toolchain.authoring import format_source
-from toolchain.completion import recover
+from toolchain.completion import recover, suggest_name
 from toolchain.concrete import parts
 from toolchain.hashing import sha256_bytes
 from toolchain.protocol_json import MAX_BODY_BYTES, decode_message
@@ -91,9 +91,9 @@ def _execute(session: PureSession, source: bytes, argv_tail: list[str]) -> tuple
                 binding = cast("dict[str, object]", preview["binding"])
                 result["edit"] = {key: preview[key] for key in ("span", "replacement", "candidate_sha256")}
                 result["producer"] = cast("dict[str, object]", binding["producer"])["version"]
-        case ["--complete-at", cursor]:
+        case [("--complete-at" | "--suggest-name") as operation, cursor]:
             try:
-                result = recover(source, int(cursor))
+                result = (recover if operation == "--complete-at" else suggest_name)(source, int(cursor))
             except (ValueError, HoldFastError):
                 return 2, b""
         case ["--format"]:

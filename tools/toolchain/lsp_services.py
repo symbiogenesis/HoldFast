@@ -2,6 +2,7 @@
 """Project the pure compiler's validated resolution facts into LSP results."""
 
 from toolchain.inspection_facts import Inspection, InspectionError, validate_inspection
+from toolchain.lsp_arguments import calls
 from toolchain.source import SourceSnapshot
 
 SEMANTIC_TOKEN_TYPES = ("function", "parameter", "variable")
@@ -60,10 +61,16 @@ def project_inspection(snapshot: SourceSnapshot, inspection: Inspection | None, 
             raise InspectionError("Pure prototype hints require a source range")
         start_byte = snapshot.lsp_position_to_byte(*requested_range[0])
         end_byte = snapshot.lsp_position_to_byte(*requested_range[1])
-        return [{"position": snapshot.byte_to_lsp_position(symbol.end),
-                 "label": f": {symbol.value_type.result}", "kind": 1}
-                for symbol in inspection.symbols
-                if symbol.inferred and start_byte <= symbol.start and symbol.end <= end_byte]
+        hints = [(symbol.end, {"position": snapshot.byte_to_lsp_position(symbol.end),
+                               "label": f": {symbol.value_type.result}", "kind": 1})
+                 for symbol in inspection.symbols
+                 if symbol.inferred and start_byte <= symbol.start and symbol.end <= end_byte]
+        hints.extend((arg.start, {"position": snapshot.byte_to_lsp_position(arg.start),
+                                  "label": inspection.symbols[arg.parameter].name + ":",
+                                  "kind": 2, "paddingRight": True})
+                     for call in calls(snapshot, inspection) for arg in call.positional
+                     if arg.hint and start_byte <= arg.start and arg.end <= end_byte)
+        return [hint for _, hint in sorted(hints, key=lambda entry: entry[0])]
     if method == "textDocument/documentSymbol":
         kinds = {"function": 12, "constant": 14, "parameter": 13, "variable": 13}
         return [{"name": symbol.name, "kind": kinds[symbol.kind],
