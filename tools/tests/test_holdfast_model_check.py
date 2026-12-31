@@ -28,6 +28,7 @@ from tests.test_holdfast_elaborate import (
 )
 from toolchain import HoldFastError, model_check, parser
 from toolchain.cli import holdfast_parser
+from toolchain.hashing import file_sha256
 from toolchain.parser import Json
 
 type Field = tuple[str, str, Form]
@@ -242,6 +243,13 @@ def _witnesses() -> None:
         ensure(result["status"] == "counterexample" and result["counterexample"] == {"invariant": "Safe", "trace": trace},
                f"shortest declared-order witness changed: {result}")
         ensure("unreachable_transitions" not in result, f"a safety failure asserted unreachable transitions: {result}")
+        raw = model_check.trace_bytes(source, parsed, "Demo", result)
+        ensure(raw is not None and json.loads(raw)["trace"] == trace, "lost the failing prefix")
+        with patch.object(model_check, "MAX_TRACE_BYTES", 1), raises(ValueError):
+            model_check.trace_bytes(source, parsed, "Demo", result)
+        cast("dict[str, Json]", result["counterexample"])["invariant"] = "Another"
+        with raises(ValueError, msg="exported a trace for a different property"):
+            model_check.trace_bytes(source, parsed, "Demo", result)
 
 
 def _search_limits() -> None:
@@ -307,6 +315,19 @@ def _command() -> None:
             code, output, diagnostics = _invoke(path, "Demo", "--max-states", "1")
             ensure(code == 2 and not diagnostics and json.loads(output)["status"] == "incomplete",
                    "exhausted CLI search lost its distinct result")
+            target = path.with_suffix(".json")
+            target.write_bytes(b"preserve me")
+            for opts, expected_code in (((), 0), (("--max-states", "1"), 2)):
+                code, output, diagnostics = _invoke(path, "Demo", "--save-trace", str(target), *opts)
+                ensure(code == expected_code and not diagnostics and json.loads(output)["saved_trace_sha256"] is None
+                       and target.read_bytes() == b"preserve me", "witness-free search published a trace")
+            with raises(SystemExit):
+                _invoke(path, "Demo", "--save-trace", str(target), "--trace", str(target))
+            code, output, diagnostics = _invoke(path, "Demo", "--reach", "left=2", "--save-trace", str(path))
+            ensure(code == 1 and "aliases" in diagnostics and path.read_bytes() == source, "overwrote machine source")
+            code, output, diagnostics = _invoke(path, "Demo", "--reach", "left=2", "--save-trace", str(target))
+            ensure(code == 0 and not diagnostics and json.loads(output)["reach"]["recording"] == json.loads(target.read_bytes()),
+                   "saved a different reachability witness")
             with patch.object(model_check, "conform", return_value={"status": "edges-checked"}) as conform:
                 code, output, diagnostics = _invoke(path, "Demo", "--observer", "adapter", "--max-states", "2")
                 ensure(code == 0 and not diagnostics and json.loads(output)["status"] == "edges-checked",
@@ -433,7 +454,14 @@ def _native_command() -> None:
     with tempfile.TemporaryDirectory(prefix="holdfast-model-check-native-") as directory:
         path = Path(directory) / "arena.hf"
         path.write_bytes(mutated)
-        code, output, diagnostics = _invoke(path, "ArenaLifecycle")
+        recording = path.with_suffix(".json")
+        code, output, diagnostics = _invoke(path, "ArenaLifecycle", "--save-trace", str(recording))
+        ensure(json.loads(output)["saved_trace_sha256"] == file_sha256(recording), "trace digest is stale")
+        replay_code, replay_output, errors = _invoke(path, "ArenaLifecycle", "--trace", str(recording))
+        replayed = json.loads(replay_output)
+        ensure(replay_code == 1 and not errors and replayed["status"] == "counterexample"
+               and replayed["index"] == 4 and replayed["invariant"] == "StaleCompletionPreservesGrant"
+               and replayed["trace_sha256"] == file_sha256(recording), str(replayed))
         unreachable = source.replace(b"when (reissued && deviceGrant && !staleCompletion)",
                                      b"when (reissued && !releasePassed && deviceGrant && !staleCompletion)")
         ensure(unreachable != source, "arena example lost the late-completion coverage control")
@@ -494,8 +522,9 @@ def _event_history() -> None:
             failure = model_check.check(mutant, ast, machine)
             witness = cast("dict[str, Json]", failure["counterexample"])
             ensure(failure["status"] == "counterexample" and witness["always"] == expected, str(failure))
-            raw = json.dumps({"machine": machine, "source_sha256": failure["source_sha256"],
-                              "trace": witness["trace"]}).encode()
+            raw = model_check.trace_bytes(mutant, ast, machine, failure)
+            if raw is None:
+                raise AssertionError("missing event counterexample")
             replayed = model_check.replay(mutant, ast, machine, raw)
             ensure(replayed["status"] == "counterexample" and replayed["always"] == expected, str(replayed))
             with raises(ValueError, msg="accepted another source revision's recording"):
@@ -601,6 +630,8 @@ def _progress_repeated_state() -> None:
     ensure(result["status"] == "counterexample" and failure["cycle_start"] == 0
            and {step["action"] for step in trace[1:] if isinstance(step, dict)} == {"A", "B"},
            f"missed a fair walk requiring both self-loops: {result}")
+    raw = model_check.trace_bytes(source, tree, "Demo", result)
+    ensure(raw is not None and json.loads(raw)["trace"] == trace, "dropped the cycle from the saved prefix")
     with patch("musil.liveness.check_liveness_of", return_value=LivenessResult[int](ok=True, states_explored=2)):
         result = model_check.check(source, tree, "Demo", progress=query)
     ensure(result["status"] == "incomplete" and result["reason"] == "progress-disagreement",
@@ -861,7 +892,10 @@ def _edge_failures() -> None:
     ensure(failure["status"] == "mismatch" and failure["index"] == 1 and failure["actions"] == ["Swap", "Idle"],
            f"missed a transient prefix failure: {failure}")
     recording = cast("dict[str, Json]", failure["recording"])
-    result = model_check.replay(source, parsed, "Demo", json.dumps(recording).encode())
+    raw = model_check.trace_bytes(source, parsed, "Demo", failure)
+    if raw is None:
+        raise AssertionError("missing observer mismatch")
+    result = model_check.replay(source, parsed, "Demo", raw)
     ensure(len(cast("list[Json]", recording["trace"])) == 2 and result["status"] == "mismatch"
            and result["index"] == 1 and result["expected"] == failure["expected"], str(result))
     with raises(ValueError, msg="accepted a duplicate field in the observer's output"):
