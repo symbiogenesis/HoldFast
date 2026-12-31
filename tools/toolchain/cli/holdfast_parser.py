@@ -2964,6 +2964,9 @@ def _argument_parser() -> argparse.ArgumentParser:
     preview.add_argument("source", type=Path)
     preview.add_argument("--line", type=int, required=True, help="one-based warning line")
     preview.add_argument("--column", type=int, required=True, help="one-based warning column")
+    shorten = commands.add_parser("shorten-proof", help="preview a shorter proof of one postcondition without writes")
+    shorten.add_argument("source", type=Path)
+    shorten.add_argument("declaration", help="top-level lemma or theorem name")
     motive = commands.add_parser("motive-preview", help="preview a replayed motive for a Boolean expression match")
     motive.add_argument("source", type=Path)
     motive.add_argument("--line", type=int, required=True, help="one-based match line")
@@ -3124,12 +3127,15 @@ def _dispatch_parsed(
             output = _qualify_compilation_database(root, args.scanner)
         elif args.command == "lint-preview":
             output = _lint_preview(root, args.source, args.line, args.column)
-        elif args.command == "motive-preview":
+        elif args.command in ("motive-preview", "shorten-proof"):
             from toolchain import mathematical_preview
 
             selected = read_source(args.source)
             with holdfast_parser.cached_build(root) as compiled:
-                output = mathematical_preview.preview_motive(compiled, selected.data, args.line, args.column)
+                if args.command == "shorten-proof":
+                    output = mathematical_preview.shorten_proof(compiled, selected.data, args.declaration)
+                else:
+                    output = mathematical_preview.preview_motive(compiled, selected.data, args.line, args.column)
             ensure_unchanged(selected)
         elif args.command == "check-arithmetic":
             from toolchain import elaboration_check as holdfast_elaboration_check

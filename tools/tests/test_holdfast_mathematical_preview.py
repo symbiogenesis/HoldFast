@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Independent byte, operator, stale-edit and kernel controls for HOLDFAST107."""
+"""Independent byte, operator, stale-edit and kernel controls for mathematical previews."""
 
 import hashlib
 import json
@@ -142,7 +142,58 @@ def _kernel_replay() -> None:
                    and result["status"] == "kernel-checked", "independent bitwise observations failed kernel replay")
 
 
+def _shorten_proof() -> None:
+    source = """module Short;
+/// café
+public lemma Same(Nat x)
+    ensures Equal: x == x
+proof
+{
+    assert x == x;
+}
+public theorem Forward(Nat x) ensures x == x
+proof { assert x == x by Same( x ); } // retained
+""".replace("\n", "\r\n").encode()
+    with tempfile.TemporaryDirectory() as tmp, parser.cached_build(ROOT) as compiled:
+        path = Path(tmp) / "short.hf"
+        path.write_bytes(source)
+        stamp = path.stat().st_mtime_ns
+        for name, before, after in (
+            ("Same", b"proof\r\n{\r\n    assert x == x;\r\n}", b"proof {}"),
+            ("Forward", b"proof { assert x == x by Same( x ); }", b"proof by Same( x );"),
+        ):
+            code, out, err = _invoke(["shorten-proof", str(path), name])
+            ensure(code == 0 and not err, f"shortening {name} failed: {err}")
+            report = json.loads(out)
+            expected = source.replace(before, after)
+            ensure(report["replacement"] == after.decode() and report["declaration"] == name
+                   and report["candidate_sha256"] == hashlib.sha256(expected).hexdigest()
+                   and mathematical_preview.validate(report, compiled, source) == expected,
+                   "shortening changed the justification or surrounding source")
+            _refuses(lambda report=report: mathematical_preview.validate(report, compiled, source + b" "), "stale or changed")
+            _refuses(lambda report=report: mathematical_preview.validate({**report, "replacement": ";"}, compiled, source),
+                     "stale or changed")
+        ensure(path.read_bytes() == source and path.stat().st_mtime_ns == stamp, "preview rewrote source")
+        for edit, reason in (
+            (b"proof /* retained */ { assert x == x; }", "comments"),
+            (b"proof { assert x /* nested /* text */ */ == x; }", "comments"),
+            (b"proof { assert true; assert x == x; }", "one assertion"),
+            (b"proof { assert x == x by { assert x == x; } }", "justification block"),
+            (b"proof { assert x + 0 == x; }", "one assertion"),
+            (b"proof {}", "one assertion"),
+        ):
+            changed = source.replace(b"proof { assert x == x by Same( x ); }", edit)
+            _refuses(lambda changed=changed: mathematical_preview.shorten_proof(compiled, changed, "Forward"), reason)
+        _refuses(lambda: mathematical_preview.shorten_proof(compiled, SOURCE, "Answers"), "one ensures")
+        _refuses(lambda: mathematical_preview.shorten_proof(compiled, source, "Missing"), "top-level")
+        _refuses(lambda: mathematical_preview.shorten_proof(compiled, source.replace(b"x == x", b"x != x"), "Same"),
+                 "type")
+        with patch("toolchain.mathematical.gallina_without_source_digest", side_effect=["original", "changed"]):
+            _refuses(lambda: mathematical_preview.shorten_proof(compiled, source, "Same"), "changed the checked")
+
+
 def cases() -> list[Case]:
     return [Case("checked mathematical grouping and retained preview integrity", _host_preview),
+            Case("short proof previews preserve evidence, comments and source identity", _shorten_proof, lane="toolchain"),
             Case("native precedence previews preserve UTF-8 comments and CRLF", _native_edits, lane="toolchain"),
             Case("original and grouped independent bitwise outcomes replay", _kernel_replay, slow=True, lane="toolchain")]

@@ -1,15 +1,17 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Checked, read-only edits for mathematical grouping and match motives."""
+"""Checked, read-only edits for mathematical grouping, proofs and match motives."""
 
 import json
 import re
 import sys
+from collections.abc import Sequence
 from typing import cast
 
 from toolchain import HoldFastError, mathematical, parser, rocq_cache
 from toolchain.ast import position
 from toolchain.hashing import file_sha256, sha256_bytes
 from toolchain.inspection import compiler_dependency_hashes
+from toolchain.mathematical_authoring import Document, Node
 from toolchain.surface_syntax import nodes
 
 
@@ -60,6 +62,64 @@ def preview(compiled: parser.Build, source: bytes, line: int, column: int) -> di
             "replacement": replacement.decode("utf-8"), "candidate_sha256": candidate_digest}
 
 
+def shorten_proof(compiled: parser.Build, source: bytes, name: str) -> dict[str, object]:
+    """Preview the [concise proof](../../docs/language/surface-grammar.md#concise-syntax-refinements) of one declaration."""
+    producer = _producer(compiled)
+    document = Document.read(compiled, source)
+    checked = mathematical.inspect_source(source, document.parsed)
+    declarations = cast("Sequence[Node]", document.ast["declarations"])
+    selected = [d for d in declarations if d["kind"] in {"lemma", "theorem"}
+                and cast("Node", d["name"])["text"] == name]
+    if len(selected) != 1:
+        raise ValueError("select one top-level lemma or theorem by name")
+    declaration = selected[0]
+    clauses = [c for c in cast("Sequence[Node]", declaration["contracts"]) if c.get("role") == "ensures"]
+    body = declaration["body"]
+    if len(clauses) != 1 or not isinstance(body, dict) or body["kind"] != "block":
+        raise ValueError("expected one ensures clause and an explicit proof block")
+    steps = cast("Sequence[Node]", body["statements"])
+    if (len(steps) != 1 or steps[0]["kind"] != "assert"
+            or _syntax_without_spans(steps[0]["value"]) != _syntax_without_spans(clauses[0]["value"])):
+        raise ValueError("expected one assertion repeating the postcondition")
+    opening, end = cast("Sequence[int]", body["span"])
+    tokens = document.layout_tokens
+    index = next(i for i, token in enumerate(tokens) if token.start == opening)
+    if not index or tokens[index - 1].spelling != b"proof" or any(
+        token.is_comment and opening <= token.start < end for token in tokens
+    ):
+        raise ValueError("cannot shorten a proof containing comments")
+    start = tokens[index - 1].start
+    by = steps[0]["by"]
+    expected_body: Node
+    if by is None:
+        replacement = b"proof {}"
+        expected_body = {"kind": "block", "statements": []}
+    else:
+        if not isinstance(by, dict) or by["kind"] == "block":
+            raise ValueError("an explicit justification block must be retained")
+        left, right = cast("Sequence[int]", by["span"])
+        replacement = b"proof by " + source[left:right] + b";"
+        expected_body = {"kind": "proof_by", "value": by}
+    candidate = source[:start] + replacement + source[end:]
+    parsed = parser.parse_source(compiled, candidate, surface=True)
+    rechecked = mathematical.inspect_source(candidate, parsed)
+    expected = document.ast.copy()
+    shortened = declaration.copy()
+    shortened["body"] = expected_body
+    expected["declarations"] = [shortened if d is declaration else d for d in declarations]
+    source_digest, candidate_digest = sha256_bytes(source), sha256_bytes(candidate)
+    if (_syntax_without_spans(expected) != _syntax_without_spans(parsed["ast"])
+            or mathematical.gallina_without_source_digest(checked, source_digest)
+            != mathematical.gallina_without_source_digest(rechecked, candidate_digest)):
+        raise ValueError("shortening changed the checked mathematical program")
+    if _producer(compiled) != producer:
+        raise ValueError("mathematical preview producer changed during checking")
+    site = position(source[:start].decode("utf-8"))
+    return {"schema": 1, "scope": "mathematical-development", "rule": "shorten-proof", "declaration": name,
+            "producer": producer, "source_sha256": source_digest, "candidate_sha256": candidate_digest,
+            "line": site.line, "column": site.column, "span": [start, end], "replacement": replacement.decode("utf-8")}
+
+
 def validate(publication: object, compiled: parser.Build, source: bytes) -> bytes:
     """Recheck a retained edit against current source, compiler and native parser before use."""
     if not isinstance(publication, dict):
@@ -69,8 +129,14 @@ def validate(publication: object, compiled: parser.Build, source: bytes) -> byte
         raise ValueError("invalid mathematical preview coordinates")
     if publication.get("source_sha256") != sha256_bytes(source):
         raise ValueError("stale or changed mathematical preview")
-    recreate = preview_motive if publication.get("rule") == "boolean-match-motive" else preview
-    expected = recreate(compiled, source, line, column)
+    if publication.get("rule") == "shorten-proof":
+        name = publication.get("declaration")
+        if not isinstance(name, str):
+            raise ValueError("invalid mathematical preview declaration")
+        expected = shorten_proof(compiled, source, name)
+    else:
+        recreate = preview_motive if publication.get("rule") == "boolean-match-motive" else preview
+        expected = recreate(compiled, source, line, column)
     if json.dumps(expected, sort_keys=True) != json.dumps(publication, sort_keys=True, allow_nan=False):
         raise ValueError("stale or changed mathematical preview")
     start, end = cast("list[int]", expected["span"])

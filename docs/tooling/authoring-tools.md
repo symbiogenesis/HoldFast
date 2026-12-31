@@ -378,6 +378,32 @@ example a dependent match motive. Bind the preview to its producer, inputs,
 candidate bytes and editor document versions. Stale, ambiguous, incomplete or
 failed rechecks prevent publication of a checked edit.
 
+#### Shorten a proof
+
+To remove a repeated postcondition from a standalone lemma or theorem,
+ask for a preview by name.
+
+```console
+python tools/run.py holdfast-parser shorten-proof examples/arithmetic.hf AreaBound
+```
+
+In [AreaBound](../../examples/arithmetic.hf), the sole assertion repeats
+`rows * columns <= maxRows * maxColumns`. The command offers `proof {}`.
+If the assertion ends in `by e;`, it offers `proof by e;` with the same
+expression. Both [concise forms](../language/surface-grammar.md#concise-syntax-refinements)
+require a single `ensures` clause. The preview compares the parsed expressions,
+so spacing may differ. It declines proof comments, extra steps, justification
+blocks and multiple guarantees such as those in `RecoverOffset`.
+
+The command prints a replacement and its half-open UTF-8 byte range without
+editing the file. The [validator](../../tools/toolchain/mathematical_preview.py#validate)
+rechecks both snapshots and compares the complete generated Gallina after
+removing each source digest. A changed proof term or stale preview fails.
+After applying the edit, [audit the edited file](#compiler-commands-and-publication)
+for a kernel verdict.
+
+#### Other suggestions and lint options
+
 The mathematical compiler reports both the conflicting read and where the
 exclusive loan starts. For a first formatting hole that reads the built-in
 `builder.Written` count directly with a fixed-width hexadecimal format,
