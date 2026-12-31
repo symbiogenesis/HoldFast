@@ -85,7 +85,7 @@ def _counter_limit(stmts: list[Node]) -> int:
 class _Projection:
     """No implicit narrowing. Counters can only be set to literals or decremented."""
 
-    def __init__(self, decl: Node, providers: dict[str, "_Projection"]) -> None:
+    def __init__(self, decl: Node, providers: dict[str, _Projection]) -> None:
         self.providers = providers
         self.module = f"Function{len(providers)}"
         self.calls: dict[int, int] = {}
