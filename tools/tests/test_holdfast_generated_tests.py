@@ -217,6 +217,17 @@ def _pure_formatting_template_oracle() -> None:
 
 
 def _seeded_faults_shrinking_and_mutation_vocabulary() -> None:
+    def conflicting_failures(case: dict[str, object]) -> None:
+        size = case_complexity(case)
+        identity = "overlay.snapshot" if size >= 2 else "server.documents"
+        raise generated_tests.ObservationMismatchError(identity, f"same prefix: {size}")
+
+    with patch.object(generated_tests, "execute_explicit_case", side_effect=conflicting_failures):
+        candidate, identity, _ = generated_tests.shrink_explicit_case(
+            HELD_OUT_FAULT, {"kind": "overlay", "actions": [{}, {}, {}]})
+        ensure(identity == "overlay.snapshot" and case_complexity(candidate) == 2,
+               f"shrinking substituted another failure: {candidate}")
+
     # Unmutated baseline must pass every nonminimal fault trace.
     for fault_name, trace in NONMINIMAL_FAULT_TRACES.items():
         execute_explicit_case(trace)

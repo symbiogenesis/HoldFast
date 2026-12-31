@@ -1367,7 +1367,11 @@ protocol controls run separately.
 Defaults cap properties at 64 examples, traces at 32 actions, documents at
 4,096 UTF-8 bytes and processes at 60 seconds. Reports bind seeds, settings,
 inputs and tools. Timeouts and replay failures leave the campaign incomplete.
-Minimized data replays without the generator. Seeded faults check code-point
+Minimized data replays without the generator. Each reduction must reproduce
+the original observation's `failure_identity`, such as `position.to-byte`
+or `overlay.snapshot`. Coordinates and diagnostic wording can change during
+reduction. The final replay checks both the identity and the minimized
+observation. Seeded faults check code-point
 to UTF-16 conversion, sequential edit coordinates and rollback after a later
 invalid edit. [Replay fixtures](../../tools/tests/test_holdfast_generated_tests.py)
 
@@ -1393,11 +1397,16 @@ manifest directory. `native` elaborates and lowers `source`, compiles its C11
 `rocqchk`, reporting the emitted Gallina or locked source endpoint. `reject` checks
 `source` or `workspace` and `lock` and requires the expected diagnostic
 `kind`, `line`, and `column`. Add `rule` to match a stable checker rule at that
-site without depending on diagnostic wording. Use `message_contains` when the
+site without depending on diagnostic wording. Add `clause = "Space"` for a
+[named contract](../../examples/named_contracts.hf) to distinguish two
+failed requirements at the same call. The runner takes the label from the
+clause that raised the reported error. For an imported requirement it uses
+the resolved provider's declaration. An unnamed or ambiguous origin cannot
+satisfy a named expectation. Use `message_contains` when the
 diagnostic text is part of the expectation. A locked case can also require a
 `module` to identify which module in the closure raises the diagnostic. Setup
 errors and unexpected diagnostics fail the case. Each result records its own
-evidence endpoint and the requested rule and module when matched.
+evidence endpoint and the requested rule, clause and module when matched.
 [Copy-service manifest](../../examples/copy_service.cases.toml) ·
 [Independent package trial](../../PLAN.md#q25bb)
 
@@ -1407,6 +1416,9 @@ Add a `required_observations` array to a `native` case to require specific
 checks on every run. For example, the [copy harness](../../examples/copy_service_cases/observations.c)
 checks a refusal before retrying with a larger buffer. Deleting the refusal
 call would still let the retry succeed. Its missing label fails the case.
+The harness also checks that a busy ring refuses a nonzero generation
+change without modifying its header. After delivery of the original bytes,
+the same request to change generation must succeed with both counters intact.
 
 ```c
 holdfast_expect("short-buffer-refused",
@@ -1457,6 +1469,12 @@ ends at emitted C. For an intentional code change, use the
 | `loan.span-argument-disjointness` | Arguments from a common byte-span owner cannot be proved disjoint at a call that includes an exclusive loan. |
 | `refinement.nat-subtraction-bound` | The checker cannot establish the operand bound for `Nat` subtraction. |
 | `refinement.nonzero-divisor` | The checker cannot establish a nonzero divisor for `Nat` or fixed-width integer division or remainder. |
+
+For a conflicting byte-span call, the diagnostic identifies both argument
+sites, modes and names. The [overlapping slices](../../examples/copy_service_cases/overlapping.hf)
+use `arena[0..2)` and `arena[1..3)`, so they share byte 1. Offsets include
+enclosing slices. A symbolic extent is marked unknown and does not establish
+an actual overlap.
 
 Unknown rule names fail manifest validation, including `--list`. A rule-qualified
 case fails if checking succeeds or if the error has a different or absent rule,

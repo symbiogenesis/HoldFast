@@ -285,8 +285,9 @@ def _seeded_faults_shrinking_and_replay_controls() -> None:
         # Verify the shrunk sentence still triggers the seeded fault:
         shrunk_terminals = tuple(cast("list[str]", replay["terminals"]))
         with raises(campaigns.CampaignObservationError,
-                    msg=f"shrunk replay sentence no longer kills {fault}"):
+                    msg=f"shrunk replay sentence no longer kills {fault}") as killed:
             campaigns.verify_sentence_against_oracle(shrunk_terminals, fault_name=fault)
+        ensure(killed.exception.identity == verdict["failure_identity"], str(verdict))
 
         # Tampered replay digest must fail closed:
         tampered = {**replay, "source_sha256": "0" * 64}
@@ -294,6 +295,14 @@ def _seeded_faults_shrinking_and_replay_controls() -> None:
             campaigns.replay_sentence_case(tampered)
         error = raised.exception
         ensure("digest" in str(error), f"unexpected tamper error: {error}")
+
+    def drift(sentence: tuple[str, ...]) -> None:
+        identity = "canonical.span" if len(sentence) >= 20 else "canonical.refusal.column"
+        raise campaigns.CampaignObservationError(identity, f"failed at token {len(sentence)}")
+
+    result = campaigns.evaluate_seeded_fault(campaigns.HELD_OUT_FAULT, runner=drift)
+    ensure(result["failure_identity"] == "canonical.span" and cast("int", result["shrunk_tokens"]) >= 20,
+           f"shorter input replaced the target failure: {result}")
 
     survived = campaigns.evaluate_seeded_fault(
         campaigns.HELD_OUT_FAULT,
