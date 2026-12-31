@@ -1131,6 +1131,8 @@ public Nat Scale(const Nat factor, Nat value) {
     return multiplier * value;
 }
 public Nat Runtime(Nat value) => Scale(factor: Limit, value: value);
+
+// expect Nat Runtime(1) => 256
 ```
 
 `Runtime` supplies the static value `Limit` to `Scale`, so `multiplier`

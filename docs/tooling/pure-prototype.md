@@ -54,6 +54,9 @@ public Nat Select(bool flag, Nat x)
         return fallback;
     }
 }
+
+// expect Nat Runtime(1) => 32
+// expect bool Select(false, 8) == 0 => true
 ```
 
 ```text

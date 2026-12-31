@@ -2006,12 +2006,14 @@ function pureExpressionText(item) {
   return String(item.value);
 }
 
-function collectCandidateNaturals(body, constants) {
+function counterexampleDomains(declaration, constants) {
   const candidates = new Set([0n, 1n]);
-  const pending = [body];
+  const references = new Set();
+  const pending = [declaration.body];
   for (let count = 0; count < 128 && pending.length; count++) {
     const node = pending.pop();
     if (node.kind === "nat" || node.kind === "name") {
+      if (node.kind === "name") references.add(node.value);
       const value = node.kind === "nat" ? BigInt(node.value.replace(/_/g, "")) : constants.get(node.value)?.[1];
       if (typeof value === "bigint") {
         candidates.add(value);
@@ -2028,7 +2030,12 @@ function collectCandidateNaturals(body, constants) {
       pending.push(...node.children);
     }
   }
-  return [...candidates];
+  const naturals = [...candidates];
+  return declaration.parameters.map(([name, type]) => {
+    const domain = type === "Nat" ? naturals : [false, true];
+    // Only a complete walk can rule out a reference to this parameter.
+    return pending.length || references.has(name.text) ? domain : [domain[0]];
+  });
 }
 
 function addPureCounterexample(declaration, evaluator, failure) {
@@ -2039,8 +2046,7 @@ function addPureCounterexample(declaration, evaluator, failure) {
     if (signature.capturedConstants) checkedFunctions.set(name, signature.declaration);
   }
   const probe = new PureStaticEvaluator(evaluator.constants, evaluator.signatures, checkedFunctions);
-  const candidateNaturals = collectCandidateNaturals(declaration.body, evaluator.constants);
-  const parameterDomains = declaration.parameters.map(([, type]) => type === "Nat" ? candidateNaturals : [false, true]);
+  const parameterDomains = counterexampleDomains(declaration, evaluator.constants);
   const trialCount = Math.min(128, parameterDomains.reduce((product, domain) => product * domain.length, 1));
   for (let trial = 0; trial < trialCount; trial++) {
     const args = new Map();

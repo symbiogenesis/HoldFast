@@ -8,7 +8,7 @@ from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
-from tests.harness import Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises
 from toolchain import checks, corpus, highlight, markdown, proofenv
 from toolchain.cli import gate
 from toolchain.report import Reporter
@@ -274,6 +274,37 @@ module M; public Nat One() => 1;
             ensure((len(results) == 1 and failure in results[0]) if failure else not results, str(results))
 
 
+def _documentation_values() -> None:
+    def findings(probes: str) -> list[str]:
+        text = ("# Example\n\n```holdfast-check\nmodule M;\npublic Nat Twice(Nat n) => n + n;\n"
+                f"{probes}\n```\n")
+        return checks.holdfast_documentation_findings([corpus.from_text(text, "example.md")])
+
+    value = "// expect Nat Twice(16) => 32"
+    ensure(not findings(value + "\n  // expect bool Twice(n: 3) == 5 => false"), "correct probe failed")
+    ensure(findings(value + "\n// expect Nat Twice(16) => 31")
+           == ["example.md:7: expected Twice(16) to return 31, got 32"], "wrong result or source line")
+    for probe, issue in (
+        ("// expect Nat true => 1", "got type"),
+        ("// expect bool Twice(1) => true", "got type"),
+        ("// expect Nat Missing() => 2", "got name"),
+        ("// expect Nat Twice(1) => true", "expected // expect"),
+        ("// expect Nat Twice(1)", "expected // expect"),
+        ("// expect Nat " + "0" * 4097 + " => 0", "got limit"),
+    ):
+        errors = findings(probe)
+        ensure(len(errors) == 1 and errors[0].startswith("example.md:6:") and issue in errors[0], str(errors))
+    ensure(findings("\n".join([value] * 9)) == ["example.md:14: at most eight expected results per example"],
+           "probe limit changed")
+    # Each module defines Runtime differently. Check both expectations against their own source.
+    for path, answer in (("docs/tooling/pure-prototype.md", 32), ("docs/language/surface-grammar.md", 256)):
+        raw = (TOOLS.parent / path).read_text(encoding="utf-8")
+        ensure(not checks.holdfast_documentation_findings([corpus.from_text(raw, path)]), path)
+        changed = raw.replace(f"// expect Nat Runtime(1) => {answer}", "// expect Nat Runtime(1) => 31")
+        errors = checks.holdfast_documentation_findings([corpus.from_text(changed, path)])
+        ensure(len(errors) == 1 and f"expected Runtime(1) to return 31, got {answer}" in errors[0], str(errors))
+
+
 def _git_deadline() -> None:
     with patch.object(corpus, "git_environment", return_value=None), \
             patch.object(corpus.subprocess, "run", side_effect=subprocess.TimeoutExpired("git", 30)) as run:
@@ -324,6 +355,7 @@ def cases() -> list[Case]:
             Case("playground catalog is unambiguous literal data", _playground_literals),
             Case("playground keyword categories follow the lexer", _playground_keyword_controls),
             Case("marked documentation examples retain their intended verdicts", _documentation_examples),
+            Case("marked examples evaluate bounded typed results in place", _documentation_values),
             Case("Git index probe has a deadline", _git_deadline),
             Case("Git discovers the tracked worktree without leaking environment overrides", _git_worktree_environment),
             Case("WSL worktree translation has a deadline", _translation_deadline)]
