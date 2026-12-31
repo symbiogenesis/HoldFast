@@ -919,12 +919,38 @@ moves or loads the value into register 5, materializes an error code
 or skips the move on a trap. The epilogue clears both areas, including
 tags. The report lists the encodings under `pipeline.callee_transfers`.
 
+The [argument proof](../../tools/rocq/native_stage0_arguments.v#prologue)
+adds one instruction for every active callee register. It loads each
+argument from the caller's saved window via c2 or the caller's own
+overflow via c6. Unused positions start at zero. Reading saved values
+lets two arguments trade registers or use the same input without losing
+the original value. Both cursors must address aligned, separate areas.
+The caller's overflow ends at or below the start of the saves.
+
+After the cleanup, [writeback](../../tools/rocq/native_stage0_destination.v#epilogue)
+copies the result from register 5 to its assigned register or overflow
+slot. A trap preserves the previous destination. The
+[selector table](../../tools/toolchain/native_stage0_pipeline.py#_exchange)
+in `pipeline.call_registers` lists scalar and capability words in that
+order. The 24 rows in `arguments` each have one zeroing instruction and
+82 pairs of loads. The 82 pairs in `destinations` give the moves and stores.
+Rocq compares all 4,124 words to the assembler output.
+
 For both assignments [the bounds proof](../../tools/rocq/native_stage0_activation.v#coverage)
 checks the nested reservations against the entry's aligned stack area.
+The [call proof](../../tools/rocq/native_stage0_activation.v#dispatch)
+places the child's overflow immediately above the saves. Child transfers
+at or above this address preserve the caller's saved registers and
+overflow. The child must supply its represented exit and restore both
+cursors. Each instruction block starts at the development decoder's
+entry address.
+
 `pipeline.registers.<name>.call_word_bound` bounds the transfer
-instructions charged to calls along the modeled paths. A trap omits
-the result instruction and a denied operation can stop before the
-epilogue. The count excludes the body instructions and gives no cycle
+instructions charged to calls along the modeled paths. For `Take` the
+bound falls from 2,621 to 2,549 with the compact assignment. A trap
+omits result selection and writeback. A denied operation can stop
+before the epilogue. The count excludes the body, cursor setup and
+call and return branches. It gives no cycle
 bound. The [native target proof](../../PLAN.md#q25dh) requires the installed ABI,
 code and stack placement, tag selection and execution on the admitted
 machine, including any additional storage or cycle costs.
