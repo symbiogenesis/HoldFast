@@ -13,6 +13,10 @@ enum { LIMIT = 7, ACCEPT = 35 };
 
 static unsigned char backing[OUTPUT + MAX_OUTPUT + 1];
 
+unsigned long holdfast_outline(unsigned char *, struct holdfast_span_byte *,
+                               struct holdfast_span_byte *, struct holdfast_span_byte *,
+                               struct holdfast_span_byte *);
+
 int main(int argc, char **argv)
 {
     size_t size = fread(backing, 1, MAX_BYTES + 1, stdin);
@@ -42,6 +46,18 @@ int main(int argc, char **argv)
         backing[OUTPUT - 1] != 255 || backing[OUTPUT + output] != 255 ||
         result.Written > output) return 2;
     if (!result.Written) return result.Verdict == LIMIT ? 3 : 2;
+    if (surface && result.Verdict == ACCEPT) {
+        size_t offset = OUTPUT + result.Written;
+        struct holdfast_span_byte tape = {OUTPUT, OUTPUT, result.Written, 1, 1, 0};
+        struct holdfast_span_byte outline = {offset, offset, output - result.Written, 1, 1, 1};
+        size_t n = holdfast_outline(backing, &input, &tape, &stack, &outline);
+        if (backing[STACK - 1] != 255 || backing[STACK + capacity] != 255 ||
+            backing[OUTPUT - 1] != 255 || backing[OUTPUT + output] != 255 ||
+            n > output - result.Written || n % 7) return 2;
+        if (!n) return 3;
+        result.Written += n;
+        result.Verdict = backing[offset + n - 7];
+    }
     if (fwrite(backing + OUTPUT, 1, result.Written, stdout) != result.Written ||
         fflush(stdout)) return 2;
     return result.Verdict == ACCEPT ? 0 : 1;

@@ -107,7 +107,8 @@ view. These local guarantees leave grammar correctness and completeness open.
 
 Use `python tools/run.py holdfast-parser check-native-parser` for the
 [migration corpus](#pure-parser-comparison) and additional lexical controls.
-One synchronous lowering feeds two host builds at `-O0` and `-O2`. The report
+Each parser module goes through synchronous lowering once. Both host
+builds link the results, at `-O0` and `-O2` respectively. The report
 compares the entire located tree with Menhir, including spellings and spans.
 The same semantic consumer checks the trees. The comparison requires matching
 Gallina bytes on acceptance and matching categories and positions on refusal.
@@ -136,14 +137,42 @@ byte ranges of parentheses and classify the following text.
 
 The index helps locate dependencies before resolving them. It checks path
 and selection structure and [numeric separators and digit limits](../../tools/toolchain/parser/Pure.hf#Number).
-Use the [full surface entry](../language/surface-grammar.md#entry-points)
-to validate keyword use, literal contents and declaration bodies. The index
-can succeed for a body that the full grammar rejects.
+The [declaration pass](../../tools/toolchain/parser/Declarations.hf#Outline)
+then reads the token transcript and the original source. It emits declarations
+in source order with each container before its members. The `parent` field
+is a zero-based index into `declarations` or `null` at file scope. For example,
+a constructor points to its union and a method to its record. The `name`
+field gives the original byte range. A declaration's `span` runs from the
+first modifier or token through the final semicolon or closing brace.
+
+Each [header](../../tools/toolchain/parser/Declarations.hf#Identify)
+selects the signature grammar. The `generics` and `parameters` entries
+retain the ranges of names, type annotations and grades. Each generic
+has a [mode](../../tools/toolchain/parser/Declarations.hf#BinderMode).
+A ghost annotation precedes its name. A grade annotation follows the
+colon. For function parameters, `const` is separate from the type range.
+The [outer type category](../../tools/toolchain/parser/Declarations.hf#TypeShape)
+distinguishes named, modified, callable, computed and parenthesized types.
+Groups and tuples share the parenthesized category.
+The `contracts` entries preserve clause order, roles and labels. A
+[quantified clause](../../tools/toolchain/parser/Declarations.hf#ClauseEnd)
+consumes its own arrow. The index reports the result or field type, the
+implementation target and interface, expression or block bodies and the
+separate cancellation block where applicable.
+
+The index tracks balanced groups inside types, clauses, expressions and
+blocks. Use the [full grammar](../language/surface-grammar.md#entry-points)
+to validate their contents and resolve ambiguous expression boundaries.
+A successful index can include a malformed expression. The compiler checks
+name resolution, types and effects separately.
 
 `check-native-parser` compares these [names](../../tools/toolchain/native_parser.py#_reference_names),
-token and comment ranges, [parenthesis pairs](#parentheses-in-surface-expressions)
-and the first nontrivia follower against Menhir on the examples,
-[fixtures](../../tools/tests/fixtures/) and parser source.
+token and comment ranges, [parenthesis pairs](#parentheses-in-surface-expressions),
+the first nontrivia follower and the [declaration projection](../../tools/toolchain/native_parser.py#_reference_declarations)
+against Menhir on the examples, [fixtures](../../tools/tests/fixtures/)
+and both parser sources. Run
+`python tools/run.py holdfast audit tools/toolchain/parser/Declarations.hf`
+to replay the declaration driver's local contracts.
 The [HoldFast index](../../tools/toolchain/parser/Pure.hf#IndexPair)
 stores the expected delimiter and two bytes of opening offset in each of
 256 slots. It delays publication until it can distinguish an arrow, a

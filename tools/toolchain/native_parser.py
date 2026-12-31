@@ -20,8 +20,10 @@ from toolchain.surface_syntax import nodes
 
 _GRAMMAR = "tools/toolchain/parser/Pure.hf"
 _DRIVER = "tools/toolchain/parser/pure_driver.c"
+_DECLARATIONS = "tools/toolchain/parser/Declarations.hf"
+_DECL_DRIVER = "tools/toolchain/parser/declarations_driver.c"
 _INPUTS = (
-    _GRAMMAR, _DRIVER, "tools/toolchain/native_parser.py", "tools/toolchain/sync_lowering.py",
+    _GRAMMAR, _DRIVER, _DECLARATIONS, _DECL_DRIVER, "tools/toolchain/native_parser.py", "tools/toolchain/sync_lowering.py",
     "tools/toolchain/ast.py", "tools/toolchain/__init__.py", "tools/toolchain/migration.py",
     *parser.INPUT_PATHS, "tools/toolchain/surface_syntax.py",
 )
@@ -65,6 +67,7 @@ class SurfaceIndex:
     pairs: dict[int, tuple[int, str]]
     layout: list[list[int]]
     names: list[_Name]
+    declarations: list[dict[str, object]]
 
 
 def _join_paths(parts: list[_Name]) -> list[_Name]:
@@ -97,6 +100,143 @@ def _join_paths(parts: list[_Name]) -> list[_Name]:
 
 
 type _Node = dict[str, object]
+
+
+# [Declaration events](parser/Declarations.hf#Describe). The declaration
+# order is preorder. Parent indices distinguish equal spellings in siblings.
+_DECL_KINDS = dict(enumerate((
+    "import", "alias", "namespace", "machine", "interface", "hardware", "impl", "record", "distinct",
+    "union", "inductive", "coinductive", "domain", "effect", "effect_set", "view", "associated_type",
+    "universe", "definition", "theorem", "lemma", "state", "register", "transition", "rule", "schedule",
+    "cycle", "function", "property", "field", "constant", "constructor", "effect_operation", "domain_entry",
+    "schedule_entry",
+), 70))
+_CLAUSES = {115: "effects", 150: "requires", 151: "ensures", 152: "restores", 153: "decreases",
+            154: "invariant", 155: "progress", 156: "where", 157: "always"}
+_GENERICS = {109: "type", 121: "effect", 140: "ghost", 144: "captures", 145: "grade", 146: "region"}
+_ANNOTATIONS = {123: "type", 124: "modified_type", 125: "function_type", 126: "computed_type",
+                127: "parenthesized_type"}
+_FIELDS = {107: "name", 108: "type", 113: "cancel", 114: "body", 117: "target", 118: "interface",
+           120: "kind_annotation"}
+
+
+def _check_binders(row: _Node) -> None:
+    for part in cast("list[_Node]", row["parameters"]):
+        if "type" not in part:
+            raise ValueError("missing parameter type")
+        start, stop = cast("list[int]", part["span"])
+        left, right = cast("list[int]", part["type"])
+        if bool(part.get("const")) != (start < left):
+            raise ValueError("misplaced const parameter")
+        for key in ("name", "grade"):
+            if key in part:
+                first, last = cast("list[int]", part[key])
+                if first < right:
+                    raise ValueError("overlapping parameter components")
+                right = last
+        if right != stop:
+            raise ValueError("incomplete parameter")
+    for part in cast("list[_Node]", row["generics"]):
+        if "name" not in part:
+            raise ValueError("missing generic name")
+        mode = part["mode"]
+        if "type" not in part:
+            if mode in ("ghost", "grade"):
+                raise ValueError("missing generic annotation")
+            continue
+        start, stop = cast("list[int]", part["name"])
+        left, right = cast("list[int]", part["type"])
+        if mode == "ghost" and right <= start:
+            continue
+        if mode not in ("grade", "type") or left < stop:
+            raise ValueError("misplaced generic annotation")
+
+
+def _outline(source: bytes, layout: list[list[int]], events: Iterator[tuple[int, int, int, list[int], bool]],
+             failed: bool) -> list[_Node]:
+    """Validate ownership, nesting and token alignment before publishing a declaration index."""
+    tokens = {a: i for i, (a, b) in enumerate(layout) if not source[a:b].startswith((b"//", b"/*"))}
+    ends = {b: i for i, (a, b) in enumerate(layout) if a in tokens}
+    stack: list[int] = []
+    rows: list[_Node] = []
+    final = 0
+    for code, start, stop, _, last in events:
+        if code in _FAILURES and last and failed and not rows and 0 <= start == stop <= len(source):
+            _refuse(source, _FAILURES[code], start)
+        if code == _ACCEPT and last and not failed and start == stop == len(source) and not stack:
+            return rows
+        if code == 112 and stack and start == stop and stop in ends and stop >= final:
+            row = rows[stack.pop()]
+            span = cast("list[int]", row["span"])
+            if source[stop - 1:stop] not in (b";", b"}") or span[1] > stop:
+                raise ValueError("invalid declaration end")
+            if "name" not in row and row["kind"] not in ("cycle", "impl", "domain_entry"):
+                raise ValueError("missing declaration name")
+            _check_binders(row)
+            span[1] = stop
+            final = stop
+            continue
+        if start not in tokens or stop not in ends or start >= stop or start < final:
+            raise ValueError("misaligned declaration event")
+        if code in _DECL_KINDS:
+            if len(stack) >= 257 or (stack and start < cast("list[int]", rows[stack[-1]]["span"])[1]):
+                raise ValueError("invalid declaration nesting")
+            rows.append({"kind": _DECL_KINDS[code], "span": [start, stop], "parent": stack[-1] if stack else None,
+                         "generics": [], "parameters": [], "contracts": [], "modifiers": []})
+            stack.append(len(rows) - 1)
+            continue
+        if not stack:
+            raise ValueError("unowned declaration event")
+        row = rows[stack[-1]]
+        extent = cast("list[int]", row["span"])
+        if start < extent[0]:
+            raise ValueError("declaration field outside parent")
+        extent[1] = max(extent[1], stop)
+        if code == 119:
+            modifiers = [source[a:b].decode("ascii") for a, b in layout[tokens[start]:ends[stop] + 1] if a in tokens]
+            if row["modifiers"] or any(m not in {"private", "internal", "public", "const", "async"} for m in modifiers):
+                raise ValueError("invalid declaration modifiers")
+            if row["kind"] == "constant" and modifiers[-1:] == ["const"]:
+                modifiers.pop()
+            row["modifiers"] = modifiers
+        elif code in _FIELDS:
+            field = _FIELDS[code]
+            if field in row:
+                raise ValueError(f"duplicate declaration {field}")
+            if field == "name":
+                parts = [source[a:b].decode("ascii") for a, b in layout[tokens[start]:ends[stop] + 1] if a in tokens]
+                if (len(parts) % 2 != 1 or any(word != "." for word in parts[1::2])
+                        or any(not ast.IDENTIFIER.fullmatch(word) for word in parts[::2])):
+                    raise ValueError("invalid declaration name")
+            row[field] = [start, stop]
+        elif code in (110, 122) or code in _GENERICS or code in _CLAUSES:
+            part: _Node = {"span": [start, stop]}
+            if code in _CLAUSES:
+                key = "contracts"
+                part["role"] = _CLAUSES[code]
+            elif code in _GENERICS:
+                key = "generics"
+                part["mode"] = _GENERICS[code]
+            else:
+                key = "parameters"
+                if code == 122:
+                    part["const"] = True
+            cast("list[_Node]", row[key]).append(part)
+        elif code in (111, 116, 128) or code in _ANNOTATIONS:
+            key = "contracts" if code == 116 else "parameters" if row["parameters"] else "generics"
+            items = cast("list[_Node]", row[key])
+            field = "type" if code in _ANNOTATIONS else "grade" if code == 128 else "name"
+            if not items or field in items[-1] or (field == "grade" and key != "parameters"):
+                raise ValueError("unowned or duplicate binder component")
+            lo, hi = cast("list[int]", items[-1]["span"])
+            if not lo <= start < stop <= hi or (field == "name" and tokens[start] != ends[stop]):
+                raise ValueError("binder outside declaration field")
+            items[-1][field] = [start, stop]
+            if code in _ANNOTATIONS:
+                items[-1]["type_kind"] = _ANNOTATIONS[code]
+        else:
+            raise ValueError("invalid declaration event")
+    raise ValueError("missing declaration verdict")
 
 
 @dataclass(frozen=True, slots=True)
@@ -301,10 +441,12 @@ class Build:
         layout: list[list[int]] = []
         names: list[_Name] = []
         cursor = 0
-        for code, start, stop, _, last in _events(result.stdout):
-            if (code == _ACCEPT and not result.returncode and last
+        events = _events(result.stdout)
+        for code, start, stop, _, last in events:
+            if (code == _ACCEPT and not last
                     and start == stop == len(source) and not source[cursor:].strip(b" \t\r\n")):
-                return SurfaceIndex(pairs, layout, _join_paths(names))
+                declarations = _outline(source, layout, events, bool(result.returncode))
+                return SurfaceIndex(pairs, layout, _join_paths(names), declarations)
             if (code in _FAILURES and result.returncode and last
                     and start == stop and 0 <= start <= len(source)):
                 _refuse(source, _FAILURES[code], start)
@@ -327,11 +469,11 @@ class Build:
         raise ValueError("missing parenthesis index verdict")
 
     def index(self, source: bytes) -> dict[str, object]:
-        """Publish lexical facts and import syntax without claiming a full surface parse."""
+        """Publish lexical facts and nested declaration headers without checking expression semantics."""
         scan = self.surface(source)
         return {
             "schema": 1, "scope": "holdfast-surface-index-host-c11", "source_sha256": sha256_bytes(source),
-            "native": self.provenance, "layout": scan.layout,
+            "native": self.provenance, "layout": scan.layout, "declarations": scan.declarations,
             "names": [{"role": role, "text": text, "span": [start, stop]} for role, text, start, stop in scan.names],
             "pairs": [{"follower": role, "span": [start, stop]} for start, (stop, role) in sorted(scan.pairs.items())],
         }
@@ -352,11 +494,18 @@ def builds(root: Path, *optimizations: str) -> Generator[list[Build]]:
             raise ValueError("native parser lowering identity mismatch")
         driver = (root / _DRIVER).read_bytes()
         output.write_bytes(output.read_bytes() + b"\n" + driver)
+        outline = folder / "declarations.c"
+        declarations = sync_lowering.lower_file(root, root / _DECLARATIONS, output_c=outline)
+        if (declarations["source_sha256"] != file_sha256(root / _DECLARATIONS)
+                or declarations["lowered_c_sha256"] != file_sha256(outline)):
+            raise ValueError("declaration parser lowering identity mismatch")
+        link = (root / _DECL_DRIVER).read_bytes()
+        outline.write_bytes(outline.read_bytes() + b"\n" + link)
         results: list[Build] = []
         for optimization in optimizations:
             name = "parser" + optimization
             flags = ["-std=c11", optimization, "-Wall", "-Wextra", "-Werror"]
-            result = subprocess.run([compiler, *flags, "parser.c", "-o", name], cwd=folder,
+            result = subprocess.run([compiler, *flags, "parser.c", "declarations.c", "-o", name], cwd=folder,
                                     capture_output=True, timeout=60, text=True, check=False)
             if result.returncode:
                 raise RuntimeError(f"native parser failed to compile: {result.stderr}")
@@ -366,6 +515,8 @@ def builds(root: Path, *optimizations: str) -> Generator[list[Build]]:
                 "source_sha256": receipt["source_sha256"], "syntax_sha256": receipt["syntax_sha256"],
                 "lowered_c_sha256": receipt["lowered_c_sha256"], "lowering_sha256": json_digest(receipt),
                 "driver_sha256": sha256_bytes(driver), "compiler_sha256": file_sha256(Path(compiler)),
+                "declaration_source_sha256": declarations["source_sha256"],
+                "declaration_lowering_sha256": json_digest(declarations), "link_sha256": sha256_bytes(link),
                 "flags": flags, "executable_sha256": digest,
             }))
         yield results
@@ -452,6 +603,44 @@ def _output_cases(baseline: parser.Build, candidates: list[Build]) -> dict[str, 
 
 
 def _lookahead_cases() -> Iterator[tuple[str, bytes, str]]:
+    yield "declaration-families", (
+        b"module D; namespace Nested.Name { import A.Path as Module; "
+        b"public distinct Count = u32; public effect Quiet = reads(a) canceled by stop; "
+        b"view Bytes = raw, extra grows; coinductive Stream<T> { More(T head, Stream<T> tail); } "
+        b"interface I { type X : Type<u>; } impl<T> Box<T> : I { type X : Type<u> = T; } } "
+        b"hardware Control { register u32 value = 0; rule Tick() { next value = value + 1; } "
+        b"schedule Main { Tick; } cycle 1; }"
+    ), "accepted"
+    yield "binder-types", (
+        b"module Bind; public T Select<T : Type<u>, effect E, captures C, region 'a, ghost Nat n, grade q : Exact>("
+        b"const Nat count, in<'a> Seq<T, n> values, Fn(T, T) -> T merge @ q, (T, Nat), type[Choice(n)] x);"
+    ), "accepted"
+    yield "nested-parameters", (
+        b"module D; public record Bag<T, ghost Nat n, grade q : Grade, region 'r>("
+        b"in<'r> Span<T, n> entries, Fn(T, Nat) -> T choose, T item @ q,) { "
+        b"internal Nat Size => n; private T Get(Nat i) requires Bound: i < n => entries[i]; } "
+        b"public theorem Same(Nat x) ensures x == x proof by Eq(x);"
+    ), "accepted"
+    for name, bad in (
+        ("record-no-name", b"record (Nat x);"),
+        ("record-no-body", b"record T;"),
+        ("constructor-no-fields", b"union Choice { Missing(); }"),
+        ("constructor-lowercase", b"union Choice { missing; }"),
+        ("bad-parameter", b"Nat F(Nat x,, Nat y);"),
+        ("bad-generic", b"record Box<T,,U>(T value);"),
+        ("empty-generics", b"record Box<>(T value);"),
+        ("no-grade-type", b"record Box<grade q>(T value);"),
+        ("no-impl-bound", b"impl Thing {}"),
+        ("no-callable-arrow", b"Fn(Nat) Nat Call();"),
+        ("missing-value", b"const Nat N = ;"),
+        ("missing-arrow-value", b"Nat F() => ;"),
+        ("async-property", b"async Nat Count => 1;"),
+        ("const-again", b"public const const Nat Count = 1;"),
+        ("proof-no-ensures", b"lemma Identity(Nat x) proof {}"),
+        ("proof-many-ensures", b"lemma Identity(Nat x) ensures x == x ensures x == x proof by Eq(x);"),
+        ("nested-no-semicolon", b"record Bag { Nat size }"),
+    ):
+        yield name, b"module D; " + bad, "syntax"
     yield "imports", (b"module Test /* hi */ . Main; import A.B as Local; "
                       b"import X.Y { Name, Seen as Done, }; // tail"), "accepted"
     yield "comments-after-pair", b"module M; Nat F() => (42); // tail", "accepted"
@@ -552,14 +741,78 @@ def _reference_names(tree: dict[str, parser.Json]) -> list[_Name]:
     return names
 
 
+def _reference_declarations(tree: dict[str, parser.Json]) -> list[_Node]:
+    """Project only schema-2 fields shared with the independent HoldFast declaration grammar."""
+    rows: list[_Node] = []
+
+    def span(value: object) -> list[int]:
+        return cast("list[int]", cast("_Node", value)["span"])
+
+    def visit(decl: _Node, parent: int | None) -> None:
+        kind = decl["kind"]
+        row: _Node = {"kind": kind, "parent": parent, "span": decl["span"], "modifiers": decl.get("modifiers", [])}
+        index = len(rows)
+        rows.append(row)
+        for key in ("generics", "parameters", "contracts"):
+            parts: list[_Node] = []
+            for entry in cast("list[_Node]", decl.get(key, [])):
+                part: _Node = {"span": span(entry)}
+                if key == "contracts":
+                    part["role"] = {"type_constraint": "where", "effects": "effects"}.get(
+                        str(entry["kind"]), str(entry.get("role")))
+                if key == "generics":
+                    part["mode"] = entry["mode"]
+                if entry.get("const"):
+                    part["const"] = True
+                if entry.get("type") is not None:
+                    annotation = cast("_Node", entry["type"])
+                    shape = annotation["kind"]
+                    part["type_kind"] = "parenthesized_type" if shape in ("group_type", "tuple_type") else shape
+                    part["type"] = span(annotation)
+                if entry.get("grade") is not None:
+                    part["grade"] = span(entry["grade"])
+                name = entry.get("name", entry.get("parameter"))
+                if name is not None:
+                    part["name"] = span(name)
+                parts.append(part)
+            row[key] = parts
+        for key in ("name", "target", "interface", "cancel", "kind_annotation"):
+            if decl.get(key) is not None:
+                row[key] = span(decl[key])
+        for key in ("type", "result", "definition"):
+            if decl.get(key) is not None:
+                row["type"] = span(decl[key])
+        body = decl.get("body", decl.get("value"))
+        if body and kind not in {"cycle", "domain_entry"}:
+            value = cast("_Node", body)
+            if value.get("kind") in {"expression_body", "proof_by"}:
+                body = value["value"]
+            row["body"] = span(body)
+            if decl.get("canceled_by"):
+                row["body"] = [span(body)[0], span(decl["canceled_by"])[1]]
+        if kind == "view":
+            views = cast("list[_Node]", decl["parts"])
+            row["body"] = [span(views[0])[0], span(views[-1])[1]]
+        for key in ("declarations", "constructors", "operations", "entries", "rules"):
+            for nested in cast("list[_Node]", decl.get(key, [])):
+                visit(nested, index)
+
+    root = cast("dict[str, parser.Json]", tree["ast"])
+    for item in cast("Sequence[_Node]", root["declarations"]):
+        visit(item, None)
+    return rows
+
+
 def _check_lookahead(root: Path, baseline: parser.Build, candidates: list[Build],
                      corpus: tuple[str, ...]) -> list[dict[str, object]]:
     rows: list[dict[str, object]] = []
+    kinds: set[str] = set()
     authored = ((name, parser.read_source(root / name), "accepted") for name in corpus)
     for name, source, expected in chain(_lookahead_cases(), authored):
         locations: dict[int, tuple[int, str]] = {}
         layout: list[list[int]] = []
         names: list[_Name] = []
+        declarations: list[_Node] = []
         templates: list[tuple[int, int]] = []
         try:
             tree = parser.parse_source(baseline, source, surface=True, layout=True)
@@ -569,6 +822,8 @@ def _check_lookahead(root: Path, baseline: parser.Build, candidates: list[Build]
             reference = "accepted", 0, 0
             layout = [list(span) for span in cast("Sequence[Sequence[int]]", tree["layout"])]
             names = _reference_names(tree)
+            declarations = _reference_declarations(tree)
+            kinds.update(str(row["kind"]) for row in declarations)
             locations = _reference_pairs(source, tree)
             # A template occupies a single token. Its expression children
             # retain their original byte coordinates in the full syntax tree.
@@ -592,6 +847,11 @@ def _check_lookahead(root: Path, baseline: parser.Build, candidates: list[Build]
             try:
                 scan = candidate.surface(source)
                 pairs, spans = scan.pairs, scan.layout
+                if scan.declarations != declarations:
+                    diff = next((i for i, (a, b) in enumerate(zip(scan.declarations, declarations, strict=False))
+                                 if a != b), min(len(scan.declarations), len(declarations)))
+                    raise ValueError(f"declaration {diff} at {name}: {scan.declarations[diff:diff+1]}, "
+                                     f"expected {declarations[diff:diff+1]}")
                 if ([entry for entry in scan.names if entry[0] != "import"] != names
                         or sum(x[0] == "import" for x in scan.names) != sum(x[0] == "path" for x in names)):
                     raise ValueError(f"module or import mismatch at {name}: {scan.names}, expected {names}")
@@ -615,15 +875,27 @@ def _check_lookahead(root: Path, baseline: parser.Build, candidates: list[Build]
             raise ValueError(f"surface pair builds disagree at {name}")
         rows.append({"name": name, "source_sha256": sha256_bytes(source), "outcome": reference,
                      "matched_pairs": len(locations), "pairs_sha256": observations[0],
-                     "names": names,
+                     "names": names, "declarations_sha256": json_digest(declarations),
+                     "declarations": len(declarations),
+                     "parameters": sum(len(cast("list[object]", row["parameters"])) for row in declarations),
+                     "graded_parameters": sum("grade" in item for row in declarations
+                                              for item in cast("list[_Node]", row["parameters"])),
+                     "generic_modes": sorted({str(item["mode"]) for row in declarations
+                                              for item in cast("list[_Node]", row["generics"])}),
+                     "parameter_shapes": sorted({str(item["type_kind"]) for row in declarations
+                                                 for item in cast("list[_Node]", row["parameters"])}),
+                     "contracts": sum(len(cast("list[object]", row["contracts"])) for row in declarations),
+                     "generics": sum(len(cast("list[object]", row["generics"])) for row in declarations),
                      "matched_tokens": len(layout), "layout_sha256": json_digest(layout)})
+    if missing := set(_DECL_KINDS.values()) - kinds:
+        raise ValueError(f"missing surface declaration controls: {sorted(missing)}")
     return rows
 
 
 def _surface_corpus(root: Path) -> tuple[str, ...]:
     examples = sorted(path.relative_to(root).as_posix() for path in (root / "examples").rglob("*.hf"))
     fixtures = sorted(path.relative_to(root).as_posix() for path in (root / "tools/tests/fixtures").glob("*.hf"))
-    return _GRAMMAR, *fixtures, *examples
+    return _GRAMMAR, _DECLARATIONS, *fixtures, *examples
 
 
 def qualify(root: Path) -> dict[str, object]:
