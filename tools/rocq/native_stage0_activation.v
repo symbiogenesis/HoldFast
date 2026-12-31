@@ -372,16 +372,17 @@ Theorem dispatch compact n child pos : O.reserved n child pos -> transfers compa
 Proof.
   intros R cold ks a b args src dst s region initial [hardware area] start live state
     short granted src_ok dst_ok callee.
-  destruct (A.prologue compact ks n child pos cold a b args s region R start live state
+  destruct (A.prologue compact ks n child pos cold a b args s region R live state
     initial hardware area short granted) as [t [ran [_ [_ [data [_ [active [overflowed same]]]]]]]].
-  exists t. split; [assumption|]. split; [split; [exact active|exact (proj1 (relocated n child pos _ t) overflowed)]|].
+  exists t. split; [exact (PacketBlock.from_words _ _ _ ran [] start)|].
+  split; [split; [exact active|exact (proj1 (relocated n child pos _ t) overflowed)]|].
   split; [exact same|].
   intros u out final log x changed pc ready ptrs fit outcome.
   destruct (D.epilogue compact ks n child pos cold a b s src out final dst u region R initial hardware
-    (preserved _ _ _ _ _ _ _ region R data changed) pc ready ptrs fit src_ok dst_ok)
+    (preserved _ _ _ _ _ _ _ region R data changed) ready ptrs fit src_ok dst_ok)
     as [v [returning [_ [zero [_ exit_ok]]]]].
   destruct (exit_ok log x outcome) as [y [resumed stored]].
-  exists v,y. split; [exact returning|]. split; [exact zero|]. split; [exact resumed|].
+  exists v,y. split; [exact (PacketBlock.from_words _ _ _ returning [] pc)|]. split; [exact zero|]. split; [exact resumed|].
   split; [exact stored|]. exact (measured _ _ _ _ _ _ _ _ _ _ _ _ outcome).
 Qed.
 

@@ -18,6 +18,8 @@ PASSES = (
     "native_stage0_window", "native_stage0_return", "native_stage0_overflow",
     "native_stage0_arguments", "native_stage0_destination", "native_stage0_activation",
     "native_stage0_path", "native_stage0_unwind", "native_stage0_route", "native_stage0_reuse",
+    "native_stage0_link", "native_stage0_link_words", "native_stage0_dispatch", "native_stage0_relocations",
+    "native_stage0_branches",
 )
 THEOREMS = (
     "StagePass.guarded", "StagePass.budget",
@@ -62,6 +64,14 @@ THEOREMS = (
     "StageActivation.covered", "StageActivation.stack", "StageActivation.measured", "StageActivation.exact",
     "StageActivation.bound", "StageActivation.suspended", "StageActivation.execution", "StageActivation.coverage",
     "StageActivation.controls", "packet_effects.charged_3", "packet_effects.charged_9", "slots_effects.charged_0",
+    "StageLink.relocate", "StageLink.preserve", "StageLink.invoke", "StageLink.resume",
+    "StageLinkWords.prefix", "StageLinkWords.suffix",
+    "StageDispatch.linked", "StageDispatch.executed", "StageRelocations.resolved",
+    "StageRelocations.coverage", "StageRelocations.distinct",
+    "StageRelocations.fits", "StageRelocations.controls", "packet_effects.links_3",
+    "packet_effects.links_9", "slots_effects.links_0", "StageBranches.returns",
+    "StageBranches.bound", "StageBranches.cost", "StageBranches.controls", "packet_effects.nested",
+    "packet_effects.branches_3", "packet_effects.branches_9", "slots_effects.branches_0",
     "StagePath.work", "StagePath.transfers", "StagePath.exact", "StagePath.storage", "StagePath.layout",
     "StagePath.root", "StageUnwind.propagation", "StageUnwind.refund", "StageUnwind.bound", "StageRoute.discount",
     "StageRoute.allowance", "StageRoute.reduced", "StageRoute.realization", "StageRoute.paired",
@@ -292,6 +302,73 @@ def _exchange() -> tuple[list[str], Node]:
     ], {"arguments": arguments, "destinations": destinations}
 
 
+def _nested() -> tuple[list[str], list[int]]:
+    """Assemble the [two-level control](../rocq/native_stage0_dispatch.v#control) as one text."""
+    base = 0x80000000
+    program = [
+        ("sc", [8, 0, 2]), ("sd", [9, 16, 2]), ("ld", [8, 16, 2]), ("lc", [9, 0, 2]),
+        ("cjal", [1, base + 48]),
+        ("cmove", [5, 9]), ("lc", [8, 0, 2]), ("ld", [9, 16, 2]), ("sd", [0, 0, 2]),
+        ("sd", [0, 16, 2]), ("cmove", [9, 5]), ("addi", [0, 0, 0]),
+        ("sc", [1, 32, 2]), ("sc", [6, 40, 2]), ("cincoffsetimm", [6, 2, 32]),
+        ("cincoffsetimm", [2, 2, 48]), ("cjal", [1, base + 92]),
+        ("cincoffsetimm", [2, 2, -48]), ("lc", [6, 40, 2]), ("lc", [1, 32, 2]),
+        ("sd", [0, 32, 2]), ("sd", [0, 40, 2]), ("cjalr", [0, 1, 0]),
+        ("sc", [9, 0, 2]), ("addi", [9, 0, 0]), ("lc", [9, 0, 2]), ("sd", [0, 0, 2]),
+        ("cjalr", [0, 1, 0]),
+    ]
+    words = [dialect.encode(op, args, base + 4 * i) for i, (op, args) in enumerate(program)]
+    text = "; ".join(f"{word:#x}%N" for word in words)
+    return [
+        f"Theorem nested : StageDispatch.control [{text}].",
+        "Proof. unfold StageDispatch.control. vm_compute. repeat split. Qed.",
+    ], words
+
+
+def _relocations(ir: Node, packet: bool) -> tuple[str, Node]:
+    """Check nested calls in operand evaluation order against the optimized terms."""
+    names = [row["name"] for row in ir["functions"]]
+    symbols = ("ComputePacketChecksum", "CopyPacketToDst") if packet else native_service_replay._FUNCTIONS
+    entries = {name: 0x80010000 + 32768 * i for i, name in enumerate(names)}
+    if len(entries) != len(names) or len(names) > 32:
+        raise ValueError("invalid Stage 0 relocation inventory")
+    calls = []
+    terms = []
+    for row in ir["functions"]:
+        caller = row["name"]
+        # In these exports only the two scalar projections disappear after specialization.
+        sites: list[Node] = [op for op in native_stage0_ir._collect_ir_nodes(row["frame"])
+                             if op["op"] == "call_static" and op["callee"] not in ("RingOccupancy", "SlotIndex")]
+        for j, op in enumerate(sorted(sites, key=lambda item: item["span"][1])):
+            name = op["callee"]
+            if j >= 32 or name not in symbols or name not in entries:
+                raise ValueError(f"unresolved Stage 0 relocation in {caller}")
+            target = entries[name]
+            pc = entries[caller] + j * 1024 + 512
+            index = symbols.index(name)
+            word = dialect.encode("cjal", [1, target], pc)
+            calls.append({"caller": caller, "ordinal": j, "callee": name, "dispatch_id": index,
+                          "address": pc, "target": target, "word": word})
+            terms.append(f'(("{caller}", {j}, {index}, "{name}", {pc:#x}%N, {target:#x}%N), {word:#x}%N)')
+    ret = dialect.encode("cjalr", [0, 1, 0], 0)
+    lines = ";\n    ".join(terms)
+    return f"[\n    {lines}]", {"entries": entries, "calls": calls, "return_word": ret}
+
+
+def _branches(registers: Node) -> str:
+    """Bind dynamic call bounds including each callee and the 64-iteration scan."""
+    counts = {
+        "PrepareAndValidatePacket": 2, "StepSlotTransition": 1, "WriteU32": 4, "HasLiveRequestId": 128,
+        "CanSubmit": 131, "Submit": 159, "CanTake": 2, "Take": 30,
+    }
+    terms = []
+    for name, register in registers.items():
+        count = counts.get(name, 0)
+        register["call_count_bound"] = count
+        terms.append(f'("{name}", {count}%N)')
+    return "[" + "; ".join(terms) + "]"
+
+
 def _budgets(ir: Node, capacity: int) -> tuple[str, Node]:
     """Make the reported numbers the exact subject of the Rocq equality."""
     visits = 14 + 4 * capacity
@@ -504,6 +581,7 @@ def proof(
         "Require Import native_stage0_delivery native_stage0_placement native_stage0_certificate.",
         "Require Import native_stage0_bank native_stage0_window native_stage0_overflow native_stage0_reuse.",
         "Require Import native_stage0_activation native_stage0_destination native_stage0_guard native_stage0_route.",
+        "Require Import native_stage0_link native_stage0_dispatch native_stage0_relocations native_stage0_branches.",
         "Import StagePipeline.",
         native_stage0_projection.erasure(source, after="frozen_json"),
     ]
@@ -524,9 +602,16 @@ def proof(
     transfers, windows, saves = _windows(registers)
     overflow_proof, overflow = _overflow(registers)
     exchange_proof, exchange = _exchange()
+    links, relocations = _relocations(ir, packet)
+    branch_bounds = _branches(registers)
+    if packet:
+        nested, relocations["nested_text"] = _nested()
+        lines.extend(nested)
+    symbols = "packet_names" if packet else "service_names"
     lines.extend((
         *overflow_proof,
         *exchange_proof,
+        f"Definition relocations := {links}.",
         f"Definition transfers := {transfers}.",
         "Theorem words_checked : StageWindow.table 24 = transfers.",
         "Proof. vm_compute. reflexivity. Qed.",
@@ -539,6 +624,11 @@ def proof(
         bound = frozen_proof.replace("packet_bindings", f"(packet_bindings {capacity})")
         lines.extend((
             f"Definition inputs_{capacity} := {rows}.",
+            f"Theorem links_{capacity} : StageLink.ret = {relocations['return_word']:#x}%N /\\",
+            f"  StageRelocations.accepts {symbols} {env} inputs_{capacity} relocations.",
+            "Proof. unfold StageRelocations.accepts. vm_compute. repeat split. Qed.",
+            f"Theorem branches_{capacity} : StageBranches.report {env} inputs_{capacity} = {branch_bounds}.",
+            "Proof. vm_compute. reflexivity. Qed.",
             f"Theorem placement_{capacity} : StagePlacement.manifest {env} inputs_{capacity} = {layout}.",
             "Proof. vm_compute. reflexivity. Qed.",
             f"Theorem budgets_{capacity} : StageDelivery.report {env} {limit} inputs_{capacity} = {expected}.",
@@ -633,4 +723,4 @@ def proof(
         ))
     return lines, {**report, "annotated_sha256": json_digest(source["pre_erasure_ir"]), "depth": limit,
                    "ir_budgets": budgets, "spill_layouts": placements, "registers": registers,
-                   "caller_saves": saves, "callee_transfers": overflow, "call_registers": exchange}
+                   "relocations": relocations, "caller_saves": saves, "callee_transfers": overflow, "call_registers": exchange}

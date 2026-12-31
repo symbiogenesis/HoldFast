@@ -235,7 +235,7 @@ Definition prefix n child s :=
   W.select false (P.bank s) (W.table n) ++ clean n child.
 
 Theorem prologue compact ks n child base a b args s :
-  reserved n child base -> W.entry base s -> P.bank s 0 = C.Scalar 0 ->
+  reserved n child base -> (P.stopped s = false /\ P.bank s 2 = W.root base) -> P.bank s 0 = C.Scalar 0 ->
   same compact ks n a b -> R.represents n (regs b) s ->
   length args <= window -> arguments compact args <= n ->
   exists t, Block (prefix n child s) s t /\ P.stopped t = false /\ P.bank t = P.bank s /\
@@ -247,7 +247,7 @@ Theorem prologue compact ks n child base a b args s :
         (init_frame_slots []) (fun _ => false))
       (callee compact n child b args).
 Proof.
-  intros R [_ [running sp]] x0 agrees rep short fits.
+  intros R [running sp] x0 agrees rep short fits.
   destruct (W.save n base s _ false (proj1 R) (incl_refl _) running sp
     (fun r hit => proj2 (rep r hit))) as [u [saved [live [same_u [records away]]]]].
   destruct (sweep n child base u _ R (incl_refl _) live)
@@ -445,7 +445,7 @@ Qed.
 Theorem epilogue compact ks n child base a caller s src out b u :
   reserved n child base -> same compact ks n a caller -> R.represents n (regs caller) s ->
   W.saved base (W.active n) (P.bank s) u ->
-  W.entry base u -> P.bank u 0 = C.Scalar 0 ->
+  (P.stopped u = false /\ P.bank u 2 = W.root base) -> P.bank u 0 = C.Scalar 0 ->
   fits n child base out b u -> place compact src < child ->
   exists t, Block (suffix compact n child src out b s) u t /\ P.stopped t = false /\
     P.bank t 6 = P.bank u 6 /\ R.represents n (regs caller) t /\
@@ -456,7 +456,7 @@ Theorem epilogue compact ks n child base a caller s src out b u :
       outcome compact ks n (option_map (fun '(r,l) => (StageTrace.resume a dst src r,l)) x)
         (Some (publish compact caller t dst out b log)).
 Proof.
-  intros R initial rep records [start [running sp]] x0 fit bound.
+  intros R initial rep records [running sp] x0 fit bound.
   destruct (result compact n child base src out b u R fit bound running sp x0)
     as [v [get [live [stack [fixed [far [cold value]]]]]]].
   destruct (sweep n child base v _ R (incl_refl _) live stack fixed)
@@ -556,7 +556,7 @@ Proof.
   destruct valid as [[small bound] nested]. specialize (reserve bound).
   exists body,src,extra. split; [assumption|]. split; [assumption|]. split; [assumption|].
   split; [assumption|].
-  destruct (prologue _ _ _ _ _ _ _ _ _ reserve entry x0 source caller small granted)
+  destruct (prologue _ _ _ _ _ _ _ _ _ reserve (proj2 entry) x0 source caller small granted)
     as [t [steps [_ [regs_t [values [_ [represented match_entry]]]]]]].
   exists t. split; [exact (from_words _ _ _ steps [] (proj1 entry))|].
   split; [assumption|]. split; [assumption|]. split; [assumption|].
@@ -565,7 +565,7 @@ Proof.
     reserve source caller) as [v [ran_v [_ [_ [_ [erased [away [_ back]]]]]]]].
   - intros r hit. apply (W.keep _ _ _ _ (values r hit)).
     intros q near. apply frame. exists r. auto.
-  - exact ready.
+  - exact (proj2 ready).
   - exact fixed.
   - exact fit.
   - unfold span. lia.
