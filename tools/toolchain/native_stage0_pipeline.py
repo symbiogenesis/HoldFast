@@ -27,6 +27,7 @@ PASSES = (
     "native_stage0_link", "native_stage0_link_words", "native_stage0_dispatch", "native_stage0_relocations",
     "native_stage0_branches", "native_stage0_cursors", "native_stage0_invoke", "native_stage0_envelope",
     "native_stage0_representation", "native_stage0_low_byte", "native_stage0_low_call",
+    "native_stage0_word", "native_stage0_word_call", "native_stage0_word_image",
 )
 THEOREMS = (
     "StagePass.guarded", "StagePass.budget",
@@ -93,6 +94,11 @@ THEOREMS = (
     "StageLowByte.source", "StageLowByte.registers", "StageLowByte.moves", "StageLowByte.represents",
     "StageLowByte.loaded", "StageLowCall.dispatch", "StageLowCall.placed", "StageLowCall.select",
     "StageLowCall.installed", "StageLowCall.execute", "StageLowCall.controls", "slots_effects.low_byte",
+    "StageWord.source", "StageWord.guarded", "StageWord.stored", "StageWordCall.shift", "StageWordCall.reload",
+    "StageWordCall.increment", "StageWordCall.store", "StageWordCall.prepare_arg", "StageWordCall.linked",
+    "StageWordCall.publish_byte", "StageWordImage.installed", "StageWordImage.one", "StageWordImage.next",
+    "StageWordImage.leave", "StageWordImage.effects", "StageWordImage.execute", "StageWordImage.correspondence",
+    "StageWordImage.controls", "slots_effects.writer",
     "packet_effects.represented_3", "packet_effects.represented_9", "slots_effects.represented_0",
     "StagePath.work", "StagePath.transfers", "StagePath.exact", "StagePath.storage", "StagePath.layout",
     "StagePath.root", "StageUnwind.propagation", "StageUnwind.refund", "StageUnwind.bound", "StageRoute.discount",
@@ -414,6 +420,62 @@ def _controls() -> tuple[list[str], Node]:
     ], {"pushes": pushes, "pops": pops, "adjustments": rows}
 
 
+def _fragments(parts: list[_Segment]) -> str:
+    segments = []
+    for part in parts:
+        address = part["address"]
+        if address < 0x80000000 or address % 4:
+            raise ValueError("invalid Stage 0 fragment address")
+        code = "; ".join(f"{word:#x}%N" for word in part["words"])
+        segments.append(f"({(address - 0x80000000) // 4}%N, [{code}])")
+    return ";\n    ".join(segments)
+
+
+def _writer(relocations: Node, parts: list[_Segment]) -> list[str]:
+    """Assemble the surrounding caller words at the same sites as the individual call proofs."""
+    leaf, *blocks = parts
+    entry = relocations["entries"]["WriteU32"]
+    image: list[_Segment] = [leaf, {
+        "address": entry, "words": [dialect.encode("cjal", [0, blocks[0]["address"]], entry)],
+    }]
+    for j, block in enumerate(blocks):
+        pc = block["address"]
+        words = block["words"]
+        setup = [] if not j else [
+            dialect.encode("srli", [5, 10, 8 * j], pc - 8),
+            dialect.encode("sd", [5, 32 * j, 6], pc - 4),
+        ]
+        result = 16 * (2 * j - 1) if j else 0
+        end = pc + 4 * len(words)
+        publish = [
+            dialect.encode("ld", [5, result, 6], end),
+            dialect.encode("cincoffset", [7, 8, 9], end + 4),
+            dialect.encode("sb", [5, j, 7], end + 8),
+        ]
+        after = end + 4 * len(publish)
+        if j < 3:
+            tail = [dialect.encode("cjal", [0, blocks[j + 1]["address"] - 8], after)]
+        else:
+            tail = [dialect.encode("addi", [7, 0, 0], after), dialect.encode("addi", [30, 0, 0], after + 4),
+                    relocations["return_word"]]
+        image.extend((
+            {"address": pc - 4 * len(setup), "words": setup},
+            {"address": pc, "words": words[:35]},
+            {"address": pc + 140, "words": words[35:36]},
+            {"address": pc + 144, "words": words[36:]},
+            {"address": end, "words": publish},
+            {"address": after, "words": tail},
+        ))
+    relocations["write_u32"] = image
+    return [
+        "Require Import native_stage0_word native_stage0_word_call native_stage0_word_image.",
+        "Theorem writer :",
+        "  StageDelivery.output emitted_service.service_calls emitted_service.service_WriteU32 = StageWord.caller /\\",
+        f"  StageWordImage.parts = [{_fragments(image)}].",
+        "Proof. vm_compute. repeat split. Qed.",
+    ]
+
+
 def _low_byte(relocations: Node, saves: Node, exchange: Node, controls: Node) -> list[str]:
     """Place the specialized LowByte routine and each call from WriteU32 at the relocated PCs."""
     leaf = [dialect.encode("andi", [13, 8, 255], 0), dialect.encode("addi", [9, 13, 0], 0),
@@ -433,10 +495,6 @@ def _low_byte(relocations: Node, saves: Node, exchange: Node, controls: Node) ->
         parts.append({"address": row["address"] - 140, "words": words})
         operations.append(f"({row['ordinal']}, {src}, {dst}, {row['word']:#x}%N)")
     relocations["low_byte"] = parts
-    segments = []
-    for part in parts:
-        code = "; ".join(f"{word:#x}%N" for word in part["words"])
-        segments.append(f"({(part['address'] - 0x80000000) // 4}%N, [{code}])")
     return [
         "Require Import native_stage0_low_byte native_stage0_low_call.",
         f"Definition low_sites := [{'; '.join(operations)}].",
@@ -444,9 +502,10 @@ def _low_byte(relocations: Node, saves: Node, exchange: Node, controls: Node) ->
         "  StageDelivery.target emitted_service.service_calls 4 = ([],StageLowByte.body,6) /\\",
         "  StageReuse.sites (StageDelivery.output emitted_service.service_calls emitted_service.service_WriteU32) =",
         "    map (fun '(_,src,dst,_) => (4,[src],dst)) low_sites /\\",
-        "  StageLowCall.fragments low_sites = [" + ";\n    ".join(segments) + "] /\\",
+        f"  StageLowCall.fragments low_sites = [{_fragments(parts)}] /\\",
         "  StageLowCall.checked low_sites = true.",
         "Proof. vm_compute. repeat split. Qed.",
+        *_writer(relocations, parts),
     ]
 
 

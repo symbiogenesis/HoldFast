@@ -425,9 +425,9 @@ def _call_registers(report: dict[str, Any]) -> None:
                        f"bad overflow result at {i}")
 
 
-def _call_target(pc: int, word: int) -> int:
+def _call_target(pc: int, word: int, *, link: bool = True) -> int:
     """Decode the signed J immediate independently of assembly and Rocq."""
-    ensure(0 <= word < 2**32 and word & 0xFFF == 0xEF, "expected a direct c1 call")
+    ensure(0 <= word < 2**32 and word & 0xFFF == (0xEF if link else 0x6F), "unexpected direct jump")
     low = ((word >> 21) & 1023) << 1
     middle = ((word >> 20) & 1) << 11
     return pc + low + middle + (word & 0xFF000) - ((word >> 31) << 20)
@@ -479,18 +479,47 @@ def _low_parts(report: dict[str, Any]) -> None:
         ensure(len(block["words"]) == 91 and block["address"] + 140 == site["address"]
                and _call_target(site["address"], block["words"][35]) == leaf["address"],
                "moved or mislinked LowByte call")
+    image: dict[int, int] = {}
+    for part in report["write_u32"]:
+        for i, word in enumerate(part["words"]):
+            pc = part["address"] + 4 * i
+            ensure(pc not in image, "overlapping writer code")
+            image[pc] = word
+    pc = report["entries"]["WriteU32"]
+    for j, block in enumerate(blocks):
+        pc = _call_target(pc, image[pc], link=False)
+        ensure(pc == block["address"] - (8 if j else 0), "jump missed the selected shift or first call")
+        if j:
+            ensure(image[pc] == 0x55293 + ((8 * j) << 20) and image[pc + 4] == 0x533023 + (j << 25),
+                   "wrong shift distance or shifted argument slot")
+            pc += 8
+        ensure(pc == block["address"] and [image[pc + i * 4] for i in range(91)] == block["words"],
+               "writer skips or replaces a relocated call")
+        pc += 364
+        offset = (0, 16, 48, 80)[j]
+        ensure([image[pc + i * 4] for i in range(3)] == [0x33283 + (offset << 20), 0x229403DB, 0x538023 + (j << 7)],
+               "wrong byte source, buffer pointer or destination")
+        pc += 12
+    ensure([image[pc + i * 4] for i in range(3)] == [0x393, 0xF13, 0x8067], "lost scrub, result or return")
 
 
 def _low_byte_case() -> None:
     target = 0x80050000
     calls = [{"ordinal": j, "caller": "WriteU32", "address": pc, "word": dialect.encode("cjal", [1, target], pc)}
              for j, pc in enumerate(range(target + 33280, target + 37376, 1024))]
-    report: dict[str, Any] = {"entries": {"LowByte": target}, "calls": calls, "return_word": 0x8067}
+    report: dict[str, Any] = {"entries": {"LowByte": target, "WriteU32": target + 32768},
+                              "calls": calls, "return_word": 0x8067}
     saves = native_stage0_pipeline._windows({})[2]
     exchange = native_stage0_pipeline._exchange()[1]
     controls = native_stage0_pipeline._controls()[1]
     native_stage0_pipeline._low_byte(report, saves, exchange, controls)
     _low_parts(report)
+    for index in (1, 8, 12, 25):
+        words = report["write_u32"][index]["words"]
+        words[0] ^= 1 << 20
+        with TestCase().assertRaises(AssertionError):
+            _low_parts(report)
+        words[0] ^= 1 << 20
     calls.pop()
     with TestCase().assertRaises(ValueError):
         native_stage0_pipeline._low_byte(report, saves, exchange, controls)
@@ -548,6 +577,9 @@ def _relocation_case() -> None:
 
 
 def _pipeline_results(checked: dict[str, Any]) -> None:
+    ensure({"StageWord.guarded", "StageWordCall.linked", "StageWordCall.publish_byte", "StageWordImage.installed",
+            "StageWordImage.execute", "StageWordImage.correspondence", "StageWordImage.controls",
+            "slots_effects.writer"} <= set(checked["pipeline_theorems"]), "missing whole writer replay")
     ensure({"StageLowByte.source", "StageLowByte.registers", "StageLowByte.moves", "StageLowByte.represents",
             "StageLowByte.loaded", "StageLowCall.dispatch", "StageLowCall.placed", "StageLowCall.select",
             "StageLowCall.installed", "StageLowCall.execute", "StageLowCall.controls", "slots_effects.low_byte"}

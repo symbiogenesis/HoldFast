@@ -1026,8 +1026,36 @@ derives the byte result for arbitrary represented inputs.
 The [caller proof](../../tools/rocq/native_stage0_low_call.v#dispatch)
 includes the three child instructions, caller saves, return and cleanup
 in a 95-word execution. The [address check](../../tools/rocq/native_stage0_low_call.v#installed)
-uses four relocated call blocks and a shared callee. The sparse image
-leaves the surrounding shifts and stores to the enclosing function.
+uses four relocated call blocks and a shared callee.
+
+The report's `relocations.write_u32` adds the enclosing caller to these
+blocks. Its [source proof](../../tools/rocq/native_stage0_word.v#guarded)
+checks the optimized body, including the four offsets and three shifts.
+At depth 24 it returns after the four allowed writes. If the policy refuses
+any byte, the guarded evaluator publishes no result. The replay checks
+the complete optimized term and every assembled fragment, including the
+entry jump, jumps between slots and return.
+
+The [instruction proof](../../tools/rocq/native_stage0_word_image.v#correspondence)
+starts at `WriteU32` with a represented 31-register caller, a matching
+return link and space for the caller's overflow, saves and control slots.
+The input is a 32-bit value and a writable span with at least four bytes
+at the requested offset. This development placement uses a representable
+span in the modeled stack below the overflow area. The caller must authorize
+all four writes. Each [shift and call](../../tools/rocq/native_stage0_word_call.v#linked)
+uses the selected argument and result slots. The
+[store](../../tools/rocq/native_stage0_word_call.v#publish_byte) reloads the
+result, advances the buffer capability by the offset and writes one byte.
+
+One 405-instruction trace reaches the parent's continuation, restores both
+stack cursors and clears the temporary capability in c7. The four bytes
+agree with the little-endian source result and each affected granule loses
+its tag. Below the overflow area, all other bytes and all untouched granule
+tags survive. The [controls](../../tools/rocq/native_stage0_word_image.v#controls)
+exercise a short extent, missing write permission, changed shift and
+displacement, a refused source write and a wrong jump. This execution proof
+covers authorized calls. Enforcing the policy at target entry and connecting
+the development placement to installed memory remain separate obligations.
 
 The packet report also includes a separate
 [two-level example](../../tools/rocq/native_stage0_dispatch.v#control)
