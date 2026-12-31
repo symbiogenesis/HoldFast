@@ -14,6 +14,8 @@ Inductive ty :=
 | Vec (size : ix)
 | Eq (a b : ix)
 | Pi (body : ty)
+| Arrow (domain body : ty)
+| Sigma (body : ty)
 | Sort (level : nat)
 | Word (w : width)
 | Void.
@@ -22,7 +24,8 @@ Fixpoint formed (d : nat) (A : ty) : Prop :=
   match A with
   | Vec x => scoped d x
   | Eq x y => scoped d x /\ scoped d y
-  | Pi B => formed (S d) B
+  | Pi B | Sigma B => formed (S d) B
+  | Arrow A B => formed d A /\ formed d B
   | Sort u => u <= 8
   | _ => True
   end.
@@ -31,7 +34,8 @@ Fixpoint form (d : nat) (A : ty) : bool :=
   match A with
   | Vec x => valid d x
   | Eq x y => valid d x && valid d y
-  | Pi B => form (S d) B
+  | Pi B | Sigma B => form (S d) B
+  | Arrow A B => form d A && form d B
   | Sort u => u <=? 8
   | _ => true
   end.
@@ -41,6 +45,8 @@ Proof.
   induction A; intros d; cbn.
   - apply valid_exact.
   - rewrite andb_true_iff, !valid_exact. easy.
+  - apply IHA.
+  - rewrite andb_true_iff, IHA1, IHA2. easy.
   - apply IHA.
   - apply Nat.leb_le.
   - easy.
@@ -52,6 +58,9 @@ Inductive same (env : signature) : ty -> ty -> Prop :=
 | SameEq : forall a b x y, equivalent env a x -> equivalent env b y ->
     same env (Eq a b) (Eq x y)
 | SamePi : forall a b, same env a b -> same env (Pi a) (Pi b)
+| SameArrow : forall a b x y, same env a x -> same env b y ->
+    same env (Arrow a b) (Arrow x y)
+| SameSigma : forall a b, same env a b -> same env (Sigma a) (Sigma b)
 | SameSort : forall u, same env (Sort u) (Sort u)
 | SameWord : forall w, same env (Word w) (Word w)
 | SameVoid : same env Void Void.
@@ -61,6 +70,8 @@ Fixpoint normalize (env : signature) (A : ty) : ty :=
   | Vec x => Vec (norm env x)
   | Eq x y => Eq (norm env x) (norm env y)
   | Pi B => Pi (normalize env B)
+  | Arrow A B => Arrow (normalize env A) (normalize env B)
+  | Sigma B => Sigma (normalize env B)
   | _ => A
   end.
 
@@ -71,7 +82,7 @@ Proof.
     | E : equivalent _ _ _ |- _ => apply conversion_exact in E
     end; congruence.
   - revert B. induction A; destruct B; cbn; intros H; inversion H; subst;
-      constructor; first [apply conversion_exact; assumption | apply IHA; assumption].
+      constructor; first [apply conversion_exact; assumption | auto].
 Qed.
 
 Definition ty_dec (a b : ty) : {a = b} + {a <> b}.
@@ -108,6 +119,8 @@ Fixpoint subst (s : nat -> ix) (A : ty) : ty :=
   | Vec x => Vec (replace s x)
   | Eq x y => Eq (replace s x) (replace s y)
   | Pi B => Pi (subst (up s) B)
+  | Arrow A B => Arrow (subst s A) (subst s B)
+  | Sigma B => Sigma (subst (up s) B)
   | _ => A
   end.
 
@@ -124,6 +137,9 @@ Proof.
   induction A; cbn; intros d e s H K; try assumption.
   - eapply replace_scoped; eassumption.
   - destruct H. split; eapply replace_scoped; eassumption.
+  - eapply IHA; [exact H |]. intros [|i] L; cbn; [lia|].
+    apply (replace_scoped _ e); [apply K; lia|]. cbn. intros. lia.
+  - destruct H. split; [eapply IHA1|eapply IHA2]; eassumption.
   - eapply IHA; [exact H |]. intros [|i] L; cbn; [lia|].
     apply (replace_scoped _ e); [apply K; lia|]. cbn. intros. lia.
 Qed.
@@ -232,7 +248,7 @@ Lemma infer_sound : forall t d A, infer d t = Some A -> derives d t A.
 Proof.
   induction t; intros d A E; cbn [infer] in E;
     repeat match type of E with
-    | context [infer ?d ?t] => destruct (infer d t) as [[| | | | |]|] eqn:?; try discriminate
+    | context [infer ?d ?t] => destruct (infer d t) as [[| | | | | | |]|] eqn:?; try discriminate
     | context [if ?b then _ else _] => destruct b eqn:?; try discriminate
     | context [match norm env ?x with _ => _ end] =>
         destruct (norm env x) as [[|]| | |] eqn:?; try discriminate
@@ -291,6 +307,8 @@ Fixpoint realizes (rho : values) (A : ty) : Prop :=
   | Vec x => exists xs : list unit, length xs = interp env h rho x
   | Eq x y => interp env h rho x = interp env h rho y
   | Pi B => forall n, realizes (push n rho) B
+  | Arrow A B => realizes rho A -> realizes rho B
+  | Sigma B => exists n, realizes (push n rho) B
   | Word w => exists n, n < 2 ^ (match w with Byte => 8 | Short => 16 end)
   | Sort u => u <= 8
   | Void => False
@@ -316,19 +334,30 @@ Proof.
     { intro n. apply IHA. intros [|i]; cbn; [reflexivity |].
       rewrite <- E. apply replace_interp. reflexivity. }
     split; intros F n; apply P; apply F.
+  - rewrite (IHA1 _ _ _ E), (IHA2 _ _ _ E). easy.
+  - assert (P : forall n, realizes (push n rho) (subst (up s) A) <->
+                          realizes (push n rho') A).
+    { intro n. apply IHA. intros [|i]; cbn; [reflexivity |].
+      rewrite <- E. apply replace_interp. reflexivity. }
+    split; intros [n H]; exists n; apply P; assumption.
 Qed.
 
 Lemma instantiate : forall A x rho,
   realizes rho (inst A x) <-> realizes (push (interp env h rho x) rho) A.
 Proof. intros. apply substitution_sound. intros [|i]; reflexivity. Qed.
 
-Lemma same_sound : forall A B, same env A B -> forall rho, realizes rho A -> realizes rho B.
+Lemma same_realization : forall A B, same env A B -> forall rho, realizes rho A <-> realizes rho B.
 Proof.
-  intros A B H. induction H; intros rho R; cbn in *; try assumption.
-  - rewrite <- (conversion_sound _ h rho _ _ H). assumption.
-  - rewrite <- (conversion_sound _ h rho _ _ H), <- (conversion_sound _ h rho _ _ H0). assumption.
-  - intro n. apply IHsame, R.
+  intros A B H. induction H; intros rho; cbn in *; try easy.
+  - rewrite <- (conversion_sound _ h rho _ _ H). easy.
+  - rewrite <- (conversion_sound _ h rho _ _ H), <- (conversion_sound _ h rho _ _ H0). easy.
+  - split; intros R n; apply IHsame, R.
+  - rewrite IHsame1, IHsame2. easy.
+  - split; intros [n X]; exists n; apply IHsame, X.
 Qed.
+
+Lemma same_sound : forall A B, same env A B -> forall rho, realizes rho A -> realizes rho B.
+Proof. intros A B H rho. apply (proj1 (same_realization _ _ H rho)). Qed.
 
 Theorem sound : forall d t A, derives env d t A -> forall rho, realizes rho A.
 Proof.
@@ -370,7 +399,8 @@ Fixpoint reduction_depth (A : ty) : nat :=
   match A with
   | Vec x => height x
   | Eq x y => Nat.max (height x) (height y)
-  | Pi B => reduction_depth B
+  | Pi B | Sigma B => reduction_depth B
+  | Arrow A B => Nat.max (reduction_depth A) (reduction_depth B)
   | _ => 0
   end.
 
@@ -383,6 +413,12 @@ Fixpoint reduce_at (env : signature) (fuel : nat) (A : ty) : option ty :=
     | _, _ => None
     end
   | Pi B => option_map Pi (reduce_at env fuel B)
+  | Arrow A B =>
+    match reduce_at env fuel A, reduce_at env fuel B with
+    | Some x, Some y => Some (Arrow x y)
+    | _, _ => None
+    end
+  | Sigma B => option_map Sigma (reduce_at env fuel B)
   | _ => Some A
   end.
 
@@ -394,6 +430,14 @@ Proof.
   - rewrite !run_exact.
     destruct (height a <=? fuel) eqn:X, (height b <=? fuel) eqn:Y,
       (Nat.max (height a) (height b) <=? fuel) eqn:Z; try reflexivity;
+      repeat match goal with
+      | H : (_ <=? _) = true |- _ => apply Nat.leb_le in H
+      | H : (_ <=? _) = false |- _ => apply Nat.leb_gt in H
+      end; lia.
+  - rewrite IHA. destruct (reduction_depth A <=? fuel); reflexivity.
+  - rewrite IHA1, IHA2.
+    destruct (reduction_depth A1 <=? fuel) eqn:X, (reduction_depth A2 <=? fuel) eqn:Y,
+      (Nat.max (reduction_depth A1) (reduction_depth A2) <=? fuel) eqn:Z; try reflexivity;
       repeat match goal with
       | H : (_ <=? _) = true |- _ => apply Nat.leb_le in H
       | H : (_ <=? _) = false |- _ => apply Nat.leb_gt in H

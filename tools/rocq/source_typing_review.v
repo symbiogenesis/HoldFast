@@ -1,8 +1,9 @@
 (* SPDX-License-Identifier: Apache-2.0 *)
 (* Independent statement inventory and [distinguishing cases](../../PLAN.md#q25ta).
    The package is replayed together, without an assumed primitive interface. *)
-From Stdlib Require Import Arith.PeanoNat.
+From Stdlib Require Import Arith.PeanoNat Lists.List.
 Require Import source_typing_index source_typing source_typing_beta.
+Require Import source_typing_mixed source_typing_substitution source_typing_closures.
 Import StableIndex SourceTyping SourceReduction.
 
 Module TypingReview.
@@ -131,5 +132,123 @@ Example distinct_answers :
   decide visible 0 OtherLanguage three 2 = Unsupported /\
   decide visible 0 (Explicit (Make (K 4))) three 3 = Verdict false.
 Proof. repeat split. Qed.
+
+Import Mixed MixedReduction Closures ListNotations.
+
+Definition arrow_inversion : forall env A B X, same env (Arrow A B) X <->
+  exists C D, X = Arrow C D /\ same env A C /\ same env B D.
+Proof.
+  split.
+  - intro H. inversion H; subst. do 2 eexists. split; [reflexivity|easy].
+  - intros [C [D [-> [H K]]]]. constructor; assumption.
+Qed.
+Definition sigma_inversion : forall env A X, same env (Sigma A) X <->
+  exists B, X = Sigma B /\ same env A B.
+Proof.
+  split.
+  - intro H. inversion H; subst. eexists. split; [reflexivity|assumption].
+  - intros [B [-> H]]. constructor; assumption.
+Qed.
+Definition mixed_synthesis : forall env d g t A,
+  Mixed.infer env d g t = Some A <-> Mixed.derives env d g t A := Mixed.exact_synthesis.
+Definition mixed_checking : forall env d g t A,
+  Mixed.check env d g t A = true <-> Mixed.typed env d g t A := Mixed.checker_exact.
+Definition mixed_formation : forall env d g t A,
+  Mixed.check env d g t A = true -> formed d A := Mixed.checked_formed.
+Definition mixed_coherence : forall env d g t A B,
+  Mixed.typed env d g t A -> Mixed.typed env d g t B -> same env A B := Mixed.coherent.
+Definition original_fragment : forall env t d g,
+  Mixed.infer env d g (embed t) = SourceTyping.infer env d t := conservative.
+Definition mixed_substitution : forall env d g t A, has env d g t A ->
+  forall e h s f, (forall i, i < d -> scoped e (s i)) ->
+  (forall i B, nth_error g i = Some B -> has env e h (f i) (subst s B)) ->
+  has env e h (transform replacement s f t) (subst s A) := MixedReduction.substitution.
+Definition mixed_preservation : forall env d g t u A,
+  redex t u -> Mixed.typed env d g t A -> Mixed.typed env d g u A := MixedReduction.preservation.
+Definition logical_substitution : forall env h A s r q,
+  (forall i, interp env h r (s i) = q i) ->
+  forall v, member env h r (subst s A) v <-> member env h q A v := Closures.substitute.
+Definition closing_evaluation : forall env h d g t A, Mixed.check env d g t A = true ->
+  forall r vs, closing env h r g vs -> exists v k,
+    member env h r A v /\ forall fuel, k <= fuel -> eval env h fuel r vs (Run t) = Some v := total.
+Definition evaluation_preserves : forall env h d g t A, Mixed.check env d g t A = true ->
+  forall r vs, closing env h r g vs -> forall v k,
+    eval env h k r vs (Run t) = Some v -> member env h r A v := preserves.
+Definition evaluation_unique : forall env h r vs j u v,
+  Closures.finishes env h r vs j u -> Closures.finishes env h r vs j v -> u = v := Closures.unique.
+Definition vector_canonical : forall env t x, Mixed.check env 0 [] t (Vec x) = true ->
+  transparent env x -> exists n, norm env x = K n /\
+  forall h, exists k, forall fuel, k <= fuel ->
+    eval env h fuel empty [] (Run t) = Some (Data n) := Closures.canonical.
+Definition mixed_consistency : forall env t, ~ Mixed.typed env 0 [] t Void := Closures.consistent.
+Definition omission_exact : forall q A t,
+  Mixed.recover A q = Some t <-> omission A q t := Mixed.recovery.
+Definition omission_unique : forall A q t u, omission A q t -> omission A q u -> t = u.
+Proof. intros A q t u E F. apply Mixed.recovery in E, F. congruence. Qed.
+Definition mixed_answers : forall env d g q A fuel b, Mixed.decide env d g q A fuel = Verdict b ->
+  exists t, omission A q t /\ (b = true <-> Mixed.typed env d g t A) /\
+            (b = false <-> ~ Mixed.typed env d g t A) := Mixed.definitive.
+Definition mixed_budget : forall env d g q A t, omission A q t ->
+  forall fuel, Mixed.decide env d g q A fuel =
+  if limit env d g t A <=? fuel then Verdict (Mixed.check env d g t A) else Exhausted :=
+  Mixed.exact_budget.
+Definition mixed_stable : forall env d g A q t, omission A q t ->
+  exists k, forall fuel, k <= fuel ->
+    Mixed.decide env d g q A fuel = Verdict (Mixed.check env d g t A) := Mixed.sufficient.
+
+Definition family := Vec (LocalVar 0).
+Definition repeat_unit := Bind (Rec (LocalVar 0) family (Build (K 0)) (Extend (Var 0))).
+Definition packed := Pair family (Head 4) (Supply repeat_unit (Head 4)).
+Definition rewrap := Unpack (Sigma family) packed
+  (Pair family (LocalVar 0)
+    (Call (Fn family (Var 0)) (Var 0))).
+Definition transported := Call
+  (Fn (Eq (Add (K 4) (K 0)) (K 4)) (Cast (Var 0) (Supply repeat_unit (K 4))))
+  (Supply (Bind (ZeroRight (LocalVar 0))) (Head 4)).
+
+Example guarded : Mixed.check hidden 0 [] repeat_unit (Pi family) = true /\
+  Mixed.check visible 0 [] (Rec (K 3) family (Build (K 0)) (Var 0)) (Vec (K 3)) = false /\
+  Mixed.check visible 0 [] (Rec (K 3) family (Build (K 0)) (Var 1)) (Vec (K 3)) = false /\
+  Mixed.check visible 0 [] (Rec (K 3) family (Var 0) (Extend (Var 0))) (Vec (K 3)) = false.
+Proof. repeat split. Qed.
+
+Example mixed_scope : Mixed.check hidden 0 [] rewrap (Sigma family) = true /\
+  eval visible empty 16 empty [] (Run rewrap) = Some (Packed 4 (Data 4)) /\
+  Mixed.check visible 0 [] (Unpack family packed (Var 0)) family = false /\
+  Mixed.check visible 0 [family] (Build (K 0)) (Vec (K 0)) = false /\
+  Mixed.check visible 1 [family] (Bind (Var 0)) (Pi (Vec (LocalVar 1))) = true /\
+  Mixed.check visible 1 [family] (Bind (Var 0)) (Pi family) = false.
+Proof. repeat split. Qed.
+
+Example mixed_transport : Mixed.check visible 0 [] transported (Vec (K 4)) = true /\
+  Mixed.check hidden 0 [] transported (Vec (K 4)) = false /\
+  eval visible empty 4 empty [] (Run transported) = None /\
+  eval visible empty 16 empty [] (Run transported) = Some (Data 4).
+Proof. repeat split. Qed.
+
+Definition inferred := Indexed (Function (Pack (LocalVar 0) (Bare 7))).
+Definition expected := Pi (Arrow family (Sigma (Word Byte))).
+Example mixed_inference :
+  Mixed.recover expected inferred = Some (Bind (Fn family (Pair (Word Byte) (LocalVar 0) (Literal Byte 7)))) /\
+  Mixed.decide visible 0 [] inferred expected 3 = Exhausted /\
+  Mixed.decide visible 0 [] inferred expected 4 = Verdict true /\
+  Mixed.decide visible 0 [] (Function (Written (Literal Short 7))) (Arrow Void (Word Byte)) 4 = Verdict false /\
+  Mixed.decide visible 0 [] (Function (Bare 7)) (Pi family) 4 = Ambiguous.
+Proof. repeat split. Qed.
+
+Definition call_previous := Supply (Var 0) (Add (LocalVar 0) (K 0)).
+Definition callback := Bind (Fn (Pi family) (Cast (ZeroRight (LocalVar 0)) call_previous)).
+Example higher_order :
+  Mixed.check hidden 0 [] callback (Pi (Arrow (Pi family) family)) = true /\
+  Mixed.check hidden 0 [] (Bind (Fn (Pi family) call_previous)) (Pi (Arrow (Pi family) family)) = false /\
+  eval visible empty 16 empty [] (Run (Call (Supply callback (K 4)) repeat_unit)) = Some (Data 4).
+Proof. repeat split. Qed.
+
+Example no_capture :
+  transform replacement (plug (LocalVar 0)) (open_value (Var 0))
+    (Bind (Fn (Vec (LocalVar 1)) (Var 1))) = Bind (Fn (Vec (LocalVar 1)) (Var 1)) /\
+  redex (Rec (K 2) family (Build (K 0)) (Extend (Var 0)))
+        (Extend (Rec (K 1) family (Build (K 0)) (Extend (Var 0)))).
+Proof. split; [reflexivity|apply Step]. Qed.
 
 End TypingReview.

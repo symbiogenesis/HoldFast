@@ -1,7 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 """Ordered units and audited statements for the [explicit typing fragment](../../PLAN.md#q25ta)."""
 
-MODULES = ("source_typing_index", "source_typing", "source_typing_beta", "source_typing_review")
+MODULES = (
+    "source_typing_index",
+    "source_typing",
+    "source_typing_beta",
+    "source_typing_mixed",
+    "source_typing_substitution",
+    "source_typing_closures",
+    "source_typing_review",
+)
 THEOREMS = (
     "TypingReview.strict_descent",
     "TypingReview.reaches_normal",
@@ -41,4 +49,30 @@ THEOREMS = (
     "TypingReview.width_conflict",
     "TypingReview.reduction_budget",
     "TypingReview.distinct_answers",
+    "TypingReview.arrow_inversion",
+    "TypingReview.sigma_inversion",
+    "TypingReview.mixed_synthesis",
+    "TypingReview.mixed_checking",
+    "TypingReview.mixed_formation",
+    "TypingReview.mixed_coherence",
+    "TypingReview.original_fragment",
+    "TypingReview.mixed_substitution",
+    "TypingReview.mixed_preservation",
+    "TypingReview.logical_substitution",
+    "TypingReview.closing_evaluation",
+    "TypingReview.evaluation_preserves",
+    "TypingReview.evaluation_unique",
+    "TypingReview.vector_canonical",
+    "TypingReview.mixed_consistency",
+    "TypingReview.omission_exact",
+    "TypingReview.omission_unique",
+    "TypingReview.mixed_answers",
+    "TypingReview.mixed_budget",
+    "TypingReview.mixed_stable",
+    "TypingReview.guarded",
+    "TypingReview.mixed_scope",
+    "TypingReview.mixed_transport",
+    "TypingReview.mixed_inference",
+    "TypingReview.higher_order",
+    "TypingReview.no_capture",
 )

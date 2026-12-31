@@ -101,7 +101,7 @@ _REVIEW = {
     "loans": "4898d9f6788178078ae59e7599e290c03aa7cc2080e96a0459eb21c2b118392e",
     "arithmetic": "03b6fc40a0c2b5ff59efa4edbdac34bb1d562cd4ffe5483d3234d6a0ad5bb87b",
     "machines": "ac87a22d0f875a369faae06640d1df8b2b196630e041fcbd0ce87cbdedb750f5",
-    "typing": "c4e36338d7bb4d56437dc7cb1ee7db0d53d99751ad4f3c67dee1cda150cdecd1",
+    "typing": "db44976efea9ab439bfe3c6c5fba78bb91018a19e3c13a67ed9c39b488ac4e59",
 }
 
 

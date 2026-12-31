@@ -38,8 +38,9 @@ Lemma exchange : forall A p q r s, commutes p q r s ->
   subst p (subst q A) = subst r (subst s A).
 Proof.
   induction A; intros p q r s H; cbn; try reflexivity;
-    [rewrite (exchange_ix _ _ _ _ _ H) | rewrite !(exchange_ix _ _ _ _ _ H) | apply f_equal, IHA, under];
-    assumption || reflexivity.
+    first [rewrite !(exchange_ix _ _ _ _ _ H); reflexivity
+          | apply f_equal, IHA, under; assumption
+          | rewrite (IHA1 _ _ _ _ H), (IHA2 _ _ _ _ H); reflexivity].
 Qed.
 
 Theorem commute_inst : forall B s x,
@@ -196,6 +197,7 @@ Definition value_at env A v : Prop :=
   | Vec x => exists n, norm env x = K n /\ v = Make (K n)
   | Eq x y => exists n, norm env x = K n /\ norm env y = K n /\ v = Reflexive (K n)
   | Pi B => exists b, v = Lambda b /\ derives env 1 b B
+  | Arrow _ _ | Sigma _ => False
   | Word w => exists n, v = Lit w n /\ fits w n = true
   | Sort level => exists u, level = S u /\ v = Universe u
   | Void => False
@@ -277,6 +279,8 @@ Proof.
   intros env A B H. induction H; intros d K; cbn in *; try assumption.
   - eapply same_scope; eassumption.
   - destruct K. split; eapply same_scope; eassumption.
+  - apply IHsame. assumption.
+  - destruct K. split; auto.
   - apply IHsame. assumption.
 Qed.
 
