@@ -35,6 +35,8 @@ def _transcripts() -> None:
                and f"ExecutedPacket.resumed_metadata_{key}" in refs
                and f"ExecutedPacket.startup_{key}" in refs and f"ExecutedPacket.boundary_{key}" in refs
                and f"ExecutedPacket.order_{key}" in refs and f"ExecutedPacket.schedule_{key}" in refs
+               and f"ExecutedPacket.progress_{key}" in refs and f"ExecutedPacket.control_{key}" in refs
+               and f"ExecutedPacket.resumed_control_{key}" in refs
                and f"ExecutedPacket.execution_{key}" in refs and f"ExecutedPacket.independent_{key}" in refs
                and f"transcript_{key}".encode() in proof,
                f"missing packet retirement evidence for {name}")
@@ -438,6 +440,45 @@ def _schedule() -> list[str]:
         "  rewrite <- (proj1 (kept 4096 (or_introl eq_refl))).",
         "  vm_compute in verify. injection verify as <-. reflexivity.",
         "Qed.",
+        "Require Import packet_progress packet_transport.",
+        "Module Run := PacketProgress.",
+        "Definition clock := Run.phase program plan 1 (before 77) (@Run.Return Machine).",
+        "Fixpoint advance n (state : Run.Execution Machine) :=",
+        "  match n, state with S k, Run.Retire _ next => advance k (next tt) | _,_ => state end.",
+        "Definition next_effect n := match advance n clock with",
+        "  | Run.Retire row _ => effects row | _ => [] end.",
+        "Example save_then_store : next_effect 61 = [Store 4096 1 0 42] /\\",
+        "  next_effect 185 = [Load 4096 1 0 42; Register 7 0 42] /\\",
+        "  next_effect 248 = [Register 7 0 13] /\\",
+        "  next_effect 310 = [Load 4096 1 0 42; Register 7 0 42].",
+        "Proof. vm_compute. repeat split. Qed.",
+        "Example last_scrub : match advance 372 clock with",
+        "  | Run.Retire _ next => match next tt with",
+        "    | Run.Return v => bank v 7 = C.Scalar 13 /\\ B.last_write (memory v) 4096 = Some 42",
+        "    | _ => False end | _ => False end.",
+        "Proof. vm_compute. now split. Qed.",
+        "Example reserve : Run.phase program [(2%nat,put)] 1 (before 77) (@Run.Return Machine) = Run.Fault.",
+        "Proof. reflexivity. Qed.",
+        "Example no_code : Run.phase [] [] 1 (before 77) (@Run.Return Machine) = Run.Fault.",
+        "Proof. reflexivity. Qed.",
+        "Example pause_anywhere : exists log v, length log = 373%nat /\\ Run.guaranteed clock log v.",
+        "Proof. destruct switched as [log [v [path [size _]]]]. exists log,v. split; [exact size|].",
+        "  apply Run.progress. exact (Run.replay _ _ _ _ _ _ path (@Run.Return Machine)). Qed.",
+        "Module Tgt := PacketTransport.",
+        "Example five_extra : exists log v, length log = 373%nat /\\",
+        "  Tgt.total Tgt.Tick Tgt.result snd (clock,5%nat) log v /\\",
+        "  ~ Tgt.total Tgt.looping Tgt.result snd (clock,5%nat) log v /\\",
+        "  ~ Tgt.total Tgt.abort Tgt.result snd (clock,5%nat) log v.",
+        "Proof.",
+        "  destruct pause_anywhere as [log [v [count good]]]. exists log,v.",
+        "  split; [exact count|]. split; [now apply Tgt.delayed|].",
+        "  exact (conj (proj2 (Tgt.divergent _ _ _ _ good)) (proj2 (Tgt.aborted _ _ _ _ good))).",
+        "Qed.",
+        "Example extra_at_cut : exists row next, clock = Run.Retire row next /\\",
+        "  Tgt.Path Tgt.Tick (clock,5%nat) 2 [row] (next tt,4%nat).",
+        "Proof. vm_compute. do 2 eexists. split; [reflexivity|].",
+        "  eapply Tgt.Via with (event:=None); [constructor|].",
+        "  eapply Tgt.Via with (event:=Some _) (rest:=[]); constructor. Qed.",
         "End ScheduledControls.",
     ]
 
@@ -537,9 +578,31 @@ def _kernel() -> None:
             "packet_caller_switch.v", "packet_registers.v", "packet_scrub.v", "packet_callback.v",
             "packet_callback_privacy.v", "packet_callback_context.v", "packet_interruption.v",
             "packet_sentry_switch.v", "packet_startup.v", "packet_roundtrip.v", "packet_abi.v", "packet_handoff.v",
-            "packet_restart.v", "packet_callback_order.v", "packet_schedule.v",
+            "packet_restart.v", "packet_callback_order.v", "packet_schedule.v", "packet_progress.v",
+            "packet_transport.v", "packet_control.v", "packet_resumed_control.v",
         ))
         statements.extend(_guard())
+        statements.extend([
+            "Require Import packet_control packet_frame_bound packet_frame_integrity.",
+            "Require Import packet_resumed_control.",
+            "Module FlowControls.",
+            "Import PacketFrameBound.",
+            f"Definition regions := {packet_flow._frames(image)}.",
+            "Lemma image_checks : PacketFrameIntegrity.checked good regions 560 = true.",
+            "Proof. vm_compute. reflexivity. Qed.",
+            "Definition evidence := PacketFrameIntegrity.checked_components _ _ _ image_checks.",
+            *packet_execution._control("fixture", "good", "(from_image good)", "regions", "evidence", entered=True),
+            "Example refused_prefix : PacketResumedControl.check bad false = true /\\",
+            "  PacketResumedControl.check bad true = false. Proof. vm_compute. now split. Qed.",
+            "Definition hidden := layout (before bad) (after bad) (component bad ++ [0x700e7]) (raw bad).",
+            "Example dormant : PacketControl.audit (from_image bad) hidden 2000 PacketSteps.start = true /\\",
+            "  PacketControl.check hidden = false /\\ PacketControl.check bad = true.",
+            "Proof. vm_compute. repeat split. Qed.",
+            "Example audit_controls : PacketControl.audit (from_image good) bad 2000 PacketSteps.start = false /\\",
+            "  PacketControl.audit (from_image good) good 1 PacketSteps.start = false.",
+            "Proof. vm_compute. now split. Qed.",
+            "End FlowControls.",
+        ])
         statements.extend(_startup(image))
         statements.extend(_reader())
         statements.extend(_roundtrip())

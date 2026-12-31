@@ -158,7 +158,7 @@ The [command registry](toolchain/commands.py) selects the environment for each i
 | `python tools/run.py holdfast-parser specialize-staged` | guest | Check and monomorphically specialize a 2LTT mode/effect-row template ([staged polymorphism](../docs/extensions/modal-staged-polymorphism.md#two-level-staged-polymorphism)); accepts optional `--spec FILE` |
 | `python tools/run.py holdfast-parser check-quotient [--source FILE] [--no-rocq]` | guest | Check PER quotient respectfulness and Trocq transfer class sufficiency, or lower a surface `.hf` quotient module ([quotients and Trocq](../docs/extensions/quotients-relational-sessions.md#surface-quotients-adaptt-and-trocq-transfer)) |
 | `python tools/run.py holdfast-parser run-proof-transfer-trial [--no-rocq]` | guest | Compare explicit Rocq proofs with HoldFast's [FIFO transfer proofs](../docs/assurance/workflow-contract.md#bounded-fifo-ring-trial-and-disposition) and check plugin compatibility |
-| `python tools/run.py holdfast-parser check-ifc` | guest | Check relational noninterference and constant-time leakage contracts ([relational IFC](../docs/extensions/quotients-relational-sessions.md#relational-and-information-flow-contracts)); accepts optional `--spec FILE` |
+| `python tools/run.py holdfast-parser check-ifc` | guest | Check [relational IFC](../docs/extensions/quotients-relational-sessions.md#relational-and-information-flow-contracts) with optional `--spec FILE`. Use `--stateful --replay-rocq` to audit [typed lowering](../docs/extensions/quotients-relational-sessions.md#typed-lowering) for a loop over two memory regions. |
 | `python tools/run.py holdfast-parser check-session` | guest | Check priority-ordered session duality, choreography EPP, and linear exit ([session choreographies](../docs/extensions/quotients-relational-sessions.md#dependent-session-types-and-choreographies)); accepts optional `--spec FILE` |
 | `python tools/run.py holdfast-parser check-credits` | guest | Check linear resource credit conservation and amortized potential budgets ([linear credits](../docs/extensions/credits-reactive-layouts.md#unified-linear-resource-credits)); accepts optional `--spec FILE` |
 | `python tools/run.py holdfast-parser check-credits --infer-potential --spec FILE` | guest | Infer a natural potential coefficient and replay affine transition inequalities in Rocq |
@@ -1347,6 +1347,23 @@ and measures no cycles. A [control](tests/test_holdfast_packet_execution.py#_sch
 checks a total of 373 retirements for one linked instruction and three callbacks,
 including a read that depends on a previous callback's store.
 
+After the public schedule check, the [instruction replay](rocq/packet_progress.v#issue)
+uses just the callback code, register inputs and instruction counts.
+It retains a continuation after each instruction, even midway through
+saving, reloading or clearing registers. For the [nine returns](rocq/packet_progress.v#validator)
+and [guard refusal](rocq/packet_progress.v#refusal), every prefix has
+the predicted effects and can finish within the original instruction count.
+The two-phase replay retains the machine state at the metadata boundary.
+
+The [transport theorem](rocq/packet_transport.v#transfer) allows additional
+target steps. It requires a state relation, progress at each related state,
+agreement on returns and a matching projection for every possible step.
+An unobserved step must consume at least one unit of the supplied reserve.
+No step can replenish it. Under these premises every prefix can finish
+within the instruction count plus the initial reserve. These units count
+steps. Binding the relation and reserve to the installed switcher remains
+part of [compiler refinement](../PLAN.md#q25ao).
+
 For each of the nine validator histories, [interleaving](rocq/packet_interruption.v#interrupt)
 with a permitted callback preserves context byte observations, the
 caller result and loan rights. The six saved guard capabilities are
@@ -1384,8 +1401,25 @@ Rocq reconstructs the sentry setup and 70 guard words and compares the
 whole text with the linked words. The [control-flow proof](rocq/packet_image_flow.v#no_bypass)
 starts at the harness entry and considers both directions of every
 conditional outside the guard. Every reachable component frame belongs
-to a call whose guard succeeded. The projection assumes uninterrupted
-sentry and guard execution and ordinary scalar fallthrough.
+to a call whose guard succeeded.
+
+The [instruction proof](rocq/packet_control.v#instruction) derives the
+successor from the decoded step, including an indirect return through a
+saved link. A [text check](rocq/packet_control.v#check) compares every
+address and word outside the sentry and guard with the projection.
+Within those two regions the proof keeps the remaining memory-free
+instructions to the checked exit. A [caller replay](rocq/packet_control.v#arguments)
+checks the four arguments at every sentry invocation through halt.
+It covers arbitrary prior stack contents, tags and scratch registers.
+
+At every [linked instruction boundary](rocq/packet_control.v#certify)
+outside the sentry and guard, the actual PC and entire return stack
+match reachable frames. Entry to the component requires the guard to
+have accepted that image's arguments. The [resumption proof](rocq/packet_resumed_control.v#carry)
+also covers any prefix through return with completed callback switches
+and valid initial registers. It derives the linked effects and continuation
+stack from the interrupted run. The bound below charges linked frames
+separately from the fixed switcher window.
 
 The [frame proof](rocq/packet_frame_bound.v#frame_bound) checks frame
 setup, teardown, branch targets, call destinations and budgets. Simultaneous

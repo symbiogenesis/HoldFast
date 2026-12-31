@@ -400,6 +400,17 @@ carry no completed hours.
 | Q25ru | X | 18 | 10–26 | n/a | n/a |
 | Q25rv | X | 22 | 12–32 | n/a | n/a |
 | Q25rw | X | 18 | 10–26 | n/a | n/a |
+| Q25rx | X | 22 | 12–32 | n/a | n/a |
+| Q25ry | X | 16 | 9–23 | n/a | n/a |
+| Q25rz | I | 24 | 16–32 | n/a | n/a |
+| Q25sa | X | 38 | 20–56 | n/a | n/a |
+| Q25sb | X | 30 | 17–43 | n/a | n/a |
+| Q25sc | X | 16 | 9–23 | n/a | n/a |
+| Q25sd | X | 16 | 8–24 | n/a | n/a |
+| Q25se | X | 28 | 16–40 | n/a | n/a |
+| Q25sf | X | 26 | 14–38 | n/a | n/a |
+| Q25sg | X | 12 | 7–17 | n/a | n/a |
+| Q25sh | X | 16 | 8–24 | n/a | n/a |
 
 <a id="q19-qualify-existing-proof-tooling-and-one-reusable-component"></a>
 
@@ -11518,3 +11529,165 @@ checked ordered replies and children cancelled before starting.
 [Trace tests](../../tools/tests/test_holdfast_handler_laws.py) allowed
 a ready helper and a new child after `not_live`, and preserved earlier
 cancellation after a failed child or a `too_late` reply.
+
+<a id="q25rx-prove-progress-at-every-instruction-of-a-switched-packet-call"></a>
+
+## Q25rx · Prove progress at every instruction of a switched packet call
+
+The [replay](../../tools/rocq/packet_progress.v#replay) executes each
+linked, save, callback, reload and scrub instruction from its inputs.
+For every accepted schedule it [can resume](../../tools/rocq/packet_progress.v#progress)
+from any prefix with the exact remaining effects. The
+[validator](../../tools/rocq/packet_progress.v#validator) retains the
+state at the metadata boundary and the result and loan guarantees at
+return. The [refusal](../../tools/rocq/packet_progress.v#refusal) stops
+after the guard. The [controls](../../tools/tests/test_holdfast_packet_execution.py#_schedule)
+check three callbacks in 373 retirements, including the final scrub,
+and distinguish an excessive gap and an absent instruction.
+[Remaining Q25ao obligations](../../PLAN.md#q25ao)
+
+<a id="q25ry-bound-extra-steps-and-rule-out-aborts-in-packet-progress-transport"></a>
+
+## Q25ry · Bound extra steps and rule out aborts in packet progress transport
+
+The [transport proof](../../tools/rocq/packet_transport.v#transfer)
+requires the target to make progress, agree at return and justify every
+step against the modeled continuation. Silent steps consume a finite
+reserve. Every prefix can finish within the same total step bound.
+With five extra steps available, the [test](../../tools/tests/test_holdfast_packet_execution.py#_schedule)
+allows an initial delay. An [uncharged loop](../../tools/rocq/packet_transport.v#divergent)
+or an [extra abort](../../tools/rocq/packet_transport.v#aborted)
+preserves a successful run but breaks the universal guarantee.
+The installed trap policy still owes these simulation and cost premises.
+[Remaining Q25ao obligations](../../PLAN.md#q25ao)
+
+<a id="q25rz-prove-stateful-information-flow-through-typed-blocks-and-split-stack-slots"></a>
+
+## Q25rz · Prove stateful information flow through typed blocks and split stack slots
+
+The [typed lowering](../extensions/quotients-relational-sessions.md#typed-lowering)
+separates public and secret slots. The [product proof](../../tools/rocq/relational_ifc_lowering.v#all_outcomes_product)
+compares all admitted outcomes, including memory addresses, branch
+decisions and the last loop test. Four generated programs replayed
+with target typing, single-run and product proofs. The
+[controls](../../tools/tests/test_holdfast_relational_ifc.py) reject a
+secret loop test or address, a bank mismatch, a lost loop exit, a possible
+fault and an empty outcome set. The structured model assumes total memory
+and fixed primitive observations.
+[Remaining Q25eq obligations](../../PLAN.md#q25eq)
+
+<a id="q25sa-execute-stage-0-callee-overflow-transfers-and-result-selection"></a>
+
+## Q25sa · Execute Stage 0 callee overflow transfers and result selection
+
+The [call proof](../../tools/rocq/native_stage0_overflow.v#call)
+connects the caller saves to cleared callee overflow storage and checks
+the result transfer on success, error and trap. The child must preserve
+the saves and supply its represented exit. The [epilogue](../../tools/rocq/native_stage0_overflow.v#epilogue)
+clears both areas and their tags. [Encoding checks](../../tools/toolchain/native_stage0_pipeline.py#_overflow)
+compare 490 assembler words covering 82 positions, 24 registers and
+32 error codes. A scalar reload of a capability and stale cleanup fail.
+Both assignments use the [development decoder](../../tools/README.md#linked-packet-execution).
+[Remaining Q25dh obligations](../../PLAN.md#q25dh)
+
+<a id="q25sb-bound-nested-stage-0-transfers-across-both-register-assignments"></a>
+
+## Q25sb · Bound nested Stage 0 transfers across both register assignments
+
+The [coverage theorem](../../tools/rocq/native_stage0_activation.v#coverage)
+relates the metered execution to the guarded result, the register
+interpreter and the planned stack extent for both assignments.
+[Nested accesses](../../tools/rocq/native_stage0_activation.v#suspended)
+preserve the suspended caller. The [controls](../../tools/rocq/native_stage0_activation.v#controls)
+charge 117 transfer instructions on compact success and error, 116 on
+a trap and 46 before policy refusal. Across the 25 exports,
+the [transfer bounds](../../tools/toolchain/native_stage0_pipeline.py#_registers)
+for `Take` drop from 2,229 to 2,157. The bound for `Submit` stays at
+12,020. Lowering the packet validator bound from 62 to 61 fails replay.
+The counts exclude body instructions and cycle costs.
+[Remaining Q25di obligations](../../PLAN.md#q25di)
+
+<a id="q25sc-replay-guarded-mask-specialization-at-the-source-and-all-five-call-sites"></a>
+
+## Q25sc · Replay guarded mask specialization at the source and all five call sites
+
+The [inspection command](../tooling/tooling-protocols.md#verification-at-a-source-site)
+binds the selected rule to the actual source, guard, operand registers
+and five service callers. The [certificate replay](../../tools/toolchain/native_stage0_rewrite.py#replay)
+checks the transformation for arbitrary register inputs. Mask 63
+permits guard removal and inlining. With 127 both remain, since removing
+the check changes the answer at index 64. A changed rule, source, bound
+or caller inventory invalidates the saved decision.
+[Remaining Q25dg obligations](../../PLAN.md#q25dg)
+
+<a id="q25sd-track-provider-paths-across-re-exports-and-two-inlining-passes"></a>
+
+## Q25sd · Track provider paths across re-exports and two inlining passes
+
+The [two-pass model](../extensions/unified-source-contract.md#reusing-optimized-callers)
+uses the two exported slot implementations in a modeled package chain.
+Both copied providers keep their [identity and path](../../tools/rocq/native_stage0_reuse.v#same_copies)
+after the last call disappears. The [rebuild](../../tools/rocq/native_stage0_reuse.v#exact_build)
+matches a fresh compilation. Changing the owner, the bridge or an
+unreachable fallback invalidates the copies. At index 65 an opaque call
+relinked to the new provider returns zero while the stale copy returns one.
+[Remaining Q25id obligations](../../PLAN.md#q25id)
+
+<a id="q25se-prove-cached-beta-substitution-for-all-minicic-term-constructors"></a>
+
+## Q25se · Prove cached beta substitution for all MiniCIC term constructors
+
+The [block theorem](../../tools/rocq/minicic_core.v#blocks_exact)
+equates repeated optimized contraction with serial substitution,
+including unused arguments and exhausted fuel. The proof covers all
+twelve term constructors and tracks binder depth in the lifted-argument
+cache. Seven executable examples compare the results. Changing branch
+arity, cached depth or remaining fuel breaks the checked equality.
+The general correspondence between this model and the resident executable
+remains open.
+[Remaining Q25dk obligations](../../PLAN.md#q25dk)
+
+<a id="q25sf-derive-packet-control-flow-and-frame-limits-from-decoded-instructions"></a>
+
+## Q25sf · Derive packet control flow and frame limits from decoded instructions
+
+The [projection proof](../../tools/rocq/packet_control.v#certify)
+connects fetched words to the actual program counter and return stack.
+Outside the sentry and guard each reachable component frame requires
+acceptance of the checked arguments. Inside, a memory-free suffix leads
+to the dispatch. The [caller audit](../../tools/rocq/packet_control.v#arguments)
+covers every invocation through halt for arbitrary prior scratch
+registers, stack bytes and tags. In the [controls](../../tools/tests/test_holdfast_packet_execution.py#_kernel)
+an indirect call appended to the untaken component passes the truncated
+run and fails the whole-text comparison. The wrong arguments and short
+audit budget also fail.
+[Remaining Q25aq obligations](../../PLAN.md#q25aq)
+
+<a id="q25sg-recover-protected-packet-frames-after-interrupted-prefixes"></a>
+
+## Q25sg · Recover protected packet frames after interrupted prefixes
+
+The [resumption proof](../../tools/rocq/packet_resumed_control.v#carry)
+recovers the linked instruction prefix, PC and continuation stack
+after completed callback switches anywhere through return. It checks
+the linked access footprint and carries the 560-byte frame bound and
+guard decision to the resumed machine outside the sentry and guard.
+The switcher's private save window is separate. The truncated control
+allows only the refusal path. This result uses the
+[development switcher assumptions](../../tools/README.md#linked-packet-caller).
+[Remaining Q25aq obligations](../../PLAN.md#q25aq)
+
+<a id="q25sh-check-ordered-publication-and-first-refusal-for-minicic-workers"></a>
+
+## Q25sh · Check ordered publication and first refusal for MiniCIC workers
+
+For a fixed judgment and checked prefix, [completion order](../../tools/rocq/minicic_core.v#completion_order)
+preserves the serial diagnostic and work through the first refusal
+across arbitrary range cuts and completion permutations.
+[Certificate publication](../../tools/rocq/minicic_core.v#certificate_publication)
+requires the expected statements and canonical proof bytes.
+[Three executable comparisons](../extensions/proof-automation-kernel-diversity.md#ordered-worker-results)
+cover complete success, failures in both ranges and failure on the last
+job. Substituting a job, work count or generation breaks agreement.
+The process transport and general checker correspondence remain open.
+[Remaining Q25dk obligations](../../PLAN.md#q25dk)

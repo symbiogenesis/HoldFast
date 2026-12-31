@@ -13,7 +13,7 @@ contained CHERI-CompCert and the validated Sail simulator.
 | --- | --- |
 | [Authored validator](examples/first_slice.hf) and [source replay](docs/language/first-release.md#first-slice-qualification) | Rocq checks the complete file, its contracts and proof erasure without trusting a solver verdict. Given the [caller's writes](tools/rocq/packet_guarded_resources.v#guarded_execution), the [result proof](tools/rocq/packet_result_storage.v#stored_result) connects the nine result fields and destination bytes to caller access. |
 | [Clight execution](tools/README.md#packet-clight-header) | The [entry and program proofs](tools/README.md#packet-entry-and-complete-functions) derive memory from a checked write history and compare ten complete functions with an instrumented rebuild. The [private Q39 instance](tools/README.md#packet-compiler-instance) supplies the external operation laws for all five returns. |
-| [Protected development images](tools/README.md#protected-packet-histories) | [Instruction replay](tools/README.md#linked-packet-execution) agrees with Sail on nine validator returns and one refusal before metadata access. Under the [caller and switcher assumptions](tools/README.md#linked-packet-caller), the proofs cover [interrupted execution](tools/rocq/packet_schedule.v#link), [reader closure](tools/rocq/packet_handoff.v#through_close) and [reuse](tools/rocq/packet_restart.v#after_drain). |
+| [Protected development images](tools/README.md#protected-packet-histories) | [Instruction replay](tools/README.md#linked-packet-execution) agrees with Sail on nine validator returns and one refusal before metadata access. Under the [caller and switcher assumptions](tools/README.md#linked-packet-caller), the proofs cover [progress after each instruction](tools/rocq/packet_progress.v#progress), [resumed frame bounds](tools/rocq/packet_resumed_control.v#carry), [reader closure](tools/rocq/packet_handoff.v#through_close) and [reuse](tools/rocq/packet_restart.v#after_drain). |
 
 For [deployment](docs/assurance/compiler-route-contract.md#evidence-for-each-deployed-claim),
 establish the entry memory mapping and arguments from the installed caller,
@@ -309,8 +309,8 @@ its shared owner, leaving the concrete Q35 obligations open.
 
 <a id="q25ao"></a>
 
-- [ ] **Q25ao · Close the retained source-to-target compiler refinement** · 140 h, range 74–206 · X
-  - Repeat the [immediate abort control](docs/assurance/completion-log.md#packet-progress-with-an-extra-abort) on the admitted execution relation. Keep the successful run, image and resource premises fixed. Require the extra execution to fail progress.
+- [ ] **Q25ao · Close the retained source-to-target compiler refinement** · 102 h, range 53–151 · X
+  - Apply [bounded progress transport](docs/assurance/completion-log.md#q25ry-bound-extra-steps-and-rule-out-aborts-in-packet-progress-transport) to [each packet instruction](docs/assurance/completion-log.md#q25rx-prove-progress-at-every-instruction-of-a-switched-packet-call) on the admitted execution relation. Establish progress and the extra step budget for every trap path. Repeat the [immediate abort control](docs/assurance/completion-log.md#packet-progress-with-an-extra-abort) and the uncharged loop with the successful run, image and resource premises fixed. Require both to fail progress.
   - Use [constructive switch insertion](docs/assurance/completion-log.md#q25rc-construct-switched-packet-execution-from-public-callback-runs), [schedule decisions](docs/assurance/completion-log.md#q25rd-decide-packet-callback-schedules-and-recover-their-exact-observations) and the [two-phase execution](docs/assurance/completion-log.md#q25re-compose-interrupted-packet-entry-and-return-across-the-metadata-boundary) to relate the actual trap policy and compiler to the observed packet entry, return and callback effects. Account for trap work outside the modeled switch.
   - Transport [callback memory effects](docs/assurance/completion-log.md#q25qj-relate-callback-instructions-to-packet-context-effects), [switcher resumption](docs/assurance/completion-log.md#q25qk-resume-packet-execution-across-admitted-callback-programs) and [interleaved execution](docs/assurance/completion-log.md#q25ql-compare-callback-order-at-every-linked-packet-instruction-boundary) to the admitted instruction semantics, trap policy and installed code.
   - Establish the [resumed scalar footprints](docs/assurance/completion-log.md#q25pp-replay-packet-abi-loads-and-owner-selection-on-resumed-memory) for the deployed reader and owner routines, including the saved argument registers.
@@ -347,7 +347,8 @@ its shared owner, leaving the concrete Q35 obligations open.
 
 <a id="q25aq"></a>
 
-- [ ] **Q25aq · Close TAL and exact-artifact admission for the release closure** · 224 h, range 124–324 · X
+- [ ] **Q25aq · Close TAL and exact-artifact admission for the release closure** · 186 h, range 103–269 · X
+  - Carry the [decoded control and argument checks](docs/assurance/completion-log.md#q25sf-derive-packet-control-flow-and-frame-limits-from-decoded-instructions) and [resumed frame bound](docs/assurance/completion-log.md#q25sg-recover-protected-packet-frames-after-interrupted-prefixes) to installed sentries, stack authority and trap handling.
   - Establish the [control-flow projection](docs/assurance/completion-log.md#q25mu-prove-control-flow-confinement-in-the-linked-packet-images) and [indirect transfers and tagged saves](docs/assurance/completion-log.md#q25ne-prove-indirect-stack-access-and-spill-integrity-on-every-linked-packet-path) from the admitted instruction semantics and installed sentries. Relate [frame reservations](docs/assurance/completion-log.md#q25mv-bound-simultaneous-packet-stack-frame-reservations) to the installed allocation and trap policy.
   - **Owner** `artifact-admission`
   - **Start** Use the [compiler](#q25ao) and [contextual preservation](#q25ap) theorem interfaces and the existing TAL and image-validation producers.
@@ -893,9 +894,9 @@ observation model and executable at its declared endpoint.
 
 <a id="q25eq"></a>
 
-- [ ] **Q25eq · Qualify relational and constant-time information-flow contracts** · 44 h, range 28–60 · I
+- [ ] **Q25eq · Qualify relational and constant-time information-flow contracts** · 20 h, range 12–28 · I
   - **Owner:** `relational-ifc`. **Start:** Closed effects and TAL constant-time requirements. **Check:** Prove low-equivalence noninterference, constant-time leakage-trace equivalence, and self-composed product-program soundness under the [relational IFC contract](docs/extensions/quotients-relational-sessions.md#relational-and-information-flow-contracts).
-  - Join TAL constant-time obligations via PLDI 2025 single-copy omnisemantics and CCS 2025 Octal stack partitioning.
+  - Relate the [typed blocks and split slots](docs/assurance/completion-log.md#q25rz-prove-stateful-information-flow-through-typed-blocks-and-split-stack-slots) to the admitted target instructions, memory faults and leakage trace. Join TAL constant-time obligations via PLDI 2025 single-copy omnisemantics and CCS 2025 Octal stack partitioning.
   - `tools/rocq/relational_ifc.v` (`RelationalIFC`, 9 zero-axiom theorems bridged to `GradedDomains.SecurityBase` under `rocqchk`), `tools/toolchain/relational_ifc.py` (`holdfast-parser check-ifc`), compiled product replay, and [Relational IFC controls](tools/tests/test_holdfast_relational_ifc.py) pass locally; TAL lowering joins remain open. [Partial evidence](docs/assurance/completion-log.md#q25eq-qualify-relational-and-constant-time-information-flow-contracts).
   - Stateful memory IFC, bounded-repeat loop noninterference, delimited program declassification, and freestanding C11/CompCert constant-time trace replay pass with 15 zero-axiom theorems and 4 caught fault controls. [Q25jz](docs/assurance/completion-log.md#q25jz-qualify-stateful-memory-ifc-loop-noninterference-and-c11-constant-time-replay)
 
@@ -1100,27 +1101,27 @@ dependencies. Keep independent expected outcomes and [fault cases](docs/extensio
 
 <a id="q25dg"></a>
 
-- [ ] **Q25dg · Qualify the selected native optimization families** · 176 h, range 100–252 · X
+- [ ] **Q25dg · Qualify the selected native optimization families** · 160 h, range 91–229 · X
   - Check the [copy temporary permutation](docs/assurance/completion-log.md#q25qt-compact-sparse-stage-0-copy-temporaries) on the held-out workloads and compare actual target costs.
   - Extend [short loop expansion](docs/assurance/completion-log.md#q25ov-expand-short-stage-0-loops-with-checked-frame-and-access-bounds), [scalar specialization](docs/assurance/completion-log.md#q25ow-propagate-scalar-facts-and-remove-proved-stage-0-bounds-checks) and [static inlining](docs/assurance/completion-log.md#q25ox-inline-checked-scalar-stage-0-calls-through-static-dispatch) to the selected workload families. Measure the held-out cases and missed transformations at the target.
   - Extend the [control-flow proof](docs/assurance/completion-log.md#q25om-preserve-guarded-traces-and-bound-frames-through-stage-0-control-rewrites) to the remaining pass families. Measure resource and target effects separately.
   - **Owner:** `native-optimization`. **Start:** native-ir, native-representation and frozen held-out workloads, retained-route baselines, thresholds and hard envelopes. **Check:** Meet the [optimization evidence contract](docs/extensions/unified-source-contract.md#optimization-stages-and-evidence) for selected specialization, inlining, redundant-check elimination and scoped loop/layout/vector families where the target supports them; freeze the chosen list before dispatch. Qualify independent behavior, relational/resource preservation and measured applied/missed cases. No LLVM parity or blanket performance saving is assumed.
   - Replace per-pass simulation proofs with a clean-room Apache-2.0 BTL block symbolic-execution validator, OOPSLA 2026 spatial/temporal TV decomposition, and reflective verified e-graphs.
-  - Feed applied and missed check eliminations to [verification at a source site](docs/tooling/tooling-protocols.md#verification-at-a-source-site). Include a bound that permits removal and a reachable failure that requires preservation. Bind each observation to the actual transformed operation and track every specialized copy.
-  - Qualify an [opt-in rewrite lemma](docs/extensions/proof-automation-kernel-diversity.md#opt-in-rewrite-lemmas) for a selected pass. Replay the applied equality and the local guard, hold the rewrite when the guard is absent, and compare applied and missed decisions against the source sites.
+  - Extend [guarded mask specialization](docs/assurance/completion-log.md#q25sc-replay-guarded-mask-specialization-at-the-source-and-all-five-call-sites) to held-out code. Compare applied and missed decisions at [each source site](docs/tooling/tooling-protocols.md#verification-at-a-source-site) against the deployed operations, including every specialized copy and a reachable failure.
+  - Qualify the [opt-in rewrite lemma](docs/extensions/proof-automation-kernel-diversity.md#opt-in-rewrite-lemmas) through the public pass interface. Replay the equality and guard for each application and hold the rewrite when the guard is absent.
 
 <a id="q25dh"></a>
 
-- [ ] **Q25dh · Prove native selection, allocation and final image construction** · 266 h, range 145–387 · X
-  - Implement the [tagged bank](docs/assurance/completion-log.md#q25qr-preserve-tagged-stage-0-spills-and-saved-registers) and [bounded register window](docs/assurance/completion-log.md#q25qs-execute-guarded-stage-0-calls-in-a-bounded-register-window) at the final ABI. Carry the [transfer encodings](docs/assurance/completion-log.md#q25rf-select-encoded-stage-0-caller-transfers-for-both-register-assignments), [return simulation](docs/assurance/completion-log.md#q25rg-execute-tagged-saves-and-restore-stage-0-returns-through-decoded-loads) and [cleanup sweep](docs/assurance/completion-log.md#q25rh-clear-restored-stage-0-caller-slots-and-preserve-the-surrounding-frame) through whole-function selection, callee overflow, relocation and installed stack authority.
+- [ ] **Q25dh · Prove native selection, allocation and final image construction** · 228 h, range 125–331 · X
+  - Implement the [tagged bank](docs/assurance/completion-log.md#q25qr-preserve-tagged-stage-0-spills-and-saved-registers) and [bounded register window](docs/assurance/completion-log.md#q25qs-execute-guarded-stage-0-calls-in-a-bounded-register-window) at the final ABI. Carry the [transfer encodings](docs/assurance/completion-log.md#q25rf-select-encoded-stage-0-caller-transfers-for-both-register-assignments), [return simulation](docs/assurance/completion-log.md#q25rg-execute-tagged-saves-and-restore-stage-0-returns-through-decoded-loads), [cleanup sweep](docs/assurance/completion-log.md#q25rh-clear-restored-stage-0-caller-slots-and-preserve-the-surrounding-frame) and [callee overflow and result handling](docs/assurance/completion-log.md#q25sa-execute-stage-0-callee-overflow-transfers-and-result-selection) through whole-function selection, relocation and installed stack authority.
   - Realize the [aligned frame layout](docs/assurance/completion-log.md#q25qb-allocate-aligned-stage-0-spill-banks-and-separate-suspended-frames), [spill and call simulation](docs/assurance/completion-log.md#q25qc-preserve-stage-0-capabilities-and-traces-across-spill-allocation-and-static-calls) and [placement checks](docs/assurance/completion-log.md#q25qg-check-every-stage-0-spill-placement-and-exclude-accesses-to-padding) with instruction selection, register allocation and tagged stack stores.
   - **Owner:** `native-target`. **Start:** Admitted IRs, exact purecap ABI, canonical machine semantics and qualified passes. **Check:** Construct/prove selection, register/stack allocation, calling convention, assembly, relocations, linkage and image formation to exact target bytes; preserve calls, failures, resources and tag-bearing authority. Interim compiler evidence remains required until replacement acceptance.
   - Pair a proved `regalloc2`-style linear-time allocation checker with VeriISLE-style declarative CHERI-RISC-V instruction selection emitting Rocq certificates against pinned Sail.
 
 <a id="q25di"></a>
 
-- [ ] **Q25di · Compose native security, resource and artifact preservation** · 276 h, range 154–398 · X
-  - Connect the [nested caller footprints](docs/assurance/completion-log.md#q25ri-account-for-decoded-caller-footprints-in-nested-stage-0-frame-budgets) to the full physical stack and target observations, including overflow storage and trap charges.
+- [ ] **Q25di · Compose native security, resource and artifact preservation** · 246 h, range 137–355 · X
+  - Connect the [nested caller footprints](docs/assurance/completion-log.md#q25ri-account-for-decoded-caller-footprints-in-nested-stage-0-frame-budgets) and [nested transfer bounds](docs/assurance/completion-log.md#q25sb-bound-nested-stage-0-transfers-across-both-register-assignments) to the full physical stack and target observations, including overflow storage and trap charges.
   - Carry [publication and refusal under bounded allocation](docs/assurance/completion-log.md#q25qv-preserve-guarded-publication-and-denial-through-bounded-allocation) through final linkage, including physical memory and timing observations.
   - Relate the [statement bounds](docs/assurance/completion-log.md#q25qd-bound-guarded-stage-0-statement-visits-through-loops-and-nested-calls) to target costs and the [first refused access](docs/assurance/completion-log.md#q25qf-identify-the-first-denied-access-across-both-stage-0-pipelines) to security and publication in the native executable.
   - Transport the [Stage 0 progress and refusal result](docs/assurance/completion-log.md#q25on-distinguish-stage-0-policy-denial-from-evaluation-depth-exhaustion) to the native pipelines. Obtain real resource and timing bounds independently of interpreter recursion.
@@ -1135,12 +1136,12 @@ dependencies. Keep independent expected outcomes and [fault cases](docs/extensio
 
 <a id="q25dk"></a>
 
-- [ ] **Q25dk · Qualify verified self-hosting and resident rebuilding** · 328 h, range 182–474 · X
+- [ ] **Q25dk · Qualify verified self-hosting and resident rebuilding** · 284 h, range 158–410 · X
   - **Owner:** `holdfast-bootstrap`. **Start:** Qualified native compiler definition and sufficient HoldFast proof authorship. **Check:** Under the [bootstrap contract](docs/extensions/unified-source-contract.md#bootstrap-and-qualification), connect the proved definition, reviewed seed and successive exact binaries. Qualify self-compilation of the declared closure, reproducibility, runtime/helper/licence closure and resident rebuilding with Menhir unavailable after the seed stage. Reproducibility alone is not the compiler theorem.
   - Bootstrap the resident compiler with the unoptimized direct backend. Self-host the compact `minicic_checker` and clean-room Apache-2.0 reflective certificate checker. Qualify the replacement and audit the full rebuild closure before claiming a CompCert-independent resident build. Host CI dual-kernel replay pairs `rocqchk` with `minicic_checker` (`check-minicic --dual`) alongside resident bootstrap qualification.
   - If resident rebuilding needs new proof automation, compare a bounded HoldFast certificate checker or arithmetic procedure against retained-evidence replay before selecting a helper.
   - Extend the [verified proof fragment](docs/extensions/proof-automation-kernel-diversity.md#what-the-verified-checker-proves) to the full admitted kernel. Under the [bootstrap contract](docs/extensions/unified-source-contract.md#bootstrap-and-qualification), prove typing and conversion sound and complete, optimization equivalence, consistency under explicit assumptions and exact source-to-file-to-executable correspondence. Retain the [guard disagreement](docs/extensions/proof-automation-kernel-diversity.md#rocq4all-trial) as a refusal control for any replacement. Require independent reconstruction of the same statements and dependencies, including rejection of a well-typed substitution.
-  - Extend [the MiniCore results](docs/assurance/completion-log.md#q25ky-check-minicic-optimizations-and-export-correspondence-on-locked-maps) to the resident term representation. Prove dependent inversion before relying on normalization. Connect the arithmetic recognizer, cache and ordered worker results to the executable, including exhaustion, stale environments and changed dependencies. Repeat the [export mutations](docs/tooling/map-replay.md#export-mutations) across the admitted declaration forms.
+  - Extend [the MiniCore results](docs/assurance/completion-log.md#q25ky-check-minicic-optimizations-and-export-correspondence-on-locked-maps) to the resident term representation. Prove dependent inversion before relying on normalization. Connect the arithmetic recognizer, [cached substitution](docs/assurance/completion-log.md#q25se-prove-cached-beta-substitution-for-all-minicic-term-constructors) and [ordered worker results](docs/assurance/completion-log.md#q25sh-check-ordered-publication-and-first-refusal-for-minicic-workers) to the executable, including exhaustion, stale environments and changed dependencies. Repeat the [export mutations](docs/tooling/map-replay.md#export-mutations) across the admitted declaration forms.
   - Carry the [measured replay](docs/tooling/map-replay.md#measuring-checker-work) and [checked-prefix transfer comparison](docs/assurance/completion-log.md#sharing-checked-declarations-in-minicic) through resident startup and input delivery. Bind the exact executable to the reviewed statement for each optimization and preserve decisions, coverage and resource limits across the admitted corpus.
 
 <a id="q25dl"></a>
@@ -1236,9 +1237,9 @@ platform, general implementation or wider rollout separately.
 
 <a id="q25id"></a>
 
-- [ ] **Q25id · Reuse verified compilation evidence after a local optimization** · 96 h, range 48–144 · X
+- [ ] **Q25id · Reuse verified compilation evidence after a local optimization** · 80 h, range 40–120 · X
   - **Owner** `native-qualification`
-  - Extend [Stage 0 caller reuse](docs/assurance/completion-log.md#reusing-optimized-callers) to track resolved providers across package re-exports and transitive copies. Test a changed body after the last call relocation disappears and compare an opaque caller of the same interface.
+  - Connect [Stage 0 caller reuse](docs/assurance/completion-log.md#reusing-optimized-callers) and the [two-pass provider model](docs/assurance/completion-log.md#q25sd-track-provider-paths-across-re-exports-and-two-inlining-passes) to the package resolver and final image. Repeat the changed-body and opaque-caller comparison across re-exports after the last call relocation disappears.
   - **Start** Use a qualified [native pass](#q25dg), its [consumer](#q25dj) and a full clean rebuild. Map the corresponding preservation theorem and trusted steps in [CakeML or Pancake](docs/assurance/verification-strategy.md#compilation-and-executable-models) for a common explicit-memory loop.
   - **Check** Track proof dependencies through changed code and relocations. Replay unaffected proofs, regenerate affected ones and require the same [final-image verdict](docs/assurance/compiler-route-contract.md#equivalent-artifact-endpoint) as a full check. Reject stale evidence for a changed call target and an altered cold branch. Measure rechecked obligations, rebuild time, peak memory, code bytes and cycles. Compare peer timings only on matched targets.
 
@@ -1305,7 +1306,7 @@ platform, general implementation or wider rollout separately.
 
 ### Elapsed time and staffing
 
-The 68 open leaves total **8,325 engineering hours**. This example schedules
+The 68 open leaves total **8,081 engineering hours**. This example schedules
 every leaf once, assuming all conditional work is selected. It gives three
 teams equal capacity of one
 engineering hour per working hour. It assumes independent review is available,
@@ -1314,14 +1315,14 @@ savings from automation.
 
 | Allocation | Included work | Midpoint hours |
 | --- | --- | ---: |
-| Work counted in series | Foundation, supported release, public library, ergonomics and the full estimates for Q25be, Q25fa, Q25dt and Q25dv | 1,710 |
-| Compiler team | Q25dd through Q25dk, native debugging and SMT packaging (Q25cq, Q25ff), and trials Q25hy, Q25id and Q25if | 2,173 |
-| Migration team | Proofs and software (Q25db, Q25dc), machine and hardware (Q25dl, Q25dm), information flow and tag verification (Q25eq, Q25ek), and trials Q25hz, Q25ic and Q25ie | 2,874 |
+| Work counted in series | Foundation, supported release, public library, ergonomics and the full estimates for Q25be, Q25fa, Q25dt and Q25dv | 1,634 |
+| Compiler team | Q25dd through Q25dk, native debugging and SMT packaging (Q25cq, Q25ff), and trials Q25hy, Q25id and Q25if | 2,029 |
+| Migration team | Proofs and software (Q25db, Q25dc), machine and hardware (Q25dl, Q25dm), information flow and tag verification (Q25eq, Q25ek), and trials Q25hz, Q25ic and Q25ie | 2,850 |
 | Applications and extensions team | Remaining [language extensions](#language-extensions), metaprogramming (Q25cz), and trials Q25ia, Q25ib and Q25ig | 1,168 |
 | Final shared step | Model adoption and retirement (Q25dn) | 400 |
 
 Running the three teams concurrently gives
-`1,710 + max(2,173, 2,874, 1,168) + 400 = 4,984` elapsed working hours,
+`1,634 + max(2,029, 2,850, 1,168) + 400 = 4,884` elapsed working hours,
 **40% shorter than fully serial execution**. The serial allowance counts
 shared work wherever it occurs. It adds no release prerequisites. For example,
 the wider Q25be proofs still follow their clients.
@@ -1352,14 +1353,14 @@ completed work. See the [release milestones](#current-execution) for readiness.
 | Measure | Value |
 | --- | --- |
 | Total estimate midpoint h | 18,849.9 |
-| Total estimate range h | 15,039.4–22,660.4 |
-| Completed scope h | 10,524.9 |
-| Complete by estimate % | 55.8 |
-| Remaining h | 8,325 |
-| Open class I h | 724 |
-| Open class X h | 7,601 |
-| Retained completion estimate h | 10,521.5 |
-| Unmeasured completed items | 375 |
+| Total estimate range h | 15,147.4–22,552.4 |
+| Completed scope h | 10,768.9 |
+| Complete by estimate % | 57.1 |
+| Remaining h | 8,081 |
+| Open class I h | 700 |
+| Open class X h | 7,381 |
+| Retained completion estimate h | 10,765.5 |
+| Unmeasured completed items | 386 |
 <!-- estimate-summary:end -->
 
 The table combines the [open checklist estimates](#calibration-record-q25-series) with the

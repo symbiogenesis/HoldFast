@@ -908,9 +908,24 @@ the reloaded registers for success, error and trap returns in the
 register interpreter. It assumes an aligned, sufficiently large stack
 area, the original transfer modes and represented values. These include
 unsigned 64-bit scalars and live readable data capabilities with exactly
-representable bounds. The interpreter still supplies the overflow,
-local frames, child execution and result move. The
-[native target proof](../../PLAN.md#q25dh) requires the installed ABI,
+representable bounds.
+
+The [callee transfer proof](../../tools/rocq/native_stage0_overflow.v#call)
+uses the same decoder for the overflow area after the caller saves.
+The prologue clears that area. The child must return with the caller
+saves intact, the stack cursor restored and its result represented in
+registers or overflow storage. The [result selection](../../tools/rocq/native_stage0_overflow.v#result)
+moves or loads the value into register 5, materializes an error code
+or skips the move on a trap. The epilogue clears both areas, including
+tags. The report lists the encodings under `pipeline.callee_transfers`.
+
+For both assignments [the bounds proof](../../tools/rocq/native_stage0_activation.v#coverage)
+checks the nested reservations against the entry's aligned stack area.
+`pipeline.registers.<name>.call_word_bound` bounds the transfer
+instructions charged to calls along the modeled paths. A trap omits
+the result instruction and a denied operation can stop before the
+epilogue. The count excludes the body instructions and gives no cycle
+bound. The [native target proof](../../PLAN.md#q25dh) requires the installed ABI,
 code and stack placement, tag selection and execution on the admitted
 machine, including any additional storage or cycle costs.
 
