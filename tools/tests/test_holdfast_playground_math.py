@@ -1260,7 +1260,17 @@ for (const [expression, diagnostic] of [["2 - 5", "Nat subtraction"],
   }
 }
 const badDivision = mod.EXAMPLES.division.source.replace("if (size != 0)", "if (count != 0)");
+const guardedDivision = " { if (enabled) { return 4 / n; } else { return 0; } }";
+// The only use of flag is in the first binding, beyond the 128-node scan.
+const longBody = "module C; public Nat Test(bool flag) { let enabled = flag; " +
+  Array.from({ length: 43 }, (_, i) => "let x" + i + " = 0 + 1; ").join("") +
+  "if (enabled) { return 4 / 0; } else { return 0; } }";
 for (const [source, expected] of [
+  ["module C; public Nat Test(Nat n, Nat x, Nat y, Nat z, bool enabled)" + guardedDivision,
+    ["Counterexample Test(0, 0, 0, 0, true)", "enabled is true"]],
+  ["module C; public Nat Test(Nat n, bool enabled, Nat x, Nat y, Nat z)" + guardedDivision,
+    ["Counterexample Test(0, true, 0, 0, 0)", "enabled is true"]],
+  [longBody, ["Counterexample Test(true)", "enabled is true"]],
   [badDivision, ["Counterexample Groups(1, 0)", "count != 0 is true", "size != 0 is false (0 != 0)",
     "count / size has operands 1 and 0"]],
   ["module C; public Nat Test(Nat n) { let limit = n + 1; return n - limit; }",

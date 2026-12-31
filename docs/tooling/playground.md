@@ -191,7 +191,10 @@ when evaluation reaches and fails at the same operation. For example,
 [changing the guard in Groups](../getting-started/index.md#see-how-holdfast-prevents-division-by-zero)
 shows which test passed before the zero divisor. The browser tries at
 most 128 assignments to up to eight parameters, sharing 4,096 evaluation
-steps across trials. It shows up to eight active guards. When search
+steps across trials. When a scan of up to 128 syntax nodes covers the
+whole body, the browser fixes unused arguments at `0` or `false` so it
+can try more values for the others. Every reported call still includes
+all the arguments. It shows up to eight active guards. When search
 finds no example the original compiler refusal still applies.
 
 When **Problems** shows a failing call, **Try this input** copies the call and
