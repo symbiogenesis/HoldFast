@@ -1,0 +1,587 @@
+// SPDX-License-Identifier: Apache-2.0
+module Compiler.Pure;
+
+// [Pure grammar](parser.mly) on byte spans. Single punctuation uses ASCII.
+public const byte NoneYet = 0u8;
+public const byte End = 1u8;
+public const byte Identifier = 2u8;
+public const byte Decimal = 3u8;
+public const byte Whitespace = 4u8;
+public const byte Unsupported = 5u8;
+public const byte Syntax = 6u8;
+public const byte Limit = 7u8;
+public const byte Comment = 8u8;
+public const byte Arrow = 9u8;
+public const byte Equal = 10u8;
+public const byte LessEqual = 11u8;
+public const byte GreaterEqual = 12u8;
+public const byte NotEqual = 13u8;
+public const byte And = 14u8;
+public const byte Or = 15u8;
+public const byte KwModule = 16u8;
+public const byte KwPublic = 17u8;
+public const byte KwLet = 18u8;
+public const byte KwConst = 19u8;
+public const byte KwIf = 20u8;
+public const byte KwElse = 21u8;
+public const byte KwReturn = 22u8;
+public const byte KwNat = 23u8;
+public const byte KwBool = 24u8;
+public const byte KwTrue = 25u8;
+public const byte KwFalse = 26u8;
+
+private bool Digit(byte ch)
+{
+    return ch >= 48u8 && ch <= 57u8;
+}
+
+private bool Initial(byte ch)
+{
+    return ch == 95u8 || (ch >= 65u8 && ch <= 90u8) || (ch >= 97u8 && ch <= 122u8);
+}
+
+private bool IsUnsupported(u64 packed)
+{
+    if (packed == 0x666eu64) { return true; } // fn
+    if (packed == 0x426f6f6cu64) { return true; } // Bool
+    if (packed == 0x6173796e63u64) { return true; } // async
+    if (packed == 0x6177616974u64) { return true; } // await
+    if (packed == 0x656666656374u64) { return true; } // effect
+    if (packed == 0x65666665637473u64) { return true; } // effects
+    if (packed == 0x63616e63656c6564u64) { return true; } // canceled
+    if (packed == 0x68616e646c6572u64) { return true; } // handler
+    if (packed == 0x68616e646c65u64) { return true; } // handle
+    if (packed == 0x726573756d65u64) { return true; } // resume
+    if (packed == 0x646973706f7365u64) { return true; } // dispose
+    if (packed == 0x6d7574u64) { return true; } // mut
+    if (packed == 0x766172u64) { return true; } // var
+    if (packed == 0x756e73616665u64) { return true; } // unsafe
+    if (packed == 0x626f72726f77u64) { return true; } // borrow
+    if (packed == 0x7265717569726573u64) { return true; } // requires
+    if (packed == 0x656e7375726573u64) { return true; } // ensures
+    if (packed == 0x726573746f726573u64) { return true; } // restores
+    if (packed == 0x67686f7374u64) { return true; } // ghost
+    if (packed == 0x747261636b6564u64) { return true; } // tracked
+    if (packed == 0x6772616465u64) { return true; } // grade
+    if (packed == 0x70726f6f66u64) { return true; } // proof
+    if (packed == 0x6f776e6564u64) { return true; } // owned
+    if (packed == 0x6d6f7665u64) { return true; } // move
+    if (packed == 0x726566u64) { return true; } // ref
+    if (packed == 0x696eu64) { return true; } // in
+    if (packed == 0x6f7574u64) { return true; } // out
+    if (packed == 0x6361707475726573u64) { return true; } // captures
+    if (packed == 0x73636f7065u64) { return true; } // scope
+    if (packed == 0x737061776eu64) { return true; } // spawn
+    if (packed == 0x636f6d6d6974u64) { return true; } // commit
+    if (packed == 0x6f6eu64) { return true; } // on
+    if (packed == 0x63616e63656cu64) { return true; } // cancel
+    if (packed == 0x726567696f6eu64) { return true; } // region
+    if (packed == 0x76696577u64) { return true; } // view
+    if (packed == 0x756e696f6eu64) { return true; } // union
+    if (packed == 0x666f7265616368u64) { return true; } // foreach
+    return false;
+}
+
+// The longest keyword is eight ASCII bytes. A longer word always names an
+// identifier, even when its last eight bytes alone would form a keyword.
+private byte Word(u64 packed, usize width)
+    ~> calls(IsUnsupported)
+{
+    if (width > 8usize) { return Identifier; }
+    if (packed == 0x6d6f64756c65u64) { return KwModule; }
+    if (packed == 0x7075626c6963u64) { return KwPublic; }
+    if (packed == 0x6c6574u64) { return KwLet; }
+    if (packed == 0x636f6e7374u64) { return KwConst; }
+    if (packed == 0x6966u64) { return KwIf; }
+    if (packed == 0x656c7365u64) { return KwElse; }
+    if (packed == 0x72657475726eu64) { return KwReturn; }
+    if (packed == 0x4e6174u64) { return KwNat; }
+    if (packed == 0x626f6f6cu64) { return KwBool; }
+    if (packed == 0x74727565u64) { return KwTrue; }
+    if (packed == 0x66616c7365u64) { return KwFalse; }
+    if (IsUnsupported(packed)) { return Unsupported; }
+    return Identifier;
+}
+
+public record Step(byte Mode, byte Output, byte Advance, u64 Value);
+
+private Step Done(byte tag, byte width)
+    ensures result.Advance == width && result.Output == tag
+{
+    return Step(NoneYet, tag, width, 0u64);
+}
+
+private Step Symbol(byte ch, byte follower, byte third)
+    ~> calls(Done)
+{
+    if (ch == 45u8 && follower == 62u8) { return Done(Syntax, 2u8); }
+    if (ch == 0u8) { return Done(End, 0u8); }
+    if (ch == 32u8 || ch == 9u8 || ch == 10u8 || ch == 13u8) {
+        return Done(Whitespace, 1u8);
+    }
+    if (ch == 47u8 && follower == 47u8) { return Step(Comment, NoneYet, 2u8, 0u64); }
+    if (ch == 47u8 && follower == 42u8) { return Done(Syntax, 2u8); }
+    if (ch == 61u8 && follower == 62u8) { return Done(Arrow, 2u8); }
+    if (ch == 38u8 && follower == 38u8) { return Done(And, 2u8); }
+    if (ch == 124u8 && follower == 124u8) { return Done(Or, 2u8); }
+    if (follower == 61u8) {
+        if (ch == 61u8 && third == 62u8) { return Done(Syntax, 3u8); }
+        if (ch == 61u8) { return Done(Equal, 2u8); }
+        if (ch == 60u8) { return Done(LessEqual, 2u8); }
+        if (ch == 62u8) { return Done(GreaterEqual, 2u8); }
+        if (ch == 33u8) { return Done(NotEqual, 2u8); }
+        if (ch == 43u8 || ch == 45u8 || ch == 42u8 || ch == 47u8 || ch == 37u8) {
+            return Done(Syntax, 2u8);
+        }
+    }
+    if (ch == 40u8 || ch == 41u8 || ch == 123u8 || ch == 125u8 || ch == 59u8 ||
+        ch == 44u8 || ch == 58u8 || ch == 46u8 || ch == 61u8 || ch == 33u8 ||
+        ch == 60u8 || ch == 62u8 || ch == 43u8 || ch == 45u8 || ch == 42u8 ||
+        ch == 47u8 || ch == 37u8) {
+        return Done(ch, 1u8);
+    }
+    return Done(Syntax, 1u8);
+}
+
+// The caller validates UTF-8 and pads the bounded lookahead with zero.
+// A zero-width completion leaves the first byte of the following token unread.
+private Step ScanStep(byte mode, byte ch, byte follower, byte third, usize width, u64 packed)
+    ~> calls(Digit, Initial, Word, Done, Symbol)
+{
+    if (mode == Comment) {
+        if (ch == 0u8 || ch == 10u8 || ch == 13u8) { return Done(Whitespace, 0u8); }
+        return Step(Comment, NoneYet, 1u8, 0u64);
+    }
+    if (mode == Decimal) {
+        if (ch == 95u8) {
+            if (!Digit(follower)) { return Done(Syntax, 0u8); }
+            return Step(Decimal, NoneYet, 1u8, packed);
+        }
+        if (Digit(ch)) { return Step(Decimal, NoneYet, 1u8, packed.WrappingAdd(1u64)); }
+        if (packed > 256u64) { return Done(Limit, 0u8); }
+        return Done(Decimal, 0u8);
+    }
+    if (mode == Identifier) {
+        if (Initial(ch) || Digit(ch)) {
+            return Step(Identifier, NoneYet, 1u8, packed.WrappingMul(256u64).WrappingAdd(u64.From(ch)));
+        }
+        return Done(Word(packed, width), 0u8);
+    }
+    if (Initial(ch)) { return Step(Identifier, NoneYet, 1u8, u64.From(ch)); }
+    if (Digit(ch)) { return Step(Decimal, NoneYet, 1u8, 1u64); }
+    return Symbol(ch, follower, third);
+}
+
+// Keep the progress check at the scanner boundary so that a broken rule
+// cannot stall the caller on an unconsumed byte.
+public Step Scan(byte mode, byte ch, byte follower, byte third, usize width, u64 packed)
+    ~> calls(ScanStep)
+    ensures result.Advance <= 3u8
+    ensures result.Output != NoneYet || result.Advance > 0u8
+{
+    let step = ScanStep(mode, ch, follower, third, width, packed);
+    if (step.Advance <= 3u8) {
+        if (step.Output != NoneYet || step.Advance > 0u8) { return step; }
+    }
+    return Step(NoneYet, Syntax, 0u8, 0u64);
+}
+
+// Predictive grammar. Each production schedules at most eight symbols in
+// reading order. Mark starts a node, Build closes it, and BuildBinary folds
+// the last operand pair into the left operand of the next iteration.
+public const byte OpenParen = 40u8;
+public const byte CloseParen = 41u8;
+public const byte OpenBlock = 123u8;
+public const byte CloseBlock = 125u8;
+public const byte Semicolon = 59u8;
+public const byte Comma = 44u8;
+public const byte Dot = 46u8;
+public const byte Colon = 58u8;
+public const byte Assign = 61u8;
+public const byte Not = 33u8;
+
+public const byte File = 128u8;
+public const byte Declaration = 129u8;
+public const byte MoreDecls = 130u8;
+public const byte ConstantTail = 131u8;
+public const byte Body = 132u8;
+public const byte FunctionBody = 133u8;
+public const byte Parameters = 134u8;
+public const byte MoreParams = 135u8;
+public const byte Parameter = 136u8;
+public const byte OptionalConst = 137u8;
+public const byte ValueType = 138u8;
+public const byte Block = 139u8;
+public const byte Statements = 140u8;
+public const byte Binding = 141u8;
+public const byte Initializer = 142u8;
+public const byte ElseBlock = 143u8;
+public const byte Exit = 144u8;
+public const byte Arguments = 145u8;
+public const byte MoreArgs = 146u8;
+public const byte Argument = 147u8;
+public const byte Expression = 148u8;
+public const byte DisjunctionTail = 149u8;
+public const byte Conjunction = 150u8;
+public const byte ConjunctionTail = 151u8;
+public const byte Comparison = 152u8;
+public const byte ComparisonTail = 153u8;
+public const byte Sum = 154u8;
+public const byte SumTail = 155u8;
+public const byte Product = 156u8;
+public const byte ProductTail = 157u8;
+public const byte Unary = 158u8;
+public const byte Atom = 159u8;
+
+public const byte Mark = 192u8;
+public const byte BuildFile = 193u8;
+public const byte BuildFunction = 194u8;
+public const byte BuildConstant = 195u8;
+public const byte BuildParameter = 196u8;
+public const byte BuildType = 197u8;
+public const byte BuildExpressionBody = 198u8;
+public const byte BuildBlock = 199u8;
+public const byte BuildLet = 200u8;
+public const byte BuildLocal = 201u8;
+public const byte BuildAssignment = 202u8;
+public const byte BuildReturn = 203u8;
+public const byte BuildIf = 204u8;
+public const byte BuildArgument = 205u8;
+public const byte BuildNat = 206u8;
+public const byte BuildBool = 207u8;
+public const byte BuildName = 208u8;
+public const byte BuildCall = 209u8;
+public const byte BuildGroup = 210u8;
+public const byte BuildUnary = 211u8;
+public const byte BuildBinary = 212u8;
+
+public record Production(byte A, byte B, byte C, byte D, byte E, byte F, byte G, byte H);
+
+private Production Empty()
+{
+    return Production(0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8);
+}
+
+private Production One(byte a)
+{
+    return Production(a, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8);
+}
+
+private Production Two(byte a, byte b)
+{
+    return Production(a, b, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8);
+}
+
+private Production Three(byte a, byte b, byte c)
+{
+    return Production(a, b, c, 0u8, 0u8, 0u8, 0u8, 0u8);
+}
+
+private Production Four(byte a, byte b, byte c, byte d)
+{
+    return Production(a, b, c, d, 0u8, 0u8, 0u8, 0u8);
+}
+
+private Production Five(byte a, byte b, byte c, byte d, byte e)
+{
+    return Production(a, b, c, d, e, 0u8, 0u8, 0u8);
+}
+
+private Production Six(byte a, byte b, byte c, byte d, byte e, byte f)
+{
+    return Production(a, b, c, d, e, f, 0u8, 0u8);
+}
+
+private Production Declarations(byte symbol, byte token, byte following)
+    ~> calls(Empty, One, Two, Three, Five, Six)
+{
+    if (symbol == File) {
+        return Production(Mark, KwModule, Identifier, Semicolon, Declaration, MoreDecls, BuildFile, End);
+    }
+    if (symbol == MoreDecls) {
+        if (token == End) { return Empty(); }
+        return Two(Declaration, MoreDecls);
+    }
+    if (symbol == Declaration) {
+        if (following == KwConst) {
+            return Six(Mark, KwPublic, KwConst, ValueType, Identifier, ConstantTail);
+        }
+        return Five(Mark, KwPublic, ValueType, Identifier, Body);
+    }
+    if (symbol == ConstantTail) {
+        if (token == Assign) { return Two(Initializer, BuildConstant); }
+        return One(Body);
+    }
+    if (symbol == Body) {
+        return Five(OpenParen, Parameters, CloseParen, FunctionBody, BuildFunction);
+    }
+    if (symbol == FunctionBody) {
+        if (token == Arrow) { return Five(Mark, Arrow, Expression, Semicolon, BuildExpressionBody); }
+        return One(Block);
+    }
+    if (symbol == Parameters) {
+        if (token == CloseParen) { return Empty(); }
+        return Two(Parameter, MoreParams);
+    }
+    if (symbol == MoreParams) {
+        if (token == Comma) { return Two(Comma, Parameters); }
+        return Empty();
+    }
+    if (symbol == Parameter) {
+        return Five(Mark, OptionalConst, ValueType, Identifier, BuildParameter);
+    }
+    if (symbol == OptionalConst) {
+        if (token == KwConst) { return One(KwConst); }
+        return Empty();
+    }
+    if (symbol == ValueType) {
+        if (token == KwNat || token == KwBool) { return Three(Mark, token, BuildType); }
+    }
+    return One(Syntax);
+}
+
+private Production Blocks(byte symbol, byte token, byte following)
+    ~> calls(One, Two, Three, Four, Five, Six)
+{
+    if (symbol == Block) { return Five(Mark, OpenBlock, Statements, CloseBlock, BuildBlock); }
+    if (symbol == Statements) {
+        if (token == KwReturn || token == KwIf) { return One(Exit); }
+        return Two(Binding, Statements);
+    }
+    if (symbol == Binding) {
+        if (token == KwLet) {
+            if (following == KwNat || following == KwBool) {
+                return Six(Mark, KwLet, ValueType, Identifier, Initializer, BuildLet);
+            }
+            return Five(Mark, KwLet, Identifier, Initializer, BuildLet);
+        }
+        if (token == KwConst) {
+            return Six(Mark, KwConst, ValueType, Identifier, Initializer, BuildLocal);
+        }
+        return Four(Mark, Identifier, Initializer, BuildAssignment);
+    }
+    if (symbol == Initializer) { return Three(Assign, Expression, Semicolon); }
+    if (symbol == Exit) {
+        if (token == KwReturn) { return Five(Mark, KwReturn, Expression, Semicolon, BuildReturn); }
+        return Production(Mark, KwIf, OpenParen, Expression, CloseParen, Block, ElseBlock, BuildIf);
+    }
+    if (symbol == ElseBlock) { return Two(KwElse, Block); }
+    return One(Syntax);
+}
+
+private Production Operands(byte symbol, byte token, byte following)
+    ~> calls(Empty, One, Two, Three, Four, Five, Six)
+{
+    if (symbol == Arguments) {
+        if (token == CloseParen) { return Empty(); }
+        return Two(Argument, MoreArgs);
+    }
+    if (symbol == MoreArgs) {
+        if (token == Comma) { return Two(Comma, Arguments); }
+        return Empty();
+    }
+    if (symbol == Argument) {
+        if (token == Identifier && following == Colon) {
+            return Five(Mark, Identifier, Colon, Expression, BuildArgument);
+        }
+        return Three(Mark, Expression, BuildArgument);
+    }
+    if (symbol == Unary) {
+        if (token == Not) { return Four(Mark, Not, Unary, BuildUnary); }
+        return One(Atom);
+    }
+    if (symbol == Atom) {
+        if (token == Decimal) { return Three(Mark, Decimal, BuildNat); }
+        if (token == KwTrue || token == KwFalse) { return Three(Mark, token, BuildBool); }
+        if (token == OpenParen) { return Five(Mark, OpenParen, Expression, CloseParen, BuildGroup); }
+        if (token == KwNat) {
+            return Production(Mark, KwNat, Dot, Identifier, OpenParen, Arguments, CloseParen, BuildCall);
+        }
+        if (token == Identifier) {
+            if (following == OpenParen) { return Six(Mark, Identifier, OpenParen, Arguments, CloseParen, BuildCall); }
+            return Three(Mark, Identifier, BuildName);
+        }
+    }
+    return One(Syntax);
+}
+
+private Production Operators(byte symbol, byte token)
+    ~> calls(Empty, One, Two, Three, Four)
+{
+    if (symbol == Expression) { return Two(Conjunction, DisjunctionTail); }
+    if (symbol == Conjunction) { return Two(Comparison, ConjunctionTail); }
+    if (symbol == Comparison) { return Two(Sum, ComparisonTail); }
+    if (symbol == Sum) { return Two(Product, SumTail); }
+    if (symbol == Product) { return Two(Unary, ProductTail); }
+    if (symbol == DisjunctionTail) {
+        if (token == Or) { return Four(Or, Conjunction, BuildBinary, DisjunctionTail); }
+        return Empty();
+    }
+    if (symbol == ConjunctionTail) {
+        if (token == And) { return Four(And, Comparison, BuildBinary, ConjunctionTail); }
+        return Empty();
+    }
+    if (symbol == ComparisonTail) {
+        if (token == Equal || token == NotEqual || token == LessEqual || token == GreaterEqual ||
+            token == 60u8 || token == 62u8) {
+            return Three(token, Sum, BuildBinary);
+        }
+        return Empty();
+    }
+    if (symbol == SumTail) {
+        if (token == 43u8 || token == 45u8) { return Four(token, Product, BuildBinary, SumTail); }
+        return Empty();
+    }
+    if (symbol == ProductTail) {
+        if (token == 42u8 || token == 47u8 || token == 37u8) {
+            return Four(token, Unary, BuildBinary, ProductTail);
+        }
+        return Empty();
+    }
+    return One(Syntax);
+}
+
+public Production Expand(byte symbol, byte token, byte following)
+    ~> calls(Declarations, Blocks, Operands, Operators)
+{
+    if (symbol <= ValueType) { return Declarations(symbol, token, following); }
+    if (symbol <= Exit) { return Blocks(symbol, token, following); }
+    if (symbol >= Expression && symbol <= ProductTail) { return Operators(symbol, token); }
+    return Operands(symbol, token, following);
+}
+
+// The stack driver uses these actions only. It never guesses a production or
+// consumes a token on a reduction. Zero at the top denotes an empty stack.
+public const byte Shift = 32u8;
+public const byte Predict = 33u8;
+public const byte Reduce = 34u8;
+public const byte Accept = 35u8;
+public const byte PriorType = 36u8;
+
+public byte Dispatch(byte top, byte previous, byte token, byte following)
+{
+    if (top >= Mark) { return Reduce; }
+    if (token == Unsupported || token == Syntax || token == Limit) { return token; }
+    if (top >= File) { return Predict; }
+    if (top == End && token == End) { return Accept; }
+    if (top == token) { return Shift; }
+    if (token == Identifier) {
+        if (previous == Identifier) { return PriorType; }
+        if (previous == KwPublic || previous == OpenParen || previous == Comma) { return Unsupported; }
+        if (previous == KwConst && following != Assign) { return Unsupported; }
+    }
+    return Syntax;
+}
+
+public usize Nesting(usize depth, byte token)
+{
+    if (token == OpenParen || token == OpenBlock) { return depth.WrappingAdd(1usize); }
+    if (depth != 0usize && (token == CloseParen || token == CloseBlock)) {
+        return depth.WrappingSub(1usize);
+    }
+    return depth;
+}
+
+// [Surface lookahead](../../../docs/tooling/parser.md#parentheses-in-surface-expressions)
+// is a separate experiment. A pair in a possible binder still needs the
+// annotation grammar. Quoted text, comments and interpolation text are opaque.
+public const byte Plain = 0u8;
+public const byte Line = 1u8;
+public const byte Nested = 2u8;
+public const byte Quoted = 3u8;
+public const byte Raw = 4u8;
+public const byte Template = 5u8;
+
+public const byte Ignore = 0u8;
+public const byte Other = 1u8;
+public const byte Closing = 2u8;
+public const byte Lambda = 3u8;
+public const byte AnnotationProbe = 4u8;
+public const byte HoleEnd = 126u8;
+
+public record Probe(byte Mode, usize Count, usize Advance, byte Action);
+
+private Probe Skip(byte mode, usize count, usize advance)
+{
+    return Probe(mode, count, advance, Ignore);
+}
+
+private Probe CommentStep(byte ch, byte second, usize count)
+    ~> calls(Skip)
+{
+    if (ch == 47u8 && second == 42u8) {
+        if (count >= 256usize) { return Probe(Plain, 0usize, 0usize, Limit); }
+        return Skip(Nested, count.WrappingAdd(1usize), 2usize);
+    }
+    if (ch == 42u8 && second == 47u8) {
+        if (count == 1usize) { return Skip(Plain, 0usize, 2usize); }
+        return Skip(Nested, count.WrappingSub(1usize), 2usize);
+    }
+    return Skip(Nested, count, 1usize);
+}
+
+private Probe TextStep(byte mode, byte ch, byte second)
+    ~> calls(Skip)
+{
+    if (ch == 10u8 || ch == 13u8) { return Probe(Plain, 0usize, 0usize, Syntax); }
+    if (ch == 34u8) { return Skip(Plain, 0usize, 1usize); }
+    if (ch == 92u8) {
+        if (second == 0u8 || second == 10u8 || second == 13u8) {
+            return Probe(Plain, 0usize, 0usize, Syntax);
+        }
+        return Skip(mode, 0usize, 2usize);
+    }
+    if (mode == Template) {
+        if ((ch == 123u8 || ch == 125u8) && second == ch) { return Skip(mode, 0usize, 2usize); }
+        if (ch == 123u8) { return Probe(Plain, 0usize, 1usize, HoleEnd); }
+        if (ch == 125u8) { return Probe(Plain, 0usize, 0usize, Syntax); }
+    }
+    return Skip(mode, 0usize, 1usize);
+}
+
+private Probe SurfaceToken(byte ch, byte second, byte third, byte fourth, usize quotes, byte expected)
+    ~> calls(Initial)
+{
+    if (ch == 34u8) {
+        if (quotes >= 3usize) { return Probe(Raw, quotes, quotes, Other); }
+        if (quotes == 2usize) { return Probe(Plain, 0usize, 2usize, Other); }
+        return Probe(Quoted, 0usize, 1usize, Other);
+    }
+    if (ch == 36u8 && second == 34u8) { return Probe(Template, 0usize, 2usize, Other); }
+    if (ch == 39u8 && second == 92u8 && fourth == 39u8) { return Probe(Plain, 0usize, 4usize, Other); }
+    if (ch == 39u8 && third == 39u8) { return Probe(Plain, 0usize, 3usize, Other); }
+    if (ch == OpenParen) { return Probe(Plain, 0usize, 1usize, CloseParen); }
+    if (ch == OpenBlock) { return Probe(Plain, 0usize, 1usize, CloseBlock); }
+    if (ch == 91u8) { return Probe(Plain, 0usize, 1usize, 93u8); }
+    if (ch == CloseParen || ch == CloseBlock || ch == 93u8) {
+        if (expected == HoleEnd && ch == CloseBlock) { return Probe(Template, 0usize, 1usize, Closing); }
+        if (ch != expected) { return Probe(Plain, 0usize, 0usize, Syntax); }
+        return Probe(Plain, 0usize, 1usize, Closing);
+    }
+    if (ch == Assign && second == 62u8) { return Probe(Plain, 0usize, 2usize, Lambda); }
+    if (Initial(ch)) { return Probe(Plain, 0usize, 1usize, AnnotationProbe); }
+    return Probe(Plain, 0usize, 1usize, Other);
+}
+
+public Probe Lookahead(byte mode, usize count, byte ch, byte second, byte third, byte fourth,
+                       usize quotes, byte expected, bool insideHole)
+    ~> calls(Skip, CommentStep, TextStep, SurfaceToken)
+{
+    if (insideHole && (ch == 10u8 || ch == 13u8)) {
+        return Probe(Plain, 0usize, 0usize, Syntax);
+    }
+    if (mode == Nested) { return CommentStep(ch, second, count); }
+    if (mode == Quoted || mode == Template) { return TextStep(mode, ch, second); }
+    if (mode == Raw) {
+        if (quotes > count) { return Probe(Plain, 0usize, 0usize, Syntax); }
+        if (quotes == count) { return Skip(Plain, 0usize, quotes); }
+        if (quotes > 0usize) { return Skip(Raw, count, quotes); }
+        return Skip(Raw, count, 1usize);
+    }
+    if (ch == 10u8 || ch == 13u8) { return Skip(Plain, 0usize, 1usize); }
+    if (mode == Line) { return Skip(Line, 0usize, 1usize); }
+    if (ch == 32u8 || ch == 9u8) { return Skip(Plain, 0usize, 1usize); }
+    if (ch == 47u8 && second == 47u8) { return Skip(Line, 0usize, 2usize); }
+    if (ch == 47u8 && second == 42u8) { return Skip(Nested, 1usize, 2usize); }
+    return SurfaceToken(ch, second, third, fourth, quotes, expected);
+}

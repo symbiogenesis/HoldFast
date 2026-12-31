@@ -1,0 +1,99 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Independent controls for [the HoldFast parser seed](../../docs/tooling/parser.md)."""
+
+import tempfile
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import cast
+from unittest.mock import patch
+
+from tests.harness import TOOLS, Case, ensure, raises
+from toolchain import HoldFastError, native_parser
+from toolchain.hashing import sha256_bytes
+
+
+def _stream() -> None:
+    # Postorder grammar events for a complete constant declaration.
+    source = b"module M; public const Nat N = 07;"
+    events = b"""192 0 0
+32 0 6
+32 7 8
+32 8 9
+192 10 9
+32 10 16
+32 17 22
+192 23 22
+32 23 26
+197 27 26
+32 27 28
+32 29 30
+192 31 30
+32 31 33
+206 33 33
+32 33 34
+195 34 34
+193 34 34
+35 34 34
+"""
+    tree = native_parser._project(source, events, 0)
+    ensure(tree["source_sha256"] == sha256_bytes(source), "envelope lost source identity")
+    root = cast("Mapping[str, object]", tree["ast"])
+    [decl] = cast("Sequence[Mapping[str, object]]", root["declarations"])
+    ensure(decl["value"] == {"kind": "nat", "value": "07", "span": [31, 33]}, "decimal spelling changed")
+    for bad in (
+        events.replace(b"32 7 8", b"32 7 99"),
+        events.replace(b"32 7 8", b"32 8 9"),
+        events.replace(b"32 31 33", b"32 31 32"),
+        events.replace(b"206 33 33", b"206 33 31"),
+        events.replace(b"206 33 33", b"212 33 33"),
+        events.replace(b"206 33 33", b"255 33 33"),
+        events.replace(b"192 23 22\n", b""),
+        events.replace(b"35 34 34\n", b""),
+        events + b"35 34 34\n",
+    ):
+        with raises(ValueError, msg=f"accepted corrupted event stream {bad!r}"):
+            native_parser._project(source, bad, 0)
+    with raises(ValueError, msg="accepted a stale source with trailing bytes"):
+        native_parser._project(source + b"?", events, 0)
+    with raises(ValueError, msg="failure status accepted"):
+        native_parser._project(source, events, 1)
+
+
+def _refusals() -> None:
+    source = b"// caf\xc3\xa9\r\n  await"
+    with raises(HoldFastError) as caught:
+        native_parser._project(source, b"5 12 12\n", 1)
+    error = caught.exception
+    ensure((error.kind, error.line, error.column) == ("unsupported", 2, 3), "byte and column mismatch")
+    with tempfile.TemporaryDirectory() as temp:
+        path = Path(temp) / "parser"
+        path.write_bytes(b"changed")
+        candidate = native_parser.Build(path, sha256_bytes(b"original"), {})
+        with patch.object(native_parser.subprocess, "run") as run:
+            with raises(ValueError, msg="changed executable used"):
+                candidate.parse(source)
+            run.assert_not_called()
+
+
+def _comparison() -> str:
+    report = native_parser.qualify(TOOLS.parent)
+    ensure(report["accepted"] is True, f"native comparison failed: {report['differences']}")
+    fixtures = cast("list[dict[str, object]]", report["fixtures"])
+    pairs = cast("list[dict[str, object]]", report["surface_pairs"])
+    builds = cast("list[dict[str, object]]", report["native"])
+    ensure(len(builds) == 2 and builds[0]["flags"] != builds[1]["flags"], "missing optimization comparison")
+    ensure(all(row["holdfast"] == [row["menhir"], row["menhir"]] for row in fixtures), "fixture replay drift")
+    by_name = {row["name"]: row for row in pairs}
+    ensure(by_name["depth"]["matched_pairs"] == 221, "missing nested surface pairs")
+    ensure(by_name["holes"]["matched_pairs"] == 5, "lost interpolation hole or leaked into text")
+    ensure(by_name["comment-limit"]["outcome"] == ("limit", 1, 26), "comment limit moved")
+    ensure(by_name["mismatch-before-limit"]["outcome"] == ("syntax", 1, 29), "first syntax error changed")
+    return f"{len(fixtures)} pure cases and {len(pairs)} surface indices at -O0 and -O2"
+
+
+def cases() -> list[Case]:
+    return [
+        Case("native event source coverage, reduction balance and terminal verdicts", _stream),
+        Case("native parser UTF-8 diagnostics and executable identity", _refusals),
+        Case("native parser migration corpus and bounded parenthesis indices", _comparison, lane="toolchain"),
+    ]
