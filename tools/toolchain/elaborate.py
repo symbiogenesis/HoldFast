@@ -2350,6 +2350,18 @@ class _Elaborator(
                      (self._pure_callback(terms[index]) or self._deferred_static_callback(terms[index]))
                      for index in self.callable_callback_effects.get(callee, ()))))
 
+    def _fnonce_reuse(self, name: str, head: _Term, site: Node | None) -> HoldFastError:
+        first_head, first_site = self.consumed_fnonce_vars[name]
+        message = f"cannot invoke 'FnOnce' callable '{name}' more than once"
+        first = None
+        if first_head == head and first_site is not None:
+            first = self.fail("type", "", first_site)
+            message += f". First invocation at line {first.line}, column {first.column}"
+        error = self.fail("type", message, site, rule=DiagnosticRule.FNONCE_REUSE)
+        if first is not None and first.source_span is not None and error.source_span is not None:
+            error.related_spans = (first.source_span, error.source_span)
+        return error
+
     def apply(self, binding: _Binding, arguments: list[Node], environment: dict[str, _Binding], *,
               source_call: Node | None = None) -> _Binding:
         call_site = self.site
@@ -2362,20 +2374,12 @@ class _Elaborator(
             if cname is None:
                 cname = next((k for k, v in environment.items() if v.term == callee_head), None)
             if cname is not None and cname in self.consumed_fnonce_vars:
-                raise self.fail(
-                    "type",
-                    f"cannot invoke 'FnOnce' callable '{cname}' more than once",
-                    call_site,
-                )
+                raise self._fnonce_reuse(cname, callee_head, source_call or call_site)
             if self.var_fn_modes.get(cid) == "FnOnce" and cname is not None:
                 fnonce_consume.add(cname)
         for env_k, env_b in environment.items():
             if env_b.term == term and env_k in self.consumed_fnonce_vars:
-                raise self.fail(
-                    "type",
-                    f"cannot invoke 'FnOnce' callable '{env_k}' more than once",
-                    call_site,
-                )
+                raise self._fnonce_reuse(env_k, callee_head, source_call or call_site)
             if (
                 env_b.term == term
                 and env_b.term.kind == "var"
@@ -2387,13 +2391,10 @@ class _Elaborator(
             for env_k, env_b in environment.items():
                 if env_b.term == callee_head:
                     if env_k in self.consumed_fnonce_vars:
-                        raise self.fail(
-                            "type",
-                            f"cannot invoke 'FnOnce' callable '{env_k}' more than once",
-                            call_site,
-                        )
+                        raise self._fnonce_reuse(env_k, callee_head, source_call or call_site)
                     fnonce_consume.add(env_k)
-        self.consumed_fnonce_vars.update(fnonce_consume)
+        for name in fnonce_consume:
+            self.consumed_fnonce_vars[name] = (callee_head, source_call or call_site)
         call_hr_info = (
             self.var_hr_regions.get(cast("int", callee_head.value))
             if callee_head.kind == "var"

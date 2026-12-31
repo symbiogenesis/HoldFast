@@ -290,7 +290,12 @@ Symbolic `NatBound` demand takes the maximum of branch demands. Rocq checks
 the bound under every grade assignment, including when a callable consumes
 `q` uses in one branch and `r` in the other. An allowance of `q + r` admits
 that demand. An allowance of `q` requires evidence that it also bounds `r`.
-Failed symbolic checks report the binder's source span.
+Failed symbolic checks report the binder's source span and the required
+relation, such as `max(q, r) <= q`. The display omits a relation that exceeds
+its rendering budget. Branch diagnostics distinguish computation, type-use
+and natural-index demands. For example, using a size parameter on just one
+side of a `match` in a vector length can fail exact natural-index demand.
+[Index branch controls](../../tools/tests/test_holdfast_graded.py#_index_branch_demand) ·
 [Branch replay](../../tools/tests/test_holdfast_graded.py#_symbolic_bound_branches) · [Bound checker soundness](../../tools/rocq/graded_domain_exprs.v#bound_expr_allows_sound)
 
 The frontend checks up to 256 pairs of demand and allowance polynomial
@@ -303,7 +308,8 @@ the direct polynomial check.
 
 Symbolic `NatExact` checks agreement of the two branch demands before using
 their common demand. Rocq accepts equal polynomials such as `q + r` and
-`r + q` and reports an obligation at the affected binder when equality fails.
+`r + q` and reports an obligation such as `q + r = q + q` at the affected
+binder when equality fails.
 [Exact branch controls](../../tools/tests/test_holdfast_graded.py#_symbolic_exact_branches)
 
 For natural grades, Rocq checks that a symbolic sum match has positive demand

@@ -3,11 +3,20 @@
 
 import io
 import json
+import re
 from typing import cast
 from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure, raises
-from toolchain import HoldFastError, elaborate, parser, proof_harness
+from toolchain import (
+    HoldFastError,
+    diagnostic_session,
+    elaborate,
+    elaborate_proofs,
+    parser,
+    proof_harness,
+)
+from toolchain.ast import DiagnosticRule
 from toolchain.elaborate_holes import OpenGoalsError
 from toolchain.elaborate_types import Node
 from toolchain.hashing import sha256_bytes
@@ -77,6 +86,35 @@ def _probe() -> None:
         mismatch = probe(data.replace(b"assert n == 4", b"assert n == 5"), second_offset, "Four(n)", executable)
         ensure(mismatch["fits"] is False and mismatch["missingPremise"] is None,
                f"a proved premise was reported as missing: {mismatch}")
+        direct = data.replace(b"?step", b"Identity(n)", 1).replace(b"?step", b"Four(n)")
+        wrong = direct.replace(b"assert n == 4", b"assert n == 5")
+        missing = direct.replace(b"if (n == 4)", b"if (n == 5)")
+        for source, comparison in (
+            (wrong, "Expected Eq(Nat, n, 5). Supplied Eq(Nat, n, 4)"),
+            (missing, "Expected Eq(Nat, n, 4). Missing premise Eq(Nat, n, 4)"),
+        ):
+            with raises(HoldFastError) as failure:
+                elaborate.elaborate(source, parser.parse_source(compiled, source, surface=True))
+            ensure(failure.exception.kind == "type" and comparison in failure.exception.message,
+                   f"wrong proof comparison: {failure.exception}")
+        with patch.object(elaborate_proofs, "MAX_ASSERTION_COMPARISON_BYTES", 32), raises(HoldFastError) as bounded:
+            elaborate.elaborate(wrong, parser.parse_source(compiled, wrong, surface=True))
+        ensure(bounded.exception.message == "assert justification does not establish the asserted proposition",
+               f"partial or misleading comparison: {bounded.exception}")
+        named = re.sub(rb"\bn\b", b"loanCount", wrong)
+        with raises(HoldFastError) as nonresource:
+            elaborate.elaborate(named, parser.parse_source(compiled, named, surface=True))
+        ensure(nonresource.exception.rule == DiagnosticRule.PROOF_JUSTIFICATION
+               and "loanCount" in nonresource.exception.message
+               and not diagnostic_session.is_loan_or_resource_error(nonresource.exception),
+               f"proof variable misclassified as a loan: {nonresource.exception}")
+        snapshot = capture_goal(data.replace(b"if (n == 4)", b"if (n == 5)"), second_offset, executable)
+        limit = HoldFastError("limit", 1, 1, "implicit proof budget exhausted")
+        with patch.object(elaborate._Elaborator, "_prove_proposition", side_effect=limit):
+            results = cast("list[Node]", probe_candidates(snapshot, ["Four(n)"])["results"])
+        release_goal(snapshot)
+        ensure(results[0]["diagnostic"] == {"kind": "limit", "message": limit.message}
+               and results[0]["missingPremise"] is None, f"proof limit misreported: {results}")
         for candidate in ("?another", "Identity(n); assert true by Identity(n)", "Identity(", "x" * 4097):
             with raises(HoldFastError):
                 probe(data, offset, candidate, executable)
@@ -286,6 +324,12 @@ public Nat Read(Slot s) { assert true by ?step; return s.Value; }
                 one = probe_candidates(snapshot, candidates, premises=[cast("str", value["id"])])
                 ensure([item["fits"] for item in cast("list[Node]", one["results"])] == [True, False],
                        f"record invariants could not be selected separately: {one}")
+                limit = HoldFastError("limit", 1, 1, "precondition budget exhausted")
+                with patch.object(elaborate._Elaborator, "_prove_bool_precondition", side_effect=limit):
+                    exhausted = probe_candidates(snapshot, candidates[:1])
+                [refusal] = cast("list[Node]", exhausted["results"])
+                ensure(refusal["diagnostic"] == {"kind": "limit", "message": limit.message}
+                       and refusal["missingPremise"] is None, f"precondition limit misreported: {refusal}")
             release_goal(snapshot)
             ensure(all(item["fits"] for item in cast("list[Node]", full["results"])),
                    f"missing proof premise: {full}")

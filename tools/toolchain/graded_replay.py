@@ -26,7 +26,13 @@ from toolchain.elaborate_protocol import _SurfaceSyntaxDecoder
 from toolchain.graded_domains import (
     _MAX_BOUND_COMPARISONS,
     CustomDomainSpec,
+    GAdd,
+    GExpr,
+    GJoin,
+    GLit,
+    GMul,
     GradeDomain,
+    GVar,
     _bound_alternative_count,
     _domain_spec,
     _format_grade_atom,
@@ -386,6 +392,43 @@ def _format_grade_display(val: object, domain: GradeDomain | CustomDomainSpec) -
     return str(val)
 
 
+def _symbolic_relation(
+    actual: GExpr, expected: GExpr, domain: GradeDomain | CustomDomainSpec, exact_only: bool,
+) -> str:
+    """Show the rejected relation without expanding products or branch alternatives."""
+    spec = _domain_spec(domain)
+    remaining = 64
+
+    def show(expr: GExpr, *, factor: bool = False) -> str:
+        nonlocal remaining
+        remaining -= 1
+        if remaining < 0:
+            raise ValueError("grade display budget exceeded")
+        if isinstance(expr, GVar):
+            return expr.name
+        if isinstance(expr, GLit):
+            return _format_grade_display(expr.value, domain)
+        if isinstance(expr, GJoin):
+            return f"max({show(expr.lhs)}, {show(expr.rhs)})"
+        if isinstance(expr, GAdd):
+            text = f"{show(expr.lhs)} + {show(expr.rhs)}"
+            return f"({text})" if factor else text
+        if isinstance(expr, GMul):
+            if isinstance(expr.lhs, GLit) and str(expr.lhs.value) == spec.one:
+                return show(expr.rhs, factor=factor)
+            if isinstance(expr.rhs, GLit) and str(expr.rhs.value) == spec.one:
+                return show(expr.lhs, factor=factor)
+            return f"{show(expr.lhs, factor=True)} * {show(expr.rhs, factor=True)}"
+        raise ValueError("unresolved grade expression")
+
+    relation = "<=" if spec.subgraded and not exact_only else "="
+    try:
+        text = f" (required {show(actual)} {relation} {show(expected)})"
+    except ValueError:
+        return ""
+    return text if len(text.encode("utf-8")) <= 512 else ""
+
+
 def _unwrap_result_item(item: object) -> tuple[str, object]:
     # item can be ('Ok', rows) or ('Err', err_tuple)
     if isinstance(item, tuple) and len(item) >= 2:
@@ -496,9 +539,20 @@ def _raise_decoded_grade_error(
             defn.source,
         )
     if ctor == "ErrBranchMismatch":
+        # [branch_vec](../rocq/graded_core.v#branch_vec) carries the demand row on failure.
+        tag = err_tuple[1] if len(err_tuple) > 1 else None
+        reason = {
+            0: "computation demand",
+            1: "type-use demand",
+            2: "computation demand",
+            3: "natural-index demand",
+            4: "computation demand (zero match demand)",
+            5: "record field demand count",
+            6: "record field binder count",
+        }.get(tag, "demand")
         raise protocol.error(
             "grade",
-            f"term fails {order} computation demand in branch checking ({err_obj})",
+            f"term fails {order} {reason} in branch checking ({err_obj})",
             defn.source,
         )
     raise protocol.error(
@@ -553,18 +607,20 @@ def _verdict(lowerer: _CoreLowerer, replay: subprocess.CompletedProcess[str]) ->
             )
 
     symbolic_binders = (
-        (defn, name, uid, demand_kind)
+        (defn, obligation)
         for defn in lowerer.definitions
-        for _, _, name, uid, demand_kind, _ in defn.symbolic_obligations
+        for obligation in defn.symbolic_obligations
     )
-    for (defn, name, uid, demand_kind), sym_ok in zip(symbolic_binders, symbolic_eval, strict=True):
+    for (defn, obligation), sym_ok in zip(symbolic_binders, symbolic_eval, strict=True):
         if sym_ok is False:
+            actual, expected, name, uid, demand_kind, exact_only = obligation
             order = defn.domain.name if isinstance(defn.domain, CustomDomainSpec) else _domain_spec(defn.domain).label
             binder = defn.binders.get(uid)
             subject = f"binder '{name}'" if binder is not None else f"definition '{defn.name}'"
+            relation = _symbolic_relation(actual, expected, defn.domain, exact_only)
             raise lowerer.protocol.error(
                 "grade",
-                f"{subject} fails symbolic {order} {demand_kind} demand verification",
+                f"{subject} fails symbolic {order} {demand_kind} demand verification{relation}",
                 defn.source if binder is None else {"span": binder.span},
             )
 

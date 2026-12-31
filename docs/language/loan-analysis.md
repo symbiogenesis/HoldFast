@@ -29,6 +29,14 @@ range proof.
 [Receiver timing](core-design.md#two-phase-receiver-borrows) ·
 [Fixtures](../../tools/tests/test_holdfast_loans.py#_located_receiver_timing)
 
+When argument evaluation conflicts with a reserved receiver, the checker
+links the receiver selection to the conflicting operation. For a second
+invocation of the same `FnOnce` callback, it links the first and second
+calls. The diagnostic session reports these sites in execution order and
+highlights the conflicting operation.
+[Receiver conflicts](../../tools/tests/test_holdfast_loan_returns.py#_two_phase_receiver_replay) ·
+[Callback reuse](../../tools/tests/test_holdfast_loan_returns.py#_lending_iterator_gat_and_hrtb)
+
 For [inline outputs](surface-grammar.md#concise-syntax-refinements), argument
 evaluation precedes the fresh initialization loans. Each output has its own
 owner. The call writes through the loan and closes it before the first local

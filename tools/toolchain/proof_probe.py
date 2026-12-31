@@ -208,10 +208,11 @@ class _Probe(elaborate._Elaborator):
                 self._check_proof_recursion(proof, by_node)
             except HoldFastError as error:
                 diagnostic = {"kind": error.kind, "message": error.message}
-                if failures and failures[0].error is error and failures[0].role == "precondition":
-                    missing = _show(state.renderer, state.names, failures[0].goal)
-                elif self.premise is not None:
-                    missing = _show(state.renderer, state.names, self.premise)
+                if not error.budget_exhausted:
+                    if failures and failures[0].error is error and failures[0].role == "precondition":
+                        missing = _show(state.renderer, state.names, failures[0].goal)
+                    elif self.premise is not None:
+                        missing = _show(state.renderer, state.names, self.premise)
         return {"fits": diagnostic is None,
                 "inferred": _show(state.renderer, state.names, self.inferred) if self.inferred is not None else None,
                 "missingPremise": missing, "diagnostic": diagnostic}

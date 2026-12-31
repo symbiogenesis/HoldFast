@@ -17,6 +17,7 @@ from unittest.mock import Mock, patch
 from tests.graded_certificate import verify_source_certificate
 from tests.harness import TOOLS, Case, ensure, raises
 from toolchain import (
+    HoldFastError,
     diagnostic_session,
     elaborate_types,
     graded_replay,
@@ -29,6 +30,7 @@ from toolchain import elaborate as hf_elaborate
 from toolchain import parser as hf_parser
 from toolchain.cli.holdfast_parser import main as parser_main
 from toolchain.elaborate_protocol import _SurfaceSyntaxDecoder
+from toolchain.graded_domains import GAdd, GLit, GMul, GradeDomain, GVar
 
 INDEPENDENT_CASES = True
 _MULTI_BINDER = TOOLS / "tests" / "fixtures" / "graded-multi-binder.hf"
@@ -724,6 +726,47 @@ Print Assumptions keep_double_id.
         ensure(status == 1 and not output and "fails exact type-use demand" in error, error)
 
 
+def _branch_diagnostics() -> None:
+    protocol = _SurfaceSyntaxDecoder(b"module M;\n")
+    definition = Mock(source={"span": [0, 6]})
+    for tag, reason in ((0, "computation demand"), (1, "type-use demand"),
+                        (2, "computation demand"), (3, "natural-index demand")):
+        with raises(HoldFastError) as mismatch:
+            graded_replay._raise_decoded_grade_error(
+                protocol, definition, ("ErrBranchMismatch", tag), GradeDomain.EXACT,
+            )
+        ensure(f"fails exact {reason} in branch checking" in mismatch.exception.message,
+               f"wrong branch demand: {mismatch.exception}")
+    q = GVar("q", 0)
+    demand = GMul(GLit(2), GAdd(q, GLit(1)))
+    ensure(graded_replay._symbolic_relation(demand, q, GradeDomain.BOUND, True) == " (required 2 * (q + 1) = q)",
+           "exact agreement in a bounded domain lost its relation or parentheses")
+    for _ in range(10):
+        demand = GMul(demand, demand)
+    ensure(not graded_replay._symbolic_relation(demand, q, GradeDomain.EXACT, False),
+           "a large grade expression escaped the display budget")
+
+
+def _index_branch_demand() -> None:
+    source = """module IndexBranches;
+union Choice { Left(Nat value); Right(Nat value); }
+public definition Nat Ignore(
+    Choice item @ NatExact(0),
+    Nat size @ NatExact(0),
+    Vec<Nat, (match (item) { Left(n) => size, Right(n) => size, })> samples @ NatExact(0)
+) => 0;
+"""
+    with tempfile.TemporaryDirectory(prefix="holdfast-index-branches-") as temporary:
+        candidate = Path(temporary) / "IndexBranches.hf"
+        candidate.write_text(source, encoding="utf-8")
+        status, output, error = _source_command(candidate, "Ignore")
+        ensure(status == 0 and bool(output), error)
+        candidate.write_text(source.replace("Right(n) => size", "Right(n) => 0"), encoding="utf-8")
+        status, output, error = _source_command(candidate, "Ignore")
+        ensure(status == 1 and not output and "fails exact natural-index demand in branch checking" in error,
+               error)
+
+
 def _symbolic_bound_branches() -> None:
     source = """module GradedBranches;
 
@@ -750,12 +793,13 @@ public definition Nat Apply<grade q : NatBound, grade r : NatBound>(
 
         weakened = source.replace("NatBound(q + r)", "NatBound(q)")
         reversed_branches = weakened.replace("left(sample) else right(sample)", "right(sample) else left(sample)")
-        for body in (weakened, reversed_branches):
+        for body, demand in ((weakened, "max(q, r)"), (reversed_branches, "max(r, q)")):
             candidate.write_text(body, encoding="utf-8")
             for status, output, error in (_elaborate_command(candidate),
                                           _source_command(candidate, "Apply", "--domain", "NatBound")):
                 ensure(status == 1 and not output and
-                       ":7:5: grade: binder 'sample' fails symbolic bounded computation demand" in error, error)
+                       ":7:5: grade: binder 'sample' fails symbolic bounded computation demand" in error
+                       and f"(required {demand} <= q)" in error, error)
 
 
 def _symbolic_bound_comparison_budget() -> None:
@@ -808,7 +852,8 @@ public definition (Nat, Nat) Apply<grade q : NatExact, grade r : NatExact>(
         candidate.write_text(source.replace("@ (r + q)", "@ (q + q)"), encoding="utf-8")
         for status, output, error in (_source_command(candidate, "Apply"), _elaborate_command(candidate)):
             ensure(status == 1 and not output and
-                   ":7:5: grade: binder 'sample' fails symbolic exact computation branch demand" in error, error)
+                   ":7:5: grade: binder 'sample' fails symbolic exact computation branch demand" in error
+                   and "(required q + r = q + q)" in error, error)
 
 
 def _nested_symbolic_binders() -> None:
@@ -1739,6 +1784,9 @@ def cases() -> list[Case]:
             Case("Rocq replay re-resolves imports and follows edited transitive sources", _replay_imports),
             Case("cached HoldFastPrelude rewrites elaborate output cleanly", _cached_prelude_controls),
             Case("ModuleReplay defers prover lookup until graded replay", _lazy_replay_context_without_prover),
+            Case("grade diagnostics distinguish branch rows and bound expression display", _branch_diagnostics),
+            Case("grade diagnostics locate unequal branches in vector indices", _index_branch_demand,
+                 lane="toolchain"),
             Case("pure dependent usage, ordered grade domains, and kernel check",
                  _replay_graded_support_units, lane="toolchain"),
             Case("source-bound exact grades and dependent partial application replay", _source_replay, lane="toolchain"),
