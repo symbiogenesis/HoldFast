@@ -552,10 +552,22 @@ def _state_verdict(
     return result
 
 
+@dataclass(frozen=True)
+class Exploration:
+    """A complete, safe graph in discovery order, with shortest paths from reset."""
+
+    compiler: _Compiler
+    declaration: Node
+    model: _Model
+    history: _History
+    edges: _Graph
+
+
 def check(source: bytes, tree: Json, machine: str, *, max_states: int = DEFAULT_MAX_STATES,
           observer: _Observer | None = None, observer_depth: int = 1, progress: Progress | None = None,
           reach: tuple[str, ...] = (), deadlock_free: tuple[str, ...] = (),
-          profile_frontier: bool = False, replay_rocq: bool = False) -> dict[str, Json]:
+          profile_frontier: bool = False, replay_rocq: bool = False,
+          collect: Callable[[Exploration], None] | None = None) -> dict[str, Json]:
     """Explore the machine before any optional observation or progress analysis."""
     if type(max_states) is not int or not 1 <= max_states <= MAX_STATES:
         raise ValueError(f"max_states must be between 1 and {MAX_STATES}")
@@ -566,7 +578,9 @@ def check(source: bytes, tree: Json, machine: str, *, max_states: int = DEFAULT_
     started = time.perf_counter_ns() if profile_frontier else 0
     digest = hashlib.sha256(source).hexdigest()
     compiler = _Compiler(source)
-    model = compiler.compile(compiler.declaration(tree, digest, machine))
+    declaration = compiler.declaration(tree, digest, machine)
+    model = compiler.compile(declaration)
+    retain_graph = progress is not None or collect is not None
     if replay_rocq and progress is None:
         raise ValueError("Rocq progress replay requires --leads-to")
     if progress is not None and observer is not None:
@@ -663,9 +677,9 @@ def check(source: bytes, tree: Json, machine: str, *, max_states: int = DEFAULT_
                 continue
             enabled[action_id] = 1
             transitions += 1
-            if progress is not None and transitions > MAX_PROGRESS_EDGES:
-                return report("incomplete", reason="progress-edge-limit")
-            if progress is not None or (observer is not None and transitions <= MAX_OBSERVATIONS):
+            if retain_graph and transitions > MAX_PROGRESS_EDGES:
+                return report("incomplete", reason="progress-edge-limit" if progress is not None else "graph-edge-limit")
+            if retain_graph or (observer is not None and transitions <= MAX_OBSERVATIONS):
                 outgoing.append((action.name, successor))
             if model.always and (result := inspect_step(expanded, state, (successor, action))) is not None:
                 return result
@@ -683,7 +697,7 @@ def check(source: bytes, tree: Json, machine: str, *, max_states: int = DEFAULT_
             history.actions.append(action_id)
             if (result := inspect(successor)) is not None:
                 return result
-        if progress is not None or (observer is not None and transitions <= MAX_OBSERVATIONS):
+        if retain_graph or (observer is not None and transitions <= MAX_OBSERVATIONS):
             edges[state] = tuple(outgoing)
             outgoing.clear()
         if target is not None or required is not None:
@@ -706,6 +720,8 @@ def check(source: bytes, tree: Json, machine: str, *, max_states: int = DEFAULT_
             unreachable.append({"name": action.name, "line": site.line, "column": site.column})
     if unreachable:
         return {**report("unreachable-transitions"), "unreachable_transitions": unreachable}
+    if collect is not None:
+        collect(Exploration(compiler, declaration, model, history, edges))
     if target is not None or required is not None:
         return _state_verdict(source, tree, machine, model, history, report("safe"), target, required)
     if observer is not None:
@@ -718,8 +734,7 @@ def check(source: bytes, tree: Json, machine: str, *, max_states: int = DEFAULT_
 
             if len(edges) * max(1, transitions) * (1 << len(progress.strong_fair)) > MAX_PROGRESS_REPLAY_WORK:
                 return report("incomplete", reason="progress-replay-limit")
-            result["rocq"] = model_replay.audit(compiler, compiler.declaration(tree, digest, machine),
-                                                model, edges, progress, result)
+            result["rocq"] = model_replay.audit(compiler, declaration, model, edges, progress, result)
         return result
     return report("safe")
 

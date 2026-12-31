@@ -2149,6 +2149,19 @@ def _argument_parser() -> argparse.ArgumentParser:
                        help="assume a continuously enabled transition eventually runs (repeatable)")
     model.add_argument("--strong-fair", action="append", default=[], metavar="ACTION",
                        help="assume a transition enabled infinitely often recurs (repeatable)")
+    refine = commands.add_parser("model-refine", help="check one finite machine against another")
+    refine.add_argument("concrete", type=Path)
+    refine.add_argument("implementation", help="concrete machine name")
+    refine.add_argument("abstract", type=Path)
+    refine.add_argument("specification", help="abstract machine name")
+    refine.add_argument("--field", action="append", default=[], metavar="ABSTRACT=CONCRETE")
+    refine.add_argument("--action", action="append", default=[], metavar="CONCRETE=ABSTRACT")
+    refine.add_argument("--stutter", action="append", default=[], metavar="CONCRETE")
+    refine.add_argument("--max-states", type=int, help="maximum states per machine")
+    refine.add_argument("--preserve-progress", action="store_true", help="check termination of hidden steps, stops and fairness")
+    refine.add_argument("--weak-fair", action="append", default=[], metavar="CONCRETE")
+    refine.add_argument("--strong-fair", action="append", default=[], metavar="CONCRETE")
+    refine.add_argument("--replay-rocq", action="store_true", help="kernel-check a successful comparison")
     arithmetic = commands.add_parser("check-arithmetic", help="kernel-check partial word operations against their checked variants")
     arithmetic.add_argument("source", type=Path)
     arithmetic.add_argument("--portable", action="store_true",
@@ -3113,6 +3126,25 @@ def _dispatch_parsed(
             return _handle_statement_command(args)
         if args.command == "obligations":
             return _handle_obligations_command(root, args)
+        if args.command == "model-refine":
+            from toolchain import model_check, model_refinement
+
+            concrete = read_source(args.concrete)
+            abstract = read_source(args.abstract)
+            with holdfast_parser.cached_build(root) as compiled:
+                implementation = holdfast_parser.parse_source(compiled, concrete.data, surface=True)
+                specification = (implementation if abstract.data == concrete.data else
+                                 holdfast_parser.parse_source(compiled, abstract.data, surface=True))
+            mapping = model_refinement.Projection(tuple(args.field), tuple(args.action), tuple(args.stutter),
+                                                  args.preserve_progress, tuple(args.weak_fair), tuple(args.strong_fair))
+            limit = model_check.DEFAULT_MAX_STATES if args.max_states is None else args.max_states
+            result = model_refinement.check((concrete.data, implementation, args.implementation),
+                                            (abstract.data, specification, args.specification),
+                                            mapping, max_states=limit, replay_rocq=args.replay_rocq)
+            ensure_unchanged(concrete)
+            ensure_unchanged(abstract)
+            print(json.dumps(result, indent=2, sort_keys=True))
+            return {"refinement-checked": 0, "refused": 1, "incomplete": 2}[str(result["status"])]
         if args.command == "model-check":
             from toolchain import model_check
 

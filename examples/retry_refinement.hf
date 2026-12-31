@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: Apache-2.0
+// [Checking retry behavior](../docs/tooling/model-checking.md#comparing-two-machines).
+module Examples.RetryRefinement;
+
+public machine Request
+    invariant ReplyAfterEffect: !answered || committed
+    always Once: !old(committed) || committed
+{
+    state bool committed = false;
+    state bool answered = false;
+
+    transition Apply() when (!committed)
+    {
+        next committed = true;
+    }
+
+    transition Reply() when (committed && !answered)
+    {
+        next answered = true;
+    }
+
+    transition Poll() when (!answered) {}
+}
+
+// A single key survives a crash after commit. Retry and recovery consume
+// separate allowances. A poll can observe a pending reply indefinitely.
+public machine DurableRequest
+    invariant ReplyAfterEffect: !received || stored
+    invariant ReplayWindow: writes <= 1u8 && (stored == (writes == 1u8))
+    always NoRollback: !old(stored) || stored
+{
+    state bool retried = false;
+    state u8 writes = 0u8;
+    state bool received = false;
+    state bool stored = false;
+    state bool recovered = false;
+
+    transition Commit() when (!stored)
+    {
+        next writes = writes + 1u8;
+        next stored = true;
+    }
+
+    transition Retry() when (stored && !received && !retried)
+    {
+        next retried = true;
+    }
+
+    transition Restart() when (stored && !received && !recovered)
+    {
+        next recovered = true;
+    }
+
+    transition Deliver() when (stored && !received)
+    {
+        next received = true;
+    }
+
+    transition Observe() when (!received) {}
+}
