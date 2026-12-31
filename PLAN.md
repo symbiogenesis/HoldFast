@@ -169,6 +169,7 @@ inventory, including exports neither client uses.
 
 | Available input | Work it unlocks |
 | --- | --- |
+| Reviewed core rules and contract semantics | Start the [type system and verifier proofs](#type-system-and-verifier-metatheory) independently of deployment. First prove that a typed read can obtain its value and that loan flow contains only justified facts. Use the results in [core interpretation](#q25as) and [frontend correspondence](#q25at) as each fragment passes. |
 | Checked frontend results | Share the resolved declaration, source spans, operands and derivations with [diagnostics](docs/assurance/completion-log.md#q25au-qualify-contextual-diagnostics-and-invalidation), [inspection](#q25ch) and [editor services](#q25ci). Combine the frontend and core laws with concrete resources for the [repair trial](#q25av). Reuse the [locked mathematical package build](docs/assurance/completion-log.md#q25ax-implement-locked-package-and-build-closure). |
 | Accepted validator and required machine and frontend laws | Publish [primitive representations](#q25aw) as each passes. Feed the relevant laws straight to [ownership](#q25ay) and then the represented operations to [general lowering](#q25az). Start with byte access, checked arithmetic, spans and initialized slots. Return a checked lowering receipt per operation to both libraries for runtime qualification. Continue text and formatting alongside the copy operations. |
 | Core loan derivations, locked package graph | Qualify implicit `ref` receiver reservations ([Q25cd](#q25cd)). Use [checked package effect inference](docs/assurance/completion-log.md#q25em-qualify-closed-effect-inference-within-release-packages) for release exports and internal helpers. |
@@ -370,6 +371,96 @@ its shared owner, leaving the concrete Q35 obligations open.
   - Before selecting a new pin, obtain independent consumer review of the changed proofs and protected bundle. Recheck the committed producer census, compiler and simulator identities, packet erasure and copy-service law bindings against the [producer receipts](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts).
   - Obtain the pending Q39 and Q43 hosted compiler verdicts. For M7.1, bind the measured switcher, import sentry and caller authority to the installed packet image, prove raw-entry exclusion and obtain exact-image admission. [Development replay](#current-execution)
 
+### Type system and verifier metatheory
+
+**Source soundness.** For the [synchronous release](docs/language/first-release.md#qualification),
+prove that every accepted, fully discharged package runs safely and meets its
+contract from every represented entry satisfying its preconditions. Include
+the stated termination requirements. For each accepted theorem, prove that
+its authored conclusion follows from its declared hypotheses in the source
+interpretation.
+
+**Completeness.** Prove that the checker recognizes every derivation in each
+specified fragment. For contracts, show when semantic validity implies that
+a derivation exists. A safe program can fall outside the typing rules.
+A valid contract can require a supplied lemma.
+[Proof techniques and limits](docs/assurance/verification-strategy.md#meta-proofs-for-typing-and-verification)
+
+For each result, fix the syntax, inputs, independent judgment or semantics,
+allowed premises and exclusions before checking the implementation. Prove it
+in Rocq for all inputs in scope. Connect the shipping checker to the proved
+function or validate its output for each run. Per-run validation establishes
+only the direction checked. For a decision claim, also prove termination and
+both answers correct. At any budget, distinguish an open goal, ambiguity,
+unsupported input and exhaustion from a definitive answer. Prove that each
+in-scope decision has a finite sufficient budget and agrees at all larger
+budgets. A rejected proof term says nothing about other proofs of its goal.
+
+Replay the exact theorem statements and transitive dependencies with
+[search disabled](docs/assurance/workflow-contract.md#proof-search-and-replay-under-change),
+`Print Assumptions` and [`rocqchk`](docs/tooling/elaboration-prototype.md#commands-and-acceptance).
+Require zero axioms for the source metatheory. Expose primitive and environment
+laws as parameters and discharge them for the selected instance. Reject
+changed statements, added assumptions and stale evidence. These estimates
+cover general proofs beyond the existing instance and correspondence work.
+
+<a id="q25ta"></a>
+
+- [ ] **Q25ta · Decide explicit dependent typing and conversion** · 240 h, range 120–360 · X
+  - **Owner** `core-frontend`
+  - **Start** Give the [pure core](docs/tooling/elaboration-prototype.md#types-calls-and-proofs) declarative rules for well-formed contexts, exact universe levels, stable indices, opacity, guarded recursion and explicit equality transport. Start with dependent functions and natural indices. Extend the [MiniCore results](docs/extensions/proof-automation-kernel-diversity.md#what-the-verified-checker-proves) only where their premises apply.
+  - **Check** Prove substitution, subject reduction, constructor disjointness and injectivity, normalization and uniqueness of normal forms up to binder renaming. Prove canonicity for closed data with transparent computational dependencies, including proofs used in transports. Interpret the rules in the locked foundation and exclude a closed proof of falsehood in the empty theory.
+  - Prove bidirectional checking accepts an explicit term at a given type exactly when the declarative judgment holds. Decide definitional equality on well-typed inputs. Cover open terms blocked on variables and opaque heads. Keep the [resident kernel](#q25dk) separate.
+  - For [contextual inference](docs/language/first-release.md#contextual-inference), specify which annotations may be removed and prove recovery on that fragment. Show accepted elaborations agree on types up to conversion, obligations and represented behavior. Allow different erased proofs of the same proposition. Replay an indexed match with transport, then change the index, hide the defining equation, supply a conflicting width and exhaust reduction separately.
+
+<a id="q25tb"></a>
+
+- [ ] **Q25tb · Derive execution safety from resource typing** · 160 h, range 80–240 · X
+  - **Owner** `core-soundness`
+  - **Start** Relate [typed configurations](docs/language/core-design.md#judgments-and-interpretations) to values, stores, loan ancestry, unique duties and a disjoint frame. Begin with `CRead` in the [command model](tools/rocq/sync_core.v#cmd_judg_sound). Exhibit a represented read and show why an initialized location missing its backing fails the entry relation.
+  - **Check** Prove every typing rule semantically valid under closing substitutions and compatible calls. Derive progress and preservation for every reachable configuration without assuming successful evaluation. Exclude stuck states and unexpected traps. Prove typed results, postconditions, frame preservation, trace bounds and [restoration or transfer on each exit](docs/language/core-design.md#loans-and-control-flow). Derive totality of bounded calls separately from decreasing measures and total primitives.
+  - For [natural grades](#q25be), bound consumption on every prefix and account for every exact use or transfer on obligated exits. Keep type demand separate. Prove erasure preserves and reflects observable behavior including writes, errors and cleanup when result demand is zero. Exercise a returned reborrow through an opaque call and block overlapping writes until the last reader closes.
+
+<a id="q25tc"></a>
+
+- [ ] **Q25tc · Prove exact loan, effect and grade analyses on finite inputs** · 120 h, range 60–180 · X
+  - **Owner** `core-frontend`
+  - **Start** Fix the [finite graph](docs/language/loan-analysis.md#input-and-composition), edges, issues, subset, kill and liveness facts. Check their correspondence to the resolved program separately. Start with [closure](tools/rocq/loan_semantics.v#polonius_closure_sound), which proves every derivable loan fact is present.
+  - **Check** Prove saturation terminates and returns exactly the facts with finite [flow derivations](tools/rocq/loan_semantics.v#polonius_flow). Reject both a missing consequence and a cycle with no issuing event. Show the abstraction covers every concrete path. Precision is relative to the graph rules, including any infeasible paths.
+  - Derive the least [helper footprints](docs/language/first-release.md#package-effect-contracts) under the supported call and place substitutions. Prove [natural demand reconstruction](docs/language/first-release.md#default-graded-checking) agrees in both directions with the computation and type rows for explicit allowances. Check a callback write restored before return and an index used only by a later type.
+
+<a id="q25td"></a>
+
+- [ ] **Q25td · Prove that generated obligations suffice for source contracts** · 144 h, range 72–216 · X
+  - **Owner** `core-soundness`
+  - **Start** Define weakest preconditions over [resource-indexed exits](docs/language/core-design.md#loans-and-control-flow) and the execution semantics of [Q25tb](#q25tb). Start with a guarded access, a call and `Result` propagation. Preserve [clause order](docs/language/reference.md#contracts), snapshots and evaluation order.
+  - **Check** Prove the contract for all allowed executions when the declared precondition entails the generated entry condition and every verification condition holds. Include definedness of specifications, guarded arithmetic, calls through public summaries, frames, every exit, loop entry and maintenance, and decreases on each back edge. Separate safety and correctness on return from termination. Derive the contract without assuming the postcondition or a successful run.
+  - Bind the actual emitted goals and proofs to the [independent contract and core graph](docs/language/core-design.md#source-and-compiler-boundary). Remove the cleanup goal on an error path, swap a guard and reuse a stale snapshot. Reject each even if every remaining term checks.
+
+<a id="q25te"></a>
+
+- [ ] **Q25te · Establish relative completeness of the contract rules** · 120 h, range 60–180 · X
+  - **Owner** `core-soundness`
+  - **Start** Use [Q25td](#q25td) on well-typed bounded programs. Fix the assertion language, expressible intermediate predicates, available call summaries and admissible consequence rule. First construct weakest preconditions for loop-free code with exact primitive summaries.
+  - **Check** Show every semantically valid triple in scope is derivable relative to expressible weakest preconditions and valid assertion implications. Quantify over every outcome the public summary permits at each opaque call. For loops, construct sufficient invariants and, for total correctness, expressible well-founded variants. Prove the required expressiveness for bounded loops over Boolean and fixed-width locals with finite case splits.
+  - From a derivation construct annotations erasing to the same executable program with valid entry and verification conditions. Use a nested loop that needs the old outer measure. Contrast a valid program with an insufficient invariant and a back edge without a decrease. No oracle for true implications enters replay and no automatic invariant discovery follows.
+
+<a id="q25tf"></a>
+
+- [ ] **Q25tf · Decide the arithmetic refinement fragment** · 96 h, range 48–144 · X
+  - **Owner** `core-frontend`
+  - **Start** Freeze separate [linear arithmetic](docs/language/core-design.md#refinement-effects-and-staging) and fixed-width fragments. Give source semantics to scoped premises, natural bounds, static congruences, casts, signedness and partial-operation guards.
+  - **Check** Prove translation preserves and reflects satisfaction. Give each fragment a terminating reference decision procedure producing a checked proof or a countervaluation validated against the original formula. Cover integer rounding, signed overflow and a changed width. A countervaluation to a condition alone need not describe a reachable input.
+  - Prove [certificate replay](docs/assurance/verification-strategy.md#certificate-producing-smt) sound for the original goal even with untrusted preprocessing. Check a malformed certificate and an exhausted search. Keep bounded tactics, mixed theories and optional [solver distribution](#q25ff) outside the completeness claim.
+
+<a id="q25tg"></a>
+
+- [ ] **Q25tg · Decide safety and progress on finite source machines** · 96 h, range 48–144 · X
+  - **Owner** `distributed-protocols`
+  - **Start** For the [finite machine rules](docs/language/reference.md#finite-state-model-checking), relate initial states and simultaneous updates to the explored graph in both directions. Use the [progress examples](docs/tooling/model-checking.md#checking-progress) with and without fairness.
+  - **Check** Prove termination, exact reachability and coverage of every enabled edge including self-loops. Decide invariants and deadlocks. For a reachable trigger with fair continuations, prove a leads-to violation exists exactly when a trace with the goal absent since the trigger ends at a terminal state or enters a fair, nonempty closed walk avoiding the goal. Allow repeated states in the walk. Replay witnesses and check weak and strong fairness against all enabled actions, including exits to the goal.
+  - Remove a goal edge, make the trigger unreachable and truncate exploration. Refuse a progress guarantee in each incomplete or vacuous case. Apply this result to [Q25ib](#q25ib) only with separate implementation refinement and scheduler evidence. This extension does not gate the synchronous release.
+
 <a id="language-core-proposals"></a>
 
 ### Supported-release implementation
@@ -378,6 +469,7 @@ its shared owner, leaving the concrete Q35 obligations open.
 
 - [ ] **Q25as · Prove the synchronous core interpretation and composition laws** · 48 h, range 29–67 · X
   - **Owner** `core-soundness`
+  - Instantiate [execution safety](#q25tb) and [contract soundness](#q25td) with the same inhabited carrier, call laws and exit predicates. Supply these laws to the [composed fixture](#q25av) and release library proofs. Keep the narrower packet proof available independently.
   - The [guarded source replay](docs/assurance/completion-log.md#q25kt-derive-erased-packet-execution-and-caller-access-from-stored-inputs) derives the validator inputs from one write history. The [Clight entry](tools/toolchain/PacketClightEntry.v#guarded_validator) constructs both spans and descriptors from that history. Obtain the history from the installed caller and interpret the returned rights in the admitted carrier.
   - **Start** Use the [concrete resource laws](#q25an) and the admitted interpretation of the elaborated image.
   - **Check** Prove substitution, preservation, phase separation, authority and effect composition, and loan restoration on every exit. Show which facts survive a write. [Core obligation matrix](docs/language/core-design.md#proof-obligations-and-proposed-work-packages) and [borrow-analysis rules](docs/language/core-design.md#borrow-analysis-promotion).
@@ -392,6 +484,8 @@ its shared owner, leaving the concrete Q35 obligations open.
 
 - [ ] **Q25at · Qualify checked synchronous frontend correspondence** · 8 h, range 5–11 · I
   - **Owner** `core-frontend`
+  - For release coverage, compose [typed elaboration](#q25ta), [resource analyses](#q25tc), [obligation generation](#q25td) and [arithmetic](#q25tf) on one source closure. Bridge the [token parser](docs/tooling/parser.md#checked-parser-boundary) to the actual bytes, resolved declarations and checked core, including every inserted proof and erased step.
+  - Prove that the checker accepts a fully annotated command with supplied evidence exactly when the corresponding judgment is derivable. Relate each checked theorem to its authored hypotheses and conclusion. Reject a well-typed term for a different contract.
   - **Start** Use the [core-law interfaces](#q25as) and existing checked parser and elaborator, including mathematical elaboration, owned loans and effects.
   - **Check** Implement and independently qualify correspondence between the exact `SourcePackage`, its interpreted core and frontend erasure. Check resolution, reconstruction and arithmetic, loan, capture and effect derivations. For every partial word operation in the qualified subset, bind the guard proof to its source span, checked operand representation and emitted primitive. Report unknown facts and exhausted analysis budgets. Publish the checked validator subset as soon as it passes. For release qualification, compare inferred and explicit clients at the same interpretation and artifact endpoint, covering literal boundaries, ambiguous instances and unstable indices. [Contextual inference](docs/language/first-release.md#contextual-inference).
   - Use [Q25fe](docs/assurance/completion-log.md#q25fe-trial-certificate-producing-smt-on-release-obligations) clean-room reflective SMT replay and [Q25fp](docs/assurance/completion-log.md#q25fp-stand-up-agentic-rocq-proof-engineering-harness) for whole-frontend correspondence obligations.
@@ -530,6 +624,7 @@ its shared owner, leaving the concrete Q35 obligations open.
 
 - [ ] **Q25bc · Publish a supported and reproducible release closure** · 27 h, range 19–35 · I
   - **Owner** `holdfast-release`
+  - Require [Q25ta](#q25ta) through [Q25tf](#q25tf) at their stated scopes. Replay the composite source theorem from [Q25at](#q25at) and [Q25as](#q25as) and join it to [lowering](#q25az) on the same package. Publish a rule-by-rule coverage table with theorem, fragment, assumptions, checker version and independent replay. Fail on a missing rule, a weakened statement or a completeness claim beyond its proved fragment. Include the [relative completeness](#q25te) witness and the limits of automated search.
   - **Start** Use the [accepted validator](#q25ba), [independent package trial](#q25bb), qualified [receiver borrowing](#q25cd) and [package effect inference](docs/assurance/completion-log.md#q25em-qualify-closed-effect-inference-within-release-packages), and all required [producer receipts](#q25ar). Use the selected default grading evidence from [Q25be](#q25be), [Q25bj](docs/assurance/completion-log.md#q25bj-reconstruct-checked-graded-domain-evidence) and [Q25by](docs/assurance/completion-log.md#q25by-compare-fixed-modes-with-a-bounded-grading-increment), and default borrowing evidence from [Q25cc](docs/assurance/completion-log.md#q25cc-compare-borrow-checking-alternatives-on-held-out-clients) and [Q25cf](#q25cf).
   - **Check** Publish the versioned language and libraries, conformance and refusal corpus, compatibility policy, installation guide, tutorial, reference, dependency notices and reproducible Windows and Linux artifacts. Verify cold installation, build and proof replay, and obtain independent release review. Name each published guarantee's endpoint. Assess feasibility, recurring developer value and adoption separately, including setup, maintenance and per-case target tradeoffs within hard limits. [Adoption protocol](docs/assurance/workflow-contract.md#first-release-qualification-and-adoption).
   - Include the [public library and its checked examples](docs/tooling/authoring-tools.md#offline-library-reference) in the candidate bundle. Require the [installed developer trial](#q25hn) to pass on those exact contents before publication.
@@ -784,6 +879,7 @@ observation model and executable at its declared endpoint.
 <a id="q25bm"></a>
 
 - [ ] **Q25bm · Prove correspondence for the selected extension combination** · 26 h, range 13–39 · X
+  - Extend the [source metatheory](#type-system-and-verifier-metatheory) for each added rule and its interactions. Show old judgments and observations are preserved on the shared fragment. Recheck the limits of each decision procedure before extending a completeness claim.
   - Connect the [parsed async request](docs/assurance/completion-log.md#q25ph-bind-direct-await-scoped-spawn-and-commit-to-a-parsed-request) to the checked frontend and the actual helper and child contracts.
   - Extend the [closed handler client](docs/assurance/completion-log.md#q25os-bind-parsed-snapshot-handlers-and-grades-to-the-choice-machine) beyond its checked source shape and prove parser correspondence for the combined extension terms.
   - **Owner:** `extension-correspondence`. **Start:** Selected graded/handler/cell frontend rows and their interpretation laws. **Check:** Complete the reviewed extension SourcePackage row across source binding, insertion, erasure and combined terms; no generated term is accepted solely because it kernel-checks.
@@ -1222,6 +1318,7 @@ platform, general implementation or wider rollout separately.
 
 - [ ] **Q25ib · Preserve distributed service guarantees across failures and upgrades** · 240 h, range 120–360 · X
   - **Owner** `distributed-protocols`
+  - Use the [finite-machine decision proofs](#q25tg) for model verdicts. Transport progress to the implementation only after excluding infinite stuttering and showing its executions meet the declared fairness assumptions.
   - [Recorded prefixes](docs/tooling/model-checking.md#checking-every-event) and [overlapping calls](docs/tooling/model-checking.md#checking-overlapping-calls) cover finite source machines. Bind the selected protocol events, clocks and result projections to the implementation that produced the recording.
   - **Start** Extend [binary sessions](docs/extensions/quotients-relational-sessions.md#dependent-linear-session-types-and-choreographies) and [hosted recovery](#q25ei) to a client, coordinator and worker with bounded queues. Freeze message versions, authority, durable storage, retry limits and fairness assumptions. Compare an Erlang/OTP service or a [Unison](https://www.unison-lang.org/docs/tour/_big-technical-idea/) deployment on the same protocol.
   - **Check** Generate role implementations from one protocol and check their traces against an independent model. Inject duplicate, reordered and lost messages, queue saturation, partition, restart after commit and a rolling upgrade. Reject a stale worker and incompatible peers. Prove at most one durable effect per key within the [replay window](docs/language/application-profile.md#cancellation-and-transactions). Require reconciliation for unresolved keys after expiry. Prove progress under explicit recovery assumptions. Measure recovery time, backlog, upgrade edits and operator intervention on separate nodes.
@@ -1306,7 +1403,7 @@ platform, general implementation or wider rollout separately.
 
 ### Elapsed time and staffing
 
-The 68 open leaves total **8,081 engineering hours**. This example schedules
+The 75 open leaves total **9,057 engineering hours**. This example schedules
 every leaf once, assuming all conditional work is selected. It gives three
 teams equal capacity of one
 engineering hour per working hour. It assumes independent review is available,
@@ -1315,15 +1412,15 @@ savings from automation.
 
 | Allocation | Included work | Midpoint hours |
 | --- | --- | ---: |
-| Work counted in series | Foundation, supported release, public library, ergonomics and the full estimates for Q25be, Q25fa, Q25dt and Q25dv | 1,634 |
+| Work counted in series | Foundation, synchronous metatheory (Q25ta through Q25tf), supported release, public library, ergonomics and the full estimates for Q25be, Q25fa, Q25dt and Q25dv | 2,514 |
 | Compiler team | Q25dd through Q25dk, native debugging and SMT packaging (Q25cq, Q25ff), and trials Q25hy, Q25id and Q25if | 2,029 |
 | Migration team | Proofs and software (Q25db, Q25dc), machine and hardware (Q25dl, Q25dm), information flow and tag verification (Q25eq, Q25ek), and trials Q25hz, Q25ic and Q25ie | 2,850 |
-| Applications and extensions team | Remaining [language extensions](#language-extensions), metaprogramming (Q25cz), and trials Q25ia, Q25ib and Q25ig | 1,168 |
+| Applications and extensions team | Remaining [language extensions](#language-extensions), metaprogramming (Q25cz), finite machines (Q25tg) and trials Q25ia, Q25ib and Q25ig | 1,264 |
 | Final shared step | Model adoption and retirement (Q25dn) | 400 |
 
 Running the three teams concurrently gives
-`1,634 + max(2,029, 2,850, 1,168) + 400 = 4,884` elapsed working hours,
-**40% shorter than fully serial execution**. The serial allowance counts
+`2,514 + max(2,029, 2,850, 1,264) + 400 = 5,764` elapsed working hours,
+**36% shorter than fully serial execution**. The serial allowance counts
 shared work wherever it occurs. It adds no release prerequisites. For example,
 the wider Q25be proofs still follow their clients.
 
@@ -1352,13 +1449,13 @@ completed work. See the [release milestones](#current-execution) for readiness.
 <!-- estimate-summary:start -->
 | Measure | Value |
 | --- | --- |
-| Total estimate midpoint h | 18,849.9 |
-| Total estimate range h | 15,147.4–22,552.4 |
+| Total estimate midpoint h | 19,825.9 |
+| Total estimate range h | 15,635.4–24,016.4 |
 | Completed scope h | 10,768.9 |
-| Complete by estimate % | 57.1 |
-| Remaining h | 8,081 |
+| Complete by estimate % | 54.3 |
+| Remaining h | 9,057 |
 | Open class I h | 700 |
-| Open class X h | 7,381 |
+| Open class X h | 8,357 |
 | Retained completion estimate h | 10,765.5 |
 | Unmeasured completed items | 386 |
 <!-- estimate-summary:end -->

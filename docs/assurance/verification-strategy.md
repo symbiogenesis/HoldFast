@@ -143,6 +143,104 @@ CHERI target with Rocq. Links record the surveyed evidence. Dependency pins
 and benchmark reproduction require separate work. Check each artifact's own
 license at incorporation. None of the surveyed systems meets the full target.
 
+#### Meta-proofs for typing and verification
+
+A proof about one validator establishes a property of that program. A
+meta-proof quantifies over programs, derivations or checker inputs. The
+[plan](../../PLAN.md#type-system-and-verifier-metatheory) distinguishes three
+questions. Do the rules imply the intended behavior? Does the implementation
+decide those rules? Which valid specifications can the rules express and prove?
+
+##### Dependent checking and elaboration
+
+[Lennon-Bertrand (ITP 2021)](https://doi.org/10.4230/LIPIcs.ITP.2021.24)
+mechanizes completeness of bidirectional typing against undirected CIC rules.
+Constrained inference exposes a type constructor, for example a function type
+at an application, even when its head needs reduction.
+[The conversion study (FSCD 2025)](https://doi.org/10.4230/LIPIcs.FSCD.2025.27)
+separates the arguments for positive answers, negative answers and termination.
+[Poiret, Maillard and Tabareau (FSCD 2026)](https://doi.org/10.4230/LIPIcs.FSCD.2026.26)
+derive the needed logical properties separately from the algorithm for a
+theory with dependent products, naturals, an empty type and one universe.
+HoldFast needs its own argument for [exact universe levels, opaque definitions
+and indexed elimination](../tooling/elaboration-prototype.md#types-calls-and-proofs).
+
+The [MetaCoq checker and erasure proofs](https://doi.org/10.1145/3706056)
+illustrate the distinction between implementing specified rules correctly
+and justifying the metatheory assumed by those rules. HoldFast's
+[MiniCore](../extensions/proof-automation-kernel-diversity.md#what-the-verified-checker-proves)
+already separates exact checking, model soundness, consistency and byte replay
+for implication and equality. Its dependent reduction lemmas have narrower
+subjects. [Dowek's undecidability result](https://arxiv.org/abs/2306.07599)
+concerns typability of unannotated terms in a given lambda-Pi context.
+It leaves room for [contextual inference](../language/first-release.md#contextual-inference)
+with specified omissions and rigid inputs.
+
+##### Resource safety and exact analyses
+
+[Wright and Felleisen](https://www.sciencedirect.com/science/article/pii/S0890540184710935)
+use preservation under reduction to prove type soundness.
+[Amin and Rompf](https://namin.seas.harvard.edu/files/big-step.pdf#page=3)
+separate timeout from a stuck interpreter and prove that every completed
+evaluation of a well-typed term returns a typed value. HoldFast's
+[graded evaluator](../extensions/graded-foundation.md#mechanized-core-review)
+already makes this distinction. Termination needs a separate argument.
+
+[RustBelt, theorems 7.1–7.2](https://plv.mpi-sws.org/rustbelt/popl18/paper.pdf#page=29)
+proves that each typing rule preserves semantic validity, then derives
+operational safety from it. This split lets a library supply a semantic
+contract for an opaque operation. HoldFast's
+[command theorem](../../tools/rocq/sync_core.v#cmd_judg_sound) bounds effects and
+establishes the exit predicate **given a successful evaluation**. For a read,
+the missing link is concrete. An initialization flag and permission must imply
+that the represented store supplies a value of the right type.
+
+[Eriksson, Abel and Danielsson (ICFP 2026)](https://doi.org/10.1145/3828677)
+relate grades to accesses on an abstract machine.
+[Torczon et al.](https://arxiv.org/abs/2311.11795) mechanize the interaction of
+effects and demand, including evaluation of effectful computations whose
+results are unused. The [HoldFast interpretation](../extensions/graded-foundation.md#resource-and-computation-interface)
+also has to account for transferred duties and strict evaluation on error paths.
+
+[Certified Datalog inference](https://doi.org/10.1007/978-3-319-66107-0_12)
+proves termination and minimality as well as closure. A closed set contains
+every derivable fact but may contain extras. [Checked derivation graphs](https://doi.org/10.4230/LIPIcs.ITP.2025.36)
+justify membership in the other direction. Together these techniques fit
+[loan flow](../../tools/rocq/loan_semantics.v#polonius_closure_sound) on a fixed
+graph. Exact flow can still overestimate behavior on infeasible paths.
+
+##### Contract proofs and their limits
+
+[Cook's relative completeness theorem](https://doi.org/10.1137/0207005)
+separates reasoning about programs from the truth of assertions.
+[Leroy's Rocq development, sections 2.5–2.6](https://xavierleroy.org/cdf-program-logics/CDF.Hoare.html)
+uses semantic weakest liberal preconditions for partial correctness.
+[Isabelle HOL-IMP, sections 13.4–13.6](https://isabelle.in.tum.de/library/HOL/HOL-IMP/document.pdf#page=99)
+also proves that a derivation admits an annotation of the same program
+whose verification conditions hold. Its total-correctness treatment uses
+logical variables to remember outer loop measures across inner loops.
+[Weber, sections 4.2–4.5](https://user.it.uu.se/~tjawe125/publications/weber04towards.pdf#page=10)
+shows how adding a disjoint heap can leave too few free addresses for
+allocation. In bounded storage, HoldFast must reserve capacity or model
+exhaustion.
+
+[The verified Dafny subset](https://doi.org/10.1145/3779031.3779092)
+connects a weakest-precondition calculus, a verification condition generator
+and compilation in HOL4. [Boogie validation](https://arxiv.org/abs/2105.14381)
+certifies individual translations. Either route must connect the
+**whole** set of obligations to the [source package](#mechanically-produced-evidence).
+Replaying every remaining proof after dropping an error branch misses that bug.
+
+Two useful decision problems have sharper boundaries. [Verified Presburger
+elimination](https://www21.in.tum.de/~nipkow/pubs/lpar05.pdf) handles linear
+integer constraints. [Verified bit blasting](https://doi.org/10.1007/978-3-030-81688-9_7)
+preserves satisfiability for bit vectors. Both need [source guard and
+representation proofs](#certificate-producing-smt). For temporal properties,
+[Lasso](https://verse-lab.org/papers/lasso.pdf) proves LTL checking sound and
+complete for finitely many reachable states in Lean. HoldFast's
+[progress contract](../tooling/model-checking.md#extension-contract) includes
+finite terminal runs and makes fairness an explicit assumption.
+
 #### Rust and Low-Level Verification
 
 | System | First-class verification and useful idea | Evidence boundary and project fit |
