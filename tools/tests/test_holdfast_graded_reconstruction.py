@@ -18,4 +18,13 @@ def cases() -> list[Case]:
             ),
             lane="toolchain",
         ),
+        Case(
+            "modal rows, branch equivalence, bounded tensor slack and rejection",
+            partial(
+                _replay, "graded_modal_reconstruction", "ModalAudit",
+                ("exact", "bounded", "rejection", "least", "unique_rows", "controls", "indexed_slack"),
+                ("graded_pure", "graded_domains", "graded_modal", "graded_reconstruction"),
+            ),
+            lane="toolchain",
+        ),
     ]
