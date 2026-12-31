@@ -32,6 +32,8 @@ def _transcripts() -> None:
         ensure(units[-1] == (packet_execution.GENERATED, proof), "retained execution proof changed")
         ensure("PacketStorage.instruction" in refs and "packet_storage.v" in dict(units),
                "missing packed register and tag reconstruction proof")
+        ensure("PacketStorageReplay.agreement" in refs and "packet_storage_replay.v" in dict(units),
+               "missing instruction refusal or finite prefix agreement")
     for name in records:
         key = name.replace("-", "_")
         ensure(f"ExecutedPacket.guard_{key}" in refs and f"ExecutedPacket.sentry_{key}" in refs
@@ -44,6 +46,8 @@ def _transcripts() -> None:
                and f"ExecutedPacket.physical_{key}" in refs and f"ExecutedPacket.verdict_{key}" in refs
                and f"ExecutedPacket.execution_{key}" in refs and f"ExecutedPacket.independent_{key}" in refs
                and f"ExecutedPacket.observations_{key}" in refs
+               and f"ExecutedPacket.storage_{key}" in refs
+               and f"PacketStorageReplay.certify _ _ _ _ _ _ independent_{key}.".encode() in proof
                and f"transcript_{key} visits_{key}".encode() in proof,
                f"missing packet retirement evidence for {name}")
         for result in ("view", "confined", "private", "reuse", "readers", "dispatch", "lifetime", "scratch",
@@ -72,7 +76,7 @@ def _storage() -> list[str]:
     save = dialect.encode("sc", [1, 0, 2], 0)
     clear = dialect.encode("sb", [0, 0, 2], 0)
     return [
-        "Require Import packet_storage.",
+        "Require Import packet_storage packet_storage_replay.",
         "Module Encoded.",
         "Import PacketStorage.",
         "Definition root := 0xc800000000000000.",
@@ -95,6 +99,20 @@ def _storage() -> list[str]:
         "Example raw : reload (supplied root) = Some (true, root) /\\",
         "  reload (supplied 0xe980000080000044) = None.",
         "Proof. vm_compute. repeat split. Qed.",
+        "Import PacketStorageReplay.",
+        f"Definition code := [{save}; {clear}; {load}].",
+        "Definition attempt n := replay code n initial.",
+        "Example stops : snd (fst (attempt 2)) = Exhausted /\\",
+        f"  snd (fst (attempt 3)) = Refused {load} /\\ address (snd (attempt 3)) = F.base + 8 /\\",
+        "  fst (fst (attempt 2)) = fst (fst (attempt 3)) /\\",
+        "  snd (fst (replay (firstn 2 code) 3 initial)) = NoFetch.",
+        "Proof. vm_compute. repeat split. Qed.",
+        "Definition run_image i := fst (replay (F.linked i) 2000",
+        "  (reset regs (C.store_bytes 8 C.stack root []) (fun _ => true))).",
+        "Definition compare i entered := match project i entered with",
+        "  | Some r => run_image i = (rows r, Halted) | None => False end.",
+        "Example returned : compare good true. Proof. vm_compute. reflexivity. Qed.",
+        "Example denied : compare bad false. Proof. vm_compute. reflexivity. Qed.",
         "End Encoded.",
     ]
 
@@ -623,7 +641,7 @@ def _kernel() -> None:
         units.extend((name, (TOOLS / "rocq" / name).read_bytes()) for name in (
             "packet_caller_words.v", "packet_caller_projection.v", "packet_steps.v", "packet_execution.v",
             "packet_residue.v", "packet_view.v", "packet_scratch.v", "packet_capability_bits.v",
-            "packet_storage.v", "packet_observation.v", "packet_consumer.v",
+            "packet_storage.v", "packet_storage_replay.v", "packet_observation.v", "packet_consumer.v",
             "packet_privacy.v", "packet_revocation.v", "packet_owner.v", "packet_readers.v", "packet_dispatch.v",
             "packet_session.v", "packet_guard_execution.v", "packet_sentry.v",
             "packet_caller_switch.v", "packet_registers.v", "packet_scrub.v", "packet_callback.v",
