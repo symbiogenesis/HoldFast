@@ -52,8 +52,20 @@ Definition test p rank w f :=
   compare_progress staged simple (graph staged) (graph simple) p rank w f.
 Definition remaining (s : state) := 1 - nth 1 s 0.
 
+(* Requiring preparation still permits every visible trace of this
+   implementation, but breaks the enabling premise for the fair write. *)
+Definition gated := resolved [Literal 0;Literal 0]
+  [move (Negate (Current 1)) [None;Some (Literal 1)];
+   move (Current 1) [Some (Literal 1);Some (Literal 0)];
+   move (Literal 1) [Some (Literal 0);Some (Literal 0)]] [] [].
+Definition gate w f :=
+  compare_progress gated simple (graph gated) (graph simple) projection remaining w f.
+
 Theorem controls :
   test projection remaining [(1,0)] [(2,1)] = true /\
+  gate [] [] = true /\
+  gate [(1,0)] [] = false /\
+  gate [] [(1,0)] = false /\
   test projection (fun _ => 0) [] [] = false /\
   test projection remaining [(1,1)] [] = false /\
   test projection remaining [] [(0,0)] = false /\
