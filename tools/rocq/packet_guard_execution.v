@@ -356,6 +356,99 @@ Inductive Path i original : Machine -> list Sample -> Machine -> Prop :=
 
 Definition end_at i success := if success : bool then F.raw i else refusal i.
 
+(* [Guard predicates](packet_entry_exclusion.v#guard_arg_ok) in execution
+   order. Later entries describe hypothetical tests, never reads of
+   hidden fields on the refusal path. *)
+Definition predicates c n p :=
+  [true; negb (E.arg_tag c =? 0); true; E.arg_sealed c =? 0;
+   true; true; E.arg_addr c =? E.arg_base c; true; E.arg_base c mod 8 =? 0;
+   true; true; E.arg_len c =? n; true; true; E.arg_perm c =? p].
+
+Definition checks args :=
+  let a := E.ea_arena args in let b := E.ea_result args in
+  let c := E.ea_dst args in let d := E.ea_pkt args in
+  predicates a 136 6 ++ [true] ++
+  predicates b 56 6 ++ [E.arg_base a + 136 <=? E.arg_base b; true] ++
+  predicates c 40 6 ++ [E.arg_base b + 56 <=? E.arg_base c; true] ++
+  predicates d 40 2 ++ [E.arg_base c + 40 <=? E.arg_base d; true].
+
+Fixpoint tests ops args r :=
+  match ops with
+  | [] => []
+  | op :: rest =>
+    let act := action op args r in
+    passed act :: tests rest args (update r act)
+  end.
+
+Lemma project_tests args r : B.call_address_bounded args ->
+  tests program args r = checks args.
+Proof.
+  intros [ha [hb [hc hd]]].
+  unfold program, block, checks, predicates.
+  cbn [tests app action passed update put projection argument t0 t1 t2 t3 PacketGuardWords.fetch].
+  rewrite (end_exact _ 136 ha), (end_exact _ 56 hb), (end_exact _ 40 hc) by lia.
+  reflexivity.
+Qed.
+
+Fixpoint first (flags : list bool) : option nat :=
+  match flags with
+  | [] => None
+  | false :: _ => Some O
+  | true :: tail => option_map S (first tail)
+  end.
+
+Fixpoint line here n :=
+  match n with
+  | O => [here]
+  | S k => here :: line (here + 4) k
+  end.
+
+Definition stopping ops args r :=
+  match first (tests ops args r) with Some k => k | None => length ops end.
+
+Lemma accepts ops args r :
+  PacketGuardWords.run ops args r = true <-> first (tests ops args r) = None.
+Proof.
+  revert r. induction ops as [|op ops ih]; intro r; [easy|].
+  rewrite decision. cbn [tests first]. destruct (passed _); [|easy].
+  rewrite Bool.andb_true_l, ih. destruct (first _); easy.
+Qed.
+
+Definition observed i failure :=
+  match failure with
+  | None => line (F.guard i) (length program)
+  | Some k => line (F.guard i) k ++ [refusal i; refusal i + 4]
+  end.
+
+Definition disclosed args := first (checks args).
+
+Lemma extent here k :
+  length (line here k) = S k /\ last (line here k) 0 = here + 4 * N.of_nat k.
+Proof.
+  revert here. induction k as [|k ih]; intro here; [cbn; lia|].
+  destruct (ih (here + 4)) as [len final].
+  cbn [line length]. rewrite len, Nat2N.inj_succ. split; [reflexivity|].
+  cbn [last]. destruct (line (here + 4) k); [discriminate|]. lia.
+Qed.
+
+(* Recover the first failed word from a PC trace alone. A failure at
+   the last conditional costs as many retirements as success. *)
+Definition identify i (pcs : list N) :=
+  if last pcs 0 =? refusal i + 4 then Some (length pcs - 3)%nat else None.
+
+Theorem recover_site i failure : identify i (observed i failure) = failure.
+Proof.
+  unfold identify. destruct failure as [k|]; cbn [observed].
+  - rewrite length_app, (proj1 (extent _ _)).
+    replace (last (line (F.guard i) k ++ [refusal i; refusal i + 4]) 0)
+      with (refusal i + 4).
+    + rewrite N.eqb_refl. f_equal. cbn [length]. lia.
+    + generalize (line (F.guard i) k). induction l; [reflexivity|].
+      destruct l; [reflexivity|exact IHl].
+  - rewrite (proj2 (extent _ _)). unfold refusal, jump_offset.
+    destruct (_ =? _) eqn:eq; [apply N.eqb_eq in eq; lia|reflexivity].
+Qed.
+
 Theorem sequence i original args ops :
   supplied original args ->
   forall s r live,
@@ -364,7 +457,8 @@ Theorem sequence i original args ops :
   exists rows last,
     Path i original s rows last /\ preserved i original last /\
     pc last = end_at i (PacketGuardWords.run ops args r) /\
-    (length rows <= S (length ops))%nat.
+    (length rows <= S (length ops))%nat /\
+    map location rows = line (pc s) (stopping ops args r).
 Proof.
   intros supplied_args. induction ops as [|op rest ih]; intros s r live available_regs fixed_regs legal_ops ok;
     cbn [checked] in ok; apply andb_true_iff in ok as [loc fetched];
@@ -376,7 +470,7 @@ Proof.
     + econstructor; [exact loc|exact (proj1 fixed_regs)|exact word| |reflexivity|constructor].
       unfold execute. cbv zeta. rewrite other, is_jump, no_link, destination. reflexivity.
     + split; [exact (preserve _ _ _ (F.raw i) (Continue false) fixed_regs) |].
-      split; reflexivity.
+      split; [reflexivity|]. split; reflexivity.
   - rewrite !andb_true_iff in fetched. destruct fetched as [[ready form] tail].
     cbn [legal] in legal_ops. destruct legal_ops as [allowed later].
     pose proof (instruction s (refusal i) args r live op w
@@ -390,13 +484,16 @@ Proof.
     destruct (passed act) eqn:taken.
     + rewrite <- next in tail.
       destruct (ih t _ _ (remember_step s r live args op (refusal i) available_regs) kept (later eq_refl) tail)
-        as [rows [last [path [held [arrived count]]]]].
+        as [rows [last [path [held [arrived [count itinerary]]]]]].
       exists (retired (pc s) w (changes act) :: rows), last.
       split; [econstructor; [exact loc|exact (proj1 fixed_regs)|exact word|exact executed|exact no_access|exact path]|].
-      split; [exact held|]. split; [exact arrived|]. cbn [length]. lia.
+      split; [exact held|]. split; [exact arrived|]. split; [cbn [length]; lia|].
+      cbn [map location]. rewrite itinerary, next. unfold stopping. cbn [tests length].
+      fold act. rewrite taken. cbn [first]. destruct (first _); reflexivity.
     + exists [retired (pc s) w (changes act)], t.
       split; [econstructor; [exact loc|exact (proj1 fixed_regs)|exact word|exact executed|exact no_access|constructor]|].
-      split; [exact kept|]. split; [exact next|]. cbn [length]. lia.
+      split; [exact kept|]. split; [exact next|]. split; [cbn [length]; lia|].
+      unfold stopping. cbn [tests]. fold act. rewrite taken. reflexivity.
 Qed.
 
 Lemma join i original s rows t rest u :
@@ -432,7 +529,8 @@ Lemma reject i original s caller :
   returns original = F.resume i :: caller ->
   preserved i original s -> pc s = refusal i ->
   exists rows last,
-    Path i original s rows last /\ length rows = 2%nat /\ fixed i original last /\
+    Path i original s rows last /\ length rows = 2%nat /\
+    map location rows = [refusal i; refusal i + 4] /\ fixed i original last /\
     pc last = F.resume i /\ returns last = caller /\ bank last 10 = C.Scalar 1.
 Proof.
   intros ok zero stack [[mem [caps [link [active same]]]] [arena returns_same]] here.
@@ -446,7 +544,7 @@ Proof.
     split; [reflexivity|]. intros q l h m n away. rewrite (proj2 (N.eqb_neq _ _) away). auto. }
   exists [retired (pc s) 0x0010051b [PacketSteps.Register 10 0 1]; retired (pc next) 0x8067 []],
     (machine (F.resume i) write_status (memory s) (tags s) caller false).
-  split; [|split; [reflexivity|]; split; [apply switched|repeat split]].
+  split; [|split; [reflexivity|]; split; [cbn [map location]; unfold next; cbn [pc]; now rewrite here|]; split; [apply switched|repeat split]].
   econstructor.
   - now rewrite here.
   - unfold fixed. auto 10.
@@ -493,10 +591,11 @@ Definition result i s args caller last :=
       code = 1 /\ pc last = F.resume i /\ returns last = caller /\ bank last 10 = C.Scalar 1
   end.
 
-Theorem guard i s args caller :
+Theorem schedule i s args caller :
   check i = true -> starts i s args caller ->
   exists rows last,
-    Path i s s rows last /\ (length rows <= 70)%nat /\ result i s args caller last.
+    Path i s s rows last /\ (length rows <= 70)%nat /\
+    map location rows = observed i (disclosed args) /\ result i s args caller last.
 Proof.
   intros ok [here [active [grants [link stack]]]].
   pose proof (proj1 (checked_image _ ok)) as code. rewrite <- here in code.
@@ -504,16 +603,31 @@ Proof.
   set (r := regs 0 0 0 0).
   destruct (sequence i s args program grants s r [] ltac:(intros d member; contradiction) initial
     (program_legal args r) code)
-    as [rows [t [path [kept [at_end count]]]]].
+    as [rows [t [path [kept [at_end [count itinerary]]]]]].
+  unfold stopping in itinerary. rewrite here, (project_tests _ _ (bounded _ _ grants)) in itinerary.
+  pose proof (accepts program args r) as success.
+  rewrite (project_tests _ _ (bounded _ _ grants)) in success. unfold disclosed.
   change (length rows <= 68)%nat in count.
   unfold result. rewrite <- (guard_decision args r (bounded _ _ grants)).
   destruct (PacketGuardWords.run program args r).
-  - exists rows, t. split; [exact path|]. split; [lia|]. split; [exact (proj1 kept)|].
+  - rewrite (proj1 success eq_refl) in *.
+    exists rows, t. split; [exact path|]. split; [lia|]. split; [exact itinerary|]. split; [exact (proj1 kept)|].
     split; [exact at_end|]. split; [exact kept|]. exact (retained _ _ _ _ grants kept).
   - destruct (reject i s t caller ok (proj1 grants) stack kept at_end)
-      as [rest [last [failed [cost [preserve_regs status]]]]].
+      as [rest [last [failed [cost [reply [preserve_regs status]]]]]].
+    destruct (first (checks args)) as [k|]; [|intuition discriminate].
     exists (rows ++ rest), last. split; [eapply join; eassumption|].
-    split; [rewrite length_app; lia|]. split; [exact preserve_regs|]. auto.
+    split; [rewrite length_app; lia|]. split; [now rewrite map_app, itinerary, reply|].
+    split; [exact preserve_regs|]. auto.
+Qed.
+
+Theorem guard i s args caller :
+  check i = true -> starts i s args caller ->
+  exists rows last,
+    Path i s s rows last /\ (length rows <= 70)%nat /\ result i s args caller last.
+Proof.
+  intros ok init. destruct (schedule _ _ _ _ ok init) as [rows [last [path [bound [_ verdict]]]]].
+  exists rows, last. auto.
 Qed.
 
 (* On success the abbreviated observations recover all four original data
@@ -535,5 +649,97 @@ Proof.
   cbn [argno argument] in ar, res, dest, packet.
   unfold PacketExecution.inputs. rewrite ar, res, dest, packet. destruct args; reflexivity.
 Qed.
+
+Lemma failed flags k :
+  first flags = Some k -> nth_error flags k = Some false.
+Proof.
+  revert k. induction flags as [|b flags ih]; intros k; [discriminate|].
+  destruct b; cbn [first].
+  - destruct (first flags) eqn:f; [|discriminate]. injection 1 as <-. now apply ih.
+  - injection 1 as <-. reflexivity.
+Qed.
+
+Theorem budget i args : (length (observed i (disclosed args)) <= 68)%nat.
+Proof.
+  unfold disclosed. destruct (first (checks args)) as [k|] eqn:choice.
+  - pose proof (failed _ _ choice) as miss.
+    assert (in_range : (k < 67)%nat).
+    { change (k < length (checks args))%nat. apply nth_error_Some. congruence. }
+    assert (earlier : k <> 66%nat) by (intros ->; discriminate).
+    cbn [observed]. rewrite length_app, (proj1 (extent _ _)). cbn [length]. lia.
+  - reflexivity.
+Qed.
+
+Definition complete i s rows t :=
+  Steps (F.linked i) s rows t /\
+  Forall (fun row => local_pc i (location row) = true) rows /\
+  local_pc i (pc t) = false.
+
+Lemma unambiguous i original s rows t : Path i original s rows t ->
+  local_pc i (pc t) = false ->
+  forall other u, complete i s other u -> rows = other /\ t = u.
+Proof.
+  induction 1 as [s|s w es t rest final active saved fetch_at ran quiet tail ih];
+    intros done other u [rival [local outside]];
+    inversion rival as [|a x changes b more z live fetched executed after]; subst.
+  - easy.
+  - inversion local; subst. cbn [location] in *. congruence.
+  - congruence.
+  - rewrite fetch_at in fetched. injection fetched as <-. rewrite ran in executed.
+    injection executed as <- <-. inversion local; subst.
+    destruct (ih done more u ltac:(unfold complete; auto)) as [-> ->]. auto.
+Qed.
+
+Theorem finished i s args caller rows t :
+  check i = true -> starts i s args caller -> complete i s rows t ->
+  map location rows = observed i (disclosed args) /\
+  PacketExecution.transfers rows = [] /\ result i s args caller t.
+Proof.
+  intros ok start run.
+  destruct (schedule _ _ _ _ ok start) as [history [last [path [_ [shape outcome]]]]].
+  assert (done : local_pc i (pc last) = false).
+  { destruct (checked_image _ ok) as [_ [_ [_ [left [right _]]]]].
+    destruct outcome as [_ verdict]. destruct (E.run_entry_guard args) in verdict.
+    - now rewrite (proj1 verdict).
+    - now rewrite (proj1 (proj2 verdict)). }
+  destruct (unambiguous _ _ _ _ _ path done _ _ run) as [<- <-].
+  split; [exact shape|]. split; [exact (proj2 (trace _ _ _ _ _ path))|exact outcome].
+Qed.
+
+(* Control-flow observation excludes register values. Distinct bases may
+   be visible in the register write effects even on two accepting runs. *)
+Theorem disclosure i s a caller rows t s' a' caller' rows' t' :
+  check i = true ->
+  starts i s a caller -> complete i s rows t ->
+  starts i s' a' caller' -> complete i s' rows' t' ->
+  (map location rows = map location rows' <-> disclosed a = disclosed a').
+Proof.
+  intros ok left run right other.
+  rewrite (proj1 (finished _ _ _ _ _ _ ok left run)), (proj1 (finished _ _ _ _ _ _ ok right other)).
+  split; [|now intros ->]. intro same. apply (f_equal (identify i)) in same.
+  now rewrite !recover_site in same.
+Qed.
+
+Definition overlap :=
+  let a := E.valid_entry_args 0 in
+  E.mkEntryArgs (E.ea_arena a) (E.ea_result a) (E.ea_dst a)
+    (E.mkCapArg 1 0 224 224 40 2).
+
+Example equal_lengths i :
+  disclosed (E.valid_entry_args 0) = None /\
+  disclosed overlap = Some 65%nat /\
+  length (observed i None) = length (observed i (Some 65%nat)) /\
+  observed i None <> observed i (Some 65%nat).
+Proof.
+  split; [reflexivity|]. split; [reflexivity|]. split; [reflexivity|].
+  intro same. apply (f_equal (identify i)) in same.
+  rewrite !recover_site in same. discriminate.
+Qed.
+
+Example first_fault :
+  let a := E.valid_entry_args 0 in
+  let invalid := E.mkCapArg 0 1 1 2 3 4 in
+  disclosed (E.mkEntryArgs invalid (E.ea_result a) (E.ea_dst a) invalid) = Some 1%nat.
+Proof. reflexivity. Qed.
 
 End PacketGuardExecution.

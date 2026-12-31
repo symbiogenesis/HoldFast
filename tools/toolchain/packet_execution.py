@@ -19,6 +19,9 @@ _LAWS = (
     "PacketGuardExecution.instruction", "PacketGuardExecution.sequence", "PacketGuardExecution.reject",
     "PacketGuardExecution.program_legal", "PacketGuardExecution.bounded", "PacketGuardExecution.guard",
     "PacketGuardExecution.trace", "PacketGuardExecution.raw_inputs",
+    "PacketGuardExecution.schedule", "PacketGuardExecution.finished", "PacketGuardExecution.budget",
+    "PacketGuardExecution.recover_site", "PacketGuardExecution.disclosure",
+    "PacketGuardExecution.equal_lengths", "PacketGuardExecution.first_fault",
     "PacketSentry.enter", "PacketSentry.safe", "PacketSentry.prefix", "PacketSentry.dispatch",
     "PacketSentry.stack", "PacketSentry.progress", "PacketSentry.first_exit", "PacketSentry.before_metadata",
     "PacketSentrySwitch.through_switches", "PacketSentrySwitch.stable", "PacketSentrySwitch.descriptor",
@@ -215,6 +218,9 @@ def _sentry(key: str, image: str) -> list[str]:
         f"Proof. exact (PacketSentry.progress _ checked_sentry_{key}). Qed.",
         f"Definition guard_{key} s args caller := PacketGuardExecution.guard {image} s args caller",
         f"  (proj1 (PacketSentry.layout _ checked_sentry_{key})).",
+        f"Definition disclosure_{key} s a c rows t s' a' c' rows' t' :=",
+        f"  PacketGuardExecution.disclosure {image} s a c rows t s' a' c' rows' t'",
+        f"    (proj1 (PacketSentry.layout _ checked_sentry_{key})).",
         f"Definition metadata_{key} s args rows last dst pkt :=",
         f"  PacketSentry.before_metadata {image} s args rows last dst pkt checked_sentry_{key}.",
         f"Theorem callbacks_{key} : PacketSentrySwitch.interruptible {image}.",
@@ -290,6 +296,7 @@ def render(records: dict[str, list[str]], visits: dict[str, list[int]]) -> tuple
         image = f"LinkedPacket.image_{key}"
         lines.extend(_sentry(key, image))
         refs.extend((f"ExecutedPacket.guard_{key}", f"ExecutedPacket.sentry_{key}", f"ExecutedPacket.metadata_{key}"))
+        refs.append(f"ExecutedPacket.disclosure_{key}")
         refs.extend((f"ExecutedPacket.callbacks_{key}", f"ExecutedPacket.resumed_metadata_{key}"))
         refs.extend((f"ExecutedPacket.startup_{key}", f"ExecutedPacket.boundary_{key}"))
         refs.extend((f"ExecutedPacket.order_{key}", f"ExecutedPacket.schedule_{key}"))
