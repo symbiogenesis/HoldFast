@@ -354,7 +354,7 @@ def verify_projection(root: Path, projection: bytes, bounds: frames.Certificate 
 def qualify_with_frames(root: Path) -> tuple[bytes, dict[str, object]]:
     service = native_stage0_ir.lower_source_to_stage0_ir(root, Path("examples/copy_service.hf"), schema=2)
     digest = sha256_bytes(canonical_bytes(service["erased_ir"]))
-    _require(digest == observations.IR_SHA256, "erased module differs from the independent service replay")
+    _require(digest == observations.IR_SHA256, "erased module differs from the reviewed service export")
     projection = project(cast("Row", service["erased_ir"]))
     bounds = frame_certificate(cast("Row", service["erased_ir"]), service)
     return bounds.unit, {

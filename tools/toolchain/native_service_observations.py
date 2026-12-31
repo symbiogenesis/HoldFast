@@ -17,7 +17,9 @@ from toolchain import proofenv, rocq_cache
 from toolchain.hashing import sha256_bytes
 from toolchain.jsonutil import canonical_bytes
 
-IR_SHA256 = "1f949d5e7983ba7a7bf42c102e9aa03a0f1d5277810b2e7197ef8ab1d45659cc"
+# [The export control](../tests/test_holdfast_native_stage0_ir.py) connects the
+# current contract locations to the independent replay's frozen service.
+IR_SHA256 = "028c8a6c9f591537f234e726ff13d379b31cb25657602aa05d62622012976787"
 _CALLER = {
     "q25bb-copy-client.c": "c7aa335602bc1512892c571459226a6d9d164eda8e4f6e057414a67dfb683e44",
     "q25bb-copy-client.h": "7820ab3f57345e0d3c5bb0abc360e470493e572dfde9e2309c78b6b050c2c41d",

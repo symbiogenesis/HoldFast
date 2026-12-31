@@ -6,6 +6,7 @@ from __future__ import annotations
 import copy
 import io
 import json
+import re
 import tempfile
 from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import replace
@@ -79,6 +80,49 @@ def _rocq_proofs_case() -> None:
     ensure(axioms == [], f"expected 0 axioms under rocqchk, got {axioms!r}")
 
 
+def _at_reviewed_service_locations(export: Row) -> Row:
+    """Check the two added guarantees account for every change from the frozen byte offsets."""
+    source = (ROOT / "examples/copy_service.hf").read_bytes()
+    current = sha256_bytes(source)
+    additions: list[tuple[int, int]] = []
+    for guarantee in (
+        b"    ensures result == (if (((produced.WrappingSub(consumed)) & 0xFFu32) <= 255u32)\n"
+        b"        (produced.WrappingSub(consumed)) & 0xFFu32 else 0u32)\n",
+        b"    ensures result == (generation != 0u32 && RingOccupancy(old(ring.Produced), old(ring.Consumed)) == 0u32)\n",
+    ):
+        ensure(source.count(guarantee) == 1, f"expected one added guarantee {guarantee!r}")
+        start = source.index(guarantee)
+        additions.append((start, start + len(guarantee)))
+    original = source
+    for start, end in reversed(additions):
+        original = original[:start] + original[end:]
+    reviewed = sha256_bytes(original)
+    ensure(reviewed == "621bcbbc53e57ff7a6d0e5da31517a900fdea58709e1fbc9677f9c87b413a9ad",
+           "copy service differs outside the two new guarantees")
+
+    def offset(position: int) -> int:
+        ensure(all(not a < position < b for a, b in additions), "executable site within a new guarantee")
+        return position - sum(b - a for a, b in additions if position >= b)
+
+    def site(match: re.Match[str]) -> str:
+        return f"@{offset(int(match[1]))}:{offset(int(match[2]))}#"
+
+    def relocate(value: Row) -> Row:
+        if "source_sha256" in value:
+            ensure(value["source_sha256"] == current, "unexpected source identity")
+            value["source_sha256"] = reviewed
+        if "span" in value:
+            value["span"] = [offset(n) for n in value["span"]]
+        if "site_id" in value:
+            value["site_id"] = re.sub(r"@(\d+):(\d+)#", site, value["site_id"])
+        return value
+
+    result: Row = json.loads(canonical_bytes(export), object_hook=relocate)
+    if "proof_erasure" in result:
+        result["proof_erasure"]["erased_ir_sha256"] = sha256_bytes(canonical_bytes(result["erased_ir"]))
+    return result
+
+
 def _clients_lowering_and_erasure_case() -> None:
     ensure(
         native_stage0_ir.RULE_FAMILIES == EXPECTED_RULE_FAMILIES,
@@ -86,7 +130,12 @@ def _clients_lowering_and_erasure_case() -> None:
     )
     for rel in (Path("examples/first_slice.hf"), Path("examples/copy_service.hf")):
         report = native_stage0_ir.lower_source_to_stage0_ir(ROOT, rel)
-        ensure(sha256_bytes(canonical_bytes(report) + b"\n") == _V1_EXPORTS[rel.name], f"reviewed v1 export changed for {rel}")
+        reviewed = report
+        if rel.name == "copy_service.hf":
+            ensure(sha256_bytes(canonical_bytes(report) + b"\n") ==
+                   "1fe296a68b09b4881bd906dd3bb5e4b93b12fd1c82c75ce3c90293145e70d826", "current service export changed")
+            reviewed = _at_reviewed_service_locations(report)
+        ensure(sha256_bytes(canonical_bytes(reviewed) + b"\n") == _V1_EXPORTS[rel.name], f"reviewed v1 export changed for {rel}")
         ensure(report.get("schema") == 1, f"unexpected schema for {rel}: {report.get('schema')!r}")
         ensure(
             report.get("scope") == "holdfast-native-stage0-ir-v1",
@@ -437,6 +486,8 @@ def _projected_slot_case() -> None:
     projection = native_slot_replay.project(service)
     ensure(
         sha256_bytes(canonical_bytes(service)) == report["erased_ir_sha256"]
+        == "028c8a6c9f591537f234e726ff13d379b31cb25657602aa05d62622012976787"
+        and sha256_bytes(canonical_bytes(_at_reviewed_service_locations(service)))
         == "1f949d5e7983ba7a7bf42c102e9aa03a0f1d5277810b2e7197ef8ab1d45659cc"
         and report["projection_sha256"] == sha256_bytes(projection),
         "proof subject diverges from the schema 2 command export",

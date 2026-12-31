@@ -44,7 +44,7 @@ def _source_bindings() -> None:
                  b"let b2 = (u32.From(sub[2usize])).ShiftLeft(8usize)"),
                 (b"index & 63u32", b"index & 31u32"),
                 (b"if (code == 3u8) { return Accepted; }", b"if (code == 3u8) { return Free; }"),
-                (b"produced.WrappingSub(consumed)", b"consumed.WrappingSub(produced)"),
+                (b"let raw = (produced.WrappingSub(consumed))", b"let raw = (consumed.WrappingSub(produced))"),
                 (b"public const u32 CAPACITY = 64u32", b"public const u32 CAPACITY = 63u32"),
             ):
                 ensure(source.count(old) == 1, f"expected one source site for {old!r}")

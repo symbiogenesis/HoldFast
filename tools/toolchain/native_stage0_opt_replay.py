@@ -40,9 +40,18 @@ _PACKET_EDITS = {
     "ComputePacketChecksum": ("acc ^ pkt[4 + i]", "acc ^ pkt[(2usize + 2usize) + (i + 0usize)]"),
     "PrepareAndValidatePacket": ("let expectedChecksum = pkt[2];", "let expectedChecksum = pkt[1usize + 1usize];"),
 }
+
+
+def _occupancy_probe(expression: str) -> str:
+    """Keep the variant's exact postcondition in sync with its unoptimized body."""
+    return (f"    ensures result == (if (({expression}) <= 255u32)\n"
+            f"        {expression} else 0u32)\n"
+            f"{{\n    let raw = {expression};")
+
+
 _SLOT_EDITS = {
-    "RingOccupancy": ("(produced.WrappingSub(consumed)) & 0xFFu32",
-                      "(produced.WrappingSub(consumed) | 0u32) & (0xF0u32 | 0x0Fu32)"),
+    "RingOccupancy": (_occupancy_probe("(produced.WrappingSub(consumed)) & 0xFFu32"),
+                      _occupancy_probe("(produced.WrappingSub(consumed) | 0u32) & (0xF0u32 | 0x0Fu32)")),
     "SlotIndex": ("index & 63u32", "(index | 0u32) & (31u32 | 32u32)"),
 }
 

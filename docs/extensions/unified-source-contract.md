@@ -384,8 +384,15 @@ require separate proofs.
 
 ### Stage 0 ordered accesses
 
-Both the packet and service commands check the erased export against the
-digest from [FreeHold's independent replay](../assurance/completion-log.md#q25dd-define-and-admit-the-native-compiler-interpretations).
+The packet command checks the erased export against the digest from
+[FreeHold's independent replay](../assurance/completion-log.md#q25dd-define-and-admit-the-native-compiler-interpretations).
+The service command checks the exact export with the occupancy and
+generation guarantees. The [export tests](../../tools/tests/test_holdfast_native_stage0_ir.py#_at_reviewed_service_locations)
+also verify the original digests for both schemas. They remove just those
+two clauses to check the original source digest and translate byte offsets
+in spans and site identifiers back to the reviewed locations. The full
+schema 1 report and the erased schema 2 module must then match byte for
+byte, including all executable operations and frame layouts.
 The [traced evaluator](../../tools/rocq/native_stage0_trace.v#traced)
 records the address and value of each successful byte read and write.
 [Removing the log](../../tools/rocq/native_stage0_trace.v#forget_events)
