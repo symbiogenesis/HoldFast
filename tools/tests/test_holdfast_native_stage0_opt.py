@@ -434,11 +434,16 @@ def _pipeline_results(checked: dict[str, Any]) -> None:
             "StageOverflow.controls", "packet_effects.transfer_words", "slots_effects.transfer_words",
             "packet_effects.calls_3", "packet_effects.calls_9", "slots_effects.calls_0"}
            <= set(checked["pipeline_theorems"]), "missing callee transfer proof")
+    ensure({"StageActivation.covered", "StageActivation.stack", "StageActivation.measured", "StageActivation.exact",
+            "StageActivation.bound", "StageActivation.suspended", "StageActivation.execution", "StageActivation.coverage",
+            "StageActivation.controls", "packet_effects.charged_3", "packet_effects.charged_9", "slots_effects.charged_0"}
+           <= set(checked["pipeline_theorems"]), "missing stack or call transfer bound")
     ensure({"StageReuse.reproduce", "StageReuse.valid", "StageReuse.exact_rebuild", "StageReuse.replay",
             "StageReuse.controls", "slots_effects.incremental_service"} <= set(checked["pipeline_theorems"]),
            "missing copied-body check or mixed rebuild proof")
     for name in ("loops", "specialize", "inline", "pipeline", "reuse", "layout", "stack", "work", "delivery",
-                 "fault", "placement", "bank", "machine", "realization", "certificate", "window", "return", "overflow"):
+                 "fault", "placement", "bank", "machine", "realization", "certificate", "window", "return", "overflow",
+                 "activation"):
         filename = f"native_stage0_{name}.v"
         ensure(checked["pipeline_sha256"][filename] == sha256_bytes((TOOLS / "rocq" / filename).read_bytes()),
                f"wrong proof identity for {filename}")
@@ -494,6 +499,11 @@ def _pipeline_results(checked: dict[str, Any]) -> None:
                 ensure(after >= b + max(0, m - 24) * 16, f"missing overflow charge for {function}")
     ensure(packet["registers"]["PrepareAndValidatePacket"]["peak_private_bytes"] == [320, 320],
            "validator must reserve the caller register window in addition to its spill frames")
+    ensure(packet["registers"]["PrepareAndValidatePacket"]["call_word_bound"] == [62, 62]
+           and service["registers"]["Submit"]["call_word_bound"] == [12020, 12020]
+           and service["registers"]["Take"]["call_word_bound"] == [2229, 2157]
+           and service["registers"]["CopyStagedPrefix"]["call_word_bound"] == [0, 0],
+           "call blocks count both cleanups and no caller saves in a leaf")
     savings = {name: before - after for name, row in service["registers"].items()
                for before, after in [row["peak_private_bytes"]] if before != after}
     ensure(savings == {"CopyStagedPrefix": 576, "Submit": 576, "Take": 320}
@@ -595,6 +605,16 @@ def _undercharged_save_case() -> None:
            f"wrong missing caller save refusal: {detail[:700]}")
 
 
+def _undercharged_transfer_case() -> None:
+    """Keep the stack intact but omit a result move in the compact call charge."""
+    with patch.dict(native_stage0_pipeline._CALL_WORDS, {"PrepareAndValidatePacket": (62, 61)}), \
+            TestCase().assertRaises(RuntimeError) as refused:
+        native_stage0_opt.qualify_native_stage0_opt(ROOT)
+    detail = str(refused.exception)
+    ensure("packet_effects.v" in detail and "Unable to unify" in detail,
+           f"wrong missing transfer charge refusal: {detail[:700]}")
+
+
 def _wrong_cleanup_case() -> None:
     """Leave every restore intact but erase the penultimate slot twice."""
     encode = dialect.encode
@@ -662,6 +682,7 @@ def cases() -> list[Case]:
         Case("NativeStage0Opt rejects invalid spill indices and kinds", _allocation_refusals_case),
         Case("NativeStage0Opt refuses an understated stack peak", _undercharged_stack_case, lane="toolchain"),
         Case("NativeStage0Opt refuses a missing caller save", _undercharged_save_case, lane="toolchain"),
+        Case("NativeStage0Opt refuses a missing return move charge", _undercharged_transfer_case, lane="toolchain"),
         Case("NativeStage0Opt refuses a cleanup word targeting the adjacent slot", _wrong_cleanup_case,
              lane="toolchain"),
         Case("NativeStage0Opt refuses a scalar reload in the last capability slot", _wrong_overflow_case,
