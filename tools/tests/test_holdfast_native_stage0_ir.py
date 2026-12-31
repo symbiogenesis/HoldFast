@@ -359,6 +359,19 @@ def _projected_packet_case() -> None:
     with raises(RuntimeError, msg="accepted a malformed loan flag in the JSON bytes") as refusal:
         native_packet_replay.verify_projection(ROOT, projection, broken)
     ensure("projected_frames.v" in str(refusal.exception), f"wrong flag refusal: {refusal.exception}")
+    # Leave the operations, parameter-to-slot consistency and frame kinds intact.
+    # Only comparison with the reviewed declaration can detect the type drift.
+    for change in ("widened byte argument", "wrong result type"):
+        stale = copy.deepcopy(packet)
+        checksum, = [fn for fn in stale["functions"] if fn["name"] == "ComputePacketChecksum"]
+        if change == "widened byte argument":
+            checksum["parameters"][1]["type"] = "u32"
+            checksum["frame"]["spill_slots"][1]["type"] = "u32"
+        else:
+            checksum["result_type"] = "usize"
+        with raises(RuntimeError, msg=f"accepted {change}") as drift:
+            native_packet_replay.verify_projection(ROOT, projection, native_packet_replay.frame_certificate(stale))
+        ensure("projected_frames.v" in str(drift.exception), f"wrong {change} refusal: {drift.exception}")
     # A redundant read is invisible to the classifier, returned view and final memory.
     read = b"(IRRead 2 1 (EConst 0))"
     ensure(projection.count(read) == 1, "ambiguous magic read")

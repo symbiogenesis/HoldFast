@@ -49,9 +49,17 @@ Inductive term :=
 | Cases (value : term) (arms : list term)
 | Arm (name : string) (binders : list (option string)) (body : term).
 
+Record formal := Param {
+  identifier : string;
+  passing : string;
+  category : string;
+  kind : SlotKind
+}.
+
 Record source := Frame {
   name : string;
-  modes : list string;
+  inputs : list formal;
+  output_type : string;
   layout : list (string * SlotKind);
   body : term
 }.
@@ -74,29 +82,66 @@ Definition service_names := scalar_calls ++
   ["ReadU32"; "WriteU32"; "WriteSlotStateBytes"; "HasLiveRequestId"; "CanSubmit"; "CanTake";
    "CopyStagedPrefix"; "Submit"; "Take"; "InitGeneration"].
 
-(* Check both ends of each static call before flattening the ring and
-   passing the registers to an evaluator without parameter modes. *)
-Definition signature (fn : string) :=
+(* The [packet](../../examples/first_slice.hf) and
+   [copy service](../../examples/copy_service.hf) define the two reviewed
+   interfaces. Keep parameter order and result types through decoding.
+   The scalar names below are the runtime spellings in schema 2. *)
+Definition contract (fn : string) : list formal * string :=
+  let val x t := Param x "byval" t SlotInt in
+  let ref x t := Param x "ref" t SlotInt in
+  let read x := Param x "in" "Span" SlotCap in
+  let write x := Param x "ref" "Span" SlotCap in
+  let ring := Param "ring" "in" "RingHeader" SlotInt in
+  let counts := [val "produced" "u32"; val "consumed" "u32"] in
+  let change := [val "current" "SlotState"; val "next" "SlotState"; val "readers" "u32"] in
+  let gen := val "generation" "u32" in
+  let id := val "requestId" "u32" in
+  let op := val "op" "u32" in
+  let size x := val x "usize" in
+  let byte x := val x "u8" in
   match fn with
-  | "WritePacket8" => "ref" :: repeat "byval" 8
-  | "PrepareSliceHeader" => ["ref"]
-  | "ComputePacketChecksum" => ["in"; "byval"; "byval"]
-  | "CopyPacketToDst" => ["ref"; "in"; "byval"]
-  | "PrepareAndValidatePacket" => ["ref"; "in"]
-  | "CanTransitionSlot" | "StepSlotTransition" => repeat "byval" 3
-  | "ViewValid" | "RingOccupancy" => repeat "byval" 2
-  | "SlotIndex" | "LowByte" | "PayloadLimit" | "UsizeToU32"
-  | "SlotStateCode" | "DecodeSlotState" => ["byval"]
-  | "InitGeneration" => ["ref"; "byval"]
-  | "WriteSlotStateBytes" => "ref" :: repeat "byval" 3
-  | "ReadU32" => ["in"; "byval"]
-  | "WriteU32" => ["ref"; "byval"; "byval"]
-  | "HasLiveRequestId" | "CanTake" => ["in"; "in"; "byval"]
-  | "CanSubmit" => "in" :: "in" :: repeat "byval" 5
-  | "CopyStagedPrefix" => ["ref"; "in"; "byval"; "byval"]
-  | "Submit" => ["ref"; "ref"; "ref"; "byval"; "byval"; "byval"; "in"; "byval"; "byval"; "ref"]
-  | "Take" => ["ref"; "ref"; "in"; "ref"; "byval"; "ref"; "ref"]
-  | _ => []
+  | "WritePacket8" => (write "pkt" :: map byte ["b0";"b1";"b2";"b3";"b4";"b5";"b6";"b7"], "Unit")
+  | "PrepareSliceHeader" => ([write "dst"], "Span")
+  | "ComputePacketChecksum" => ([read "pkt"; byte "rawLen"; size "payloadLen"], "u8")
+  | "CopyPacketToDst" => ([write "dst"; read "pkt"; size "payloadLen"], "Unit")
+  | "PrepareAndValidatePacket" => ([write "dst"; read "pkt"], "Result")
+  | "CanTransitionSlot" => (change, "bool")
+  | "StepSlotTransition" => (change, "SlotState")
+  | "ViewValid" => (counts, "bool")
+  | "RingOccupancy" => (counts, "u32")
+  | "SlotIndex" => ([val "index" "u32"], "u32")
+  | "LowByte" => ([val "v" "u32"], "u8")
+  | "PayloadLimit" => ([op], "usize")
+  | "UsizeToU32" => ([size "v"], "u32")
+  | "SlotStateCode" => ([val "state" "SlotState"], "u8")
+  | "DecodeSlotState" => ([byte "code"], "SlotState")
+  | "InitGeneration" => ([ref "ring" "RingHeader"; gen], "bool")
+  | "WriteSlotStateBytes" =>
+      ([write "meta"; size "metaOff"; byte "stateCode"; byte "readers"], "Unit")
+  | "ReadU32" => ([read "buf"; size "off"], "u32")
+  | "WriteU32" => ([write "buf"; size "off"; val "v" "u32"], "Unit")
+  | "HasLiveRequestId" => ([ring; read "meta"; id], "bool")
+  | "CanTake" => ([ring; read "meta"; size "capacity"], "bool")
+  | "CanSubmit" => ([ring; read "meta"; gen; id; op; size "extent"; size "length"], "bool")
+  | "CopyStagedPrefix" =>
+      ([write "dst"; read "staging"; size "stageOff"; size "count"], "Unit")
+  | "Submit" => ([ref "ring" "RingHeader"; write "meta"; write "staging"; gen; id; op;
+      read "src"; size "extent"; size "length"; ref "signal" "u32"], "bool")
+  | "Take" => ([ref "ring" "RingHeader"; write "meta"; read "staging"; write "dst";
+      size "capacity"; ref "outLength" "usize"; ref "outRequestId" "u32"], "bool")
+  | _ => ([], "")
+  end.
+
+Definition signature fn := map passing (fst (contract fn)).
+
+Fixpoint same_inputs expected actual :=
+  match expected, actual with
+  | [], [] => true
+  | x :: xs, y :: ys =>
+      String.eqb (identifier x) (identifier y) && String.eqb (passing x) (passing y) &&
+      String.eqb (category x) (category y) && slot_kind_eqb (kind x) (kind y) &&
+      same_inputs xs ys
+  | _, _ => false
   end.
 
 Fixpoint same_modes expected supplied :=
@@ -121,6 +166,27 @@ Definition register f x :=
   | "ring" :: rest => position x (["ring.Generation"; "ring.Produced"; "ring.Consumed"] ++ rest)
   | _ => position x names
   end.
+
+Definition labels p :=
+  if String.eqb (category p) "RingHeader"
+  then ["ring.Generation"; "ring.Produced"; "ring.Consumed"] else [identifier p].
+
+Fixpoint numbered f i names :=
+  match names with
+  | [] => true
+  | x :: rest =>
+      match register f x with
+      | Some r => Nat.eqb i r && numbered f (S i) rest
+      | None => false
+      end
+  end.
+
+Definition interface f :=
+  let expected := contract (name f) in
+  negb (String.eqb (snd expected) "") &&
+  same_inputs (fst expected) (inputs f) &&
+  String.eqb (snd expected) (output_type f) &&
+  numbered f 0 (flat_map labels (inputs f)).
 
 Definition field f base key :=
   if String.eqb base "ring" then option_map EVar (register f (String.append "ring." key)) else
@@ -546,11 +612,11 @@ Definition read_body f capacity stmts :=
   else packet f capacity stmts.
 
 Definition interpret f capacity :=
-  match body f, signature (name f) with
-  | Block stmts, (_ :: _) as expected =>
-    if same_modes expected (modes f)
+  match body f with
+  | Block stmts =>
+    if interface f
     then option_map (IRFrame (map snd (layout f))) (read_body f capacity stmts) else None
-  | _, _ => None
+  | _ => None
   end.
 
 Definition run f capacity env depth st :=
