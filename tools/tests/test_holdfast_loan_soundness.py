@@ -7,9 +7,9 @@ import tempfile
 from functools import partial
 from pathlib import Path
 
-from tests.harness import TOOLS, Case, ensure
+from tests.harness import TOOLS, Case, ensure, raises
 from tests.test_holdfast_graded import _replay
-from toolchain import proofenv, rocq_cache
+from toolchain import loan_saturation, proofenv, regions, rocq_cache
 
 _LOAN_SEMANTICS_PROOFS = (
     "places_disjoint_elem_ne",
@@ -21,6 +21,18 @@ _LOAN_SEMANTICS_PROOFS = (
     "write_tag_preserving_stamps",
     "push_cap_preserving_stamps",
     "polonius_closure_sound",
+)
+
+_SATURATION_PROOFS = (
+    "exact",
+    "terminates",
+    "answers",
+    "decision",
+    "validates_iff",
+    "least",
+    "all_paths",
+    "certificate_exact",
+    "scoped_exact",
 )
 
 _LOAN_SOUNDNESS_PROOFS = (
@@ -46,8 +58,61 @@ _LOAN_SOUNDNESS_PROOFS = (
 
 _CERTIFICATE_HARNESS = r"""
 From Stdlib Require Import List.
-Require Import loan_semantics loan_soundness.
+Require Import loan_semantics loan_saturation loan_soundness loan_saturation_audit.
 Import ListNotations LoanSemantics LoanSoundness.
+
+(* A successor cycle and a local subset cycle have no issuing event.
+   A merely closed table can spuriously justify itself with either. *)
+Definition loop_graph issues contains :=
+  {| cfg_entry := 2; cfg_exits := [2];
+     cfg_nodes := [Build_cfg_node 0 INop [1]; Build_cfg_node 1 INop [0]];
+     cfg_issues := issues; cfg_subsets := [(0,10,20); (0,20,10)];
+     cfg_live := [(0,10); (1,10)]; cfg_kills := []; cfg_contains := contains |}.
+Definition cyclic := [(1,10,9); (0,20,9); (0,10,9)].
+Definition forged := loop_graph [] cyclic.
+Definition minimal := Build_machine_state [] [] [] 1.
+Definition loop_cert g := Build_loan_cert minimal g [] [] [].
+
+Example reject_self_support :
+  check_polonius_closure forged = true /\
+  LoanSaturation.validate forged = false /\
+  check_loan_certificate (loop_cert forged) = false /\
+  check_scoped_loan_exit minimal forged [] [] = None /\
+  check_loan_certificate (loop_cert (loop_graph [] [])) = true /\
+  check_scoped_loan_exit minimal (loop_graph [] []) [] [] = Some (2,minimal).
+Proof. vm_compute. repeat split; reflexivity. Qed.
+
+Definition seeded := loop_graph [(0,10,9)].
+Example check_both_inclusions :
+  LoanSaturation.validate (seeded [(0,10,9); (0,20,9)]) = false /\
+  LoanSaturation.validate (seeded ((0,10,9) :: cyclic)) = true /\
+  LoanSaturation.validate (seeded ((0,20,8) :: cyclic)) = false /\
+  check_loan_certificate (loop_cert (seeded cyclic)) = true.
+Proof. vm_compute. repeat split; reflexivity. Qed.
+
+Definition changed_edges :=
+  {| cfg_entry := 0; cfg_exits := [2];
+     cfg_nodes := [Build_cfg_node 0 INop [1;2;3]; Build_cfg_node 0 INop [4]];
+     cfg_issues := [(0,10,9)]; cfg_subsets := [];
+     cfg_live := [(1,10); (2,10); (4,10); (5,10)];
+     cfg_kills := [(2,9)]; cfg_contains := [(0,10,9); (1,10,9)] |}.
+Example respect_edges_and_budget :
+  LoanSaturation.validate changed_edges = true /\
+  LoanSaturation.decide changed_edges 2 (0,10,9) = None /\
+  LoanSaturation.decide changed_edges 3 (1,10,9) = Some true /\
+  LoanSaturation.decide changed_edges 3 (2,10,9) = Some false /\
+  LoanSaturation.decide changed_edges 3 (3,10,9) = Some false /\
+  LoanSaturation.decide changed_edges 3 (4,10,9) = Some false /\
+  LoanSaturation.decide changed_edges 3 (5,10,9) = Some false /\
+  LoanSaturation.decide changed_edges 90 (1,10,9) = Some true.
+Proof. vm_compute. repeat split; reflexivity. Qed.
+
+Fail Definition merely_closed : forall g, check_polonius_closure g = true <->
+  LoanSaturationAudit.flow g (cfg_contains g) := LoanSaturationAudit.validates_iff.
+Fail Definition no_budget : forall g fuel p o l,
+  (LoanSaturation.decide g fuel (p,o,l) = Some true <-> polonius_flow g p o l) /\
+  (LoanSaturation.decide g fuel (p,o,l) = Some false <-> ~ polonius_flow g p o l) :=
+  LoanSaturationAudit.decision.
 
 (* Positive: Polonius branching CFG with subset closure across join *)
 Example pos_polonius_branch_cfg :
@@ -350,7 +415,7 @@ def _replay_certificate_harness(*, batch: rocq_cache.BatchChecker | None = None)
         rocq_cache.materialize_repo_units(
             TOOLS.parent,
             directory,
-            ("loan_semantics.v", "loan_soundness.v"),
+            ("loan_semantics.v", "loan_saturation.v", "loan_soundness.v", "loan_saturation_audit.v"),
             compiler=compile_unit,
         )
         harness = directory / "LoanCertHarness.v"
@@ -371,7 +436,34 @@ def _replay_certificate_harness(*, batch: rocq_cache.BatchChecker | None = None)
         if batch is not None:
             batch.register("LoanCertHarness")
         else:
-            rocq_cache.check_kernel(directory, ["loan_semantics", "loan_soundness", "LoanCertHarness"])
+            rocq_cache.check_kernel(directory, ["loan_saturation_audit", "LoanCertHarness"])
+
+
+def _replay_region_solution() -> None:
+    solver = regions.RegionSolver(
+        entry="start",
+        successors={"start": ["left", "right"], "left": ["join"], "right": ["join"], "join": ["left"]},
+        origins=[regions.Origin("root"), regions.Origin("alias")],
+        origin_loans=[regions.OriginLoan("start", "root", "L")],
+        subset_edges=[regions.SubsetEdge("left", "root", "alias")],
+        origin_uses={"left": ["alias"], "right": ["root"], "join": ["root", "alias"]},
+        kills={"left": ["L"]},
+    )
+    solution = solver.solve()
+    ensure(solution.loans_in_origin_at("left", "alias") == {"L"}, "the loan is still usable at the kill")
+    ensure(solution.loans_in_origin_at("join", "root") == {"L"}, "only the right arm reaches the join")
+    loan_saturation.verify_region_loans(solver, solution)
+    solver.add_kill("right", "L")
+    with raises(RuntimeError) as stale:
+        loan_saturation.verify_region_loans(solver, solution)
+    ensure("Unable to unify" in str(stale.exception), str(stale.exception))
+    fresh = solver.solve()
+    ensure(not fresh.loans_in_origin_at("join", "root"), "both incoming edges kill the loan")
+    loan_saturation.verify_region_loans(solver, fresh)
+    solver.kills.clear()
+    with raises(RuntimeError) as missing:
+        loan_saturation.verify_region_loans(solver, fresh)
+    ensure("Unable to unify" in str(missing.exception), str(missing.exception))
 
 
 def cases() -> list[Case]:
@@ -384,8 +476,25 @@ def cases() -> list[Case]:
         ),
         Case(
             "loan soundness zero-axiom Rocq audit",
-            partial(_replay, "loan_soundness", "LoanSoundness", _LOAN_SOUNDNESS_PROOFS, ("loan_semantics",),
-                    batch=batch),
+            partial(_replay, "loan_soundness", "LoanSoundness", _LOAN_SOUNDNESS_PROOFS,
+                    ("loan_semantics", "loan_saturation"), batch=batch),
+            lane="toolchain",
+        ),
+        Case(
+            "least loan flow, two-way decisions and executed paths have the expected closed types",
+            partial(_replay, "loan_saturation_audit", "LoanSaturationAudit", _SATURATION_PROOFS,
+                    ("loan_semantics", "loan_saturation", "loan_soundness"), batch=batch),
+            lane="toolchain",
+        ),
+        Case(
+            "source-exit kill translation preserves and reflects finite derivations",
+            partial(_replay, "loan_saturation_exit", "LoanExitAudit",
+                    ("correspondence", "validation", "decision"), ("loan_semantics", "loan_saturation"), batch=batch),
+            lane="toolchain",
+        ),
+        Case(
+            "actual region tables replay at a join and reject stale or missing consequences",
+            _replay_region_solution,
             lane="toolchain",
         ),
         Case(

@@ -1138,7 +1138,20 @@ def _replay_lending_source_graph(
     empty = successors(trace((), False))
     normal = successors(trace(normal_writes, False))
     early = [(values[-1], successors(trace(values, True))) for values in early_writes]
-    checked = [points[name] for name in operations]
+    # Carry the loan through intervening guard and dispatch nodes, up to
+    # each write's synthetic restoration. Skipping these points would
+    # disconnect the write from its issuing event.
+    pending = [grant.name]
+    active: set[str] = set()
+    while pending:
+        name = pending.pop()
+        if name in active:
+            continue
+        active.add(name)
+        if name not in restoration_points:
+            pending.extend(nodes[name].successors)
+    ensure(operations.keys() <= active, "an access is unreachable during the loan")
+    checked = sorted(points[name] for name in active)
     live = "; ".join(f"({point}, 1)" for point in checked)
     contains = "; ".join(f"({point}, 1, 1)" for point in checked)
     kills = "; ".join(f"({point}, 1)" for point in restoration_points.values())
@@ -3096,7 +3109,9 @@ def _replay_loan_certificates(
         else:
             tp = batch.work_dir
             stem = batch.unique_stem(stem)
-        rocq_cache.materialize_repo_units(TOOLS.parent, tp, ("loan_semantics.v", "loan_soundness.v"))
+        rocq_cache.materialize_repo_units(
+            TOOLS.parent, tp, ("loan_semantics.v", "loan_saturation.v", "loan_soundness.v"),
+        )
         (tp / f"{stem}.v").write_text(
             "From Stdlib Require Import List ZArith Bool.\n"
             "Import ListNotations.\n"
