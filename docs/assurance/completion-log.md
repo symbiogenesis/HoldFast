@@ -482,6 +482,26 @@ carry no completed hours.
 | Q25wo | X | 14 | 8–20 | n/a | n/a |
 | Q25wp | X | 16 | 9–23 | n/a | n/a |
 | Q25wq | X | 10 | 6–14 | n/a | n/a |
+| Q25wr | X | 16 | 9–23 | n/a | n/a |
+| Q25ws | X | 14 | 8–20 | n/a | n/a |
+| Q25wt | X | 16 | 9–23 | n/a | n/a |
+| Q25wu | X | 18 | 10–26 | n/a | n/a |
+| Q25wv | X | 14 | 8–20 | n/a | n/a |
+| Q25ww | X | 18 | 10–26 | n/a | n/a |
+| Q25wx | X | 14 | 8–20 | n/a | n/a |
+| Q25wy | X | 14 | 8–20 | n/a | n/a |
+| Q25wz | X | 16 | 9–23 | n/a | n/a |
+| Q25xa | X | 14 | 8–20 | n/a | n/a |
+| Q25xb | X | 18 | 10–26 | n/a | n/a |
+| Q25xc | X | 16 | 9–23 | n/a | n/a |
+| Q25xd | X | 12 | 7–17 | n/a | n/a |
+| Q25xe | X | 16 | 9–23 | n/a | n/a |
+| Q25xf | X | 8 | 4–12 | n/a | n/a |
+| Q25xg | X | 14 | 8–20 | n/a | n/a |
+| Q25xh | X | 12 | 7–17 | n/a | n/a |
+| Q25xi | X | 14 | 8–20 | n/a | n/a |
+| Q25xj | X | 16 | 9–23 | n/a | n/a |
+| Q25xk | X | 10 | 6–14 | n/a | n/a |
 
 <a id="q19-qualify-existing-proof-tooling-and-one-reusable-component"></a>
 
@@ -12592,3 +12612,250 @@ adds branches to the existing transfer bounds and accounts for missing
 returns on interrupted paths. The [nested execution model](../extensions/unified-source-contract.md#stage-0-nested-execution-and-costs)
 counts words separately from hardware latency and whole-body cost.
 [Remaining Q25di obligations](../../PLAN.md#q25di)
+
+<a id="q25wr-reconstruct-packet-machine-state-at-every-retired-prefix"></a>
+
+## Q25wr · Reconstruct packet machine state at every retired prefix
+
+The [effect fold](../../tools/rocq/packet_observation.v#recover)
+reconstructs register contents, memory and spill tags from the initial
+state and ordered effects. At [every boundary](../../tools/rocq/packet_observation.v#boundary)
+the next word comes from the linked text. Given a completed run, a
+[different next sample](../../tools/rocq/packet_observation.v#first_difference)
+rules out every continuation with that sample. The
+[ten histories](../../tools/README.md#linked-packet-execution) instantiate
+the result with arbitrary prior scratch state.
+[Remaining Q25dl obligations](../../PLAN.md#q25dl)
+
+<a id="q25ws-check-packet-instruction-counts-and-retain-the-first-disagreement"></a>
+
+## Q25ws · Check packet instruction counts and retain the first disagreement
+
+The [coverage proof](../../tools/rocq/packet_observation.v#site)
+counts each linked instruction, including zero visits. The
+[replay](../../tools/toolchain/packet_machine.py#cross_check) reconstructs
+the pre-state of a failed comparison from the matched words. The
+[controls](../../tools/tests/test_holdfast_packet_machine.py#_first_difference)
+change control flow, ordered effects, a tagged store and a return. The
+diagnostic records the state before the failing instruction.
+[Remaining Q25dl obligations](../../PLAN.md#q25dl)
+
+<a id="q25wt-exercise-every-conditional-packet-guard-refusal-in-sail-and-rocq"></a>
+
+## Q25wt · Exercise every conditional packet guard refusal in Sail and Rocq
+
+The [branch audit](../../tools/toolchain/packet_guard_matrix.py#qualify)
+links the compiled validator with 27 callers. Each takes a different
+conditional refusal branch. The [kernel check](../../tools/rocq/packet_guard_matrix.v#complete)
+uses the guard program to enumerate the sites. It checks the linked words,
+ordered Sail effects, memory-free guard, refusal code, return and host exit.
+The [controls](../../tools/tests/test_holdfast_packet_guard_matrix.py)
+reject the right code at the wrong branch and a memory read before refusal.
+[Installed entry obligations](../../PLAN.md#q25ap) remain open.
+[Remaining Q25dl obligations](../../PLAN.md#q25dl)
+
+<a id="q25wu-recover-supported-packet-capabilities-from-a-tag-and-a-word"></a>
+
+## Q25wu · Recover supported packet capabilities from a tag and a word
+
+The [inverse](../../tools/rocq/packet_capability_bits.v#roundtrip)
+recovers the base, cursor, limit and permissions of every data capability
+in the packet model. The [encoding check](../../tools/rocq/packet_capability_bits.v#exact_encoding)
+accepts exactly the supported representations. A [tagged reload](../../tools/rocq/packet_capability_bits.v#reload)
+can reconstruct its value from eight bytes and the tag. The controls
+cover one-past, the data root, a return link and invalid encodings.
+Inexact bounds and the general Sail capability format are outside this proof.
+[Remaining Q25dl obligations](../../PLAN.md#q25dl)
+
+<a id="q25wv-check-complete-stage-0-signatures-and-parameter-placement"></a>
+
+## Q25wv · Check complete Stage 0 signatures and parameter placement
+
+The [signature check](../../tools/rocq/native_stage0_projection.v#contract)
+covers all 25 exports. [Flattening](../../tools/rocq/native_stage0_representation.v#flattened)
+relates ring fields and parameter values to their register positions.
+Changing a parameter type or result metadata in either module fails
+the checked projection.
+[Remaining Q25df obligations](../../PLAN.md#q25df)
+
+<a id="q25ww-derive-stage-0-input-protection-from-typed-arguments"></a>
+
+## Q25ww · Derive Stage 0 input protection from typed arguments
+
+The [entry decision](../../tools/rocq/native_stage0_representation.v#admission)
+checks argument representations, address bounds, initialization history and
+header capacity. [Publication](../../tools/rocq/native_stage0_representation.v#guarantees)
+attributes committed accesses to the supplied arguments and protects
+input spans alongside prior loans, including on errors and traps. Root
+authenticity and completeness of the caller's loan inventory remain premises.
+[Remaining Q25df obligations](../../PLAN.md#q25df)
+
+<a id="q25wx-check-represented-calls-on-four-stage-0-register-routes"></a>
+
+## Q25wx · Check represented calls on four Stage 0 register routes
+
+The [route proof](../../tools/rocq/native_stage0_representation.v#coverage)
+connects each decoded export to original and optimized code under both
+register assignments. It checks room for returned fields and by-reference
+updates and relates the result, memory, events and loan flags through
+policy denial. The proof starts at the annotated export.
+[Remaining Q25df obligations](../../PLAN.md#q25df)
+
+<a id="q25wy-save-and-restore-the-stage-0-link-and-frame-cursor"></a>
+
+## Q25wy · Save and restore the Stage 0 link and frame cursor
+
+The [save](../../tools/rocq/native_stage0_cursors.v#save) and
+[restore](../../tools/rocq/native_stage0_cursors.v#restore) proofs cover
+tagged transfers of c1 and c6, both cursor adjustments and clearing the
+control slots. The [three-level trace](../../tools/rocq/native_stage0_cursors.v#nested)
+checks six live tagged words, the intermediate unwind and completion at
+34 instructions. A budget of 33 runs out.
+[Remaining Q25dh obligations](../../PLAN.md#q25dh)
+
+<a id="q25wz-compose-stage-0-control-frames-with-fetched-calls"></a>
+
+## Q25wz · Compose Stage 0 control frames with fetched calls
+
+The [linked execution](../../tools/rocq/native_stage0_invoke.v#linked)
+joins argument setup, cursor moves, the call and return, saved register
+restoration, slot clearing and result writeback. [Nested storage](../../tools/rocq/native_stage0_invoke.v#nested)
+preserves the suspended caller. The child still owes a fetched body
+execution with its link, stack and protected storage intact.
+[Remaining Q25dh obligations](../../PLAN.md#q25dh)
+
+<a id="q25xa-bound-stage-0-control-storage-and-instruction-costs-through-denial"></a>
+
+## Q25xa · Bound Stage 0 control storage and instruction costs through denial
+
+The [layout proof](../../tools/rocq/native_stage0_envelope.v#layout)
+reserves 16 control bytes per active call. The
+[cost proof](../../tools/rocq/native_stage0_envelope.v#cost) adds 11 words
+per completed call to the transfer bound and charges five for each call
+interrupted by denial. [Coverage](../../tools/rocq/native_stage0_envelope.v#coverage)
+checks both register choices on the exported clients. Physical trap handling
+and target latency need separate evidence.
+[Remaining Q25di obligations](../../PLAN.md#q25di)
+
+<a id="q25xb-index-nested-surface-declarations-and-members-in-holdfast"></a>
+
+## Q25xb · Index nested surface declarations and members in HoldFast
+
+The [declaration driver](../../tools/toolchain/parser/Declarations.hf#Outline)
+records parents and the original byte ranges for names, types and bodies
+across 35 declaration and member families. The comparison includes both
+release clients and the parser's sources.
+[Remaining Q25de obligations](../../PLAN.md#q25de)
+
+<a id="q25xc-recover-generic-and-parameter-binders-from-surface-signatures"></a>
+
+## Q25xc · Recover generic and parameter binders from surface signatures
+
+The [binding rules](../../tools/toolchain/parser/Declarations.hf#BindOne)
+cover ghost, region, grade and callable parameters, tuple, computed and
+loan types. An [implementation](../../tools/toolchain/parser/Declarations.hf#Implementation)
+retains separate ranges for the target and interface.
+[Remaining Q25de obligations](../../PLAN.md#q25de)
+
+<a id="q25xd-locate-contract-proof-and-cancellation-boundaries-in-surface-declarations"></a>
+
+## Q25xd · Locate contract, proof and cancellation boundaries in surface declarations
+
+The [clause driver](../../tools/toolchain/parser/Declarations.hf#ClauseEnd)
+and [proof rules](../../tools/toolchain/parser/Declarations.hf#FinalStep)
+locate ordered clauses and proof endings. The
+[comparison](../../tools/toolchain/native_parser.py#_reference_declarations)
+checks the half-open byte ranges against the schema 2 Menhir tree at
+both optimization levels. [Negative cases](../../tools/tests/test_holdfast_native_parser.py)
+exercise malformed constructors, missing postconditions, invalid proof
+endings and damaged event ownership. Expressions and block interiors
+still need separate recognition.
+[Remaining Q25de obligations](../../PLAN.md#q25de)
+
+<a id="q25xe-characterize-packet-guard-control-flow-by-the-first-failed-predicate"></a>
+
+## Q25xe · Characterize packet guard control flow by the first failed predicate
+
+The [schedule](../../tools/rocq/packet_guard_execution.v#schedule)
+predicts the exact program counters from the supplied arguments for
+every checked guard and valid starting state. Two complete paths on
+the same layout have [identical control flow](../../tools/rocq/packet_guard_execution.v#disclosure)
+exactly when both succeed or both first fail at the same check.
+The [last overlap test](../../tools/rocq/packet_guard_execution.v#equal_lengths)
+can fail with the same instruction count as success. Register values
+and hardware latency are outside the comparison.
+[Remaining Q25dl obligations](../../PLAN.md#q25dl)
+
+<a id="q25xf-distinguish-binder-type-grade-and-mode-sites-in-the-surface-index"></a>
+
+## Q25xf · Distinguish binder type, grade and mode sites in the surface index
+
+The parser distinguishes [six generic modes](../../tools/toolchain/parser/Declarations.hf#BinderMode)
+and [five outer parameter type categories](../../tools/toolchain/parser/Declarations.hf#TypeShape).
+The [reader](../../tools/toolchain/native_parser.py#_check_binders)
+checks grade, annotation and constant ranges and rejects missing,
+overlapping or misplaced bounds. Groups and tuples share a category.
+Across 234 surface cases the parser matched 1,868 declarations,
+344 generics, 2,773 parameters and 1,543 clauses. The proof audit on
+279 exports checks publication and span obligations. Grammar comparison
+uses the independent parser.
+[Remaining Q25de obligations](../../PLAN.md#q25de)
+
+<a id="q25xg-derive-stage-0-entry-from-installed-grants-and-indexed-loans"></a>
+
+## Q25xg · Derive Stage 0 entry from installed grants and indexed loans
+
+The [installation check](../../tools/rocq/native_stage0_representation.v#installation)
+requires each buffer to fit under a single tagged parent with sufficient
+permissions. The [loan table](../../tools/rocq/native_stage0_representation.v#loan_table)
+projects a byte as protected exactly when a live slot covers its position.
+The [controls](../../tools/rocq/native_stage0_representation.v#resident_controls)
+include overlapping and retired loans, split grants, permission escalation,
+malformed storage and the 36-bit boundary.
+[Remaining Q25df obligations](../../PLAN.md#q25df)
+
+<a id="q25xh-preserve-stage-0-entry-decisions-across-completed-calls"></a>
+
+## Q25xh · Preserve Stage 0 entry decisions across completed calls
+
+[Reentry](../../tools/rocq/native_stage0_representation.v#reentry)
+attributes register and event authority to installed parents and
+reconstructs the arena from the latest writes. It preserves protected
+bytes, loan bits and subsequent admission decisions. The
+[route theorem](../../tools/rocq/native_stage0_representation.v#coverage)
+carries this result to both clients. The real caller must still
+authenticate the arena and loan table.
+[Remaining Q25df obligations](../../PLAN.md#q25df)
+
+<a id="q25xi-select-and-execute-the-stage-0-low-byte-operation"></a>
+
+## Q25xi · Select and execute the Stage 0 low byte operation
+
+The [source derivation](../../tools/rocq/native_stage0_low_byte.v#source)
+gives the result of `LowByte` modulo 256. The [selected steps](../../tools/rocq/native_stage0_low_byte.v#moves)
+return the [represented value](../../tools/rocq/native_stage0_low_byte.v#represents)
+for arbitrary represented inputs.
+[Remaining Q25dh obligations](../../PLAN.md#q25dh)
+
+<a id="q25xj-discharge-the-child-execution-for-a-linked-low-byte-call"></a>
+
+## Q25xj · Discharge the child execution for a linked low byte call
+
+The [dispatch proof](../../tools/rocq/native_stage0_low_call.v#dispatch)
+supplies the child execution through the caller's argument setup, link
+and cursor saves, return and cleanup. Both register choices preserve
+the suspended caller. The complete call takes 95 words.
+[Remaining Q25dh obligations](../../PLAN.md#q25dh)
+
+<a id="q25xk-place-the-four-low-byte-calls-at-their-stage-0-relocations"></a>
+
+## Q25xk · Place the four low byte calls at their Stage 0 relocations
+
+The [placement](../../tools/rocq/native_stage0_low_call.v#placed)
+and [selection](../../tools/rocq/native_stage0_low_call.v#select)
+checks use the [relocation addresses](../../tools/toolchain/native_stage0_pipeline.py#_low_byte)
+of all four calls from `WriteU32`. They locate one shared callee
+in the [sparse text](../../tools/rocq/native_stage0_low_call.v#installed).
+The surrounding shifts, stores, installed stack and whole image need
+separate proofs.
+[Remaining Q25dh obligations](../../PLAN.md#q25dh)

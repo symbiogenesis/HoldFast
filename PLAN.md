@@ -1176,8 +1176,9 @@ dependencies. Keep independent expected outcomes and [fault cases](docs/extensio
 
 <a id="q25de"></a>
 
-- [ ] **Q25de · Author the selected native parser and compiler in HoldFast** · 116 h, range 63–169 · X
-  - The [span checks](docs/assurance/completion-log.md#q25wk-preserve-span-descriptors-across-symbolic-parser-loops) support the [pure parser driver](docs/assurance/completion-log.md#q25wl-drive-the-complete-pure-parser-and-bounded-event-output-in-holdfast) and [surface scan](docs/assurance/completion-log.md#q25wm-scan-complete-surface-inputs-and-compare-token-and-comment-extents) in HoldFast. Extend [module and import recognition](docs/assurance/completion-log.md#q25wn-index-surface-module-and-import-paths-in-holdfast) to the full declaration grammar. Replace the remaining tree assembly, name resolution, semantic adapter and host I/O dependencies at bootstrap.
+- [ ] **Q25de · Author the selected native parser and compiler in HoldFast** · 62 h, range 33–91 · X
+  - The [span checks](docs/assurance/completion-log.md#q25wk-preserve-span-descriptors-across-symbolic-parser-loops) support the [pure parser driver](docs/assurance/completion-log.md#q25wl-drive-the-complete-pure-parser-and-bounded-event-output-in-holdfast), [surface scan](docs/assurance/completion-log.md#q25wm-scan-complete-surface-inputs-and-compare-token-and-comment-extents) and [module and import recognition](docs/assurance/completion-log.md#q25wn-index-surface-module-and-import-paths-in-holdfast) in HoldFast.
+  - Extend the [declaration index](docs/assurance/completion-log.md#q25xb-index-nested-surface-declarations-and-members-in-holdfast), [binders](docs/assurance/completion-log.md#q25xc-recover-generic-and-parameter-binders-from-surface-signatures), [type and grade sites](docs/assurance/completion-log.md#q25xf-distinguish-binder-type-grade-and-mode-sites-in-the-surface-index) and [clause boundaries](docs/assurance/completion-log.md#q25xd-locate-contract-proof-and-cancellation-boundaries-in-surface-declarations) to nested type arguments, expressions, statements and full tree construction. Replace the bootstrap dependencies on host name resolution, semantic adaptation and I/O.
   - Extend [token windows](docs/assurance/completion-log.md#q25vy-drive-scanning-and-token-windows-from-holdfast-spans), [stack transitions](docs/assurance/completion-log.md#q25vz-schedule-predictive-stack-operations-in-holdfast), [tree events](docs/assurance/completion-log.md#q25wa-select-located-tree-fields-and-reduction-events-in-holdfast) and [delimiter indexing](docs/assurance/completion-log.md#q25wb-maintain-the-surface-delimiter-stack-in-holdfast) through the remaining surface grammar and compiler closure.
   - Apply the [complete-build publication rule](docs/assurance/completion-log.md#q25rr-withhold-rocq-support-outputs-until-all-dependency-jobs-finish) and [three-policy scheduling comparison](docs/assurance/completion-log.md#q25rs-compare-three-schedules-on-real-rocq-support-builds) to the HoldFast compiler's own body and proof jobs on the frozen compiler closure.
   - **Owner:** `native-implementation`. **Start:** native-ir and sufficient supported HoldFast implementation/proof facilities. **Check:** Implement the declared compiler/parser closure in HoldFast, preserving grammar/source identities and explicit unsupported diagnostics. Reuse the qualified frontend specification and corpus; seed/development dependency retirement waits for bootstrap.
@@ -1188,8 +1189,9 @@ dependencies. Keep independent expected outcomes and [fault cases](docs/extensio
 
 <a id="q25df"></a>
 
-- [ ] **Q25df · Prove native representation and erasure preservation** · 230 h, range 127–333 · X
-  - Connect [four-route execution](docs/assurance/completion-log.md#q25wd-relate-four-stage-0-register-routes-to-annotated-exports) to frontend derivations and target representations for all annotated exports.
+- [ ] **Q25df · Prove native representation and erasure preservation** · 158 h, range 86–230 · X
+  - Connect the checked [signatures](docs/assurance/completion-log.md#q25wv-check-complete-stage-0-signatures-and-parameter-placement), [input protection](docs/assurance/completion-log.md#q25ww-derive-stage-0-input-protection-from-typed-arguments) and [four register routes](docs/assurance/completion-log.md#q25wx-check-represented-calls-on-four-stage-0-register-routes) to frontend derivations for all annotated exports and the concrete ABI.
+  - Authenticate the arena, tagged parents and runtime loan table used for [caller admission](docs/assurance/completion-log.md#q25xg-derive-stage-0-entry-from-installed-grants-and-indexed-loans). Connect [reentry](docs/assurance/completion-log.md#q25xh-preserve-stage-0-entry-decisions-across-completed-calls) and [four-route execution](docs/assurance/completion-log.md#q25wd-relate-four-stage-0-register-routes-to-annotated-exports) to source ownership and installed memory.
   - Establish source derivations and target representations for the [optimized stack and publication proof](docs/assurance/completion-log.md#q25qe-carry-annotated-stage-0-exports-through-optimized-stack-allocation-and-publication).
   - Supply source and target correspondence for the [checked optimization and erasure pipeline](docs/assurance/completion-log.md#q25pi-compose-stage-0-erasure-dispatch-and-guarded-invocation-at-checked-depths) across all 25 exported functions.
   - Carry the [guarded execution](docs/assurance/completion-log.md#q25ok-enforce-caller-loans-before-stage-0-accesses-through-nested-calls), [entry checks](docs/assurance/completion-log.md#q25ol-construct-stage-0-entries-and-preserve-loaned-bytes-through-publication) and [erasure checks](docs/assurance/completion-log.md#q25oo-check-annotated-stage-0-erasure-against-complete-client-exports) to source lowering and the target. Establish the authenticity of the root capabilities, address origin, initialization and complete loan inventory.
@@ -1209,8 +1211,9 @@ dependencies. Keep independent expected outcomes and [fault cases](docs/extensio
 
 <a id="q25dh"></a>
 
-- [ ] **Q25dh · Prove native selection, allocation and final image construction** · 132 h, range 72–192 · X
-  - Connect [direct relocations](docs/assurance/completion-log.md#q25wo-check-stage-0-direct-relocations-against-lowered-dispatch-bodies) and [linked transfer execution](docs/assurance/completion-log.md#q25wp-execute-relocated-stage-0-argument-and-result-blocks-on-one-call-trace) to complete client instruction bodies. Establish the link and cursor spill conventions, installed stack authority and final ABI on the shared target.
+- [ ] **Q25dh · Prove native selection, allocation and final image construction** · 62 h, range 32–92 · X
+  - Connect [direct relocations](docs/assurance/completion-log.md#q25wo-check-stage-0-direct-relocations-against-lowered-dispatch-bodies) and [linked transfer execution](docs/assurance/completion-log.md#q25wp-execute-relocated-stage-0-argument-and-result-blocks-on-one-call-trace) to complete client instruction bodies.
+  - Apply the [link and cursor saves](docs/assurance/completion-log.md#q25wy-save-and-restore-the-stage-0-link-and-frame-cursor) and [fetched call proof](docs/assurance/completion-log.md#q25wz-compose-stage-0-control-frames-with-fetched-calls) to the selected client bodies. Extend the [low byte selection](docs/assurance/completion-log.md#q25xi-select-and-execute-the-stage-0-low-byte-operation), [complete call](docs/assurance/completion-log.md#q25xj-discharge-the-child-execution-for-a-linked-low-byte-call) and [four relocated sites](docs/assurance/completion-log.md#q25xk-place-the-four-low-byte-calls-at-their-stage-0-relocations) to the surrounding shifts and stores, remaining callees, installed stack authority and final ABI.
   - Realize [nested frame placement](docs/assurance/completion-log.md#q25wc-place-nested-stage-0-frames-along-dynamic-call-paths) with installed stack authority and the final ABI.
   - Carry the [argument loads](docs/assurance/completion-log.md#q25ug-permute-stage-0-arguments-from-caller-saves-and-overflow) and [result stores](docs/assurance/completion-log.md#q25uh-write-stage-0-results-to-registers-and-tagged-overflow) through the final ABI, including capability setup, call branches and relocations.
   - Implement the [tagged bank](docs/assurance/completion-log.md#q25qr-preserve-tagged-stage-0-spills-and-saved-registers) and [bounded register window](docs/assurance/completion-log.md#q25qs-execute-guarded-stage-0-calls-in-a-bounded-register-window) at the final ABI. Carry the [transfer encodings](docs/assurance/completion-log.md#q25rf-select-encoded-stage-0-caller-transfers-for-both-register-assignments), [return simulation](docs/assurance/completion-log.md#q25rg-execute-tagged-saves-and-restore-stage-0-returns-through-decoded-loads), [cleanup sweep](docs/assurance/completion-log.md#q25rh-clear-restored-stage-0-caller-slots-and-preserve-the-surrounding-frame) and [callee overflow and result handling](docs/assurance/completion-log.md#q25sa-execute-stage-0-callee-overflow-transfers-and-result-selection) through whole-function selection, relocation and installed stack authority.
@@ -1220,8 +1223,8 @@ dependencies. Keep independent expected outcomes and [fault cases](docs/extensio
 
 <a id="q25di"></a>
 
-- [ ] **Q25di · Compose native security, resource and artifact preservation** · 194 h, range 107–281 · X
-  - Charge [nested branches and interrupted returns](docs/assurance/completion-log.md#q25wq-bound-nested-stage-0-call-and-return-branches-through-denial) together with cursor and link saves, body instructions and physical unwind costs on the admitted machine.
+- [ ] **Q25di · Compose native security, resource and artifact preservation** · 180 h, range 99–261 · X
+  - Join the [control frame and branch costs](docs/assurance/completion-log.md#q25xa-bound-stage-0-control-storage-and-instruction-costs-through-denial) and [nested branches and interrupted returns](docs/assurance/completion-log.md#q25wq-bound-nested-stage-0-call-and-return-branches-through-denial) to whole-body selection and the installed stack, trap and timing laws.
   - Transport [joint bounds](docs/assurance/completion-log.md#q25we-combine-stage-0-visit-and-transfer-bounds-with-register-and-stack-limits) and [exit charges](docs/assurance/completion-log.md#q25wf-account-for-stage-0-trap-and-refusal-unwinding) to complete target bodies, machine observations, physical trap costs and latency.
   - Connect the [nested caller footprints](docs/assurance/completion-log.md#q25ri-account-for-decoded-caller-footprints-in-nested-stage-0-frame-budgets) and [nested transfer bounds](docs/assurance/completion-log.md#q25sb-bound-nested-stage-0-transfers-across-both-register-assignments) to the full physical stack and target observations, including overflow storage and trap charges.
   - Carry [publication and refusal under bounded allocation](docs/assurance/completion-log.md#q25qv-preserve-guarded-publication-and-denial-through-bounded-allocation) through final linkage, including physical memory and timing observations.
@@ -1249,9 +1252,10 @@ dependencies. Keep independent expected outcomes and [fault cases](docs/extensio
 
 <a id="q25dl"></a>
 
-- [ ] **Q25dl · Qualify the frozen HoldFast machine-model replacement** · 560 h, range 300–820 · X
+- [ ] **Q25dl · Qualify the frozen HoldFast machine-model replacement** · 480 h, range 255–705 · X
   - **Owner:** `holdfast-machine`. **Start:** Admitted interpretation and the pinned canonical Sail/profile contract. **Check:** Meet the [machine-model contract](docs/extensions/unified-source-contract.md#machine-model) for every frozen operation/configuration with behavior/progress and relational leakage/cost agreement, independent executable cases and malformed/stale refusals. Original machine-logic construction remains in the shared prerequisite cells.
-  - Extend the [packet instruction comparison](docs/assurance/completion-log.md#independent-packet-statements-and-instruction-replay) to all frozen encodings, initial states and exceptional outcomes. Keep the same linked bytes and architectural inputs on both sides. Require checked coverage and retain the first disagreement with its state and effects.
+  - Extend [prefix reconstruction](docs/assurance/completion-log.md#q25wr-reconstruct-packet-machine-state-at-every-retired-prefix), [instruction coverage](docs/assurance/completion-log.md#q25ws-check-packet-instruction-counts-and-retain-the-first-disagreement), [guard refusal replay](docs/assurance/completion-log.md#q25wt-exercise-every-conditional-packet-guard-refusal-in-sail-and-rocq), [capability decoding](docs/assurance/completion-log.md#q25wu-recover-supported-packet-capabilities-from-a-tag-and-a-word) and [guard control-flow observations](docs/assurance/completion-log.md#q25xe-characterize-packet-guard-control-flow-by-the-first-failed-predicate) beyond the development packet profile. Include inexact bounds, traps, interrupts, other initial states and every remaining frozen encoding.
+  - Keep the same linked bytes and architectural inputs on both sides of the [instruction comparison](docs/assurance/completion-log.md#independent-packet-statements-and-instruction-replay). Require checked coverage and retain the first disagreement with its state and effects.
   - Mechanically emit the HoldFast machine model and per-instruction bisimulation skeletons from the pinned Sail AST, discharging them via `Katamaran`, [Q25fp](docs/assurance/completion-log.md#q25fp-stand-up-agentic-rocq-proof-engineering-harness), and [Q25fe](docs/assurance/completion-log.md#q25fe-trial-certificate-producing-smt-on-release-obligations).
 
 <a id="q25dm"></a>
@@ -1410,7 +1414,7 @@ platform, general implementation or wider rollout separately.
 
 ### Elapsed time and staffing
 
-The 73 open leaves total **7,715 engineering hours**. This example schedules
+The 73 open leaves total **7,425 engineering hours**. This example schedules
 every leaf once, assuming all conditional work is selected. It gives three
 teams equal capacity of one
 engineering hour per working hour. It assumes independent review is available,
@@ -1420,14 +1424,14 @@ savings from automation.
 | Allocation | Included work | Midpoint hours |
 | --- | --- | ---: |
 | Work counted in series | Foundation, synchronous metatheory (Q25ta through Q25tf), supported release, public library, ergonomics and the full estimates for Q25be, Q25fa, Q25dt and Q25dv | 1,664 |
-| Compiler team | Q25dd through Q25dk, native debugging and SMT packaging (Q25cq, Q25ff), and trials Q25hy, Q25id and Q25if | 1,633 |
-| Migration team | Proofs and software (Q25db, Q25dc), machine and hardware (Q25dl, Q25dm), information flow and tag verification (Q25eq, Q25ek), and trials Q25hz, Q25ic and Q25ie | 2,850 |
+| Compiler team | Q25dd through Q25dk, native debugging and SMT packaging (Q25cq, Q25ff), and trials Q25hy, Q25id and Q25if | 1,423 |
+| Migration team | Proofs and software (Q25db, Q25dc), machine and hardware (Q25dl, Q25dm), information flow and tag verification (Q25eq, Q25ek), and trials Q25hz, Q25ic and Q25ie | 2,770 |
 | Applications and extensions team | Remaining [language extensions](#language-extensions), metaprogramming (Q25cz) and trials Q25ia, Q25ib and Q25ig | 1,168 |
 | Final shared step | Model adoption and retirement (Q25dn) | 400 |
 
 Running the three teams concurrently gives
-`1,664 + max(1,633, 2,850, 1,168) + 400 = 4,914` elapsed working hours,
-**36% shorter than fully serial execution**. The serial allowance counts
+`1,664 + max(1,423, 2,770, 1,168) + 400 = 4,834` elapsed working hours,
+**35% shorter than fully serial execution**. The serial allowance counts
 shared work wherever it occurs. It adds no release prerequisites. For example,
 the wider Q25be proofs still follow their clients.
 

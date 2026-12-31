@@ -183,7 +183,7 @@ The [command registry](toolchain/commands.py) selects the environment for each i
 | `python tools/run.py holdfast-parser check-finite-contract SOURCE [--check REPORT]` | guest | [Check finite contracts](../docs/assurance/source-theory.md#replay-a-finite-contract) against the emitted functions, public calls and proof types. |
 | `python tools/run.py holdfast-parser check-transports SOURCE [--check REPORT]` | guest | Replay [indexed branch evidence](../docs/tooling/elaboration-prototype.md#checking-indexed-branches) against the elaborated terms. |
 | `python tools/run.py holdfast-parser check-refinement SOURCE [--max-models N] [--check REPORT]` | guest | [Replay arithmetic obligations](../docs/assurance/source-theory.md#replay-arithmetic-obligations) from emitted word proofs or a residual scalar clause. |
-| `python tools/run.py holdfast-parser parse-native SOURCE [--surface-index]` or `check-native-parser` | guest | Inspect a [HoldFast-authored pure tree or surface index](../docs/tooling/parser.md#holdfast-authored-parser-experiment) or compare trees, token ranges, imports and parenthesis windows against Menhir. |
+| `python tools/run.py holdfast-parser parse-native SOURCE [--surface-index]` or `check-native-parser` | guest | Inspect a [HoldFast-authored pure tree or surface index](../docs/tooling/parser.md#holdfast-authored-parser-experiment) or compare trees, token ranges, imports, declarations, binders, clauses and parenthesis windows against Menhir. |
 | `python tools/run.py holdfast-parser check-core-soundness [--spec FILE \| --packet-validator]` | guest | Check synchronous core judgments, inline proof isolation, kinded authority, and all-exit loan restoration. `--packet-validator` replays the packet exit models in Rocq. [Core obligations](../docs/language/core-design.md#proof-obligations-and-proposed-work-packages) |
 | `python tools/run.py holdfast-parser run-repair-trial [--spec FILE] [--replay-rocq]` | guest | Run the `PrepareAndInspect` positive oracle, intended negative neighbors, and 3-scenario repair trial ([composed fixture](../docs/language/core-design.md#composed-qualification-fixture)) |
 | `python tools/run.py holdfast-parser check-arithmetic SOURCE [--portable]` | guest | Replay partial word-operation equations and audit their kernel assumptions, optionally [at both word widths](../docs/tooling/elaboration-prototype.md#checking-arithmetic-at-two-word-widths) |
@@ -261,7 +261,7 @@ The [command registry](toolchain/commands.py) selects the environment for each i
 | `python tools/run.py holdfast-parser check-packet-decision RECEIPT --ccomp FILE` | guest | Check the [validator's checksum decision](#packet-clight-decision) against its source exit |
 | `python tools/run.py holdfast-parser check-packet-header RECEIPT --ccomp FILE` | guest | Replay the [validator](#packet-clight-header) from its internal call through all five returns under explicit operation laws |
 | `python tools/run.py holdfast-parser check-packet-instance RECEIPT --ccomp FILE` | guest | Check all five returns with the typed dispatcher in a [private Q39 instance](#packet-compiler-instance) |
-| `python tools/run.py holdfast-parser audit-packet-entry [--ccomp FILE] [--simulator FILE] [--profile FILE] [--no-rocq]` | guest | Run the [Q25ap](../PLAN.md#q25ap)/[Q25aq](../PLAN.md#q25aq) protected-entry exclusion audit across Rocq (`PacketEntryExclusion`), ELF `.symtab`, scalar profile, and Sail |
+| `python tools/run.py holdfast-parser audit-packet-entry [--ccomp FILE] [--simulator FILE] [--profile FILE] [--all-branches] [--no-rocq]` | guest | Audit [protected entry](#protected-packet-histories) across Rocq, ELF symbols, the scalar profile and Sail. Add a caller for every conditional refusal with `--all-branches`. |
 | `python tools/run.py holdfast-parser packet-protected-entry --ccomp FILE [--all-exits \| --verify-histories FILE]` | guest | Retain the three [handoff cases](#freehold-packet-pilot-replay) or produce and recheck [protected packet histories](#protected-packet-histories) for every validator outcome |
 
 ### Release and assurance checks
@@ -1107,6 +1107,36 @@ exactly representable bounds, permission masks and sentries. Unexpected
 instructions, unsupported bounds and tagged transfers through scalar-only
 permissions refuse replay.
 
+Each case's `retirements_by_word` lists visit counts starting at
+`0x80000000`, with one entry per four-byte word in the executable segment.
+Zero means the word did not retire in that run. The [coverage proof](rocq/packet_observation.v#certify)
+checks each count against the normalized transcript. At every retirement
+boundary it recovers registers, spill tags and memory from the initial
+state and all preceding effects. The [decoder](rocq/packet_capability_bits.v#exact_encoding)
+recovers supported capabilities from a tag and eight bytes. A cleared tag
+makes the same bytes scalar. The proof assumes the
+[development encoding](rocq/packet_caller_words.v#encoded).
+
+For a separate check of every conditional refusal, run
+`python3 tools/run.py holdfast-parser audit-packet-entry --ccomp /path/to/ccomp --all-branches`.
+This requires the typed compiler and Sail. The [27 callers](toolchain/packet_guard_matrix.py#probes)
+exercise each argument's tag, sealing, cursor, alignment, length and
+permissions, plus the ordering of each adjacent pair. The
+[proof](rocq/packet_guard_matrix.v#complete) checks one linked refusal per
+conditional branch in program order. It compares every retirement with
+Sail, checks that the guard and reply make no memory accesses and requires
+status 1 at the caller with no visit to the raw entry. The
+`guard_branches.directory` contains each ELF, log and `GuardBranches.v`.
+With `--no-rocq` the command generates the proof input and skips kernel replay.
+
+On a well-formed simulator log, a failed [instruction comparison](toolchain/packet_machine.py#cross_check)
+in either fresh run saves `<case>.disagreement.json` beside the log.
+Inspect the zero-based retirement index, expected and observed rows,
+effects and pre-instruction registers, initialized bytes, tagged spills
+and return stack. Missing registers and bytes are unknown. An unsupported
+step has no predicted effects. The report describes a development-model
+disagreement. It cannot establish a deployed machine fault.
+
 The [publication proof](rocq/packet_publication.v#isolation) allows context
 reads and writes between any two validator accesses. The context must stay
 outside the four argument objects for the whole call. Under this premise
@@ -1150,8 +1180,19 @@ and arbitrary scratch values, memory and tags.
 It assumes register zero and the caller's return link and continuation.
 Rocq checks every guard fetch, branch destination and scratch read against
 the [argument checks](rocq/packet_guard_words.v#guard_decision). Within
-70 instructions it reaches the raw validator with the original arguments
-or returns status 1 to the caller. Neither path accesses memory.
+[68 instructions](rocq/packet_guard_execution.v#budget) it reaches the
+raw validator with the original arguments or returns status 1 to the
+caller. Neither path accesses memory.
+
+The [control-flow observation](rocq/packet_guard_execution.v#disclosure)
+is the list of retired program counters up to the first exit from the
+guard. On the same checked layout two such lists agree exactly when
+both calls pass or both first fail at the same predicate. The
+[last overlap check](rocq/packet_guard_execution.v#equal_lengths) can
+fail after 66 instructions. The two reply instructions bring its total
+to 68, the same as success. The paths still differ. Register contents
+and hardware timing are separate observations.
+
 The [short-circuit proof](rocq/packet_guard_execution.v#program_legal)
 shows that the guard never needs the hidden fields of a scalar or a
 sealed argument. On success [all four arguments](rocq/packet_guard_execution.v#raw_inputs)
