@@ -1837,6 +1837,19 @@ class _PatternsMixin:
                         row.arm,
                         row.arm_index,
                     ))
+            # Only the first split can establish that a whole case is absent.
+            # A residual matrix can instead describe a failed guard or a missing payload.
+            if (not specialized and active_rows is rows and not indexed_root
+                    and all(row.patterns[0].kind != "pin" for row in rows)):
+                witness = {"bool": "true" if bool_value else "false", "zero": "0", "succ": "Succ(_)"}.get(ctor_kind)
+                if ctor_kind in {"union", "inductive"}:
+                    constructors = self.union_ctors if ctor_kind == "union" else self.inductive_ctors
+                    witness = next((name for name, (_, case) in constructors.items()
+                                    if case.ctor_const == ctor_name), None)
+                    if witness is not None and sub_count:
+                        witness += "(" + ", ".join(["_"] * sub_count) + ")"
+                if witness is not None:
+                    raise self.fail("type", f"non-exhaustive match: missing pattern case '{witness}'", node)
             return specialized
 
         def merge_statement_refs(

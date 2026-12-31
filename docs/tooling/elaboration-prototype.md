@@ -510,6 +510,12 @@ yield located refusals.
   constructor patterns, declaration-order labels and bounded `Nat`
   patterns. A match can state a dependent motive with `as name : Type`.
   Irrefutable product and record patterns also work in `let` bindings.
+  When the first split finds a whole case missing, the diagnostic names
+  the Boolean, natural pattern or visible constructor, including its import
+  alias. For example, a [client upgrade](#client-upgrade-replay) can report
+  a newly added `S.Pending`. A gap inside a payload or after a
+  [guard](../language/surface-grammar.md#bindings-match-arms-and-generic-calls)
+  keeps the general coverage diagnostic.
   The mathematical checker also accepts nonrecursive unions with uniform type
   parameters, one trailing `ghost Nat` index, and an explicit constructor
   result for every constructor. Indexed matches use a direct scrutinee and an
