@@ -15,7 +15,8 @@ PASSES = (
     "native_stage0_fault", "native_stage0_placement", "native_stage0_bank", "native_stage0_machine",
     "native_stage0_realization", "native_stage0_certificate",
     "packet_guard_words", "packet_image_flow", "packet_caller_words", "packet_steps",
-    "native_stage0_window", "native_stage0_return", "native_stage0_reuse",
+    "native_stage0_window", "native_stage0_return", "native_stage0_overflow", "native_stage0_activation",
+    "native_stage0_reuse",
 )
 THEOREMS = (
     "StagePass.guarded", "StagePass.budget",
@@ -46,6 +47,14 @@ THEOREMS = (
     "StageWindow.wipe_words", "StageWindow.controls",
     "StageReturn.inverse", "StageReturn.reloaded", "StageReturn.charge", "StageReturn.nested",
     "StageReturn.returns", "StageReturn.controls", "packet_effects.words_checked", "slots_effects.words_checked",
+    "StageOverflow.decode_store", "StageOverflow.decode_load", "StageOverflow.footprint",
+    "StageOverflow.sweep", "StageOverflow.protected", "StageOverflow.spill", "StageOverflow.reload",
+    "StageOverflow.prologue", "StageOverflow.charge", "StageOverflow.result", "StageOverflow.epilogue",
+    "StageOverflow.call", "StageOverflow.controls", "packet_effects.transfer_words", "slots_effects.transfer_words",
+    "packet_effects.calls_3", "packet_effects.calls_9", "slots_effects.calls_0",
+    "StageActivation.covered", "StageActivation.stack", "StageActivation.measured", "StageActivation.exact",
+    "StageActivation.bound", "StageActivation.suspended", "StageActivation.execution", "StageActivation.coverage",
+    "StageActivation.controls", "packet_effects.charged_3", "packet_effects.charged_9", "slots_effects.charged_0",
     "packet_effects.windows_3", "packet_effects.windows_9", "slots_effects.windows_0",
     "packet_effects.registers_3", "packet_effects.registers_9", "slots_effects.registers_0",
     "packet_effects.machine_3", "packet_effects.machine_9", "slots_effects.machine_0",
@@ -121,6 +130,20 @@ _REGISTERS = {
 }
 
 
+# Upper bounds on executed words in the two [call blocks](../rocq/native_stage0_activation.v#measured).
+# Every other entry is a leaf after optimization.
+_CALL_WORDS = {
+    "PrepareAndValidatePacket": (62, 62),
+    "StepSlotTransition": (22, 22),
+    "WriteU32": (292, 292),
+    "HasLiveRequestId": (9856, 9856),
+    "CanSubmit": (10079, 10079),
+    "Submit": (12020, 12020),
+    "CanTake": (154, 154),
+    "Take": (2229, 2157),
+}
+
+
 def _registers(ir: Node) -> tuple[str, Node]:
     """Replay the same terms with and without register compaction."""
     rows = []
@@ -129,7 +152,8 @@ def _registers(ir: Node) -> tuple[str, Node]:
         name = function["name"]
         n, before, m, after = _REGISTERS[name]
         rows.append(f'("{name}", Some (({n},{before}),({m},{after})))')
-        report[name] = {"register_span": [n, m], "peak_private_bytes": [before, after]}
+        report[name] = {"register_span": [n, m], "peak_private_bytes": [before, after],
+                        "call_word_bound": list(_CALL_WORDS.get(name, (0, 0)))}
     return "[\n    " + ";\n    ".join(rows) + "]", report
 
 
@@ -151,6 +175,46 @@ def _windows(registers: Node) -> tuple[str, str, Node]:
         rows.append(f'("{name}", Some (firstn {before} transfers, firstn {after} transfers))')
     return ("[\n  " + ";\n  ".join(terms) + "]", "[\n  " + ";\n  ".join(rows) + "]",
             {"transfers": instructions, "prefix_lengths": prefixes})
+
+
+def _overflow(registers: Node) -> tuple[list[str], Node]:
+    """Assemble [callee transfers](../rocq/native_stage0_overflow.v#call) relative to the caller's c2."""
+    slots = []
+    for offset in range(0, 82 * 16, 16):
+        words = {op: dialect.encode(op, [5, offset, 2], 0) for op in ("sd", "sc", "ld", "lc")}
+        slots.append({"offset": offset, "clear": dialect.encode("sd", [0, offset, 2], 0), **words})
+    moves = [
+        {"register": r, "addi": dialect.encode("addi", [5, r, 0], 0), "cmove": dialect.encode("cmove", [5, r], 0)}
+        for r in range(8, 32)
+    ]
+    errors = [dialect.encode("addi", [5, 0, e], 0) for e in range(32)]
+    counts = {}
+    terms = []
+    bounds = []
+    for name, info in registers.items():
+        n, m = info["register_span"]
+        if not 0 <= m <= n <= 82:
+            raise ValueError(f"unsupported Stage 0 register span for {name}")
+        before, after = info["call_word_bound"]
+        bounds.append(f'("{name}", ({before}%N,{after}%N))')
+        counts[name] = [max(0, n - 24), max(0, m - 24)]
+        terms.append(f'("{name}", Some ({counts[name][0]},{counts[name][1]}))')
+
+    def literals(rows: list[dict[str, int]], fields: tuple[str, ...]) -> str:
+        return "[\n  " + ";\n  ".join(
+            "(" + ", ".join(f"{row[key]:#x}%N" for key in fields) + ")" for row in rows
+        ) + "]"
+
+    proof = [
+        f"Definition overflow_sizes := [{'; '.join(terms)}].",
+        f"Definition transfer_bounds := [{'; '.join(bounds)}].",
+        "Theorem transfer_words :",
+        "  StageOverflow.table = " + literals(slots, ("clear", "sd", "sc", "ld", "lc")) + " /\\",
+        "  StageOverflow.moves = " + literals(moves, ("addi", "cmove")) + " /\\",
+        "  StageOverflow.errors = [" + "; ".join(f"{word:#x}%N" for word in errors) + "].",
+        "Proof. vm_compute. split; [reflexivity|split; reflexivity]. Qed.",
+    ]
+    return proof, {"slots": slots, "moves": moves, "errors": errors, "overflow_counts": counts}
 
 
 def _budgets(ir: Node, capacity: int) -> tuple[str, Node]:
@@ -327,7 +391,8 @@ def proof(
     lines = [
         "Require Import native_stage0_pipeline native_stage0_erasure native_stage0_frames native_stage0_depth.",
         "Require Import native_stage0_delivery native_stage0_placement native_stage0_certificate.",
-        "Require Import native_stage0_window native_stage0_reuse.",
+        "Require Import native_stage0_bank native_stage0_window native_stage0_overflow native_stage0_reuse.",
+        "Require Import native_stage0_activation native_stage0_guard.",
         "Import StagePipeline.",
         native_stage0_projection.erasure(source, after="frozen_json"),
     ]
@@ -346,7 +411,9 @@ def proof(
     layout, placements = _placements(ir)
     register_terms, registers = _registers(ir)
     transfers, windows, saves = _windows(registers)
+    overflow_proof, overflow = _overflow(registers)
     lines.extend((
+        *overflow_proof,
         f"Definition transfers := {transfers}.",
         "Theorem words_checked : StageWindow.table 24 = transfers.",
         "Proof. vm_compute. reflexivity. Qed.",
@@ -370,6 +437,32 @@ def proof(
             "    (StageWindow.table n,StageWindow.table m)) (snd row)))",
             f"    (StageCertificate.report {env} inputs_{capacity}) = {windows}.",
             f"Proof. rewrite registers_{capacity}. vm_compute. reflexivity. Qed.",
+            f"Theorem calls_{capacity} :",
+            "  map (fun row => (fst row, option_map (fun '((n,_),(m,_)) =>",
+            "    (n-StageBank.window,m-StageBank.window)) (snd row)))",
+            f"    (StageCertificate.report {env} inputs_{capacity}) = overflow_sizes /\\",
+            f"  forallb (fun row => StageOverflow.both (StageDelivery.target {env})",
+            f"    (StageDelivery.output {env} (snd row))) inputs_{capacity} = true.",
+            f"Proof. rewrite registers_{capacity}. vm_compute. split; reflexivity. Qed.",
+            f"Theorem charges_{capacity} :",
+            f"  StageActivation.report {env} inputs_{capacity} = transfer_bounds /\\",
+            f"  forallb (fun row => StageActivation.certified {env} (snd row)) inputs_{capacity} = true.",
+            "Proof. vm_compute. split; reflexivity. Qed.",
+            f"Theorem charged_{capacity} name code p st :",
+            f"  find (fun row => String.eqb (fst row) name) inputs_{capacity} = Some (name,code) ->",
+            "  exists n x m y,",
+            f"    In (name,Some ((n,x),(m,y))) (StageCertificate.report {env} inputs_{capacity}) /\\",
+            f"    In (name,(StageActivation.cost false {env} code,StageActivation.cost true {env} code))",
+            "      transfer_bounds /\\",
+            f"    let original := StageGuard.run p {limit} {env} code st [] in",
+            f"    StageActivation.accounted false {env} {limit} code p st n x original /\\",
+            f"    StageActivation.accounted true {env} {limit} code p st m y original.",
+            "Proof.",
+            f"  intro found. rewrite <- (proj1 charges_{capacity}).",
+            f"  eapply StageActivation.coverage; [| |exact (proj2 charges_{capacity})|exact found].",
+            f"  - apply StageDelivery.accepted. rewrite budgets_{capacity}. repeat constructor; discriminate.",
+            f"  - rewrite registers_{capacity}. repeat constructor; discriminate.",
+            "Qed.",
             f"Theorem machine_{capacity} name code p st :",
             f"  find (fun row => String.eqb (fst row) name) inputs_{capacity} = Some (name,code) ->",
             f"  StageCertificate.matched {env} {limit} name code inputs_{capacity} p st",
@@ -413,4 +506,4 @@ def proof(
         ))
     return lines, {**report, "annotated_sha256": json_digest(source["pre_erasure_ir"]), "depth": limit,
                    "ir_budgets": budgets, "spill_layouts": placements, "registers": registers,
-                   "caller_saves": saves}
+                   "caller_saves": saves, "callee_transfers": overflow}
