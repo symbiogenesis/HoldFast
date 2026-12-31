@@ -430,6 +430,39 @@ ABI qualification follow the acceptance contract below.
 
 ### Testing recovery across providers
 
+The [upgrade trial](../../tools/tests/fixtures/append_upgrade.py) uses a
+one-slot SQLite queue with one request, one retry and two generations of
+workers. A migration adds a priority column and transfers the queue in one
+transaction. An injected refusal after the schema change rolls back both.
+If the acknowledgement is lost, repeating the migration identity retrieves
+the committed generation. An old peer can negotiate the previous version
+but its worker can no longer execute the request. A separate event expires
+the replay receipt. The caller must then reconcile against the durable event
+number and payload.
+
+The [behavioral test](../../tools/tests/test_holdfast_append_upgrade.py)
+uses a fresh connection for each operation. It independently reads the
+queue, schema, worker generation, receipt, effect and reconciliation tables
+after each step. It exercises every enabled edge of the
+[upgrade model](../../tools/tests/fixtures/append_upgrade.hf), races a
+worker against the migration and injects a duplicate effect. The
+[refinement check](../tooling/model-checking.md#comparing-two-machines)
+transfers the eventual reply from the [request model](../../examples/retry_refinement.hf)
+under weak fairness for resolution and strong fairness for execution.
+The model assumes the evidence for reconciliation is available.
+
+A [second machine](../../tools/tests/fixtures/append_transport.hf) sends
+up to two copies of one request. A bounded inbox can deliver either first.
+It can also refuse a third copy and hold messages through one simulated
+partition. The receiver sees the same durable key in either order. After
+commit a copy may arrive before or after the reply. In the
+[delivery test](../../tools/tests/test_holdfast_append_upgrade.py#_transport),
+weak fairness for the original delivery and reconnection suffices for
+eventual recovery. Removing either assumption allows a repeating timeout
+or full inbox. A separate [process test](../../tools/tests/test_holdfast_append_upgrade.py#_restart)
+recovers both the append and migration after the committing process exits
+without sending either acknowledgement. All tests run on one host.
+
 The [overlapping-call trial](../../tools/tests/test_holdfast_model_history.py#_sqlite)
 uses separate SQLite connections. A recovery starts during a pending append
 and sees no key. After a lost reply, a second recovery sees the original

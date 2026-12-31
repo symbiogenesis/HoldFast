@@ -62,6 +62,7 @@ The [command registry](toolchain/commands.py) selects the environment for each i
 | `python tools/run.py holdfast-parser elaborate SOURCE [--output FILE]` | guest | [Translate one mathematical module](../docs/tooling/elaboration-prototype.md#elaboration-boundary) to Gallina |
 | `python tools/run.py holdfast-parser parse SOURCE [--surface]` | guest | Emit the development parser's [located JSON syntax](../docs/tooling/parser.md#acceptance-and-commands) using the pure grammar by default or the wider grammar with `--surface` |
 | `python tools/run.py holdfast-parser model-check SOURCE MACHINE [OPTIONS]` | guest | Check a [finite-state machine](../docs/language/reference.md#finite-state-model-checking), [find states and deadlocks](../docs/tooling/model-checking.md#finding-states-and-deadlocks), [exercise every reachable edge](../docs/tooling/model-checking.md#checking-every-edge) or replay a recorded prefix |
+| `python tools/run.py holdfast-parser model-refine SOURCE MACHINE SPEC NAME [OPTIONS]` | guest | [Compare two finite machines](../docs/tooling/model-checking.md#comparing-two-machines), hide internal steps and transfer a response under explicit fairness assumptions |
 | `python tools/run.py holdfast-parser fmt FILE --check` | guest | Check [canonical mathematical layout](../docs/tooling/authoring-tools.md#formatting-and-linting-mathematical-source). Omit `--check` to apply the checked formatting. |
 | `python tools/run.py holdfast-parser fmt FILE --syntax-only` | guest | Apply canonical mathematical layout during semantic or proof repair. Add `--check` to leave the source untouched. |
 | `python tools/run.py holdfast-parser fmt - --syntax-only` | guest | Read a UTF-8 editor buffer from standard input and return its canonical layout on standard output. |
@@ -183,7 +184,7 @@ The [command registry](toolchain/commands.py) selects the environment for each i
 | `python tools/run.py holdfast-parser check-finite-contract SOURCE [--check REPORT]` | guest | [Check finite contracts](../docs/assurance/source-theory.md#replay-a-finite-contract) against the emitted functions, public calls and proof types. |
 | `python tools/run.py holdfast-parser check-transports SOURCE [--check REPORT]` | guest | Replay [indexed branch evidence](../docs/tooling/elaboration-prototype.md#checking-indexed-branches) against the elaborated terms. |
 | `python tools/run.py holdfast-parser check-refinement SOURCE [--max-models N] [--check REPORT]` | guest | [Replay arithmetic obligations](../docs/assurance/source-theory.md#replay-arithmetic-obligations) from emitted word proofs or a residual scalar clause. |
-| `python tools/run.py holdfast-parser parse-native SOURCE [--surface-index]` or `check-native-parser` | guest | Inspect a [HoldFast-authored pure tree or surface index](../docs/tooling/parser.md#holdfast-authored-parser-experiment) or compare trees, token ranges, imports, declarations, binders, clauses and parenthesis windows against Menhir. |
+| `python tools/run.py holdfast-parser parse-native SOURCE [--surface-index]` or `check-native-parser` | guest | Inspect a [HoldFast-authored pure tree or surface index](../docs/tooling/parser.md#holdfast-authored-parser-experiment) or compare trees, token ranges, imports, declarations, binders, nested types, local annotations, clauses and parenthesis windows against Menhir. |
 | `python tools/run.py holdfast-parser check-core-soundness [--spec FILE \| --packet-validator]` | guest | Check synchronous core judgments, inline proof isolation, kinded authority, and all-exit loan restoration. `--packet-validator` replays the packet exit models in Rocq. [Core obligations](../docs/language/core-design.md#proof-obligations-and-proposed-work-packages) |
 | `python tools/run.py holdfast-parser run-repair-trial [--spec FILE] [--replay-rocq]` | guest | Run the `PrepareAndInspect` positive oracle, intended negative neighbors, and 3-scenario repair trial ([composed fixture](../docs/language/core-design.md#composed-qualification-fixture)) |
 | `python tools/run.py holdfast-parser check-arithmetic SOURCE [--portable]` | guest | Replay partial word-operation equations and audit their kernel assumptions, optionally [at both word widths](../docs/tooling/elaboration-prototype.md#checking-arithmetic-at-two-word-widths) |
@@ -383,6 +384,14 @@ The arena example models two generations of device grants. The
 covers device binding, alignment and resource accounting.
 See the [extension contract](../docs/tooling/model-checking.md#extension-contract)
 for requirements on future model checks.
+
+Use [`model-refine`](../docs/tooling/model-checking.md#comparing-two-machines)
+to compare different representations. Both machines must pass exploration.
+With `--preserve-progress --leads-to TRIGGER GOAL --replay-rocq`, one
+kernel audit checks the projection, hidden steps, terminal states,
+scheduler obligations, trigger reachability and the transferred response.
+The [SQLite trial](../docs/language/application-profile.md#testing-recovery-across-providers)
+uses this check for queued work during a provider upgrade.
 
 ### Regression canaries
 
@@ -1172,6 +1181,16 @@ The transcript supplies no operands. The [return proof](rocq/packet_execution.v#
 checks the erased validator's postcondition in the stack memory at return
 on nine images. The [truncated descriptor](rocq/packet_execution.v#no_metadata)
 returns status 1 without a guard or validator memory access.
+
+The [stored-state evaluator](rocq/packet_storage.v#step) keeps a word and
+tag for each initialized register and a bit per eight bytes of memory.
+It decodes spills from those bytes. Even a [scalar write](tests/test_holdfast_packet_execution.py#_storage)
+of an unchanged byte clears the containing tag. At [each instruction budget](rocq/packet_storage_replay.v#agreement)
+both representations agree on retired effects and distinguish a halt,
+exhaustion, failed fetch and refusal. [Linked replay](rocq/packet_storage_replay.v#certify)
+fixes register zero and the initial data root. It preserves the recorded
+trace for arbitrary prior scratch words, bytes and tags and checks every
+defined private byte on return.
 
 For each linked image, the [guard proof](rocq/packet_guard_execution.v#guard)
 also starts directly at the guard with arbitrary valid data capabilities,
@@ -2152,8 +2171,10 @@ active loan protections through the transformed calls.
 The [register replay](rocq/native_stage0_certificate.v#coverage)
 checks the original and compacted assignments on both exports. It
 accounts for [caller saves and overflow](rocq/native_stage0_machine.v#peak)
-in the modeled storage budget. The actual instruction sequence, ABI
-and target stack budget require their own evidence.
+in the modeled storage budget. For the [optimized word writer](rocq/native_stage0_word.v#guarded),
+the [instruction proof](rocq/native_stage0_word_image.v#correspondence)
+combines shifts, spills, relocated calls and byte stores in one trace.
+The final ABI and installed stack budget require their own evidence.
 The synthetic differential cases still trust the Python projection.
 With `--no-rocq` the report supplies no proof verdict.
 The [native compiler contract](../docs/extensions/unified-source-contract.md#native-verified-compiler-and-self-hosting)

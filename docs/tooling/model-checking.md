@@ -13,6 +13,7 @@ check by the question you want to answer.
 | Can the overlapping calls run one at a time and give the same results? | [`--history`](#checking-overlapping-calls) |
 | Does a program match the model on every reachable transition? | [`--observer`](#checking-every-edge) |
 | Must a request eventually receive a response? | [`--leads-to`](#checking-progress) |
+| Can a more detailed machine replace a simpler one? | [`model-refine`](#comparing-two-machines) |
 
 ## Finding states and deadlocks
 
@@ -435,6 +436,82 @@ with an occurrence after each bound or a cutoff for enabling. Every reachable
 state has a [fair maximal continuation](../../tools/rocq/source_machine_review.v#nonvacuous).
 These results concern the resolved machine. Parsing, type checking and the
 translation into Rocq remain outside the proof, as does the deployed scheduler.
+
+## Comparing two machines
+
+The [retry example](../../examples/retry_refinement.hf) has two views of a
+request. A caller sees an effect followed by a reply. The implementation
+counts writes and can retry and restart in either order before the reply.
+Check that every visible execution still fits the caller's model.
+
+```text
+python tools/run.py holdfast-parser model-refine examples/retry_refinement.hf DurableRequest examples/retry_refinement.hf Request --field committed=stored --field answered=received --action Commit=Apply --action Deliver=Reply --action Observe=Poll --stutter Retry --stutter Restart --preserve-progress --weak-fair Deliver --strong-fair Commit --replay-rocq
+```
+
+Give the concrete file and machine first, then the abstract file and machine.
+Map every abstract field to a concrete field of the same type with
+`--field ABSTRACT=CONCRETE`. For every concrete transition, specify
+`--action CONCRETE=ABSTRACT` or `--stutter CONCRETE`. A stutter may change
+private state. It must leave every projected field unchanged. Multiple
+transitions can implement the same abstract action.
+
+The [checker](../../tools/toolchain/model_refinement.py#check) requires two
+complete, safe searches with full transition coverage. It compares resets,
+then checks every enabled concrete edge, including edges to known states.
+A visible edge must have both the expected guard and the expected result.
+The projection may omit choices offered by the abstract machine.
+
+The optional `--preserve-progress` adds three requirements.
+
+1. A concrete stop must project to an abstract stop.
+2. Hidden actions cannot continue forever. Removing sinks from the graph of
+   hidden actions gives a bound on consecutive hidden steps from each state.
+   Here the maximum is two. A cycle produces a recording ending with one
+   traversal of the cycle, with its length in `cycle_length`.
+3. Name a visible concrete action for each abstract fairness assumption.
+   It must be enabled whenever its image is enabled. Here `Deliver` supplies
+   weak fairness for `Reply` and `Commit` supplies strong fairness for `Apply`.
+   These are assumptions about the scheduler.
+
+These sufficient conditions transfer a [progress result](#checking-progress)
+on the abstract machine to the same predicates on projected states. Add
+`--leads-to committed=true answered=true` to the comparison to check
+that a committed request eventually receives an answer. Use abstract
+field names. The checker requires the trigger to occur on a reachable
+concrete state and checks the response on the smaller graph. With
+`--replay-rocq` the same kernel run proves trigger reachability and derives
+the concrete response from the abstract result and the transfer theorem.
+To examine the abstract property on its own, run the following command.
+
+```text
+python tools/run.py holdfast-parser model-check examples/retry_refinement.hf Request --leads-to committed=true answered=true --weak-fair Reply --strong-fair Apply --replay-rocq
+```
+
+An abstract counterexample can use a choice unavailable in the concrete
+machine. The report keeps it under `abstract_response`. A refused progress
+condition can reflect a limitation of this test even when the concrete
+machine satisfies a particular response property.
+
+On success, `--replay-rocq` checks the [resolved machines](../../tools/rocq/source_machine_refinement.v#refinement),
+both ordered graphs, the reset and step correspondence and preservation of
+all finite traces after hiding. With progress enabled it also checks the
+rank and [fair execution theorem](../../tools/rocq/source_machine_refinement_review.v#progress).
+The report binds both source digests, names, maps and assumptions. Resolution,
+translation into Rocq and the behavior of a deployed program remain outside
+this proof.
+
+| Verdict | Exit | Meaning |
+| --- | --- | --- |
+| `refinement-checked` | 0 | The requested checks passed for the two finite models. |
+| `refused` | 1 | A search or comparison failed. A concrete step, stop, fairness or cycle violation includes a `recording` for `--trace` on the concrete machine. |
+| `incomplete` | 2 | A search, recording or proof budget ran out. |
+
+`--max-states` applies to each search. Each graph can retain at most
+100,000 edges. Kernel replay allows a total of 8,192 units across both
+graphs, counting states times edges with a minimum edge count of one.
+With `--leads-to` multiply the abstract cost by two for each strongly
+fair action.
+Malformed inputs and rejected proofs fail the command.
 
 ## Extension contract
 

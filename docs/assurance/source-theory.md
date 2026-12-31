@@ -232,6 +232,16 @@ requires a reachable trigger and accounts for terminal continuations.
 to check the supplied graph and answer against a resolved machine.
 Field resolution and implementation scheduling remain separate obligations.
 
+For [two machines](../tooling/model-checking.md#comparing-two-machines),
+the [trace theorem](../../tools/rocq/source_machine_refinement_review.v#preservation)
+projects each finite path from reset. The [progress theorem](../../tools/rocq/source_machine_refinement_review.v#progress)
+projects violations using the finite witness characterization. A terminal
+violation stays terminal. A repeating walk retains a visible action because
+every hidden step lowers a natural number. For weak fairness, the hidden
+steps leading to the next visible action have the same projected source,
+including across the end of the walk. For strong fairness one enabling
+source on the projected walk suffices.
+
 ## Replay arithmetic obligations
 
 Run the following on Windows. Use `python3` in WSL or Linux.
