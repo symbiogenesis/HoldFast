@@ -11,6 +11,8 @@ from __future__ import annotations
 import copy
 import json
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import cast
@@ -82,6 +84,20 @@ def _claim_boundary_and_triage_host_controls() -> None:
     with raises(ValueError) as forged:
         release_closure._check_claim_boundary(valid_boundary, replay_rocq=True)
     ensure("endpoints differ from the declared Rocq replay policy" in str(forged.exception), str(forged.exception))
+
+
+def _starter_imports() -> None:
+    """Exercise the installed command imports without the source checkout on the search path."""
+    with TemporaryDirectory() as temp:
+        for relative in release_closure._starter_paths(ROOT):
+            target = Path(temp) / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / relative, target)
+        probe = ("import sys; sys.path.insert(0, 'tools'); "
+                 "from toolchain.cli import holdfast_parser, holdfast_lsp; "
+                 "from toolchain import package_cases, package_selection")
+        result = subprocess.run([sys.executable, "-I", "-B", "-c", probe], cwd=temp, capture_output=True, timeout=30)
+        ensure(result.returncode == 0, result.stderr.decode(errors="replace"))
 
 
 def _release_closure_qualification() -> None:
@@ -460,6 +476,7 @@ def cases() -> list[Case]:
     return [
         Case("claim-boundary-and-triage-host-controls", _claim_boundary_and_triage_host_controls),
         Case("release closure destination replay failure and retry", _publication_rollback),
+        Case("installed starter imports the package checks without a checkout", _starter_imports),
         Case("release-closure-qualification", _release_closure_qualification, lane="toolchain"),
         Case("release-closure-verifier-refusals", _release_closure_verifier_refusals, lane="toolchain"),
         Case("offline release checks runtime export bounds on build and verification", _release_package_effect_bounds,
