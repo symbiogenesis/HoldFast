@@ -1,0 +1,95 @@
+// SPDX-License-Identifier: Apache-2.0
+// [One queued append under transport and scheduler failure](../../../docs/language/application-profile.md#recovery-between-processes).
+module Trial.AppendScheduler;
+
+public machine AppendScheduler
+    invariant Unique: writes <= 1u8
+    invariant Receipt: !ack || writes == 1u8
+    invariant Result: !answered || ack
+    invariant Queue: !(pending && ack) && (writes == 0u8 || pending || ack)
+    invariant Probe: (writes == 0u8 || lookup || answered) && (!answered || !lookup)
+    always Durable: old(writes) <= writes && (!old(ack) || ack) && (!old(upgraded) || upgraded)
+{
+    state bool online = false;
+    state bool upgraded = false;
+    state bool pending = false;
+    state u8 writes = 0u8;
+    state bool ack = false;
+    state bool lookup = false;
+    state bool answered = false;
+
+    transition Heal() when (!online)
+    {
+        next online = true;
+    }
+
+    transition Upgrade() when (!upgraded && !answered)
+    {
+        next upgraded = true;
+    }
+
+    transition Visit() when (!answered)
+    {
+        next pending = !online || (lookup && writes == 0u8);
+        next writes = if (online && !lookup) 1u8 else writes;
+        next ack = online && (!lookup || writes == 1u8);
+        next lookup = !online;
+        next answered = online && (!lookup || writes == 1u8);
+    }
+
+    transition LoseReceipt() when (online && !answered && (!lookup || writes == 1u8))
+    {
+        next writes = 1u8;
+        next pending = !ack;
+        next lookup = true;
+    }
+
+    transition LoseReply() when (online && !answered && (!lookup || writes == 1u8))
+    {
+        next writes = 1u8;
+        next pending = false;
+        next ack = true;
+        next lookup = true;
+    }
+
+    transition Wait() when (!answered) {}
+}
+
+// The first event has expired and the second can still be queried.
+// Phases for the first job are query, blocked, wrong evidence, right evidence and done.
+public machine AppendRotation
+    invariant Phases: phase <= 4u8
+    invariant Complete: drained == (phase == 4u8 && secondDone)
+    always Stable: (!old(secondDone) || secondDone) && (old(phase) != 4u8 || phase == 4u8)
+{
+    state u8 phase = 0u8;
+    state bool secondDone = false;
+    state bool firstOlder = true;
+    state bool drained = false;
+
+    transition Serve() when (!drained && (!secondDone || phase != 1u8))
+    {
+        next phase = if (phase != 1u8 && phase != 4u8 && (firstOlder || secondDone))
+            (if (phase == 3u8) 4u8 else 1u8) else phase;
+        next secondDone = secondDone || phase == 1u8 || phase == 4u8 || !firstOlder;
+        next firstOlder = phase == 1u8 || phase == 4u8 || (!firstOlder && !secondDone);
+        next drained = phase == 4u8 || (phase == 3u8 && secondDone);
+    }
+
+    transition Drop() when (!drained && (!secondDone || phase != 1u8))
+    {
+        next firstOlder = phase == 1u8 || phase == 4u8 || (!firstOlder && !secondDone);
+    }
+
+    transition Supply() when (phase == 1u8)
+    {
+        next phase = 3u8;
+    }
+
+    transition Wrong() when (phase == 1u8)
+    {
+        next phase = 2u8;
+    }
+
+    transition Wait() when (!drained) {}
+}

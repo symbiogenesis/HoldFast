@@ -528,6 +528,13 @@ carry no completed hours.
 | Q25yi | X | 14 | 7–21 | n/a | n/a |
 | Q25yj | X | 20 | 10–30 | n/a | n/a |
 | Q25yk | X | 16 | 8–24 | n/a | n/a |
+| Q25yl | X | 2 | 1–3 | n/a | n/a |
+| Q25ym | X | 2 | 1–3 | n/a | n/a |
+| Q25yn | X | 6 | 3–9 | n/a | n/a |
+| Q25yo | I | 5 | 3–7 | n/a | n/a |
+| Q25yp | X | 14 | 7–21 | n/a | n/a |
+| Q25yq | X | 14 | 7–21 | n/a | n/a |
+| Q25yr | X | 10 | 5–15 | n/a | n/a |
 
 <a id="q19-qualify-existing-proof-tooling-and-one-reusable-component"></a>
 
@@ -13103,7 +13110,7 @@ and altered boundaries. Local bindings and loops retain their annotations.
 
 ## Q25yc · Locate control operands and nested exit boundaries in the HoldFast surface index
 
-The [control index](../../tools/toolchain/parser/Types.hf#Control)
+The [control index](../../tools/toolchain/parser/Expressions.hf#Control)
 distinguishes returned lambdas from handler binders and records
 conditions, match operands and exit boundaries. The
 [reference comparison](../../tools/toolchain/native_parser.py#_reference_controls)
@@ -13223,3 +13230,103 @@ unready queue. The [runner controls](../../tools/tests/test_holdfast_testing.py)
 replay that example and check that a failing suite preserves its last
 passing local baseline.
 [Testing guide](../tooling/testing.md)
+
+<a id="q25yl-replay-raw-region-constraints-and-detect-escapes-through-rebound-locals"></a>
+
+## Q25yl · Replay raw region constraints and detect escapes through rebound locals
+
+The [region proof](../../tools/rocq/loan_region_review.v#live_iff)
+checks backward demand and pointwise subset closure before replaying
+loans and conflicts. [Outlives queries](../../tools/rocq/loan_region_review.v#queries)
+cover every ordered pair of declared origins at each graph point.
+The [regression tests](../../tools/tests/test_holdfast_region_replay.py)
+include a higher-ranked origin that returns through a second lifetime
+of the same local, a parsed conditional return and missing, stale and
+unsupported cyclic facts. Replay is opt-in and starts at the graph.
+[Remaining Q25tc obligations](../../PLAN.md#q25tc)
+
+<a id="q25ym-parse-located-control-expressions-in-holdfast-and-compare-their-trees-with-menhir"></a>
+
+## Q25ym · Parse located control expressions in HoldFast and compare their trees with Menhir
+
+The [expression pass](../../tools/toolchain/parser/Expressions.hf#ExprStep)
+builds postorder trees with source ranges and explicit child indices.
+The [independent comparison](../../tools/toolchain/native_parser.py#_reference_expression)
+checked precedence, projections, calls and unary operators at both C11
+optimization levels. The [controls](../../tools/tests/test_holdfast_native_parser.py#_expression)
+exercise damaged trees and unsupported syntax. A stack of 256 prefix
+operators fits and the next operator reports exhaustion. Local proof
+audits cover the changed parser modules. The grammar comparison remains
+a differential test.
+[Remaining Q25de obligations](../../PLAN.md#q25de)
+
+<a id="q25yn-bound-paired-cancellation-and-collection-after-arbitrary-earlier-offers"></a>
+
+## Q25yn · Bound paired cancellation and collection after arbitrary earlier offers
+
+The [drain proof](../../tools/rocq/handler_drain.v#pair) bounds
+cancellation through cleanup and receipt collection at every rotation
+boundary. The [dispatcher](../../tools/toolchain/handler_dispatch.c#hf_drain_pair)
+checks both keys before changing either seat. C11 replay covered
+98,304 boundaries at two optimization levels. With three units per
+gap and readout, two rotations and collection take at most 44 units.
+The bound is attained under the development cost model.
+[Remaining Q25bf obligations](../../PLAN.md#q25bf)
+
+<a id="q25yo-carry-cancellation-through-service-turnover-and-generation-exhaustion"></a>
+
+## Q25yo · Carry cancellation through service turnover and generation exhaustion
+
+The [campaign proof](../../tools/rocq/handler_turnover.v#campaign)
+checks consecutive identities, per-exit charges and the first unserved
+suffix. [Including the interrupted rotation](../../tools/rocq/handler_turnover.v#latched)
+raises the tight bound to 78 units with three-unit gaps and readouts.
+The [C11 campaign](../../tools/toolchain/handler_dispatch_oracle.c#hf_cancel_campaign)
+exercised 65,536 pairs, varying the cancellation boundary and checking
+both quarantine choices around rollover. The development service assumes
+serialized access, protected state and truthful release gates.
+[Remaining Q25bw obligations](../../PLAN.md#q25bw)
+
+<a id="q25yp-recover-a-durable-append-scheduler-across-connection-loss-and-process-exits"></a>
+
+## Q25yp · Recover a durable append scheduler across connection loss and process exits
+
+The [loopback scheduler](../../tools/tests/fixtures/append_scheduler.py)
+reserves the next attempt and rotates the job before delivery.
+[Seven exits](../../tools/tests/test_holdfast_append_scheduler.py#_cuts)
+cover reservation, each message, receiving the result and saving it.
+The [rolling upgrade](../../tools/tests/test_holdfast_append_scheduler.py#_rolling)
+checks two occupied slots, a partition, out-of-order recovery, a stale
+worker and wrong then correct evidence. At the final attempt number,
+the first result survives refusal of the second visit and restart.
+All five processes run on one host.
+[Remaining Q25ib obligations](../../PLAN.md#q25ib)
+
+<a id="q25yq-prove-scheduler-recovery-and-durable-results-without-consuming-append-retries"></a>
+
+## Q25yq · Prove scheduler recovery and durable results without consuming append retries
+
+Rocq checks [arbitrary finite histories](../../tools/rocq/append_scheduler.v#histories)
+of serialized visits, evidence inputs, clock changes and worker migration
+with one payload per key. A saved event remains authoritative. Two reliable
+visits suffice for a [committed](../../tools/rocq/append_scheduler.v#committed)
+or [missing](../../tools/rocq/append_scheduler.v#missing) event given the
+current worker and correct evidence when needed. The
+[two-key replay](../../tools/tests/test_holdfast_append_schedule_proof.py#_record)
+checks both job phases and the worker after each of 14 actions. The
+kernel rejects moving a loss before commit or swapping the saved event.
+[Remaining Q25ib obligations](../../PLAN.md#q25ib)
+
+<a id="q25yr-check-scheduler-progress-through-reconnect-and-competing-reconciliation-inputs"></a>
+
+## Q25yr · Check scheduler progress through reconnect and competing reconciliation inputs
+
+The [single-job replay](../../tools/tests/test_holdfast_append_scheduler.py#_edges)
+covers 16 states and 55 edges. The [paired replay](../../tools/tests/test_holdfast_append_scheduler.py#_rotation)
+covers 20 states and 58 edges, with one expired job. Rocq checked both
+observation sets and both progress claims without axioms. Repeated
+incorrect evidence admits a starvation cycle under weak fairness of
+correct supply. Strong fairness of supply and weak fairness of service
+suffice. Forgetting an unresolved commit and undoing a queue rotation
+each produce a mismatch.
+[Remaining Q25ib obligations](../../PLAN.md#q25ib)

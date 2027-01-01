@@ -29,7 +29,7 @@ type Frame = dict[str, object]
 _LIMIT = 4096
 
 
-def _fields(raw: object) -> dict[str, Any]:
+def fields(raw: object) -> dict[str, Any]:
     if not isinstance(raw, dict):
         raise TypeError("expected message fields")
     return cast("dict[str, Any]", raw)
@@ -50,12 +50,12 @@ class Role:
         endpoint = self.endpoint
         if attempt > endpoint.attempt:
             endpoint = Endpoint(endpoint.program, attempt)
-        request = Request(**_fields(data["request"]))
-        result = Response(**_fields(data["result"])) if "result" in data else None
+        request = Request(**fields(data["request"]))
+        result = Response(**fields(data["result"])) if "result" in data else None
         if endpoint.cursor and request != self.request:
             raise ValueError("response for a different request")
         if "hop" in data:
-            hop = Hop(**_fields(data["hop"]))
+            hop = Hop(**fields(data["hop"]))
             if (hop.payload in ("Receipt", "Reply")) != (result is not None):
                 raise ValueError("incorrect message shape")
             endpoint.step(attempt, Instruction(False, hop))
@@ -87,6 +87,15 @@ class Role:
             outbound["result"] = asdict(result)
         return outbound
 
+    def dispatch(self, data: Frame) -> Frame:
+        match data:
+            case {"clock": int(tick)} if self.name == "Worker" and len(data) == 1:
+                return {"done": asdict(advance(self.path, tick))}
+            case {"upgrade": str(name), "refuse": bool(refuse)} if self.name == "Worker" and len(data) == 2:
+                return {"done": asdict(migrate(self.path, name, refuse=refuse))}
+            case _:
+                return self.handle(data)
+
 
 def _serve(pipe: Connection, role: Role) -> None:
     with pipe:
@@ -95,14 +104,7 @@ def _serve(pipe: Connection, role: Role) -> None:
             if not frame:
                 return
             try:
-                data = decode_object(frame, max_bytes=_LIMIT)
-                match data:
-                    case {"clock": int(tick)} if role.name == "Worker" and len(data) == 1:
-                        reply: Frame = {"done": asdict(advance(role.path, tick))}
-                    case {"upgrade": str(name), "refuse": bool(refuse)} if role.name == "Worker" and len(data) == 2:
-                        reply = {"done": asdict(migrate(role.path, name, refuse=refuse))}
-                    case _:
-                        reply = role.handle(data)
+                reply = role.dispatch(decode_object(frame, max_bytes=_LIMIT))
             except (ValueError, TypeError, KeyError):
                 reply = {"done": asdict(Response("rejected"))}
             pipe.send_bytes(canonical_bytes(reply))
@@ -141,7 +143,7 @@ class Node:
 
 
 def outcome(frame: Frame) -> Response:
-    return Response(**_fields(frame["done"]))
+    return Response(**fields(frame["done"]))
 
 
 class Service:
@@ -173,7 +175,7 @@ class Service:
         frame = self.node("Client").send({"attempt": self.attempt, "request": asdict(request)})
         while "hop" in frame:
             self.frames.append(frame)
-            hop = Hop(**_fields(frame["hop"]))
+            hop = Hop(**fields(frame["hop"]))
             if hop.payload == drop:
                 return Response("indeterminate")
             if len(self.frames) > len(self.programs["Coordinator"]):

@@ -554,6 +554,55 @@ python3 tools/run.py test --only holdfast_append_nodes --require-toolchain
 python3 tools/run.py test --only holdfast_append_ledger --require-toolchain
 ```
 
+### Recovering a stopped scheduler
+
+The [loopback trial](../../tools/tests/test_holdfast_append_scheduler.py)
+puts the [scheduler](../../tools/tests/fixtures/append_scheduler.py) in
+a fifth process alongside the client, coordinator and two worker generations.
+Each activation makes at most two visits. Each hop uses a fresh
+[TCP connection](../../tools/tests/fixtures/append_network.py) with a
+4,096-byte JSON limit. The test can isolate both workers while leaving
+their control paths available or close a connection after processing a
+message. All processes run on one host.
+
+The scheduler keeps a separate SQLite store. Before sending, it commits
+the next attempt number, moves the oldest eligible request to the back
+and changes a fresh append to a pending query. After a crash the query
+can recover the original event without spending the worker's one retry.
+Only an unknown result permits a fresh append. A request awaiting evidence
+occupies one of the two slots but leaves the other free to run. Completed
+results remain available throughout the trial. Exhausting the 63-bit
+sequence stops fresh admissions and visits while preserving completed
+results and remaining work.
+
+The [scheduler laws](../../tools/rocq/append_scheduler.v#histories) use
+the [worker transaction model](../../tools/rocq/append_ledger.v#deliver).
+Assume one writer, serialized calls, a fixed payload for each key and
+faithful delivery or loss. A visit may stop before worker execution,
+after execution or after the scheduler records the result. Across any
+finite sequence of these visits, evidence inputs, migrations and clock
+updates, a finished job retains the matching event and the worker retry
+set stays empty. From a valid state at most two reliable visits to one
+key suffice, using the current worker and the correct event evidence
+between visits if needed. This bound assumes available attempt numbers
+and no intervening actions. The [recording](../../tools/tests/test_holdfast_append_schedule_proof.py#_record)
+compares worker rows and both job states after each action.
+
+Two [finite machines](../../tools/tests/fixtures/append_scheduler.hf)
+check [observations on every reachable edge](../tooling/model-checking.md#checking-every-edge).
+One pending job requires weak fairness of reconnecting and of visits
+that deliver an answer when connected. In the paired trial, the first
+event has expired while the second is still readable. Weak fairness of
+service and strong fairness of supplying correct evidence suffice to
+drain both. Repeated wrong evidence can keep disabling the correct input,
+so weak fairness of supply alone allows starvation. The progress proofs
+assume those schedules. The host supplies the fault injections, decodes
+the SQLite records and associates them with the running processes.
+
+```text
+python3 tools/run.py test --only holdfast_append_schedule --require-toolchain
+```
+
 ### Typed error context
 
 The hosted error-context trial attaches structured, typed fields to a declared

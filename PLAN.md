@@ -435,8 +435,8 @@ cover general proofs beyond the existing instance and correspondence work.
 
 <a id="q25tc"></a>
 
-- [ ] **Q25tc · Prove exact loan, effect and grade analyses on finite inputs** · 6 h, range 3–9 · X
-  - Bind finite loan and effect facts and [graded core demand](docs/assurance/completion-log.md#q25vr-recover-graded-core-demand-and-check-open-allowances) to the resolved source graph and production answers, including all substitutions and type uses.
+- [ ] **Q25tc · Prove exact loan, effect and grade analyses on finite inputs** · 4 h, range 2–6 · X
+  - Prove graph extraction for the [checked region tables and answers](docs/assurance/completion-log.md#q25yl-replay-raw-region-constraints-and-detect-escapes-through-rebound-locals). Bind intermediate explanation paths and source locations. Connect finite effect facts and [graded core demand](docs/assurance/completion-log.md#q25vr-recover-graded-core-demand-and-check-open-allowances) to the resolved graph and production answers, including all substitutions and type uses.
   - **Owner** `core-frontend`
   - **Start** Fix the [finite graph](docs/language/loan-analysis.md#input-and-composition), edges, issues, subset, kill and liveness facts. Check their correspondence to the resolved program separately. Start with [closure](tools/rocq/loan_semantics.v#polonius_closure_sound), which proves every derivable loan fact is present.
   - **Check** Prove saturation terminates and returns exactly the facts with finite [flow derivations](tools/rocq/loan_semantics.v#polonius_flow). Reject both a missing consequence and a cycle with no issuing event. Show the abstraction covers every concrete path. Precision is relative to the graph rules, including any infeasible paths.
@@ -832,7 +832,8 @@ observation model and executable at its declared endpoint.
 
 <a id="q25bf"></a>
 
-- [ ] **Q25bf · Qualify capture, resumption, suspension and cancellation laws** · 24 h, range 15–33 · X
+- [ ] **Q25bf · Qualify capture, resumption, suspension and cancellation laws** · 18 h, range 12–24 · X
+  - Bind the [two-rotation cancellation bound](docs/assurance/completion-log.md#q25yn-bound-paired-cancellation-and-collection-after-arbitrary-earlier-offers) to the selected service's actual delivery delay, cleanup results, readout costs and gap limits. Prove that the owner controls both keys and release gates.
   - Use the [ordered scope proof](docs/assurance/completion-log.md#q25pd-prove-ordered-child-collection-and-release-across-scope-failures) and [helper and child protocol](docs/assurance/completion-log.md#q25pe-check-direct-helper-and-child-exits-through-cancellation-and-commit) to check the service's own progress and terminal resources. Supply bounds for every pending visit.
   - Bind [checkpoint distances](docs/assurance/completion-log.md#q25op-certify-cancellation-checkpoint-distances-and-terminal-bounds) and [ordered continuation lifetimes](docs/assurance/completion-log.md#q25ou-enforce-continuation-lifetimes-in-interleaved-handler-traces) to the selected service graph, helper costs, scheduling bounds and terminal resources.
   - **Owner:** `handler-laws`. **Start:** Concrete scoped resources and a named control/service client. **Check:** Discharge HA-capture-substitution, HA-resume-dispose, HA-suspend-scope and HA-cancel-progress under the [control contract](docs/extensions/handlers-async.md), including fresh clone frames, typed incarnation exhaustion, terminal resources, cancellation at an immediately ready helper's entry and finite masked distance. This aggregates four existing review rows.
@@ -938,7 +939,8 @@ observation model and executable at its declared endpoint.
 
 <a id="q25bw"></a>
 
-- [ ] **Q25bw · Implement and qualify one bounded asynchronous service runtime** · 48 h, range 24–72 · I
+- [ ] **Q25bw · Implement and qualify one bounded asynchronous service runtime** · 43 h, range 21–65 · I
+  - Repeat the [cancellation and turnover campaign](docs/assurance/completion-log.md#q25yo-carry-cancellation-through-service-turnover-and-generation-exhaustion) on the frozen service. Establish protected storage, serialized dispatch, delivery by the next boundary and the recovery policy for quarantined slots.
   - Apply [paired admission and collection](docs/assurance/completion-log.md#q25rj-admit-and-collect-two-service-requests-without-partial-consumption) and the [served-prefix proof](docs/assurance/completion-log.md#q25rl-prove-consecutive-service-identities-and-the-exact-served-prefix) to protected counters, the service's recovery policy and its real storage limits. Establish the exclusive owner and disjoint buffer premises.
   - Bind the [C11 dispatcher](docs/assurance/completion-log.md#q25qo-dispatch-paired-requests-and-order-cancellation-against-commit), [restart gate](docs/assurance/completion-log.md#q25qp-protect-service-identities-across-cooperative-restart) and [slot lifetimes](docs/assurance/completion-log.md#q25qq-check-service-storage-and-exhaust-both-request-slots) to protected storage and the production service's recovery policy.
   - Carry the [two-slot development replay](docs/assurance/completion-log.md#q25pz-exercise-paired-request-slots-through-exhaustion-and-held-exits) into the selected production service after its freeze. Qualify the restart policy and actual runtime limits.
@@ -1177,8 +1179,8 @@ dependencies. Keep independent expected outcomes and [fault cases](docs/extensio
 
 <a id="q25de"></a>
 
-- [ ] **Q25de · Author the selected native parser and compiler in HoldFast** · 16 h, range 9–23 · X
-  - Build expression and statement trees from the [iteration binders](docs/assurance/completion-log.md#q25ya-parse-iteration-modes-element-types-grades-and-positions-in-holdfast), [template interiors](docs/assurance/completion-log.md#q25yb-index-nested-template-holes-and-replay-their-expression-tokens-against-menhir) and [control operands](docs/assurance/completion-log.md#q25yc-locate-control-operands-and-nested-exit-boundaries-in-the-holdfast-surface-index). Resolve ambiguous grade boundaries and retain the independent grammar comparison.
+- [ ] **Q25de · Author the selected native parser and compiler in HoldFast** · 14 h, range 8–20 · X
+  - Extend the [control expression trees](docs/assurance/completion-log.md#q25ym-parse-located-control-expressions-in-holdfast-and-compare-their-trees-with-menhir) to comparison chains, ambiguous generic calls and the remaining expression and statement grammar. Include [iteration binders](docs/assurance/completion-log.md#q25ya-parse-iteration-modes-element-types-grades-and-positions-in-holdfast), [template interiors](docs/assurance/completion-log.md#q25yb-index-nested-template-holes-and-replay-their-expression-tokens-against-menhir) and [nested control boundaries](docs/assurance/completion-log.md#q25yc-locate-control-operands-and-nested-exit-boundaries-in-the-holdfast-surface-index). Resolve ambiguous grade boundaries and retain the independent grammar comparison.
   - The [span checks](docs/assurance/completion-log.md#q25wk-preserve-span-descriptors-across-symbolic-parser-loops) support the [pure parser driver](docs/assurance/completion-log.md#q25wl-drive-the-complete-pure-parser-and-bounded-event-output-in-holdfast), [surface scan](docs/assurance/completion-log.md#q25wm-scan-complete-surface-inputs-and-compare-token-and-comment-extents) and [module and import recognition](docs/assurance/completion-log.md#q25wn-index-surface-module-and-import-paths-in-holdfast) in HoldFast.
   - Extend the [declaration index](docs/assurance/completion-log.md#q25xb-index-nested-surface-declarations-and-members-in-holdfast), [binders](docs/assurance/completion-log.md#q25xc-recover-generic-and-parameter-binders-from-surface-signatures), [type and grade sites](docs/assurance/completion-log.md#q25xf-distinguish-binder-type-grade-and-mode-sites-in-the-surface-index) and [clause boundaries](docs/assurance/completion-log.md#q25xd-locate-contract-proof-and-cancellation-boundaries-in-surface-declarations) through expressions, statements and full tree construction. Extend the [type parser](docs/assurance/completion-log.md#q25xo-parse-nested-type-arguments-and-callable-signatures-in-holdfast) and [local annotations](docs/assurance/completion-log.md#q25xp-index-explicitly-typed-local-bindings-in-holdfast-bodies) through expression and statement construction. Replace the bootstrap dependencies on host name resolution, semantic adaptation and I/O.
   - Extend [token windows](docs/assurance/completion-log.md#q25vy-drive-scanning-and-token-windows-from-holdfast-spans), [stack transitions](docs/assurance/completion-log.md#q25vz-schedule-predictive-stack-operations-in-holdfast), [tree events](docs/assurance/completion-log.md#q25wa-select-located-tree-fields-and-reduction-events-in-holdfast) and [delimiter indexing](docs/assurance/completion-log.md#q25wb-maintain-the-surface-delimiter-stack-in-holdfast) through the remaining surface grammar and compiler closure.
@@ -1330,12 +1332,12 @@ platform, general implementation or wider rollout separately.
 
 <a id="q25ib"></a>
 
-- [ ] **Q25ib · Preserve distributed service guarantees across failures and upgrades** · 74 h, range 37–111 · X
+- [ ] **Q25ib · Preserve distributed service guarantees across failures and upgrades** · 36 h, range 18–54 · X
   - Carry [forwarding sessions](docs/assurance/completion-log.md#q25yg-project-forwarding-sessions-and-prove-completion-after-every-message-prefix) and [process recovery](docs/assurance/completion-log.md#q25yh-recover-separate-append-roles-across-sender-exits-and-a-rolling-worker-upgrade) to separate hosts. Bind the [service clock](docs/assurance/completion-log.md#q25yi-bind-replay-expiry-and-recovery-to-the-durable-service-clock) to deployed time and the [transaction laws](docs/assurance/completion-log.md#q25yj-prove-durable-effect-uniqueness-and-reconciliation-through-arbitrary-transaction-histories) to durable implementation steps. Apply [kernel coverage](docs/assurance/completion-log.md#q25yk-certify-observed-paths-and-exact-reachable-edge-coverage-in-rocq) to the held-out upgrade and independently reproduce the peer comparison and measurements.
   - **Owner** `distributed-protocols`
   - Use the [finite-machine decision proofs](docs/assurance/completion-log.md#q25tg-decide-safety-and-progress-on-finite-source-machines) for model verdicts. The [typed projection](docs/assurance/completion-log.md#q25xs-check-finite-machine-refinement-against-typed-projections), [hidden steps and fairness](docs/assurance/completion-log.md#q25xt-preserve-fair-responses-through-bounded-hidden-steps) and [response replay](docs/assurance/completion-log.md#q25xu-replay-a-projected-response-and-its-concrete-trigger-in-one-kernel-audit) cover finite models. Establish the same progress premises on the actual implementation and scheduler.
   - [Recorded prefixes](docs/tooling/model-checking.md#checking-every-event) and [overlapping calls](docs/tooling/model-checking.md#checking-overlapping-calls) cover finite source machines. Bind the selected protocol events, clocks and result projections to the implementation that produced the recording.
-  - Extend [local ownership migration](docs/assurance/completion-log.md#q25xv-replay-durable-append-and-ownership-migration-at-every-reachable-cut) and [two-copy delivery](docs/assurance/completion-log.md#q25xw-check-reordered-append-delivery-and-recovery-through-a-bounded-partition) through a network partition and restart of the independent scheduler.
+  - Carry [local ownership migration](docs/assurance/completion-log.md#q25xv-replay-durable-append-and-ownership-migration-at-every-reachable-cut), [two-copy delivery](docs/assurance/completion-log.md#q25xw-check-reordered-append-delivery-and-recovery-through-a-bounded-partition) and [scheduler restart](docs/assurance/completion-log.md#q25yp-recover-a-durable-append-scheduler-across-connection-loss-and-process-exits) through a partition between independent hosts. Relate the [per-key proof](docs/assurance/completion-log.md#q25yq-prove-scheduler-recovery-and-durable-results-without-consuming-append-retries) to durable queue order, attempt allocation and coordinator acknowledgements. Establish the [reconnect and evidence fairness assumptions](docs/assurance/completion-log.md#q25yr-check-scheduler-progress-through-reconnect-and-competing-reconciliation-inputs) on that deployment.
   - **Start** Extend [binary sessions](docs/extensions/quotients-relational-sessions.md#dependent-linear-session-types-and-choreographies) and [hosted recovery](#q25ei) to a client, coordinator and worker with bounded queues. Freeze message versions, authority, durable storage, retry limits and fairness assumptions. Compare an Erlang/OTP service or a [Unison](https://www.unison-lang.org/docs/tour/_big-technical-idea/) deployment on the same protocol.
   - **Check** Generate role implementations from one protocol and check their traces against an independent model. Inject duplicate, reordered and lost messages, queue saturation, partition, restart after commit and a rolling upgrade. Reject a stale worker and incompatible peers. Prove at most one durable effect per key within the [replay window](docs/language/application-profile.md#cancellation-and-transactions). Require reconciliation for unresolved keys after expiry. Prove progress under explicit recovery assumptions. Measure recovery time, backlog, upgrade edits and operator intervention on separate nodes.
   - Use the [consuming migration contract](docs/extensions/quotients-relational-sessions.md#consuming-state-migration) and replay old and new participants across every selected migration cut point. Bind the implementation transitions and fairness assumptions to the model used for the trial. [Temporal model contract](docs/tooling/model-checking.md#extension-contract)
@@ -1419,7 +1421,7 @@ platform, general implementation or wider rollout separately.
 
 ### Elapsed time and staffing
 
-The 73 open leaves total **7,099 engineering hours**. This example schedules
+The 73 open leaves total **7,046 engineering hours**. This example schedules
 every leaf once, assuming all conditional work is selected. It gives three
 teams equal capacity of one
 engineering hour per working hour. It assumes independent review is available,
@@ -1428,14 +1430,14 @@ savings from automation.
 
 | Allocation | Included work | Midpoint hours |
 | --- | --- | ---: |
-| Work counted in series | Foundation, synchronous metatheory (Q25ta through Q25tf), supported release, public library, ergonomics and the full estimates for Q25be, Q25fa, Q25dt and Q25dv | 1,642 |
-| Compiler team | Q25dd through Q25dk, native debugging and SMT packaging (Q25cq, Q25ff), and trials Q25hy, Q25id and Q25if | 1,367 |
+| Work counted in series | Foundation, synchronous metatheory (Q25ta through Q25tf), supported release, public library, ergonomics and the full estimates for Q25be, Q25fa, Q25dt and Q25dv | 1,640 |
+| Compiler team | Q25dd through Q25dk, native debugging and SMT packaging (Q25cq, Q25ff), and trials Q25hy, Q25id and Q25if | 1,365 |
 | Migration team | Proofs and software (Q25db, Q25dc), machine and hardware (Q25dl, Q25dm), information flow and tag verification (Q25eq, Q25ek), and trials Q25hz, Q25ic and Q25ie | 2,688 |
-| Applications and extensions team | Remaining [language extensions](#language-extensions), metaprogramming (Q25cz) and trials Q25ia, Q25ib and Q25ig | 1,002 |
+| Applications and extensions team | Remaining [language extensions](#language-extensions), metaprogramming (Q25cz) and trials Q25ia, Q25ib and Q25ig | 953 |
 | Final shared step | Model adoption and retirement (Q25dn) | 400 |
 
 Running the three teams concurrently gives
-`1,642 + max(1,367, 2,688, 1,002) + 400 = 4,730` elapsed working hours,
+`1,640 + max(1,365, 2,688, 953) + 400 = 4,728` elapsed working hours,
 **33% shorter than fully serial execution**. The serial allowance counts
 shared work wherever it occurs. It adds no release prerequisites. For example,
 the wider Q25be proofs still follow their clients.
@@ -1466,14 +1468,14 @@ completed work. See the [release milestones](#current-execution) for readiness.
 | Measure | Value |
 | --- | --- |
 | Total estimate midpoint h | 19,825.9 |
-| Total estimate range h | 16,560.4–23,091.4 |
-| Completed scope h | 12,726.9 |
-| Complete by estimate % | 64.2 |
-| Remaining h | 7,099 |
-| Open class I h | 700 |
-| Open class X h | 6,399 |
-| Retained completion estimate h | 12,723.5 |
-| Unmeasured completed items | 503 |
+| Total estimate range h | 16,586.4–23,065.4 |
+| Completed scope h | 12,779.9 |
+| Complete by estimate % | 64.5 |
+| Remaining h | 7,046 |
+| Open class I h | 695 |
+| Open class X h | 6,351 |
+| Retained completion estimate h | 12,776.5 |
+| Unmeasured completed items | 510 |
 <!-- estimate-summary:end -->
 
 The table combines the [open checklist estimates](#calibration-record-q25-series) with the
