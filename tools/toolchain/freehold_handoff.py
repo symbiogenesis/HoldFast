@@ -146,292 +146,79 @@ class ProducerSpec:
     optional_sibling_paths: tuple[str, ...] = ()
 
 
+def _producer(
+    item: str, module: str, command: str, *, status: str = "local-qualified-pending-external",
+    siblings: tuple[str, ...] = (),
+) -> ProducerSpec:
+    return ProducerSpec(
+        item=item,
+        module_path=f"tools/toolchain/{module}.py",
+        import_name=f"toolchain.{module}",
+        cli_command=f"python3 tools/run.py {command}",
+        default_status=status,
+        optional_sibling_paths=siblings,
+    )
+
+
 PRODUCER_SPECS: Final[tuple[ProducerSpec, ...]] = (
-    ProducerSpec(
-        item="Q25ap",
-        module_path="tools/toolchain/packet_entry_audit.py",
-        import_name="toolchain.packet_entry_audit",
-        cli_command="python3 tools/run.py holdfast-parser audit-packet-entry",
-        default_status="local-qualified-pending-external",
+    _producer("Q25ap", "packet_entry_audit", "holdfast-parser audit-packet-entry"),
+    _producer("Q25as", "core_soundness", "holdfast-parser check-core-soundness --packet-validator"),
+    _producer(
+        "Q25at", "frontend_correspondence", "holdfast-parser check-frontend-correspondence",
+        status="local-partial-pending-external",
+        siblings=("tools/toolchain/elaborate.py", _PACKET_SOURCE_CORE),
     ),
-    ProducerSpec(
-        item="Q25as",
-        module_path="tools/toolchain/core_soundness.py",
-        import_name="toolchain.core_soundness",
-        cli_command="python3 tools/run.py holdfast-parser check-core-soundness --packet-validator",
-        default_status="local-qualified-pending-external",
+    _producer("Q25au", "diagnostic_session", "holdfast-parser diagnose-session --qualify", status="closed"),
+    _producer("Q25av", "core_repair_trial", "holdfast-parser run-repair-trial"),
+    _producer(
+        "Q25aw", "runtime_primitives", "holdfast-parser check-primitives",
+        siblings=("tools/toolchain/utf8_scan.py", "tools/toolchain/utf8_scan.c"),
     ),
-    ProducerSpec(
-        item="Q25at",
-        module_path="tools/toolchain/frontend_correspondence.py",
-        import_name="toolchain.frontend_correspondence",
-        cli_command="python3 tools/run.py holdfast-parser check-frontend-correspondence",
-        default_status="local-partial-pending-external",
-        optional_sibling_paths=(
-            "tools/toolchain/elaborate.py",
-            _PACKET_SOURCE_CORE,
-        ),
+    _producer("Q25ay", "runtime_ownership", "holdfast-parser check-ownership"),
+    _producer("Q25az", "sync_lowering", "holdfast-parser lower-sync"),
+    _producer("Q25ba", "first_slice", "holdfast-parser first-slice"),
+    _producer("Q25bb", "copy_service_trial", "holdfast-parser qualify-copy-service"),
+    _producer("Q25bc", "release_closure", "holdfast-parser qualify-release-closure"),
+    _producer("Q25bd", "maintenance_rehearsal", "holdfast-parser rehearse-maintenance"),
+    _producer(
+        "Q25be", "graded_source", "holdfast-parser check-grades", status="local-partial-pending-external",
+        siblings=("tools/toolchain/graded_lowering_erasure.py",),
     ),
-    ProducerSpec(
-        item="Q25au",
-        module_path="tools/toolchain/diagnostic_session.py",
-        import_name="toolchain.diagnostic_session",
-        cli_command="python3 tools/run.py holdfast-parser diagnose-session --qualify",
-        default_status="closed",
+    _producer("Q25bf", "handler_laws", "holdfast-parser check-handlers"),
+    _producer("Q25bg", "extension_clients", "holdfast-parser check-extension-clients"),
+    _producer("Q25bh", "mutation_laws", "holdfast-parser check-cells"),
+    _producer("Q25bi", "extension_clients", "holdfast-parser check-extension-clients"),
+    _producer("Q25bj", "graded_source", "holdfast-parser check-grades", status="closed"),
+    _producer("Q25bl", "extension_clients", "holdfast-parser check-extension-clients"),
+    _producer("Q25bp", "assurance_presets", "holdfast-parser check-assurance"),
+    _producer("Q25bs", "arena_systems_trial", "holdfast-parser check-arena-trial"),
+    _producer("Q25bx", "bounded_pool", "holdfast-parser check-pool"),
+    _producer("Q25cd", "two_phase_lowering", "holdfast-parser check-two-phase-lowering"),
+    _producer(
+        "Q25cf", "loans", "holdfast-borrow-compare", status="local-partial-pending-external",
+        siblings=("tools/toolchain/loop_borrowing.py", "tools/toolchain/lending_loop_lowering.py"),
     ),
-    ProducerSpec(
-        item="Q25av",
-        module_path="tools/toolchain/core_repair_trial.py",
-        import_name="toolchain.core_repair_trial",
-        cli_command="python3 tools/run.py holdfast-parser run-repair-trial",
-        default_status="local-qualified-pending-external",
+    _producer("Q25cg", "proof_transfer_trial", "holdfast-parser run-proof-transfer-trial", status="closed"),
+    _producer("Q25cq", "sync_dwarf", "holdfast-parser emit-sync-dwarf"),
+    _producer(
+        "Q25cx", "meta_descriptors", "holdfast-parser derive-codec --qualify", status="closed",
+        siblings=("tools/toolchain/meta_construction.py",),
     ),
-    ProducerSpec(
-        item="Q25aw",
-        module_path="tools/toolchain/runtime_primitives.py",
-        import_name="toolchain.runtime_primitives",
-        cli_command="python3 tools/run.py holdfast-parser check-primitives",
-        default_status="local-qualified-pending-external",
-        optional_sibling_paths=("tools/toolchain/utf8_scan.py", "tools/toolchain/utf8_scan.c"),
+    _producer("Q25cy", "meta_construction", "holdfast-parser check-hygiene", status="closed"),
+    _producer("Q25dd", "native_stage0_ir", "holdfast-parser check-native-ir"),
+    _producer("Q25dt", "lowering_inspection", "holdfast-parser inspect-lowering"),
+    _producer("Q25eg", "package_evidence", "holdfast-parser compare-package-evidence"),
+    _producer("Q25ek", "secret_tag_trial", "holdfast-parser check-secret-tag"),
+    _producer("Q25em", "release_effects", "holdfast-parser check-release-effects"),
+    _producer("Q25ep", "quotient_transfer", "holdfast-parser check-quotient", status="closed"),
+    _producer("Q25eq", "relational_ifc", "holdfast-parser check-ifc"),
+    _producer("Q25fd", "graded_core_closure", "holdfast-parser check-graded-core", status="closed"),
+    _producer("Q25fe", "smt_trial", "holdfast-parser smt-trial --qualify", status="closed"),
+    _producer(
+        "Q25fg", "opaque_loan_trial", "holdfast-parser check-opaque-loans", status="closed",
+        siblings=("tools/toolchain/loan_pair_routes.py",),
     ),
-    ProducerSpec(
-        item="Q25ay",
-        module_path="tools/toolchain/runtime_ownership.py",
-        import_name="toolchain.runtime_ownership",
-        cli_command="python3 tools/run.py holdfast-parser check-ownership",
-        default_status="local-qualified-pending-external",
-    ),
-    ProducerSpec(
-        item="Q25az",
-        module_path="tools/toolchain/sync_lowering.py",
-        import_name="toolchain.sync_lowering",
-        cli_command="python3 tools/run.py holdfast-parser lower-sync",
-        default_status="local-qualified-pending-external",
-    ),
-    ProducerSpec(
-        item="Q25ba",
-        module_path="tools/toolchain/first_slice.py",
-        import_name="toolchain.first_slice",
-        cli_command="python3 tools/run.py holdfast-parser first-slice",
-        default_status="local-qualified-pending-external",
-    ),
-    ProducerSpec(
-        item="Q25bb",
-        module_path="tools/toolchain/copy_service_trial.py",
-        import_name="toolchain.copy_service_trial",
-        cli_command="python3 tools/run.py holdfast-parser qualify-copy-service",
-        default_status="local-qualified-pending-external",
-    ),
-    ProducerSpec(
-        item="Q25bc",
-        module_path="tools/toolchain/release_closure.py",
-        import_name="toolchain.release_closure",
-        cli_command="python3 tools/run.py holdfast-parser qualify-release-closure",
-        default_status="local-qualified-pending-external",
-    ),
-    ProducerSpec(
-        item="Q25bd",
-        module_path="tools/toolchain/maintenance_rehearsal.py",
-        import_name="toolchain.maintenance_rehearsal",
-        cli_command="python3 tools/run.py holdfast-parser rehearse-maintenance",
-        default_status="local-qualified-pending-external",
-    ),
-    ProducerSpec(
-        item="Q25be",
-        module_path="tools/toolchain/graded_source.py",
-        import_name="toolchain.graded_source",
-        cli_command="python3 tools/run.py holdfast-parser check-grades",
-        default_status="local-partial-pending-external",
-        optional_sibling_paths=("tools/toolchain/graded_lowering_erasure.py",),
-    ),
-    ProducerSpec(
-        item="Q25bf",
-        module_path="tools/toolchain/handler_laws.py",
-        import_name="toolchain.handler_laws",
-        cli_command="python3 tools/run.py holdfast-parser check-handlers",
-        default_status="local-qualified-pending-external",
-    ),
-    ProducerSpec(
-        item="Q25bg",
-        module_path="tools/toolchain/extension_clients.py",
-        import_name="toolchain.extension_clients",
-        cli_command="python3 tools/run.py holdfast-parser check-extension-clients",
-        default_status="local-qualified-pending-external",
-    ),
-    ProducerSpec(
-        item="Q25bh",
-        module_path="tools/toolchain/mutation_laws.py",
-        import_name="toolchain.mutation_laws",
-        cli_command="python3 tools/run.py holdfast-parser check-cells",
-        default_status="local-qualified-pending-external",
-    ),
-    ProducerSpec(
-        item="Q25bi",
-        module_path="tools/toolchain/extension_clients.py",
-        import_name="toolchain.extension_clients",
-        cli_command="python3 tools/run.py holdfast-parser check-extension-clients",
-        default_status="local-qualified-pending-external",
-    ),
-    ProducerSpec(
-        item="Q25bj",
-        module_path="tools/toolchain/graded_source.py",
-        import_name="toolchain.graded_source",
-        cli_command="python3 tools/run.py holdfast-parser check-grades",
-        default_status="closed",
-    ),
-    ProducerSpec(
-        item="Q25bl",
-        module_path="tools/toolchain/extension_clients.py",
-        import_name="toolchain.extension_clients",
-        cli_command="python3 tools/run.py holdfast-parser check-extension-clients",
-        default_status="local-qualified-pending-external",
-    ),
-    ProducerSpec(
-        item="Q25bp",
-        module_path="tools/toolchain/assurance_presets.py",
-        import_name="toolchain.assurance_presets",
-        cli_command="python3 tools/run.py holdfast-parser check-assurance",
-        default_status="local-qualified-pending-external",
-    ),
-    ProducerSpec(
-        item="Q25bs",
-        module_path="tools/toolchain/arena_systems_trial.py",
-        import_name="toolchain.arena_systems_trial",
-        cli_command="python3 tools/run.py holdfast-parser check-arena-trial",
-        default_status="local-qualified-pending-external",
-    ),
-    ProducerSpec(
-        item="Q25bx",
-        module_path="tools/toolchain/bounded_pool.py",
-        import_name="toolchain.bounded_pool",
-        cli_command="python3 tools/run.py holdfast-parser check-pool",
-        default_status="local-qualified-pending-external",
-    ),
-    ProducerSpec(
-        item="Q25cd",
-        module_path="tools/toolchain/two_phase_lowering.py",
-        import_name="toolchain.two_phase_lowering",
-        cli_command="python3 tools/run.py holdfast-parser check-two-phase-lowering",
-        default_status="local-qualified-pending-external",
-    ),
-    ProducerSpec(
-        item="Q25cf",
-        module_path="tools/toolchain/loans.py",
-        import_name="toolchain.loans",
-        cli_command="python3 tools/run.py holdfast-borrow-compare",
-        default_status="local-partial-pending-external",
-        optional_sibling_paths=(
-            "tools/toolchain/loop_borrowing.py",
-            "tools/toolchain/lending_loop_lowering.py",
-        ),
-    ),
-    ProducerSpec(
-        item="Q25cg",
-        module_path="tools/toolchain/proof_transfer_trial.py",
-        import_name="toolchain.proof_transfer_trial",
-        cli_command="python3 tools/run.py holdfast-parser run-proof-transfer-trial",
-        default_status="closed",
-    ),
-    ProducerSpec(
-        item="Q25cq",
-        module_path="tools/toolchain/sync_dwarf.py",
-        import_name="toolchain.sync_dwarf",
-        cli_command="python3 tools/run.py holdfast-parser emit-sync-dwarf",
-        default_status="local-qualified-pending-external",
-    ),
-    ProducerSpec(
-        item="Q25cx",
-        module_path="tools/toolchain/meta_descriptors.py",
-        import_name="toolchain.meta_descriptors",
-        cli_command="python3 tools/run.py holdfast-parser derive-codec --qualify",
-        default_status="closed",
-        optional_sibling_paths=("tools/toolchain/meta_construction.py",),
-    ),
-    ProducerSpec(
-        item="Q25cy",
-        module_path="tools/toolchain/meta_construction.py",
-        import_name="toolchain.meta_construction",
-        cli_command="python3 tools/run.py holdfast-parser check-hygiene",
-        default_status="closed",
-    ),
-    ProducerSpec(
-        item="Q25dd",
-        module_path="tools/toolchain/native_stage0_ir.py",
-        import_name="toolchain.native_stage0_ir",
-        cli_command="python3 tools/run.py holdfast-parser check-native-ir",
-        default_status="local-qualified-pending-external",
-    ),
-    ProducerSpec(
-        item="Q25dt",
-        module_path="tools/toolchain/lowering_inspection.py",
-        import_name="toolchain.lowering_inspection",
-        cli_command="python3 tools/run.py holdfast-parser inspect-lowering",
-        default_status="local-qualified-pending-external",
-    ),
-    ProducerSpec(
-        item="Q25eg",
-        module_path="tools/toolchain/package_evidence.py",
-        import_name="toolchain.package_evidence",
-        cli_command="python3 tools/run.py holdfast-parser compare-package-evidence",
-        default_status="local-qualified-pending-external",
-    ),
-    ProducerSpec(
-        item="Q25ek",
-        module_path="tools/toolchain/secret_tag_trial.py",
-        import_name="toolchain.secret_tag_trial",
-        cli_command="python3 tools/run.py holdfast-parser check-secret-tag",
-        default_status="local-qualified-pending-external",
-    ),
-    ProducerSpec(
-        item="Q25em",
-        module_path="tools/toolchain/release_effects.py",
-        import_name="toolchain.release_effects",
-        cli_command="python3 tools/run.py holdfast-parser check-release-effects",
-        default_status="local-qualified-pending-external",
-    ),
-    ProducerSpec(
-        item="Q25ep",
-        module_path="tools/toolchain/quotient_transfer.py",
-        import_name="toolchain.quotient_transfer",
-        cli_command="python3 tools/run.py holdfast-parser check-quotient",
-        default_status="closed",
-    ),
-    ProducerSpec(
-        item="Q25eq",
-        module_path="tools/toolchain/relational_ifc.py",
-        import_name="toolchain.relational_ifc",
-        cli_command="python3 tools/run.py holdfast-parser check-ifc",
-        default_status="local-qualified-pending-external",
-    ),
-    ProducerSpec(
-        item="Q25fd",
-        module_path="tools/toolchain/graded_core_closure.py",
-        import_name="toolchain.graded_core_closure",
-        cli_command="python3 tools/run.py holdfast-parser check-graded-core",
-        default_status="closed",
-    ),
-    ProducerSpec(
-        item="Q25fe",
-        module_path="tools/toolchain/smt_trial.py",
-        import_name="toolchain.smt_trial",
-        cli_command="python3 tools/run.py holdfast-parser smt-trial --qualify",
-        default_status="closed",
-    ),
-    ProducerSpec(
-        item="Q25fg",
-        module_path="tools/toolchain/opaque_loan_trial.py",
-        import_name="toolchain.opaque_loan_trial",
-        cli_command="python3 tools/run.py holdfast-parser check-opaque-loans",
-        default_status="closed",
-        optional_sibling_paths=("tools/toolchain/loan_pair_routes.py",),
-    ),
-    ProducerSpec(
-        item="Q25fp",
-        module_path="tools/toolchain/proof_harness.py",
-        import_name="toolchain.proof_harness",
-        cli_command="python3 tools/run.py holdfast-parser proof-harness --qualify",
-        default_status="closed",
-    ),
+    _producer("Q25fp", "proof_harness", "holdfast-parser proof-harness --qualify", status="closed"),
 )
 
 _PRODUCER_SPEC_BY_ITEM: Final[dict[str, ProducerSpec]] = {
@@ -544,11 +331,11 @@ def _module_import_name(module_path: str) -> str | None:
     return f"toolchain.{stem}"
 
 
-def _call_attr(module: object, name: str, *args: object, **kwargs: object) -> object:
+def _call_attr(module: object, name: str, *args: object, **kwargs: object) -> dict[str, object]:
     fn = getattr(module, name, None)
     if not callable(fn):
         raise TypeError(f"producer module {module!r} lacks callable {name!r}")
-    return cast("Callable[..., object]", fn)(*args, **kwargs)
+    return cast("Callable[..., dict[str, object]]", fn)(*args, **kwargs)
 
 
 _SAMPLE_QUOTIENT_SURFACE_HF: Final = b"""module Quotient.Mod2;
@@ -868,12 +655,12 @@ def _run_producer_live_check(
         return _packet_foundation_live_check()
     module = importlib.import_module(spec.import_name)
     if spec.item == "Q25as":
-        res = cast("dict[str, object]", _call_attr(module, "qualify_packet_core", replay_rocq=replay_rocq))
+        res = _call_attr(module, "qualify_packet_core", replay_rocq=replay_rocq)
         return {"ran": True, "check": "packet-core-model", **res}
     if spec.item == "Q25at":
-        res = cast("dict[str, object]", _call_attr(
+        res = _call_attr(
             module, "qualify_frontend_correspondence", root, ccomp_path=ccomp_path, replay_rocq=replay_rocq,
-        ))
+        )
         coverage = _frontend_live_coverage(root, res) if res["accepted"] is True else {}
         if res["accepted"] is True and (root / _PACKET_SOURCE_CORE).is_file():
             coverage["packet_source_core"] = _packet_source_core_coverage(
@@ -887,7 +674,7 @@ def _run_producer_live_check(
             **coverage,
         }
     if spec.item == "Q25av":
-        res = cast("dict[str, object]", _call_attr(module, "run_spec", {"mode": "trial", "verify_rocq": replay_rocq}))
+        res = _call_attr(module, "run_spec", {"mode": "trial", "verify_rocq": replay_rocq})
         return {
             "ran": True,
             "accepted": bool(res["accepted"]),
@@ -895,16 +682,13 @@ def _run_producer_live_check(
             "negative_count": len(cast("list[object]", res["negative_neighbors"])),
         }
     if spec.item == "Q25aw":
-        res = cast("dict[str, object]", _call_attr(module, "qualify_primitives", root, verify_rocq=replay_rocq))
+        res = _call_attr(module, "qualify_primitives", root, verify_rocq=replay_rocq)
         return {"ran": True, "accepted": bool(res["accepted"]), "rocq_verified": bool(res["rocq_verified"])}
     if spec.item == "Q25ay":
-        res = cast("dict[str, object]", _call_attr(module, "qualify_ownership", root, verify_rocq=replay_rocq))
+        res = _call_attr(module, "qualify_ownership", root, verify_rocq=replay_rocq)
         return {"ran": True, "accepted": bool(res["accepted"]), "rocq_verified": bool(res["rocq_verified"])}
     if spec.item == "Q25az":
-        res = cast(
-            "dict[str, object]",
-            _call_attr(module, "lower_file", root, root / "examples/first_slice.hf", ccomp_path=ccomp_path),
-        )
+        res = _call_attr(module, "lower_file", root, root / "examples/first_slice.hf", ccomp_path=ccomp_path)
         return {
             "ran": True,
             "accepted": bool(res.get("lowered_c_sha256")),
@@ -912,39 +696,27 @@ def _run_producer_live_check(
             "lowered_c_sha256": str(res["lowered_c_sha256"]),
         }
     if spec.item == "Q25bb":
-        res = cast(
-            "dict[str, object]",
-            _call_attr(module, "qualify_copy_service", root, ccomp_path=ccomp_path, replay_rocq=replay_rocq),
-        )
+        res = _call_attr(module, "qualify_copy_service", root, ccomp_path=ccomp_path, replay_rocq=replay_rocq)
         return _copy_service_live_coverage(res)
     if spec.item == "Q25cd":
-        res = cast(
-            "dict[str, object]",
-            _call_attr(module, "qualify_two_phase_lowering", root, ccomp_path=ccomp_path, replay_rocq=replay_rocq),
-        )
+        res = _call_attr(module, "qualify_two_phase_lowering", root, ccomp_path=ccomp_path, replay_rocq=replay_rocq)
         return {"ran": True, "accepted": bool(res["accepted"]), "rocq_verified": bool(res["rocq_verified"])}
     if spec.item == "Q25cq":
         with tempfile.TemporaryDirectory(prefix="holdfast-handoff-dwarf-") as tmp:
-            res = cast(
-                "dict[str, object]",
-                _call_attr(
-                    module,
-                    "emit_sync_debug_bundle",
-                    root,
-                    root / "examples/first_slice.hf",
-                    Path(tmp),
-                    ccomp_path=ccomp_path,
-                ),
+            res = _call_attr(
+                module,
+                "emit_sync_debug_bundle",
+                root,
+                root / "examples/first_slice.hf",
+                Path(tmp),
+                ccomp_path=ccomp_path,
             )
         return {"ran": True, "accepted": True, "schema": res["schema"], "module": res["module"]}
     if spec.item == "Q25dt":
-        res = cast(
-            "dict[str, object]",
-            _call_attr(module, "export_lowering_snapshot", root, root / "examples/first_slice.hf"),
-        )
+        res = _call_attr(module, "export_lowering_snapshot", root, root / "examples/first_slice.hf")
         return {"ran": True, "accepted": res.get("status") == "checked", "view": res.get("view")}
     if spec.item == "Q25em":
-        res = cast("dict[str, object]", _call_attr(module, "qualify_release_effects", root, replay_rocq=replay_rocq))
+        res = _call_attr(module, "qualify_release_effects", root, replay_rocq=replay_rocq)
         return {"ran": True, "accepted": bool(res["accepted"])}
     sibling_results: dict[str, object] = {}
     for sibling in spec.optional_sibling_paths:
@@ -953,7 +725,7 @@ def _run_producer_live_check(
             sibling_results[sibling] = probed
 
     if spec.item == "Q25bc":
-        res = cast("dict[str, object]", _call_attr(module, "qualify_release_closure", root, replay_rocq=replay_rocq))
+        res = _call_attr(module, "qualify_release_closure", root, replay_rocq=replay_rocq)
         return {
             "ran": True,
             "accepted": bool(res.get("accepted_locally", False)),
@@ -961,34 +733,28 @@ def _run_producer_live_check(
             "siblings": sibling_results,
         }
     if spec.item == "Q25bd":
-        res = cast("dict[str, object]", _call_attr(module, "rehearse_maintenance_cycle", root, replay_rocq=replay_rocq))
+        res = _call_attr(module, "rehearse_maintenance_cycle", root, replay_rocq=replay_rocq)
         return {
             "ran": True,
             "accepted": bool(res.get("accepted", False)),
             "siblings": sibling_results,
         }
     if spec.item == "Q25au":
-        res = cast("dict[str, object]", _call_attr(module, "qualify_diagnostic_session", root, replay_rocq=replay_rocq))
+        res = _call_attr(module, "qualify_diagnostic_session", root, replay_rocq=replay_rocq)
         return {
             "ran": True,
             "accepted": bool(res.get("qualified", False)),
             "siblings": sibling_results,
         }
     if spec.item == "Q25bg":
-        res = cast("dict[str, object]", _call_attr(module, "qualify_q25bg_handler_embedding", replay_rocq=replay_rocq))
+        res = _call_attr(module, "qualify_q25bg_handler_embedding", replay_rocq=replay_rocq)
         return {"ran": True, "accepted": bool(res.get("accepted", False)), "siblings": sibling_results}
     if spec.item == "Q25bi":
-        res = cast(
-            "dict[str, object]",
-            _call_attr(module, "qualify_q25bi_mut_client", ccomp_path=ccomp_path, replay_rocq=replay_rocq),
-        )
+        res = _call_attr(module, "qualify_q25bi_mut_client", ccomp_path=ccomp_path, replay_rocq=replay_rocq)
         return {"ran": True, "accepted": bool(res.get("accepted", False)), "siblings": sibling_results}
     if spec.item == "Q25bj":
         if replay_rocq:
-            res = cast(
-                "dict[str, object]",
-                _call_attr(module, "check", root, root / "tools/tests/fixtures/graded-modal.hf", "OpenTwo"),
-            )
+            res = _call_attr(module, "check", root, root / "tools/tests/fixtures/graded-modal.hf", "OpenTwo")
             return {
                 "ran": True,
                 "accepted": bool(res.get("source_sha256")),
@@ -1004,16 +770,10 @@ def _run_producer_live_check(
             "siblings": sibling_results,
         }
     if spec.item == "Q25bl":
-        res = cast(
-            "dict[str, object]",
-            _call_attr(module, "qualify_q25bl_cell_protocols", root, replay_rocq=replay_rocq),
-        )
+        res = _call_attr(module, "qualify_q25bl_cell_protocols", root, replay_rocq=replay_rocq)
         return {"ran": True, "accepted": bool(res.get("accepted", False)), "siblings": sibling_results}
     if spec.item == "Q25cg":
-        res = cast(
-            "dict[str, object]",
-            _call_attr(module, "run_proof_transfer_trial", root, replay_rocq=replay_rocq),
-        )
+        res = _call_attr(module, "run_proof_transfer_trial", root, replay_rocq=replay_rocq)
         lock_audit = cast("dict[str, object]", res.get("lock_audit", {}))
         rocq_audit = cast("dict[str, object]", res.get("rocq_audit", {}))
         disposition = cast("dict[str, object]", res.get("disposition", {}))
@@ -1026,28 +786,19 @@ def _run_producer_live_check(
         return {"ran": True, "accepted": accepted, "siblings": sibling_results}
     if spec.item == "Q25cx":
         meta_constr = importlib.import_module("toolchain.meta_construction")
-        res = cast(
-            "dict[str, object]",
-            _call_attr(meta_constr, "qualify_codec_derivation", root, ccomp_path=ccomp_path, replay_rocq=replay_rocq),
-        )
+        res = _call_attr(meta_constr, "qualify_codec_derivation", root, ccomp_path=ccomp_path, replay_rocq=replay_rocq)
         return {"ran": True, "accepted": bool(res.get("accepted", False)), "siblings": sibling_results}
     if spec.item == "Q25cy":
-        res = cast(
-            "dict[str, object]",
-            _call_attr(module, "qualify_hygienic_construction", root, replay_rocq=replay_rocq),
-        )
+        res = _call_attr(module, "qualify_hygienic_construction", root, replay_rocq=replay_rocq)
         return {"ran": True, "accepted": bool(res.get("accepted", False)), "siblings": sibling_results}
     if spec.item == "Q25ep":
-        res = cast(
-            "dict[str, object]",
-            _call_attr(module, "check_quotient_surface", root, _SAMPLE_QUOTIENT_SURFACE_HF, replay_rocq=replay_rocq),
-        )
+        res = _call_attr(module, "check_quotient_surface", root, _SAMPLE_QUOTIENT_SURFACE_HF, replay_rocq=replay_rocq)
         return {"ran": True, "accepted": bool(res.get("accepted", False)), "siblings": sibling_results}
     if spec.item == "Q25ap":
-        res = cast("dict[str, object]", _call_attr(
+        res = _call_attr(
             module, "audit_packet_entry", root, ccomp_path=ccomp_path, replay_rocq=replay_rocq,
             simulator_path=simulator_path, profile_path=profile_path,
-        ))
+        )
         sail = cast("Mapping[str, object]", res["sail_producers"] or {})
         raw_excl = cast("dict[str, object]", res.get("raw_entry_exclusion", {}))
         cold = cast("dict[str, object]", res.get("cold_branch_control", {}))
@@ -1106,9 +857,9 @@ def _run_producer_live_check(
             "siblings": sibling_results,
         }
     if spec.item == "Q25bs":
-        res = cast("dict[str, object]", _call_attr(
+        res = _call_attr(
             module, "qualify_arena_trial", root, ccomp_path=ccomp_path, replay_rocq=replay_rocq,
-        ))
+        )
         return {"ran": True, "accepted": bool(res.get("accepted", False)), "siblings": sibling_results}
     if spec.item == "Q25bx":
         from toolchain import bounded_pool
@@ -1131,12 +882,12 @@ def _run_producer_live_check(
             "siblings": sibling_results,
         }
     if spec.item == "Q25dd":
-        res = cast("dict[str, object]", _call_attr(module, "qualify_native_stage0_ir", root, replay_rocq=replay_rocq))
+        res = _call_attr(module, "qualify_native_stage0_ir", root, replay_rocq=replay_rocq)
         return {"ran": True, "accepted": bool(res.get("accepted", False)), "siblings": sibling_results}
     if spec.item == "Q25ek":
-        res = cast("dict[str, object]", _call_attr(
+        res = _call_attr(
             module, "qualify_secret_tag", root, ccomp_path=ccomp_path, replay_rocq=replay_rocq,
-        ))
+        )
         return {"ran": True, "accepted": bool(res.get("accepted", False)), "siblings": sibling_results}
     if spec.item == "Q25eq":
         from toolchain import relational_ifc
@@ -1195,7 +946,7 @@ def _run_producer_live_check(
         )
         return {"ran": True, "accepted": accepted, "rocq_replayed": replay_rocq, "siblings": sibling_results}
     if spec.item == "Q25fd":
-        res = cast("dict[str, object]", _call_attr(module, "qualify_graded_core_closure", root, replay_rocq=replay_rocq))
+        res = _call_attr(module, "qualify_graded_core_closure", root, replay_rocq=replay_rocq)
         replay = cast("dict[str, object]", res["rocq_replay"])
         controls = cast("dict[str, object]", res["negative_controls"])
         accepted = (
@@ -1209,7 +960,7 @@ def _run_producer_live_check(
         )
         return {"ran": True, "accepted": accepted, "rocq_replayed": replay_rocq and accepted}
     if spec.item == "Q25fe":
-        res = cast("dict[str, object]", _call_attr(module, "qualify_smt_trial", root, replay_rocq=replay_rocq))
+        res = _call_attr(module, "qualify_smt_trial", root, replay_rocq=replay_rocq)
         rocq_replay = cast("dict[str, object]", res.get("rocq_replay", {}))
         accepted = bool(
             res.get("trial") == "Q25fe"
@@ -1218,7 +969,7 @@ def _run_producer_live_check(
         )
         return {"ran": True, "accepted": accepted, "rocq_replayed": replay_rocq, "siblings": sibling_results}
     if spec.item == "Q25fg":
-        res = cast("dict[str, object]", _call_attr(module, "qualify_opaque_loan_trial", root, replay_rocq=replay_rocq))
+        res = _call_attr(module, "qualify_opaque_loan_trial", root, replay_rocq=replay_rocq)
         trial = res.get("rocq_replay")
         package = res.get("package_trial")
         client = package.get("rocq_package_audit") if isinstance(package, dict) else None
@@ -1248,7 +999,7 @@ def _run_producer_live_check(
         )
         return {"ran": True, "accepted": accepted, "rocq_replayed": replay_rocq and accepted, "siblings": sibling_results}
     if spec.item == "Q25fp":
-        res = cast("dict[str, object]", _call_attr(module, "qualify_proof_harness", root, replay_rocq=replay_rocq))
+        res = _call_attr(module, "qualify_proof_harness", root, replay_rocq=replay_rocq)
         return {"ran": True, "accepted": bool(res.get("accepted", False)), "siblings": sibling_results}
 
     for attr in ("qualify", "run_spec"):
