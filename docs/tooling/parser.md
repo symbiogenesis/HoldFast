@@ -199,7 +199,7 @@ The [expanded stream](../../tools/toolchain/parser/Declarations.hf#TokenAfter)
 lets the body pass find annotated bindings and loops in the holes
 without interpreting literal text or format codes as program tokens.
 
-In `controls`, the [control pass](../../tools/toolchain/parser/Types.hf#Control)
+In `controls`, the [control pass](../../tools/toolchain/parser/Expressions.hf#Control)
 reports the keyword through the closing parenthesis of each `if`,
 `while` and `match` header or the semicolon of each `return`, `break`
 and `continue` statement. The `operand` is the inner expression or
@@ -208,6 +208,32 @@ which is also its operand. A returned lambda instead includes the
 terminating semicolon. Entries follow keyword order, including nested
 control inside a condition, scrutinee or return value. These ranges
 do not distinguish conditional expressions from statements.
+
+Each nonempty operand except a handler binder has an `expression` field.
+The [expression parser](../../tools/toolchain/parser/Expressions.hf#ExprStep)
+emits a tree in postorder. Its last node is the root and `children`
+gives zero-based indices into the same array. A `token` locates a unary
+or binary operator, member name or argument label. For `shared ref`
+the range includes both words and any intervening trivia. In
+`return f(x + y * z);` the product precedes the sum, which precedes
+the argument and the call. The call's children are the callee and the
+argument.
+
+The parser uses the [operator table](../language/reference.md#expressions-and-operators)
+for prefix operations, arithmetic, bitwise operations, ranges, pipelines,
+single comparisons, logical connectives and right-associative implication.
+It also recognizes literals, names, holes, groups, unit, member and
+index projections, propagation and calls with optional labels. An
+operand outside this fragment gets `"unsupported"` in place of the tree.
+This includes comparison chains and an operand containing `<` followed
+anywhere by `>`, which can require the
+[generic application probe](../language/surface-grammar.md#bindings-match-arms-and-generic-calls).
+No partial tree survives. The parser still checks nested controls.
+At 256 consecutive prefix operators the stack is full. A 257th
+operator reports a limit at that operator. The
+[reader](../../tools/toolchain/native_parser.py#_expression)
+checks child order and source tokens, including the boundaries of
+calls, labels, members and indices.
 
 The parser reads [classified tokens](../../tools/toolchain/parser/Declarations.hf#Symbols)
 without trivia. It saves up to 256 continuations in three-byte slots,
@@ -226,11 +252,13 @@ name resolution, types and effects separately.
 `check-native-parser` compares these [names](../../tools/toolchain/native_parser.py#_reference_names),
 token and comment ranges, [parenthesis pairs](#parentheses-in-surface-expressions),
 the first nontrivia follower, the [declaration projection](../../tools/toolchain/native_parser.py#_reference_declarations),
-[nested types](../../tools/toolchain/native_parser.py#_reference_types)
-and [control operands](../../tools/toolchain/native_parser.py#_reference_controls)
+[nested types](../../tools/toolchain/native_parser.py#_reference_types),
+[control operands](../../tools/toolchain/native_parser.py#_reference_controls)
+and [expression trees](../../tools/toolchain/native_parser.py#_reference_expression)
 against Menhir on the examples, [fixtures](../../tools/tests/fixtures/)
-and all three parser sources. Run
-`python tools/run.py holdfast audit tools/toolchain/parser/Declarations.hf`
+and all four parser sources. Run
+`python tools/run.py holdfast audit tools/toolchain/parser/Declarations.hf`,
+`python tools/run.py holdfast audit tools/toolchain/parser/Expressions.hf`
 and `python tools/run.py holdfast audit tools/toolchain/parser/Types.hf`
 to replay the local contracts. The type stack and publication checks
 cover capacity and completion. Grammar agreement uses differential tests.

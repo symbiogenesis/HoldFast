@@ -19,6 +19,8 @@ unsigned long holdfast_outline(unsigned char *, struct holdfast_span_byte *,
                                struct holdfast_span_byte *);
 unsigned long holdfast_symbols(unsigned char *, struct holdfast_span_byte *,
                                struct holdfast_span_byte *, struct holdfast_span_byte *);
+unsigned long holdfast_expressions(unsigned char *, struct holdfast_span_byte *,
+                                   struct holdfast_span_byte *, struct holdfast_span_byte *);
 unsigned long holdfast_types(unsigned char *, struct holdfast_span_byte *,
                              struct holdfast_span_byte *, struct holdfast_span_byte *,
                              struct holdfast_span_byte *);
@@ -71,6 +73,16 @@ int main(int argc, char **argv)
                 backing[SYMBOLS - 1] != 255 || backing[SYMBOLS + SYMBOL_BYTES] != 255) return 2;
             size_t start = offset + n;
             struct holdfast_span_byte words = {SYMBOLS, SYMBOLS, count, 1, 1, 0};
+            struct holdfast_span_byte expressions = {start, start, output - result.Written, 1, 1, 1};
+            size_t k = holdfast_expressions(backing, &words, &stack, &expressions);
+            if (backing[STACK - 1] != 255 || backing[STACK + capacity] != 255 ||
+                backing[OUTPUT - 1] != 255 || backing[OUTPUT + output] != 255 ||
+                k > output - result.Written || k % 7) return 2;
+            if (!k) return 3;
+            result.Written += k;
+            result.Verdict = backing[start + k - 7];
+            start += k;
+            if (result.Verdict != ACCEPT) goto publish;
             struct holdfast_span_byte decls = {offset, offset, n, 1, 1, 0};
             struct holdfast_span_byte types = {start, start, output - result.Written, 1, 1, 1};
             size_t m = holdfast_types(backing, &words, &decls, &stack, &types);
@@ -82,6 +94,7 @@ int main(int argc, char **argv)
             result.Verdict = backing[start + m - 7];
         }
     }
+publish:
     if (fwrite(backing + OUTPUT, 1, result.Written, stdout) != result.Written ||
         fflush(stdout)) return 2;
     return result.Verdict == ACCEPT ? 0 : 1;

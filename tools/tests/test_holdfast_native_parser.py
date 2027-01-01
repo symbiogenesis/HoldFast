@@ -118,6 +118,7 @@ def _index() -> None:
 112 21 21
 35 21 21
 35 21 21
+35 21 21
 """
     build = native_parser.Build(Path("parser"), "unexecuted", {"flags": ["-O2"]})
 
@@ -298,9 +299,15 @@ def _control() -> None:
               [18, 19], [19, 25], [26, 27], [27, 28], [28, 29], [29, 30], [30, 31], [32, 37], [37, 38]]
     pairs = {2: (5, "probe"), 14: (30, "ordinary")}
     events = b"""173 0 5
+50 3 4
+70 0 5
 176 6 31
+71 6 31
 176 19 28
+50 26 27
+70 19 28
 177 32 38
+35 38 38
 35 38 38
 """
 
@@ -308,9 +315,11 @@ def _control() -> None:
         return native_parser._controls(source, layout, pairs, native_parser._events(_transcript(data)), False)
 
     ensure(parse(events) == [
-        {"kind": "if", "span": [0, 5], "operand": [3, 4]},
-        {"kind": "return", "span": [6, 31], "operand": [13, 30]},
-        {"kind": "return", "span": [19, 28], "operand": [26, 27]},
+        {"kind": "if", "span": [0, 5], "operand": [3, 4],
+         "expression": [{"kind": "name", "span": [3, 4], "children": []}]},
+        {"kind": "return", "span": [6, 31], "operand": [13, 30], "expression": "unsupported"},
+        {"kind": "return", "span": [19, 28], "operand": [26, 27],
+         "expression": [{"kind": "name", "span": [26, 27], "children": []}]},
         {"kind": "break", "span": [32, 38], "operand": None},
     ], "missing nested or empty control operand")
     for bad in (events.replace(b"173 0 5", b"173 0 30"), events.replace(b"176 6 31", b"176 6 28"),
@@ -318,9 +327,62 @@ def _control() -> None:
                 events.replace(b"177 32 38", b"178 32 38")):
         with raises(ValueError, msg="accepted an omitted or overlapping control boundary"):
             parse(bad)
-    forged = native_parser._events(_transcript(b"179 0 8\n35 12 12\n"))
+    forged = native_parser._events(_transcript(b"179 0 8\n35 12 12\n35 12 12\n"))
     with raises(ValueError, msg="accepted a returned lambda as a handler clause"):
         native_parser._controls(b"return x=>x;", [[0, 6], [7, 8], [8, 10], [10, 11], [11, 12]], {}, forged, False)
+
+
+def _expression() -> None:
+    source = b"return F(i:x.y[0]+n)?;"
+    layout = [[0, 6], *[[i, i + 1] for i in range(7, len(source))]]
+    events = b"""176 0 22
+50 7 8
+50 11 12
+61 11 14
+52 15 16
+65 11 17
+50 18 19
+58 11 19
+66 9 19
+67 7 20
+62 7 21
+70 0 22
+35 22 22
+35 22 22
+"""
+
+    def parse(data: bytes) -> list[dict[str, object]]:
+        [control] = native_parser._controls(source, layout, {}, native_parser._events(_transcript(data)), False)
+        return cast("list[dict[str, object]]", control["expression"])
+
+    tree = parse(events)
+    ensure(tree[2] == {"kind": "member", "span": [11, 14], "token": [13, 14], "children": [1]}
+           and tree[6] == {"kind": "binary", "span": [11, 19], "token": [17, 18], "children": [4, 5]}
+           and tree[7] == {"kind": "argument", "span": [9, 19], "token": [9, 10], "children": [6]}
+           and tree[8]["children"] == [0, 7] and tree[9]["children"] == [8], "lost operand or token ownership")
+    for old, new in (
+        (b"50 7 8\n", b""), (b"61 11 14", b"61 11 13"), (b"52 15 16", b"50 15 16"),
+        (b"65 11 17", b"58 11 17"), (b"58 11 19", b"59 11 19"), (b"50 18 19", b"50 11 12"),
+        (b"66 9 19", b"66 11 19"), (b"66 9 19\n", b""), (b"67 7 20", b"67 7 21"),
+        (b"62 7 21\n", b""), (b"70 0 22", b"71 0 22"), (b"70 0 22", b"70 7 21"),
+    ):
+        with raises(ValueError, msg="accepted partial expression or misplaced token"):
+            parse(events.replace(old, new))
+
+
+def _shared_ref() -> None:
+    source = b"return shared /* view */ ref x;"
+    layout = [[0, 6], [7, 13], [14, 24], [25, 28], [29, 30], [30, 31]]
+    events = b"176 0 31\n50 29 30\n57 7 30\n70 0 31\n35 31 31\n35 31 31\n"
+
+    def parse(text: bytes) -> list[dict[str, object]]:
+        [control] = native_parser._controls(text, layout, {}, native_parser._events(_transcript(events)), False)
+        return cast("list[dict[str, object]]", control["expression"])
+
+    ensure(parse(source)[1] == {"kind": "unary", "span": [7, 30], "token": [7, 28], "children": [0]},
+           "the loan prefix lost its second word or the intervening comment")
+    with raises(ValueError, msg="treated shared out as one loan prefix"):
+        parse(source.replace(b"ref", b"out"))
 
 
 def _comparison() -> str:
@@ -340,6 +402,11 @@ def _comparison() -> str:
     ensure(transcript["required_bytes"] == 197 and transcript["limit_bytes"] == (0, 6, 14, 15, 196),
            "changed transcript boundary")
     by_name = {row["name"]: row for row in pairs}
+    ensure(by_name["control-shared-ref"]["expression_nodes"] == 5, "shared name or loan operator lost")
+    ensure(by_name["control-depth"]["expression_nodes"] == 201, "lost deep prefix operators")
+    ensure(by_name["control-unsupported"]["unsupported_expressions"] == 3, "misread a generic or wider operand")
+    ensure(by_name["control-postfix"]["expressions"] == 3 and by_name["control-precedence"]["expressions"] == 4,
+           "lost postfix or infix expressions")
     families = by_name["declaration-families"]
     control = by_name["nested-control"]
     ensure(control["controls"] == 10 and control["control_kinds"] == [
@@ -363,6 +430,9 @@ def _comparison() -> str:
            "callable or constraint ownership lost")
     type_stack = cast("dict[str, object]", report["type_stack"])
     ensure(type_stack["capacity"] == 256, "type index stack boundary changed")
+    expression_stack = cast("dict[str, object]", report["expression_stack"])
+    ensure((expression_stack["capacity"], expression_stack["limit_offset"]) == (256, 284),
+           "expression stack boundary or refusal offset changed")
     ensure(families["declarations"] == 17, "lost a nested declaration or hardware entry")
     sites = by_name["binder-types"]
     ensure(sites["generic_modes"] == ["captures", "effect", "ghost", "grade", "region", "type"],
@@ -410,5 +480,7 @@ def cases() -> list[Case]:
         Case("native iteration modes, annotations, grades and positions", _iteration),
         Case("native template hole spans, layouts and ownership", _template),
         Case("native control keywords and nested exit boundaries", _control),
+        Case("native expression reductions, argument ownership and exact operator sites", _expression),
+        Case("native shared loan prefix and contextual name", _shared_ref),
         Case("native parser migration corpus and bounded parenthesis indices", _comparison, lane="toolchain"),
     ]
