@@ -1409,6 +1409,11 @@ their own evidence.
 
 ## Package-owned acceptance cases
 
+The [test and verification commands](testing.md) read schema 1 and
+schema 2. Schema 2 adds [unit and property cases](property-testing.md)
+and [mutation campaigns](mutation-testing.md). Both versions support
+[linked providers, ordered observations, required statements and diagnostic anchors](integration-testing.md).
+
 Place a schema-1 TOML case manifest beside its inputs. Run a complete manifest
 or select named cases with repeatable `--case NAME`. Add `--list` to preview
 the selected cases. Cases run in manifest order.
@@ -1422,8 +1427,9 @@ manifest directory. `native` elaborates and lowers `source`, compiles its C11
 `harness` with the lowered output, and checks execution at `-O0` and `-O2`.
 `replay` checks `source` or `workspace` and `lock` with cold Rocq and
 `rocqchk`, reporting the emitted Gallina or locked source endpoint. `reject` checks
-`source` or `workspace` and `lock` and requires the expected diagnostic
-`kind`, `line`, and `column`. Add `rule` to match a stable checker rule at that
+`source` or `workspace` and `lock` and requires the diagnostic `kind` and
+location. Supply `line` and `column` or a unique source fragment in `at`.
+Add `rule` to match a stable checker rule at that
 site without depending on diagnostic wording. Add `clause = "Space"` for a
 [named contract](../../examples/named_contracts.hf) to distinguish two
 failed requirements at the same call. The runner takes the label from the
@@ -1454,8 +1460,9 @@ holdfast_expect("short-buffer-refused",
 
 Declare 1 to 64 distinct, case-sensitive names of 1 to 64 ASCII letters,
 digits, hyphens or underscores. `--list` checks and displays the declarations.
-The runner supplies `holdfast_expect(label, condition)` to the harness only
-when the array is present. Use it with the check itself. A false condition
+An `expected_trace` array can supply the labels and require their exact
+order and repetition. Either array makes `holdfast_expect(label, condition)`
+available to the harness. Use it with the check itself. A false condition
 fails immediately. The harness reserves lines beginning `holdfast-observed:`
 on standard error for successful checks. Standard output remains available
 for the ordinary output comparison.
@@ -1512,6 +1519,10 @@ even when its kind and location match. The [checker rule inventory](../../tools/
 defines these stable identifiers.
 
 ### Proof-aware mutation checks
+
+Use [package mutation cases](mutation-testing.md) to apply this policy to
+a standalone source. The [dispatch trial](#replaying-the-dispatch-trial)
+also exercises a locked importing client.
 
 Start from a checked baseline and change one well-typed operation at a time
 while freezing the original specification, assumptions and proof policy.

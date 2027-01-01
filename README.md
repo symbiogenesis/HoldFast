@@ -116,6 +116,30 @@ run `python tools/run.py holdfast-playground` and open the URL it prints.
 For the Monaco editor, run `python tools/run.py holdfast-site --prepare-monaco`
 before starting the Playground.
 
+## Test a package
+
+Run the [example suite](holdfast.tests.toml) with the native tools.
+The last command changes one operation at a time in memory to see
+which mistakes the tests and proofs catch.
+
+```console
+python tools/run.py holdfast test
+python tools/run.py holdfast verify
+python tools/run.py holdfast test --mutation
+```
+
+The [sender](examples/testing/Dispatch.hf) promises to stay silent offline.
+The proof catches a change that sends while offline. A unit test catches
+a different mistake, sending while online before the queue is ready.
+A property checks all four combinations and a linked client checks
+the order of delivery.
+
+To try your own examples, put public Boolean functions named `Test…` or
+`Property…` in a HoldFast source file and pass its path to
+`python tools/run.py holdfast test`. The [testing guide](docs/tooling/testing.md)
+shows how to replay a failure, check a compiler rejection and run a suite
+in CI.
+
 ## Plan scratch memory
 
 The [scheduling example](examples/arena_lifetimes.hf) covers a transfer that
