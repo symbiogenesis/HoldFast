@@ -1081,6 +1081,29 @@ kbd {
     padding-top: 5px;
 }
 
+.proof-notice {
+    font-size: 12.5px;
+    line-height: 1.6;
+    color: var(--muted);
+    margin-bottom: 6px;
+}
+
+.proof-notice .text-button {
+    color: var(--amber);
+}
+
+.contract-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 16px;
+    margin-top: 10px;
+}
+
+.contract-actions .text-button {
+    text-align: left;
+    overflow-wrap: anywhere;
+}
+
 .muted-message {
     color: #8493ad;
     font-size: 12.5px;

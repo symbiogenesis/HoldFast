@@ -1117,8 +1117,32 @@ if (indexed.suggestions.map(s => s.result.value).join() !== "1,0,3,false" ||
 const outsideGrid = await mod.browserApi("/api/evaluate", {
   source: parity.examples.grid.source, expression: "Offset(3, 8, 4, 8)", valueType: "Nat",
 });
-if (outsideGrid.ok || !outsideGrid.error.message.includes("precondition of 'Offset' failed")) {
-  throw new Error("The grid exercise accepted a column past the last cell");
+if (outsideGrid.ok || !outsideGrid.error.message.includes("precondition of 'Offset' failed") ||
+    !outsideGrid.error.message.includes("requires column < width (8 < 8 is false)") ||
+    outsideGrid.error.clause !== "requires" || outsideGrid.error.line !== 6 || outsideGrid.error.column !== 5 ||
+    outsideGrid.error.correction?.expression !== "Offset(3, 7, 4, 8)") {
+  throw new Error(`Missing grid contract feedback: ${JSON.stringify(outsideGrid)}`);
+}
+for (const expression of ["Offset(4, 8, 4, 8)", "Offset(0, 0, 4, 0)", "Offset(3, 8, 4, 8) + 1"]) {
+  const invalidGrid = await mod.browserApi("/api/evaluate", { source: parity.examples.grid.source, expression, valueType: "Nat" });
+  if (invalidGrid.ok || invalidGrid.error.clause !== "requires" || invalidGrid.error.correction) {
+    throw new Error(`Offered an invalid correction or changed a surrounding expression: ${expression}`);
+  }
+}
+const emptyBuffer = await mod.browserApi("/api/evaluate", {
+  source: parity.examples.modular.source, expression: "Slot(6, 5, 0)", valueType: "Nat",
+});
+if (emptyBuffer.ok || emptyBuffer.error.correction?.expression !== "Slot(6, 5, 1)" ||
+    !emptyBuffer.error.message.includes("requires size != 0 (0 != 0 is false)")) {
+  throw new Error("The circular buffer exercise lost its checked correction");
+}
+const observedPost = await mod.browserApi("/api/evaluate", {
+  source: "module Bounds; public definition Nat PlusOne(Nat n) ensures result < n + 1 => n + 1;",
+  expression: "PlusOne(4)", valueType: "Nat",
+});
+if (observedPost.ok || !observedPost.error.message.includes("ensures result < n + 1 (5 < 5 is false)") ||
+    observedPost.error.clause !== "ensures" || observedPost.error.correction) {
+  throw new Error(`Missing computed postcondition comparison: ${JSON.stringify(observedPost)}`);
 }
 const changedSum = parity.examples.triangle.source.replace("(3 + 3)", "(3 + 2)");
 const falseStep = await mod.browserApi("/api/compile", { source: changedSum });
@@ -1904,6 +1928,49 @@ if (markers.length || elementsById.get("download-output").disabled) {
 }
 if (expressionInput.value !== "Groups(1, 0)" || control("size").value !== "0") throw new Error("Repair lost the call");
 await expectCurrentValue("0");
+await loadInputs("grid");
+await expectCurrentValue("19");
+const proofNotice = elementsById.get("proof-notice");
+const proofSites = elementsById.get("proof-sites");
+const reviewProofs = elementsById.get("review-proofs");
+if (proofNotice.hidden || !reviewProofs.textContent.includes("2 unchecked") || proofSites.children.length !== 2) {
+  throw new Error("The browser run concealed unchecked claims");
+}
+await reviewProofs.dispatchEvent("click");
+if (elementsById.get("problems-panel").hidden || elementsById.get("unchecked-proofs").hidden) {
+  throw new Error("Reviewing unchecked claims did not open Problems");
+}
+let selectedRange;
+mockEditor.setSelection = range => { selectedRange = range; };
+await proofSites.children[0].dispatchEvent("click");
+if (selectedRange?.startLineNumber !== 4 || selectedRange.endColumn - selectedRange.startColumn !== "Offset".length) {
+  throw new Error("Unchecked claim did not select its declaration");
+}
+expressionInput.value = "Offset(2, 8, 4, 8)";
+await expressionInput.dispatchEvent("input");
+await form.dispatchEvent("submit");
+const failedContract = elementsById.get("console-result").children[0];
+const [showFailed, fixInput] = failedContract.children.find(child => child.className === "contract-actions").children;
+await showFailed.dispatchEvent("click");
+if (selectedRange.startLineNumber !== 6 || selectedRange.startColumn !== 5) {
+  throw new Error("Contract feedback did not select the failed requirement");
+}
+await fixInput.dispatchEvent("click");
+if (expressionInput.value !== "Offset(2, 7, 4, 8)" ||
+    !elementsById.get("console-result").children[0].children.some(child => child.textContent === "23")) {
+  throw new Error("The checked correction did not run with the repaired column");
+}
+mockModel.setValue(mod.EXAMPLES.grid.source + "\npublic definition item Identity<item>(item value) => value;\n");
+if (!proofNotice.hidden || proofSites.children.length) throw new Error("An edit retained stale claims");
+await elementsById.get("compile-button").dispatchEvent("click");
+if (proofSites.children.length !== 2 || diagnostics.children.length !== 1 ||
+    elementsById.get("problem-count").textContent !== "3" || markers[0]?.code !== "HOLDFAST105") {
+  throw new Error("A lint warning hid unchecked claims or changed the diagnostic count");
+}
+expressionInput.value = "Offset(0, 0, 4, 8)";
+await fixInput.dispatchEvent("click");
+if (expressionInput.value !== "Offset(0, 0, 4, 8)") throw new Error("A stale correction replaced the current expression");
+mockModel.setValue(mod.EXAMPLES.grid.source);
 await loadInputs("squares");
 await expectConsoleValue(indexedSquare, "49");
 await replay.dispatchEvent("click");
