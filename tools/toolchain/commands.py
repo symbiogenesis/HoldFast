@@ -6,6 +6,10 @@ from typing import Literal
 
 type Environment = Literal["runtime", "inspection", "site", "dev"]
 
+# Dispatch, parser bootstrap and the setup check must see the same WSL account and switches.
+WSL_PYTHON = ("wsl", "-u", "root", "-e", "/usr/bin/env", "OPAMROOT=/root/.opam", "python3", "-B")
+WSL_RUNNER = (*WSL_PYTHON, "tools/run.py")
+
 
 @dataclass(frozen=True)
 class Command:
@@ -32,6 +36,8 @@ class Command:
 
 
 COMMANDS: tuple[Command, ...] = (
+    Command("doctor", "toolchain.cli.doctor",
+            "check local parser and proof prerequisites without installing or building", environment="stdlib"),
     Command("validate", "toolchain.cli.validate",
             "run logged local checks and tests; --static and --full select explicit coverage"),
     Command("worktree", "toolchain.cli.worktree",
@@ -55,7 +61,7 @@ COMMANDS: tuple[Command, ...] = (
     Command("test", "toolchain.cli.test",
             "the HoldFast toolchain's behavioral tests"),
     Command("holdfast", "toolchain.cli.holdfast",
-            "check, format, lint, emit Gallina, test packages or verify proofs (WSL)",
+            "check, evaluate, format, lint, emit Gallina, test packages or verify proofs (WSL)",
             guest_subcommands=frozenset({"audit", "test", "verify"}), environment="runtime"),
     Command("holdfast-borrow-compare", "toolchain.cli.holdfast_borrow_compare",
             "replay pinned Rust and optional Ante borrow decisions and observation tests", environment="runtime",

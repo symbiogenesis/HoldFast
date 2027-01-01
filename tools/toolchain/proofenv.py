@@ -83,8 +83,12 @@ def lane_of(root: Path, *, declared: bool = True) -> str:
 
 
 def build_root() -> Path:
-    """Return the guest build root (`VOS_BUILD_ROOT` or `BUILD_ROOT`)."""
-    return _env_path("VOS_BUILD_ROOT", BUILD_ROOT)
+    """Keep the Windows guest and root layout, and give ordinary Linux users a private cache."""
+    if override := os.environ.get("VOS_BUILD_ROOT", ""):
+        return Path(override)
+    if sys.platform == "linux" and os.geteuid() != 0:
+        return Path.home() / ".cache" / "holdfast"
+    return BUILD_ROOT
 
 
 def lane_dir(root: Path, lane: str) -> Path:

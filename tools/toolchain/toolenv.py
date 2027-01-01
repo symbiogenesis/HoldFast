@@ -14,7 +14,7 @@ from collections.abc import Generator
 from pathlib import Path
 
 from toolchain import env, pyversion
-from toolchain.commands import Environment
+from toolchain.commands import WSL_PYTHON, Environment
 
 READY = "_VOS_TOOL_ENV"
 PROJECT = "tools/pyproject.toml"
@@ -238,8 +238,7 @@ def wsl_python_command(probe: str, *args: str) -> list[str]:
     setup = "import sys; sys.path.insert(0, 'tools'); "
     entry = (setup + "from pathlib import Path; from toolchain import toolenv; "
              "raise SystemExit(toolenv.bootstrap(Path.cwd(), sys.argv[2:], probe=sys.argv[1]))")
-    return ["wsl", "-u", "root", "-e", "/usr/bin/env", "OPAMROOT=/root/.opam",
-            "python3", "-B", "-c", entry, setup + probe, *args]
+    return [*WSL_PYTHON, "-c", entry, setup + probe, *args]
 
 
 def bootstrap(root: Path, argv: list[str], *, environment: Environment = "dev", probe: str | None = None) -> int | None:

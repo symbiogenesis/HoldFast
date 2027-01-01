@@ -54,7 +54,9 @@ The [command registry](toolchain/commands.py) selects the environment for each i
 
 | Command | Lane | Purpose |
 | --- | --- | --- |
+| `python tools/run.py doctor` | host + guest | Check the [local prerequisites](#native-tooling) before installing packages or building the parser |
 | `python tools/run.py holdfast` | host / guest | [Check, format, lint or translate pure source](../docs/tooling/authoring-tools.md#compiler-commands-and-publication) or run generated tests |
+| `python tools/run.py holdfast eval SOURCE "EXPRESSION"` | host / guest | [Evaluate a closed expression](../docs/tooling/pure-prototype.md#try-the-prototype) in a pure program and infer its `Nat` or `bool` result type |
 | `python tools/run.py holdfast test [TARGET] [--list] [--case NAME] [--format text\|json\|junit]` | guest | [Discover HoldFast tests or run a package suite](../docs/tooling/testing.md) with unit, property, integration, rejection and proof cases |
 | `python tools/run.py holdfast test [MANIFEST] --mutation` | guest | [Change checked operations](../docs/tooling/mutation-testing.md) and replay proofs and executable cases. Use `--all` for the full suite including mutation. |
 | `python tools/run.py holdfast verify [TARGET]` | guest | [Cold replay proof cases or audit one HoldFast source](../docs/tooling/testing.md#verify-claims) |
@@ -2348,8 +2350,11 @@ with locked `zizmor` and the generated site check with
 ## WSL guest layout
 
 On Windows mounts such as `/mnt/c`, WSL puts Python environments and bytecode,
-parser caches and compiled Rocq support on persistent native storage. Set guest
-`VOS_BUILD_ROOT` to override `/root/build`.
+parser caches and compiled Rocq support on persistent native storage. Linux
+and WSL use `$HOME/.cache/holdfast` for ordinary users and `/root/build` for
+root. Set `VOS_BUILD_ROOT` to choose a different writable directory on a
+persistent Linux filesystem. Keep the same account and build root for each
+[worktree and its retirement](fanout.md#provisioning-worktrees).
 
 Primary and linked cross-OS checkouts with matching tool manifests and locks
 share environments under `venvs/`. The [bootstrap](toolchain/toolenv.py)
@@ -2364,9 +2369,36 @@ parser inspect the guest runtime cache directly.
 
 ## Native tooling
 
-Install opam, a C11 compiler and headers, `make`, `pkg-config`, and GMP development
-headers in Linux or WSL. On Ubuntu, the packages are `opam`, `build-essential`,
-`pkg-config`, and `libgmp-dev`. Initialize a fresh opam root with `opam init --bare`.
+Use the [browser tutorial](https://symbiogenesis.github.io/HoldFast/getting-started/)
+to try HoldFast without a local toolchain. If you have a verified offline
+bundle and its matching native tools and caches, follow the
+[starter installation guide](../examples/lookup.md#install-the-starter).
+
+For a checkout, use the exact Python and uv releases in the
+[tool manifest](pyproject.toml) and keep Git on PATH. The
+[interpreter instructions](#dependency-and-version-policy) cover installing
+Python with uv. Choose one of these setups and work from the repository root.
+
+- **Linux or a WSL terminal.** Run `python3 tools/run.py doctor` under your
+  usual account. Install the native tools below under that account and keep
+  using `python3 tools/run.py` there.
+- **Windows PowerShell.** Run `python tools/run.py doctor`. This checks
+  Windows and the default WSL distribution as root. Open `wsl -u root` from
+  the checkout to set up the Linux copies of Python, uv, Git and the native
+  tools. Check that `wsl -u root -e python3 --version` and
+  `wsl -u root -e uv --version` report the pinned versions from PowerShell.
+  Windows commands use `/root/.opam`. If you already installed the switches
+  under another WSL account, run the commands in that account's WSL terminal.
+
+`doctor` uses the Python standard library. It lists missing programs, checks
+the uv version, looks for the two opam switches and checks access to the
+[build directory](#wsl-guest-layout). It returns a nonzero status for missing
+prerequisites. It performs no package sync, network fetch or compilation.
+
+Install opam, a C11 compiler and headers, `make`, `pkg-config`, GMP development
+headers and `readelf` in Linux or WSL. On Ubuntu, the packages are `opam`,
+`build-essential`, `pkg-config`, `libgmp-dev` and `binutils`.
+Initialize a fresh opam root with `opam init --bare`.
 From the HoldFast checkout, create and import the switches using the default repository.
 
 ```sh
@@ -2375,6 +2407,10 @@ opam switch import tools/opam/menhir.lock --switch=holdfast-menhir-ocaml-5.5.2
 opam switch create holdfast-rocq-9.3.1-ocaml-5.5.2 --repos=default --empty --no-switch
 opam switch import tools/opam/rocq.lock --switch=holdfast-rocq-9.3.1-ocaml-5.5.2
 ```
+
+Run `doctor` again from your chosen terminal, then follow the
+[local example](../README.md#commands) to build the parser and check a
+program. The build checks the actual compiler versions and proof inputs.
 
 The development and checked parsers build the pinned Menhir fork with the
 Menhir switch's Dune and OCaml. The checked parser uses the Rocq switch for

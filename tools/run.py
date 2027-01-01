@@ -30,12 +30,9 @@ if __name__ == "__main__":
         raise SystemExit(str(error)) from error
 
 from toolchain import cheriasm_pin, corpus, toolenv
-from toolchain.commands import BY_NAME, COMMANDS, Command
+from toolchain.commands import BY_NAME, COMMANDS, WSL_RUNNER, Command
 
 type CommandHandler = Callable[[list[str]], int]
-
-# `-B` keeps the outer pre-bootstrap WSL interpreter from writing `.pyc` files back across `/mnt/`.
-WSL_RUNNER = ("wsl", "-u", "root", "-e", "python3", "-B", "tools/run.py")
 
 
 def _configure_utf8_output() -> None:
