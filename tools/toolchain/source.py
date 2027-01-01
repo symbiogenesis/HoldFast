@@ -27,17 +27,14 @@ def _normalized(text: str) -> str:
 
 
 @dataclass(frozen=True, slots=True)
-class _Columns:
-    """Encoded boundaries indexed by zero-based code point, including the line end."""
+class _EncodedColumns:
+    """Non-ASCII boundaries indexed by zero-based code point, including the line end."""
 
-    utf8: range | tuple[int, ...]
-    utf16: range | tuple[int, ...]
+    utf8: tuple[int, ...]
+    utf16: tuple[int, ...]
 
     @classmethod
-    def build(cls, text: str) -> _Columns:
-        if text.isascii():
-            positions = range(len(text) + 1)
-            return cls(positions, positions)
+    def build(cls, text: str) -> _EncodedColumns:
         utf8, utf16 = [0], [0]
         for character in text:
             utf8.append(utf8[-1] + len(character.encode("utf-8")))
@@ -56,14 +53,16 @@ class SourceIndex:
 
     source: bytes
     _starts: tuple[int, ...] = field(init=False, repr=False, compare=False)
-    _columns: tuple[_Columns, ...] = field(init=False, repr=False, compare=False)
+    # On ASCII lines the byte, code point and UTF-16 columns coincide. Only the length matters.
+    _columns: tuple[int | _EncodedColumns, ...] = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if not isinstance(self.source, bytes):
             raise TypeError("source index requires immutable bytes")
         lines = _normalized(self.source.decode("utf-8")).split("\n")
         object.__setattr__(self, "_starts", byte_line_starts(self.source))
-        object.__setattr__(self, "_columns", tuple(_Columns.build(line) for line in lines))
+        columns = tuple(len(line) if line.isascii() else _EncodedColumns.build(line) for line in lines)
+        object.__setattr__(self, "_columns", columns)
 
     @property
     def physical_line_count(self) -> int:
@@ -75,20 +74,30 @@ class SourceIndex:
         if not valid_source_offset(offset, self.source):
             raise ValueError("invalid UTF-8 source boundary")
         line = bisect_right(self._starts, offset) - 1
-        column = bisect_left(self._columns[line].utf8, offset - self._starts[line])
+        columns = self._columns[line]
+        column = offset - self._starts[line]
+        if isinstance(columns, _EncodedColumns):
+            column = bisect_left(columns.utf8, column)
         return line + 1, column + 1
 
     def byte_offset(self, line: int, column: int) -> int:
         """Convert a one-based compiler site to an exact byte boundary."""
         if (type(line) is not int or not 1 <= line <= len(self._starts)
-                or type(column) is not int or not 1 <= column <= len(self._columns[line - 1].utf8)):
+                or type(column) is not int or column < 1):
             raise ValueError("producer diagnostic outside source")
-        return self._starts[line - 1] + self._columns[line - 1].utf8[column - 1]
+        columns = self._columns[line - 1]
+        if isinstance(columns, int):
+            if column <= columns + 1:
+                return self._starts[line - 1] + column - 1
+        elif column <= len(columns.utf8):
+            return self._starts[line - 1] + columns.utf8[column - 1]
+        raise ValueError("producer diagnostic outside source")
 
     def byte_to_utf16_position(self, offset: int) -> tuple[int, int]:
         """Convert a byte boundary to a zero-based line and UTF-16 character."""
         line, column = self.line_col(offset)
-        return line - 1, self._columns[line - 1].utf16[column - 1]
+        columns = self._columns[line - 1]
+        return line - 1, column - 1 if isinstance(columns, int) else columns.utf16[column - 1]
 
     def utf16_position_to_byte(self, line: int, character: int, *, clamp: bool = False) -> int:
         """Convert a zero-based UTF-16 position, optionally clamping past line end."""
@@ -96,6 +105,10 @@ class SourceIndex:
                 or type(character) is not int or character < 0):
             raise ValueError("invalid UTF-16 source position")
         columns = self._columns[line]
+        if isinstance(columns, int):
+            if not clamp and character > columns:
+                raise ValueError("invalid UTF-16 source boundary")
+            return self._starts[line] + min(character, columns)
         if clamp:
             character = min(character, columns.utf16[-1])
         column = bisect_left(columns.utf16, character)
