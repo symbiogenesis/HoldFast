@@ -119,8 +119,9 @@ public lemma SameValue()
    [Dependent functions & length proofs](../index.html?example=dependent#playground)
    in the browser. In **Console**, select **Run** with `PreservedValue()` and
    result type `Nat` to get `42`.
-2. Select **Compile**, then open **Problems**. The browser lists
-   `SameValue` as an unchecked proof obligation.
+2. Select **View 1 unchecked proof** next to the result. In **Problems**,
+   select `SameValue` to find the claim in the source. The browser computed
+   the value for one call. The proof still needs checking.
 3. In the [local Playground](../tooling/playground.md#scope-and-launch), load
    the same example and select **Compile** to see the translation into
    Gallina, the language of the Rocq proof assistant. Change only the assertion to

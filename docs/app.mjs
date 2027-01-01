@@ -43,6 +43,20 @@ public Nat SumOfSquares(Nat left, Nat right)
 public Nat Main() => SumOfSquares(3, 4);
 `,
   },
+  new: {
+    summary: "Run Double(3) to get 6. Edit the function or replace this module with your own.",
+    expression: "Double(3)",
+    valueType: "Nat",
+    suggestions: [
+      { expression: "Double(3)", valueType: "Nat" },
+      { expression: "Double(0)", valueType: "Nat" },
+    ],
+    source: `module Demo;
+
+/// Adds a number to itself.
+public Nat Double(Nat value) => value + value;
+`,
+  },
   branches: {
     summary: "Which values pass the test? Compare WithinLimit(10) and WithinLimit(11).",
     expression: "WithinLimit(8)",
@@ -7608,7 +7622,8 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
   const topbar = document.querySelector(".topbar");
   if (topbar) {
     new ResizeObserver(() => {
-      document.documentElement.style.scrollPaddingTop = `${topbar.offsetHeight}px`;
+      document.documentElement.style.setProperty("--topbar-height", `${topbar.offsetHeight}px`);
+      document.documentElement.style.scrollPaddingTop = "var(--topbar-height)";
     }).observe(topbar);
   }
   if (location.hash === "#argument-modes") {
@@ -7646,6 +7661,8 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     inspectionPending: false,
     inspectionSelectionKey: "",
     editorServices: null,
+    pendingDraft: null,
+    downloaded: null,
   };
   const tickets = createTicketTracker(isCurrentSnapshot);
 
@@ -8247,12 +8264,87 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
 
   function clearEvaluation(message = "Select Run to try your expression. Suggestions run as soon as you select them.") {
     tickets.invalidate("evaluate");
-    $("evaluate-button").disabled = false;
+    syncDraft();
+    $("intro-run").disabled = $("evaluate-button").disabled = false;
     const emptyBox = element("div", "empty-console");
     emptyBox.append(
       element("p", "muted-message", message)
     );
     $("console-result").replaceChildren(emptyBox);
+  }
+
+  function warnBeforeLeaving(event) {
+    event.preventDefault();
+    event.returnValue = true;
+  }
+
+  function draftKey() {
+    return `holdfast-draft-v1:${location.pathname}:${state.exampleName}`;
+  }
+
+  function fitsDraft(draft) {
+    return typeof draft?.text === "string" && typeof draft.expression === "string" &&
+      (draft.valueType === "Nat" || draft.valueType === "bool") &&
+      utf8Bytes(draft.text).length <= MAX_SOURCE_BYTES &&
+      utf8Bytes(draft.expression).length <= MAX_CONSOLE_EXPRESSION_BYTES;
+  }
+
+  function offerDraft() {
+    $("keep-draft").checked = false;
+    state.pendingDraft = null;
+    $("draft-status").textContent = "";
+    try {
+      const draft = JSON.parse(sessionStorage.getItem(draftKey()));
+      if (fitsDraft(draft)) state.pendingDraft = draft;
+    } catch {
+      // Tab storage may be disabled or contain an unreadable entry.
+    }
+    syncDraft();
+  }
+
+  function removeDraft() {
+    try {
+      sessionStorage.removeItem(draftKey());
+      $("draft-status").textContent = "";
+      return true;
+    } catch {
+      $("draft-status").textContent = "Could not remove the draft from this tab.";
+      return false;
+    }
+  }
+
+  function syncDraft() {
+    const edited = state.text !== EXAMPLES[state.exampleName].source;
+    const pending = state.pendingDraft !== null;
+    const keep = $("keep-draft");
+    const status = $("draft-status");
+    $("draft-bar").hidden = !edited && !pending;
+    $("draft-choice").hidden = pending;
+    $("restore-draft").hidden = !pending;
+    $("discard-draft").hidden = !pending;
+    if (edited && state.text !== state.downloaded) window.addEventListener("beforeunload", warnBeforeLeaving);
+    else window.removeEventListener("beforeunload", warnBeforeLeaving);
+    if (pending) {
+      status.textContent = "This example has a draft in this tab.";
+      return;
+    }
+    if (!keep.checked) return;
+    if (!edited) {
+      removeDraft();
+      keep.checked = false;
+      return;
+    }
+    const draft = { text: state.text, expression: $("expression").value, valueType: $("value-type").value };
+    if (!fitsDraft(draft)) {
+      status.textContent = "Draft too large. Use Save to download your source.";
+      return;
+    }
+    try {
+      sessionStorage.setItem(draftKey(), JSON.stringify(draft));
+      status.textContent = "Draft saved until this tab closes.";
+    } catch {
+      status.textContent = "Draft unavailable. Use Save to download your source.";
+    }
   }
 
   function sourceChanged(text) {
@@ -8322,6 +8414,8 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
   }
 
   function revealSource(range) {
+    expandSource(true);
+    $("editor-shell").scrollIntoView({ block: "nearest", behavior: "instant" });
     if (state.editor) {
       state.editor.setSelection(lspRangeToMonaco(range));
       state.editor.revealRangeInCenter(lspRangeToMonaco(range));
@@ -8735,18 +8829,27 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     });
   }
 
+  function expandSource(expanded) {
+    const toggle = $("toggle-source");
+    toggle.setAttribute("aria-expanded", String(expanded));
+    toggle.textContent = expanded ? "Hide source" : "Show source";
+    if (expanded) state.editor?.layout?.();
+  }
+
   function loadExample(name, { scrollIntoView = false } = {}) {
     const example = EXAMPLES[name];
     if (!example) return;
     if (
-      state.text !== EXAMPLES[state.exampleName].source &&
+      state.text !== EXAMPLES[state.exampleName].source && state.text !== state.downloaded &&
       state.text !== example.source &&
-      !window.confirm("Discard your source edits and load this example?")
+      !window.confirm("Replace your source edits? Use Save first to keep a file.")
     ) {
       $("examples").value = state.exampleName;
       return;
     }
     if (state.text !== example.source) state.checkedAssertions = null;
+    $("keep-draft").checked = false;
+    state.downloaded = null;
     state.exampleName = name;
     $("examples").value = name;
     setConsoleExpression(example);
@@ -8755,6 +8858,11 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     clearEvaluation();
     if (state.text !== example.source) setSource(example.source);
     $("edited-source").hidden = true;
+    offerDraft();
+    expandSource(true);
+    const query = new URLSearchParams(location.search);
+    query.set("example", name);
+    history.replaceState(null, "", `${location.pathname}?${query}#playground`);
     selectTab("console");
     state.editor?.setPosition({ lineNumber: 1, column: 1 });
     setActivity("Example loaded");
@@ -9166,7 +9274,11 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
       $("gallina-output").textContent = error.message;
       setActivity("Compilation unavailable");
     } finally {
-      if (stillCurrent()) $("compile-button").disabled = false;
+      if (stillCurrent()) {
+        $("compile-button").disabled = false;
+        if (!$("problems-panel").hidden) $("problems-panel").scrollIntoView({ block: "nearest", behavior: "instant" });
+        else if (!$("gallina-panel").hidden) $("compile-summary").scrollIntoView({ block: "nearest", behavior: "instant" });
+      }
     }
   }
 
@@ -9186,7 +9298,8 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
       expression === $("expression").value &&
       valueType === $("value-type").value;
     selectTab("console");
-    $("evaluate-button").disabled = true;
+    syncDraft();
+    $("intro-run").disabled = $("evaluate-button").disabled = true;
     $("console-result").replaceChildren(
       element("p", "muted-message", "Evaluating the expression against the current source\u2026")
     );
@@ -9219,7 +9332,10 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
       $("console-result").replaceChildren(card);
       setActivity("Evaluation unavailable");
     } finally {
-      if (stillCurrent()) $("evaluate-button").disabled = false;
+      if (stillCurrent()) {
+        $("intro-run").disabled = $("evaluate-button").disabled = false;
+        if (!$("console-panel").hidden) $("console-result").scrollIntoView({ block: "nearest", behavior: "instant" });
+      }
     }
   }
 
@@ -9280,6 +9396,10 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     clearEvaluation("Result type changed. Select Run to update the result.")
   );
   $("evaluate-form").addEventListener("submit", evaluate);
+  $("intro-run").addEventListener("click", () => {
+    selectTab("console");
+    $("evaluate-form").requestSubmit();
+  });
   $("compile-button").addEventListener("click", compile);
   $("format-button").addEventListener("click", format);
   $("reconnect-button").addEventListener("click", connect);
@@ -9320,10 +9440,42 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
   $("inspect-symbol").addEventListener("click", () => inspectSymbol());
   $("show-hints").addEventListener("change", updateEditorServiceControls);
   $("show-semantics").addEventListener("change", updateEditorServiceControls);
-  $("download-source").addEventListener("click", () => {
+  function saveSource() {
     if ($("source-advanced-menu")) $("source-advanced-menu").open = false;
     download(state.text, "playground.hf");
+    state.downloaded = state.text;
+    syncDraft();
     setActivity("Source download requested");
+  }
+  $("save-source").addEventListener("click", saveSource);
+  $("download-source").addEventListener("click", saveSource);
+  $("new-program").addEventListener("click", () => loadExample("new"));
+  $("toggle-source").addEventListener("click", () => {
+    expandSource($("toggle-source").getAttribute("aria-expanded") !== "true");
+  });
+  $("keep-draft").addEventListener("change", () => {
+    if (!$("keep-draft").checked) removeDraft();
+    syncDraft();
+  });
+  $("restore-draft").addEventListener("click", () => {
+    const draft = state.pendingDraft;
+    if (!draft || (!$("edited-source").hidden && !window.confirm("Replace your edits with the stored draft?"))) return;
+    state.pendingDraft = null;
+    state.checkedAssertions = null;
+    expandSource(true);
+    setSource(draft.text);
+    setConsoleExpression(draft, { override: true });
+    $("keep-draft").checked = true;
+    clearEvaluation();
+    selectTab("console");
+    setActivity("Draft restored");
+  });
+  $("discard-draft").addEventListener("click", () => {
+    if (removeDraft()) {
+      state.pendingDraft = null;
+      syncDraft();
+      setActivity("Draft discarded");
+    }
   });
   $("download-output").addEventListener("click", () => {
     if (!state.gallina) return;
@@ -9412,8 +9564,12 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     }
   });
   window.addEventListener("pagehide", () => {
+    syncDraft();
     clearTimeout(state.compilerWatchTimer);
     if (state.sessionId) closeSession(state.sessionId, { keepalive: true });
+  });
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted) void connect();
   });
 
   if (topbar && typeof window !== "undefined" && typeof window.addEventListener === "function") {
@@ -9446,6 +9602,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     }
   }
 
+  offerDraft();
   updateActiveExampleUi(state.exampleName);
   renderSuggestions(initialExample.suggestions);
   updateEditorServiceControls();

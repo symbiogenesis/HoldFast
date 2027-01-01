@@ -88,7 +88,8 @@
                     <h1 id="page-title">HoldFast <span class="title-accent">Playground</span></h1>
                     <p id="intro-copy" class="intro-copy">
                         HoldFast is a systems programming language for writing code and mathematical proofs in the same file.
-                        In the default example, select <strong>Run</strong> to see <code>Square(7)</code> return <code>49</code>.
+                        Select <button id="intro-run" class="text-button" type="button">Run</button> to try the current expression.
+                        The default call <code>Square(7)</code> returns <code>49</code>.
                         <a href="./getting-started/">Write your first function</a>, <a href="#pillars">try an example</a> or <a href="./tooling/feature-tour/">tour the native tools</a>.
                     </p>
                     <div class="quick-picks" aria-label="Quick example loaders">
@@ -191,11 +192,15 @@
                         </span>
                         <span id="filename">playground.hf</span>
                         <span id="edited-source" class="unsaved-dot" role="img" aria-label="Edited source" title="Source differs from the loaded example" hidden></span>
+                        <button id="save-source" type="button" class="text-button" title="Download playground.hf">Save</button>
+                        <button id="new-program" type="button" class="text-button">New program</button>
+                        <button id="toggle-source" type="button" class="text-button" aria-expanded="true" aria-controls="editor-shell">Hide source</button>
                     </div>
                     <div class="source-actions">
                         <label class="examples-label" for="examples">Example</label>
                         <div class="select-wrap">
                             <select id="examples">
+                                <option value="new">New program</option>
                                 <optgroup label="Functions &amp; arithmetic">
                                     <option value="squares">Functions &amp; values</option>
                                     <option value="branches">Branches &amp; booleans</option>
@@ -229,6 +234,12 @@
                     </div>
                 </div>
 
+                <div id="draft-bar" class="draft-bar" hidden>
+                    <label id="draft-choice"><input type="checkbox" id="keep-draft" autocomplete="off"> Keep draft in this tab</label>
+                    <span id="draft-status" role="status"></span>
+                    <button type="button" id="restore-draft" class="text-button" hidden>Restore</button>
+                    <button type="button" id="discard-draft" class="text-button" hidden>Discard draft</button>
+                </div>
                 <div class="example-banner">
                     <svg class="banner-icon" viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true" focusable="false">
                         <path d="M8 1.8L9.4 5.6L13.2 7L9.4 8.4L8 12.2L6.6 8.4L2.8 7L6.6 5.6L8 1.8Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" />
@@ -236,7 +247,7 @@
                     <span id="example-summary">Run Square(7), then change 7 to another number and run it again.</span>
                 </div>
 
-                <div class="editor-shell">
+                <div class="editor-shell" id="editor-shell">
                     <div id="editor" aria-label="HoldFast source editor" hidden></div>
                     <textarea id="source-fallback" aria-label="HoldFast source" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
                     <div id="editor-notice" class="editor-notice" role="status" hidden>Loading the code editor…</div>
