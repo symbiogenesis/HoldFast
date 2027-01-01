@@ -1,8 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Parse HoldFast, elaborate mathematical terms, or qualify development tooling."""
 
-from __future__ import annotations
-
 import argparse
 import contextlib
 import dataclasses
@@ -20,10 +18,9 @@ from itertools import pairwise
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
-from filelock import Timeout
+lazy from filelock import Timeout
 
 from toolchain import HoldFastError
-from toolchain import parser as holdfast_parser
 from toolchain.ast import MAX_SOURCE_BYTES
 from toolchain.atomic import atomic_path, publish_report
 from toolchain.authoring import MATHEMATICAL_LINT_CODES, OPT_IN_MATHEMATICAL_LINTS, Finding
@@ -37,38 +34,16 @@ from toolchain.source_file import (
     read_source,
     rewrite_source,
 )
+lazy from toolchain import elaboration_check as holdfast_elaboration_check
+lazy from toolchain import first_slice as holdfast_first_slice
+lazy from toolchain import graded_combinators, graded_inference, meta_descriptors
+lazy from toolchain import mathematical as holdfast_mathematical  # noqa: F401
+lazy from toolchain import migration as holdfast_migration
+lazy from toolchain import parser as holdfast_parser
+lazy from toolchain import syntax_campaigns as holdfast_syntax_campaigns
 
 if TYPE_CHECKING:
-    from types import ModuleType
-
-    from toolchain import elaboration_check as holdfast_elaboration_check  # noqa: F401
-    from toolchain import first_slice as holdfast_first_slice  # noqa: F401
-    from toolchain import (
-        graded_combinators,
-        graded_inference,
-        meta_descriptors,
-    )
-    from toolchain import mathematical as holdfast_mathematical  # noqa: F401
-    from toolchain import migration as holdfast_migration  # noqa: F401
-    from toolchain import syntax_campaigns as holdfast_syntax_campaigns  # noqa: F401
     from toolchain.elaborate_holes import FailedClause
-
-_LAZY_MODULES: dict[str, str] = {
-    "holdfast_elaboration_check": "toolchain.elaboration_check",
-    "holdfast_first_slice": "toolchain.first_slice",
-    "holdfast_mathematical": "toolchain.mathematical",
-    "holdfast_migration": "toolchain.migration",
-    "holdfast_syntax_campaigns": "toolchain.syntax_campaigns",
-}
-
-
-def __getattr__(name: str) -> ModuleType:
-    target = _LAZY_MODULES.get(name)
-    if target is None:
-        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    module = importlib.import_module(target)
-    globals()[name] = module
-    return module
 
 _FIRST_SLICE_EXAMPLE = "examples/first_slice.hf"
 _SIMULATOR_CONTROLS = ("pass", "bounds-trap", "tag-trap", "perm-trap")
@@ -125,7 +100,6 @@ def _packet_example(
     root: Path, source_path: Path, packet: bytes, *,
     bridge_dir: Path | None = None, driver_source: bytes | None = None,
 ) -> str:
-    from toolchain import first_slice as holdfast_first_slice
     from toolchain import solver_ledger
     from toolchain.elaborate import elaborate as elaborate_source
 
@@ -267,8 +241,6 @@ def _authoring(root: Path, args: argparse.Namespace, allowed: set[str], denied: 
 
 
 def _parse_cli_grade(raw: str) -> graded_inference.GradeExpr:
-    from toolchain import graded_inference
-
     text = raw.strip()
     if text.isdigit():
         return graded_inference.GradeLit(int(text))
@@ -276,8 +248,6 @@ def _parse_cli_grade(raw: str) -> graded_inference.GradeExpr:
 
 
 def _parse_cli_type(raw: str) -> graded_combinators.CombinatorType:
-    from toolchain import graded_combinators
-
     def parse(item: str) -> graded_combinators.CombinatorType:
         text = item.strip()
         if text == "Nat":
@@ -301,8 +271,6 @@ def _parse_cli_type(raw: str) -> graded_combinators.CombinatorType:
 
 
 def _run_derive_combinator(_root: Path, args: argparse.Namespace) -> dict[str, object]:
-    from toolchain import graded_combinators
-
     payload_type = _parse_cli_type(args.payload_type)
     left_type = _parse_cli_type(args.left_type)
     right_type = _parse_cli_type(args.right_type)
@@ -341,7 +309,7 @@ def _parse_cli_atom(raw: str) -> object:
 
 
 def _run_synthesize_graded(_root: Path, args: argparse.Namespace) -> dict[str, object]:
-    from toolchain import graded_combinators, graded_inference, graded_synthesis
+    from toolchain import graded_synthesis
 
     goal = _parse_cli_type(args.goal)
     context: list[graded_synthesis.ContextVar] = []
@@ -520,8 +488,6 @@ def _run_test_package(root: Path, args: argparse.Namespace) -> dict[str, object]
 
 
 def _run_inspect_fields(root: Path, args: argparse.Namespace) -> dict[str, object]:
-    from toolchain import meta_descriptors
-
     source = read_source(args.source)
     descriptors = meta_descriptors.reify_module_descriptors(
         root, source.data, requester_module=args.requester_module,
@@ -539,7 +505,7 @@ def _run_inspect_fields(root: Path, args: argparse.Namespace) -> dict[str, objec
 
 
 def _run_derive_codec(root: Path, args: argparse.Namespace) -> dict[str, object]:
-    from toolchain import meta_construction, meta_descriptors
+    from toolchain import meta_construction
 
     if args.qualify:
         return meta_construction.qualify_codec_derivation(
@@ -2030,14 +1996,14 @@ def _run_rehearse_maintenance(root: Path, args: argparse.Namespace) -> dict[str,
 
 
 def _run_first_slice_bindings(root: Path, args: argparse.Namespace) -> dict[str, object]:
-    from toolchain import first_slice, packet_bundle
-
     if args.export_bundle is not None and args.receipt.is_dir():
         raise ValueError("export a portable packet from the original producer receipt")
-    output = first_slice.verify_bindings(root, args.receipt, ccomp_path=args.ccomp)
+    output = holdfast_first_slice.verify_bindings(root, args.receipt, ccomp_path=args.ccomp)
     if args.export_bundle is not None:
+        from toolchain import packet_bundle
+
         with packet_bundle.destination(args.export_bundle) as pending:
-            first_slice.export_bundle(args.receipt, output, pending)
+            holdfast_first_slice.export_bundle(args.receipt, output, pending)
     return output
 
 
@@ -3257,8 +3223,6 @@ def _dispatch_parsed(
                     output = mathematical_preview.preview_motive(compiled, selected.data, args.line, args.column)
             ensure_unchanged(selected)
         elif args.command == "check-arithmetic":
-            from toolchain import elaboration_check as holdfast_elaboration_check
-
             output = holdfast_elaboration_check.check_arithmetic(root, args.source, portable=args.portable)
         elif args.command == "check-grades":
             from toolchain import graded_source
@@ -3347,12 +3311,8 @@ def _dispatch_parsed(
                     observe_borrow_origins=args.borrow_origins, linked_proofs=args.linked_proofs,
                 )
         elif args.command == "elaborate-qualify":
-            from toolchain import elaboration_check as holdfast_elaboration_check
-
             output = holdfast_elaboration_check.qualify(root)
         elif args.command == "first-slice":
-            from toolchain import first_slice as holdfast_first_slice
-
             output = holdfast_first_slice.qualify(root, ccomp_path=getattr(args, "ccomp", None), trace_phases=args.trace)
         elif args.command == "packet-protected-entry":
             from toolchain import packet_protected
@@ -3366,8 +3326,6 @@ def _dispatch_parsed(
 
             output = holdfast_parser_checked.qualify(root, archive=args.archive)
         elif args.command == "migration":
-            from toolchain import migration as holdfast_migration
-
             output = holdfast_migration.qualify(root)
         elif args.command == "check-native-parser":
             from toolchain import native_parser
@@ -3380,8 +3338,6 @@ def _dispatch_parsed(
             with native_parser.builds(root, "-O2") as candidates:
                 output = candidates[0].index(source) if args.surface_index else candidates[0].parse(source)
         elif args.command == "syntax-campaigns":
-            from toolchain import syntax_campaigns as holdfast_syntax_campaigns
-
             output = holdfast_syntax_campaigns.qualify(
                 root,
                 seed_start=args.seed_start,

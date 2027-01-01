@@ -5,6 +5,10 @@ Without a command, run the behavioral test suite. Use --help to list commands
 or COMMAND --help for command options.
 """
 
+# Keep this file parseable before the interpreter version check. Help needs
+# the command registry alone, without the environment and dispatch helpers.
+__lazy_modules__ = ("shlex", "subprocess", "toolchain")
+
 import io
 import os
 import shlex
