@@ -633,9 +633,7 @@ def _read_batch_line(proc: subprocess.Popen[bytes], buf: bytearray) -> tuple[byt
         while True:
             newline = buf.find(b"\n", searched)
             if newline != -1:
-                line = bytes(buf[: newline + 1])
-                del buf[: newline + 1]
-                return line, b"".join(stderr_chunks)
+                return buf.take_bytes(newline + 1), b"".join(stderr_chunks)
             searched = len(buf)
             if len(buf) > MAX_RESPONSE_BYTES + 32:
                 raise ValueError("native parser returned excessive output or unexpected standard error")

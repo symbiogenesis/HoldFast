@@ -9,24 +9,28 @@ import re
 import subprocess
 import sys
 import threading
+from io import Reader
 from typing import BinaryIO, cast
 
 _HEADER_RE = re.compile(rb"^(-?[0-9]+) ([0-9]+)\r?\n\Z")
 
 
-def read_exact(stream: BinaryIO, length: int) -> bytes | None:
-    """Read exactly ``length`` bytes from ``stream``, or return ``None`` on premature EOF."""
-    if length == 0:
+def read_exact(stream: Reader[bytes], length: int) -> bytes | None:
+    """Read one complete payload, rejecting premature EOF or a read past its boundary."""
+    if length <= 0:
         return b""
-    chunks: list[bytes] = []
+    chunk = stream.read(length)
+    if len(chunk) == length:
+        return chunk
+    fragments = bytearray()
     remaining = length
-    while remaining > 0:
-        chunk = stream.read(remaining)
-        if not chunk:
-            return None
-        chunks.append(chunk)
+    while chunk and len(chunk) <= remaining:
+        fragments += chunk
         remaining -= len(chunk)
-    return b"".join(chunks)
+        if not remaining:
+            return fragments.take_bytes()
+        chunk = stream.read(remaining)
+    return None
 
 
 def _reader_loop(

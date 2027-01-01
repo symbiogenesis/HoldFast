@@ -8,7 +8,7 @@ import tempfile
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from tests.harness import TOOLS, Case, ensure, raises
 from toolchain import MAX_SOURCE_BYTES, HoldFastError, parser, surface
@@ -386,6 +386,18 @@ def _extended_expression_oracle_required() -> None:
         oracle.assert_called_once_with(compiled)
 
 
+def _batch_reply_boundaries() -> None:
+    proc = Mock()
+    buf = bytearray(b"0 {}\r\n1 {")
+    with patch.object(parser.selectors, "DefaultSelector") as selector:
+        selector.return_value.__enter__.return_value.select.side_effect = AssertionError("unexpected read")
+        first, err = parser._read_batch_line(proc, buf)
+        ensure(first == b"0 {}\r\n" and not err and buf == b"1 {", "parser lost the next reply prefix")
+        buf.extend(b"}\n")
+        second, err = parser._read_batch_line(proc, buf)
+        ensure(second == b"1 {}\n" and not err and not buf, "parser left bytes after the final reply")
+
+
 def _batch_worker_identity() -> None:
     with tempfile.TemporaryDirectory(prefix="holdfast-worker-") as temporary:
         compiled = _build(Path(temporary))
@@ -570,6 +582,7 @@ def cases() -> list[Case]:
             Case("cli-failure-without-output", _cli),
             Case("Rocq replay defaults and aliases", _rocq_options),
             Case("replay options are local to one command", _cli_options_are_local),
+            Case("batch-worker-consumes-one-line-at-a-time", _batch_reply_boundaries),
             Case("batch-worker-validates-retry-and-receipt", _batch_worker_identity),
             Case("batch-worker-matches-single-shot-modes", _batch_worker_parity, lane="toolchain"),
             Case("parenthesis roles and spans across lookahead and edits", _parenthesis_lookahead, lane="toolchain"),

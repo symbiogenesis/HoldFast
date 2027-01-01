@@ -2,8 +2,10 @@
 """Bounded length-framed UTF-8 JSON; message semantics belong to each protocol."""
 
 import json
+from io import Reader
 from typing import Protocol, cast
 
+from toolchain._isolated_worker import read_exact
 from toolchain.jsonutil import exceeds_nesting, finite_float, unique_object
 
 MAX_HEADER_BYTES = 8192
@@ -19,8 +21,7 @@ class MessageError(ValueError):
     """Valid JSON that cannot represent one message object."""
 
 
-class ByteReader(Protocol):
-    def read(self, size: int = ..., /) -> bytes: ...
+class ByteReader(Reader[bytes], Protocol):
     def readline(self, size: int = ..., /) -> bytes: ...
 
 
@@ -37,7 +38,7 @@ def _complete_header_line(stream: ByteReader, first: bytes, limit: int) -> bytes
         if chunk.endswith(b"\n"):
             break
         remaining -= len(chunk)
-    return bytes(fragments)
+    return fragments.take_bytes()
 
 
 def read_frame(stream: ByteReader, *, fragmented_headers: bool = False, protocol_prefix: str = "") -> bytes | None:
@@ -68,25 +69,16 @@ def read_frame(stream: ByteReader, *, fragmented_headers: bool = False, protocol
     length = headers.get("content-length", "")
     if not length.isascii() or not length.isdecimal() or len(length) > 8:
         raise FrameError("one decimal Content-Length is required")
-    remaining = int(length)
-    if remaining > MAX_BODY_BYTES:
+    size = int(length)
+    if size > MAX_BODY_BYTES:
         raise FrameError(f"{protocol_prefix}frame body exceeds limit")
     content_type = headers.get("content-type", "").lower().replace(" ", "")
     if "charset=" in content_type and content_type.split("charset=", 1)[1] not in {"utf-8", "utf8"}:
         raise FrameError(f"only UTF-8 {protocol_prefix}content is supported")
-    if not remaining:
-        return b""
-    chunk = stream.read(remaining)
-    if len(chunk) == remaining:
-        return chunk
-    chunks: list[bytes] = []
-    while chunk:
-        chunks.append(chunk)
-        remaining -= len(chunk)
-        if not remaining:
-            return b"".join(chunks)
-        chunk = stream.read(remaining)
-    raise FrameError(f"truncated {protocol_prefix}frame body")
+    body = read_exact(stream, size)
+    if body is None:
+        raise FrameError(f"truncated {protocol_prefix}frame body")
+    return body
 
 
 def _reject_constant(value: str) -> object:

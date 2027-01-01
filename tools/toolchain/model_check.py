@@ -1125,10 +1125,10 @@ def _run_observer(executable: Path, actions: tuple[str, ...], limit: int, deadli
                             break
                         data.extend(chunk)
                         if len(data) > limit:
-                            return bytes(data)
+                            return data.take_bytes()
                 if process.wait(timeout=stop - time.monotonic()):
                     raise ValueError(f"observer exited with {process.returncode} for actions {actions}")
-                return bytes(data)
+                return data.take_bytes()
             finally:
                 if process.poll() is None:
                     process.kill()
