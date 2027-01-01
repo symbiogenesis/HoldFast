@@ -43,9 +43,14 @@ public bool FitsExactly(Nat count, Nat size) => Leftover(count, size) == 0;
 The expression after `=>` uses `==` to compare the leftover count with
 zero. Its result is a Boolean (`true` or `false`).
 
-Select **Compile**, return to **Console** and set **Result type** to
-`bool`. Run `FitsExactly(15, 5)` to get `true` and `FitsExactly(17, 5)` to
-get `false`.
+Select **Compile**, return to **Console** and choose `FitsExactly` in
+**Function**. The Console keeps the packing arguments and selects `bool`
+for you. Set `count` to 15 and `size` to 5, then run the call to get
+`true`. You can also type `FitsExactly(17, 5)` directly. It returns `false`.
+
+Select **Keep draft in this tab** to preserve your edits across a reload.
+Choose **Restore** when you return, or use **Save** to download
+`playground.hf` before closing the tab.
 
 ## Find a counterexample and fix the function
 
@@ -90,9 +95,35 @@ it which answer the packing rule requires. You can write that promise
 with `ensures`. The [formal verification guide](../formal-verification/index.md)
 shows how to check a promise with the local compiler and the Rocq proof assistant.
 
-Choose **Download playground.hf** in **Tools** to save your edits. Then
+Select **Save** to download your corrected program. Then
 open [Natural subtraction](../index.html?example=subtraction#playground). With
 result type `Nat`, compare `Remaining(12, 5)` and `Remaining(5, 8)`. The
 results are `7` and `0` because `Nat.SaturatingSub` stops at zero.
 To see how a type can rule out an invalid index, try
 [dependent types and safe vector indexing](../dependent-types/index.md).
+
+## Start your own module
+
+Select [New program](../index.html?example=new#playground). The starter
+defines `Double`. Try `Double(3)`, then change both the name and the
+calculation by replacing the source with this module.
+
+```holdfast-check
+module Demo;
+
+/// Triples the input.
+public Nat Triple(Nat value) => value * 3;
+
+// expect Nat Triple(4) => 12
+```
+
+After the check, choose `Triple`, set `value` to 4 and select **Run**. You
+should see `12`. To keep going locally, follow the
+[setup guide](../../tools/README.md#native-tooling). Select **Save** and put
+the new `playground.hf` in the repository root. From there,
+[evaluate the same call](../tooling/pure-prototype.md#try-the-prototype).
+Use `python3` on Linux or in WSL.
+
+```console
+python tools/run.py holdfast eval playground.hf "Triple(4)"
+```

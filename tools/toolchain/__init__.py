@@ -385,14 +385,18 @@ class _Elaborator:
             pending.extend(current.children)
         return self._evaluate(expression, environment)
 
-    def _constant(self, declaration: syntax.Constant, environment: dict[str, _Local],
-                  premises: _Premises = frozenset()) -> _Local:
+    def _initializer(self, declaration: syntax.Constant, environment: dict[str, _Local],
+                     premises: _Premises, *, infer_type: bool = False) -> tuple[_CheckedExpression, _StaticValue | None]:
         checked = self._expression(declaration.value, environment, premises)
-        if checked.value_type != declaration.value_type:
+        if not infer_type and checked.value_type != declaration.value_type:
             raise _error("type", f"constant '{declaration.name.text}' must be {declaration.value_type}, "
                          f"got {checked.value_type}", declaration.name.site)
         self._require_static(declaration.value, environment)
-        value = self._static_value(declaration.value, environment)
+        return checked, self._static_value(declaration.value, environment)
+
+    def _constant(self, declaration: syntax.Constant, environment: dict[str, _Local],
+                  premises: _Premises = frozenset()) -> _Local:
+        checked, value = self._initializer(declaration, environment, premises)
         detail = f"const {declaration.value_type} {declaration.name.text}"
         if value is not None:
             spelling = ("true" if value.value else "false") if value.value_type == "bool" else str(value.value)
@@ -935,8 +939,9 @@ def translate(source: bytes, *, trace: Recorder | None = None) -> Translation:
     return translated
 
 
-def evaluate(source: bytes, expression: str, value_type: ValueType) -> StaticEvaluation:
+def evaluate(source: bytes, expression: str, value_type: ValueType | None = None) -> StaticEvaluation:
     """Check the source and evaluate one closed constant with the bounded static evaluator.
+    Omit the result type to infer it from the expression.
     [Playground contract](../../docs/tooling/playground.md#browser-behavior)
     """
     elaborator = _Elaborator()
@@ -944,12 +949,13 @@ def evaluate(source: bytes, expression: str, value_type: ValueType) -> StaticEva
     return _evaluate_probe(elaborator, expression, value_type)
 
 
-def _evaluate_probe(elaborator: _Elaborator, expression: str, value_type: ValueType) -> StaticEvaluation:
-    if value_type not in {"Nat", "bool"}:
+def _evaluate_probe(elaborator: _Elaborator, expression: str, value_type: ValueType | None) -> StaticEvaluation:
+    if value_type is not None and value_type not in {"Nat", "bool"}:
         raise HoldFastError("type", 1, 1, "expression: expected Nat or bool result type")
     if len(expression.encode("utf-8")) > 4096:
         raise HoldFastError("limit", 1, 1, "expression: exceeds 4096 UTF-8 bytes")
-    probe = (f"module Playground;\npublic const {value_type} __holdfast_console_result =\n"
+    # The parser requires a type even when only the initializer's inferred type is requested.
+    probe = (f"module Playground;\npublic const {value_type or 'Nat'} __holdfast_console_result =\n"
              f"{expression}\n;").encode()
     try:
         parsed = parse_module(probe)
@@ -966,7 +972,7 @@ def _evaluate_probe(elaborator: _Elaborator, expression: str, value_type: ValueT
             or parsed.declarations[0].name.text != "__holdfast_console_result"):
         raise HoldFastError("syntax", 1, 1, "expression: expected exactly one constant initializer")
     try:
-        result = elaborator._constant(parsed.declarations[0], {}).static
+        _, result = elaborator._initializer(parsed.declarations[0], {}, frozenset(), infer_type=value_type is None)
     except HoldFastError as error:
         # A refusal points to the console invocation even when evaluation reaches earlier function code.
         raise HoldFastError(error.kind, 1, 1,

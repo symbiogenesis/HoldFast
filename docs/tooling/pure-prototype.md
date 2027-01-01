@@ -377,6 +377,8 @@ these commands from the repository root. Use `python3` on Linux or in WSL.
 ```console
 python tools/run.py holdfast check examples/pure.hf
 python tools/run.py holdfast emit examples/pure.hf
+python tools/run.py holdfast eval examples/pure.hf "Choose(true, 1)"
+python tools/run.py holdfast eval examples/expressions.hf "Groups(17, 5)"
 ```
 
 The second command prints the Gallina definitions. To save them, add
@@ -385,9 +387,15 @@ The [example](../../examples/pure.hf) defines a cube and a Boolean selection.
 `Choose(true, 1)` evaluates to `true` and `Choose(true, 2)` to `false`. The
 emitted `HoldFast_Oracle` module contains `f_Cube`, `c_Base` and `f_Choose`. The
 [expression example](../../examples/expressions.hf) adds Boolean
-logic, comparisons and checked natural arithmetic. The playground console
-evaluates closed expressions through the bounded static evaluator; kernel
-acceptance requires the separate replay.
+logic, comparisons and checked natural arithmetic.
+
+The last two commands print `true` and `3`. Quote the expression to pass it
+as one argument. The evaluator infers `Nat` or `bool`, checks the full source
+and requires a single closed expression of at most 4,096 UTF-8 bytes.
+Diagnostics point to the file for source errors and to `<expression>` for
+errors in the supplied expression. For contracts, lemmas and theorems,
+[verify the source with Rocq](testing.md#verify-claims). A single evaluation
+establishes the value for that input only.
 
 ## Bounded compiler traces
 

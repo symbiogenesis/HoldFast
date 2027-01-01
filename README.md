@@ -13,8 +13,8 @@ without installing anything.
 You have 17 items and each box holds five. How many boxes can you fill?
 
 1. Open the [division example in the Playground](https://symbiogenesis.github.io/HoldFast/?example=division#playground).
-2. In **Console**, enter `Groups(17, 5)`. Set **Result type** to `Nat`
-   (a whole number, including zero) and select **Run**. The result is `3`.
+2. In **Console**, select **Run**. The example calls `Groups(17, 5)` and
+   returns `3`. Its result type is `Nat`, a whole number including zero.
 3. Choose `Leftover` in the Console's function list and select **Run** again.
    It keeps the same arguments, so `Leftover(17, 5)` returns `2`.
 
@@ -25,7 +25,8 @@ save `Groups(1, 0)` in the Console. Restore `size != 0`, compile again and
 run that call. You get `0`.
 
 The [browser tutorial](https://symbiogenesis.github.io/HoldFast/getting-started/)
-shows how to write and test your own packing rule.
+shows how to write and test your own packing rule. Use **Save** to download
+your source or **New program** to start a module of your own.
 
 ## Who can change the data?
 
@@ -63,21 +64,40 @@ view before reusing the destination, even if the payload is empty.
 
 ## Run locally
 
-Install the versions of Python and uv listed in the [tool manifest](tools/pyproject.toml).
-Run commands from the repository root. Use `python3` on Linux or in WSL.
-On Windows, the runner uses WSL for the native parser and proof tools.
+Install the exact Python version in the [tool manifest](tools/pyproject.toml).
+From the repository root, check which tools and accounts the runner can use.
+Use `python3` on Linux or inside WSL. On Windows, the runner uses WSL for
+the native parser and proof tools.
 
 ```text
-python tools/run.py --help
+python tools/run.py doctor
 ```
 
-Install the [native toolchain](tools/README.md#native-tooling), then build the
-[parser](docs/tooling/parser.md#rocq-support-prerequisite), check the
-[constants example](examples/constants.hf) and translate it to Gallina,
-the language of the [Rocq proof assistant](https://rocq-prover.org/).
+Follow the [native setup guide](tools/README.md#native-tooling) for the
+missing prerequisites, including the pinned uv release. Build the
+[parser](docs/tooling/parser.md#rocq-support-prerequisite), then run the
+same [packing functions](examples/expressions.hf) as in the browser.
 
 ```text
 python tools/run.py holdfast-parser support
+python tools/run.py holdfast check examples/expressions.hf
+python tools/run.py holdfast eval examples/expressions.hf "Groups(17, 5)"
+python tools/run.py holdfast eval examples/expressions.hf "Leftover(17, 5)"
+```
+
+Expect `3` and `2`. To repeat the repair exercise, save the Division example
+as `playground.hf` in the repository root. In `Groups` alone, change
+`size != 0` to `count != 0`. Run `python tools/run.py holdfast check playground.hf`
+to locate the unsafe division. Restore the guard, then run
+`python tools/run.py holdfast eval playground.hf "Groups(1, 0)"` to get `0`.
+
+### Check a program or verify a proof
+
+Use `check` for the [pure subset](docs/tooling/pure-prototype.md) and
+`eval` for one closed expression. Translate the [constants example](examples/constants.hf)
+to Gallina, the language of the [Rocq proof assistant](https://rocq-prover.org/).
+
+```text
 python tools/run.py holdfast check examples/constants.hf
 python tools/run.py holdfast emit examples/constants.hf
 ```
@@ -88,15 +108,16 @@ at compile time, so the result is 16.
 The [arithmetic example](examples/arithmetic.hf) proves that a cell at
 `row * width + column` fits in a grid whenever both coordinates are in
 bounds. It also proves that dividing the offset by the width recovers
-the row and taking the remainder recovers the column. Run the
-[proof audit](docs/tooling/authoring-tools.md#compiler-commands-and-publication)
-to check these claims for all valid inputs.
+the row and taking the remainder recovers the column. Use
+[`verify`](docs/tooling/testing.md#verify-claims) to replay the proofs for
+all valid inputs. For a machine-readable report, use
+[`audit`](docs/tooling/authoring-tools.md#compiler-commands-and-publication).
 
 ```text
-python tools/run.py holdfast audit examples/arithmetic.hf
+python tools/run.py holdfast verify examples/arithmetic.hf
 ```
 
-Try these proofs by replacing `examples/arithmetic.hf` in the audit command.
+Try these proofs by replacing `examples/arithmetic.hf` in the verification command.
 
 | To prove | Example |
 | --- | --- |

@@ -163,9 +163,18 @@ $('holdfast-app').addEventListener('load', async () => {
     $('compile-button').click();
     await waitFor(() => !$('download-output').disabled);
     result.compiled = true;
-    $('evaluate-button').click();
+    $('intro-run').click();
     await waitFor(() => $('console-result').textContent.includes('49'));
     result.evaluated = true;
+    if (!withEditor) {
+      const value = $('console-result').querySelector('.result-value').getBoundingClientRect();
+      result.mobileResult = innerWidth <= 820 && value.bottom <= innerHeight &&
+        value.top >= document.querySelector('.topbar').getBoundingClientRect().bottom;
+      $('toggle-source').click();
+      result.collapsed = !$('editor-shell').checkVisibility();
+      $('toggle-source').click();
+      result.expanded = $('editor-shell').checkVisibility();
+    }
     const examples = document.querySelectorAll('.example-link');
     result.examples = {};
     for (const link of examples) {
@@ -246,12 +255,16 @@ def smoke(root: Path, executable: Path, sha256: str) -> dict[str, object]:
                     ("HoldFast", "HoldFast/", {**editor, "highlighted": True}),
                     ("playground", "HoldFast/#playground", {**editor, "highlighted": True}),
                     ("example", "HoldFast/?example=division", {**editor, "preserved": True, "sanitized": True}),
-                    ("fallback", "fallback/", {"fallback": True, "preserved": True}),
+                    ("fallback", "fallback/", {"fallback": True, "preserved": True, "mobileResult": True,
+                                               "collapsed": True, "expanded": True}),
                 ):
                     url = f"http://127.0.0.1:{server.server_port}/{route}"
+                    options = ("--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",)
+                    if name == "fallback":
+                        options += ("--window-size=390,844",)
                     browser_process = trace_browser.dump_dom(
                         executable, Path(temporary) / f"{name}-profile", url, virtual_time_ms=10000,
-                        extra_args=("--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",),
+                        extra_args=options,
                     )
                     observed = trace_browser.read_observation(browser_process.stdout)
                     expected: dict[str, object] = {

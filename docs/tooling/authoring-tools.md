@@ -237,6 +237,8 @@ the same formatter on demand.
 | Command or mode | Source policy |
 | --- | --- |
 | `holdfast check SOURCE` and `holdfast emit SOURCE` | Read an immutable snapshot, run required checks and advisory lints, and preserve source bytes. Emission may publish its explicitly requested output only after successful checking. |
+| [`holdfast eval SOURCE "EXPRESSION"`](pure-prototype.md#try-the-prototype) | Check the complete pure module and evaluate one closed expression. Print its value after confirming the input is unchanged. |
+| [`holdfast verify SOURCE`](testing.md#verify-claims) | Replay the mathematical claims in a standalone source and print a human-readable report. |
 | `holdfast fmt SOURCE` | Explicitly request canonical source formatting. |
 | `holdfast fmt SOURCE --check`, `--format check` on check/emission | Report formatting differences without writing source; differences fail the formatting check. |
 | `--format off` on check/emission | Explicitly select the ordinary source-preserving default. |

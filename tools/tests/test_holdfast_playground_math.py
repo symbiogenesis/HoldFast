@@ -1577,6 +1577,7 @@ const mockEditor = {
   dispose() {},
 };
 
+const windowEvents = new Map();
 globalThis.window = {
   monaco: {
     KeyMod: { CtrlCmd: 2048 },
@@ -1609,11 +1610,18 @@ globalThis.window = {
       setModelMarkers(_model, _owner, next) { markers = next; },
     },
   },
-  addEventListener() {},
+  addEventListener(event, fn) { windowEvents.set(event, fn); },
+  removeEventListener(event) { windowEvents.delete(event); },
 };
 globalThis.location = { hash: "#playground", pathname: "/HoldFast/", search: "?example=vectors" };
-globalThis.history = { replaceState() {} };
-globalThis.sessionStorage = { getItem() { return null; }, setItem() {} };
+let exampleUrl;
+globalThis.history = { replaceState(_state, _title, url) { exampleUrl = url; } };
+const tabData = new Map();
+globalThis.sessionStorage = {
+  getItem(key) { return tabData.get(key) ?? null; },
+  setItem(key, value) { tabData.set(key, value); },
+  removeItem(key) { tabData.delete(key); },
+};
 
 mod.initPlaygroundUi(async () => window.monaco);
 await new Promise((resolve) => setTimeout(resolve, 60));
@@ -2015,6 +2023,55 @@ await expectConsoleValue(indexedSquare, "49");
 if (discardPrompts !== 3 || !editedSource.hidden) {
   throw new Error("Loading an unedited example must clear the edited indicator and skip the prompt");
 }
+
+const keepDraft = elementsById.get("keep-draft");
+const restoreDraft = elementsById.get("restore-draft");
+await elementsById.get("new-program").dispatchEvent("click");
+if (picker.value !== "new" || exampleUrl !== "/HoldFast/?example=new#playground") {
+  throw new Error("New program did not select the starter and update the address");
+}
+await expectCurrentValue("6");
+const custom = mod.EXAMPLES.new.source.replace("value + value", "value + value + 1");
+mockModel.setValue(custom);
+let warned = false;
+windowEvents.get("beforeunload")?.({ preventDefault() { warned = true; } });
+if (!warned || tabData.size || elementsById.get("draft-bar").hidden) {
+  throw new Error("Edits must enable navigation protection without writing source before opt-in");
+}
+keepDraft.checked = true;
+await keepDraft.dispatchEvent("change");
+expressionInput.value = "Double(9)";
+await expressionInput.dispatchEvent("input");
+await loadInputs("squares");
+if (windowEvents.has("beforeunload") || !restoreDraft.hidden || tabData.size !== 1) {
+  throw new Error("A different example inherited dirty state or lost the saved draft");
+}
+await loadInputs("new");
+if (restoreDraft.hidden || mockModel.getValue() !== mod.EXAMPLES.new.source) {
+  throw new Error("A saved draft should be offered without replacing the example automatically");
+}
+await restoreDraft.dispatchEvent("click");
+if (mockModel.getValue() !== custom || expressionInput.value !== "Double(9)" || !keepDraft.checked) {
+  throw new Error("Restoring failed to recover the edited source and Console input");
+}
+await expectCurrentValue("19");
+await loadInputs("squares");
+await loadInputs("new");
+await elementsById.get("discard-draft").dispatchEvent("click");
+if (!restoreDraft.hidden || tabData.size || mockModel.getValue() !== mod.EXAMPLES.new.source) {
+  throw new Error("Discarding a draft changed the editor or left a copy in this tab");
+}
+const setItem = sessionStorage.setItem;
+sessionStorage.setItem = () => { throw new Error("no storage"); };
+mockModel.setValue(custom);
+keepDraft.checked = true;
+await keepDraft.dispatchEvent("change");
+if (!elementsById.get("draft-status").textContent.includes("Use Save") || !windowEvents.has("beforeunload")) {
+  throw new Error("Storage failure must preserve the navigation warning and offer file download");
+}
+sessionStorage.setItem = setItem;
+mockModel.setValue(mod.EXAMPLES.new.source);
+await loadInputs("squares");
 
 // Drive the native response through the same Monaco controller as an edit and
 // deliver a previous successful compilation after the new bound or dependency.

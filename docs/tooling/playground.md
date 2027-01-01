@@ -26,18 +26,35 @@ bundle is missing or fails to load.
 
 ## Use the playground
 
-1. Choose an example in the editor toolbar or paste a complete module into the
-   editor.
-2. In **Console**, enter an expression, choose **Result type** (`Nat` or `bool`),
-   and select **Run**. A suggested expression fills both fields and runs
-   immediately.
+1. Choose an example, select [New program](../index.html?example=new#playground)
+   for an editable module, or paste a complete module into the editor.
+2. In **Console**, enter an expression and select **Run**. The Console
+   selects **Result type** for recognized direct calls. For other expressions,
+   choose `Nat` or `bool` yourself. You can override the selection before
+   running a call. A suggestion fills both fields and runs immediately.
 3. Select **Compile** to see the translation or preview in **Gallina**. A
    compiler refusal opens **Problems** with the diagnostic. Select a located
    diagnostic to move the editor to its source position.
 
-The console reduces an expression at compile time using the current editor
-contents. Save those contents with the source download in **Tools** before
-closing the page or replacing your work with a different example.
+On narrow screens, **Hide source** makes more room for the Console.
+**Show source** and links to source positions reopen the editor.
+Running a call brings its result into view.
+
+### Save and recover edits
+
+**Save** downloads the current source as `playground.hf`. After editing,
+select **Keep draft in this tab** to store a copy of the source, expression
+and result type in the browser's session storage for that example. On reload
+or when you choose the example again, select **Restore** to load the draft or
+**Discard draft** to delete it. In Local compiler mode, restoring sends the
+source to the loopback compiler for checking.
+
+Clear the checkbox to remove the stored copy. Reverting to the original
+example also clears an active draft. Switching examples updates the address
+with the example name. It never adds your source or expression. The page
+requests a warning before you leave with edits you haven't downloaded.
+Browsers can suppress this warning or disable storage. Download your file
+before closing the tab.
 
 ### Adjust a call
 
@@ -47,12 +64,19 @@ leave `size` at `5`. Select **Run** to see `4`. Switch to `Leftover` and run
 again to see `0`. The picker keeps arguments whose names and types match.
 It starts other arguments at `0` or `false`.
 
+When you edit a module, the Console removes the example's suggestions.
+After the source check it offers calls to up to four eligible functions
+without declared preconditions. If the original default no longer fits,
+the Console can fill in a new call. It preserves expressions you entered
+and inputs you copied from Problems.
+
 The picker uses public functions and definitions with bodies, no generic
 parameters, `Nat` or `bool` results and ordinary or `const` parameters of those
 types. In a [browser preview](#dependent-mathematics-increment), these are
 the declared types. Proof obligations remain unchecked. Direct calls using
 decimal and Boolean literals show editable fields, including a checkbox for
 each Boolean. You can still type a more complex expression in **Expression**.
+For Local compiler mode the picker needs a pure module the browser can parse.
 
 Some [examples](../app.mjs) also supply sliders. To go beyond a slider's
 range, type the exact decimal value in its number field. The ranges apply
@@ -124,7 +148,8 @@ syntax highlighting before any interaction. The example link and failed
 download tests check that an early edit, selection and focus survive startup.
 The check also verifies that editor assets transfer once and that Monaco
 exchanges messages with its worker. A test hover checks that Monaco retains
-bold text and strips an unsupported HTML element. Each session checks
+bold text and strips an unsupported HTML element. The narrow plain-text
+session checks result visibility and collapses and reopens the editor. Each session checks
 section visibility before scrolling, compiles and evaluates
 the default example using same-origin assets and checks the featured
 examples against the homepage. [Smoke harness](../../tools/toolchain/playground_browser.py)
@@ -152,6 +177,16 @@ report, including `HoldFast programming language`, `HoldFast tutorial`,
 Gallina. For supported mathematical examples it evaluates expressions and
 shows the locations of unchecked proof obligations. Evaluating a closed
 assertion can expose a false result.
+
+When the Console lists unchecked proofs, follow the count to **Problems**.
+The claims appear alongside any warnings. Select one to visit its declaration.
+For example, [grid offsets](../index.html?example=grid#playground) returns
+`19` for `Offset(2, 3, 4, 8)`. Try `Offset(2, 8, 4, 8)` to see which
+requirement fails. The column must be smaller than the width, and `8 < 8`
+is false. Follow the source link or run the suggested call with column 7.
+For direct literal calls the browser can suggest changing one natural
+number if that change passes a replay within the remaining evaluation budget.
+To check the claims on a saved module, [verify it with Rocq](testing.md#verify-claims).
 
 **Local compiler** parses the full buffer with Menhir and runs the mathematical
 elaborator, including its checks for contracts, loans, natural usage grades

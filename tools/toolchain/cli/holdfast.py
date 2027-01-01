@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Check, format and emit pure HoldFast, run tests and verify proofs."""
+"""Check, evaluate, format and emit pure HoldFast, run tests and verify proofs."""
 
 import argparse
 import json
+import shlex
 import sys
 from pathlib import Path
 from typing import cast
@@ -12,6 +13,7 @@ from toolchain import (
     HoldFastError,
     check_source,
     compiler_trace,
+    evaluate,
     trace_benchmark,
     translate,
 )
@@ -357,10 +359,37 @@ def _sarif_reader(args: argparse.Namespace) -> int:
         return 0
 
 
+def _pure_diagnostic(path: Path, message: str) -> str:
+    """Identify mathematical declarations that the pure parser reads as type names."""
+    declarations = {f"type '{keyword}' is outside Nat and bool": keyword
+                    for keyword in ("lemma", "theorem", "definition")}
+    if keyword := declarations.get(message):
+        message = f"'{keyword}' introduces a mathematical declaration outside the pure Nat/bool subset"
+    elif message not in {
+        "'requires' is outside the pure prototype",
+        "'ensures' is outside the pure prototype",
+        "'proof' is outside the pure prototype",
+        "effect bounds are outside the pure prototype",
+    }:
+        return message
+    python = "python" if sys.platform == "win32" else "python3"
+    target = path.as_posix()
+    if target.startswith("-"):
+        target = f"./{target}"
+    if sys.platform == "win32":
+        target = "'" + target.replace("'", "''") + "'" if shlex.quote(target) != target else target
+    else:
+        target = shlex.quote(target)
+    return f"{message}\nFor contracts and proofs, run {python} tools/run.py holdfast verify {target}"
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(suggest_on_error=True, description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     holdfast_test.register(commands)
+    evaluation = commands.add_parser("eval", help="evaluate one closed Nat or bool expression in a pure module")
+    evaluation.add_argument("source", type=Path)
+    evaluation.add_argument("expression", help='quote the expression, e.g. "Groups(17, 5)"')
     validate_ir = commands.add_parser("validate-ir", help="check a retained Stage 0 schema 2 module or report offline")
     validate_ir.add_argument("file", type=Path)
     validate_ir.add_argument("--stage", required=True, choices=("pre-erasure", "erased", "optimized"))
@@ -376,7 +405,12 @@ def main(argv: list[str] | None = None) -> int:
     audit.add_argument("--no-cache", action="store_true",
                        help="bypass persistent Rocq caches for clean-room kernel replay")
     for name in ("check", "emit", "fmt", "lint"):
-        command = commands.add_parser(name)
+        command = commands.add_parser(name, help={
+            "check": "check pure Nat/bool source (use verify for proofs)",
+            "emit": "translate pure source to Gallina",
+            "fmt": "format pure source",
+            "lint": "report pure source style findings",
+        }[name])
         command.add_argument("source", type=Path)
         if name == "fmt":
             command.add_argument("--check", action="store_true",
@@ -524,6 +558,11 @@ def main(argv: list[str] | None = None) -> int:
     path = Path(args.source)
     try:
         source = read_source(path)
+        if args.command == "eval":
+            result = evaluate(source.data, args.expression)
+            ensure_unchanged(source)
+            print(str(result.value).lower())
+            return 0
         if args.command == "lint-preview":
             result = authoring_preview.preview(source.data, args.line, args.column)
             ensure_unchanged(source)
@@ -589,8 +628,9 @@ def main(argv: list[str] | None = None) -> int:
             print(f"ok holdfast: {translation.module}: style checked" if args.check else
                   f"ok holdfast: {translation.module}: source formatted")
     except HoldFastError as error:
-        print(f"{path}:{error.line}:{error.column}: {error.kind}: {error.message}",
-              file=sys.stderr)
+        location = "<expression>" if args.command == "eval" and error.message.startswith("expression:") else path
+        message = _pure_diagnostic(path, error.message) if args.command in {"check", "eval", "emit"} else error.message
+        print(f"{location}:{error.line}:{error.column}: {error.kind}: {message}", file=sys.stderr)
         return 1
     except OSError as error:
         print(f"{path}:1:1: io: {error}", file=sys.stderr)

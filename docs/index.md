@@ -17,9 +17,11 @@ module Playground;
 public const Nat Square(Nat value) => value * value;
 ```
 
-In **Console**, enter `Square(7)`, set **Result type** to `Nat` and select
-**Run**. The result is `49`. Select **Compile** to see the translation
+In **Console**, enter `Square(7)` and select **Run**. The Console selects
+`Nat` and the result is `49`. Select **Compile** to see the translation
 into Gallina, the language of the Rocq proof assistant.
+Use [New program](index.html?example=new#playground) to start a module
+and **Save** to download it.
 
 ## Try a feature in the browser
 
