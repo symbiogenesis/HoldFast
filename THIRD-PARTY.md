@@ -99,7 +99,7 @@ The [locked Python tools](tools/pyproject.toml) use the following packages
 locally. HoldFast distributes its adapters and lock metadata. No upstream
 source, wheel or native extension is bundled with the compiler or website.
 
-- [`musil` 0.36.22](https://pypi.org/project/musil/0.36.22/) checks finite
+- [`musil` 0.36.23](https://pypi.org/project/musil/0.36.23/) checks finite
   progress queries. Its wheel includes the MIT license, copyright 2026
   Jorge Cardona.
 - [`pyelftools` 0.33](https://github.com/eliben/pyelftools/blob/v0.33/LICENSE)

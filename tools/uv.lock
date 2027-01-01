@@ -58,7 +58,7 @@ dev = [
     { name = "ty", specifier = "==1.5.0" },
 ]
 inspection = [
-    { name = "musil", specifier = "==0.36.22" },
+    { name = "musil", specifier = "==0.36.23" },
     { name = "pyelftools", specifier = "==0.33" },
     { name = "tree-sitter", specifier = "==0.27.0" },
     { name = "tree-sitter-c", specifier = "==0.24.2" },
@@ -131,11 +131,11 @@ wheels = [
 
 [[package]]
 name = "musil"
-version = "0.36.22"
+version = "0.36.23"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/08/ef/cb78df2530f991637fdcfcd405f3b9c8d29d9033be69c4e3fbbf1f75dda6/musil-0.36.22.tar.gz", hash = "sha256:49e9c1b32695271314fa64ed2f855f0e3d3bdce97ae358ec5d58cb6f5b376931", size = 451522, upload-time = "2026-12-23T15:39:35.553Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/9c/34/224c0025362db59cc001e76d967bac536ca39f5b119f8c8f8987683e39c5/musil-0.36.23.tar.gz", hash = "sha256:232730b4cf8992adcae44a3eb7654dc47f030f0ff7ac2ffbfa60200c2ecb4eda", size = 453528, upload-time = "2026-12-29T09:28:00.472Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/3c/82/251e4dfedb1e10bd73b468228d5945fe2263996a16098584103feb7323e9/musil-0.36.22-py3-none-any.whl", hash = "sha256:6c278ab75c944be3ac1689df140398545ff582cfdbd7661b1c4b6eb8baf6a4d5", size = 219945, upload-time = "2026-12-23T15:39:34.311Z" },
+    { url = "https://files.pythonhosted.org/packages/11/f0/dc139f4911e9815f4d123eda57d6049bf29558f25e891a0bc9aaabe95176/musil-0.36.23-py3-none-any.whl", hash = "sha256:d05867822920818b2a2431717c7cecd300ec637f39d2d4eadf7e88331813a497", size = 219852, upload-time = "2026-12-29T09:28:01.433Z" },
 ]
 
 [[package]]
