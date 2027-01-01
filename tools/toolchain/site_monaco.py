@@ -28,17 +28,17 @@ _ESBUILD_SHA256 = {
     "win32-arm64": "b3cffeaa165134f7da679c8619266953afd5f41641a254615a57e757f67c7336",
     "win32-x64": "7286c3611b6f1f4c4d9ec90adcbc478407ff0d28ead96567f361d53e67613e19",
 }
-_BUNDLE_SHA256 = "aa29d7112e8db36dd0c4fe2fe5a1441c789a395e5fcac99c44feb2c2fb667c3e"
+_BUNDLE_SHA256 = "24ac1fd56a3438ebbfdd2bd9d913ed64fbb727592586613658c0346e00be9074"
 _NOTICES = {"LICENSE.txt": "package/LICENSE", "ThirdPartyNotices.txt": "package/ThirdPartyNotices.txt"}
 _REGISTRY = "https://registry.npmjs.org"
-_DOMPURIFY_VERSION = "3.5.2"
+_DOMPURIFY_VERSION = "3.5.3"
 _BABEL_VERSION = "7.29.20"
 _DOMPURIFY_REPLACEMENT = True
 _DIFF_VERSION = "0.0.2-145"
 _LICENSE_ARCHIVES = {
     "DOMPurify-LICENSE.txt": (
         f"{_REGISTRY}/dompurify/-/dompurify-{_DOMPURIFY_VERSION}.tgz",
-        "a246b080ef20370b5700c0c6aa49290c31b16ac71fe4a5d4eac84db691d363a0",
+        "0e2409ab9f386aadde84a32cab6508663e2f3c384df5f8387d7da6404f53a002",
     ),
     "babel-LICENSE.txt": (
         f"{_REGISTRY}/@babel/helpers/-/helpers-{_BABEL_VERSION}.tgz",
