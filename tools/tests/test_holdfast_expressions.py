@@ -1,10 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 """Independent values, terms and refusals for extended pure expressions."""
 
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
 from unittest.mock import patch
 
 import toolchain as holdfast
-from tests.harness import Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
+from toolchain.cli import holdfast as cli
 
 _NAT = "Corelib.Init.Datatypes.nat"
 _BOOL = "Corelib.Init.Datatypes.bool"
@@ -181,8 +184,39 @@ def _constants_and_facts() -> None:
     ensure(bool(facts["symbols"]) and bool(facts["occurrences"]), "operator increment dropped resolved editor facts")
 
 
+def _console_cli() -> None:
+    def invoke(*arguments: str) -> tuple[int, str, str]:
+        with redirect_stdout(out := StringIO()), redirect_stderr(err := StringIO()):
+            status = cli.main(list(arguments))
+        return status, out.getvalue(), err.getvalue()
+
+    examples = TOOLS.parent / "examples"
+    path = str(examples / "expressions.hf")
+    for expression, expected in (("Groups(17, 5)", "3"), ("Leftover(17, 5)", "2"), ("Groups(1, 0)", "0"),
+                                 ("Allowed(5, false)", "true"), ("Groups(17, 5) == 2", "false")):
+        ensure(invoke("eval", path, expression) == (0, expected + "\n", ""), f"wrong value for {expression}")
+    for expression in ("1; public const Nat Escape = 2", "Missing()", "0" * 4097, "1 +"):
+        status, out, err = invoke("eval", path, expression)
+        ensure(status == 1 and not out and err.startswith("<expression>:") and "verify" not in err, err)
+    with patch.object(cli, "ensure_unchanged", side_effect=OSError("source changed")):
+        status, out, err = invoke("eval", path, "0")
+    ensure(status == 1 and not out and "source changed" in err, "stale result reached stdout")
+    with temporary_directory() as root:
+        source = root / "my program.hf"
+        source.write_bytes((examples / "arithmetic.hf").read_bytes())
+        status, out, err = invoke("check", str(source))
+        ensure(status == 1 and not out and ":5:8: unsupported: 'lemma' introduces a mathematical declaration" in err
+               and f"holdfast verify '{source.as_posix()}'" in err, err)
+        bad = (examples / "expressions.hf").read_bytes().replace(b"if (size != 0)", b"if (count != 0)", 1)
+        source.write_bytes(bad)
+        status, out, err = invoke("eval", str(source), "Groups(1, 0)")
+        ensure(status == 1 and not out and err.startswith(str(source)) and "nonzero divisor" in err
+               and "verify" not in err and source.read_bytes() == bad, err)
+
+
 def cases() -> list[Case]:
     return [Case("independent-operator-values", _values),
+            Case("console-cli-and-proof-routing", _console_cli),
             Case("independent-operator-terms-and-hygiene", _terms),
             Case("operator-semantic-negative-neighbors", _semantic_refusals),
             Case("checked-subtraction-guarded-success-and-nearby-refusals", _checked_subtraction),
