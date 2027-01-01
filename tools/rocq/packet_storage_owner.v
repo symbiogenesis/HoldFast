@@ -166,7 +166,10 @@ Definition use reader code raw reply a d inp :=
     S.registers out 15 = Some (false, if O.live inp then 1 else 0) /\
     reads out inp /\
     (let '(lo,hi) := L.extent a d inp in safe lo hi out) /\
-    lifecycle code raw out a d inp.
+    lifecycle code raw out a d inp /\
+    (exists s, S.Represents out s /\ V.reads s a d inp) /\
+    (forall idle, preserved out idle -> S.registers idle 15 = Some (false,0) ->
+      available code raw idle a d).
 
 Local Opaque run execute R.replay.
 
@@ -185,14 +188,16 @@ Proof.
   unfold PacketHandoff.check in footprint. unfold O.check in gate.
   rewrite evaluated, prep in gate, footprint.
   destruct (issue _ _ _ _ _ _ _ _ _ held footprint read)
-    as (rows & out & ran & kept & view & flag & loads & limited).
+    as (rows & out & ran & kept & view & flag & loads & decoded & limited).
   exists rows,out. split; [exact ran|]. split; [exact kept|]. split; [exact view|].
   split; [exact flag|]. split; [exact loads|]. split; [exact limited|].
   destruct (V.inspect reader p) as [[log s]|]; [|discriminate].
   rewrite !andb_true_iff, Nat.eqb_eq in gate. destruct gate as [[[[[size _] _] _] _] ready].
   pose proof (PacketHandoff.owner _ _ _ (S.expand reply) _ _ more footprint ready) as resume.
-  exact (ownership _ _ _ _ _ _ _ _ _ size held kept resume
-    (O.source _ _ _ _ _ _ actual) flag limited).
+  pose proof (O.source _ _ _ _ _ _ actual) as source.
+  split; [exact (ownership _ _ _ _ _ _ _ _ _ size held kept resume source flag limited)|].
+  split; [exact decoded|]. intros idle stable cleared.
+  exact (release _ _ _ _ _ _ _ _ _ held (chain _ _ _ kept stable) cleared resume source).
 Qed.
 
 Definition complete reader code f i log a m es :=

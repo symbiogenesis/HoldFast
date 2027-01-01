@@ -38,12 +38,23 @@ def _transcripts() -> None:
                "missing packed register and tag reconstruction proof")
         ensure("PacketStorageReplay.agreement" in refs and "packet_storage_replay.v" in dict(units),
                "missing instruction refusal or finite prefix agreement")
+        ensure("PacketStorageCleanup.continuation" in refs and "packet_storage_cleanup.v" in dict(units),
+               "missing suspended register wipe")
+        ensure("PacketStorageDispatch.histories" in refs and "PacketStorageDispatch.privacy" in refs
+               and "packet_storage_dispatch.v" in dict(units), "missing packed dispatcher evidence")
+        ensure("PacketStorageSharing.through" in refs and "packet_storage_sharing.v" in dict(units),
+               "missing packed loan restoration proof")
+        ensure("PacketStorageSwitch.resume" in refs and "packet_storage_switch.v" in dict(units),
+               "missing packed context restoration proof")
     for name in records:
         key = name.replace("-", "_")
         ensure(f"StoredPacket.entry_{key}" in refs and f"boundary_{key}".encode() in stored,
                f"missing stored entry evidence for {name}")
         ensure((f"StoredPacket.returned_{key}" in refs) == (name != "truncated"),
                f"wrong stored return case {name}")
+        ensure((f"StoredPacket.shared_{key}" in refs) == (name != "truncated")
+               and (f"PacketStorageSharing.through _ _ _ _ _ _ _ _ returned_{key}".encode() in stored)
+               == (name != "truncated"), f"wrong stored reader composition for {name}")
         ensure(f"ExecutedPacket.guard_{key}" in refs and f"ExecutedPacket.sentry_{key}" in refs
                and f"ExecutedPacket.metadata_{key}" in refs and f"ExecutedPacket.callbacks_{key}" in refs
                and f"ExecutedPacket.resumed_metadata_{key}" in refs
@@ -236,7 +247,7 @@ def _stored_owner() -> list[str]:
     copy = dialect.encode("cmove", [31, 14], 0)
     store = dialect.encode("sb", [9, 0, 31], 0)
     return [
-        "Require Import packet_storage_reader packet_storage_owner.",
+        "Require Import packet_storage_reader packet_storage_owner packet_storage_cleanup.",
         "Module StoredOwner.",
         "Import PacketStorageReader PacketStorageOwner.",
         "Definition incoming := S.state F.base",
@@ -266,6 +277,15 @@ def _stored_owner() -> list[str]:
         "Example last_slot : S.registers (cleared 30) 31 = Some (true,grant_word 2) /\\",
         "  S.registers (cleared 31) 31 = Some (false,0).",
         "Proof. vm_compute. now split. Qed.",
+        "Module Cleanup := PacketStorageCleanup.",
+        "Definition split_close quanta := Cleanup.publish quanta (snd (attempt full)).",
+        "Example short_close : split_close [0%nat;14%nat;0%nat;16%nat] = None /\\",
+        "  split_close [32%nat] = None /\\",
+        "  option_map (fun t => S.registers t 31) (split_close [30%nat;0%nat;1%nat]) = Some (Some (false,0)).",
+        "Proof. vm_compute. repeat split. Qed.",
+        f"Example split_store : Cleanup.slices [{copy};{store}] [1%nat;1%nat;9%nat] (isolate full 42) =",
+        "  attempt full.",
+        "Proof. vm_compute. reflexivity. Qed.",
         "Definition write code p index := let ptr := snd (R.replay code 6 (restore incoming p index)) in",
         "  option_map (fun result => let next := snd result in",
         "    (B.last_write (S.bytes next) (C.frame+71),S.marks next ((C.frame+71)/8),",
@@ -360,6 +380,64 @@ def _dispatch() -> list[str]:
         "Example capacity : T.begin (T.limits 17 0 3) (trusted []) 0 = None /\\",
         "  T.begin (T.limits 17 2 0) (trusted []) 0 = None.",
         "Proof. vm_compute. repeat split. Qed.",
+    ]
+
+
+def _packed_dispatch() -> list[str]:
+    return [
+        "Require Import packet_storage_dispatch packet_storage_sharing packet_storage_switch.",
+        "Module PackedSchedule.",
+        "Import PacketStorageReader StoredOwner.",
+        "Module P := PacketStorageDispatch.",
+        "Definition cuts := [0%nat;5%nat;14%nat;0%nat;12%nat].",
+        "Definition planned := map (fun pair => (cuts,fst pair,snd pair)) events.",
+        "Definition play src plan := option_map (fun b => P.dispatch cfg b plan) (P.begin cfg src 0).",
+        "Definition replies src := option_map fst (play src planned).",
+        "Example same_replies : replies full = observed [] /\\ replies refused = None /\\",
+        "  P.begin cfg full (2^64) = None /\\ P.begin (T.limits 17 0 1) full 0 = None.",
+        "Proof. vm_compute. repeat split. Qed.",
+        "Definition edit offset := P.replace_data full ((C.frame+offset,Some 99) :: S.bytes full)",
+        "  (fun _ => false).",
+        "Example independent : replies (edit 67) = replies full /\\ replies (edit 68) <> replies full.",
+        "Proof. vm_compute. split; [reflexivity|discriminate]. Qed.",
+        "Definition close (n : nat) id := ([n],ticket id,T.Close).",
+        "Definition decisions src plan := option_map (fun pair => let t := snd pair in",
+        "  (fst pair,map fst (P.active t),StoredOwner.write owner (P.latch t) 7)) (play src plan).",
+        "Definition early := [(cuts,ticket 0,T.Share (2^64)); (cuts,ticket 0,T.Share 0);",
+        "  close 31 0; close 31 0; close 30 1; close 32 1].",
+        "Definition denied_replies := [None;Some (T.Issued (ticket 1));Some T.Closed;None;None;None].",
+        "Example still_locked : decisions full early = Some (denied_replies,[1%nat],None) /\\",
+        "  decisions empty early = Some (denied_replies,[1%nat],None) /\\",
+        "  decisions full (early ++ [close 31 1;close 31 1]) =",
+        "    Some (denied_replies ++ [Some T.Closed;None],[],Some (Some 255,false,true)).",
+        "Proof. vm_compute. repeat split. Qed.",
+        "Definition sweep order := match play full (firstn 3 planned) with",
+        "  | Some (_,b) => option_map (fun last => (map fst (P.active last),",
+        "      StoredOwner.write owner (P.latch last) 7))",
+        "      (PacketStorageSharing.drain cfg (fun k => if Nat.eqb k 0 then cuts else [30%nat;1%nat]) b order)",
+        "  | None => None end.",
+        "Example any_order : sweep [0%nat;1%nat] = Some ([],Some (Some 255,false,true)) /\\",
+        "  sweep [1%nat;0%nat] = sweep [0%nat;1%nat] /\\ sweep [0%nat] = Some ([1%nat],None) /\\",
+        "  sweep [0%nat;0%nat] = None /\\ sweep [2%nat;1%nat] = None.",
+        "Proof. vm_compute. repeat split. Qed.",
+        "Module Switch := PacketStorageSwitch.",
+        "Definition resumed := option_map (fun b => Switch.batches cfg b",
+        "  [firstn 2 planned; []; firstn 5 (skipn 2 planned); []; skipn 7 planned]) (P.begin cfg full 0).",
+        "Example pause_after_copy : option_map fst resumed = observed [] /\\",
+        "  option_map (fun pair => StoredOwner.write owner (P.latch (snd pair)) 7) resumed =",
+        "    Some (Some (Some 255,false,true)).",
+        "Proof. vm_compute. repeat split. Qed.",
+        "Definition saved := Switch.save (snd (attempt full)).",
+        "Definition reload slots := Switch.restore full",
+        "  (Switch.slot (Switch.address saved) slots (Switch.returns_to saved) (Switch.halted saved)).",
+        "Definition try_load slots := match consumer with",
+        "  | T.Resume text => option_map (fun pair => S.registers (snd pair) 7)",
+        "      (S.step (reload slots) (nth 1 text 0)) | _ => None end.",
+        "Example lost_tag : let first := firstn 31 (Switch.words saved) in",
+        "  try_load (Switch.words saved) = Some (Some (false,16)) /\\ try_load first = None /\\",
+        "  try_load (first ++ [Some (false,StoredOwner.grant_word 2)]) = None.",
+        "Proof. vm_compute. repeat split. Qed.",
+        "End PackedSchedule.",
     ]
 
 
@@ -720,7 +798,8 @@ def _kernel() -> None:
             "packet_callback_privacy.v", "packet_callback_context.v", "packet_interruption.v",
             "packet_sentry_switch.v", "packet_startup.v", "packet_roundtrip.v", "packet_storage_call.v",
             "packet_abi.v", "packet_handoff.v",
-            "packet_storage_reader.v", "packet_storage_owner.v",
+            "packet_storage_reader.v", "packet_storage_owner.v", "packet_storage_cleanup.v",
+            "packet_storage_dispatch.v", "packet_storage_sharing.v", "packet_storage_switch.v",
             "packet_restart.v", "packet_callback_order.v", "packet_schedule.v", "packet_progress.v",
             "packet_transport.v", "packet_control.v", "packet_resumed_control.v",
             "packet_physical_stack.v", "packet_verdict.v",
@@ -795,6 +874,7 @@ def _kernel() -> None:
         statements.extend(_stored_owner())
         statements.extend(_handoff())
         statements.extend(_dispatch())
+        statements.extend(_packed_dispatch())
         statements.extend(_sessions())
         statements.extend(_schedule())
         units.append(("ExecutionControls.v", ("\n".join(statements) + "\n").encode()))

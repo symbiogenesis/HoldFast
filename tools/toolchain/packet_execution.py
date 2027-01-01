@@ -29,7 +29,16 @@ _LAWS = (
     "PacketStorageReader.readback", "PacketStorageReader.issue", "PacketStorageOwner.restored",
     "PacketStorageOwner.selected", "PacketStorageOwner.commit", "PacketStorageOwner.deny",
     "PacketStorageOwner.release", "PacketStorageOwner.ownership", "PacketStorageOwner.handoff",
-    "PacketStorageOwner.through",
+    "PacketStorageOwner.through", "PacketStorageCleanup.interruptions",
+    "PacketStorageCleanup.incomplete", "PacketStorageCleanup.completed", "PacketStorageCleanup.continuation",
+    "PacketStorageDispatch.initial", "PacketStorageDispatch.advance", "PacketStorageDispatch.agreement",
+    "PacketStorageDispatch.histories", "PacketStorageDispatch.privacy",
+    "PacketStorageSharing.confined", "PacketStorageSharing.realized", "PacketStorageSharing.retired",
+    "PacketStorageSharing.completion", "PacketStorageSharing.rights", "PacketStorageSharing.recover",
+    "PacketStorageSharing.ownership",
+    "PacketStorageSharing.through", "PacketStorageSwitch.exact_words", "PacketStorageSwitch.instruction",
+    "PacketStorageSwitch.reachable", "PacketStorageSwitch.restored", "PacketStorageSwitch.interrupted",
+    "PacketStorageSwitch.resume", "PacketStorageSwitch.on_return",
     "PacketGuardExecution.instruction", "PacketGuardExecution.sequence", "PacketGuardExecution.reject",
     "PacketGuardExecution.program_legal", "PacketGuardExecution.bounded", "PacketGuardExecution.guard",
     "PacketGuardExecution.trace", "PacketGuardExecution.raw_inputs",
@@ -452,7 +461,7 @@ def _stored() -> tuple[bytes, list[str]]:
     """Specialize the [stored entry proof](../rocq/packet_storage_call.v#before_metadata) on each image."""
     lines = [
         "From Stdlib Require Import Lists.List.",
-        "Require Import packet_storage_call packet_storage_owner ExecutedPacket.",
+        "Require Import packet_storage_call packet_storage_owner packet_storage_sharing ExecutedPacket.",
         "Require LinkedPacket ReviewedPacket CallerPacket PacketAuthoredBinding.",
         "Import PacketAuthoredBinding.PacketAuthoredBinding.",
         "Theorem entry_truncated : PacketStorageCall.denied LinkedPacket.image_truncated",
@@ -472,8 +481,12 @@ def _stored() -> tuple[bytes, list[str]]:
             f"  ReviewedPacket.stores_{key} ReviewedPacket.trace_{key}.",
             f"Proof. exact (PacketStorageOwner.through _ _ _ _ _ _ _ _ _ _ checked_sentry_{key}",
             f"  startup_{key} CallerPacket.switch_{key} execution_{key} access_{key} footprint_{key}). Qed.",
+            f"Theorem shared_{key} : PacketStorageSharing.complete reader (tl owner) erased_run",
+            f"  LinkedPacket.image_{key} transcript_{key} ReviewedPacket.call_{key}",
+            f"  ReviewedPacket.stores_{key} ReviewedPacket.trace_{key}.",
+            f"Proof. exact (PacketStorageSharing.through _ _ _ _ _ _ _ _ returned_{key}). Qed.",
         ))
-        refs.extend((f"StoredPacket.entry_{key}", f"StoredPacket.returned_{key}"))
+        refs.extend((f"StoredPacket.entry_{key}", f"StoredPacket.returned_{key}", f"StoredPacket.shared_{key}"))
     return ("\n".join(lines) + "\n").encode(), refs
 
 
@@ -493,7 +506,8 @@ def units(
                             "packet_session.v", "packet_guard_execution.v", "packet_sentry.v",
                             "packet_sentry_switch.v", "packet_startup.v", "packet_roundtrip.v", "packet_storage_call.v",
                             "packet_callback_order.v", "packet_abi.v", "packet_handoff.v", "packet_restart.v",
-                            "packet_storage_reader.v", "packet_storage_owner.v",
+                            "packet_storage_reader.v", "packet_storage_owner.v", "packet_storage_cleanup.v",
+                            "packet_storage_dispatch.v", "packet_storage_sharing.v", "packet_storage_switch.v",
                             "packet_schedule.v", "packet_progress.v", "packet_transport.v", "packet_control.v",
                             "packet_resumed_control.v", "packet_physical_stack.v", "packet_verdict.v")]
     sources.extend(((GENERATED, generated), (STORED, stored)))
