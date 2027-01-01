@@ -503,7 +503,9 @@ class RegionSolver:
                         continue
                     dst_map = flow_pt.setdefault(dst_o, {})
                     for u, chain in src_map.items():
-                        if u not in dst_map and dst_o not in chain:
+                        # A new point may reuse a local origin after its previous lifetime ends.
+                        # Each (point, destination, source) triple enters the table at most once.
+                        if u not in dst_map:
                             dst_map[u] = (*chain, dst_o)
                             changed = True
                 for succ in succs[pt]:

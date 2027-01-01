@@ -2183,6 +2183,7 @@ def _build_region_solution(
     owners: tuple[Owner, ...],
     graph: Graph,
     budget: _Budget,
+    replay_regions: bool,
 ) -> regions.RegionSolution:
     budget.spend()
     solver = regions.RegionSolver(
@@ -2244,7 +2245,12 @@ def _build_region_solution(
                         if return_origin not in solver.origins:
                             solver.add_origin(regions.Origin(return_origin, kind="param"))
                         solver.add_outlives(regions.OutlivesConstraint(origin, return_origin, node.name))
-    return solver.solve()
+    solution = solver.solve()
+    if replay_regions:
+        from toolchain import loan_saturation
+
+        loan_saturation.verify_region_loans(solver, solution)
+    return solution
 
 
 def export_loan_certificate(report: Report) -> dict[str, object]:
@@ -2316,8 +2322,11 @@ def analyze(
     limits: Limits | None = None,
     *,
     on_metrics: Callable[[AnalysisMetrics], None] | None = None,
+    replay_regions: bool = False,
 ) -> Report:
-    """Compute deterministic, I/O-free diagnostics or raise AnalysisRefusalError.
+    """Compute deterministic diagnostics, optionally replaying the region tables in Rocq.
+
+    Default analysis is I/O-free. A failed replay prevents publication.
     Clean reports still owe source interpretation and restoration. Exhaustion discards all paths.
 
     analyze((Owner("input", borrowed=True),), Graph("lend", (
@@ -2338,7 +2347,7 @@ def analyze(
     reachable_owners, reachable_symbols, reachable_refinements = _compute_cfg_relevance(
         graph, nodes, budget
     )
-    region_solution = _build_region_solution(owners, graph, budget)
+    region_solution = _build_region_solution(owners, graph, budget, replay_regions)
     history_names.update(name for node in graph.nodes if isinstance(node.event, Activate)
                          for name in node.event.possible_captures)
     owner_map = {owner.name: owner for owner in owners}
@@ -5261,10 +5270,11 @@ def analyze_function(
     limits: Limits | None = None,
     *,
     proved_facts: ProvedFacts | Mapping[str, object] | None = None,
+    replay_regions: bool = False,
 ) -> Report:
     """Lower and analyze one schema-2 function, method or definition."""
     lowered = lower_function(ast, function_name, proved_facts=proved_facts)
-    return analyze(lowered.owners, lowered.graph, limits)
+    return analyze(lowered.owners, lowered.graph, limits, replay_regions=replay_regions)
 
 
 def analyze_module(
@@ -5272,9 +5282,10 @@ def analyze_module(
     limits: Limits | None = None,
     *,
     proved_facts: ProvedFacts | Mapping[str, object] | None = None,
+    replay_regions: bool = False,
 ) -> dict[str, Report]:
     """Lower and analyze every function with a body in a schema-2 module."""
     return {
-        lowered.name: analyze(lowered.owners, lowered.graph, limits)
+        lowered.name: analyze(lowered.owners, lowered.graph, limits, replay_regions=replay_regions)
         for lowered in lower_module(ast, proved_facts=proved_facts)
     }

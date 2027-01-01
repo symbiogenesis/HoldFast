@@ -21,6 +21,18 @@ explicit loan and capture facts. Call names, source spelling and pointer
 inequality give no authority, owner identity or field partition. Unknown
 overlap leaves an obligation.
 
+With `replay_regions=True`, `analyze`, `analyze_function` and `analyze_module`
+run the [region proof](../assurance/source-theory.md#finite-analyses) before
+using each solution. This option requires the [native proof tools](../../tools/README.md#native-tooling).
+A failed replay stops analysis. The default keeps analysis in memory.
+[Conditional return](../../tools/tests/test_holdfast_region_replay.py#_parsed) ·
+[Replay controls](../../tools/tests/test_holdfast_region_replay.py#_region_tables)
+
+A higher-ranked origin can travel from one local to another and back at
+a later program point. The [solver](../../tools/toolchain/regions.py#RegionSolver)
+records each source and destination once per point. Reusing a local name
+in an explanation cannot suppress an [escape through a later binding](../../tools/tests/test_holdfast_region_replay.py#_revisit).
+
 For supported implicit `ref` calls such as `buf.Update(buf.length)`, reserve
 before the read and activate after it. A live overlapping view conflicts
 at activation. Fixed-field receiver views reserve and activate one loan for
