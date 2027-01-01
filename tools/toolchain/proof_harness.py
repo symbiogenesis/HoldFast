@@ -17,8 +17,11 @@ import tempfile
 import threading
 import time
 import unicodedata
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
+from functools import partial
+from heapq import nsmallest
+from operator import itemgetter
 from pathlib import Path
 from typing import TextIO, cast
 
@@ -546,17 +549,20 @@ def _extract_hf_obligations(root: Path, target: Path) -> dict[str, object]:
     }
 
 
+def _rocq_declarations(root: Path) -> Iterator[dict[str, object]]:
+    """Read ahead in tracked path order without queuing the entire tree."""
+    paths = _tracked_rocq_paths(root)
+    extract = partial(_extract_rocq_declarations, root)
+    per_file = (map(extract, paths) if len(paths) < 2
+                else _hash_executor().map(extract, paths, buffersize=32))
+    return (*rows for rows in per_file)
+
+
 def list_obligations(root: Path, source_path: Path | str | None = None) -> dict[str, object]:
     """Inspect a ``.hf`` file or ``tools/rocq/*.v`` declarations for mathematical obligations."""
     resolved_root = Path(root)
     if source_path is None:
-        rocq_paths = _tracked_rocq_paths(resolved_root)
-        per_file = (
-            list(_hash_executor().map(lambda path: _extract_rocq_declarations(resolved_root, path), rocq_paths))
-            if len(rocq_paths) > 1
-            else [_extract_rocq_declarations(resolved_root, path) for path in rocq_paths]
-        )
-        obligations = [row for rows in per_file for row in rows]
+        obligations = list(_rocq_declarations(resolved_root))
         return {
             "source": "tools/rocq",
             "kind": "rocq",
@@ -765,53 +771,37 @@ def search_premises(root: Path, query: str, *, limit: int = 10) -> dict[str, obj
             "matches": [],
         }
 
-    rocq_paths = _tracked_rocq_paths(resolved_root)
-    per_file = (
-        list(_hash_executor().map(lambda path: _extract_rocq_declarations(resolved_root, path), rocq_paths))
-        if len(rocq_paths) > 1
-        else [_extract_rocq_declarations(resolved_root, path) for path in rocq_paths]
-    )
-    indexed_records = [row for rows in per_file for row in rows]
+    needle = query.strip().lower()
+    indexed_count = 0
+    type Rank = tuple[float, int, str, int, str]
 
-    scored: list[tuple[float, int, str, int, str, dict[str, object]]] = []
-    for record in indexed_records:
-        name = str(record["name"])
-        short_name = str(record["short_name"])
-        statement = str(record["statement"])
-        name_tokens = _premise_tokens(short_name, include_stop_words=True) | _premise_tokens(
-            name, include_stop_words=True
-        )
-        stmt_tokens = _premise_tokens(statement, include_stop_words=False)
-        all_tokens = name_tokens | stmt_tokens
-        overlap = query_tokens & all_tokens
-        if not overlap:
-            continue
-        name_overlap = len(query_tokens & name_tokens)
-        jaccard = len(overlap) / len(query_tokens | all_tokens)
-        coverage = len(overlap) / len(query_tokens)
-        name_bonus = 0.35 * (name_overlap / len(query_tokens))
-        exact_bonus = 0.25 if query.strip().lower() in short_name.lower() else 0.0
-        score = round(0.55 * coverage + 0.45 * jaccard + name_bonus + exact_bonus, 6)
-        match_record: dict[str, object] = {
-            **record,
-            "score": score,
-            "matched_tokens": sorted(overlap),
-        }
-        scored.append((
-            -score,
-            -name_overlap,
-            str(record["source_path"]),
-            int(cast("int", record["line"])),
-            name,
-            match_record,
-        ))
+    def scored() -> Iterator[tuple[Rank, dict[str, object]]]:
+        nonlocal indexed_count
+        for record in _rocq_declarations(resolved_root):
+            indexed_count += 1
+            name = str(record["name"])
+            short_name = str(record["short_name"])
+            name_tokens = _premise_tokens(short_name, include_stop_words=True) | _premise_tokens(
+                name, include_stop_words=True
+            )
+            all_tokens = name_tokens | _premise_tokens(str(record["statement"]))
+            overlap = query_tokens & all_tokens
+            if not overlap:
+                continue
+            name_overlap = len(query_tokens & name_tokens)
+            jaccard = len(overlap) / len(query_tokens | all_tokens)
+            coverage = len(overlap) / len(query_tokens)
+            name_bonus = 0.35 * (name_overlap / len(query_tokens))
+            exact_bonus = 0.25 if needle in short_name.lower() else 0.0
+            score = round(0.55 * coverage + 0.45 * jaccard + name_bonus + exact_bonus, 6)
+            rank = (-score, -name_overlap, str(record["source_path"]), cast("int", record["line"]), name)
+            yield rank, {**record, "score": score, "matched_tokens": sorted(overlap)}
 
-    scored.sort(key=lambda item: (item[0], item[1], item[2], item[3], item[4]))
-    matches = [item[5] for item in scored[:limit]]
+    matches = [record for _, record in nsmallest(limit, scored(), key=itemgetter(0))]
     return {
         "query": query,
         "limit": limit,
-        "indexed_count": len(indexed_records),
+        "indexed_count": indexed_count,
         "count": len(matches),
         "matches": matches,
     }
