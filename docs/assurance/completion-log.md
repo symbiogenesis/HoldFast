@@ -1993,6 +1993,12 @@ adds either or both supplemental inventories without extending the review
 or replay schemas. The [bundle controls](../../tools/tests/test_holdfast_freehold_pilot.py#_supplements)
 check FreeHold's revision-prefixed digests and reject mixed compiler inputs,
 mismatched native exports and changed frame proofs before publication.
+They also check the package fingerprint against literal lock keys and
+reject a missing source. The [pilot controls](../../tools/tests/test_holdfast_freehold_pilot.py#_publish)
+change the compiler and a tracked file during the decision proof.
+The [replay check](../../tools/tests/test_holdfast_freehold_pilot.py#_replays)
+changes the final Git revision. Each change prevents publication even
+without supplemental reports.
 
 The [expression replay](../../tools/README.md#packet-clight-additions)
 verifies the first-slice receipt and recompiles the regenerated packet C.

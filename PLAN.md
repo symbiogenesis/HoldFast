@@ -51,9 +51,10 @@ law blocks the dependent claim even when the conditional proof passes.
 1. **Bind each pilot revision.** Regenerate the compiler-backed packet receipt
    and protected-entry replay for that commit. Reuse the paired emulator check
    at its recorded inputs and regenerate the pair if a model, toolchain or
-   generator input changes. FreeHold's [current pin](https://github.com/symbiogenesis/FreeHold/blob/6901213b75c42be3e61d5db8530f79ff9a4cc3e6/tools/holdfast-pin.json)
-   selects `64253b0c` for both clients, the machine inputs, the fixed
-   packet package and the two native replays.
+   generator input changes. Check [FreeHold's pin](https://github.com/symbiogenesis/FreeHold/blob/main/tools/holdfast-pin.json)
+   for the selected revision of both clients and the machine inputs. Check
+   `route_replays.revision` separately for the fixed packet package and
+   the two native replays.
    [Packet and copy receipts](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts) ·
    [Native replay](docs/assurance/completion-log.md#q25dd-define-and-admit-the-native-compiler-interpretations)
 
@@ -63,6 +64,8 @@ law blocks the dependent claim even when the conditional proof passes.
    [supplemental reports](tools/README.md#freehold-supplemental-reports),
    select `--with-clight`, `--with-native` or both. Check the selected
    inventories in `bundle.json` against the same revision and pilot inputs.
+   Compare the package frontend inputs with FreeHold's independent list
+   and the locks for both copy providers and the [interface client](docs/tooling/elaboration-prototype.md#checking-a-freehold-export).
    Before advancing the pin, FreeHold independently checks the changed
    producer inputs and licenses, assembler pin and linked instructions,
    Clight proofs and all ten protected histories. Check both Stage 0
