@@ -825,13 +825,18 @@ This rebuilds against the current compiler and locked closure and compares all
 published bytes, including the schema-bound manifest and generated documents.
 A changed dependency or lock needs a fresh export. Use `--require-complete`
 before interpreting an empty authored-reference result. This mode qualifies
-scalar expression-bodied definitions with `Nat` and `bool` parameters,
-positional calls and complete name-use coverage. Wider syntax can supply
-positive locations and relationships. The manifest lists each such module as
-incomplete. Record fields, general type references, and
-generated helper internals are outside this coverage. Qualification budgets
-allow 100,000 occurrences and 32 MiB of serialized index in addition to the
-locked build's own limits.
+the same scalar expression-bodied definitions over `Nat` and `bool` as
+[language server references](lsp-prototype.md#navigating-the-locked-sources),
+including positional calls and members of explicitly aliased imports.
+After `import Provider as P;`, the member `Echo` in `P.Echo(x)` links to
+the definition in `Provider` even if the caller also defines `Echo`. The
+alias `P` is outside the value-reference scope. Every value use must
+resolve to a single declaration in the locked package closure.
+Selective imports and wider syntax can still supply locations and relationships.
+The manifest lists these modules as incomplete. Record fields, general type
+references and generated helper internals are outside this coverage.
+Qualification budgets allow 100,000 occurrences and 32 MiB of serialized
+index in addition to the locked build's own limits.
 Run `python tools/run.py holdfast-parser qualify-scip-reader READER` with the pinned
 Linux ARM64 SCIP v0.10.0 executable to replay both package revisions in the
 independent reader. [Behavioral controls](../../tools/tests/test_holdfast_scip.py)
