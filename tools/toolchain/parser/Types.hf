@@ -42,13 +42,9 @@ private const byte LetWord = 169u8;
 private const byte VarWord = 170u8;
 private const byte ForeachWord = 171u8;
 private const byte InWord = 172u8;
-private const byte IfWord = 173u8;
-private const byte MatchWord = 175u8;
-private const byte ReturnWord = 176u8;
-private const byte ContinueWord = 178u8;
-private const byte HandlerReturn = 179u8;
-private const byte Semi = 59u8;
-private const byte FatArrow = 4u8;
+private const byte Disjunction = 182u8;
+private const byte Implies = 184u8;
+private const byte OutWord = 186u8;
 
 // Each push opens one node. Each pop emits its final kind and complete
 // byte range. Even an unnamed parameter and its equal-span type have
@@ -296,7 +292,7 @@ private Action Head(in Span<byte> tape, usize pos, byte rule, byte tag, byte sec
     requires tape.CanRead
 {
     let next = pos.WrappingAdd(7usize);
-    if (rule != Named && (tag == Mode || tag == InWord || tag == RefWord || tag == Ghost ||
+    if (rule != Named && (tag == Mode || tag == InWord || tag == OutWord || tag == RefWord || tag == Ghost ||
         (tag == Shared && second == RefWord))) {
         return Prefix(in tape, pos, rule, tag);
     }
@@ -320,7 +316,8 @@ private Action Head(in Span<byte> tape, usize pos, byte rule, byte tag, byte sec
 
 private bool Operator(byte tag)
 {
-    return tag == Symbolic || tag == 33u8 || tag == 37u8 || tag == 38u8 ||
+    return tag == Symbolic || (tag >= Disjunction && tag <= Implies) ||
+           tag == 33u8 || tag == 37u8 || tag == 38u8 ||
            tag == 42u8 || tag == 43u8 || tag == 45u8 || tag == 47u8 ||
            tag == Less || tag == Greater || tag == 94u8 || tag == 124u8 || tag == 126u8;
 }
@@ -664,7 +661,7 @@ private bool Annotated(in Span<byte> tape, usize pos, byte keyword)
     let head = pos.WrappingAdd(7usize);
     let tag = Read(in tape, head);
     if (tag == Paren) { return Name(Read(in tape, Balanced(in tape, head))); }
-    if (tag == Mode || tag == InWord || tag == Ghost || tag == RefWord || tag == TypeWord || tag == Callable) {
+    if (tag == Mode || tag == InWord || tag == OutWord || tag == Ghost || tag == RefWord || tag == TypeWord || tag == Callable) {
         return true;
     }
     if (!Name(tag)) { return false; }
@@ -760,86 +757,8 @@ private Receipt Emit(ref Span<byte> dst, usize written, Event event)
     return Receipt(end, refused || event.Code == Accepted);
 }
 
-// Find the terminator at the same nesting depth. A lambda and a handler
-// return clause can both start with 'return x =>'. Only the statement
-// continues to a semicolon before leaving the enclosing block.
-private usize ExitEnd(in Span<byte> tape, usize pos)
-    ~> reads(tape), calls(Read, Balanced)
-    requires tape.CanRead
-{
-    var i = pos;
-    var fuel = tape.Length;
-    while (fuel >= 7usize)
-        decreases fuel
-    {
-        fuel = fuel - 7usize;
-        let tag = Read(in tape, i);
-        if (tag == Eof || tag == Semi || tag == EndBrace || tag == EndParen || tag == EndBracket) { return i; }
-        if (tag == Brace || tag == Paren || tag == Bracket) {
-            let after = Balanced(in tape, i);
-            if (after == i) { return i; }
-            i = after;
-        } else {
-            i = i.WrappingAdd(7usize);
-        }
-    }
-    return i;
-}
-
-private Event BadControl(usize offset)
-{
-    return Event(Syntax, offset, offset);
-}
-
-private Event Control(in Span<byte> tape, usize pos, Event keyword)
-    ~> reads(tape), calls(Fetch, Balanced, Read, Offset, ExitEnd, BadControl, Name)
-    requires tape.CanRead
-{
-    let head = Fetch(in tape, pos);
-    let after = pos.WrappingAdd(7usize);
-    if (keyword.Code <= MatchWord) {
-        if (head.Code != Paren) { return BadControl(head.First); }
-        let end = Balanced(in tape, pos);
-        if (end == pos || end == after.WrappingAdd(7usize)) {
-            return BadControl(Offset(in tape, after.WrappingAdd(1usize)));
-        }
-        return Event(keyword.Code, keyword.First, Offset(in tape, end.WrappingSub(3usize)));
-    }
-    if (keyword.Code == ContinueWord && head.Code != Semi) { return BadControl(head.First); }
-    let tail = Fetch(in tape, ExitEnd(in tape, pos));
-    if (tail.Code == Semi) { return Event(keyword.Code, keyword.First, tail.Last); }
-    if (keyword.Code == ReturnWord && Name(head.Code) && Read(in tape, after) == FatArrow && tail.Code == EndBrace) {
-        return Event(HandlerReturn, keyword.First, head.Last);
-    }
-    return BadControl(tail.First);
-}
-
-// Scan one keyword at a time so that nested exits in an operand get
-// their own entries. The type parser then consumes the same input.
-private Receipt Controls(in Span<byte> tape, ref Span<byte> dst)
-    ~> reads(tape), writes(dst), calls(Fetch, Control, Emit)
-    requires tape.CanRead && dst.CanRead && dst.CanWrite
-{
-    var output = Receipt(0usize, false);
-    var i = 0usize;
-    var left = tape.Length;
-    while (left >= 7usize && !output.Done)
-        invariant dst.CanRead && dst.CanWrite
-        decreases left
-    {
-        let token = Fetch(in tape, i);
-        i = i.WrappingAdd(7usize);
-        if (token.Code >= IfWord && token.Code <= ContinueWord) {
-            let event = Control(in tape, i, token);
-            output = Emit(ref dst, output.Written, event);
-        }
-        left = left - 7usize;
-    }
-    return output;
-}
-
 public usize Types(in Span<byte> tape, in Span<byte> declarations, ref Span<byte> stack, ref Span<byte> dst)
-    ~> reads(tape, declarations), writes(stack, dst), calls(Fetch, Advance, Emit, Publishable, Controls)
+    ~> reads(tape, declarations), writes(stack, dst), calls(Fetch, Advance, Emit, Publishable)
     requires tape.CanRead && declarations.CanRead && stack.CanRead && stack.CanWrite && dst.CanRead && dst.CanWrite
 {
     if (tape.Length > 8388608usize || declarations.Length > 8388608usize || dst.Length > 8388608usize ||
@@ -849,7 +768,7 @@ public usize Types(in Span<byte> tape, in Span<byte> declarations, ref Span<byte
     }
     let capacity = dst.Length;
     var s = State(Frame(0u8, 0usize), 0usize, 0usize, 0usize, Event(0u8, 0usize, 0usize));
-    var output = Controls(in tape, ref dst);
+    var output = Receipt(0usize, false);
     // One declaration scan and one token scan. Allow sixteen transitions
     // per token, including continuations that consume no new input.
     var fuel = tape.Length.WrappingMul(3usize).WrappingAdd(declarations.Length);

@@ -24,8 +24,10 @@ _DECLARATIONS = "tools/toolchain/parser/Declarations.hf"
 _DECL_DRIVER = "tools/toolchain/parser/declarations_driver.c"
 _TYPES = "tools/toolchain/parser/Types.hf"
 _TYPE_DRIVER = "tools/toolchain/parser/types_driver.c"
+_EXPRESSIONS = "tools/toolchain/parser/Expressions.hf"
+_EXPR_DRIVER = "tools/toolchain/parser/expressions_driver.c"
 _INPUTS = (
-    _GRAMMAR, _DRIVER, _DECLARATIONS, _DECL_DRIVER, _TYPES, _TYPE_DRIVER,
+    _GRAMMAR, _DRIVER, _DECLARATIONS, _DECL_DRIVER, _TYPES, _TYPE_DRIVER, _EXPRESSIONS, _EXPR_DRIVER,
     "tools/toolchain/native_parser.py", "tools/toolchain/sync_lowering.py",
     "tools/toolchain/ast.py", "tools/toolchain/__init__.py", "tools/toolchain/migration.py",
     *parser.INPUT_PATHS, "tools/toolchain/surface_syntax.py",
@@ -314,6 +316,110 @@ def _type_shape(kind: str, children: list[str]) -> bool:
 
 _CONTROL = dict(enumerate(("if", "while", "match", "return", "break", "continue", "return_clause"), 173))
 _KEYWORDS = {kind.encode() for kind in _CONTROL.values() if kind != "return_clause"}
+_EXPR = dict(enumerate(("name", "bool", "nat", "string", "character", "hole", "pipe_placeholder", "unary",
+                        "binary", "pipe", "range", "member", "propagate"), 50))
+_EXPR.update(enumerate(("group", "index", "argument", "call", "unit"), 64))
+_ATOMS = frozenset({"name", "bool", "nat", "string", "character", "hole", "pipe_placeholder", "unit"})
+_INFIX = frozenset(b"==> <==> || && == != < <= > >= | ^ & + - * / %".split())
+_PREFIX = frozenset(b"! - ~ * & move in ref out await spawn commit".split())
+
+
+def _leaf(kind: str, word: bytes) -> bool:
+    if kind == "name":
+        return bool(ast.IDENTIFIER.fullmatch(word.decode()) and word not in {b"true", b"false"})
+    if kind == "bool":
+        return word in {b"true", b"false"}
+    if kind == "nat":
+        return word[:1].isdigit()
+    if kind == "hole":
+        return word.startswith(b"?") and bool(ast.IDENTIFIER.fullmatch(word[1:].decode()))
+    if kind == "pipe_placeholder":
+        return word == b"$"
+    quote = b'"' if kind == "string" else b"'"
+    return len(word) > 1 and word.startswith(quote) and word.endswith(quote)
+
+
+def _expression(words: list[bytes], tokens: list[tuple[int, int]], starts: dict[int, int], ends: dict[int, int],
+                events: Iterator[tuple[int, int, int, list[int], bool]], control: list[int],
+                left: int, right: int) -> list[_Node] | str:
+    """Rebuild [postorder reductions](parser/Expressions.hf#Expression) and check every token between children."""
+    rows: list[_Node] = []
+    stack: list[int] = []
+    bounds: list[tuple[int, int]] = []
+
+    def gaps(kind: str, i: int, j: int, children: list[int]) -> tuple[bool, int | None]:
+        if kind == "unit":
+            return words[i:j] == [b"(", b")"], None
+        if kind in _ATOMS:
+            return i + 1 == j and _leaf(kind, words[i]), None
+        a, b = bounds[children[0]]
+        if kind == "group":
+            return (i + 1, j - 1) == (a, b) and words[i] == b"(" and words[b] == b")", None
+        if kind == "unary":
+            return (i + 1, j) == (a, b) and words[i] in _PREFIX, i
+        if kind == "argument":
+            if i == a:
+                return j == b, None
+            return (i + 2, j) == (a, b) and _leaf("name", words[i]) and words[i + 1] == b":", i
+        if i != a or b >= j:
+            return False, None
+        if kind == "member":
+            return b + 2 == j and words[b] == b"." and _leaf("name", words[b + 1]), b + 1
+        if kind == "propagate":
+            return b + 1 == j and words[b] == b"?", None
+        if kind == "call":
+            if words[b] != b"(" or words[j - 1] != b")":
+                return False, None
+            if len(children) == 1:
+                return b + 2 == j, None
+            for index, child in enumerate(children[1:]):
+                if words[b] != (b"," if index else b"(") or bounds[child][0] != b + 1:
+                    return False, None
+                b = bounds[child][1]
+                if b >= j:
+                    return False, None
+            return b + 1 == j or (b + 2 == j and words[b] == b","), None
+        c, d = bounds[children[1]]
+        if kind == "index":
+            return (b + 1, j - 1) == (c, d) and words[b] == b"[" and words[d] == b"]", None
+        operators = _INFIX if kind == "binary" else {b"|>" if kind == "pipe" else b".."}
+        return (b + 1, j) == (c, d) and words[b] in operators, b if kind == "binary" else None
+
+    for code, start, stop, _, last in events:
+        if last:
+            break
+        if code == 71 and [start, stop] == control and not rows:
+            return "unsupported"
+        if code == 70 and [start, stop] == control and len(stack) == 1 and bounds[-1] == (left, right):
+            if rows[-1]["kind"] == "argument":
+                break
+            return rows
+        kind = _EXPR.get(code)
+        if not kind or start not in starts or stop not in ends:
+            break
+        i, j = starts[start], ends[stop] + 1
+        if not left <= i < j <= right:
+            break
+        count = 0 if kind in _ATOMS else 2 if kind in {"binary", "range", "pipe", "index"} else 1
+        if kind == "call":
+            while count <= len(stack) and rows[stack[-count]]["kind"] == "argument":
+                count += 1
+        if count > len(stack):
+            break
+        children = stack[len(stack) - count:]
+        if any(rows[child]["kind"] == "argument" for child in (children[:1] if kind == "call" else children)):
+            break
+        valid, token = gaps(kind, i, j, children)
+        if not valid:
+            break
+        del stack[len(stack) - count:]
+        stack.append(len(rows))
+        bounds.append((i, j))
+        row: _Node = {"kind": kind, "span": [start, stop], "children": children}
+        if token is not None:
+            row["token"] = list(tokens[token])
+        rows.append(row)
+    raise ValueError(f"invalid expression reduction, token gap or control boundary at {control}")
 
 
 def _exit_end(words: list[bytes], first: int) -> int:
@@ -334,6 +440,7 @@ def _controls(source: bytes, layout: list[list[int]], pairs: dict[int, tuple[int
     """Bind every control to its keyword and its own terminator in the expanded stream."""
     tokens = [(a, b) for a, b in layout if not source[a:b].startswith((b"//", b"/*"))]
     words = [source[a:b] for a, b in tokens]
+    starts = {a: i for i, (a, _) in enumerate(tokens)}
     ends = {b: i for i, (_, b) in enumerate(tokens)}
     rows: list[_Node] = []
     for i, word in enumerate(words):
@@ -364,7 +471,12 @@ def _controls(source: bytes, layout: list[list[int]], pairs: dict[int, tuple[int
               or _exit_end(words, left) != right):
             raise ValueError("misplaced exit terminator")
         operand = [tokens[left][0], tokens[right - 1][1]] if left < right else None
-        rows.append({"kind": role, "span": [start, stop], "operand": operand})
+        row: _Node = {"kind": role, "span": [start, stop], "operand": operand}
+        if operand and role != "return_clause":
+            row["expression"] = _expression(words, tokens, starts, ends, events, [start, stop], left, right)
+        rows.append(row)
+    if next(events, None) != (_ACCEPT, len(source), len(source), [], False):
+        raise ValueError("missing control index verdict")
     return rows
 
 
@@ -800,32 +912,28 @@ def builds(root: Path, *optimizations: str) -> Generator[list[Build]]:
         raise ValueError("the pure parser comparison needs a host C11 compiler at -O0 or -O2")
     with tempfile.TemporaryDirectory(prefix="holdfast-native-parser-") as temp:
         folder = Path(temp)
-        output = folder / "parser.c"
-        receipt = sync_lowering.lower_file(root, root / _GRAMMAR, output_c=output)
-        if (receipt["source_sha256"] != file_sha256(root / _GRAMMAR)
-                or receipt["lowered_c_sha256"] != file_sha256(output)):
-            raise ValueError("native parser lowering identity mismatch")
-        driver = (root / _DRIVER).read_bytes()
-        output.write_bytes(output.read_bytes() + b"\n" + driver)
-        outline = folder / "declarations.c"
-        declarations = sync_lowering.lower_file(root, root / _DECLARATIONS, output_c=outline)
-        if (declarations["source_sha256"] != file_sha256(root / _DECLARATIONS)
-                or declarations["lowered_c_sha256"] != file_sha256(outline)):
-            raise ValueError("declaration parser lowering identity mismatch")
-        link = (root / _DECL_DRIVER).read_bytes()
-        outline.write_bytes(outline.read_bytes() + b"\n" + link)
-        grammar = folder / "types.c"
-        types = sync_lowering.lower_file(root, root / _TYPES, output_c=grammar)
-        if (types["source_sha256"] != file_sha256(root / _TYPES)
-                or types["lowered_c_sha256"] != file_sha256(grammar)):
-            raise ValueError("type parser lowering identity mismatch")
-        adapter = (root / _TYPE_DRIVER).read_bytes()
-        grammar.write_bytes(grammar.read_bytes() + b"\n" + adapter)
+        units: list[str] = []
+
+        def lower(name: str, source: str, driver: str) -> tuple[dict[str, object], bytes]:
+            output = folder / name
+            receipt = sync_lowering.lower_file(root, root / source, output_c=output)
+            if (receipt["source_sha256"] != file_sha256(root / source)
+                    or receipt["lowered_c_sha256"] != file_sha256(output)):
+                raise ValueError(f"{source} lowering identity mismatch")
+            adapter = (root / driver).read_bytes()
+            output.write_bytes(output.read_bytes() + b"\n" + adapter)
+            units.append(name)
+            return receipt, adapter
+
+        receipt, driver = lower("parser.c", _GRAMMAR, _DRIVER)
+        declarations, link = lower("declarations.c", _DECLARATIONS, _DECL_DRIVER)
+        types, adapter = lower("types.c", _TYPES, _TYPE_DRIVER)
+        expressions, expression_driver = lower("expressions.c", _EXPRESSIONS, _EXPR_DRIVER)
         results: list[Build] = []
         for optimization in optimizations:
             name = "parser" + optimization
             flags = ["-std=c11", optimization, "-Wall", "-Wextra", "-Werror"]
-            result = subprocess.run([compiler, *flags, "parser.c", "declarations.c", "types.c", "-o", name], cwd=folder,
+            result = subprocess.run([compiler, *flags, *units, "-o", name], cwd=folder,
                                     capture_output=True, timeout=60, text=True, check=False)
             if result.returncode:
                 raise RuntimeError(f"native parser failed to compile: {result.stderr}")
@@ -839,6 +947,9 @@ def builds(root: Path, *optimizations: str) -> Generator[list[Build]]:
                 "declaration_lowering_sha256": json_digest(declarations), "link_sha256": sha256_bytes(link),
                 "type_source_sha256": types["source_sha256"], "type_lowering_sha256": json_digest(types),
                 "type_driver_sha256": sha256_bytes(adapter),
+                "expression_source_sha256": expressions["source_sha256"],
+                "expression_lowering_sha256": json_digest(expressions),
+                "expression_driver_sha256": sha256_bytes(expression_driver),
                 "flags": flags, "executable_sha256": digest,
             }))
         yield results
@@ -925,6 +1036,21 @@ def _output_cases(baseline: parser.Build, candidates: list[Build]) -> dict[str, 
 
 
 def _lookahead_cases() -> Iterator[tuple[str, bytes, str]]:
+    yield "control-precedence", (
+        b"module M; bool F() { while (a || b && c != d | e ^ f & g + h * i) { break; } "
+        b"if (!ok && ~n - 1 - k / 2 % 3 <= -limit) return false; "
+        b"return a ==> b <==> c ==> d; }"
+    ), "accepted"
+    yield "control-postfix", (
+        b"module M; Nat F() { if (data[lo + 1..hi].Get /* \xc3\xa9 */ (in x, field: ref y,)? == ?result) "
+        b"return Get()(x).Next[3] |> Collect($, true, 0x10u8, 'c', \"txt\", ()); "
+        b"return Pair((a + b) * c, out z, move Box(y),); }"
+    ), "accepted"
+    yield "control-unsupported", (
+        b"module M; Nat F() { if (0 <= n < size) return Outer(F < A, B > &value); "
+        b"return Map(x => x * 2); }"
+    ), "accepted"
+    yield "control-depth", b"module M; Nat F() { return " + b"!" * 200 + b"x; }", "accepted"
     yield "nested-control", (
         b"module M; Nat F() { while /* guard */ (Keep((x))) { if (n == 0) break; else continue; } "
         b"return if (x) Map((n) => { if (n) return n; return 0; }) else match (v) { Yes => 1, No => 2 }; }"
@@ -999,6 +1125,8 @@ def _lookahead_cases() -> Iterator[tuple[str, bytes, str]]:
         ("empty-while", b"Nat F() { while () {} }"),
         ("empty-if", b"Nat F() { if () return; }"),
         ("empty-match", b"Nat F() { match () {} }"),
+        ("missing-infix-operand", b"Nat F() { if (a + ) return 0; }"),
+        ("missing-prefix-operand", b"Nat F() { return ! ; }"),
         ("continue-value", b"Nat F() { continue x; }"),
         ("unterminated-return", b"Nat F() { return (n) }"),
         ("record-no-name", b"record (Nat x);"),
@@ -1306,6 +1434,48 @@ def _reference_types(source: bytes, tree: dict[str, parser.Json]) -> list[_Node]
     return rows
 
 
+def _reference_expression(root: _Node) -> list[_Node] | str:
+    """Project the independent Menhir operand tree, retaining order and every operator or label site."""
+    rows: list[_Node] = []
+    less: list[int] = []
+    greater: list[int] = []
+
+    def visit(node: _Node) -> int:
+        kind = str(node["kind"])
+        if kind in {"binary", "pipe"}:
+            parts = [node["left"], node["right"]]
+        elif kind == "range":
+            parts = [node["start"], node["end"]]
+        elif kind == "call":
+            parts = [node["callee"], *cast("list[object]", node["arguments"])]
+        elif kind == "index":
+            parts = [node["value"], node["index"]]
+        elif kind in {"group", "argument", "member", "unary", "propagate"}:
+            parts = [node["value"]]
+        elif kind in _ATOMS:
+            parts = []
+        else:
+            return -1
+        children = [visit(cast("_Node", part)) for part in parts]
+        if -1 in children:
+            return -1
+        row: _Node = {"kind": kind, "span": node["span"], "children": children}
+        if kind in {"member", "argument", "binary", "unary"}:
+            key = "name" if kind == "member" else "label" if kind == "argument" else "operator"
+            if token := cast("_Node | None", node[key]):
+                row["token"] = token["span"]
+                if token["text"] == "<":
+                    less.append(cast("list[int]", token["span"])[0])
+                if token["text"] == ">":
+                    greater.append(cast("list[int]", token["span"])[0])
+        rows.append(row)
+        return len(rows) - 1
+
+    if visit(root) < 0 or (less and greater and min(less) < max(greater)):
+        return "unsupported"
+    return rows
+
+
 def _reference_controls(source: bytes, tree: dict[str, parser.Json]) -> list[_Node]:
     rows: list[_Node] = []
     for node in nodes(tree["ast"]):
@@ -1321,7 +1491,10 @@ def _reference_controls(source: bytes, tree: dict[str, parser.Json]) -> list[_No
             stop = ast.trivia_end(source, cast("Sequence[int]", operand)[1], block_comments=True) + 1
         elif role == "return_clause":
             stop = cast("Sequence[int]", operand)[1]
-        rows.append({"kind": role, "span": [start, stop], "operand": operand})
+        row: _Node = {"kind": role, "span": [start, stop], "operand": operand}
+        if operand and role != "return_clause":
+            row["expression"] = _reference_expression(cast("_Node", node[key]))
+        rows.append(row)
     return sorted(rows, key=lambda row: cast("list[int]", row["span"]))
 
 
@@ -1399,6 +1572,7 @@ def _check_lookahead(root: Path, baseline: parser.Build, candidates: list[Build]
             observations.append(json_digest(pairs))
         if len(set(observations)) != 1:
             raise ValueError(f"surface pair builds disagree at {name}")
+        expressions = [value for control in controls if isinstance(value := control.get("expression"), list)]
         rows.append({"name": name, "source_sha256": sha256_bytes(source), "outcome": reference,
                      "matched_pairs": len(locations), "pairs_sha256": observations[0],
                      "names": names, "declarations_sha256": json_digest(declarations),
@@ -1406,6 +1580,9 @@ def _check_lookahead(root: Path, baseline: parser.Build, candidates: list[Build]
                      "type_nodes": len(types), "types_sha256": json_digest(types),
                      "templates": len(templates), "templates_sha256": json_digest(templates),
                      "controls": len(controls), "controls_sha256": json_digest(controls),
+                     "expressions": len(expressions), "expression_nodes": sum(map(len, expressions)),
+                     "expression_kinds": sorted({str(node["kind"]) for expr in expressions for node in expr}),
+                     "unsupported_expressions": sum(control.get("expression") == "unsupported" for control in controls),
                      "control_kinds": sorted({str(control["kind"]) for control in controls}),
                      "holes": sum(len(cast("list[_Node]", template["holes"])) for template in templates),
                      "type_roots": sum(node["parent"] is None for node in types),
@@ -1429,6 +1606,9 @@ def _check_lookahead(root: Path, baseline: parser.Build, candidates: list[Build]
     observed = {kind for row in rows for kind in cast("list[str]", row["type_kinds"])}
     if missing := set(_TYPE_KINDS.values()) - observed:
         raise ValueError(f"missing surface type controls: {sorted(missing)}")
+    expressions_seen = {kind for row in rows for kind in cast("list[str]", row["expression_kinds"])}
+    if missing := set(_EXPR.values()) - expressions_seen:
+        raise ValueError(f"missing control expression coverage: {sorted(missing)}")
     return rows
 
 
@@ -1455,10 +1635,35 @@ def _type_stack(candidates: list[Build]) -> dict[str, object]:
             "refused_sha256": sha256_bytes(overflow)}
 
 
+def _expression_stack(candidates: list[Build]) -> dict[str, object]:
+    """Distinguish operator stack exhaustion from unsupported grammar and delimiter depth."""
+    capacity = ast.MAX_SYNTAX_DEPTH
+    prefix = b"module D; bool F() { return "
+    full = prefix + b"!" * capacity + b"x; }"
+    overflow = prefix + b"!" * (capacity + 1) + b"x; }"
+    offset = len(prefix) + capacity
+    for build in candidates:
+        [control] = build.surface(full).controls
+        tree = cast("list[_Node]", control["expression"])
+        if (len(tree) != capacity + 1 or tree[0]["kind"] != "name" or
+                any(row["kind"] != "unary" or row["children"] != [i] or row["span"] != [offset - i - 1, offset + 1]
+                    for i, row in enumerate(tree[1:]))):
+            raise ValueError("native expression stack lost a prefix operator at capacity")
+        try:
+            build.surface(overflow)
+        except toolchain.HoldFastError as error:
+            if (error.kind, error.line, error.column) != ("limit", 1, offset + 1):
+                raise ValueError("native expression stack reported the wrong limit") from error
+        else:
+            raise ValueError("native expression stack accepted overflow")
+    return {"capacity": capacity, "limit_offset": offset, "accepted_sha256": sha256_bytes(full),
+            "refused_sha256": sha256_bytes(overflow)}
+
+
 def _surface_corpus(root: Path) -> tuple[str, ...]:
     examples = sorted(path.relative_to(root).as_posix() for path in (root / "examples").rglob("*.hf"))
     fixtures = sorted(path.relative_to(root).as_posix() for path in (root / "tools/tests/fixtures").glob("*.hf"))
-    return _GRAMMAR, _DECLARATIONS, _TYPES, *fixtures, *examples
+    return _GRAMMAR, _DECLARATIONS, _TYPES, _EXPRESSIONS, *fixtures, *examples
 
 
 def qualify(root: Path) -> dict[str, object]:
@@ -1479,10 +1684,11 @@ def qualify(root: Path) -> dict[str, object]:
         output_cases = _output_cases(baseline, native)
         pairs = _check_lookahead(root, baseline, native, corpus)
         type_stack = _type_stack(native)
+        expression_stack = _expression_stack(native)
         if corpus != _surface_corpus(root) or inputs != {name: file_sha256(root / name) for name in inputs}:
             raise ValueError("native parser comparison inputs changed")
         return {"schema": 1, "scope": "holdfast-pure-parser-host-c11", "accepted": not differences,
                 "inputs": inputs, "native": [candidate.provenance for candidate in native],
                 "menhir_sha256": file_sha256(baseline.executable), "surface_pairs": pairs,
                 "pending_stack": stack_cases, "type_stack": type_stack, "transcript": output_cases, "cases": len(rows),
-                "differences": differences, "fixtures": rows}
+                "expression_stack": expression_stack, "differences": differences, "fixtures": rows}

@@ -1335,11 +1335,38 @@ public usize Outline(in Span<byte> src, in Span<byte> tape, ref Span<byte> stack
     return 0usize;
 }
 
+// Preserve operator classes for [precedence](Expressions.hf#Precedence).
+// A compound assignment must never become a binary operator.
+private byte ReservedSymbol(byte a, byte b, usize width)
+{
+    if (a == 46u8 && b == 46u8) { return 180u8; }
+    if (a == 124u8 && b == 62u8) { return 181u8; }
+    if (a == 124u8 && b == 124u8) { return 182u8; }
+    if (a == 38u8 && b == 38u8) { return 183u8; }
+    if (a == 33u8 || a == 60u8 || a == 61u8 || a == 62u8) {
+        if (width > 2usize) { return 184u8; }
+        return 168u8;
+    }
+    if ((a == 109u8 && width == 4usize) || (a == 97u8 && b == 119u8) ||
+        (a == 115u8 && b == 112u8) || (a == 99u8 && b == 111u8)) {
+        return 185u8;
+    }
+    return Reserved;
+}
+
+private bool Contextual(Token t)
+    ~> calls(IsName)
+{
+    // ASCII caret shares its numeric tag with the contextual word 'rule'.
+    if (t.Tag == RuleDecl && t.Last == t.First.WrappingAdd(1usize)) { return false; }
+    return t.Tag != Id && t.Tag != SharedWord && IsName(t.Tag);
+}
+
 // Materialize the nontrivia stream once for the [type grammar](Types.hf).
 // Preserve punctuation, classify values and retain contextual names only
 // where a qualified segment or a binder permits them.
 private byte Symbol(in Span<byte> src, Token t)
-    ~> reads(src), calls(Read, IsName)
+    ~> reads(src), calls(Read, Contextual, ReservedSymbol)
     requires src.CanRead
 {
     let tag = t.Tag;
@@ -1351,16 +1378,16 @@ private byte Symbol(in Span<byte> src, Token t)
     // The clause scanner also groups handle and rehandle under MatchWord.
     if (tag == MatchWord && t.Last == t.First.WrappingAdd(5usize)) { return 175u8; }
     if (tag == AlwaysWord) { return Id; }
-    if (tag != Id && tag != SharedWord && IsName(tag)) { return 163u8; }
+    if (Contextual(t)) { return 163u8; }
     let a = Read(in src, t.First);
     if (a >= 48u8 && a <= 57u8) { return 164u8; }
     if (a == 34u8) { return 165u8; }
     if (a == 39u8 && Read(in src, t.Last.WrappingSub(1usize)) == 39u8) { return 166u8; }
     if (a == 63u8 && t.First.WrappingAdd(1usize) < t.Last) { return 167u8; }
-    if (tag == Reserved && (a == 33u8 || a == 38u8 || a == 60u8 || a == 61u8 ||
-        a == 62u8 || (a == 124u8 && Read(in src, t.First.WrappingAdd(1usize)) == 124u8))) {
-        return 168u8;
+    if (tag == Reserved) {
+        return ReservedSymbol(a, Read(in src, t.First.WrappingAdd(1usize)), t.Last.WrappingSub(t.First));
     }
+    if (tag == TypeMode && a == 111u8 && t.Last == t.First.WrappingAdd(3usize)) { return 186u8; }
     return tag;
 }
 

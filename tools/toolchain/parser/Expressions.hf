@@ -1,0 +1,482 @@
+// SPDX-License-Identifier: Apache-2.0
+module Compiler.Expressions;
+
+// Consume [classified symbols](Declarations.hf#Symbols) including
+// interpolation holes. Share the seven-byte event and three-byte
+// stack slot formats of the [type grammar](Types.hf#Types).
+private const byte Eof = 0u8;
+private const byte Id = 1u8;
+private const byte Syntax = 6u8;
+private const byte Limit = 7u8;
+private const byte Bracket = 8u8;
+private const byte EndBracket = 9u8;
+private const byte Accepted = 35u8;
+private const byte Paren = 40u8;
+private const byte EndParen = 41u8;
+private const byte Comma = 44u8;
+private const byte Dot = 46u8;
+private const byte Colon = 58u8;
+private const byte Less = 60u8;
+private const byte Greater = 62u8;
+private const byte Brace = 123u8;
+private const byte EndBrace = 125u8;
+private const byte RefWord = 141u8;
+private const byte Shared = 142u8;
+private const byte Contextual = 163u8;
+private const byte Symbolic = 168u8;
+private const byte InWord = 172u8;
+private const byte IfWord = 173u8;
+private const byte MatchWord = 175u8;
+private const byte ReturnWord = 176u8;
+private const byte ContinueWord = 178u8;
+private const byte HandlerReturn = 179u8;
+private const byte RangeOp = 180u8;
+private const byte PipeOp = 181u8;
+private const byte Disjunction = 182u8;
+private const byte Conjunction = 183u8;
+private const byte Implies = 184u8;
+private const byte PrefixWord = 185u8;
+private const byte OutWord = 186u8;
+private const byte Semi = 59u8;
+private const byte FatArrow = 4u8;
+
+private byte Read(in Span<byte> data, usize i)
+    ~> reads(data)
+    requires data.CanRead
+{
+    if (i < data.Length) { return data[i]; }
+    return Eof;
+}
+
+private usize Offset(in Span<byte> data, usize i)
+    ~> reads(data), calls(Read)
+    requires data.CanRead
+{
+    return usize.From(Read(in data, i)) |
+           usize.From(Read(in data, i.WrappingAdd(1usize))).ShiftLeft(8usize) |
+           usize.From(Read(in data, i.WrappingAdd(2usize))).ShiftLeft(16usize);
+}
+
+private byte Octet(usize n)
+{
+    match (u8.TryFrom(n & 255usize))
+    {
+        Ok(b) => { return b; },
+        Err(_) => { return 0u8; }
+    }
+}
+
+private record Event(byte Code, usize First, usize Last);
+
+private Event Fetch(in Span<byte> data, usize i)
+    ~> reads(data), calls(Read, Offset)
+    requires data.CanRead
+{
+    return Event(Read(in data, i), Offset(in data, i.WrappingAdd(1usize)), Offset(in data, i.WrappingAdd(4usize)));
+}
+
+private usize Put(ref Span<byte> dst, usize i, Event e)
+    ~> writes(dst), calls(Octet)
+    requires dst.CanRead && dst.CanWrite
+{
+    if (i > 8388608usize || i + 7usize > dst.Length || e.First > e.Last || e.Last > 65536usize) {
+        return 8388609usize;
+    }
+    var outBytes = dst.Slice(i, 7usize);
+    outBytes[0usize] = e.Code;
+    outBytes[1usize] = Octet(e.First);
+    outBytes[2usize] = Octet(e.First.ShiftRight(8usize));
+    outBytes[3usize] = Octet(e.First.ShiftRight(16usize));
+    outBytes[4usize] = Octet(e.Last);
+    outBytes[5usize] = Octet(e.Last.ShiftRight(8usize));
+    outBytes[6usize] = Octet(e.Last.ShiftRight(16usize));
+    return i + 7usize;
+}
+
+private bool Name(byte tag)
+{
+    return tag == Id || tag == Shared || tag == Contextual;
+}
+
+private usize Balanced(in Span<byte> tape, usize pos)
+    ~> reads(tape), calls(Read)
+    requires tape.CanRead
+{
+    var i = pos.WrappingAdd(7usize);
+    var depth = 1usize;
+    var fuel = tape.Length;
+    while (fuel >= 7usize && depth > 0usize && i < tape.Length)
+        decreases fuel
+    {
+        let tag = Read(in tape, i);
+        if (tag == Paren || tag == Bracket || tag == Brace) {
+            depth = depth.WrappingAdd(1usize);
+        } else if (tag == EndParen || tag == EndBracket || tag == EndBrace) {
+            depth = depth - 1usize;
+        }
+        i = i.WrappingAdd(7usize);
+        fuel = fuel - 7usize;
+    }
+    if (depth > 0usize) { return pos; }
+    return i;
+}
+
+private record Frame(byte Rule, usize First);
+
+private bool Fits(usize depth, usize capacity, usize start)
+    ensures result ==> depth <= 255usize
+    ensures result ==> start <= 65535usize
+{
+    if (depth > 255usize) { return false; }
+    if (start > 65535usize) { return false; }
+    if (depth.WrappingMul(3usize).WrappingAdd(3usize) > capacity) { return false; }
+    return true;
+}
+
+private bool Save(ref Span<byte> stack, usize depth, Frame f)
+    ~> writes(stack), calls(Fits, Octet)
+    requires stack.CanRead && stack.CanWrite
+{
+    if (!Fits(depth, stack.Length, f.First)) { return false; }
+    let i = depth.WrappingMul(3usize);
+    if (i > 768usize || i + 3usize > stack.Length) { return false; }
+    var slot = stack.Slice(i, 3usize);
+    slot[0usize] = f.Rule;
+    slot[1usize] = Octet(f.First);
+    slot[2usize] = Octet(f.First.ShiftRight(8usize));
+    return true;
+}
+
+private Frame Restore(in Span<byte> stack, usize depth)
+    ~> reads(stack), calls(Read)
+    requires stack.CanRead
+{
+    let i = depth.WrappingMul(3usize);
+    let first = usize.From(Read(in stack, i.WrappingAdd(1usize))) |
+                usize.From(Read(in stack, i.WrappingAdd(2usize))).ShiftLeft(8usize);
+    return Frame(Read(in stack, i), first);
+}
+
+private bool Publishable(bool done, usize written, usize capacity)
+    ensures result ==> written <= capacity
+    ensures result ==> done
+{
+    if (!done) { return false; }
+    if (written > capacity) { return false; }
+    return true;
+}
+
+private record Receipt(usize Written, bool Done);
+
+private Receipt Emit(ref Span<byte> dst, usize written, Event event)
+    ~> writes(dst), calls(Put)
+    requires dst.CanRead && dst.CanWrite
+{
+    if (event.Code == 0u8) { return Receipt(written, false); }
+    let refused = event.Code == Syntax || event.Code == Limit;
+    let offset = if (refused) 0usize else written;
+    let end = Put(ref dst, offset, event);
+    return Receipt(end, refused || event.Code == Accepted);
+}
+
+// Find the terminator at the same nesting depth. A lambda and a handler
+// return clause can both start with 'return x =>'. Only the statement
+// continues to a semicolon before leaving the enclosing block.
+private usize ExitEnd(in Span<byte> tape, usize pos)
+    ~> reads(tape), calls(Read, Balanced)
+    requires tape.CanRead
+{
+    var i = pos;
+    var fuel = tape.Length;
+    while (fuel >= 7usize)
+        decreases fuel
+    {
+        fuel = fuel - 7usize;
+        let tag = Read(in tape, i);
+        if (tag == Eof || tag == Semi || tag == EndBrace || tag == EndParen || tag == EndBracket) { return i; }
+        if (tag == Brace || tag == Paren || tag == Bracket) {
+            let after = Balanced(in tape, i);
+            if (after == i) { return i; }
+            i = after;
+        } else {
+            i = i.WrappingAdd(7usize);
+        }
+    }
+    return i;
+}
+
+private Event BadControl(usize offset)
+{
+    return Event(Syntax, offset, offset);
+}
+
+private Event Control(in Span<byte> tape, usize pos, Event keyword)
+    ~> reads(tape), calls(Fetch, Balanced, Read, Offset, ExitEnd, BadControl, Name)
+    requires tape.CanRead
+{
+    let head = Fetch(in tape, pos);
+    let after = pos.WrappingAdd(7usize);
+    if (keyword.Code <= MatchWord) {
+        if (head.Code != Paren) { return BadControl(head.First); }
+        let end = Balanced(in tape, pos);
+        if (end == pos || end == after.WrappingAdd(7usize)) {
+            return BadControl(Offset(in tape, after.WrappingAdd(1usize)));
+        }
+        return Event(keyword.Code, keyword.First, Offset(in tape, end.WrappingSub(3usize)));
+    }
+    if (keyword.Code == ContinueWord && head.Code != Semi) { return BadControl(head.First); }
+    let tail = Fetch(in tape, ExitEnd(in tape, pos));
+    if (tail.Code == Semi) { return Event(keyword.Code, keyword.First, tail.Last); }
+    if (keyword.Code == ReturnWord && Name(head.Code) && Read(in tape, after) == FatArrow && tail.Code == EndBrace) {
+        return Event(HandlerReturn, keyword.First, head.Last);
+    }
+    return BadControl(tail.First);
+}
+
+// [Expression grammar](../../../docs/language/reference.md#expressions-and-operators).
+// A pending operator saves its level and the first byte of its left
+// operand. A delimiter instead saves the kind of the enclosing expression.
+private const byte UnaryLevel = 14u8;
+private const byte GroupLevel = 15u8;
+private const byte IndexLevel = 16u8;
+private const byte CallLevel = 17u8;
+private const byte ArgumentLevel = 18u8;
+
+private byte Precedence(byte tag)
+{
+    if (tag == Implies) { return 2u8; }
+    if (tag == Disjunction) { return 3u8; }
+    if (tag == Conjunction) { return 4u8; }
+    if (tag == Less || tag == Greater || tag == Symbolic) { return 5u8; }
+    if (tag == PipeOp) { return 6u8; }
+    if (tag == RangeOp) { return 7u8; }
+    if (tag == 124u8) { return 8u8; }
+    if (tag == 94u8) { return 9u8; }
+    if (tag == 38u8) { return 10u8; }
+    if (tag == 43u8 || tag == 45u8) { return 11u8; }
+    if (tag == 42u8 || tag == 47u8 || tag == 37u8) { return 12u8; }
+    return 0u8;
+}
+
+private bool Unary(byte tag)
+{
+    return tag == 33u8 || tag == 45u8 || tag == 126u8 || tag == 42u8 || tag == 38u8 ||
+           tag == RefWord || tag == InWord || tag == OutWord || tag == PrefixWord;
+}
+
+// Node codes 50 through 68 are postorder reductions. A completed
+// operand ends with a single receipt. Roll back the entire operand
+// if it uses syntax beyond this fragment.
+private const byte ExprComplete = 70u8;
+private const byte ExprUnsupported = 71u8;
+private const byte NeedAtom = 1u8;
+private const byte HaveValue = 2u8;
+private const byte NeedArgument = 3u8;
+private const byte AfterArgument = 4u8;
+
+private byte Atom(byte tag)
+    ~> calls(Name)
+{
+    if (Name(tag)) { return 50u8; }
+    if (tag == 161u8) { return 51u8; }
+    if (tag == 164u8) { return 52u8; }
+    if (tag == 165u8) { return 53u8; }
+    if (tag == 166u8) { return 54u8; }
+    if (tag == 167u8) { return 55u8; }
+    if (tag == 36u8) { return 56u8; }
+    return 0u8;
+}
+
+private record Expr(byte Mode, usize Pos, usize First, usize Depth, Event Output, Frame Pending);
+
+private Expr StopExpr(byte code, usize offset)
+{
+    return Expr(0u8, 0usize, 0usize, 0usize, Event(code, offset, offset), Frame(0u8, 0usize));
+}
+
+private Expr PushExpr(Expr s, byte rule, usize first, usize pos)
+{
+    let mode = if (rule == CallLevel) NeedArgument else NeedAtom;
+    return Expr(mode, pos, 0usize, s.Depth.WrappingAdd(1usize), Event(0u8, 0usize, 0usize), Frame(rule, first));
+}
+
+private Expr Reduce(Expr s, Frame top, byte code, usize pos, usize last)
+{
+    let mode = if (code == 66u8) AfterArgument else HaveValue;
+    return Expr(mode, pos, top.First, s.Depth.WrappingSub(1usize), Event(code, top.First, last), Frame(0u8, 0usize));
+}
+
+private Expr CloseExpr(Expr s, Frame top, Event token, usize prior)
+    ~> calls(Reduce, StopExpr)
+{
+    let next = s.Pos.WrappingAdd(7usize);
+    if (top.Rule == GroupLevel && token.Code == EndParen) { return Reduce(s, top, 64u8, next, token.Last); }
+    if (top.Rule == IndexLevel && token.Code == EndBracket) { return Reduce(s, top, 65u8, next, token.Last); }
+    if (top.Rule == ArgumentLevel && (token.Code == EndParen || token.Code == Comma)) {
+        return Reduce(s, top, 66u8, s.Pos, prior);
+    }
+    if (top.Rule == CallLevel && token.Code == EndParen) { return Reduce(s, top, 67u8, next, token.Last); }
+    return StopExpr(ExprUnsupported, token.First);
+}
+
+private Expr Operand(Expr s, Event token, Event second)
+    ~> calls(Atom, Unary, PushExpr, StopExpr)
+{
+    let next = s.Pos.WrappingAdd(7usize);
+    let atom = Atom(token.Code);
+    if (atom != 0u8) {
+        return Expr(HaveValue, next, token.First, s.Depth, Event(atom, token.First, token.Last), Frame(0u8, 0usize));
+    }
+    if (token.Code == Paren) {
+        if (second.Code == EndParen) {
+            let unit = Event(68u8, token.First, second.Last);
+            return Expr(HaveValue, next.WrappingAdd(7usize), token.First, s.Depth, unit, Frame(0u8, 0usize));
+        }
+        return PushExpr(s, GroupLevel, token.First, next);
+    }
+    if (Unary(token.Code)) { return PushExpr(s, UnaryLevel, token.First, next); }
+    return StopExpr(ExprUnsupported, token.First);
+}
+
+private Expr Infix(Expr s, Frame top, Event token, usize prior)
+    ~> calls(Precedence, PushExpr, Reduce, CloseExpr, StopExpr)
+{
+    let level = Precedence(token.Code);
+    if (level != 0u8 && top.Rule == level && (level == 5u8 || level == 7u8)) {
+        return StopExpr(ExprUnsupported, token.First);
+    }
+    if (top.Rule <= UnaryLevel && top.Rule > 0u8 &&
+        (top.Rule > level || (top.Rule == level && level != 2u8))) {
+        if (top.Rule == UnaryLevel) { return Reduce(s, top, 57u8, s.Pos, prior); }
+        if (top.Rule == 6u8) { return Reduce(s, top, 59u8, s.Pos, prior); }
+        if (top.Rule == 7u8) { return Reduce(s, top, 60u8, s.Pos, prior); }
+        return Reduce(s, top, 58u8, s.Pos, prior);
+    }
+    if (level != 0u8) { return PushExpr(s, level, s.First, s.Pos.WrappingAdd(7usize)); }
+    return CloseExpr(s, top, token, prior);
+}
+
+private Expr ExprStep(in Span<byte> tape, in Span<byte> stack, Expr s, Event token, usize end)
+    ~> reads(tape, stack), calls(Fetch, Offset, Restore, Operand, PushExpr, Infix, StopExpr, CloseExpr, Name)
+    requires tape.CanRead && stack.CanRead
+{
+    let final = token.Last == end;
+    let next = s.Pos.WrappingAdd(7usize);
+    let second = Fetch(in tape, next);
+    if (s.Mode == NeedAtom) {
+        if (final) { return StopExpr(Syntax, token.First); }
+        return Operand(s, token, second);
+    }
+    let top = if (s.Depth == 0usize) Frame(0u8, 0usize) else Restore(in stack, s.Depth.WrappingSub(1usize));
+    let prior = Offset(in tape, s.Pos.WrappingSub(3usize));
+    if (s.Mode == NeedArgument || s.Mode == AfterArgument) {
+        if (token.Code == EndParen) { return CloseExpr(s, top, token, prior); }
+        if (s.Mode == AfterArgument) {
+            if (token.Code != Comma) { return StopExpr(ExprUnsupported, token.First); }
+            return Expr(NeedArgument, next, 0usize, s.Depth, Event(0u8, 0usize, 0usize), Frame(0u8, 0usize));
+        }
+        let value = if (Name(token.Code) && second.Code == Colon) next.WrappingAdd(7usize) else s.Pos;
+        return PushExpr(s, ArgumentLevel, token.First, value);
+    }
+    if (final && s.Depth == 0usize) { return StopExpr(ExprComplete, token.First); }
+    if (token.Code == Paren) { return PushExpr(s, CallLevel, s.First, next); }
+    if (token.Code == Bracket) { return PushExpr(s, IndexLevel, s.First, next); }
+    if (token.Code == Dot && Name(second.Code)) {
+        return Expr(HaveValue, next.WrappingAdd(7usize), s.First, s.Depth, Event(61u8, s.First, second.Last), Frame(0u8, 0usize));
+    }
+    if (token.Code == 63u8) {
+        return Expr(HaveValue, next, s.First, s.Depth, Event(62u8, s.First, token.Last), Frame(0u8, 0usize));
+    }
+    return Infix(s, top, token, prior);
+}
+
+private Expr AdvanceExpr(in Span<byte> tape, ref Span<byte> stack, Expr s, Event token, bool angle, usize end)
+    ~> reads(tape), writes(stack), calls(ExprStep, Save, StopExpr)
+    requires tape.CanRead && stack.CanRead && stack.CanWrite
+{
+    // Reserve possible [generic applications](../../../docs/language/surface-grammar.md#bindings-match-arms-and-generic-calls)
+    // for the full grammar, including lists that straddle a call comma.
+    if ((angle && token.Code == Greater) || token.Code == Eof || token.Last > end) {
+        return StopExpr(ExprUnsupported, token.First);
+    }
+    let step = ExprStep(in tape, in stack, s, token, end);
+    if (step.Pending.Rule != 0u8) {
+        if (!Save(ref stack, s.Depth, step.Pending)) { return StopExpr(Limit, token.First); }
+    }
+    return step;
+}
+
+private Expr Expression(in Span<byte> tape, usize pos, Event control)
+    ~> reads(tape), calls(Fetch, StopExpr)
+    requires tape.CanRead
+{
+    let head = if (control.Code <= MatchWord) pos.WrappingAdd(7usize) else pos;
+    if (control.Code == HandlerReturn || Fetch(in tape, head).Code == Semi) {
+        return StopExpr(0u8, 0usize);
+    }
+    return Expr(NeedAtom, head, 0usize, 0usize, Event(0u8, 0usize, 0usize), Frame(0u8, 0usize));
+}
+
+private Receipt ExprOutput(ref Span<byte> dst, usize written, usize start, Event control, Event event)
+    ~> writes(dst), calls(Emit)
+    requires dst.CanRead && dst.CanWrite
+{
+    if (event.Code == ExprUnsupported) {
+        return Emit(ref dst, start, Event(ExprUnsupported, control.First, control.Last));
+    }
+    if (event.Code == ExprComplete) {
+        return Emit(ref dst, written, Event(ExprComplete, control.First, control.Last));
+    }
+    return Emit(ref dst, written, event);
+}
+
+private record ControlState(Expr Active, Event Owner, bool Angle, usize Pos, usize Start, Event Output);
+
+private ControlState Visit(in Span<byte> tape, ref Span<byte> stack, ControlState s, usize written)
+    ~> reads(tape), writes(stack), calls(Fetch, Control, AdvanceExpr, Expression)
+    requires tape.CanRead && stack.CanRead && stack.CanWrite
+{
+    if (s.Active.Mode != 0u8) {
+        let part = Fetch(in tape, s.Active.Pos);
+        let step = AdvanceExpr(in tape, ref stack, s.Active, part, s.Angle, s.Owner.Last);
+        return ControlState(step, s.Owner, s.Angle || part.Code == Less, s.Pos, s.Start, step.Output);
+    }
+    let token = Fetch(in tape, s.Pos);
+    let next = s.Pos.WrappingAdd(7usize);
+    if (token.Code == Eof) {
+        return ControlState(s.Active, s.Owner, false, next, written, Event(Accepted, token.First, token.Last));
+    }
+    if (token.Code >= IfWord && token.Code <= ContinueWord) {
+        let event = Control(in tape, next, token);
+        return ControlState(Expression(in tape, next, event), event, false, next, written.WrappingAdd(7usize), event);
+    }
+    return ControlState(s.Active, s.Owner, false, next, written, Event(0u8, 0usize, 0usize));
+}
+
+// On completing an expression resume at the token after the keyword.
+// This also indexes nested exits inside an unsupported outer expression.
+// Each pass shares one budget, including steps that only pop the stack.
+public usize Expressions(in Span<byte> tape, ref Span<byte> stack, ref Span<byte> dst)
+    ~> reads(tape), writes(stack, dst), calls(Visit, StopExpr, ExprOutput, Publishable)
+    requires tape.CanRead && stack.CanRead && stack.CanWrite && dst.CanRead && dst.CanWrite
+{
+    if (tape.Length < 7usize || tape.Length > 8388608usize || dst.Length > 8388608usize ||
+        !tape.Disjoint(stack) || !tape.Disjoint(dst) || !stack.Disjoint(dst)) {
+        return 0usize;
+    }
+    let capacity = dst.Length;
+    let none = Event(0u8, 0usize, 0usize);
+    var output = Receipt(0usize, false);
+    var s = ControlState(StopExpr(0u8, 0usize), none, false, 0usize, 0usize, none);
+    var fuel = tape.Length.WrappingMul(4usize);
+    while (fuel > 0usize && s.Pos < tape.Length && !output.Done && output.Written <= capacity)
+        invariant stack.CanRead && stack.CanWrite && dst.CanRead && dst.CanWrite
+        decreases fuel
+    {
+        s = Visit(in tape, ref stack, s, output.Written);
+        output = ExprOutput(ref dst, output.Written, s.Start, s.Owner, s.Output);
+        fuel = fuel - 1usize;
+    }
+    if (Publishable(output.Done, output.Written, capacity)) { return output.Written; }
+    return 0usize;
+}
