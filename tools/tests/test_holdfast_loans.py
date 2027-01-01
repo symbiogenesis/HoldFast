@@ -48,6 +48,7 @@ from toolchain.loans import (
     Use,
     UseRefinement,
     _Budget,
+    _check_capture_cycles,
     _State,
     _Value,
     analyze,
@@ -548,6 +549,17 @@ def _structural_refusals() -> None:
 
 
 def _complete_exploration_and_budgets() -> None:
+    # Only unique binders participate. Each layer charges one per pending
+    # binder and distinct reference, including references to external names.
+    captures = _graph(Bind("first", ("workspace", "workspace")), Bind("second", ("first", "branch")),
+                      Bind("branch", ("second",)), Bind("branch", ()))
+    budget = _Budget(8 + 4 + 5 + 3)
+    shadowed = _check_capture_cycles(captures.nodes, budget)
+    ensure(shadowed == {"branch"} and budget.remaining == 0, "capture layers changed work or shadowing")
+    cyclic = _graph(Bind("loop", ("loop",)), Bind("free", ("workspace",)))
+    _refuses(lambda: _check_capture_cycles(cyclic.nodes, _Budget(11)), "work budget")
+    _refuses(lambda: _check_capture_cycles(cyclic.nodes, _Budget(12)), "cyclic loan/capture")
+
     graph = Graph("choose", (Node("choose", successors=("left", "right")),
                              Node("left", Return("left")), Node("right", Return("right"))))
     _refuses(lambda: analyze(_OWNERS, graph, Limits(paths=1)), "path budget")
@@ -3024,6 +3036,7 @@ def _field_cursor_3span_and_certificate() -> None:
         Borrow(Loan("reader", "workspace", _BYTES)),
         Access(_BYTES, "write"),
         Use("reader"),
+        Drop("reader"),
     ))
     span_issue = span_report.paths[0].issues[0]
     ensure((span_issue.origin_node, span_issue.conflict_node, span_issue.live_use_node, span_issue.proposed_end_node)
