@@ -204,7 +204,7 @@ def _encode_uleb128(value: int) -> bytes:
             out.append(byte | 0x80)
         else:
             out.append(byte)
-            return bytes(out)
+            return out.take_bytes()
 
 
 def _encode_sleb128(value: int) -> bytes:
@@ -217,7 +217,7 @@ def _encode_sleb128(value: int) -> bytes:
             out.append(byte | 0x80)
         else:
             out.append(byte)
-            return bytes(out)
+            return out.take_bytes()
 
 
 def _decode_uleb128(data: bytes, offset: int) -> tuple[int, int]:
@@ -570,7 +570,7 @@ def _build_debug_abbrev() -> bytes:
             out += _encode_uleb128(attr_form)
         out += b"\x00\x00"
     out.append(0)
-    return bytes(out)
+    return out.take_bytes()
 
 
 def _exprloc(expr: bytes) -> bytes:
@@ -645,7 +645,7 @@ def _build_debug_info(
         body.append(0)  # end subprogram children
 
     body.append(0)  # end compile_unit children
-    return struct.pack("<I", len(body)) + bytes(body)
+    return struct.pack("<I", len(body)) + body
 
 
 def _build_debug_line(
@@ -695,15 +695,16 @@ def _build_debug_line(
             prog += _encode_uleb128(end_delta)
     prog += b"\x00\x01" + bytes([DW_LNE_END_SEQUENCE])
 
-    unit_body = struct.pack("<HI", DWARF_VERSION, len(header_body)) + bytes(header_body) + bytes(prog)
-    return struct.pack("<I", len(unit_body)) + unit_body
+    header = struct.pack("<HI", DWARF_VERSION, len(header_body))
+    unit_length = len(header) + len(header_body) + len(prog)
+    return b"".join((struct.pack("<I", unit_length), header, header_body, prog))
 
 
 def _pad_cfi(body: bytearray) -> bytes:
     rem = (4 + len(body)) % 8
     if rem:
         body += bytes([DW_CFA_NOP]) * (8 - rem)
-    return struct.pack("<I", len(body)) + bytes(body)
+    return struct.pack("<I", len(body)) + body
 
 
 def _build_debug_frame(
@@ -748,7 +749,7 @@ def _build_debug_frame(
                 fde += _encode_uleb128(0)
         out += _pad_cfi(fde)
 
-    return bytes(out)
+    return out.take_bytes()
 
 
 def _build_gnu_build_id(exe_sha256_hex: str) -> bytes:
@@ -772,7 +773,7 @@ def _sidecar_elf_bytes(entry: int, sections: list[_SidecarSection]) -> bytes:
     sh_names.append(len(shstrtab))
     shstrtab += b".shstrtab\0"
 
-    all_sections = [*sections, _SidecarSection(".shstrtab", SHT_STRTAB, 0, 0, 1, bytes(shstrtab))]
+    all_sections = [*sections, _SidecarSection(".shstrtab", SHT_STRTAB, 0, 0, 1, shstrtab.take_bytes())]
 
     offset = image.EHDR_SIZE
     offsets: list[int] = []
@@ -830,7 +831,7 @@ def _sidecar_elf_bytes(entry: int, sections: list[_SidecarSection]) -> bytes:
             0,
         )
 
-    return bytes(out)
+    return out.take_bytes()
 
 
 def emit_packet_debug_bundle(
@@ -896,7 +897,7 @@ def emit_packet_debug_bundle(
         _SidecarSection(".debug_abbrev", SHT_PROGBITS, 0, 0, 1, debug_abbrev),
         _SidecarSection(".debug_info", SHT_PROGBITS, 0, 0, 1, debug_info),
         _SidecarSection(".debug_line", SHT_PROGBITS, 0, 0, 1, debug_line),
-        _SidecarSection(".debug_str", SHT_PROGBITS, 0, 0, 1, bytes(strtab.blob)),
+        _SidecarSection(".debug_str", SHT_PROGBITS, 0, 0, 1, strtab.blob.take_bytes()),
         _SidecarSection(".debug_frame", SHT_PROGBITS, 0, 0, 8, debug_frame),
     ]
     dbg_path.write_bytes(_sidecar_elf_bytes(entry, sidecar_sections))
