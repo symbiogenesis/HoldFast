@@ -5,7 +5,7 @@ import re
 import shutil
 import subprocess
 import tempfile
-from collections.abc import Callable, Generator, Iterator, Sequence
+from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from itertools import chain, groupby
@@ -395,7 +395,7 @@ def _expression(words: list[bytes], tokens: list[tuple[int, int]], starts: dict[
                 break
             return rows
         kind = _EXPR.get(code)
-        if not kind or start not in starts or stop not in ends:
+        if kind is None or start not in starts or stop not in ends:
             break
         i, j = starts[start], ends[stop] + 1
         if not left <= i < j <= right:
@@ -473,7 +473,7 @@ def _controls(source: bytes, layout: list[list[int]], pairs: dict[int, tuple[int
             raise ValueError("misplaced exit terminator")
         operand = [tokens[left][0], tokens[right - 1][1]] if left < right else None
         row: _Node = {"kind": role, "span": [start, stop], "operand": operand}
-        if operand and role != "return_clause":
+        if operand is not None and role != "return_clause":
             row["expression"] = _expression(words, tokens, starts, ends, events, [start, stop], left, right)
         rows.append(row)
     if next(events, None) != (_ACCEPT, len(source), len(source), [], False):
@@ -1438,13 +1438,13 @@ def _reference_types(source: bytes, tree: dict[str, parser.Json]) -> list[_Node]
     return rows
 
 
-def _reference_expression(root: _Node) -> list[_Node] | str:
+def _reference_expression(root: Mapping[str, object]) -> list[_Node] | str:
     """Project the independent Menhir operand tree, retaining order and every operator or label site."""
     rows: list[_Node] = []
     less: list[int] = []
     greater: list[int] = []
 
-    def visit(node: _Node) -> int:
+    def visit(node: Mapping[str, object]) -> int:
         kind = str(node["kind"])
         if kind in {"binary", "pipe"}:
             parts = [node["left"], node["right"]]
@@ -1466,7 +1466,7 @@ def _reference_expression(root: _Node) -> list[_Node] | str:
         row: _Node = {"kind": kind, "span": node["span"], "children": children}
         if kind in {"member", "argument", "binary", "unary"}:
             key = "name" if kind == "member" else "label" if kind == "argument" else "operator"
-            if token := cast("_Node | None", node[key]):
+            if (token := cast("_Node | None", node[key])) is not None:
                 row["token"] = token["span"]
                 if token["text"] == "<":
                     less.append(cast("list[int]", token["span"])[0])
@@ -1490,14 +1490,17 @@ def _reference_controls(source: bytes, tree: dict[str, parser.Json]) -> list[_No
             continue
         start, stop = cast("Sequence[int]", node["span"])
         key = "condition" if role in ("if", "while") else "name" if role == "return_clause" else "value"
-        operand = cast("dict[str, parser.Json]", node[key])["span"] if node.get(key) is not None else None
+        value = node.get(key)
+        if value is not None and not isinstance(value, dict):
+            raise ValueError("expected a control operand node")
+        operand = value["span"] if value is not None else None
         if role in ("if", "while", "match"):
             stop = ast.trivia_end(source, cast("Sequence[int]", operand)[1], block_comments=True) + 1
         elif role == "return_clause":
             stop = cast("Sequence[int]", operand)[1]
         row: _Node = {"kind": role, "span": [start, stop], "operand": operand}
-        if operand and role != "return_clause":
-            row["expression"] = _reference_expression(cast("_Node", node[key]))
+        if value is not None and role != "return_clause":
+            row["expression"] = _reference_expression(value)
         rows.append(row)
     return sorted(rows, key=lambda row: cast("list[int]", row["span"]))
 
