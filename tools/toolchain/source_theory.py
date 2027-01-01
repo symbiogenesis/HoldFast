@@ -42,7 +42,8 @@ _CONTRACTS: Group = (
 _SAFETY: Group = (
     (*_CORE, "source_safety_resources", "source_safety", "source_safety_steps",
      "source_safety_review", "source_contracts_safety", "source_safety_calls", "source_safety_execution",
-     "source_safety_chain", "source_safety_calls_review", "source_safety_vc", "source_safety_vc_review"),
+     "source_safety_chain", "source_safety_calls_review", "source_safety_vc", "source_safety_vc_review",
+     "source_safety_ranges", "source_safety_protected", "source_safety_range_call", "source_safety_ranges_review"),
     ("SourceResources.acquire", "SourceResources.close", "SourceResources.finish", "SourceResources.handoff",
      "SourceSafety.progress", "SourceSafety.safety", "SourceSafety.substitution", "SourceSafety.instantiate",
      "SourceSteps.preservation", "SourceSteps.prefixes", "SourceSteps.termination",
@@ -53,7 +54,11 @@ _SAFETY: Group = (
          "termination", "stable_expansion", "every_prefix", "correspondence", "erasure", "duties",
          "last_reader", "recursive_service", "opaque", "history", "short", "stalled", "undercharged", "strict",
      )),
-     "ClientReview.independent", "ClientReview.public_only", "ClientReview.no_summary", "ClientReview.required_error"),
+     "ClientReview.independent", "ClientReview.public_only", "ClientReview.no_summary", "ClientReview.required_error",
+     *(f"RangeReview.{name}" for name in (
+         "decision", "separation", "typing", "restoration", "every_prefix", "cleanup", "provider", "privacy",
+         "exact_check", "certified", "checked_invocation", "opaque", "reuse", "inhabited", "reject", "temporary", "exits",
+     ))),
 )
 _LOANS: Group = (
     ("loan_semantics", "loan_saturation", "loan_soundness", "loan_saturation_audit", "loan_saturation_exit",
@@ -137,7 +142,7 @@ def _groups(section: str | None) -> dict[str, Group]:
 # A change to a reviewed interface requires comparing it to the rule again.
 _REVIEW = {
     "contracts": "d5c659cc0bc15133a9cd5b881c35a340d8266cfb09c618546a5fccf366a0cac5",
-    "safety": "bb8c399d436e26d849dfe08bafad1ed3700979aa1b5a7600ae2ffb6438bd23f7",
+    "safety": "92908229d46d2b7e7af2b830ce493299cd61a8b4ea4cb08450cdcf70ff6185be",
     "loans": "69b17a8f2835812a7d095513cf728866cff795df285d42677b8c33aa738f5a5b",
     "arithmetic": "be934922116938456d3e0017efed8c0f62d6856d10c5c604f55038dbdf3cf43e",
     "machines": "3799698bc4ebf5237369b1564a4016c66d52937bf63321b154a29a4ba3fa25df",

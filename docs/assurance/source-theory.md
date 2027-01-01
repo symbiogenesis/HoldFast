@@ -78,6 +78,42 @@ expansion before and after erasure. A compatible provider must establish
 its own body typing and decrease. The theorem concerns core programs and
 does not establish separate compilation.
 
+### Mixed ranges across opaque calls
+
+The [batch rule](../../tools/rocq/source_safety_ranges_review.v#decision)
+uses the entry owners, live loans and each pair of requests. Each cell
+has a distinct loan identifier and restoration duty. For two
+[half-open ranges](../../tools/rocq/source_safety_ranges_review.v#separation)
+with consecutive identifiers and duties, each request must be eligible
+at entry. The ranges may overlap only if both are shared. Touching and
+empty ranges do not overlap. The core accepts exactly these batches.
+[Closing in reverse order](../../tools/rocq/source_safety_ranges_review.v#restoration)
+restores the entry state, including any previous loans.
+
+A provider could close an exclusive loan, write twice and borrow again,
+leaving the original value, identifier and duty in place. The
+[token check](../../tools/rocq/source_safety_protected.v#check_frame)
+rejects [that provider](../../tools/rocq/source_safety_ranges_review.v#temporary).
+It checks both branches for explicit closes or transfers of protected
+tokens and checks each declared primitive footprint. The separate typing
+proof covers call resolution and access permissions. On
+[every prefix](../../tools/rocq/source_safety_ranges_review.v#every_prefix),
+the original and erased executions keep each protected loan live, avoid
+writes to its cell and avoid reads of exclusively lent cells. Abrupt exits
+consume protected local duties and preserve nonlocal loans.
+
+The [recursive example](../../tools/rocq/source_safety_ranges_review.v#checked_invocation)
+reads a shared cell and writes a disjoint scratch cell at each descent.
+The invocation count, including the outer call, is one plus the argument.
+The caller releases its batch after normal return. Error, break and
+continue close the batch during propagation. The fifth exit transfers a
+fresh shared child. The caller can [read through the child](../../tools/rocq/source_safety_ranges_review.v#reuse)
+and must close it before writing. The [five traces](../../tools/rocq/source_safety_ranges_review.v#exits)
+include overlapping readers, an exclusive tail and an unrelated returned
+loan. Cleanup requires distinct owner keys. These ranges use natural
+location numbers. Mapping source spans to cells, access through an
+exclusive child and target memory laws remain separate obligations.
+
 ## Contract rules
 
 [Execution](../../tools/rocq/source_contracts.v#run) enumerates all outcomes
