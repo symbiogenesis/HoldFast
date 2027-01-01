@@ -8,7 +8,6 @@ import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from types import MappingProxyType
 from typing import Final, Literal, cast
 
 from toolchain import parser
@@ -755,8 +754,8 @@ def freeze_description_protocol(
                 f"unrelated imports altered qualified lookup for '{desc.type_id}'"
             )
 
-    frozen_map: dict[str, TypeDescriptor] = {d.type_id: d for d in sorted_descs}
-    type_ids = tuple(frozen_map.keys())
+    frozen_map = frozendict((d.type_id, d) for d in sorted_descs)
+    type_ids = tuple(frozen_map)
     protocol_sha256 = _canonical_sha256(
         {
             "schema_version": DESCRIPTION_PROTOCOL_SCHEMA,
@@ -766,7 +765,7 @@ def freeze_description_protocol(
     return FrozenDescriptionProtocol(
         schema_version=DESCRIPTION_PROTOCOL_SCHEMA,
         type_ids=type_ids,
-        descriptors=MappingProxyType(frozen_map),
+        descriptors=frozen_map,
         protocol_sha256=protocol_sha256,
         coherence_verified=True,
         privacy_verified=True,

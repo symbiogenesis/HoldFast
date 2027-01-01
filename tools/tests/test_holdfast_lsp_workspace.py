@@ -751,6 +751,33 @@ def _workspace_rename() -> None:
                "incomplete reference coverage supplied a package rename")
 
 
+def _snapshot_isolation() -> None:
+    from tests.test_holdfast_import_reads import _definition
+    from toolchain.elaborate_types import CheckedElaboration, PackageScope
+    from toolchain.package_navigation import Navigation
+
+    source, parsed = _definition(1).response()
+    scope = PackageScope("measure", frozenset({"Provider"}))
+    package = {"revision": "v1", "modules": {"Provider": "Provider.hf"}}
+    closure = packages.Closure({"packages": {"measure": package}}, {"Provider": source}, {"Provider": scope}, set())
+    compiled = parser.Build(TOOLS, TOOLS / "parser", {})
+    batch = lsp_workspace._PackageRequest(TOOLS.parent, TOOLS, TOOLS / "lock.json", compiled)
+    batch.syntax["Provider"] = compiled, source, parsed
+
+    def check(
+        nav: Navigation, *, inspection: packages.Inspection | None,
+    ) -> tuple[bytes, packages.Closure, dict[str, CheckedElaboration]]:
+        outputs, _ = packages._elaborate_sources(compiled, closure, nav, batch.syntax, inspection=inspection)
+        return b"{}", closure, outputs
+
+    with patch.object(lsp_workspace._PackageRequest, "check", side_effect=check):
+        snapshot = lsp_workspace._build_snapshot(batch)
+    closure.sources.clear()
+    closure.scopes.clear()
+    ensure(snapshot.sources == {"Provider": source} and snapshot.scopes == {"Provider": scope},
+           "navigation snapshot still followed changes to its source closure")
+
+
 def _navigation_reuse() -> None:
     with TemporaryDirectory(prefix="holdfast-navigation-") as tmp:
         workspace = Path(tmp)
@@ -1113,6 +1140,7 @@ def cases() -> list[Case]:
     return [
         Case("LSP locked workspace resolves definitions, references and symbols and refuses stale inputs",
              _locked_workspace, lane="toolchain"),
+        Case("LSP navigation keeps its sources and scopes independent of the checked closure", _snapshot_isolation),
         Case("LSP navigation shares one checked closure and revalidates inputs", _navigation_reuse, lane="toolchain"),
         Case("LSP locked workspace projects scalar signatures and document symbols", _scalar_discovery, lane="toolchain"),
         Case("LSP locked workspace repairs only the missing imported callee suffix", _recover_imported_call,

@@ -9,7 +9,6 @@ from collections.abc import Callable, Mapping, Sequence, Set
 from dataclasses import dataclass, field, replace
 from os.path import normpath
 from pathlib import Path
-from types import MappingProxyType
 from typing import TYPE_CHECKING, Literal, cast
 
 from toolchain import lsp_actions, lsp_symbol_search
@@ -333,11 +332,20 @@ def _build_snapshot(batch: _PackageRequest, inspection: packages.Inspection | No
                     search[site] = lsp_symbol_search.extract(owners[module], module, closure.sources[module], node)
         if targets is not None or module in closure.mappings:
             calls[module] = _scalar_discovery(module, declarations, closure.sources[module], targets or {}, signatures)
-    return _NavigationSnapshot(lock_bytes, MappingProxyType(paths), MappingProxyType(closure.sources.copy()),
-                               MappingProxyType(closure.mappings), MappingProxyType(digests),
-                               MappingProxyType(nav.declarations.copy()), MappingProxyType(search), frozenset(nav.references),
-                               targets is not None,
-                               MappingProxyType(signatures), MappingProxyType(calls), MappingProxyType(closure.scopes))
+    return _NavigationSnapshot(
+        lock_bytes=lock_bytes,
+        paths=frozendict(paths),
+        sources=frozendict(closure.sources),
+        mappings=frozendict(closure.mappings),
+        overlay_sha256=frozendict(digests),
+        declarations=frozendict(nav.declarations),
+        search=frozendict(search),
+        references=frozenset(nav.references),
+        complete_references=targets is not None,
+        signatures=frozendict(signatures),
+        calls=frozendict(calls),
+        scopes=frozendict(closure.scopes),
+    )
 
 
 class _WorkspaceSession:
