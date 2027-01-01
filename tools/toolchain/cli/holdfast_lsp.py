@@ -8,9 +8,9 @@ import sys
 from functools import partial
 from pathlib import Path
 
-from filelock import Timeout
+lazy from filelock import Timeout
 
-from toolchain import (
+lazy from toolchain import (
     lsp_action_clients,
     lsp_clients,
     lsp_package_proof_clients,
@@ -20,8 +20,8 @@ from toolchain import (
     lsp_workspace,
     lsp_workspace_clients,
 )
-from toolchain.atomic import atomic_path
-from toolchain.lsp import serve
+lazy from toolchain.atomic import atomic_path
+lazy from toolchain.lsp import serve
 
 
 def _serve_proof_hover(frames: list[dict[str, object]] | None) -> int:
@@ -57,55 +57,30 @@ def main(argv: list[str] | None = None) -> int:
                             help="Inspect mathematical holes and assertions through standard hover in the native lane")
     qualifiers.add_argument("--verification-hover", action="store_true",
                             help="Inspect the copy-service SlotIndex mask and guard in unsaved source")
-    qualifiers.add_argument("--qualify-verification-hover", action="store_const", dest="qualification",
-                            const=lsp_verification_clients.qualify,
+    # Resolve a handler only on demand. Loading the [client fixtures](../lsp_clients.py) runs the parser.
+    qualifiers.add_argument("--qualify-verification-hover", action="store_const", dest="resolve_qualifier",
+                            const=lambda: lsp_verification_clients.qualify,
                             help="Check SlotIndex verification hover in Neovim and Emacs Eglot")
     qualifiers.add_argument("--package-definition", type=Path, nargs=2, metavar=("WORKSPACE", "LOCK"),
                             help="Serve locked math navigation, proof probes, hover, signature help, completion and checked rename")
     parser.add_argument("--package-diagnostics", action="store_true",
                         help="Check open authored modules against --package-definition and show the failing caller and requirement")
-    qualifiers.add_argument(
-        "--qualify-clients",
-        action="store_const",
-        dest="qualification",
-        const=lsp_clients.qualify_clients,
-        help="Run the pinned two-client Neovim and Vim LSP interoperability qualification",
-    )
-    qualifiers.add_argument(
-        "--qualify-rename",
-        action="store_const",
-        dest="qualification",
-        const=lsp_rename_clients.qualify,
-        help="Qualify applied and stale versioned edits in Neovim and Emacs Eglot on Ubuntu ARM64",
-    )
-    qualifiers.add_argument(
-        "--qualify-actions",
-        action="store_const",
-        dest="qualification",
-        const=lsp_action_clients.qualify,
-        help="Qualify applied and stale comparison actions in Neovim and Emacs Eglot on Ubuntu ARM64",
-    )
-    qualifiers.add_argument(
-        "--qualify-proof-hover",
-        action="store_const",
-        dest="qualification",
-        const=lsp_proof_clients.qualify,
-        help="Qualify unsaved mathematical proof hover in Neovim and Emacs Eglot on Ubuntu ARM64",
-    )
-    qualifiers.add_argument(
-        "--qualify-package-proof",
-        action="store_const",
-        dest="qualification",
-        const=lsp_package_proof_clients.qualify,
-        help="Qualify locked proof probes and hover in Neovim and Emacs Eglot on Ubuntu ARM64",
-    )
-    qualifiers.add_argument(
-        "--qualify-package-definition",
-        action="store_const",
-        dest="qualification",
-        const=lsp_workspace_clients.qualify,
-        help="Qualify locked package navigation in Neovim and Emacs Eglot on Ubuntu ARM64",
-    )
+    for flag, resolve, description in (
+        ("--qualify-clients", lambda: lsp_clients.qualify_clients,
+         "Run the pinned two-client Neovim and Vim LSP interoperability qualification"),
+        ("--qualify-rename", lambda: lsp_rename_clients.qualify,
+         "Qualify applied and stale versioned edits in Neovim and Emacs Eglot on Ubuntu ARM64"),
+        ("--qualify-actions", lambda: lsp_action_clients.qualify,
+         "Qualify applied and stale comparison actions in Neovim and Emacs Eglot on Ubuntu ARM64"),
+        ("--qualify-proof-hover", lambda: lsp_proof_clients.qualify,
+         "Qualify unsaved mathematical proof hover in Neovim and Emacs Eglot on Ubuntu ARM64"),
+        ("--qualify-package-proof", lambda: lsp_package_proof_clients.qualify,
+         "Qualify locked proof probes and hover in Neovim and Emacs Eglot on Ubuntu ARM64"),
+        ("--qualify-package-definition", lambda: lsp_workspace_clients.qualify,
+         "Qualify locked package navigation in Neovim and Emacs Eglot on Ubuntu ARM64"),
+    ):
+        qualifiers.add_argument(flag, action="store_const", dest="resolve_qualifier",
+                                const=resolve, help=description)
     parser.add_argument(
         "--output",
         type=Path,
@@ -117,16 +92,18 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--package-diagnostics requires --package-definition WORKSPACE LOCK")
     if args.smt and not args.clause_diagnostics:
         parser.error("--smt requires --clause-diagnostics")
-    if args.check_protocol is not None:
-        # The [offline starter](../../starter.py) serves locked packages without repository probes.
-        from toolchain import lspdev
-
-        args.qualification = partial(lspdev.check, args.check_protocol)
-    if args.qualification is not None:
+    if args.check_protocol is not None or args.resolve_qualifier is not None:
         if args.transcript is not None:
             parser.error("--transcript cannot be combined with client qualification")
         try:
-            report = args.qualification()
+            if args.check_protocol is not None:
+                # The [offline starter](../../starter.py) serves locked packages without repository probes.
+                from toolchain import lspdev
+
+                report = lspdev.check(args.check_protocol)
+            else:
+                qualify = args.resolve_qualifier()
+                report = qualify()
             serialized = json.dumps(report, indent=2, ensure_ascii=False) + "\n"
             if args.output is not None:
                 with atomic_path(args.output) as pending:

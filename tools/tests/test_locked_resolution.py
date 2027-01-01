@@ -90,25 +90,32 @@ def _command_environments() -> None:
                f"{args} failed without site packages: {done.stderr}")
 
 
-def _help_imports() -> None:
+def _startup_imports() -> None:
     probe = (
         "import atexit, runpy, sys; sys.argv = ['tools/run.py', '--help']; "
         "atexit.register(lambda: print(*sys.modules, file=sys.stderr)); "
     )
+    cli = "sys.path.insert(0, 'tools'); from toolchain.cli.{} import main; main()"
     for entry, deferred in (
         ("runpy.run_path(sys.argv[0], run_name='__main__')",
          {"cheriasm_pin", "compiler_trace", "corpus", "hashing", "toolenv"}),
-        ("sys.path.insert(0, 'tools'); from toolchain.cli import holdfast_parser; holdfast_parser.main()",
+        (cli.format("holdfast"), {"generated_tests", "inspection", "lsp", "sarif", "trace_viewer"}),
+        (cli.format("holdfast_lsp"), {"lsp", "lsp_clients", "parser_checked"}),
+        ("sys.path.insert(0, 'tools'); from toolchain.cli.holdfast_lsp import main; print(main([]))",
+         {"lsp_clients", "parser_checked"}),
+        (cli.format("holdfast_site"), {"site", "site_monaco", "playground_browser"}),
+        (cli.format("holdfast_playground"), {"parser", "playground"}),
+        (cli.format("holdfast_parser"),
          {"parser", "elaboration_check", "first_slice", "mathematical", "migration", "syntax_campaigns"}),
     ):
         done = subprocess.run(
             [sys.executable, "-I", "-B", "-c", probe + entry],
-            cwd=corpus.find_root(), capture_output=True, text=True, check=True, timeout=30,
+            cwd=corpus.find_root(), stdin=subprocess.DEVNULL, capture_output=True, text=True, check=True, timeout=30,
         )
         loaded = set(done.stderr.split())
-        ensure(bool(done.stdout) and "toolchain" in loaded, f"missing help or import inventory for {entry}")
+        ensure(bool(done.stdout) and "toolchain" in loaded, f"missing output or import inventory for {entry}")
         unexpected = loaded & {f"toolchain.{name}" for name in deferred}
-        ensure(not unexpected, f"{entry} loaded command dependencies for help: {unexpected}")
+        ensure(not unexpected, f"{entry} loaded unused dependencies at startup: {unexpected}")
 
 
 def _guest_native_cache_and_warm_bootstrap() -> None:
@@ -247,6 +254,6 @@ def _guest_native_cache_and_warm_bootstrap() -> None:
 def cases() -> list[Case]:
     return [Case("locked resolver refuses stale input before dispatch", _locked_resolution),
             Case("command environments and stdlib worktree listing", _command_environments),
-            Case("runner and parser help defer command dependencies", _help_imports),
+            Case("help and LSP startup defer unused dependencies", _startup_imports),
             Case("checker dependencies remain exact and unique", _exact_checker_pins),
             Case("guest native pycache, shared venvs, and warm bootstrap", _guest_native_cache_and_warm_bootstrap)]

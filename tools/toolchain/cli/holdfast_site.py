@@ -8,9 +8,9 @@ import sys
 import tarfile
 from pathlib import Path
 
-from toolchain import playground_browser, site_monaco
-from toolchain.corpus import find_root
-from toolchain.site import build_site, write_site
+lazy from toolchain import playground_browser, site_monaco
+lazy from toolchain.corpus import find_root
+lazy from toolchain.site import build_site, write_site
 
 
 def main(argv: list[str] | None = None) -> int:

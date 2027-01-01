@@ -5,10 +5,10 @@ import argparse
 import sys
 from pathlib import Path
 
-from filelock import Timeout
+lazy from filelock import Timeout
 
-from toolchain import parser as holdfast_parser
-from toolchain.playground import PlaygroundServer
+lazy from toolchain import parser as holdfast_parser
+lazy from toolchain.playground import PlaygroundServer
 
 
 def main(argv: list[str] | None = None) -> int:
