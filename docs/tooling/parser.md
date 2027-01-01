@@ -177,8 +177,37 @@ Inside a declaration body or cancellation block, an explicitly typed
 a root from `let`, `var` or `const` through the binder name. Its child
 is the annotation. This includes `using` bindings, nested lambda blocks
 and [expression-local bindings](../language/surface-grammar.md#expression-local-bindings).
-The pass skips inferred bindings, constructor and tuple patterns,
-iteration modes and the interiors of string templates.
+The pass skips inferred locals and constructor and tuple patterns.
+
+An [iteration binding](../../tools/toolchain/parser/Types.hf#Iterate)
+adds a root from `foreach` through the final binder field, before
+the separating `in`. Its children in order are the mode
+(`iteration_value`, `iteration_in` or `iteration_ref`), optional type,
+element name, optional grade and optional position name. The grade
+excludes `@`. Parenthesize operands whose own separators could end
+the grade. The [full grammar](../language/surface-grammar.md#ergonomic-authoring-and-bounded-collection-iteration)
+decides whether an untyped value loop iterates over a range.
+
+The [template scanner](../../tools/toolchain/parser/Pure.hf#Interior)
+keeps each [format template](../language/surface-grammar.md#ergonomic-authoring-and-bounded-collection-iteration)
+as one token in `layout`. In `templates`, each template has its own
+ordered `holes`. A hole's `span` includes both braces. Its `expression`
+excludes surrounding trivia and the optional `specifier` excludes the
+colon. The hole's `layout` lists token and comment ranges in original
+byte coordinates, including one token for each nested template.
+The [expanded stream](../../tools/toolchain/parser/Declarations.hf#TokenAfter)
+lets the body pass find annotated bindings and loops in the holes
+without interpreting literal text or format codes as program tokens.
+
+In `controls`, the [control pass](../../tools/toolchain/parser/Types.hf#Control)
+reports the keyword through the closing parenthesis of each `if`,
+`while` and `match` header or the semicolon of each `return`, `break`
+and `continue` statement. The `operand` is the inner expression or
+`null` on a bare exit. A handler's `return_clause` ends at its binder,
+which is also its operand. A returned lambda instead includes the
+terminating semicolon. Entries follow keyword order, including nested
+control inside a condition, scrutinee or return value. These ranges
+do not distinguish conditional expressions from statements.
 
 The parser reads [classified tokens](../../tools/toolchain/parser/Declarations.hf#Symbols)
 without trivia. It saves up to 256 continuations in three-byte slots,
@@ -196,8 +225,9 @@ name resolution, types and effects separately.
 
 `check-native-parser` compares these [names](../../tools/toolchain/native_parser.py#_reference_names),
 token and comment ranges, [parenthesis pairs](#parentheses-in-surface-expressions),
-the first nontrivia follower, the [declaration projection](../../tools/toolchain/native_parser.py#_reference_declarations)
-and [nested types](../../tools/toolchain/native_parser.py#_reference_types)
+the first nontrivia follower, the [declaration projection](../../tools/toolchain/native_parser.py#_reference_declarations),
+[nested types](../../tools/toolchain/native_parser.py#_reference_types)
+and [control operands](../../tools/toolchain/native_parser.py#_reference_controls)
 against Menhir on the examples, [fixtures](../../tools/tests/fixtures/)
 and all three parser sources. Run
 `python tools/run.py holdfast audit tools/toolchain/parser/Declarations.hf`
@@ -210,8 +240,9 @@ stores the expected delimiter and two bytes of opening offset in each of
 possible binder and other followers. The [controls](../../tools/tests/test_holdfast_native_parser.py)
 include quoted delimiters, nested comments, malformed delimiters, long
 trivia, an opening at byte 65,532 and a lambda inside an interpolation
-hole. Menhir returns the whole template as one token. The hole test checks
-its inner pairs separately.
+hole. The [comparison](../../tools/toolchain/native_parser.py#_reference_templates)
+reparses each expression located by Menhir to check the hole's interior
+tokens and every parenthesis pair, including those in nested templates.
 An arrow after a parameter list still needs grammar context to distinguish
 a function declaration from a lambda.
 

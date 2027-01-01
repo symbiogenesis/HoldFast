@@ -41,6 +41,14 @@ private const byte Symbolic = 168u8;
 private const byte LetWord = 169u8;
 private const byte VarWord = 170u8;
 private const byte ForeachWord = 171u8;
+private const byte InWord = 172u8;
+private const byte IfWord = 173u8;
+private const byte MatchWord = 175u8;
+private const byte ReturnWord = 176u8;
+private const byte ContinueWord = 178u8;
+private const byte HandlerReturn = 179u8;
+private const byte Semi = 59u8;
+private const byte FatArrow = 4u8;
 
 // Each push opens one node. Each pop emits its final kind and complete
 // byte range. Even an unnamed parameter and its equal-span type have
@@ -68,6 +76,13 @@ private const byte HoleNode = 29u8;
 private const byte LetNode = 30u8;
 private const byte VarNode = 31u8;
 private const byte ConstNode = 32u8;
+private const byte IterationNode = 36u8;
+private const byte ValueModeNode = 37u8;
+private const byte ReadModeNode = 38u8;
+private const byte WriteModeNode = 39u8;
+private const byte ElementNode = 40u8;
+private const byte GradeNode = 41u8;
+private const byte IndexNode = 42u8;
 
 private byte Read(in Span<byte> data, usize i)
     ~> reads(data)
@@ -224,6 +239,16 @@ private const byte Local = 34u8;
 private const byte LetName = 35u8;
 private const byte VarName = 36u8;
 private const byte ConstName = 37u8;
+private const byte Iteration = 38u8;
+private const byte IterationMode = 39u8;
+private const byte Element = 40u8;
+private const byte AfterType = 41u8;
+private const byte ElementName = 42u8;
+private const byte AfterName = 43u8;
+private const byte ElementGrade = 44u8;
+private const byte AfterGrade = 45u8;
+private const byte IndexName = 46u8;
+private const byte AfterIndex = 47u8;
 
 // Continue with Resume after Child returns. A zero Resume completes
 // the current production at Next, using Code for the closing event.
@@ -271,7 +296,8 @@ private Action Head(in Span<byte> tape, usize pos, byte rule, byte tag, byte sec
     requires tape.CanRead
 {
     let next = pos.WrappingAdd(7usize);
-    if (rule != Named && (tag == Mode || tag == RefWord || tag == Ghost || (tag == Shared && second == RefWord))) {
+    if (rule != Named && (tag == Mode || tag == InWord || tag == RefWord || tag == Ghost ||
+        (tag == Shared && second == RefWord))) {
         return Prefix(in tape, pos, rule, tag);
     }
     if (tag == Id || tag == Shared) { return Applied(in tape, pos); }
@@ -472,8 +498,80 @@ private Action Binding(usize pos, byte rule, byte tag, byte second)
     return Done(next, LetNode);
 }
 
+// Parenthesized, indexed and braced grade operands may contain their own
+// commas and 'in' tokens. An ungrouped let expression consumes one 'in'.
+private usize IterationGradeEnd(in Span<byte> tape, usize pos)
+    ~> reads(tape), calls(Read, Balanced)
+    requires tape.CanRead
+{
+    var i = pos;
+    var bindings = 0usize;
+    var fuel = tape.Length;
+    while (fuel >= 7usize)
+        decreases fuel
+    {
+        fuel = fuel - 7usize;
+        let tag = Read(in tape, i);
+        if (tag == Eof || tag == EndParen || tag == Comma) { return i; }
+        if (tag == InWord) {
+            if (bindings == 0usize) { return i; }
+            bindings = bindings - 1usize;
+        }
+        if (tag == LetWord) { bindings = bindings.WrappingAdd(1usize); }
+        if (tag == Paren || tag == Bracket || tag == Brace) {
+            let after = Balanced(in tape, i);
+            if (after == i) { return i; }
+            i = after;
+        } else {
+            i = i.WrappingAdd(7usize);
+        }
+    }
+    return i;
+}
+
+private Action Iterate(in Span<byte> tape, usize pos, byte rule, byte tag, byte second)
+    ~> reads(tape), calls(Descend, Done, Error, Name, IterationGradeEnd)
+    requires tape.CanRead
+{
+    let next = pos.WrappingAdd(7usize);
+    let after = next.WrappingAdd(7usize);
+    if (rule == Iteration) {
+        if (second != Paren) { return Error(next); }
+        return Descend(after, Element, IterationMode);
+    }
+    if (rule == IterationMode) {
+        if (tag == LetWord) { return Done(next, ValueModeNode); }
+        if (tag == InWord) { return Done(next, ReadModeNode); }
+        if (tag == RefWord) { return Done(next, WriteModeNode); }
+        return Error(pos);
+    }
+    if (rule == Element || rule == AfterType) {
+        if (rule == AfterType || (Name(tag) && (second == InWord || second == AtSign || second == Comma))) {
+            return Descend(pos, AfterName, ElementName);
+        }
+        return Descend(pos, AfterType, Full);
+    }
+    if (rule == ElementName || rule == IndexName) {
+        if (!Name(tag)) { return Error(pos); }
+        return Done(next, if (rule == ElementName) ElementNode else IndexNode);
+    }
+    if (rule == AfterName && tag == AtSign) { return Descend(next, AfterGrade, ElementGrade); }
+    if (rule == ElementGrade) {
+        let end = IterationGradeEnd(in tape, pos);
+        if (end == pos) { return Error(pos); }
+        return Done(end, GradeNode);
+    }
+    if (rule != AfterIndex && tag == Comma) {
+        if (second != LetWord) { return Error(next); }
+        return Descend(after, AfterIndex, IndexName);
+    }
+    if (tag != InWord) { return Error(pos); }
+    if (second == EndParen) { return Error(next); }
+    return Done(pos, IterationNode);
+}
+
 private Action Step(in Span<byte> tape, usize pos, byte rule)
-    ~> reads(tape), calls(Read, Head, TypeArgument, Structure, Binder, Signature, Qualifiers, Binding)
+    ~> reads(tape), calls(Read, Head, TypeArgument, Structure, Binder, Signature, Qualifiers, Binding, Iterate)
     requires tape.CanRead
 {
     let tag = Read(in tape, pos);
@@ -483,6 +581,7 @@ private Action Step(in Span<byte> tape, usize pos, byte rule)
     if (rule <= Bounds) { return Structure(in tape, pos, rule, tag, second); }
     if (rule <= ParameterName) { return Binder(in tape, pos, rule, tag, second); }
     if (rule <= Returns) { return Signature(pos, rule, tag, second); }
+    if (rule >= Iteration) { return Iterate(in tape, pos, rule, tag, second); }
     if (rule >= Local) { return Binding(pos, rule, tag, second); }
     return Qualifiers(in tape, pos, rule, tag, second);
 }
@@ -565,7 +664,9 @@ private bool Annotated(in Span<byte> tape, usize pos, byte keyword)
     let head = pos.WrappingAdd(7usize);
     let tag = Read(in tape, head);
     if (tag == Paren) { return Name(Read(in tape, Balanced(in tape, head))); }
-    if (tag == Mode || tag == Ghost || tag == RefWord || tag == TypeWord || tag == Callable) { return true; }
+    if (tag == Mode || tag == InWord || tag == Ghost || tag == RefWord || tag == TypeWord || tag == Callable) {
+        return true;
+    }
     if (!Name(tag)) { return false; }
     let tail = Read(in tape, Path(in tape, head));
     return Name(tail) || tail == Less || (tag == Shared && tail == RefWord);
@@ -579,8 +680,8 @@ private State InBody(in Span<byte> tape, State s, Event site, Event token)
     if (token.First >= site.Last || token.Code == Eof) {
         return State(s.Current, 0usize, s.Pos, s.Cursor.WrappingAdd(7usize), none);
     }
-    if (token.First >= site.First && Annotated(in tape, s.Pos, token.Code)) {
-        let local = Frame(Local, token.First);
+    if (token.First >= site.First && (token.Code == ForeachWord || Annotated(in tape, s.Pos, token.Code))) {
+        let local = Frame(if (token.Code == ForeachWord) Iteration else Local, token.First);
         return State(local, 0usize, s.Pos, s.Cursor, Event(OpenNode, token.First, token.First));
     }
     return State(s.Current, 0usize, s.Pos.WrappingAdd(7usize), s.Cursor, none);
@@ -659,8 +760,86 @@ private Receipt Emit(ref Span<byte> dst, usize written, Event event)
     return Receipt(end, refused || event.Code == Accepted);
 }
 
+// Find the terminator at the same nesting depth. A lambda and a handler
+// return clause can both start with 'return x =>'. Only the statement
+// continues to a semicolon before leaving the enclosing block.
+private usize ExitEnd(in Span<byte> tape, usize pos)
+    ~> reads(tape), calls(Read, Balanced)
+    requires tape.CanRead
+{
+    var i = pos;
+    var fuel = tape.Length;
+    while (fuel >= 7usize)
+        decreases fuel
+    {
+        fuel = fuel - 7usize;
+        let tag = Read(in tape, i);
+        if (tag == Eof || tag == Semi || tag == EndBrace || tag == EndParen || tag == EndBracket) { return i; }
+        if (tag == Brace || tag == Paren || tag == Bracket) {
+            let after = Balanced(in tape, i);
+            if (after == i) { return i; }
+            i = after;
+        } else {
+            i = i.WrappingAdd(7usize);
+        }
+    }
+    return i;
+}
+
+private Event BadControl(usize offset)
+{
+    return Event(Syntax, offset, offset);
+}
+
+private Event Control(in Span<byte> tape, usize pos, Event keyword)
+    ~> reads(tape), calls(Fetch, Balanced, Read, Offset, ExitEnd, BadControl, Name)
+    requires tape.CanRead
+{
+    let head = Fetch(in tape, pos);
+    let after = pos.WrappingAdd(7usize);
+    if (keyword.Code <= MatchWord) {
+        if (head.Code != Paren) { return BadControl(head.First); }
+        let end = Balanced(in tape, pos);
+        if (end == pos || end == after.WrappingAdd(7usize)) {
+            return BadControl(Offset(in tape, after.WrappingAdd(1usize)));
+        }
+        return Event(keyword.Code, keyword.First, Offset(in tape, end.WrappingSub(3usize)));
+    }
+    if (keyword.Code == ContinueWord && head.Code != Semi) { return BadControl(head.First); }
+    let tail = Fetch(in tape, ExitEnd(in tape, pos));
+    if (tail.Code == Semi) { return Event(keyword.Code, keyword.First, tail.Last); }
+    if (keyword.Code == ReturnWord && Name(head.Code) && Read(in tape, after) == FatArrow && tail.Code == EndBrace) {
+        return Event(HandlerReturn, keyword.First, head.Last);
+    }
+    return BadControl(tail.First);
+}
+
+// Scan one keyword at a time so that nested exits in an operand get
+// their own entries. The type parser then consumes the same input.
+private Receipt Controls(in Span<byte> tape, ref Span<byte> dst)
+    ~> reads(tape), writes(dst), calls(Fetch, Control, Emit)
+    requires tape.CanRead && dst.CanRead && dst.CanWrite
+{
+    var output = Receipt(0usize, false);
+    var i = 0usize;
+    var left = tape.Length;
+    while (left >= 7usize && !output.Done)
+        invariant dst.CanRead && dst.CanWrite
+        decreases left
+    {
+        let token = Fetch(in tape, i);
+        i = i.WrappingAdd(7usize);
+        if (token.Code >= IfWord && token.Code <= ContinueWord) {
+            let event = Control(in tape, i, token);
+            output = Emit(ref dst, output.Written, event);
+        }
+        left = left - 7usize;
+    }
+    return output;
+}
+
 public usize Types(in Span<byte> tape, in Span<byte> declarations, ref Span<byte> stack, ref Span<byte> dst)
-    ~> reads(tape, declarations), writes(stack, dst), calls(Fetch, Advance, Emit, Publishable)
+    ~> reads(tape, declarations), writes(stack, dst), calls(Fetch, Advance, Emit, Publishable, Controls)
     requires tape.CanRead && declarations.CanRead && stack.CanRead && stack.CanWrite && dst.CanRead && dst.CanWrite
 {
     if (tape.Length > 8388608usize || declarations.Length > 8388608usize || dst.Length > 8388608usize ||
@@ -670,7 +849,7 @@ public usize Types(in Span<byte> tape, in Span<byte> declarations, ref Span<byte
     }
     let capacity = dst.Length;
     var s = State(Frame(0u8, 0usize), 0usize, 0usize, 0usize, Event(0u8, 0usize, 0usize));
-    var output = Receipt(0usize, false);
+    var output = Controls(in tape, ref dst);
     // One declaration scan and one token scan. Allow sixteen transitions
     // per token, including continuations that consume no new input.
     var fuel = tape.Length.WrappingMul(3usize).WrappingAdd(declarations.Length);

@@ -770,6 +770,7 @@ public const byte Nested = 2u8;
 public const byte Quoted = 3u8;
 public const byte Raw = 4u8;
 public const byte Template = 5u8;
+private const byte Specifier = 6u8;
 
 public const byte Ignore = 0u8;
 public const byte Other = 1u8;
@@ -822,6 +823,7 @@ private Probe TextStep(byte mode, byte ch, byte second)
 private Probe SurfaceToken(byte ch, byte second, byte third, byte fourth, usize quotes, byte expected)
     ~> calls(Initial)
 {
+    if (expected == HoleEnd && ch == Colon) { return Probe(Specifier, 0usize, 1usize, Other); }
     if (ch == 34u8) {
         if (quotes >= 3usize) { return Probe(Raw, quotes, quotes, Other); }
         if (quotes == 2usize) { return Probe(Plain, 0usize, 2usize, Other); }
@@ -851,6 +853,14 @@ public Probe Lookahead(byte mode, usize count, byte ch, byte second, byte third,
         return Probe(Plain, 0usize, 0usize, Syntax);
     }
     if (mode == Nested) { return CommentStep(ch, second, count); }
+    if (mode == Specifier) {
+        if (ch == CloseBlock && count > 0usize) { return Probe(Template, 0usize, 1usize, Closing); }
+        if (ch == 32u8 || ch == 9u8 || ch == 34u8 || ch == 39u8 || ch == OpenParen ||
+            ch == CloseParen || ch == 91u8 || ch == 93u8 || ch == OpenBlock || ch == CloseBlock || ch == Colon) {
+            return Probe(Plain, 0usize, 0usize, Syntax);
+        }
+        return Skip(Specifier, 1usize, 1usize);
+    }
     if (mode == Quoted || mode == Template) { return TextStep(mode, ch, second); }
     if (mode == Raw) {
         if (quotes > count) { return Probe(Plain, 0usize, 0usize, Syntax); }
@@ -1051,32 +1061,22 @@ private usize AppendRange(ref Span<byte> dst, usize offset, byte code, usize sta
 }
 
 private usize Append(ref Span<byte> dst, usize offset, byte code, usize start, usize stop, Production p)
-    ~> writes(dst), calls(Octet, AppendRange)
+    ~> writes(dst), calls(AppendRange)
     requires dst.CanRead && dst.CanWrite
 {
-    if (code == NoneYet) { return offset; }
-    if (start > 65536usize || stop > 65536usize || offset > 8388608usize) { return 0usize; }
-    if (code >= Mark) {
-        if (offset + 15usize > dst.Length) { return 0usize; }
-        var fields = dst.Slice(offset, 15usize);
-        fields[7usize] = p.A;
-        fields[8usize] = p.B;
-        fields[9usize] = p.C;
-        fields[10usize] = p.D;
-        fields[11usize] = p.E;
-        fields[12usize] = p.F;
-        fields[13usize] = p.G;
-        fields[14usize] = p.H;
-        fields[0usize] = code;
-        fields[1usize] = Octet(start);
-        fields[2usize] = Octet(start.ShiftRight(8usize));
-        fields[3usize] = Octet(start.ShiftRight(16usize));
-        fields[4usize] = Octet(stop);
-        fields[5usize] = Octet(stop.ShiftRight(8usize));
-        fields[6usize] = Octet(stop.ShiftRight(16usize));
-        return offset + 15usize;
-    }
-    return AppendRange(ref dst, offset, code, start, stop);
+    let next = AppendRange(ref dst, offset, code, start, stop);
+    if (next == 0usize || code < Mark) { return next; }
+    if (next > 8388608usize || next + 8usize > dst.Length) { return 0usize; }
+    var fields = dst.Slice(next, 8usize);
+    fields[0usize] = p.A;
+    fields[1usize] = p.B;
+    fields[2usize] = p.C;
+    fields[3usize] = p.D;
+    fields[4usize] = p.E;
+    fields[5usize] = p.F;
+    fields[6usize] = p.G;
+    fields[7usize] = p.H;
+    return next + 8usize;
 }
 
 private ParseState ReadTokens(in Span<byte> src, ParseState initial)
@@ -1440,21 +1440,49 @@ private PairEvent CheckedPair(SurfaceEvent event, byte role)
     return pair;
 }
 
-private Transcript SurfaceOutput(ref Span<byte> dst, usize written, PairEvent pair, SurfaceEvent event, byte role)
+// The [symbol pass](Declarations.hf#Symbols) sees the delimiters, comments
+// and tokens within holes. The declaration pass keeps one outer token.
+private byte Interior(Window w, Window next, byte ch)
+{
+    if (next.Holes > w.Holes) { return 12u8; }
+    if (next.Holes < w.Holes) {
+        if (w.Mode == Specifier) { return 15u8; }
+        return 13u8;
+    }
+    if (w.Mode == Plain && next.Mode == Template) { return 10u8; }
+    if (w.Holes == 0usize || next.Mode != Plain) { return Ignore; }
+    if (w.Mode == Template) { return 11u8; }
+    if (w.Mode == Plain && (ch == 32u8 || ch == 9u8)) { return Ignore; }
+    return 14u8;
+}
+
+private record Report(PairEvent Pair, usize Start, usize Stop, byte Role);
+
+private Report Publication(SurfaceEvent event, byte role, Window w, usize start, byte ch)
+    ~> calls(CheckedPair, Interior)
+{
+    let pair = CheckedPair(event, role);
+    let inner = Interior(w, pair.Next, ch);
+    if (inner == Ignore) { return Report(pair, event.Start, event.Stop, role); }
+    return Report(pair, start, pair.Next.Cursor, inner);
+}
+
+private Transcript SurfaceOutput(ref Span<byte> dst, usize written, Report event)
     ~> writes(dst), calls(AppendRange)
     requires dst.CanRead && dst.CanWrite
 {
+    let pair = event.Pair;
     let o = AppendRange(ref dst, written, pair.Role, pair.Start, pair.Stop);
     if (o == 0usize && pair.Role != Ignore) { return Transcript(0usize, Limit); }
     if (pair.Role == Accept || pair.Role == Syntax || pair.Role == Limit) { return Transcript(o, pair.Role); }
     if (event.Start == event.Stop) { return Transcript(o, NoneYet); }
-    let end = AppendRange(ref dst, o, role, event.Start, event.Stop);
+    let end = AppendRange(ref dst, o, event.Role, event.Start, event.Stop);
     if (end == 0usize) { return Transcript(0usize, Limit); }
     return Transcript(end, NoneYet);
 }
 
 public Transcript Surface(in Span<byte> src, ref Span<byte> slots, ref Span<byte> dst)
-    ~> reads(src), writes(slots, dst), calls(SurfaceStep, ReadHeader, CheckedPair, SurfaceOutput, Complete)
+    ~> reads(src), writes(slots, dst), calls(SurfaceStep, ReadHeader, Publication, SurfaceOutput, Complete, Peek)
     requires src.CanRead && slots.CanRead && slots.CanWrite && dst.CanRead && dst.CanWrite
 {
     if (src.Length > 65536usize || dst.Length > 8388608usize ||
@@ -1464,6 +1492,7 @@ public Transcript Surface(in Span<byte> src, ref Span<byte> slots, ref Span<byte
     let capacity = dst.Length;
     var w = Window(0usize, Plain, 0usize, 0usize, 0usize, 0usize, 0usize, 0usize, 0usize);
     var literal = 0usize;
+    var innerStart = 0usize;
     var phase = NeedModule;
     var output = Transcript(0usize, NoneYet);
     // At EOF flush a line comment and pending pair, then emit the verdict.
@@ -1474,8 +1503,9 @@ public Transcript Surface(in Span<byte> src, ref Span<byte> slots, ref Span<byte
     {
         let event = SurfaceStep(in src, ref slots, w, literal);
         let header = ReadHeader(in src, event, phase, w.Depth);
-        let pair = CheckedPair(event, header.Role);
-        output = SurfaceOutput(ref dst, output.Written, pair, event, header.Role);
+        innerStart = if (w.Mode == Plain || w.Mode == Template) w.Cursor else innerStart;
+        let report = Publication(event, header.Role, w, innerStart, Peek(in src, w.Cursor));
+        output = SurfaceOutput(ref dst, output.Written, report);
         phase = header.Phase;
         literal = event.Literal;
         w = event.Pair.Next;

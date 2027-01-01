@@ -239,6 +239,90 @@ def _locals() -> None:
             parse(bad)
 
 
+def _iteration() -> None:
+    source = b"foreach(ref T x@q,let j in ys){}"
+    layout = [[0, 7], [7, 8], [8, 11], [12, 13], [14, 15], [15, 16], [16, 17], [17, 18],
+              [18, 21], [22, 23], [24, 26], [27, 29], [29, 30], [30, 31], [31, 32]]
+    decls: list[dict[str, object]] = [{"body": [0, 32], "generics": [], "parameters": [], "contracts": []}]
+    events = b"""10 0 0
+10 8 8
+39 8 11
+10 12 12
+11 12 13
+10 14 14
+40 14 15
+10 16 16
+41 16 17
+10 22 22
+42 22 23
+36 0 23
+35 32 32
+"""
+
+    def parse(data: bytes) -> list[dict[str, object]]:
+        return native_parser._types(source, layout, decls, native_parser._events(_transcript(data)), False)
+
+    rows = parse(events)
+    ensure([(row["kind"], row["parent"]) for row in rows] == [
+        ("iteration_binding", None), ("iteration_ref", 0), ("type", 0), ("iteration_name", 0),
+        ("iteration_grade", 0), ("iteration_index", 0),
+    ], "lost an iteration binder field")
+    for bad in (events.replace(b"39 8 11", b"38 8 11"), events.replace(b"40 14 15", b"42 14 15"),
+                events.replace(b"10 12 12\n11 12 13\n", b""), events.replace(b"10 16 16\n41 16 17\n", b""),
+                events.replace(b"10 22 22\n42 22 23\n36 0 23", b"36 0 17"), events.replace(b"36 0 23", b"36 0 29")):
+        with raises(ValueError, msg="accepted a misplaced or missing iteration field"):
+            parse(bad)
+
+
+def _template() -> None:
+    source = b'$"x { F($"a{y}") :D} end"'
+    events = [(10, 0, 2), (12, 4, 5), (14, 6, 7), (14, 7, 8), (10, 8, 10), (12, 11, 12),
+              (14, 12, 13), (13, 13, 14), (11, 14, 15), (14, 15, 16), (15, 17, 20), (11, 24, 25)]
+    rows = native_parser._templates(source, 0, len(source), events)
+    ensure(rows == [
+        {"span": [0, 25], "holes": [{"span": [4, 20], "expression": [6, 16], "specifier": [18, 19],
+                                      "layout": [[6, 7], [7, 8], [8, 15], [15, 16]]}]},
+        {"span": [8, 15], "holes": [{"span": [11, 14], "expression": [12, 13], "specifier": None,
+                                      "layout": [[12, 13]]}]},
+    ], "lost nested hole ownership or format range")
+    for bad in (events[1:], events[:-1], events[:3] + events[4:], events[:4] + events[9:],
+                events[:5] + events[8:], [*events[:10], (13, 17, 20), *events[11:]],
+                [*events[:7], (13, 13, 20), *events[8:]]):
+        with raises(ValueError, msg="accepted lost or misplaced template interior"):
+            native_parser._templates(source, 0, len(source), bad)
+
+
+def _control() -> None:
+    source = b"if(a) return F(x=>{return x;}); break;"
+    layout = [[0, 2], [2, 3], [3, 4], [4, 5], [6, 12], [13, 14], [14, 15], [15, 16], [16, 18],
+              [18, 19], [19, 25], [26, 27], [27, 28], [28, 29], [29, 30], [30, 31], [32, 37], [37, 38]]
+    pairs = {2: (5, "probe"), 14: (30, "ordinary")}
+    events = b"""173 0 5
+176 6 31
+176 19 28
+177 32 38
+35 38 38
+"""
+
+    def parse(data: bytes) -> list[dict[str, object]]:
+        return native_parser._controls(source, layout, pairs, native_parser._events(_transcript(data)), False)
+
+    ensure(parse(events) == [
+        {"kind": "if", "span": [0, 5], "operand": [3, 4]},
+        {"kind": "return", "span": [6, 31], "operand": [13, 30]},
+        {"kind": "return", "span": [19, 28], "operand": [26, 27]},
+        {"kind": "break", "span": [32, 38], "operand": None},
+    ], "missing nested or empty control operand")
+    for bad in (events.replace(b"173 0 5", b"173 0 30"), events.replace(b"176 6 31", b"176 6 28"),
+                events.replace(b"176 6 31", b"176 6 38"), events.replace(b"176 19 28\n", b""),
+                events.replace(b"177 32 38", b"178 32 38")):
+        with raises(ValueError, msg="accepted an omitted or overlapping control boundary"):
+            parse(bad)
+    forged = native_parser._events(_transcript(b"179 0 8\n35 12 12\n"))
+    with raises(ValueError, msg="accepted a returned lambda as a handler clause"):
+        native_parser._controls(b"return x=>x;", [[0, 6], [7, 8], [8, 10], [10, 11], [11, 12]], {}, forged, False)
+
+
 def _comparison() -> str:
     report = native_parser.qualify(TOOLS.parent)
     ensure(report["accepted"] is True, f"native comparison failed: {report['differences']}")
@@ -257,7 +341,17 @@ def _comparison() -> str:
            "changed transcript boundary")
     by_name = {row["name"]: row for row in pairs}
     families = by_name["declaration-families"]
+    control = by_name["nested-control"]
+    ensure(control["controls"] == 10 and control["control_kinds"] == [
+        "break", "continue", "if", "match", "return", "while",
+    ], "lost a nested statement or expression control")
+    ensure(by_name["return-kinds"]["control_kinds"] == ["return", "return_clause"]
+           and by_name["return-kinds"]["controls"] == 3,
+           "handler return binder conflated with statement return")
     ensure(by_name["local-types"]["local_types"] == 6, "typed local lost or inferred pattern counted as a type")
+    loops = by_name["iteration-binders"]
+    ensure((loops["iterations"], loops["iteration_grades"], loops["iteration_indices"], loops["local_types"])
+           == (6, 3, 3, 1), "loop binders, grades, indices or body locals missing")
     deep = by_name["deep-type-arguments"]
     ensure((deep["type_roots"], deep["type_nodes"]) == (1, 201), "lost a nested argument")
     arguments = cast("list[str]", by_name["nested-type-arguments"]["type_kinds"])
@@ -286,6 +380,12 @@ def _comparison() -> str:
     ensure(by_name["last-offset"]["matched_pairs"] == 2, "truncated high byte in parenthesis index")
     ensure(by_name["depth"]["matched_pairs"] == 221, "missing nested surface pairs")
     ensure(by_name["holes"]["matched_pairs"] == 5, "lost interpolation hole or leaked into text")
+    holes = by_name["interior-bindings"]
+    ensure((holes["holes"], holes["local_types"], holes["iterations"]) == (2, 2, 1),
+           "lost bindings in a template hole or treated text as code")
+    nested = by_name["nested-templates"]
+    ensure((nested["templates"], nested["holes"], nested["local_types"]) == (3, 3, 1),
+           "nested template or format specifier lost")
     ensure(by_name["imports"]["names"] == [
         ("module", "Test.Main", 7, 27), ("path", "A.B", 36, 39), ("alias", "Local", 43, 48),
         ("path", "X.Y", 57, 60), ("item", "Name", 63, 67), ("item", "Seen", 69, 73),
@@ -307,5 +407,8 @@ def cases() -> list[Case]:
         Case("native parameter type, grade and constant mode ownership", _parameter_sites),
         Case("native type argument nesting and root ownership", _type_sites),
         Case("native local annotation and binding ownership", _locals),
+        Case("native iteration modes, annotations, grades and positions", _iteration),
+        Case("native template hole spans, layouts and ownership", _template),
+        Case("native control keywords and nested exit boundaries", _control),
         Case("native parser migration corpus and bounded parenthesis indices", _comparison, lane="toolchain"),
     ]
