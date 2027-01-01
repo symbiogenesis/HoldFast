@@ -42,12 +42,17 @@ def _transcripts() -> None:
                "missing suspended register wipe")
         ensure("PacketStorageDispatch.histories" in refs and "PacketStorageDispatch.privacy" in refs
                and "packet_storage_dispatch.v" in dict(units), "missing packed dispatcher evidence")
+        ensure("PacketStorageSharing.through" in refs and "packet_storage_sharing.v" in dict(units),
+               "missing packed loan restoration proof")
     for name in records:
         key = name.replace("-", "_")
         ensure(f"StoredPacket.entry_{key}" in refs and f"boundary_{key}".encode() in stored,
                f"missing stored entry evidence for {name}")
         ensure((f"StoredPacket.returned_{key}" in refs) == (name != "truncated"),
                f"wrong stored return case {name}")
+        ensure((f"StoredPacket.shared_{key}" in refs) == (name != "truncated")
+               and (f"PacketStorageSharing.through _ _ _ _ _ _ _ _ returned_{key}".encode() in stored)
+               == (name != "truncated"), f"wrong stored reader composition for {name}")
         ensure(f"ExecutedPacket.guard_{key}" in refs and f"ExecutedPacket.sentry_{key}" in refs
                and f"ExecutedPacket.metadata_{key}" in refs and f"ExecutedPacket.callbacks_{key}" in refs
                and f"ExecutedPacket.resumed_metadata_{key}" in refs
@@ -378,7 +383,7 @@ def _dispatch() -> list[str]:
 
 def _packed_dispatch() -> list[str]:
     return [
-        "Require Import packet_storage_dispatch.",
+        "Require Import packet_storage_dispatch packet_storage_sharing.",
         "Module PackedSchedule.",
         "Import PacketStorageReader StoredOwner.",
         "Module P := PacketStorageDispatch.",
@@ -403,6 +408,15 @@ def _packed_dispatch() -> list[str]:
         "  decisions empty early = Some (denied_replies,[1%nat],None) /\\",
         "  decisions full (early ++ [close 31 1;close 31 1]) =",
         "    Some (denied_replies ++ [Some T.Closed;None],[],Some (Some 255,false,true)).",
+        "Proof. vm_compute. repeat split. Qed.",
+        "Definition sweep order := match play full (firstn 3 planned) with",
+        "  | Some (_,b) => option_map (fun last => (map fst (P.active last),",
+        "      StoredOwner.write owner (P.latch last) 7))",
+        "      (PacketStorageSharing.drain cfg (fun k => if Nat.eqb k 0 then cuts else [30%nat;1%nat]) b order)",
+        "  | None => None end.",
+        "Example any_order : sweep [0%nat;1%nat] = Some ([],Some (Some 255,false,true)) /\\",
+        "  sweep [1%nat;0%nat] = sweep [0%nat;1%nat] /\\ sweep [0%nat] = Some ([1%nat],None) /\\",
+        "  sweep [0%nat;0%nat] = None /\\ sweep [2%nat;1%nat] = None.",
         "Proof. vm_compute. repeat split. Qed.",
         "End PackedSchedule.",
     ]
@@ -766,7 +780,7 @@ def _kernel() -> None:
             "packet_sentry_switch.v", "packet_startup.v", "packet_roundtrip.v", "packet_storage_call.v",
             "packet_abi.v", "packet_handoff.v",
             "packet_storage_reader.v", "packet_storage_owner.v", "packet_storage_cleanup.v",
-            "packet_storage_dispatch.v",
+            "packet_storage_dispatch.v", "packet_storage_sharing.v",
             "packet_restart.v", "packet_callback_order.v", "packet_schedule.v", "packet_progress.v",
             "packet_transport.v", "packet_control.v", "packet_resumed_control.v",
             "packet_physical_stack.v", "packet_verdict.v",
