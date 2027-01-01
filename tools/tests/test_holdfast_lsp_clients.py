@@ -253,7 +253,7 @@ def _synthetic_session(
 
     send_req("initialize", {"capabilities": {"general": {"positionEncodings": ["utf-16"]},
         "textDocument": {"codeAction": {"codeActionLiteralSupport": {
-            "codeActionKind": {"valueSet": ["refactor.rewrite"]}}}},
+            "codeActionKind": {"valueSet": ["refactor.rewrite", "quickfix"]}}}},
         "workspace": {"workspaceEdit": {"documentChanges": True}}}})
     send_notif("initialized")
     send_notif(
@@ -447,6 +447,8 @@ def _synthetic_session(
     exit_code = serve(io.BytesIO(b"".join(wire_chunks)), io.BytesIO(), transcript=frames)
     transcript = {"exit_code": exit_code, "frames": frames}
 
+    initialize = cast("dict[str, object]", frames[1]["message"])
+    negotiated = cast("dict[str, object]", initialize["result"])
     stage1_obs = dict(cast("dict[str, object]", copy.deepcopy(oracle["stage1"])))
     stage1_obs["diagnostics"] = []
     stage1_obs["goto_definition_cursor_1based"] = [5, 18]
@@ -479,7 +481,7 @@ def _synthetic_session(
         "client": "synthetic",
         "uri": _URI,
         "offset_encoding": "utf-16",
-        "server_capabilities": copy.deepcopy(oracle["capabilities"]),
+        "server_capabilities": negotiated["capabilities"],
         "stage1": stage1_obs,
         "stage2": stage2_obs,
         "stage3": stage3_obs,

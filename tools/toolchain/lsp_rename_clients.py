@@ -42,8 +42,10 @@ local buf = vim.api.nvim_get_current_buf()
 vim.bo[buf].filetype = "holdfast"
 local diagnostics = false
 vim.api.nvim_create_autocmd("DiagnosticChanged", {buffer = buf, callback = function() diagnostics = true end})
+local server_exit
 local id = assert(vim.lsp.start({
   name = "holdfast", cmd = vim.json.decode(vim.env.HOLDFAST_SERVER),
+  on_exit = function(code, signal) server_exit = {code, signal} end,
   root_dir = vim.fn.getcwd(),
   capabilities = vim.tbl_deep_extend("force", vim.lsp.protocol.make_client_capabilities(), {
     workspace = {workspaceEdit = {documentChanges = true}},
@@ -63,7 +65,8 @@ vim.api.nvim_buf_set_lines(buf, -1, -1, false, {"// unsaved"})
 
 NEOVIM_SHUTDOWN = r"""
 client:stop()
-assert(vim.wait(15000, function() return client:is_stopped() end))
+assert(vim.wait(15000, function() return server_exit ~= nil and client:is_stopped() end))
+assert(server_exit[1] == 0 and server_exit[2] == 0, vim.inspect(server_exit))
 """
 
 NEOVIM = NEOVIM_SETUP + r"""

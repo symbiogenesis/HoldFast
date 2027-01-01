@@ -21,8 +21,8 @@ In the editor, register `.hf` as language `holdfast`. Configure stdio with
 `holdfast-lsp` and any mode arguments. Windows runs these optional modes in
 WSL, so use guest paths for the workspace and lock.
 
-For Neovim 0.11, adapt the path in `init.lua` and reopen a `.hf` file.
-[Neovim configuration API](https://github.com/neovim/neovim/blob/v0.11.0/runtime/doc/lsp.txt) ·
+For Neovim 0.13, adapt the path in `init.lua` and reopen a `.hf` file.
+[Neovim configuration API](https://github.com/neovim/neovim/blob/v0.13.0/runtime/doc/lsp.txt) ·
 [Pinned editor qualification](#acceptance-and-remaining-qualification)
 
 ```lua
@@ -265,7 +265,7 @@ for the client to apply. A request for the current name returns an empty edit
 list. The candidate leaves the live overlay and disk untouched.
 
 Run `python tools/run.py holdfast-lsp --qualify-rename --output rename.json`
-on Ubuntu 26.04 ARM64 to exercise Neovim 0.11.0 and GNU Emacs 30.2 with Eglot
+on Ubuntu 26.04 ARM64 to exercise Neovim 0.13.0 and GNU Emacs 30.2 with Eglot
 on unsaved Unicode buffers. The qualification checks edit application,
 declaration lookup after renaming, stale-version refusal and preservation of
 parameter bindings and on-disk source. Vim checks refusal when the client
@@ -309,7 +309,7 @@ a buffer changed during the probe returns `ContentModified` (`-32801`).
 The request leaves both the buffer and the file unchanged.
 
 Run `python tools/run.py holdfast-lsp --qualify-proof-hover --output FILE`
-on Ubuntu 26.04 ARM64 or from Windows with that WSL guest. Pinned Neovim 0.11.0
+on Ubuntu 26.04 ARM64 or from Windows with that WSL guest. Pinned Neovim 0.13.0
 and Emacs 30.2 with Eglot use their cursor-to-position conversions to request
 hover after a supplementary Unicode character. The qualifier replays each
 client's wire edits and checks the changed goal, repaired assertion, removed
@@ -639,7 +639,7 @@ check real client behavior separately.
 ## Acceptance and remaining qualification
 
 Run `python tools/run.py holdfast-lsp --qualify-clients` to check the advertised
-pure editor features in Neovim 0.11.0 and Vim 9.1.2141 with the pinned
+pure editor features in Neovim 0.13.0 and Vim 9.1.2141 with the pinned
 `yegappan/lsp` plugin. The qualifier checks wire transcripts and editor state,
 including full and incremental change delivery. Use `--output FILE` to save
 its schema-2 report.

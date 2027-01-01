@@ -476,7 +476,7 @@ is MIT, copyright 2026 Phillarmonic Software. The
 executables from the release archives. HoldFast distributes no binary or
 [Go dependencies](https://github.com/phillarmonic/lspdev/blob/f0eef965c18d3e8aaf5aff44971d45bd84bcc7ac/go.mod).
 
-The [LSP client qualifier](tools/toolchain/lsp_clients.py) pins Neovim 0.11.0
+The [LSP client qualifier](tools/toolchain/lsp_clients.py) pins Neovim 0.13.0
 (Apache-2.0 AND Vim) and Vim with `yegappan/lsp`. It checks exact archive,
 executable, runtime and license identities for the selected platform. The
 Neovim notice covers the bundled `netrw` runtime. Windows uses Vim 9.1.2141
@@ -485,9 +485,15 @@ Neovim notice covers the bundled `netrw` runtime. Windows uses Vim 9.1.2141
 `58eac06e81bad174cfa897614ae01adf0d31d10a` (MIT, copyright 2021
 Yegappan Lakshmanan). The qualifier stages only the required files in temporary
 directories. The repository distributes HoldFast's harness and fixtures.
-[Neovim license](https://github.com/neovim/neovim/blob/v0.11.0/LICENSE.txt) ·
+[Neovim license](https://github.com/neovim/neovim/blob/v0.13.0/LICENSE.txt) ·
 [Vim license](https://github.com/vim/vim/blob/v9.1.2141/LICENSE) ·
 [Plugin license](https://github.com/yegappan/lsp/blob/58eac06e81bad174cfa897614ae01adf0d31d10a/LICENSE)
+
+The [Neovim advisories](https://github.com/neovim/neovim/security/advisories)
+for 0.13.0 include remote UI and [MessagePack decoding](https://github.com/neovim/neovim/security/advisories/GHSA-88q7-hhwg-wjmg)
+issues. The qualifiers run the headless editor with `-u NONE -i NONE`, which
+skips user configuration and ShaDa state. They use local fixtures and pinned
+clients without a remote UI or untrusted MessagePack input.
 
 The pure local rename application qualifier also runs GNU Emacs 30.2 with its
 built-in Eglot client, version 1.17.30, as an external batch editor. The

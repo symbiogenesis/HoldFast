@@ -39,10 +39,10 @@ TIMEOUT_SECONDS = 120
 MAX_DOWNLOAD_BYTES = 64 * 1024 * 1024
 MAX_MEMBER_COUNT = 4096
 
-NEOVIM_VERSION = "0.11.0"
+NEOVIM_VERSION = "0.13.0"
 NEOVIM_TAG = f"v{NEOVIM_VERSION}"
 NEOVIM_LICENSE_URL = f"https://raw.githubusercontent.com/neovim/neovim/{NEOVIM_TAG}/LICENSE.txt"
-NEOVIM_LICENSE_SHA256 = "e1ff044cabc90a87faf9356618a5c43078c020c3c5e98a4dee570dd098da043d"
+NEOVIM_LICENSE_SHA256 = "de23202ef9a51f5e654034190539739a4abece5505f2ce75e780791106707011"
 
 VIM_VERSION = "9.1.2141"
 VIM_TAG = f"v{VIM_VERSION}"
@@ -80,14 +80,31 @@ NEOVIM_PINS: dict[tuple[str, str], ArchivePin] = {
     ("win32", "AMD64"): ArchivePin(
         url=f"https://github.com/neovim/neovim/releases/download/{NEOVIM_TAG}/nvim-win64.zip",
         filename=f"nvim-{NEOVIM_TAG}-win64.zip",
-        archive_sha256="00ea1a0fd3252a883974a3411159087196924f214000583257188b205d173a23",
+        archive_sha256="9d740f043722c2c400d36d8ca3fd2e56b8b4438c2dc52e4070111a91194537b8",
         prefix="nvim-win64",
         executable="bin/nvim.exe",
         required_sha256={
-            "bin/nvim.exe": "9f1ef87c6e9222e513bc920246e67ea8e99be1b66f59e25aea6f11801fa9ee3d",
-            "bin/lua51.dll": "d64fae51493f47ec066890cc9e938415648919292a961577040f3df3f356206d",
+            "bin/nvim.exe": "08ccb1138742cc9cfd973929b12a814bbcd719b9a31fe41c7013c03086cdcc0e",
+            "bin/lua51.dll": "43eeda35cdac1c00589e99b42702e5ad5ce65dc797d525d18f30f538316abc8a",
             "share/nvim/runtime/lua/vim/lsp.lua": (
-                "7afd6fd4d07619dfaf76f3e13c50571f5a5ae6f1a1172710483a5acd2c8a9abd"
+                "c62e05f0754b10c803b215a6c9400b909abfa0a88213239a98f36e577ffeb271"
+            ),
+            "share/nvim/runtime/pack/dist/opt/netrw/LICENSE.txt": (
+                "0dac5aa0e9035a9624a8310aaf5749a94a767651263faadbf85d566dc726a9a4"
+            ),
+        },
+    ),
+    ("win32", "ARM64"): ArchivePin(
+        url=f"https://github.com/neovim/neovim/releases/download/{NEOVIM_TAG}/nvim-win-arm64.zip",
+        filename=f"nvim-{NEOVIM_TAG}-win-arm64.zip",
+        archive_sha256="51a78c5ea1efeeb1b2a4c2251f5816dbe59c69aac2579c383e68fe7cc5c20de8",
+        prefix="nvim-win-arm64",
+        executable="bin/nvim.exe",
+        required_sha256={
+            "bin/nvim.exe": "48cc920d0ba45c6b2eb431837cdf0237c67390eb3c95a1ce654c88a0e99ef26b",
+            "bin/lua51.dll": "9d0afdb2e0c96ed83373341c609d6bdd9fa748d9bc4af22468aa88793003786f",
+            "share/nvim/runtime/lua/vim/lsp.lua": (
+                "c62e05f0754b10c803b215a6c9400b909abfa0a88213239a98f36e577ffeb271"
             ),
             "share/nvim/runtime/pack/dist/opt/netrw/LICENSE.txt": (
                 "0dac5aa0e9035a9624a8310aaf5749a94a767651263faadbf85d566dc726a9a4"
@@ -97,13 +114,13 @@ NEOVIM_PINS: dict[tuple[str, str], ArchivePin] = {
     ("linux", "aarch64"): ArchivePin(
         url=f"https://github.com/neovim/neovim/releases/download/{NEOVIM_TAG}/nvim-linux-arm64.tar.gz",
         filename=f"nvim-{NEOVIM_TAG}-linux-arm64.tar.gz",
-        archive_sha256="6959583f45042da20e0a082dc65108725629a4739ab91246c678fd084ecaf50e",
+        archive_sha256="2b7008f7f7dbf794b5d9e9a21422d629b4e46df98954b67eca1e0700c21f98b8",
         prefix="nvim-linux-arm64",
         executable="bin/nvim",
         required_sha256={
-            "bin/nvim": "5f4e2752e39bdf160d621302bb568b66ae6170ce81048abb43b348ed41c54a3f",
+            "bin/nvim": "54e360067387084d47eb1fe4c491e4b27ce520e3dfadd6fefe82d827e6a8188a",
             "share/nvim/runtime/lua/vim/lsp.lua": (
-                "8fe04154882cee269190126d67f9b44c276bf710f00ed6dabc5b621bf97bb24d"
+                "1368fc60b777a517d04bcb833017859db677c51ce90c3b85eef6ce0843a902c3"
             ),
             "share/nvim/runtime/pack/dist/opt/netrw/LICENSE.txt": (
                 "9c65b12c2e22ab4e628508c7baf96ecbf7016eaa608756ddd8476b5b23e46037"
@@ -113,13 +130,13 @@ NEOVIM_PINS: dict[tuple[str, str], ArchivePin] = {
     ("linux", "x86_64"): ArchivePin(
         url=f"https://github.com/neovim/neovim/releases/download/{NEOVIM_TAG}/nvim-linux-x86_64.tar.gz",
         filename=f"nvim-{NEOVIM_TAG}-linux-x86_64.tar.gz",
-        archive_sha256="fe0a5bc79e64c5e4d9f844cd96157ebd3919ef1343b329e9ebc3f455924cc7d6",
+        archive_sha256="c5729f72f4e1928b5a986237f6b9e0751471724734389c3d6110dab857a805a0",
         prefix="nvim-linux-x86_64",
         executable="bin/nvim",
         required_sha256={
-            "bin/nvim": "1d6c61d3290f4e78c5a0fa10ddb522a1fc6e3ee5cbd71dc294cdd1c73de58384",
+            "bin/nvim": "6a8e5883a57c13d66972db92cbef70b6a2c90402f7ec11766b46f2b212097942",
             "share/nvim/runtime/lua/vim/lsp.lua": (
-                "8fe04154882cee269190126d67f9b44c276bf710f00ed6dabc5b621bf97bb24d"
+                "1368fc60b777a517d04bcb833017859db677c51ce90c3b85eef6ce0843a902c3"
             ),
             "share/nvim/runtime/pack/dist/opt/netrw/LICENSE.txt": (
                 "9c65b12c2e22ab4e628508c7baf96ecbf7016eaa608756ddd8476b5b23e46037"
@@ -127,7 +144,6 @@ NEOVIM_PINS: dict[tuple[str, str], ArchivePin] = {
         },
     ),
 }
-NEOVIM_PINS[("win32", "ARM64")] = NEOVIM_PINS[("win32", "AMD64")]
 
 VIM_WINDOWS_PINS: dict[str, ArchivePin] = {
     "ARM64": ArchivePin(
@@ -281,9 +297,11 @@ vim.api.nvim_create_autocmd("DiagnosticChanged", {
   end,
 })
 
+local server_exit
 local client_id = vim.lsp.start({
   name = "holdfast-lsp",
   cmd = { python_exe, run_py, "holdfast-lsp", "--transcript", transcript_path },
+  on_exit = function(code, signal) server_exit = {code, signal} end,
   root_dir = vim.fn.fnamemodify(target_path, ":h"),
   capabilities = vim.tbl_deep_extend("force", vim.lsp.protocol.make_client_capabilities(), {
     workspace = { workspaceEdit = { documentChanges = true } },
@@ -565,9 +583,12 @@ local out = {
 }
 
 client:stop()
-local ok_stop = vim.wait(10000, function() return client:is_stopped() end, 10)
+local ok_stop = vim.wait(10000, function() return server_exit ~= nil and client:is_stopped() end, 10)
 if not ok_stop then
   fail("timed out waiting for client:stop()")
+end
+if server_exit[1] ~= 0 or server_exit[2] ~= 0 then
+  fail("server exited abnormally: " .. vim.inspect(server_exit))
 end
 
 local fh = assert(io.open(out_path, "wb"))
@@ -1250,7 +1271,7 @@ def expected_scenario_oracle(uri: str) -> dict[str, object]:
             "signatureHelpProvider": {"triggerCharacters": ["(", ","], "retriggerCharacters": [","]},
             "documentFormattingProvider": True,
             "renameProvider": {"prepareProvider": True},
-            "codeActionProvider": {"codeActionKinds": ["refactor.rewrite"]},
+            "codeActionProvider": {"codeActionKinds": ["refactor.rewrite", "quickfix"]},
             "semanticTokensProvider": {
                 "legend": {
                     "tokenTypes": list(SEMANTIC_TOKEN_TYPES),
