@@ -154,6 +154,30 @@ def _obligations_cache_and_premises() -> None:
     ensure("pre_metadata_descriptor_fields_readable" in top_names, f"expected theorem in top matches: {top_names!r}")
 
 
+def _premise_ranking() -> None:
+    with tempfile.TemporaryDirectory(prefix="holdfast-premises-") as tmp:
+        root = Path(tmp)
+        paths = [root / f"part{i:02}.v" for i in range(40)]
+        for path in paths:
+            path.write_text("Lemma other : False.\nLemma weaker : target.\n", encoding="utf-8")
+        paths[-1].write_text("Lemma target : True.\n", encoding="utf-8")
+        with patch.object(proof_harness, "_tracked_rocq_paths", return_value=paths):
+            listing = proof_harness.list_obligations(root)
+            result = proof_harness.search_premises(root, "target", limit=3)
+            best = proof_harness.search_premises(root, "target", limit=1)
+            absent = proof_harness.search_premises(root, "absent")
+        rows = cast("list[dict[str, object]]", listing["obligations"])
+        ensure([row["source_path"] for row in rows] == [
+            *(path.name, path.name) for path in paths[:-1]
+        ] + [paths[-1].name], "declarations lost tracked file order")
+        ensure(listing["count"] == result["indexed_count"] == best["indexed_count"]
+               == absent["indexed_count"] == 79, "search skipped declarations after filling the limit")
+        matches = cast("list[dict[str, object]]", result["matches"])
+        ensure([row["source_path"] for row in matches] == ["part39.v", "part00.v", "part01.v"],
+               "late stronger match or source tie order lost")
+        ensure(best["matches"] == matches[:1] and absent["matches"] == [], "incorrect top or empty result")
+
+
 def _dependency_license_boundary() -> None:
     accepted = proof_harness.check_dependency_licenses([
         # REUSE-IgnoreStart
@@ -447,6 +471,7 @@ def cases() -> list[Case]:
         Case("dependency-license-boundary", _dependency_license_boundary, lane="any"),
         Case("qualify-proof-harness-rocq", _qualify_proof_harness_rocq, lane="toolchain"),
         Case("obligations-cache-and-premises", _obligations_cache_and_premises, lane="toolchain"),
+        Case("premise-ranking", _premise_ranking),
         Case("session-lifetime", _session_lifetime, lane="any"),
         Case("mcp-stdio-roundtrip", _mcp_stdio_roundtrip, lane="toolchain"),
         Case("cli-proof-harness-qualify-smoke", _cli_qualify_smoke, lane="toolchain"),
