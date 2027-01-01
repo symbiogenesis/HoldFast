@@ -833,7 +833,7 @@ def bind_report(
     if review is not None:
         proof = _proof(review.root, review.work, images, histories, cast("dict[str, dict[str, object]]", cases), retirements)
         for name in (*packet_history.GENERATED_UNITS, packet_flow.GENERATED, packet_caller_words.GENERATED,
-                     packet_execution.GENERATED):
+                     packet_execution.GENERATED, packet_execution.STORED):
             _read_subject(directory, name, file_sha256(review.work / name))
         if canonical_bytes(report.get("rocq")) != canonical_bytes(proof):
             raise ValueError("protected-entry proof or assumption inventory differs from the reconstructed histories")

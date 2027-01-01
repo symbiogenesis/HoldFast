@@ -29,13 +29,24 @@ def _transcripts() -> None:
     with tempfile.TemporaryDirectory(prefix="packet-statements-") as work:
         units, refs = packet_execution.units(TOOLS.parent, Path(work), records, visits)
         proof = (Path(work) / packet_execution.GENERATED).read_bytes()
-        ensure(units[-1] == (packet_execution.GENERATED, proof), "retained execution proof changed")
+        stored = (Path(work) / packet_execution.STORED).read_bytes()
+        ensure(units[-2:] == [(packet_execution.GENERATED, proof), (packet_execution.STORED, stored)],
+               "retained execution proof changed")
+        ensure("PacketStorageCall.before_metadata" in refs and "packet_storage_call.v" in dict(units),
+               "missing stored argument proof")
+        ensure("PacketStorageReader.confinement" in refs and "PacketStorageOwner.through" in refs
+               and "packet_storage_reader.v" in dict(units) and "packet_storage_owner.v" in dict(units),
+               "missing stored reader or owner proof")
         ensure("PacketStorage.instruction" in refs and "packet_storage.v" in dict(units),
                "missing packed register and tag reconstruction proof")
         ensure("PacketStorageReplay.agreement" in refs and "packet_storage_replay.v" in dict(units),
                "missing instruction refusal or finite prefix agreement")
     for name in records:
         key = name.replace("-", "_")
+        ensure(f"StoredPacket.entry_{key}" in refs and f"boundary_{key}".encode() in stored,
+               f"missing stored entry evidence for {name}")
+        ensure((f"StoredPacket.returned_{key}" in refs) == (name != "truncated"),
+               f"wrong stored return case {name}")
         ensure(f"ExecutedPacket.guard_{key}" in refs and f"ExecutedPacket.sentry_{key}" in refs
                and f"ExecutedPacket.metadata_{key}" in refs and f"ExecutedPacket.callbacks_{key}" in refs
                and f"ExecutedPacket.resumed_metadata_{key}" in refs
@@ -220,6 +231,54 @@ def _reuse() -> list[str]:
         "Example sibling_live : forall sig st, D.cleanup [0%nat;1%nat] loans = Some (D.state [2%nat]) /\\",
         "  SyncCore.eval_cmd sig st (D.state [2%nat]) (SyncCore.CWrite 1%nat (SyncCore.VNat 42)) = None.",
         "Proof. intros. now split. Qed.",
+    ]
+
+
+def _stored_owner() -> list[str]:
+    """Carry the raw grant through consumption, denial, register clearing and a byte write."""
+    copy = dialect.encode("cmove", [31, 14], 0)
+    store = dialect.encode("sb", [9, 0, 31], 0)
+    return [
+        "Require Import packet_storage_reader packet_storage_owner.",
+        "Module StoredOwner.",
+        "Import PacketStorageReader PacketStorageOwner.",
+        "Definition incoming := S.state F.base",
+        "  (fun r => K.slot (K.V.register (bank state r))) (memory state) (fun _ => true) [] false.",
+        "Definition reply changes := S.state F.base (fun _ => None)",
+        "  (changes ++ S.bytes incoming) (fun _ => true) [] false.",
+        "Definition readback code edits := snd (R.replay code 32 (caller incoming (reply edits))).",
+        "Definition full := readback reader [].",
+        "Definition empty := readback reader [(C.frame+144,Some 0); (C.frame+168,Some 0)].",
+        "Definition refused := readback reader [(C.frame+136,Some 0)].",
+        "Example reads : map (PacketStorageReader.lookup full) [0;1;2;3;4] =",
+        "  [Some 16; Some 32; Some 48; Some 64; None] /\\",
+        "  PacketStorageReader.lookup empty 0 = None /\\ PacketStorageReader.lookup refused 0 = None.",
+        "Proof. vm_compute. repeat split. Qed.",
+        "Definition grant_word rights := packed (C.Data (C.frame+68) (C.frame+68) (C.frame+72) rights).",
+        "Example recover : S.registers full 14 = Some (true,grant_word 2) /\\",
+        "  S.registers empty 14 = None /\\ S.registers empty 15 = Some (false,1) /\\",
+        "  S.registers refused 14 = None /\\ S.registers refused 15 = Some (false,0).",
+        "Proof. vm_compute. repeat split. Qed.",
+        f"Definition attempt p := R.replay [{copy};{store}] 2 (isolate p 42).",
+        f"Example no_store : snd (fst (attempt full)) = R.Refused {store} /\\",
+        "  S.registers (snd (attempt full)) 31 = Some (true,grant_word 2) /\\",
+        "  S.marks (snd (attempt full)) ((C.frame+68)/8) = true /\\",
+        "  B.last_write (S.bytes (snd (attempt (readback writable [])))) (C.frame+68) = Some 42.",
+        "Proof. vm_compute. repeat split. Qed.",
+        "Definition cleared n := snd (R.replay W.wipe n (gate (snd (attempt full)))).",
+        "Example last_slot : S.registers (cleared 30) 31 = Some (true,grant_word 2) /\\",
+        "  S.registers (cleared 31) 31 = Some (false,0).",
+        "Proof. vm_compute. now split. Qed.",
+        "Definition write code p index := let ptr := snd (R.replay code 6 (restore incoming p index)) in",
+        "  option_map (fun result => let next := snd result in",
+        "    (B.last_write (S.bytes next) (C.frame+71),S.marks next ((C.frame+71)/8),",
+        "     S.marks next ((C.frame+72)/8))) (S.step (writer ptr 255) O.store).",
+        "Example recover_owner : write owner full 7 = None /\\ write owner empty 7 = None /\\",
+        "  write unlocked empty 7 = Some (Some 255,false,true) /\\",
+        "  write owner refused 7 = Some (Some 255,false,true) /\\",
+        "  write owner (cleared 31) 7 = Some (Some 255,false,true) /\\ write owner (cleared 31) 8 = None.",
+        "Proof. vm_compute. repeat split. Qed.",
+        "End StoredOwner.",
     ]
 
 
@@ -416,6 +475,23 @@ def _startup(image: packet_flow.Projection) -> list[str]:
         "Definition truncated_mem := match C.run bad with Some (_,m) => m | _ => [] end.",
         "Example untrusted : U.refused bad truncated_log (from_image bad) truncated_mem.",
         "Proof. apply U.refusal; vm_compute; reflexivity. Qed.",
+        "Require Import packet_storage_call.",
+        "Example denied_words : PacketStorageCall.denied bad truncated_log (from_image bad) truncated_mem.",
+        "Proof. exact (PacketStorageCall.refusal _ _ _ _ untrusted). Qed.",
+        "Module EntryWords.",
+        "Import PacketStorage PacketStorageReplay.",
+        "Definition initial := reset Encoded.regs [] (fun _ => true).",
+        "Definition delivered i := match evaluate i true with",
+        "  | Some p => snd (replay (F.linked i) (length (PacketExecution.prefix p ++ PacketExecution.checks p)) initial)",
+        "  | None => initial end.",
+        "Example raw_registers : address (delivered good) = F.raw good /\\",
+        "  PacketStorageCall.arguments (delivered good) (from_image good).",
+        "Proof. vm_compute. repeat split. Qed.",
+        "Definition fields i := U.R.prepare (from_image good) (bytes (delivered i)).",
+        "Example missing_word : fields good <> None /\\ fields lost_field = None /\\",
+        "  PacketStorageCall.arguments (delivered lost_field) (from_image good).",
+        "Proof. vm_compute. repeat split; discriminate. Qed.",
+        "End EntryWords.",
     ]
 
 
@@ -646,7 +722,9 @@ def _kernel() -> None:
             "packet_session.v", "packet_guard_execution.v", "packet_sentry.v",
             "packet_caller_switch.v", "packet_registers.v", "packet_scrub.v", "packet_callback.v",
             "packet_callback_privacy.v", "packet_callback_context.v", "packet_interruption.v",
-            "packet_sentry_switch.v", "packet_startup.v", "packet_roundtrip.v", "packet_abi.v", "packet_handoff.v",
+            "packet_sentry_switch.v", "packet_startup.v", "packet_roundtrip.v", "packet_storage_call.v",
+            "packet_abi.v", "packet_handoff.v",
+            "packet_storage_reader.v", "packet_storage_owner.v",
             "packet_restart.v", "packet_callback_order.v", "packet_schedule.v", "packet_progress.v",
             "packet_transport.v", "packet_control.v", "packet_resumed_control.v",
             "packet_physical_stack.v", "packet_verdict.v",
@@ -718,6 +796,7 @@ def _kernel() -> None:
         statements.extend(_reader())
         statements.extend(_roundtrip())
         statements.extend(_reuse())
+        statements.extend(_stored_owner())
         statements.extend(_handoff())
         statements.extend(_dispatch())
         statements.extend(_sessions())

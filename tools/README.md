@@ -1163,7 +1163,8 @@ the truncated guard for every value of the unread permission.
 Verification recompiles the checked component, reassembles each ELF, checks
 the retained Sail records and rebuilds `ObservedPacket.v`, `ReviewedPacket.v`,
 [`CallerPacket.v`](#linked-packet-caller), [`LinkedPacket.v`](#linked-packet-control-flow)
-and [`ExecutedPacket.v`](#linked-packet-execution).
+and both [execution proofs](#linked-packet-execution), `ExecutedPacket.v`
+and `StoredPacket.v`.
 It repeats the kernel and assumption checks. It never executes a command
 from the report or reruns Sail. Use `--all-exits` for fresh simulations.
 These histories have their own report scope. Use the default three-case
@@ -1191,6 +1192,39 @@ exhaustion, failed fetch and refusal. [Linked replay](rocq/packet_storage_replay
 fixes register zero and the initial data root. It preserves the recorded
 trace for arbitrary prior scratch words, bytes and tags and checks every
 defined private byte on return.
+
+In `StoredPacket.v`, [entry replay](rocq/packet_storage_call.v#before_metadata)
+uses only the startup and guard instructions. On all nine calls the four
+tagged argument words match the checked arena, result and descriptor
+capabilities. Both descriptors decode and the backing bytes are initialized
+in that same stored state. These facts hold for arbitrary prior words,
+including malformed encodings. On the [truncated call](rocq/packet_storage_call.v#refusal)
+the guard returns the untagged value 1 without accessing either descriptor.
+The [missing permission control](tests/test_holdfast_packet_execution.py#_startup)
+keeps all four words unchanged but fails descriptor initialization.
+
+The [stored return proof](rocq/packet_storage_owner.v#through) continues
+from those argument words through the linked validator. It checks the
+source postcondition on the bytes at the return PC. Two separate ABI
+routines then use the retained argument words and those returned bytes
+and tags. The [reader](rocq/packet_storage_reader.v#issue) sets the success
+flag and supplies a tagged read-only word for a nonempty payload. The
+[two-instruction probe](rocq/packet_storage_reader.v#payload) reads each
+payload byte and fails one past the end. With no grant, the reader leaves
+the grant register empty.
+
+Every [consumer prefix](rocq/packet_storage_reader.v#confinement) preserves
+all bytes and tag bits, including on refusal or exhaustion. Any load is
+untagged and within the grant. On success, including an empty payload,
+the [owner](rocq/packet_storage_owner.v#ownership) cannot obtain a writable
+word until the caller clears the consumer bank. After that wipe or on
+validator failure, a byte write at each valid destination index produces
+the source update and clears just its granule's tag. The
+[controls](tests/test_holdfast_packet_execution.py#_stored_owner) widen the
+grant, omit the final register clear and remove the owner branch separately.
+This proof covers a single isolated consumer. It assumes the caller protects
+the saved arguments and controls the handoff. Installed code, context
+switches and simultaneous readers require separate evidence.
 
 For each linked image, the [guard proof](rocq/packet_guard_execution.v#guard)
 also starts directly at the guard with arbitrary valid data capabilities,

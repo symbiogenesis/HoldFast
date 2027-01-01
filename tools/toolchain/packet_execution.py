@@ -8,6 +8,7 @@ from pathlib import Path
 from toolchain import asm, dialect, packet_entry, packet_flow, solver_ledger
 
 GENERATED = "ExecutedPacket.v"
+STORED = "StoredPacket.v"
 _LAWS = (
     "PacketSteps.sound", "PacketSteps.compose", "PacketExecution.evaluated",
     "PacketExecution.object_byte", "PacketExecution.evidence", "PacketExecution.to_memory",
@@ -19,6 +20,16 @@ _LAWS = (
     "PacketStorage.decodes", "PacketStorage.save", "PacketStorage.other_granule", "PacketStorage.instruction",
     "PacketStorageReplay.instruction", "PacketStorageReplay.agreement", "PacketStorageReplay.prefix",
     "PacketStorageReplay.completed", "PacketStorageReplay.certify",
+    "PacketStorageCall.lift", "PacketStorageCall.contents", "PacketStorageCall.marks",
+    "PacketStorageCall.exact_word", "PacketStorageCall.words", "PacketStorageCall.startup",
+    "PacketStorageCall.enter", "PacketStorageCall.before_metadata", "PacketStorageCall.refusal",
+    "PacketStorageCall.register", "PacketStorageReader.prefix", "PacketStorageReader.wipe",
+    "PacketStorageReader.confinement", "PacketStorageReader.start_reader", "PacketStorageReader.grant_word",
+    "PacketStorageReader.seeking", "PacketStorageReader.agreement", "PacketStorageReader.payload",
+    "PacketStorageReader.readback", "PacketStorageReader.issue", "PacketStorageOwner.restored",
+    "PacketStorageOwner.selected", "PacketStorageOwner.commit", "PacketStorageOwner.deny",
+    "PacketStorageOwner.release", "PacketStorageOwner.ownership", "PacketStorageOwner.handoff",
+    "PacketStorageOwner.through",
     "PacketGuardExecution.instruction", "PacketGuardExecution.sequence", "PacketGuardExecution.reject",
     "PacketGuardExecution.program_legal", "PacketGuardExecution.bounded", "PacketGuardExecution.guard",
     "PacketGuardExecution.trace", "PacketGuardExecution.raw_inputs",
@@ -437,10 +448,40 @@ def render(records: dict[str, list[str]], visits: dict[str, list[int]]) -> tuple
     return ("\n".join(lines) + "\n").encode(), refs
 
 
+def _stored() -> tuple[bytes, list[str]]:
+    """Specialize the [stored entry proof](../rocq/packet_storage_call.v#before_metadata) on each image."""
+    lines = [
+        "From Stdlib Require Import Lists.List.",
+        "Require Import packet_storage_call packet_storage_owner ExecutedPacket.",
+        "Require LinkedPacket ReviewedPacket CallerPacket PacketAuthoredBinding.",
+        "Import PacketAuthoredBinding.PacketAuthoredBinding.",
+        "Theorem entry_truncated : PacketStorageCall.denied LinkedPacket.image_truncated",
+        "  transcript_truncated CallerPacket.truncated_args CallerPacket.truncated_stores.",
+        "Proof. exact (PacketStorageCall.refusal _ _ _ _ boundary_truncated). Qed.",
+    ]
+    refs = ["StoredPacket.entry_truncated"]
+    for case in packet_entry.SCENARIOS:
+        key = case.name.replace("-", "_")
+        lines.extend((
+            f"Theorem entry_{key} : PacketStorageCall.ready LinkedPacket.image_{key}",
+            f"  ReviewedPacket.call_{key} ReviewedPacket.stores_{key}.",
+            f"Proof. exact (PacketStorageCall.before_metadata _ _ _ _ boundary_{key}",
+            f"  CallerPacket.switch_{key}). Qed.",
+            f"Theorem returned_{key} : PacketStorageOwner.complete reader (tl owner) erased_run",
+            f"  LinkedPacket.image_{key} transcript_{key} ReviewedPacket.call_{key}",
+            f"  ReviewedPacket.stores_{key} ReviewedPacket.trace_{key}.",
+            f"Proof. exact (PacketStorageOwner.through _ _ _ _ _ _ _ _ _ _ checked_sentry_{key}",
+            f"  startup_{key} CallerPacket.switch_{key} execution_{key} access_{key} footprint_{key}). Qed.",
+        ))
+        refs.extend((f"StoredPacket.entry_{key}", f"StoredPacket.returned_{key}"))
+    return ("\n".join(lines) + "\n").encode(), refs
+
+
 def units(
     root: Path, directory: Path, records: dict[str, list[str]], visits: dict[str, list[int]],
 ) -> tuple[list[tuple[str, bytes]], list[str]]:
     generated, refs = render(records, visits)
+    stored, stored_refs = _stored()
     sources = [(name, (root / "tools/rocq" / name).read_bytes())
                for name in ("packet_steps.v", "packet_execution.v", "packet_residue.v", "packet_view.v",
                             "packet_scratch.v", "packet_capability_bits.v", "packet_storage.v",
@@ -450,14 +491,16 @@ def units(
                             "packet_consumer.v", "packet_privacy.v",
                             "packet_revocation.v", "packet_owner.v", "packet_readers.v", "packet_dispatch.v",
                             "packet_session.v", "packet_guard_execution.v", "packet_sentry.v",
-                            "packet_sentry_switch.v", "packet_startup.v", "packet_roundtrip.v",
+                            "packet_sentry_switch.v", "packet_startup.v", "packet_roundtrip.v", "packet_storage_call.v",
                             "packet_callback_order.v", "packet_abi.v", "packet_handoff.v", "packet_restart.v",
+                            "packet_storage_reader.v", "packet_storage_owner.v",
                             "packet_schedule.v", "packet_progress.v", "packet_transport.v", "packet_control.v",
                             "packet_resumed_control.v", "packet_physical_stack.v", "packet_verdict.v")]
-    sources.append((GENERATED, generated))
+    sources.extend(((GENERATED, generated), (STORED, stored)))
     for name, data in sources:
         source = data.decode()
         if solver_ledger.ledger(source):
             raise ValueError(f"unexpected assumptions in packet execution proof {name}")
     (directory / GENERATED).write_bytes(generated)
-    return sources, refs
+    (directory / STORED).write_bytes(stored)
+    return sources, [*refs, *stored_refs]
