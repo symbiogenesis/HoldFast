@@ -148,6 +148,7 @@
     {"name": "unterminated-string-repair", "source": "module Edit; public Text Value() => \"hello", "needle": "hello", "replacement": "hello\";", "error": false},
     {"name": "negated-pattern", "source": "module Edit; public bool Test(Choice x) => x is not None;", "needle": "not None", "replacement": "not", "error": true, "restore": true},
     {"name": "alternative-pattern", "source": "module Edit; public bool Test(Choice x) => match (x) { Ready or Failed => true, };", "needle": "or Failed", "replacement": "or", "error": true, "restore": true},
+    {"name": "grouped-pattern", "source": "module Edit; public Nat Test(Event x) => match (x) { {Timeout, RetryAt}(n) => n, };", "needle": ", RetryAt}", "replacement": ", RetryAt", "error": true, "restore": true},
     {"name": "immutable-output", "source": "module Edit; public Unit Test() { Init(out let low); }", "needle": "let low", "replacement": "let", "error": true, "restore": true},
     {"name": "unchanged-postcondition", "source": "module Edit; public Unit Test(ref Pair p) ensures unchanged(p.First, p.Second) { return; }", "needle": "p.Second)", "replacement": "p.Second", "error": true, "restore": true},
     {"name": "definition-block", "source": "module Edit; public definition Nat Test(Nat x) { let y = x + 1; return y; }", "needle": "y; }", "replacement": "y }", "error": true, "restore": true},

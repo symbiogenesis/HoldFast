@@ -15,7 +15,7 @@
       "cases": ["repeated-const-function", "const-non-callable-declaration", "constant-missing-initializer", "property-async-modifier", "property-const-modifier", "legacy-proof-signature-refused", "distinct-const-modifier"]
     },
     {
-      "reason": "Compiler actions enforce constructor capitalization, qualification and nullary spelling, complete binding shape, pattern grades, as-pattern binder names and binding-free negated and alternative patterns. Highlighting retains the enclosing syntax.",
+      "reason": "Compiler actions enforce constructor capitalization, qualification and nullary spelling, complete binding shape, pattern grades, as-pattern binder names, binding-free negation and equal names across alternatives. Highlighting retains the enclosing syntax.",
       "cases": [
         "nullary-constructor-pattern-parentheses", "qualified-nullary-constructor-pattern-parentheses",
         "nullary-constructor-empty-parens", "lowercase-constructor-declaration",

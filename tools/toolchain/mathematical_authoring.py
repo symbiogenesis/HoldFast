@@ -94,6 +94,8 @@ class Document:
                 roles[_start(item)] = "ownership_loop"
             elif kind == "tuple_pattern":
                 tuple_patterns[_start(item)] = _end(item) - 1
+            elif kind == "grouped_pattern":
+                roles[_start(item)] = "group_open"
             elif kind == "comparison_chain":
                 for op in cast("Sequence[Node]", item["operators"]):
                     roles[_start(op)] = "binary"
@@ -134,7 +136,13 @@ class Document:
         top_level = {_start(item) for item in cast("Sequence[Node]", self.ast["declarations"])}
         sections = set()
         compact_braces: dict[int, bytes] = {}
+        in_group = False
         for index, token in enumerate(self.layout_tokens):
+            if roles.get(token.start) == "group_open":
+                in_group = True
+            elif in_group and token.spelling == b"}":
+                roles[token.start] = "group_close"
+                in_group = False
             if (roles.get(token.start) == "empty_proof" and self.layout_tokens[index - 1].spelling == b"proof"
                     and self.layout_tokens[index + 1].spelling == b"}"):
                 compact_braces[index] = b" "
@@ -153,14 +161,15 @@ class Document:
         effect_end = 0
         for index, token in enumerate(self.layout_tokens):
             value = token.spelling
-            if value == b"}":
+            if value == b"}" and roles.get(token.start) != "group_close":
                 depth -= 1
             if index in compact_braces:
                 result.extend(compact_braces[index])
             elif index:
                 previous = self.layout_tokens[index - 1]
                 left = previous.spelling
-                breaks = int(value in (b"{", b"}", b"else") or left in (b"{", b"}", b";"))
+                breaks = int((value in (b"{", b"}", b"else") and roles.get(token.start) not in {"group_open", "group_close"})
+                             or (left in (b"{", b"}", b";") and roles.get(previous.start) not in {"group_open", "group_close"}))
                 indent = depth
                 if value in (b";", b",", b")", b"]"):
                     breaks = 0
@@ -206,7 +215,7 @@ class Document:
             result.extend(value)
             if len(result) >= MAX_SOURCE_BYTES:
                 raise HoldFastError("limit", 1, 1, "formatted mathematical source exceeds the byte budget")
-            if value == b"{":
+            if value == b"{" and roles.get(token.start) != "group_open":
                 depth += 1
             if token.start in tuple_patterns:
                 pattern_closings.append(tuple_patterns[token.start])
@@ -233,6 +242,8 @@ def _needs_space(left: _LayoutToken, right: _LayoutToken, roles: dict[int, str])
     if left.is_comment or right.is_comment:
         return True
     before, after = left.spelling, right.spelling
+    if roles.get(left.start) == "group_open" or roles.get(right.start) == "group_close":
+        return False
     if before == b"?" and after in (b"?", b"."):
         return True
     if after == b":" and roles.get(left.start) in ("constraint_parameter", "impl_target_end"):

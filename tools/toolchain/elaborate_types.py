@@ -437,6 +437,7 @@ class _RecordField:
     type: _Term
     proj_const: str
     readonly_span: bool = False
+    pattern_use: tuple[str | None, str | None, tuple[str, ...], bytes | None] | None = None
 
 
 @dataclass(frozen=True)

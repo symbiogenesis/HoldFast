@@ -90,6 +90,7 @@ from toolchain.graded_ir import (
     _to_rocq_cterm,
     _to_rocq_cty,
 )
+from toolchain.surface_syntax import expanded_cases, pattern_grade
 
 # ---------------------------------------------------------------------------
 # Section 5: HoldFast Surface AST -> Typed Core IR Lowering
@@ -818,24 +819,41 @@ class _CoreLowerer:
         for case in cases:
             if case.get("guard") is not None:
                 raise self.protocol.error("unsupported", "guarded matches are outside graded replay", case)
-        if not any(cast("Node", case["pattern"])["kind"] == "or_pattern" for case in cases):
+        if not any(cast("Node", case["pattern"])["kind"] in {"or_pattern", "grouped_pattern"} for case in cases):
             return cases
-        # [Closed alternatives](../../docs/language/surface-grammar.md#concise-syntax-refinements)
+        # [Alternatives](../../docs/language/surface-grammar.md#concise-syntax-refinements)
         # share a branch only when each constituent is independently reachable.
         seen: set[bool] = set()
         expanded: list[Node] = []
-        for case in cases:
-            pattern = cast("Node", case["pattern"])
-            alternatives = cast("list[Node]", pattern["patterns"]) if pattern["kind"] == "or_pattern" else [pattern]
-            for branch_pattern in alternatives:
-                alternative = branch_pattern
-                while alternative["kind"] == "group_pattern":
-                    alternative = cast("Node", alternative["pattern"])
+        for case in expanded_cases(cases):
+            alternative = cast("Node", case["pattern"])
+            while alternative["kind"] == "group_pattern":
+                alternative = cast("Node", alternative["pattern"])
+            if isinstance(ty, IRSum) and alternative["kind"] == "constructor_pattern":
+                target = self._sum_constructor(_name(alternative["name"]))
+                if target is None or target[0] != ty.nominal_name:
+                    raise self.protocol.error("grade", "alternative belongs to a different sum", alternative)
+                key = target[1] == 0
+            else:
                 key = self._closed_pattern_key(ty, alternative)
-                if key in seen:
-                    raise self.protocol.error("grade", "unreachable graded pattern alternative", alternative)
-                seen.add(key)
-                expanded.append({**case, "pattern": alternative})
+            if key in seen:
+                raise self.protocol.error("grade", "unreachable graded pattern alternative", alternative)
+            seen.add(key)
+            expanded.append({**case, "pattern": alternative})
+        if isinstance(ty, IRSum) and len(expanded) == 2:
+            left, right = self._ordered_sum_cases(ty, expanded)
+            arguments = [cast("list[Node]", cast("Node", case["pattern"])["arguments"]) for case in (left, right)]
+            binders = [args[0] if args and args[0]["kind"] == "binding_pattern" else None for args in arguments]
+            lhs, rhs = binders
+            if lhs is not None or rhs is not None:
+                if lhs is None or rhs is None or _name(lhs["name"]) != _name(rhs["name"]):
+                    raise self.protocol.error("grade", "alternative patterns must bind the same names", node)
+                if ty.lhs != ty.rhs:
+                    raise self.protocol.error("grade", "alternative payload types must agree", rhs)
+                constructors = cast("list[Node]", self.unions[cast("str", ty.nominal_name)]["constructors"])
+                fields = [cast("list[Node]", ctor["parameters"])[0] for ctor in constructors]
+                if pattern_grade(lhs) != pattern_grade(rhs) or pattern_grade(fields[0]) != pattern_grade(fields[1]):
+                    raise self.protocol.error("grade", "alternative payload grades must agree", rhs)
         return expanded
 
     def _ensure_inductive(self, iname: str) -> _InductiveSpec:
@@ -1905,6 +1923,13 @@ class _CoreLowerer:
             s_g = _gexpr_join(ux, uy, self.domain)
             if _is_gzero(s_g, self.domain):
                 s_g = _gone(self.domain)
+            if xpat.get("grade") is not None or ypat.get("grade") is not None:
+                if pattern_grade(xpat) != pattern_grade(ypat):
+                    raise self.protocol.error("grade", "both sum payloads require the same grade", ypat)
+                s_g, _, explicit_type = self._parse_grade_ann(cast("Node", xpat["grade"]), xpat, gvars)
+                if explicit_type or isinstance(s_g, GHole):
+                    raise self.protocol.error("unsupported", "sum patterns require a single explicit computation grade", xpat)
+                self.annotations.add(id(ypat))
             return IRMatchSum(xuid, yuid, xname, yname, tuple(_span(xpat)), tuple(_span(ypat)),
                               s_g, kappa_g, muid, motive_ty, scrut_term, lb, rb, tuple(_span(node)))
 

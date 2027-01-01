@@ -341,7 +341,7 @@ proof
 def _concise_editor_formatting() -> None:
     fixtures = json.loads((ROOT / "tools/editor/fixtures.json").read_text(encoding="utf-8"))
     repairs = [case for case in fixtures["edits"] if case.get("restore")]
-    expected = {"negated-pattern", "alternative-pattern", "immutable-output", "unchanged-postcondition",
+    expected = {"negated-pattern", "alternative-pattern", "grouped-pattern", "immutable-output", "unchanged-postcondition",
                 "definition-block", "short-proof", "calculation-step", "explicit-witness", "nested-record-update",
                 "scoped-disposal"}
     ensure(expected <= {case["name"] for case in repairs}, "concise edit and repair coverage is incomplete")

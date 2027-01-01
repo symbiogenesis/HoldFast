@@ -355,8 +355,9 @@ class _GradedMixin:
                     fv,
                     self.types[cast("int", fv.value)],
                     f"{raw_ctor}_proj_{fn}",
+                    pattern_use=self._pattern_field_use(parameter),
                 )
-                for fn, fv in zip(field_names, field_vars, strict=True)
+                for fn, fv, parameter in zip(field_names, field_vars, self.nodes(_ctor_node["parameters"]), strict=True)
             )
             inductive_ctors_info.append(_InductiveCtor(
                 name=cname,
@@ -544,6 +545,8 @@ class _GradedMixin:
                 parsed_cases: list[tuple[_Pattern, Node]] = []
                 for arm in cases_nodes:
                     self.node(arm, "expression_case" if expression_arms else "case")
+                    if self.node(arm["pattern"])["kind"] in {"or_pattern", "grouped_pattern"}:
+                        raise self.fail("unsupported", "indexed inductive families require separate match arms", arm)
                     if arm.get("guard") is not None or self._pattern_has_pin(self.node(arm["pattern"])):
                         raise self.fail(
                             "unsupported",

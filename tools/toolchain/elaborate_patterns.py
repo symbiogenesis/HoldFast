@@ -37,6 +37,7 @@ from toolchain.elaborate_types import (
     _UnionCtor,
     _UnionInfo,
 )
+from toolchain.surface_syntax import arm_alternatives, pattern_grade
 
 if TYPE_CHECKING:
     from toolchain.elaborate import _Elaborator
@@ -866,6 +867,48 @@ class _PatternsMixin:
         for child in pat.args:
             self._collect_leaf_pattern_names(child, out)
 
+    def _alternative_uses(self: _Elaborator, pat: _Pattern) -> dict[str, tuple[object, ...]]:
+        """Keep loan modes, regions and grades that can disappear from the mathematical type."""
+        uses: dict[str, tuple[object, ...]] = {}
+
+        def visit(item: _Pattern, path: tuple[object, ...]) -> None:
+            self.tick()
+            for index, name in enumerate(item.names):
+                grade = pattern_grade(item.node) if index == 0 and item.node["kind"] == "binding_pattern" else None
+                uses[name] = (*path, grade)
+            fields: tuple[_RecordField, ...] = ()
+            if item.kind == "union":
+                fields = self.union_ctors[cast("str", item.value)][1].fields
+            elif item.kind == "record":
+                fields = self.records[cast("str", item.value)].fields
+            elif item.kind == "inductive":
+                fields = self.inductive_ctors[cast("str", item.value)][1].fields
+            for index, nested in enumerate(item.args):
+                use = fields[index].pattern_use if fields else None
+                visit(nested, (*path, use) if use else path)
+
+        visit(pat, ())
+        return uses
+
+    def _check_alternative_bindings(
+        self: _Elaborator, first: dict[str, _Binding], current: dict[str, _Binding],
+        first_uses: dict[str, tuple[object, ...]], pattern: _Pattern,
+    ) -> None:
+        if first.keys() != current.keys():
+            raise self.fail("type", "alternative patterns must bind the same names in every alternative", pattern.node)
+        uses = self._alternative_uses(pattern)
+        if first_uses != uses:
+            raise self.fail("type", "alternative bindings must agree on loan modes, regions and grades", pattern.node)
+        # Compare dependent payloads under the same local names, e.g. Vec<T, n>
+        # when the two constructors bind different fresh variables for n.
+        renamings = {cast("int", value.term.value): first[name].term for name, value in current.items()}
+        for name, binding in current.items():
+            actual = binding.type
+            for variable in self.free(actual) & renamings.keys():
+                actual = self.substitute(actual, variable, renamings[variable])
+            if not self.convertible(first[name].type, actual):
+                raise self.fail("type", f"alternative patterns bind '{name}' with different types", pattern.node)
+
     def _is_shared_in_borrow_source(self: _Elaborator, source: Node, term: _Term) -> bool:
         cur = self._unwrap_group(source)
         if (
@@ -910,6 +953,15 @@ class _PatternsMixin:
         next_seen = _seen | {type_key}
         if type_key in {"Seq", "Vec"} and args:
             return self._is_non_copyable_type(args[0], next_seen)
+        if family := self.inductives_by_type.get(type_key):
+            for constructor in family.constructors:
+                for field in constructor.fields:
+                    if field.pattern_use is not None and field.pattern_use[0] in {"owned", "ref"}:
+                        return True
+                    field_type = self._instantiate_generic_type(family.generic_vars, args, field.type)
+                    if self._is_non_copyable_type(field_type, next_seen) or self._result_paths("", field_type):
+                        return True
+            return False
         if rinfo := self.records_by_type.get(type_key):
             fbor = self.record_field_borrows.get(type_key, ())
             for idx, rf in enumerate(rinfo.fields):
@@ -1671,20 +1723,21 @@ class _PatternsMixin:
                     if scrut_var_id_0 == r_id or scrut_var_id_0 in s_set
                 ]
             )
-        cases = self.nodes(node["cases"])
-        if any(self.node(arm["pattern"])["kind"] == "or_pattern" for arm in cases):
-            if self._is_non_copyable_type(scrutinee.type) or self._result_paths("", scrutinee.type):
+        cases: list[Node] = []
+        first_alternative: dict[int, int] = {}
+        for arm in self.nodes(node["cases"]):
+            pattern = self.node(arm["pattern"])
+            if pattern["kind"] not in {"or_pattern", "grouped_pattern"}:
+                cases.append(arm)
+                continue
+            if not first_alternative and (self._is_non_copyable_type(scrutinee.type) or self._result_paths("", scrutinee.type)):
                 raise self.fail("unsupported", "alternative patterns require a copyable scrutinee without verdict obligations", node)
-            expanded: list[Node] = []
-            for arm in cases:
-                pattern = self.node(arm["pattern"])
-                if pattern["kind"] == "or_pattern":
-                    if arm.get("guard") is not None:
-                        raise self.fail("unsupported", "guarded alternative patterns require once-only guard checking", arm)
-                    expanded.extend({**arm, "pattern": alternative} for alternative in self.nodes(pattern["patterns"]))
-                else:
-                    expanded.append(arm)
-            cases = expanded
+            if arm.get("guard") is not None:
+                raise self.fail("unsupported", "guarded alternative patterns require once-only guard checking", arm)
+            start = len(cases)
+            for alternative in arm_alternatives(pattern):
+                first_alternative[len(cases)] = start
+                cases.append({**arm, "pattern": alternative})
         shared_in = self._is_shared_in_borrow_source(value_node, scrutinee.term)
         is_ghost = self._is_ghost_scrutinee(scrutinee.term)
         allow_aliasing = (
@@ -1700,6 +1753,7 @@ class _PatternsMixin:
             self.result_bindings[id(node)] = set()
         rows: list[_PatternRow] = []
         arm_pattern_bindings: list[dict[str, _Binding]] = []
+        first_uses: dict[str, tuple[object, ...]] = {}
         for arm_index, arm in enumerate(cases):
             self.node(arm, "expression_case" if expression_arms else "case")
             pat = self._parse_pattern(self.node(arm["pattern"]), set())
@@ -1715,6 +1769,11 @@ class _PatternsMixin:
                 whole_match_pattern=True,
             )
             self._check_as_pattern_ownership(pat, scrutinee.type, allow_aliasing=allow_aliasing)
+            if (start := first_alternative.get(arm_index)) is not None:
+                if start == arm_index:
+                    first_uses = self._alternative_uses(pat)
+                else:
+                    self._check_alternative_bindings(arm_pattern_bindings[start], bindings_for_arm, first_uses, pat)
             if nested_verdicts:
                 leaf_names: set[str] = set()
                 self._collect_leaf_pattern_names(pat, leaf_names)
@@ -2668,6 +2727,8 @@ class _PatternsMixin:
                             binder = covering.names[0]
                             reason = f"earlier pattern '{binder}' binds every value"
                         raise self.fail("type", f"unreachable match arm: {reason}", pattern.node)
+                if arm_index in first_alternative:
+                    raise self.fail("type", "unreachable match arm: earlier cases cover this alternative", pattern.node)
         if arm_uninit_sets:
             merged_uninit: set[str] = set()
             for s in arm_uninit_sets:

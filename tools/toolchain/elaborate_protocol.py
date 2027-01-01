@@ -108,6 +108,7 @@ _FIELDS: dict[str, set[str]] = {
     "pin_pattern": {"value"},
     "as_pattern": {"pattern", "name"},
     "not_pattern": {"pattern"}, "or_pattern": {"patterns"},
+    "grouped_pattern": {"names", "arguments"},
     "labeled_pattern": {"label", "pattern"},
     "quantifier": {"quantifier", "parameters", "value"},
     "contract": {"role", "value"},
@@ -173,6 +174,8 @@ _PATTERN_KINDS = {
     "nat_pattern", "constructor_pattern", "pin_pattern", "as_pattern",
 }
 _PATTERN_ARGUMENT_KINDS = _PATTERN_KINDS | {"labeled_pattern"}
+_ARM_ALTERNATIVES = _PATTERN_KINDS | {"grouped_pattern"}
+_ARM_PATTERNS = _ARM_ALTERNATIVES | {"or_pattern"}
 
 
 def _closed_pattern(value: object) -> bool:
@@ -886,7 +889,7 @@ class _SurfaceSyntaxDecoder:
                         cursor = after + 1
                 cursor = self._token(node, cursor, b"}")
         elif kind == "case":
-            if not isinstance(node["pattern"], dict) or node["pattern"].get("kind") not in (_PATTERN_KINDS | {"or_pattern"}):
+            if not isinstance(node["pattern"], dict) or node["pattern"].get("kind") not in _ARM_PATTERNS:
                 raise self.error("protocol", "match arm requires a pattern node", node)
             cursor = self._child(node, span, cursor, node["pattern"])
             if "guard" in node:
@@ -896,7 +899,7 @@ class _SurfaceSyntaxDecoder:
             self._sequence_envelope(node, span, "statements", cursor)
             return
         elif kind == "expression_case":
-            if not isinstance(node["pattern"], dict) or node["pattern"].get("kind") not in (_PATTERN_KINDS | {"or_pattern"}):
+            if not isinstance(node["pattern"], dict) or node["pattern"].get("kind") not in _ARM_PATTERNS:
                 raise self.error("protocol", "match arm requires a pattern node", node)
             cursor = self._child(node, span, cursor, node["pattern"])
             if "guard" in node:
@@ -941,17 +944,21 @@ class _SurfaceSyntaxDecoder:
             if node.get("grade") is not None:
                 cursor = self._token(node, cursor, b"@")
                 cursor = self._child(node, span, cursor, node["grade"])
-        elif kind == "constructor_pattern":
-            cname = node["name"]
+        elif kind in {"constructor_pattern", "grouped_pattern"}:
+            names = node["names"] if kind == "grouped_pattern" else [node["name"]]
+            if not isinstance(names, list) or (kind == "grouped_pattern" and len(names) < 2):
+                raise self.error("protocol", "grouped pattern requires at least two constructors", node)
             arguments = node["arguments"]
-            if (not isinstance(cname, dict) or not isinstance(cname.get("text"), str)
-                    or not cname["text"].rsplit(".", 1)[-1]
-                    or not ("A" <= cname["text"].rsplit(".", 1)[-1][0] <= "Z")):
-                raise self.error("protocol", "constructor_pattern requires an uppercase constructor name", node)
+            for cname in names:
+                if (not isinstance(cname, dict) or not isinstance(cname.get("text"), str)
+                        or not cname["text"].rsplit(".", 1)[-1]
+                        or not ("A" <= cname["text"].rsplit(".", 1)[-1][0] <= "Z")):
+                    raise self.error("protocol", "constructor_pattern requires an uppercase constructor name", node)
             if (not isinstance(arguments, list)
                     or any(not isinstance(item, dict) or item.get("kind") not in _PATTERN_ARGUMENT_KINDS for item in arguments)):
                 raise self.error("protocol", "constructor_pattern arguments must be pattern nodes", node)
-            cursor = self._child(node, span, cursor, cname)
+            cursor = (self._list(node, span, cursor, names, b"{", b"}") if kind == "grouped_pattern"
+                      else self._child(node, span, cursor, names[0]))
             if arguments:
                 cursor = self._list(node, span, cursor, arguments)
         elif kind == "labeled_pattern":
@@ -985,8 +992,8 @@ class _SurfaceSyntaxDecoder:
         elif kind == "or_pattern":
             patterns = node["patterns"]
             if (not isinstance(patterns, list) or len(patterns) < 2
-                    or any(not _closed_pattern(pattern) for pattern in patterns)):
-                raise self.error("protocol", "alternative patterns require at least two nonbinding alternatives", node)
+                    or any(not isinstance(p, dict) or p.get("kind") not in _ARM_ALTERNATIVES for p in patterns)):
+                raise self.error("protocol", "alternative patterns require at least two patterns", node)
             for index, pattern in enumerate(patterns):
                 if index:
                     cursor = self._token(node, cursor, b"or")
@@ -1368,6 +1375,10 @@ class _SurfaceSyntaxDecoder:
                 raise self.error("profile", f"the synchronous release excludes '{word}'", node)
         if kind == "calc" and not in_proof:
             raise self.error("type", "'calc' requires a proof block", node)
+        if kind in {"or_pattern", "grouped_pattern"} and role not in {
+            ("case", "pattern"), ("expression_case", "pattern"),
+        } and not (kind == "grouped_pattern" and role == ("or_pattern", "patterns")):
+            raise self.error("protocol", "alternative patterns require a match arm", node)
         if kind == "calc_step" and role != ("calc", "steps"):
             raise self.error("protocol", "calculation step requires a calc block", node)
         if kind == "witness" and role not in {("assert", "by"), ("calc_step", "by"), ("proof_by", "value")}:

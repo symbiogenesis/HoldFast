@@ -4,6 +4,8 @@
 from collections.abc import Iterator
 from typing import TYPE_CHECKING, cast
 
+from toolchain.jsonutil import canonical_bytes
+
 if TYPE_CHECKING:
     from toolchain.parser import Json
 
@@ -31,6 +33,33 @@ def strip_spans(node: Json) -> Json:
             if key not in {"span", "source_sha256"}
         }
     return node
+
+
+def pattern_grade(node: dict[str, object]) -> bytes | None:
+    """Compare grade annotations without making source byte positions significant."""
+    value = node.get("grade")
+    return canonical_bytes(strip_spans(cast("Json", value))) if value is not None else None
+
+
+def arm_alternatives(pattern: dict[str, object]) -> Iterator[dict[str, object]]:
+    """Yield ordinary patterns in source order, retaining shared argument locations."""
+    if pattern["kind"] == "or_pattern":
+        for child in cast("list[dict[str, object]]", pattern["patterns"]):
+            yield from arm_alternatives(child)
+    elif pattern["kind"] == "grouped_pattern":
+        for name in cast("list[dict[str, object]]", pattern["names"]):
+            yield {"kind": "constructor_pattern", "name": name,
+                   "span": name["span"], "arguments": pattern["arguments"]}
+    else:
+        yield pattern
+
+
+def expanded_cases(cases: list[dict[str, object]]) -> Iterator[dict[str, object]]:
+    """Expand match arms after syntax validation, keeping the original subject and body."""
+    for case in cases:
+        pattern = cast("dict[str, object]", case["pattern"])
+        for alternative in arm_alternatives(pattern):
+            yield case if alternative is pattern else {**case, "pattern": alternative}
 
 
 def scoped_using_projection(root: dict[str, object]) -> dict[str, object]:

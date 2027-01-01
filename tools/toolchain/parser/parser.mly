@@ -173,16 +173,16 @@ let build_as_pattern first last pattern binder grade =
     make "as_pattern" first last
       ([("pattern", pattern.syntax); ("name", binder)] @ grade_fields grade)
       (pattern :: children grade)
-let rec has_pattern_binder = function
-  | Object (("kind", String ("binding_pattern" | "as_pattern")) :: _) -> true
+let rec pattern_binders = function
   | Object fields ->
-      List.exists (fun (key, value) ->
-        List.mem key ["pattern"; "patterns"; "arguments"] && has_pattern_binder value) fields
-  | Array values -> List.exists has_pattern_binder values
-  | _ -> false
-let require_closed_patterns first patterns =
-  if List.exists (fun p -> has_pattern_binder p.syntax) patterns then
-    refuse_syntax first "negated and alternative patterns cannot introduce bindings"
+      let nested = List.concat_map (fun (key, value) ->
+        if List.mem key ["pattern"; "patterns"; "arguments"] then pattern_binders value else []) fields in
+      (match List.assoc_opt "kind" fields with
+       | Some (String ("binding_pattern" | "as_pattern")) -> name_text (List.assoc "name" fields) :: nested
+       | _ -> nested)
+  | Array values -> List.concat_map pattern_binders values
+  | _ -> []
+let sorted_binders pattern = List.sort String.compare (pattern_binders pattern.syntax)
 let rec is_range = function
   | Object (("kind", String "range") :: _) -> true
   | Object (("kind", String "group") :: ("span", _) :: ("value", value) :: _) -> is_range value
@@ -949,14 +949,25 @@ s_assignment:
 s_match_arm_head:
   pattern=s_arm_pattern guard=option(s_expression_guard) FATARROW { pattern, guard }
 s_arm_pattern:
-  first=s_pattern rest=list(s_alternative_pattern)
+  first=s_arm_alternative rest=list(s_alternative_pattern)
     { match rest with
       | [] -> first
       | _ -> let patterns = first :: rest in
-          require_closed_patterns $startpos patterns;
+          let names = sorted_binders first in
+          if List.exists (fun p -> sorted_binders p <> names) rest then
+            refuse_syntax $startpos "alternative patterns must bind the same names in every alternative";
           make "or_pattern" $startpos $endpos [("patterns", array patterns)] patterns }
 s_alternative_pattern:
-  PATTERN_OR pattern=s_pattern { pattern }
+  PATTERN_OR pattern=s_arm_alternative { pattern }
+s_arm_alternative:
+  pattern=s_pattern { pattern }
+| LBRACE first=s_path COMMA rest=comma_nonempty_list(s_path) RBRACE values=option(s_pattern_arguments)
+    { let names = first :: rest in
+      if List.exists (fun n -> not (is_constructor_spelling (name_text n))) names then
+        refuse_syntax $startpos "grouped patterns require uppercase constructor names";
+      if values = Some [] then refuse_syntax $startpos "omit '()' on a nullary constructor group";
+      let args = Option.value ~default:[] values in
+      make "grouped_pattern" $startpos $endpos [("names", Array names); ("arguments", array args)] args }
 s_match_case:
   arm=s_match_arm_head statement=s_statement_with(s_nonempty_simple_statement) option(COMMA)
     { let pattern, guard = arm in
@@ -1119,7 +1130,7 @@ s_comparison(opening):
 s_is_pattern:
   pattern=s_pattern { pattern }
 | PATTERN_NOT pattern=s_pattern
-    { require_closed_patterns $startpos [pattern];
+    { if pattern_binders pattern.syntax <> [] then refuse_syntax $startpos "negated patterns cannot introduce bindings";
       make "not_pattern" $startpos $endpos [("pattern", pattern.syntax)] [pattern] }
 s_comparison_tail:
   op=comparison_operator right=s_pipe(s_parameter_open) { op, right }

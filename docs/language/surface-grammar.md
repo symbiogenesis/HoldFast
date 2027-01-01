@@ -966,18 +966,30 @@ Each shorthand preserves the original permissions, proof rules and runtime
 operations. Consumers must reject [unsupported forms](reference.md#how-to-read-this-reference).
 
 **Negated and alternative patterns.** `value is not None` means
-`!(value is None)`. An alternative pattern, such as `None or Invalid`,
-uses a single match arm for either case. The initial forms admit only
-nonbinding patterns, including wildcards whose discard is independently
-legal. Negation binds no names, evaluates the subject once, and does not
-discard or move it. An alternative uses the same scrutinee and tests
-alternatives in source order; coverage, reachability, discards, loans,
-grades and branch obligations must be valid for every alternative
-individually. Initially alternative arms require a copyable scrutinee
-and omit guards; the scrutinee cannot carry a pending result-verdict
-obligation. A shared arm is not a permission to join distinct resources
-or to duplicate the subject. Binding patterns (including `as` binders)
-inside either form are refused.
+`!(value is None)`. Negation evaluates the subject once without moving or
+discarding it and forbids bindings, including `as`.
+
+An unguarded statement or expression arm can share a body across patterns
+separated by `or`. For constructors with the same argument patterns,
+`{Throttled, Unavailable}(seconds)` means
+`Throttled(seconds) or Unavailable(seconds)`.
+The [retry example](../../examples/grouped_matchers.hf) reads the delay from
+whichever response arrived. Each group contains at least two constructor
+paths, allows a trailing comma and accepts the usual positional or
+[labeled arguments](#concise-authoring-syntax). Omit parentheses for
+nullary cases, as in `{Ready, Idle}`. A group can also appear on either
+side of `or`. These forms belong only at the top of a match arm.
+
+Evaluate the subject once and try alternatives from left to right. Only
+the first matching alternative supplies bindings and runs the body. Every
+alternative must bind the same names exactly once, with definitionally
+equal types after aligning dependent binders by name. Loan modes, regions
+and grade annotations must agree. Positions may differ, as in
+`Left(x, y) or Right(y, x)`. Check coverage, reachability, discards, loans,
+grades and branch obligations for each alternative individually.
+The subject must be copyable and free of pending result-verdict obligations.
+The shared body cannot join distinct resources. Indexed inductive families
+require separate arms in the mathematical prototype.
 [Pattern test scope](#pattern-test-scope) ·
 [Resource joins](core-design.md#dependency-and-joins)
 
@@ -1093,7 +1105,7 @@ Schema 2 records each shorthand as written.
 
 | Syntax | Stored form |
 | --- | --- |
-| Negation and alternatives | `not_pattern` contains one pattern and `or_pattern` contains the alternatives. |
+| Negation and alternatives | `not_pattern` contains one pattern. `or_pattern` stores ordered `patterns`. A `grouped_pattern` stores located constructor `names` and one shared `arguments` list. |
 | `out let` | `out_variable` sets `immutable: true`. |
 | Scoped disposal | `using_block` contains its binding and body. |
 | Dotted update | The field name spans the full path. |

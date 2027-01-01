@@ -12,7 +12,7 @@ from graphlib import CycleError, TopologicalSorter
 from typing import Literal, cast
 
 from toolchain import regions
-from toolchain.surface_syntax import scoped_using_projection
+from toolchain.surface_syntax import expanded_cases, scoped_using_projection
 
 type Mode = Literal["shared", "exclusive", "shared_mut"]
 type AccessKind = Literal["read", "write", "move"]
@@ -4233,7 +4233,7 @@ class _FunctionLowerer:
             if kind == "match_expression":
                 scrutinee = _ast_node(expr.get("scrutinee") or expr["value"])
                 raw_arms = expr.get("arms") if "arms" in expr else expr.get("cases", [])
-                arms = _ast_nodes(raw_arms)
+                arms = list(expanded_cases(_ast_nodes(raw_arms)))
                 checks_case = any(_checks_constructor(arm["pattern"]) for arm in arms)
                 transfers = id(expr) in self.result_bindings
                 current, scrutinee_captures = self._lower_expr(
@@ -4840,7 +4840,7 @@ class _FunctionLowerer:
             if kind == "match":
                 scrutinee = _ast_node(stmt.get("scrutinee") or stmt["value"])
                 raw_arms = stmt.get("arms") if "arms" in stmt else stmt.get("cases", [])
-                arms = _ast_nodes(raw_arms)
+                arms = list(expanded_cases(_ast_nodes(raw_arms)))
                 checks_case = any(_checks_constructor(arm["pattern"]) for arm in arms)
                 transfers = id(stmt) in self.result_bindings
                 current, scrutinee_captures = self._lower_expr(

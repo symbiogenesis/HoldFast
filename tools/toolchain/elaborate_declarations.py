@@ -54,6 +54,7 @@ from toolchain.elaborate_types import (
     definition_expression,
     runtime_site,
 )
+from toolchain.surface_syntax import pattern_grade
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -213,6 +214,16 @@ class _NatInduction:
 
 
 class _DeclarationsMixin:
+    def _pattern_field_use(
+        self: _Elaborator, parameter: Node,
+    ) -> tuple[str | None, str | None, tuple[str, ...], bytes | None] | None:
+        qualifiers = self._extract_type_region_qualifiers(self.node(parameter["type"]))
+        grade = pattern_grade(parameter)
+        if (qualifiers.modifier is None and qualifiers.region is None and not qualifiers.type_regions
+                and grade is None):
+            return None
+        return qualifiers.modifier, qualifiers.region, qualifiers.type_regions, grade
+
     def _proof_body(self: _Elaborator, declaration: Node) -> Node:
         body = self.node(declaration["body"])
         empty = body["kind"] == "block" and body["statements"] == []
@@ -611,6 +622,7 @@ class _DeclarationsMixin:
                     ftype,
                     proj_emitted,
                     readonly_span=cast("int", fvar.value) in self.readonly_span_vars,
+                    pattern_use=self._pattern_field_use(parameters[idx]),
                 )
             )
 
@@ -1598,8 +1610,9 @@ class _DeclarationsMixin:
             self.globals[cname] = ctor_binding
             self.constants[ctor_emitted] = ctor_binding
             ctor_fields = tuple(
-                _RecordField(fname, fvar, self.types[cast("int", fvar.value)], "")
-                for fname, fvar in zip(field_names, field_vars, strict=True)
+                _RecordField(fname, fvar, self.types[cast("int", fvar.value)], "",
+                             pattern_use=self._pattern_field_use(parameter))
+                for fname, fvar, parameter in zip(field_names, field_vars, self.nodes(ctor_node["parameters"]), strict=True)
             )
             union_ctors.append(
                 _UnionCtor(
