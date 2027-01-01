@@ -4,8 +4,7 @@
 from pathlib import Path
 from typing import Final
 
-from toolchain import packet_bundle, packet_clight_binding, packet_clight_caller
-from toolchain.hashing import read_bounded, sha256_bytes
+from toolchain import packet_clight_binding, packet_clight_caller
 
 type Record = dict[str, object]
 
@@ -35,38 +34,25 @@ NODES: Final = (
     "move __vos_typed_94_101_result#460:u8 __vos_typed_94_101 expectedChecksum#83:u8",
     "if ne:i32(__vos_typed_94_100_result#459:u8,__vos_typed_94_101_result#460:u8) reject skip",
 )
-_EXPECTED: Final = ("\n".join(NODES) + "\n").encode("ascii")
-
-
-def _check(raw: bytes) -> None:
-    if raw != _EXPECTED:
-        raise ValueError("internal validator checksum decision differs from the checked statements")
+_MUTATIONS: Final = (
+    ("signed_length", b"cast:u64", b"cast:i64"),
+    ("guard_frame", b"guards 6", b"guards 5"),
+    ("wrong_pointer", b"pkt#64", b"dst#61"),
+    ("wrong_length", b"97 rawLen#78", b"97 expectedChecksum#83"),
+    ("call_target", b"Checksum#81", b"Checksum#80"),
+    ("result", b"call $128", b"call $127"),
+    ("both_actual", b"101 expectedChecksum#83", b"101 actualChecksum#85"),
+    ("comparison", b"if ne:", b"if eq:"),
+    ("branch", b"reject skip", b"skip reject"),
+)
 
 
 def observe(work: Path) -> Record:
-    with packet_bundle.subject(work / "observed", "packet-decision.txt").open("rb") as stream:
-        raw = read_bounded(stream, len(_EXPECTED))
-    _check(raw)
-    refused = []
-    for label, old, new in (
-        ("signed_length", b"cast:u64", b"cast:i64"),
-        ("guard_frame", b"guards 6", b"guards 5"),
-        ("wrong_pointer", b"pkt#64", b"dst#61"),
-        ("wrong_length", b"97 rawLen#78", b"97 expectedChecksum#83"),
-        ("call_target", b"Checksum#81", b"Checksum#80"),
-        ("result", b"call $128", b"call $127"),
-        ("both_actual", b"101 expectedChecksum#83", b"101 actualChecksum#85"),
-        ("comparison", b"if ne:", b"if eq:"),
-        ("branch", b"reject skip", b"skip reject"),
-    ):
-        try:
-            _check(raw.replace(old, new, 1))
-        except ValueError:
-            refused.append(label)
-        else:
-            raise ValueError(f"validator checksum control passed unexpectedly: {label}")
-    return {"nodes": raw.decode("ascii").splitlines(), "nodes_sha256": sha256_bytes(raw),
-            "refused_observations": refused}
+    return packet_clight_binding.observe_statements(
+        work, "packet-decision.txt", NODES, _MUTATIONS,
+        mismatch="internal validator checksum decision differs from the checked statements",
+        subject="validator checksum",
+    )
 
 
 def observed_equality(nodes: list[str], manifest: Record) -> tuple[list[Record], str]:
