@@ -85,6 +85,21 @@ def _octicon_upgrade() -> None:
                and new_notice != before_notice, "the Octicons upgrade left stale revision documentation")
 
 
+def _sanitizer_prelude() -> None:
+    prefix = b"/*! license */\nfunction helper() {}\nconst entries = Object.entries"
+    export = b"\nexport { purify_default as default };"
+    with tempfile.TemporaryDirectory() as temporary:
+        archive = Path(temporary) / "dompurify.tgz"
+        for tail in (b";", b", objectKeys = Object.keys;"):
+            _archive(archive, {"package/dist/purify.es.mjs": prefix + tail + export})
+            ensure(dependency_browser._sanitizer_prelude(archive) == b"function helper() {}",
+                   "a declaration separator changed the reviewed Babel helper bytes")
+        for source in (prefix + b"Extra;" + export, prefix + b";"):
+            _archive(archive, {"package/dist/purify.es.mjs": source})
+            with raises(ValueError):
+                dependency_browser._sanitizer_prelude(archive)
+
+
 def _browser_sanitizer() -> None:
     renderer = b"authoritative editor sanitizer"
     source_map = b"\n//# sourceMappingURL=ignored.map"
@@ -256,6 +271,7 @@ def cases() -> list[Case]:
     return [
         Case("npm archives require registry SRI and preserve recorded bytes", _checked_archive),
         Case("Octicons upgrades preserve the standalone SVG notice", _octicon_upgrade),
+        Case("the Babel prelude ends at separate or grouped DOMPurify declarations", _sanitizer_prelude),
         Case("the verified browser build swaps the embedded sanitizer", _browser_sanitizer),
         Case("Pages and Monaco share only verified esbuild archives", _verified_esbuild_cache),
         Case("a failed parallel download stops the editor build", _rejected_bundle_input),

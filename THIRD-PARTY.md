@@ -301,8 +301,8 @@ listed below. The dependency updater qualifies the resulting editor and worker i
 | Published notice | Scope |
 | --- | --- |
 | `LICENSE.txt` and `ThirdPartyNotices.txt` | Monaco MIT and the upstream notices, including marked, TypeScript, Unicode, DOM, WebGL and HTML materials under their stated terms |
-| `DOMPurify-LICENSE.txt` | Cure53 and contributors, using the Apache-2.0 option from [DOMPurify 3.5.2](https://github.com/cure53/DOMPurify/blob/3.5.2/LICENSE) |
-| `babel-LICENSE.txt` | MIT copyright Sebastian McKenzie and contributors, with Facebook, Inc. attribution for regenerator. DOMPurify bundles iterator and generator helpers. The notice comes from the [@babel/helpers 7.29.20 archive](https://registry.npmjs.org/@babel/helpers/-/helpers-7.29.20.tgz) selected by the [sanitizer lock](https://github.com/cure53/DOMPurify/blob/3.5.2/package-lock.json). |
+| `DOMPurify-LICENSE.txt` | Cure53 and contributors, using the Apache-2.0 option from [DOMPurify 3.5.3](https://github.com/cure53/DOMPurify/blob/3.5.3/LICENSE) |
+| `babel-LICENSE.txt` | MIT copyright Sebastian McKenzie and contributors, with Facebook, Inc. attribution for regenerator. DOMPurify bundles iterator and generator helpers. The notice comes from the [@babel/helpers 7.29.20 archive](https://registry.npmjs.org/@babel/helpers/-/helpers-7.29.20.tgz) selected by the [sanitizer lock](https://github.com/cure53/DOMPurify/blob/3.5.3/package-lock.json). |
 | `VSCode-Diff-LICENSE.txt` | MIT copyright Microsoft Corporation from the [@vscode/diff 0.0.2-145 package](https://registry.npmjs.org/@vscode/diff/-/diff-0.0.2-145.tgz) |
 | `Codicons-LICENSE.txt` | CC-BY-4.0 attribution and terms for [Microsoft and contributors' Codicons](https://github.com/microsoft/vscode-codicons#legal-notices) |
 
