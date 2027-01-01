@@ -137,7 +137,8 @@ def _bundle(root: Path, workspace: Path, lock: Path, destination: Path) -> tuple
             raise ValueError("SCIP index exceeds its byte budget")
     files = {path: doc.source for path, doc in docs.items()}
     files["index.scip"] = bytes(index)
-    incomplete = sorted(module for module, output in outputs.items() if not _has_complete_reference_coverage(module, output, nav))
+    incomplete = sorted(module for module, output in outputs.items()
+                        if not _has_complete_reference_coverage(module, output, nav, qualified_imports=True))
     manifest: packages.Object = {"schema": 1, "scip_schema_sha256": SCHEMA, "root": destination.as_uri(),
                                  "exporter_sha256": exporter_digest,
                                  "lock_sha256": packages._sha(raw), "complete": not incomplete,
