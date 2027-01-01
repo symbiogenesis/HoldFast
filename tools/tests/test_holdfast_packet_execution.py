@@ -44,6 +44,8 @@ def _transcripts() -> None:
                and "packet_storage_dispatch.v" in dict(units), "missing packed dispatcher evidence")
         ensure("PacketStorageSharing.through" in refs and "packet_storage_sharing.v" in dict(units),
                "missing packed loan restoration proof")
+        ensure("PacketStorageSwitch.resume" in refs and "packet_storage_switch.v" in dict(units),
+               "missing packed context restoration proof")
     for name in records:
         key = name.replace("-", "_")
         ensure(f"StoredPacket.entry_{key}" in refs and f"boundary_{key}".encode() in stored,
@@ -383,7 +385,7 @@ def _dispatch() -> list[str]:
 
 def _packed_dispatch() -> list[str]:
     return [
-        "Require Import packet_storage_dispatch packet_storage_sharing.",
+        "Require Import packet_storage_dispatch packet_storage_sharing packet_storage_switch.",
         "Module PackedSchedule.",
         "Import PacketStorageReader StoredOwner.",
         "Module P := PacketStorageDispatch.",
@@ -417,6 +419,23 @@ def _packed_dispatch() -> list[str]:
         "Example any_order : sweep [0%nat;1%nat] = Some ([],Some (Some 255,false,true)) /\\",
         "  sweep [1%nat;0%nat] = sweep [0%nat;1%nat] /\\ sweep [0%nat] = Some ([1%nat],None) /\\",
         "  sweep [0%nat;0%nat] = None /\\ sweep [2%nat;1%nat] = None.",
+        "Proof. vm_compute. repeat split. Qed.",
+        "Module Switch := PacketStorageSwitch.",
+        "Definition resumed := option_map (fun b => Switch.batches cfg b",
+        "  [firstn 2 planned; []; firstn 5 (skipn 2 planned); []; skipn 7 planned]) (P.begin cfg full 0).",
+        "Example pause_after_copy : option_map fst resumed = observed [] /\\",
+        "  option_map (fun pair => StoredOwner.write owner (P.latch (snd pair)) 7) resumed =",
+        "    Some (Some (Some 255,false,true)).",
+        "Proof. vm_compute. repeat split. Qed.",
+        "Definition saved := Switch.save (snd (attempt full)).",
+        "Definition reload slots := Switch.restore full",
+        "  (Switch.slot (Switch.address saved) slots (Switch.returns_to saved) (Switch.halted saved)).",
+        "Definition try_load slots := match consumer with",
+        "  | T.Resume text => option_map (fun pair => S.registers (snd pair) 7)",
+        "      (S.step (reload slots) (nth 1 text 0)) | _ => None end.",
+        "Example lost_tag : let first := firstn 31 (Switch.words saved) in",
+        "  try_load (Switch.words saved) = Some (Some (false,16)) /\\ try_load first = None /\\",
+        "  try_load (first ++ [Some (false,StoredOwner.grant_word 2)]) = None.",
         "Proof. vm_compute. repeat split. Qed.",
         "End PackedSchedule.",
     ]
@@ -780,7 +799,7 @@ def _kernel() -> None:
             "packet_sentry_switch.v", "packet_startup.v", "packet_roundtrip.v", "packet_storage_call.v",
             "packet_abi.v", "packet_handoff.v",
             "packet_storage_reader.v", "packet_storage_owner.v", "packet_storage_cleanup.v",
-            "packet_storage_dispatch.v", "packet_storage_sharing.v",
+            "packet_storage_dispatch.v", "packet_storage_sharing.v", "packet_storage_switch.v",
             "packet_restart.v", "packet_callback_order.v", "packet_schedule.v", "packet_progress.v",
             "packet_transport.v", "packet_control.v", "packet_resumed_control.v",
             "packet_physical_stack.v", "packet_verdict.v",

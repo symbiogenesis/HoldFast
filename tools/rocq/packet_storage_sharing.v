@@ -153,6 +153,24 @@ Definition policy cfg out lo hi code raw a d s b :=
       X.clean out (latch final) /\ Y.available code raw (latch final) a d /\
       forall h q r, step cfg q final h r = None.
 
+Theorem recover cfg out lo hi code raw a d s b t old :
+  (forall i, L.confined lo hi (L.isolated s i)) ->
+  D.Valid cfg s t old -> Matches out lo hi b t ->
+  Y.blocked code raw out -> reuse code raw a d out ->
+  policy cfg out lo hi code raw a d s b.
+Proof.
+  intros start valid same blocked release.
+  split; [exact (retired _ _ _ _ _ _ _ _ start valid same)|].
+  split; [exact (rights _ _ _ _ _ _ _ _ _ blocked release same)|].
+  split; [now exists t,old|].
+  intros cuts order perm budgets.
+  destruct (completion _ _ _ _ _ _ _ _ _ _ valid same perm budgets)
+    as (final & ran & empty & restored & clean & stale).
+  exists final. split; [exact ran|]. split; [exact empty|]. split; [exact restored|].
+  split; [exact clean|]. split; [|exact stale].
+  exact (release _ (proj1 clean) (proj1 (proj2 clean) 15%N eq_refl)).
+Qed.
+
 (* The owner receives exactly the latch of the drained packed table.
    With at least one reader both the instruction and the core write
    are blocked. A failed validator call cannot open a reader table. *)
@@ -191,15 +209,7 @@ Proof.
     pose proof (histories _ _ _ cfg _ _ inputs paired) as trace.
     destruct (dispatch _ _ _) as [answers last]. cbn [snd]. destruct trace as [_ same].
     destruct (D.histories _ _ _ _ (requests inputs) (D.initial _ _ _ _ init)) as [old [valid _]].
-    split; [exact (retired _ _ _ _ _ _ _ _ start valid same)|].
-    split; [exact (rights _ _ _ _ _ _ _ _ _ blocked release same)|].
-    split; [eexists; exists old; now split; [exact valid|exact same]|].
-    intros cuts order perm budgets.
-    destruct (completion _ _ _ _ _ _ _ _ _ _ valid same perm budgets)
-      as (final & ran & empty & restored & clean & stale).
-    exists final. split; [exact ran|]. split; [exact empty|]. split; [exact restored|].
-    split; [exact clean|]. split; [|exact stale].
-    exact (release _ (proj1 clean) (proj1 (proj2 clean) 15%N eq_refl)).
+    exact (recover _ _ _ _ _ _ _ _ _ _ _ _ start valid same blocked release).
 Qed.
 
 Definition complete reader code f i log a m es :=
