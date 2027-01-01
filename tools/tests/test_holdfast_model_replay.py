@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from tests.harness import Case, ensure, raises
 from tests.test_holdfast_elaborate import _binary, _boolean, _variable
-from tests.test_holdfast_model_check import _machine
+from tests.test_holdfast_model_check import _machine, _observe_swap, _swap
 from toolchain import model_check, rocq_cache
 from toolchain.parser import Json
 
@@ -48,6 +48,27 @@ def _bounds() -> None:
             model_check.check(source, tree, "Demo", progress=strong, replay_rocq=True)
 
 
+def _observations() -> None:
+    source, tree = _swap(_boolean(True))
+    with patch.object(rocq_cache, "verify_gallina_units", return_value=([], 0, 0)) as replay:
+        for bound in ("MAX_PROGRESS_REPLAY_WORK", "MAX_OBSERVER_REPLAY_ROWS", "MAX_OBSERVER_REPLAY_WORK",
+                      "MAX_OBSERVER_REPLAY_FIELDS"):
+            with patch.object(model_check, bound, 1):
+                result = model_check.check(source, tree, "Demo", observer=_observe_swap, replay_rocq=True)
+                ensure(result.get("reason") == "observer-replay-limit" and "rocq" not in result,
+                       "kernel replay exceeded its bound")
+        bad = model_check.check(source, tree, "Demo", observer=lambda *_: b"", replay_rocq=True)
+        ensure(bad["status"] == "mismatch" and replay.call_count == 0, "certified missing reset")
+        report = model_check.check(source, tree, "Demo", observer=_observe_swap, replay_rocq=True)
+        first = replay.call_args.args[0][-1][1]
+        ensure(report["status"] == "edges-checked" and first.count(b"sample [") == 4,
+               "lost an observed path")
+        deep = model_check.check(source, tree, "Demo", observer=_observe_swap, observer_depth=2, replay_rocq=True)
+        second = replay.call_args.args[0][-1][1]
+        ensure(second != first and second.count(b"sample [") == deep["runs"],
+               "different sets of observations used the same proof")
+
+
 def _counterexample() -> None:
     from musil import LivenessResult
 
@@ -67,5 +88,6 @@ def _counterexample() -> None:
 def cases() -> list[Case]:
     return [
         Case("progress replay binds mixed fairness, answers, trace and completeness", _bounds),
+        Case("bind all observer runs and withhold proof on interruption or exhaustion", _observations),
         Case("recheck the reported cycle and reject false progress in Rocq", _counterexample, lane="toolchain"),
     ]

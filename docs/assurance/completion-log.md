@@ -514,6 +514,20 @@ carry no completed hours.
 | Q25xu | X | 12 | 6–18 | n/a | n/a |
 | Q25xv | X | 16 | 8–24 | n/a | n/a |
 | Q25xw | X | 12 | 6–18 | n/a | n/a |
+| Q25xx | X | 6 | 3–9 | n/a | n/a |
+| Q25xy | X | 8 | 4–12 | n/a | n/a |
+| Q25xz | X | 8 | 4–12 | n/a | n/a |
+| Q25ya | X | 6 | 3–9 | n/a | n/a |
+| Q25yb | X | 8 | 4–12 | n/a | n/a |
+| Q25yc | X | 4 | 2–6 | n/a | n/a |
+| Q25yd | X | 14 | 8–20 | n/a | n/a |
+| Q25ye | X | 18 | 10–26 | n/a | n/a |
+| Q25yf | X | 16 | 9–23 | n/a | n/a |
+| Q25yg | X | 18 | 9–27 | n/a | n/a |
+| Q25yh | X | 20 | 10–30 | n/a | n/a |
+| Q25yi | X | 14 | 7–21 | n/a | n/a |
+| Q25yj | X | 20 | 10–30 | n/a | n/a |
+| Q25yk | X | 16 | 8–24 | n/a | n/a |
 
 <a id="q19-qualify-existing-proof-tooling-and-one-reusable-component"></a>
 
@@ -13026,4 +13040,173 @@ fairness for reconnection and first delivery. Removing either assumption
 yields a replayable cycle. The [restart test](../../tools/tests/test_holdfast_append_upgrade.py#_restart)
 recovers both committed identities after process exit. The tests use
 one host and one request key.
+[Remaining Q25ib obligations](../../PLAN.md#q25ib)
+
+<a id="q25xx-decide-mixed-range-acquisition-and-restore-the-original-loan-state"></a>
+
+## Q25xx · Decide mixed range acquisition and restore the original loan state
+
+Rocq checks the [batch decision](../../tools/rocq/source_safety_ranges_review.v#decision)
+against entry eligibility and pairwise independence. A pair of nonempty
+ranges may overlap only when both are shared. Closing the batch in
+reverse [restores the entry state](../../tools/rocq/source_safety_ranges_review.v#restoration).
+The controls include touching and empty ranges, missing owners and reused duties.
+[Remaining Q25tb obligations](../../PLAN.md#q25tb)
+
+<a id="q25xy-protect-caller-loans-through-original-and-erased-call-prefixes"></a>
+
+## Q25xy · Protect caller loans through original and erased call prefixes
+
+With typed linkage and the [frame check](../../tools/rocq/source_safety_protected.v#check_frame),
+[each prefix](../../tools/rocq/source_safety_ranges_review.v#every_prefix)
+preserves the protected loans, excludes writes and excludes reads of
+exclusively lent cells. The check rejects a provider that releases a
+loan, writes, restores the value and borrows again.
+[Remaining Q25tb obligations](../../PLAN.md#q25tb)
+
+<a id="q25xz-restore-mixed-loans-or-transfer-a-shared-child-on-five-recursive-call-exits"></a>
+
+## Q25xz · Restore mixed loans or transfer a shared child on five recursive call exits
+
+The [recursive invocation](../../tools/rocq/source_safety_ranges_review.v#checked_invocation)
+counts calls, reads shared input and writes disjoint scratch. The
+[five exits](../../tools/rocq/source_safety_ranges_review.v#exits)
+cover normal release, error, break, continue and transfer of a readable
+child. A separate nonlocal view remains live. The
+[scope](source-theory.md#mixed-ranges-across-opaque-calls) requires
+unique owner keys for exact implicit cleanup. The safety audit checked
+59 statements across 19 units with no assumptions.
+[Remaining Q25tb obligations](../../PLAN.md#q25tb)
+
+<a id="q25ya-parse-iteration-modes-element-types-grades-and-positions-in-holdfast"></a>
+
+## Q25ya · Parse iteration modes, element types, grades and positions in HoldFast
+
+The [iteration parser](../../tools/toolchain/parser/Types.hf#Iterate)
+indexes range and collection binders, all three modes, nested type
+arguments, optional grades and index names. Tests reject swapped or
+missing fields, malformed types and invalid modes or separators.
+[Remaining Q25de obligations](../../PLAN.md#q25de)
+
+<a id="q25yb-index-nested-template-holes-and-replay-their-expression-tokens-against-menhir"></a>
+
+## Q25yb · Index nested template holes and replay their expression tokens against Menhir
+
+The [scanner](../../tools/toolchain/parser/Pure.hf#Interior)
+keeps the outer token intact while indexing hole contents and format
+codes. The [comparison](../../tools/toolchain/native_parser.py#_reference_templates)
+checks nested tokens and parentheses. Controls include malformed holes
+and altered boundaries. Local bindings and loops retain their annotations.
+[Remaining Q25de obligations](../../PLAN.md#q25de)
+
+<a id="q25yc-locate-control-operands-and-nested-exit-boundaries-in-the-holdfast-surface-index"></a>
+
+## Q25yc · Locate control operands and nested exit boundaries in the HoldFast surface index
+
+The [control index](../../tools/toolchain/parser/Types.hf#Control)
+distinguishes returned lambdas from handler binders and records
+conditions, match operands and exit boundaries. The
+[reference comparison](../../tools/toolchain/native_parser.py#_reference_controls)
+rejects spans that cross a semicolon. Native replay covered 267 pure
+cases and 277 surface inputs at both optimization levels. The three
+HoldFast parser modules passed local proof audits.
+[Remaining Q25de obligations](../../PLAN.md#q25de)
+
+<a id="q25yd-establish-packed-packet-arguments-and-descriptor-readiness-before-the-first-metadata-read"></a>
+
+## Q25yd · Establish packed packet arguments and descriptor readiness before the first metadata read
+
+The [entry proof](../../tools/rocq/packet_storage_call.v#before_metadata)
+and [refusal proof](../../tools/rocq/packet_storage_call.v#refusal)
+allow arbitrary prior words, bytes and raw tag bits. The missing
+permission control preserves the four argument words while invalidating
+initialization.
+[Remaining Q25dl obligations](../../PLAN.md#q25dl)
+
+<a id="q25ye-prove-payload-reads-and-confinement-for-packed-packet-consumers"></a>
+
+## Q25ye · Prove payload reads and confinement for packed packet consumers
+
+The [payload probe](../../tools/rocq/packet_storage_reader.v#payload)
+and [consumer prefixes](../../tools/rocq/packet_storage_reader.v#confinement)
+preserve bytes and raw tag bits, including on refusal. The
+[cleanup](../../tools/rocq/packet_storage_reader.v#wipe)
+clears all 31 writable registers.
+[Remaining Q25dl obligations](../../PLAN.md#q25dl)
+
+<a id="q25yf-carry-packed-packet-returns-through-owner-denial-and-exact-byte-reuse"></a>
+
+## Q25yf · Carry packed packet returns through owner denial and exact byte reuse
+
+The [composition](../../tools/rocq/packet_storage_owner.v#through)
+joins packed entry, the linked body, the source result and the separate
+reader and owner routines for one isolated consumer. The
+[owner proof](../../tools/rocq/packet_storage_owner.v#ownership)
+includes empty success and writes at every valid index.
+[Controls](../../tools/tests/test_holdfast_packet_execution.py#_stored_owner)
+exercise a widened grant, missed clearing, a bypassed lock and an
+out-of-range store.
+[Remaining Q25dl obligations](../../PLAN.md#q25dl)
+
+<a id="q25yg-project-forwarding-sessions-and-prove-completion-after-every-message-prefix"></a>
+
+## Q25yg · Project forwarding sessions and prove completion after every message prefix
+
+The [compiler](../../tools/toolchain/session_relay.py#compile_relay)
+generates local sends and receives for a path whose receiver makes
+the next send. On a reliable one-message channel the
+[prefix proof](../../tools/rocq/session_relay.v#prefixes)
+extends every partial exchange to the full schedule. The kernel
+rejects a coordinator missing its last reply.
+[Remaining Q25ib obligations](../../PLAN.md#q25ib)
+
+<a id="q25yh-recover-separate-append-roles-across-sender-exits-and-a-rolling-worker-upgrade"></a>
+
+## Q25yh · Recover separate append roles across sender exits and a rolling worker upgrade
+
+The [process trial](../../tools/tests/test_holdfast_append_nodes.py#_rolling)
+fills both slots, delivers the second request first and checks origin,
+retry and result identities through worker replacement. The
+[four sender exits](../../tools/tests/test_holdfast_append_nodes.py#_cuts)
+check dropped messages and duplicate delivery after restart. Persistent
+attempt numbers protect the retry budget. All processes use one host
+and one scheduler.
+[Remaining Q25ib obligations](../../PLAN.md#q25ib)
+
+<a id="q25yi-bind-replay-expiry-and-recovery-to-the-durable-service-clock"></a>
+
+## Q25yi · Bind replay expiry and recovery to the durable service clock
+
+The [independent machine](../../tools/tests/fixtures/append_nodes.hf)
+and [process replay](../../tools/tests/test_holdfast_append_nodes.py#_edges)
+cover 38 states, 126 edges and 533 operations, including retry after a
+lost client reply. A migration that resets time fails after commit,
+tick and upgrade. Rocq checks response under weak fairness of commit
+and resolution. Removing either assumption permits starvation.
+[Remaining Q25ib obligations](../../PLAN.md#q25ib)
+
+<a id="q25yj-prove-durable-effect-uniqueness-and-reconciliation-through-arbitrary-transaction-histories"></a>
+
+## Q25yj · Prove durable effect uniqueness and reconciliation through arbitrary transaction histories
+
+The [ledger](../../tools/rocq/append_ledger.v#once)
+proves unique effects and retry charges per key for any finite
+serialized history. Every issued event can be
+[reconciled](../../tools/rocq/append_ledger.v#recovery) after later
+calls, clock changes and migration. The [three-key replay](../../tools/tests/test_holdfast_append_ledger.py#_record)
+checks worker responses and stored rows after each command. Substituting
+the next event number for a retry fails kernel replay.
+[Remaining Q25ib obligations](../../PLAN.md#q25ib)
+
+<a id="q25yk-certify-observed-paths-and-exact-reachable-edge-coverage-in-rocq"></a>
+
+## Q25yk · Certify observed paths and exact reachable edge coverage in Rocq
+
+The [observer replay](../tooling/model-checking.md#checking-every-edge)
+checks the resolved graph and every recorded reset and step.
+[Agreement](../../tools/rocq/source_machine_observation_review.v#agreement)
+characterizes reachable edges in both directions. The kernel checked
+the append observations with no assumptions. Controls reject an empty
+campaign, a missing self-loop, a changed reset and an extra bad path.
+The host still owns decoding, depth selection and executable identity.
 [Remaining Q25ib obligations](../../PLAN.md#q25ib)

@@ -204,6 +204,38 @@ Proof. apply counterexample. vm_compute. reflexivity. Qed.
 def audit(compiler: _Compiler, decl: Node, model: _Model, edges: _Graph,
           query: Progress, report: Node) -> dict[str, Json]:
     unit, statements = emit(compiler, decl, model, edges, query, report)
+    return _verify(unit, statements)
+
+
+def observations(compiler: _Compiler, decl: Node, model: _Model, edges: _Graph,
+                 samples: list[list[Json]]) -> Node:
+    """Reconstruct every observed start, event and endpoint from the decoded lines."""
+    fields = {name: i for i, name in enumerate(model.fields)}
+    actions, _, graph = _graph(model, edges)
+
+    def sample(rows: list[Json]) -> str:
+        trace = [cast("Node", row) for row in rows]
+        states = [_list(str(int(cast("int", cast("Node", step["state"])[name]))) for name in fields)
+                  for step in trace]
+        events = _list(f"({states[i - 1]}, {actions[str(trace[i]['action'])]}, {states[i]})"
+                       for i in range(1, len(trace)))
+        return f"sample {states[0]} {events} {states[-1]}"
+
+    unit = f"""From Stdlib Require Import Lists.List.
+Require Import source_machine source_machine_progress source_machine_model source_machine_observation_review.
+Import ListNotations SourceMachine MachineProgress MachineModel Observation.
+Module Decision.
+Definition specification := {_declaration(compiler, decl, fields)}.
+Definition graph : list event := {graph}.
+Definition records : list recording := {_list(sample(trace) for trace in samples)}.
+Theorem observations : conforms specification graph records.
+Proof. apply agreement. vm_compute. reflexivity. Qed.
+End Decision.
+"""
+    return _verify(unit.encode(), ["Decision.observations"])
+
+
+def _verify(unit: bytes, statements: list[str]) -> Node:
     base = Path(__file__).resolve().parents[1] / "rocq"
     groups = source_theory._groups("machines")
     names, _ = groups["machines"]
@@ -218,9 +250,9 @@ def audit(compiler: _Compiler, decl: Node, model: _Model, edges: _Graph,
             module_name="Decision", prefix="holdfast-machine-", use_cache=False,
         )
     except subprocess.CalledProcessError as exc:
-        raise ValueError(f"progress replay rejected the proposed verdict: {exc.stderr}") from exc
+        raise ValueError(f"machine replay rejected the proposed verdict: {exc.stderr}") from exc
     if assumptions:
-        raise ValueError(f"unexpected progress assumptions {assumptions}")
+        raise ValueError(f"unexpected machine assumptions {assumptions}")
     if any(file_sha256(base / name) != digest for name, digest in digests.items()):
         raise ValueError("machine proof inputs changed during replay")
     return {"instance_sha256": sha256_bytes(unit), "statements": list(statements), "units": dict(digests),

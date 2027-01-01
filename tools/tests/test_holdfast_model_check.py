@@ -332,9 +332,11 @@ def _command() -> None:
                 code, output, diagnostics = _invoke(path, "Demo", "--observer", "adapter", "--max-states", "2")
                 ensure(code == 0 and not diagnostics and json.loads(output)["status"] == "edges-checked",
                        f"observer CLI failed: {output} {diagnostics}")
-                conform.assert_called_once_with(source, parsed, "Demo", Path("adapter"), max_states=2, observer_depth=1)
-                code, _, _ = _invoke(path, "Demo", "--observer", "adapter", "--observer-depth", "3")
-                ensure(code == 0 and conform.call_args.kwargs["observer_depth"] == 3, "lost observer depth")
+                conform.assert_called_once_with(source, parsed, "Demo", Path("adapter"), max_states=2,
+                                                observer_depth=1, replay_rocq=False)
+                code, _, _ = _invoke(path, "Demo", "--observer", "adapter", "--observer-depth", "3", "--replay-rocq")
+                ensure(code == 0 and conform.call_args.kwargs["observer_depth"] == 3
+                       and conform.call_args.kwargs["replay_rocq"], "lost observer depth or replay")
                 with raises(SystemExit, msg="accepted a depth without an observer"):
                     _invoke(path, "Demo", "--observer-depth", "1")
                 with raises(SystemExit, msg="accepted simultaneous trace replay and observation"):

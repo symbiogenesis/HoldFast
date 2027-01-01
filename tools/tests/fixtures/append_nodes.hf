@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: Apache-2.0
+// [Recover an admitted request across role failures](../../../docs/language/application-profile.md#testing-recovery-across-providers).
+module Trial.AppendNodes;
+
+public machine AppendNodes
+    invariant Once: writes <= 1u8
+    invariant Receipt: !ack || writes == 1u8
+    invariant Answer: !answered || ack
+    invariant Clock: age <= 2u8 && (writes == 1u8 || (age == 0u8 && !retried))
+    always Durable: old(writes) <= writes && old(age) <= age && (!old(upgraded) || upgraded)
+{
+    state u8 writes = 0u8;
+    state u8 age = 0u8;
+    state bool retried = false;
+    state bool ack = false;
+    state bool answered = false;
+    state bool upgraded = false;
+
+    transition Commit() when (writes == 0u8)
+    {
+        next writes = writes + 1u8;
+    }
+
+    transition Retry() when (writes == 1u8 && !retried && age < 2u8 && !answered)
+    {
+        next retried = true;
+    }
+
+    transition Collect() when (writes == 1u8 && age < 2u8 && !ack)
+    {
+        next ack = true;
+    }
+
+    transition Resolve() when (writes == 1u8 && !answered)
+    {
+        next ack = true;
+        next answered = true;
+    }
+
+    transition Tick() when (writes == 1u8 && !answered && age < 2u8)
+    {
+        next age = age + 1u8;
+    }
+
+    transition Migrate() when (!upgraded && !answered)
+    {
+        next upgraded = true;
+    }
+
+    transition Wait() when (!answered) {}
+    transition Stale() when (upgraded && !answered) {}
+    transition Expired() when (age == 2u8 && !answered) {}
+    transition Exhausted() when (retried && age < 2u8 && !answered) {}
+}

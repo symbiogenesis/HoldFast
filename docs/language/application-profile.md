@@ -512,6 +512,48 @@ cover caller behavior only. Run the locked trial in WSL or Linux with
 The [hosted application trial](../../PLAN.md#q25ei) covers recovery through
 the selected application's foreign binding.
 
+### Recovery between processes
+
+The [append trial](../../tools/tests/test_holdfast_append_nodes.py)
+runs the [projected roles](../extensions/quotients-relational-sessions.md#forwarding-sessions)
+in separate local processes. A scheduler routes one bounded message at a
+time over pipes. The coordinator accepts protocol versions 1 and 2.
+It retains up to two distinct pending requests until their receipts
+arrive. The worker records the event, payload, creation tick and retry
+count in its own SQLite store. The two stores commit independently.
+
+Each fresh attempt has a larger number from one scheduler. Each store
+records its last accepted number in the transaction so that a delayed
+message cannot spend a retry after restart. On upgrade, prior events keep
+their origin and the old worker loses access. The test drops messages at
+each of the four boundaries, stops the sender, and retries with the same
+key. Another run delivers two keys out of order across an upgrade. It
+checks the peak pending count and reports the elapsed time from the first
+clock advance through recovery and drain, including process starts.
+
+One append retry and read-only queries are available until two service
+ticks after commit. The clock survives upgrade and rejects rollback.
+After expiry the caller supplies the original event number, key and
+contents for reconciliation. The worker keeps the durable effects for
+the entire run. The [transaction proof](../../tools/rocq/append_ledger.v#recovery)
+covers arbitrary finite sequences of serialized deliveries, clock
+advances and migration attempts. The [recorded replay](../../tools/tests/test_holdfast_append_ledger.py)
+checks each reply and database snapshot for three keys.
+
+The [independent machine](../../tools/tests/fixtures/append_nodes.hf)
+starts with one admitted key. Its [observer](../tooling/model-checking.md#checking-every-edge)
+reads both stores after each operation. Eventual response requires weak
+fairness for commit and resolution, including access to reconciliation
+evidence. The scheduler controls time, delivery and process exits.
+SQLite atomicity, real deployment clocks and scheduling on independent
+hosts are outside the proof. Run the checks on Linux or WSL.
+
+```text
+python3 tools/run.py test --only holdfast_session_relay --require-toolchain
+python3 tools/run.py test --only holdfast_append_nodes --require-toolchain
+python3 tools/run.py test --only holdfast_append_ledger --require-toolchain
+```
+
 ### Typed error context
 
 The hosted error-context trial attaches structured, typed fields to a declared

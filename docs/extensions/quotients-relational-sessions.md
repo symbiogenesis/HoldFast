@@ -164,6 +164,28 @@ commit/cancel protocol under `R-12-097`.
   The Rocq emitter admits exactly two branches per choice so the certificate
   covers the complete declared choice.
 
+### Forwarding sessions
+
+The [relay compiler](../../tools/toolchain/session_relay.py#compile_relay)
+accepts a nonempty sequence of sends between distinct roles. The receiver
+of each message sends the next one. Priorities increase strictly and fit
+in one byte. Each role receives local instructions with the sender,
+receiver, payload name and priority. A role may appear several times.
+An [append](../language/application-profile.md#recovery-between-processes)
+travels from the client through the coordinator to a worker and back.
+
+There is room for one message in flight. The
+[prefix theorem](../../tools/rocq/session_relay.v#prefixes) starts with
+the projected programs and an empty channel. After any sequence of local
+sends and matching receives, the remaining instructions can complete
+exactly the rest of the global schedule and empty the channel. A path
+of length `n` takes `2n` steps. The
+[instance check](../../tools/tests/test_holdfast_session_relay.py#_proof)
+compares every generated program with this projection. It rejects a
+coordinator missing the last send. The theorem assumes reliable transport
+and enabled application handlers. Recovery after loss or refusal uses a
+fresh attempt. Choices remain in the binary fragment.
+
 ### Consuming state migration
 
 The distributed upgrade trial uses a versioned migration that consumes the old
