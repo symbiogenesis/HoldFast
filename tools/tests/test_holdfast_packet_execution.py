@@ -38,6 +38,8 @@ def _transcripts() -> None:
                "missing packed register and tag reconstruction proof")
         ensure("PacketStorageReplay.agreement" in refs and "packet_storage_replay.v" in dict(units),
                "missing instruction refusal or finite prefix agreement")
+        ensure("PacketStorageCleanup.continuation" in refs and "packet_storage_cleanup.v" in dict(units),
+               "missing suspended register wipe")
     for name in records:
         key = name.replace("-", "_")
         ensure(f"StoredPacket.entry_{key}" in refs and f"boundary_{key}".encode() in stored,
@@ -236,7 +238,7 @@ def _stored_owner() -> list[str]:
     copy = dialect.encode("cmove", [31, 14], 0)
     store = dialect.encode("sb", [9, 0, 31], 0)
     return [
-        "Require Import packet_storage_reader packet_storage_owner.",
+        "Require Import packet_storage_reader packet_storage_owner packet_storage_cleanup.",
         "Module StoredOwner.",
         "Import PacketStorageReader PacketStorageOwner.",
         "Definition incoming := S.state F.base",
@@ -266,6 +268,15 @@ def _stored_owner() -> list[str]:
         "Example last_slot : S.registers (cleared 30) 31 = Some (true,grant_word 2) /\\",
         "  S.registers (cleared 31) 31 = Some (false,0).",
         "Proof. vm_compute. now split. Qed.",
+        "Module Cleanup := PacketStorageCleanup.",
+        "Definition split_close quanta := Cleanup.publish quanta (snd (attempt full)).",
+        "Example short_close : split_close [0%nat;14%nat;0%nat;16%nat] = None /\\",
+        "  split_close [32%nat] = None /\\",
+        "  option_map (fun t => S.registers t 31) (split_close [30%nat;0%nat;1%nat]) = Some (Some (false,0)).",
+        "Proof. vm_compute. repeat split. Qed.",
+        f"Example split_store : Cleanup.slices [{copy};{store}] [1%nat;1%nat;9%nat] (isolate full 42) =",
+        "  attempt full.",
+        "Proof. vm_compute. reflexivity. Qed.",
         "Definition write code p index := let ptr := snd (R.replay code 6 (restore incoming p index)) in",
         "  option_map (fun result => let next := snd result in",
         "    (B.last_write (S.bytes next) (C.frame+71),S.marks next ((C.frame+71)/8),",
@@ -720,7 +731,7 @@ def _kernel() -> None:
             "packet_callback_privacy.v", "packet_callback_context.v", "packet_interruption.v",
             "packet_sentry_switch.v", "packet_startup.v", "packet_roundtrip.v", "packet_storage_call.v",
             "packet_abi.v", "packet_handoff.v",
-            "packet_storage_reader.v", "packet_storage_owner.v",
+            "packet_storage_reader.v", "packet_storage_owner.v", "packet_storage_cleanup.v",
             "packet_restart.v", "packet_callback_order.v", "packet_schedule.v", "packet_progress.v",
             "packet_transport.v", "packet_control.v", "packet_resumed_control.v",
             "packet_physical_stack.v", "packet_verdict.v",
