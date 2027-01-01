@@ -482,15 +482,17 @@ executables from the release archives. HoldFast distributes no binary or
 The [LSP client qualifier](tools/toolchain/lsp_clients.py) pins Neovim 0.11.0
 (Apache-2.0 AND Vim) and Vim with `yegappan/lsp`. It checks exact archive,
 executable, runtime and license identities for the selected platform. The
-Neovim notice covers the bundled `netrw` runtime. Windows uses Vim 9.1.2141
-(Vim AND ISC), and Ubuntu ARM64 uses the distribution's
-`2:9.1.0016-1ubuntu7.10` packages and notices. The plugin revision is
-`58eac06e81bad174cfa897614ae01adf0d31d10a` (MIT, copyright 2021
+Neovim notice covers the bundled `netrw` runtime. The [Windows Vim 9.2.1600
+archives](https://github.com/vim/vim-win32-installer/releases/tag/v9.2.1600)
+include [libsodium 1.0.22](https://github.com/jedisct1/libsodium/blob/1.0.22-RELEASE/LICENSE)
+under the ISC license. Ubuntu 26.04 ARM64 uses the distribution's
+`2:9.1.2141-1ubuntu4.9` packages and notices. The plugin revision is
+`04fa7de0fe50183aea6c9b1f513a1b5c972622b0` (MIT, copyright 2020–2026
 Yegappan Lakshmanan). The qualifier stages only the required files in temporary
 directories. The repository distributes HoldFast's harness and fixtures.
 [Neovim license](https://github.com/neovim/neovim/blob/v0.11.0/LICENSE.txt) ·
-[Vim license](https://github.com/vim/vim/blob/v9.1.2141/LICENSE) ·
-[Plugin license](https://github.com/yegappan/lsp/blob/58eac06e81bad174cfa897614ae01adf0d31d10a/LICENSE)
+[Vim license](https://github.com/vim/vim/blob/v9.2.1600/LICENSE) ·
+[Plugin license](https://github.com/yegappan/lsp/blob/04fa7de0fe50183aea6c9b1f513a1b5c972622b0/LICENSE)
 
 The pure local rename application qualifier also runs GNU Emacs 30.2 with its
 built-in Eglot client, version 1.17.30, as an external batch editor. The

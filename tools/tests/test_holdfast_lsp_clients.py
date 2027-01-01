@@ -54,6 +54,16 @@ def _make_targz(members: dict[str, bytes]) -> bytes:
     return stream.getvalue()
 
 
+def _vim_versions() -> None:
+    windows = "VIM - Vi IMproved 9.2 (2026 Feb 14)\nMS-Windows ARM64\nIncluded patches: 1-1600\n"
+    ubuntu = "VIM - Vi IMproved 9.1 (2024 Jan 02)\nIncluded patches: 1-948, 950-2141\n"
+    lsp_clients._check_vim_version(windows, "9.2.1600")
+    lsp_clients._check_vim_version(ubuntu, "9.1.2141")
+    _refuses(lambda: lsp_clients._check_vim_version(ubuntu, "9.2.2141"), "wrong Vim release series")
+    _refuses(lambda: lsp_clients._check_vim_version(windows, "9.2.160"), "partial Vim patch match")
+    _refuses(lambda: lsp_clients._check_vim_version(ubuntu, "9.1.948"), "earlier Vim patch range")
+
+
 def _archive_and_license_authentication() -> None:
     exe_bytes = b"binary-payload"
     lic_bytes = b"MIT License\n"
@@ -927,6 +937,7 @@ def _protocol_probe() -> None:
 def cases() -> list[Case]:
     return [
         Case("archive-and-license-authentication", _archive_and_license_authentication),
+        Case("Vim release series and final patch", _vim_versions),
         Case("protocol probe rejects unverified tools and failed capabilities", _protocol_probe),
         Case("wire-transcript-recording-and-cli", _wire_transcript_recording_and_cli),
         Case("scenario-oracle-and-observation-controls", _scenario_oracle_and_observation_controls),

@@ -346,7 +346,7 @@ def _external_findings(root: Path) -> list[Finding]:
         ("lspdev", _constant(root, "tools/toolchain/lspdev.py", "VERSION"), "phillarmonic/lspdev"),
         ("qed-bisect", _pin(notice, r"\[qed-bisect ([.\d]+)\]"), "aizelin/qed-bisect"),
         ("Sulfur", _pin(notice, r"\[Sulfur ([.\d]+)\]"), "TheoWinterhalter/rocq-sulfur"),
-        ("Windows Vim", _constant(root, "tools/toolchain/lsp_clients.py", "VIM_VERSION"), "vim/vim-win32-installer"),
+        ("Windows Vim", _constant(root, "tools/toolchain/lsp_clients.py", "VIM_WINDOWS_VERSION"), "vim/vim-win32-installer"),
         ("nvim-dap", _pin(notice, r"with nvim-dap ([.\d]+)"), "mfussenegger/nvim-dap"),
     )
     snapshots = (
@@ -362,7 +362,7 @@ def _external_findings(root: Path) -> list[Finding]:
         ("nvim-dap revision", _constant(root, "tools/toolchain/dap_clients.py", "NEOVIM_REVISION"), "mfussenegger/nvim-dap"),
     )
     distro_pins = (
-        ("Ubuntu Vim", _pin(notice, r"`([\d.:]+-\d+ubuntu[\d.]+)` packages and notices"), "noble", "vim"),
+        ("Ubuntu Vim", _pin(notice, r"`([\d.:]+-\d+ubuntu[\d.]+)` packages and notices"), "resolute", "vim"),
         ("Ubuntu Emacs", _pin(notice, r"packages have version `([^`]+)`"), "resolute", "emacs"),
         ("Ubuntu LLVM", _pin(notice, r"Ubuntu package revision `([^`]+)`"), "resolute", "llvm-toolchain-21"),
     )
