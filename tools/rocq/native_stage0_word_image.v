@@ -1,6 +1,6 @@
 (* SPDX-License-Identifier: Apache-2.0 *)
 (* Run all four [byte publications](native_stage0_word_call.v#publish_byte)
-   in one sparse image, starting at the relocated function entry. *)
+   after checking the loan bytes at the relocated function entry. *)
 From Stdlib Require Import Lists.List NArith.NArith Arith.PeanoNat Bool.Bool Lia.
 Require Import native_stage0_ir native_stage0_trace native_stage0_guard native_stage0_bank
   native_stage0_machine native_stage0_window native_stage0_return native_stage0_overflow
@@ -14,7 +14,14 @@ Module StageWordImage.
 Import StageActivation StageLink StageWord StageWordCall.
 
 Definition entry := StageRelocations.entry 9.
-Definition jump := 0x1740006f.
+Definition approved := entry + 36.
+Definition denied := entry + 40.
+Definition point := 0x229183db.
+Definition probe (j : nat) := 0x3c283 + N.of_nat j * 2^20.
+Definition refuse (j : nat) :=
+  match j with O => 0x2029063 | 1%nat => 0x29c63 | 2%nat => 0x29863 | _ => 0x29463 end.
+Definition failure := 0x100f13.
+Definition jump := 0x1500006f.
 Definition skip := 0x2800006f.
 Definition scrub := 0x393.
 Definition zero := 0xf13.
@@ -28,7 +35,11 @@ Definition part j : list Call.fragment :=
   [(i - before j, prepare j); (i, Call.left (arg j)); (i + 35,[branch j]);
    (i + 36,Call.right (dst j)); (i + 91,publish j);
    (i + 94,if (j <? 3)%nat then [skip] else [scrub;zero;ret])].
-Definition parts := (81920,L.routine) :: (90112,[jump]) :: flat_map part (List.seq 0 4).
+Definition checks :=
+  (90112,[point]) ::
+  flat_map (fun j => [(90113+2*N.of_nat j,[probe j]); (90114+2*N.of_nat j,[refuse j])]) (List.seq 0 4).
+Definition parts := (81920,L.routine) ::
+  (checks ++ (90121,[jump]) :: (90122,[scrub;failure;ret]) :: flat_map part (List.seq 0 4)).
 Definition text := Call.pack 0 parts.
 
 Lemma present i words : In (i,words) parts -> located text (Call.address i) words.
@@ -50,7 +61,7 @@ Theorem installed j : (j < 4)%nat ->
 Proof.
   intro bound.
   assert (piece : forall i code, In (i,code) (part j) -> located text (Call.address i) code).
-  { intros i code hit. apply present. right. right. apply in_flat_map.
+  { intros i code hit. apply present. right. apply in_or_app. right. right. right. apply in_flat_map.
     exists j. split; [apply in_seq; lia|exact hit]. }
   set (i := Call.offset j).
   assert (at_site : Call.address (i+35) = site j) by
@@ -71,12 +82,19 @@ Proof.
   rewrite <- c. apply piece. do 5 right. now left.
 Qed.
 
+Definition segment j :=
+  prepare j ++ (Call.left (arg j) ++ [branch j] ++ L.routine ++ Call.right (dst j)) ++ publish j.
+Definition route :=
+  [jump] ++ (segment 0 ++ [skip]) ++ (segment 1 ++ [skip]) ++ (segment 2 ++ [skip])
+    ++ segment 3 ++ [scrub;zero;ret].
+
 Section Run.
 Context (z : job) (ok : valid z).
 
 Theorem one s f j :
   live z s -> D.represented 31 (cold z) f s -> (j < 4)%nat -> P.pc s = start_pc j ->
-  exists t g log, P.Steps text s log t /\ N.of_nat (length log) = before j + 98 /\
+  exists t g log, P.Steps text s log t /\ map P.word log = segment j /\
+    N.of_nat (length log) = before j + 98 /\
     P.pc t = finish j /\ live z t /\ D.represented 31 (cold z) g t /\ changed z j s t.
 Proof.
   intros active rep bound pc.
@@ -89,13 +107,14 @@ Proof.
   { rewrite at_call,pc. unfold start_pc,F.extent. rewrite size.
     unfold site,StageRelocations.site. destruct j; cbn [before]; lia. }
   destruct (linked z u d j text (branch j) ok ready data bound src here left word jumps code right) as
-    [v [e [middle [call [count [at_store [resumed [spill [result [frame2 _]]]]]]]]]].
+    [v [e [middle [call [trace [count [at_store [resumed [spill [result [frame2 _]]]]]]]]]]].
   destruct (publish_byte z v e j ok resumed spill bound result) as [t [block [final [end_rep update]]]].
   rewrite <- at_store in stores.
   destruct (relocate _ _ _ _ stores block) as [last [stored [ops end_pc]]].
   exists t,e,(first ++ middle ++ last)%list. split.
   - eapply P.compose; [exact ran|]. eapply P.compose; eassumption.
-  - apply (f_equal (@length N)) in words,ops. rewrite length_map in words,ops.
+  - split; [now rewrite !map_app,words,trace,ops|].
+    apply (f_equal (@length N)) in words,ops. rewrite length_map in words,ops.
     split.
     + change (length last = 3%nat) in ops. rewrite !length_app. lia.
     + split.
@@ -120,11 +139,12 @@ Qed.
 
 Lemma next s f j : live z s -> D.represented 31 (cold z) f s -> (j < 3)%nat ->
   P.pc s = start_pc j ->
-  exists t g log, P.Steps text s log t /\ N.of_nat (length log) = before j + 99 /\
+  exists t g log, P.Steps text s log t /\ map P.word log = segment j ++ [skip] /\
+    N.of_nat (length log) = before j + 99 /\
     P.pc t = start_pc (Datatypes.S j) /\ live z t /\ D.represented 31 (cold z) g t /\ changed z j s t.
 Proof.
   intros active rep bound pc.
-  destruct (one s f j active rep ltac:(lia) pc) as [u [g [first [run [cost [pos [live' [data change]]]]]]]].
+  destruct (one s f j active rep ltac:(lia) pc) as [u [g [first [run [trace [cost [pos [live' [data change]]]]]]]]].
   assert (fetched : P.fetch text (P.pc u) = Some skip).
   { rewrite pos. apply single. destruct (installed j ltac:(lia)) as [_ [_ [_ [_ [_ [_ [_ tail]]]]]]].
     now rewrite (proj2 (Nat.ltb_lt _ _) bound) in tail. }
@@ -132,7 +152,8 @@ Proof.
   { rewrite pos. destruct j as [|[|[|j]]]; [reflexivity|reflexivity|reflexivity|lia]. }
   destruct (hop u g _ _ live' data fetched (or_intror eq_refl) step) as [jumped [ready fits]].
   exists (P.jump u (start_pc (Datatypes.S j))),g,(first ++ [P.retired (P.pc u) skip []]).
-  split; [eapply P.compose; eassumption|]. split; [rewrite length_app; cbn [length]; lia|].
+  split; [eapply P.compose; eassumption|]. split; [now rewrite map_app,trace|].
+  split; [rewrite length_app; cbn [length]; lia|].
   split; [reflexivity|]. split; [assumption|]. split; [assumption|exact change].
 Qed.
 
@@ -141,7 +162,7 @@ Definition clear s :=
 
 Lemma leave s tail : live z s -> P.pc s = finish 3 -> stack z = parent z :: tail ->
   let t := back (clear s) (parent z) tail in
-  exists log, P.Steps text s log t /\ length log = 3%nat /\
+  exists log, P.Steps text s log t /\ map P.word log = [scrub;zero;ret] /\ length log = 3%nat /\
     A.cursors (cold z) (pos z) t /\ P.bank t 7 = C.Scalar 0 /\ P.bank t 30 = C.Scalar 0.
 Proof.
   intros ready pc callers t.
@@ -163,7 +184,7 @@ Proof.
   pose proof (resume text (clear s) (parent z) tail eq_refl fetched (link _ _ ready)
     (eq_trans (chain _ _ ready) callers)) as ended.
   exists (log ++ [P.retired (P.pc (clear s)) ret []]).
-  split; [eapply P.compose; eassumption|]. split.
+  split; [eapply P.compose; eassumption|]. split; [now rewrite map_app,seen|]. split.
   - apply (f_equal (@length N)) in seen. rewrite length_map in seen. rewrite length_app,seen. reflexivity.
   - split; [exact (cursors _ _ ready)|now split].
 Qed.
@@ -203,46 +224,47 @@ Proof.
 Qed.
 
 Theorem execute s f tail :
-  live z s -> D.represented 31 (cold z) f s -> P.pc s = entry -> stack z = parent z :: tail ->
-  exists t log, P.Steps text s log t /\ length log = 405%nat /\ P.pc t = parent z /\
+  live z s -> D.represented 31 (cold z) f s -> P.pc s = approved -> stack z = parent z :: tail ->
+  exists t log, P.Steps text s log t /\ map P.word log = route /\ length log = 405%nat /\ P.pc t = parent z /\
     P.returns t = tail /\ A.cursors (cold z) (pos z) t /\ P.bank t 7 = C.Scalar 0 /\
     P.bank t 30 = C.Scalar 0 /\ published s t.
 Proof.
   intros active data pc callers.
   assert (found : P.fetch text (P.pc s) = Some jump).
-  { rewrite pc. apply single. exact (present 90112 [jump] (or_intror (or_introl eq_refl))). }
+  { rewrite pc. apply single. apply (present 90121 [jump]). right. apply in_or_app. right. now left. }
   assert (here : F.jump_pc (P.pc s) jump = start_pc 0) by (now rewrite pc).
   destruct (hop _ _ _ _ active data found (or_introl eq_refl) here) as [entered [init loaded]].
-  destruct (next _ _ 0 init loaded ltac:(lia) eq_refl) as [a [fa [la [ran0 [n0 [p0 [a0 [d0 c0]]]]]]]].
-  destruct (next _ _ 1 a0 d0 ltac:(lia) p0) as [b [fb [lb [ran1 [n1 [p1 [a1 [d1 c1]]]]]]]].
-  destruct (next _ _ 2 a1 d1 ltac:(lia) p1) as [c [fc [lc [ran2 [n2 [p2 [a2 [d2 c2]]]]]]]].
-  destruct (one _ _ 3 a2 d2 ltac:(lia) p2) as [d [fd [ld [ran3 [n3 [p3 [a3 [_ c3]]]]]]]].
-  destruct (leave _ _ a3 p3 callers) as [last [retired [cost [ptr [clean result]]]]].
+  destruct (next _ _ 0 init loaded ltac:(lia) eq_refl) as [a [fa [la [ran0 [w0 [n0 [p0 [a0 [d0 c0]]]]]]]]].
+  destruct (next _ _ 1 a0 d0 ltac:(lia) p0) as [b [fb [lb [ran1 [w1 [n1 [p1 [a1 [d1 c1]]]]]]]]].
+  destruct (next _ _ 2 a1 d1 ltac:(lia) p1) as [c [fc [lc [ran2 [w2 [n2 [p2 [a2 [d2 c2]]]]]]]]].
+  destruct (one _ _ 3 a2 d2 ltac:(lia) p2) as [d [fd [ld [ran3 [w3 [n3 [p3 [a3 [_ c3]]]]]]]]].
+  destruct (leave _ _ a3 p3 callers) as [last [retired [words [cost [ptr [clean result]]]]]].
   exists (back (clear d) (parent z) tail),
     ([P.retired (P.pc s) jump []] ++ la ++ lb ++ lc ++ ld ++ last)%list.
   split.
   - eapply P.compose; [exact entered|]. eapply P.compose; [exact ran0|].
     eapply P.compose; [exact ran1|]. eapply P.compose; [exact ran2|]. eapply P.compose; eassumption.
-  - split.
+  - split; [now rewrite !map_app,w0,w1,w2,w3,words|]. split.
     + rewrite !length_app. cbn [length]. cbn [before] in n0,n1,n2,n3. lia.
     + split; [reflexivity|]. split; [reflexivity|]. split; [exact ptr|]. split; [exact clean|].
       split; [exact result|]. exact (effects _ _ _ _ _ c0 c1 c2 c3).
 Qed.
 
-Theorem correspondence env policy st base len offset s f tail :
+Theorem correspondence env policy st origin base len offset s f tail :
   env 4%nat = ([],L.body,6%nat) ->
-  lo z = N.of_nat base -> hi z = N.of_nat (base+len) -> off z = N.of_nat offset ->
+  lo z = origin + N.of_nat base -> hi z = origin + N.of_nat (base+len) -> off z = N.of_nat offset ->
   StageGuard.clean policy (events (base+offset) (x z)) = true ->
-  live z s -> D.represented 31 (cold z) f s -> P.pc s = entry -> stack z = parent z :: tail ->
+  live z s -> D.represented 31 (cold z) f s -> P.pc s = approved -> stack z = parent z :: tail ->
   exists final t log,
     StageGuard.run policy 24 env caller (NativeSlots.word_entry st base len offset (x z) true true) [] =
       Some (ResOk final,events (base+offset) (x z)) /\
     NativeSlots.packed (st_mem final) (base+offset) = x z /\
     st_slots final = st_slots st /\ st_loans final = st_loans st /\
-    P.Steps text s log t /\ length log = 405%nat /\ P.pc t = parent z /\ P.returns t = tail /\
+    P.Steps text s log t /\ map P.word log = route /\ length log = 405%nat /\ P.pc t = parent z /\
+    P.returns t = tail /\
     A.cursors (cold z) (pos z) t /\ P.bank t 7 = C.Scalar 0 /\
     P.bank t 30 = H.physical (st_regs final 22%nat) /\ published s t /\
-    forall j, (j < 4)%nat -> P.B.last_write (P.memory t) (N.of_nat (base+offset+j)) =
+    forall j, (j < 4)%nat -> P.B.last_write (P.memory t) (origin + N.of_nat (base+offset+j)) =
       Some (st_mem final (base+offset+j)%nat).
 Proof.
   intros calls lo' hi' off' permitted active data pc stack'.
@@ -251,14 +273,14 @@ Proof.
   destruct (guarded env st base len offset (x z) policy calls extent)
     as [final [memory [slots [loans [result run]]]]]. rewrite permitted in run.
   destruct (execute s f tail active data pc stack')
-    as [t [log [steps [cost [back [popped [ptr [clean [ret_value writes]]]]]]]]].
+    as [t [log [steps [trace [cost [back [popped [ptr [clean [ret_value writes]]]]]]]]]].
   exists final,t,log. split; [exact run|]. split.
   - rewrite memory. now apply NativeSlots.word_roundtrip,width.
-  - split; [exact slots|]. split; [exact loans|]. split; [exact steps|]. split; [exact cost|].
+  - split; [exact slots|]. split; [exact loans|]. split; [exact steps|]. split; [exact trace|]. split; [exact cost|].
     split; [exact back|]. split; [exact popped|]. split; [exact ptr|]. split; [exact clean|].
     split; [rewrite result; exact ret_value|]. split; [exact writes|]. intros j bound.
     rewrite memory,StageWord.stored by assumption.
-    replace (N.of_nat (base+offset+j)) with (address z + N.of_nat j) by (unfold address; lia).
+    replace (origin + N.of_nat (base+offset+j)) with (address z + N.of_nat j) by (unfold address; lia).
     exact (proj1 (proj1 writes j bound)).
 Qed.
 

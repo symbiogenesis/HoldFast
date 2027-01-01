@@ -487,6 +487,19 @@ def _low_parts(report: dict[str, Any]) -> None:
             ensure(pc not in image, "overlapping writer code")
             image[pc] = word
     pc = report["entries"]["WriteU32"]
+    ensure(image[pc] == 0x229183DB, "loan cursor must use c3 and the supplied byte offset")
+    denied = pc + 40
+    pc += 4
+    for j in range(4):
+        ensure(image[pc] == 0x3C283 + (j << 20), "loan probe must load the next byte from c7")
+        branch = image[pc + 4]
+        ensure(branch & 0x1FFF07F == 0x29063, "loan check must branch on a nonzero status in x5")
+        offset = (branch >> 31 << 12 | (branch >> 7 & 1) << 11 |
+                  (branch >> 25 & 63) << 5 | (branch >> 8 & 15) << 1)
+        ensure(pc + 4 + ((offset ^ 4096) - 4096) == denied, "loan refusal skipped the cleanup")
+        pc += 8
+    ensure([image[denied + i * 4] for i in range(3)] == [0x393, 0x100F13, 0x8067],
+           "loan refusal lost its scrub, status or return")
     for j, block in enumerate(blocks):
         pc = _call_target(pc, image[pc], link=False)
         ensure(pc == block["address"] - (8 if j else 0), "jump missed the selected shift or first call")
@@ -502,6 +515,9 @@ def _low_parts(report: dict[str, Any]) -> None:
                "wrong byte source, buffer pointer or destination")
         pc += 12
     ensure([image[pc + i * 4] for i in range(3)] == [0x393, 0xF13, 0x8067], "lost scrub, result or return")
+    ensure(len(image) == 405 and report["writer_cost"] == {
+        "selected_words": 405, "admitted_instructions": 414, "first_conflict_instructions": [6, 8, 10, 12],
+    }, "writer costs must include the shared leaf, guard and both exits")
 
 
 def _low_byte_case() -> None:
@@ -515,12 +531,21 @@ def _low_byte_case() -> None:
     controls = native_stage0_pipeline._controls()[1]
     native_stage0_pipeline._low_byte(report, saves, exchange, controls)
     _low_parts(report)
-    for index in (1, 8, 12, 25):
+    for index in (1, 2, 3, 8, 9, 10, 11, 18, 22, 35):
         words = report["write_u32"][index]["words"]
         words[0] ^= 1 << 20
         with TestCase().assertRaises(AssertionError):
             _low_parts(report)
         words[0] ^= 1 << 20
+    # Keep the register comparison intact while moving only the last branch target.
+    report["write_u32"][9]["words"][0] ^= 1 << 9
+    with TestCase().assertRaisesRegex(AssertionError, "refusal skipped"):
+        _low_parts(report)
+    report["write_u32"][9]["words"][0] ^= 1 << 9
+    with patch.dict(report["writer_cost"], admitted_instructions=405), TestCase().assertRaisesRegex(
+        AssertionError, "writer costs",
+    ):
+        _low_parts(report)
     calls.pop()
     with TestCase().assertRaises(ValueError):
         native_stage0_pipeline._low_byte(report, saves, exchange, controls)
@@ -578,6 +603,15 @@ def _relocation_case() -> None:
 
 
 def _pipeline_results(checked: dict[str, Any]) -> None:
+    ensure({"StageWordRoute.step", "StageWordRoute.follows", "StageWordRoute.complete", "StageWordRoute.placement",
+            "StageWordGuard.cost",
+            "StageWordGuard.disclosure", "StageWordGuard.count_controls", "slots_effects.writer_cost"}
+           <= set(checked["pipeline_theorems"]), "missing writer cost and control observations")
+    ensure({"StageWordGuard.installed", "StageWordGuard.load", "StageWordGuard.decide", "StageWordGuard.earliest",
+            "StageWordGuard.policy", "StageWordGuard.inspect", "StageWordGuard.reject", "StageWordGuard.count",
+            "StageWordGuard.preserved", "StageWordGuard.correspondence", "StageWordGuard.projection",
+            "StageWordGuard.conflicts", "StageWordGuard.controls"}
+           <= set(checked["pipeline_theorems"]), "missing instruction-level loan enforcement")
     ensure({"StageWord.guarded", "StageWordCall.linked", "StageWordCall.publish_byte", "StageWordImage.installed",
             "StageWordImage.execute", "StageWordImage.correspondence", "StageWordImage.controls",
             "slots_effects.writer"} <= set(checked["pipeline_theorems"]), "missing whole writer replay")
@@ -940,7 +974,7 @@ def cases() -> list[Case]:
         Case("NativeStage0Opt binds every specialized call to source", _stale_caller_case, lane="toolchain"),
         Case("NativeStage0Opt rejects invalid spill indices and kinds", _allocation_refusals_case),
         Case("NativeStage0Opt binds all four nested call and register routes", _route_table_case),
-        Case("Stage-0 places all four LowByte calls at their relocated PCs", _low_byte_case),
+        Case("Stage-0 preflights four loans before the relocated LowByte calls", _low_byte_case),
         Case("Stage-0 protects tagged link and cursor slots and charges only simultaneous depth", _control_frame_case),
         Case("Stage-0 relocations follow operands and reject missing or overfull targets", _relocation_case),
         Case("NativeStage0Opt refuses an understated stack peak", _undercharged_stack_case, lane="toolchain"),
