@@ -363,7 +363,7 @@ def _pure_diagnostic(path: Path, message: str) -> str:
     """Identify mathematical declarations that the pure parser reads as type names."""
     declarations = {f"type '{keyword}' is outside Nat and bool": keyword
                     for keyword in ("lemma", "theorem", "definition")}
-    if keyword := declarations.get(message):
+    if (keyword := declarations.get(message)) is not None:
         message = f"'{keyword}' introduces a mathematical declaration outside the pure Nat/bool subset"
     elif message not in {
         "'requires' is outside the pure prototype",
