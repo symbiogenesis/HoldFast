@@ -23,6 +23,7 @@ from toolchain import (
     sync_lowering,
 )
 from toolchain.elaborate_types import CheckedElaboration
+from toolchain.jsonutil import json_digest
 
 ROOT = TOOLS.parent
 MANIFEST = ROOT / "examples/copy_service.cases.toml"
@@ -85,6 +86,140 @@ def _optimization_coverage() -> None:
         with patch.object(sync_lowering, "run_c11", side_effect=runs), raises(ValueError) as error:
             sync_lowering.verify_lowered_c(lowered, "", required_observations=("one",))
         ensure(reason in str(error.exception), str(error.exception))
+    runs = [subprocess.CompletedProcess(["test"], 0, stdout=text, stderr="") for text in ("yes\n", "no\n")]
+    with patch.object(sync_lowering, "run_c11", side_effect=runs), raises(package_cases.ObservationFailure) as mismatch:
+        sync_lowering.verify_lowered_c(lowered, "", expected_stdout="yes\n")
+    ensure("output at -O2" in str(mismatch.exception), str(mismatch.exception))
+    second = "holdfast-observed:two\n"
+    valid = observed + second + observed
+    for bad in (valid + observed, observed + second, observed + observed + second):
+        runs = [subprocess.CompletedProcess(["test"], 0, stdout="", stderr=trace) for trace in (valid, bad)]
+        with patch.object(sync_lowering, "run_c11", side_effect=runs), raises(package_cases.ObservationFailure) as error:
+            sync_lowering.verify_lowered_c(lowered, "", expected_trace=("one", "two", "one"))
+        ensure("trace at -O2, event" in str(error.exception), str(error.exception))
+
+
+def _typed_inputs() -> None:
+    with TemporaryDirectory(prefix="holdfast-case-types-") as temp:
+        directory = Path(temp)
+        for path in ("m.hf", "h.c", "p.c"):
+            (directory / path).touch()
+        base = {"name": "test", "source": "m.hf"}
+        native = {**base, "kind": "native", "harness": "h.c"}
+        invalid: list[dict[str, object]] = [
+            {**native, "timeout_seconds": True}, {**native, "timeout_seconds": 301},
+            {**native, "expected_stdout": 0}, {**native, "providers": []},
+            {**native, "expected_trace": []}, {**native, "expected_trace": ["x"] * 1025},
+            {**native, "expected_trace": ["x"], "required_observations": ["y"]},
+            {**native, "providers": ["p.c", "p.c"]}, {**native, "providers": ["m.hf"]},
+            {**native, "providers": ["../provider.c"]},
+            {**native, "providers": [{"source": "m.hf", "adapter": "m.hf"}]},
+            {**base, "kind": "replay", "required_claims": ["missing-module"]},
+            {**base, "kind": "replay", "required_claims": ["M.Claim"], "claim_sha256": {"M.Other": "a" * 64}},
+            {**base, "kind": "replay", "claim_sha256": {"M.Claim": "b" * 64}},
+            {**base, "kind": "reject", "diagnostic": {"kind": "type", "line": 1, "column": 1, "at": "foo"}},
+            {**base, "kind": "reject", "diagnostic": {"kind": "type", "at": ""}},
+            {**base, "kind": "reject", "diagnostic": {"kind": "type", "at": "x", "related": [1]}},
+        ]
+        for row in invalid:
+            with raises(ValueError):
+                package_cases.load_case(directory, row)
+        anchor = package_cases.Diagnostic("type", None, None, at="aa")
+        with raises(ValueError):
+            anchor.resolve(b"aaa")
+        ensure(anchor.resolve("é\r\né aa".encode()) == package_cases.Diagnostic("type", 2, 3), "wrong Unicode site")
+
+
+def _integration() -> None:
+    with TemporaryDirectory(prefix="holdfast-providers-") as temp:
+        directory = Path(temp)
+        harness = directory / "harness.c"
+        source = directory / "sender.hf"
+        source.write_text("module Sender;\npublic bool Send(bool ready) => ready;\n", encoding="utf-8")
+        clock = directory / "clock.hf"
+        clock.write_text("module Clock;\npublic bool Ready(bool busy) => !busy;\n", encoding="utf-8")
+        adapter = directory / "adapter.c"
+        adapter.write_text("_Bool read_clock(_Bool busy) { return Ready(busy); }\n", encoding="utf-8")
+        wire = directory / "wire.c"
+        wire.write_text("extern _Bool read_clock(_Bool);\n_Bool wire(void) { return read_clock(0); }\n",
+                        encoding="utf-8")
+        driver = """extern _Bool wire(void);
+int main(void) {
+    holdfast_expect("queued", !Send(0));
+    holdfast_expect("delivered", Send(wire()));
+    puts("sent");
+    return 0;
+}
+"""
+        harness.write_text(driver, encoding="utf-8")
+        manifest = directory / "integration.toml"
+        text = """schema = 1
+[[case]]
+name = "provider"
+kind = "native"
+source = "sender.hf"
+harness = "harness.c"
+providers = ["wire.c", { source = "clock.hf", adapter = "adapter.c" }]
+expected_trace = ["queued", "delivered"]
+expected_stdout = "sent\\n"
+timeout_seconds = 3
+"""
+        manifest.write_text(text, encoding="utf-8")
+        baseline = directory / "baseline.json"
+        report = package_selection.run(ROOT, manifest, save_baseline=baseline)
+        result, = cast("list[dict[str, object]]", report["cases"])
+        c, hf = cast("list[dict[str, object]]", result["providers"])
+        ensure("lowering_receipt" in hf and "adapter_sha256" in hf and c["translation_unit_sha256"] == c["source_sha256"],
+               str(result))
+        observations = cast("dict[str, object]", result["observations"])
+        runs = cast("dict[str, dict[str, object]]", observations["optimizations"])
+        ensure(all(v["observation_trace_sha256"] == json_digest(["queued", "delivered"])
+                   for v in runs.values()), str(runs))
+
+        def preview() -> dict[str, object]:
+            report = package_selection.run(ROOT, manifest, affected=baseline, list_only=True)
+            plan, = cast("list[dict[str, object]]", report["selection"])
+            return plan
+
+        ensure(preview()["rerun"] is False, "unchanged native case selected")
+        for path in (adapter, clock, wire):
+            raw = path.read_bytes()
+            path.write_bytes(raw + b"\n")
+            changed = preview()
+            ensure(changed["rerun"] is True and "providers" in str(changed["reason"]), str(changed))
+            path.write_bytes(raw)
+        manifest.write_text(text.replace("sent", "received"), encoding="utf-8")
+        with raises(ValueError) as wrong:
+            package_selection.run(ROOT, manifest, affected=baseline)
+        ensure("output at -O0" in str(wrong.exception), str(wrong.exception))
+        manifest.write_text(text.replace('["queued", "delivered"]', '["delivered", "queued"]'), encoding="utf-8")
+        with raises(ValueError) as reordered:
+            package_selection.run(ROOT, manifest, affected=baseline)
+        ensure("trace at -O0, event 1" in str(reordered.exception), str(reordered.exception))
+        manifest.write_text(text, encoding="utf-8")
+        with parser.cached_build(ROOT) as compiled:
+            case, = package_cases._load_cases(package_cases._read_input(manifest))
+            original = source.read_bytes()
+            build = package_cases.CheckedCase.from_source(compiled, original)
+            mutant = package_cases.CheckedCase.from_source(compiled, original.replace(b"=> ready", b"=> !ready"))
+            with raises(package_cases.ObservationFailure) as caught:
+                package_cases.run_native(case, mutant)
+            ensure("failed observation: queued" in str(caught.exception), str(caught.exception))
+            ensure(source.read_bytes() == original, "mutant touched source")
+            unused = package_cases.CheckedCase.from_source(compiled, original.replace(b"=> ready", b"=> false"))
+            with sync_lowering.mutation_build.set(True), raises(package_cases.ObservationFailure) as dropped:
+                package_cases.run_native(case, unused)
+            ensure("failed observation: delivered" in str(dropped.exception), str(dropped.exception))
+            with raises(RuntimeError) as strict:
+                package_cases.run_native(case, unused)
+            ensure("compilation failed" in str(strict.exception), str(strict.exception))
+            harness.write_text("int main(void) { return invalid; }\n", encoding="utf-8")
+            with raises(RuntimeError) as broken:
+                package_cases.run_native(case, build)
+            ensure("compilation failed" in str(broken.exception), str(broken.exception))
+            harness.write_text("int main(void) { for (;;) {} }\n", encoding="utf-8")
+            with raises(subprocess.TimeoutExpired):
+                package_cases.run_native(replace(case, timeout_seconds=1), build)
 
 
 def _copy_service() -> None:
@@ -131,6 +266,18 @@ def _copy_service() -> None:
         with raises(ValueError) as error:
             package_cases.run_manifest(ROOT, path)
         ensure("containing 'uninitialized'" in str(error.exception), str(error.exception))
+        anchored = negative.replace("line = 15, column = 26", 'at = "in src, ref dst", related = ["in src", "ref dst"]')
+        raw = (directory / fixture).read_bytes()
+        (directory / fixture).write_bytes(b"\n\n" + raw)
+        path.write_text("schema = 1\n[[case]]\n" + anchored, encoding="utf-8")
+        result = package_cases.run_manifest(ROOT, path)
+        (case,) = cast("list[dict[str, object]]", result["cases"])
+        ensure(cast("dict[str, object]", case["diagnostic"])["line"] == 17, str(case))
+        for invalid in (anchored.replace("in src, ref dst", "dst"), anchored.replace('"ref dst"', '"in dst"'),
+                        anchored.replace("in src, ref dst", "ref dst);")):
+            path.write_text("schema = 1\n[[case]]\n" + invalid, encoding="utf-8")
+            with raises(ValueError):
+                package_cases.run_manifest(ROOT, path)
 
 
 def _generation_contract() -> None:
@@ -243,6 +390,7 @@ name = "scale-proof"
 kind = "replay"
 workspace = "workspace"
 lock = "scale.lock"
+required_claims = ["Scale.Calibration.ScaleReadings"]
 """, encoding="utf-8")
         result = package_cases.run_manifest(ROOT, manifest)
         (case,) = cast("list[dict[str, object]]", result["cases"])
@@ -250,6 +398,42 @@ lock = "scale.lock"
         ensure(case["kernel_assumptions"] == [], f"unexpected assumptions: {case}")
         hashes = cast("dict[str, str]", case["gallina_sha256"])
         ensure(len(hashes) == 3, f"missing prelude, provider, or caller proof: {hashes}")
+        ensure("Scale.Calibration.ScaleReadings" in cast("dict[str, str]", case["claim_sha256"]), str(case))
+
+
+def _claim_identity() -> None:
+    with TemporaryDirectory(prefix="holdfast-case-claims-") as temp:
+        directory = Path(temp)
+        manifest = directory / "arithmetic.toml"
+        source = directory / "arithmetic.hf"
+        shutil.copyfile(ROOT / "examples/arithmetic.hf", source)
+        text = """schema = 1
+[[case]]
+name = "claims"
+kind = "replay"
+source = "arithmetic.hf"
+required_claims = ["Arithmetic.RecoverOffset", "Arithmetic.Offset"]
+"""
+        manifest.write_text(text, encoding="utf-8")
+        baseline = directory / "baseline.json"
+        report = package_selection.run(ROOT, manifest, save_baseline=baseline)
+        case, = cast("list[dict[str, object]]", report["cases"])
+        digests = cast("dict[str, str]", case["claim_sha256"])
+        ensure(set(digests) == {"Arithmetic.RecoverOffset", "Arithmetic.Offset"}, str(digests))
+        pin = 'claim_sha256 = { "Arithmetic.Offset" = "' + digests["Arithmetic.Offset"] + '" }\n'
+        manifest.write_text(text + pin, encoding="utf-8")
+        selected = package_selection.run(ROOT, manifest, affected=baseline)
+        ensure(len(cast("list[object]", selected["cases"])) == 1, str(selected))
+        manifest.write_text(text.replace("RecoverOffset", "Missing"), encoding="utf-8")
+        with raises(ValueError) as missing:
+            package_cases.run_manifest(ROOT, manifest)
+        ensure("Arithmetic.Missing" in str(missing.exception), str(missing.exception))
+        manifest.write_text(text + pin, encoding="utf-8")
+        source.write_text(source.read_text(encoding="utf-8").replace("ensures result <", "ensures result <="),
+                          encoding="utf-8")
+        with raises(ValueError) as changed:
+            package_cases.run_manifest(ROOT, manifest)
+        ensure("statement changed for Arithmetic.Offset" in str(changed.exception), str(changed.exception))
 
 
 def _client_isolation() -> None:
@@ -367,6 +551,9 @@ diagnostic = {{ kind = "type", line = 5, column = {call.index("Guarded") + 1}, r
         diagnostic = cast("dict[str, object]", case["diagnostic"])
         ensure(diagnostic["module"] == "Scale.Calibration" and diagnostic["rule"] == "contract.boolean-precondition",
                str(case))
+        manifest.write_text(text.replace(f'line = 5, column = {call.index("Guarded") + 1}', 'at = "Guarded(n)"'),
+                            encoding="utf-8")
+        package_cases.run_manifest(ROOT, manifest)
         manifest.write_text(text.replace("Scale.Calibration", "Weights.Measure"), encoding="utf-8")
         with raises(ValueError) as error:
             package_cases.run_manifest(ROOT, manifest)
@@ -391,6 +578,7 @@ def cases() -> list[Case]:
     return [
         Case("package case selection from an authored manifest", _selection),
         Case("native observation declarations checked before execution", _observation_manifest),
+        Case("package checks refuse malformed providers, claims and locations", _typed_inputs),
         Case("each optimization must independently exercise the same checks", _optimization_coverage),
         Case("unknown package diagnostic rule refused during manifest validation", _rule_manifest),
         Case("copy-service manifest runs, cold-replays, and matches the exact rejection", _copy_service,
@@ -400,6 +588,9 @@ def cases() -> list[Case]:
         Case("span loan diagnostics retain both arguments and exact overlap", _span_conflicts, lane="toolchain"),
         Case("generation guarantees detect permanent refusal and a narrower mask", _generation_contract, lane="toolchain"),
         Case("package replay case verifies the entire locked proof closure", _locked_proofs, lane="toolchain"),
+        Case("package replay binds named public guarantees to checked statements", _claim_identity, lane="toolchain"),
+        Case("integration links two providers and distinguishes oracle failures from build errors", _integration,
+             lane="toolchain"),
         Case("an importing client preserves resolution, proofs and emitted C", _client_isolation, lane="toolchain"),
         Case("locked package rejection case binds the module and checker rule", _locked_rule, lane="toolchain"),
     ]

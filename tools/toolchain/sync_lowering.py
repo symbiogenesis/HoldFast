@@ -11,7 +11,9 @@ import subprocess
 import tempfile
 from collections import Counter
 from collections.abc import Mapping, Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass
+from itertools import zip_longest
 from pathlib import Path
 from typing import Final, Literal, cast
 
@@ -4727,11 +4729,25 @@ def lookup_source_for_c_line(
     return dict(best) if best is not None else None
 
 
-def run_c11(c_path: Path, opt: Literal["-O0", "-O2"]) -> subprocess.CompletedProcess[str]:
-    """Compile and run a C11 driver in its private temporary directory."""
+class NativeExitError(RuntimeError):
+    """The compiled harness returned a nonzero status."""
+
+
+class ObservationError(ValueError):
+    """The compiled harness disagreed with its oracle or another optimization."""
+
+
+mutation_build: ContextVar[bool] = ContextVar("mutation_build", default=False)
+
+
+def compile_c11(c_path: Path, opt: Literal["-O0", "-O2"], *, providers: Sequence[Path] = ()) -> Path:
+    """Compile the driver and any separately translated provider units into one executable."""
     exe_path = c_path.parent / f"test_{opt[1:]}"
+    # A mutated expression may remove the only read of a parameter or local.
+    warnings = ["-Wno-error=unused-parameter", "-Wno-error=unused-variable"] if mutation_build.get() else []
     comp = subprocess.run(
-        ["cc", "-std=c11", opt, "-Wall", "-Wextra", "-Werror", str(c_path), "-o", str(exe_path)],
+        ["cc", "-std=c11", opt, "-Wall", "-Wextra", "-Werror", *warnings, str(c_path), *map(str, providers),
+         "-o", str(exe_path)],
         capture_output=True,
         text=True,
         check=False,
@@ -4739,10 +4755,22 @@ def run_c11(c_path: Path, opt: Literal["-O0", "-O2"]) -> subprocess.CompletedPro
     )
     if comp.returncode != 0:
         raise RuntimeError(f"C11 compilation failed at {opt}:\n{comp.stderr.strip()}")
-    run = subprocess.run([str(exe_path)], cwd=exe_path.parent, capture_output=True, text=True, check=False, timeout=60)
-    if run.returncode != 0:
-        raise RuntimeError(f"C11 execution exited {run.returncode} at {opt}:\n{run.stderr.strip()}")
-    return run
+    return exe_path
+
+
+def run_c11(
+    c_path: Path, opt: Literal["-O0", "-O2"], *, providers: Sequence[Path] = (), timeout_seconds: int = 60,
+) -> subprocess.CompletedProcess[str]:
+    """Compile and run a C11 driver in its private temporary directory."""
+    exe_path = compile_c11(c_path, opt, providers=providers)
+    run = subprocess.run([str(exe_path)], cwd=exe_path.parent, capture_output=True, check=False,
+                         stdin=subprocess.DEVNULL, timeout=timeout_seconds)
+    stderr = run.stderr.decode("utf-8", errors="replace")
+    if run.returncode < 0:
+        raise RuntimeError(f"C11 execution received signal {-run.returncode} at {opt}:\n{stderr.strip()}")
+    if run.returncode:
+        raise NativeExitError(f"C11 execution exited {run.returncode} at {opt}:\n{stderr.strip()}")
+    return subprocess.CompletedProcess(run.args, run.returncode, run.stdout.decode("utf-8"), stderr)
 
 
 _NATIVE_EXPECT = r"""
@@ -4760,14 +4788,21 @@ static inline void holdfast_expect(const char *label, _Bool condition)
 """
 
 
-def _observation_counts(opt: str, stderr: str, required: tuple[str, ...]) -> dict[str, int]:
+def _observations(
+    opt: str, stderr: str, required: tuple[str, ...], expected_trace: tuple[str, ...],
+) -> tuple[dict[str, int], str]:
     prefix = "holdfast-observed:"
-    counts = Counter(line.removeprefix(prefix) for line in stderr.split("\n") if line.startswith(prefix))
+    trace = [line.removeprefix(prefix) for line in stderr.split("\n") if line.startswith(prefix)]
+    if expected_trace:
+        for step, (want, got) in enumerate(zip_longest(expected_trace, trace), 1):
+            if want != got:
+                raise ObservationError(f"C11 trace at {opt}, event {step}: expected {want!r}, observed {got!r}")
+    counts = Counter(trace)
     missing = [name for name in required if name not in counts]
     unexpected = sorted(counts.keys() - set(required))
     if missing or unexpected:
-        raise ValueError(f"C11 observations at {opt}: missing {missing}, unexpected {unexpected}")
-    return {name: counts[name] for name in required}
+        raise ObservationError(f"C11 observations at {opt}: missing {missing}, unexpected {unexpected}")
+    return {name: counts[name] for name in required}, sha256_bytes(canonical_bytes(trace))
 
 
 def verify_lowered_c(
@@ -4777,8 +4812,14 @@ def verify_lowered_c(
     ccomp_path: Path | None = None,
     ccomp_driver_c: str | None = None,
     required_observations: tuple[str, ...] = (),
+    expected_trace: tuple[str, ...] = (),
+    providers: Sequence[str] = (),
+    expected_stdout: str | None = None,
+    timeout_seconds: int = 60,
 ) -> dict[str, object]:
     """Compile and execute ``lowered.c_source + driver_c`` under C11 -O0/-O2 and optional CompCert."""
+    if expected_trace and not required_observations:
+        required_observations = tuple(dict.fromkeys(expected_trace))
     prelude = _NATIVE_EXPECT if required_observations else ""
     combined_c = f"{lowered.c_source}\n{prelude}{driver_c}\n"
     opt_results: dict[str, dict[str, object]] = {}
@@ -4789,23 +4830,31 @@ def verify_lowered_c(
         tmp_dir = Path(tmp)
         c_path = tmp_dir / f"{lowered.module_name}.c"
         c_path.write_text(combined_c, encoding="utf-8", newline="")
+        units = []
+        for i, source in enumerate(providers):
+            path = tmp_dir / f"provider-{i}.c"
+            path.write_text(source, encoding="utf-8", newline="")
+            units.append(path)
         for opt in ("-O0", "-O2"):
-            run = run_c11(c_path, opt)
-            counts = _observation_counts(opt, run.stderr, required_observations) if required_observations else None
-            if first_counts is not None and counts != first_counts:
-                raise ValueError(f"C11 observation counts differ between -O0 and -O2: {first_counts} vs {counts}")
-            first_counts = counts
+            run = run_c11(c_path, opt, providers=units, timeout_seconds=timeout_seconds)
+            if expected_stdout is not None and run.stdout != expected_stdout:
+                raise ObservationError(f"C11 output at {opt}: expected {expected_stdout!r}, observed {run.stdout!r}")
             if first_stdout is None:
                 first_stdout = run.stdout
             elif run.stdout != first_stdout:
-                raise ValueError(f"C11 output differs between -O0 and -O2:\n-O0: {first_stdout!r}\n-O2: {run.stdout!r}")
+                raise ObservationError(f"C11 output differs between -O0 and -O2:\n-O0: {first_stdout!r}\n-O2: {run.stdout!r}")
             opt_results[opt] = {
                 "returncode": run.returncode,
                 "stdout": run.stdout,
                 "stdout_sha256": sha256_bytes(run.stdout.encode("utf-8")),
             }
-            if counts is not None:
+            if required_observations:
+                counts, digest = _observations(opt, run.stderr, required_observations, expected_trace)
+                if first_counts is not None and counts != first_counts:
+                    raise ObservationError(f"C11 observation counts differ between -O0 and -O2: {first_counts} vs {counts}")
+                first_counts = counts
                 opt_results[opt]["observation_counts"] = counts
+                opt_results[opt]["observation_trace_sha256"] = digest
 
         resolved_ccomp = env.resolve_ccomp(ccomp_path)
         if resolved_ccomp is not None:
