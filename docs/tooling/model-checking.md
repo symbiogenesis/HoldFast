@@ -312,6 +312,23 @@ concerns the sampled paths and the observer's projection. Hidden state, other
 histories reaching the same model state, and stores between observations
 require separate evidence.
 
+Add `--replay-rocq` to `--observer` for a
+[kernel check](../../tools/rocq/source_machine_observation_review.v#agreement)
+of the resolved machine and every decoded run. Each run must start at
+reset and follow enabled transitions to its recorded final state. The
+union of observed edges must equal the reachable edges, including
+self-loops and different actions with identical results. Rocq checks the
+invariants and requires every declared action to be reachable. The host
+checks byte decoding, the requested depth and the association between
+the executable and its observations.
+
+Kernel replay allows 2,048 snapshots including resets, 65,536 field
+values across those snapshots, 8,192 for states times edges
+(counting at least one edge) and 131,072 for observed events
+times edges. A larger campaign returns `incomplete` with
+`observer-replay-limit`. The [append trial](../language/application-profile.md#recovery-between-processes)
+uses this check on the durable state of the coordinator and worker.
+
 Run `python3 tools/run.py test --only holdfast_model_check_copy --require-toolchain`
 in Linux or WSL to compile and exercise the copy observer. The 11 reachable
 states have 45 enabled edges, requiring 156 calls across the reset runs.

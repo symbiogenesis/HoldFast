@@ -42,6 +42,9 @@ MAX_TRACE_BYTES = 4 * 1024 * 1024
 MAX_PROGRESS_EDGES = 100_000
 MAX_FAIR_ACTIONS = 16
 MAX_PROGRESS_REPLAY_WORK = 8192
+MAX_OBSERVER_REPLAY_ROWS = 2048
+MAX_OBSERVER_REPLAY_WORK = 131_072
+MAX_OBSERVER_REPLAY_FIELDS = 65_536
 MAX_CROSSCHECK_STATES = 8
 MAX_CROSSCHECK_EDGES = 256
 MAX_RUNS = 10_000
@@ -581,8 +584,8 @@ def check(source: bytes, tree: Json, machine: str, *, max_states: int = DEFAULT_
     declaration = compiler.declaration(tree, digest, machine)
     model = compiler.compile(declaration)
     retain_graph = progress is not None or collect is not None
-    if replay_rocq and progress is None:
-        raise ValueError("Rocq progress replay requires --leads-to")
+    if replay_rocq and progress is None and observer is None:
+        raise ValueError("Rocq replay requires --leads-to or --observer")
     if progress is not None and observer is not None:
         raise ValueError("select either observation or progress checking")
     if (reach or deadlock_free) and (progress is not None or observer is not None):
@@ -725,8 +728,16 @@ def check(source: bytes, tree: Json, machine: str, *, max_states: int = DEFAULT_
     if target is not None or required is not None:
         return _state_verdict(source, tree, machine, model, history, report("safe"), target, required)
     if observer is not None:
-        return _observe_edges(source, tree, machine, model, history, edges, transitions,
-                              observer, observer_depth, report("safe"))
+        if replay_rocq and len(edges) * max(1, transitions) > MAX_PROGRESS_REPLAY_WORK:
+            return report("incomplete", reason="observer-replay-limit")
+        samples: list[list[Json]] | None = [] if replay_rocq else None
+        result = _observe_edges(source, tree, machine, model, history, edges, transitions,
+                                observer, observer_depth, report("safe"), samples)
+        if samples is not None and result["status"] == "edges-checked":
+            from toolchain import model_replay
+
+            result["rocq"] = model_replay.observations(compiler, declaration, model, edges, samples)
+        return result
     if progress is not None and predicates is not None:
         result = _check_progress(source, tree, machine, model, edges, report("safe"), progress, *predicates)
         if replay_rocq and result["status"] in ("progress-checked", "counterexample"):
@@ -1002,6 +1013,7 @@ def _observe_edges(
     observer: _Observer,
     depth: int,
     search: dict[str, Json],
+    samples: list[list[Json]] | None,
 ) -> dict[str, Json]:
     """Compare exact observations with previously checked states, including every intermediate step."""
     checked: set[tuple[int, str]] = set()
@@ -1025,6 +1037,11 @@ def _observe_edges(
             return verdict("incomplete", reason="trace-limit")
         if events + runs + len(path) + 1 > MAX_OBSERVATIONS:
             return verdict("incomplete", reason="observation-limit")
+        if samples is not None:
+            rows = events + runs + len(path) + 1
+            if (rows > MAX_OBSERVER_REPLAY_ROWS or rows * len(model.fields) > MAX_OBSERVER_REPLAY_FIELDS
+                    or (events + len(path)) * transitions > MAX_OBSERVER_REPLAY_WORK):
+                return verdict("incomplete", reason="observer-replay-limit")
         requested = tuple(action.name for _, action in path)
         runs += 1
         try:
@@ -1068,6 +1085,8 @@ def _observe_edges(
                 events += 1
         if next(lines, None) is not None:
             return verdict("mismatch", reason="extra-step", index=len(trace), actions=list(requested))
+        if samples is not None:
+            samples.append(trace)
         if len(path) >= depth:
             sequences += 1
         previous = model.initial
@@ -1117,7 +1136,8 @@ def _run_observer(executable: Path, actions: tuple[str, ...], limit: int, deadli
 
 
 def conform(source: bytes, tree: Json, machine: str, executable: Path,
-            *, max_states: int = DEFAULT_MAX_STATES, observer_depth: int = 1) -> dict[str, Json]:
+            *, max_states: int = DEFAULT_MAX_STATES, observer_depth: int = 1,
+            replay_rocq: bool = False) -> dict[str, Json]:
     """Run a trusted [reset observer](../../docs/tooling/model-checking.md#checking-every-edge) per path."""
     snapshot = read_source(executable.absolute(), max_bytes=MAX_OBSERVER_BYTES)
     if len(snapshot.data) > MAX_OBSERVER_BYTES:
@@ -1127,6 +1147,7 @@ def conform(source: bytes, tree: Json, machine: str, executable: Path,
     def observe(actions: tuple[str, ...], limit: int) -> bytes:
         return _run_observer(snapshot.path, actions, limit, deadline)
 
-    result = check(source, tree, machine, max_states=max_states, observer=observe, observer_depth=observer_depth)
+    result = check(source, tree, machine, max_states=max_states, observer=observe,
+                   observer_depth=observer_depth, replay_rocq=replay_rocq)
     ensure_unchanged(snapshot)
     return {**result, "observer_sha256": hashlib.sha256(snapshot.data).hexdigest()}

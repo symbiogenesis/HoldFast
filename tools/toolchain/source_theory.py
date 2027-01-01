@@ -96,7 +96,7 @@ _ARITHMETIC: Group = (
 _MACHINES: Group = (
     ("source_machine", "source_machine_progress", "source_machine_search", "source_machine_fair",
      "source_machine_decision", "source_machine_model", "source_machine_review",
-     "source_machine_refinement", "source_machine_refinement_review"),
+     "source_machine_refinement", "source_machine_refinement_review", "source_machine_observation_review"),
     (
         "SourceMachine.simultaneous", "SourceMachine.termination", "SourceMachine.exact_states",
         "SourceMachine.exact_edges", "SourceMachine.safety", "SourceMachine.coverage", "SourceMachine.deadlocks",
@@ -113,6 +113,7 @@ _MACHINES: Group = (
         "MachineRefinement.exact", "MachineRefinement.traces", "MachineRefinement.obligations_checked",
         "MachineRefinement.endings", "MachineRefinement.transfer", "MachineRefinement.refinement",
         "MachineRefinement.transport", "RefinementReview.preservation", "RefinementReview.progress", "RefinementReview.controls",
+        "Observation.recorded", "Observation.actual", "Observation.agreement", "Observation.controls",
     ),
 )
 
@@ -140,7 +141,7 @@ _REVIEW = {
     "safety": "bb8c399d436e26d849dfe08bafad1ed3700979aa1b5a7600ae2ffb6438bd23f7",
     "loans": "69b17a8f2835812a7d095513cf728866cff795df285d42677b8c33aa738f5a5b",
     "arithmetic": "be934922116938456d3e0017efed8c0f62d6856d10c5c604f55038dbdf3cf43e",
-    "machines": "3799698bc4ebf5237369b1564a4016c66d52937bf63321b154a29a4ba3fa25df",
+    "machines": "c6c7c6e589b58fd175b9857e737bb9b1cdff8aeef48290fa8a66b05b40125d87",
     "typing": "a5563fcb74cadd6df27c4a497a75a3c0d259bda58eac48c1c56369a0c622e68b",
 }
 
