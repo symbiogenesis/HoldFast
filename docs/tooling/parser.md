@@ -184,8 +184,11 @@ adds a root from `foreach` through the final binder field, before
 the separating `in`. Its children in order are the mode
 (`iteration_value`, `iteration_in` or `iteration_ref`), optional type,
 element name, optional grade and optional position name. The grade
-excludes `@`. Parenthesize operands whose own separators could end
-the grade. The [full grammar](../language/surface-grammar.md#ergonomic-authoring-and-bounded-collection-iteration)
+excludes `@`. [Parameter](../../tools/toolchain/parser/Declarations.hf#GradeEnd)
+and [iteration grades](../../tools/toolchain/parser/Types.hf#GradeStep)
+skip the commas and `in` modifiers of recognized generic applications.
+An ordinary comparison such as `a < b` leaves the next comma visible.
+The [full grammar](../language/surface-grammar.md#ergonomic-authoring-and-bounded-collection-iteration)
 decides whether an untyped value loop iterates over a range.
 
 The [template scanner](../../tools/toolchain/parser/Pure.hf#Interior)
@@ -236,7 +239,9 @@ The type parser saves each argument's outer category and source range
 in a separate table. The [postfix parser](../../tools/toolchain/parser/Expressions.hf#Specialize)
 uses those entries only after a complete list and an allowed follower.
 Each `generic_application` has the callee followed by its `generic_argument`
-children. The table uses seven bytes per token. Probes share a budget
+children. The table uses seven bytes per source byte plus one slot for
+end of input. Probing from right to left makes inner decisions available
+when reading grades in callable type arguments. Probes share a budget
 of 200,000 tokens over the file, counting failed attempts, nested
 argument ranges, separators and followers.
 

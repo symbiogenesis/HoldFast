@@ -481,7 +481,7 @@ private Expr Specialize(in Span<byte> tape, in Span<byte> table, Expr s, Event t
         if (token.Code != Less && token.Code != Comma) { return StopExpr(Syntax, token.First); }
         return Expr(GenericArgument, next, s.First, s.Depth, Event(0u8, 0usize, 0usize), none);
     }
-    let arg = Fetch(in table, s.Pos);
+    let arg = Fetch(in table, token.First.WrappingMul(7usize));
     if (arg.Code < 11u8 || arg.Code > 29u8 || arg.First != token.First || arg.Last >= end) {
         return StopExpr(Syntax, token.First);
     }
@@ -507,7 +507,7 @@ private Expr ExprStep(in Span<byte> tape, in Span<byte> table, in Span<byte> sta
     let second = Fetch(in tape, next);
     let top = if (s.Depth == 0usize) Frame(0u8, 0usize) else Restore(in stack, s.Depth.WrappingSub(1usize));
     if (s.Mode == GenericArgument || s.Mode == GenericSeparator ||
-        (s.Mode == HaveValue && token.Code == Less && Read(in table, s.Pos) == 1u8)) {
+        (s.Mode == HaveValue && token.Code == Less && Read(in table, token.First.WrappingMul(7usize)) == 1u8)) {
         return Specialize(in tape, in table, s, token, end);
     }
     if (s.Mode == NeedParameter || s.Mode == AfterParameter) { return Parameters(s, token, second); }
@@ -613,7 +613,7 @@ public usize Expressions(in Span<byte> tape, in Span<byte> table, ref Span<byte>
     requires tape.CanRead && table.CanRead && stack.CanRead && stack.CanWrite && dst.CanRead && dst.CanWrite
 {
     if (tape.Length < 7usize || tape.Length > 8388608usize || dst.Length > 8388608usize ||
-        table.Length != tape.Length || !table.Disjoint(stack) || !table.Disjoint(dst) ||
+        table.Length < tape.Length || !table.Disjoint(stack) || !table.Disjoint(dst) ||
         !tape.Disjoint(stack) || !tape.Disjoint(dst) || !stack.Disjoint(dst)) {
         return 0usize;
     }

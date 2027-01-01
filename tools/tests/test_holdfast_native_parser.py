@@ -472,6 +472,10 @@ def _comparison() -> str:
     ensure(transcript["required_bytes"] == 197 and transcript["limit_bytes"] == (0, 6, 14, 15, 196),
            "changed transcript boundary")
     by_name = {row["name"]: row for row in pairs}
+    grade = by_name["grade-angles"]
+    ensure((grade["parameters"], grade["graded_parameters"], grade["iteration_grades"],
+            grade["iteration_indices"], grade["applications"]) == (3, 2, 2, 1, 1),
+           "generic grade commas or in modifiers escaped into enclosing binder lists")
     ensure({"let_else", "var_else", "proof", "calc", "scope", "using", "using_block", "assert",
             "open_invariant", "effects_block"} <= set(cast("list[str]", by_name["statement-resources"]["statement_kinds"])),
            "lost a guard, resource or proof statement")

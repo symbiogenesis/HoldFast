@@ -565,11 +565,7 @@ def _controls(source: bytes, layout: list[list[int]], pairs: dict[int, tuple[int
         if operand is not None and role != "return_clause":
             row["expression"] = _expression(words, tokens, starts, ends, events, [start, stop], left, right)
         rows.append(row)
-    verdict = next(events, None)
-    if (failed and not rows and verdict is not None and verdict[0] == 7 and verdict[-1]
-            and 0 <= verdict[1] == verdict[2] <= len(source)):
-        _refuse(source, "limit", verdict[1])
-    if verdict != (_ACCEPT, len(source), len(source), [], False):
+    if next(events, None) != (_ACCEPT, len(source), len(source), [], False):
         raise ValueError("missing control index verdict")
     return rows
 
@@ -1226,6 +1222,13 @@ def _output_cases(baseline: parser.Build, candidates: list[Build]) -> dict[str, 
 
 
 def _lookahead_cases() -> Iterator[tuple[str, bytes, str]]:
+    yield "grade-angles", (
+        b"module M; T F(T x @ Count /* \xc3\xa9 */ <Box<X, Y>, (a < b),>(n), T y @ a < b, "
+        b"Fn(T arg @ Count<X, Y>(n), U) -> V callback) { "
+        b"foreach (in T v @ Use<in X, Y>(x), let k in xs) {} "
+        b"foreach (let v @ Bound<T, U>(x) < n in items) {} "
+        b"return Wrap<Fn(T t @ Count<X, Y>(n)) -> T, U>(callback); }"
+    ), "accepted"
     yield "statement-resources", (
         b"module M; Nat F() { using let file = Acquire(); using (let owner = Get()) { "
         b"scope (ref owner) { effect (Read(owner)) { Check(); } } } "
@@ -1991,12 +1994,13 @@ def _application_budget(candidates: list[Build]) -> dict[str, object]:
     overflow = prefix + nested * 4 + b"); }"
     # Each opening with n levels remaining charges 3n tokens through its follower.
     charged = 3 * sum(3 * n for n in range(1, 201))
-    offset = len(prefix) + 3 * len(nested) + 1
-    for n in range(200, 0, -1):
+    # Right-to-left decisions let callable argument grades see their own inner applications.
+    offset = len(prefix) + 399
+    for n in range(1, 201):
         if charged + 3 * n > 200_000:
             break
         charged += 3 * n
-        offset += 2
+        offset -= 2
     for build in candidates:
         [control] = build.surface(full).controls
         tree = cast("list[_Node]", control["expression"])

@@ -182,23 +182,51 @@ private usize Balanced(in Span<byte> tape, usize pos)
     return i;
 }
 
-private usize GradeEnd(in Span<byte> tape, usize pos)
-    ~> reads(tape), calls(Read, Balanced)
-    requires tape.CanRead
+// A [generic application](Types.hf#Application) can contain a comma
+// or an 'in' modifier at the same parenthesis depth as a binder separator.
+// Probes run right to left, so the decision is available even while
+// parsing a parameter grade inside the type argument of an outer probe.
+private usize GradeStep(in Span<byte> tape, in Span<byte> table, usize pos, byte tag)
+    ~> reads(tape, table), calls(Balanced, Offset, Fetch)
+    requires tape.CanRead && table.CanRead
 {
-    var i = pos;
+    if (tag == Paren || tag == Brace || tag == Bracket) { return Balanced(in tape, pos); }
+    var next = pos.WrappingAdd(7usize);
+    if (tag != Less) { return next; }
+    let start = Offset(in tape, pos.WrappingAdd(1usize));
+    let decision = Fetch(in table, start.WrappingMul(7usize));
+    if (decision.Code != 1u8) { return next; }
     var fuel = tape.Length;
-    var tag = Read(in tape, i);
-    while (fuel >= 7usize && tag != Eof && tag != Comma && tag != EndParen)
+    while (fuel >= 7usize && next < tape.Length && Offset(in tape, next.WrappingAdd(1usize)) < decision.Last)
         decreases fuel
     {
-        if (tag == Paren || tag == Brace || tag == Bracket) {
-            i = Balanced(in tape, i);
-        } else {
-            i = i.WrappingAdd(7usize);
-        }
-        tag = Read(in tape, i);
+        next = next.WrappingAdd(7usize);
         fuel = fuel - 7usize;
+    }
+    return next;
+}
+
+private usize GradeEnd(in Span<byte> tape, in Span<byte> table, usize pos, bool iteration)
+    ~> reads(tape, table), calls(Read, GradeStep)
+    requires tape.CanRead && table.CanRead
+{
+    var i = pos;
+    var bindings = 0usize;
+    var fuel = tape.Length;
+    while (fuel >= 7usize)
+        decreases fuel
+    {
+        fuel = fuel - 7usize;
+        let tag = Read(in tape, i);
+        if (tag == Eof || tag == EndParen || tag == Comma) { return i; }
+        if (iteration && tag == InWord) {
+            if (bindings == 0usize) { return i; }
+            bindings = bindings - 1usize;
+        }
+        if (tag == LetWord) { bindings = bindings.WrappingAdd(1usize); }
+        let after = GradeStep(in tape, in table, i, tag);
+        if (after == i) { return i; }
+        i = after;
     }
     return i;
 }
@@ -385,9 +413,9 @@ private Action Structure(in Span<byte> tape, usize pos, byte rule, byte tag, byt
     return Descend(next, Tuple, Full);
 }
 
-private Action Binder(in Span<byte> tape, usize pos, byte rule, byte tag, byte second)
-    ~> reads(tape), calls(Name, Error, Descend, Done, Read, GradeEnd)
-    requires tape.CanRead
+private Action Binder(in Span<byte> tape, in Span<byte> table, usize pos, byte rule, byte tag, byte second)
+    ~> reads(tape, table), calls(Name, Error, Descend, Done, Read, GradeEnd)
+    requires tape.CanRead && table.CanRead
 {
     let next = pos.WrappingAdd(7usize);
     let after = next.WrappingAdd(7usize);
@@ -399,7 +427,7 @@ private Action Binder(in Span<byte> tape, usize pos, byte rule, byte tag, byte s
         let tail = if (Name(tag)) next else pos;
         if (Read(in tape, tail) == AtSign) {
             let start = tail.WrappingAdd(7usize);
-            let end = GradeEnd(in tape, start);
+            let end = GradeEnd(in tape, in table, start, false);
             if (end == start) { return Error(start); }
             return Done(end, ParameterNode);
         }
@@ -498,40 +526,11 @@ private Action Binding(usize pos, byte rule, byte tag, byte second)
     return Done(next, LetNode);
 }
 
-// Parenthesized, indexed and braced grade operands may contain their own
-// commas and 'in' tokens. An ungrouped let expression consumes one 'in'.
-private usize IterationGradeEnd(in Span<byte> tape, usize pos)
-    ~> reads(tape), calls(Read, Balanced)
-    requires tape.CanRead
-{
-    var i = pos;
-    var bindings = 0usize;
-    var fuel = tape.Length;
-    while (fuel >= 7usize)
-        decreases fuel
-    {
-        fuel = fuel - 7usize;
-        let tag = Read(in tape, i);
-        if (tag == Eof || tag == EndParen || tag == Comma) { return i; }
-        if (tag == InWord) {
-            if (bindings == 0usize) { return i; }
-            bindings = bindings - 1usize;
-        }
-        if (tag == LetWord) { bindings = bindings.WrappingAdd(1usize); }
-        if (tag == Paren || tag == Bracket || tag == Brace) {
-            let after = Balanced(in tape, i);
-            if (after == i) { return i; }
-            i = after;
-        } else {
-            i = i.WrappingAdd(7usize);
-        }
-    }
-    return i;
-}
+// A grade on a loop element precedes the optional index and collection.
 
-private Action Iterate(in Span<byte> tape, usize pos, byte rule, byte tag, byte second)
-    ~> reads(tape), calls(Descend, Done, Error, Name, IterationGradeEnd)
-    requires tape.CanRead
+private Action Iterate(in Span<byte> tape, in Span<byte> table, usize pos, byte rule, byte tag, byte second)
+    ~> reads(tape, table), calls(Descend, Done, Error, Name, GradeEnd)
+    requires tape.CanRead && table.CanRead
 {
     let next = pos.WrappingAdd(7usize);
     let after = next.WrappingAdd(7usize);
@@ -557,7 +556,7 @@ private Action Iterate(in Span<byte> tape, usize pos, byte rule, byte tag, byte 
     }
     if (rule == AfterName && tag == AtSign) { return Descend(next, AfterGrade, ElementGrade); }
     if (rule == ElementGrade) {
-        let end = IterationGradeEnd(in tape, pos);
+        let end = GradeEnd(in tape, in table, pos, true);
         if (end == pos) { return Error(pos); }
         return Done(end, GradeNode);
     }
@@ -570,18 +569,18 @@ private Action Iterate(in Span<byte> tape, usize pos, byte rule, byte tag, byte 
     return Done(pos, IterationNode);
 }
 
-private Action Step(in Span<byte> tape, usize pos, byte rule)
-    ~> reads(tape), calls(Read, Head, TypeArgument, Structure, Binder, Signature, Qualifiers, Binding, Iterate)
-    requires tape.CanRead
+private Action Step(in Span<byte> tape, in Span<byte> table, usize pos, byte rule)
+    ~> reads(tape, table), calls(Read, Head, TypeArgument, Structure, Binder, Signature, Qualifiers, Binding, Iterate)
+    requires tape.CanRead && table.CanRead
 {
     let tag = Read(in tape, pos);
     let second = Read(in tape, pos.WrappingAdd(7usize));
     if (rule == Argument) { return TypeArgument(in tape, pos, tag, second); }
     if (rule <= Bare) { return Head(in tape, pos, rule, tag, second); }
     if (rule <= Bounds) { return Structure(in tape, pos, rule, tag, second); }
-    if (rule <= ParameterName) { return Binder(in tape, pos, rule, tag, second); }
+    if (rule <= ParameterName) { return Binder(in tape, in table, pos, rule, tag, second); }
     if (rule <= Returns) { return Signature(pos, rule, tag, second); }
-    if (rule >= Iteration) { return Iterate(in tape, pos, rule, tag, second); }
+    if (rule >= Iteration) { return Iterate(in tape, in table, pos, rule, tag, second); }
     if (rule >= Local) { return Binding(pos, rule, tag, second); }
     return Qualifiers(in tape, pos, rule, tag, second);
 }
@@ -703,11 +702,11 @@ private State Seek(State s, Event site, Event token)
     return State(Frame(rule, site.First), 0usize, s.Pos, s.Cursor, Event(OpenNode, site.First, site.First));
 }
 
-private State Apply(in Span<byte> tape, ref Span<byte> stack, State s, Event site)
-    ~> reads(tape), writes(stack), calls(Step, Save, Restore, Offset, Body)
-    requires tape.CanRead && stack.CanRead && stack.CanWrite
+private State Apply(in Span<byte> tape, in Span<byte> table, ref Span<byte> stack, State s, Event site)
+    ~> reads(tape, table), writes(stack), calls(Step, Save, Restore, Offset, Body)
+    requires tape.CanRead && table.CanRead && stack.CanRead && stack.CanWrite
 {
-    let action = Step(in tape, s.Pos, s.Current.Rule);
+    let action = Step(in tape, in table, s.Pos, s.Current.Rule);
     let pos = action.Next;
     let start = Offset(in tape, pos.WrappingAdd(1usize));
     let end = Offset(in tape, pos.WrappingSub(3usize));
@@ -735,16 +734,16 @@ private State Apply(in Span<byte> tape, ref Span<byte> stack, State s, Event sit
     return State(child, s.Depth.WrappingAdd(1usize), pos, s.Cursor, Event(OpenNode, start, start));
 }
 
-private State Advance(in Span<byte> tape, ref Span<byte> stack, State s, Event site)
-    ~> reads(tape), writes(stack), calls(Fetch, Seek, Apply, Body, InBody)
-    requires tape.CanRead && stack.CanRead && stack.CanWrite
+private State Advance(in Span<byte> tape, in Span<byte> table, ref Span<byte> stack, State s, Event site)
+    ~> reads(tape, table), writes(stack), calls(Fetch, Seek, Apply, Body, InBody)
+    requires tape.CanRead && table.CanRead && stack.CanRead && stack.CanWrite
 {
     if (s.Current.Rule == 0u8) {
         let token = Fetch(in tape, s.Pos);
         if (Body(site.Code)) { return InBody(in tape, s, site, token); }
         return Seek(s, site, token);
     }
-    return Apply(in tape, ref stack, s, site);
+    return Apply(in tape, in table, ref stack, s, site);
 }
 
 // [Generic application followers](../../../docs/language/surface-grammar.md#bindings-match-arms-and-generic-calls).
@@ -775,7 +774,7 @@ private Probe Probing(State s)
     return Probe(s, Event(0u8, 0usize, 0usize), 0usize);
 }
 
-// The table shares the token tape's stride. At an argument's first token,
+// Index the table by original source offset. At an argument's first token,
 // cache its outer production and source span. No argument starts with '<',
 // so its slot cannot overwrite a decision. The expression pass only follows
 // these entries after a full list and follower have committed the opening.
@@ -789,7 +788,7 @@ private Probe ProbeStep(in Span<byte> tape, ref Span<byte> table, State s, Windo
     if (s.Output.Code == Limit || spent > w.Budget) { return Probe(s, limit, spent); }
     if (s.Output.Code == Syntax) { return Probe(s, no, spent); }
     if (s.Current.Rule != 0u8) { return Probing(s); }
-    if (Put(ref table, s.Cursor, s.Output) > table.Length) { return Probe(s, limit, spent); }
+    if (Put(ref table, s.Output.First.WrappingMul(7usize), s.Output) > table.Length) { return Probe(s, limit, spent); }
     let comma = Read(in tape, s.Pos) == Comma;
     let tail = if (comma) s.Pos.WrappingAdd(7usize) else s.Pos;
     let closing = Fetch(in tape, tail);
@@ -819,7 +818,7 @@ private Probe Application(in Span<byte> tape, ref Span<byte> stack, ref Span<byt
     {
         // Like an annotation in a body, an argument can finish before
         // the end of its containing site. Its own separator decides.
-        let s = Apply(in tape, ref stack, p.Active, Event(114u8, 0usize, 65536usize));
+        let s = Apply(in tape, in table, ref stack, p.Active, Event(114u8, 0usize, 65536usize));
         p = ProbeStep(in tape, ref table, s, w);
         fuel = fuel - 1usize;
     }
@@ -828,7 +827,7 @@ private Probe Application(in Span<byte> tape, ref Span<byte> stack, ref Span<byt
 }
 
 private usize Decide(in Span<byte> tape, ref Span<byte> stack, ref Span<byte> table, usize pos, usize budget)
-    ~> reads(tape), writes(stack, table), calls(Read, Application, Put)
+    ~> reads(tape), writes(stack, table), calls(Read, Offset, Application, Put)
     requires tape.CanRead && stack.CanRead && stack.CanWrite && table.CanRead && table.CanWrite
 {
     if (Read(in tape, pos) != Less) { return budget; }
@@ -837,7 +836,8 @@ private usize Decide(in Span<byte> tape, ref Span<byte> stack, ref Span<byte> ta
         if (Put(ref table, 0usize, probe.Decision) != 7usize) { return 1400002usize; }
         return 1400001usize;
     }
-    if (Put(ref table, pos, probe.Decision) > table.Length) { return 1400002usize; }
+    let start = Offset(in tape, pos.WrappingAdd(1usize));
+    if (Put(ref table, start.WrappingMul(7usize), probe.Decision) > table.Length) { return 1400002usize; }
     return budget - probe.Spent;
 }
 
@@ -850,15 +850,13 @@ public byte Applications(in Span<byte> tape, ref Span<byte> stack, ref Span<byte
     if (tape.Length > 458759usize || tape.Length > table.Length || !tape.Disjoint(stack) ||
         !tape.Disjoint(table) || !stack.Disjoint(table)) { return 0u8; }
     var budget = 1400000usize;
-    var pos = 0usize;
     var left = tape.Length;
     while (left >= 7usize && budget <= 1400000usize)
         invariant stack.CanRead && stack.CanWrite && table.CanRead && table.CanWrite
         decreases left
     {
         left = left - 7usize;
-        budget = Decide(in tape, ref stack, ref table, pos, budget);
-        pos = pos.WrappingAdd(7usize);
+        budget = Decide(in tape, ref stack, ref table, left, budget);
     }
     if (budget == 1400001usize) { return Limit; }
     if (budget > 1400000usize) { return 0u8; }
@@ -878,12 +876,13 @@ private Receipt Emit(ref Span<byte> dst, usize written, Event event)
     return Receipt(end, refused || event.Code == Accepted);
 }
 
-public usize Types(in Span<byte> tape, in Span<byte> declarations, ref Span<byte> stack, ref Span<byte> dst)
-    ~> reads(tape, declarations), writes(stack, dst), calls(Fetch, Advance, Emit, Publishable)
-    requires tape.CanRead && declarations.CanRead && stack.CanRead && stack.CanWrite && dst.CanRead && dst.CanWrite
+public usize Types(in Span<byte> tape, in Span<byte> table, in Span<byte> declarations, ref Span<byte> stack, ref Span<byte> dst)
+    ~> reads(tape, table, declarations), writes(stack, dst), calls(Fetch, Advance, Emit, Publishable)
+    requires tape.CanRead && table.CanRead && declarations.CanRead && stack.CanRead && stack.CanWrite && dst.CanRead && dst.CanWrite
 {
     if (tape.Length > 8388608usize || declarations.Length > 8388608usize || dst.Length > 8388608usize ||
-        !tape.Disjoint(stack) || !tape.Disjoint(dst) || !declarations.Disjoint(stack) ||
+        !tape.Disjoint(stack) || !tape.Disjoint(dst) || !table.Disjoint(stack) || !table.Disjoint(dst) ||
+        !declarations.Disjoint(stack) ||
         !declarations.Disjoint(dst) || !stack.Disjoint(dst)) {
         return 0usize;
     }
@@ -898,7 +897,7 @@ public usize Types(in Span<byte> tape, in Span<byte> declarations, ref Span<byte
         decreases fuel
     {
         let site = Fetch(in declarations, s.Cursor);
-        s = Advance(in tape, ref stack, s, site);
+        s = Advance(in tape, in table, ref stack, s, site);
         output = Emit(ref dst, output.Written, s.Output);
         fuel = fuel - 1usize;
     }
