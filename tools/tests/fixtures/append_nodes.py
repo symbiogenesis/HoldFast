@@ -61,12 +61,12 @@ class Role:
             endpoint.step(attempt, Instruction(False, hop))
             match hop.payload:
                 case "Submit":
-                    refusal = enqueue(self.path, request)
+                    refusal = enqueue(self.path, request, attempt)
                     if refusal:
                         self.request, self.endpoint = None, endpoint
                         return {"done": asdict(refusal)}
                 case "Dispatch":
-                    result = execute(self.path, self.generation, request)
+                    result = execute(self.path, self.generation, request, attempt)
                 case "Receipt" if result:
                     acknowledge(self.path, request, result)
                 case "Reply" if result:

@@ -102,6 +102,10 @@ def _cuts() -> None:
             ensure(len(_queue(root)) == int(i in (1, 2)) and len(_effects(root)) == int(i >= 2), hop)
             ensure(service.frames[-1]["request"] == asdict(_FIRST), "changed request")
             service.restart(("Client", "Coordinator", "Worker1", "Coordinator")[i])
+            if i > 0:
+                sender = ("Client", "Coordinator", "Worker", "Coordinator")[i]
+                duplicate = service.frames[i - 1]
+                _check(outcome(service.node(sender).send(duplicate)), "rejected")
             _check(service.call(_FIRST), "committed" if i < 2 else "replayed", 1)
             for receiver, frame in zip(("Coordinator", "Worker", "Coordinator", "Client"),
                                        service.frames, strict=True):
@@ -194,9 +198,12 @@ def _edges() -> str:
             ensure(proof["status"] == "counterexample" and model_check.trace_bytes(*model, proof) is not None,
                    "expected starvation without both fairness assumptions")
     with TemporaryDirectory() as folder, closing(Service(Path(folder))) as service:
-        verdict = model_check.check(*model, observer=lambda ops, limit: _observe(service, ops, limit))
+        verdict = model_check.check(*model, observer=lambda ops, limit: _observe(service, ops, limit),
+                                    replay_rocq=True)
         ensure(verdict["status"] == "edges-checked" and verdict["states"] == 38
-               and verdict["checked_edges"] == verdict["runs"] == 122, str(verdict))
+               and verdict["checked_edges"] == verdict["runs"] == 126, str(verdict))
+        replay = cast("dict[str, Json]", verdict["rocq"])
+        ensure(replay["assumptions"] == [] and replay["statements"] == ["Decision.observations"], str(replay))
         fault = model_check.check(*model, observer=lambda ops, limit: _observe(service, ops, limit, reset_clock=True))
         ensure(fault["status"] == "mismatch" and fault["actions"] == ["Commit", "Tick", "Migrate"]
                and fault["index"] == 3, str(fault))

@@ -54,20 +54,31 @@ def provision(root: Path) -> None:
         db.executescript("""
             CREATE TABLE pending(key TEXT PRIMARY KEY, body TEXT NOT NULL);
             CREATE TABLE replies(key TEXT PRIMARY KEY, body TEXT NOT NULL, event INTEGER UNIQUE);
+            CREATE TABLE watermark(attempt INTEGER NOT NULL);
+            INSERT INTO watermark VALUES(0);
         """)
     with closing(sqlite3.connect(root / "Worker.db")) as db:
         db.executescript("""
             CREATE TABLE service(generation INTEGER PRIMARY KEY, migration TEXT, tick INTEGER NOT NULL);
             INSERT INTO service VALUES(1, NULL, 0);
+            CREATE TABLE watermark(attempt INTEGER NOT NULL);
+            INSERT INTO watermark VALUES(0);
             CREATE TABLE effects(event INTEGER PRIMARY KEY, key TEXT UNIQUE, body TEXT NOT NULL,
                                  created INTEGER NOT NULL, retries INTEGER NOT NULL);
         """)
 
 
-def enqueue(path: Path, request: Request) -> Response | None:
+def _admit(db: sqlite3.Connection, attempt: int) -> None:
+    changed = db.execute("UPDATE watermark SET attempt=? WHERE attempt<?", (attempt, attempt))
+    if changed.rowcount != 1:
+        raise ValueError("stale transport attempt")
+
+
+def enqueue(path: Path, request: Request, attempt: int) -> Response | None:
     if request.version not in (1, 2):
         return Response("incompatible")
     with _transaction(path) as db:
+        _admit(db, attempt)
         known = db.execute("SELECT body FROM pending WHERE key=? UNION ALL SELECT body FROM replies WHERE key=?",
                            (request.key, request.key)).fetchall()
         if known:
@@ -95,11 +106,12 @@ def acknowledge(path: Path, request: Request, result: Response) -> None:
         db.execute("INSERT INTO replies VALUES(?,?,?)", (request.key, request.content, result.event))
 
 
-def execute(path: Path, generation: int, request: Request) -> Response:
+def execute(path: Path, generation: int, request: Request, attempt: int) -> Response:
     with _transaction(path) as db:
         current, tick = db.execute("SELECT generation,tick FROM service").fetchone()
         if generation != current:
             return Response("stale")
+        _admit(db, attempt)
         prior = db.execute("SELECT event,body,created,retries FROM effects WHERE key=?", (request.key,)).fetchone()
         if not prior:
             if request.operation != "append":

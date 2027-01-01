@@ -103,6 +103,8 @@ def certificate(protocol: GlobalComm, programs: dict[str, Program]) -> str:
         raise ValueError("unexpected choice or participant set")
     branches: list[str] = []
     for role, index in tuple(roles.items()):
+        if any(type(op.send) is not bool for op in programs[role]):
+            raise ValueError("invalid direction")
         terms = [f"{'Send' if op.send else 'Receive'} {wire(op.hop)}" for op in programs[role]]
         branches.append(f"| {index} => [{'; '.join(terms)}]")
     if programs.keys() != roles.keys():

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Exercise projected endpoints independently of application behavior."""
 
+import json
 import subprocess
 from dataclasses import replace
 
@@ -13,6 +14,9 @@ from toolchain.session_types import GlobalChoice, GlobalComm, GlobalEnd
 def _instructions() -> None:
     table = session_relay.compile_relay(APPEND)
     ensure(tuple(table) == ("Client", "Coordinator", "Worker"), str(table))
+    forged = replace(table["Client"][0], send=json.loads("1"))
+    with raises(ValueError):
+        session_relay.certificate(APPEND, {**table, "Client": (forged, *table["Client"][1:])})
     for role, program in table.items():
         ep = session_relay.Endpoint(program, 1)
         for op in program:

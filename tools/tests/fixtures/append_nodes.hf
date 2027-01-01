@@ -21,7 +21,7 @@ public machine AppendNodes
         next writes = writes + 1u8;
     }
 
-    transition Retry() when (writes == 1u8 && !retried && age < 2u8 && !ack)
+    transition Retry() when (writes == 1u8 && !retried && age < 2u8 && !answered)
     {
         next retried = true;
     }
