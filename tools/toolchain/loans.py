@@ -6,7 +6,9 @@
 import re
 from collections import Counter, deque
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, field
+from graphlib import CycleError, TopologicalSorter
 from typing import Literal, cast
 
 from toolchain import regions
@@ -416,7 +418,7 @@ def _invariant_conjuncts(
 
 def _validate_loan_graph(
     owners: tuple[Owner, ...], graph: Graph, limits: Limits, budget: _Budget
-) -> tuple[dict[str, Node], dict[str, frozenset[str]]]:
+) -> tuple[dict[str, Node], dict[str, frozenset[str]], tuple[str, ...]]:
     for bound in (limits.owners, limits.nodes, limits.paths, limits.captures, limits.work):
         if type(bound) is not int or bound < 1:
             raise AnalysisRefusalError("analysis limits must be positive integers")
@@ -699,36 +701,42 @@ def _validate_loan_graph(
     if visited != len(nodes):
         raise AnalysisRefusalError("cyclic control flow requires an invariant interpretation")
 
-    _check_capture_cycles(graph.nodes, budget)
-    return nodes, dominators
+    # Back-edges lead to already visited dominators, so this reverse postorder
+    # also orders the forward joins. Entry has an extra incoming initial state.
+    joins = tuple(name for name in reversed(postorder)
+                  if len(predecessors[name]) >= (1 if name == graph.entry else 2))
+    return nodes, dominators, joins
 
 
-def _check_capture_cycles(nodes: tuple[Node, ...], budget: _Budget) -> None:
-    """Refuse cyclic supplied retention facts, without conflating shadowed names."""
-    counts: dict[str, int] = {}
-    for node in nodes:
+def _check_capture_cycles(nodes: tuple[Node, ...], budget: _Budget) -> set[str]:
+    """Refuse cyclic retention facts and return shadowed names for path-local checks."""
+    budget.spend(len(nodes))
+    binders = [_binder(node.event) for node in nodes]
+    counts = Counter(binders)
+    dependencies = TopologicalSorter[str]()
+    costs: dict[str, int] = {}
+    for node, name in zip(nodes, binders, strict=True):
         budget.spend()
-        name = _binder(node.event)
-        if name is not None:
-            counts[name] = counts.get(name, 0) + 1
-    dependencies: dict[str, set[str]] = {}
-    for node in nodes:
-        budget.spend()
-        name = _binder(node.event)
         if name is not None and counts[name] == 1:
             references = _references(node.event)
             budget.spend(len(references))
-            dependencies[name] = set(references)
-    pending = set(dependencies)
-    while pending:
-        ready: set[str] = set()
-        for name in pending:
-            budget.spend(len(dependencies[name]) + 1)
-            if not dependencies[name] & pending:
-                ready.add(name)
+            distinct = set(references)
+            costs[name] = 1 + len(distinct)
+            dependencies.add(name, *(ref for ref in distinct if counts[ref] == 1))
+
+    # Charge pending names and distinct references once per layer. Even on a
+    # cycle, process ready layers so budget exhaustion still takes precedence.
+    with suppress(CycleError):
+        dependencies.prepare()
+    pending_cost = sum(costs.values())
+    while pending_cost:
+        budget.spend(pending_cost)
+        ready = dependencies.get_ready()
         if not ready:
             raise AnalysisRefusalError("cyclic loan/capture dependencies")
-        pending.difference_update(ready)
+        pending_cost -= sum(costs[name] for name in ready)
+        dependencies.done(*ready)
+    return {name for name, count in counts.items() if name is not None and count > 1}
 
 
 def _is_place_within(child: Place, parent: Place) -> bool:
@@ -918,21 +926,11 @@ def _compute_cfg_demand_sites(
     ordered = tuple(reversed(graph.nodes))
     future_nodes: dict[str, frozenset[str]] = {name: frozenset({name}) for name in nodes}
     must_before: dict[str, frozenset[str]] = dict.fromkeys(nodes, frozenset())
-    direct_uses: dict[str, frozenset[str]] = {}
-    for name, node in nodes.items():
-        match node.event:
-            case Use(handle_name) | Access(via=handle_name) if handle_name is not None:
-                direct_uses[name] = frozenset({handle_name})
-            case Borrow(loan) | Reserve(loan):
-                direct_uses[name] = frozenset({loan.parent})
-            case Bind(captures=names) | Return(captures=names):
-                direct_uses[name] = frozenset(names)
-            case Move(source=moved):
-                direct_uses[name] = frozenset({moved})
-            case Activate(handle_name, captures, possible_captures):
-                direct_uses[name] = frozenset({handle_name, *captures, *possible_captures})
-            case _:
-                direct_uses[name] = frozenset()
+    # Drop checks availability but does not extend a loan's last use.
+    direct_uses = {
+        name: () if isinstance(node.event, Drop) else _references(node.event)
+        for name, node in nodes.items()
+    }
 
     first_demand: dict[str, dict[str, str]] = {name: {} for name in nodes}
     last_demand: dict[str, dict[str, str]] = {name: {} for name in nodes}
@@ -2331,7 +2329,8 @@ def analyze(
     if not isinstance(limits, Limits):
         raise AnalysisRefusalError("limits must be an immutable Limits record")
     budget = _Budget(limits.work)
-    nodes, dominators = _validate_loan_graph(owners, graph, limits, budget)
+    nodes, dominators, joins = _validate_loan_graph(owners, graph, limits, budget)
+    history_names = _check_capture_cycles(graph.nodes, budget)
     demanded_before, demanded_after, reachable_names = _compute_cfg_liveness(graph, nodes, budget)
     must_demand_before, future_nodes, first_demand, last_demand = _compute_cfg_demand_sites(
         graph, nodes, dominators, budget,
@@ -2340,43 +2339,15 @@ def analyze(
         graph, nodes, budget
     )
     region_solution = _build_region_solution(owners, graph, budget)
-    binder_counts = Counter(_binder(node.event) for node in graph.nodes)
-    # Binder history matters for ambiguous identities and conditional captures.
-    history_names = {name for name, count in binder_counts.items() if name is not None and count > 1}
     history_names.update(name for node in graph.nodes if isinstance(node.event, Activate)
                          for name in node.event.possible_captures)
     owner_map = {owner.name: owner for owner in owners}
     budget.spend(sum(len(owner.fields) for owner in owners))
     fields = {owner.name: frozenset(owner.fields) for owner in owners}
 
-    in_degree = dict.fromkeys(nodes, 0)
-    # The initial state is an incoming edge when the entry is a loop header.
-    in_degree[graph.entry] = 1
-    for node in graph.nodes:
-        for successor in node.successors:
-            in_degree[successor] += 1
-
-    # Topological order of the forward DAG (excluding natural-loop back-edges).
-    postorder: list[str] = []
-    visited_rpo: set[str] = set()
-
-    def _dfs_rpo(curr: str) -> None:
-        visited_rpo.add(curr)
-        for succ in nodes[curr].successors:
-            if succ not in dominators[curr] and succ not in visited_rpo:
-                _dfs_rpo(succ)
-        postorder.append(curr)
-
-    _dfs_rpo(graph.entry)
-    rpo_index = {name: idx for idx, name in enumerate(reversed(postorder))}
-
     # Retain distinct incoming grants and routes at joins, including loop headers.
-    join_states: dict[str, dict[tuple[object, ...], _State]] = {
-        name: {} for name, deg in in_degree.items() if deg > 1
-    }
-    pending_joins: dict[str, deque[tuple[object, ...]]] = {
-        name: deque() for name in join_states
-    }
+    join_states: dict[str, dict[tuple[object, ...], _State]] = {name: {} for name in joins}
+    pending_joins: dict[str, deque[tuple[object, ...]]] = {name: deque() for name in joins}
     initial = _State(
         owner_map,
         fields,
@@ -2410,13 +2381,9 @@ def analyze(
         if branch_worklist:
             node_name, state, join_env = branch_worklist.pop()
         else:
-            next_join = min(
-                (name for name, keys in pending_joins.items() if keys),
-                key=lambda name: rpo_index.get(name, 0),
-            )
-            join_env = pending_joins[next_join].popleft()
-            node_name = next_join
-            state = join_states[next_join][join_env].clone()
+            node_name = next(name for name in joins if pending_joins[name])
+            join_env = pending_joins[node_name].popleft()
+            state = join_states[node_name][join_env].clone()
 
         node = nodes[node_name]
         state.step(node, demanded_after[node_name])
@@ -2443,7 +2410,7 @@ def analyze(
             branch.end_dead(node.name, branch.live_loans(demanded_before[successor]))
             if is_backedge:
                 branch.fold_loop_cursor()
-            if in_degree[successor] > 1:
+            if successor in join_states:
                 env_key = branch.join_key(
                     reachable_names[successor],
                     history_names,
