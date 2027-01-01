@@ -15,7 +15,7 @@ dev = [
     "ty==1.5.0",
 ]
 inspection = [
-    "musil==0.36.22",
+    "musil==0.36.23",
     "pyelftools==0.33",
     "tree-sitter==0.27.0",
     "tree-sitter-c==0.24.2",
