@@ -633,3 +633,249 @@ public usize Expressions(in Span<byte> tape, in Span<byte> table, ref Span<byte>
     if (Publishable(output.Done, output.Written, capacity)) { return output.Written; }
     return 0usize;
 }
+
+// [Statement grammar](parser.mly#s_statement_with). Each completion
+// carries a whole statement span, with its child statements emitted first.
+// Keep the nearest unfinished if on the stack until its else decision.
+private const byte BlockNode = 110u8;
+private const byte IfNode = 111u8;
+private const byte ElseFrame = 112u8;
+private const byte WhileNode = 113u8;
+private const byte EachNode = 114u8;
+private const byte MatchNode = 115u8;
+private const byte CaseNode = 116u8;
+private const byte ProofNode = 117u8;
+private const byte ScopeNode = 118u8;
+private const byte UsingBlock = 119u8;
+private const byte OpenNode = 120u8;
+private const byte EffectsNode = 121u8;
+private const byte AssertNode = 122u8;
+private const byte LetElse = 123u8;
+private const byte VarElse = 124u8;
+private const byte LetNode = 125u8;
+private const byte VarNode = 126u8;
+private const byte ConstantNode = 127u8;
+private const byte ReturnNode = 128u8;
+private const byte BreakNode = 129u8;
+private const byte ContinueNode = 130u8;
+private const byte UsingNode = 131u8;
+private const byte Assignment = 132u8;
+private const byte EvalNode = 133u8;
+private const byte CalcNode = 134u8;
+private const byte NextNode = 135u8;
+
+private record Stmt(usize Pos, usize Site, usize Depth, bool Closed, Event Output, Frame Pending);
+
+private Stmt Stopped(Stmt s, byte code, usize first)
+{
+    return Stmt(s.Pos, s.Site, s.Depth, false, Event(code, first, first), Frame(0u8, 0usize));
+}
+
+private Stmt Waiting(Stmt s, byte rule, usize first, usize pos)
+{
+    let depth = if (rule == ElseFrame) s.Depth else s.Depth.WrappingAdd(1usize);
+    return Stmt(pos, s.Site, depth, false, Event(0u8, 0usize, 0usize), Frame(rule, first));
+}
+
+private Stmt Closed(in Span<byte> tape, Stmt s, Frame top, usize pos)
+    ~> reads(tape), calls(Offset)
+    requires tape.CanRead
+{
+    let last = Offset(in tape, pos.WrappingSub(3usize));
+    let kind = if (top.Rule == ElseFrame) IfNode else top.Rule;
+    let site = if (s.Depth == 1usize) s.Site.WrappingAdd(7usize) else s.Site;
+    return Stmt(pos, site, s.Depth.WrappingSub(1usize), true, Event(kind, top.First, last), Frame(0u8, 0usize));
+}
+
+private byte SimpleKind(byte tag, byte second)
+    ~> calls(Name)
+{
+    if (tag == 169u8) { return LetNode; }
+    if (tag == 170u8) { return VarNode; }
+    if (tag == 133u8) { return ConstantNode; }
+    if (tag == ReturnWord) { return ReturnNode; }
+    if (tag == 177u8) { return BreakNode; }
+    if (tag == ContinueWord) { return ContinueNode; }
+    if (tag == 192u8) { return AssertNode; }
+    if (tag == 194u8) { return UsingNode; }
+    if (tag == Id && Name(second)) { return NextNode; }
+    return EvalNode;
+}
+
+private byte BodyKind(byte tag, byte second)
+{
+    if (tag == 174u8) { return WhileNode; }
+    if (tag == 171u8) { return EachNode; }
+    if (tag == MatchWord) { return MatchNode; }
+    if (tag == 138u8) { return ProofNode; }
+    if (tag == 193u8) { return ScopeNode; }
+    if (tag == 194u8 && second == Paren) { return UsingBlock; }
+    if (tag == 195u8) { return OpenNode; }
+    if (tag == 83u8 && second == Paren) { return EffectsNode; }
+    return 0u8;
+}
+
+private record Tail(usize Pos, byte Rule);
+
+// Skip a balanced operand in one step, including lambda blocks and format
+// holes. Detect a statement's own assignment, a guard's else block, or a
+// proof block following 'by'. The arrow of a case ends its pattern.
+private byte Terminator(byte tag, byte kind, byte prior)
+{
+    if (tag == Eof || tag == EndBrace || tag == EndParen || tag == EndBracket) { return Syntax; }
+    if (tag == Semi || (tag == FatArrow && kind == CaseNode)) { return kind; }
+    if (tag != Brace) { return 0u8; }
+    if (kind >= WhileNode && kind <= EffectsNode && kind != CaseNode) { return kind; }
+    if (kind == AssertNode && prior == 139u8) { return kind; }
+    if (kind == LetNode && prior == ElseWord) { return LetElse; }
+    if (kind == VarNode && prior == ElseWord) { return VarElse; }
+    return 0u8;
+}
+
+private Tail Locate(in Span<byte> tape, usize pos, byte rule)
+    ~> reads(tape), calls(Read, Balanced, Terminator)
+    requires tape.CanRead
+{
+    var i = pos;
+    var kind = rule;
+    var fuel = tape.Length;
+    while (fuel >= 7usize)
+        decreases fuel
+    {
+        fuel = fuel - 7usize;
+        let tag = Read(in tape, i);
+        let terminal = Terminator(tag, kind, Read(in tape, i.WrappingSub(7usize)));
+        if (terminal != 0u8) { return Tail(i, terminal); }
+        if (kind == EvalNode && (tag == 61u8 || tag == 196u8)) { kind = Assignment; }
+        if (tag == Paren || tag == Bracket || tag == Brace) {
+            let end = Balanced(in tape, i);
+            if (end == i) { return Tail(i, Syntax); }
+            i = end;
+        } else {
+            i = i.WrappingAdd(7usize);
+        }
+    }
+    return Tail(i, Limit);
+}
+
+private Stmt Simple(in Span<byte> tape, Stmt s, Event first, byte second)
+    ~> reads(tape), calls(SimpleKind, Locate, Fetch, Stopped, Waiting, Balanced, Offset)
+    requires tape.CanRead
+{
+    let next = s.Pos.WrappingAdd(7usize);
+    if (first.Code == Id && second == Brace) {
+        let end = Balanced(in tape, next);
+        let last = Offset(in tape, end.WrappingSub(3usize));
+        return Stmt(end, s.Site, s.Depth, true, Event(CalcNode, first.First, last), Frame(0u8, 0usize));
+    }
+    let tail = Locate(in tape, s.Pos, SimpleKind(first.Code, second));
+    let token = Fetch(in tape, tail.Pos);
+    if (tail.Rule == Syntax || tail.Rule == Limit) { return Stopped(s, tail.Rule, token.First); }
+    if (token.Code == Brace) { return Waiting(s, tail.Rule, first.First, tail.Pos); }
+    let node = Event(tail.Rule, first.First, token.Last);
+    return Stmt(tail.Pos.WrappingAdd(7usize), s.Site, s.Depth, true, node, Frame(0u8, 0usize));
+}
+
+private Stmt Enter(in Span<byte> tape, Stmt s, Event first)
+    ~> reads(tape), calls(Read, Waiting, Balanced, BodyKind, Simple, Locate, Fetch, Stopped)
+    requires tape.CanRead
+{
+    let next = s.Pos.WrappingAdd(7usize);
+    if (first.Code == Brace) { return Waiting(s, BlockNode, first.First, next); }
+    let second = Read(in tape, next);
+    if (first.Code == IfWord && second == Paren) {
+        return Waiting(s, IfNode, first.First, Balanced(in tape, next));
+    }
+    let rule = BodyKind(first.Code, second);
+    if (rule == 0u8) { return Simple(in tape, s, first, second); }
+    let tail = Locate(in tape, next, rule);
+    let brace = Fetch(in tape, tail.Pos);
+    if (brace.Code != Brace) { return Stopped(s, Syntax, brace.First); }
+    if (rule == MatchNode) {
+        if (Read(in tape, Balanced(in tape, tail.Pos)) == Semi) { return Simple(in tape, s, first, second); }
+        return Waiting(s, rule, first.First, tail.Pos.WrappingAdd(7usize));
+    }
+    return Waiting(s, rule, first.First, tail.Pos);
+}
+
+private Stmt Inside(in Span<byte> tape, Stmt s, Event token, Frame top)
+    ~> reads(tape), calls(Closed, Locate, Fetch, Stopped, Waiting, Enter)
+    requires tape.CanRead
+{
+    let next = s.Pos.WrappingAdd(7usize);
+    if (top.Rule == BlockNode || top.Rule == MatchNode) {
+        if (token.Code == EndBrace) { return Closed(in tape, s, top, next); }
+        if (top.Rule == MatchNode) {
+            if (s.Closed && token.Code == Comma) {
+                return Stmt(next, s.Site, s.Depth, false, Event(0u8, 0usize, 0usize), Frame(0u8, 0usize));
+            }
+            let tail = Locate(in tape, s.Pos, CaseNode);
+            let arrow = Fetch(in tape, tail.Pos);
+            if (arrow.Code != FatArrow) { return Stopped(s, Syntax, arrow.First); }
+            return Waiting(s, CaseNode, token.First, tail.Pos.WrappingAdd(7usize));
+        }
+    } else if (s.Closed) {
+        if (top.Rule == IfNode && token.Code == ElseWord) { return Waiting(s, ElseFrame, top.First, next); }
+        return Closed(in tape, s, top, s.Pos);
+    }
+    return Enter(in tape, s, token);
+}
+
+private Stmt StatementStep(in Span<byte> tape, in Span<byte> stack, Stmt s, Event site)
+    ~> reads(tape, stack), calls(Fetch, Stopped, Restore, Inside, Waiting)
+    requires tape.CanRead && stack.CanRead
+{
+    let token = Fetch(in tape, s.Pos);
+    if (s.Depth > 0usize) {
+        if (token.Code == Eof || token.First >= site.Last) { return Stopped(s, Syntax, token.First); }
+        return Inside(in tape, s, token, Restore(in stack, s.Depth - 1usize));
+    }
+    if (site.Code == Accepted) { return Stopped(s, Accepted, site.First); }
+    if (site.Code == 113u8 || site.Code == 114u8) {
+        if (token.First < site.First && token.Code != Eof) {
+            return Stmt(s.Pos.WrappingAdd(7usize), s.Site, 0usize, false, Event(0u8, 0usize, 0usize), s.Pending);
+        }
+        if (token.First == site.First && token.Code == Brace) {
+            return Waiting(s, BlockNode, token.First, s.Pos.WrappingAdd(7usize));
+        }
+    }
+    return Stmt(s.Pos, s.Site.WrappingAdd(7usize), 0usize, false, Event(0u8, 0usize, 0usize), s.Pending);
+}
+
+private Stmt Walk(in Span<byte> tape, ref Span<byte> stack, Stmt s, Event site)
+    ~> reads(tape), writes(stack), calls(StatementStep, Save, Stopped)
+    requires tape.CanRead && stack.CanRead && stack.CanWrite
+{
+    let step = StatementStep(in tape, in stack, s, site);
+    if (step.Pending.Rule != 0u8) {
+        if (!Save(ref stack, step.Depth.WrappingSub(1usize), step.Pending)) {
+            return Stopped(s, Limit, step.Pending.First);
+        }
+    }
+    return step;
+}
+
+public usize Statements(in Span<byte> tape, in Span<byte> declarations, ref Span<byte> stack, ref Span<byte> dst)
+    ~> reads(tape, declarations), writes(stack, dst), calls(Walk, Fetch, Emit, Publishable)
+    requires tape.CanRead && declarations.CanRead && stack.CanRead && stack.CanWrite && dst.CanRead && dst.CanWrite
+{
+    if (tape.Length > 8388608usize || declarations.Length > 8388608usize || dst.Length > 8388608usize ||
+        !tape.Disjoint(stack) || !tape.Disjoint(dst) || !declarations.Disjoint(stack) ||
+        !declarations.Disjoint(dst) || !stack.Disjoint(dst)) {
+        return 0usize;
+    }
+    var s = Stmt(0usize, 0usize, 0usize, false, Event(0u8, 0usize, 0usize), Frame(0u8, 0usize));
+    var output = Receipt(0usize, false);
+    let capacity = dst.Length;
+    var fuel = tape.Length.WrappingAdd(declarations.Length);
+    while (fuel > 0usize && !output.Done && output.Written <= capacity && s.Site < declarations.Length)
+        invariant stack.CanRead && stack.CanWrite && dst.CanRead && dst.CanWrite
+        decreases fuel
+    {
+        s = Walk(in tape, ref stack, s, Fetch(in declarations, s.Site));
+        output = Emit(ref dst, output.Written, s.Output);
+        fuel = fuel - 1usize;
+    }
+    if (Publishable(output.Done, output.Written, capacity)) { return output.Written; }
+    return 0usize;
+}

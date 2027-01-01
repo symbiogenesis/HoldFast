@@ -25,6 +25,9 @@ unsigned long holdfast_expressions(unsigned char *, struct holdfast_span_byte *,
                                    struct holdfast_span_byte *, struct holdfast_span_byte *);
 unsigned char holdfast_applications(unsigned char *, struct holdfast_span_byte *,
                                     struct holdfast_span_byte *, struct holdfast_span_byte *);
+unsigned long holdfast_statements(unsigned char *, struct holdfast_span_byte *,
+                                  struct holdfast_span_byte *, struct holdfast_span_byte *,
+                                  struct holdfast_span_byte *);
 unsigned long holdfast_types(unsigned char *, struct holdfast_span_byte *,
                              struct holdfast_span_byte *, struct holdfast_span_byte *,
                              struct holdfast_span_byte *);
@@ -102,6 +105,16 @@ int main(int argc, char **argv)
             start += k;
             if (result.Verdict != ACCEPT) goto publish;
             struct holdfast_span_byte decls = {offset, offset, n, 1, 1, 0};
+            struct holdfast_span_byte statements = {start, start, output - result.Written, 1, 1, 1};
+            size_t r = holdfast_statements(backing, &words, &decls, &stack, &statements);
+            if (backing[STACK - 1] != 255 || backing[STACK + capacity] != 255 ||
+                backing[OUTPUT - 1] != 255 || backing[OUTPUT + output] != 255 ||
+                r > output - result.Written || r % 7) return 2;
+            if (!r) return 3;
+            result.Written += r;
+            result.Verdict = backing[start + r - 7];
+            start += r;
+            if (result.Verdict != ACCEPT) goto publish;
             struct holdfast_span_byte types = {start, start, output - result.Written, 1, 1, 1};
             size_t m = holdfast_types(backing, &words, &decls, &stack, &types);
             if (backing[STACK - 1] != 255 || backing[STACK + capacity] != 255 ||

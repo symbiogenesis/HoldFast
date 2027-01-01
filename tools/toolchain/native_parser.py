@@ -76,6 +76,7 @@ class SurfaceIndex:
     types: list[dict[str, object]]
     templates: list[dict[str, object]]
     controls: list[dict[str, object]]
+    statements: list[dict[str, object]]
 
 
 def _join_paths(parts: list[_Name]) -> list[_Name]:
@@ -573,6 +574,100 @@ def _controls(source: bytes, layout: list[list[int]], pairs: dict[int, tuple[int
     return rows
 
 
+_STATEMENTS = dict(enumerate((
+    "while", "foreach", "match", "case", "proof", "scope", "using_block", "open_invariant", "effects_block",
+    "assert", "let_else", "var_else", "let", "var", "constant_local", "return", "break", "continue", "using",
+    "assignment", "expression_statement", "calc", "next",
+), 113))
+_STATEMENTS.update({110: "block", 111: "if"})
+_BLOCK_OWNERS = {"while", "foreach", "proof", "scope", "using_block", "open_invariant", "effects_block",
+                 "let_else", "var_else"}
+_STATEMENT_HEADS = {"constant_local": b"const", "using_block": b"using", "open_invariant": b"open",
+                    "effects_block": b"effect", "let_else": b"let", "var_else": b"var"}
+
+
+def _statements(source: bytes, layout: list[list[int]], declarations: list[_Node], pairs: dict[int, tuple[int, str]],
+                events: Iterator[tuple[int, int, int, list[int], bool]], failed: bool) -> list[_Node]:
+    """Bind [postorder statements](parser/Expressions.hf#Statements) to block roots and check branch ownership."""
+    tokens = [(a, b) for a, b in layout if not source[a:b].startswith((b"//", b"/*"))]
+    words = [source[a:b] for a, b in tokens]
+    starts = {a: i for i, (a, _) in enumerate(tokens)}
+    ends = {b: i + 1 for i, (_, b) in enumerate(tokens)}
+    expected = [span for decl in declarations for key in ("body", "cancel") if key in decl
+                and source[(span := cast("list[int]", decl[key]))[0]:span[0] + 1] == b"{"]
+    rows: list[_Node] = []
+    bounds: list[tuple[int, int]] = []
+    stack: list[int] = []
+    dangling: list[bool] = []
+
+    def check(kind: str, i: int, j: int, children: list[int]) -> bool:
+        if kind != "match" and any(rows[k]["kind"] == "case" for k in children):
+            return False
+        if (kind not in {"case", "assignment", "expression_statement", "block"}
+                and words[i] != _STATEMENT_HEADS.get(kind, kind.encode())):
+            return False
+        if kind in {"block", "match"}:
+            if words[j - 1] != b"}":
+                return False
+            cursor = i + 1
+            if kind == "match":
+                if any(rows[k]["kind"] != "case" for k in children):
+                    return False
+                cursor = bounds[children[0]][0] if children else j - 1
+            if cursor <= i or words[cursor - 1] != b"{":
+                return False
+            for k in children:
+                a, b = bounds[k]
+                if a != cursor or b >= j:
+                    return False
+                cursor = b + int(kind == "match" and words[b] == b",")
+            return cursor == j - 1
+        if kind == "if":
+            if len(children) not in (1, 2) or i + 1 >= j or words[i + 1] != b"(":
+                return False
+            a, b = bounds[children[0]]
+            if a <= i + 2 or pairs.get(tokens[i + 1][0], (0, ""))[0] != tokens[a - 1][1]:
+                return False
+            if len(children) == 1:
+                return b == j
+            return not dangling[children[0]] and b < j and words[b] == b"else" and bounds[children[1]] == (b + 1, j)
+        if kind == "case":
+            return (len(children) == 1 and bounds[children[0]][1] == j and bounds[children[0]][0] > i
+                    and words[bounds[children[0]][0] - 1] == b"=>")
+        if kind in _BLOCK_OWNERS or (kind == "assert" and children):
+            if len(children) != 1 or rows[children[0]]["kind"] != "block":
+                return False
+            a, b = bounds[children[0]]
+            return b == j and a > i and (kind not in {"let_else", "var_else", "assert"}
+                                         or words[a - 1] == (b"by" if kind == "assert" else b"else"))
+        if kind == "calc":
+            return not children and i + 2 < j and words[i + 1] == b"{" and words[j - 1] == b"}"
+        return not children and words[j - 1] == b";" and _exit_end(words, i) == j - 1
+
+    for code, start, stop, _, last in events:
+        if code in _FAILURES and last and failed and not rows and 0 <= start == stop <= len(source):
+            _refuse(source, _FAILURES[code], start)
+        if code == _ACCEPT and not last and start == stop == len(source):
+            if [rows[k]["span"] for k in stack] != expected or any(rows[k]["kind"] != "block" for k in stack):
+                raise ValueError("statement roots disagree with declaration bodies")
+            return rows
+        kind = _STATEMENTS.get(code)
+        if last or kind is None or start not in starts or stop not in ends or start >= stop:
+            break
+        i, j = starts[start], ends[stop]
+        children: list[int] = []
+        while stack and bounds[stack[-1]][0] >= i:
+            children.append(stack.pop())
+        children.reverse()
+        if (stack and bounds[stack[-1]][1] > i) or not check(kind, i, j, children):
+            raise ValueError(f"misplaced {kind} statement at bytes {start}..{stop}")
+        dangling.append(kind == "if" and (len(children) == 1 or dangling[children[1]]))
+        stack.append(len(rows))
+        bounds.append((i, j))
+        rows.append({"kind": kind, "span": [start, stop], "children": children})
+    raise ValueError("invalid statement event or missing verdict")
+
+
 def _types(source: bytes, layout: list[list[int]], declarations: list[_Node],
            events: Iterator[tuple[int, int, int, list[int], bool]], failed: bool) -> list[_Node]:
     """Check every type root against its declaration and each child against the open frame."""
@@ -950,8 +1045,9 @@ class Build:
                     and start == stop == len(source) and not interior and not source[cursor:].strip(b" \t\r\n")):
                 declarations = _outline(source, layout, events, bool(result.returncode), typed=True)
                 controls = _controls(source, expanded, pairs, events, bool(result.returncode))
+                statements = _statements(source, expanded, declarations, pairs, events, bool(result.returncode))
                 types = _types(source, expanded, declarations, events, bool(result.returncode))
-                return SurfaceIndex(pairs, layout, _join_paths(names), declarations, types, templates, controls)
+                return SurfaceIndex(pairs, layout, _join_paths(names), declarations, types, templates, controls, statements)
             if (code in _FAILURES and result.returncode and last
                     and start == stop and 0 <= start <= len(source)):
                 _refuse(source, _FAILURES[code], start)
@@ -992,6 +1088,7 @@ class Build:
             "schema": 1, "scope": "holdfast-surface-index-host-c11", "source_sha256": sha256_bytes(source),
             "native": self.provenance, "layout": scan.layout, "declarations": scan.declarations, "types": scan.types,
             "templates": scan.templates, "controls": scan.controls,
+            "statements": scan.statements,
             "names": [{"role": role, "text": text, "span": [start, stop]} for role, text, start, stop in scan.names],
             "pairs": [{"follower": role, "span": [start, stop]} for start, (stop, role) in sorted(scan.pairs.items())],
         }
@@ -1129,6 +1226,23 @@ def _output_cases(baseline: parser.Build, candidates: list[Build]) -> dict[str, 
 
 
 def _lookahead_cases() -> Iterator[tuple[str, bytes, str]]:
+    yield "statement-resources", (
+        b"module M; Nat F() { using let file = Acquire(); using (let owner = Get()) { "
+        b"scope (ref owner) { effect (Read(owner)) { Check(); } } } "
+        b"open (ref item) lifts Valid { item.value = 1; } "
+        b"let Some(x) = maybe else { return 0; } var Some(y) = other else { return x; } "
+        b"proof { assert x == x by { assert true; } calc { x; == x; } } return y; } "
+        b"on cancel { Close(); }"
+    ), "accepted"
+    yield "statement-branches", (
+        b"module M; Nat F(bool a, bool b) { if (a) if (b) return 1; else return 2; "
+        b"if (a) { if (b) return 3; } else if (b) return 4; else return 5; return 6; }"
+    ), "accepted"
+    yield "statement-cases", (
+        b"module M; Nat F() { match (x) { Some(a) when a > 0 => if (ok) return a; else break;, "
+        b"None => { while (Ready()) { match (x) { A => continue; B => break; } } }, } "
+        b"var x = 1; x += f((n) => { return n; }); x = match (v) { A => 0, B => 1 }; return x; }"
+    ), "accepted"
     yield "control-shared-ref", (
         b"module M; T F() { return shared /* view */ ref xs[0]; } T G() { return shared; }"
     ), "accepted"
@@ -1633,6 +1747,36 @@ def _reference_controls(source: bytes, tree: dict[str, parser.Json]) -> list[_No
     return sorted(rows, key=lambda row: cast("list[int]", row["span"]))
 
 
+def _reference_statements(tree: dict[str, parser.Json], declarations: list[_Node]) -> list[_Node]:
+    """Retain direct statement children of each declaration block, leaving expression interiors to their pass."""
+    rows: list[_Node] = []
+    blocks = {tuple(cast("Sequence[int]", node["span"])): node
+              for node in nodes(tree["ast"]) if node["kind"] == "block"}
+
+    def visit(node: Mapping[str, object]) -> int:
+        kind = str(node["kind"])
+        kind = {"let_pattern": "let", "var_pattern": "var", "value_break": "break",
+                "foreach_collection": "foreach"}.get(kind, kind)
+        parts: list[_Node] = []
+        if kind in {"block", "case", "match"}:
+            parts = cast("list[_Node]", node["cases" if kind == "match" else "statements"])
+        elif kind == "if":
+            parts = [cast("_Node", node[key]) for key in ("then", "else") if node[key] is not None]
+        elif kind in _BLOCK_OWNERS:
+            parts = [cast("_Node", node["else" if kind in {"let_else", "var_else"} else "body"])]
+        elif kind == "assert" and isinstance(node["by"], dict) and node["by"]["kind"] == "block":
+            parts = [node["by"]]
+        children = [visit(child) for child in parts]
+        rows.append({"kind": kind, "span": node["span"], "children": children})
+        return len(rows) - 1
+
+    for decl in declarations:
+        for field in ("body", "cancel"):
+            if field in decl and (span := tuple(cast("list[int]", decl[field]))) in blocks:
+                visit(blocks[span])
+    return rows
+
+
 def _check_lookahead(root: Path, baseline: parser.Build, candidates: list[Build],
                      corpus: tuple[str, ...]) -> list[dict[str, object]]:
     rows: list[dict[str, object]] = []
@@ -1646,6 +1790,7 @@ def _check_lookahead(root: Path, baseline: parser.Build, candidates: list[Build]
         types: list[_Node] = []
         templates: list[_Node] = []
         controls: list[_Node] = []
+        statements: list[_Node] = []
         try:
             tree = parser.parse_source(baseline, source, surface=True, layout=True)
         except toolchain.HoldFastError as error:
@@ -1660,6 +1805,7 @@ def _check_lookahead(root: Path, baseline: parser.Build, candidates: list[Build]
             locations = _reference_pairs(source, layout)
             templates = _reference_templates(baseline, source, tree)
             controls = _reference_controls(source, tree)
+            statements = _reference_statements(tree, declarations)
             for template in templates:
                 for hole in cast("list[_Node]", template["holes"]):
                     locations.update(_reference_pairs(source, cast("list[list[int]]", hole["layout"])))
@@ -1670,6 +1816,11 @@ def _check_lookahead(root: Path, baseline: parser.Build, candidates: list[Build]
             try:
                 scan = candidate.surface(source)
                 pairs, spans = scan.pairs, scan.layout
+                if scan.statements != statements:
+                    diff = next((i for i, (a, b) in enumerate(zip(scan.statements, statements, strict=False)) if a != b),
+                                min(len(scan.statements), len(statements)))
+                    raise ValueError(f"statement {diff} at {name}: {scan.statements[diff:diff+1]}, "
+                                     f"expected {statements[diff:diff+1]}")
                 if scan.templates != templates:
                     raise ValueError(f"template at {name}: {scan.templates}, expected {templates}")
                 if scan.controls != controls:
@@ -1715,6 +1866,8 @@ def _check_lookahead(root: Path, baseline: parser.Build, candidates: list[Build]
                      "type_nodes": len(types), "types_sha256": json_digest(types),
                      "templates": len(templates), "templates_sha256": json_digest(templates),
                      "controls": len(controls), "controls_sha256": json_digest(controls),
+                     "statements": len(statements), "statements_sha256": json_digest(statements),
+                     "statement_kinds": sorted({str(node["kind"]) for node in statements}),
                      "expressions": len(expressions), "expression_nodes": sum(map(len, expressions)),
                      "expression_kinds": sorted({str(node["kind"]) for expr in expressions for node in expr}),
                      "generic_arguments": sorted({str(node["category"]) for expr in expressions for node in expr
@@ -1751,6 +1904,9 @@ def _check_lookahead(root: Path, baseline: parser.Build, candidates: list[Build]
     categories = {kind for row in rows for kind in cast("list[str]", row["generic_arguments"])}
     if missing := set(_ARGUMENT_KINDS.values()) - categories:
         raise ValueError(f"missing generic argument coverage: {sorted(missing)}")
+    statements_seen = {kind for row in rows for kind in cast("list[str]", row["statement_kinds"])}
+    if missing := set(_STATEMENTS.values()) - statements_seen:
+        raise ValueError(f"missing statement coverage: {sorted(missing)}")
     return rows
 
 
@@ -1798,6 +1954,31 @@ def _expression_stack(candidates: list[Build]) -> dict[str, object]:
                 raise ValueError("native expression stack reported the wrong limit") from error
         else:
             raise ValueError("native expression stack accepted overflow")
+    return {"capacity": capacity, "limit_offset": offset, "accepted_sha256": sha256_bytes(full),
+            "refused_sha256": sha256_bytes(overflow)}
+
+
+def _statement_stack(candidates: list[Build]) -> dict[str, object]:
+    """Each unbraced conditional needs a continuation even with only two live delimiter pairs."""
+    capacity = ast.MAX_SYNTAX_DEPTH
+    prefix = b"module M; T F() { "
+    full = prefix + b"if(x)" * (capacity - 1) + b"return x; }"
+    overflow = prefix + b"if(x)" * capacity + b"return x; }"
+    offset = len(prefix) + 5 * (capacity - 1)
+    for build in candidates:
+        statements = build.surface(full).statements
+        if (len(statements) != capacity + 1 or statements[0]["kind"] != "return"
+                or statements[-1]["kind"] != "block"
+                or any(row["kind"] != "if" or row["children"] != [i]
+                       for i, row in enumerate(statements[1:-1]))):
+            raise ValueError("lost an unmatched if at statement stack capacity")
+        try:
+            build.surface(overflow)
+        except toolchain.HoldFastError as error:
+            if (error.kind, error.line, error.column) != ("limit", 1, offset + 1):
+                raise ValueError("native statement stack reported the wrong limit") from error
+        else:
+            raise ValueError("native statement stack accepted overflow")
     return {"capacity": capacity, "limit_offset": offset, "accepted_sha256": sha256_bytes(full),
             "refused_sha256": sha256_bytes(overflow)}
 
@@ -1858,6 +2039,7 @@ def qualify(root: Path) -> dict[str, object]:
         type_stack = _type_stack(native)
         expression_stack = _expression_stack(native)
         application_budget = _application_budget(native)
+        statement_stack = _statement_stack(native)
         if corpus != _surface_corpus(root) or inputs != {name: file_sha256(root / name) for name in inputs}:
             raise ValueError("native parser comparison inputs changed")
         return {"schema": 1, "scope": "holdfast-pure-parser-host-c11", "accepted": not differences,
@@ -1865,4 +2047,5 @@ def qualify(root: Path) -> dict[str, object]:
                 "menhir_sha256": file_sha256(baseline.executable), "surface_pairs": pairs,
                 "pending_stack": stack_cases, "type_stack": type_stack, "transcript": output_cases, "cases": len(rows),
                 "expression_stack": expression_stack, "application_budget": application_budget,
+                "statement_stack": statement_stack,
                 "differences": differences, "fixtures": rows}

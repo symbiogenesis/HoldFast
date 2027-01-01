@@ -1352,6 +1352,11 @@ private byte ReservedSymbol(byte a, byte b, usize width)
     }
     if (width == 2usize && (a == 97u8 || a == 105u8)) { return 190u8; } // as, is
     if (a == 101u8 && b == 108u8) { return 191u8; } // else
+    if (a == 97u8 && b == 115u8) { return 192u8; } // assert
+    if (a == 115u8 && b == 99u8) { return 193u8; } // scope
+    if (a == 117u8 && b == 115u8) { return 194u8; } // using
+    if (a == 111u8 && b == 112u8 && width == 4usize) { return 195u8; } // open
+    if (b == Assign && width == 2usize) { return 196u8; } // compound assignment
     if ((a == 109u8 && width == 4usize) || (a == 97u8 && b == 119u8) ||
         (a == 115u8 && b == 112u8) || (a == 99u8 && b == 111u8)) {
         return 185u8;

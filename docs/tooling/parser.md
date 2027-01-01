@@ -260,6 +260,34 @@ limit at the next child. The [reader](../../tools/toolchain/native_parser.py#_ty
 checks nesting, child categories, named argument separators and root
 ownership before publishing the index.
 
+### Statement trees
+
+The `statements` array gives each declaration block and cancellation
+block a tree. The [statement pass](../../tools/toolchain/parser/Expressions.hf#Statements)
+emits children before their parent. Each entry gives its kind, byte
+span and indices of its direct children, in source order. A block lists
+its statements. A loop has one body. A match lists its cases and each
+case has one statement, which can itself be a block. The case excludes
+any trailing comma.
+
+For `if (a) if (b) return 1; else return 2;`, the inner `if` has
+both returns as children. The outer `if` has one child. The
+[reader](../../tools/toolchain/native_parser.py#_statements) checks
+the matching condition parentheses and rejects an `else` attached to
+the outer `if` when the inner one can still accept it. A block closes
+that choice. With the outer block occupying one stack slot, the
+[capacity check](../../tools/toolchain/native_parser.py#_statement_stack)
+accepts 255 nested unbraced conditions and refuses the next one.
+
+The tree distinguishes resource blocks, assignments, guarded locals,
+proofs, assertions and calculation statements. A pattern binding has
+the same statement role as an ordinary binding. The pass skips grouped
+expression interiors, including block lambdas. Its children exclude
+expressions, patterns, grades and individual calculation steps. Look
+up conditions and returned expressions by keyword offset in `controls`.
+
+### Surface comparison
+
 The index tracks balanced groups inside computed types, value arguments,
 grades, callable contracts, expressions and blocks.
 Use the [full grammar](../language/surface-grammar.md#entry-points)
@@ -271,6 +299,7 @@ name resolution, types and effects separately.
 token and comment ranges, [parenthesis pairs](#parentheses-in-surface-expressions),
 the first nontrivia follower, the [declaration projection](../../tools/toolchain/native_parser.py#_reference_declarations),
 [nested types](../../tools/toolchain/native_parser.py#_reference_types),
+[statement trees](../../tools/toolchain/native_parser.py#_reference_statements),
 [control operands](../../tools/toolchain/native_parser.py#_reference_controls)
 and [expression trees](../../tools/toolchain/native_parser.py#_reference_expression)
 against Menhir on the examples, [fixtures](../../tools/tests/fixtures/)

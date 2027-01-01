@@ -118,6 +118,7 @@ def _index() -> None:
 35 21 21
 35 21 21
 35 21 21
+35 21 21
 """
     build = native_parser.Build(Path("parser"), "unexecuted", {"flags": ["-O2"]})
 
@@ -369,6 +370,36 @@ def _expression() -> None:
             parse(events.replace(old, new))
 
 
+def _statements() -> None:
+    source = b"{if(a)if(b)return;else break;}"
+    layout = [[0, 1], [1, 3], [3, 4], [4, 5], [5, 6], [6, 8], [8, 9], [9, 10],
+              [10, 11], [11, 17], [17, 18], [18, 22], [23, 28], [28, 29], [29, 30]]
+    pairs = {3: (6, "probe"), 8: (11, "probe")}
+    events = b"""128 11 18
+129 23 29
+111 6 29
+111 1 29
+110 0 30
+35 30 30
+35 30 30
+"""
+
+    def parse(data: bytes) -> list[dict[str, object]]:
+        return native_parser._statements(source, layout, [{"cancel": [0, 30]}], pairs,
+                                         native_parser._events(_transcript(data)), False)
+
+    tree = parse(events)
+    ensure([row["children"] for row in tree] == [[], [], [0, 1], [2], [3]],
+           "misplaced else branch or cancellation block")
+    for old, new in (
+        (b"129 23 29\n111 6 29", b"111 6 18\n129 23 29"), (b"110 0 30\n", b""),
+        (b"128 11 18", b"128 11 29"), (b"111 6 29\n", b""), (b"111 6 29", b"113 6 29"),
+        (b"129 23 29", b"129 18 29"), (b"111 1 29", b"111 1 18"),
+    ):
+        with raises(ValueError, msg="accepted a detached, reparented or missing statement"):
+            parse(events.replace(old, new))
+
+
 def _angles() -> None:
     source = b"return F<T,2>(x)<y<z;"
     layout = [[0, 6], *[[i, i + 1] for i in range(7, len(source))]]
@@ -441,6 +472,11 @@ def _comparison() -> str:
     ensure(transcript["required_bytes"] == 197 and transcript["limit_bytes"] == (0, 6, 14, 15, 196),
            "changed transcript boundary")
     by_name = {row["name"]: row for row in pairs}
+    ensure({"let_else", "var_else", "proof", "calc", "scope", "using", "using_block", "assert",
+            "open_invariant", "effects_block"} <= set(cast("list[str]", by_name["statement-resources"]["statement_kinds"])),
+           "lost a guard, resource or proof statement")
+    ensure(by_name["statement-branches"]["statements"] == 13, "lost a conditional arm")
+    ensure(cast("dict[str, int]", report["statement_stack"])["capacity"] == 256, "statement stack limit changed")
     ensure(by_name["control-shared-ref"]["expression_nodes"] == 5, "shared name or loan operator lost")
     ensure(by_name["control-depth"]["expression_nodes"] == 201, "lost deep prefix operators")
     ensure(by_name["control-unsupported"]["unsupported_expressions"] == 3, "misread a wider operand")
@@ -532,6 +568,7 @@ def cases() -> list[Case]:
         Case("native control keywords and nested exit boundaries", _control),
         Case("native expression reductions, argument ownership and exact operator sites", _expression),
         Case("native generic argument categories, followers and comparison chains", _angles),
+        Case("native statement ownership, dangling else and cancellation", _statements),
         Case("native shared loan prefix and contextual name", _shared_ref),
         Case("native parser migration corpus and bounded parenthesis indices", _comparison, lane="toolchain"),
     ]
