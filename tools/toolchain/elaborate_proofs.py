@@ -5,6 +5,7 @@ from collections import deque
 from collections.abc import Iterator
 from typing import TYPE_CHECKING, cast
 
+from toolchain import elaborate_refinements
 from toolchain.ast import DiagnosticRule, HoldFastError
 from toolchain.elaborate_existentials import ExistentialScope, introduce
 from toolchain.elaborate_flow_lints import observe
@@ -2751,7 +2752,9 @@ class _ProofsMixin:
                     pending = self.fail(
                         "type", f"assertion could not be established: {proposition}; supply an explicit proof with 'by'", node,
                     )
-                    raise HoleInspection(self).assertion_error(pending, goal, environment, facts) from failure
+                    error = HoleInspection(self).assertion_error(pending, goal, environment, facts)
+                    elaborate_refinements.equality(self, error, node, goal, environment)
+                    raise error from failure
                 if self.in_inline_proof:
                     raise
                 has_span_env = self.in_post_env_theorem or any(
@@ -2875,7 +2878,10 @@ class _ProofsMixin:
             extended = self.local(statement, environment)
         if (self.in_executable_function and not self.in_inline_proof
                 and statement["kind"] in {"let", "typed_local", "var"}):
-            self._note_runtime_type(statement, extended[self.name(statement["name"])].type)
+            name = self.name(statement["name"])
+            self._note_runtime_type(statement, extended[name].type)
+            if statement["kind"] == "var":
+                extended[name] = extended[name].written(statement, "Initialization")
         for new_key in set(extended) - previous_keys:
             bound = extended[new_key]
             if self._is_prop_type(bound.type):

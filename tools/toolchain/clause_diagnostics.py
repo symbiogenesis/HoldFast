@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import cast
 
 from toolchain import clause_models, elaborate, lower_bound, parser, sarif, sarif_reader
-from toolchain.ast import HoldFastError, SourceSites
+from toolchain.ast import FactLoss, HoldFastError, SourceSites
 from toolchain.elaborate_holes import FailedClause, OpenGoalsError, clause_observer
 from toolchain.hashing import sha256_bytes
 from toolchain.jsonutil import canonical_bytes, json_digest
@@ -82,8 +82,22 @@ class Finding:
     witness: Object | None = None
     operation: Span | None = None
     clause_name: str | None = None
+    fact_loss: FactLoss | None = None
+
+    def related(self) -> tuple[tuple[Span, str], ...]:
+        if self.fact_loss is not None:
+            return self.fact_loss.locations()
+        if self.operation and self.operation != self.span:
+            return ((self.operation, "Operation on the failing path"),)
+        return ()
 
     def message(self) -> str:
+        message = self._message()
+        if self.role is not None and self.fact_loss is not None:
+            message += f"\n{self.fact_loss.fact}. {self.fact_loss.change}."
+        return message[:4096]
+
+    def _message(self) -> str:
         label = f" {self.role}" if self.role is not None else ""
         if self.clause_name is not None:
             label += f" '{self.clause_name}'"
@@ -108,9 +122,9 @@ class Finding:
             details.extend(f"{fact['expression']} gives {_operands(fact)} (true)"
                            for fact in cast("list[Object]", observed.get("hypotheses", [])))
             goal = observed.get("expression", self.goal)
-            return "\n".join([f"Refuted{label} — {goal}", *details])[:4096]
+            return "\n".join([f"Refuted{label} — {goal}", *details])
         context = " given " + ", ".join(self.hypotheses) if self.hypotheses else ""
-        return f"{self.status}{label} ({self.reason}) — {self.goal}{context}"[:4096]
+        return f"{self.status}{label} ({self.reason}) — {self.goal}{context}"
 
     def rule(self) -> str:
         return "HOLDFAST-" + (self.role or self.reason).upper()
@@ -125,10 +139,10 @@ def diagnose_clause(clause: FailedClause, *, max_models: int, smt: bool) -> Find
         goal, hypotheses = clause_models.residual(clause)
     except (HoldFastError, RecursionError):
         return Finding(clause.span, "Incomplete", clause.role, "diagnostic-limit", clause.error.message, [],
-                       clause_name=clause.clause_name)
+                       clause_name=clause.clause_name, fact_loss=clause.error.fact_loss)
     witness, reason = clause_models.search(clause, max_models=max_models, smt=smt)
     return Finding(clause.span, "Refuted" if witness is not None else "Unproved", clause.role, reason, goal,
-                   hypotheses, witness, clause.operation, clause.clause_name)
+                   hypotheses, witness, clause.operation, clause.clause_name, clause.error.fact_loss)
 
 
 def _failure(snapshot: SourceSnapshot, error: HoldFastError, observed: list[FailedClause],
@@ -143,7 +157,7 @@ def _failure(snapshot: SourceSnapshot, error: HoldFastError, observed: list[Fail
         start = snapshot.index.byte_offset(error.line, error.column)
         span = (start, start)
     return Finding(span, "Incomplete" if error.kind in {"unsupported", "limit", "timeout", "inference"} else "Rejected",
-                   None, error.kind, error.message, [])
+                   None, error.kind, error.message, [], fact_loss=error.fact_loss)
 
 
 def diagnose(compiled: parser.Build, snapshot: SourceSnapshot, *, max_models: int = 128,
@@ -180,7 +194,10 @@ def diagnose(compiled: parser.Build, snapshot: SourceSnapshot, *, max_models: in
 
 def _data(snapshot: SourceSnapshot, finding: Finding) -> Object:
     site = SourceSites(snapshot.source).at(finding.span[0])
-    return {**asdict(finding), "line": site.line, "column": site.column, "message": finding.message(),
+    fields = asdict(finding)
+    if finding.fact_loss is None:
+        del fields["fact_loss"]
+    return {**fields, "line": site.line, "column": site.column, "message": finding.message(),
             "source_sha256": snapshot.source_sha256, "proof_authority": False}
 
 
@@ -195,9 +212,9 @@ def lsp_diagnostics(compiled: parser.Build, snapshot: SourceSnapshot, *, smt: bo
                         "code": finding.rule(), "message": finding.message(),
                         "data": {**_data(snapshot, finding), "snapshot": snapshot.identity,
                                  "generation": snapshot.generation, "unqualified": True}}
-        if finding.operation and finding.operation != finding.span:
-            item["relatedInformation"] = [{"message": "Operation on the failing path", "location": {
-                "uri": snapshot.uri, "range": _range(snapshot, finding.operation)}}]
+        if related := finding.related():
+            item["relatedInformation"] = [{"message": label, "location": {
+                "uri": snapshot.uri, "range": _range(snapshot, span)}} for span, label in related]
         results.append(item)
     return results
 
@@ -225,8 +242,8 @@ def report(compiled: parser.Build, snapshot: SourceSnapshot, *, producer: str, m
         item: Object = {"ruleId": finding.rule(), "ruleIndex": rules.index(finding.rule()),
                         "level": "error", "message": {"text": finding.message()},
                         "locations": [location(finding.span)], "properties": {"holdfast": _data(snapshot, finding)}}
-        if finding.operation and finding.operation != finding.span:
-            item["relatedLocations"] = [location(finding.operation)]
+        if related := finding.related():
+            item["relatedLocations"] = [location(span) for span, _ in related]
         results.append(item)
     document: Object = {"version": "2.1.0", "$schema": sarif.SCHEMA_URI, "runs": [{
         "tool": {"driver": {"name": "holdfast-clauses", "rules": [{"id": name} for name in rules]}},

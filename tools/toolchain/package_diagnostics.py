@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Locate the first failed clause in a [locked workspace](../../docs/tooling/lsp-prototype.md#locked-mathematical-package-navigation)."""
 
+from dataclasses import asdict
 from pathlib import Path
 from typing import cast
 
@@ -56,6 +57,16 @@ def _diagnostic(error: HoldFastError, observed: list[FailedClause], raw: bytes, 
     item: Object = {"source": "holdfast-package", "code": error.kind, "severity": 1, "data": data,
                     "range": {"start": point, "end": point},
                     "message": f"{error.message[:1024]}\n{explanation}"[:4096]}
+    cause = error.__cause__
+    if isinstance(cause, HoldFastError) and cause.fact_loss is not None:
+        if cause.source_bytes != document.source:
+            return None
+        data["fact_loss"] = asdict(cause.fact_loss)
+        item["range"] = clause_diagnostics._range(document, cause.fact_loss.use)
+        item["relatedInformation"] = [
+            {"message": label, "location": {"uri": document.uri, "range": clause_diagnostics._range(document, span)}}
+            for span, label in cause.fact_loss.locations()
+        ]
     if observed and observed[0].error is error.__cause__:
         clause = observed[0]
         if clause.checker.module_name != module or clause.checker.protocol.source != document.source:

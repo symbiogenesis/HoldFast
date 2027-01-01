@@ -7,6 +7,7 @@ from dataclasses import dataclass, replace
 from functools import partial
 from typing import TYPE_CHECKING, Literal, cast
 
+from toolchain import elaborate_refinements
 from toolchain.ast import HoldFastError
 from toolchain.elaborate_existentials import ExistentialScope
 from toolchain.elaborate_flow_lints import branch as lint_branch
@@ -1099,7 +1100,7 @@ class _StatementsMixin:
                 uinfo = self.unions_by_type[rec_head.value]
                 self._check_union_tag_preserved(tname, cur_b.term, rhs_term, uinfo, updated)
             self._clear_partial_move_on_write(tname, ())
-            updated[tname] = _Binding(rhs_term, cur_b.type)
+            updated[tname] = _Binding(rhs_term, cur_b.type).written(statement, "Assignment writes", updated[tname])
             if tname in self.shared_ref_locals:
                 if not self._is_shape_stable_type(cur_b.type) and tname not in {
                     p.owner for p in self.proved_tag_preserved_places
@@ -1354,13 +1355,16 @@ class _StatementsMixin:
                 len_t = _apps(_constant("Span_Length"), _U8, cur_b.term)
                 in_bounds = _apps(_constant("int_lt_usize"), span_idx_t, len_t)
                 if not self._prove_bool_precondition(in_bounds, updated):
-                    raise self.fail(
+                    error = self.fail(
                         "type",
                         "cannot prove Span indexed write is in bounds (index < span.Length)",
                         statement,
                     )
+                    raise elaborate_refinements.span_index(self, error, statement, recv_node, idx_node,
+                                                           cur_b.term, span_idx_t, updated)
                 new_col_b = _Binding(
-                    _apps(_constant("Span_Write"), _U8, cur_b.term, span_idx_t, span_rhs_t), cur_b.type
+                    _apps(_constant("Span_Write"), _U8, cur_b.term, span_idx_t, span_rhs_t), cur_b.type,
+                    write=cur_b.write,
                 )
             elif head == _constant("Slots") and len(type_args) == 2:
                 elem_t, cap_t = type_args[0], type_args[1]
@@ -1482,6 +1486,8 @@ class _StatementsMixin:
                 self._check_record_invariants(
                     rinfo, rec_targs, new_binding.term, updated, site_node, exclude_clauses=lifted
                 )
+            if site_node["kind"] == "assignment" and new_binding.write is None:
+                new_binding = new_binding.written(site_node, f"Assignment through '{bname}' writes", updated[owner_name])
             updated[owner_name] = new_binding
             if owner_name in self.slice_views:
                 parent_name = self.slice_views[owner_name]
@@ -1776,6 +1782,9 @@ class _StatementsMixin:
                 if self._write_through_borrow(vname, new_binding, updated, site):
                     return True
                 self.uninitialized_out_params.discard(vname)
+                if (updated[vname].write is not None
+                        and elaborate_refinements.length_parent(self, new_binding.term) is updated[vname].term):
+                    new_binding = replace(new_binding, write=updated[vname].write)
                 updated[vname] = new_binding
                 if vname in self.slice_views:
                     self._restore_slice_view_to_parent(vname, new_binding.term, updated)

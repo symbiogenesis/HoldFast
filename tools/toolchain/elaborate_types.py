@@ -4,7 +4,7 @@
 import json
 from collections.abc import Iterator, Mapping
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import cache
 from typing import Literal, cast, override
 
@@ -363,11 +363,27 @@ class _FnContract:
 
 
 @dataclass(frozen=True, slots=True)
+class _Write:
+    site: tuple[int, int]
+    before: _Term | None
+    origin: tuple[int, int] | None
+    operation: str
+
+
+@dataclass(frozen=True, slots=True)
 class _Binding:
     term: _Term
     type: _Term
     generics: int = 0
     constant: bool = False
+    write: _Write | None = field(default=None, repr=False, compare=False)
+
+    def written(self, node: Node, operation: str, old: _Binding | None = None) -> _Binding:
+        """Keep one previous value for diagnostics, outside term equality and proof search."""
+        if not isinstance(span := node.get("span"), list) or len(span) != 2:
+            return self
+        origin = old.write.site if old is not None and old.write is not None else None
+        return replace(self, write=_Write((span[0], span[1]), old.term if old else None, origin, operation))
 
     def __deepcopy__(self, _memo: dict[int, object]) -> _Binding:
         """Preserve membership in sets of forbidden binding identities."""

@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal, cast
 
 from toolchain import loans, regions
-from toolchain.ast import DiagnosticRule, HoldFastError
+from toolchain.ast import DiagnosticRule, FactLoss, HoldFastError
 from toolchain.elaborate_declarations import _RESTORED_SLOTS_FIELDS, _RESTORED_SPAN_FIELDS
 from toolchain.elaborate_types import (
     _BOOL,
@@ -140,6 +140,7 @@ class _BorrowMixin:
         self.proved_tag_preserved_places: list[loans.Place] = []
         self.proved_no_realloc_places: list[loans.Place] = []
         self.proved_refinements: dict[str, loans.Place] = {}
+        self.comparison_sites: dict[int, tuple[_Term, tuple[int, int], str]] = {}
         self.used_refinements: list[str] = []
         self.discharged_overlap_sites: set[int] = set()
         self.discharged_containment_sites: set[int] = set()
@@ -176,6 +177,7 @@ class _BorrowMixin:
         self.proved_tag_preserved_places.clear()
         self.proved_no_realloc_places.clear()
         self.proved_refinements.clear()
+        self.comparison_sites.clear()
         self.used_refinements.clear()
         self.discharged_overlap_sites.clear()
         self.discharged_containment_sites.clear()
@@ -2617,11 +2619,36 @@ class _BorrowMixin:
             return error
         if issue.kind == "stale-refinement":
             rname = res[0] if res else ""
-            return self.fail(
-                "type",
-                f"refinement '{rname}' became stale after intervening mutation (stale-refinement)",
-                site,
+            use = lowered.node_sites.get(issue.node)
+            error = self.fail(
+                "type", f"refinement '{rname}' no longer applies here (stale-refinement)", use or site,
             )
+            origin = lowered.node_sites.get(issue.origin_node or "")
+            invalidation = lowered.node_sites.get(issue.conflict_node or "")
+            if origin is not None and invalidation is not None and use is not None:
+                events = {n.name: n.event for n in lowered.graph.nodes}
+                source = events.get(issue.origin_node or "")
+                change = events.get(issue.conflict_node or "")
+                if isinstance(source, loans.AssumeRefinement) and isinstance(change, (loans.Access, loans.InvalidateSymbol)):
+                    def display(place: loans.Place) -> str:
+                        return place.owner + "".join(
+                            f"[{part.removeprefix('@')}]" if part.startswith("@") or part == "*" else f".{part}"
+                            for part in place.fields
+                        )
+
+                    place = display(source.place)
+                    if isinstance(change, loans.InvalidateSymbol):
+                        reason = f"Index '{change.symbol.removeprefix('@')}' was invalidated"
+                    elif change.place.owner != source.place.owner:
+                        reason = f"A {change.kind} invalidated index '{change.place.owner}'"
+                    else:
+                        target = display(change.place)
+                        reason = f"A {change.kind} of '{target}' could affect '{place}'"
+                    error.explain_fact_loss(FactLoss(
+                        runtime_site(origin)[1:], runtime_site(invalidation)[1:], runtime_site(use)[1:],
+                        f"Refinement '{rname}' was established for '{place}'", reason,
+                    ), self.protocol.sites)
+            return error
         if issue.kind == "unstable-shared-mut-write":
             loan_id = res[0] if res else ""
             return self.fail(

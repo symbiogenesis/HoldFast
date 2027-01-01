@@ -5,7 +5,7 @@ from collections import deque
 from dataclasses import replace
 from typing import TYPE_CHECKING, Literal, cast
 
-from toolchain import loans
+from toolchain import elaborate_refinements, loans
 from toolchain.ast import DiagnosticRule, HoldFastError
 from toolchain.elaborate_flow_lints import checked_operation, report, short_circuit
 from toolchain.elaborate_holes import WordClause, observe_clause, word_observer
@@ -306,7 +306,12 @@ class _IntrinsicsMixin:
             len_t = _apps(_constant("Span_Length"), _U8, s_t)
             in_bounds = _apps(_constant("int_lt_usize"), idx_t, len_t)
             if not self._prove_bool_precondition(in_bounds, environment):
-                raise self.fail("type", "cannot prove Span.Write index is within Span.Length bounds", node)
+                error = self.fail("type", "cannot prove Span.Write index is within Span.Length bounds", node)
+                callee = self._unwrap_group(self.node(node["callee"]))
+                if callee["kind"] == "member":
+                    elaborate_refinements.span_index(self, error, node, self.node(callee["value"]),
+                                                     arg_nodes[0], s_t, idx_t, environment)
+                raise error
             return _Binding(_apps(_constant("Span_Write"), _U8, s_t, idx_t, val_t), span_u8)
         if member_name == "Fill":
             if len(arg_nodes) != 3:
@@ -1848,7 +1853,7 @@ class _IntrinsicsMixin:
             left = self.expression(left_node, environment)
             right = self.expression(right_node, environment)
         if operator in {"==", "!=", "<", "<=", ">", ">="}:
-            return self._elaborate_comparison_pair(
+            comparison = self._elaborate_comparison_pair(
                 operator,
                 cast("Node", node["operator"]),
                 left,
@@ -1857,6 +1862,9 @@ class _IntrinsicsMixin:
                 right_node,
                 node,
             )
+            if len(self.comparison_sites) < elaborate_refinements.MAX_COMPARISONS:
+                self.comparison_sites[id(comparison.term)] = (comparison.term, runtime_site(node)[1:], operator)
+            return comparison
         return self._numeric_binary(node, operator, left, right, environment)
 
     def _numeric_binary(
@@ -1877,6 +1885,8 @@ class _IntrinsicsMixin:
                 try:
                     self._check_int_arith_precondition(operator, spec, left.term, right.term, environment, node)
                 except HoldFastError as error:
+                    if error.rule == DiagnosticRule.NONZERO_DIVISOR:
+                        elaborate_refinements.divisor(self, error, node, right.term, environment)
                     observe_clause(self, error, "representability", node, left.term, environment,
                                    arithmetic=(operator, spec, right.term))
                     raise
@@ -1916,6 +1926,7 @@ class _IntrinsicsMixin:
                     "type", f"Nat {operation} requires proof of a nonzero divisor", cast("Node", node["operator"]),
                     rule=DiagnosticRule.NONZERO_DIVISOR,
                 )
+                elaborate_refinements.divisor(self, error, node, right.term, environment)
                 observe_clause(self, error, "representability", node, condition, environment)
                 raise error
         return _Binding(_apps(binding.term, left.term, right.term), signature.args[1])
@@ -2264,7 +2275,8 @@ class _IntrinsicsMixin:
             if not can_read(recv_b.term) and not self._every_guarded_span(recv_b.term, environment, can_read):
                 raise self.fail("type", "cannot prove Span has valid tag and read permission (Span.CanRead)", node)
             if not in_bounds(recv_b.term) and not self._every_guarded_span(recv_b.term, environment, in_bounds):
-                raise self.fail("type", "cannot prove Span index is within Span.Length bounds", node)
+                error = self.fail("type", "cannot prove Span index is within Span.Length bounds", node)
+                raise elaborate_refinements.span_index(self, error, node, recv_node, idx_node, recv_b.term, idx_t, environment)
             if check_view:
                 self._check_span_view_use(recv_b.term, environment, node, use="read")
             return _Binding(_apps(_constant("Span_Read"), element, recv_b.term, idx_t), element), _Binding(idx_t, _USIZE)

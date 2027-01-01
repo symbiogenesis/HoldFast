@@ -49,6 +49,34 @@ highlights the conflicting operation.
 [Receiver conflicts](../../tools/tests/test_holdfast_loan_returns.py#_two_phase_receiver_replay) ·
 [Callback reuse](../../tools/tests/test_holdfast_loan_returns.py#_lending_iterator_gat_and_hrtb)
 
+### When a write invalidates a fact
+
+A stale fact diagnostic highlights the rejected use and links it to the
+earlier fact and the operation that invalidated it. For example, after
+`var s = Span.AllocZeroed(4usize);` the assignment
+`s = s.Slice(0usize, 1usize);` reduces the length to one. The diagnostic on
+`s[2usize]` points to both statements. Index five would have failed even
+before the assignment, so its error omits that explanation.
+
+The [source checker](../../tools/toolchain/elaborate_refinements.py) uses the
+checked operand and its preceding value. It can explain a changed span or
+index, an assertion about an earlier literal, or a division or remainder
+whose nonzero check predates a write. An earlier argument or operand can
+write through a loan before the next read. Recheck the current value or
+save the earlier value before the call if the calculation needs it.
+[Evaluation order](#two-phase-receiver-trial) ·
+[Source controls](../../tools/tests/test_holdfast_fact_loss.py)
+
+In a supplied graph, `AssumeRefinement` records a fact about a place.
+A write or move with possible overlap or a change to a dependent index
+invalidates it. `UseRefinement` then reports the origin, first invalidation
+and use on that path. A fresh assumption replaces the earlier history.
+`DropRefinement` clears it. The source checker and graph use separate
+evidence. Neither may use the explanation to discharge an obligation.
+[Graph controls](../../tools/tests/test_holdfast_loans.py#_ante_stable_vs_unstable_and_refinements)
+
+### Output loans and control flow
+
 For [inline outputs](surface-grammar.md#concise-syntax-refinements), argument
 evaluation precedes the fresh initialization loans. Each output has its own
 owner. The call writes through the loan and closes it before the first local

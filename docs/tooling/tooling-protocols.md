@@ -711,6 +711,16 @@ Division or remainder by zero reports the divisor without computing a
 quotient or remainder. The [local Playground](playground.md#browser-behavior)
 uses the same replay on compile errors with no SMT query.
 
+For a [fact invalidated by a write](../language/loan-analysis.md#when-a-write-invalidates-a-fact),
+the optional `fact_loss` object gives half-open byte ranges in the checked
+source. `established` locates the earlier fact, `invalidated` the operation
+that changed its subject and `use` the rejected expression or statement.
+`fact` and `change` describe the first two locations. Those locations
+appear in order in SARIF and editor related locations. Missing or ambiguous
+evidence leaves the original diagnostic without this object. The explanation
+does not affect the verdict or supply a counterexample.
+[Diagnostic controls](../../tools/tests/test_holdfast_fact_loss.py#_surfaces)
+
 Use `--format sarif` for SARIF 2.1.0. Supply `--schema FILE --reader DIRECTORY`
 to check the [pinned schema and independent reader](#qualified-pure-batch-sarif)
 before publication. The result's `properties.holdfast` contains the same
