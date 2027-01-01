@@ -6,7 +6,6 @@ from __future__ import annotations
 import contextlib
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from types import MappingProxyType
 from typing import cast
 
 from toolchain import graded_demand_graph
@@ -264,9 +263,9 @@ class GradeExport:
     receipt: str
     imports: Mapping[str, tuple[str, GradeExport]]
     modal: bool = False
-    box_imports: Mapping[str, BoxExport] = MappingProxyType({})
-    record_imports: Mapping[str, RecordExport] = MappingProxyType({})
-    custom_domains: Mapping[str, CustomDomainSpec] = MappingProxyType({})
+    box_imports: Mapping[str, BoxExport] = frozendict()
+    record_imports: Mapping[str, RecordExport] = frozendict()
+    custom_domains: Mapping[str, CustomDomainSpec] = frozendict()
 
 
 type GradeResolver = Callable[[str], tuple[str, GradeExport] | None]

@@ -317,10 +317,11 @@ class ModuleReplay:
             self.exports[definition.name] = GradeExport(
                 self.protocol, self.syntax, definition.name,
                 lowerer.domain, receipt,
-                MappingProxyType(lowerer.imports.copy()),
+                frozendict(lowerer.imports),
                 modal=bool(definition.records),
-                box_imports=MappingProxyType(lowerer.box_imports.copy()),
-                record_imports=MappingProxyType(lowerer.record_imports.copy()),
+                box_imports=frozendict(lowerer.box_imports),
+                record_imports=frozendict(lowerer.record_imports),
+                # The module keeps registering domains as replay visits later declarations.
                 custom_domains=MappingProxyType(self.custom_domains),
             )
 

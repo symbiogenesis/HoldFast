@@ -13,7 +13,6 @@ from contextlib import AbstractContextManager, ExitStack, contextmanager, nullco
 from dataclasses import dataclass, replace
 from functools import cache
 from pathlib import Path
-from types import MappingProxyType
 from typing import cast
 
 from toolchain import StaticEvaluation, gallina_module_name, graded_source, loans, rocq_cache
@@ -3989,25 +3988,29 @@ def _elaborate_module(
                 if index in chunk_origins:
                     origins.append(GallinaOrigin(line, count, *chunk_origins[index]))
                 line += count + 1
-        checked = CheckedElaboration(module, gallina, source_digest, CheckedElaboration.encode_syntax(snapshot),
-                                  MappingProxyType(elaborator.contextual_literal_types.copy()),
-                                  MappingProxyType(elaborator.call_declarations.copy()),
-                                  recursive_declarations=frozenset(elaborator.recursive_declarations),
-                                  constructor_suggestions=MappingProxyType(elaborator.constructor_suggestions.copy()),
-                                  semantic_lints=MappingProxyType(elaborator.semantic_lints | {
-                                      site: message for site, message in elaborator.flow_lint_observations.items()
-                                      if message is not None
-                                  }),
-                                  empty_caller_domains=frozenset(elaborator.empty_caller_domains),
-                                  integer_operations=MappingProxyType(elaborator.integer_operations.copy()),
-                                  runtime=RuntimeTyping(MappingProxyType(elaborator.runtime_signatures.copy()),
-                                                        MappingProxyType(elaborator.runtime_value_types.copy()),
-                                                        frozenset(elaborator.runtime_text_constant_sites),
-                                                        MappingProxyType(elaborator.runtime_text_builder_capacities.copy()),
-                                                        frozenset(elaborator.runtime_local_name_sites),
-                                                        MappingProxyType(elaborator.runtime_error_maps.copy())),
-                                  borrow_origins=tuple(elaborator.borrow_origin_observations or ()),
-                                  proof_unit=proof_unit)
+        checked = CheckedElaboration(
+            module, gallina, source_digest, CheckedElaboration.encode_syntax(snapshot),
+            contextual_literal_types=frozendict(elaborator.contextual_literal_types),
+            call_declarations=frozendict(elaborator.call_declarations),
+            recursive_declarations=frozenset(elaborator.recursive_declarations),
+            constructor_suggestions=frozendict(elaborator.constructor_suggestions),
+            semantic_lints=frozendict(elaborator.semantic_lints) | {
+                site: message for site, message in elaborator.flow_lint_observations.items()
+                if message is not None
+            },
+            empty_caller_domains=frozenset(elaborator.empty_caller_domains),
+            integer_operations=frozendict(elaborator.integer_operations),
+            runtime=RuntimeTyping(
+                signatures=frozendict(elaborator.runtime_signatures),
+                value_types=frozendict(elaborator.runtime_value_types),
+                text_constant_sites=frozenset(elaborator.runtime_text_constant_sites),
+                text_builder_capacities=frozendict(elaborator.runtime_text_builder_capacities),
+                local_name_sites=frozenset(elaborator.runtime_local_name_sites),
+                error_maps=frozendict(elaborator.runtime_error_maps),
+            ),
+            borrow_origins=tuple(elaborator.borrow_origin_observations or ()),
+            proof_unit=proof_unit,
+        )
     except RecursionError as error:
         raise protocol.error("limit", "elaboration nesting exceeds the host stack bound") from error
     if client is not None and not search and not grade_replay.receipts:
