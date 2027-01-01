@@ -16,6 +16,7 @@ path = [
     ".gitignore",
     ".oxlintrc.json",
     "licensing.toml",
+    "holdfast.tests.toml",
     "REUSE.toml",
 ]
 precedence = "closest"

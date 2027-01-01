@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Check, format and emit pure HoldFast or audit standalone mathematical source."""
+"""Check, format and emit pure HoldFast, run tests and verify proofs."""
 
 import argparse
 import json
@@ -17,7 +17,7 @@ from toolchain import (
 )
 from toolchain.atomic import write_report
 from toolchain.authoring import LINT_CODES, Finding, format_checked, lint_source
-from toolchain.cli import report_findings
+from toolchain.cli import holdfast_test, report_findings
 from toolchain.hashing import read_bounded
 from toolchain.protocol_json import decode_message
 from toolchain.source_file import (
@@ -359,6 +359,7 @@ def _sarif_reader(args: argparse.Namespace) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(suggest_on_error=True, description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
+    holdfast_test.register(commands)
     audit = commands.add_parser("audit", help="audit mathematical contracts and kernel assumptions without source edits")
     audit.add_argument("source", type=Path)
     audit.add_argument("--show", metavar="NAME", help="show checked statements and their resolved definitions")
@@ -464,6 +465,8 @@ def main(argv: list[str] | None = None) -> int:
     batch_reader.add_argument("--schema", type=Path, required=True)
     batch_reader.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
+    if args.command in {"test", "verify"}:
+        return holdfast_test.run(Path(__file__).resolve().parents[3], args)
     if args.command == "audit":
         from toolchain import contract_audit, rocq_cache
 

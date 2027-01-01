@@ -13210,3 +13210,16 @@ the append observations with no assumptions. Controls reject an empty
 campaign, a missing self-loop, a changed reset and an extra bad path.
 The host still owns decoding, depth selection and executable identity.
 [Remaining Q25ib obligations](../../PLAN.md#q25ib)
+
+## First-class testing and proof verification
+
+The [example suite](../../holdfast.tests.toml) runs an executable example,
+the complete Boolean truth table, a separately linked transport, a named
+proof and a rejection for overlapping arguments. Of two dispatch edits,
+the postcondition catches sending offline and the unit example catches
+sending too early. With only the offline example, Rocq confirms that
+the surviving edit changes the result for an online sender with an
+unready queue. The [runner controls](../../tools/tests/test_holdfast_testing.py)
+replay that example and check that a failing suite preserves its last
+passing local baseline.
+[Testing guide](../tooling/testing.md)

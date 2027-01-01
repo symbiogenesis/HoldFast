@@ -55,8 +55,8 @@ COMMANDS: tuple[Command, ...] = (
     Command("test", "toolchain.cli.test",
             "the HoldFast toolchain's behavioral tests"),
     Command("holdfast", "toolchain.cli.holdfast",
-            "check, format and lint pure HoldFast, emit Gallina or audit mathematical source (WSL)",
-            guest_subcommands=frozenset({"audit"}), environment="runtime"),
+            "check, format, lint, emit Gallina, test packages or verify proofs (WSL)",
+            guest_subcommands=frozenset({"audit", "test", "verify"}), environment="runtime"),
     Command("holdfast-borrow-compare", "toolchain.cli.holdfast_borrow_compare",
             "replay pinned Rust and optional Ante borrow decisions and observation tests", environment="runtime",
             guest_flags=frozenset({

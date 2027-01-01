@@ -55,6 +55,9 @@ The [command registry](toolchain/commands.py) selects the environment for each i
 | Command | Lane | Purpose |
 | --- | --- | --- |
 | `python tools/run.py holdfast` | host / guest | [Check, format, lint or translate pure source](../docs/tooling/authoring-tools.md#compiler-commands-and-publication) or run generated tests |
+| `python tools/run.py holdfast test [TARGET] [--list] [--case NAME] [--format text\|json\|junit]` | guest | [Discover HoldFast tests or run a package suite](../docs/tooling/testing.md) with unit, property, integration, rejection and proof cases |
+| `python tools/run.py holdfast test [MANIFEST] --mutation` | guest | [Change checked operations](../docs/tooling/mutation-testing.md) and replay proofs and executable cases. Use `--all` for the full suite including mutation. |
+| `python tools/run.py holdfast verify [TARGET]` | guest | [Cold replay proof cases or audit one HoldFast source](../docs/tooling/testing.md#verify-claims) |
 | `python tools/run.py holdfast audit SOURCE [--show NAME] [--freeze-contracts BASELINE] [--ratchet LEDGER] [--no-cache]` | guest | [Review a checked statement](../docs/tooling/authoring-tools.md#reviewing-a-checked-statement), replay proofs and compare retained obligations and the public interface. Use `--no-cache` for clean-room Rocq replay. |
 | `python tools/run.py holdfast-parser` | guest | Build and test the parser, elaborate mathematical source or replay proofs in Rocq |
 | `python tools/run.py holdfast-parser --no-cache ...` | guest | Bypass [persistent proof caches](../docs/assurance/threat-model.md). The equivalent `HOLDFAST_NO_CACHE=1` setting travels to WSL through `WSLENV`. |

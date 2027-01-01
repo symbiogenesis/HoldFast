@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: Apache-2.0
+module Dispatch;
+
+public bool Send(bool online, bool ready)
+    ~> none
+    ensures result ==> online
+{
+    if (online) {
+        return ready;
+    }
+    return false;
+}
+
+public bool TestWaitForQueue()
+    ~> none
+{
+    return !Send(true, false);
+}
+
+public bool PropertySend(bool online, bool ready)
+    ~> none
+{
+    return Send(online, ready) == (online && ready);
+}
