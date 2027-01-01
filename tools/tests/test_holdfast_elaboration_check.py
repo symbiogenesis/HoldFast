@@ -56,6 +56,10 @@ def _qualification_input_closure() -> None:
            "replay omitted its Python dependency/version owners")
     ensure({"tools/rocq/graded_core.v", "tools/rocq/graded_core_source.v"} <= bound.keys(),
            "replay omitted its natural-grade checking rules")
+    for name in ("loan_semantics.v", "loan_saturation.v", "loan_saturation_exit.v", "loan_region_review.v"):
+        relative = f"tools/rocq/{name}"
+        ensure(bound.get(relative) == replay._sha256((root / relative).read_bytes()),
+               f"replay did not bind the region rules in {relative}")
     ensure("solver_ledger" in visited and "jsonutil" in visited,
            "input audit failed to reach the assumption and syntax-protocol checkers")
     ensure("surface_syntax" in visited and not {"surface", "syntax_campaigns"} & visited,

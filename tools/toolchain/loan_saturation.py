@@ -7,7 +7,7 @@ from pathlib import Path
 
 from toolchain import regions, rocq_cache
 
-_UNITS = ("loan_semantics.v", "loan_saturation.v", "loan_saturation_exit.v", "loan_region_review.v")
+SUPPORT_FILES = ("loan_semantics.v", "loan_saturation.v", "loan_saturation_exit.v", "loan_region_review.v")
 
 
 def _list(values: Iterable[str]) -> str:
@@ -156,7 +156,7 @@ Qed.
 """
     root = Path(__file__).resolve().parents[1] / "rocq"
     rocq_cache.verify_gallina_units(
-        [*((name, (root / name).read_bytes()) for name in _UNITS), ("RegionRows.v", proof.encode("utf-8"))],
+        [*((name, (root / name).read_bytes()) for name in SUPPORT_FILES), ("RegionRows.v", proof.encode("utf-8"))],
         audit_imports=("RegionRows",),
         theorem_refs=("RegionRows.exact_rows", "RegionRows.exact_diagnostics", "RegionRows.exact_answers"),
         module_name="RegionRows",
