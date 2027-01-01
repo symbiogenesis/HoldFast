@@ -5,6 +5,7 @@ import atexit
 import ctypes
 import errno
 import hashlib
+import io
 import json
 import os
 import re
@@ -16,6 +17,7 @@ import time
 from collections.abc import Callable, Generator, Iterable, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from contextlib import contextmanager
+from itertools import batched
 from pathlib import Path
 from typing import Literal, Protocol, cast
 
@@ -23,6 +25,7 @@ RACILY_CLEAN_NS = 2_000_000_000
 TEST_WORKERS_ENV = "HOLDFAST_TEST_WORKERS"
 DIGEST_CACHE_ENV = "HOLDFAST_DIGEST_CACHE"
 _SMALL_FILE_BYTES = 64 * 1024
+_PROBE_BATCH_SIZE = 256
 _MAX_CACHE_ENTRIES = 65536
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 _GIT_OID = {"sha1": re.compile(r"[0-9a-f]{40}"), "sha256": _SHA256}
@@ -66,10 +69,6 @@ def _hash_executor() -> ThreadPoolExecutor:
                 atexit.register(executor.shutdown, wait=True)
                 _HASH_EXECUTOR.append(executor)
     return _HASH_EXECUTOR[0]
-
-
-class _ReadableBytes(Protocol):
-    def read(self, size: int = -1, /) -> bytes: ...
 
 
 type _Algorithm = Literal["sha1", "sha256"]
@@ -196,7 +195,7 @@ class DigestLimitError(ValueError):
 
 
 def digest_stream(
-    stream: _ReadableBytes, *, chunk_size: int = 1024 * 1024, limit: int | None = None,
+    stream: io.Reader[bytes], *, chunk_size: int = 1024 * 1024, limit: int | None = None,
     on_chunk: Callable[[bytes], object] | None = None,
 ) -> tuple[str, int]:
     """Hash to EOF, optionally passing each accepted chunk to a second consumer.
@@ -229,8 +228,10 @@ def digest_stream(
         return hasher.hexdigest(), total
 
 
-def read_bounded(stream: _ReadableBytes, limit: int, *, chunk_size: int = 65_536) -> bytes:
+def read_bounded(stream: io.Reader[bytes], limit: int, *, chunk_size: int = 65_536) -> bytes:
     """Read at most limit + 1 bytes in bounded chunks."""
+    if chunk_size <= 0 or limit < 0:
+        raise ValueError("expected a positive chunk size and a nonnegative byte limit")
     chunks: list[bytes] = []
     total = 0
     while total <= limit:
@@ -474,7 +475,7 @@ def store_file_digest(path: Path, info: os.stat_result, digest: str) -> None:
         _NEW_FILE_ENTRIES[key] = digest
 
 
-def _small_file(stream: _ReadableBytes, size: int, path: Path) -> bytes:
+def _small_file(stream: io.Reader[bytes], size: int, path: Path) -> bytes:
     """Check the expected size in one bounded read from a buffered regular file."""
     data = stream.read(_SMALL_FILE_BYTES + 1)
     if len(data) != size:
@@ -568,15 +569,18 @@ def probe_many[K, V](keys: Iterable[K], probe: Callable[[K], V]) -> dict[K, V]:
     if len(unique) < 2:
         return {key: probe(key) for key in unique}
     pool = _hash_executor()
-    reads: dict[K, Future[V]] = {}
-    try:
-        for key in unique:
-            reads[key] = pool.submit(probe, key)
-        return {key: read.result() for key, read in reads.items()}
-    except BaseException:
-        # Callers may remove temporary inputs as soon as they receive the failure.
-        wait([read for read in reads.values() if not read.cancel()])
-        raise
+    results: dict[K, V] = {}
+    for group in batched(unique, _PROBE_BATCH_SIZE, strict=False):
+        reads: dict[K, Future[V]] = {}
+        try:
+            for key in group:
+                reads[key] = pool.submit(probe, key)
+            results.update((key, read.result()) for key, read in reads.items())
+        except BaseException:
+            # Callers may remove temporary inputs as soon as they receive the failure.
+            wait([read for read in reads.values() if not read.cancel()])
+            raise
+    return results
 
 
 def file_git_and_sha256_many(paths: Sequence[Path], git_algorithm: str) -> dict[Path, tuple[str, str]]:

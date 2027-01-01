@@ -61,6 +61,16 @@ def _short_and_bounded_reads() -> None:
             return self.stream.read(min(size, 3))
 
     payload = b"abc\0defghijk"
+    for bound in (0, 7, len(payload), len(payload) + 1):
+        reader = ShortReader(payload)
+        expected = payload[:bound + 1]
+        ensure(hashing.read_bounded(reader, bound) == expected and reader.stream.tell() == len(expected),
+               "short reads must stop at EOF or one byte past the bound")
+    for bound, size in ((-1, 1), (7, 0), (7, -1)):
+        reader = ShortReader(payload)
+        with raises(ValueError):
+            hashing.read_bounded(reader, bound, chunk_size=size)
+        ensure(reader.stream.tell() == 0, "invalid bounds reached the reader")
     for limit in (None, len(payload)):
         chunks: list[bytes] = []
         result = hashing.digest_stream(ShortReader(payload), limit=limit, on_chunk=chunks.append)
@@ -132,16 +142,20 @@ def _bulk_probes() -> None:
         visited.append(name)
         return len(name)
 
-    results = hashing.probe_many(iter(["two", "one", "two", "last"]), probe)
+    with patch.object(hashing, "_PROBE_BATCH_SIZE", 2):
+        results = hashing.probe_many(iter(["two", "one", "two", "last"]), probe)
     ensure(list(results.items()) == [("two", 3), ("one", 3), ("last", 4)], "probe order changed")
     ensure(sorted(visited) == sorted(results), "repeated file probe")
 
     def missing(name: str) -> None:
+        visited.append(name)
         raise FileNotFoundError(name)
 
-    with raises(FileNotFoundError) as failure:
-        hashing.probe_many(["later", "earlier"], missing)
+    visited.clear()
+    with patch.object(hashing, "_PROBE_BATCH_SIZE", 2), raises(FileNotFoundError) as failure:
+        hashing.probe_many(["later", "earlier", "unneeded"], missing)
     ensure(str(failure.exception) == "later", "first missing input changed")
+    ensure("unneeded" not in visited, "queued another batch after a failed probe")
 
 
 def _stream_failure() -> None:
