@@ -17,6 +17,7 @@ from toolchain.elaborate_types import _INT_SPECS, CheckedElaboration, RuntimeSig
 from toolchain.hashing import sha256_bytes
 from toolchain.jsonutil import canonical_bytes
 from toolchain.surface_syntax import expanded_cases
+lazy from toolchain import native_stage0_validation
 
 TOOLS_DIR: Final = Path(__file__).resolve().parents[1]
 NATIVE_STAGE0_IR_V: Final = TOOLS_DIR / "rocq" / "native_stage0_ir.v"
@@ -115,11 +116,15 @@ _CHILD_LIST_KEYS: Final[tuple[str, ...]] = ("stmts", "args", "arms")
 class Stage0IRRefusalError(ValueError):
     """Refusal raised when Stage-0 IR violates closed-grammar or safety invariants."""
 
-    def __init__(self, control: str, site_id: str, reason: str) -> None:
+    def __init__(self, control: str, site_id: str, reason: str, *,
+                 stage: str | None = None, span: list[int] | None = None) -> None:
         self.control = control
         self.site_id = site_id
         self.reason = reason
-        super().__init__(f"[{control}] site {site_id}: {reason}")
+        self.stage = stage
+        self.span = span
+        where = f"{stage} " if stage is not None else ""
+        super().__init__(f"{where}[{control}] site {site_id}: {reason}")
 
 
 def _node_text(node: object) -> str:
@@ -1277,21 +1282,30 @@ def _verify_branch_loan_restoration(rows: _FrameRows) -> None:
             )
 
 
-def verify_slot_frames(ir_doc: Mapping[str, object]) -> None:
-    """Check the standalone [slot projection](native_slot_replay.py#project) in refusal order."""
+def _validate_stage0_ir(ir_doc: Mapping[str, object], *, stage: str = "erased",
+                        exported: bool = True) -> tuple[dict[str, object], dict[str, object]]:
+    """Check the schema 2 export grammar, then the invariants shared with schema 1 and synthetic terms."""
+    if exported:
+        native_stage0_validation.check_module(ir_doc, stage)
     rows = _frame_rows(ir_doc)
-    _verify_purecap_frames(rows)
-    _verify_branch_loan_restoration(rows)
-    _verify_capability_discipline(rows)
-
-
-def _validate_stage0_ir(ir_doc: Mapping[str, object]) -> tuple[dict[str, object], dict[str, object]]:
-    rows = _frame_rows(ir_doc)
-    census = _run_closed_census(rows)
-    frame_check = _verify_purecap_frames(rows)
-    _verify_capability_discipline(rows)
-    _verify_bounded_loops(rows)
-    _verify_branch_loan_restoration(rows)
+    if not exported and stage != "pre-erasure":
+        for _, nodes in rows:
+            for node in nodes:
+                if node.get("op") == "proof_ghost":
+                    raise Stage0IRRefusalError("unerased_proof", str(node.get("site_id")),
+                                               "proof marker survived erasure", stage=stage,
+                                               span=cast("list[int] | None", node.get("span")))
+    try:
+        census = _run_closed_census(rows)
+        frame_check = _verify_purecap_frames(rows)
+        _verify_capability_discipline(rows)
+        _verify_bounded_loops(rows)
+        _verify_branch_loan_restoration(rows)
+    except Stage0IRRefusalError as error:
+        span = next((node.get("span") for _, nodes in rows for node in nodes
+                     if node.get("site_id") == error.site_id), None)
+        raise Stage0IRRefusalError(error.control, error.site_id, error.reason, stage=stage,
+                                   span=cast("list[int] | None", span)) from error
     return census, frame_check
 
 
@@ -1426,9 +1440,9 @@ def lower_checked_to_stage0_ir(source_rel: str, checked: CheckedElaboration, *, 
         source_rel, ast_root, checked, schema=schema, emit_proof_ghosts=False,
     )
 
-    pre_census, frame_check = _validate_stage0_ir(full_ir)
+    pre_census, frame_check = _validate_stage0_ir(full_ir, stage="pre-erasure", exported=schema == 2)
     erased_ir, ghost_nodes_removed = erase_ir_proofs(full_ir)
-    post_census, post_frame_check = _validate_stage0_ir(erased_ir)
+    post_census, post_frame_check = _validate_stage0_ir(erased_ir, stage="erased", exported=schema == 2)
     if post_frame_check != frame_check:
         raise ValueError(f"proof erasure altered purecap frame check for {source_rel}")
 
@@ -1472,7 +1486,7 @@ def _exercise_negative_controls(base_ir: Mapping[str, object]) -> list[dict[str,
 
     def _expect_refusal(control_name: str, mutated: dict[str, object]) -> None:
         try:
-            _validate_stage0_ir(mutated)
+            _validate_stage0_ir(mutated, exported=False)
         except Stage0IRRefusalError as refusal:
             if refusal.control != control_name:
                 raise AssertionError(

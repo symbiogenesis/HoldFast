@@ -327,6 +327,52 @@ a short retrieval, drains both items in order and tests the empty queue.
 Controls change the operation offset, refusal signal, staged payload and
 destination suffix. The machine interpretation remains outside these proofs.
 
+### Stage 0 offline validation
+
+Use `holdfast validate-ir` on Windows or Linux to check a retained
+[schema 2 export](../../tools/README.md#stage-0-client-exports). The
+[reader](../../tools/toolchain/native_stage0_reader.py) accepts the complete
+report or the selected module on its own. It reads only explicit paths and
+requires regular files of at most 16 MiB each. It rejects duplicate JSON keys
+and input nested more than 64 levels deep.
+
+```sh
+python3 tools/run.py holdfast-parser emit-native-ir examples/first_slice.hf > packet.json
+python3 tools/run.py holdfast validate-ir --stage pre-erasure packet.json
+python3 tools/run.py holdfast validate-ir --stage erased packet.json --source examples/first_slice.hf
+python3 tools/run.py holdfast-parser optimize-native-ir examples/first_slice.hf > optimized.json
+python3 tools/run.py holdfast validate-ir --stage optimized optimized.json --input packet.json
+```
+
+The [grammar](../../tools/toolchain/native_stage0_validation.py) checks each
+instruction's fields and position, site and span, call modes and arity,
+constant references, frame slots and constructor bindings. Lowering, the
+optimizer and the packet, payload, slot and service projectors use the same
+checks alongside the existing rule census, capability, frame, loop and loan
+checks. For example, an assertion marker in a call's arguments fails even
+before erasure.
+
+| Stage | Module in the report | Additional check |
+| --- | --- | --- |
+| `pre-erasure` | `pre_erasure_ir` | Permit ordered proof markers only in statement lists. Check each marker against the function, kind, span and sequence number in its site identifier. |
+| `erased` | `erased_ir` | Reject every remaining proof marker. |
+| `optimized` | `optimized_ir` | Require a proof-free fixed point of the [optimizer](#stage-0-optimizer-replay). With `--input`, replay from the supplied pre-erasure module and compare the complete output, including rewrite counts when available. |
+
+For a lowering report, either stage checks both modules, replays erasure,
+compares the ordered proof sites and checks the erased digest and reported
+counts. Standalone modules can satisfy multiple stages. An already optimized
+module can also be a valid erasure. A fixed point alone says nothing about
+which input produced it. Pass `--source` to compare the recorded source digest
+with the named file.
+
+The command returns JSON with `valid` and the selected `stage`. Success
+includes the canonical module digest, instruction census and frame checks.
+Failure returns exit status 1 and a `diagnostic` with the failing stage,
+control, message, site identifier and UTF-8 byte span where available.
+The reader leaves `rocq_verified` false. The [kernel replay](#stage-0-projection)
+independently checks the narrower client grammar and interpretation. Source
+correspondence and deployed admission remain separate claims.
+
 ### Stage 0 projection
 
 For the five packet and twenty service functions, the

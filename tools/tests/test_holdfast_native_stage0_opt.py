@@ -87,7 +87,7 @@ def _synthetic_passes_and_idempotence_case() -> None:
         patch.object(native_stage0_ir, "_validate_stage0_ir", wraps=native_stage0_ir._validate_stage0_ir) as validate,
         patch.object(native_stage0_ir, "_frame_rows", wraps=native_stage0_ir._frame_rows) as index,
     ):
-        report = native_stage0_opt.optimize_stage0_ir(fixture)
+        report = native_stage0_opt.optimize_synthetic(fixture)
     ensure(index.call_count == 2, "each validation must share a single preorder across the five checks")
     ensure(validate.call_count == 2 and validate.call_args_list[0].args[0] is fixture
            and validate.call_args_list[1].args[0] is report["optimized_ir"],
@@ -129,14 +129,14 @@ def _zero_operands_case() -> None:
                 expr = assignment["value"]
                 expr.update(operator=operator, left=literal(0) if zero_on_left else other,
                             right=other if zero_on_left else literal(0))
-                result = cast("dict[str, Any]", native_stage0_opt.optimize_stage0_ir(program)["optimized_ir"])
+                result = cast("dict[str, Any]", native_stage0_opt.optimize_synthetic(program)["optimized_ir"])
                 out_assignment, = result["functions"][0]["frame"]["body"]["stmts"]
                 folded = out_assignment["value"]
                 if other["op"] == "var":
                     ensure(folded == expr, "dropping a capability operand would erase a trap")
                     out_assignment["value"] = {**literal(0), "site_id": expr["site_id"]}
                     with TestCase().assertRaises(native_stage0_opt.Stage0OptRefusalError) as refused:
-                        native_stage0_opt.verify_optimization_step(program, result)
+                        native_stage0_opt.verify_optimization_step(program, result, exported=False)
                     ensure(refused.exception.control == "unsound_mul_zero_cap_fold_refused", "wrong refusal")
                 else:
                     ensure(folded["op"] == "const_nat" and folded["literal"] == "0",
@@ -148,15 +148,15 @@ def _ir_validation_and_site_changes() -> None:
     program = replay._program([replay._node(
         "cap_attenuate", "capability", dst="x", cap=replay._value("buf"), keep_read=True, keep_write=True,
     )])
-    output = cast("dict[str, Any]", native_stage0_opt.optimize_stage0_ir(program)["optimized_ir"])
+    output = cast("dict[str, Any]", native_stage0_opt.optimize_synthetic(program)["optimized_ir"])
     ensure("IRCap 0 1 CapMove" in replay._stmt(output["functions"][0]["frame"]), "lost destination")
 
     program = replay._program([replay._node("val_assign", dst="x", expr=replay._binary("*", "buf", 0))])
-    output = cast("dict[str, Any]", native_stage0_opt.optimize_stage0_ir(program)["optimized_ir"])
+    output = cast("dict[str, Any]", native_stage0_opt.optimize_synthetic(program)["optimized_ir"])
     assignment = output["functions"][0]["frame"]["body"]["stmts"][0]
     assignment["expr"] = assignment["expr"]["right"]
     with TestCase().assertRaises(native_stage0_opt.Stage0OptRefusalError):
-        native_stage0_opt.verify_optimization_step(program, output)
+        native_stage0_opt.verify_optimization_step(program, output, exported=False)
 
     acquire = replay._node("loan_acquire", "capability", loan=7)
     for stmt in (
@@ -169,7 +169,7 @@ def _ir_validation_and_site_changes() -> None:
                      loans_balanced=True, all_exits_restore_loans=True, **{"else": acquire}),
     ):
         with TestCase().assertRaises(native_stage0_ir.Stage0IRRefusalError):
-            native_stage0_ir._validate_stage0_ir(replay._program([stmt]))
+            native_stage0_ir._validate_stage0_ir(replay._program([stmt]), exported=False)
 
 
 def _negative_controls_case() -> None:
@@ -187,7 +187,7 @@ def _negative_controls_case() -> None:
 
 
 def _differential_projection_case() -> None:
-    projection, refs, summary = native_stage0_opt_replay.generate(native_stage0_opt.optimize_stage0_ir)
+    projection, refs, summary = native_stage0_opt_replay.generate(native_stage0_opt.optimize_synthetic)
     ensure(summary["generated_cases"] == 110 and len(refs) == len(set(refs)) == 114,
            f"incomplete optimizer replay: {summary!r}")
     ensure(summary["controls"] == ["wrong_value", "lost_trap", "moved_store", "lost_restore"],
@@ -234,7 +234,7 @@ def _wrong_fold_case() -> None:
         return original(op, left, right)
 
     with patch.object(native_stage0_opt, "_eval_nat_binop", wrong_sum):
-        _rejected_pair(native_stage0_opt.optimize_stage0_ir)
+        _rejected_pair(native_stage0_opt.optimize_synthetic)
 
 
 def _wrong_destination_case() -> None:
@@ -247,7 +247,7 @@ def _wrong_destination_case() -> None:
         return optimized
 
     with patch.object(native_stage0_opt, "_optimize_node", redirect_move):
-        _rejected_pair(native_stage0_opt.optimize_stage0_ir)
+        _rejected_pair(native_stage0_opt.optimize_synthetic)
 
 
 def _masked_arithmetic_case() -> None:
@@ -256,11 +256,11 @@ def _masked_arithmetic_case() -> None:
     stmt = replay._node("val_assign", dst="x", expr=replay._binary("+", "x", 1))
 
     def wrong_operator(program: dict[str, Any]) -> dict[str, Any]:
-        result: dict[str, Any] = native_stage0_opt.optimize_stage0_ir(program)
+        result: dict[str, Any] = native_stage0_opt.optimize_synthetic(program)
         assignment, = result["optimized_ir"]["functions"][0]["frame"]["body"]["stmts"]
         assignment["expr"]["operator"] = "^"
         assignment["expr"]["right"]["literal"] = "15"
-        native_stage0_opt.verify_optimization_step(program, result["optimized_ir"])
+        native_stage0_opt.verify_optimization_step(program, result["optimized_ir"], exported=False)
         return result
 
     with patch.object(replay, "_cases", return_value=iter([[stmt]])):
@@ -274,7 +274,7 @@ def _dead_reservation_case() -> None:
     replay = native_stage0_opt_replay
 
     def inflate(program: dict[str, Any]) -> dict[str, Any]:
-        result: dict[str, Any] = native_stage0_opt.optimize_stage0_ir(program)
+        result: dict[str, Any] = native_stage0_opt.optimize_synthetic(program)
         body = result["optimized_ir"]["functions"][0]["frame"]["body"]
         unused = replay._node("frame", "frame", spill_slots=[], body=replay._node("nop"))
         body["stmts"].append(replay._node("branch", "branch", cond=replay._value(0), then=unused,
@@ -292,7 +292,7 @@ def _probe_sites_case() -> None:
         replay._node("val_assign", dst="x", expr=replay._binary("+", "x", 0)),
         replay._node("val_assign", dst="x", expr=replay._binary("|", 31, 32)),
     ])
-    result = cast("dict[str, Any]", native_stage0_opt.optimize_stage0_ir(program)["optimized_ir"])
+    result = cast("dict[str, Any]", native_stage0_opt.optimize_synthetic(program)["optimized_ir"])
     edits = {"Run": ("old", "new")}
     identity, fold = replay._sites(program, result, edits)
     ensure(identity["output_site_id"] != identity["site_id"] and fold["output_site_id"] == fold["site_id"],
@@ -334,7 +334,8 @@ def _clients_and_cli_case() -> None:
     )
     with patch.object(native_slot_replay, "project", wraps=native_slot_replay.project) as project_slots:
         unchecked = native_stage0_opt.qualify_native_stage0_opt(ROOT, replay_rocq=False)
-    ensure(project_slots.call_count == 3 and all(call.kwargs["full_service"] for call in project_slots.call_args_list),
+    ensure(project_slots.call_count == 3 and all(call.args[0]["module"] == "Examples.CopyService"
+                                                 for call in project_slots.call_args_list),
            "emit the slots once for each of the probe input, output and frozen service")
     ensure(unchecked["differential"] == {**check_report["differential"], "rocq_verified": False},
            "skipped replay must retain the same projection without a kernel verdict")

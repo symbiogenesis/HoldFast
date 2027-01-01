@@ -103,7 +103,7 @@ def _expr(node: Node) -> str:
         case "const_nat":
             return f"(EConst {int(node['literal'])})"
         case "const_bool":
-            bit = {"false": 0, "true": 1}[node["literal"]]
+            bit = {False: 0, True: 1, "false": 0, "true": 1}[node["literal"]]
             return f"(EConst {bit})"
         case "scalar_binary":
             op = node["operator"]

@@ -419,7 +419,8 @@ def _projected_packet_case() -> None:
         if control in ("source mode", "borrow mode", "width"):
             with raises(ValueError) as refused:
                 native_packet_replay.project(mutant)
-            ensure("Stage 0 packet projection" in str(refused.exception), f"wrong refusal for {control}")
+            expected = "Stage 0 packet projection" if control == "width" else "wrong CopyPacketToDst parameter modes"
+            ensure(expected in str(refused.exception), f"wrong refusal for {control}: {refused.exception}")
             continue
         changed = native_packet_replay.project(mutant)
         ensure(changed != projection, f"packet projector dropped changed {control}")
@@ -461,11 +462,14 @@ def _payload_case() -> None:
         elif control == "alias":
             frames["Submit"][17]["expr"]["args"][0]["name"] = "stageSub"
         else:
-            frames["CopyStagedPrefix"][2]["expr"]["args"][0] = {"op": "const_nat", "literal": "0", "rule_family": "value"}
+            args = frames["CopyStagedPrefix"][2]["expr"]["args"]
+            args[0] = {"op": "const_nat", "literal": "0", "rule_family": "value",
+                       "site_id": args[0]["site_id"], "span": args[0]["span"]}
         if control in ("width", "mode", "arguments"):
             with raises(ValueError) as refused:
                 native_payload_replay.project(mutant)
-            ensure("Stage 0 payload projection" in str(refused.exception), f"wrong refusal for {control}")
+            expected = "wrong CopyStagedPrefix parameter modes" if control == "mode" else "Stage 0 payload projection"
+            ensure(expected in str(refused.exception), f"wrong refusal for {control}: {refused.exception}")
             continue
         changed = native_payload_replay.project(mutant)
         ensure(changed != projection, f"payload projector dropped changed {control}")

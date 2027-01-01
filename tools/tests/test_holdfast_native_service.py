@@ -141,7 +141,9 @@ def _service_case() -> None:
         elif control == "wide":
             body[3]["then"]["stmts"][2]["expr"]["args"][0]["index"]["literal"] = "16"
         elif control == "slice":
-            body[3]["then"]["stmts"][0]["expr"]["args"][1] = {"op": "const_nat", "literal": "17", "rule_family": "value"}
+            args = body[3]["then"]["stmts"][0]["expr"]["args"]
+            args[1] = {"op": "const_nat", "literal": "17", "rule_family": "value",
+                       "site_id": args[1]["site_id"], "span": args[1]["span"]}
         elif control == "skip first":
             scan["start"]["literal"] = "1"
         elif control == "signal":
@@ -159,7 +161,9 @@ def _service_case() -> None:
         if control in ("mode", "stale", "wide", "slice"):
             with raises(ValueError) as refusal:
                 service.project(changed)
-            ensure("Stage 0 service projection" in str(refusal.exception), f"wrong refusal for {control}")
+            expected = {"mode": "wrong ReadU32 parameter modes", "stale": "stale constant META_STRIDE"}.get(
+                control, "Stage 0 service projection")
+            ensure(expected in str(refusal.exception), f"wrong refusal for {control}: {refusal.exception}")
             continue
         mutant = service.project(changed)
         if control == "short loop":
