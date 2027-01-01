@@ -47,6 +47,91 @@ static int hf_refuse_take(struct hf_service *s, const struct hf_key keys[2],
     return 0;
 }
 
+/* Recompute each suffix from the [independent paths](handler_request_native.py#_trial).
+   Preserve the sampled bits and deliver cancellation at every unseen site.
+   A saved copy lets the ordinary run continue to its next boundary. */
+static int hf_drain_cut(const struct hf_service *before, const struct hf_key keys[2],
+                        const unsigned masks[2], const unsigned pos[2], unsigned fault) {
+    struct hf_service service = *before;
+    struct hf_activity acts[4] = {0};
+    struct hf_receipt out[2] = {{9,9,9},{9,9,9}};
+    struct hf_key stale[2];
+    const struct hf_expected *paths[2];
+    unsigned answers[4], i, j, elapsed = 0u;
+    for (i = 0u; i < 2u; ++i) {
+        const struct hf_expected *p = &hf_paths[hf_cases[masks[i]]];
+        unsigned unseen = 933u;
+        for (j = 0; j < pos[i]; ++j) {
+            unsigned e = p->steps[j][0];
+            if (hf_boundary(e)) unseen &= ~(1u << ((e - 16u) / 2u));
+        }
+        paths[i] = &hf_paths[hf_cases[masks[i] | unseen]];
+        answers[i] = masks[i];
+        answers[2u+i] = masks[i] ^ 64u;
+        /* A fresh cancellation defers the cleanup and reuse tests until
+           the next rotation. Deliberately offer different answers there. */
+        if (pos[i] < p->length) {
+            unsigned e = p->steps[pos[i]][0];
+            if (e != 30u && e != 31u && e != 34u && e != 35u) answers[i] ^= 3072u;
+        }
+    }
+    for (i = 0; i < 2u; ++i) {
+        stale[0] = keys[0];
+        stale[1] = keys[1];
+        if (i) ++stale[i].ticket.generation;
+        else ++stale[i].epoch;
+        if (hf_drain_pair(&service, stale, answers, acts, out) != HF_STALE) return 50;
+        if (fault == 50u && i) (void)hf_collect(&service, &keys[0], &out[0]);
+        if (!hf_same(&service, before)) return 50;
+        for (j = 0; j < 4u; ++j)
+            if (acts[j].count || acts[j].charge || acts[j].reply != HF_NONE) return 50;
+        for (j = 0; j < 2u; ++j)
+            if (out[j].status != 9u || out[j].published != 9u || out[j].result != 9u) return 50;
+    }
+    if (hf_drain_pair(&service, keys, answers, acts, out) != HF_RECEIPT) return 51;
+    for (i = 0; i < 2u; ++i) {
+        const struct hf_expected *p = paths[i];
+        const struct hf_request *r = &before->pool.slots[i].request;
+        struct hf_slot *s = &service.pool.slots[i];
+        unsigned k = pos[i], total = 0u;
+        for (j = i; j < 4u; j += 2u) {
+            struct hf_activity *a = &acts[j];
+            unsigned start = k, prior = k ? p->steps[k-1u][1] : 0u;
+            enum hf_decision reply = HF_NOT_LIVE;
+            if (k < p->length) {
+                unsigned e = p->steps[k][0];
+                if (!hf_boundary(e) || !(e & 1u)) return 51;
+                reply = e == 35u ? HF_TOO_LATE : e == 31u ? HF_CLEANING : HF_CANCEL_NOW;
+                do { ++k; } while (k < p->length && !hf_boundary(p->steps[k][0]));
+            }
+            if (fault == 51u && j >= 2u && a->count) --a->charge;
+            if (a->reply != reply || a->count != k - start ||
+                a->charge != p->steps[k-1u][1] - prior) return 51;
+            while (start < k) {
+                if (a->events[a->count - (k-start)] != p->steps[start][0]) return 51;
+                ++start;
+            }
+            total += a->charge;
+            elapsed += a->charge + 3u;
+        }
+        elapsed += 3u;
+        if (k != p->length || total > 13u || total + r->ticks != p->ticks) return 51;
+        if (fault == 52u && out[i].published) out[i].published = 0u;
+        if (out[i].status != p->status || out[i].published != r->data.published ||
+            out[i].result != r->data.result) return 52;
+        if (fault == 53u && s->locked) s->locked = 0u;
+        if (s->active || s->next != before->pool.slots[i].next ||
+            s->locked != (p->status == 4u)) return 53;
+        if (s->locked && (!s->request.done || s->request.status != 4u ||
+            hf_compare(&s->request,44u,p->steps[k-1u]))) return 53;
+        if (!s->locked && (s->request.pc || s->request.ticks || s->request.done ||
+            s->request.data.published || s->request.data.result)) return 53;
+    }
+    if (elapsed > 44u || (masks[0] == 16u && masks[1] == 16u &&
+        pos[0] && before->pool.slots[0].request.data.child && elapsed != 44u)) return 51;
+    return 0;
+}
+
 static int hf_exercise(unsigned first, unsigned second, unsigned fault) {
     struct hf_service service = {0};
     struct hf_key keys[2], refused = {{9,9},9};
@@ -69,6 +154,10 @@ static int hf_exercise(unsigned first, unsigned second, unsigned fault) {
     }
     for (turn = 0u; turn < 5u; ++turn) {
         unsigned begin[2];
+        if (!fault || fault >= 50u) {
+            rc = hf_drain_cut(&service, keys, assignment, pos, fault);
+            if (rc) return rc;
+        }
         if (pos[0] < paths[0]->length || pos[1] < paths[1]->length) {
             rc = hf_refuse_take(&service,keys,HF_PENDING,fault);
             if (rc) return rc;
@@ -140,6 +229,10 @@ static int hf_exercise(unsigned first, unsigned second, unsigned fault) {
         }
         if (fault == 36u && turn == 4u) service.pool.slots[0].active = service.pool.slots[1].active = 0u;
         if (hf_restart(&service) != HF_CAPACITY || service.epoch != 1u) return 36;
+    }
+    if (!fault || fault >= 50u) {
+        rc = hf_drain_cut(&service, keys, assignment, pos, fault);
+        if (rc) return rc;
     }
     if (elapsed != 30u + paths[0]->ticks + paths[1]->ticks || elapsed > 98u ||
         (first == 402u && second == 402u && elapsed != 98u)) return 35;
@@ -337,6 +430,92 @@ static int hf_campaign(unsigned cut, unsigned side, unsigned fault) {
     return hf_refuse_start(&service,HF_EXHAUSTED,fault);
 }
 
+/* Vary the cancellation boundary from admission through the fifth rotation.
+   Compare both receipts and all charges against [the path oracle](handler_request_native.py#_trial).
+   Holding a seat must stop the campaign even at the restart boundary. */
+static int hf_cancel_campaign(unsigned cut, unsigned side, unsigned fault) {
+    static const unsigned inputs[6] = {18u, 16u, 8u, 64u, 0u, 2u};
+    static const unsigned limits[5] = {31u, 34u, 32u, 15u, 33u};
+    struct hf_service service = {0};
+    struct hf_key keys[2], prior[2] = {0};
+    struct hf_offer offers[2] = {0};
+    struct hf_activity acts[4];
+    struct hf_receipt out[2];
+    struct hf_capacity usage;
+    unsigned seq, i, j, actual = 0u, expected = 0u, budget = 0u;
+    unsigned answers[4], mask[2];
+    for (seq = 0; seq < 65536u; ++seq) {
+        unsigned turns = seq % 6u, drain = 0u, previous = 0u, fees = 10u + (2u*turns + 4u)*3u;
+        if (hf_start_pair(&service, keys) != HF_ISSUED) return 54;
+        actual += 4u;
+        for (i = 0; i < 2u; ++i) {
+            if (keys[i].ticket.index != i || keys[i].epoch != seq / 256u ||
+                keys[i].ticket.generation != seq % 256u) return 54;
+            mask[i] = inputs[(seq / 6u + i) % 6u];
+            if (seq == cut && i == side) mask[i] = 18u | (cut == 256u ? 2048u : 1024u);
+            answers[i] = answers[i+2u] = offers[i].environment = mask[i];
+        }
+        for (j = 0; j < turns; ++j) {
+            if (hf_rotation(&service, offers, acts)) return 54;
+            previous = acts[0].charge + acts[1].charge + 6u;
+            actual += previous;
+        }
+        if (seq) {
+            struct hf_service before = service;
+            struct hf_key old[2];
+            old[0] = keys[0];
+            old[1] = prior[1];
+            if (hf_drain_pair(&service, old, answers, acts, out) != HF_STALE ||
+                !hf_same(&before, &service)) return 54;
+        }
+        if (fault == 54u && seq == 256u) --keys[1].epoch;
+        if (hf_drain_pair(&service, keys, answers, acts, out) != HF_RECEIPT) return 54;
+        for (j = 0; j < 4u; ++j)
+            drain += acts[j].charge + (fault == 55u && !acts[j].count ? 0u : 3u);
+        if (drain > 38u || previous + drain + 6u > 78u) return 55;
+        actual += drain + 6u;
+        expected += fees;
+        budget += fees;
+        for (i = 0; i < 2u; ++i) {
+            const struct hf_expected *p = &hf_paths[hf_cases[mask[i]]];
+            unsigned seen = 0u, remaining = 933u, posted;
+            for (j = 0; j < p->length; ++j) {
+                unsigned e = p->steps[j][0];
+                if (!hf_boundary(e)) continue;
+                if (seen == turns) break;
+                ++seen;
+                remaining &= ~(1u << ((e-16u)/2u));
+            }
+            p = &hf_paths[hf_cases[mask[i] | remaining]];
+            posted = p->steps[p->length-1u][6];
+            if (out[i].status != p->status || out[i].published != posted ||
+                out[i].result != posted*(HF_X+HF_Y)) return 54;
+            expected += p->ticks;
+            budget += limits[p->status];
+            prior[i] = keys[i];
+        }
+        if (seq % 256u == 255u) {
+            enum hf_reply reply = hf_restart(&service);
+            if (reply != (seq == cut ? HF_CAPACITY : seq == 65535u ? HF_EXHAUSTED : HF_ISSUED)) return 56;
+            actual += 5u;
+            expected += 5u;
+            budget += 5u;
+        }
+        if (actual != expected || actual > budget) return 55;
+        if (fault == 56u && seq == cut) service.pool.slots[side].locked = 0u;
+        hf_measure(&service, &usage);
+        if (seq == cut) {
+            if (usage.busy || usage.held != 1u || usage.free + usage.spent != 1u ||
+                out[side].status != 4u || out[side].published != (cut == 256u) ||
+                hf_restart(&service) != HF_CAPACITY) return 56;
+            return hf_refuse_start(&service, HF_CAPACITY, fault);
+        }
+        if (usage.busy || usage.held || usage.spent != (seq == 65535u ? 2u : 0u)) return 56;
+    }
+    if (cut < 65536u) return 56;
+    return hf_refuse_start(&service, HF_EXHAUSTED, fault);
+}
+
 static int hf_dispatch_trial(unsigned fault) {
     struct hf_service service = {0};
     unsigned i, j;
@@ -346,6 +525,16 @@ static int hf_dispatch_trial(unsigned fault) {
         sizeof(struct hf_key) != 12u || sizeof(struct hf_activity) != 48u ||
         sizeof(struct hf_offer) != 20u || sizeof(struct hf_receipt) != 12u ||
         sizeof(struct hf_capacity) != 16u || sizeof(hf_code) != 2322u) return 30;
+    if (!fault || fault >= 54u) {
+        for (i = 0; i < 2u; ++i) {
+            for (j = 254u; j <= 256u; ++j) {
+                rc = hf_cancel_campaign(j,i,fault);
+                if (rc) return rc;
+            }
+        }
+        rc = hf_cancel_campaign(65536u,0u,fault);
+        if (rc || fault) return rc;
+    }
     for (i = 1u; i <= 255u; ++i)
         if (hf_restart(&service) != HF_ISSUED || service.epoch != i) return 39;
     if (fault == 39u) service.epoch = 0u;

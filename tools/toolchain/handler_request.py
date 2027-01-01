@@ -12,7 +12,8 @@ from toolchain.hashing import sha256_bytes
 type Code = list[tuple[int, int, int]]
 UNITS = ("handler_async_laws", "handler_scope", "handler_request", "handler_reactions", "handler_storage", "handler_delivery",
          "handler_rounds", "handler_rotation", "handler_visitor", "handler_cadence", "handler_lease", "handler_budget",
-         "handler_dispatch", "handler_restart", "handler_service", "handler_batch", "handler_campaign")
+         "handler_dispatch", "handler_restart", "handler_service", "handler_batch", "handler_campaign", "handler_drain",
+         "handler_turnover")
 AUDIT = (
     "HandlerScope.at_index", "HandlerScope.every_ticket", "HandlerScope.tail_cost",
     "HandlerScope.release", "HandlerScope.withheld", "HandlerScope.mixed",
@@ -43,6 +44,10 @@ AUDIT = (
     "HandlerBatch.encoded_admission", "HandlerBatch.encoded_collection",
     "HandlerBatch.encoded_restart", "HandlerBatch.increment_bound",
     "HandlerCampaign.advance", "HandlerCampaign.execute_pair", "HandlerWitness.paired_campaign",
+    "HandlerDrain.certificate", "HandlerDrain.boundaries", "HandlerDrain.gate",
+    "HandlerDrain.drain", "HandlerDrain.tight", "HandlerWitness.drain_pair",
+    "HandlerTurnover.charged", "HandlerTurnover.latched", "HandlerTurnover.peak",
+    "HandlerWitness.cancel_campaign",
 )
 
 
@@ -124,7 +129,7 @@ def witness(code: Code, x: int, y: int, ticks: int) -> str:
 From Stdlib Require Import Lists.List Arith.PeanoNat.
 Require Import handler_request handler_reactions handler_storage handler_delivery handler_rotation.
 Require Import handler_visitor handler_cadence handler_lease handler_budget handler_dispatch handler_restart handler_service.
-Require Import handler_batch handler_campaign.
+Require Import handler_batch handler_campaign handler_drain handler_turnover.
 Import ListNotations HandlerRequest HandlerReactions HandlerStorage.
 Definition table := [{table}].
 Theorem image : map encode (lower request) = table.
@@ -142,6 +147,10 @@ Definition pair := fun k n m a b gaps g =>
   HandlerService.rotation table {x} {y} k n m a b gaps g exact_image.
 Definition batch := fun k n m a b gaps g p =>
   HandlerBatch.batch table {x} {y} k n m a b gaps g p exact_image.
+Definition drain_pair := fun k n m l r a b c d gaps g p =>
+  HandlerDrain.pair table {x} {y} k n m l r a b c d gaps g p exact_image.
+Definition cancel_campaign := fun g p =>
+  HandlerTurnover.campaign table {x} {y} g p exact_image.
 Definition paired_campaign := fun g p =>
   HandlerCampaign.campaign table {x} {y} g p exact_image.
 Definition lifetime := fun j cmds => HandlerRestart.lifetime table {x} {y} j cmds exact_image.

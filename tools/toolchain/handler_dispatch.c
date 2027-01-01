@@ -111,17 +111,43 @@ enum hf_reply hf_start_pair(struct hf_service *service, struct hf_key out[2]) {
     return HF_ISSUED;
 }
 
+static unsigned hf_valid_pair(const struct hf_service *service, const struct hf_key keys[2]) {
+    unsigned i;
+    for (i = 0u; i < 2u; ++i)
+        if (keys[i].epoch != service->epoch ||
+            !hf_matches(&service->pool.slots[i], i, &keys[i].ticket)) return 0u;
+    return 1u;
+}
+
 /* Validate the two keys in slot order before revealing readiness. A stale
    peer or a pending request leaves even a completed receipt unread. */
 enum hf_reply hf_collect_pair(struct hf_service *service, const struct hf_key keys[2],
                               struct hf_receipt out[2]) {
     unsigned i;
-    for (i = 0u; i < 2u; ++i)
-        if (keys[i].epoch != service->epoch ||
-            !hf_matches(&service->pool.slots[i], i, &keys[i].ticket)) return HF_STALE;
+    if (!hf_valid_pair(service, keys)) return HF_STALE;
     for (i = 0u; i < 2u; ++i)
         if (!service->pool.slots[i].request.done) return HF_PENDING;
     for (i = 0u; i < 2u; ++i)
         if (hf_collect(service, &keys[i], &out[i]) != HF_RECEIPT) return HF_FAULT;
     return HF_RECEIPT;
+}
+
+/* [Drain both seats](../rocq/handler_drain.v#pair) at a rotation boundary.
+   The serialized owner supplies independent operation answers and receives
+   activities in rotation order. Always offer both keys through cleanup. */
+enum hf_reply hf_drain_pair(struct hf_service *service, const struct hf_key keys[2],
+                            const unsigned answers[4], struct hf_activity activity[4],
+                            struct hf_receipt out[2]) {
+    struct hf_offer offers[2];
+    unsigned base, i;
+    if (!hf_valid_pair(service, keys)) return HF_STALE;
+    for (base = 0u; base < 4u; base += 2u) {
+        for (i = 0u; i < 2u; ++i) {
+            offers[i].key = keys[i];
+            offers[i].cancel = 1u;
+            offers[i].environment = answers[base + i];
+        }
+        if (hf_rotation(service, offers, &activity[base])) return HF_FAULT;
+    }
+    return hf_collect_pair(service, keys, out);
 }
