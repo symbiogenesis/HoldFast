@@ -55,8 +55,28 @@ def _qualify_end_to_end_case() -> None:
     ensure(report.get("accepted") is True, f"expected accepted=True: {report!r}")
     ensure(report.get("rocq_verified") is True, "expected rocq_verified=True")
     ensure(report.get("axioms") == [], f"unexpected axioms: {report.get('axioms')!r}")
+    ensure(
+        report.get("resource_theorems") == [
+            "LendingResources.correspondence", "LendingResources.resume", "LendingResources.budget",
+            "LendingResources.Trial.inhabited", "LendingResources.Trial.handoff_and_controls",
+            "LendingCursor.carried",
+        ],
+        "missing filter execution, caller restoration or budget audit",
+    )
+    replay = cast("dict[str, list[str]]", report["safety_replay"])
+    ensure(
+        {"ExclusiveReview.decision", "ExclusiveReview.writeback", "ExclusiveReview.controls"}
+        <= set(replay["audited"]),
+        "missing exclusive access review",
+    )
 
     theorems = report.get("theorems")
+    trace = cast("dict[str, object]", report["filter_trace"])
+    ensure(
+        trace["kernel_theorem"] == "LendingReplay.executions"
+        and trace["optimizations"] == ["-O0", "-O2"] and trace["calls_per_build"] == 258,
+        f"incomplete filter comparison: {trace}",
+    )
     ensure(
         isinstance(theorems, list) and len(theorems) >= 10,
         f"expected >= 10 theorems, got {theorems!r}",
@@ -220,6 +240,21 @@ int main(void) {
     )
 
 
+def _trace_controls() -> None:
+    lowered = _parse_elaborate_lower(lending_loop_lowering.QUALIFICATION_SOURCE)
+    for site, mutation in (
+        ("exitPos = i;", "exitPos = i; (void)holdfast_span_read(backing, buf, i);"),
+        ("holdfast_span_copy_meta(&out->ok.Bytes, &selected);",
+         "holdfast_span_copy_meta(&out->ok.Bytes, &selected); out->ok.Bytes.cursor = i;"),
+        ("(*selectedIndex) = exitPos;", "(*selectedIndex) = len;"),
+    ):
+        ensure(lowered.c_source.count(site) == 1, f"filter control site changed: {site}")
+        with raises(ValueError, msg=f"accepted {mutation}") as failure:
+            lending_loop_lowering._filter_rows(lowered.c_source.replace(site, mutation))
+        message = "missing filter probe" if site.startswith("(*") else "filter trace at -O0"
+        ensure(message in str(failure.exception), f"unexpected failure: {failure.exception}")
+
+
 def _negative_controls_and_ccomp_refusal_case() -> None:
     with parser.cached_build(ROOT) as compiled:
         for name, anchor, replacement, column_needle, expected_kind, expected_msg in (
@@ -258,6 +293,7 @@ def cases() -> list[Case]:
     return [
         Case("Q25fa Rocq lending-loop lowering proofs (0 axioms under rocqchk)", _rocq_proofs_case, lane="toolchain"),
         Case("Q25fa qualify_lending_loop_lowering end-to-end", _qualify_end_to_end_case, lane="toolchain"),
+        Case("Lending filter rejects an extra read, wrong cursor and lost output site", _trace_controls, lane="toolchain"),
         Case("Q25fa held-out lending fixture parity across C11 -O0/-O2", _existing_lending_fixtures_lowering_case, lane="toolchain"),
         Case("Q25fa negative source controls and ccomp path refusal", _negative_controls_and_ccomp_refusal_case, lane="toolchain"),
     ]

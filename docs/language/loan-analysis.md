@@ -400,6 +400,38 @@ returns in a `while` loop.
 [Parameter modes](reference.md#loans-and-parameter-modes) ·
 [Initialization replay](../../tools/tests/test_holdfast_loan_returns.py#_returning_loop_out_initialization)
 
+For the [filter with a starting index](../../tools/toolchain/lending_loop_lowering.py#QUALIFICATION_SOURCE),
+the [core execution proof](../../tools/rocq/lending_loop_resources.v#correspondence)
+starts from a finite store, initialized owned bytes, a separate writable
+output location and a fresh loan identifier and duty. Other nonlocal loans
+may remain in the caller's frame. At every length and valid start, core
+reads and writes agree with the [C operation model](../../tools/rocq/lending_loop_lowering.v#c_lending_filter).
+Each skipped zero is read and overwritten once. The filter reads the first
+nonzero byte once, leaves it unchanged and writes its index to the output.
+At exhaustion it writes the length. The [visit budget](../../tools/rocq/lending_loop_resources.v#budget)
+is the skipped count plus one, including the last guard on exhaustion.
+
+On a hit the caller can read the selected byte through the returned view.
+The [caller proof](../../tools/rocq/lending_loop_resources.v#resume) rules
+out an owner write while the view is live. Closing it restores the caller's
+loan table and duties, permits a write and invalidates the old view.
+The error exits return the caller's resources immediately. The output
+location is initialized on both paths. The proof assumes a valid mapping
+from the span cursor to store locations and representable address arithmetic.
+It covers the operation model before compilation to target instructions.
+
+Run `python tools/run.py holdfast-parser check-lending-loops` to compare
+the [generated Gallina and core results](../../tools/rocq/lending_loop_replay.v#executions)
+with the C model and [recorded C calls](../../tools/toolchain/lending_loop_trace.c#trial).
+For lengths zero through four the replay enumerates every zero mask,
+valid start and accept flag. It checks the returned descriptor, selected
+byte, output index, owner and frame. The instrumented builds also report
+the ordered reads and ordered writes separately. These probes observe
+span helper calls and assignments to the output, before optimization.
+The [controls](../../tools/tests/test_holdfast_lending_loop_lowering.py#_trace_controls)
+change the cursor, repeat a read whose result is discarded and remove
+an expected output site. `--no-rocq` omits the kernel comparison.
+
 A lending range with explicit branches checks the current index against the
 range bounds. On `break`, it checks the invariants at that index. On a
 continuation, it checks them at the next index and proves that any declared
@@ -564,6 +596,15 @@ while the loan remains live is refused at the write. Rebinding a loan declared
 outside the loop requires a represented loan route across the back edge. The
 frontend reports that case at the rebinding assignment.
 [Carried loan replay](../../tools/tests/test_holdfast_loan_returns.py#_carried_loop_loan)
+
+The [finite store replay](../../tools/rocq/lending_loop_cursor.v#carried)
+places the leaf, sibling and enclosing flag at consecutive addresses.
+The loop acquires the exclusive field once. Each iteration uses the
+[child access rule](../assurance/source-theory.md#mixed-ranges-across-opaque-calls)
+to increment the leaf modulo 256. On early return, exhaustion or an
+empty loop, closing the child restores the entry resource table. The
+old handle then fails and the owner can write again. The check compares
+the result and fields with the C operation model at every step count.
 
 For loop restructuring comparisons, keep the original loop and move one use past the write for the conflicting case (freezing place, last use, and expected restoration per path). Recent 2025–2026 analyses and proof-engineering comparators include:
 

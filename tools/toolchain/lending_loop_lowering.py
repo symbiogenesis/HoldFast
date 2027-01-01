@@ -15,13 +15,19 @@ from toolchain import (
     elaborate,
     env,
     parser,
-    rocq_cache,
     solver_ledger,
+    source_theory,
     sync_lowering,
 )
+from toolchain.hashing import sha256_bytes
 
 TOOLS_DIR: Final = Path(__file__).resolve().parents[1]
 LENDING_LOOP_LOWERING_V: Final = TOOLS_DIR / "rocq" / "lending_loop_lowering.v"
+RESOURCE_THEOREMS: Final = (
+    "LendingResources.correspondence", "LendingResources.resume", "LendingResources.budget",
+    "LendingResources.Trial.inhabited", "LendingResources.Trial.handoff_and_controls",
+    "LendingCursor.carried",
+)
 
 LENDING_LOOP_LOWERING_THEOREMS: Final[tuple[str, ...]] = (
     "lending_filter_hit_exit_preserves_writeback_frame_and_restores",
@@ -585,6 +591,61 @@ def _verify_lowering_receipts(lowered: sync_lowering.LoweredModule) -> dict[str,
     }
 
 
+def _instrument_filter(source: str) -> str:
+    for statement, probe in (
+        ("return backing[s->cursor + idx];", "observe_read(s->cursor + idx);"),
+        ("backing[s->cursor + idx] = val;", "observe_write(s->cursor + idx);"),
+        ("(*selectedIndex) = i;", "observe_write(8);"),
+        ("(*selectedIndex) = exitPos;", "observe_write(8);"),
+    ):
+        if source.count(statement) != 1:
+            raise ValueError(f"ambiguous or missing filter probe: {statement}")
+        source = source.replace(statement, f"{probe} {statement}")
+    return source
+
+
+def _expected_rows() -> list[list[int]]:
+    rows: list[list[int]] = []
+    for length in range(5):
+        for mask in range(1 << length):
+            values = [12 + j if mask & (1 << j) else 0 for j in range(length)]
+            for start in range(length + 1):
+                for accept in (False, True):
+                    ok, k, view, post, owner = _oracle_filter_range(values, 40, length, start, accept)
+                    result = [2 + k, *view, post[k]] if view else [0] * 7
+                    reads = range(2 + start, 2 + min(length, k + 1))
+                    rows.append([
+                        length, mask, start, int(accept), k, 2, *owner, int(ok), 0, *result,
+                        17, 19, *post, *([31] * (5 - length)),
+                        len(reads), *reads, *range(2 + start, 2 + k), 8,
+                    ])
+    return rows
+
+
+def _filter_rows(source: str) -> tuple[bytes, dict[str, object]]:
+    expected = _expected_rows()
+    with tempfile.TemporaryDirectory(prefix="holdfast-lending-trace-") as tmp:
+        driver = Path(tmp) / "trial.c"
+        driver.write_bytes(Path(__file__).with_name("lending_loop_trace.c").read_bytes())
+        (driver.parent / "filter.c").write_text(_instrument_filter(source), encoding="utf-8", newline="")
+        for opt in ("-O0", "-O2"):
+            run = sync_lowering.run_c11(driver, opt)
+            rows = [[int(cell) for cell in line.split()] for line in run.stdout.splitlines()]
+            if len(rows) != len(expected):
+                raise ValueError(f"filter schedule at {opt}: {len(rows)} rows, expected {len(expected)}")
+            for recorded, oracle in zip(rows, expected, strict=True):
+                if recorded != oracle:
+                    raise ValueError(f"filter trace at {opt}: got {recorded}, expected {oracle}")
+
+    # Encode the checked observations using only integer literals.
+    table = ";\n".join("[" + ";".join(map(str, row)) + "]" for row in rows)
+    unit = (
+        "From Stdlib Require Import Lists.List.\nImport ListNotations.\n"
+        f"Definition lending_rows : list (list nat) := [\n{table}\n].\n"
+    ).encode()
+    return unit, {"calls_per_build": len(rows), "optimizations": ["-O0", "-O2"], "rows_sha256": sha256_bytes(unit)}
+
+
 def qualify_lending_loop_lowering(
     root: Path,
     *,
@@ -597,22 +658,6 @@ def qualify_lending_loop_lowering(
     if ledger := solver_ledger.ledger(rocq_text):
         raise ValueError(f"lending_loop_lowering.v must declare zero axioms, found {ledger}")
 
-    axioms: list[str] = []
-    rocq_verified = False
-    if replay_rocq:
-        reported_axioms, _, _ = rocq_cache.verify_gallina_units(
-            [("lending_loop_lowering.v", rocq_text.encode("utf-8"))],
-            audit_imports=("lending_loop_lowering",),
-            theorem_refs=[f"LendingLoopLowering.{name}" for name in LENDING_LOOP_LOWERING_THEOREMS],
-            module_name="LendingLoopLowering",
-            audit_filename="AuditLendingLoopLowering.v",
-            prefix="holdfast-lending-loop-lowering-",
-        )
-        axioms = list(reported_axioms)
-        if axioms:
-            raise ValueError(f"rocqchk reported axioms in LendingLoopLowering: {axioms}")
-        rocq_verified = True
-
     with parser.cached_build(root) as compiled:
         parsed = parser.parse_source(compiled, QUALIFICATION_SOURCE, surface=True)
         negative_controls = _check_negative_source_controls(compiled)
@@ -623,6 +668,24 @@ def qualify_lending_loop_lowering(
 
     lowered = sync_lowering.lower_module(QUALIFICATION_SOURCE, parsed, checked=checked)
     receipt_summary = _verify_lowering_receipts(lowered)
+    observations, trace = _filter_rows(lowered.c_source)
+    replay = None
+    if replay_rocq:
+        base = TOOLS_DIR / "rocq"
+        replay = source_theory.replay_units(
+            root, "safety", [
+                ("lending_loop_lowering.v", rocq_text.encode()),
+                ("lending_loop_resources.v", (base / "lending_loop_resources.v").read_bytes()),
+                ("lending_loop_cursor.v", (base / "lending_loop_cursor.v").read_bytes()),
+                ("LendingTrial.v", checked.gallina.encode()),
+                ("LendingRows.v", observations),
+                ("lending_loop_replay.v", (base / "lending_loop_replay.v").read_bytes()),
+            ], [
+                *(f"LendingLoopLowering.{name}" for name in LENDING_LOOP_LOWERING_THEOREMS),
+                *RESOURCE_THEOREMS,
+                "LendingReplay.executions",
+            ], {"accepted": True}, None,
+        )
 
     expected_stdout = _expected_oracle_stdout()
     exec_report = sync_lowering.verify_lowered_c(
@@ -644,9 +707,16 @@ def qualify_lending_loop_lowering(
         "item": "Q25fa",
         "accepted": True,
         "module": lowered.module_name,
-        "rocq_verified": rocq_verified,
-        "axioms": axioms,
+        "rocq_verified": replay is not None,
+        "axioms": [],
+        "safety_replay": replay,
         "theorems": list(LENDING_LOOP_LOWERING_THEOREMS),
+        "resource_theorems": list(RESOURCE_THEOREMS) if replay else [],
+        "filter_trace": {
+            **trace,
+            "gallina_sha256": sha256_bytes(checked.gallina.encode()),
+            "kernel_theorem": "LendingReplay.executions" if replay else None,
+        },
         "receipt_summary": receipt_summary,
         "execution": exec_report,
         "negative_source_controls": negative_controls,

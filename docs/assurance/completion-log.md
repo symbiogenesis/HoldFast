@@ -539,6 +539,19 @@ carry no completed hours.
 | Q25yt | I | 8 | 4–12 | n/a | n/a |
 | Q25yu | I | 10 | 5–15 | n/a | n/a |
 | Q25yv | I | 10 | 5–15 | n/a | n/a |
+| Q25yw | X | 16 | 8–24 | n/a | n/a |
+| Q25yx | X | 12 | 6–18 | n/a | n/a |
+| Q25yy | X | 2 | 1–3 | n/a | n/a |
+| Q25yz | X | 12 | 6–18 | n/a | n/a |
+| Q25za | X | 16 | 9–23 | n/a | n/a |
+| Q25zb | X | 18 | 10–26 | n/a | n/a |
+| Q25zc | X | 18 | 10–26 | n/a | n/a |
+| Q25zd | X | 14 | 8–20 | n/a | n/a |
+| Q25ze | X | 8 | 4–12 | n/a | n/a |
+| Q25zf | X | 12 | 7–17 | n/a | n/a |
+| Q25zg | X | 3 | 1.5–4.5 | n/a | n/a |
+| Q25zh | X | 3 | 1.5–4.5 | n/a | n/a |
+| Q25zi | X | 2 | 1–3 | n/a | n/a |
 
 <a id="q19-qualify-existing-proof-tooling-and-one-reusable-component"></a>
 
@@ -13398,3 +13411,178 @@ and replay against changed input. The packet and copy service exports
 pass the structural checks. Kernel replay remains a separate check.
 [Offline checks](../extensions/unified-source-contract.md#stage-0-offline-validation) ·
 [Native interpretation](../../PLAN.md#q25dd)
+
+<a id="q25yw-prove-exact-lending-filter-access-and-loan-restoration-in-the-core-store"></a>
+
+## Q25yw · Prove exact lending filter access and loan restoration in the core store
+
+For any valid start and length, the [core commands](../../tools/rocq/lending_loop_resources.v#correspondence)
+read just the skipped zeros and the first nonzero if present. They mark
+each skipped byte with 9, write the output index on every exit and leave
+the frame intact. The [fuel bound](../../tools/rocq/lending_loop_resources.v#budget)
+counts the final guard or selected visit and distinguishes exhaustion of
+fuel from a returned error. The [caller](../../tools/rocq/lending_loop_resources.v#resume)
+cannot write the selected byte through the owner until it closes the
+returned loan. Closing restores the resources and invalidates the view.
+The proof assumes initialized backing, a disjoint writable output and
+fresh loan and duty identifiers. [Lending exits](../../PLAN.md#q25cf)
+
+<a id="q25yx-replay-emitted-lending-filters-against-core-and-c-observations"></a>
+
+## Q25yx · Replay emitted lending filters against core and C observations
+
+The [replay](../../tools/rocq/lending_loop_replay.v#executions) compares
+emitted Gallina with two initial output values, the C operation model
+and the core execution. The [C11 driver](../../tools/toolchain/lending_loop_trace.c#trial)
+makes 258 calls at each of `-O0` and `-O2`. It covers every zero mask
+through length four, every start and both acceptance values. Distinct
+cursor and base values expose address confusion. The checks compare the
+descriptors, output, selected byte and frame, with ordered lists for
+reads and writes. The [controls](../../tools/tests/test_holdfast_lending_loop_lowering.py#_trace_controls)
+detect an extra discarded read, a wrong cursor and a missing output write
+probe. This comparison is bounded. [Lending exits](../../PLAN.md#q25cf)
+
+<a id="q25yy-decide-access-through-an-exclusive-child-in-a-mixed-loan-table"></a>
+
+## Q25yy · Decide access through an exclusive child in a mixed loan table
+
+In a well-formed resource state the [decision](../../tools/rocq/source_safety_exclusive_review.v#decision)
+checks initialization and matches a live local exclusive child and its
+duty at the requested cell. The [writeback proof](../../tools/rocq/source_safety_exclusive_review.v#writeback)
+preserves other bytes and blocks parent access. The
+[controls](../../tools/rocq/source_safety_exclusive_review.v#controls)
+exercise swapped duties, a shared child, a stale handle and missing
+initialization or duties. The [reviewed interface](source-theory.md#mixed-ranges-across-opaque-calls)
+covers the store operation. [Execution safety](../../PLAN.md#q25tb)
+
+<a id="q25yz-carry-a-mutable-field-loan-through-represented-loop-execution"></a>
+
+## Q25yz · Carry a mutable field loan through represented loop execution
+
+The [loop invariant](../../tools/rocq/lending_loop_cursor.v#held)
+threads an exclusive child through reads and wrapping increments for
+any iteration count. The [exit proof](../../tools/rocq/lending_loop_cursor.v#carried)
+preserves the sibling and surrounding frame on zero iterations, early
+return and exhaustion. Closing recovers the resource table, permits
+owner reuse and makes the old handle stale. The model assumes consecutive
+cells and fresh identifiers. [Loop replay](../../tools/toolchain/lending_loop_lowering.py)
+checks the generated units and the safety statements in one fresh Rocq
+build with assumption checks and `rocqchk`. [Lending exits](../../PLAN.md#q25cf)
+
+<a id="q25za-resume-packed-packet-execution-and-interrupted-register-wipes"></a>
+
+## Q25za · Resume packed packet execution and interrupted register wipes
+
+The [split execution proof](../../tools/rocq/packet_storage_cleanup.v#interruptions)
+relates any finite sequence of instruction budgets to one replay of
+their sum, retaining the first stop. The [wipe](../../tools/rocq/packet_storage_cleanup.v#continuation)
+can pause at any instruction boundary, including after 30 clears, and
+resume from the saved register bank. Empty slices make no progress.
+Publication requires all 31 clears. Memory, tag bits and the protected
+stack survive. [Machine interpretation](../../PLAN.md#q25dl)
+
+<a id="q25zb-prove-reply-agreement-and-privacy-for-simultaneous-packed-packet-readers"></a>
+
+## Q25zb · Prove reply agreement and privacy for simultaneous packed packet readers
+
+For arbitrary finite schedules the [dispatcher](../../tools/rocq/packet_storage_dispatch.v#histories)
+matches packed replies and private reader states to the decoded machine.
+Several handles may be live while the dispatcher serializes their requests.
+Under the confinement invariant, [reply equality](../../tools/rocq/packet_storage_dispatch.v#privacy)
+requires agreement only on bytes inside the grant. Changing other bytes
+and memory tag bits preserves the replies. The proof does not compare
+timing. [Machine interpretation](../../PLAN.md#q25dl)
+
+<a id="q25zc-drain-packed-readers-in-any-order-and-recover-the-exact-owner-write"></a>
+
+## Q25zc · Drain packed readers in any order and recover the exact owner write
+
+The [retirement proof](../../tools/rocq/packet_storage_sharing.v#retired)
+rules out reuse of a retired reader identifier. A
+[drain](../../tools/rocq/packet_storage_sharing.v#completion) may visit the
+remaining readers in any order and divide each wipe into slices totaling
+31 instructions. The [return proof](../../tools/rocq/packet_storage_sharing.v#through)
+connects protected execution to reader confinement, refusal of owner
+writes while readers remain and recovery of the exact byte update and
+granule tag change after the final close.
+[Machine interpretation](../../PLAN.md#q25dl)
+
+<a id="q25zd-restore-simultaneous-packed-consumers-from-32-saved-register-words"></a>
+
+## Q25zd · Restore simultaneous packed consumers from 32 saved register words
+
+Each [context](../../tools/rocq/packet_storage_switch.v#exact_words)
+saves 32 register words with tag and initialization information, the
+program counter, return links and halt state. [Switching](../../tools/rocq/packet_storage_switch.v#interrupted)
+between request batches reloads those registers against current memory.
+The [return proof](../../tools/rocq/packet_storage_switch.v#on_return)
+connects resumption to owner recovery. The [controls](../../tools/tests/test_holdfast_packet_execution.py#_packed_dispatch)
+exercise a pause after loading register 31, a lost tag and an omitted
+register. The proof assumes private trusted slots. Installed interrupt
+handling and canonical [machine correspondence](../../PLAN.md#q25dl)
+remain open.
+
+<a id="q25ze-enforce-caller-loans-before-the-first-relocated-stage-0-word-store"></a>
+
+## Q25ze · Enforce caller loans before the first relocated Stage 0 word store
+
+The [projection](../../tools/rocq/native_stage0_word_guard.v#projection)
+connects the caller's read-only flags to loans at any represented arena
+origin. The [writer](../../tools/rocq/native_stage0_word_guard.v#correspondence)
+tests up to four flags in order. The first conflict returns 1 before any
+save or store, preserving memory and tags. With four clear flags the
+relocated calls write the little-endian word and return 0.
+[Overlapping loans](../../tools/rocq/native_stage0_word_guard.v#conflicts)
+prevent writes until the last covering slot retires. This assumes a
+stable, authentic table. [Native selection](../../PLAN.md#q25dh)
+
+<a id="q25zf-recover-every-fetched-stage-0-writer-address-and-the-first-conflict-from-its-cost"></a>
+
+## Q25zf · Recover every fetched Stage 0 writer address and the first conflict from its cost
+
+The [fetched path](../../tools/rocq/native_stage0_word_route.v#complete)
+and [observation proof](../../tools/rocq/native_stage0_word_guard.v#disclosure)
+show that the ordered PCs, instruction words and retired count each
+coincide precisely when the first conflict agrees. Refusal takes 6, 8,
+10 or 12 instructions. Success takes 414. The [frame proof](../../tools/rocq/native_stage0_word_route.v#placement)
+fits overflow, locals, saves, control and child slots into the reported
+576 bytes at a 16-byte aligned address. The loan table is separate.
+Hardware timing and data effects require their own comparison.
+[Native preservation](../../PLAN.md#q25di)
+
+<a id="q25zg-disambiguate-generic-applications-and-comparison-chains-in-holdfast"></a>
+
+## Q25zg · Disambiguate generic applications and comparison chains in HoldFast
+
+The [application pass](../../tools/toolchain/parser/Types.hf#Applications)
+reuses the type grammar and checks the token following each candidate.
+Nested and failed probes share a 200,000-token budget. The
+[expression parser](../../tools/toolchain/parser/Expressions.hf#Specialize)
+emits the callee and argument ranges and [extends](../../tools/toolchain/parser/Expressions.hf#Extend)
+same-direction comparisons. The [controls](../../tools/tests/test_holdfast_native_parser.py#_angles)
+check argument categories, followers and comparison chains against
+source positions. [Native parsing](../../PLAN.md#q25de)
+
+<a id="q25zh-recover-statement-trees-and-nearest-else-bindings-in-holdfast"></a>
+
+## Q25zh · Recover statement trees and nearest else bindings in HoldFast
+
+The [statement pass](../../tools/toolchain/parser/Expressions.hf#Statements)
+emits nested blocks, cases, loops and other statements with byte spans
+and ordered child indices. A [separate traversal](../../tools/toolchain/native_parser.py#_reference_statements)
+compares those trees to Menhir. The [controls](../../tools/tests/test_holdfast_native_parser.py#_statements)
+check ownership, cancellation blocks and attachment of an `else`
+to the nearest eligible `if`. [Statement trees](../tooling/parser.md#statement-trees) ·
+[Native parsing](../../PLAN.md#q25de)
+
+<a id="q25zi-preserve-generic-arguments-inside-parameter-and-iteration-grades"></a>
+
+## Q25zi · Preserve generic arguments inside parameter and iteration grades
+
+[Parameter grades](../../tools/toolchain/parser/Declarations.hf#GradeEnd)
+and [iteration grades](../../tools/toolchain/parser/Types.hf#GradeStep)
+use recognized applications to skip internal commas and `in` modifiers.
+A comparison still exposes the following binder separator. The
+[comparison fixture](../../tools/tests/test_holdfast_native_parser.py#_comparison)
+checks parameter and iteration grades, position binding and application
+counts against the independent parse. [Native parsing](../../PLAN.md#q25de)

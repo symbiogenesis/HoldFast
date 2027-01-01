@@ -43,7 +43,8 @@ _SAFETY: Group = (
     (*_CORE, "source_safety_resources", "source_safety", "source_safety_steps",
      "source_safety_review", "source_contracts_safety", "source_safety_calls", "source_safety_execution",
      "source_safety_chain", "source_safety_calls_review", "source_safety_vc", "source_safety_vc_review",
-     "source_safety_ranges", "source_safety_protected", "source_safety_range_call", "source_safety_ranges_review"),
+     "source_safety_ranges", "source_safety_protected", "source_safety_range_call", "source_safety_ranges_review",
+     "source_safety_exclusive", "source_safety_exclusive_review"),
     ("SourceResources.acquire", "SourceResources.close", "SourceResources.finish", "SourceResources.handoff",
      "SourceSafety.progress", "SourceSafety.safety", "SourceSafety.substitution", "SourceSafety.instantiate",
      "SourceSteps.preservation", "SourceSteps.prefixes", "SourceSteps.termination",
@@ -55,6 +56,7 @@ _SAFETY: Group = (
          "last_reader", "recursive_service", "opaque", "history", "short", "stalled", "undercharged", "strict",
      )),
      "ClientReview.independent", "ClientReview.public_only", "ClientReview.no_summary", "ClientReview.required_error",
+     "ExclusiveReview.decision", "ExclusiveReview.writeback", "ExclusiveReview.controls",
      *(f"RangeReview.{name}" for name in (
          "decision", "separation", "typing", "restoration", "every_prefix", "cleanup", "provider", "privacy",
          "exact_check", "certified", "checked_invocation", "opaque", "reuse", "inhabited", "reject", "temporary", "exits",
@@ -148,7 +150,7 @@ def _groups(section: str | None) -> dict[str, Group]:
 # A change to a reviewed interface requires comparing it to the rule again.
 _REVIEW = {
     "contracts": "d5c659cc0bc15133a9cd5b881c35a340d8266cfb09c618546a5fccf366a0cac5",
-    "safety": "92908229d46d2b7e7af2b830ce493299cd61a8b4ea4cb08450cdcf70ff6185be",
+    "safety": "906a56b4cb390340eb438148532e58bb868dea1fe439a4d7c1cc0ec659b37842",
     "loans": "b6e3ac6e24847b0229846af3a741aa940234ac22c2fa84ef701a6692acb31e07",
     "arithmetic": "be934922116938456d3e0017efed8c0f62d6856d10c5c604f55038dbdf3cf43e",
     "machines": "c6c7c6e589b58fd175b9857e737bb9b1cdff8aeef48290fa8a66b05b40125d87",

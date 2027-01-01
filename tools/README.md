@@ -189,7 +189,7 @@ The [command registry](toolchain/commands.py) selects the environment for each i
 | `python tools/run.py holdfast-parser check-finite-contract SOURCE [--check REPORT]` | guest | [Check finite contracts](../docs/assurance/source-theory.md#replay-a-finite-contract) against the emitted functions, public calls and proof types. |
 | `python tools/run.py holdfast-parser check-transports SOURCE [--check REPORT]` | guest | Replay [indexed branch evidence](../docs/tooling/elaboration-prototype.md#checking-indexed-branches) against the elaborated terms. |
 | `python tools/run.py holdfast-parser check-refinement SOURCE [--max-models N] [--check REPORT]` | guest | [Replay arithmetic obligations](../docs/assurance/source-theory.md#replay-arithmetic-obligations) from emitted word proofs or a residual scalar clause. |
-| `python tools/run.py holdfast-parser parse-native SOURCE [--surface-index]` or `check-native-parser` | guest | Inspect a [HoldFast-authored pure tree or surface index](../docs/tooling/parser.md#holdfast-authored-parser-experiment) or compare trees, token ranges, imports, declarations, binders, nested types, local annotations, clauses and parenthesis windows against Menhir. |
+| `python tools/run.py holdfast-parser parse-native SOURCE [--surface-index]` or `check-native-parser` | guest | Inspect a [HoldFast-authored pure tree or surface index](../docs/tooling/parser.md#holdfast-authored-parser-experiment) or compare trees, token ranges, imports, declarations, binders, nested types, local annotations, grades, clauses, generic applications, statement trees and parenthesis windows against Menhir. |
 | `python tools/run.py holdfast-parser check-core-soundness [--spec FILE \| --packet-validator]` | guest | Check synchronous core judgments, inline proof isolation, kinded authority, and all-exit loan restoration. `--packet-validator` replays the packet exit models in Rocq. [Core obligations](../docs/language/core-design.md#proof-obligations-and-proposed-work-packages) |
 | `python tools/run.py holdfast-parser run-repair-trial [--spec FILE] [--replay-rocq]` | guest | Run the `PrepareAndInspect` positive oracle, intended negative neighbors, and 3-scenario repair trial ([composed fixture](../docs/language/core-design.md#composed-qualification-fixture)) |
 | `python tools/run.py holdfast-parser check-arithmetic SOURCE [--portable]` | guest | Replay partial word-operation equations and audit their kernel assumptions, optionally [at both word widths](../docs/tooling/elaboration-prototype.md#checking-arithmetic-at-two-word-widths) |
@@ -214,7 +214,7 @@ The [command registry](toolchain/commands.py) selects the environment for each i
 | `python tools/run.py holdfast-parser inspect-lowering SOURCE [--output FILE \| --snapshot FILE --c-source FILE] [--query-json JSON]` | guest | Export or offline-query a [bounded C11/Clight lowering snapshot](../docs/tooling/tooling-protocols.md#retained-lowering-snapshots) |
 | `python tools/run.py holdfast-parser diff-lowering --base OLD.hf OLD.json OLD.c --head NEW.hf NEW.json NEW.c` | guest | [Compare verified snapshots](../docs/tooling/semantic-inspection.md#compare-retained-lowerings) and locate the first difference in each view. |
 | `python tools/run.py holdfast-parser check-frontend-correspondence [--ccomp FILE] [--no-rocq]` | guest | Compare inferred and explicit widths in the packet and numeric boundary fixtures. Report Rocq replay, C11 observations, CompCert checks and [outstanding frontend evidence](../PLAN.md#q25at). |
-| `python tools/run.py holdfast-parser check-lending-loops [--ccomp FILE] [--no-rocq]` | guest | Check [loans across loop iterations and exits](../docs/assurance/completion-log.md#q25fa-qualify-carried-loans-and-represented-lending-exits) with Rocq and C11 execution. CompCert compilation is optional. |
+| `python tools/run.py holdfast-parser check-lending-loops [--ccomp FILE] [--no-rocq]` | guest | Check [loans across loop iterations and exits](../docs/assurance/completion-log.md#q25fa-qualify-carried-loans-and-represented-lending-exits) with Rocq and compare [emitted code and observed accesses](../docs/assurance/completion-log.md#q25yx-replay-emitted-lending-filters-against-core-and-c-observations) at both C11 optimization levels. CompCert compilation is optional. |
 | `python tools/run.py holdfast-parser check-graded-erasure [--ccomp FILE] [--no-rocq]` | guest | Check [graded erasure](../PLAN.md#q25be), strict folds, byte exchanges through cancellation and zero-use noninterference in C. Run C11 tests and optionally compile with CompCert. |
 | `python tools/run.py holdfast-parser check-graded-core [--no-rocq] [--full-tree]` | guest | Qualify [Q25fd](../docs/assurance/completion-log.md#q25fd-close-the-mechanized-graded-core-review-limits) mechanized graded core closure (`GradedCoreClosure`), clean-tree Rocq audit, carrier binding, and prior-work comparison |
 | `python tools/run.py holdfast-parser check-secret-tag [--ccomp FILE] [--no-rocq]` | guest | Check tag equality, modeled execution traces, zeroization and disclosure policy. [Target timing and leakage requirements](../PLAN.md#q25ek) |
@@ -1277,9 +1277,22 @@ validator failure, a byte write at each valid destination index produces
 the source update and clears just its granule's tag. The
 [controls](tests/test_holdfast_packet_execution.py#_stored_owner) widen the
 grant, omit the final register clear and remove the owner branch separately.
-This proof covers a single isolated consumer. It assumes the caller protects
-the saved arguments and controls the handoff. Installed code, context
-switches and simultaneous readers require separate evidence.
+The caller protects the saved arguments and controls the handoff.
+
+Several packed readers can hold grants at once. The
+[dispatcher](rocq/packet_storage_dispatch.v#histories) serializes
+requests against private register banks. The [reply proof](rocq/packet_storage_dispatch.v#privacy)
+allows arbitrary memory tags and arbitrary bytes outside the grant.
+The [switcher](rocq/packet_storage_switch.v#on_return) saves 32 register
+words with tag and initialization state, the PC, return links and halt
+state. It restores each bank against current memory between batches.
+
+A [wipe](rocq/packet_storage_cleanup.v#continuation) can pause between
+instructions. The caller must retain the bank until all 31 clears have
+retired. Readers may [close in any order](rocq/packet_storage_sharing.v#completion).
+Only the last close restores [owner access](rocq/packet_storage_sharing.v#recover).
+The model assumes protected context slots. Installed interrupt handling
+and correspondence with the canonical machine still require evidence.
 
 For each linked image, the [guard proof](rocq/packet_guard_execution.v#guard)
 also starts directly at the guard with arbitrary valid data capabilities,
