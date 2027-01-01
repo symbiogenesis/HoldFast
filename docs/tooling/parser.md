@@ -177,8 +177,17 @@ Inside a declaration body or cancellation block, an explicitly typed
 a root from `let`, `var` or `const` through the binder name. Its child
 is the annotation. This includes `using` bindings, nested lambda blocks
 and [expression-local bindings](../language/surface-grammar.md#expression-local-bindings).
-The pass skips inferred bindings, constructor and tuple patterns,
-iteration modes and the interiors of string templates.
+The pass skips inferred locals, constructor and tuple patterns and
+the interiors of string templates.
+
+An [iteration binding](../../tools/toolchain/parser/Types.hf#Iterate)
+adds a root from `foreach` through the final binder field, before
+the separating `in`. Its children in order are the mode
+(`iteration_value`, `iteration_in` or `iteration_ref`), optional type,
+element name, optional grade and optional position name. The grade
+excludes `@`. Parenthesize operands whose own separators could end
+the grade. The [full grammar](../language/surface-grammar.md#ergonomic-authoring-and-bounded-collection-iteration)
+decides whether an untyped value loop iterates over a range.
 
 The parser reads [classified tokens](../../tools/toolchain/parser/Declarations.hf#Symbols)
 without trivia. It saves up to 256 continuations in three-byte slots,

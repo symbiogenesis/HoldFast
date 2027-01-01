@@ -239,6 +239,41 @@ def _locals() -> None:
             parse(bad)
 
 
+def _iteration() -> None:
+    source = b"foreach(ref T x@q,let j in ys){}"
+    layout = [[0, 7], [7, 8], [8, 11], [12, 13], [14, 15], [15, 16], [16, 17], [17, 18],
+              [18, 21], [22, 23], [24, 26], [27, 29], [29, 30], [30, 31], [31, 32]]
+    decls: list[dict[str, object]] = [{"body": [0, 32], "generics": [], "parameters": [], "contracts": []}]
+    events = b"""10 0 0
+10 8 8
+39 8 11
+10 12 12
+11 12 13
+10 14 14
+40 14 15
+10 16 16
+41 16 17
+10 22 22
+42 22 23
+36 0 23
+35 32 32
+"""
+
+    def parse(data: bytes) -> list[dict[str, object]]:
+        return native_parser._types(source, layout, decls, native_parser._events(_transcript(data)), False)
+
+    rows = parse(events)
+    ensure([(row["kind"], row["parent"]) for row in rows] == [
+        ("iteration_binding", None), ("iteration_ref", 0), ("type", 0), ("iteration_name", 0),
+        ("iteration_grade", 0), ("iteration_index", 0),
+    ], "lost an iteration binder field")
+    for bad in (events.replace(b"39 8 11", b"38 8 11"), events.replace(b"40 14 15", b"42 14 15"),
+                events.replace(b"10 12 12\n11 12 13\n", b""), events.replace(b"10 16 16\n41 16 17\n", b""),
+                events.replace(b"10 22 22\n42 22 23\n36 0 23", b"36 0 17"), events.replace(b"36 0 23", b"36 0 29")):
+        with raises(ValueError, msg="accepted a misplaced or missing iteration field"):
+            parse(bad)
+
+
 def _comparison() -> str:
     report = native_parser.qualify(TOOLS.parent)
     ensure(report["accepted"] is True, f"native comparison failed: {report['differences']}")
@@ -258,6 +293,9 @@ def _comparison() -> str:
     by_name = {row["name"]: row for row in pairs}
     families = by_name["declaration-families"]
     ensure(by_name["local-types"]["local_types"] == 6, "typed local lost or inferred pattern counted as a type")
+    loops = by_name["iteration-binders"]
+    ensure((loops["iterations"], loops["iteration_grades"], loops["iteration_indices"], loops["local_types"])
+           == (6, 3, 3, 1), "loop binders, grades, indices or body locals missing")
     deep = by_name["deep-type-arguments"]
     ensure((deep["type_roots"], deep["type_nodes"]) == (1, 201), "lost a nested argument")
     arguments = cast("list[str]", by_name["nested-type-arguments"]["type_kinds"])
@@ -307,5 +345,6 @@ def cases() -> list[Case]:
         Case("native parameter type, grade and constant mode ownership", _parameter_sites),
         Case("native type argument nesting and root ownership", _type_sites),
         Case("native local annotation and binding ownership", _locals),
+        Case("native iteration modes, annotations, grades and positions", _iteration),
         Case("native parser migration corpus and bounded parenthesis indices", _comparison, lane="toolchain"),
     ]

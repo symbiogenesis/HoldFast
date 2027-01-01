@@ -253,6 +253,9 @@ _TYPE_KINDS = dict(enumerate((
 ), 11))
 _TYPE_ROOTS = {"type", "modified_type", "computed_type", "tuple_type", "group_type", "function_type"}
 _LOCAL_KEYWORDS = {"let": b"let", "var": b"var", "constant_local": b"const"}
+_ITERATION_MODES = {"iteration_value": b"let", "iteration_in": b"in", "iteration_ref": b"ref"}
+_TYPE_KINDS.update(enumerate(("iteration_binding", *_ITERATION_MODES, "iteration_name", "iteration_grade",
+                              "iteration_index"), 36))
 
 
 def _type_sites(declarations: list[_Node]) -> list[tuple[list[int], str]]:
@@ -271,6 +274,15 @@ def _type_sites(declarations: list[_Node]) -> list[tuple[list[int], str]]:
 
 
 def _type_shape(kind: str, children: list[str]) -> bool:
+    if kind == "iteration_binding":
+        if not children or children[0] not in _ITERATION_MODES:
+            return False
+        i = 2 if len(children) > 1 and children[1] in _TYPE_ROOTS else 1
+        return children[i:i + 1] == ["iteration_name"] and children[i + 1:] in (
+            [], ["iteration_grade"], ["iteration_index"], ["iteration_grade", "iteration_index"],
+        )
+    if any(child.startswith("iteration_") for child in children):
+        return False
     if kind == "type":
         return all(child not in {"parameter", "generic_parameter", "capture", "type_constraint"}
                    and child not in _LOCAL_KEYWORDS for child in children)
@@ -311,6 +323,31 @@ def _types(source: bytes, layout: list[list[int]], declarations: list[_Node],
 
     def gap(first: int, end: int) -> bytes:
         return b"".join(source[a:b] for a, b in tokens[first:end])
+
+    def iteration(first: int, end: int, children: list[int]) -> bool:
+        if gap(first, first + 1) != b"foreach" or gap(first + 1, first + 2) != b"(":
+            return False
+        i = first + 2
+        for child in children:
+            left, right = cast("list[int]", rows[child]["span"])
+            role = str(rows[child]["kind"])
+            if role == "iteration_grade":
+                if gap(i, i + 1) != b"@":
+                    return False
+                i += 1
+            elif role == "iteration_index":
+                if gap(i, i + 1) != b"," or gap(i + 1, i + 2) != b"let":
+                    return False
+                i += 2
+            if i != starts[left]:
+                return False
+            i = ends[right]
+            if role in _ITERATION_MODES and (i != starts[left] + 1 or source[left:right] != _ITERATION_MODES[role]):
+                return False
+            if role in ("iteration_name", "iteration_index") and (
+                    i != starts[left] + 1 or not ast.IDENTIFIER.fullmatch(source[left:right].decode("ascii"))):
+                return False
+        return i == end and gap(i, i + 1) == b"in"
 
     def named(first: int, end: int, children: list[int]) -> bool:
         i = first
@@ -359,6 +396,9 @@ def _types(source: bytes, layout: list[list[int]], declarations: list[_Node],
         rows[index].update(kind=kind, span=[start, stop])
         if stack:
             stack[-1][1].append(index)
+        elif expected == "body" and kind == "iteration_binding":
+            if not iteration(starts[start], ends[stop], children):
+                raise ValueError("misplaced iteration mode, binder or separator")
         elif expected == "body":
             if kind not in _LOCAL_KEYWORDS:
                 raise ValueError("unbound type inside declaration body")
@@ -750,6 +790,13 @@ def _output_cases(baseline: parser.Build, candidates: list[Build]) -> dict[str, 
 
 
 def _lookahead_cases() -> Iterator[tuple[str, bytes, str]]:
+    yield "iteration-binders", (
+        b"module M; Nat F() { foreach /* mode */ (let x in (0..n)) { "
+        b"foreach (in Box<Vec<T, n>> y @ Count(n, x), let i in items) { "
+        b"foreach (ref /* element */ (Nat, bool) pair, let j in pairs) { var Nat tmp = i; } } } "
+        b"foreach (let Fn(Nat) -> Nat f @ q in callbacks) {} "
+        b"foreach (in value, let index in values) {} foreach (ref item @ q in items) {} return 0; }"
+    ), "accepted"
     yield "local-types", (
         b"module M; Nat F() { const Nat n = 1; let Box<Vec<T, n>> xs = init; "
         b"var (T, Nat) pair @ q = (x, n); let (first, second) = pair; let Some(value) = opt; "
@@ -798,6 +845,14 @@ def _lookahead_cases() -> Iterator[tuple[str, bytes, str]]:
         ("missing-callable-parameter", b"alias Bad = Fn(T,,U) -> T;"),
         ("missing-callable-effect", b"alias Bad = Fn() -> T ~> ();"),
         ("bad-local-constant", b"Nat F() { const Box<> x = y; return 1; }"),
+        ("bad-iteration-mode", b"Nat F() { foreach (out x in xs) {} }"),
+        ("bad-iteration-type", b"Nat F() { foreach (let Box<> x in xs) {} }"),
+        ("missing-iteration-name", b"Nat F() { foreach (ref Box<T> in xs) {} }"),
+        ("missing-iteration-grade", b"Nat F() { foreach (in x @ , let i in xs) {} }"),
+        ("bad-iteration-index", b"Nat F() { foreach (in x, var i in xs) {} }"),
+        ("missing-iteration-index", b"Nat F() { foreach (let x, let in xs) {} }"),
+        ("bad-iteration-separator", b"Nat F() { foreach (let T x out xs) {} }"),
+        ("missing-collection", b"Nat F() { foreach (let x in ) {} }"),
         ("record-no-name", b"record (Nat x);"),
         ("record-no-body", b"record T;"),
         ("constructor-no-fields", b"union Choice { Missing(); }"),
@@ -981,7 +1036,7 @@ def _reference_declarations(tree: dict[str, parser.Json]) -> list[_Node]:
     return rows
 
 
-def _reference_types(tree: dict[str, parser.Json]) -> list[_Node]:
+def _reference_types(source: bytes, tree: dict[str, parser.Json]) -> list[_Node]:
     """Flatten Menhir types in original source order, keeping expression interiors opaque."""
     roots: list[_Node] = []
     rows: list[_Node] = []
@@ -994,13 +1049,26 @@ def _reference_types(tree: dict[str, parser.Json]) -> list[_Node]:
             kind = value.get("kind")
             if kind == "interpolated_string":
                 return
+            if kind in ("foreach", "foreach_collection"):
+                start, _ = cast("list[int]", value["span"])
+                paren = ast.trivia_end(source, start + len(b"foreach"), block_comments=True)
+                mode = ast.trivia_end(source, paren + 1, block_comments=True)
+                role = "iteration_" + str(value.get("mode", "value"))
+                children: list[_Node] = [{"kind": role, "span": [mode, mode + len(_ITERATION_MODES[role])]}]
+                if value.get("type") is not None:
+                    children.append(value["type"])
+                for key in ("name", "grade", "index"):
+                    if key in value:
+                        children.append({"kind": "iteration_" + key, "span": value[key]["span"]})
+                end = cast("list[int]", children[-1]["span"])[1]
+                roots.append({"kind": "iteration_binding", "span": [start, end], "arguments": children})
             if kind in _LOCAL_KEYWORDS and value.get("type") is not None:
                 start, _ = cast("list[int]", value["span"])
                 name = cast("_Node", value["name"])
                 _, end = cast("list[int]", name["span"])
                 roots.append({"kind": kind, "span": [start, end], "type": value["type"]})
             for key, nested in value.items():
-                if key != "type":
+                if key != "type" and not (kind in ("foreach", "foreach_collection") and key == "grade"):
                     locals_in(nested)
 
     def gather(decl: _Node) -> None:
@@ -1063,7 +1131,7 @@ def _check_lookahead(root: Path, baseline: parser.Build, candidates: list[Build]
             layout = [list(span) for span in cast("Sequence[Sequence[int]]", tree["layout"])]
             names = _reference_names(tree)
             declarations = _reference_declarations(tree)
-            types = _reference_types(tree)
+            types = _reference_types(source, tree)
             kinds.update(str(row["kind"]) for row in declarations)
             locations = _reference_pairs(source, tree)
             # A template occupies a single token. Its expression children
@@ -1125,6 +1193,9 @@ def _check_lookahead(root: Path, baseline: parser.Build, candidates: list[Build]
                      "type_nodes": len(types), "types_sha256": json_digest(types),
                      "type_roots": sum(node["parent"] is None for node in types),
                      "local_types": sum(str(node["kind"]) in _LOCAL_KEYWORDS for node in types),
+                     "iterations": sum(node["kind"] == "iteration_binding" for node in types),
+                     "iteration_grades": sum(node["kind"] == "iteration_grade" for node in types),
+                     "iteration_indices": sum(node["kind"] == "iteration_index" for node in types),
                      "type_kinds": sorted({str(node["kind"]) for node in types}),
                      "parameters": sum(len(cast("list[object]", row["parameters"])) for row in declarations),
                      "graded_parameters": sum("grade" in item for row in declarations

@@ -1318,6 +1318,9 @@ private byte Symbol(in Span<byte> src, Token t)
 {
     let tag = t.Tag;
     if (tag == Eof) { return Eof; }
+    // Of the type modifiers only 'in' can separate an iteration binder
+    // from its collection. Its spelling is the only two-byte modifier.
+    if (tag == TypeMode && t.Last == t.First.WrappingAdd(2usize)) { return 172u8; }
     if (tag == AlwaysWord) { return Id; }
     if (tag != Id && tag != SharedWord && IsName(tag)) { return 163u8; }
     let a = Read(in src, t.First);
