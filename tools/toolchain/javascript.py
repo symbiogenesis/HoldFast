@@ -19,7 +19,7 @@ from toolchain.atomic import atomic_path
 from toolchain.dependency_audit import get_bytes
 from toolchain.hashing import file_sha256, sha256_bytes
 
-VERSION = "1.95.0"
+VERSION = "1.100.0"
 _DOWNLOAD = f"https://github.com/oxc-project/oxc/releases/download/oxlint_v{VERSION}"
 
 
@@ -33,23 +33,23 @@ class _Artifact:
 _ARTIFACTS = {
     ("linux", "aarch64"): _Artifact(
         "aarch64-unknown-linux-gnu",
-        "8cb1fa1ac7ab4a6caae3003ffa1d6b2cf1b939fda977dddc971234ee6fccb8c7",
-        "868aa95dd5598d6de0a5cc35d17dce811b8b10f93e9e1e435462e000058cd2bb",
+        "497cb2c5703e1ddd97c736509361982c90600570672f85ad67e2981f0ca62ea7",
+        "5e950b461e001ce4baf4c552b7324af0ec451a9c786ef4487a16e6f26fd634f5",
     ),
     ("linux", "x86_64"): _Artifact(
         "x86_64-unknown-linux-gnu",
-        "180d51ffd469995f394ba379a4b6f73c55ddb98443df442e3e456951d874a5f1",
-        "e16796fdd25f5ee087388ed5d5b33a8667297fa4d23e123520e3718a75e81460",
+        "accb79054af9ada953d475453ec1dc465cce36e07e8c7e2c2e32017fe20e87d0",
+        "99d8f46127832e57ba9af88d50e03ca4d03a1511a211239d13e0cf64abb3e917",
     ),
     ("win32", "aarch64"): _Artifact(
         "aarch64-pc-windows-msvc",
-        "ce39668453df1999d126fcca999b4573601677a24eb25eed5f58d97bbfaa8d0f",
-        "025484782366c64e04150f489d426573780e350453757efed50b40d121cbe3d9",
+        "f9ad792729dfd5e766a99abb5d31394a38debbcd41fe1f2ee808415126c61666",
+        "63c9da9547ed266928d04843dbc1f82730802ea92d326908ae96a20574e30f3c",
     ),
     ("win32", "x86_64"): _Artifact(
         "x86_64-pc-windows-msvc",
-        "8a0e8384ee8ff23892ff878dead150c8632fb447ca905e95aed2c5e6684ab921",
-        "824eaad3ac692ab2f2570cd8b5fe5e35953ca1db937dcfb885f545285a5d28ba",
+        "0b79fe55dea486822cc6bf5abd77425720e0ec76638101cccec7ddf0ef1cc247",
+        "d4ad216fa0cc4347788a02a2a42e4932aa69b221984899f6b697d89519997b8d",
     ),
 }
 
