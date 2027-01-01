@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: Apache-2.0
+module Examples.GroupedMatchers;
+
+public union Delivery
+{
+    Throttled(u32 RetryAfter);
+    Unavailable(u32 RetryAfter);
+    Delivered;
+}
+
+public u32 Delay(Delivery status) => match (status)
+{
+    {Throttled, Unavailable}(seconds) => seconds, Delivered => 0u32,
+};
+
+public bool TestRetryDelay()
+    ensures result
+=> Delay(Throttled(7u32)) == 7u32 && Delay(Unavailable(3u32)) == 3u32 && Delay(Delivered) == 0u32;

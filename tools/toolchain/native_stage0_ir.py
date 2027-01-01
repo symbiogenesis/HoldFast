@@ -16,6 +16,7 @@ from toolchain import elaborate, parser, rocq_cache, solver_ledger
 from toolchain.elaborate_types import _INT_SPECS, CheckedElaboration, RuntimeSignature
 from toolchain.hashing import sha256_bytes
 from toolchain.jsonutil import canonical_bytes
+from toolchain.surface_syntax import expanded_cases
 
 TOOLS_DIR: Final = Path(__file__).resolve().parents[1]
 NATIVE_STAGE0_IR_V: Final = TOOLS_DIR / "rocq" / "native_stage0_ir.v"
@@ -540,7 +541,7 @@ class _Stage0FunctionLowerer:
         if statement_kind == "match":
             scrutinee_ir = self._lower_expr(_unwrap_arg(statement["value"]))
             arms_ir: list[dict[str, object]] = []
-            for case_node in cast("list[dict[str, object]]", statement.get("cases", [])):
+            for case_node in expanded_cases(cast("list[dict[str, object]]", statement.get("cases", []))):
                 pattern = self._lower_pattern(cast("dict[str, object]", case_node["pattern"]), scrutinee_ir)
                 if self.schema == 1:
                     # The reviewed v1 receipt records an opaque arm here.

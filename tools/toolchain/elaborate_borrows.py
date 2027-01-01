@@ -1463,11 +1463,13 @@ class _BorrowMixin:
                 cases = self.nodes(stmt["cases"])
                 if not cases:
                     return step_seq(idx + 1, cur_env, cur_facts)
-                has_guard_or_pin = any(
-                    arm.get("guard") is not None or self._pattern_has_pin(self.node(arm["pattern"]))
+                needs_matrix = any(
+                    arm.get("guard") is not None
+                    or self.node(arm["pattern"])["kind"] in {"or_pattern", "grouped_pattern"}
+                    or self._pattern_has_pin(self.node(arm["pattern"]))
                     for arm in cases
                 )
-                if not has_guard_or_pin:
+                if not needs_matrix:
                     # Lower match into acc_type via sum/bool branch chain or match expression
                     arm_accs: list[_Term] = []
                     arm_envs: list[dict[str, _Binding]] = []
@@ -1518,6 +1520,7 @@ class _BorrowMixin:
                     ret_type,
                     expression_arms=False,
                     facts=(*facts, *cur_facts),
+                    scrutinee=scrut_b,
                 )
                 return make_ret(res_b.term, self.final_ref_bindings or cur_env), cur_env, "return"
             if kind in {"let", "typed_local", "let_pattern", "constant_local", "var", "var_pattern"}:

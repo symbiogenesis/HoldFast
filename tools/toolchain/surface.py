@@ -34,13 +34,14 @@ record Outer(Inner First, Nat Count);
 union Status { Ready; Failed; Complete; }
 public bool IsReady(Status value) => value is not Failed;
 public Nat StatusCode(Status value) => match (value) { Ready or Complete => 1, Failed => 0 };
+public Nat Retry(Event value) => match (value) { {Event.Timeout, RetryAt}(n) or Delay(n) => n };
 public Unit Test(out Nat x) { x = 1; }
 public Outer Update(Outer input) {
     Test(out let count);
     using (let h = Open()?) { Inspect(in h); }
     return input with { First.Count = count, Count = 2 };
 }
-""", ("not_pattern", "or_pattern", "out_variable", "using_block", "field_update")),
+""", ("not_pattern", "or_pattern", "grouped_pattern", "out_variable", "using_block", "field_update")),
     Fixture("expressions-patterns-updates-guards-and-properties", """// café: conditional expressions, labeled patterns, updates, guards and properties.
 module Ergonomics;
 public record Counter<T>(usize Count, usize Limit, owned Buffer<T, Count> Storage)
@@ -5326,6 +5327,10 @@ def _runtime_syntax_roles(source: bytes, result: dict[str, Json]) -> None:
     _exact_span(source, alternatives, b"Ready or Complete")
     if _texts(alternatives.get("patterns")) != ["Ready", "Complete"]:
         raise ValueError("alternative patterns lost their ordered constructor children")
+    grouped = next(node for node in nodes(tree) if node.get("kind") == "grouped_pattern")
+    _exact_span(source, grouped, b"{Event.Timeout, RetryAt}(n)")
+    if _texts(grouped.get("names")) != ["Event.Timeout", "RetryAt"] or _texts(grouped.get("arguments")) != ["n"]:
+        raise ValueError("grouped pattern lost constructor order or its shared payload")
     output = next(node for node in nodes(tree) if node.get("kind") == "out_variable")
     _exact_span(source, output, b"out let count")
     if output.get("immutable") is not True or _texts(output.get("name")) != ["count"]:

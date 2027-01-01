@@ -70,8 +70,9 @@ valid changes, incomplete comments/generics/raw strings and repairs.
 The [ownership loop](ownership-loops.md) fixture combines an ordinary
 `loop(x)` call with a typed loop header. Removing the measure expression
 causes recovery. Restoring it reproduces the original tree and byte ranges.
-Nine [concise syntax fixtures](../language/surface-grammar.md#concise-syntax-refinements)
-each remove a required token. Menhir refuses the incomplete source and
+Each [concise syntax fixture](../language/surface-grammar.md#concise-syntax-refinements)
+removes a required token, such as the closing brace of a grouped pattern.
+Menhir refuses the incomplete source and
 Tree-sitter exposes a recovery node. Reversing the edit on the same incremental
 tree restores the full tree and ranges of a fresh parse. The mathematical
 formatter also refuses each incomplete edit, preserves its bytes on disk, and

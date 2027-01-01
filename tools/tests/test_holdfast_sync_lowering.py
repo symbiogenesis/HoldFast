@@ -312,7 +312,7 @@ int main(void) { printf("%u:%d\\n", Evaluate(), ExprCheck()); return 0; }
     ensure(report["stdout"] == "23:1\n", f"closed pattern/output local behavior: {report['stdout']!r}")
     with parser.cached_build(ROOT) as compiled:
         for invalid, expected in (
-            (source.replace(b"Ready or Complete", b"other or Complete"), "cannot introduce bindings"),
+            (source.replace(b"Ready or Complete", b"other or Complete"), "must bind the same names"),
             (source.replace(b"status is not Failed", b"status is not other"), "cannot introduce bindings"),
             (source.replace(b"Ready or Complete =>", b"Ready or Complete when true =>"), "once-only guard"),
             (source.replace(b"return count +", b"count = 11u32; return count +"), "immutable"),

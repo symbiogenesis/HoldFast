@@ -291,7 +291,7 @@ all naturals. Closed evaluation remains subject to elaborator resource limits.
 | Conditional `if (c) a else b` | Mandatory `else`; the same join as a two-arm match | M |
 | Match expression | `match (e) { Pattern [when cond] => value, ... }`, exhaustive, optional final comma; `== expr` pins an outer value and `Pattern as name` binds whole plus parts | M |
 | Negated pattern test `e is not P` | Complement of a nonbinding pattern test; introduces no bindings | M |
-| Alternative pattern `P or Q` | Nonbinding alternatives in one unguarded match arm over a copyable scrutinee; each alternative retains its own coverage and resource checks | M |
+| [Alternative patterns](surface-grammar.md#concise-syntax-refinements) `P or Q` and `{A, B}(x)` | Share an unguarded arm over a copyable subject. Bind the same names with matching types, loan modes, regions and grades in every alternative. Check coverage and resources separately. | M |
 | Pattern test `e is P` | A successful pattern (including `Pattern as name`) binds its variables in later `&&` operands, the `then` branch of an `if` guard and the consequent of `==>`. [Pattern test scope](surface-grammar.md#pattern-test-scope) | M |
 | Record update `move base with { F = v }` | Declaration-order update; linear or affine records require `move`. A copyable record can use nonoverlapping nested field paths, as in `base with { F.G = v }` | M (copyable nested paths; direct fields) |
 | Pipeline `e \|> f($, y)` | Evaluates the left operand once by value. Use `$` in the right operand, including in labeled arguments, `in $` and `move $`. A linear value permits at most one `move $`. | M |

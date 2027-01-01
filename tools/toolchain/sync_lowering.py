@@ -44,7 +44,7 @@ from toolchain.elaborate_types import (
 from toolchain.hashing import sha256_bytes
 from toolchain.jsonutil import canonical_bytes
 from toolchain.source import SourceIndex
-from toolchain.surface_syntax import nodes, scoped_using_projection
+from toolchain.surface_syntax import arm_alternatives, nodes, scoped_using_projection
 
 _INT_WIDTH_NAMES: Final[frozenset[str]] = frozenset(_INT_SPECS.keys())
 _FLOAT_TYPE_NAMES: Final[frozenset[str]] = frozenset({"f32", "f64", "float", "double"})
@@ -2590,6 +2590,9 @@ class _FunctionLowerer:
                 self._scan_expr_locals(v)
 
     def _collect_pattern_locals(self, pat: dict[str, object], expected: _TypeRef) -> None:
+        # The checked alternatives share one set of locals. Each branch
+        # projects the corresponding fields only after testing its own tag.
+        pat = next(arm_alternatives(pat))
         pk = str(pat.get("kind", ""))
         if pk == "group_pattern":
             self._collect_pattern_locals(cast("dict[str, object]", pat["pattern"]), expected)
@@ -3894,21 +3897,14 @@ class _FunctionLowerer:
         pk = str(pat.get("kind", ""))
         if pk in {"wildcard_pattern", "unit_pattern"}:
             return
-        if pk in {"not_pattern", "or_pattern"}:
-            alternatives = (
-                [cast("dict[str, object]", pat["pattern"])] if pk == "not_pattern"
-                else cast("list[dict[str, object]]", pat["patterns"])
-            )
-            conditions: list[str] = []
-            for alternative in alternatives:
-                alternative_conds: list[str] = []
-                alternative_binds: list[str] = []
-                self._compile_pattern(alternative, scrut_c, expected, alternative_conds, alternative_binds)
-                if alternative_binds:
-                    raise self._refuse("alternative or negated pattern introduces a binding", alternative)
-                conditions.append("(" + (" && ".join(alternative_conds) if alternative_conds else "1") + ")")
-            combined = "(" + " || ".join(conditions) + ")"
-            conds.append("!" + combined if pk == "not_pattern" else combined)
+        if pk == "not_pattern":
+            inner = cast("dict[str, object]", pat["pattern"])
+            inner_conds: list[str] = []
+            inner_binds: list[str] = []
+            self._compile_pattern(inner, scrut_c, expected, inner_conds, inner_binds)
+            if inner_binds:
+                raise self._refuse("negated pattern introduces a binding", inner)
+            conds.append("!((" + (" && ".join(inner_conds) if inner_conds else "1") + "))")
             return
         if pk == "group_pattern":
             self._compile_pattern(cast("dict[str, object]", pat["pattern"]), scrut_c, expected, conds, binds)
@@ -4025,19 +4021,44 @@ class _FunctionLowerer:
         all_terminated = bool(cases)
         outer_indents: list[str] = []
         for idx, arm in enumerate(cases):
-            conds: list[str] = []
-            binds: list[str] = []
-            self._compile_pattern(cast("dict[str, object]", arm["pattern"]), scrut_c, scrut_t, conds, binds)
+            branches: list[tuple[str, list[str]]] = []
+            for alternative in arm_alternatives(cast("dict[str, object]", arm["pattern"])):
+                conds: list[str] = []
+                projections: list[str] = []
+                self._compile_pattern(alternative, scrut_c, scrut_t, conds, projections)
+                branches.append((" && ".join(conds) if conds else "1", projections))
             guard_node = arm.get("guard")
-            cond_str = " && ".join(conds) if conds else "1"
+            cond_str, binds = branches[0]
+            last = idx == len(cases) - 1
             kw = "if" if idx == 0 else "} else if"
+            dispatch = len(branches) > 1 and bool(binds)
+            if idx and (dispatch or isinstance(guard_node, dict)):
+                out.append(f"{indent}}} else {{")
+                outer_indents.append(indent)
+                indent += "    "
+                kw = "if"
+            if dispatch:
+                # Project only the selected payload. Emit the authored body and
+                # its operation receipts once even for nested grouped matches.
+                matched = None if last else self._new_temp(_TypeRef("bool"))
+                if matched is not None:
+                    out.append(f"{indent}{matched} = 1;")
+                for index, (condition, assignments) in enumerate(branches):
+                    if last and index == len(branches) - 1:
+                        out.append(f"{indent}}} else {{ /* {condition} */")
+                    else:
+                        test = "if" if index == 0 else "} else if"
+                        out.append(f"{indent}{test} ({condition}) {{")
+                    out.extend(f"{indent}    {line}" for line in assignments)
+                if matched is not None:
+                    out.append(f"{indent}}} else {{ {matched} = 0;")
+                out.append(f"{indent}}}")
+                binds = []
+                cond_str = matched or "1"
+            elif len(branches) > 1:
+                cond_str = "(" + " || ".join(f"({condition})" for condition, _ in branches) + ")"
             if isinstance(guard_node, dict):
                 # Guard evaluation belongs to the matched arm, after its payload is bound.
-                if idx:
-                    out.append(f"{indent}}} else {{")
-                    outer_indents.append(indent)
-                    indent += "    "
-                    kw = "if"
                 matched = self._new_temp(_TypeRef("bool"))
                 out.append(f"{indent}{matched} = {cond_str};")
                 out.append(f"{indent}if ({matched}) {{")
@@ -4049,7 +4070,9 @@ class _FunctionLowerer:
                 out.append(f"{indent}    {matched} = {guard_c};")
                 out.append(f"{indent}}}")
                 cond_str = matched
-            if idx == len(cases) - 1 and idx > 0 and not isinstance(guard_node, dict):
+            if last and dispatch:
+                out.append(f"{indent}{{")
+            elif last and idx > 0 and not isinstance(guard_node, dict):
                 out.append(f"{indent}}} else {{ /* {cond_str} */")
             else:
                 out.append(f"{indent}{kw} ({cond_str}) {{")

@@ -94,10 +94,13 @@ can be called with `()`. First-class nullary function types and nullary
 lambdas are outside this graded fragment.
 
 For Booleans and local two-constructor enums without payloads, graded replay
-checks `is`, `is not` and unguarded alternative patterns. The scrutinee
-contributes demand once. Each distinct alternative checks the shared arm under
-the domain's ordinary branch rule. Bounded replay of the concise and explicit
-forms produces identical graded terms and demand rows.
+checks `is` and `is not`. Unguarded alternatives also work for two-constructor
+sums with one matching payload binder, as in `{Wait, Delay}(n)`.
+A shared computation grade can be written on both payloads or once inside
+the group. The graded checker applies that allowance to both branches and
+charges the subject once at the selected demand. Each distinct alternative
+checks the shared arm under the domain's ordinary branch rule. Bounded replay
+of the concise and explicit forms produces identical graded terms and demand rows.
 [Pattern contract](../language/surface-grammar.md#concise-syntax-refinements) ·
 [Graded pattern replay](../../tools/tests/test_holdfast_graded_patterns.py)
 

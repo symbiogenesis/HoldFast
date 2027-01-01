@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Compare checked demand for closed patterns with their explicit graded forms."""
+"""Compare checked demand for shared patterns with their explicit graded forms."""
 
 from typing import cast
 
@@ -12,6 +12,9 @@ from toolchain.graded_domains import GradeDomain
 
 _SOURCE = b"""module GradedPatterns;
 union Status { Ready; Busy; }
+union Retry { Delay(Nat seconds); Wait(Nat seconds); }
+definition Nat Seconds(Retry retry @ NatBound(1)) =>
+    match (retry) { {Wait, Delay}(n @ NatBound(1)) => n };
 definition Nat Select(Status status @ NatBound(1), bool flag @ NatBound(1), Nat n @ NatBound(2)) =>
     match (status) {
         Busy or Ready => match (flag is not false) { true or false => n + n },
@@ -20,6 +23,7 @@ definition bool BusyStatus(Status status @ NatBound(1)) => status is not Ready;
 lemma Selected() ensures Select(Busy, true, 7) == 14 proof { assert Select(Busy, true, 7) == 14; }
 lemma BusyTrue() ensures BusyStatus(Busy) proof { assert BusyStatus(Busy); }
 lemma ReadyFalse() ensures !BusyStatus(Ready) proof { assert !BusyStatus(Ready); }
+lemma WaitTime() ensures Seconds(Wait(13)) == 13 proof { assert Seconds(Wait(13)) == 13; }
 """
 
 
@@ -28,7 +32,9 @@ def _replay() -> None:
     explicit = _SOURCE.replace(
         b"Busy or Ready => match (flag is not false) { true or false => n + n }",
         b"Busy => " + branch + b", Ready => " + branch,
-    ).replace(b"status is not Ready", b"!(status is Ready)")
+    ).replace(b"status is not Ready", b"!(status is Ready)").replace(
+        b"{Wait, Delay}(n @ NatBound(1)) => n", b"Wait(n) => n, Delay(m) => m",
+    )
     with temporary_directory(prefix="holdfast-graded-patterns-") as directory:
         path = directory / "Patterns.hf"
         certificates: dict[str, str] = {}
@@ -38,12 +44,12 @@ def _replay() -> None:
             ensure(status == 0 and "Graded replay Select NatBound:" in gallina, error)
             module = elaborate.gallina_module_name("GradedPatterns")
             laws = [name for name in solver_ledger.math_exports(gallina)
-                    if name.endswith(("_Selected", "_BusyTrue", "_ReadyFalse"))]
-            ensure(len(laws) == 3, f"missing graded pattern result theorems: {laws}")
+                    if name.endswith(("_Selected", "_BusyTrue", "_ReadyFalse", "_WaitTime"))]
+            ensure(len(laws) == 4, f"missing graded pattern result theorems: {laws}")
             rocq_cache.replay_gallina("GradedPatterns", gallina,
                                       "".join(f"Print Assumptions {module}.{law}.\n" for law in laws),
-                                      expected_reports=3, audit_module=module)
-            for name, expected in (("Select", [1, 1, 2]), ("BusyStatus", [1])):
+                                      expected_reports=len(laws), audit_module=module)
+            for name, expected in (("Select", [1, 1, 2]), ("BusyStatus", [1]), ("Seconds", [1])):
                 receipt = graded_source.check(TOOLS.parent, path, name, domain=GradeDomain.BOUND)
                 rows = cast("list[dict[str, object]]", receipt["binders"])
                 ensure([row["computation"] for row in rows] == expected, f"incorrect branch demand: {rows}")
@@ -62,6 +68,10 @@ def _replay() -> None:
             (b"true or false =>", b"true or false when flag =>", "Select", "guarded matches"),
             (b"Ready; Busy;", b"Ready(Nat value); Busy;", "BusyStatus", "two-tag enum constructor"),
             (b"status is not Ready", b"status is not true", "BusyStatus", "two-tag enum constructor"),
+            (b"Wait(Nat seconds)", b"Wait(bool seconds)", "Seconds", "payload types must agree"),
+            (b"{Wait, Delay}(n @ NatBound(1))", b"Wait(n @ NatBound(1)) or Delay(n @ NatBound(2))",
+             "Seconds", "payload grades must agree"),
+            (b"n @ NatBound(1)) => n", b"n @ NatBound(2)) => n", "Seconds", "fails bounded computation demand"),
         ):
             path.write_bytes(_SOURCE.replace(before, after))
             with raises(HoldFastError, msg=f"{after!r} unexpectedly passed") as failure:
@@ -93,6 +103,6 @@ def _source_arity() -> None:
 
 def cases() -> list[Case]:
     return [
-        Case("graded closed pattern expansion and kernel replay", _replay, lane="toolchain"),
+        Case("graded alternative pattern expansion and kernel replay", _replay, lane="toolchain"),
         Case("graded source preserves constructor, pattern and callable arity", _source_arity, lane="toolchain"),
     ]
