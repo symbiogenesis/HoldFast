@@ -88,10 +88,10 @@ _STARTER_MODULES = (
     "lsp_discovery", "lsp_format", "lsp_package_proof_clients", "lsp_proof_clients", "lsp_proofs",
     "lsp_recovery", "lsp_rename", "lsp_rename_clients", "lsp_services", "lsp_symbol_search", "lsp_tokens",
     "lsp_verification_clients", "lsp_workspace", "lsp_workspace_clients", "migration",
-    "package_cases", "package_diagnostics", "package_evidence", "package_selection", "packet_bundle", "packet_entry",
+    "obligations", "package_cases", "package_diagnostics", "package_evidence", "package_selection", "packet_bundle", "packet_entry",
     "packet_runtime", "packet_trace", "parser_checked", "proof_probe", "protocol_json", "pure_session",
     "runtime_ownership", "runtime_primitives", "sarif", "sarif_reader", "schema", "smt_trial",
-    "signature_fields", "solver_ledger", "sync_lowering", "theorem_matching", "utf8_scan",
+    "signature_fields", "solver_ledger", "statement_review", "sync_lowering", "theorem_matching", "utf8_scan",
 )
 
 
