@@ -389,6 +389,14 @@ def _dotted_path(node: dict[str, object]) -> str | None:
     return None
 
 
+@dataclass(frozen=True, slots=True)
+class _TextChunk:
+    """One atomic encoder call. Only [proved bounds](../rocq/runtime_primitives.v#tb_bound) allow one pass."""
+
+    statement: str
+    bound: int | None = None
+
+
 def _extra_c_helpers() -> str:
     """Emit freestanding C11/Clight helpers for Span<byte> and extended TextBuilder formatting."""
     return """\
@@ -511,22 +519,35 @@ static inline void holdfast_sync_tb_init(struct holdfast_text_builder *tb, unsig
     for (i = 0UL; i < HOLDFAST_TB_INLINE_MAX; i += 1UL) tb->bytes[i] = 0U;
 }
 
+struct holdfast_sync_tb_cursor {
+    unsigned char *next;
+    unsigned long remaining;
+};
+
+static inline int holdfast_sync_tb_begin(
+    struct holdfast_sync_tb_cursor *cursor, struct holdfast_text_builder *tb, int write) {
+    if (!tb->fits || !holdfast_tb_has_room(tb, 0UL)) return 0;
+    cursor->remaining = tb->capacity - tb->written;
+    cursor->next = write ? tb->bytes + tb->written : 0;
+    return 1;
+}
+
 static inline int holdfast_sync_tb_write_bytes(
-    struct holdfast_text_builder *tb, const unsigned char *src, unsigned long len) {
+    struct holdfast_sync_tb_cursor *tb, const unsigned char *src, unsigned long len) {
     unsigned long i;
-    if (len > tb->capacity - tb->written || !holdfast_utf8_valid(src, len)) {
+    if (len > tb->remaining || !holdfast_utf8_valid(src, len)) {
         return 0;
     }
-    for (i = 0UL; i < len; i += 1UL) {
-        tb->bytes[tb->written + i] = src[i];
+    if (tb->next) {
+        for (i = 0UL; i < len; i += 1UL) tb->next[i] = src[i];
+        tb->next += len;
     }
-    tb->written += len;
-    tb->fits = 1;
+    tb->remaining -= len;
     return 1;
 }
 
 static inline int holdfast_sync_tb_write_usize(
-    struct holdfast_text_builder *tb, unsigned long val) {
+    struct holdfast_sync_tb_cursor *tb, unsigned long val) {
     unsigned char buf[24];
     unsigned long n = 0UL;
     unsigned long i;
@@ -538,12 +559,12 @@ static inline int holdfast_sync_tb_write_usize(
 }
 
 static inline int holdfast_sync_tb_write_u8(
-    struct holdfast_text_builder *tb, unsigned char val) {
+    struct holdfast_sync_tb_cursor *tb, unsigned char val) {
     return holdfast_sync_tb_write_usize(tb, (unsigned long)val);
 }
 
 static inline int holdfast_sync_tb_write_i32(
-    struct holdfast_text_builder *tb, int val) {
+    struct holdfast_sync_tb_cursor *tb, int val) {
     unsigned char buf[24];
     unsigned long n = 0UL;
     unsigned long mag;
@@ -558,7 +579,7 @@ static inline int holdfast_sync_tb_write_i32(
 }
 
 static inline int holdfast_sync_tb_write_bool(
-    struct holdfast_text_builder *tb, int val) {
+    struct holdfast_sync_tb_cursor *tb, int val) {
     if (val) {
         const unsigned char t[4] = {'t', 'r', 'u', 'e'};
         return holdfast_sync_tb_write_bytes(tb, t, 4UL);
@@ -570,8 +591,9 @@ static inline int holdfast_sync_tb_write_bool(
 }
 
 static inline int holdfast_sync_tb_write_char(
-    struct holdfast_text_builder *tb, unsigned int cp) {
+    struct holdfast_sync_tb_cursor *tb, unsigned int cp) {
     unsigned char buf[4];
+    if (cp > 0x10FFFFU || (cp >= 0xD800U && cp <= 0xDFFFU)) return 0;
     if (cp <= 0x7FU) {
         buf[0] = (unsigned char)cp;
         return holdfast_sync_tb_write_bytes(tb, buf, 1UL);
@@ -595,7 +617,7 @@ static inline int holdfast_sync_tb_write_char(
 }
 
 static inline int holdfast_sync_tb_write_i64(
-    struct holdfast_text_builder *tb, long val) {
+    struct holdfast_sync_tb_cursor *tb, long val) {
     unsigned char buf[24];
     unsigned char rev[24];
     unsigned long n = 0UL;
@@ -613,7 +635,7 @@ static inline int holdfast_sync_tb_write_i64(
 }
 
 static inline int holdfast_sync_tb_write_hex(
-    struct holdfast_text_builder *tb, unsigned long val, unsigned long min_w, int upper) {
+    struct holdfast_sync_tb_cursor *tb, unsigned long val, unsigned long min_w, int upper) {
     unsigned char buf[24];
     unsigned char rev[24];
     unsigned long n = 0UL;
@@ -631,7 +653,7 @@ static inline int holdfast_sync_tb_write_hex(
 }
 
 static inline int holdfast_sync_tb_write_bin(
-    struct holdfast_text_builder *tb, unsigned long val) {
+    struct holdfast_sync_tb_cursor *tb, unsigned long val) {
     unsigned char buf[64];
     unsigned char rev[64];
     unsigned long n = 0UL;
@@ -1889,6 +1911,7 @@ class _FunctionLowerer:
         self.param_types: dict[str, _TypeRef] = {}
         self.local_types: dict[str, _TypeRef] = {}
         self.local_decls: list[tuple[str, str]] = []
+        self.builder_temporaries: set[str] = set()
         self.slots_buffers: list[tuple[str, str, int]] = []
         self.binding_names: dict[str, str] = {}
         self.used_c_names: set[str] = {self.fn_name, "out", *_C_KEYWORDS, *owner.functions_by_name}
@@ -1988,13 +2011,10 @@ class _FunctionLowerer:
 
     def _new_temp(self, tref: _TypeRef) -> str:
         c_ty = self.owner._c_field_type(tref)
-        while True:
-            name = f"hf_tmp_{self.temp_counter}"
-            self.temp_counter += 1
-            if name not in self.used_c_names:
-                self.used_c_names.add(name)
-                self.local_decls.append((c_ty, name))
-                return name
+        name = self._new_raw_temp(c_ty)
+        if tref.canonical == "TextBuilder":
+            self.builder_temporaries.add(name)
+        return name
 
     def _new_raw_temp(self, c_ty: str) -> str:
         while True:
@@ -3313,9 +3333,11 @@ class _FunctionLowerer:
                 return self._lower_width_intrinsic(node, rc, mname, [recv, *args], prefix, pending_ops=pending_ops)
 
             if rc == "TextBuilder" and mname == "Write":
-                tb_tmp = self._new_temp(recv_t)
-                tb_c = self._lower_expr(recv, prefix, pending_ops=pending_ops)
-                prefix.append(f"{tb_tmp} = {tb_c};")
+                # Only compiler-owned results are private. Snapshot a named receiver
+                # before any hole can change it, including through another argument.
+                tb_tmp = self._lower_expr(recv, prefix, pending_ops=pending_ops)
+                if tb_tmp not in self.builder_temporaries:
+                    tb_tmp = self._hoist_eval(tb_tmp, recv_t, prefix)
                 self._emit_tb_write(f"&{tb_tmp}", args[0], prefix, node, pending_ops=pending_ops)
                 return tb_tmp
 
@@ -3733,29 +3755,24 @@ class _FunctionLowerer:
         if t_node.get("kind") != "interpolated_string":
             raise self._refuse('TextBuilder.Write requires an interpolated $"..." template', template_arg)
         if pending_ops is not None:
-            pending_ops.append((call_node, "TextBuilder.Write", "holdfast_sync_tb_write_bytes"))
+            pending_ops.append((call_node, "TextBuilder.Write", "holdfast_sync_tb_begin"))
         spelling = cast("str", t_node["value"])
         holes = iter(cast("list[dict[str, object]]", t_node.get("holes", [])))
         body = spelling[2:-1]
         body_start_byte = cast("list[int]", t_node["span"])[0] + 2
         target = f"({tb_ptr})"
-        scratch = self._new_raw_temp("struct holdfast_text_builder")
+        cursor = self._new_raw_temp("struct holdfast_sync_tb_cursor")
         fit_flag = self._new_raw_temp("int")
-        formatting = [
-            f"holdfast_sync_tb_init(&{scratch}, {target}->capacity - {target}->written);",
-            f"{fit_flag} = {target}->fits;",
-        ]
+        formatting: list[_TextChunk] = []
 
         def emit_bytes_chunk(data: bytes) -> None:
             if not data:
                 return
-            arr = self._new_raw_temp("unsigned char")
-            # Replace scalar temp with array initialization block
-            self.local_decls.pop()
-            self.used_c_names.discard(arr)
             hex_list = ", ".join(f"0x{b:02x}U" for b in data)
-            formatting.append(f"if ({fit_flag}) {{ const unsigned char _hf_lit[{len(data)}] = {{{hex_list}}}; "
-                              f"{fit_flag} = holdfast_sync_tb_write_bytes(&{scratch}, _hf_lit, {len(data)}UL); }}")
+            formatting.append(_TextChunk(
+                f"if ({fit_flag}) {{ const unsigned char _hf_lit[{len(data)}] = {{{hex_list}}}; "
+                f"{fit_flag} = holdfast_sync_tb_write_bytes(&{cursor}, _hf_lit, {len(data)}UL); }}", len(data),
+            ))
 
         lit_chars: list[str] = []
         index = 0
@@ -3784,10 +3801,11 @@ class _FunctionLowerer:
                     closing = delim
                     spec = ""
                 end = len(self.owner.source[body_start_byte:closing].decode("utf-8"))
-                self._emit_tb_hole(
-                    f"&{scratch}", fit_flag, hole_ast, spec, formatting,
-                    evaluation=prefix, pending_ops=pending_ops,
-                )
+                chunk = self._tb_hole(f"&{cursor}", fit_flag, hole_ast, spec, prefix, pending_ops)
+                if isinstance(chunk, bytes):
+                    emit_bytes_chunk(chunk)
+                else:
+                    formatting.append(chunk)
                 index = end + 1
                 continue
             if ch == "}" and index + 1 < len(body) and body[index + 1] == "}":
@@ -3798,40 +3816,44 @@ class _FunctionLowerer:
             index += 1
         if lit_chars:
             emit_bytes_chunk(_decode_escaped_segment("".join(lit_chars)))
-        prefix.extend(formatting)
-        prefix.append(
-            f"if ({fit_flag}) {{ {fit_flag} = holdfast_sync_tb_write_bytes("
-            f"{target}, {scratch}.bytes, {scratch}.written); }}"
-        )
+        # One chunk is already atomic. Unless a proved bound fits, run the same
+        # encoders over frozen inputs first without a destination, then with it.
+        # [Equivalence and successful replay](../rocq/runtime_primitives.v#tb_write_preflight_equivalent)
+        if len(formatting) > 1:
+            start_writing = "0"
+            bounds = [chunk.bound for chunk in formatting if chunk.bound is not None]
+            bound = sum(bounds)
+            if len(bounds) == len(formatting) and bound <= runtime_primitives.TEXT_BUILDER_INLINE_MAX:
+                start_writing = f"holdfast_tb_has_room({target}, {bound}UL)"
+                if pending_ops is not None:
+                    pending_ops.append((call_node, "TextBuilder.WriteBound", None))
+            writing = self._new_raw_temp("int")
+            prefix.append(f"for ({writing} = {start_writing}; {writing} <= 1; ++{writing}) {{")
+            prefix.append(f"    {fit_flag} = holdfast_sync_tb_begin(&{cursor}, {target}, {writing});")
+            prefix.extend(f"    {chunk.statement}" for chunk in formatting)
+            prefix.append(f"    if (!{fit_flag}) break;")
+            prefix.append("}")
+        else:
+            prefix.append(f"{fit_flag} = holdfast_sync_tb_begin(&{cursor}, {target}, 1);")
+            prefix.extend(chunk.statement for chunk in formatting)
+        prefix.append(f"if ({fit_flag}) {{ {target}->written = {target}->capacity - {cursor}.remaining; }}")
         prefix.append(f"{target}->fits = {fit_flag};")
 
-    def _emit_tb_hole(
+    def _tb_hole(
         self,
         tb_ptr: str,
         fit_flag: str,
         hole: dict[str, object],
         spec: str,
-        prefix: list[str],
-        *,
         evaluation: list[str],
-        pending_ops: list[tuple[dict[str, object], str, str | None]] | None = None,
-    ) -> None:
+        pending_ops: list[tuple[dict[str, object], str, str | None]] | None,
+    ) -> _TextChunk | bytes:
         h = _unwrap_group(hole)
         if h.get("kind") == "string":
-            raw = _decode_string_literal(cast("str", h["value"]))
-            if raw:
-                hex_list = ", ".join(f"0x{b:02x}U" for b in raw)
-                prefix.append(f"if ({fit_flag}) {{ const unsigned char _hf_s[{len(raw)}] = {{{hex_list}}}; "
-                              f"{fit_flag} = holdfast_sync_tb_write_bytes({tb_ptr}, _hf_s, {len(raw)}UL); }}")
-            return
+            return _decode_string_literal(cast("str", h["value"]))
         if (h.get("kind") == "name" and runtime_site(h) in self.owner.checked.runtime.text_constant_sites
                 and _node_text(h) in self.owner.string_constants):
-            raw = self.owner.string_constants[_node_text(h)]
-            if raw:
-                hex_list = ", ".join(f"0x{b:02x}U" for b in raw)
-                prefix.append(f"if ({fit_flag}) {{ const unsigned char _hf_s[{len(raw)}] = {{{hex_list}}}; "
-                              f"{fit_flag} = holdfast_sync_tb_write_bytes({tb_ptr}, _hf_s, {len(raw)}UL); }}")
-            return
+            return self.owner.string_constants[_node_text(h)]
         if self._is_nat_like(h):
             val_c = self._lower_nat_expr(h, evaluation)
             ht = _TypeRef("usize")
@@ -3840,37 +3862,33 @@ class _FunctionLowerer:
             val_c = self._lower_expr(h, evaluation, pending_ops=pending_ops)
         hc = ht.canonical
         val_c = self._hoist_eval(val_c, ht, evaluation)
+
+        def encode(kind: str, args: str, bound: int | None = None) -> _TextChunk:
+            symbol = f"holdfast_sync_tb_write_{kind}"
+            if pending_ops is not None and kind == hc and hc in {"bool", "u8", "i32", "usize"}:
+                pending_ops.append((hole, f"IFormat<{hc}>", symbol))
+            return _TextChunk(f"if ({fit_flag}) {{ {fit_flag} = {symbol}({tb_ptr}, {args}); }}", bound)
+
         if hc == "bool":
-            if pending_ops is not None:
-                pending_ops.append((hole, "IFormat<bool>", "holdfast_sync_tb_write_bool"))
-            prefix.append(f"if ({fit_flag}) {{ {fit_flag} = holdfast_sync_tb_write_bool({tb_ptr}, {val_c}); }}")
-        elif hc == "char":
-            prefix.append(f"if ({fit_flag}) {{ {fit_flag} = holdfast_sync_tb_write_char({tb_ptr}, {val_c}); }}")
-        elif hc in _INT_WIDTH_NAMES:
-            if spec.lower() in {"x", "x2", "x4", "x8"}:
-                min_w = int(spec[1:] or "1")
-                upper = 1 if spec.startswith("X") else 0
-                prefix.append(f"if ({fit_flag}) {{ {fit_flag} = holdfast_sync_tb_write_hex({tb_ptr}, (unsigned long)({val_c}), {min_w}UL, {upper}); }}")
-            elif spec == "b":
-                prefix.append(f"if ({fit_flag}) {{ {fit_flag} = holdfast_sync_tb_write_bin({tb_ptr}, (unsigned long)({val_c})); }}")
-            elif hc == "u8":
-                if pending_ops is not None:
-                    pending_ops.append((hole, "IFormat<u8>", "holdfast_sync_tb_write_u8"))
-                prefix.append(f"if ({fit_flag}) {{ {fit_flag} = holdfast_sync_tb_write_u8({tb_ptr}, {val_c}); }}")
-            elif hc == "i32":
-                if pending_ops is not None:
-                    pending_ops.append((hole, "IFormat<i32>", "holdfast_sync_tb_write_i32"))
-                prefix.append(f"if ({fit_flag}) {{ {fit_flag} = holdfast_sync_tb_write_i32({tb_ptr}, {val_c}); }}")
-            elif hc == "usize":
-                if pending_ops is not None:
-                    pending_ops.append((hole, "IFormat<usize>", "holdfast_sync_tb_write_usize"))
-                prefix.append(f"if ({fit_flag}) {{ {fit_flag} = holdfast_sync_tb_write_usize({tb_ptr}, {val_c}); }}")
-            elif runtime_primitives.WIDTH_BY_NAME[hc].signed:
-                prefix.append(f"if ({fit_flag}) {{ {fit_flag} = holdfast_sync_tb_write_i64({tb_ptr}, (long)({val_c})); }}")
-            else:
-                prefix.append(f"if ({fit_flag}) {{ {fit_flag} = holdfast_sync_tb_write_usize({tb_ptr}, (unsigned long)({val_c})); }}")
-        else:
+            return encode("bool", val_c, 5)
+        if hc == "char":
+            return encode("char", val_c)
+        if hc not in _INT_WIDTH_NAMES:
             raise self._refuse(f"unsupported TextBuilder interpolation hole type {hc}", hole)
+        unsigned = f"(unsigned long)({val_c})"
+        if spec.lower() in {"x", "x2", "x4", "x8"}:
+            min_w = int(spec[1:] or "1")
+            upper = 1 if spec.startswith("X") else 0
+            return encode("hex", f"{unsigned}, {min_w}UL, {upper}")
+        if spec == "b":
+            return encode("bin", unsigned)
+        if hc == "u8":
+            return encode("u8", val_c, 3)
+        if hc in {"i32", "usize"}:
+            return encode(hc, val_c)
+        if runtime_primitives.WIDTH_BY_NAME[hc].signed:
+            return encode("i64", f"(long)({val_c})")
+        return encode("usize", unsigned)
 
     def _lower_is_pattern(self, is_node: dict[str, object], prefix: list[str]) -> tuple[str, list[str]]:
         scrut_n = _unwrap_arg(is_node["value"])

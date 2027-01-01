@@ -43,6 +43,7 @@ def _host_catalog_and_preamble_check() -> None:
         "utf8.Valid",
         "TextBuilder.Empty",
         "TextBuilder.Write",
+        "TextBuilder.WriteBound",
         "IFormat<u8>",
         "IFormat<i32>",
         "IFormat<usize>",

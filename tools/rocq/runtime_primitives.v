@@ -586,6 +586,101 @@ Proof.
   unfold tb_write. rewrite Hmalformed, andb_false_r. reflexivity.
 Qed.
 
+(* A formatter produces a fixed list of complete chunks after evaluating the
+   holes. Check each boundary, including when two malformed chunks would
+   happen to make a valid scalar together. *)
+Fixpoint tb_preflight (room : N) (chunks : list (list N)) : bool :=
+  match chunks with
+  | [] => true
+  | chunk :: rest =>
+      let n := N.of_nat (length chunk) in
+      (n <=? room) && valid_utf8 chunk && tb_preflight (room - n) rest
+  end.
+
+Fixpoint tb_stream (tb : TextBuilderState) (chunks : list (list N))
+  : option TextBuilderState :=
+  match chunks with
+  | [] => Some tb
+  | chunk :: rest =>
+      match tb_write tb chunk with
+      | ResOk next => tb_stream next rest
+      | ResErr _ => None
+      end
+  end.
+
+Definition tb_extend (tb : TextBuilderState) (bytes : list N) :=
+  mkTB (tb_cap tb) (tb_len tb + N.of_nat (length bytes)) (tb_bytes tb ++ bytes).
+
+Lemma tb_stream_checked : forall chunks tb,
+  tb_len tb <= tb_cap tb ->
+  tb_stream tb chunks =
+    if tb_preflight (tb_cap tb - tb_len tb) chunks
+    then Some (tb_extend tb (concat chunks)) else None.
+Proof.
+  induction chunks as [|chunk rest IH]; intros [cap len bytes] Hlen.
+  - cbn [tb_stream tb_preflight concat tb_extend tb_len tb_cap tb_bytes].
+    unfold tb_extend. cbn. now rewrite N.add_0_r, app_nil_r.
+  - cbn [tb_stream tb_preflight]. unfold tb_write.
+    cbn [tb_cap tb_len tb_bytes] in *.
+    replace (N.of_nat (length chunk) <=? cap - len)
+      with (len + N.of_nat (length chunk) <=? cap)
+      by (apply Bool.eq_true_iff_eq; rewrite !N.leb_le; lia).
+    destruct (len + N.of_nat (length chunk) <=? cap) eqn:Hfit;
+      destruct (valid_utf8 chunk); cbn [andb]; try reflexivity.
+    apply N.leb_le in Hfit.
+    rewrite IH by exact Hfit.
+    cbn [tb_cap tb_len concat].
+    rewrite N.sub_add_distr.
+    unfold tb_extend. cbn [tb_cap tb_len tb_bytes].
+    now rewrite length_app, Nat2N.inj_add, N.add_assoc, app_assoc.
+Qed.
+
+Lemma tb_preflight_complete : forall chunks room,
+  tb_preflight room chunks = true ->
+  N.of_nat (length (concat chunks)) <= room /\ valid_utf8 (concat chunks) = true.
+Proof.
+  induction chunks as [|chunk rest IH]; intros room H.
+  - split; [apply N.le_0_l | reflexivity].
+  - cbn [tb_preflight] in H. rewrite !andb_true_iff in H.
+    destruct H as [[Hlen Hvalid] Hrest]. apply N.leb_le in Hlen.
+    destruct (IH _ Hrest) as [Hbound Hutf8]. cbn [concat]. split.
+    + rewrite length_app, Nat2N.inj_add. lia.
+    + rewrite <- (utf8_check_loop_app_at_boundary chunk (concat rest) 0 0 0 Hvalid) in Hutf8.
+      exact Hutf8.
+Qed.
+
+Definition tb_staged (tb : TextBuilderState) (chunks : list (list N)) :=
+  match tb_stream (tb_empty (tb_cap tb - tb_len tb)) chunks with
+  | None => None
+  | Some scratch =>
+      match tb_write tb (tb_bytes scratch) with
+      | ResOk result => Some result
+      | ResErr _ => None
+      end
+  end.
+
+(* The direct path enters the writing pass only when every append will
+   succeed. On failure it never calls the writer, even for a fitting prefix. *)
+Theorem tb_write_preflight_equivalent : forall tb chunks,
+  tb_len tb <= tb_cap tb ->
+  let ready := tb_preflight (tb_cap tb - tb_len tb) chunks in
+  (if ready then tb_stream tb chunks else None) = tb_staged tb chunks /\
+  (ready = true -> tb_stream tb chunks = Some (tb_extend tb (concat chunks))).
+Proof.
+  intros tb chunks Hlen ready. unfold ready, tb_staged.
+  rewrite tb_stream_checked by exact Hlen.
+  rewrite tb_stream_checked by apply N.le_0_l.
+  cbn [tb_empty tb_len tb_cap]. rewrite N.sub_0_r.
+  destruct (tb_preflight (tb_cap tb - tb_len tb) chunks) eqn:H.
+  - destruct (tb_preflight_complete _ _ H) as [Hbound Hvalid].
+    split; [|reflexivity].
+    unfold tb_extend, tb_write. cbn [tb_empty tb_bytes app].
+    assert (Hfit : (tb_len tb + N.of_nat (length (concat chunks)) <=? tb_cap tb) = true)
+      by (apply N.leb_le; lia).
+    now rewrite Hfit, Hvalid.
+  - split; [reflexivity | discriminate].
+Qed.
+
 Definition ascii_digit (d : N) : N := 48 + d.
 
 Definition format_u8_dec (x : N) : list N :=
@@ -659,6 +754,51 @@ Proof.
         -- apply N.mod_lt; lia.
         -- apply N.mod_lt; lia.
       * simpl. lia.
+Qed.
+
+(* Only the encoders below can bypass exact measurement. Literal lengths are
+   byte lengths and the checker supplies complete UTF-8 literals. *)
+Inductive tb_bound : list N -> N -> Prop :=
+| tb_literal bytes : valid_utf8 bytes = true ->
+    tb_bound bytes (N.of_nat (length bytes))
+| tb_decimal x : x <= 255 -> tb_bound (format_u8_dec x) 3
+| tb_true : tb_bound [116; 114; 117; 101] 5
+| tb_false : tb_bound [102; 97; 108; 115; 101] 5.
+
+Lemma tb_bound_sound bytes limit :
+  tb_bound bytes limit ->
+  valid_utf8 bytes = true /\ N.of_nat (length bytes) <= limit.
+Proof.
+  intros H. destruct H.
+  - split; [assumption | apply N.le_refl].
+  - destruct (format_u8_dec_valid_utf8_and_bounded x H) as [Hvalid [_ Hbound]].
+    now split.
+  - split; [reflexivity | cbn; lia].
+  - split; [reflexivity | cbn; lia].
+Qed.
+
+Lemma tb_preflight_bounded chunks bounds :
+  Forall2 tb_bound chunks bounds -> forall room,
+  fold_right N.add 0 bounds <= room -> tb_preflight room chunks = true.
+Proof.
+  intros H. induction H as [|bytes limit chunks bounds Hchunk _ IH]; intros room Hroom.
+  - reflexivity.
+  - destruct (tb_bound_sound _ _ Hchunk) as [Hvalid Hlen].
+    cbn [fold_right] in Hroom. cbn [tb_preflight].
+    rewrite !andb_true_iff. repeat split; [apply N.leb_le; lia | exact Hvalid | apply IH; lia].
+Qed.
+
+Theorem tb_write_bounded_equivalent : forall tb chunks bounds,
+  tb_len tb <= tb_cap tb ->
+  Forall2 tb_bound chunks bounds ->
+  fold_right N.add 0 bounds <= tb_cap tb - tb_len tb ->
+  tb_stream tb chunks = tb_staged tb chunks /\
+  tb_stream tb chunks = Some (tb_extend tb (concat chunks)).
+Proof.
+  intros tb chunks bounds Hlen Hchunks Hroom.
+  pose proof (tb_write_preflight_equivalent tb chunks Hlen) as [Heq Hsuccess].
+  pose proof (tb_preflight_bounded _ _ Hchunks _ Hroom) as Hready.
+  rewrite Hready in Heq. split; [exact Heq | now apply Hsuccess].
 Qed.
 
 (* WordCount model matching examples/word_count.hf *)
