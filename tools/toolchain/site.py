@@ -93,7 +93,7 @@ def source_modified_dates(root: Path) -> dict[str, str]:
     for field in history:
         if not field:
             timestamp = next(history)
-        elif timestamp:
+        elif timestamp is not None:
             dates.setdefault(field.removeprefix("\n"), timestamp)
     for source in corpus._git(root, "--no-replace-objects", "diff", "--name-only", "--no-renames", "-z", "HEAD", *sources):
         dates.pop(source, None)
@@ -105,7 +105,8 @@ def build_site(root: Path, *, require_monaco: bool = False, minify: bool = False
     """Build one in-memory snapshot for Pages and the loopback asset allowlist."""
     root = root.resolve()
     paths = SitePaths(root)
-    modified = modified or {}
+    if modified is None:
+        modified = dict[str, str]()
     page_dates = {"": modified.get("docs/index.html")}
     article_builder = _MarkdownArticleBuilder(paths, CodeHighlighter(root))
     monaco_assets = site_monaco.assets(root, required=require_monaco)
@@ -133,7 +134,7 @@ def build_site(root: Path, *, require_monaco: bool = False, minify: bool = False
     for route, timestamp in sorted(page_dates.items()):
         url = ElementTree.SubElement(sitemap, "url")
         ElementTree.SubElement(url, "loc").text = SITE_URL + quote(route)
-        if timestamp:
+        if timestamp is not None:
             ElementTree.SubElement(url, "lastmod").text = timestamp
     ElementTree.indent(sitemap, space="  ")
     files["sitemap.xml"] = SiteFile(ElementTree.tostring(sitemap, encoding="utf-8", xml_declaration=True) + b"\n",
@@ -217,7 +218,7 @@ def _homepage(html: bytes, *, with_monaco: bool, modified: str | None = None) ->
 
 
 def _json_ld(data: dict[str, object], modified: str | None) -> str:
-    if modified:
+    if modified is not None:
         data["dateModified"] = modified
     body = json.dumps({"@context": "https://schema.org", **data}, ensure_ascii=False, separators=(",", ":"))
     return '<script type="application/ld+json">' + body.replace("<", "\\u003c") + "</script>"
