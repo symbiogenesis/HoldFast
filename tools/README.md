@@ -248,7 +248,7 @@ The [command registry](toolchain/commands.py) selects the environment for each i
 
 | Command | Lane | Purpose |
 | --- | --- | --- |
-| `python tools/run.py holdfast-parser prepare-freehold --output DIR --ccomp FILE [--base COMMIT [--with-replays]]` | guest | Replay the [FreeHold pilot](#freehold-packet-pilot-replay), verify the portable handoff and optionally include the Clight instance and protected histories for pin review |
+| `python tools/run.py holdfast-parser prepare-freehold --output DIR --ccomp FILE [--base COMMIT [--with-replays [--with-clight] [--with-native]]]` | guest | Replay the [FreeHold pilot](#freehold-packet-pilot-replay) and optionally bundle [supplemental reports](#freehold-supplemental-reports) for pin review |
 | `python tools/run.py holdfast-parser freehold-handoff [--output FILE] [--verify FILE] [--packet-receipt FILE] [--protected-entry-report FILE] [--ccomp FILE] [--simulator FILE] [--profile FILE] [--live] [--no-rocq]` | guest | Build or verify a [FreeHold readiness handoff](#freehold-packet-pilot-replay) with the tracked source closure, local producer statuses, external blockers and optional packet evidence |
 | `python tools/run.py holdfast-parser packet-example HEX [--source FILE]` | guest | Run the [packet walkthrough](../docs/tooling/packet-walkthrough.md) on up to eight input bytes using a local C11 compiler |
 | `python tools/run.py holdfast-parser first-slice [--ccomp FILE]` | guest | [Replay the packet pilot](#individual-packet-checks) and optionally retain compiler evidence |
@@ -763,8 +763,8 @@ digests and the pending deployment claims.
 | `packet-header.json` from [`check-packet-instance`](#packet-compiler-instance) | `prepared_header_sha256` |
 | `protected-history.json` from [`packet-protected-entry --all-exits`](#protected-packet-histories) | `prepared_history_sha256` |
 
-To reuse additional proof reports, [prepare them](#freehold-supplemental-reports)
-before starting the consumer replay. After independent review, run the following from FreeHold's integration
+To include [supplemental reports](#freehold-supplemental-reports), select
+the groups when running the producer and set `output="$lane/evidence"`. After independent review, run the following from FreeHold's integration
 worktree. Use the same lane, the original HoldFast repository path and
 the full candidate commit ID. Leave both individual digest options unset.
 
@@ -821,10 +821,47 @@ remain open.
 
 #### FreeHold supplemental reports
 
-FreeHold can reuse two groups of reports independently. Run the commands
-for each group you need from the same clean `$lane/source` that produced
-the combined replay. Use a fresh evidence directory and stop on any error.
-Keep these files outside the review and replay indexes.
+**Prepare one bundle.** From the same clean `$lane/source` and environment
+described [above](#freehold-packet-pilot-replay), run the following once
+with a new evidence directory. Omit either optional flag to skip that
+group. Both flags require `--with-replays` and its full `--base` commit.
+
+```sh
+export VOS_BUILD_ROOT="$lane/build"
+output="$lane/evidence"
+python3 tools/run.py holdfast-parser prepare-freehold --with-replays \
+    --with-clight --with-native --base "$base" --output "$output" --ccomp "$ccomp"
+review="$output/review"
+sha256sum "$output/bundle.json"
+```
+
+The producer publishes the directory only after every selected group
+passes. It prints the same index it writes to `bundle.json`. Schema 1
+(`holdfast-freehold-replay-bundle`) binds the base and candidate commits,
+source closure, compiler, packet receipt and handoff manifest. The
+[existing replay index](#freehold-packet-pilot-replay) still binds the
+review, instance and history. Keep the original guest runs.
+
+Check the following fields against the files before using the digests.
+The two optional sections appear only when selected.
+
+| Index field | FreeHold option |
+| --- | --- |
+| `prepared_replays_sha256` over `replays.json` | `holdfast-pin replay --prepared-replays-sha256` |
+| `sections.clight.inventory_sha256` | `holdfast-pin replay --prepared-clight-sha256` |
+| `sections.native.inventory_sha256` | `holdfast-pin native-ir --prepared-native-sha256` with `--prepared-native "$output"` |
+
+Each section lists the SHA-256 of each sibling file in `files_sha256`.
+Its inventory digest covers the candidate commit and a newline followed
+by the sorted filenames in the format used by `sha256sum` below. Clight
+reports must match the decision's receipt, compiler, source and assembly.
+Native frame proofs and optimizer reports must match both annotated and
+erased exports. The payload proof uses the copy-service export. FreeHold
+still reviews the producer revision and independently checks the evidence.
+
+**Prepare groups separately.** For an existing replay without the optional
+flags, use the following commands from the same clean `$lane/source`.
+Use a fresh evidence directory and stop on any error.
 
 ```sh
 set -e

@@ -2010,7 +2010,8 @@ def _run_first_slice_bindings(root: Path, args: argparse.Namespace) -> dict[str,
 def _run_prepare_freehold(root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import freehold_pilot
 
-    return freehold_pilot.prepare(root, args.output, args.ccomp, base=args.base, with_replays=args.with_replays)
+    return freehold_pilot.prepare(root, args.output, args.ccomp, base=args.base, with_replays=args.with_replays,
+                                  with_clight=args.with_clight, with_native=args.with_native)
 
 
 def _run_freehold_handoff(root: Path, args: argparse.Namespace) -> dict[str, object]:
@@ -2827,6 +2828,10 @@ def _argument_parser() -> argparse.ArgumentParser:
     pilot.add_argument("--base", help="list changed inputs since this full HoldFast commit ID")
     pilot.add_argument("--with-replays", action="store_true",
                        help="publish review/ with sibling Q39 instance and protected history reports (requires --base)")
+    pilot.add_argument("--with-clight", action="store_true",
+                       help="include five supplemental Clight reports in bundle.json (requires --with-replays)")
+    pilot.add_argument("--with-native", action="store_true",
+                       help="include native client replays and frame proofs in bundle.json (requires --with-replays)")
     handoff = commands.add_parser(
         "freehold-handoff",
         help="build or strictly verify a Q25ar schema-1 FreeHold readiness handoff manifest",

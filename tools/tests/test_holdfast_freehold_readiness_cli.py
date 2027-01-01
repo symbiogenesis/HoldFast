@@ -74,7 +74,7 @@ def _help_and_dispatch_controls() -> None:
         ("derive-codec", ("--qualify", "--ccomp", "--no-rocq")),
         ("qualify-release-closure", ("--output", "--no-rocq")),
         ("rehearse-maintenance", ("--no-rocq",)),
-        ("prepare-freehold", ("--output", "--ccomp", "--base", "--with-replays")),
+        ("prepare-freehold", ("--output", "--ccomp", "--base", "--with-replays", "--with-clight", "--with-native")),
         ("freehold-handoff", (
             "--output", "--verify", "--export-bundle", "--packet-receipt", "--protected-entry-report", "--ccomp",
             "--simulator", "--profile", "--live", "--no-rocq",
@@ -99,13 +99,22 @@ def _help_and_dispatch_controls() -> None:
                 "prepare-freehold", "--output", str(out_dir), "--ccomp", str(fake_ccomp), "--base", "a" * 40,
             ])
             ensure(code == 0 and not err and json.loads(out) == pilot.return_value, "pilot dispatch failed")
-            pilot.assert_called_once_with(ROOT, out_dir, fake_ccomp, base="a" * 40, with_replays=False)
+            pilot.assert_called_once_with(ROOT, out_dir, fake_ccomp, base="a" * 40, with_replays=False,
+                                          with_clight=False, with_native=False)
             code, out, err = _invoke([
                 "prepare-freehold", "--output", str(out_dir), "--ccomp", str(fake_ccomp),
                 "--base", "a" * 40, "--with-replays",
             ])
             ensure(code == 0 and not err and json.loads(out) == pilot.return_value, "replay dispatch failed")
-            pilot.assert_called_with(ROOT, out_dir, fake_ccomp, base="a" * 40, with_replays=True)
+            pilot.assert_called_with(ROOT, out_dir, fake_ccomp, base="a" * 40, with_replays=True,
+                                     with_clight=False, with_native=False)
+            code, out, err = _invoke([
+                "prepare-freehold", "--output", str(out_dir), "--ccomp", str(fake_ccomp),
+                "--base", "a" * 40, "--with-replays", "--with-native", "--with-clight",
+            ])
+            ensure(code == 0 and not err and json.loads(out) == pilot.return_value, "bundle dispatch failed")
+            pilot.assert_called_with(ROOT, out_dir, fake_ccomp, base="a" * 40, with_replays=True,
+                                     with_clight=True, with_native=True)
 
         copy_rep: dict[str, object] = {"schema": 1, "item": "Q25bb", "accepted": True}
         with patch.object(copy_service_trial, "qualify_copy_service", return_value=copy_rep) as mock_copy:
