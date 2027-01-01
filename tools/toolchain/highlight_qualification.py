@@ -19,8 +19,8 @@ from toolchain.hashing import file_sha256 as digest
 MAX_SOURCE_BYTES = 65_536
 CONSUMER_TIMEOUT_SECONDS = 60
 PARSE_TIMEOUT_MICROSECONDS = 2_000_000
-TREE_SITTER_VERSION = "tree-sitter 0.25.10 (da6fe9beb4f7f67beb75914ca8e0d48ae48d6406)"
-TREE_SITTER_SHA256 = "6329ea4be486c26ef87fdc45ead60c1b1fb9ffab62fe9bd295932ec8e0645751"
+TREE_SITTER_VERSION = "tree-sitter 0.27.3 (a1e07467b9bcfffe154936c496450ef0f7c0e80a)"
+TREE_SITTER_SHA256 = "8bcb3122580752180213d3e006910d925bcd29e5e011fb7a9cfc911efc011898"
 TEXTMATE_PINS = {
     "package.json": None,
     "release/main.js": "9d6368b32205de5dc833f337f9c173e2c66b1c5629e088e15aea019ad12f367a",
@@ -273,7 +273,8 @@ def qualify(root: Path, engine: Path, textmate: Path, oniguruma: Path, node: Pat
                 syntax.append({"name": name, "canonical_error": group != "positive", "tree_sitter_error": expected_error})
                 if group == "positive":
                     result = _run_consumer([str(engine), "highlight", "--config-path", str(config),
-                                            "--scope", "source.holdfast", "--html", "--css-classes", str(path)],
+                                            "--scope", "source.holdfast", "--html", "--layout", "line-numbers",
+                                            "--style", "classes", str(path)],
                                            grammar)
                     reader = TreeSitterHighlightReader()
                     reader.feed(result.stdout)

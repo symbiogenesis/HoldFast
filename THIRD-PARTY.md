@@ -358,17 +358,17 @@ does not claim execution on every target in the pin table or browser UI coverage
 ## Independent syntax consumers
 
 The optional [editor-asset qualification](docs/tooling/highlighting.md) runs
-Tree-sitter CLI `0.25.10`, revision
-`da6fe9beb4f7f67beb75914ca8e0d48ae48d6406`, as an independent parser/query
+Tree-sitter CLI `0.27.3`, revision
+`a1e07467b9bcfffe154936c496450ef0f7c0e80a`, as an independent parser/query
 consumer and generator. Its revision's
-[LICENSE](https://github.com/tree-sitter/tree-sitter/blob/v0.25.10/LICENSE)
-specifies MIT, copyright 2018–2024 Max Brunsfeld, and has SHA-256
-`5f9cf9fb6acb1972b35ae29119ce563bb60ec097656bc4b69b9bac2d04c7a147`.
+[LICENSE](https://github.com/tree-sitter/tree-sitter/blob/v0.27.3/LICENSE)
+specifies MIT, copyright 2018 Max Brunsfeld, and has SHA-256
+`c5cfb43042b6b72045f4ba997834d0a7786d2793d91680868b5815b39f14fc78`.
 The official
-[Linux ARM64 release archive](https://github.com/tree-sitter/tree-sitter/releases/download/v0.25.10/tree-sitter-linux-arm64.gz)
-has SHA-256 `07fbff8ae0eeb0d3e496e14fc1a30dcc730cc2c97d70e601e5357f2e51958af5`;
-its executable has SHA-256
-`6329ea4be486c26ef87fdc45ead60c1b1fb9ffab62fe9bd295932ec8e0645751`.
+[Linux ARM64 release archive](https://github.com/tree-sitter/tree-sitter/releases/download/v0.27.3/tree-sitter-linux-arm64.gz)
+has SHA-256 `e6f441fac912f570d5acb20102207d72ed7dd45ce4f14db6396e1a72efbbb1e5`.
+Its executable has SHA-256
+`8bcb3122580752180213d3e006910d925bcd29e5e011fb7a9cfc911efc011898`.
 Generated parser C, Tree-sitter runtime headers, compiled language libraries and
 the CLI remain in isolated/ignored development directories with upstream
 notices; none is copied into tracked source or a HoldFast/FreeHold image. The
