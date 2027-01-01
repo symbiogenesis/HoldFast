@@ -229,8 +229,9 @@ def _copy_service() -> None:
     observations = cast("dict[str, object]", native["observations"])
     runs = cast("dict[str, dict[str, object]]", observations["optimizations"])
     ensure(native["required_observations"] == COPY_OBSERVATIONS and set(runs) == {"-O0", "-O2"}
-           and all(run["observation_counts"] == dict.fromkeys(COPY_OBSERVATIONS, 1) for run in runs.values()),
-           f"missing copy-service observations: {runs}")
+           and all(run.keys() == {"returncode", "stdout", "stdout_sha256", "observation_counts"}
+                   and run["observation_counts"] == dict.fromkeys(COPY_OBSERVATIONS, 1) for run in runs.values()),
+           f"unexpected copy-service observation receipt: {runs}")
     ensure(replay["endpoint"] == "emitted-gallina" and replay["kernel_assumptions"] == [],
            f"unexpected replay evidence: {replay}")
     ensure(replay["source_sha256"] == native["source_sha256"], "cases used different copy-service source")
