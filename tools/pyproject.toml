@@ -29,5 +29,3 @@ python-downloads = "never"
 no-build = true
 # The release cooldown; tools/README.md gives the policy.
 exclude-newer = "3 days"
-# Only the reviewed 0.68.0 uploads. Remove this cutoff before the next jsonschema-rs upgrade.
-exclude-newer-package = { jsonschema-rs = "2026-12-27T22:37:11Z" }
