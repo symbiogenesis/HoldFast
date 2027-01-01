@@ -13,8 +13,6 @@ Import PacketSteps PacketExecution.
 Module S := PacketStorage.
 Module R := PacketStorageReplay.
 Module D := PacketResidue.
-Module U := PacketStartup.
-Module J := PacketRoundtrip.
 Module V := PacketObservation.
 Local Open Scope N_scope.
 
@@ -112,12 +110,12 @@ Proof.
 Qed.
 
 Definition setup i p init raw :=
-  U.approach i (prefix p) = true /\ U.S.inside i (checks p) /\
+  PacketStartup.approach i (prefix p) = true /\ PacketStartup.S.inside i (checks p) /\
   transfers (checks p) = [] /\
   segment (F.linked i) init (prefix p ++ checks p) raw.
 
 Lemma startup i entered a p :
-  Steps (F.linked i) start (prefix p ++ checks p) (checked p) -> U.crossed i a entered p ->
+  Steps (F.linked i) start (prefix p ++ checks p) (checked p) -> PacketStartup.crossed i a entered p ->
   forall prior old flags, exists raw,
     setup i p (R.reset prior old flags) raw /\ D.MoreState old (checked p) (S.expand raw).
 Proof.
@@ -132,12 +130,12 @@ Qed.
 
 Definition admitted i a m dst pkt p init raw :=
   setup i p init raw /\ arguments raw a /\
-  U.metadata i a m dst pkt (S.expand raw) /\ J.held p (S.expand raw).
+  PacketStartup.metadata i a m dst pkt (S.expand raw) /\ PacketRoundtrip.held p (S.expand raw).
 
 Lemma enter i a m d pkt p census :
-  U.opening i true p -> objects a (memory (entry p)) = m ->
-  U.crossed i a true p -> U.W.policy i a m census ->
-  J.M.prepare a m = Some (d,pkt) ->
+  PacketStartup.opening i true p -> objects a (memory (entry p)) = m ->
+  PacketStartup.crossed i a true p -> PacketStartup.W.policy i a m census ->
+  PacketRoundtrip.M.prepare a m = Some (d,pkt) ->
   forall prior old flags, exists raw,
     admitted i a m d pkt p (R.reset prior old flags) raw /\
     D.MoreState old (checked p) (S.expand raw).
@@ -146,25 +144,25 @@ Proof.
   pose proof (compose _ _ _ _ _ _ (proj1 (sound _ _ _ _ _ _ (proj1 opening)))
     (proj1 (sound _ _ _ _ _ _ (proj2 opening)))) as entry_steps.
   destruct (startup _ _ _ _ entry_steps guard prior old flags) as [raw [initial same]].
-  pose proof (U.at_raw _ _ _ _ _ _ _ _ _ _ opening stores guard policy prep same
-    (U.self _)) as entry_data.
+  pose proof (PacketStartup.at_raw _ _ _ _ _ _ _ _ _ _ opening stores guard policy prep same
+    (PacketStartup.self _)) as entry_data.
   exists raw. split; [|exact same]. split; [exact initial|].
   split; [exact (words _ _ (proj1 (proj2 entry_data)))|].
   split; [exact entry_data|].
   assert (supplied : inputs (entry p) = Some a).
   { destruct guard as (_ & _ & _ & _ & _ & _ & _ & _ & args & (_ & _ & _ & _ & keep) & arena & _).
     unfold inputs in args |- *. rewrite arena in args. now rewrite !keep in args by discriminate. }
-  exact (J.arguments _ _ _ _ _ _ supplied guard same (U.self _)).
+  exact (PacketRoundtrip.arguments _ _ _ _ _ _ supplied guard same (PacketStartup.self _)).
 Qed.
 
 (* Entry evidence is obtained from startup alone. The return value and
    even successful execution of the validator body are unnecessary. *)
 Definition ready i a m :=
-  exists p d pkt, U.opening i true p /\ J.M.prepare a m = Some (d,pkt) /\
+  exists p d pkt, PacketStartup.opening i true p /\ PacketRoundtrip.M.prepare a m = Some (d,pkt) /\
     forall prior old flags, exists raw, admitted i a m d pkt p (R.reset prior old flags) raw.
 
 Theorem before_metadata i a m census :
-  U.ready i a m -> U.W.policy i a m census -> ready i a m.
+  PacketStartup.ready i a m -> PacketStartup.W.policy i a m census -> ready i a m.
 Proof.
   intros (p & d & pkt & opening & stores & guard & prep & _) policy.
   exists p,d,pkt. split; [exact opening|]. split; [exact prep|].
@@ -178,7 +176,7 @@ Definition denied i log a m :=
       S.address reply = F.resume i /\ S.registers reply 10 = Some (false,1) /\
       S.links reply = tl (returns (entry p)).
 
-Theorem refusal i log a m : U.refused i log a m -> denied i log a m.
+Theorem refusal i log a m : PacketStartup.refused i log a m -> denied i log a m.
 Proof.
   intros (p & matching & guard & empty & _).
   exists p. split; [exact matching|]. split; [exact empty|].

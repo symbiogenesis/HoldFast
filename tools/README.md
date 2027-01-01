@@ -1203,6 +1203,29 @@ the guard returns the untagged value 1 without accessing either descriptor.
 The [missing permission control](tests/test_holdfast_packet_execution.py#_startup)
 keeps all four words unchanged but fails descriptor initialization.
 
+The [stored return proof](rocq/packet_storage_owner.v#through) continues
+from those argument words through the linked validator. It checks the
+source postcondition on the bytes at the return PC. Two separate ABI
+routines then use the retained argument words and those returned bytes
+and tags. The [reader](rocq/packet_storage_reader.v#issue) sets the success
+flag and supplies a tagged read-only word for a nonempty payload. The
+[two-instruction probe](rocq/packet_storage_reader.v#payload) reads each
+payload byte and fails one past the end. With no grant, the reader leaves
+the grant register empty.
+
+Every [consumer prefix](rocq/packet_storage_reader.v#confinement) preserves
+all bytes and tag bits, including on refusal or exhaustion. Any load is
+untagged and within the grant. On success, including an empty payload,
+the [owner](rocq/packet_storage_owner.v#ownership) cannot obtain a writable
+word until the caller clears the consumer bank. After that wipe or on
+validator failure, a byte write at each valid destination index produces
+the source update and clears just its granule's tag. The
+[controls](tests/test_holdfast_packet_execution.py#_stored_owner) widen the
+grant, omit the final register clear and remove the owner branch separately.
+This proof covers a single isolated consumer. It assumes the caller protects
+the saved arguments and controls the handoff. Installed code, context
+switches and simultaneous readers require separate evidence.
+
 For each linked image, the [guard proof](rocq/packet_guard_execution.v#guard)
 also starts directly at the guard with arbitrary valid data capabilities,
 untagged scalars, sentries or sealed links in the four argument registers
