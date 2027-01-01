@@ -1997,6 +1997,7 @@ def _inputs(root: Path) -> dict[str, str]:
         "tools/toolchain/proofenv.py",
         "tools/toolchain/env.py",
         "tools/toolchain/pyversion.py",
+        "tools/toolchain/commands.py",
         "tools/toolchain/toolenv.py",
         *(f"tools/toolchain/{name}" for name in holdfast_elaborate.FRONTEND_SOURCES),
         *(f"tools/rocq/{name}" for name in graded_source.SUPPORT_FILES),
