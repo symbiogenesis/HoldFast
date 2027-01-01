@@ -6,7 +6,8 @@ Require Import native_stage0_ir native_stage0_trace native_stage0_guard native_s
   native_stage0_bank native_stage0_machine native_stage0_window native_stage0_return native_stage0_overflow
   native_stage0_arguments native_stage0_destination native_stage0_activation native_stage0_link
   native_stage0_low_byte native_stage0_low_call native_stage0_relocations native_stage0_word
-  native_stage0_word_call native_stage0_word_image native_stage0_representation packet_steps native_slot_check.
+  native_stage0_word_call native_stage0_word_image native_stage0_envelope native_stage0_word_route
+  native_stage0_representation packet_steps native_slot_check.
 Import NativeStage0IR StageBank ListNotations PacketBlock.
 Local Open Scope N_scope.
 
@@ -327,6 +328,40 @@ Proof.
   - pose proof (proj1 (earliest busy)). lia.
 Qed.
 
+Fixpoint probes n :=
+  match n with O => [] | Datatypes.S j => probes j ++ [probe j;refuse j] end.
+
+Definition trace k :=
+  point :: (probes (Nat.min 4 (Datatypes.S k)) ++
+    if Nat.eqb k 4 then route else [scrub;failure;ret]).
+
+Lemma fetched z shadow limit busy (more : list P.Sample) :
+  map P.word more = (if released busy then route else [scrub;failure;ret]) ->
+  map P.word (preflight z shadow limit busy ++ more) = trace (first busy).
+Proof.
+  intro words.
+  assert (read : forall n, map P.word (polls (addr z shadow) busy n) = probes n).
+  { induction n; [reflexivity|]. cbn [polls]. now rewrite map_app,IHn. }
+  rewrite map_app,words. unfold preflight. cbn [map]. now rewrite read.
+Qed.
+
+Fixpoint probe_pcs n :=
+  match n with O => [] | Datatypes.S j => probe_pcs j ++ [at_probe j;at_probe j+4] end.
+
+Definition path k :=
+  entry :: (probe_pcs (Nat.min 4 (Datatypes.S k)) ++
+    if Nat.eqb k 4 then StageWordRoute.body else [denied;denied+4;denied+8]).
+
+Lemma visited z shadow limit busy (more : list P.Sample) :
+  map P.location more = (if released busy then StageWordRoute.body else [denied;denied+4;denied+8]) ->
+  map P.location (preflight z shadow limit busy ++ more) = path (first busy).
+Proof.
+  intro locations.
+  assert (read : forall n, map P.location (polls (addr z shadow) busy n) = probe_pcs n).
+  { induction n; [reflexivity|]. cbn [polls]. now rewrite map_app,IHn. }
+  rewrite map_app,locations. unfold preflight. cbn [map]. now rewrite read.
+Qed.
+
 Theorem correspondence z shadow limit env st origin base len offset s f tail :
   valid z -> env 4%nat = ([],L.body,6%nat) ->
   lo z = origin + N.of_nat base -> hi z = origin + N.of_nat (base+len) -> off z = N.of_nat offset ->
@@ -337,7 +372,8 @@ Theorem correspondence z shadow limit env st origin base len offset s f tail :
   let answer := StageGuard.execute origin (fun i => i) 24 env caller input in
   table z shadow limit busy s ->
   exists t more, let log := preflight z shadow limit busy ++ more in
-    P.Steps text s log t /\ length log = retired busy /\
+    P.Steps text s log t /\ map P.word log = trace (first busy) /\
+    map P.location log = path (first busy) /\ length log = retired busy /\
     P.pc t = parent z /\ P.returns t = tail /\ A.cursors (cold z) (pos z) t /\
     P.bank t 7 = C.Scalar 0 /\ table z shadow limit busy t /\
     if released busy then
@@ -362,11 +398,13 @@ Proof.
   destruct (released busy) eqn:free.
   - destruct (StageWordImage.correspondence z ok env _ st origin base len offset u f tail calls lo' hi' off' test
       ready' values at_u stack') as [final [t [more [run [packed [slots [loans [path
-        [cost [back [popped [cursors' [wiped [result [writes agree]]]]]]]]]]]]]]].
+        [words [cost [back [popped [cursors' [wiped [result [writes agree]]]]]]]]]]]]]]]].
     assert (changed : published z s t) by (unfold published in *; now rewrite bytes,tags' in writes).
     exists t,more. cbn zeta. split; [eapply P.compose; eassumption|]. split.
-    + apply count. now rewrite free.
-    + split; [exact back|]. split; [exact popped|]. split; [exact cursors'|]. split; [exact wiped|].
+    + apply fetched. now rewrite free.
+    + split; [apply visited; rewrite free; exact (StageWordRoute.complete _ _ _ path words at_u)|].
+      split; [apply count; now rewrite free|].
+      split; [exact back|]. split; [exact popped|]. split; [exact cursors'|]. split; [exact wiped|].
       split; [exact (preserved _ ok _ _ _ _ _ holds changed)|].
       exists final. exact (conj run (conj packed (conj slots (conj loans (conj result (conj changed agree)))))).
   - destruct (guarded env st base len offset (x z) (StageGuard.byte_policy origin (fun i => i) (st_loans st))
@@ -374,11 +412,53 @@ Proof.
     unfold p in test. rewrite test in run.
     destruct (reject z u tail ready' at_u stack') as [path [cursors' [wiped result]]].
     exists (refused z u tail),rejection. cbn zeta. split; [eapply P.compose; eassumption|]. split.
-    + apply count. now rewrite free.
-    + split; [reflexivity|]. split; [reflexivity|]. split; [exact cursors'|]. split; [exact wiped|].
+    + apply fetched. now rewrite free.
+    + split; [apply visited; now rewrite free|].
+      split; [apply count; now rewrite free|].
+      split; [reflexivity|]. split; [reflexivity|]. split; [exact cursors'|]. split; [exact wiped|].
       split; [exact (unchanged _ _ _ _ _ (refused z u tail) holds bytes)|].
       exact (conj run (conj eq_refl (conj result (conj bytes tags')))).
 Qed.
+
+(* All four calls complete or none begins. The selected body can pay the
+   transfer allowance exactly because each LowByte call returns normally. *)
+Theorem cost env busy :
+  StageWordRoute.charged env ->
+  N.of_nat (retired busy) =
+    (if released busy then StageEnvelope.price false 256 env 31 caller + 46
+     else 2 * N.of_nat (attempts busy) + 4).
+Proof.
+  intros [price _]. rewrite price.
+  unfold retired,attempts,released.
+  destruct (Nat.eqb_spec (first busy) 4); [reflexivity|].
+  pose proof (proj1 (earliest busy)). lia.
+Qed.
+
+Theorem disclosure a b left right :
+  map P.location left = path (first a) -> map P.word left = trace (first a) -> length left = retired a ->
+  map P.location right = path (first b) -> map P.word right = trace (first b) -> length right = retired b ->
+  (length left = length right <-> first a = first b) /\
+  (map P.location left = map P.location right <-> first a = first b) /\
+  (map P.word left = map P.word right <-> first a = first b).
+Proof.
+  intros pcs_a words_a n pcs_b words_b m.
+  assert (timing : length left = length right <-> first a = first b).
+  { rewrite n,m. unfold retired,released. pose proof (proj1 (earliest a)). pose proof (proj1 (earliest b)).
+    destruct (Nat.eqb_spec (first a) 4), (Nat.eqb_spec (first b) 4); lia. }
+  split; [exact timing|]. split; split.
+  - intro same. apply timing. now rewrite <- (length_map P.location left),<- (length_map P.location right),same.
+  - intro same. now rewrite pcs_a,pcs_b,same.
+  - intro same. apply timing. now rewrite <- (length_map P.word left),<- (length_map P.word right),same.
+  - intro same. now rewrite words_a,words_b,same.
+Qed.
+
+Definition counts := map (fun k => length (path k)) (List.seq 0 5).
+
+Example count_controls :
+  counts = [6;8;10;12;414]%nat /\
+  map (fun k => length (trace k)) (List.seq 0 5) = counts /\
+  length (flat_map snd parts) = 405%nat.
+Proof. vm_compute. repeat split. Qed.
 
 Module Rep := StageRepresentation.
 

@@ -515,6 +515,9 @@ def _low_parts(report: dict[str, Any]) -> None:
                "wrong byte source, buffer pointer or destination")
         pc += 12
     ensure([image[pc + i * 4] for i in range(3)] == [0x393, 0xF13, 0x8067], "lost scrub, result or return")
+    ensure(len(image) == 405 and report["writer_cost"] == {
+        "selected_words": 405, "admitted_instructions": 414, "first_conflict_instructions": [6, 8, 10, 12],
+    }, "writer costs must include the shared leaf, guard and both exits")
 
 
 def _low_byte_case() -> None:
@@ -539,6 +542,10 @@ def _low_byte_case() -> None:
     with TestCase().assertRaisesRegex(AssertionError, "refusal skipped"):
         _low_parts(report)
     report["write_u32"][9]["words"][0] ^= 1 << 9
+    with patch.dict(report["writer_cost"], admitted_instructions=405), TestCase().assertRaisesRegex(
+        AssertionError, "writer costs",
+    ):
+        _low_parts(report)
     calls.pop()
     with TestCase().assertRaises(ValueError):
         native_stage0_pipeline._low_byte(report, saves, exchange, controls)
@@ -596,6 +603,10 @@ def _relocation_case() -> None:
 
 
 def _pipeline_results(checked: dict[str, Any]) -> None:
+    ensure({"StageWordRoute.step", "StageWordRoute.follows", "StageWordRoute.complete", "StageWordRoute.placement",
+            "StageWordGuard.cost",
+            "StageWordGuard.disclosure", "StageWordGuard.count_controls", "slots_effects.writer_cost"}
+           <= set(checked["pipeline_theorems"]), "missing writer cost and control observations")
     ensure({"StageWordGuard.installed", "StageWordGuard.load", "StageWordGuard.decide", "StageWordGuard.earliest",
             "StageWordGuard.policy", "StageWordGuard.inspect", "StageWordGuard.reject", "StageWordGuard.count",
             "StageWordGuard.preserved", "StageWordGuard.correspondence", "StageWordGuard.projection",

@@ -27,7 +27,8 @@ PASSES = (
     "native_stage0_link", "native_stage0_link_words", "native_stage0_dispatch", "native_stage0_relocations",
     "native_stage0_branches", "native_stage0_cursors", "native_stage0_invoke", "native_stage0_envelope",
     "native_stage0_representation", "native_stage0_low_byte", "native_stage0_low_call",
-    "native_stage0_word", "native_stage0_word_call", "native_stage0_word_image", "native_stage0_word_guard",
+    "native_stage0_word", "native_stage0_word_call", "native_stage0_word_image",
+    "native_stage0_word_route", "native_stage0_word_guard",
 )
 THEOREMS = (
     "StagePass.guarded", "StagePass.budget",
@@ -103,6 +104,9 @@ THEOREMS = (
     "StageWordGuard.policy", "StageWordGuard.inspect", "StageWordGuard.reject", "StageWordGuard.count",
     "StageWordGuard.preserved", "StageWordGuard.correspondence", "StageWordGuard.shadow_byte",
     "StageWordGuard.projection", "StageWordGuard.conflicts", "StageWordGuard.controls",
+    "StageWordRoute.step", "StageWordRoute.follows", "StageWordRoute.complete", "StageWordRoute.placement",
+    "StageWordGuard.fetched", "StageWordGuard.visited", "StageWordGuard.cost",
+    "StageWordGuard.disclosure", "StageWordGuard.count_controls", "slots_effects.writer_cost",
     "packet_effects.represented_3", "packet_effects.represented_9", "slots_effects.represented_0",
     "StagePath.work", "StagePath.transfers", "StagePath.exact", "StagePath.storage", "StagePath.layout",
     "StagePath.root", "StageUnwind.propagation", "StageUnwind.refund", "StageUnwind.bound", "StageRoute.discount",
@@ -482,11 +486,25 @@ def _writer(relocations: Node, parts: list[_Segment]) -> list[str]:
             {"address": after, "words": tail},
         ))
     relocations["write_u32"] = image
+    # The four dynamic calls share the same leaf. The failure stub is skipped on success.
+    selected = sum(len(segment["words"]) for segment in image)
+    admitted = selected + (len(blocks) - 1) * len(leaf["words"]) - 3
+    refusals = [1 + 2 * (j + 1) + 3 for j in range(4)]
+    relocations["writer_cost"] = {
+        "selected_words": selected, "admitted_instructions": admitted, "first_conflict_instructions": refusals,
+    }
+    counts = "; ".join(str(n) for n in [*refusals, admitted])
     return [
         "Require Import native_stage0_word native_stage0_word_call native_stage0_word_image.",
+        "Require Import native_stage0_word_route native_stage0_word_guard.",
         "Theorem writer :",
         "  StageDelivery.output emitted_service.service_calls emitted_service.service_WriteU32 = StageWord.caller /\\",
         f"  StageWordImage.parts = [{_fragments(image)}].",
+        "Proof. vm_compute. repeat split. Qed.",
+        "Theorem writer_cost :",
+        "  StageWordRoute.charged (StageDelivery.target emitted_service.service_calls) /\\",
+        f"  List.length (flat_map snd StageWordImage.parts) = {selected} /\\",
+        f"  StageWordGuard.counts = [{counts}].",
         "Proof. vm_compute. repeat split. Qed.",
     ]
 

@@ -1100,7 +1100,12 @@ read those flags in order and branch on the first nonzero byte. A refusal
 returns 1 in register 30, clears c7 and preserves the complete memory and
 tag histories. No caller save or destination store has run. A conflict
 at offsets zero through three costs 6, 8, 10 or 12 instructions respectively.
-These counts reveal the first conflict.
+These counts reveal the first conflict. For two executions, the
+[observation proof](../../tools/rocq/native_stage0_word_guard.v#disclosure)
+shows that the instruction counts, ordered instruction words and ordered
+PCs each coincide exactly when the first conflict agrees, including the
+case where neither call conflicts. It makes no comparison of data effects
+or hardware timing.
 
 After four clear flags, the [writer body](../../tools/rocq/native_stage0_word_image.v#correspondence)
 runs with the same registers for its data arguments.
@@ -1111,8 +1116,7 @@ result, advances the buffer capability by the offset and writes one byte.
 
 The nine entry instructions and 405 body instructions reach the parent's
 continuation, restore both stack cursors, clear c7 and return zero.
-The four bytes
-agree with the little-endian source result and each affected granule loses
+The four bytes agree with the little-endian source result and each affected granule loses
 its tag. Below the overflow area, all other bytes and all untouched granule
 tags survive. The [controls](../../tools/rocq/native_stage0_word_image.v#controls)
 exercise a short extent, missing write permission, changed shift and
@@ -1122,6 +1126,18 @@ also check short, missing and malformed shadow bytes. The proof assumes
 an authentic loan table and stable backing throughout the call. Installed
 authority, protection against direct entry past the checks and enforcement
 in the other client bodies remain separate obligations.
+
+`relocations.writer_cost` reports 405 distinct instruction positions, including
+the shared four-word leaf and the three-word refusal stub. The
+[cost proof](../../tools/rocq/native_stage0_word_guard.v#cost)
+accounts for 324 transfer instructions and 44 control instructions on
+success. The guard, caller and four leaf bodies add 46 instructions.
+The [placement proof](../../tools/rocq/native_stage0_word_route.v#placement)
+fits the modeled frames into the reported 576 private bytes at a 16-byte
+aligned address. The caller has 112 bytes for register overflow, 48 for
+locals and 384 for saves. The link and cursor take 16 more, followed by
+16 for the child. Each successive call uses the same space. The caller's
+loan table is separate from that reservation.
 
 The packet report also includes a separate
 [two-level example](../../tools/rocq/native_stage0_dispatch.v#control)

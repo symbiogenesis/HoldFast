@@ -233,7 +233,9 @@ Theorem linked s f j text w :
   located text (site j - 140) (Call.left (arg j)) -> P.fetch text (site j) = Some w ->
   direct (site j) leaf w = true -> located text leaf L.routine ->
   located text (site j+4) (Call.right (dst j)) ->
-  exists t g log, P.Steps text s log t /\ length log = 95%nat /\ P.pc t = site j + 224 /\
+  exists t g log, P.Steps text s log t /\
+    map P.word log = Call.left (arg j) ++ [w] ++ L.routine ++ Call.right (dst j) /\
+    length log = 95%nat /\ P.pc t = site j + 224 /\
     live t /\ D.represented 31 (cold z) g t /\ fetch g (dst j) = VInt (byte (x z) j) /\
     stayed (cold z) s t /\ K.record (K.guard 31 7 (pos z)) t (C.Scalar 0) (C.Scalar 0) /\
     W.erased (pos z) (W.active 31) t.
@@ -255,11 +257,11 @@ Proof.
     by (rewrite start_pc; unfold site,StageRelocations.site; lia).
   cbn zeta in dispatch. rewrite pc,start_pc,left,right in dispatch.
   destruct (dispatch before word jumps code after) as
-    [_ [t [[[out final] seen] [log [steps [_ [count [arrived [back [ready [apart [ra
+    [_ [t [[[out final] seen] [log [steps [trace [count [arrived [back [ready [apart [ra
       [ptr [cleared [erased [matches represented]]]]]]]]]]]]]]]].
   destruct matches as [_ [[_ [_ [agree _]]] _]].
   change (R.agrees false 31 (upd_reg (fetch f) (dst j) (VInt (byte (x z) j))) (regs final)) in agree.
-  exists t,(regs final),log. split; [assumption|]. split; [assumption|]. split; [assumption|].
+  exists t,(regs final),log. split; [assumption|]. split; [exact trace|]. split; [assumption|]. split; [assumption|].
   split.
   - refine (again s t active _ ready ptr ra back). intros r hit.
     rewrite (proj1 (proj1 represented r hit)),(proj1 (proj1 rep r hit)).
