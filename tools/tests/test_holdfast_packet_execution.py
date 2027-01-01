@@ -40,6 +40,8 @@ def _transcripts() -> None:
                "missing instruction refusal or finite prefix agreement")
         ensure("PacketStorageCleanup.continuation" in refs and "packet_storage_cleanup.v" in dict(units),
                "missing suspended register wipe")
+        ensure("PacketStorageDispatch.histories" in refs and "PacketStorageDispatch.privacy" in refs
+               and "packet_storage_dispatch.v" in dict(units), "missing packed dispatcher evidence")
     for name in records:
         key = name.replace("-", "_")
         ensure(f"StoredPacket.entry_{key}" in refs and f"boundary_{key}".encode() in stored,
@@ -371,6 +373,38 @@ def _dispatch() -> list[str]:
         "Example capacity : T.begin (T.limits 17 0 3) (trusted []) 0 = None /\\",
         "  T.begin (T.limits 17 2 0) (trusted []) 0 = None.",
         "Proof. vm_compute. repeat split. Qed.",
+    ]
+
+
+def _packed_dispatch() -> list[str]:
+    return [
+        "Require Import packet_storage_dispatch.",
+        "Module PackedSchedule.",
+        "Import PacketStorageReader StoredOwner.",
+        "Module P := PacketStorageDispatch.",
+        "Definition cuts := [0%nat;5%nat;14%nat;0%nat;12%nat].",
+        "Definition planned := map (fun pair => (cuts,fst pair,snd pair)) events.",
+        "Definition play src plan := option_map (fun b => P.dispatch cfg b plan) (P.begin cfg src 0).",
+        "Definition replies src := option_map fst (play src planned).",
+        "Example same_replies : replies full = observed [] /\\ replies refused = None /\\",
+        "  P.begin cfg full (2^64) = None /\\ P.begin (T.limits 17 0 1) full 0 = None.",
+        "Proof. vm_compute. repeat split. Qed.",
+        "Definition edit offset := P.replace_data full ((C.frame+offset,Some 99) :: S.bytes full)",
+        "  (fun _ => false).",
+        "Example independent : replies (edit 67) = replies full /\\ replies (edit 68) <> replies full.",
+        "Proof. vm_compute. split; [reflexivity|discriminate]. Qed.",
+        "Definition close (n : nat) id := ([n],ticket id,T.Close).",
+        "Definition decisions src plan := option_map (fun pair => let t := snd pair in",
+        "  (fst pair,map fst (P.active t),StoredOwner.write owner (P.latch t) 7)) (play src plan).",
+        "Definition early := [(cuts,ticket 0,T.Share (2^64)); (cuts,ticket 0,T.Share 0);",
+        "  close 31 0; close 31 0; close 30 1; close 32 1].",
+        "Definition denied_replies := [None;Some (T.Issued (ticket 1));Some T.Closed;None;None;None].",
+        "Example still_locked : decisions full early = Some (denied_replies,[1%nat],None) /\\",
+        "  decisions empty early = Some (denied_replies,[1%nat],None) /\\",
+        "  decisions full (early ++ [close 31 1;close 31 1]) =",
+        "    Some (denied_replies ++ [Some T.Closed;None],[],Some (Some 255,false,true)).",
+        "Proof. vm_compute. repeat split. Qed.",
+        "End PackedSchedule.",
     ]
 
 
@@ -732,6 +766,7 @@ def _kernel() -> None:
             "packet_sentry_switch.v", "packet_startup.v", "packet_roundtrip.v", "packet_storage_call.v",
             "packet_abi.v", "packet_handoff.v",
             "packet_storage_reader.v", "packet_storage_owner.v", "packet_storage_cleanup.v",
+            "packet_storage_dispatch.v",
             "packet_restart.v", "packet_callback_order.v", "packet_schedule.v", "packet_progress.v",
             "packet_transport.v", "packet_control.v", "packet_resumed_control.v",
             "packet_physical_stack.v", "packet_verdict.v",
@@ -806,6 +841,7 @@ def _kernel() -> None:
         statements.extend(_stored_owner())
         statements.extend(_handoff())
         statements.extend(_dispatch())
+        statements.extend(_packed_dispatch())
         statements.extend(_sessions())
         statements.extend(_schedule())
         units.append(("ExecutionControls.v", ("\n".join(statements) + "\n").encode()))

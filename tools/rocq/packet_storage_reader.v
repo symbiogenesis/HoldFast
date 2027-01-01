@@ -253,7 +253,7 @@ Definition issued reader raw reply a d inp :=
   exists log out, K.segment reader (caller raw reply) log out /\ preserved reply out /\
     S.registers out 14 = grant a d inp /\
     S.registers out 15 = Some (false, if O.live inp then 1 else 0) /\
-    reads out inp /\
+    reads out inp /\ (exists s, S.Represents out s /\ V.reads s a d inp) /\
     let '(lo,hi) := L.extent a d inp in safe lo hi out.
 
 Local Opaque run execute R.replay classifier_exit.
@@ -274,8 +274,10 @@ Proof.
   - split.
     + rewrite (K.register _ _ _ _ _ _ 14 path ran eq_refl).
       exact (grant_word _ _ _ _ view).
-    + split; [|exact (conj (payload _ _ _ _ _ same view) (confinement _ _ _ _ _ same view))].
-      apply R.raw_scalar. exact (eq_trans (S.at_register _ _ same 15) (O.flag_correct _ _ bit)).
+    + split.
+      * apply R.raw_scalar. exact (eq_trans (S.at_register _ _ same 15) (O.flag_correct _ _ bit)).
+      * split; [exact (payload _ _ _ _ _ same view)|]. split; [now exists s|].
+        exact (confinement _ _ _ _ _ same view).
 Qed.
 
 Theorem issue reader code p a m d pkt raw reply :

@@ -31,6 +31,8 @@ _LAWS = (
     "PacketStorageOwner.release", "PacketStorageOwner.ownership", "PacketStorageOwner.handoff",
     "PacketStorageOwner.through", "PacketStorageCleanup.interruptions",
     "PacketStorageCleanup.incomplete", "PacketStorageCleanup.completed", "PacketStorageCleanup.continuation",
+    "PacketStorageDispatch.initial", "PacketStorageDispatch.advance", "PacketStorageDispatch.agreement",
+    "PacketStorageDispatch.histories", "PacketStorageDispatch.privacy",
     "PacketGuardExecution.instruction", "PacketGuardExecution.sequence", "PacketGuardExecution.reject",
     "PacketGuardExecution.program_legal", "PacketGuardExecution.bounded", "PacketGuardExecution.guard",
     "PacketGuardExecution.trace", "PacketGuardExecution.raw_inputs",
@@ -495,6 +497,7 @@ def units(
                             "packet_sentry_switch.v", "packet_startup.v", "packet_roundtrip.v", "packet_storage_call.v",
                             "packet_callback_order.v", "packet_abi.v", "packet_handoff.v", "packet_restart.v",
                             "packet_storage_reader.v", "packet_storage_owner.v", "packet_storage_cleanup.v",
+                            "packet_storage_dispatch.v",
                             "packet_schedule.v", "packet_progress.v", "packet_transport.v", "packet_control.v",
                             "packet_resumed_control.v", "packet_physical_stack.v", "packet_verdict.v")]
     sources.extend(((GENERATED, generated), (STORED, stored)))
