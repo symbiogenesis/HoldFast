@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Prepare the [FreeHold packet pilot](../README.md#freehold-packet-pilot-replay) for independent review."""
 
+import posixpath
 import re
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
@@ -15,6 +16,7 @@ from toolchain import (
     freehold_handoff,
     native_slot_replay,
     native_stage0_ir,
+    packages,
     packet_bundle,
     packet_clight,
     packet_clight_representation,
@@ -193,6 +195,15 @@ def _section(revision: str, files: dict[str, str]) -> Report:
     return {"files_sha256": files, "inventory_sha256": sha256_bytes(inventory.encode("ascii"))}
 
 
+def _package_frontend(closure: dict[str, str]) -> Report:
+    """Preserve the literal [lock keys](packages.py#_producer) when looking up committed paths."""
+    try:
+        inputs = {name: closure[posixpath.normpath(f"tools/{name}")] for name in packages.PRODUCER_INPUTS}
+    except KeyError as error:
+        raise ValueError(f"missing committed package input: {error.args[0]}") from error
+    return {"inputs_sha256": inputs, "frontend_sha256": json_digest(inputs)}
+
+
 def prepare(root: Path, output: Path, ccomp: Path, *, base: str | None = None, with_replays: bool = False,
             with_clight: bool = False, with_native: bool = False) -> Report:
     """Publish the pilot and all requested replay groups in a single directory rename."""
@@ -269,12 +280,11 @@ def prepare(root: Path, output: Path, ccomp: Path, *, base: str | None = None, w
             groups["clight"] = _clight_reports(root, stage, compiler, decision)
         if with_native:
             groups["native"] = _native_replays(root, stage, files)
-        if groups:
-            if (file_sha256(compiler) != packet_clight._CCOMP or corpus.git_revision(root) != revision
-                    or corpus.committed_source_closure(root, revision) != closure):
-                raise ValueError("pilot compiler or source changed during supplemental replay")
-            for group in groups.values():
-                prepared.update(group)
+        for group in groups.values():
+            prepared.update(group)
+        if (file_sha256(compiler) != packet_clight._CCOMP or corpus.git_revision(root) != revision
+                or corpus.committed_source_closure(root, revision) != closure):
+            raise ValueError("pilot compiler or source changed during replay")
         protected_entry = cast("Report", verified["protected_entry"])
         if with_replays:
             originals[receipt] = replay["receipt_sha256"]
@@ -322,6 +332,7 @@ def prepare(root: Path, output: Path, ccomp: Path, *, base: str | None = None, w
                     "ccomp_sha256": decision["ccomp_sha256"], "receipt_sha256": review["receipt_sha256"],
                     "manifest_sha256": review["manifest_sha256"],
                     "prepared_replays_sha256": file_sha256(stage / "replays.json"),
+                    "package_frontend": _package_frontend(closure),
                     "sections": {key: _section(revision, group) for key, group in groups.items()},
                     "deployed_claims": verified["deployed_claims"], "production_admission": False,
                     "artifact_accepted": False, "full_machine_refinement_closed": False,

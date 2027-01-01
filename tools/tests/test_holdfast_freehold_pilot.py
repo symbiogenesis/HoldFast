@@ -19,6 +19,7 @@ from toolchain import (
     native_slot_replay,
     native_stage0_ir,
     native_stage0_opt,
+    packages,
     packet_clight,
     packet_clight_representation,
     packet_protected,
@@ -46,7 +47,9 @@ def _changes() -> None:
 
 def _publish() -> None:
     copy = "examples/copy_service.hf"
-    with committed_sandbox({first_slice.EXAMPLE: "packet", copy: "copy"}) as (root, revision):
+    sources = {first_slice.EXAMPLE: "packet", copy: "copy", "tools/rocq/paired_sort.v": "proof",
+               "tools/toolchain/loan_saturation.py": "loans"}
+    with committed_sandbox(sources) as (root, revision):
         output = root / "pilot"
         compiler = root / "ccomp"
         compiler.write_bytes(b"compiler")
@@ -146,6 +149,18 @@ def _publish() -> None:
                     freehold_pilot.prepare(root, output, compiler)
                 ensure(not output.exists(), f"published partial evidence after altered {tamper}")
             tamper = ""
+            for subject in (compiler, root / copy):
+                original = subject.read_bytes()
+
+                def change_input(*_args: object, **_kwargs: object) -> dict[str, object]:
+                    subject.write_bytes(b"changed")
+                    return decision
+
+                with patch.object(packet_clight_representation, "qualify", side_effect=change_input), raises(
+                        ValueError, msg=f"pilot accepted a change to {subject.name} during the decision proof"):
+                    freehold_pilot.prepare(root, output, compiler)
+                ensure(not output.exists(), "published a pilot after its inputs changed")
+                subject.write_bytes(original)
             review = freehold_pilot.prepare(root, output, compiler, base=revision)
             args = build.call_args.kwargs
             ensure(args["packet_receipt_path"] == root / "slice/attempt.json"
@@ -233,6 +248,10 @@ def _replays(root: Path, compiler: Path, revision: str, decision: dict[str, obje
             with patch.dict(target, {key: bad}), raises(ValueError, msg=f"prepared replay accepted changed {key}"):
                 freehold_pilot.prepare(root, output, compiler, base=revision, with_replays=True)
             ensure(not output.exists(), f"published partial replay after changed {key}")
+        with patch.object(corpus, "git_revision", side_effect=[revision, "0" * len(revision)]), raises(
+                ValueError, msg="prepared replay accepted a different final revision"):
+            freehold_pilot.prepare(root, output, compiler, base=revision, with_replays=True)
+        ensure(not output.exists(), "published a replay across revisions")
         result = freehold_pilot.prepare(root, output, compiler, base=revision, with_replays=True)
         pilot = output / "review"
         ensure(json.loads((pilot / "review.json").read_bytes()) == review
@@ -289,7 +308,10 @@ def _supplements(root: Path, revision: str, compiler: Path, pilot: Path, replays
         return freehold_pilot.prepare(root, directory, compiler, base=revision, with_replays=replay,
                                      with_clight="clight" in groups, with_native="native" in groups)
 
+    inputs = {"toolchain/../rocq/paired_sort.v": sha256_bytes(b"proof"),
+              "toolchain/loan_saturation.py": sha256_bytes(b"loans")}
     with (
+        patch.object(packages, "PRODUCER_INPUTS", tuple(inputs)),
         patch.object(packet_clight, "qualify", return_value=additions) as add,
         patch.object(native_stage0_ir, "qualify_native_stage0_ir", return_value=ir) as stage0,
         patch.object(native_stage0_opt, "qualify_native_stage0_opt", return_value=opt) as optimizer,
@@ -304,6 +326,7 @@ def _supplements(root: Path, revision: str, compiler: Path, pilot: Path, replays
             index = prepare(directory, *selection)
             ensure(json.loads((directory / "bundle.json").read_bytes()) == index
                    and index["scope"] == "holdfast-freehold-replay-bundle" and index["schema"] == 1
+                   and index["package_frontend"] == {"inputs_sha256": inputs, "frontend_sha256": json_digest(inputs)}
                    and index["base_revision"] == index["git_revision"] == revision
                    and index["prepared_replays_sha256"] == file_sha256(directory / "replays.json")
                    and all(index[key] == decision[key] for key in ("ccomp_sha256", "source_closure_sha256", "receipt_sha256"))
@@ -335,6 +358,10 @@ def _supplements(root: Path, revision: str, compiler: Path, pilot: Path, replays
         optimizer.assert_called_with(root, replay_rocq=True)
 
         failed = root / "failed"
+        with patch.object(packages, "PRODUCER_INPUTS", ("missing.py",)), raises(
+                ValueError, msg="accepted package input missing from the committed files"):
+            prepare(failed, "clight")
+        ensure(not failed.exists(), "published a bundle with an incomplete package fingerprint")
         for target, key, bad in (
             (additions, "receipt_sha256", "different"), (clight["read"], "ccomp_sha256", "wrong"),
             (clight["loop"], "producer_revision", "other"), (clight["caller"], "proof_replayed", 1),

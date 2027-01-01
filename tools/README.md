@@ -808,8 +808,10 @@ pass. Keep these files together under `$review`.
 
 Before publication the producer checks both clients' source identities before
 and after erasure, the slot proof inventory, the live producer verdicts and
-the decision's compiler and proof identities. It rereads the staged reports,
-projection and receipts to detect changes during replay.
+the decision's compiler and proof identities. After the last proof, every
+mode checks the compiler digest, Git revision and tracked file contents
+again. It rereads the staged reports, projection and receipts to detect
+changes during replay.
 The schema 1 verifier checks the `handoff/` directory. FreeHold's
 [pilot reader](https://github.com/symbiogenesis/FreeHold/blob/6901213b75c42be3e61d5db8530f79ff9a4cc3e6/tools/vos/holdfast_pilot.py#L184)
 checks the index and adjacent reports against the prior handoff.
@@ -841,6 +843,16 @@ passes. It prints the same index it writes to `bundle.json`. Schema 1
 source closure, compiler, packet receipt and handoff manifest. The
 [existing replay index](#freehold-packet-pilot-replay) still binds the
 review, instance and history. Keep the original guest runs.
+
+**Check the package locks.** Compare `package_frontend.inputs_sha256`
+with FreeHold's [independent input list](https://github.com/symbiogenesis/FreeHold/blob/main/tools/vos/holdfast_copy.py#L147).
+Each key is relative to `tools/`. Resolve it when looking up the file in
+the handoff's `source_closure`. Keep the literal key, including any `../`,
+when hashing the map as sorted compact ASCII JSON. The result must equal
+`package_frontend.frontend_sha256` and `producer.frontend_sha256` in
+both copy-service locks and the [interface locks](../docs/tooling/elaboration-prototype.md#checking-a-freehold-export).
+The [package builder](toolchain/packages.py#_producer) uses the same keys.
+Review each added or removed input before changing the consumer's list.
 
 Check the following fields against the files before using the digests.
 The two optional sections appear only when selected.
