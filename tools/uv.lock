@@ -22,15 +22,10 @@ wheels = [
 name = "holdfast-tools"
 version = "0"
 source = { virtual = "." }
+default-groups = ["dev", "inspection", "site"]
 dependencies = [
     { name = "filelock" },
     { name = "jsonschema-rs" },
-    { name = "markdown-it-py" },
-    { name = "musil" },
-    { name = "pyelftools" },
-    { name = "pygments" },
-    { name = "tree-sitter" },
-    { name = "tree-sitter-c" },
 ]
 
 [package.dev-dependencies]
@@ -38,6 +33,16 @@ dev = [
     { name = "ruff" },
     { name = "rumdl", marker = "platform_machine != 'ARM64' or sys_platform != 'win32'" },
     { name = "ty" },
+]
+inspection = [
+    { name = "musil" },
+    { name = "pyelftools" },
+    { name = "tree-sitter" },
+    { name = "tree-sitter-c" },
+]
+site = [
+    { name = "markdown-it-py" },
+    { name = "pygments" },
 ]
 workflows = [
     { name = "zizmor" },
@@ -47,12 +52,6 @@ workflows = [
 requires-dist = [
     { name = "filelock", specifier = "==4.7.0" },
     { name = "jsonschema-rs", specifier = "==0.68.0" },
-    { name = "markdown-it-py", specifier = "==4.4.0" },
-    { name = "musil", specifier = "==0.36.22" },
-    { name = "pyelftools", specifier = "==0.33" },
-    { name = "pygments", specifier = "==2.21.1" },
-    { name = "tree-sitter", specifier = "==0.27.0" },
-    { name = "tree-sitter-c", specifier = "==0.24.2" },
 ]
 
 [package.metadata.requires-dev]
@@ -60,6 +59,16 @@ dev = [
     { name = "ruff", specifier = "==0.17.8" },
     { name = "rumdl", marker = "platform_machine != 'ARM64' or sys_platform != 'win32'", specifier = "==0.4.4" },
     { name = "ty", specifier = "==1.5.0" },
+]
+inspection = [
+    { name = "musil", specifier = "==0.36.22" },
+    { name = "pyelftools", specifier = "==0.33" },
+    { name = "tree-sitter", specifier = "==0.27.0" },
+    { name = "tree-sitter-c", specifier = "==0.24.2" },
+]
+site = [
+    { name = "markdown-it-py", specifier = "==4.4.0" },
+    { name = "pygments", specifier = "==2.21.1" },
 ]
 workflows = [{ name = "zizmor", specifier = "==1.33.1" }]
 

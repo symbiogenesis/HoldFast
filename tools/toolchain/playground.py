@@ -47,8 +47,8 @@ from toolchain.lsp import Server
 from toolchain.lsp_proofs import assertion_token
 from toolchain.playground_worker import TIMEOUT_EXIT, verify_parser_digest
 from toolchain.protocol_json import MAX_BODY_BYTES, decode_message, encode_body
-from toolchain.site import SiteFile, build_site
 from toolchain.source import SourceSnapshot
+lazy from toolchain.site import SiteFile, build_site
 
 MAX_SESSIONS = 8
 SESSION_IDLE_SECONDS = 1800

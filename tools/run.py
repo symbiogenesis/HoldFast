@@ -110,7 +110,7 @@ def main(argv: list[str] | None = None) -> int:
         return _run_in_wsl(root, command, command_args)
 
     if command.environment != "stdlib":
-        exit_code = toolenv.bootstrap(root, args, runtime=command.environment == "runtime")
+        exit_code = toolenv.bootstrap(root, args, environment=command.environment)
         if exit_code is not None:
             return exit_code
 
