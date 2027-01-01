@@ -448,12 +448,15 @@ Exports are limited to JSON receipts.
 ### Generated development tests
 
 The [generated-test runner](tools/toolchain/generated_tests.py) pins Hypothesis
-6.178.0 (MPL-2.0) and its dependency `sortedcontainers` 2.4.0 (Apache-2.0,
+6.179.0 (MPL-2.0) and its dependency `sortedcontainers` 2.4.0 (Apache-2.0,
 copyright 2014–2019 Grant Jenks). The Hypothesis source archive includes
 `vendor/pretty.py` with Armin Ronacher's BSD notice, a public-domain leap-second
 table, and the IANA root-zone table. The wheels contain a native extension
 built from MPL-2.0 Rust source. The wheels lack separate notices for the
-extension's Cargo dependencies. The runner installs the pinned versions in
+extension's Cargo dependencies. The bundled HypoFuzz frontend includes
+MIT, ISC, BSD-3-Clause and combined CC-BY-4.0 and MIT notices. HoldFast
+does not distribute the wheels or serve the frontend.
+The runner installs the pinned versions in
 an isolated environment and verifies installed versions, license digests and
 the Hypothesis native extension digest. The repository retains HoldFast-authored
 regression data. [Generated-test contract](docs/tooling/tooling-protocols.md#generated-development-tests)

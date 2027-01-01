@@ -30,12 +30,12 @@ from toolchain.lsp import MAX_CHANGES, MAX_DOCUMENTS, Server
 from toolchain.lsp_format import formatting_edits
 from toolchain.source import MAX_URI_BYTES, SourceSnapshot
 
-CANDIDATE_VERSIONS: dict[str, str] = {"hypothesis": "6.178.0", "sortedcontainers": "2.4.0"}
-COOLDOWN_CUTOFF = "2026-12-24T21:08:25Z"
+CANDIDATE_VERSIONS: dict[str, str] = {"hypothesis": "6.179.0", "sortedcontainers": "2.4.0"}
+COOLDOWN_CUTOFF = "2026-12-29T03:52:45Z"
 
 EXPECTED_LICENSE_SHA256: dict[str, tuple[str, str]] = {
     "hypothesis": (
-        "hypothesis-6.178.0.dist-info/licenses/LICENSE.txt",
+        "hypothesis-6.179.0.dist-info/licenses/LICENSE.txt",
         "ac89037bac63550644dce8cf32c6765e5fab9dc1a1ce94b89f8a805f341a6750",
     ),
     "sortedcontainers": (
@@ -45,14 +45,14 @@ EXPECTED_LICENSE_SHA256: dict[str, tuple[str, str]] = {
 }
 
 EXPECTED_NATIVE_SHA256: frozenset[str] = frozenset({
-    "29c4d3759681c4e7aa575a9fa9d8bf5f70f6dda6852e6ef253b785f661d90256",
-    "a063f9fdcb0118cd2ba169fefd77b159ac11bb3e251b176ec326caa15e1f9be1",
-    "a6856cbd400142683e1f6f458e8538cc12da8c47837c4beee7b5870ddc17259b",
-    "d01092e8b46fe96b11b119161629a9611d220a60559dfd238423f79b59e3bf3b",
-    "d6b322de8f947120edbb43b2414e35006acf9de344b45f226be90bba65c276ac",
-    "e4c1ba2dd56424bad5675c2c8ca7719050270366aeb15be7f5936d3f58a3d7d2",
-    "ef54e059ecdcf67735986fc8a308269fe3cf50ae8fe3b7a6d06c63d2880c061a",
-    "f02c9a3460ce9173dc7c0cfaacbd0014823d011d698bc2d19ce33ac3a98e88d0",
+    "57e244ab79eadcf68710895c59092eeba45e3513dbe22d8e59493410c89a7cd3",
+    "9235690e7fe46ea67b7f2510b820f654856b22d7ef02b2fa788108398ffcc6c7",
+    "9e3840c6d2dde3f3b1a49dd95ceb81c2334b38f002c5623474f464a81e31f818",
+    "9f2932e05825fdb4865db40dd169e998c86066c4bdea0b28a4c43d6957b5037e",
+    "b593623ae982f8edf54b1bd17d89417bb0406a4228aa09cd7333361fd80852f0",
+    "b8864bc3c0ee2769e854388368cc1c0043695ef7d34d72bdd092165ed1dcaa82",
+    "c7db76b5320ab967d5b12fddea549f77a72bc1c1a2ce70546a6dfb4042b5b0b1",
+    "cdfafadd4366d0e741f270b9ad88d3ef53758d940533ac52a99f0c1d60b375a2",
 })
 
 DEFAULT_SEED = 20261107
@@ -2059,7 +2059,7 @@ def run_hypothesis_campaign_in_process(
         "adoption_disposition": {
             "promote_to_ordinary_closure": False,
             "reason": (
-                "Keep hypothesis==6.178.0 (MPL-2.0, with compiled Rust/PyO3 _native extension "
+                "Keep hypothesis==6.179.0 (MPL-2.0, with compiled Rust/PyO3 _native extension "
                 "whose published wheels omit separate crate license texts) as an isolated "
                 "development-only instrument provisioned in a temporary venv by `holdfast generated-tests`, "
                 "while retaining the independent coordinate/overlay/formatter models and explicit "
@@ -2077,7 +2077,7 @@ def qualify_isolated_campaign(
     step_count: int = DEFAULT_STEP_COUNT,
     timeout_seconds: int = DEFAULT_TIMEOUT_SECONDS,
 ) -> dict[str, object]:
-    """Provision `hypothesis==6.178.0` in a disposable venv and run the bounded campaign."""
+    """Provision `hypothesis==6.179.0` in a disposable venv and run the bounded campaign."""
     pyversion.require_supported(root)
     requirements = wheel_pins.requirements(wheel_pins.read(root), CANDIDATE_VERSIONS)
     uv_bin = shutil.which("uv")
