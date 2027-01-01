@@ -711,11 +711,11 @@ def qualify_lending_loop_lowering(
         "axioms": [],
         "safety_replay": replay,
         "theorems": list(LENDING_LOOP_LOWERING_THEOREMS),
-        "resource_theorems": list(RESOURCE_THEOREMS) if replay else [],
+        "resource_theorems": list(RESOURCE_THEOREMS) if replay is not None else [],
         "filter_trace": {
             **trace,
             "gallina_sha256": sha256_bytes(checked.gallina.encode()),
-            "kernel_theorem": "LendingReplay.executions" if replay else None,
+            "kernel_theorem": "LendingReplay.executions" if replay is not None else None,
         },
         "receipt_summary": receipt_summary,
         "execution": exec_report,

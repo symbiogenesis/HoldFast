@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+/* SPDX-License-Identifier: Apache-2.0 */
 // The generated filter calls the observation functions before accessing memory.
 // [Kernel comparison](../rocq/lending_loop_replay.v#executions)
 
