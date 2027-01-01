@@ -639,8 +639,9 @@ check real client behavior separately.
 ## Acceptance and remaining qualification
 
 Run `python tools/run.py holdfast-lsp --qualify-clients` to check the advertised
-pure editor features in Neovim 0.11.0 and Vim 9.1.2141 with the pinned
-`yegappan/lsp` plugin. The qualifier checks wire transcripts and editor state,
+pure editor features in Neovim 0.11.0 and Vim with the pinned
+`yegappan/lsp` plugin. The qualifier uses Vim 9.2.1600 on Windows and
+Vim 9.1.2141 on Ubuntu 26.04. It checks wire transcripts and editor state,
 including full and incremental change delivery. Use `--output FILE` to save
 its schema-2 report.
 [Client qualifier](../../tools/toolchain/lsp_clients.py) · [Behavioral controls](../../tools/tests/test_holdfast_lsp_clients.py) · [Wider requirements](tooling-protocols.md#qualification-and-delivery)

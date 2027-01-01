@@ -44,8 +44,10 @@ NEOVIM_TAG = f"v{NEOVIM_VERSION}"
 NEOVIM_LICENSE_URL = f"https://raw.githubusercontent.com/neovim/neovim/{NEOVIM_TAG}/LICENSE.txt"
 NEOVIM_LICENSE_SHA256 = "e1ff044cabc90a87faf9356618a5c43078c020c3c5e98a4dee570dd098da043d"
 
-VIM_VERSION = "9.1.2141"
-VIM_TAG = f"v{VIM_VERSION}"
+VIM_WINDOWS_VERSION = "9.2.1600"
+VIM_WINDOWS_DOWNLOAD = f"https://github.com/vim/vim-win32-installer/releases/download/v{VIM_WINDOWS_VERSION}"
+VIM_LINUX_VERSION = "9.1.2141"
+VIM_VERSION = VIM_WINDOWS_VERSION if sys.platform == "win32" else VIM_LINUX_VERSION
 VIM_LINUX_BINARY = Path("/usr/bin/vim")
 VIM_LINUX_UGANDA = Path("/usr/share/vim/vim91/doc/uganda.txt")
 VIM_LINUX_COPYRIGHT = Path("/usr/share/doc/vim-common/copyright")
@@ -53,14 +55,14 @@ VIM_LINUX_UGANDA_SHA256 = "e8863e53a3a6e4e2ae33c4465f189f439d3125a5099865f7b0233
 VIM_LINUX_COPYRIGHT_SHA256 = "302e996bdc0ed227fafe0531c2b6fb5359c69efe1592f34ba22186be2497c3c9"
 VIM_LINUX_AARCH64_SHA256 = "600795c5eaa3320daa68a7b56e14efce25bd3bf4bb2181a02a28344f587137a6"
 
-YEGAPPAN_LSP_COMMIT = "58eac06e81bad174cfa897614ae01adf0d31d10a"
+YEGAPPAN_LSP_COMMIT = "04fa7de0fe50183aea6c9b1f513a1b5c972622b0"
 YEGAPPAN_LSP_URL = f"https://github.com/yegappan/lsp/archive/{YEGAPPAN_LSP_COMMIT}.tar.gz"
-YEGAPPAN_LSP_ARCHIVE_SHA256 = "3c7d0eeb410708b0096251401da4a4290e10b3aff233a75358468b69c0f1d9cb"
+YEGAPPAN_LSP_ARCHIVE_SHA256 = "f4f07103ae3270de5462e3559248e8e0d44c47c7b26a186d766890929af06050"
 YEGAPPAN_LSP_PREFIX = f"lsp-{YEGAPPAN_LSP_COMMIT}"
 YEGAPPAN_LSP_FILES_SHA256: dict[str, str] = {
     "LICENSE": "1cd90ab40fd08eeff7573eecc935d076e45c7e01e7a86ff96c89f8a58b6094f6",
     "plugin/lsp.vim": "3d8d083485fdc56009cfbaee42f2e76f85d87f01d4dc536cb7619dfaa10d04e3",
-    "autoload/lsp/lspserver.vim": "816d57d2f5620e22e57ba8ccd63eb60bbabfcf765eca62abc99d870668183b6c",
+    "autoload/lsp/lspserver.vim": "265fbf3d73d12c3d66223ed76c0ff2b0d589fff685d084cab3ef1b01fcd90988",
 }
 
 
@@ -131,31 +133,31 @@ NEOVIM_PINS[("win32", "ARM64")] = NEOVIM_PINS[("win32", "AMD64")]
 
 VIM_WINDOWS_PINS: dict[str, ArchivePin] = {
     "ARM64": ArchivePin(
-        url=f"https://github.com/vim/vim-win32-installer/releases/download/{VIM_TAG}/gvim_{VIM_VERSION}_arm64.zip",
-        filename=f"gvim_{VIM_VERSION}_arm64.zip",
-        archive_sha256="7d2236366ae48b908b24e098e3cb1983e1cd6e3587ea121b261ecb71aed063ff",
-        prefix="vim/vim91",
+        url=f"{VIM_WINDOWS_DOWNLOAD}/gvim_{VIM_WINDOWS_VERSION}_arm64.zip",
+        filename=f"gvim_{VIM_WINDOWS_VERSION}_arm64.zip",
+        archive_sha256="f95bfc4ffae8a612fbbc6293e270417ff320f2945450d4526325e4ea1737b726",
+        prefix="vim/vim92",
         executable="vim.exe",
         required_sha256={
-            "vim.exe": "0e6ac7181288b7f880efd03f342c9699124cb8424a2c6f9998832b3bc6297426",
-            "vim64.dll": "92a13be885e0b9ce06f69cefd4194b5d37dff306cc7ea4123a635f9afcbd7a26",
-            "libsodium.dll": "515d8f360540fa2a18e9b4402b738a7572cb3ec0b010f446f7a8facf47eeb96a",
-            "LICENSE.txt": "85b94ff37491a7c25873c8b18ba3cb843c7ced100712788e16d80d629d5d5f0d",
-            "doc/uganda.txt": "2368b1d5cb54728c1f689130175706dfb43f9798ecf60730f486b44d8944446e",
+            "vim.exe": "862da752e61207915989c0b2aaabeeb7f23c44d550ed77415969d6b5645d91ea",
+            "vim64.dll": "5774a9d5ef156df16b3e55350b8e6568700f3d2781efb87e1ade808753d219fd",
+            "libsodium.dll": "bff912f6988a072fc097ccb1a0669c6cd412807c127509aedba81aa0a022987e",
+            "LICENSE.txt": "0b3f1f330cb1b179bb17c7c687d4cec601e0aa3462bc7f890ad4c3888d37d720",
+            "doc/uganda.txt": "6cb5f72606f226ef9bb86f86f71732722b97ddb237ee0250744a3a1910b34991",
         },
     ),
     "AMD64": ArchivePin(
-        url=f"https://github.com/vim/vim-win32-installer/releases/download/{VIM_TAG}/gvim_{VIM_VERSION}_x64.zip",
-        filename=f"gvim_{VIM_VERSION}_x64.zip",
-        archive_sha256="85ea6c1955770d6a12cf919d279af1c44c7fe48a2e86f767ac9f6c6ba36fb73c",
-        prefix="vim/vim91",
+        url=f"{VIM_WINDOWS_DOWNLOAD}/gvim_{VIM_WINDOWS_VERSION}_x64.zip",
+        filename=f"gvim_{VIM_WINDOWS_VERSION}_x64.zip",
+        archive_sha256="0e478f35349cf40d55eda9f5e44722aab89af6dc65b99ec796ed343ab8337bd9",
+        prefix="vim/vim92",
         executable="vim.exe",
         required_sha256={
-            "vim.exe": "f79a4bcd8bbcb01d9ce9938ef1890afc35a09d8db85bbb609c84043fe1b66e62",
-            "vim64.dll": "0ed4298eda1f55b2f2ed655fc9216c3a5c48f1e1391619fabeed92346a65f131",
-            "libsodium.dll": "f1b56eb55a86edee37a2614c8bd38272ac325ec6fa6fa7a4088a4d1a42815c4c",
+            "vim.exe": "3f56214e4ab0dff781abd2f58d565dcb6b2c53b93bc19f7e3a1d8f096165616c",
+            "vim64.dll": "d154b050ae274bef8f3ede57433b546f3af7606a9eab977424cb64c67ba09443",
+            "libsodium.dll": "8b6c2fc823e60c7a181c5eb333871dac1432a042bc2d8eb420b11642c425c1d1",
             "LICENSE.txt": "0b3f1f330cb1b179bb17c7c687d4cec601e0aa3462bc7f890ad4c3888d37d720",
-            "doc/uganda.txt": "2368b1d5cb54728c1f689130175706dfb43f9798ecf60730f486b44d8944446e",
+            "doc/uganda.txt": "6cb5f72606f226ef9bb86f86f71732722b97ddb237ee0250744a3a1910b34991",
         },
     ),
 }
@@ -854,6 +856,7 @@ def RunQualification()
 
   execute 'bwipeout! ' .. bnr
   lserver.stopServer()
+  WaitUntil(() => filereadable(transcript_path) == 1, 'server transcript after shutdown')
 
   var out = {
     client: 'vim-yegappan-lsp',
@@ -1069,6 +1072,15 @@ def _stage_neovim(cache_dir: Path, stage_dir: Path) -> tuple[Path, dict[str, obj
     }
 
 
+def _check_vim_version(output: str, version: str) -> None:
+    series, patch = version.rsplit(".", 1)
+    _require(
+        output.startswith(f"VIM - Vi IMproved {series} ")
+        and re.search(rf"^Included patches: [0-9, -]+-{patch}$", output, re.MULTILINE) is not None,
+        f"unexpected Vim --version output for {version}",
+    )
+
+
 def _stage_vim_and_plugin(cache_dir: Path, stage_dir: Path) -> tuple[Path, Path, dict[str, object]]:
     plugin_pin = ArchivePin(
         url=YEGAPPAN_LSP_URL,
@@ -1134,7 +1146,7 @@ def _stage_vim_and_plugin(cache_dir: Path, stage_dir: Path) -> tuple[Path, Path,
             )
         vim_exe = resolved_vim
         vim_metadata = {
-            "source": "ubuntu-24.04-vim",
+            "source": "ubuntu-26.04-vim",
             "executable_path": str(resolved_vim),
             "executable_sha256": exe_sha,
             "uganda_sha256": uganda_sha,
@@ -1149,12 +1161,8 @@ def _stage_vim_and_plugin(cache_dir: Path, stage_dir: Path) -> tuple[Path, Path,
         timeout=30,
         check=False,
     )
-    _require(
-        done.returncode == 0
-        and "VIM - Vi IMproved 9.1" in done.stdout
-        and "-2141" in done.stdout,
-        "unexpected Vim --version output",
-    )
+    _require(done.returncode == 0, "Vim --version failed")
+    _check_vim_version(done.stdout, VIM_VERSION)
     return vim_exe, plugin_root, {
         "name": "vim-yegappan-lsp",
         "vim_version": VIM_VERSION,
