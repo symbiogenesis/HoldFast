@@ -359,7 +359,8 @@ static const struct hf_expected hf_paths[] = {{
     control_plane = ("epoch", "late", "repeated", "burst", "price",
                      "unread", "quarantine", "reincarnation", "wrap", "occupancy", "lifetime",
                      "partial_bind", "stale_output", "partial_take", "receipt_order", "peer_generation",
-                     "rollover", "restart_price", "lost_quarantine")
+                     "rollover", "restart_price", "lost_quarantine",
+                     "stale_drain", "drain_charge", "drain_commit", "drain_hold")
     faults = (*enumerate(controls, 11), *enumerate(control_plane, 31))
     result = c11_oracle.replay(
         label="structured request", stem="request", prefix="holdfast-request-",
@@ -373,6 +374,8 @@ static const struct hf_expected hf_paths[] = {{
         "dispatch": {
             "assignments": len(cases), "turns": 5, "max_rows": 9, "max_ticks": 14,
             "paired_paths": len(indices) ** 2, "paired_exits": len({case.status for case in indices}) ** 2,
+            "drain": {"paired_cuts": 6 * len(indices) ** 2, "turns": 2, "slot_ticks": 13,
+                      "gap": 3, "readout": 3, "pair_ticks": 44},
             "mixed_batches": 256 * 256, "held_cuts": [254, 255, 256],
             "epochs": 256, "lifetime_calls": 2 * 256 * 256, "pair_ticks": 98, "gap": 3,
             "manifest": {

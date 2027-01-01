@@ -59,13 +59,16 @@ def _replay() -> None:
                "missing ordered pairs of paths or exit statuses")
         ensure((dispatch["mixed_batches"], dispatch["held_cuts"]) == (65536, [254, 255, 256]),
                "missing paired campaign through rollover and quarantine")
+        ensure(dispatch["drain"] == {"paired_cuts": 98304, "turns": 2, "slot_ticks": 13,
+                                     "gap": 3, "readout": 3, "pair_ticks": 44},
+               "missing boundary cancellation or paired collection charges")
         manifest = cast("dict[str, object]", dispatch["manifest"])
         ensure((manifest["slot_bytes"], manifest["service_bytes"], manifest["table_bytes"]) == (56, 116, 2322),
                "missing serialized service storage")
         units = cast("dict[str, str]", report["units"])
         ensure({"handler_visitor.v", "handler_cadence.v", "handler_lease.v", "handler_budget.v",
                 "handler_dispatch.v", "handler_restart.v", "handler_service.v",
-                "handler_batch.v", "handler_campaign.v"} <= units.keys(),
+                "handler_batch.v", "handler_campaign.v", "handler_drain.v"} <= units.keys(),
                "missing runtime units")
         audited = cast("list[str]", report["theorems"])
         ensure({"HandlerWitness.machine", "HandlerWitness.schedule", "HandlerWitness.lease",
@@ -77,10 +80,12 @@ def _replay() -> None:
                 "HandlerBatch.stale_pair", "HandlerBatch.recovery_gate", "HandlerBatch.overhead",
                 "HandlerBatch.encoded_admission", "HandlerBatch.encoded_collection",
                 "HandlerBatch.encoded_restart", "HandlerBatch.increment_bound", "HandlerCampaign.advance",
-                "HandlerCampaign.execute_pair", "HandlerWitness.paired_campaign"} <= set(audited),
+                "HandlerCampaign.execute_pair", "HandlerWitness.paired_campaign", "HandlerDrain.certificate",
+                "HandlerDrain.boundaries", "HandlerDrain.gate", "HandlerDrain.drain",
+                "HandlerDrain.tight", "HandlerWitness.drain_pair"} <= set(audited),
                "missing runtime audit")
         faults = cast("list[dict[str, object]]", native["fault_controls"])
-        ensure([f["exit_code"] for f in faults] == [*range(11, 27), *range(31, 50)],
+        ensure([f["exit_code"] for f in faults] == [*range(11, 27), *range(31, 54)],
                "wrong native refusal")
         boundary = source.replace(b"17", b"0").replace(b"25", b"255")
         ensure(handler_request.project(compiled, boundary)[:2] == (0, 255), "wrong byte inputs")

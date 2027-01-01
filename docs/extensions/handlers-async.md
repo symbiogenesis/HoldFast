@@ -677,6 +677,33 @@ The proofs cover a field model of the serialized service. Native replay
 checks the compiled C11 behavior on the selected cases. Target instruction
 correspondence and timing still require platform evidence.
 
+### Cancelling and collecting a pair
+
+At any rotation boundary after admission and before collection, the
+[owner](../../tools/toolchain/handler_dispatch.c#hf_drain_pair) may cancel both
+requests and collect their receipts. It checks both keys before changing
+either slot or any output. A stale peer refuses the whole call.
+The owner supplies four operation answers and receives four activity
+records in rotation order, including visits to already finished slots.
+The answers occupy 16 bytes and the records occupy 192 bytes in the
+[local layout](#dispatch-and-cooperative-restart).
+
+The [drain proof](../../tools/rocq/handler_drain.v#pair) considers arbitrary
+earlier offers. A new cancellation costs at most seven units and reaches
+the cleanup checkpoint. The repeated offer completes cleanup in at most six
+more. A slot already cleaning up or past commit needs at most one activation.
+A completed slot keeps its result. The published flag and sum stay unchanged
+in every case, even if cleanup or the reuse gate fails. Collection leaves
+a held slot in quarantine.
+
+Two rotations and paired collection cost at most `26 + 4*g + 2*readout`,
+where each dispatch gap costs at most `g`. At three units per gap and
+readout the [pending child case](../../tools/rocq/handler_drain.v#tight)
+attains 44 units. The [C11 replay](../../tools/toolchain/handler_dispatch_oracle.c#hf_drain_cut)
+checks all six boundaries of all 16,384 ordered path pairs. These bounds
+begin when the serialized owner starts the drain. They assume the declared
+operation costs and exclude the delivery delay to that boundary.
+
 <a id="qualification"></a>
 
 ## First async service qualification
