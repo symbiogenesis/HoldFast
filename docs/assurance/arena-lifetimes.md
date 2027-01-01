@@ -1,3 +1,5 @@
+<!-- description: Export buffer lifetimes from a HoldFast scheduling contract to ArenaPlan. Check device ownership on every trace and verify coverage with Rocq. -->
+
 # From scheduling contracts to ArenaPlan
 
 The [lifetime exporter](../../tools/toolchain/arena_lifetimes.py) takes a

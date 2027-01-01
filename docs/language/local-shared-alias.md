@@ -1,3 +1,5 @@
+<!-- description: Follow two shared references to one HoldFast record. See how a field update affects each alias and when the caller can reuse the record. -->
+
 # Local shared aliases of a stable record
 
 In the [rack client](../../tools/tests/fixtures/shared-rack.hf), two

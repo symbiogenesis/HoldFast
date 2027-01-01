@@ -3,7 +3,7 @@
 
 import json
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from functools import partial
 from html import escape
@@ -18,7 +18,7 @@ from markdown_it.renderer import RendererHTML
 from markdown_it.token import Token
 from markdown_it.utils import EnvType, OptionsDict
 
-from toolchain import site_monaco
+from toolchain import corpus, site_monaco
 from toolchain.site_highlight import CodeHighlighter
 from toolchain.site_html import minify_html
 from toolchain.site_links import (
@@ -32,7 +32,9 @@ from toolchain.site_markdown import rewrite_markdown
 
 SITE_URL = "https://symbiogenesis.github.io/HoldFast/"
 _SITE_NAME = "HoldFast"
-_SITE_ID = SITE_URL + "#website"
+_WEBSITE = {
+    "@type": "WebSite", "@id": SITE_URL + "#website", "name": _SITE_NAME, "url": SITE_URL, "inLanguage": "en",
+}
 _LANGUAGE = {
     "@type": "ComputerLanguage", "@id": SITE_URL + "#language", "name": "HoldFast",
     "url": SITE_URL + "language/reference/",
@@ -77,10 +79,34 @@ class SiteFile:
     content_type: str
 
 
-def build_site(root: Path, *, require_monaco: bool = False, minify: bool = False) -> dict[str, SiteFile]:
+def source_modified_dates(root: Path) -> dict[str, str]:
+    """Read the last change to each page source on the branch being published."""
+    sources = ("--", "docs/index.html", "docs/*.md", "PLAN.md")
+    # Compare merges with their first parent. A shallow boundary looks like a
+    # root commit, so exclude root diffs instead of dating every file there.
+    history = iter(corpus._git(
+        root, "--no-replace-objects", "-c", "log.showRoot=false", "log", "--first-parent",
+        "--no-renames", "--no-show-signature", "--format=%x00%cI", "--name-only", "-z", *sources,
+    ))
+    dates: dict[str, str] = {}
+    timestamp = None
+    for field in history:
+        if not field:
+            timestamp = next(history)
+        elif timestamp:
+            dates.setdefault(field.removeprefix("\n"), timestamp)
+    for source in corpus._git(root, "--no-replace-objects", "diff", "--name-only", "--no-renames", "-z", "HEAD", *sources):
+        dates.pop(source, None)
+    return dates
+
+
+def build_site(root: Path, *, require_monaco: bool = False, minify: bool = False,
+               modified: Mapping[str, str] | None = None) -> dict[str, SiteFile]:
     """Build one in-memory snapshot for Pages and the loopback asset allowlist."""
     root = root.resolve()
     paths = SitePaths(root)
+    modified = modified or {}
+    page_dates = {"": modified.get("docs/index.html")}
     article_builder = _MarkdownArticleBuilder(paths, CodeHighlighter(root))
     monaco_assets = site_monaco.assets(root, required=require_monaco)
     files = {name: SiteFile(body, _CONTENT_TYPES[Path(name).suffix]) for name, body in monaco_assets.items()}
@@ -90,22 +116,25 @@ def build_site(root: Path, *, require_monaco: bool = False, minify: bool = False
             raise ValueError(f"tracked asset collides with Monaco bundle: {destination}")
         asset_bytes = _source_path(root, source).read_bytes()
         if destination == "index.html":
-            asset_bytes = _homepage(asset_bytes, with_monaco=bool(monaco_assets))
+            asset_bytes = _homepage(asset_bytes, with_monaco=bool(monaco_assets), modified=page_dates[""])
         if destination in {"style.css", "topic.css"}:
             asset_bytes = common_css + b"\n" + asset_bytes
         files[destination] = SiteFile(asset_bytes, _CONTENT_TYPES.get(Path(destination).suffix, "application/octet-stream"))
     for source, route in paths.page_routes.items():
         markdown = _source_path(root, source).read_text(encoding="utf-8")
         if route:
-            article_html = article_builder.build_page(source, markdown)
+            page_dates[route] = modified.get(source)
+            article_html = article_builder.build_page(source, markdown, page_dates[route])
             files[route + "index.html"] = SiteFile(article_html.encode("utf-8"), _HTML_CONTENT_TYPE)
         published_markdown = rewrite_markdown(markdown, partial(paths.rewrite_url, source))
         files[route + "index.md"] = SiteFile(published_markdown.encode("utf-8"), _CONTENT_TYPES[".md"])
     files[LLMS_INDEX] = SiteFile(_llms_index(paths).encode("utf-8"), _CONTENT_TYPES[".txt"])
     sitemap = ElementTree.Element("urlset", xmlns="http://www.sitemaps.org/schemas/sitemap/0.9")
-    for route in sorted({"", *paths.page_routes.values()}):
+    for route, timestamp in sorted(page_dates.items()):
         url = ElementTree.SubElement(sitemap, "url")
         ElementTree.SubElement(url, "loc").text = SITE_URL + quote(route)
+        if timestamp:
+            ElementTree.SubElement(url, "lastmod").text = timestamp
     ElementTree.indent(sitemap, space="  ")
     files["sitemap.xml"] = SiteFile(ElementTree.tostring(sitemap, encoding="utf-8", xml_declaration=True) + b"\n",
                                    _CONTENT_TYPES[".xml"])
@@ -169,24 +198,27 @@ defines the supported release boundary. The project plan tracks implementation a
 """
 
 
-def _homepage(html: bytes, *, with_monaco: bool) -> bytes:
+def _homepage(html: bytes, *, with_monaco: bool, modified: str | None = None) -> bytes:
     if html.count(_APP_SCRIPT_PREFIX) != 1:
         raise ValueError("site homepage needs one HoldFast app script")
     structured_data = _json_ld({
-        "@type": "WebSite", "@id": _SITE_ID, "name": _SITE_NAME, "url": SITE_URL, "inLanguage": "en",
-        "about": _LANGUAGE,
+        **_WEBSITE, "about": _LANGUAGE,
+        "description": "HoldFast is a systems programming language for writing code and mathematical proofs in the same file.",
+        "image": SITE_URL + _PREVIEW_IMAGE,
         "mainEntity": {
             "@type": "WebApplication", "@id": SITE_URL + "#playground", "name": "HoldFast Playground",
             "url": SITE_URL, "applicationCategory": "DeveloperApplication", "isAccessibleForFree": True,
             "browserRequirements": "JavaScript enabled",
             "description": "Edit HoldFast programs, evaluate expressions and inspect Gallina output in the browser.",
         },
-    })
+    }, modified)
     app_script_prefix = _APP_SCRIPT_PREFIX + (b"data-monaco " if with_monaco else b"")
     return html.replace(_APP_SCRIPT_PREFIX, structured_data.encode("utf-8") + b"\n    " + app_script_prefix, 1)
 
 
-def _json_ld(data: dict[str, object]) -> str:
+def _json_ld(data: dict[str, object], modified: str | None) -> str:
+    if modified:
+        data["dateModified"] = modified
     body = json.dumps({"@context": "https://schema.org", **data}, ensure_ascii=False, separators=(",", ":"))
     return '<script type="application/ld+json">' + body.replace("<", "\\u003c") + "</script>"
 
@@ -307,7 +339,7 @@ class _MarkdownArticleBuilder:
         actions = [child for child in children if child.type != "text" or child.content.strip() != "·"]
         return f'<div class="topic-actions">{self.renderer.renderInline(actions, self.markdown.options, {})}</div>'
 
-    def build_page(self, source: str, markdown: str) -> str:
+    def build_page(self, source: str, markdown: str, modified: str | None) -> str:
         route = self.paths.page_routes[source]
         tokens = self.markdown.parse(markdown)
         add_heading_ids(tokens)
@@ -354,7 +386,7 @@ class _MarkdownArticleBuilder:
             route=route, title=search_title, heading=title, description=description, schema_type=schema_type,
             intro_html=f'<h1 id="{anchor}">{heading_html}</h1>{lead_html}{actions_html}',
             toc_html=_table_of_contents(_section_headings(body_tokens)), content_html=self._render_blocks(body_tokens),
-            source_url=self.paths.repository_source_url(source),
+            source_url=self.paths.repository_source_url(source), modified=modified,
         )
 
 
@@ -386,20 +418,22 @@ def _breadcrumbs(route: str, heading: str) -> tuple[str, dict[str, object]]:
 
 
 def _page_html(*, route: str, title: str, heading: str, description: str, schema_type: str, intro_html: str, toc_html: str,
-               content_html: str, source_url: str) -> str:
+               content_html: str, source_url: str, modified: str | None) -> str:
     url = SITE_URL + quote(route)
     breadcrumb_html, breadcrumb_schema = _breadcrumbs(route, heading)
     schema: dict[str, object] = {
         "@type": schema_type, "url": url, "description": description, "inLanguage": "en",
-        "isPartOf": {"@id": _SITE_ID}, "about": _LANGUAGE,
+        "isPartOf": _WEBSITE, "about": _LANGUAGE, "isBasedOn": source_url, "isAccessibleForFree": True,
     }
     if schema_type == "TechArticle":
+        schema["@id"] = url + "#article"
         schema["headline"] = heading
-        schema["mainEntityOfPage"] = {"@type": "WebPage", "@id": url, "breadcrumb": breadcrumb_schema}
+        schema["mainEntityOfPage"] = {"@type": "WebPage", "@id": url, "name": title, "breadcrumb": breadcrumb_schema}
     else:
+        schema["@id"] = url
         schema["name"] = heading
         schema["breadcrumb"] = breadcrumb_schema
-    structured_data = _json_ld(schema)
+    structured_data = _json_ld(schema, modified)
     open_graph_type = "article" if schema_type == "TechArticle" else "website"
     title, description = escape(title), escape(description)
     canonical_url = escape(url)

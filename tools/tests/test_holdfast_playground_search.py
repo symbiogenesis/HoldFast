@@ -13,9 +13,10 @@ from xml.etree import ElementTree
 from markdown_it import MarkdownIt
 from markdown_it.token import Token
 
+from tests.fanout_fixture import commit, committed_sandbox, git
 from tests.harness import TOOLS, Case, ensure
 from toolchain.corpus import read_index
-from toolchain.site import SiteFile, _homepage, build_site
+from toolchain.site import SiteFile, _homepage, build_site, source_modified_dates
 from toolchain.site_markdown import rewrite_markdown
 
 _SITE = "https://symbiogenesis.github.io/HoldFast/"
@@ -29,6 +30,13 @@ _TOPICS = {
 }
 _ROOT = TOOLS.parent
 _PREVIEW = "playground-preview.png"
+_MODIFIED = {
+    "docs/index.html": "2026-12-01T12:30:00-06:00",
+    "docs/index.md": "2026-12-02T07:00:00+00:00",
+    "docs/README.md": "2026-12-03T14:15:00+01:00",
+    "docs/tooling/testing.md": "2026-12-04T16:00:00+00:00",
+    "PLAN.md": "2026-12-05T10:00:00-06:00",
+}
 
 
 @dataclass
@@ -161,7 +169,7 @@ class _Page(HTMLParser):
 
 @cache
 def _artifact() -> dict[str, SiteFile]:
-    return build_site(_ROOT)
+    return build_site(_ROOT, modified=_MODIFIED)
 
 
 @cache
@@ -233,6 +241,8 @@ def _published_pages() -> None:
                f"{url}: exclude only the live workspace from search snippets")
         ensure(len(page.descriptions) == 1 and bool(page.descriptions[0].strip()),
                f"{url}: expected a single nonempty description")
+        ensure(not page.descriptions[0].endswith(("…", "...")),
+               f"{url}: write a complete description before the first Markdown heading")
         for directive in page.robots:
             ensure(not {"noindex", "nofollow", "none"}.intersection(directive.replace(",", " ").split()),
                    f"{url}: meta robots blocks indexing or discovery")
@@ -326,24 +336,30 @@ def _page_assets_and_structured_data() -> None:
                                  "url": _SITE + "language/reference/"},
                f"{url}: structured data must identify the HoldFast programming language")
         if route:
-            ensure(data["isPartOf"] == {"@id": _SITE + "#website"} and data["description"] == page.descriptions[0],
+            ensure(data["isPartOf"] == {"@type": "WebSite", "@id": _SITE + "#website", "name": "HoldFast",
+                                        "url": _SITE, "inLanguage": "en"} and data["description"] == page.descriptions[0],
                    f"{url}: structured data differs from page metadata")
+            ensure(data["isAccessibleForFree"] is True and data["isBasedOn"] in page.links
+                   and data["isBasedOn"].startswith(_REPO + "/blob/main/"),
+                   f"{url}: structured data must identify the linked public source")
             ensure(data.get("headline", data.get("name")) == page.heading,
                    f"{url}: structured data differs from the visible heading")
             ensure(page.descriptions[0] != page.heading, f"{url}: search description only repeats the heading")
             if route in {"documentation/", "extensions/", "plan/"}:
                 kind = "WebPage" if route == "plan/" else "CollectionPage"
-                ensure(data["@type"] == kind and page.social["og:type"] == "website",
+                ensure(data["@type"] == kind and data["@id"] == url and page.social["og:type"] == "website",
                        f"{url}: wrong page type for an index or plan")
                 _check_breadcrumbs(route, page, data["breadcrumb"])
             else:
                 entity = data["mainEntityOfPage"]
                 ensure(data["@type"] == "TechArticle" and page.social["og:type"] == "article"
+                       and data["@id"] == url + "#article" and entity["name"] == page.title
                        and entity["@type"] == "WebPage" and entity["@id"] == url,
                        f"{url}: article metadata must identify the canonical page")
                 _check_breadcrumbs(route, page, entity["breadcrumb"])
         else:
             ensure(data["@type"] == "WebSite" and data["@id"] == _SITE + "#website"
+                   and data["description"].encode() in template and data["image"] == page.social["og:image"]
                    and data["name"] == "HoldFast" and data["mainEntity"]["name"] == page.heading
                    and data["mainEntity"]["@type"] == "WebApplication" and data["mainEntity"]["url"] == url
                    and data["mainEntity"]["@id"] == _SITE + "#playground",
@@ -475,6 +491,23 @@ def _markdown_destination_spans() -> None:
            "rewrite only the parsed link destinations, including linked images and reference definitions")
 
 
+def _page_history() -> None:
+    files = {"docs/index.html": "original", "docs/tooling/testing.md": "original", "PLAN.md": "original"}
+    with committed_sandbox(files, configured=True) as (root, _):
+        (root / "docs/index.html").write_text("updated", encoding="utf-8")
+        (root / "docs/tooling/testing.md").write_text("updated", encoding="utf-8")
+        git(root, "add", "docs")
+        tip = commit(root, "update two pages")
+        updated = git(root, "log", "-1", "--format=%cI")
+        ensure(source_modified_dates(root) == {"docs/index.html": updated, "docs/tooling/testing.md": updated},
+               "only pages changed since the root commit should have known modification dates")
+        (root / "docs/index.html").write_text("uncommitted", encoding="utf-8")
+        ensure(source_modified_dates(root) == {"docs/tooling/testing.md": updated},
+               "uncommitted sources should not inherit the previous commit date")
+        (root / ".git/shallow").write_text(tip + "\n", encoding="ascii")
+        ensure(not source_modified_dates(root), "a shallow checkout boundary is not a page update")
+
+
 def _sitemap_and_preview() -> None:
     sitemap = ElementTree.fromstring(_artifact()["sitemap.xml"].body)  # noqa: S314
     namespace = {"site": "http://www.sitemaps.org/schemas/sitemap/0.9"}
@@ -482,6 +515,16 @@ def _sitemap_and_preview() -> None:
     expected = {_SITE + path for path in _expected_routes()}
     ensure(len(urls) == len(expected) and set(urls) == expected,
            "the sitemap must list each canonical Playground page exactly once")
+    dates = {
+        _SITE: _MODIFIED["docs/index.html"], _SITE + "documentation/": _MODIFIED["docs/README.md"],
+        _SITE + "tooling/testing/": _MODIFIED["docs/tooling/testing.md"], _SITE + "plan/": _MODIFIED["PLAN.md"],
+    }
+    for entry in sitemap.findall("site:url", namespace):
+        url = entry.findtext("site:loc", namespaces=namespace) or ""
+        page = _pages()[url.removeprefix(_SITE)]
+        data = json.loads(page.structured_data[0])
+        ensure(entry.findtext("site:lastmod", namespaces=namespace) == data.get("dateModified") == dates.get(url),
+               f"{url}: sitemap and structured dates must match the HTML source history")
     preview = _artifact()[_PREVIEW].body
     ensure(preview.startswith(b"\x89PNG\r\n\x1a\n"), "the social preview must be a PNG")
     ensure(preview[12:16] == b"IHDR"
@@ -496,4 +539,5 @@ def cases() -> list[Case]:
             Case("markdown-site-tables-code-and-links", _markdown_rendering),
             Case("agent-index-and-markdown-alternates", _agent_discovery),
             Case("markdown-export-destination-spans", _markdown_destination_spans),
+            Case("playground-page-history", _page_history),
             Case("playground-sitemap-and-preview-assets", _sitemap_and_preview)]

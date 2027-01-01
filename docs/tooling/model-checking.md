@@ -1,3 +1,5 @@
+<!-- description: Use the HoldFast model checker to find a shortest path to a state or deadlock, replay event traces and check whether requests always get a response. -->
+
 # Finite-state model checking
 
 The checker explores a [finite machine](../language/reference.md#finite-state-model-checking)
