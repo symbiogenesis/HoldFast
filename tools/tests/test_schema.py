@@ -2,19 +2,17 @@
 """Exercise the shared offline JSON Schema validator through its public interface."""
 
 import json
-import tempfile
 from decimal import Decimal
-from pathlib import Path
 
-from tests.harness import Case, ensure, raises
+from tests.harness import Case, ensure, raises, temporary_directory
 from toolchain.schema import validate
 
 INDEPENDENT_CASES = True
 
 
 def _numbers() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-schema-") as temporary:
-        path = Path(temporary) / "schema.json"
+    with temporary_directory(prefix="holdfast-schema-") as temporary:
+        path = temporary / "schema.json"
         path.write_text(json.dumps({
             "$defs": {"index": {"type": ["integer", "null"]}},
             "prefixItems": [{"type": "integer"}, {"$ref": "#/$defs/index"}, {"type": "number"}],
@@ -28,8 +26,8 @@ def _numbers() -> None:
 
 
 def _paths() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-schema-") as temporary:
-        path = Path(temporary) / "schema.json"
+    with temporary_directory(prefix="holdfast-schema-") as temporary:
+        path = temporary / "schema.json"
         path.write_text(json.dumps({"properties": {
             "a.b": {"type": "string"}, "1": {"type": "string"}, "a": {"items": {"type": "string"}},
         }}), encoding="utf-8")
@@ -42,8 +40,8 @@ def _paths() -> None:
 
 
 def _schema_refusals() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-schema-") as temporary:
-        path = Path(temporary) / "schema.json"
+    with temporary_directory(prefix="holdfast-schema-") as temporary:
+        path = temporary / "schema.json"
         other = path.with_name("other.json")
         other.write_text('{"type":"string"}', encoding="utf-8")
         for contents in ('{"type":"string","type":"string"}', '{"type":"unknown"}',

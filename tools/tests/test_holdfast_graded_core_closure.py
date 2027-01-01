@@ -7,12 +7,11 @@ import contextlib
 import io
 import json
 import os
-import tempfile
 from pathlib import Path
 from typing import cast
 from unittest.mock import patch
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import (
     arena_placement,
     first_slice,
@@ -106,8 +105,8 @@ def _static_audit_and_carrier_digest() -> None:
         f"expected unrequested full_tree_replay to be False: {report['full_tree_replay']!r}",
     )
 
-    with tempfile.TemporaryDirectory(prefix="holdfast-q25fd-carrier-test-") as tmp:
-        carrier_file = Path(tmp) / "graded_cbv_span_carrier.v"
+    with temporary_directory(prefix="holdfast-q25fd-carrier-test-") as tmp:
+        carrier_file = tmp / "graded_cbv_span_carrier.v"
         with raises(FileNotFoundError):
             gcc.verify_carrier_digest(carrier_file)
         carrier_file.write_bytes(gcc.carrier_bytes())
@@ -248,8 +247,7 @@ def _native_rocq_closure_replay() -> None:
 def _shadow_audit_pilot() -> None:
     from toolchain import rocq_audit_shadow
 
-    with tempfile.TemporaryDirectory(prefix="holdfast-rocq-shadow-") as tmp:
-        workspace = Path(tmp)
+    with temporary_directory(prefix="holdfast-rocq-shadow-") as workspace:
         tree = workspace / "repo"
         rocq_dir = tree / "tools" / "rocq"
         rocq_dir.mkdir(parents=True)

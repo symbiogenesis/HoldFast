@@ -3,12 +3,11 @@
 
 import hashlib
 import json
-import tempfile
 from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from tests.harness import Case, ensure, raises
+from tests.harness import Case, ensure, raises, temporary_directory
 from toolchain import gallina_source_map as maps
 from toolchain.elaborate_types import GallinaOrigin
 
@@ -28,8 +27,7 @@ def _coordinates() -> None:
 
 
 def _freshness() -> None:
-    with tempfile.TemporaryDirectory() as temporary, patch.object(maps.subprocess, "run") as run:
-        path = Path(temporary)
+    with temporary_directory() as path, patch.object(maps.subprocess, "run") as run:
         compiled = Mock(spec=maps.parser.Build)
         files = {maps.GALLINA: b"def\n", maps.MAP: b"{}", maps.MANIFEST: b"{}"}
         for name, body in files.items():
@@ -48,8 +46,7 @@ def _freshness() -> None:
 
 
 def _late_change() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
-        directory = Path(tmp)
+    with temporary_directory() as directory:
         source = directory / "map.hf"
         data = b"module Map;"
         manifest = {"source_sha256": hashlib.sha256(data).hexdigest(), "producer": {"compiler": "first"}}

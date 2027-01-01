@@ -2,11 +2,9 @@
 """Check indexed-union coverage and equality transport through Rocq."""
 
 import re
-import tempfile
-from pathlib import Path
 from unittest.mock import patch
 
-from tests.harness import TOOLS, Case, ensure
+from tests.harness import TOOLS, Case, ensure, temporary_directory
 from tests.test_holdfast_graded import _elaborate_command
 from toolchain import rocq_cache
 
@@ -124,8 +122,8 @@ Print Assumptions {absent}.
     ensure(status == 1 and not output and f"{source.name}:{combine_line}:" in error
            and "indexed match transport search budget exhausted" in error, error)
 
-    with tempfile.TemporaryDirectory(prefix="holdfast-indexed-union-") as temporary:
-        candidate = Path(temporary) / source.name
+    with temporary_directory(prefix="holdfast-indexed-union-") as temporary:
+        candidate = temporary / source.name
         for before, after, message in (
             ("        Empty => 0,\n", "", "missing 'Empty' (index remains possible)"),
             ("        Payload(stored, values, false) => values,\n", "", "non-exhaustive match"),

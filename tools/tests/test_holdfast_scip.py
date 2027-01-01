@@ -1,11 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Package navigation, complete reference coverage and retained bundle controls."""
 
-from pathlib import Path
-from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from tests.harness import Case, ensure, raises
+from tests.harness import Case, ensure, raises, temporary_directory
 from tests.test_holdfast_elaborate import (
     _call,
     _Fixture,
@@ -40,8 +38,7 @@ def _project() -> None:
     ensure(sorted(uses) == sorted([("Client", b"Echo", "Provider", b"Echo"), ("Provider", b"x", "Provider", b"x"),
                                    ("Client", b"x", "Client", b"x")]), "incorrect imported/local binding")
     ensure(all(nav.declarations[dest].name != "Unused" for _, dest in nav.references), "invented a reference")
-    with TemporaryDirectory() as tmp:
-        root = Path(tmp)
+    with temporary_directory() as root:
         closure = packages.Closure({"packages": {
             "pkg": {"revision": "v1", "instance": "fixed",
                     "modules": {module: module + ".hf" for module in outputs}}}}, sources, scopes, set())
@@ -94,9 +91,8 @@ def _qualified_import() -> None:
             navigation.references.add((use, Site("Client", local, local + 4)))
         return b"locked", closure, outputs
 
-    with (TemporaryDirectory() as tmp, patch.object(packages, "checked_modules", side_effect=checked),
+    with (temporary_directory() as root, patch.object(packages, "checked_modules", side_effect=checked),
           patch.object(scip, "_verify_current_inputs")):
-        root = Path(tmp)
         for mode in ("resolved", "missing", "ambiguous"):
             dest = root / mode
             exported = scip.export(root, root, root / "lock", dest)
@@ -116,8 +112,7 @@ def _qualified_import() -> None:
 
 
 def _producer_changed() -> None:
-    with TemporaryDirectory() as tmp:
-        root = Path(tmp)
+    with temporary_directory() as root:
         lock = root / "package.lock"
         lock.write_bytes(b'{"root":["main","v1"],"packages":{},"producer":{"revision":"old"}}')
         manifest: packages.Object = {"lock_sha256": packages._sha(lock.read_bytes())}

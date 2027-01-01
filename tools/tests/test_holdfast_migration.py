@@ -3,14 +3,12 @@
 
 import hashlib
 import json
-import tempfile
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
-from pathlib import Path
 from unittest.mock import patch
 
 import toolchain as holdfast
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import migration
 from toolchain import parser as holdfast_parser
 from toolchain.cli import holdfast_parser as cli
@@ -83,8 +81,7 @@ def _fixture_baseline() -> None:
 
 
 def _freshness() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-migration-") as temporary:
-        root = Path(temporary)
+    with temporary_directory(prefix="holdfast-migration-") as root:
         directory = root / "build"
         directory.mkdir()
         inputs, toolchain = {"consumer": "original"}, {"compiler": "original"}

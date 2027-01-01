@@ -2,12 +2,10 @@
 """Controls for the checked-source join and the external Clight assumption boundary."""
 
 import copy
-import tempfile
-from pathlib import Path
 from typing import cast
 from unittest.mock import patch
 
-from tests.harness import Case, ensure, raises
+from tests.harness import Case, ensure, raises, temporary_directory
 from tests.test_holdfast_packet_clight_dump import CLIGHT_DUMP
 from toolchain import packet_clight, packet_clight_dump, solver_ledger
 from toolchain.hashing import sha256_bytes
@@ -87,9 +85,8 @@ def _recompilation() -> None:
     core: Record = {"lowered_c_hex": b"int main(void) {return 0;}".hex()}
     program = {"name": "first_slice", "source_sha256": "c", "preprocessed_sha256": "cpp"}
     target: Record = {"programs": [program], "asm_sha256": "asm", "clight_sha256": sha256_bytes(CLIGHT_DUMP)}
-    with (tempfile.TemporaryDirectory() as temp, patch.object(packet_clight.env, "typed_ccomp_flag", return_value="-typed"),
+    with (temporary_directory() as work, patch.object(packet_clight.env, "typed_ccomp_flag", return_value="-typed"),
           patch.object(packet_clight.compiler_diff, "compile_c") as compile_c):
-        work = Path(temp)
         path = work / "first_slice/first_slice.light.c"
         path.parent.mkdir()
         path.write_bytes(CLIGHT_DUMP)
@@ -126,8 +123,7 @@ def _assumptions() -> None:
 
 
 def _changed_compiler() -> None:
-    with tempfile.TemporaryDirectory() as temp:
-        base = Path(temp)
+    with temporary_directory() as base:
         (base / "ccomp").write_bytes(b"other")
         with raises(ValueError, msg="different compiler"):
             packet_clight.qualify(base, base / "receipt", base / "ccomp")

@@ -6,12 +6,10 @@ from __future__ import annotations
 import shutil
 import subprocess
 from dataclasses import replace
-from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import cast
 from unittest.mock import patch
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import (
     HoldFastError,
     elaborate,
@@ -49,8 +47,7 @@ def _selection() -> None:
 
 
 def _observation_manifest() -> None:
-    with TemporaryDirectory(prefix="holdfast-case-expectations-") as temporary:
-        directory = Path(temporary)
+    with temporary_directory(prefix="holdfast-case-expectations-") as directory:
         manifest = directory / "cases.toml"
         (directory / "source.hf").touch()
         (directory / "driver.c").touch()
@@ -100,8 +97,7 @@ def _optimization_coverage() -> None:
 
 
 def _typed_inputs() -> None:
-    with TemporaryDirectory(prefix="holdfast-case-types-") as temp:
-        directory = Path(temp)
+    with temporary_directory(prefix="holdfast-case-types-") as directory:
         for path in ("m.hf", "h.c", "p.c"):
             (directory / path).touch()
         base = {"name": "test", "source": "m.hf"}
@@ -131,8 +127,7 @@ def _typed_inputs() -> None:
 
 
 def _integration() -> None:
-    with TemporaryDirectory(prefix="holdfast-providers-") as temp:
-        directory = Path(temp)
+    with temporary_directory(prefix="holdfast-providers-") as directory:
         harness = directory / "harness.c"
         source = directory / "sender.hf"
         source.write_text("module Sender;\npublic bool Send(bool ready) => ready;\n", encoding="utf-8")
@@ -240,8 +235,7 @@ def _copy_service() -> None:
            and diagnostic["kind"] == "type" and diagnostic["rule"] == "loan.span-argument-disjointness",
            f"wrong rejection: {refusal}")
 
-    with TemporaryDirectory(prefix="holdfast-package-case-") as temporary:
-        directory = Path(temporary)
+    with temporary_directory(prefix="holdfast-package-case-") as directory:
         fixture = "copy_service_cases/overlapping.hf"
         (directory / fixture).parent.mkdir()
         shutil.copyfile(MANIFEST.parent / fixture, directory / fixture)
@@ -330,8 +324,7 @@ def _span_conflicts() -> None:
 
 
 def _rule_manifest() -> None:
-    with TemporaryDirectory(prefix="holdfast-rule-case-") as temporary:
-        directory = Path(temporary)
+    with temporary_directory(prefix="holdfast-rule-case-") as directory:
         path = directory / "cases.toml"
         path.write_text("""schema = 1
 [[case]]
@@ -358,8 +351,7 @@ def _typed_rules() -> None:
         "subtraction-bound": ("public definition Nat Subtract(Nat a, Nat b) => a - b;", " - ",
                               "refinement.nat-subtraction-bound"),
     }
-    with TemporaryDirectory(prefix="holdfast-typed-cases-") as temporary:
-        directory = Path(temporary)
+    with temporary_directory(prefix="holdfast-typed-cases-") as directory:
         manifest = directory / "cases.toml"
         entries = ["schema = 1\n"]
         for name, (body, operator, rule) in sources.items():
@@ -378,8 +370,7 @@ diagnostic = {{ kind = "type", line = 2, column = {body.index(operator) + 2}, ru
 
 
 def _locked_proofs() -> None:
-    with TemporaryDirectory(prefix="holdfast-locked-package-case-") as temporary:
-        directory = Path(temporary)
+    with temporary_directory(prefix="holdfast-locked-package-case-") as directory:
         workspace = directory / "workspace"
         shutil.copytree(ROOT / "examples/packages", workspace)
         lock = directory / "scale.lock"
@@ -403,8 +394,7 @@ required_claims = ["Scale.Calibration.ScaleReadings"]
 
 
 def _claim_identity() -> None:
-    with TemporaryDirectory(prefix="holdfast-case-claims-") as temp:
-        directory = Path(temp)
+    with temporary_directory(prefix="holdfast-case-claims-") as directory:
         manifest = directory / "arithmetic.toml"
         source = directory / "arithmetic.hf"
         shutil.copyfile(ROOT / "examples/arithmetic.hf", source)
@@ -438,8 +428,7 @@ required_claims = ["Arithmetic.RecoverOffset", "Arithmetic.Offset"]
 
 
 def _client_isolation() -> None:
-    with TemporaryDirectory(prefix="holdfast-test-client-") as temporary:
-        directory = Path(temporary)
+    with temporary_directory(prefix="holdfast-test-client-") as directory:
         workspace = directory / "math-packages"
         for name in ("common", "sequences", "settings"):
             shutil.copytree(ROOT / "examples/math-packages" / name / "v1", workspace / name / "v1")
@@ -500,8 +489,7 @@ def _client_isolation() -> None:
 
 
 def _clause_identity() -> None:
-    with TemporaryDirectory(prefix="holdfast-named-clause-") as temporary:
-        directory = Path(temporary)
+    with temporary_directory(prefix="holdfast-named-clause-") as directory:
         manifest = directory / "cases.toml"
         call = "public definition Nat Call(Nat n) => Reserve(n, 0);"
         requirements = "    requires Space: used < capacity\n    requires Positive: capacity > 0"
@@ -524,8 +512,7 @@ diagnostic = {{ kind = "type", line = 6, column = {call.index("Reserve") + 1}, r
 
 
 def _locked_rule() -> None:
-    with TemporaryDirectory(prefix="holdfast-locked-rule-") as temporary:
-        directory = Path(temporary)
+    with temporary_directory(prefix="holdfast-locked-rule-") as directory:
         workspace = directory / "workspace"
         shutil.copytree(ROOT / "examples/packages", workspace)
         source = workspace / "scale/v1/Calibration.hf"

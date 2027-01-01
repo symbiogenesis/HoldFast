@@ -1,12 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """Check the [nested payload calls and prefix loop](../toolchain/PacketClightCopy.v)."""
 
-import tempfile
 from pathlib import Path
 from typing import cast
 from unittest.mock import patch
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import packet_clight_copy as copy
 from toolchain import packet_clight_representation as replay
 
@@ -48,8 +47,7 @@ def _manifest() -> Record:
 
 
 def _observation() -> None:
-    with tempfile.TemporaryDirectory() as temp:
-        work = Path(temp)
+    with temporary_directory() as work:
         observed = work / "observed"
         observed.mkdir()
         prefix = observed / "packet-prefix.txt"

@@ -1,13 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """Independent controls for the [checksum caller fragment](../toolchain/packet_clight_caller.py)."""
 
-import tempfile
 from copy import deepcopy
-from pathlib import Path
 from typing import cast
 from unittest.mock import patch
 
-from tests.harness import Case, ensure, raises
+from tests.harness import Case, ensure, raises, temporary_directory
 from tests.test_holdfast_packet_clight_reader import _input
 from toolchain import (
     packet_clight_caller,
@@ -82,8 +80,7 @@ def _observations() -> None:
     raw = ("\n".join(packet_clight_caller.NODES) + "\n").encode("ascii")
     digest = "fd2b390ae352b963bb8f6381b0d633e033b89bfd30146a4ec8ccb0214ac1ae1e"
     ensure(sha256_bytes(raw) == digest, "unexpected checksum branch observation")
-    with tempfile.TemporaryDirectory() as directory:
-        work = Path(directory)
+    with temporary_directory() as work:
         observed = work / "observed"
         observed.mkdir()
         reader = observed / "packet-reader.txt"

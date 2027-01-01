@@ -2,10 +2,8 @@
 """Controls for the protected packet entry transcript reader."""
 
 import struct
-import tempfile
-from pathlib import Path
 
-from tests.harness import Case, ensure, raises
+from tests.harness import Case, ensure, raises, temporary_directory
 from toolchain import compiler_diff as cd
 from toolchain import dialect, packet_entry, packet_protected
 
@@ -154,8 +152,8 @@ def _framing_fields() -> None:
 def _guard_elf_verification() -> None:
     stream = packet_protected.assembly("short") + f"{packet_protected.RAW}:\nret\n"
     labels: dict[str, tuple[str, int]] = {}
-    with tempfile.TemporaryDirectory(prefix="holdfast-guard-elf-") as tmp:
-        elf_path = Path(tmp) / "guard.elf"
+    with temporary_directory(prefix="holdfast-guard-elf-") as tmp:
+        elf_path = tmp / "guard.elf"
         refusals, _ = cd.assemble(stream, "guard", elf_path, labels=labels)
         ensure(not refusals, f"guard assembly failed: {refusals}")
         elf_bytes = elf_path.read_bytes()

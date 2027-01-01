@@ -2,14 +2,12 @@
 """Bind [finite contract certificates](../../docs/assurance/source-theory.md#contract-rules) to the caller and provider."""
 
 import json
-import tempfile
 from contextlib import redirect_stdout
 from dataclasses import replace
 from io import StringIO
-from pathlib import Path
 from unittest.mock import patch
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import elaborate, parser, rocq_cache, source_contracts, source_theory
 from toolchain.cli import holdfast_parser
 
@@ -42,8 +40,8 @@ def _cli() -> None:
            and {"RankReview.call", "RankReview.completeness", "RankReview.erasure", "Function0.proof0",
                 "Function1.erased", "Function1.all_inputs", "Function1.coverage", "Function1.obligations"}
            <= set(report["audited"]), "missing declaration, public call, nested edge or theorem")
-    with tempfile.TemporaryDirectory() as temp, parser.cached_build(ROOT) as compiled:
-        path = Path(temp) / "checked.json"
+    with temporary_directory() as temp, parser.cached_build(ROOT) as compiled:
+        path = temp / "checked.json"
         path.write_text(out.getvalue(), encoding="utf-8")
         with patch.object(rocq_cache, "verify_gallina_units", return_value=(["unapproved"], 0, 0)) as kernel:
             with raises(ValueError) as axiom:

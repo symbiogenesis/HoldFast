@@ -4,10 +4,8 @@
 from __future__ import annotations
 
 import subprocess
-import tempfile
-from pathlib import Path
 
-from tests.harness import TOOLS, Case, ensure
+from tests.harness import TOOLS, Case, ensure, temporary_directory
 from toolchain import elaborate as hf_elaborate
 from toolchain import parser as hf_parser
 from toolchain import proofenv, rocq_cache, solver_ledger
@@ -114,8 +112,7 @@ def _slotted_saturation_and_rocq_replay() -> None:
     solver_ledger.check_kernel_profile(res_sat1.emitted_gallina)
     solver_ledger.check_kernel_profile(res_sat2.emitted_gallina)
     compiler = [*proofenv.rocq_command(), "-q"]
-    with tempfile.TemporaryDirectory(prefix="holdfast-slotted-emit-") as tmp:
-        directory = Path(tmp)
+    with temporary_directory(prefix="holdfast-slotted-emit-") as directory:
         rocq_cache.materialize_units(
             directory,
             [
@@ -298,8 +295,7 @@ def _default_elaborator_slotted_wiring() -> None:
     ensure(bad_rejected, "capture-avoidance negative ((Nat x) => x) == ((Nat x) => y) was accepted")
 
     compiler = [*proofenv.rocq_command(), "-q"]
-    with tempfile.TemporaryDirectory(prefix="holdfast-slotted-wiring-") as temporary:
-        directory = Path(temporary)
+    with temporary_directory(prefix="holdfast-slotted-wiring-") as directory:
         v_text, _ = rocq_cache.use_cached_prelude(
             elab_ok.gallina
             + "\nImport HoldFast_SlottedWiring.\n"

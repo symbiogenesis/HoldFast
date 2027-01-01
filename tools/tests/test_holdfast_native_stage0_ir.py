@@ -7,14 +7,13 @@ import copy
 import io
 import json
 import re
-import tempfile
 from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, Final, cast
 from unittest.mock import patch
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import (
     native_packet_replay,
     native_payload_replay,
@@ -258,8 +257,8 @@ def _copy_export_case() -> None:
 
 
 def _frame_output_case() -> None:
-    with tempfile.TemporaryDirectory() as work:
-        path = Path(work) / "frames.v"
+    with temporary_directory() as work:
+        path = work / "frames.v"
         path.write_bytes(b"previous")
         command = ["check-native-ir", "--frames-output", str(path)]
         for mode in ([], ["--slots"], ["--payload"], ["--no-rocq"]):
@@ -289,8 +288,8 @@ def _frame_output_case() -> None:
 
 def _projected_packet_case() -> None:
     output = io.StringIO()
-    with tempfile.TemporaryDirectory() as work, redirect_stdout(output):
-        path = Path(work) / "packet-frames.v"
+    with temporary_directory() as work, redirect_stdout(output):
+        path = work / "packet-frames.v"
         status = holdfast_parser.main(["check-native-ir", "--packet", "--frames-output", str(path)])
         ensure(status == 0, "packet replay failed")
         frames = path.read_bytes()
@@ -582,8 +581,8 @@ def _projected_slot_case() -> None:
 
 
 def _export_refusals_case() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp) / "cases.hf"
+    with temporary_directory() as tmp:
+        path = tmp / "cases.hf"
         for control, declaration in (
             ("unsupported_constant", "public const u32 Count = 1u32 + 2u32;"),
             ("unsupported_payload", """public union Item { Empty; Full(u32 number); }
@@ -616,8 +615,8 @@ public Unit Halve(ref Span<byte> data)
     (data[0]) /= 2;
 }
 """
-    with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp) / "cases.hf"
+    with temporary_directory() as tmp:
+        path = tmp / "cases.hf"
         for schema in (1, 2):
             path.write_text(source, encoding="utf-8")
             with raises(native_stage0_ir.Stage0IRRefusalError) as caught:

@@ -1,11 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Check that scoped universal applications become typed, guarded proof terms."""
 
-from pathlib import Path
-from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import assurance_presets, elaborate, packages, parser, rocq_cache, solver_ledger
 from toolchain.ast import HoldFastError
 from toolchain.elaborate import _Elaborator, _SurfaceSyntaxDecoder
@@ -151,8 +149,8 @@ def _partial_matches() -> None:
 def _dispatch() -> None:
     root = TOOLS.parent
     workspace = root / "examples/math-packages"
-    with TemporaryDirectory() as directory:
-        lock = Path(directory) / "schedule.lock"
+    with temporary_directory() as directory:
+        lock = directory / "schedule.lock"
         packages.lock_package(root, workspace, "schedule", "v1", lock)
         report = assurance_presets.evaluate_package_assurance(
             root, workspace, lock, assurance_presets.parse_policy({"preset": "safe"}),

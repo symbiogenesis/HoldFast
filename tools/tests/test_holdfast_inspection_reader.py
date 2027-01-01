@@ -4,15 +4,13 @@
 import copy
 import hashlib
 import json
-import tempfile
 from contextlib import redirect_stderr, redirect_stdout
 from functools import cache
 from io import StringIO
-from pathlib import Path
 from typing import cast
 from unittest.mock import patch
 
-from tests.harness import Case, ensure, raises
+from tests.harness import Case, ensure, raises, temporary_directory
 from toolchain import inspection, inspection_reader
 from toolchain.cli import holdfast as cli
 from toolchain.schema import validate
@@ -214,14 +212,14 @@ def _bounded_queries_stale_and_failed_status() -> None:
 
 
 def _cli_roundtrip_without_worker() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-inspection-reader-") as directory:
-        source = Path(directory) / "reader.hf"
+    with temporary_directory(prefix="holdfast-inspection-reader-") as directory:
+        source = directory / "reader.hf"
         source.write_bytes(SOURCE)
         before = source.stat()
         snapshot = inspection.inspect(SOURCE, uri=source.resolve().as_uri())
-        publication = Path(directory) / "snapshot.json"
+        publication = directory / "snapshot.json"
         publication.write_bytes(snapshot.publication)
-        query = Path(directory) / "request.json"
+        query = directory / "request.json"
         query.write_text(json.dumps({"schema": 7, "snapshot": snapshot.export()["snapshot"],
                                      "operation": "symbols"}), encoding="utf-8")
         with (patch.object(inspection, "inspect_document", side_effect=AssertionError("offline reader invoked compiler")),

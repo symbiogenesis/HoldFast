@@ -3,11 +3,9 @@
 
 import hashlib
 import json
-import tempfile
-from pathlib import Path
 from unittest.mock import patch
 
-from tests.harness import Case, ensure
+from tests.harness import Case, ensure, temporary_directory
 from tests.test_holdfast_elaboration_cli import _invoke
 
 
@@ -30,8 +28,8 @@ public union Answer { Yes; No; }
 public definition Nat Limit() => 8;
 public definition bool Added() => true;
 """
-    with tempfile.TemporaryDirectory() as temp:
-        old, new = Path(temp) / "old.hf", Path(temp) / "new.hf"
+    with temporary_directory() as temp:
+        old, new = temp / "old.hf", temp / "new.hf"
         old.write_bytes(original)
         new.write_bytes(revised)
         code, out, err = _invoke(["diff-contract", str(old), str(new)])
@@ -76,8 +74,8 @@ public Nat Check(Nat x)
 """
     after = before.replace(b"ensures Upper: result <= 3\n    ensures Exact: result == x",
                            b"ensures Exact: result == x\n    ensures Upper: result <= 5")
-    with tempfile.TemporaryDirectory() as temp:
-        old, new = Path(temp) / "old.hf", Path(temp) / "new.hf"
+    with temporary_directory() as temp:
+        old, new = temp / "old.hf", temp / "new.hf"
         old.write_bytes(before)
         new.write_bytes(after)
         args = ["diff-contract", str(old), str(new)]
@@ -112,8 +110,8 @@ public Nat Check(Nat x)
     ensures result >= x && result > 0
     ~> none, !calls(Log) => x;
 """
-    with tempfile.TemporaryDirectory() as temp:
-        old, new = Path(temp) / "old.hf", Path(temp) / "new.hf"
+    with temporary_directory() as temp:
+        old, new = temp / "old.hf", temp / "new.hf"
         old.write_bytes(original)
         new.write_bytes(revised)
         code, out, err = _invoke(["diff-contract", str(old), str(new)])
@@ -154,8 +152,8 @@ public Nat Unknown(Nat x) ensures result == x => x;
 public u8 Word(u8 x) requires x >= 0u8 => x;
 public Nat Extra(Nat x) requires x > 0 ensures result > 0 => x;
 """
-    with tempfile.TemporaryDirectory() as temp:
-        old, new = Path(temp) / "old.hf", Path(temp) / "new.hf"
+    with temporary_directory() as temp:
+        old, new = temp / "old.hf", temp / "new.hf"
         old.write_bytes(baseline)
         new.write_bytes(candidate)
         args = ["diff-contract", "--semantic", str(old), str(new)]
@@ -200,8 +198,8 @@ private record Counter(Nat Value) ~> reads(this) {
     candidate = (baseline.replace(b"calls(Log);", b"calls(Log, Send);")
                  .replace(b", !calls(Send)", b"").replace(b"~> reads(this)", b"~> writes(this)")
                  .replace(b"ensures result > 0", b""))
-    with tempfile.TemporaryDirectory() as temp:
-        old, new = Path(temp) / "old.hf", Path(temp) / "new.hf"
+    with temporary_directory() as temp:
+        old, new = temp / "old.hf", temp / "new.hf"
         old.write_bytes(baseline)
         new.write_bytes(candidate)
         code, out, err = _invoke(["diff-contract", "--semantic", str(old), str(new)])

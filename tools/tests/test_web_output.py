@@ -2,12 +2,10 @@
 """Independent Boolean web-export refusals and publication controls."""
 
 import json
-import tempfile
 from collections.abc import Callable
-from pathlib import Path
 from unittest.mock import patch
 
-from tests.harness import Case, ensure, raises
+from tests.harness import Case, ensure, raises, temporary_directory
 from toolchain import HoldFastError, web_output
 
 
@@ -32,9 +30,9 @@ def _rows() -> None:
 
 
 def _source_boundary() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
-        source = Path(tmp) / "source.hf"
-        output = Path(tmp) / "result.mjs"
+    with temporary_directory() as tmp:
+        source = tmp / "source.hf"
+        output = tmp / "result.mjs"
         output.write_bytes(b"previous")
         huge = "x"
         for _ in range(7):
@@ -62,13 +60,13 @@ def _source_boundary() -> None:
 
 
 def _publication() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
-        source = Path(tmp) / "source.hf"
-        output = Path(tmp) / "result.mjs"
+    with temporary_directory() as tmp:
+        source = tmp / "source.hf"
+        output = tmp / "result.mjs"
         original = b"module W; public bool F(bool x) => x;"
         source.write_bytes(original)
         _refuses(lambda: web_output.publish(source, "F", source), "aliases")
-        hardlink = Path(tmp) / "alias.mjs"
+        hardlink = tmp / "alias.mjs"
         hardlink.hardlink_to(source)
         _refuses(lambda: web_output.publish(source, "F", hardlink), "aliases")
         ensure(source.read_bytes() == original, "alias check rewrote the source")
@@ -80,17 +78,17 @@ def _publication() -> None:
 
         with patch.object(web_output, "_qualify", side_effect=change_source):
             _refuses(lambda: web_output.publish(source, "F", output), "changed during qualification")
-        ensure(output.read_bytes() == b"previous" and list(Path(tmp).glob("*.tmp")) == [],
+        ensure(output.read_bytes() == b"previous" and list(tmp.glob("*.tmp")) == [],
                "concurrent edit left an obsolete output or pending file")
 
 
 def _explicit_runtime() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
-        source = Path(tmp) / "source.hf"
+    with temporary_directory() as tmp:
+        source = tmp / "source.hf"
         source.write_bytes(b"module W; public bool F(bool x) => x;")
-        output = Path(tmp) / "result.mjs"
+        output = tmp / "result.mjs"
         output.write_bytes(b"previous")
-        node = Path(tmp) / "unqualified"
+        node = tmp / "unqualified"
         node.write_bytes(b"unqualified runtime")
         with (patch.object(web_output.shutil, "which", return_value=None) as lookup,
               patch.object(web_output, "_run") as run):

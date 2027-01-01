@@ -1,12 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """Positive and negative semantic lint controls for control flow and proof authoring."""
 
-import tempfile
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-from tests.harness import Case, ensure
+from tests.harness import Case, ensure, temporary_directory
 from tests.test_holdfast_elaboration_cli import _invoke
 from toolchain import elaborate, elaborate_flow_lints, mathematical_authoring, parser
 
@@ -144,8 +143,8 @@ private u8 Width()
 
 
 def _flow() -> None:
-    with tempfile.TemporaryDirectory() as temp:
-        path = Path(temp) / "flow.hf"
+    with temporary_directory() as temp:
+        path = temp / "flow.hf"
         path.write_bytes(_SOURCE)
         code, stdout, stderr = _invoke(["lint", str(path)])
         ensure(code == 0 and not stdout, stderr)
@@ -160,8 +159,8 @@ def _flow() -> None:
 
 
 def _annotations() -> None:
-    with tempfile.TemporaryDirectory() as temp:
-        path = Path(temp) / "annotation.hf"
+    with temporary_directory() as temp:
+        path = temp / "annotation.hf"
         path.write_bytes(_ANNOTATIONS)
         code, stdout, stderr = _invoke(["lint", str(path)])
         ensure(code == 0 and not stdout and "HOLDFAST133" not in stderr, stderr)
@@ -178,9 +177,9 @@ definition Nat InferOffset(Nat x @ _, Nat marker @ NatBound(0)) =>
     let y @ _ = x in y + y + x;
 public definition bool Mask(u8 flags, u8 mask) => flags & mask == 0u8;
 """
-    with tempfile.TemporaryDirectory() as temp, parser.cached_build(_ROOT) as compiled:
-        path = Path(temp) / "inferred.hf"
-        output = Path(temp) / "result.v"
+    with temporary_directory() as temp, parser.cached_build(_ROOT) as compiled:
+        path = temp / "inferred.hf"
+        output = temp / "result.v"
         output.write_bytes(b"previous")
         canonical = mathematical_authoring.format_syntax(compiled, compact)
         path.write_bytes(canonical)

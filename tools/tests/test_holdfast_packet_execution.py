@@ -1,10 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Controls for [execution from linked words](../rocq/packet_execution.v)."""
 
-import tempfile
-from pathlib import Path
-
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from tests.test_holdfast_packet_flow import _assembly, _mutate
 from toolchain import (
     asm,
@@ -26,10 +23,10 @@ def _transcripts() -> None:
     ]
     visits = {name: [1] for name in records}
     visits["full"] = [1, *([0] * 21), 1, 1]
-    with tempfile.TemporaryDirectory(prefix="packet-statements-") as work:
-        units, refs = packet_execution.units(TOOLS.parent, Path(work), records, visits)
-        proof = (Path(work) / packet_execution.GENERATED).read_bytes()
-        stored = (Path(work) / packet_execution.STORED).read_bytes()
+    with temporary_directory(prefix="packet-statements-") as work:
+        units, refs = packet_execution.units(TOOLS.parent, work, records, visits)
+        proof = (work / packet_execution.GENERATED).read_bytes()
+        stored = (work / packet_execution.STORED).read_bytes()
         ensure(units[-2:] == [(packet_execution.GENERATED, proof), (packet_execution.STORED, stored)],
                "retained execution proof changed")
         ensure("PacketStorageCall.before_metadata" in refs and "packet_storage_call.v" in dict(units),
@@ -709,8 +706,7 @@ def _kernel() -> None:
                 "Proof. vm_compute. discriminate. Qed.",
             ))
 
-    with tempfile.TemporaryDirectory(prefix="packet-execution-") as work:
-        path = Path(work)
+    with temporary_directory(prefix="packet-execution-") as path:
         units = packet_history._proof_units(TOOLS.parent, b"", b"")[:-2]
         known = {name for name, _ in units}
         units.extend((name, data) for name, data in packet_flow._units(TOOLS.parent, b"")[:-1] if name not in known)

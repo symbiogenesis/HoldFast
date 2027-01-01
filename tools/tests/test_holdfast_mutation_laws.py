@@ -4,11 +4,9 @@
 from __future__ import annotations
 
 import json
-import tempfile
 from itertools import permutations, product
-from pathlib import Path
 
-from tests.harness import TOOLS, Case, ensure
+from tests.harness import TOOLS, Case, ensure, temporary_directory
 from toolchain import rocq_cache, solver_ledger
 from toolchain.mutation_laws import (
     MutationCellChecker,
@@ -651,8 +649,7 @@ def _resource_shapes() -> None:
 
 def _spec_json_roundtrip() -> None:
     checker = MutationCellChecker()
-    with tempfile.TemporaryDirectory(prefix="holdfast-mutspec-") as tmp:
-        d = Path(tmp)
+    with temporary_directory(prefix="holdfast-mutspec-") as d:
         pos_spec = d / "pos.json"
         pos_spec.write_text(
             json.dumps({

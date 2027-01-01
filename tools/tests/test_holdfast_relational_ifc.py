@@ -4,12 +4,10 @@
 from __future__ import annotations
 
 import json
-import tempfile
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
-from pathlib import Path
 
-from tests.harness import TOOLS, Case, ensure
+from tests.harness import TOOLS, Case, ensure, temporary_directory
 from toolchain import rocq_cache, solver_ledger
 from toolchain.cli import holdfast_parser
 from toolchain.relational_ifc import (
@@ -248,8 +246,8 @@ def _lowering_refusals() -> None:
         ensure(not checker.check(flow_only, stmt).accepted, "public state revealed a secret index")
     malformed = RelationalContract("not a module name", {})
     ensure(not checker.check(malformed, IfcStmt("skip")).accepted, "malformed module accepted")
-    with tempfile.TemporaryDirectory(prefix="ifc-cli-") as temp:
-        spec = Path(temp) / "bad.json"
+    with temporary_directory(prefix="ifc-cli-") as temp:
+        spec = temp / "bad.json"
         spec.write_text(json.dumps({"var_labels": {"sec": "Secrett", "pub": "Public"}}), encoding="utf-8")
         with redirect_stderr(StringIO()) as err:
             status = holdfast_parser.main(["check-ifc", "--spec", str(spec)])

@@ -2,11 +2,9 @@
 """Check multi-occurrence constructor-equality index transport through Rocq."""
 
 import re
-import tempfile
-from pathlib import Path
 from unittest.mock import patch
 
-from tests.harness import Case, ensure
+from tests.harness import Case, ensure, temporary_directory
 from tests.test_holdfast_graded import _elaborate_command
 from toolchain import rocq_cache
 
@@ -131,8 +129,8 @@ definition Fn(Vec<Nat, (b + (a + a))> xs) -> Vec<Nat, (a + (b + b))> RejectIndep
 
 
 def _multi_occurrence_index_transport() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-index-transport-") as temporary:
-        positive = Path(temporary) / "index-transport.hf"
+    with temporary_directory(prefix="holdfast-index-transport-") as temporary:
+        positive = temporary / "index-transport.hf"
         positive.write_text(_POSITIVE_SOURCE, encoding="utf-8")
         status, gallina, error = _elaborate_command(positive)
         ensure(status == 0, error)
@@ -221,7 +219,7 @@ Print Assumptions dependent_callback_and_unaligned_reduce.
             ("independent-match.hf", _NEGATIVE_MATCH),
             ("independent-callback.hf", _NEGATIVE_CALLBACK),
         ):
-            negative = Path(temporary) / filename
+            negative = temporary / filename
             negative.write_text(content, encoding="utf-8")
             bad_status, bad_output, bad_error = _elaborate_command(negative)
             ensure(

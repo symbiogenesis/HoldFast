@@ -5,14 +5,13 @@ from __future__ import annotations
 
 import subprocess
 import sys
-import tempfile
 from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
 from typing import cast
 from unittest.mock import patch
 
-from tests.harness import TOOLS, Case, ensure
+from tests.harness import TOOLS, Case, ensure, temporary_directory
 from toolchain import (
     copy_service_trial,
     elaborate,
@@ -128,8 +127,7 @@ def _host_assets_and_profiles() -> None:
 
 
 def _compiler_identity_stability() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-copy-compiler-identity-") as tmp:
-        path = Path(tmp)
+    with temporary_directory(prefix="holdfast-copy-compiler-identity-") as path:
         compiler = path / "ccomp"
         compiler.write_bytes(b"first compiler revision")
         digest = file_sha256(compiler)
@@ -235,8 +233,7 @@ def _frozen_c_client_and_fault_controls() -> None:
             f"fault {fault_name!r} expected exit {expected_exit}, got {f_opts}",
         )
 
-    with tempfile.TemporaryDirectory(prefix="holdfast-copy-footprint-") as temporary:
-        directory = Path(temporary)
+    with temporary_directory(prefix="holdfast-copy-footprint-") as directory:
         adapter = copy_service_trial._render_vos_copy_service_header(lowered.c_source)
         (directory / "vos_copy_service.h").write_text(adapter, encoding="utf-8")
         (directory / "footprint.c").write_text(_ADAPTER_FOOTPRINT, encoding="utf-8")

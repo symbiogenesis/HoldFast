@@ -5,10 +5,9 @@ import hashlib
 import json
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import proof_suggestions
 
 SCRIPT = TOOLS.parent / "examples/proof-suggestions/suggest.py"
@@ -73,8 +72,8 @@ def _check(script: Path, goal: str, wanted: str | None) -> None:
 
 
 def _discovery() -> None:
-    with tempfile.TemporaryDirectory() as directory:
-        script = Path(directory) / "suggest.py"
+    with temporary_directory() as directory:
+        script = directory / "suggest.py"
         script.write_bytes(SCRIPT.read_bytes())
         _check(script, "Eq(bool, <(+(base, column), width), true)", "Grid.Within(column, width, base)")
         _check(script, "Eq(bool, <(+(column, column), width), true)", "Grid.Double(column, width)")

@@ -4,14 +4,13 @@
 import hashlib
 import os
 import stat
-import tempfile
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
 import toolchain as holdfast
-from tests.harness import Case, ensure
+from tests.harness import Case, ensure, temporary_directory
 from toolchain import MAX_SOURCE_BYTES, HoldFastError, translate
 from toolchain.cli import holdfast as cli
 
@@ -33,10 +32,10 @@ def _call(arguments: list[str]) -> tuple[int, str, str]:
 
 
 def _defaults_and_provenance() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-default-style-") as directory:
-        source = Path(directory) / "source.hf"
+    with temporary_directory(prefix="holdfast-default-style-") as directory:
+        source = directory / "source.hf"
         source.write_bytes(_COMPACT)
-        destination = Path(directory) / "output.v"
+        destination = directory / "output.v"
         before = source.stat()
         for _ in range(2):
             for arguments in (["check", str(source)], ["emit", str(source)],
@@ -62,8 +61,8 @@ def _defaults_and_provenance() -> None:
 
 
 def _readonly_source() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-readonly-style-") as directory:
-        source, destination = Path(directory) / "source.hf", Path(directory) / "output.v"
+    with temporary_directory(prefix="holdfast-readonly-style-") as directory:
+        source, destination = directory / "source.hf", directory / "output.v"
         source.write_bytes(_COMPACT)
         mode = source.stat().st_mode
         source.chmod(stat.S_IREAD)
@@ -80,8 +79,8 @@ def _readonly_source() -> None:
 
 
 def _explicit_modes() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-style-modes-") as directory:
-        source = Path(directory) / "source.hf"
+    with temporary_directory(prefix="holdfast-style-modes-") as directory:
+        source = directory / "source.hf"
         source.write_bytes(_COMPACT)
         for command in (["fmt", str(source), "--check"],
                         ["check", str(source), "--format", "check"],
@@ -115,8 +114,8 @@ def _explicit_modes() -> None:
 
 def _lint_policy() -> None:
     raw = b"module Example;public bool bad(bool Flag)=>Flag==true;"
-    with tempfile.TemporaryDirectory(prefix="holdfast-lint-policy-") as directory:
-        source = Path(directory) / "source.hf"
+    with temporary_directory(prefix="holdfast-lint-policy-") as directory:
+        source = directory / "source.hf"
         source.write_bytes(raw)
         code, output, errors = _call(["lint", str(source)])
         ensure(code == 0 and not output and source.read_bytes() == raw,
@@ -145,8 +144,7 @@ def _lint_policy() -> None:
 
 
 def _refusals_preserve_files() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-style-refusal-") as directory:
-        root = Path(directory)
+    with temporary_directory(prefix="holdfast-style-refusal-") as root:
         source, output = root / "source.hf", root / "output.v"
         previous_output = b"previous generated artifact"
         output.write_bytes(previous_output)
@@ -182,8 +180,7 @@ def _refusals_preserve_files() -> None:
 
 
 def _concurrent_edit_and_special_files() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-style-snapshot-") as directory:
-        root = Path(directory)
+    with temporary_directory(prefix="holdfast-style-snapshot-") as root:
         source, output = root / "source.hf", root / "output.v"
         output.write_bytes(b"previous")
         changed = b"module Example;public Nat Other()=>7;"
@@ -215,8 +212,7 @@ def _concurrent_edit_and_special_files() -> None:
 
 
 def _explicit_write_publication_failures() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-explicit-publication-") as directory:
-        root = Path(directory)
+    with temporary_directory(prefix="holdfast-explicit-publication-") as root:
         source, output = root / "source.hf", root / "output.v"
         previous_output = b"previous generated artifact"
         denied = b"module M;public Nat bad()=>1_000;"
@@ -253,8 +249,8 @@ def _explicit_write_publication_failures() -> None:
 
 
 def _unavailable_lints() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-lint-unavailable-") as directory:
-        source = Path(directory) / "source.hf"
+    with temporary_directory(prefix="holdfast-lint-unavailable-") as directory:
+        source = directory / "source.hf"
         source.write_bytes(_COMPACT)
         unavailable = HoldFastError("inspection-limit", 1, 1, "compiler inspection budget exhausted")
         with patch.object(cli, "lint_source", side_effect=unavailable):
@@ -273,8 +269,8 @@ def _unavailable_lints() -> None:
 
 def _retired_binding_preview_flags_and_codes() -> None:
     raw = b"module M;\n/// Returns a count.\npublic Nat Count(){let Nat count=1;return count;}"
-    with tempfile.TemporaryDirectory(prefix="holdfast-binding-retired-") as directory:
-        source = Path(directory) / "source.hf"
+    with temporary_directory(prefix="holdfast-binding-retired-") as directory:
+        source = directory / "source.hf"
         source.write_bytes(raw)
         before = source.stat()
         for arguments in (

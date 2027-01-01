@@ -5,14 +5,13 @@ import copy
 import hashlib
 import json
 import subprocess
-import tempfile
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
 from typing import cast
 from unittest.mock import patch
 
-from tests.harness import Case, ensure, raises
+from tests.harness import Case, ensure, raises, temporary_directory
 from toolchain import trace_viewer as viewer
 from toolchain.cli import holdfast as cli
 
@@ -42,8 +41,8 @@ def _reader(path: Path, arguments: list[str]) -> viewer.Object:
 
 
 def _independent_observations() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-viewer-test-") as directory:
-        binary = Path(directory) / "reader"
+    with temporary_directory(prefix="holdfast-viewer-test-") as directory:
+        binary = directory / "reader"
         binary.write_bytes(READER_BYTES)
         with patch.object(viewer, "PINS", {"test": DIGEST}), \
                 patch.object(viewer, "_run", side_effect=_reader) as launch:
@@ -65,8 +64,8 @@ def _independent_observations() -> None:
 
 
 def _wrong_results_and_late_changes() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-viewer-test-") as directory:
-        binary = Path(directory) / "reader"
+    with temporary_directory(prefix="holdfast-viewer-test-") as directory:
+        binary = directory / "reader"
         binary.write_bytes(READER_BYTES)
         with patch.object(viewer, "PINS", {"test": DIGEST}):
             for field in ("duration", "worker", "nesting", "counter", "version"):
@@ -97,8 +96,8 @@ def _wrong_results_and_late_changes() -> None:
 
 
 def _negative_gate_failure() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-viewer-test-") as directory:
-        binary = Path(directory) / "reader"
+    with temporary_directory(prefix="holdfast-viewer-test-") as directory:
+        binary = directory / "reader"
         binary.write_bytes(READER_BYTES)
         with patch.object(viewer, "PINS", {"test": DIGEST}), \
                 patch.object(viewer.trace, "validate", return_value={}), \
@@ -126,8 +125,8 @@ def _bounded_reader_failures() -> None:
 
 
 def _publication() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-viewer-test-") as directory:
-        binary, output = Path(directory) / "reader", Path(directory) / "report.json"
+    with temporary_directory(prefix="holdfast-viewer-test-") as directory:
+        binary, output = directory / "reader", directory / "report.json"
         binary.write_bytes(READER_BYTES)
         output.write_bytes(b"previous evidence")
         def command(destination: Path) -> int:
@@ -158,8 +157,8 @@ def _bind(report: viewer.Object) -> None:
 
 
 def _retained_observations() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-viewer-retained-") as directory:
-        binary, receipt = Path(directory) / "reader", Path(directory) / "receipt.json"
+    with temporary_directory(prefix="holdfast-viewer-retained-") as directory:
+        binary, receipt = directory / "reader", directory / "receipt.json"
         binary.write_bytes(READER_BYTES)
         with patch.object(viewer, "PINS", {"test": DIGEST}):
             with patch.object(viewer, "_run", side_effect=_reader):

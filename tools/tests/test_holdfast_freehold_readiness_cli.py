@@ -4,14 +4,13 @@
 from __future__ import annotations
 
 import json
-import tempfile
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
 from typing import cast
 from unittest.mock import patch
 
-from tests.harness import TOOLS, Case, ensure
+from tests.harness import TOOLS, Case, ensure, temporary_directory
 from toolchain import (
     copy_service_trial,
     diagnostic_session,
@@ -86,8 +85,7 @@ def _help_and_dispatch_controls() -> None:
         for token in expected_tokens:
             ensure(token in out, f"{subcommand} --help missing {token!r}: {out}")
 
-    with tempfile.TemporaryDirectory(prefix="holdfast-vos-cli-dispatch-") as temporary:
-        temp_dir = Path(temporary)
+    with temporary_directory(prefix="holdfast-vos-cli-dispatch-") as temp_dir:
         fake_ccomp = temp_dir / "ccomp"
         src_path = temp_dir / "sample.hf"
         src_path.write_text("module Sample;\npublic u32 Id(u32 x) => x;\n", encoding="utf-8")
@@ -497,8 +495,7 @@ def _emit_sync_dwarf_and_inspect_lowering_cli_end_to_end() -> None:
     first_slice_hf = ROOT / "examples" / "first_slice.hf"
     copy_service_hf = ROOT / "examples" / "copy_service.hf"
     ccomp_args = _ccomp_args()
-    with tempfile.TemporaryDirectory(prefix="holdfast-vos-dwarf-insp-") as temporary:
-        temp_dir = Path(temporary)
+    with temporary_directory(prefix="holdfast-vos-dwarf-insp-") as temp_dir:
         dwarf_dir = temp_dir / "sync_dwarf"
         code, out, err = _invoke(["emit-sync-dwarf", str(first_slice_hf), "--output", str(dwarf_dir), *ccomp_args])
         ensure(code == 0 and not err, f"emit-sync-dwarf failed ({code}): {err}")
@@ -641,8 +638,7 @@ def _phase2_meta_and_extensions_cli_end_to_end() -> None:
 
 
 def _phase2_release_and_handoff_cli_end_to_end() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-vos-phase2-cli-") as temporary:
-        temp_dir = Path(temporary)
+    with temporary_directory(prefix="holdfast-vos-phase2-cli-") as temp_dir:
         closure_dir = temp_dir / "release-closure"
         code_rc, out_rc, err_rc = _invoke([
             "qualify-release-closure",

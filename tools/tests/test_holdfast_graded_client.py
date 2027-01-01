@@ -6,12 +6,11 @@ import io
 import json
 import re
 import subprocess
-import tempfile
 from pathlib import Path
 from typing import Literal
 from unittest.mock import patch
 
-from tests.harness import TOOLS, Case, ensure
+from tests.harness import TOOLS, Case, ensure, temporary_directory
 from tests.test_holdfast_packages import _write
 from toolchain import graded_source, packages, proofenv, rocq_cache, solver_ledger
 from toolchain.cli.holdfast_parser import main as parser_main
@@ -47,8 +46,7 @@ def _type_irrelevance() -> None:
         "checked_zero_type_var_use",
     )
     compiler = [*proofenv.rocq_command(), "-q"]
-    with tempfile.TemporaryDirectory(prefix="holdfast-type-use-") as temporary:
-        directory = Path(temporary)
+    with temporary_directory(prefix="holdfast-type-use-") as directory:
         rocq_cache.materialize_repo_units(
             TOOLS.parent,
             directory,
@@ -114,8 +112,7 @@ def _audio_route() -> None:
     ensure(binders[3]["annotation_type_uses"] == [label_count], "label input lost its independent count")
     ensure(report["dependencies"] == ["RouteInputs"], "audio router must use the parameterized route")
 
-    with tempfile.TemporaryDirectory(prefix="holdfast-audio-route-") as temporary:
-        directory = Path(temporary)
+    with temporary_directory(prefix="holdfast-audio-route-") as directory:
         baseline = directory / "AudioRoute.hf"
         baseline_text, annotations = grade_annotations.subn("", source)
         ensure(annotations == 12 and not grade_annotations.search(baseline_text),
@@ -146,8 +143,7 @@ def _audio_route() -> None:
 
 
 def _locked_grading() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-graded-package-") as temporary:
-        workspace = Path(temporary)
+    with temporary_directory(prefix="holdfast-graded-package-") as workspace:
         source = _write(workspace, "main", "v1", {}, "GradedLocked") / "module.hf"
         text = "module GradedLocked;\npublic definition Nat Twice(Nat n @ NatExact(2)) => n + n;\n"
         source.write_text(text, encoding="utf-8")
@@ -176,8 +172,7 @@ def _locked_grading() -> None:
 
 
 def _locked_graded_import() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-graded-import-") as temporary:
-        workspace = Path(temporary)
+    with temporary_directory(prefix="holdfast-graded-import-") as workspace:
         lib = _write(workspace, "library", "v1", {}, "SignedGrade") / "module.hf"
         client = _write(workspace, "main", "v1", {"library": "v1"}, "GradeClient") / "module.hf"
         provider = ("module SignedGrade;\n"
@@ -242,8 +237,7 @@ def _locked_graded_import() -> None:
 
 
 def _locked_transitive_grade_import() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-graded-closure-") as temporary:
-        workspace = Path(temporary)
+    with temporary_directory(prefix="holdfast-graded-closure-") as workspace:
         leaf = _write(workspace, "leaf", "v1", {}, "GradeLeaf") / "module.hf"
         relay = _write(workspace, "relay", "v1", {"leaf": "v1"}, "GradeRelay") / "module.hf"
         client = _write(workspace, "main", "v1", {"relay": "v1"}, "GradeRoot") / "module.hf"
@@ -295,8 +289,7 @@ def _locked_transitive_grade_import() -> None:
 
 
 def _locked_graded_callback_import() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-graded-callback-") as temporary:
-        workspace = Path(temporary)
+    with temporary_directory(prefix="holdfast-graded-callback-") as workspace:
         lib = _write(workspace, "library", "v1", {}, "CallbackProvider") / "module.hf"
         client = _write(workspace, "main", "v1", {"library": "v1"}, "CallbackClient") / "module.hf"
         provider = ("module CallbackProvider;\n"
@@ -357,8 +350,7 @@ def _locked_graded_callback_import() -> None:
 
 
 def _locked_graded_type_import() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-graded-type-import-") as temporary:
-        workspace = Path(temporary)
+    with temporary_directory(prefix="holdfast-graded-type-import-") as workspace:
         lib = _write(workspace, "library", "v1", {}, "TypeProvider") / "module.hf"
         client = _write(workspace, "main", "v1", {"library": "v1"}, "TypeClient") / "module.hf"
         provider = ("module TypeProvider;\n"
@@ -414,8 +406,7 @@ def _locked_graded_type_import() -> None:
 
 
 def _locked_dependent_partial_callback() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-graded-partial-callback-") as temporary:
-        workspace = Path(temporary)
+    with temporary_directory(prefix="holdfast-graded-partial-callback-") as workspace:
         lib = _write(workspace, "library", "v1", {}, "DependentProvider") / "module.hf"
         client = _write(workspace, "main", "v1", {"library": "v1"}, "DependentClient") / "module.hf"
         provider = """module DependentProvider;
@@ -539,8 +530,7 @@ public definition Fn(Vec<Nat, (n + n)> leading @ DOMAIN(0), Vec<Nat, ((n + n) + 
     Provider.Route()(left: n + n, right: n + m);
 """
     for domain in ("NatExact", "NatBound"):
-        with tempfile.TemporaryDirectory(prefix="holdfast-graded-substitution-") as temporary:
-            workspace = Path(temporary)
+        with temporary_directory(prefix="holdfast-graded-substitution-") as workspace:
             lib = _write(workspace, "library", "v1", {}, "SubstitutionProvider") / "module.hf"
             client = _write(workspace, "main", "v1", {"library": "v1"}, "SubstitutionClient") / "module.hf"
             lock = workspace / "holdfast.lock.json"
@@ -666,8 +656,7 @@ definition Nat ApplyPair(Fn(Nat value @ NatExact(2)) -> Nat apply @ NatExact(1),
 public definition Nat DoublePair(Nat first @ NatExact(2), Nat second @ NatExact(2)) =>
     ApplyPair(Provider.Double, first, second);
 """
-    with tempfile.TemporaryDirectory(prefix="holdfast-indexed-record-callbacks-") as temporary:
-        workspace = Path(temporary)
+    with temporary_directory(prefix="holdfast-indexed-record-callbacks-") as workspace:
         lib = _write(workspace, "library", "v1", {}, "FrameProvider") / "module.hf"
         client = _write(workspace, "main", "v1", {"library": "v1"}, "FrameClient") / "module.hf"
         lock = workspace / "holdfast.lock.json"
@@ -772,8 +761,7 @@ public definition (Nat, Vec<Nat, (frame.Extent + frame.Extent)>) Read(Provider.F
         Provider.Frame(extent, payload) => (extent, payload),
     };
 """
-    with tempfile.TemporaryDirectory(prefix="holdfast-exported-indexed-record-") as temporary:
-        workspace = Path(temporary)
+    with temporary_directory(prefix="holdfast-exported-indexed-record-") as workspace:
         lib = _write(workspace, "library", "v1", {}, "FrameProvider") / "module.hf"
         client = _write(workspace, "main", "v1", {"library": "v1"}, "FrameClient") / "module.hf"
         lock = workspace / "holdfast.lock.json"
@@ -881,8 +869,7 @@ public Provider.Frame<Nat> CopyLet(Provider.Frame<Nat> frame @ NatExact(1))
 }
 """
     located = re.compile(r"^build-package:[1-9]\d*:[1-9]\d*: \w+: module 'FrameClient':", re.MULTILINE)
-    with tempfile.TemporaryDirectory(prefix="holdfast-polymorphic-indexed-record-") as temporary:
-        workspace = Path(temporary)
+    with temporary_directory(prefix="holdfast-polymorphic-indexed-record-") as workspace:
         lib = _write(workspace, "library", "v1", {}, "FrameProvider") / "module.hf"
         client = _write(workspace, "main", "v1", {"library": "v1"}, "FrameClient") / "module.hf"
         lock = workspace / "holdfast.lock.json"
@@ -1017,8 +1004,7 @@ public definition Fn(Vec<Nat, (frame.Extent + frame.Extent)> values @ NatExact(1
     KeepShape(Provider.Frame frame @ NatExact(0, 4)) =>
     (Vec<Nat, (frame.Extent + frame.Extent)> values @ NatExact(1)) => values;
 """
-    with tempfile.TemporaryDirectory(prefix="holdfast-indexed-record-projection-") as temporary:
-        workspace = Path(temporary)
+    with temporary_directory(prefix="holdfast-indexed-record-projection-") as workspace:
         lib = _write(workspace, "library", "v1", {}, "SampleProvider") / "module.hf"
         client = _write(workspace, "main", "v1", {"library": "v1"}, "SampleClient") / "module.hf"
         lock = workspace / "holdfast.lock.json"
@@ -1096,8 +1082,7 @@ Print Assumptions read_record_extent.
 
 
 def _locked_graded_box_import() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-graded-box-import-") as temporary:
-        workspace = Path(temporary)
+    with temporary_directory(prefix="holdfast-graded-box-import-") as workspace:
         lib = _write(workspace, "library", "v1", {}, "BoxProvider") / "module.hf"
         client = _write(workspace, "main", "v1", {"library": "v1"}, "BoxClient") / "module.hf"
         provider = ("module BoxProvider;\n"
@@ -1131,7 +1116,7 @@ def _locked_graded_box_import() -> None:
                and "Graded replay Forward NatExact: SHA256" in client_v,
                "locked graded box build lost its grade receipt")
 
-        proof_dir = Path(temporary) / "rocq"
+        proof_dir = workspace / "rocq"
         proof_dir.mkdir()
         [module_name] = re.findall(r"^Module (HoldFastPackage_\S+)\.", client_v, re.MULTILINE)
         [round_trip] = re.findall(r"^Definition (\S+_RoundTrip) :", client_v, re.MULTILINE)
@@ -1174,8 +1159,7 @@ Print Assumptions round_trip_doubles.
 
 
 def _locked_box_declaration_domain() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-graded-box-domain-") as temporary:
-        workspace = Path(temporary)
+    with temporary_directory(prefix="holdfast-graded-box-domain-") as workspace:
         lib = _write(workspace, "library", "v1", {}, "BoxProvider") / "module.hf"
         client = _write(workspace, "main", "v1", {"library": "v1"}, "BoxClient") / "module.hf"
         provider = "module BoxProvider;\npublic record Box<T, grade q : NatExact>(T Value @ q);\n"
@@ -1316,8 +1300,7 @@ public definition (Nat, bool) ReadComputed(Nat n @ NatExact(1)) =>
 public definition (Nat, bool) ReadComputedLet(Nat n @ NatExact(1), bool flag @ NatExact(1, 0)) =>
     let result @ NatExact(1, 0) = (let Provider.Box(value) = Provider.Pack(n) in (value, flag)) in result;
 """
-    with tempfile.TemporaryDirectory(prefix="holdfast-box-result-projection-") as temporary:
-        workspace = Path(temporary)
+    with temporary_directory(prefix="holdfast-box-result-projection-") as workspace:
         lib = _write(workspace, "library", "v1", {}, "BoxProvider") / "module.hf"
         client = _write(workspace, "main", "v1", {"library": "v1"}, "BoxClient") / "module.hf"
         lock = workspace / "holdfast.lock.json"
@@ -1477,8 +1460,7 @@ public definition (Nat, Fn(Vec<Nat, (match (reading) { Bumped(x) => x + 1, AsIs(
 }}""",
         )
     consumer = consumer.replace("Open(Reading reading @ NatExact(1, 2))", "Open(Reading reading @ NatExact(1, 4))")
-    with tempfile.TemporaryDirectory(prefix="holdfast-graded-sum-callback-") as temporary:
-        workspace = Path(temporary)
+    with temporary_directory(prefix="holdfast-graded-sum-callback-") as workspace:
         lib = _write(workspace, "library", "v1", {}, "SampleProvider") / "module.hf"
         client = _write(workspace, "main", "v1", {"library": "v1"}, "SampleClient") / "module.hf"
         lock = workspace / "holdfast.lock.json"
@@ -1634,8 +1616,7 @@ def _graded_protocol_client_comparison() -> None:
     ensure(header_demands == [("headerTag", 2, 0)] and header_report["result_type_uses"] == [],
            f"wrong FrameHeader demands: {header_report}")
 
-    with tempfile.TemporaryDirectory(prefix="holdfast-protocol-client-") as temporary:
-        directory = Path(temporary)
+    with temporary_directory(prefix="holdfast-protocol-client-") as directory:
         baseline = directory / "TelemetryBaseline.hf"
         baseline.write_text(baseline_text, encoding="utf-8")
 
@@ -1835,8 +1816,7 @@ public definition (Nat, Vec<Nat, n>, Nat) RouteMatch(
 """
     batch = rocq_cache.BatchChecker(prefix="holdfast-triplet-replay-")
     for domain in ("NatExact", "NatBound"):
-        with tempfile.TemporaryDirectory(prefix="holdfast-graded-triplet-") as temporary:
-            workspace = Path(temporary)
+        with temporary_directory(prefix="holdfast-graded-triplet-") as workspace:
             lib = _write(workspace, "library", "v1", {}, "TripletProvider") / "module.hf"
             client = _write(workspace, "main", "v1", {"library": "v1"}, "TripletClient") / "module.hf"
             lock = workspace / "holdfast.lock.json"

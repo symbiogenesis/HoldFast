@@ -2,11 +2,9 @@
 """Bind open grade reports to the reconstructed telescope and the computed body."""
 
 import json
-import tempfile
-from pathlib import Path
 
 from tests.graded_certificate import verify_source_certificate
-from tests.harness import TOOLS, Case, ensure
+from tests.harness import TOOLS, Case, ensure, temporary_directory
 from tests.test_holdfast_graded import _demand, _source_command
 from toolchain import graded_source
 
@@ -14,8 +12,7 @@ _FIXTURE = TOOLS / "tests" / "fixtures" / "graded-open.hf"
 
 
 def _open() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-grade-open-") as temp:
-        directory = Path(temp)
+    with temporary_directory(prefix="holdfast-grade-open-") as directory:
         status, output, error = _source_command(_FIXTURE, "Extent")
         ensure(status == 0, error)
         report = json.loads(output)

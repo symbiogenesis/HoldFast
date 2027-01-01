@@ -1,16 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 """Linkage regressions for the purecap differential harness."""
 
-import tempfile
-from pathlib import Path
-
-from tests.harness import Case, ensure
+from tests.harness import Case, ensure, temporary_directory
 from toolchain import asm, compiler_diff
 
 
 def _symbol_collisions() -> None:
-    with tempfile.TemporaryDirectory() as temporary:
-        target = Path(temporary) / "program.elf"
+    with temporary_directory() as temporary:
+        target = temporary / "program.elf"
         valid = ".text\nmain: entry_alias: j done\ndone: ret\n"
         refusals, size = compiler_diff.assemble(valid, "linked", target)
         ensure(not refusals and size > 0, "distinct labels sharing an address should assemble")
@@ -30,8 +27,8 @@ def _symbol_collisions() -> None:
 
 
 def _main_target() -> None:
-    with tempfile.TemporaryDirectory() as temporary:
-        target = Path(temporary) / "program.elf"
+    with temporary_directory() as temporary:
+        target = temporary / "program.elf"
         for stream in (".data\nmain: .dword 0", ".text\nmain:", ".text\nmain: .byte 0",
                        ".text\n.half 0\nmain: ret"):
             refused, size = compiler_diff.assemble(stream, "entry", target)
@@ -62,8 +59,8 @@ def _constant_bindings() -> None:
     expected = b"".join(n.to_bytes(4, "little") for n in (41, 3, 3, 7))
     expected += (asm.DATA_BASE + 16).to_bytes(8, "little") + (16).to_bytes(8, "little")
     ensure(data.data == expected, "forward constants, assignment versions or definition-site addresses changed")
-    with tempfile.TemporaryDirectory() as temporary:
-        target = Path(temporary) / "program.elf"
+    with temporary_directory() as temporary:
+        target = temporary / "program.elf"
         refusals, size = compiler_diff.assemble(stream, "constants", target)
         ensure(not refusals and size > 0, "valid constant expressions did not link")
         original = target.read_bytes()

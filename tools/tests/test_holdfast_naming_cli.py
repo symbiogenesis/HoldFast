@@ -1,13 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """Independent naming-warning, strict-check and publication controls for HoldFast."""
 
-import tempfile
 from contextlib import nullcontext, redirect_stderr, redirect_stdout
 from io import StringIO
-from pathlib import Path
 from unittest.mock import patch
 
-from tests.harness import Case, ensure
+from tests.harness import Case, ensure, temporary_directory
 from toolchain import HoldFastError
 from toolchain.authoring import (
     Finding,
@@ -35,8 +33,8 @@ def _invoke(arguments: list[str]) -> tuple[int, str, str]:
 
 
 def _warnings_and_allow() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-naming-cli-") as temporary:
-        source = Path(temporary) / "input.hf"
+    with temporary_directory(prefix="holdfast-naming-cli-") as temporary:
+        source = temporary / "input.hf"
         source.write_bytes(SOURCE)
         compilation = Compilation("Named", GALLINA, (FINDING,))
         with (patch.object(cli.holdfast_parser, "cached_build", return_value=nullcontext(object())) as build,
@@ -56,8 +54,7 @@ def _warnings_and_allow() -> None:
 
 
 def _strict_publication() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-naming-deny-") as temporary:
-        root = Path(temporary)
+    with temporary_directory(prefix="holdfast-naming-deny-") as root:
         source, output = root / "input.hf", root / "existing.v"
         source.write_bytes(SOURCE)
         output.write_bytes(b"retain existing artifact\n")
@@ -103,8 +100,7 @@ def _options_before_compilation() -> None:
 
 
 def _semantic_failure_and_recovery() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-naming-invalid-") as temporary:
-        root = Path(temporary)
+    with temporary_directory(prefix="holdfast-naming-invalid-") as root:
         source, output = root / "input.hf", root / "output.v"
         source.write_bytes(SOURCE)
         output.write_bytes(b"original artifact\n")
@@ -126,8 +122,7 @@ def _semantic_failure_and_recovery() -> None:
 
 
 def _warning_file_output() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-naming-output-") as temporary:
-        root = Path(temporary)
+    with temporary_directory(prefix="holdfast-naming-output-") as root:
         source, output = root / "input.hf", root / "output.v"
         source.write_bytes(SOURCE)
         result = Compilation("Named", GALLINA, (FINDING,))

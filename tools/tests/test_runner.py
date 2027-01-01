@@ -9,7 +9,7 @@ from contextlib import chdir
 from pathlib import Path
 from unittest.mock import patch
 
-from tests.harness import TOOLS, Case, Lane, ensure
+from tests.harness import TOOLS, Case, Lane, ensure, temporary_directory
 from toolchain import corpus, hashing, test_cache, test_selection
 from toolchain.cli import test as runner
 from toolchain.sharding import Shard
@@ -89,8 +89,8 @@ def _final_checks() -> None:
 
 
 def _aggregate_coverage() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-runner-coverage-") as directory:
-        record = Path(directory) / "timings.json"
+    with temporary_directory(prefix="holdfast-runner-coverage-") as directory:
+        record = directory / "timings.json"
         with patch.object(runner, "_module_names", return_value=["alpha", "beta"]), \
                 patch.object(runner, "_lanes", return_value=_LANES), \
                 patch.object(runner, "_load", side_effect=lambda *_args: _fixture([])), \
@@ -151,8 +151,7 @@ def _lpt_and_fanout_merging() -> None:
 
         return [Case(f"{name}-{idx}", lambda idx=idx: record_call(idx)) for idx in range(4)]
 
-    with tempfile.TemporaryDirectory(prefix="holdfast-runner-fanout-") as directory:
-        fixtures = Path(directory)
+    with temporary_directory(prefix="holdfast-runner-fanout-") as fixtures:
         record = fixtures / "timings.json"
         (fixtures / "test_alpha_light.py").write_text("# light\n", encoding="utf-8")
         (fixtures / "test_heavy_indep.py").write_text(
@@ -185,8 +184,7 @@ def _fanout_batch_and_final_check_controls() -> None:
         loaded.append(name)
         return [Case(f"{name}-{idx}", lambda: None) for idx in range(6)]
 
-    with tempfile.TemporaryDirectory(prefix="holdfast-runner-batch-fanout-") as directory:
-        fixtures = Path(directory)
+    with temporary_directory(prefix="holdfast-runner-batch-fanout-") as fixtures:
         (fixtures / "test_local_batch.py").write_text(
             "INDEPENDENT_CASES = True\n# rocqchk BatchChecker\n" + "# Case(\n" * 6,
             encoding="utf-8",
@@ -213,8 +211,7 @@ def _affected_input_capture() -> None:
     assembler = "tools/cheriasm/asm.py"
     files = (*test_selection.SHARED_FILES, module, fixture, "tools/tests/test_estimates.py", compiler,
              *test_selection.ASSEMBLY_DATA, *test_selection.FANOUT_DATA)
-    with tempfile.TemporaryDirectory(prefix="holdfast-test-inputs-") as directory:
-        root = Path(directory)
+    with temporary_directory(prefix="holdfast-test-inputs-") as root:
         for name in files:
             path = root / name
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -360,8 +357,7 @@ def _timing_guided_lpt_and_worker_env() -> None:
         seen_env.append(os.environ.get(hashing.TEST_WORKERS_ENV))
         return [Case(f"{name}-{idx}", lambda: None) for idx in range(6)]
 
-    with tempfile.TemporaryDirectory(prefix="holdfast-runner-timings-") as directory:
-        root = Path(directory)
+    with temporary_directory(prefix="holdfast-runner-timings-") as root:
         hints_path = runner._timing_hints_path(root, slow=False, require_toolchain=False)
         if hints_path is None:
             raise AssertionError("timing hints path was unexpectedly None")

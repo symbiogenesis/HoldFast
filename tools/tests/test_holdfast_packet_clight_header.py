@@ -1,11 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Controls for the [four validator header reads](../toolchain/packet_clight_header.py)."""
 
-import tempfile
-from pathlib import Path
 from typing import cast
 
-from tests.harness import Case, ensure, raises
+from tests.harness import Case, ensure, raises, temporary_directory
 from toolchain import packet_clight_header
 from toolchain.hashing import sha256_bytes
 
@@ -27,8 +25,7 @@ def _manifest() -> Record:
 
 def _observations() -> None:
     raw = ("\n".join(packet_clight_header.NODES) + "\n").encode("ascii")
-    with tempfile.TemporaryDirectory() as temp:
-        work = Path(temp)
+    with temporary_directory() as work:
         path = work / "observed/packet-header.txt"
         path.parent.mkdir()
         path.write_bytes(raw)

@@ -5,12 +5,11 @@ import contextlib
 import hashlib
 import io
 import json
-import tempfile
 from pathlib import Path
 from typing import Any
 
 from tests.graded_certificate import verify_source_certificate
-from tests.harness import TOOLS, Case, ensure
+from tests.harness import TOOLS, Case, ensure, temporary_directory
 from tests.test_holdfast_graded import _closed_assumption_script
 from toolchain import proofenv, rocq_cache, solver_ledger
 from toolchain.cli.holdfast_parser import main as parser_main
@@ -57,8 +56,7 @@ _SUPPORT = ("graded_pure.v", "graded_domains.v", "graded_modal.v")
 
 def _replay() -> None:
     compile_unit = [*proofenv.rocq_command(), "-q"]
-    with tempfile.TemporaryDirectory(prefix="holdfast-graded-modal-") as temporary:
-        directory = Path(temporary)
+    with temporary_directory(prefix="holdfast-graded-modal-") as directory:
         rocq_cache.materialize_repo_units(TOOLS.parent, directory, _SUPPORT, compiler=compile_unit)
         audit = directory / "ModalAudit.v"
         audit.write_text(
@@ -108,8 +106,7 @@ def _source_replay() -> None:
     ensure(values["annotation_type_uses"] == row and result["result_type_uses"] == row,
            "modal telescope did not retain the annotation and result rows")
 
-    with tempfile.TemporaryDirectory(prefix="holdfast-graded-modal-controls-") as temporary:
-        directory = Path(temporary)
+    with temporary_directory(prefix="holdfast-graded-modal-controls-") as directory:
         changed = directory / source.name
         for declaration, original, replacement, failure in (
             ("OpenTwo", b"Box(n) => (n + n,", b"Box(n) => (n,", ": grade: "),
@@ -149,8 +146,7 @@ def _bounded_source_replay() -> None:
     ensure(n["name"] == "n" and n["computation"] == 6 and n["type"] == 12,
            "bounded promotion and the dependent motive did not scale their separate rows")
 
-    with tempfile.TemporaryDirectory(prefix="holdfast-bounded-modal-controls-") as temporary:
-        directory = Path(temporary)
+    with temporary_directory(prefix="holdfast-bounded-modal-controls-") as directory:
         changed = directory / source.name
         for original, replacement, failure in (
             (b"Box(n) => (n + n,", b"Box(n) => (n + n + n + n,", ": grade: "),
@@ -199,8 +195,7 @@ def _dependent_pair_source_replay() -> None:
            and result["result_type_uses"] == [{"name": "n", "uses": 4, "span": n["span"]}],
            "dependent pair specialization lost a constructed field or annotation demand")
 
-    with tempfile.TemporaryDirectory(prefix="holdfast-dependent-pair-controls-") as temporary:
-        directory = Path(temporary)
+    with temporary_directory(prefix="holdfast-dependent-pair-controls-") as directory:
         changed = directory / source.name
         for declaration, domain, original, replacement, failure in (
             ("OpenBounded", "NatBound", b"packed @ NatBound(2)", b"packed @ NatBound(1)", ": grade: "),
@@ -234,8 +229,7 @@ def _dependent_pair_source_replay() -> None:
            and stereo["result_type_uses"] == [length_row],
            "indexed family replay lost a dependency in the telescope or specialized motive")
 
-    with tempfile.TemporaryDirectory(prefix="holdfast-indexed-family-controls-") as temporary:
-        directory = Path(temporary)
+    with temporary_directory(prefix="holdfast-indexed-family-controls-") as directory:
         changed = directory / source.name
         changed.write_bytes(raw.replace(b"NatExact(0)", b"NatBound(1)").replace(b"NatExact", b"NatBound"))
         status, output, error = _source_command(changed, "OpenStereo", "--domain", "NatBound")
@@ -285,8 +279,7 @@ def _general_modal_source_replay() -> None:
         reports[declaration] = report
     use_wrap = reports["UseWrapVec"]
 
-    with tempfile.TemporaryDirectory(prefix="holdfast-general-modal-") as temporary:
-        directory = Path(temporary)
+    with temporary_directory(prefix="holdfast-general-modal-") as directory:
         changed = directory / source.name
         proof = directory / "Generated.v"
 
@@ -328,8 +321,7 @@ def _sums_and_presence_modal_replay() -> None:
     presence = TOOLS / "tests" / "fixtures" / "graded-presence.hf"
     presence_raw = presence.read_text(encoding="utf-8")
 
-    with tempfile.TemporaryDirectory(prefix="holdfast-sums-presence-") as temporary:
-        directory = Path(temporary)
+    with temporary_directory(prefix="holdfast-sums-presence-") as directory:
         candidate = directory / "Candidate.hf"
         proof = directory / "Generated.v"
 
@@ -417,8 +409,7 @@ public definition Nat Choose<grade q : DemandDomain>(
         Right(y) => apply(y),
     };
 """
-    with tempfile.TemporaryDirectory(prefix="holdfast-symbolic-sum-") as temporary:
-        directory = Path(temporary)
+    with temporary_directory(prefix="holdfast-symbolic-sum-") as directory:
         candidate = directory / "SymbolicSum.hf"
         for domain, theorem in (("NatExact", "source_check_core_sound"),
                                 ("NatBound", "source_check_core_sub_sound")):
@@ -536,8 +527,7 @@ public definition Box<Nat, (r + q)> CommuteBox<grade q : NatExact, grade r : Nat
     Box<Nat, (q + r)> packed @ NatExact(1)
 ) => packed;
 """
-    with tempfile.TemporaryDirectory(prefix="holdfast-symbolic-types-") as temporary:
-        directory = Path(temporary)
+    with temporary_directory(prefix="holdfast-symbolic-types-") as directory:
         candidate = directory / "SymbolicTypes.hf"
         for domain, label, can_elaborate in (
             ("NatExact", "exact", True),

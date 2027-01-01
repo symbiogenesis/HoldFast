@@ -6,11 +6,10 @@ import json
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import cast
 from unittest.mock import patch
 
-from tests.harness import TOOLS, Case, ensure
+from tests.harness import TOOLS, Case, ensure, temporary_directory
 from toolchain import (
     elaborate,
     gallina_source_map,
@@ -222,8 +221,7 @@ def _standalone_module_and_all_queries() -> None:
 
 
 def _locked_package_cross_module_and_impl() -> None:
-    with TemporaryDirectory() as tmp:
-        workspace = Path(tmp)
+    with temporary_directory() as workspace:
         provider_dir = workspace / "measure" / "v1"
         client_dir = workspace / "scale" / "v1"
         provider_dir.mkdir(parents=True)
@@ -505,9 +503,9 @@ def _generated_origin_offline() -> None:
         "public definition Nat Other() => 0;\r\n"
         "/* 😀 */ public definition u32 Add() => /* 🧭 */ 1u32 + 2u32;\r\n"
     ).encode()
-    with TemporaryDirectory() as tmp:
-        source_path = Path(tmp) / "origin.hf"
-        map_path = Path(tmp) / "map"
+    with temporary_directory() as tmp:
+        source_path = tmp / "origin.hf"
+        map_path = tmp / "map"
         source_path.write_bytes(source)
         gallina_source_map.export(ROOT, source_path, map_path)
         gallina = (map_path / gallina_source_map.GALLINA).read_bytes()
@@ -586,9 +584,9 @@ def _solver_assumptions_offline() -> None:
         "    ensures result >= a\r\n"
         "    => a + b;"
     ).encode()
-    with TemporaryDirectory() as tmp:
-        source_path = Path(tmp) / "trust.hf"
-        map_path = Path(tmp) / "map"
+    with temporary_directory() as tmp:
+        source_path = tmp / "trust.hf"
+        map_path = tmp / "map"
         source_path.write_bytes(source)
         gallina_source_map.export(ROOT, source_path, map_path)
         gallina = (map_path / gallina_source_map.GALLINA).read_bytes()

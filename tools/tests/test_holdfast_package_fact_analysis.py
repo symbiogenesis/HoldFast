@@ -6,10 +6,9 @@ from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from itertools import pairwise
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from tests.harness import TOOLS, Case, ensure
+from tests.harness import TOOLS, Case, ensure, temporary_directory
 from toolchain import math_inspection, package_fact_analysis, packages
 from toolchain.cli import holdfast_parser
 
@@ -69,8 +68,8 @@ def _cli(workspace: Path, lock: Path, *options: str, module: str = MODULE,
 
 def _bookings() -> None:
     workspace = ROOT / "examples/math-packages"
-    with TemporaryDirectory(prefix="holdfast-bookings-") as tmp:
-        lock = Path(tmp) / "bookings.lock"
+    with temporary_directory(prefix="holdfast-bookings-") as tmp:
+        lock = tmp / "bookings.lock"
         packages.lock_package(ROOT, workspace, "bookings", "v1", lock)
         status, output, errors = _cli(workspace, lock, "--human", module="Booking.Slots", entry="Fits")
         ensure(status == 0 and not errors, errors)
@@ -81,8 +80,8 @@ def _bookings() -> None:
 
 
 def _comparison() -> None:
-    with TemporaryDirectory(prefix="holdfast-package-facts-") as tmp:
-        base, head, trivia = (Path(tmp) / name for name in ("base", "head", "trivia"))
+    with temporary_directory(prefix="holdfast-package-facts-") as tmp:
+        base, head, trivia = (tmp / name for name in ("base", "head", "trivia"))
         base_lock = _pair(base, APP)
         head_source = APP.replace(b"import Provider.Left", b"import Provider.Right")
         head_lock = _pair(head, head_source)
@@ -136,8 +135,7 @@ def _comparison() -> None:
 
 
 def _refusals() -> None:
-    with TemporaryDirectory(prefix="holdfast-package-facts-") as tmp:
-        workspace = Path(tmp)
+    with temporary_directory(prefix="holdfast-package-facts-") as workspace:
         lock = _pair(workspace, APP)
         for options, diagnostic in (
             (("--rule", "unreachable-import"), "admits positive reachability only"),
@@ -164,8 +162,7 @@ def _refusals() -> None:
 
 
 def _incomplete_coverage() -> None:
-    with TemporaryDirectory(prefix="holdfast-package-facts-coverage-") as tmp:
-        workspace = Path(tmp)
+    with temporary_directory(prefix="holdfast-package-facts-coverage-") as workspace:
         lock = _pair(workspace, APP + b"public record Marker(Nat Value);\n")
         snapshot = math_inspection.inspect_locked_package(ROOT, workspace, lock, module=MODULE)
         ensure(snapshot.export()["status"] == "checked", "fixture must check before the reference coverage refusal")

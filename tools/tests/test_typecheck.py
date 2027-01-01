@@ -14,7 +14,7 @@ from types import SimpleNamespace
 from typing import cast
 from unittest.mock import MagicMock, patch
 
-from tests.harness import Case, ensure
+from tests.harness import Case, ensure, temporary_directory
 from toolchain.cli import typecheck
 from toolchain.report import Reporter
 
@@ -137,8 +137,7 @@ def _stub(directory: Path, name: str, body: str) -> Path:
 
 
 def _version_probe() -> None:
-    with tempfile.TemporaryDirectory(prefix="vos-test-") as td:
-        directory = Path(td)
+    with temporary_directory(prefix="vos-test-") as directory:
         ty_like = _stub(directory, "tylike",
                         "@echo off\r\necho ty 0.0.73 (abc 2025)\r\n")
         ensure(typecheck._read_tool_version(str(ty_like)) == "0.0.73",
@@ -169,8 +168,7 @@ def _run_stub_checker(body: str, pin: str,
                       passes: list[typecheck.CheckerPass] | None = None) -> Reporter:
     """Run `typecheck._run_checker` against a `.bat` stub executable."""
     reporter = Reporter()
-    with tempfile.TemporaryDirectory(prefix="vos-test-") as td:
-        directory = Path(td)
+    with temporary_directory(prefix="vos-test-") as directory:
         stub = _stub(directory, _STUB_NAME, body)
         with patch.object(typecheck, "_find_executable", return_value=str(stub)):
             typecheck._run_checker(
@@ -277,8 +275,8 @@ _ADMITTED = _ALL_ERROR + _HELD
 
 def _settings(text: str | None) -> list[str]:
     """`_settings` over a ty.toml holding `text`, or over none at all."""
-    with tempfile.TemporaryDirectory(prefix="vos-test-") as td:
-        config = Path(td) / "ty.toml"
+    with temporary_directory(prefix="vos-test-") as td:
+        config = td / "ty.toml"
         if text is not None:
             config.write_text(text, encoding="utf-8", newline="")
         return typecheck._settings(config)
@@ -382,8 +380,7 @@ def _schema_owner_failures_reported_beside_the_run() -> None:
     for policy, config in (("ty", _ADMITTED), ("ruff", '[lint]\nselect = ["ANN"]\n')):
         for contents in (None, "{", '{"type":"unknown"}',
                          '{"$ref":"#/$defs/missing"}'):
-            with tempfile.TemporaryDirectory(prefix="vos-test-") as directory:
-                root = Path(directory)
+            with temporary_directory(prefix="vos-test-") as root:
                 tools = root / "tools"
                 tools.mkdir()
                 (tools / f"{policy}.toml").write_text(config, encoding="utf-8")
@@ -423,8 +420,7 @@ def _ty_runs_every_platform() -> None:
     ensure(typecheck.TY_PLATFORMS == ("linux", "win32"),
            "the gate must retain its Linux and Windows platform passes")
     reporter = Reporter()
-    with tempfile.TemporaryDirectory(prefix="vos-test-") as td:
-        root = Path(td)
+    with temporary_directory(prefix="vos-test-") as root:
         (root / "tools").mkdir()
         (root / "tools" / "ty.toml").write_text(_ADMITTED, encoding="utf-8", newline="")
         with patch.dict(os.environ), \
@@ -461,8 +457,7 @@ def _ty_runs_every_platform() -> None:
 def _win32_pass_types_host_branches() -> None:
     # The `win32` pass typechecks `sys.platform == "win32"` branches that the `linux` pass skips.
     reporter = Reporter()
-    with tempfile.TemporaryDirectory(prefix="vos-test-") as td:
-        root = Path(td)
+    with temporary_directory(prefix="vos-test-") as root:
         (root / "tools").mkdir()
         (root / "tools" / "ty.toml").write_text(_ADMITTED, encoding="utf-8", newline="")
         (root / "tools" / "hostonly.py").write_text(
@@ -485,8 +480,7 @@ def _win32_pass_types_host_branches() -> None:
 def _ruff_checks_ignored_modules() -> None:
     # `--no-respect-gitignore` keeps gitignored tracked files in the Ruff pass.
     reporter = Reporter()
-    with tempfile.TemporaryDirectory(prefix="vos-test-") as td:
-        root = Path(td)
+    with temporary_directory(prefix="vos-test-") as root:
         tools = root / "tools"
         tools.mkdir()
         (tools / "ruff.toml").write_text('[lint]\nselect = ["ANN"]\n', encoding="utf-8",
@@ -505,8 +499,7 @@ def _ty_settings_reported_beside_the_run() -> None:
     # The refusal is a ty finding in the gate's own report, and the checker still runs.
     for text, refused in ((_ADMITTED, False), ('[rules]\nall = "warn"\n' + _HELD, True)):
         reporter = Reporter()
-        with tempfile.TemporaryDirectory(prefix="vos-test-") as td:
-            root = Path(td)
+        with temporary_directory(prefix="vos-test-") as root:
             (root / "tools").mkdir()
             (root / "tools" / "ty.toml").write_text(text, encoding="utf-8", newline="")
             with patch.object(typecheck, "_run_checker") as checker, \
@@ -532,8 +525,8 @@ def _ty_settings_reported_beside_the_run() -> None:
 
 def _user_config_located() -> None:
     # `_user_config` checks `APPDATA` / `XDG_CONFIG_HOME` first and falls back to the home directory.
-    with tempfile.TemporaryDirectory(prefix="vos-test-") as td:
-        base, home = Path(td) / "base", Path(td) / "home"
+    with temporary_directory(prefix="vos-test-") as td:
+        base, home = td / "base", td / "home"
         home.mkdir()
         for platform, variable, default in (("win32", "APPDATA", ("AppData", "Roaming")),
                                             ("linux", "XDG_CONFIG_HOME", (".config",))):
@@ -573,8 +566,7 @@ def _user_config_reported_beside_the_run() -> None:
     variable = "APPDATA" if sys.platform == "win32" else "XDG_CONFIG_HOME"
     for present in (False, True):
         reporter = Reporter()
-        with tempfile.TemporaryDirectory(prefix="vos-test-") as td:
-            root = Path(td)
+        with temporary_directory(prefix="vos-test-") as root:
             (root / "tools").mkdir()
             (root / "tools" / "ty.toml").write_text(_ADMITTED, encoding="utf-8", newline="")
             user = root / "config" / "ty" / "ty.toml"
@@ -606,8 +598,7 @@ def _pythonpath_reported_beside_the_run() -> None:
     # Any set `PYTHONPATH` (including empty) is reported as a finding and drops the full-error claim.
     for value in (None, "", "shadow"):
         reporter = Reporter()
-        with tempfile.TemporaryDirectory(prefix="vos-test-") as td:
-            root = Path(td)
+        with temporary_directory(prefix="vos-test-") as root:
             (root / "tools").mkdir()
             (root / "tools" / "ty.toml").write_text(_ADMITTED, encoding="utf-8", newline="")
             with patch.dict(os.environ), \
@@ -700,8 +691,7 @@ def _ruff_explicit_targets_bypass_exclusions() -> None:
             'exclude = ["replaced.py"]\nforce-exclude = true\n'
             '[lint]\nselect = ["ANN"]\n'):
         reporter = Reporter()
-        with tempfile.TemporaryDirectory(prefix="vos-test-") as td:
-            root = Path(td)
+        with temporary_directory(prefix="vos-test-") as root:
             _module_tree(root / "tools", modules)
             for module in modules:
                 (root / "tools" / module).write_text("def f(x):\n    return x\n",
@@ -722,8 +712,7 @@ def _ruff_explicit_targets_bypass_exclusions() -> None:
 def _ty_explicit_targets_bypass_exclusions() -> None:
     modules = ["kept.py", "stub.pyi", "dist/mod.py", "node_modules/mod.py"]
     reporter = Reporter()
-    with tempfile.TemporaryDirectory(prefix="vos-test-") as td:
-        root = Path(td)
+    with temporary_directory(prefix="vos-test-") as root:
         _module_tree(root / "tools", modules)
         for module in modules:
             (root / "tools" / module).write_text('count: int = "one"\n',
@@ -744,8 +733,7 @@ def _ty_explicit_targets_bypass_exclusions() -> None:
 def _missing_explicit_inputs_refuse() -> None:
     for checker in (typecheck._run_ty, typecheck._run_ruff):
         reporter = Reporter()
-        with tempfile.TemporaryDirectory(prefix="vos-test-") as td:
-            root = Path(td)
+        with temporary_directory(prefix="vos-test-") as root:
             tools = root / "tools"
             tools.mkdir()
             (tools / "ty.toml").write_text(_ADMITTED, encoding="utf-8", newline="")
@@ -761,8 +749,8 @@ def _missing_explicit_inputs_refuse() -> None:
 
 def _ruff_settings(text: str | None) -> list[str]:
     """`_settings` over a ruff.toml holding `text`, or over none at all."""
-    with tempfile.TemporaryDirectory(prefix="vos-test-") as td:
-        config = Path(td) / "ruff.toml"
+    with temporary_directory(prefix="vos-test-") as td:
+        config = td / "ruff.toml"
         if text is not None:
             config.write_text(text, encoding="utf-8", newline="")
         return typecheck._settings(config)
@@ -824,9 +812,9 @@ def _file_suppressions_refused() -> None:
         "ignore.py": "# ruff: ignore[ANN001]\n",
         "isortskip.py": "import os  # isort: skip\n",
     }
-    with tempfile.TemporaryDirectory(prefix="vos-test-") as td:
-        _write_tools(Path(td), {**refused, **admitted}, None)
-        found = typecheck._file_suppressions(Path(td) / "tools",
+    with temporary_directory(prefix="vos-test-") as td:
+        _write_tools(td, {**refused, **admitted}, None)
+        found = typecheck._file_suppressions(td / "tools",
                                              frozenset({**refused, **admitted}))
     ensure(found == ["beside.py:1 # ruff: noqa: N999, ANN001", "blanket.py:2 # ruff: noqa",
                      "cased.py:1 #ruff:NOQA:ANN001 ANN201",
@@ -844,10 +832,10 @@ def _file_suppressions_refused() -> None:
                      "twice.py:1 # ruff: noqa: N999 # ruff: noqa: ANN001",
                      "unmatched.py:1 # ruff: disable[ANN001]"],
            f"each suppression reaching past a line but N999 must be refused: {found!r}")
-    with tempfile.TemporaryDirectory(prefix="vos-test-") as td:
-        _write_tools(Path(td), {"open.py": '# ruff: noqa: ANN001\nTEXT = """\n'}, None)
-        (Path(td) / "tools" / "latin.py").write_bytes(b"# \xe9\n")
-        failed = typecheck._file_suppressions(Path(td) / "tools",
+    with temporary_directory(prefix="vos-test-") as td:
+        _write_tools(td, {"open.py": '# ruff: noqa: ANN001\nTEXT = """\n'}, None)
+        (td / "tools" / "latin.py").write_bytes(b"# \xe9\n")
+        failed = typecheck._file_suppressions(td / "tools",
                                               frozenset({"open.py", "latin.py"}))
     ensure(len(failed) == 2 and failed[0].startswith("latin.py cannot be read: ")
            and failed[1].startswith("open.py cannot be tokenized: "),
@@ -908,14 +896,14 @@ def _ruff_ignore_reaches_one_line() -> None:
     )
     text = "\n".join(lines)
     reporter = Reporter()
-    with tempfile.TemporaryDirectory(prefix="vos-test-") as td:
-        _write_tools(Path(td), {"reach.py": text}, '[lint]\nselect = ["E711"]\n')
+    with temporary_directory(prefix="vos-test-") as td:
+        _write_tools(td, {"reach.py": text}, '[lint]\nselect = ["E711"]\n')
         exe = typecheck._require_pinned_tool(reporter, "ruff", typecheck.RUFF_VERSION)
         ensure(exe is not None, f"the pinned ruff must be installed: {reporter.lines!r}")
         done = subprocess.run([cast("str", exe), "check", "--config",
-                               str(Path(td) / "tools" / "ruff.toml"), "--no-cache",
+                               str(td / "tools" / "ruff.toml"), "--no-cache",
                                "--output-format", "concise", "--no-fix", "reach.py"],
-                              cwd=Path(td) / "tools", capture_output=True, encoding="utf-8",
+                              cwd=td / "tools", capture_output=True, encoding="utf-8",
                               errors="replace", check=False, timeout=typecheck.TIMEOUT_SECONDS)
     found = typecheck._parse_ruff(done.stdout)
     lines = sorted(int(where.partition(" ")[0].split(":")[1]) for _, where in found)
@@ -929,9 +917,9 @@ def _suppressions_reported_beside_the_run() -> None:
     # Suppressed lint rules pass Ruff itself, so the gate's config/comment suppression check must fail the run.
     def ruff_run(config: str, text: str) -> Reporter:
         reporter = Reporter()
-        with tempfile.TemporaryDirectory(prefix="vos-test-") as td:
-            _write_tools(Path(td), {"x.py": text}, config)
-            typecheck._run_ruff(reporter, Path(td), frozenset({"x.py"}))
+        with temporary_directory(prefix="vos-test-") as td:
+            _write_tools(td, {"x.py": text}, config)
+            typecheck._run_ruff(reporter, td, frozenset({"x.py"}))
         return reporter
 
     body = "def f(x):\n    return x\n"
@@ -968,8 +956,7 @@ def _suppressions_reported_beside_the_run() -> None:
 def _ty_log_variables_removed() -> None:
     modules = ["kept.py", "sub/stub.pyi"]
     reporter = Reporter()
-    with tempfile.TemporaryDirectory(prefix="vos-test-") as td:
-        root = Path(td)
+    with temporary_directory(prefix="vos-test-") as root:
         _module_tree(root / "tools", modules)
         (root / "tools" / "ty.toml").write_text(_ADMITTED, encoding="utf-8", newline="")
         with patch.dict(os.environ, {"TY_LOG": "info", "TY_LOG_PROFILE": "1"}), \
@@ -1006,9 +993,9 @@ def _write_tools(root: Path, modules: dict[str, str], config: str | None) -> Non
 def _scan(modules: dict[str, str], config: str | None = _BANNING) -> Reporter:
     """`_run_imports` over a tools tree holding `modules`, each tracked."""
     reporter = Reporter()
-    with tempfile.TemporaryDirectory(prefix="vos-test-") as td:
-        _write_tools(Path(td), modules, config)
-        typecheck._run_imports(reporter, Path(td), frozenset(modules))
+    with temporary_directory(prefix="vos-test-") as td:
+        _write_tools(td, modules, config)
+        typecheck._run_imports(reporter, td, frozenset(modules))
     return reporter
 
 
@@ -1115,13 +1102,13 @@ def _imports_refused_outside_functions() -> None:
 
 def _run_wires_in_the_scan() -> None:
     # `typecheck.run` includes the banned-import scan alongside `ty` and `ruff`.
-    with tempfile.TemporaryDirectory(prefix="vos-test-") as td:
+    with temporary_directory(prefix="vos-test-") as td:
         modules = {"toolchain/cli/typecheck.py": "", "tests/test_typecheck.py": "",
                    "classbody.py": "class Locks:\n    import fcntl\n"}
-        _write_tools(Path(td), modules, _BANNING)
+        _write_tools(td, modules, _BANNING)
         with patch.object(typecheck, "_tracked", return_value=frozenset(modules)), \
                 patch.object(typecheck, "_run_ty"), patch.object(typecheck, "_run_ruff"):
-            reporter = typecheck.run(Path(td))
+            reporter = typecheck.run(td)
     ensure(reporter.findings == 1 and reporter.lines == ["=== tools ===", f"FAIL imports: 1 {_SCAN_FAIL}",
                                              _refused("classbody.py:2"), "1 finding(s)."],
            f"the run must carry the scan's refusal: {reporter.lines!r}")
@@ -1237,11 +1224,11 @@ def _imports_fail_closed() -> None:
     reporter = _scan({"broken.py": "import fcntl\ndef (:\n", "quiet.py": "def (:\n"})
     ensure(reporter.findings == 1 and reporter.lines[1].startswith("       broken.py cannot be parsed: "),
            f"a module spelling a banned name that cannot be parsed must be refused: {reporter.lines!r}")
-    with tempfile.TemporaryDirectory(prefix="vos-test-") as td:
-        _write_tools(Path(td), {}, _BANNING)
-        (Path(td) / "tools" / "latin.py").write_bytes(b"# \xe9\nimport fcntl\n")
+    with temporary_directory(prefix="vos-test-") as td:
+        _write_tools(td, {}, _BANNING)
+        (td / "tools" / "latin.py").write_bytes(b"# \xe9\nimport fcntl\n")
         unread = Reporter()
-        typecheck._run_imports(unread, Path(td), frozenset({"latin.py"}))
+        typecheck._run_imports(unread, td, frozenset({"latin.py"}))
     ensure(unread.findings == 1 and unread.lines[1].startswith("       latin.py cannot be read: "),
            f"a module that cannot be read must be refused: {unread.lines!r}")
 
@@ -1262,10 +1249,10 @@ def _imports_close_what_ruff_leaves_open() -> None:
     }
     config = committed.read_text(encoding="utf-8")
     lint, scan = Reporter(), Reporter()
-    with tempfile.TemporaryDirectory(prefix="vos-test-") as td:
-        _write_tools(Path(td), modules, config)
-        typecheck._run_ruff(lint, Path(td), frozenset(modules))
-        typecheck._run_imports(scan, Path(td), frozenset(modules))
+    with temporary_directory(prefix="vos-test-") as td:
+        _write_tools(td, modules, config)
+        typecheck._run_ruff(lint, td, frozenset(modules))
+        typecheck._run_imports(scan, td, frozenset(modules))
     codes = [line.strip() for line in lint.lines if line.startswith("       ")
              and not line.startswith("         ")]
     banned_sites = [line.strip() for line in lint.lines if "is banned at the module level" in line]
@@ -1336,8 +1323,7 @@ def _import_probe_names_modules_that_did_not_load() -> None:
 
 def _ty_unresolved(modules: list[str]) -> set[str]:
     """Return the subset of `modules` that `ty` reports as `import-not-found` on any platform."""
-    with tempfile.TemporaryDirectory(prefix="vos-test-") as td:
-        root = Path(td)
+    with temporary_directory(prefix="vos-test-") as root:
         _write_tools(root, {"probe.py": "".join(f"import {name}\n" for name in modules),
                             "ty.toml": _ADMITTED}, None)
         with patch.dict(os.environ), \
@@ -1403,8 +1389,7 @@ def _git(root: Path, *args: str) -> None:
 
 def _tracked_reads_the_index() -> None:
     # `_tracked` returns git-indexed `.py` and `.pyi` files under `tools/` that still exist on disk.
-    with tempfile.TemporaryDirectory(prefix="vos-test-") as td:
-        root = Path(td)
+    with temporary_directory(prefix="vos-test-") as root:
         _git(root, "init", "--quiet")
         for name in ("tools/a.py", "tools/sub/b.pyi", "tools/notes.txt", "other/d.py",
                      "tools/gone.py", "tools/untracked.py"):
@@ -1420,10 +1405,10 @@ def _tracked_reads_the_index() -> None:
 
 def _indexed_checker_verdicts() -> None:
     # Run the locked binaries on indexed modules, with an invalid untracked file alongside them.
-    with tempfile.TemporaryDirectory(prefix="holdfast-checker-inputs-") as td, \
+    with temporary_directory(prefix="holdfast-checker-inputs-") as td, \
             patch.object(typecheck, "_user_config", return_value=None), patch.dict(os.environ):
         os.environ.pop("PYTHONPATH", None)
-        root = Path(td)
+        root = td
         modules = {"toolchain/cli/typecheck.py": "count: int = 1\n", "tests/test_typecheck.py": ""}
         _write_tools(root, modules, _BANNING)
         (root / "tools/ty.toml").write_text(_ADMITTED, encoding="utf-8")

@@ -2,14 +2,13 @@
 """Compare retained lowering snapshots and refuse incomplete or stale inputs."""
 
 import json
-import tempfile
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
 from typing import cast
 from unittest.mock import patch
 
-from tests.harness import Case, ensure
+from tests.harness import Case, ensure, temporary_directory
 from toolchain import parser
 from toolchain.cli import holdfast_parser
 from toolchain.hashing import sha256_bytes
@@ -65,8 +64,7 @@ def _diff(base: Bundle, head: Bundle, refusal: str = "") -> list[Record]:
 
 
 def _structural_changes() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
+    with temporary_directory() as root:
         base = _export(root, "base", _SOURCE)
         moved = "// café\r\n".encode() + _SOURCE.replace(b"\n", b"\r\n")
         relocated = _export(root, "moved", moved)
@@ -97,8 +95,7 @@ def _structural_changes() -> None:
 
 
 def _refusals_and_assumptions() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
+    with temporary_directory() as root:
         base = _export(root, "base", _SOURCE)
         head = _export(root, "head", _SOURCE)
         ensure(not _diff(base, head), "unchanged lowering diverged")

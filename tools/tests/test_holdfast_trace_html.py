@@ -6,7 +6,6 @@ import hashlib
 import html
 import json
 import subprocess
-import tempfile
 from collections.abc import Callable
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
@@ -14,7 +13,7 @@ from pathlib import Path
 from typing import cast
 from unittest.mock import patch
 
-from tests.harness import Case, ensure
+from tests.harness import Case, ensure, temporary_directory
 from toolchain import compiler_trace, trace_browser, trace_html, trace_viewer
 from toolchain.cli import holdfast as cli
 
@@ -98,8 +97,8 @@ def _browser_observation() -> None:
 
 
 def _browser_process_controls() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-browser-controls-") as temporary:
-        executable = Path(temporary) / "browser.exe"
+    with temporary_directory(prefix="holdfast-browser-controls-") as temporary:
+        executable = temporary / "browser.exe"
         executable.write_bytes(b"selected existing browser")
         digest = hashlib.sha256(executable.read_bytes()).hexdigest()
         _refuses(lambda: trace_browser.browser_identity(executable, "bad"))
@@ -134,8 +133,7 @@ def _browser_process_controls() -> None:
 
 
 def _publication_controls() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-trace-html-") as temporary:
-        root = Path(temporary)
+    with temporary_directory(prefix="holdfast-trace-html-") as root:
         source, trace, output = root / "source.hf", root / "trace.json", root / "timeline.html"
         source.write_bytes(trace_viewer.SOURCE)
         trace.write_text(json.dumps(_fixture()), encoding="utf-8")
@@ -164,8 +162,7 @@ def _publication_controls() -> None:
 
 
 def _browser_publication() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-browser-publication-") as temporary:
-        root = Path(temporary)
+    with temporary_directory(prefix="holdfast-browser-publication-") as root:
         executable, output = root / "browser", root / "receipt.json"
         executable.write_bytes(b"selected browser")
         digest = hashlib.sha256(executable.read_bytes()).hexdigest()

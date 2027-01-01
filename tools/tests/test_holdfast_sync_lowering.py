@@ -4,13 +4,11 @@
 from __future__ import annotations
 
 import json
-import tempfile
 from dataclasses import replace
-from pathlib import Path
 from typing import cast
 from unittest.mock import patch
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import (
     elaborate,
     env,
@@ -1582,8 +1580,7 @@ public u8 ConvertOrWrap(u32 x, u8 fallback)
     };
 }
 """
-    with tempfile.TemporaryDirectory(prefix="holdfast-sync-file-") as tmp:
-        tmp_dir = Path(tmp)
+    with temporary_directory(prefix="holdfast-sync-file-") as tmp_dir:
         hf_path = tmp_dir / "map_test.hf"
         c_path = tmp_dir / "out.c"
         rc_path = tmp_dir / "out.receipt.json"

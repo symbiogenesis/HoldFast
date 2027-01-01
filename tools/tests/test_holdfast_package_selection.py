@@ -7,12 +7,11 @@ import os
 import shutil
 import time
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import cast
 from unittest.mock import patch
 
 from tests.fixtures import package_change_probes as trial
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import package_cases, package_selection, packages, timings
 
 ROOT = TOOLS.parent
@@ -97,8 +96,7 @@ def _compare(manifest: Path, baseline: Path, prior: dict[str, Object], probe: tr
 
 
 def _probes() -> None:
-    with TemporaryDirectory(prefix="holdfast-selection-") as temp:
-        directory = Path(temp)
+    with temporary_directory(prefix="holdfast-selection-") as directory:
         manifest = _prepare(directory)
         baseline = directory / "baseline.json"
         saved = package_selection.run(ROOT, manifest, save_baseline=baseline)
@@ -129,8 +127,7 @@ def _probes() -> None:
 
 
 def _guards() -> None:
-    with TemporaryDirectory(prefix="holdfast-selection-guards-") as temp:
-        directory = Path(temp)
+    with temporary_directory(prefix="holdfast-selection-guards-") as directory:
         manifest = _prepare(directory)
         baseline = directory / "baseline.json"
         no_baseline = package_selection.run(ROOT, manifest, affected=baseline, list_only=True)

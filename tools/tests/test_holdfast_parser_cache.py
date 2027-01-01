@@ -5,7 +5,6 @@ import json
 import shutil
 import subprocess
 import sys
-import tempfile
 from collections.abc import Generator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
@@ -14,7 +13,7 @@ from pathlib import Path
 from threading import Barrier, Event
 from unittest.mock import patch
 
-from tests.harness import Case, ensure
+from tests.harness import Case, ensure, temporary_directory
 from toolchain import parser
 
 INDEPENDENT_CASES = True
@@ -47,8 +46,7 @@ class _Fixture:
 
 @contextmanager
 def _fixture() -> Generator[_Fixture]:
-    with tempfile.TemporaryDirectory(prefix="holdfast-parser-cache-") as temporary:
-        root = Path(temporary)
+    with temporary_directory(prefix="holdfast-parser-cache-") as root:
         for name in parser.INPUT_PATHS:
             path = root / name
             path.parent.mkdir(parents=True, exist_ok=True)

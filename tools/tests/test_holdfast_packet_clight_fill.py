@@ -1,12 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """Controls for the [packet clear](../toolchain/packet_clight_fill.py)."""
 
-import tempfile
-from pathlib import Path
 from typing import cast
 from unittest.mock import patch
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import packet_clight_fill, packet_clight_representation
 from toolchain.hashing import sha256_bytes
 
@@ -44,8 +42,7 @@ def _manifest() -> Record:
 
 def _observations() -> None:
     raw = ("\n".join(packet_clight_fill.NODES) + "\n").encode("ascii")
-    with tempfile.TemporaryDirectory() as temp:
-        work = Path(temp)
+    with temporary_directory() as work:
         path = work / "observed/packet-fill.txt"
         path.parent.mkdir()
         path.write_bytes(raw)
@@ -82,9 +79,8 @@ def _binding() -> None:
         cast("list[Record]", manifest["operations"])[index].update(fields)
         with raises(ValueError, msg="changed fill operation"):
             packet_clight_fill.observed_equality(nodes, manifest)
-    with tempfile.TemporaryDirectory() as temp, patch.object(packet_clight_representation, "_unit",
-                                                             return_value={}) as replay:
-        work = Path(temp)
+    with temporary_directory() as work, patch.object(packet_clight_representation, "_unit",
+                                                     return_value={}) as replay:
         proof = (TOOLS / "toolchain/PacketClightFill.v").read_bytes()
         for lines, digest in ((nodes, "0" * 64), (nodes[1:], _DIGEST)):
             with raises(ValueError, msg="unbound packet fill observation"):

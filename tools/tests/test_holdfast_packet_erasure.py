@@ -2,10 +2,8 @@
 """Exercise proof erasure through packet elaboration, C lowering and execution."""
 
 import subprocess
-import tempfile
-from pathlib import Path
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import elaborate, first_slice, parser, proofenv, rocq_cache, solver_ledger
 from toolchain.ast import HoldFastError
 
@@ -14,8 +12,7 @@ INDEPENDENT_CASES = True
 
 def _kernel_check(gallina: str) -> None:
     compiler = [*proofenv.rocq_command(), "-q"]
-    with tempfile.TemporaryDirectory() as temporary:
-        directory = Path(temporary)
+    with temporary_directory() as directory:
         unit_text, used_prelude = rocq_cache.use_cached_prelude(gallina, directory, compiler=compiler)
         (directory / "Phases.v").write_text(unit_text, encoding="utf-8", newline="\n")
         process = subprocess.run([*compiler, "Phases.v"], cwd=directory, capture_output=True, check=False, timeout=180)
@@ -54,8 +51,8 @@ def _inline_packet_proofs() -> None:
         ensure(failure.exception.line == annotated[:annotated.index(assertion)].count(b"\n") + 1
                and "assertion" in str(failure.exception), f"wrong refusal: {failure.exception}")
 
-    with tempfile.TemporaryDirectory() as temporary:
-        binary = Path(temporary) / "packet"
+    with temporary_directory() as temporary:
+        binary = temporary / "packet"
 
         def build_and_run(program: str, optimization: str) -> bytes:
             subprocess.run(["cc", "-std=c11", optimization, "-x", "c", "-", "-o", str(binary)],

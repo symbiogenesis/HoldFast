@@ -4,12 +4,10 @@
 from __future__ import annotations
 
 import json
-import tempfile
 from contextlib import redirect_stdout
 from io import StringIO
-from pathlib import Path
 
-from tests.harness import TOOLS, Case, ensure
+from tests.harness import TOOLS, Case, ensure, temporary_directory
 from toolchain import tripwires
 from toolchain.cli import holdfast_parser as cli
 
@@ -27,8 +25,7 @@ def _clean_repo_tree_passes() -> None:
 
 def _synthetic_phase0_and_phase1_controls() -> None:
     bug_id = "ELAB-DIV_ZERO-12345678abcd"
-    with tempfile.TemporaryDirectory() as tmp:
-        fake_root = Path(tmp)
+    with temporary_directory() as fake_root:
         tc = fake_root / "tools" / "toolchain"
         tests_dir = fake_root / "tools" / "tests"
         tc.mkdir(parents=True)

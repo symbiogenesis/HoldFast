@@ -1,14 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 """Independent bounded-emission controls for specialization and publication."""
 
-import tempfile
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
-from pathlib import Path
 from unittest.mock import patch
 
 import toolchain as holdfast
-from tests.harness import Case, ensure
+from tests.harness import Case, ensure, temporary_directory
 from toolchain.cli import holdfast as cli
 
 INDEPENDENT_CASES = True
@@ -72,8 +70,7 @@ def _specialization_and_wide_siblings_stop_early() -> None:
 
 def _oversized_specialization_preserves_publication() -> None:
     source_bytes = (_expanding_source() + "public Nat Run(Nat x) => F5(1, x);\n").encode()
-    with tempfile.TemporaryDirectory(prefix="holdfast-emission-limit-") as directory:
-        root = Path(directory)
+    with temporary_directory(prefix="holdfast-emission-limit-") as root:
         source, output = root / "source.hf", root / "output.v"
         source.write_bytes(source_bytes)
         output.write_bytes(b"previous generated artifact")

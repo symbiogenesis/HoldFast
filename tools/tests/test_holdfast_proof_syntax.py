@@ -3,11 +3,9 @@
 
 import copy
 import hashlib
-import tempfile
-from pathlib import Path
 from typing import cast
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import elaborate, elaboration_check, graded_source, mathematical_authoring, parser
 from toolchain.ast import HoldFastError
 from toolchain.elaborate_protocol import _SurfaceSyntaxDecoder
@@ -169,8 +167,8 @@ def _source_and_semantics() -> None:
 
 
 def _kernel_replay() -> None:
-    with tempfile.TemporaryDirectory() as directory:
-        path = Path(directory) / "concise.hf"
+    with temporary_directory() as directory:
+        path = directory / "concise.hf"
         path.write_bytes(SOURCE)
         receipt = elaboration_check.check_arithmetic(ROOT, path)
         ensure(receipt["status"] == "kernel-checked"
@@ -183,8 +181,8 @@ def _graded_replay() -> None:
         b"module GradedBlock; definition Nat Repeat(Nat n @ NatExact(4)) "
         b"{ let Nat local @ NatExact(2) = n + n; return local + local; }"
     )
-    with tempfile.TemporaryDirectory() as directory:
-        path = Path(directory) / "graded.hf"
+    with temporary_directory() as directory:
+        path = directory / "graded.hf"
         expanded = source.replace(b"{ let", b"=> let").replace(b"; return", b" in").replace(b"; }", b";")
         certificates: list[str] = []
         for form in (source, expanded):

@@ -2,13 +2,12 @@
 """Publication and dispatch controls for native mathematical elaboration."""
 
 import json
-import tempfile
 from contextlib import nullcontext, redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
-from tests.harness import Case, ensure
+from tests.harness import Case, ensure, temporary_directory
 from toolchain import HoldFastError
 from toolchain.cli import holdfast_parser as cli
 from toolchain.mathematical import Compilation
@@ -24,8 +23,7 @@ def _invoke(arguments: list[str]) -> tuple[int, str, str]:
 
 
 def _publication() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-elaboration-cli-") as temporary:
-        root = Path(temporary)
+    with temporary_directory(prefix="holdfast-elaboration-cli-") as root:
         source, output = root / "input.hf", root / "output.v"
         source.write_bytes(SOURCE)
         tree: dict[str, object] = {"schema": 2}
@@ -70,9 +68,9 @@ def _publication() -> None:
 
 
 def _edit_race() -> None:
-    with tempfile.TemporaryDirectory() as temporary:
-        source = Path(temporary) / "input.hf"
-        output = Path(temporary) / "output.v"
+    with temporary_directory() as temporary:
+        source = temporary / "input.hf"
+        output = temporary / "output.v"
         output.write_bytes(b"previous")
 
         def edit(*_args: object, **_options: object) -> Compilation:

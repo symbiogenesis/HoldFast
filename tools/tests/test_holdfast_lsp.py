@@ -3,7 +3,6 @@
 
 import json
 import subprocess
-import tempfile
 from collections.abc import Callable
 from contextlib import redirect_stderr
 from io import BytesIO, StringIO
@@ -11,7 +10,7 @@ from pathlib import Path
 from typing import cast, override
 from unittest.mock import patch
 
-from tests.harness import Case, ensure
+from tests.harness import Case, ensure, temporary_directory
 from tests.lsp_wire import frame, read_replies, run_server
 from toolchain import source as source_mod
 from toolchain.lsp import Server, diagnose, serve
@@ -296,8 +295,8 @@ def _refused_edit_resynchronization() -> None:
 def _bounds_and_opaque_uris() -> None:
     server = Server(checker=lambda _: None)
     _initialize(server)
-    with tempfile.TemporaryDirectory(prefix="holdfast-lsp-") as directory:
-        source = Path(directory) / "source.hf"
+    with temporary_directory(prefix="holdfast-lsp-") as directory:
+        source = directory / "source.hf"
         source.write_text("not the overlay", encoding="utf-8")
         uri = source.as_uri()
         with patch.object(Path, "read_bytes", side_effect=AssertionError("URI read disk")), \

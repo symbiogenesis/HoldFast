@@ -1,10 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Tests for derived distributive modality combinators (Q25bz)."""
 
-import tempfile
-from pathlib import Path
-
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import elaborate, parser, proofenv, rocq_cache, solver_ledger
 from toolchain import graded_combinators as gc
 from toolchain import graded_inference as gi
@@ -353,8 +350,7 @@ public Unit RelocateUnion<ghost usize M, ghost usize N>(
     with parser.cached_build(root) as compiled:
         parsed = parser.parse_source(compiled, positive_source, surface=True)
         checked = elaborate.elaborate(positive_source, parsed)
-        with tempfile.TemporaryDirectory(prefix="holdfast-mode-cross-reloc-") as temporary:
-            directory = Path(temporary)
+        with temporary_directory(prefix="holdfast-mode-cross-reloc-") as directory:
             thms = [
                 name
                 for name in solver_ledger.math_exports(checked.gallina)

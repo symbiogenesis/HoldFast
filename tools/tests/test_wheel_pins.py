@@ -6,13 +6,12 @@ import json
 import shutil
 import subprocess
 import sys
-import tempfile
 import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import patch
 
-from tests.harness import Case, ensure, raises
+from tests.harness import Case, ensure, raises, temporary_directory
 from toolchain import corpus, dependency_python, generated_tests, pyversion, wheel_pins
 
 INDEPENDENT_CASES = True
@@ -120,8 +119,7 @@ def _wheel_release_coverage() -> None:
 
 def _upgrade_rollback() -> None:
     owner = corpus.find_root()
-    with tempfile.TemporaryDirectory(prefix="holdfast-wheel-upgrade-") as directory:
-        root = Path(directory)
+    with temporary_directory(prefix="holdfast-wheel-upgrade-") as root:
         originals = {}
         for name in (dependency_python.PROJECT, dependency_python.NOTICES, dependency_python.GENERATOR,
                      wheel_pins.INVENTORY):
@@ -156,8 +154,7 @@ def _altered_wheel() -> None:
     uv = shutil.which("uv")
     if uv is None:
         raise RuntimeError("offline wheel verification needs uv")
-    with tempfile.TemporaryDirectory(prefix="holdfast-wheel-") as directory:
-        base = Path(directory)
+    with temporary_directory(prefix="holdfast-wheel-") as base:
         wheel = base / "fixture-1.0-py3-none-any.whl"
         with zipfile.ZipFile(wheel, "w") as archive:
             archive.writestr("fixture.py", "value = 1\n")

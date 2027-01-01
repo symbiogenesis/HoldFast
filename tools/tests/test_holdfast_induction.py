@@ -1,10 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Strong natural induction with scoped decrease proofs and kernel replay."""
 
-from pathlib import Path
-from tempfile import TemporaryDirectory
-
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from tests.test_holdfast_elaborate import (
     _NAT,
     Form,
@@ -198,8 +195,8 @@ Print Assumptions count_cells.
 def _raster() -> None:
     root = TOOLS.parent
     workspace = root / "examples/math-packages"
-    with TemporaryDirectory() as directory:
-        lock = Path(directory) / "raster.lock"
+    with temporary_directory() as directory:
+        lock = directory / "raster.lock"
         packages.lock_package(root, workspace, "raster", "v1", lock)
         report = assurance_presets.evaluate_package_assurance(
             root, workspace, lock, assurance_presets.parse_policy({"preset": "safe"}),

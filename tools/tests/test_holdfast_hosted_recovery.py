@@ -6,7 +6,6 @@ from __future__ import annotations
 import sqlite3
 import subprocess
 import sys
-import tempfile
 from contextlib import closing
 from pathlib import Path
 from typing import cast
@@ -19,7 +18,7 @@ from tests.fixtures.hosted_recovery import (
     KeyConflict,
     open_provider,
 )
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 
 INDEPENDENT_CASES = True
 
@@ -30,8 +29,8 @@ def _effects(path: Path) -> list[tuple[int, bytes]]:
 
 
 def _recovery_across_restart() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-hosted-recovery-") as temporary:
-        database = Path(temporary) / "events.db"
+    with temporary_directory(prefix="holdfast-hosted-recovery-") as temporary:
+        database = temporary / "events.db"
         with open_provider(database) as provider:
             ensure(provider.append("first", b"one") == Committed(1), "first append was not acknowledged")
             cancelled = provider.append("second", b"two", Interruption.BEFORE_SUBMISSION)
@@ -60,8 +59,8 @@ def _recovery_across_restart() -> None:
 
 
 def _commit_is_atomic() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-hosted-rollback-") as temporary:
-        database = Path(temporary) / "events.db"
+    with temporary_directory(prefix="holdfast-hosted-rollback-") as temporary:
+        database = temporary / "events.db"
         with open_provider(database) as provider:
             with closing(sqlite3.connect(database)) as db:
                 db.execute("""

@@ -3,11 +3,9 @@
 
 import json
 import struct
-import tempfile
-from pathlib import Path
 from unittest.mock import patch
 
-from tests.harness import Case, ensure, raises
+from tests.harness import Case, ensure, raises, temporary_directory
 from tests.test_holdfast_packet_flow import _assembly
 from toolchain import (
     asm,
@@ -68,8 +66,8 @@ def _diagnosis() -> None:
     log = (f"I 0 {asm.TEXT_BASE:016X} {initial:08X}\nX 4 0 0000000000000001\n"
            f"I 1 {asm.TEXT_BASE + 4:016X} 00000000\nFAILURE: 1\n")
     files = {"simulator": {"path": "sail"}, "configuration": {"path": "profile"}}
-    with tempfile.TemporaryDirectory() as tmp:
-        target = Path(tmp) / "truncated.elf"
+    with temporary_directory() as tmp:
+        target = tmp / "truncated.elf"
         target.write_bytes(elf)
         target.with_suffix(".sail.log").write_text(log, encoding="utf-8")
 

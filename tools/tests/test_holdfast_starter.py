@@ -2,18 +2,16 @@
 """Installation and edit controls for the [lookup exercise](../../examples/lookup.md)."""
 
 import json
-from pathlib import Path
-from tempfile import TemporaryDirectory
 
 import starter
-from tests.harness import Case, ensure, raises
+from tests.harness import Case, ensure, raises, temporary_directory
 from toolchain import packages, release_closure
 from toolchain.hashing import sha256_bytes
 
 
 def _install() -> None:
-    with TemporaryDirectory() as directory:
-        source = Path(directory).resolve()
+    with temporary_directory() as directory:
+        source = directory.resolve()
         files = {name: sha256_bytes(name.encode()) for name in (
             starter.LAUNCHER, "tools/run.py", "tools/pyproject.toml", "tools/uv.lock", "reference/index.html",
             *(f"examples/{name}" for name in starter.LESSON_FILES),

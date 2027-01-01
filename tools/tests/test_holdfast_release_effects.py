@@ -5,12 +5,10 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
-from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import cast
 from unittest.mock import patch
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import packages, release_effects, solver_ledger, sync_lowering
 from toolchain.ast import HoldFastError
 from toolchain.elaborate_types import CheckedElaboration
@@ -37,8 +35,7 @@ def _rocq_release_effects_proofs() -> None:
 
 
 def _omitted_export_bound_refused() -> None:
-    with TemporaryDirectory(prefix="holdfast-re-omit-") as tmp:
-        workspace = Path(tmp)
+    with temporary_directory(prefix="holdfast-re-omit-") as workspace:
         source = (
             "module Pkg.MissingFn;\n"
             "private u32 Helper(ref u32 x) => x;\n"
@@ -151,8 +148,7 @@ public impl Handle : Contracts.IMeasure {
     public definition Nat Value(in Handle self) => self.Id;
 }
 """
-    with TemporaryDirectory(prefix="holdfast-release-impl-") as tmp:
-        workspace = Path(tmp)
+    with temporary_directory(prefix="holdfast-release-impl-") as workspace:
         release_effects._write_package(workspace, "api", "v1", {}, {"Ops.API": ("api.hf", interface)})
         package = release_effects._write_package(
             workspace, "provider", "v1", {"api": "v1"}, {"Ops.Provider": ("provider.hf", provider)},
@@ -213,8 +209,7 @@ public bool Observe(ref u32 input, ref u32 output)
     => API.Copy(ref input, ref output);
 public bool ObserveSpan(ref Span<byte> input) ~> reads(input) => API.ReadSpan(ref input);
 """
-    with TemporaryDirectory(prefix="holdfast-re-refactor-") as tmp:
-        workspace = Path(tmp)
+    with temporary_directory(prefix="holdfast-re-refactor-") as workspace:
         provider = release_effects._write_package(
             workspace,
             "transfer",
@@ -323,8 +318,7 @@ public bool Observe(ref u32 input, ref u32 output)
     ~> reads(input), writes(output)
     => API.Copy(ref input, ref output);
 """
-    with TemporaryDirectory(prefix="holdfast-re-evolve-") as tmp:
-        workspace = Path(tmp)
+    with temporary_directory(prefix="holdfast-re-evolve-") as workspace:
         provider = release_effects._write_package(
             workspace,
             "transfer",
@@ -382,8 +376,7 @@ public bool Observe(ref u32 input, ref u32 output)
 
 
 def _alias_disambiguation_and_closed_boundaries() -> None:
-    with TemporaryDirectory(prefix="holdfast-re-alias-") as tmp:
-        workspace = Path(tmp)
+    with temporary_directory(prefix="holdfast-re-alias-") as workspace:
         helpers_src = (
             "module Transfer.Helpers;\n"
             "import Transfer.Left as Source;\n"
@@ -541,8 +534,7 @@ public u32 Returned(Counter counter, u32 value) ~> none {
 }
 private Nat Recur(Nat n) decreases n => match (n) { 0 => 0, Succ(k) => Recur(k), };
 """
-    with TemporaryDirectory(prefix="holdfast-re-call-targets-") as tmp:
-        workspace = Path(tmp)
+    with temporary_directory(prefix="holdfast-re-call-targets-") as workspace:
         release_effects._write_package(
             workspace, "transfer", "v1", {}, {"Transfer.Left": ("Left.hf", provider_src)},
         )
@@ -633,8 +625,7 @@ public bool CopyValue(ref u32 input, ref u32 destination)
     return true;
 }
 """
-    with TemporaryDirectory(prefix="holdfast-re-sync-") as tmp:
-        workspace = Path(tmp)
+    with temporary_directory(prefix="holdfast-re-sync-") as workspace:
         release_effects._write_package(
             workspace,
             "standalone",

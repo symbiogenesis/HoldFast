@@ -6,13 +6,11 @@ import hashlib
 import os
 import re
 import subprocess
-import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
-from pathlib import Path
 from typing import cast
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import compiler_diff as cd
 from toolchain import (
     elaborate as holdfast_elaborate,
@@ -561,8 +559,7 @@ def _clight_lowering_and_purecap_assembly() -> None:
     err = raised.exception
     ensure(err.kind == "protocol", f"unexpected error on incomplete AST: {err}")
 
-    with tempfile.TemporaryDirectory(prefix="holdfast-slice-asm-") as tmp:
-        workdir = Path(tmp)
+    with temporary_directory(prefix="holdfast-slice-asm-") as workdir:
         for mode in ("pass", "bounds-trap", "tag-trap", "perm-trap", "writable-view"):
             stream = holdfast_first_slice._purecap_cheri_asm_stream(mode)
             elf = workdir / f"purecap_{mode}.elf"
@@ -572,8 +569,8 @@ def _clight_lowering_and_purecap_assembly() -> None:
 
 def _purecap_error_branch_profile() -> None:
     stream = holdfast_first_slice._purecap_cheri_asm_stream("pass")
-    with tempfile.TemporaryDirectory(prefix="holdfast-control-profile-") as temporary:
-        elf = Path(temporary) / "control.elf"
+    with temporary_directory(prefix="holdfast-control-profile-") as temporary:
+        elf = temporary / "control.elf"
         refusals, _ = cd.assemble(stream, "control", elf)
         ensure(not refusals, f"control refused: {refusals}")
         original = elf.read_bytes()
@@ -678,8 +675,7 @@ def _execute_generated_packet_c() -> None:
     with parser.cached_build(root) as compiled:
         parsed = parser.parse_source(compiled, source, surface=True)
     checked = holdfast_elaborate.elaborate(source, parsed)
-    with tempfile.TemporaryDirectory() as temporary:
-        workdir = Path(temporary)
+    with temporary_directory() as workdir:
         control_ids = tuple(check for check, _ in holdfast_first_slice.PERTURBED_CASES)
         lowered = holdfast_first_slice._lower_c_variants(source, parsed, (0, *control_ids), checked=checked)
         generated, checks = holdfast_first_slice.lower_to_c(source, parsed, checked=checked)
@@ -740,8 +736,8 @@ def _check_packet_statements(statements: str, start: bytes = b"    var u8 acc = 
                        and op + "=" in source[slice(*cast("list[int]", row["span"]))].decode()
                        and str(row["c_expression"]) in generated for row in operations),
                    f"compound {op}= did not retain its source, checked width and emitted C")
-    with tempfile.TemporaryDirectory() as temporary:
-        executable = Path(temporary) / "packet"
+    with temporary_directory() as temporary:
+        executable = temporary / "packet"
         for optimization in ("-O0", "-O2"):
             subprocess.run(["cc", "-std=c11", optimization, "-x", "c", "-", "-o", str(executable)],
                            input=generated.encode(), check=True, timeout=30)
@@ -856,8 +852,8 @@ def _packet_sibling_bindings_keep_representations() -> None:
            f"reuse diagnostic missed the second binder: {refused.exception}")
 
     generated, _ = holdfast_first_slice.lower_to_c(renamed, renamed_ast)
-    with tempfile.TemporaryDirectory() as temporary:
-        executable = Path(temporary) / "packet"
+    with temporary_directory() as temporary:
+        executable = temporary / "packet"
         subprocess.run(["cc", "-std=c11", "-x", "c", "-", "-o", str(executable)], input=generated.encode(),
                        check=True, timeout=30)
         ensure(subprocess.run([str(executable)], cwd=executable.parent, check=False, timeout=5).returncode == 0,

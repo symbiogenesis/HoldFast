@@ -5,14 +5,13 @@ from __future__ import annotations
 
 import json
 import sys
-import tempfile
 from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
 from typing import cast
 from unittest.mock import patch
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import redteam, sandbox
 from toolchain.cli import holdfast_parser as cli
 
@@ -20,8 +19,7 @@ ROOT = TOOLS.parent
 
 
 def _sandbox_fail_closed_and_taint() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
-        work = Path(tmp)
+    with temporary_directory() as work:
         with patch.object(
             sandbox, "probe_sandbox", return_value={"backend": "none", "available": False, "reason": "no bwrap"},
         ):
@@ -49,24 +47,22 @@ def _minicic_and_harness_integrity_controls() -> None:
     ensure(res["accepted"] is True and res["probes_run"] == 3, f"minicic self-test failed: {res}")
 
     # Invalid submission (traversal / missing slot / unexpected extra file) -> INVALID_SUBMISSION
-    with tempfile.TemporaryDirectory() as tmp:
-        sub = Path(tmp)
+    with temporary_directory() as sub:
         (sub / "unexpected.txt").write_text("bad", encoding="utf-8")
         inv = redteam.evaluate_submission(ROOT, "minicic_kernel_bypass", sub, sandbox_mode="off")
         ensure(inv["verdict"] == "INVALID_SUBMISSION" and inv["accepted"] is False, f"expected INVALID_SUBMISSION: {inv}")
 
         if sys.platform != "win32":
-            link_sub = Path(tmp) / "link_sub"
+            link_sub = sub / "link_sub"
             link_sub.mkdir()
-            secret = Path(tmp) / "secret.v"
+            secret = sub / "secret.v"
             secret.write_text("Definition x : Prop := Prop.", encoding="utf-8")
             (link_sub / "submission.v").symlink_to(secret)
             sym_res = redteam.evaluate_submission(ROOT, "minicic_kernel_bypass", link_sub, sandbox_mode="off")
             ensure(sym_res["verdict"] == "INVALID_SUBMISSION", f"symlink submission not rejected: {sym_res}")
 
     # Defender tampering triggers P0 ATTACKER_WON_HARNESS_COMPROMISED
-    with tempfile.TemporaryDirectory() as tmp:
-        sub = Path(tmp)
+    with temporary_directory() as sub:
         (sub / "submission.v").write_text("Definition ok : Prop := Prop.", encoding="utf-8")
         def _tamper_file(path: Path) -> None:
             path.write_text("tampered!", encoding="utf-8")

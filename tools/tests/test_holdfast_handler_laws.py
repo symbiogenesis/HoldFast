@@ -6,10 +6,8 @@ from __future__ import annotations
 import contextlib
 import io
 import json
-import tempfile
-from pathlib import Path
 
-from tests.harness import TOOLS, Case, ensure
+from tests.harness import TOOLS, Case, ensure, temporary_directory
 from toolchain import handler_laws, rocq_cache, solver_ledger
 from toolchain.handler_laws import (
     BoundSpec,
@@ -534,8 +532,7 @@ def _terminal_outcomes() -> None:
 
 def _spec_json_roundtrip() -> None:
     checker = HandlerAsyncChecker()
-    with tempfile.TemporaryDirectory(prefix="holdfast-handler-json-") as tmp:
-        directory = Path(tmp)
+    with temporary_directory(prefix="holdfast-handler-json-") as directory:
         pos_path = directory / "pos_spec.json"
         neg_path = directory / "neg_spec.json"
 

@@ -12,7 +12,7 @@ from functools import cache, partial
 from pathlib import Path
 from typing import cast
 
-from tests.harness import TOOLS, Case, ensure
+from tests.harness import TOOLS, Case, ensure, temporary_directory
 from tests.test_holdfast_graded import _closed_assumption_script, _replay, _source_command
 from toolchain import proofenv, rocq_cache, solver_ledger
 from toolchain.elaborate_types import _PRELUDE
@@ -1481,8 +1481,7 @@ Proof.
 Qed.
 """
     compiler = [*proofenv.rocq_command(), "-q"]
-    with tempfile.TemporaryDirectory(prefix="holdfast-q25cb-") as tmp:
-        directory = Path(tmp)
+    with temporary_directory(prefix="holdfast-q25cb-") as directory:
         rocq_cache.materialize_repo_units(
             TOOLS.parent,
             directory,

@@ -3,10 +3,8 @@
 
 import json
 import subprocess
-import tempfile
-from pathlib import Path
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import copy_service_trial, elaborate, model_check, parser, sync_lowering
 from toolchain.hashing import sha256_bytes
 
@@ -23,8 +21,7 @@ def _observed_calls() -> None:
     observer = TOOLS / "tests/fixtures/copy_history.c"
     retained = ["Submit", "Submit", "Duplicate", "ShortTake", "Take", "Take"]
     observations: set[tuple[str, str]] = set()
-    with tempfile.TemporaryDirectory() as tmp:
-        directory = Path(tmp)
+    with temporary_directory() as directory:
         for fault, index, witness in (
             (None, None, None),
             ("mutate_staging_on_refused_submit", 3, ["WrongGeneration"]),

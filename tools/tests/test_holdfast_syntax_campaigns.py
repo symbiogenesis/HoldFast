@@ -4,7 +4,6 @@
 import hashlib
 import json
 import subprocess
-import tempfile
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
@@ -12,7 +11,7 @@ from typing import cast
 from unittest.mock import patch
 
 import toolchain as holdfast
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import MAX_LITERAL_DIGITS, MAX_SOURCE_BYTES, HoldFastError
 from toolchain import parser as holdfast_parser
 from toolchain import syntax_campaigns as campaigns
@@ -328,8 +327,7 @@ def _campaign_freshness_and_cli_controls() -> None:
     )
     sample_cst = campaigns.CstNode("file", sample_sentence[:-1])
 
-    with tempfile.TemporaryDirectory(prefix="holdfast-syntax-campaigns-") as temporary:
-        root = Path(temporary)
+    with temporary_directory(prefix="holdfast-syntax-campaigns-") as root:
         directory = root / "build"
         directory.mkdir()
         inputs = {"consumer": "original"}

@@ -1,13 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 """Consumer controls for the [internal Clight replay](../toolchain/packet_clight_representation.py)."""
 
-import tempfile
 from copy import deepcopy
 from pathlib import Path
 from typing import cast
 from unittest.mock import patch
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from tests.test_holdfast_packet_clight_dump import _typed_input
 from tests.test_holdfast_packet_clight_reader import _input
 from toolchain import (
@@ -69,8 +68,7 @@ def _rebuild() -> None:
     evidence: dict[str, object] = {"preprocessed_sha256": sha256_bytes(b"input"),
                                    "stripped_assembly_sha256": sha256_bytes(b"asm")}
     for drift in ("", "input", "first_slice.light.c", "first_slice.s", "first_slice.i", "packet-nodes.txt", "compiler"):
-        with tempfile.TemporaryDirectory() as directory:
-            work = Path(directory)
+        with temporary_directory() as work:
             exe = work / "compiler"
             exe.write_bytes(b"probe")
             (work / "first_slice").mkdir()
@@ -104,8 +102,7 @@ def _rebuild() -> None:
 
 
 def _closure() -> None:
-    with tempfile.TemporaryDirectory() as temp:
-        root = Path(temp)
+    with temporary_directory() as root:
         (root / "tools/toolchain").mkdir(parents=True)
         for name in ("PacketObserver.ml", "PacketClightMemory.v", "PacketReader.ml", "PacketClightRead.v",
                      "PacketCaller.ml", "PacketClightLink.v", "PacketClightCaller.v",
@@ -133,9 +130,8 @@ def _read_binding() -> None:
            and "(Sreturn (Some (Etempvar 206%positive" in binding
            and "Scall (Some 121%positive) (Evar 50%positive" in binding, "lost the observed helper or return")
     digest = sha256_bytes(("\n".join(nodes) + "\n").encode("ascii"))
-    with tempfile.TemporaryDirectory() as temp, patch.object(packet_clight_representation, "_unit",
-                                                             return_value={}) as replay:
-        work = Path(temp)
+    with temporary_directory() as work, patch.object(packet_clight_representation, "_unit",
+                                                     return_value={}) as replay:
         changed = [line.replace(" 0:i64", " 8:i64") for line in nodes]
         for lines, sha in ((nodes, "0" * 64), (changed, sha256_bytes(("\n".join(changed) + "\n").encode()))):
             with raises(ValueError, msg="mismatched reader allowed into the generated proof"):

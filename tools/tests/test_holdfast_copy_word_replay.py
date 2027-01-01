@@ -3,11 +3,9 @@
 
 from __future__ import annotations
 
-import tempfile
-from pathlib import Path
 from typing import cast
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import (
     HoldFastError,
     elaborate,
@@ -132,8 +130,8 @@ public usize BadAbstractGuard(u32 x)
                 f"unexpected refusal for {label}: {raised.exception}",
             )
 
-    with tempfile.TemporaryDirectory(prefix="holdfast-copy-word-neg-") as tmp:
-        bad_path = Path(tmp) / "InsufficientAbstractGuard.hf"
+    with temporary_directory(prefix="holdfast-copy-word-neg-") as tmp:
+        bad_path = tmp / "InsufficientAbstractGuard.hf"
         bad_path.write_bytes(insufficient_abstract_guard)
         with raises(RuntimeError, msg="Rocq replay must refuse overflowing abstract guard"):
             elaboration_check.check_arithmetic(ROOT, bad_path)
@@ -145,8 +143,8 @@ definition usize Offset(u32 slot) requires slot <= 268435455u32 => usize.From(sl
 definition usize Reversed(u32 slot) requires slot < 268435456u32 => 16usize * usize.From(slot);
 definition usize HighBits(usize x) => ShiftRight(x, 31usize);
 """
-    with tempfile.TemporaryDirectory() as directory:
-        path = Path(directory) / "Offsets.hf"
+    with temporary_directory() as directory:
+        path = directory / "Offsets.hf"
         path.write_bytes(guarded)
         result = elaboration_check.check_arithmetic(ROOT, path, portable=True)
         checks = cast("list[dict[str, object]]", result["widths"])

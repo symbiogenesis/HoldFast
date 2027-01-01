@@ -4,14 +4,12 @@
 import copy
 import hashlib
 import json
-import tempfile
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
-from pathlib import Path
 from typing import cast
 from unittest.mock import patch
 
-from tests.harness import Case, ensure, raises
+from tests.harness import Case, ensure, raises, temporary_directory
 from toolchain import sarif
 from toolchain.cli import holdfast as cli
 from toolchain.inspection_facts import InspectionError
@@ -206,9 +204,9 @@ def _schema() -> None:
         "definitions": {"run": {"type": "object"}},
         "properties": {"runs": {"items": {"$ref": "#/definitions/run"}}},
     }).encode()
-    with (tempfile.TemporaryDirectory(prefix="holdfast-sarif-") as temporary,
+    with (temporary_directory(prefix="holdfast-sarif-") as temporary,
           patch.object(sarif, "SCHEMA_SHA256", hashlib.sha256(raw).hexdigest())):
-        path = Path(temporary) / "schema.json"
+        path = temporary / "schema.json"
         path.write_bytes(raw)
         check = sarif.schema_validator(path)
         check({"runs": [{}]})
@@ -223,8 +221,7 @@ def _schema() -> None:
 
 
 def _command() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-sarif-") as temporary:
-        root = Path(temporary)
+    with temporary_directory(prefix="holdfast-sarif-") as root:
         source, output, schema = root / "input.hf", root / "report.sarif", root / "schema.json"
         source.write_bytes(SOURCE.source)
         exporter = sarif.export

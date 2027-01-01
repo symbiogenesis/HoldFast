@@ -3,12 +3,11 @@
 
 import copy
 import sys
-import tempfile
 from pathlib import Path
 from typing import cast
 from unittest.mock import patch
 
-from tests.harness import Case, ensure, raises
+from tests.harness import Case, ensure, raises, temporary_directory
 from toolchain import first_slice, packet_trace
 
 INDEPENDENT_CASES = True
@@ -48,8 +47,7 @@ def _partial_and_process() -> None:
            and manifest["dropped_events"] == 1 and manifest["outcome"] == "cancelled",
            "cancelled, truncated or backwards clock produced a complete trace")
     recorder = packet_trace.Recorder()
-    with tempfile.TemporaryDirectory() as tmp:
-        directory = Path(tmp)
+    with temporary_directory() as directory:
         steps: list[dict[str, object]] = []
         executable = str(Path(sys.base_prefix) / "python.exe") if sys.platform == "win32" else sys.executable
         pid = int(first_slice._run([executable, "-c", "import os; print(os.getpid())"], directory,
@@ -61,8 +59,7 @@ def _partial_and_process() -> None:
 
 def _command_duration_bound() -> None:
     recording = packet_trace.fixture()
-    with tempfile.TemporaryDirectory() as temporary, patch.object(packet_trace, "subjects", return_value="a" * 64):
-        root = Path(temporary)
+    with temporary_directory() as root, patch.object(packet_trace, "subjects", return_value="a" * 64):
         source = root / first_slice.EXAMPLE
         source.parent.mkdir(parents=True)
         source.write_bytes(b" " * 17)

@@ -3,13 +3,12 @@
 
 import hashlib
 import os
-import tempfile
 from collections.abc import Generator, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
-from tests.harness import Case, ensure, raises
+from tests.harness import Case, ensure, raises, temporary_directory
 from toolchain import elaboration_check as replay
 from toolchain.hashing import installed_library_hashes
 
@@ -36,8 +35,7 @@ def _directory_identity() -> None:
 
 
 def _installed_libraries() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
+    with temporary_directory() as root:
         nested = root / "theories"
         nested.mkdir()
         unit = nested / "Nat.vo"
@@ -56,8 +54,7 @@ def _installed_libraries() -> None:
 
 
 def _replace_listed_entry(*, directory: bool) -> None:
-    with tempfile.TemporaryDirectory() as tmp:
-        base = Path(tmp)
+    with temporary_directory() as base:
         root = base / "library"
         root.mkdir()
         member = root / "member"

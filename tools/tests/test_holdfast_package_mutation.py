@@ -6,9 +6,8 @@ import shutil
 from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import package_mutation
 from toolchain.cli import holdfast_parser
 from toolchain.hashing import sha256_bytes
@@ -18,8 +17,7 @@ PACKAGE = Path("examples/mutation/dispatch/v1")
 
 
 def _freeze() -> None:
-    with TemporaryDirectory() as tmp:
-        root = Path(tmp)
+    with temporary_directory() as root:
         shutil.copytree(ROOT / PACKAGE, root / PACKAGE)
         for name in ("Policy.hf", "Checks.hf", "holdfast-package.toml"):
             path = root / PACKAGE / name
@@ -81,8 +79,8 @@ def _replay() -> None:
     timeout = results["expired-budget"]
     ensure(timeout["status"] == "inconclusive" and timeout["failure"] == "TimeoutExpired"
            and timeout["timeout_seconds"] == 0, f"missing timeout {timeout}")
-    with TemporaryDirectory() as tmp:
-        path = Path(tmp) / "trial.json"
+    with temporary_directory() as tmp:
+        path = tmp / "trial.json"
         path.write_text(buffer.getvalue(), encoding="utf-8")
         package_mutation.require_equivalence(path, baseline, equivalent)
         for key, value in (

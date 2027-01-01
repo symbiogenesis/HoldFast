@@ -4,13 +4,12 @@
 import contextlib
 import json
 import subprocess
-import tempfile
 from io import BytesIO, StringIO
 from pathlib import Path
 from typing import cast
 from unittest.mock import patch
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from tests.lsp_wire import frame, read_replies, server_command
 from tests.test_holdfast_lsp_projection import _notice, _request
 from toolchain import clause_diagnostics as clauses
@@ -207,8 +206,8 @@ def _smt() -> None:
 
 
 def _command() -> None:
-    with tempfile.TemporaryDirectory() as directory:
-        source = Path(directory) / "test.hf"
+    with temporary_directory() as directory:
+        source = directory / "test.hf"
         raw = _PRE.replace("requires x < 3", "/* \U0001f680 */ requires x < 3").replace("\n", "\r\n").encode()
         source.write_bytes(raw)
         for budget, status in ((0, "Unproved"), (32, "Refuted")):
@@ -240,7 +239,7 @@ def _command() -> None:
             with (patch.object(sarif_reader, "reader_identity", return_value={}),
                   patch.object(sarif_reader, "_read", return_value=altered),
                   raises(ValueError, msg=f"accepted reader divergence in {field}")):
-                clauses.verify_reader(Path(directory), document)
+                clauses.verify_reader(directory, document)
 
 
 def _wire() -> None:

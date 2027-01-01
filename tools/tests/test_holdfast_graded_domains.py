@@ -2,10 +2,8 @@
 """Exercise agreement between declared grade operations and their replay domains."""
 
 import json
-import tempfile
-from pathlib import Path
 
-from tests.harness import TOOLS, Case, ensure
+from tests.harness import TOOLS, Case, ensure, temporary_directory
 from tests.test_holdfast_graded import _elaborate_command, _source_command
 from toolchain import rocq_cache
 
@@ -29,8 +27,8 @@ def _tiny_nat() -> str:
 
 
 def _check_domain_projections() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-domain-projection-") as temporary:
-        path = Path(temporary) / "domain.hf"
+    with temporary_directory(prefix="holdfast-domain-projection-") as temporary:
+        path = temporary / "domain.hf"
         for decl, annotation, body, name, join, module in (
             (_tiny_nat(), "TinyNat(2)", "x", "TinyNat", "NatBoundJoin", "GradedDomainsPoly"),
             (_BOOL, "Seen(true)", "x + x", "Seen", "PresenceJoin", "TinyPresence"),
@@ -53,8 +51,8 @@ def _check_domain_projections() -> None:
 def _incompatible_operations() -> None:
     nat = _tiny_nat() + "definition Nat UseTiny(Nat x @ TinyNat(2)) => x;\n"
     boolean = _BOOL + "definition Nat UseTiny(Nat x @ Seen(true)) => x;\n"
-    with tempfile.TemporaryDirectory(prefix="holdfast-incompatible-domain-") as temporary:
-        path = Path(temporary) / "domain.hf"
+    with temporary_directory(prefix="holdfast-incompatible-domain-") as temporary:
+        path = temporary / "domain.hf"
         for source, old, new, role in (
             (nat, "a <= b", "a == b", "admits"),
             (nat, "a <= b", "b <= a", "admits"),
@@ -72,8 +70,8 @@ def _incompatible_operations() -> None:
 
 
 def _symbolic_domain() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-symbolic-domain-") as temporary:
-        path = Path(temporary) / "domain.hf"
+    with temporary_directory(prefix="holdfast-symbolic-domain-") as temporary:
+        path = temporary / "domain.hf"
         path.write_text(_tiny_nat() + "definition Nat UseTiny<grade q : TinyNat>(Nat x @ TinyNat(q)) => x;\n",
                         encoding="utf-8")
         for status, output, error in (_source_command(path, "UseTiny"), _elaborate_command(path)):
@@ -82,8 +80,8 @@ def _symbolic_domain() -> None:
 
 
 def _presence_inference() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-presence-inference-") as temporary:
-        path = Path(temporary) / "domain.hf"
+    with temporary_directory(prefix="holdfast-presence-inference-") as temporary:
+        path = temporary / "domain.hf"
         source = _BOOL + "definition Nat UseTiny(Nat x @ Seen(true)) => let a @ _ = x in a + a;\n"
         path.write_text(source, encoding="utf-8")
         status, output, error = _source_command(path, "UseTiny", "--infer-grades")

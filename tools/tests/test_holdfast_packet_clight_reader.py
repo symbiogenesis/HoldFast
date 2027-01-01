@@ -1,13 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """Controls for the [complete packet reader](../toolchain/packet_clight_reader.py)."""
 
-import tempfile
 from copy import deepcopy
-from pathlib import Path
 from typing import cast
 from unittest.mock import patch
 
-from tests.harness import Case, ensure, raises
+from tests.harness import Case, ensure, raises, temporary_directory
 from tests.test_holdfast_packet_clight_dump import _typed_input
 from toolchain import packet_clight_dump, packet_clight_nodes, packet_clight_reader
 from toolchain.hashing import sha256_bytes
@@ -110,8 +108,7 @@ def _observations() -> None:
     dump, manifest = _input()
     sites = packet_clight_dump.addition_sites(dump)
     temps = packet_clight_dump.typed_temporaries(dump, manifest)
-    with tempfile.TemporaryDirectory() as directory:
-        work = Path(directory)
+    with temporary_directory() as work:
         (work / "observed").mkdir()
         path = work / "observed/packet-reader.txt"
 

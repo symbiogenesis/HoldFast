@@ -3,15 +3,13 @@
 
 import json
 import subprocess
-import tempfile
 from contextlib import redirect_stdout
 from dataclasses import replace
 from io import StringIO
-from pathlib import Path
 from typing import Any, cast
 from unittest.mock import patch
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from tests.test_holdfast_lsp_projection import _error_code, _notice, _request
 from toolchain import (
     elaborate,
@@ -173,8 +171,8 @@ def _stage0_replay() -> None:
             with patch.dict(cert, change), raises(ValueError) as caught:
                 verification_site.inspect_site(ROOT, compiled, source, stage0_rule=rule, retained=report)
             ensure("rewrite certificate" in str(caught.exception), "changed theorem, copy or premise accepted")
-    with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp) / "inspection.json"
+    with temporary_directory() as tmp:
+        path = tmp / "inspection.json"
         path.write_text(output.getvalue(), encoding="utf-8")
         with redirect_stdout(replayed := StringIO()):
             ensure(holdfast_parser.main([*args, "--check-stage0", str(path)]) == 0, "certificate replay failed")

@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 from typing import cast
 from unittest.mock import patch
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import (
     assurance_presets,
     mathematical_authoring,
@@ -114,8 +114,7 @@ public Nat ReplyCount(Nat fields, Nat opcode, Nat item, Nat spare)
     return 1 + count;
 }
 """
-    with TemporaryDirectory() as temporary:
-        workspace = Path(temporary)
+    with temporary_directory() as workspace:
         request = _write_pkg(workspace, "reply-request", "v1", {}, {
             "Replies.Request": """module Replies.Request;
 public union Request { Invalid; PrimaryOnly; WithBackup; }
@@ -301,8 +300,7 @@ endpoint = "production-qualified-image"
 
 
 def _presets_safe_contracted_complete_with_replay() -> None:
-    with TemporaryDirectory() as tmp:
-        ws = Path(tmp)
+    with temporary_directory() as ws:
         _write_pkg(
             ws,
             "verified-core",
@@ -450,8 +448,7 @@ public definition Nat Identity(Nat n)
 """
     complete = assurance_presets.parse_policy({"preset": "complete"})
     safe = assurance_presets.parse_policy({"preset": "safe"})
-    with TemporaryDirectory() as tmp:
-        workspace = Path(tmp)
+    with temporary_directory() as workspace:
         lock = workspace / "lock.json"
         _write_pkg(workspace, "domains", "v1", {}, {"Domains": source})
         _lock_root(workspace, "domains", "v1", lock)
@@ -480,8 +477,7 @@ public definition Nat Identity(Nat n)
 
 
 def _all_four_statuses_and_evidence_formatting() -> None:
-    with TemporaryDirectory() as tmp:
-        ws = Path(tmp)
+    with temporary_directory() as ws:
         hal_assumptions = json.dumps({
             "assumptions": [
                 {
@@ -590,8 +586,7 @@ public u32 SolverOnly(u32 a, u32 b)
 
 
 def _q25bq_refusals_and_downgrade_and_freshness() -> None:
-    with TemporaryDirectory() as tmp:
-        ws = Path(tmp)
+    with temporary_directory() as ws:
         # 1. Unproved/solver-trusted exported ensures refused under ALL presets, including safe.
         _write_pkg(
             ws,
@@ -878,8 +873,7 @@ public u32 Fast(u32 x)
 
 
 def _q25bq_invariant_and_evidence_endpoint_refusals() -> None:
-    with TemporaryDirectory() as tmp:
-        ws = Path(tmp)
+    with temporary_directory() as ws:
         lock = ws / "lock.json"
         source = """module Handles;
 public record Handle(Nat Id, bool Open) invariant Open;
@@ -913,8 +907,7 @@ public Handle OpenHandle(Nat id) ~> none => Handle(id, true);
 
 
 def _q25bp_mixed_assurance_linking() -> None:
-    with TemporaryDirectory() as tmp:
-        ws = Path(tmp)
+    with temporary_directory() as ws:
         # 1. Safe caller -> Complete provider with precondition discharge + Validating wrapper.
         _write_pkg(
             ws,
@@ -1095,8 +1088,7 @@ public u32 Forward(u32 x)
 
 
 def _scoped_assumptions_follow_private_helpers() -> None:
-    with TemporaryDirectory() as tmp:
-        workspace = Path(tmp)
+    with temporary_directory() as workspace:
         _write_pkg(
             workspace, "device", "v1", {},
             {"Device": """module Device;
@@ -1177,8 +1169,7 @@ public u32 ThroughPure(u32 x) ~> calls(P.ReadPort) ensures result == x => P.Read
 
 
 def _foreign_authority() -> None:
-    with TemporaryDirectory() as temp:
-        workspace = Path(temp)
+    with temporary_directory() as workspace:
         before, after = workspace / "before", workspace / "after"
         native = {"kind": "native", "name": "DeviceRead", "symbol": "device_read", "abi": "C11 u32(u32)",
                   "implementation": "device.c", "clause": "returns the current sample", "owner": "instrumentation",
@@ -1297,8 +1288,7 @@ def _grant_policy_refusals() -> None:
 
 
 def _verify_published_proof_inventory() -> None:
-    with TemporaryDirectory() as tmp:
-        workspace = Path(tmp)
+    with temporary_directory() as workspace:
         _write_pkg(workspace, "provider", "v1", {}, {"Library": """module Library;
 public definition u32 Used(u32 x) ~> none ensures result == x => x;
 public u32 Unused(u32 x) ~> none ensures result == x => x;

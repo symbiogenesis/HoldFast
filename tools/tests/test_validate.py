@@ -3,14 +3,13 @@
 
 import subprocess
 import sys
-import tempfile
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
 from typing import BinaryIO, cast
 from unittest.mock import patch
 
-from tests.harness import Case, ensure, raises
+from tests.harness import Case, ensure, raises, temporary_directory
 from toolchain import env, proofenv
 from toolchain.cli import validate
 
@@ -107,8 +106,7 @@ def _guest_preflight_imports() -> None:
 
 def _step_execution() -> None:
     steps = (validate.ValidationStep("first", ("fixture", "one"), 10), validate.ValidationStep("second", ("fixture", "two"), 20))
-    with tempfile.TemporaryDirectory(prefix="holdfast-validation-") as temporary:
-        root = Path(temporary)
+    with temporary_directory(prefix="holdfast-validation-") as root:
         commands: list[tuple[str, ...]] = []
 
         def complete(command: tuple[str, ...], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
@@ -134,10 +132,10 @@ def _fail_fast() -> None:
     failures: tuple[object, ...] = (subprocess.CompletedProcess(("fixture",), 7),
                                   subprocess.TimeoutExpired("fixture", 10), OSError("unavailable tool"))
     for failure in failures:
-        with tempfile.TemporaryDirectory(prefix="holdfast-validation-failure-") as temporary:
+        with temporary_directory(prefix="holdfast-validation-failure-") as temporary:
             output = StringIO()
             with patch.object(validate.subprocess, "run", side_effect=[failure]) as run, redirect_stdout(output):
-                ensure(validate.run(Path(temporary), steps, "fixture") == 1, "failed validation returned success")
+                ensure(validate.run(temporary, steps, "fixture") == 1, "failed validation returned success")
             ensure(run.call_count == 1 and "All " not in output.getvalue(), "failed validation ran later work or claimed completion")
             ensure("FAIL first:" in output.getvalue() and ".log" in output.getvalue(),
                    "failed validation omitted the failing step or log path")
@@ -146,8 +144,8 @@ def _fail_fast() -> None:
 
 
 def _bounded_log_tail() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-validation-tail-") as temporary:
-        path = Path(temporary) / "step.log"
+    with temporary_directory(prefix="holdfast-validation-tail-") as temporary:
+        path = temporary / "step.log"
         path.write_bytes(b"discarded prefix" + b"x" * validate.TAIL_BYTES + b"\nlast finding\n")
         tail = validate._tail(path)
         ensure("discarded prefix" not in tail and tail.endswith("last finding\n")

@@ -8,10 +8,9 @@ import io
 import json
 import re
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from tests.test_holdfast_package_evidence import _format_and_lock
 from tests.test_holdfast_packages import _write
 from toolchain import package_evidence, packages, rocq_cache, solver_ledger
@@ -163,8 +162,8 @@ def _potential_refusals() -> None:
 
 def _potential_cli() -> None:
     rows = [{"label": "refill", "before": [0, 1], "after": [0, 0], "cost": [1, 2], "budget": [1, 0]}]
-    with TemporaryDirectory() as temporary:
-        spec = Path(temporary) / "potential.json"
+    with temporary_directory() as temporary:
+        spec = temporary / "potential.json"
         spec.write_text(json.dumps({"transitions": rows}), encoding="utf-8")
         arguments = ["check-credits", "--infer-potential", "--spec", str(spec)]
         output, error = io.StringIO(), io.StringIO()
@@ -337,9 +336,9 @@ Qed.
 
 
 def _locked_queue_client() -> None:
-    with TemporaryDirectory() as temporary:
-        baseline = Path(temporary) / "baseline"
-        candidate = Path(temporary) / "candidate"
+    with temporary_directory() as temporary:
+        baseline = temporary / "baseline"
+        candidate = temporary / "candidate"
         baseline_lock = baseline / "lock.json"
         candidate_lock = candidate / "lock.json"
         refactor = _QUEUE_PROVIDER.replace("Seq<Nat> Ready);", "Seq<Nat> Ready, Nat PendingCount);")

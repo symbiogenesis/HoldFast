@@ -5,14 +5,13 @@ import copy
 import io
 import json
 import shutil
-import tempfile
 from contextlib import redirect_stdout
 from dataclasses import replace
 from pathlib import Path
 from typing import cast
 from unittest.mock import patch
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import native_service_observations as observations
 from toolchain import native_service_replay as service
 from toolchain import native_slot_replay, native_stage0_ir
@@ -25,8 +24,8 @@ ROOT = TOOLS.parent
 
 def _service_case() -> None:
     output = io.StringIO()
-    with tempfile.TemporaryDirectory() as work, redirect_stdout(output):
-        path = Path(work) / "service-frames.v"
+    with temporary_directory() as work, redirect_stdout(output):
+        path = work / "service-frames.v"
         status = holdfast_parser.main(["check-native-ir", "--service", "--frames-output", str(path)])
         ensure(status == 0, "service replay failed")
         frames = path.read_bytes()
@@ -175,8 +174,7 @@ def _service_case() -> None:
 def _history_case() -> None:
     lowered = native_stage0_ir.lower_source_to_stage0_ir(ROOT, Path("examples/copy_service.hf"), schema=2)
     projected = service.project(cast("service.Row", lowered["erased_ir"]))
-    with tempfile.TemporaryDirectory(prefix="holdfast-service-history-") as tmp:
-        root = Path(tmp)
+    with temporary_directory(prefix="holdfast-service-history-") as root:
         units = root / "tools/rocq"
         units.mkdir(parents=True)
         for unit in ("copy_service_laws", *service._PROOFS):

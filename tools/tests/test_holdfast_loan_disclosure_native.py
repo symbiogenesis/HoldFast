@@ -2,12 +2,11 @@
 """Run synthesized cleanup orders against staged C11 counter writeback."""
 
 import subprocess
-import tempfile
 from dataclasses import dataclass
 from itertools import product
 from pathlib import Path
 
-from tests.harness import TOOLS, Case, ensure
+from tests.harness import TOOLS, Case, ensure, temporary_directory
 from toolchain.loan_disclosure import ring_batch_tag, ring_close_order, synthesize
 
 
@@ -66,8 +65,7 @@ def _counter_writeback() -> None:
     tags = tuple(answer.tags[name] for name in routes)
     orders = tuple(tuple(handles.index(h) for h in row) for row in answer.schedules)
 
-    with tempfile.TemporaryDirectory() as tmp:
-        directory = Path(tmp)
+    with temporary_directory() as directory:
         provider = _provider(directory, 1, 3, tags, "provider")
         client = _caller(directory, tuple((order,) for order in orders), "client")
         ensure(_execute(provider, client).counters == restored, "correct tags lost a nested counter write")
@@ -107,8 +105,7 @@ def _joint_writeback() -> None:
     joint_schedules = tuple((order,) * rings for order in orders)
     local_schedules = tuple(tuple(orders[tag >> ring & 1] for ring in range(rings))
                             for tag in range(1 << rings))
-    with tempfile.TemporaryDirectory() as tmp:
-        directory = Path(tmp)
+    with temporary_directory() as directory:
         joint = _compile_object(directory, "provider", [], "joint_provider", rings, width)
         local = _compile_object(directory, "provider", ["-DDISCLOSURE_LOCAL"], "local_provider", rings, width)
         joint_client = _caller(directory, joint_schedules, "joint_client")

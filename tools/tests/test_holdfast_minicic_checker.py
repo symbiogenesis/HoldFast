@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import json
 import subprocess
-import tempfile
 from collections.abc import Iterator
 from concurrent.futures import CancelledError, ProcessPoolExecutor
 from contextlib import redirect_stdout
@@ -14,7 +13,7 @@ from pathlib import Path
 from typing import cast
 from unittest.mock import patch
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import minicic_core, minicic_witness, proofenv, rocq_cache, solver_ledger
 from toolchain.cli import holdfast_parser as cli
 from toolchain.hashing import file_sha256, sha256_bytes
@@ -212,8 +211,8 @@ def _rocq_minicic_spec_proofs() -> None:
     ensure(not solver_ledger.ledger(rocq_source), "minicic_spec.v must declare zero axioms")
 
     compiler = [*proofenv.rocq_command(), "-q"]
-    with tempfile.TemporaryDirectory(prefix="holdfast-minicic-core-") as core:
-        checked = minicic_core.replay(Path(core), maps=False)
+    with temporary_directory(prefix="holdfast-minicic-core-") as core:
+        checked = minicic_core.replay(core, maps=False)
         ensure(not checked["assumptions"], "verified proof fragment introduced assumptions")
         support = TOOLS / "toolchain" / "MapKernel.v"
         transcript, names, symbols = minicic_core._fusion_runs(support.read_bytes())
@@ -242,16 +241,16 @@ def _rocq_minicic_spec_proofs() -> None:
             ("helper", "(Recursive 11 0 ", "(Recursive 11 1 "),
         ):
             ensure(before in arithmetic, f"missing {label} arithmetic control")
-            path = Path(core) / f"ChangedArithmetic_{label}.v"
+            path = core / f"ChangedArithmetic_{label}.v"
             altered = ("From Stdlib Require Import Lists.List. Require Import minicic_core minicic_arithmetic.\n"
                        "Import MiniCore ListNotations.\n" + arithmetic.replace(before, after, 1))
             path.write_text(altered, encoding="utf-8")
-            refused = rocq_cache.compile_minicic_unit(compiler, Path(core), path.name)
+            refused = rocq_cache.compile_minicic_unit(compiler, core, path.name)
             ensure(refused.returncode == 1 and "Unable to unify" in refused.stderr,
                    f"{label} survived arithmetic replay: {refused.stderr}")
         # Mutate the retained result alone. Identical inputs must reconstruct
         # the original branch arity, remaining fuel and lift depth in Rocq.
-        script = (Path(core) / "AuditMiniCore.v").read_text(encoding="utf-8")
+        script = (core / "AuditMiniCore.v").read_text(encoding="utf-8")
         prefix, body = script.split("Definition expected := ", 1)
         for label, before, after in (
             ("arity", "(Arm 2 ", "(Arm 1 "),
@@ -263,14 +262,13 @@ def _rocq_minicic_spec_proofs() -> None:
         ):
             ensure(before in body, f"missing {label} control")
             altered = prefix + "Definition expected := " + body.replace(before, after, 1)
-            path = Path(core) / f"Changed_{label}.v"
+            path = core / f"Changed_{label}.v"
             path.write_text(altered, encoding="utf-8")
-            refused = rocq_cache.compile_minicic_unit(compiler, Path(core), path.name)
+            refused = rocq_cache.compile_minicic_unit(compiler, core, path.name)
             ensure(refused.returncode == 1 and "Unable to unify" in refused.stderr,
                    f"{label} did not fail on the checked equality: {refused.stderr}")
 
-    with tempfile.TemporaryDirectory(prefix="holdfast-minicic-spec-") as tmp:
-        directory = Path(tmp)
+    with temporary_directory(prefix="holdfast-minicic-spec-") as directory:
         rocq_cache.materialize_units(
             directory,
             [("minicic_spec.v", rocq_source.encode("utf-8"))],
@@ -304,8 +302,7 @@ def _dual_kernel_rocq_and_minicic_agreement() -> None:
     # 2. Check the EXACT byte-for-byte same file in Rocq + Print Assumptions + rocqchk
     solver_ledger.check_kernel_profile(_DUAL_CHECK_GALLINA)
     compiler = [*proofenv.rocq_command(), "-q"]
-    with tempfile.TemporaryDirectory(prefix="holdfast-dual-check-") as tmp:
-        directory = Path(tmp)
+    with temporary_directory(prefix="holdfast-dual-check-") as directory:
         rocq_cache.materialize_units(
             directory,
             [("dual_corpus.v", _DUAL_CHECK_GALLINA.encode("utf-8"))],
@@ -833,8 +830,7 @@ def _pending_failure() -> None:
 
 def _dual_kernel_package() -> None:
     units = {**_PACKAGE_UNITS, "Base": _PACKAGE_UNITS["Base"].replace(b"\n", b"\r\n")}
-    with tempfile.TemporaryDirectory(prefix="holdfast-dual-package-") as tmp:
-        directory = Path(tmp)
+    with temporary_directory(prefix="holdfast-dual-package-") as directory:
         for name, data in units.items():
             (directory / f"{name}.v").write_bytes(data)
         args = ["check-minicic", str(directory / "Consumer.v"), "--dual", "--jobs", "2",
@@ -874,8 +870,7 @@ def _cli_extension_subcommands() -> None:
     bad_code, bad_layout = _run_cli(["check-layout", "--misaligned-cap"])
     ensure(bad_code == 1 and bad_layout.get("accepted") is False, "misaligned cap CLI should return 1")
 
-    with tempfile.TemporaryDirectory(prefix="holdfast-cli-minicic-") as tmp:
-        tmp_dir = Path(tmp)
+    with temporary_directory(prefix="holdfast-cli-minicic-") as tmp_dir:
         src_path = tmp_dir / "dual.v"
         src_path.write_text(_DUAL_CHECK_GALLINA, encoding="utf-8")
         c_ok, p_ok = _run_cli(["check-minicic", str(src_path)])

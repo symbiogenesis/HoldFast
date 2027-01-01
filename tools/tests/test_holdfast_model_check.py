@@ -5,7 +5,6 @@ import json
 import os
 import subprocess
 import sys
-import tempfile
 from contextlib import nullcontext, redirect_stderr, redirect_stdout
 from io import StringIO
 from itertools import product
@@ -14,7 +13,7 @@ from pathlib import Path
 from typing import cast
 from unittest.mock import patch
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from tests.test_holdfast_elaborate import (
     Form,
     Node,
@@ -295,8 +294,8 @@ def _invoke(source: Path, machine: str, *options: str) -> tuple[int, str, str]:
 
 def _command() -> None:
     source, parsed = _swap(_binary("!=", _variable("left"), _variable("right")))
-    with tempfile.TemporaryDirectory(prefix="holdfast-model-check-") as directory:
-        path = Path(directory) / "model.hf"
+    with temporary_directory(prefix="holdfast-model-check-") as directory:
+        path = directory / "model.hf"
         path.write_bytes(source)
         with (patch.object(holdfast_parser.holdfast_parser, "cached_build", return_value=nullcontext(object())),
               patch.object(holdfast_parser.holdfast_parser, "parse_source", return_value=parsed) as parse):
@@ -387,8 +386,8 @@ def _state_queries() -> None:
 
 def _query_command() -> None:
     source, tree = _swap(_boolean(True))
-    with tempfile.TemporaryDirectory() as directory:
-        path = Path(directory) / "model.hf"
+    with temporary_directory() as directory:
+        path = directory / "model.hf"
         path.write_bytes(source)
         with (patch.object(parser, "cached_build", return_value=nullcontext(object())),
               patch.object(parser, "parse_source", return_value=tree)):
@@ -423,8 +422,8 @@ def _arena_queries() -> None:
            and result["deadlock_free"]["status"] == "deadlock-free", f"arena query failed: {out} {errors}")
     actions = ["RequestCancel", "AttemptResetWhileLive", "ObserveTerminal", "Release",
                "ResetAndReissue", "ObserveLateCompletion"]
-    with tempfile.TemporaryDirectory() as directory:
-        path, events = Path(directory) / "mutant.hf", Path(directory) / "trace.json"
+    with temporary_directory() as directory:
+        path, events = directory / "mutant.hf", directory / "trace.json"
         source = example.read_bytes()
         path.write_bytes(source.replace(b"when (!reissued && deviceGrant)", b"when (!reissued && deviceGrant && !cancelled)"))
         code, out, errors = _invoke(path, "ArenaLifecycle")
@@ -453,8 +452,8 @@ def _native_command() -> None:
     source = example.read_bytes()
     mutated = source.replace(b"next staleCompletion = true;", b"next staleCompletion = true; next deviceGrant = false;")
     ensure(mutated != source, "arena example lost the late-completion fault control")
-    with tempfile.TemporaryDirectory(prefix="holdfast-model-check-native-") as directory:
-        path = Path(directory) / "arena.hf"
+    with temporary_directory(prefix="holdfast-model-check-native-") as directory:
+        path = directory / "arena.hf"
         path.write_bytes(mutated)
         recording = path.with_suffix(".json")
         code, output, diagnostics = _invoke(path, "ArenaLifecycle", "--save-trace", str(recording))
@@ -496,8 +495,8 @@ machine Counter
     }
 }
 """
-    with tempfile.TemporaryDirectory(prefix="holdfast-model-check-native-") as directory:
-        path = Path(directory) / "counter.hf"
+    with temporary_directory(prefix="holdfast-model-check-native-") as directory:
+        path = directory / "counter.hf"
         path.write_bytes(source)
         code, output, diagnostics = _invoke(path, "Counter")
     ensure(code == 0 and not diagnostics, f"native condition evaluated an inactive expression: {diagnostics}")
@@ -559,8 +558,8 @@ def _event_recording() -> None:
             {"action": None, "state": initial}, {"action": action, "state": state},
         ]}).encode()
 
-    with tempfile.TemporaryDirectory() as directory:
-        path, events = Path(directory) / "source.hf", Path(directory) / "trace.json"
+    with temporary_directory() as directory:
+        path, events = directory / "source.hf", directory / "trace.json"
         path.write_bytes(source)
         with (patch.object(parser, "cached_build", return_value=nullcontext(object())),
               patch.object(parser, "parse_source", return_value=parsed)):
@@ -717,8 +716,8 @@ def _progress_traps() -> None:
 
 def _progress_command() -> None:
     source, tree = _swap(_boolean(True))
-    with tempfile.TemporaryDirectory() as directory:
-        path = Path(directory) / "model.hf"
+    with temporary_directory() as directory:
+        path = directory / "model.hf"
         path.write_bytes(source)
         options = ("--leads-to", "left=1", "left=2")
         with (patch.object(parser, "cached_build", return_value=nullcontext(object())),
@@ -918,8 +917,8 @@ def _observer_process_limits() -> None:
         raise RuntimeError("observer executables run in the guest")
     source, parsed = _swap(_boolean(True))
     first = _observe_swap(("Swap",)).decode()
-    with tempfile.TemporaryDirectory() as tmp:
-        observer = Path(tmp) / "observer"
+    with temporary_directory() as tmp:
+        observer = tmp / "observer"
         for body, expected, checked in (
             ("printf '%1025s' x", "trace-limit", 0),
             (f"read action\nif [ \"$action\" = Swap ]; then printf '%s' '{first}'; exit 0; fi\n"

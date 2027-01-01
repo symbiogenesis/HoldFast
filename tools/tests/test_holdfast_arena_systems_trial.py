@@ -6,12 +6,10 @@ from __future__ import annotations
 import contextlib
 import io
 import json
-import tempfile
-from pathlib import Path
 from typing import cast
 from unittest.mock import patch
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import arena_systems_trial, env, model_check, parser, rocq_cache, solver_ledger
 from toolchain.hashing import sha256_bytes
 from toolchain.jsonutil import canonical_bytes
@@ -91,8 +89,8 @@ def _arena_lifecycle_model_check_case() -> None:
 
 def _arena_lifecycle_query_refusals() -> None:
     source = (ROOT / "examples" / "arena_lifecycle.hf").read_bytes()
-    with tempfile.TemporaryDirectory() as tmp, parser.cached_build(ROOT) as compiled:
-        path = Path(tmp) / "examples" / "arena_lifecycle.hf"
+    with temporary_directory() as tmp, parser.cached_build(ROOT) as compiled:
+        path = tmp / "examples" / "arena_lifecycle.hf"
         path.parent.mkdir()
         for status, change in (
             ("unreachable-state", source.replace(b"next deviceGrant = false;",
@@ -107,7 +105,7 @@ def _arena_lifecycle_query_refusals() -> None:
                 patch.object(parser, "cached_build", return_value=contextlib.nullcontext(compiled)),
                 raises(ValueError) as failure,
             ):
-                arena_systems_trial.qualify_arena_trial(Path(tmp), replay_rocq=False)
+                arena_systems_trial.qualify_arena_trial(tmp, replay_rocq=False)
             ensure(f"model check failed ({status})" in str(failure.exception), str(failure.exception))
 
 

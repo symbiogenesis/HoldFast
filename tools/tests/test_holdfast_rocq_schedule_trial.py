@@ -3,7 +3,6 @@
 
 import statistics
 import subprocess
-import tempfile
 import threading
 import time
 from collections.abc import Callable, Mapping
@@ -11,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import rocq_cache
 from toolchain.hashing import file_sha256, sha256_bytes
 
@@ -126,10 +125,9 @@ def _compare() -> str:
     for label, workers, schedule in (("serial", 1, ready), ("static", 2, _static), ("ready", 2, ready)):
         if uncached and workers > 1:
             continue
-        with (tempfile.TemporaryDirectory(prefix="holdfast-schedule-") as tmp,
+        with (temporary_directory(prefix="holdfast-schedule-") as root,
               patch.object(rocq_cache, "inner_worker_budget", return_value=workers),
               patch.object(rocq_cache, "_schedule_units", schedule)):
-            root = Path(tmp)
             cache = root / "cache"
             trace: dict[str, tuple[int, int]] = {}
             compile_one = _recorder(trace)

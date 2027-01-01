@@ -1,10 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Independent byte-level controls for the protected validator history."""
 
-import tempfile
-from pathlib import Path
-
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from tests.test_holdfast_packet_protected import (
     BASE,
     CALL,
@@ -180,13 +177,13 @@ def _traces() -> dict[str, packet_history.Trace]:
 
 
 def _kernel() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-test-packet-history-") as work:
+    with temporary_directory(prefix="holdfast-test-packet-history-") as work:
         traces = _traces()
-        proof = packet_history.replay(TOOLS.parent, Path(work), traces)
+        proof = packet_history.replay(TOOLS.parent, work, traces)
         ensure(proof["rocq_verified"] is True and proof["axioms"] == [], "history proof introduced assumptions")
         ensure(isinstance(proof["theorems"], list) and len(proof["theorems"]) == 126
                and "PacketFootprint.frame_reads" in proof["theorems"], "incomplete theorem audit")
-        ensure((Path(work) / "ReviewedPacket.v").read_bytes() == packet_history._review(traces)[0],
+        ensure((work / "ReviewedPacket.v").read_bytes() == packet_history._review(traces)[0],
                "missing or changed retained statement check")
 
 
@@ -200,8 +197,7 @@ def _statement_refusals() -> None:
     weakened = history.replace(b"H.authority args dst pkt result", b"True").replace(
         b"rights) authority).", b"rights) I).")
     ensure(weakened != history, "authority control no longer changes the producer")
-    with tempfile.TemporaryDirectory(prefix="holdfast-test-packet-review-") as work:
-        directory = Path(work)
+    with temporary_directory(prefix="holdfast-test-packet-review-") as directory:
         rocq_cache.materialize_units(directory, units[:list(sources).index("packet_history.v")])
 
         def compile_producer(name: str, content: bytes) -> None:

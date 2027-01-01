@@ -2,13 +2,12 @@
 """Controls for [typed packet compilation](../toolchain/packet_clight_sites.py)."""
 
 import json
-import tempfile
 from collections.abc import Mapping
 from pathlib import Path
 from typing import cast
 from unittest.mock import patch
 
-from tests.harness import Case, ensure, raises
+from tests.harness import Case, ensure, raises, temporary_directory
 from toolchain import compiler_diff, packet_clight_sites
 from toolchain.hashing import sha256_bytes
 
@@ -31,8 +30,7 @@ _FUNCTIONS = [_EXTERNAL, _EXTERNAL, _DEFINITION]
 
 def _replay(*, source_change: Mapping[str, object] | None = None, symbolic_change: Mapping[str, object] | None = None,
             dump: bytes = _DUMP, assembly: str = _LABEL + _INSTRUCTION, cpp_sha: str = "cpp") -> None:
-    with tempfile.TemporaryDirectory() as temp:
-        work = Path(temp)
+    with temporary_directory() as work:
         compiler = work / "ccomp"
         command = [str(compiler), "-typed", "-dclight", "-fverifiedos-typed-record", "typed"]
         argv = [*command, "-S", "first_slice.i", "-o", "first_slice.s"]
@@ -113,8 +111,8 @@ def _bijection() -> None:
 
 
 def _encoding() -> None:
-    with tempfile.TemporaryDirectory() as temp:
-        path = Path(temp) / "typed.source.json"
+    with temporary_directory() as temp:
+        path = temp / "typed.source.json"
         for data in (b'{"k":{"a":1,"a":1}}', b'{"k":' + b"[" * 32 + b"]" * 32 + b"}",
                      b'{"k":0}' + b" " * packet_clight_sites._LIMIT):
             path.write_bytes(data)

@@ -4,11 +4,9 @@
 import hashlib
 import json
 import re
-import tempfile
-from pathlib import Path
 
 from tests.graded_certificate import verify_source_certificate
-from tests.harness import TOOLS, Case, ensure
+from tests.harness import TOOLS, Case, ensure, temporary_directory
 from tests.test_holdfast_graded import _elaborate_command, _source_command
 from toolchain import rocq_cache
 
@@ -50,8 +48,7 @@ Print Assumptions proxy_observations_agree.
 Print Assumptions proxy_observations_count.
 Print Assumptions {proof_name}.
 """
-    with tempfile.TemporaryDirectory(prefix="holdfast-proxy-match-") as temporary:
-        directory = Path(temporary)
+    with temporary_directory(prefix="holdfast-proxy-match-") as directory:
         verify_source_certificate(directory, report["kernel_sha256"], report["gallina"], "source_check_core_sound")
         rocq_cache.replay_gallina(
             "GradedProxyMatchReplay",

@@ -3,10 +3,9 @@
 
 import json
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import assurance_presets, content_mapping, packages, scip
 from toolchain.hashing import sha256_bytes
 
@@ -57,8 +56,8 @@ proof
 
 
 def _replay() -> None:
-    with TemporaryDirectory() as directory:
-        workspace = Path(directory) / "original"
+    with temporary_directory() as directory:
+        workspace = directory / "original"
         _workspace(workspace)
         initial = packages.resolve(workspace, "client", "v1", {})
         mapped = initial.mappings["Data.Config"]
@@ -72,7 +71,7 @@ def _replay() -> None:
         lock = json.loads(packages._encode(initial.lock))
         receipt = lock["packages"]["data"]["mappings"]["Data.Config"]
         ensure(receipt["source_sha256"] == sha256_bytes(mapped.source), "unbound generated source")
-        relocated = workspace.rename(Path(directory) / "offline")
+        relocated = workspace.rename(directory / "offline")
         replay = packages.resolve(relocated, "client", "v1", {}, locked=lock)
         ensure(replay.sources == initial.sources and replay.lock == initial.lock, "offline replay changed the build")
         for key, bad in (("decoder", "future"), ("origins", {"Size": [1, 5]}), ("source_sha256", "0" * 64)):
@@ -99,8 +98,7 @@ def _refusals() -> None:
                 json.dumps({f"K{i}": i for i in range(129)}).encode()):
         with raises(ValueError, msg=f"accepted malformed or excessive JSON: {raw[:20]!r}"):
             content_mapping.map_input("Data.Config", "scalar-json-v1", Path("example.json"), raw)
-    with TemporaryDirectory() as directory:
-        workspace = Path(directory)
+    with temporary_directory() as workspace:
         data = _workspace(workspace)
         (data / "other.json").write_bytes(INPUT)
         for request in (MANIFEST.replace(b'input = "facts', b'input = "other'),
@@ -118,8 +116,7 @@ def _refusals() -> None:
 
 
 def _checked() -> None:
-    with TemporaryDirectory() as directory:
-        workspace = Path(directory)
+    with temporary_directory() as workspace:
         data = _workspace(workspace)
         lock = workspace / "config.lock"
         bundle = workspace / "out.json"

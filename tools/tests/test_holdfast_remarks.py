@@ -3,13 +3,11 @@
 
 import io
 import json
-import tempfile
 from contextlib import redirect_stderr, redirect_stdout
-from pathlib import Path
 from unittest.mock import patch
 
 import toolchain
-from tests.harness import Case, ensure, raises
+from tests.harness import Case, ensure, raises, temporary_directory
 from toolchain import remarks
 from toolchain.cli import holdfast
 from toolchain.hashing import sha256_bytes
@@ -70,9 +68,9 @@ def _refusals() -> None:
 
 
 def _publication() -> None:
-    with tempfile.TemporaryDirectory() as temp, redirect_stderr(io.StringIO()), redirect_stdout(io.StringIO()):
-        source = Path(temp) / "decisions.hf"
-        report = Path(temp) / "remarks.yaml"
+    with temporary_directory() as temp, redirect_stderr(io.StringIO()), redirect_stdout(io.StringIO()):
+        source = temp / "decisions.hf"
+        report = temp / "remarks.yaml"
         source.write_bytes(_SOURCE)
         write = ["remarks", str(source), "--output", str(report)]
         check = ["remarks-validate", str(source), str(report)]

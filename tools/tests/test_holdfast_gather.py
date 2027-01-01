@@ -2,10 +2,8 @@
 """Check [vector selection](../../examples/math-packages/selection/v1/Selection.hf) at arbitrary lengths."""
 
 import shutil
-from pathlib import Path
-from tempfile import TemporaryDirectory
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from tests.test_holdfast_packages import _write
 from toolchain import assurance_presets, elaborate, packages, parser, rocq_cache, solver_ledger
 from toolchain.ast import HoldFastError
@@ -62,8 +60,7 @@ Proof. destruct xs as [a [b []]]. exact ({twice} a b). Qed.
 
 
 def _client() -> None:
-    with TemporaryDirectory() as directory:
-        workspace = Path(directory)
+    with temporary_directory() as workspace:
         shutil.copytree(SELECTION, workspace / "selection")
         client = _write(workspace, "broadcast", "v1", {"selection": "v1"}, "Client.Broadcast")
         (client / "module.hf").write_text("""module Client.Broadcast;

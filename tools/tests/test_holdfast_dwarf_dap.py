@@ -5,7 +5,6 @@ import shutil
 import struct
 import subprocess
 import sys
-import tempfile
 from io import BytesIO
 from pathlib import Path
 from typing import cast
@@ -14,7 +13,7 @@ from cheriasm import image
 from tests.dwarf_fixture import rebind_manifest_sidecar as _rebind_manifest_sidecar
 from tests.dwarf_fixture import refusal as _refusal
 from tests.dwarf_fixture import rewrite_elf_section as _rewrite_elf_section
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import dap_server, dwarf_debug, env
 from toolchain.dap_server import DapClient, DapServer
 from toolchain.protocol_json import FrameError
@@ -32,9 +31,7 @@ def _rebind_sidecar_manifest(bundle: dwarf_debug.DwarfBundle, sidecar_bytes: byt
 
 
 def _assert_adversarial_dwarf_refusals(control: str, *, readelf_path: Path | None) -> None:
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-
+    with temporary_directory() as root:
         # 1. 1-byte modified executable ELF.
         b1 = dwarf_debug.emit_packet_debug_bundle(control, root / "mod_exe")
         exe_mut = bytearray(b1.executable_path.read_bytes())
@@ -192,8 +189,7 @@ def _assert_adversarial_dwarf_refusals(control: str, *, readelf_path: Path | Non
 
 
 def _dwarf_encoder_and_corruption_any() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
+    with temporary_directory() as root:
         for control in dwarf_debug.CONTROLS:
             bundle = dwarf_debug.emit_packet_debug_bundle(control, root / control)
             verified = dwarf_debug.verify_dwarf_sidecar(
@@ -351,8 +347,7 @@ def _dap_lifecycle_refusals_any() -> None:
            f"hardware trigger was not refused under R-15-079a: {trig}")
 
     # Corrupted ELF bundle refused at launch before touching Simulator.
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
+    with temporary_directory() as root:
         bundle = dwarf_debug.emit_packet_debug_bundle("pass", root)
         raw = bytearray(bundle.executable_path.read_bytes())
         raw[0] ^= 0xFF
@@ -382,8 +377,7 @@ def _readelf() -> Path:
 
 def _dwarf_readelf_verification_toolchain() -> None:
     readelf = _readelf()
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
+    with temporary_directory() as root:
         for control in ("pass", "tag-trap"):
             bundle = dwarf_debug.emit_packet_debug_bundle(control, root / control)
             verified = dwarf_debug.verify_dwarf_sidecar(
@@ -430,8 +424,7 @@ def _start_dap_subprocess() -> tuple[subprocess.Popen[bytes], DapClient]:
 
 def _dap_live_pass() -> None:
     loaded = env.load()
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
+    with temporary_directory() as root:
         bundle = dwarf_debug.emit_packet_debug_bundle("pass", root)
         cgetlen_line = _line_matching(bundle.source, "cgetlen t0, c13")
         comment_line = _line_matching(
@@ -569,8 +562,7 @@ def _dap_live_pass() -> None:
 
 def _dap_live_tag_trap() -> None:
     loaded = env.load()
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
+    with temporary_directory() as root:
         bundle = dwarf_debug.emit_packet_debug_bundle("tag-trap", root)
         handler_line = _line_matching(bundle.source, "csrr    t0, mcause")
 

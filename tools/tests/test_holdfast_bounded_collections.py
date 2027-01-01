@@ -5,10 +5,9 @@ import re
 import shutil
 from dataclasses import replace
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import cast
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import (
     assurance_presets,
     elaborate,
@@ -32,8 +31,8 @@ _OPERATIONS = {"VectorAt", "Append", "Pop", "Enqueue", "Front", "Dequeue", "Move
 
 
 def _client() -> None:
-    with TemporaryDirectory() as directory:
-        lock = Path(directory) / "containers.lock"
+    with temporary_directory() as directory:
+        lock = directory / "containers.lock"
         packages.lock_package(_ROOT, _PACKAGES, "containers", "v1", lock)
         report = assurance_presets.evaluate_package_assurance(
             _ROOT, _PACKAGES, lock, assurance_presets.parse_policy({"preset": "safe"}), replay=True,
@@ -48,9 +47,9 @@ def _client() -> None:
 
 
 def _refusals() -> None:
-    with TemporaryDirectory() as directory:
-        workspace = Path(directory) / "packages"
-        lock = Path(directory) / "containers.lock"
+    with temporary_directory() as directory:
+        workspace = directory / "packages"
+        lock = directory / "containers.lock"
         for name in ("collections", "containers"):
             shutil.copytree(_PACKAGES / name, workspace / name)
         provider, client = workspace / _PROVIDER, workspace / _CLIENT

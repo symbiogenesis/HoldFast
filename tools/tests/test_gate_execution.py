@@ -2,13 +2,12 @@
 """Static gates share one indexed corpus and bounded environment probes."""
 
 import subprocess
-import tempfile
 from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import checks, corpus, highlight, markdown, proofenv
 from toolchain.cli import gate
 from toolchain.report import Reporter
@@ -63,8 +62,7 @@ def _shared_corpus_and_verdicts() -> None:
 
 
 def _shared_gate_sources() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-gate-snapshot-") as td:
-        root = Path(td)
+    with temporary_directory(prefix="holdfast-gate-snapshot-") as root:
         files = {"README.md": b"# Title\r\n", "tools/toolchain/cli/typecheck.py": b"value = 1\r\n",
                  "tools/tests/test_typecheck.py": b"", "tools/stub.pyi": b"\xff", "other.py": b"other\n"}
         for name, content in files.items():
@@ -132,8 +130,7 @@ def _portable_cli_selection() -> None:
 
 
 def _portable_playground_checks() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-portable-playground-") as directory:
-        root = Path(directory)
+    with temporary_directory(prefix="holdfast-portable-playground-") as root:
         (root / "docs").mkdir()
         tracked = ["docs/app.mjs", "docs/index.html"]
         (root / tracked[0]).write_text(
@@ -193,8 +190,7 @@ export const outside = { source: "ignored" };
 
 
 def _playground_keyword_controls() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-keywords-") as directory:
-        root = Path(directory)
+    with temporary_directory(prefix="holdfast-keywords-") as root:
         tracked = ["docs/app.mjs", "docs/index.html", highlight.LEXER]
         loaded = corpus.Corpus(root, [], {}, tracked)
         lexer = root / highlight.LEXER
@@ -332,8 +328,7 @@ def _git_worktree_environment() -> None:
 
 
 def _translation_deadline() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-path-probe-") as directory:
-        root = Path(directory)
+    with temporary_directory(prefix="holdfast-path-probe-") as root:
         (root / ".git").write_text("gitdir: C:/missing-holdfast-checkout/.git/worktrees/review\n", encoding="utf-8")
         with patch.dict(proofenv.os.environ, {}, clear=True), \
                 patch.object(proofenv.shutil, "which", return_value="wslpath"), \

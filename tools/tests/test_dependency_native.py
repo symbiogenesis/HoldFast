@@ -3,12 +3,11 @@
 
 import subprocess
 import tarfile
-import tempfile
 from io import BytesIO
 from pathlib import Path
 from unittest.mock import patch
 
-from tests.harness import Case, ensure, raises
+from tests.harness import Case, ensure, raises, temporary_directory
 from toolchain import dependency_native as native
 
 
@@ -181,8 +180,7 @@ def _copy_trial_reports_frozen_inputs() -> None:
 
 def _node_syntax_packages() -> None:
     notice = "[`vscode-textmate` `9.4.0`] [`vscode-oniguruma` `2.0.1`]"
-    with tempfile.TemporaryDirectory() as temp:
-        inputs = Path(temp)
+    with temporary_directory() as inputs:
         for name in ("vscode-textmate", "vscode-textmate-9.2.0", "vscode-oniguruma"):
             (inputs / name).mkdir()
         fallback = native._syntax_packages(inputs, notice)
@@ -241,8 +239,7 @@ def _node_replay() -> None:
                    and native.sha256_bytes(data) in owner, "header missing from staging or pin table")
         raise ValueError("rain replay failed")
 
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
+    with temporary_directory() as root:
         inputs = root / "out/highlight-consumers"
         for package in ("vscode-textmate", "vscode-oniguruma"):
             (inputs / package).mkdir(parents=True)

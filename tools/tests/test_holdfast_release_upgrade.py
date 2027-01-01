@@ -2,10 +2,8 @@
 """Exercise release API publication, independent rechecks and refusal paths."""
 
 import json
-from pathlib import Path
-from tempfile import TemporaryDirectory
 
-from tests.harness import TOOLS, Case, ensure
+from tests.harness import TOOLS, Case, ensure, temporary_directory
 from tests.test_holdfast_elaboration_cli import _invoke
 from tests.test_holdfast_packages import _write
 from toolchain import packages, release_upgrade
@@ -15,8 +13,7 @@ ROOT = TOOLS.parent
 
 
 def _review() -> None:
-    with TemporaryDirectory() as directory:
-        workspace = Path(directory)
+    with temporary_directory() as workspace:
         locks = [workspace / name for name in ("before.lock", "after.lock")]
         provider = b"""module Provider;
 private bool Internal() => true;

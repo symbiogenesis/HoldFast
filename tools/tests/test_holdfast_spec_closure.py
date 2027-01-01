@@ -4,13 +4,11 @@
 from __future__ import annotations
 
 import json
-import tempfile
 from contextlib import redirect_stdout
 from io import StringIO
-from pathlib import Path
 from typing import cast
 
-from tests.harness import TOOLS, Case, ensure
+from tests.harness import TOOLS, Case, ensure, temporary_directory
 from toolchain import parser as holdfast_parser
 from toolchain import spec_closure
 from toolchain.cli import holdfast_parser as cli
@@ -67,8 +65,7 @@ public lemma ClampLemma(Nat x)
     # A weaker postcondition must also change the specification.
     contract_weakened = baseline.replace(b"ensures result <= PrivateLimit", b"ensures result >= 0")
 
-    with holdfast_parser.cached_build(ROOT) as compiled, tempfile.TemporaryDirectory() as tmp:
-        work = Path(tmp)
+    with holdfast_parser.cached_build(ROOT) as compiled, temporary_directory() as work:
         src = work / "demo.hf"
         golden = work / "demo.spec-closure.golden"
         src.write_bytes(baseline)

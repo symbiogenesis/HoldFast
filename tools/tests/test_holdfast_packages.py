@@ -5,10 +5,9 @@ import hashlib
 import json
 import shutil
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from tests.harness import Case, ensure, raises
+from tests.harness import Case, ensure, raises, temporary_directory
 from toolchain import packages, parser
 
 
@@ -34,8 +33,7 @@ def _refuses(workspace: Path, message: str, *, lock: packages.Object | None = No
 
 
 def _locked_inputs() -> None:
-    with TemporaryDirectory() as temporary:
-        workspace = Path(temporary)
+    with temporary_directory() as workspace:
         leaf = _write(workspace, "lib", "v1", {}, "Lib")
         top = _write(workspace, "main", "v1", {"lib": "v1"}, "Main")
         producer: packages.Object = {"frontend": "fixed"}
@@ -67,8 +65,7 @@ def _locked_inputs() -> None:
 
 
 def _diamond_and_cycle() -> None:
-    with TemporaryDirectory() as temporary:
-        workspace = Path(temporary)
+    with temporary_directory() as workspace:
         _write(workspace, "main", "v1", {"left": "v1", "right": "v1"}, "Main")
         _write(workspace, "left", "v1", {"base": "v1"}, "Left")
         right = _write(workspace, "right", "v1", {"base": "v2"}, "Right")
@@ -89,8 +86,7 @@ def _diamond_and_cycle() -> None:
 
 
 def _declared_files_and_module_owners() -> None:
-    with TemporaryDirectory() as temporary:
-        workspace = Path(temporary)
+    with temporary_directory() as workspace:
         _write(workspace, "lib", "v1", {}, "Lib")
         top = _write(workspace, "main", "v1", {"lib": "v1"}, "Lib")
         _refuses(workspace, "duplicate or built-in module path Lib")
@@ -105,8 +101,7 @@ def _declared_files_and_module_owners() -> None:
 
 
 def _bound_producer() -> None:
-    with TemporaryDirectory() as temporary, patch.object(parser.native_runtime, "parser_digest") as identity:
-        root = Path(temporary)
+    with temporary_directory() as root, patch.object(parser.native_runtime, "parser_digest") as identity:
         tools = root / "tools"
         for name in packages.PRODUCER_INPUTS:
             path = tools / name
@@ -149,8 +144,7 @@ def _bound_producer() -> None:
 
 
 def _package_editions() -> None:
-    with TemporaryDirectory() as temporary:
-        workspace = Path(temporary)
+    with temporary_directory() as workspace:
         _write(workspace, "lib", "v1", {}, "Lib")
         manifest = _write(workspace, "main", "v1", {"lib": "v1"}, "Main") / packages.MANIFEST
         current = manifest.read_text()

@@ -15,7 +15,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from tests.graded_certificate import verify_source_certificate
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import (
     HoldFastError,
     diagnostic_session,
@@ -168,8 +168,7 @@ definition Nat ReadTwice(Nat n @ NatExact(4)) =>
         Box(x) => x + x,
     };
 """
-    with tempfile.TemporaryDirectory(prefix="holdfast-default-grades-") as temporary:
-        directory = Path(temporary)
+    with temporary_directory(prefix="holdfast-default-grades-") as directory:
         source = directory / "Candidate.hf"
         proof = directory / "Generated.v"
         cases = [(fixtures / name, labels) for name, labels in definitions.items()]
@@ -233,8 +232,7 @@ def _demand(bindings: list[dict[str, object]]) -> list[tuple[object, object, obj
 def _value_application() -> None:
     source = TOOLS / "tests" / "fixtures" / "graded-application.hf"
     raw = source.read_text(encoding="utf-8")
-    with tempfile.TemporaryDirectory(prefix="holdfast-graded-application-") as temporary:
-        directory = Path(temporary)
+    with temporary_directory(prefix="holdfast-graded-application-") as directory:
         candidate = directory / source.name
         proof = directory / "Generated.v"
         for domain, spelling in (("NatExact", "Preserve"), ("NatBound", "(Preserve)")):
@@ -279,8 +277,7 @@ Proof. reflexivity. Qed.
 def _graded_let() -> None:
     source = TOOLS / "tests" / "fixtures" / "graded-let.hf"
     raw = source.read_text(encoding="utf-8")
-    with tempfile.TemporaryDirectory(prefix="holdfast-graded-let-") as temporary:
-        directory = Path(temporary)
+    with temporary_directory(prefix="holdfast-graded-let-") as directory:
         candidate = directory / source.name
         proof = directory / "Generated.v"
         for domain, repeat_n, local_allowance in (("NatExact", 4, 2), ("NatBound", 6, 3)):
@@ -341,8 +338,7 @@ Proof. reflexivity. Qed.
 def _graded_let_modal() -> None:
     source = TOOLS / "tests" / "fixtures" / "graded-let-modal.hf"
     raw = source.read_text(encoding="utf-8")
-    with tempfile.TemporaryDirectory(prefix="holdfast-graded-let-modal-") as temporary:
-        directory = Path(temporary)
+    with temporary_directory(prefix="holdfast-graded-let-modal-") as directory:
         candidate = directory / source.name
         proof = directory / "Generated.v"
         for domain, packed_allowance in (("NatExact", 1), ("NatBound", 2)):
@@ -420,8 +416,7 @@ def _source_replay() -> None:
            and result["result_type_uses"] == row, "specialized domain and codomain dependencies differ")
     ensure(result["dependencies"] == ["PreserveLength"], "source dependency was lost")
 
-    with tempfile.TemporaryDirectory(prefix="holdfast-graded-source-controls-") as temporary:
-        directory = Path(temporary)
+    with temporary_directory(prefix="holdfast-graded-source-controls-") as directory:
         changed = directory / source.name
         labeled_source = raw.replace(b"PreserveLength()(n + n)", b"PreserveLength()(length: n + n)")
         changed.write_bytes(labeled_source)
@@ -491,8 +486,7 @@ def _bounded_source_replay() -> None:
     status, output, error = _source_command(source, "Specialize")
     ensure(status == 1 and not output and "explicit @ NatExact(n) allowance" in error, error)
 
-    with tempfile.TemporaryDirectory(prefix="holdfast-bounded-source-controls-") as temporary:
-        directory = Path(temporary)
+    with temporary_directory(prefix="holdfast-bounded-source-controls-") as directory:
         changed = directory / source.name
         for declaration, original, replacement, failure in (
             ("Specialize", b"Nat size @ NatBound(0)", b"Nat size @ NatExact(0)", "explicit @ NatBound(n) allowance"),
@@ -515,8 +509,7 @@ def _bounded_source_replay() -> None:
 def _type_identity_source_replay() -> None:
     source = TOOLS / "tests" / "fixtures" / "graded-type-identity.hf"
     raw = source.read_text(encoding="utf-8")
-    with tempfile.TemporaryDirectory(prefix="holdfast-graded-type-identity-") as temporary:
-        directory = Path(temporary)
+    with temporary_directory(prefix="holdfast-graded-type-identity-") as directory:
         candidate = directory / source.name
         proof = directory / "Generated.v"
         for domain in ("NatExact", "NatBound"):
@@ -582,8 +575,7 @@ Print Assumptions keep_double_returns_values.
 
 
 def _support_cache_controls() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-graded-support-cache-") as temporary:
-        base = Path(temporary)
+    with temporary_directory(prefix="holdfast-graded-support-cache-") as base:
         cache = base / "cache"
         sources = [
             ("Parent.v", b"Definition parent := 0.\n"),
@@ -645,8 +637,7 @@ def _support_cache_controls() -> None:
 def _type_grades_and_presence_replay() -> None:
     source = TOOLS / "tests" / "fixtures" / "graded-type-grades.hf"
     raw = source.read_text(encoding="utf-8")
-    with tempfile.TemporaryDirectory(prefix="holdfast-graded-type-grades-") as temporary:
-        directory = Path(temporary)
+    with temporary_directory(prefix="holdfast-graded-type-grades-") as directory:
         candidate = directory / source.name
         proof = directory / "Generated.v"
 
@@ -756,8 +747,8 @@ public definition Nat Ignore(
     Vec<Nat, (match (item) { Left(n) => size, Right(n) => size, })> samples @ NatExact(0)
 ) => 0;
 """
-    with tempfile.TemporaryDirectory(prefix="holdfast-index-branches-") as temporary:
-        candidate = Path(temporary) / "IndexBranches.hf"
+    with temporary_directory(prefix="holdfast-index-branches-") as temporary:
+        candidate = temporary / "IndexBranches.hf"
         candidate.write_text(source, encoding="utf-8")
         status, output, error = _source_command(candidate, "Ignore")
         ensure(status == 0 and bool(output), error)
@@ -777,8 +768,7 @@ public definition Nat Apply<grade q : NatBound, grade r : NatBound>(
     Nat sample @ NatBound(q + r)
 ) => if (first) left(sample) else right(sample);
 """
-    with tempfile.TemporaryDirectory(prefix="holdfast-graded-branches-") as temporary:
-        directory = Path(temporary)
+    with temporary_directory(prefix="holdfast-graded-branches-") as directory:
         candidate = directory / "GradedBranches.hf"
         candidate.write_text(source, encoding="utf-8")
         status, output, error = _source_command(candidate, "Apply", "--domain", "NatBound")
@@ -803,8 +793,8 @@ public definition Nat Apply<grade q : NatBound, grade r : NatBound>(
 
 
 def _symbolic_bound_comparison_budget() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-graded-branch-budget-") as temporary:
-        candidate = Path(temporary) / "BranchBudget.hf"
+    with temporary_directory(prefix="holdfast-graded-branch-budget-") as temporary:
+        candidate = temporary / "BranchBudget.hf"
         for count in (8, 9):
             result = ", ".join(["Nat"] * count)
             body = ", ".join(["if (first) left(sample) else right(sample)"] * count)
@@ -843,8 +833,8 @@ public definition (Nat, Nat) Apply<grade q : NatExact, grade r : NatExact>(
     Nat sample @ NatExact(q + r)
 ) => if (first) (left(sample), right(0)) else (left(0), right(sample));
 """
-    with tempfile.TemporaryDirectory(prefix="holdfast-exact-branches-") as temporary:
-        candidate = Path(temporary) / "GradedExactBranches.hf"
+    with temporary_directory(prefix="holdfast-exact-branches-") as temporary:
+        candidate = temporary / "GradedExactBranches.hf"
         candidate.write_text(source, encoding="utf-8")
         for status, output, error in (_source_command(candidate, "Apply"), _elaborate_command(candidate)):
             ensure(status == 0 and bool(output), error)
@@ -872,8 +862,7 @@ public definition Fn(Nat value @ q) -> Nat Callback<grade q : NatBound>(
 ) => if (first) ((Nat inner @ q) => service(inner))
      else ((Nat other @ q) => service(other));
 """
-    with tempfile.TemporaryDirectory(prefix="holdfast-nested-grades-") as temporary:
-        directory = Path(temporary)
+    with temporary_directory(prefix="holdfast-nested-grades-") as directory:
         candidate = directory / "NestedGrades.hf"
         for definition, before, after, site in (
             ("Choose", "local @ NatBound(q + 1)", "local @ q", ":5:18: grade: binder 'local'"),
@@ -908,8 +897,7 @@ Open<grade q : NatBound>(Box<Nat, q> packed @ NatBound(1)) =>
 public definition Nat Project<grade q : NatBound>(Box<Nat, (1 + q)> packed @ NatBound(1)) =>
     packed.Value;
 """
-    with tempfile.TemporaryDirectory(prefix="holdfast-symbolic-box-") as temporary:
-        directory = Path(temporary)
+    with temporary_directory(prefix="holdfast-symbolic-box-") as directory:
         candidate = directory / "SymbolicBox.hf"
         for definition, before, after, diagnostic in (
             ("Read", "Box<Nat, (q + 1)>", "Box<Nat, q>", ":4:26: grade: binder 'inner' fails symbolic bounded computation"),
@@ -941,8 +929,7 @@ record Packed<grade q : NatBound>(Nat Value @ NatBound(q + 1));
 public definition Nat Read<grade q : NatBound>(Packed<q> input @ NatBound(1)) =>
     match (input) { Packed(inner) => inner, };
 """
-    with tempfile.TemporaryDirectory(prefix="holdfast-symbolic-payloads-") as temporary:
-        directory = Path(temporary)
+    with temporary_directory(prefix="holdfast-symbolic-payloads-") as directory:
         for module, source, domain, before, after, diagnostic in (
             ("SymbolicPair", pair, "NatExact", "invoke(right)", "invoke(0) + right", "binder 'right' fails symbolic exact"),
             ("SymbolicRecord", record, "NatBound", "NatBound(q + 1)", "q", "binder 'inner' fails symbolic bounded"),
@@ -990,8 +977,7 @@ public definition Nat ReadLetReduced<grade q : NatBound, grade r : NatBound>(
     Reduced<r> input @ NatBound(1)
 ) => let Reduced(inner) = input in inner;
 """
-    with tempfile.TemporaryDirectory(prefix="holdfast-generic-record-grades-") as temporary:
-        directory = Path(temporary)
+    with temporary_directory(prefix="holdfast-generic-record-grades-") as directory:
         candidate = directory / "GenericRecordGrades.hf"
         candidate.write_text(source, encoding="utf-8")
         for decl in ("MakeConcrete", "ReadMatchConcrete", "ReadLetConcrete", "ReadMatchSymbolic", "ReadLetSymbolic"):
@@ -1052,8 +1038,7 @@ def _domains_and_grade_polymorphism() -> None:
         if decl == "InferLocal":
             ensure(bool(report.get("inferred_grades")), f"expected inferred_grades metadata: {report}")
 
-    with tempfile.TemporaryDirectory(prefix="holdfast-domains-cli-") as temporary:
-        directory = Path(temporary)
+    with temporary_directory(prefix="holdfast-domains-cli-") as directory:
         invalid_flatten = directory / "InvalidFlatten.hf"
         invalid_flatten.write_text("""module InvalidFlatten;
 record Box<T, grade q : NatExact>(T Value @ NatExact(q));
@@ -1190,8 +1175,7 @@ def _zero_type_use_skip_agreement() -> None:
     ensure("erased_dead=4" in res_skip.gallina and "_erased_CombineStageC_correspondence" in res_skip.gallina,
            "expected CombineStageC dead-binder CBV erasure in Gallina")
 
-    with tempfile.TemporaryDirectory(prefix="holdfast-q25cb-") as temporary:
-        directory = Path(temporary)
+    with temporary_directory(prefix="holdfast-q25cb-") as directory:
         corresp = [
             line.split()[1] for line in res_skip.gallina.splitlines()
             if line.startswith("Theorem ") and "_erased_" in line and "_correspondence" in line
@@ -1324,8 +1308,7 @@ def _q25cb_package_scale_study() -> None:
 
     # Replay combined 3-module package in Rocq and audit via rocqchk.
     compiler = [*proofenv.rocq_command(), "-q"]
-    with tempfile.TemporaryDirectory(prefix="holdfast-q25cb-pkg-") as temporary:
-        directory = Path(temporary)
+    with temporary_directory(prefix="holdfast-q25cb-pkg-") as directory:
         units = [
             (f"{mname.lower()}.v", res_skip[mname].gallina.encode("utf-8"))
             for mname in ("Q25cbProvider", "Q25cbRelay", "Q25cbClient")
@@ -1407,8 +1390,7 @@ def _persistent_replay_session_and_recovery() -> None:
 
 
 def _concurrent_graded_replay() -> None:
-    with tempfile.TemporaryDirectory() as temporary, contextlib.ExitStack() as stack:
-        directory = Path(temporary)
+    with temporary_directory() as directory, contextlib.ExitStack() as stack:
         hashes = {"support.v": "unchanged"}
         key = "same-certificate"
         lowerer = Mock()
@@ -1471,8 +1453,7 @@ def _concurrent_graded_replay() -> None:
 
 
 def _batch_checker_controls() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-rocq-batch-ctrl-") as temporary:
-        base = Path(temporary)
+    with temporary_directory(prefix="holdfast-rocq-batch-ctrl-") as base:
         batch = rocq_cache.BatchChecker(prefix="holdfast-batch-unit-")
         ensure(batch.unique_stem("Sample") == "Sample"
                and batch.unique_stem("Sample") == "Sample_2",
@@ -1525,8 +1506,7 @@ def _cached_prelude_controls() -> None:
            and "ZArith.BinInt" in elaborate_types._EXTENT_PRELUDE
            and "Lia" in elaborate_types._EXTENT_PRELUDE,
            "prelude_source altered _PRELUDE directives unexpectedly")
-    with tempfile.TemporaryDirectory(prefix="holdfast-prelude-ctrl-") as temporary:
-        base = Path(temporary)
+    with temporary_directory(prefix="holdfast-prelude-ctrl-") as base:
         out = base / "work"
         out.mkdir()
         plain = "Module Plain.\nDefinition x := 1.\nEnd Plain.\n"
@@ -1577,8 +1557,7 @@ def _rocqchk_and_compile_cache_controls() -> None:
         "* Constants/Inductives relying on unsafe (co)fixpoints: <none>\n"
         "* Inductives whose positivity is assumed: <none>\n"
     )
-    with tempfile.TemporaryDirectory(prefix="holdfast-chk-compile-cache-") as temporary:
-        base = Path(temporary)
+    with temporary_directory(prefix="holdfast-chk-compile-cache-") as base:
         chk_cache = base / "chk-cache"
         compile_cache = base / "compile-cache"
         work = base / "work"
@@ -1731,8 +1710,7 @@ def _replay_imports() -> None:
         "Require Export Parent. Require Import Parent.\n"
     )
     ensure(solver_ledger.unit_imports(source) == ("Parent",), "incorrect imports in comments or strings")
-    with tempfile.TemporaryDirectory(prefix="holdfast-replay-imports-") as tmp:
-        work = Path(tmp)
+    with temporary_directory(prefix="holdfast-replay-imports-") as work:
         (work / "Leaf.v").write_text(source, encoding="utf-8")
         for name in ("Leaf", "First", "Other", "Hidden"):
             (work / f"{name}.vo").write_bytes(name.encode())

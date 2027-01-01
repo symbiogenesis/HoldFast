@@ -4,11 +4,10 @@
 import json
 from dataclasses import replace
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import cast
 from unittest.mock import patch
 
-from tests.harness import TOOLS, Case, ensure
+from tests.harness import TOOLS, Case, ensure, temporary_directory
 from tests.test_holdfast_packages import _write
 from toolchain import (
     mathematical_authoring,
@@ -43,9 +42,9 @@ def _format_and_lock(workspace: Path, root_pkg: str, revision: str, lock_path: P
 
 
 def _private_refactor_compatible() -> None:
-    with TemporaryDirectory() as tmp:
-        base_dir = Path(tmp) / "baseline"
-        cand_dir = Path(tmp) / "candidate"
+    with temporary_directory() as tmp:
+        base_dir = tmp / "baseline"
+        cand_dir = tmp / "candidate"
 
         b_prov = _write(base_dir, "transfer", "v1", {}, "Transfer.API")
         (b_prov / "module.hf").write_text(
@@ -164,9 +163,9 @@ Print Assumptions client_copied.
 
 
 def _locked_client_identity() -> None:
-    with TemporaryDirectory() as tmp:
-        baseline = Path(tmp) / "baseline"
-        candidate = Path(tmp) / "candidate"
+    with temporary_directory() as tmp:
+        baseline = tmp / "baseline"
+        candidate = tmp / "candidate"
         for workspace, body in ((baseline, "P.Validate()"), (candidate, "false")):
             provider = _write(workspace, "provider", "v1", {}, "Provider")
             (provider / "module.hf").write_text(
@@ -241,9 +240,9 @@ def _locked_client_identity() -> None:
 
 
 def _transitive_assumption_policy_violation_and_recovery() -> None:
-    with TemporaryDirectory() as tmp:
-        base_dir = Path(tmp) / "baseline"
-        cand_dir = Path(tmp) / "candidate"
+    with temporary_directory() as tmp:
+        base_dir = tmp / "baseline"
+        cand_dir = tmp / "candidate"
 
         for ws, dep_body in (
             (base_dir, "return x;"),
@@ -321,7 +320,7 @@ public u32 Use(u32 x)
 
         dep_source = cand_dir / "dep/v1/module.hf"
         trusted_source = dep_source.read_text(encoding="utf-8")
-        unchanged_dir = Path(tmp) / "same-assumption"
+        unchanged_dir = tmp / "same-assumption"
         for name, dependencies, module in (
             ("dep", {}, "Dep"), ("provider", {"dep": "v1"}, "Provider"), ("client", {"provider": "v1"}, "Client"),
         ):
@@ -419,8 +418,8 @@ public u32 Step(u32 x)
 
 
 def _compare_locked_foreign_premises() -> None:
-    with TemporaryDirectory() as tmp:
-        baseline, candidate = Path(tmp) / "before", Path(tmp) / "after"
+    with temporary_directory() as tmp:
+        baseline, candidate = tmp / "before", tmp / "after"
         for workspace in (baseline, candidate):
             driver = _write(workspace, "driver", "v1", {}, "Driver")
             adapter = _write(workspace, "adapter", "v1", {"driver": "v1"}, "Adapter")
@@ -491,9 +490,9 @@ def _compare_locked_foreign_premises() -> None:
 
 
 def _weakened_ensures_breaks_opaque_client() -> None:
-    with TemporaryDirectory() as tmp:
-        base_dir = Path(tmp) / "baseline"
-        cand_dir = Path(tmp) / "candidate"
+    with temporary_directory() as tmp:
+        base_dir = tmp / "baseline"
+        cand_dir = tmp / "candidate"
 
         b_prov = _write(base_dir, "provider", "v1", {}, "Provider.API")
         (b_prov / "module.hf").write_text(
@@ -610,10 +609,10 @@ public bool Observe(u32 x) ~> none => API.Validate(x);
 
 
 def _validator_bounded_domain_witnesses_and_vacuity() -> None:
-    with TemporaryDirectory() as tmp:
-        base_dir = Path(tmp) / "baseline"
-        tight_dir = Path(tmp) / "tightened"
-        vac_dir = Path(tmp) / "vacuous"
+    with temporary_directory() as tmp:
+        base_dir = tmp / "baseline"
+        tight_dir = tmp / "tightened"
+        vac_dir = tmp / "vacuous"
 
         for ws, req_line in (
             (base_dir, "requires pkt.CanRead && pkt.Length >= 3usize"),
@@ -771,8 +770,7 @@ public definition bool Flag(bool code) => code;
 
 
 def _vacuity_binds_public_caller_requirements() -> None:
-    with TemporaryDirectory() as tmp:
-        workspace = Path(tmp)
+    with temporary_directory() as workspace:
         lock = workspace / "domains.lock"
         path = _write(workspace, "domains", "v1", {}, "Domains") / "module.hf"
         source = """module Domains;
@@ -815,9 +813,9 @@ public definition Nat Public(Nat n)
 
 
 def _widened_effects_and_removed_prohibition() -> None:
-    with TemporaryDirectory() as tmp:
-        base_dir = Path(tmp) / "baseline"
-        cand_dir = Path(tmp) / "candidate"
+    with temporary_directory() as tmp:
+        base_dir = tmp / "baseline"
+        cand_dir = tmp / "candidate"
 
         b_pkg = _write(base_dir, "store", "v1", {}, "Store.API")
         (b_pkg / "module.hf").write_text(
@@ -860,9 +858,9 @@ public u32 Update(ref u32 x, in u32 y)
 
 
 def _stale_lock_refusal() -> None:
-    with TemporaryDirectory() as tmp:
-        base_dir = Path(tmp) / "baseline"
-        cand_dir = Path(tmp) / "candidate"
+    with temporary_directory() as tmp:
+        base_dir = tmp / "baseline"
+        cand_dir = tmp / "candidate"
 
         b_pkg = _write(base_dir, "pkg", "v1", {}, "Pkg")
         (b_pkg / "module.hf").write_text("module Pkg;\npublic u32 Val() => 1u32;\n", encoding="utf-8")
@@ -885,8 +883,7 @@ def _stale_lock_refusal() -> None:
 
 
 def _theorem_statement_matching() -> None:
-    with TemporaryDirectory() as tmp:
-        root = Path(tmp)
+    with temporary_directory() as root:
         for side, declaration in (
             ("baseline", "Original(Nat left, bool flag, Nat right) ensures 0 + (left + right) == left + right"),
             ("candidate", "Renamed(bool test, Nat second, Nat first) ensures first + second == first + second"),

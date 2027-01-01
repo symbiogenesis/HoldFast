@@ -3,12 +3,10 @@
 
 import sqlite3
 from contextlib import closing
-from pathlib import Path
-from tempfile import TemporaryDirectory
 
 from tests.fixtures.append_nodes import Service, outcome
 from tests.fixtures.append_stores import Request, Response, provision
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import rocq_cache, solver_ledger
 
 
@@ -44,7 +42,7 @@ def _record() -> str:
     def index(value: str) -> int:
         return names.setdefault(value, len(names))
 
-    with TemporaryDirectory() as folder, closing(Service(Path(folder))) as service:
+    with temporary_directory() as folder, closing(Service(folder)) as service:
         root = service.root
         provision(root)
 

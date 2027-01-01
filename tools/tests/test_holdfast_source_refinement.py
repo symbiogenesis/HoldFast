@@ -2,14 +2,12 @@
 """Replay the [arithmetic obligations](../../docs/assurance/source-theory.md) at their actual source sites."""
 
 import json
-import tempfile
 from contextlib import redirect_stdout
 from io import StringIO
-from pathlib import Path
 from typing import cast
 from unittest.mock import patch
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import clause_models, parser, rocq_cache, source_refinement
 from toolchain.cli import holdfast_parser
 
@@ -56,8 +54,8 @@ def _word() -> None:
            and second["variables"][0]["bounds"] == [-128, 127] and "Remainder" in second["reification"]
            and all(row["subject"] in report["audited"] and any(name.endswith("." + row["export"])
                    for name in report["audited"]) for row in [first, second]), str(report))
-    with tempfile.TemporaryDirectory() as tmp, parser.cached_build(ROOT) as compiled:
-        previous = Path(tmp) / "evidence.json"
+    with temporary_directory() as tmp, parser.cached_build(ROOT) as compiled:
+        previous = tmp / "evidence.json"
         previous.write_text(stdout.getvalue(), encoding="utf-8")
         with patch.object(rocq_cache, "verify_gallina_units", return_value=(["unapproved"], 0, 0)) as kernel:
             with raises(ValueError) as trust:

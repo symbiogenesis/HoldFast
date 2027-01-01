@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 from typing import cast
 from unittest.mock import patch
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from tests.test_holdfast_elaboration_cli import _invoke as invoke_cli
 from tests.test_holdfast_lsp_projection import _request
 from tests.test_holdfast_lsp_workspace import _open, _session
@@ -49,14 +49,14 @@ def _agent(workspace: Path, lock: Path, client: Path, args: Record) -> Record:
 
 
 def _trial() -> None:
-    with TemporaryDirectory() as tmp:
-        workspace = Path(tmp) / "packages"
+    with temporary_directory() as tmp:
+        workspace = tmp / "packages"
         for name in ("common", "slices"):
             shutil.copytree(ROOT / "examples/math-packages" / name / "v1", workspace / name / "v1")
         client = workspace / "slices/v1/Slices.hf"
         provider = workspace / "common/v1/Common.hf"
-        lock = Path(tmp) / "slices.lock"
-        tool = Path(tmp) / "suggest.py"
+        lock = tmp / "slices.lock"
+        tool = tmp / "suggest.py"
         shutil.copyfile(TOOL, tool)
         packages.lock_package(ROOT, workspace, "slices", "v1", lock)
         original, common, raw = client.read_bytes(), provider.read_bytes(), lock.read_bytes()
@@ -132,7 +132,7 @@ def _trial() -> None:
         restored = opened.encode().replace(b"?bound", proposed.encode(), 1)
         ensure(restored == original, "suggestion changed the reviewed theorem or its proof")
         client.write_bytes(restored)
-        fresh = Path(tmp) / "fresh.lock"
+        fresh = tmp / "fresh.lock"
         packages.lock_package(ROOT, workspace, "slices", "v1", fresh)
         report = assurance_presets.evaluate_package_assurance(
             ROOT, workspace, fresh, assurance_presets.parse_policy({"preset": "safe"}),
@@ -145,13 +145,13 @@ def _trial() -> None:
 
 
 def _alternatives() -> None:
-    with TemporaryDirectory() as tmp:
-        workspace = Path(tmp) / "packages"
+    with temporary_directory() as tmp:
+        workspace = tmp / "packages"
         for name in ("common", "slices"):
             shutil.copytree(ROOT / "examples/math-packages" / name / "v1", workspace / name / "v1")
         client = workspace / "slices/v1/Slices.hf"
         provider = workspace / "common/v1/Common.hf"
-        lock = Path(tmp) / "slices.lock"
+        lock = tmp / "slices.lock"
         source = provider.read_bytes()
         start = source.index(b"/// Offsets in a slice")
         lemma = source[start:source.index(b"///", start + 3)]

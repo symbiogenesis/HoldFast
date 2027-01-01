@@ -3,13 +3,12 @@
 
 import os
 import shutil
-import tempfile
 from contextlib import nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import patch
 
-from tests.harness import Case, ensure, raises
+from tests.harness import Case, ensure, raises, temporary_directory
 from toolchain import dependency_audit, dependency_ci, dependency_python, env
 from toolchain.cli import dependencies
 from toolchain.dependency_audit import Finding
@@ -131,8 +130,7 @@ def _action_npm_candidate() -> None:
 
 
 def _workspace_inventory() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-package-inventory-") as temp:
-        root = Path(temp)
+    with temporary_directory(prefix="holdfast-package-inventory-") as root:
         paths: list[str] = []
 
         def package(workspace: str, name: str, dependencies: str = "") -> None:
@@ -156,8 +154,7 @@ def _workspace_inventory() -> None:
 
 
 def _cargo_inventory() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-cargo-inventory-") as temp:
-        root = Path(temp)
+    with temporary_directory(prefix="holdfast-cargo-inventory-") as root:
         files = dependencies._PACKET_FILES
         for name in files:
             (root / name).parent.mkdir(parents=True, exist_ok=True)
@@ -175,8 +172,7 @@ def _cargo_inventory() -> None:
 
 
 def _textmate_inventory() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-dependency-inventory-test-") as temp:
-        root = Path(temp)
+    with temporary_directory(prefix="holdfast-dependency-inventory-test-") as root:
         path = root / dependencies._TEXTMATE_MANIFEST
         path.parent.mkdir(parents=True)
         with patch.object(dependencies, "_git", return_value=dependencies._TEXTMATE_MANIFEST.encode() + b"\0"):
@@ -201,8 +197,8 @@ def _github_public_refs() -> None:
 
 
 def _upgrade_transaction() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-dependency-audit-test-") as temp:
-        root = Path(temp).resolve()
+    with temporary_directory(prefix="holdfast-dependency-audit-test-") as temp:
+        root = temp.resolve()
         dependencies._git(root, "init", "--quiet")
         (root / ".gitignore").write_text("/out/\n", encoding="utf-8")
         for name in ("good", "bad"):
@@ -246,8 +242,7 @@ def _upgrade_transaction() -> None:
 
 
 def _checker_fallback() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-dependency-checker-test-") as temp:
-        root = Path(temp)
+    with temporary_directory(prefix="holdfast-dependency-checker-test-") as root:
         log = root / "validation.log"
         log.write_bytes(b"FAIL ruff: from an earlier attempt\n")
         validations = iter((False, True))
@@ -274,8 +269,7 @@ def _checker_fallback() -> None:
 
 
 def _native_candidate_uses_replayed_switches() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-dependency-opam-test-") as temp:
-        workspace = Path(temp)
+    with temporary_directory(prefix="holdfast-dependency-opam-test-") as workspace:
         stage = workspace / "checkout"
         stage.mkdir()
         opam_workspace = workspace / dependencies._OPAM_WORKSPACE
@@ -304,8 +298,8 @@ def _native_candidate_uses_replayed_switches() -> None:
 
 
 def _candidate_target_settings() -> None:
-    with tempfile.TemporaryDirectory() as temp:
-        workspace = Path(temp).resolve()
+    with temporary_directory() as temp:
+        workspace = temp.resolve()
         origin = workspace / "HoldFast/.worktrees/worker/tools/toolchain/env.py"
         target = workspace / "FreeHold/tools/holdfast-target.json"
         target.parent.mkdir(parents=True)

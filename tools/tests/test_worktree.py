@@ -5,7 +5,6 @@ import io
 import json
 import subprocess
 import sys
-import tempfile
 from collections.abc import Callable
 from contextlib import redirect_stderr, redirect_stdout
 from functools import partial
@@ -13,7 +12,7 @@ from pathlib import Path, PureWindowsPath
 from unittest.mock import patch
 
 from tests.fanout_fixture import committed_sandbox
-from tests.harness import Case, ensure
+from tests.harness import Case, ensure, temporary_directory
 from toolchain import proofenv
 from toolchain.cli.worktree import worktree
 
@@ -23,8 +22,8 @@ FILES = {".gitignore": "/.worktrees/\n", "README.md": "fixture\n"}
 
 
 def _windows_git_launcher() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-git-install-") as tmp:
-        install = Path(tmp).resolve()
+    with temporary_directory(prefix="holdfast-git-install-") as tmp:
+        install = tmp.resolve()
         launcher = install / "cmd" / "git.exe"
         launcher.parent.mkdir()
         launcher.touch()
@@ -168,12 +167,12 @@ def _checkout_ignore_required() -> None:
     for source in ("info", "global", "contained-global"):
         with (
             committed_sandbox({"README.md": "fixture\n"}) as (root, base),
-            tempfile.TemporaryDirectory(prefix="holdfast-global-ignore-") as td,
+            temporary_directory(prefix="holdfast-global-ignore-") as td,
         ):
             excluded = (
                 root / ".git" / "info" / "exclude"
                 if source == "info"
-                else Path(td).resolve() / ".gitignore"
+                else td.resolve() / ".gitignore"
             )
             if source == "contained-global":
                 excluded = root / "other rules" / ".gitignore"
@@ -295,8 +294,8 @@ def _wrong_backlink() -> None:
 
 
 def _legacy_windows_paths() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-legacy-path-") as td:
-        root = Path(td).resolve()
+    with temporary_directory(prefix="holdfast-legacy-path-") as td:
+        root = td.resolve()
         admin = root / ".git" / "worktrees" / "legacy-lane"
         admin.mkdir(parents=True)
         pointer = admin / "gitdir"
@@ -347,8 +346,8 @@ def _portable_names() -> None:
 
 
 def _native_and_progressed() -> None:
-    with committed_sandbox(FILES) as (root, base), tempfile.TemporaryDirectory(prefix="holdfast-native-") as td:
-        native = Path(td).resolve() / "native checkout"
+    with committed_sandbox(FILES) as (root, base), temporary_directory(prefix="holdfast-native-") as td:
+        native = td.resolve() / "native checkout"
         _git(root, "worktree", "add", "--detach", str(native), base)
         verified = worktree.verify(root, native, base, exact=True)
         ensure(verified["branch"] is None, "an assigned detached application worktree is valid")
@@ -375,8 +374,8 @@ def _foreign_repository() -> None:
 
 
 def _newline_in_checkout() -> None:
-    with committed_sandbox(FILES) as (root, base), tempfile.TemporaryDirectory() as td:
-        native = Path(td).resolve() / "two\nlines"
+    with committed_sandbox(FILES) as (root, base), temporary_directory() as td:
+        native = td.resolve() / "two\nlines"
         _git(root, "worktree", "add", "--detach", str(native), base)
         verified = worktree.verify(root, native, "HEAD", exact=True)
         ensure(verified["head"] == base and verified["path"] == str(native), "newline split a checkout path")
@@ -396,8 +395,8 @@ def _replaced_registration() -> None:
 
 
 def _symlink() -> None:
-    with committed_sandbox(FILES) as (root, base), tempfile.TemporaryDirectory(prefix="holdfast-outside-") as td:
-        outside = Path(td).resolve()
+    with committed_sandbox(FILES) as (root, base), temporary_directory(prefix="holdfast-outside-") as td:
+        outside = td.resolve()
         link = root / ".worktrees"
         link.symlink_to(outside, target_is_directory=True)
         _refused(lambda: worktree.create(root, "safe-lane", base), "must not redirect")

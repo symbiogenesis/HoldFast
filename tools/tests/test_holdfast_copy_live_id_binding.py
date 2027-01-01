@@ -3,10 +3,7 @@
 
 from __future__ import annotations
 
-import tempfile
-from pathlib import Path
-
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import copy_live_id_binding, parser, proofenv, rocq_cache
 
 ROOT = TOOLS.parent
@@ -34,8 +31,7 @@ def _source_bindings() -> None:
                 render(source.replace(old, new))
 
         compiler = [*proofenv.rocq_command(), "-q"]
-        with tempfile.TemporaryDirectory(prefix="live-id-projection-") as tmp:
-            work = Path(tmp)
+        with temporary_directory(prefix="live-id-projection-") as work:
             rocq_cache.materialize_units(work, [("copy_service_laws.v", LAWS.read_bytes())], compiler=compiler)
             for old, new in (
                 (b"found = true;", b"found = false;"),

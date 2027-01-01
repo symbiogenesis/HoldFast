@@ -2,11 +2,9 @@
 """Replay [paired windows](../../docs/language/indexed-windows.md) and challenge the public evidence."""
 
 from dataclasses import replace
-from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import cast
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import HoldFastError, commands, indexed_windows, parser
 from toolchain.cli import holdfast_borrow_compare as compare
 from toolchain.elaborate import _Elaborator
@@ -102,8 +100,7 @@ def _controls() -> None:
     source = (TOOLS / "tests/fixtures/window-provider.hf").read_text(encoding="utf-8")
     client = (TOOLS / "tests/fixtures/window-client.hf").read_text(encoding="utf-8")
     root = TOOLS.parent
-    with TemporaryDirectory() as tmp, parser.cached_build(root) as compiled:
-        work = Path(tmp)
+    with temporary_directory() as work, parser.cached_build(root) as compiled:
         direct = (TOOLS / "tests/fixtures/window-consume.hf").read_text(encoding="utf-8")
         prefix, reverse = direct.split("public byte Reverse")
         for order, caller, released, live in (

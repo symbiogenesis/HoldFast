@@ -4,11 +4,9 @@
 from __future__ import annotations
 
 import json
-import tempfile
-from pathlib import Path
 from typing import cast
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import rocq_cache, smt_trial, solver_ledger
 
 INDEPENDENT_CASES = True
@@ -131,8 +129,8 @@ def _host_smt_trial_frozen_obligations_and_controls() -> None:
         ensure(controls[key]["obligation_open"] is True, f"negative control {key!r} must leave obligation open")
 
     # Verify CLI + offline bundle replay with search disabled (no-rocq mode) and negative bundle mutations.
-    with tempfile.TemporaryDirectory(prefix="holdfast-smt-cli-") as tmp:
-        bundle_path = Path(tmp) / "bundle.json"
+    with temporary_directory(prefix="holdfast-smt-cli-") as tmp:
+        bundle_path = tmp / "bundle.json"
         rc = smt_trial.main(["--no-rocq", "--output", str(bundle_path)])
         ensure(rc == 0, f"smt_trial.main --output exited with {rc}")
         rc_verify = smt_trial.main(["--no-rocq", "--verify-bundle", str(bundle_path)])
@@ -141,7 +139,7 @@ def _host_smt_trial_frozen_obligations_and_controls() -> None:
         bundle_data = json.loads(bundle_path.read_text(encoding="utf-8"))
 
         # Mutate dependency_sha256 with identical goal text -> must refuse.
-        stale_path = Path(tmp) / "stale_dep.json"
+        stale_path = tmp / "stale_dep.json"
         stale_data = json.loads(json.dumps(bundle_data))
         stale_data["obligations"][0]["dependency_sha256"] = "0" * 64
         stale_path.write_text(json.dumps(stale_data), encoding="utf-8", newline="\n")
@@ -153,7 +151,7 @@ def _host_smt_trial_frozen_obligations_and_controls() -> None:
         )
 
         # Mutate width_bounds -> must refuse.
-        width_path = Path(tmp) / "altered_width.json"
+        width_path = tmp / "altered_width.json"
         width_data = json.loads(json.dumps(bundle_data))
         width_data["obligations"][0]["width_bounds"][0]["width"] = "W_u16"
         width_path.write_text(json.dumps(width_data), encoding="utf-8", newline="\n")
@@ -161,7 +159,7 @@ def _host_smt_trial_frozen_obligations_and_controls() -> None:
         ensure(width_res["accepted"] is False, f"expected refusal on altered width: {width_res}")
 
         # Inject CeCILL-C SMTCoq license metadata -> must refuse.
-        lic_path = Path(tmp) / "prohibited_lic.json"
+        lic_path = tmp / "prohibited_lic.json"
         lic_data = json.loads(json.dumps(bundle_data))
         lic_data["license_metadata"] = {"checker": "SMTCoq", "license": "CeCILL-C"}
         lic_path.write_text(json.dumps(lic_data), encoding="utf-8", newline="\n")
@@ -214,8 +212,8 @@ def _rocq_smt_reflect_and_offline_replay() -> None:
     ensure(float(cast("float", bb["bitblast_rup"]["cold_replay_seconds"])) > 0.0, f"missing RUP cold timing: {bb}")
 
     # Persist bundle and verify search-off Rocq replay from retained JSON bundle.
-    with tempfile.TemporaryDirectory(prefix="holdfast-smt-bundle-") as tmp:
-        bundle_path = Path(tmp) / "retained_smt_bundle.json"
+    with temporary_directory(prefix="holdfast-smt-bundle-") as tmp:
+        bundle_path = tmp / "retained_smt_bundle.json"
         bundle_path.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
         replay_res = smt_trial.replay_retained_bundle(ROOT, bundle_path, replay_rocq=True)
         ensure(replay_res["accepted"] is True, f"retained bundle replay failed: {replay_res}")
@@ -226,7 +224,7 @@ def _rocq_smt_reflect_and_offline_replay() -> None:
         )
 
         # False neighbor goal must fail Rocq replay when injected into retained bundle.
-        false_bundle_path = Path(tmp) / "false_neighbor.json"
+        false_bundle_path = tmp / "false_neighbor.json"
         false_bundle = json.loads(json.dumps(report))
         false_bundle["obligations"][0]["obligation"]["goal"]["const"] = -3
         false_bundle["obligations"][0]["encoding_sha256"] = smt_trial._canonical_sha256({

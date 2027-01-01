@@ -4,11 +4,10 @@
 from contextlib import redirect_stderr
 from io import StringIO
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import cast
 from unittest.mock import Mock
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from tests.test_holdfast_lsp_projection import _notice, _request
 from tests.test_holdfast_lsp_workspace import (
     _at,
@@ -76,8 +75,8 @@ def _overlay() -> None:
 
 
 def _navigation() -> None:
-    with TemporaryDirectory(prefix="holdfast-mapped-lsp-") as tmp:
-        workspace = Path(tmp).resolve()
+    with temporary_directory(prefix="holdfast-mapped-lsp-") as tmp:
+        workspace = tmp.resolve()
         folder = workspace / "example" / "v1"
         folder.mkdir(parents=True)
         client, config, lock = folder / "Caller.hf", folder / "config.json", workspace / "lock.json"

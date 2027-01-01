@@ -6,7 +6,6 @@ import time
 from contextlib import ExitStack, closing
 from dataclasses import asdict, replace
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import cast
 
 from tests.fixtures.append_network import CRASH, Peer
@@ -14,7 +13,7 @@ from tests.fixtures.append_nodes import Frame, Role, outcome
 from tests.fixtures.append_relay import APPEND
 from tests.fixtures.append_scheduler import Scheduler, provision_scheduler
 from tests.fixtures.append_stores import Request, Response, provision
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import model_check, parser
 from toolchain.jsonutil import canonical_bytes
 from toolchain.parser import Json
@@ -90,8 +89,8 @@ class Cluster:
 
 
 def _cuts() -> None:
-    with TemporaryDirectory() as folder, ExitStack() as stack:
-        service = Cluster(Path(folder), stack)
+    with temporary_directory() as folder, ExitStack() as stack:
+        service = Cluster(folder, stack)
         for number, boundary in enumerate(("Reserved", "Submit", "Dispatch", "Receipt", "Reply", "Done", "Saved"), 1):
             request = replace(_FIRST, key=boundary)
             ensure(service.offer(request) == Response("submitted"), boundary)
@@ -110,8 +109,8 @@ def _cuts() -> None:
 
 
 def _rolling() -> str:
-    with TemporaryDirectory() as folder, ExitStack() as stack:
-        service = Cluster(Path(folder), stack)
+    with temporary_directory() as folder, ExitStack() as stack:
+        service = Cluster(folder, stack)
         service.isolate(True)
         for request in (_FIRST, _SECOND):
             ensure(service.offer(request) == Response("submitted"), "admission failed")
@@ -159,8 +158,8 @@ def _rolling() -> str:
 
 
 def _limits() -> None:
-    with TemporaryDirectory() as folder, ExitStack() as stack:
-        service = Cluster(Path(folder), stack)
+    with temporary_directory() as folder, ExitStack() as stack:
+        service = Cluster(folder, stack)
         channel = service.scheduler.address
         with raises(ValueError):
             channel.send({"offer": "x" * 4096})
@@ -262,8 +261,8 @@ def _edges() -> str:
         else:
             ensure(proof["status"] == "counterexample" and model_check.trace_bytes(*model, proof) is not None,
                    "unfair network unexpectedly made progress")
-    with TemporaryDirectory() as folder, ExitStack() as stack:
-        service = Cluster(Path(folder), stack)
+    with temporary_directory() as folder, ExitStack() as stack:
+        service = Cluster(folder, stack)
         result = model_check.check(*model, observer=lambda ops, limit: _observe(service, ops, limit),
                                    replay_rocq=True)
         ensure(result["status"] == "edges-checked" and result["states"] == 16
@@ -354,8 +353,8 @@ def _rotation() -> str:
     proof = model_check.check(*model, progress=claim, replay_rocq=True)
     ensure(proof["status"] == "progress-checked" and cast("dict[str, Json]", proof["rocq"])["assumptions"] == [],
            str(proof))
-    with TemporaryDirectory() as folder, ExitStack() as stack:
-        service = Cluster(Path(folder), stack)
+    with temporary_directory() as folder, ExitStack() as stack:
+        service = Cluster(folder, stack)
         result = model_check.check(*model, observer=lambda ops, limit: _rotations(service, ops, limit),
                                    replay_rocq=True)
         ensure(result["status"] == "edges-checked" and result["checked_edges"] == result["runs"], str(result))

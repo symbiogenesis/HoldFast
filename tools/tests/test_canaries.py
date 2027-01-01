@@ -1,11 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Regression history must only widen the pinned population."""
 
-from pathlib import Path
-from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from tests.harness import Case, Lane, ensure, raises
+from tests.harness import Case, Lane, ensure, raises, temporary_directory
 from toolchain import test_canaries as corpus
 from toolchain.cli import test as runner
 
@@ -13,8 +11,7 @@ _LANES: frozenset[Lane] = frozenset({"host", "any"})
 
 
 def _population() -> None:
-    with TemporaryDirectory() as directory:
-        root = Path(directory)
+    with temporary_directory() as root:
         for lane in ("host", "guest"):
             selection = corpus.select(root, lane, runner._module_names(None))
             expected = corpus.PORTABLE + (corpus.NATIVE if lane == "guest" else ())
@@ -28,8 +25,7 @@ def _population() -> None:
 
 
 def _selection() -> None:
-    with TemporaryDirectory() as directory:
-        root = Path(directory)
+    with temporary_directory() as root:
         path = corpus.history(root, "host")
         names = [name for name, _ in corpus.PORTABLE]
         corpus.remember(path, {("fixture", "one")})
@@ -63,7 +59,7 @@ def _exercise() -> None:
     repaired = [Case(label, lambda label=label: seen.append(label), slow=True)
                 for label in ("later", "shared", "seed", "other")]
     with (
-        TemporaryDirectory() as directory,
+        temporary_directory() as root,
         patch.object(runner, "_module_names", return_value=["fixture"]),
         patch.object(runner, "_lanes", return_value=_LANES),
         patch.object(runner, "LANE", "host"),
@@ -73,7 +69,6 @@ def _exercise() -> None:
         patch.object(runner.test_selection, "capture", return_value=None) as capture,
         patch.object(corpus, "PORTABLE", (("fixture", "seed"),)),
     ):
-        root = Path(directory)
         path = corpus.history(root, "host")
         pool.return_value.__enter__.return_value.map.side_effect = map
         ensure(runner.run(only="fixture", slow=True, baseline_root=root).findings == 2

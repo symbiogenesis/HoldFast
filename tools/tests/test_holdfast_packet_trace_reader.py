@@ -4,20 +4,19 @@
 import copy
 import csv
 import hashlib
-import tempfile
 from io import StringIO
 from pathlib import Path
 from typing import cast
 from unittest.mock import patch
 
-from tests.harness import Case, ensure
+from tests.harness import Case, ensure, temporary_directory
 from toolchain import packet_trace, packet_trace_reader, trace_viewer
 
 
 def _observations() -> None:
     reader = packet_trace_reader
-    with tempfile.TemporaryDirectory(prefix="packet-viewer-") as folder:
-        executable = Path(folder) / "reader"
+    with temporary_directory(prefix="packet-viewer-") as folder:
+        executable = folder / "reader"
         executable.write_bytes(b"test importer")
         digest = hashlib.sha256(executable.read_bytes()).hexdigest()
 
