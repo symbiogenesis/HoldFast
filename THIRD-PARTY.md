@@ -242,16 +242,16 @@ external headers, TypeScript execution, HTTP and built-in SQLite 3.54.1.
 The add-on and headers stay in local test builds. The repository distributes
 only the original binding and trial sources. These tools check the shared
 [executable and Node-API header pins](tools/toolchain/node_runtime.py).
-Supply Node.js 22.24.0 from the [official Linux ARM64 release archive](https://nodejs.org/dist/v22.24.0/node-v22.24.0-linux-arm64.tar.xz).
-The [release checksums](https://nodejs.org/dist/v22.24.0/SHASUMS256.txt) give archive
-SHA-256 `2c80687029b236cb3db838be270e061391b6cee0bf32ac9aa303a3f15c405152`.
-Its `bin/node` has SHA-256 `1c6d564647e74cc38562d7d7b163a7bd81261a67a2adbe2b535129f0b560a7a4`.
+Supply Node.js 26.15.1 from the [official Linux ARM64 release archive](https://nodejs.org/dist/v26.15.1/node-v26.15.1-linux-arm64.tar.xz).
+The [release checksums](https://nodejs.org/dist/v26.15.1/SHASUMS256.txt) give archive
+SHA-256 `47740c479c839dec174bfffccda8207540211c4d33031759fa168472f2fa6420`.
+Its `bin/node` has SHA-256 `62ef2e996f2243b00e542354359321a1fad6325906847ae49f6df1db3c2b5f5b`.
 Preserve the release layout. Pass that executable with `--node PATH` to the
 source-map, rain, syntax and Boolean web qualifiers. The web exporter also
 accepts the pinned executable on PATH. Node.js stays external and is MIT with
 separate notices for bundled dependencies.
-[SourceMap API](https://nodejs.org/download/release/v22.24.0/docs/api/module.html#class-modulesourcemap)
-· [Release license and notices](https://github.com/nodejs/node/blob/v22.24.0/LICENSE)
+[SourceMap API](https://nodejs.org/download/release/v26.15.1/docs/api/module.html#class-modulesourcemap)
+· [Release license and notices](https://github.com/nodejs/node/blob/v26.15.1/LICENSE)
 
 ## CI environment setup and audits
 
