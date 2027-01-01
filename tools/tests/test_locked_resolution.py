@@ -90,6 +90,27 @@ def _command_environments() -> None:
                f"{args} failed without site packages: {done.stderr}")
 
 
+def _help_imports() -> None:
+    probe = (
+        "import atexit, runpy, sys; sys.argv = ['tools/run.py', '--help']; "
+        "atexit.register(lambda: print(*sys.modules, file=sys.stderr)); "
+    )
+    for entry, deferred in (
+        ("runpy.run_path(sys.argv[0], run_name='__main__')",
+         {"cheriasm_pin", "compiler_trace", "corpus", "hashing", "toolenv"}),
+        ("sys.path.insert(0, 'tools'); from toolchain.cli import holdfast_parser; holdfast_parser.main()",
+         {"parser", "elaboration_check", "first_slice", "mathematical", "migration", "syntax_campaigns"}),
+    ):
+        done = subprocess.run(
+            [sys.executable, "-I", "-B", "-c", probe + entry],
+            cwd=corpus.find_root(), capture_output=True, text=True, check=True, timeout=30,
+        )
+        loaded = set(done.stderr.split())
+        ensure(bool(done.stdout) and "toolchain" in loaded, f"missing help or import inventory for {entry}")
+        unexpected = loaded & {f"toolchain.{name}" for name in deferred}
+        ensure(not unexpected, f"{entry} loaded command dependencies for help: {unexpected}")
+
+
 def _guest_native_cache_and_warm_bootstrap() -> None:
     with tempfile.TemporaryDirectory(prefix="holdfast-guest-env-") as directory:
         base = Path(directory)
@@ -226,5 +247,6 @@ def _guest_native_cache_and_warm_bootstrap() -> None:
 def cases() -> list[Case]:
     return [Case("locked resolver refuses stale input before dispatch", _locked_resolution),
             Case("command environments and stdlib worktree listing", _command_environments),
+            Case("runner and parser help defer command dependencies", _help_imports),
             Case("checker dependencies remain exact and unique", _exact_checker_pins),
             Case("guest native pycache, shared venvs, and warm bootstrap", _guest_native_cache_and_warm_bootstrap)]

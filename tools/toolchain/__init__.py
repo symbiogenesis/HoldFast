@@ -3,6 +3,10 @@
 [Pure subset](../../docs/tooling/pure-prototype.md)
 """
 
+# The runner imports this package before it can diagnose a version mismatch.
+# Defer compiler dependencies without requiring new syntax during bootstrap.
+__lazy_modules__ = ("toolchain.compiler_trace", "toolchain.hashing")
+
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from importlib import import_module

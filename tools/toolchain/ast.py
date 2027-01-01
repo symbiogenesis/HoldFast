@@ -3,6 +3,9 @@
 Lexer correctness and grammar correspondence need separate evidence.
 """
 
+# Bootstrap needs the syntax types before the version check. Only decoding hashes source.
+__lazy_modules__ = ("toolchain.hashing",)
+
 import bisect
 import re
 from collections.abc import Callable
