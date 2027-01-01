@@ -445,10 +445,10 @@ def _same_notice(old: Path, new: Path, member: str) -> None:
 def _sanitizer_prelude(path: Path) -> bytes:
     source = _member(path, "package/dist/purify.es.mjs")
     _license, _, body = source.partition(b"\n")
-    prelude, marker, _implementation = body.partition(b"\nconst entries = Object.entries;")
-    if not marker or b"export { purify_default as default };" not in body:
+    marker = re.search(rb"\nconst entries = Object\.entries[;,]", body)
+    if marker is None or b"export { purify_default as default };" not in body:
         raise ValueError(f"{path.name} changed the DOMPurify distribution format")
-    return prelude
+    return body[:marker.start()]
 
 
 def _browser_smoke(root: Path, browser: Path) -> None:
