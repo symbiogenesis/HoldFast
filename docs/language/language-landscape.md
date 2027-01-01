@@ -79,6 +79,20 @@ The [indexed windows comparison](indexed-windows.md#peers) includes an
 idiomatic Rust rewrite. A separate [Rust caller trial](systems-profile.md#rust-caller-trial)
 asks what a Rust user must trust to consume a HoldFast component.
 
+## Nimony
+
+[Nimony](https://nimony.org/) groups variant tags that share a payload
+pattern. In the [retry example](../../examples/grouped_matchers.hf),
+`{Throttled, Unavailable}(seconds)` binds the delay once in the source.
+HoldFast [checks each constructor](surface-grammar.md#concise-syntax-refinements)
+and requires the bindings to agree before the arm can use `seconds`.
+
+| Design reference | HoldFast behavior |
+| --- | --- |
+| [Aliasing and facts across calls](https://nimony.org/language.html) | When a write invalidates a fact needed later, the [diagnostic](loan-analysis.md#when-a-write-invalidates-a-fact) can point to the earlier check, the write and the rejected use. |
+| [Temporary elimination with `avoidtemps`](https://nimony.org/language.html) | The [builder lowering](../tooling/elaboration-prototype.md#values-and-control-flow) reuses private results. A [checked bound](../../tools/rocq/runtime_primitives.v#tb_write_bounded_equivalent) lets it append several chunks directly while preserving rollback. |
+| [Phase-aware NIF validator](https://nimony.org/tools.html) | The [Stage 0 reader](../extensions/unified-source-contract.md#stage-0-offline-validation) checks retained IR against the selected phase. A proof node is legal before erasure and an error afterwards. |
+
 ## Valk
 
 Valk's [indexed borrows](https://valk-lang.dev/docs/borrows) let one loop
