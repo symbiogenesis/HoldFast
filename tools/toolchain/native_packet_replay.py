@@ -270,8 +270,8 @@ def _validator(body: list[Row], slots: Slots) -> str:
 
 def project(ir: Row) -> bytes:
     """Emit every packet function. Header register 2 is its read-only result."""
-    _require(ir["schema"] == 2 and ir["module"] == "HoldFast.FirstSlice", "expected schema 2 packet")
     native_stage0_ir._validate_stage0_ir(ir)
+    _require(ir["module"] == "HoldFast.FirstSlice", "expected schema 2 packet")
     lines = [
         # REUSE-IgnoreStart
         "(* SPDX-License-Identifier: Apache-2.0 *)",

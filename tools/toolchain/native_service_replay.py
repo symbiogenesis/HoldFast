@@ -289,7 +289,7 @@ class _Frame:
 
 def project_with_slots(ir: Row) -> tuple[bytes, bytes]:
     """Return the full service and the exact slot unit used to build it."""
-    slot_unit = slots.project(ir, full_service=True)
+    slot_unit = slots.project(ir)
     lines = [
         slot_unit.decode(),
         "Definition separated (a b : nat) := EBin BOr",

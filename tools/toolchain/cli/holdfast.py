@@ -33,6 +33,7 @@ lazy from toolchain import (
     generated_tests,
     inspection_diff,
     inspection_reader,
+    native_stage0_reader,
     packet_trace_reader,
     remarks,
     sarif,
@@ -360,6 +361,11 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(suggest_on_error=True, description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     holdfast_test.register(commands)
+    validate_ir = commands.add_parser("validate-ir", help="check a retained Stage 0 schema 2 module or report offline")
+    validate_ir.add_argument("file", type=Path)
+    validate_ir.add_argument("--stage", required=True, choices=("pre-erasure", "erased", "optimized"))
+    validate_ir.add_argument("--source", type=Path, help="compare the source digest with this file")
+    validate_ir.add_argument("--input", type=Path, help="replay optimization from this pre-erasure export")
     audit = commands.add_parser("audit", help="audit mathematical contracts and kernel assumptions without source edits")
     audit.add_argument("source", type=Path)
     audit.add_argument("--show", metavar="NAME", help="show checked statements and their resolved definitions")
@@ -465,6 +471,10 @@ def main(argv: list[str] | None = None) -> int:
     batch_reader.add_argument("--schema", type=Path, required=True)
     batch_reader.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
+    if args.command == "validate-ir":
+        verdict = native_stage0_reader.validate(args.file, args.stage, source=args.source, optimizer_input=args.input)
+        print(json.dumps(verdict, sort_keys=True))
+        return 0 if verdict["valid"] else 1
     if args.command in {"test", "verify"}:
         return holdfast_test.run(Path(__file__).resolve().parents[3], args)
     if args.command == "audit":

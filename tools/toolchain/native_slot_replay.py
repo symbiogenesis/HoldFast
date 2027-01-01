@@ -384,13 +384,10 @@ def _client_writes(function: Row) -> list[str]:
     ]
 
 
-def project(ir: Row, *, full_service: bool = False) -> bytes:
-    """Emit the slot unit after checking the requested projection's frame invariants."""
-    _require(ir["schema"] == 2 and ir["module"] == "Examples.CopyService", "expected schema 2 copy service")
-    if full_service:
-        native_stage0_ir._validate_stage0_ir(ir)
-    else:
-        native_stage0_ir.verify_slot_frames(ir)
+def project(ir: Row) -> bytes:
+    """Validate the complete erased export before selecting slot functions."""
+    native_stage0_ir._validate_stage0_ir(ir)
+    _require(ir["module"] == "Examples.CopyService", "expected schema 2 copy service")
     lines = [
         # REUSE-IgnoreStart
         "(* SPDX-License-Identifier: Apache-2.0 *)",

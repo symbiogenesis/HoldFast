@@ -77,8 +77,8 @@ def _transfer(rows: list[Row], slots: dict[str, tuple[int, str]], count: str, fr
 
 
 def project(ir: Row) -> bytes:
-    _require(ir["schema"] == 2 and ir["module"] == "Examples.CopyService", "wrong module")
     native_stage0_ir._validate_stage0_ir(ir)
+    _require(ir["module"] == "Examples.CopyService", "wrong module")
     submit = {"staging": (2, "ref"), "src": (6, "in"), "length": (8, "byval"),
               "stageOff": (12, ""), "stageSub": (16, ""), "srcSub": (17, "")}
     prefix = {"dst": (0, "ref"), "staging": (1, "in"), "stageOff": (2, "byval"),

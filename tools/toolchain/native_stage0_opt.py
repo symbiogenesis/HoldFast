@@ -127,7 +127,7 @@ def _make_bool_const(template: Mapping[str, object], value: bool) -> dict[str, o
         "rule_family": "value",
         "site_id": str(template.get("site_id", "<opt>")),
         "span": list(cast("list[int]", template.get("span", [0, 0]))),
-        "literal": "true" if value else "false",
+        "literal": value,
     }
 
 
@@ -395,10 +395,10 @@ def _nodes_by_site(ir: Mapping[str, object]) -> dict[str, dict[str, object]]:
 
 
 def verify_optimization_step(
-    before_ir: Mapping[str, object], after_ir: Mapping[str, object],
+    before_ir: Mapping[str, object], after_ir: Mapping[str, object], *, exported: bool = True,
 ) -> tuple[dict[str, object], dict[str, object]]:
     """Check capability, loan and observation preservation and return the output census and frame check."""
-    validation = native_stage0_ir._validate_stage0_ir(after_ir)
+    validation = native_stage0_ir._validate_stage0_ir(after_ir, stage="optimized", exported=exported)
     after_by_site = _nodes_by_site(after_ir)
     for site_id, before_node in _nodes_by_site(before_ir).items():
         after_node = after_by_site.get(site_id)
@@ -442,13 +442,13 @@ def verify_optimization_step(
     return validation
 
 
-def optimize_stage0_ir(ir_doc: Mapping[str, object]) -> dict[str, object]:
+def optimize_stage0_ir(ir_doc: Mapping[str, object], *, exported: bool = True) -> dict[str, object]:
     """Validate, optimize via the verified Stage-0 pass suite, re-validate, and check idempotence."""
-    input_census, _ = native_stage0_ir._validate_stage0_ir(ir_doc)
+    input_census, _ = native_stage0_ir._validate_stage0_ir(ir_doc, stage="pre-erasure", exported=exported)
     input_bytes = canonical_bytes(ir_doc)
 
     optimized, counts = _rewrite_once(ir_doc)
-    census, frame_check = verify_optimization_step(ir_doc, optimized)
+    census, frame_check = verify_optimization_step(ir_doc, optimized, exported=exported)
     opt_bytes = canonical_bytes(optimized)
 
     re_optimized, second_counts = _rewrite_once(optimized)
@@ -480,7 +480,12 @@ def optimize_stage0_ir(ir_doc: Mapping[str, object]) -> dict[str, object]:
 def optimize_source(root: Path, source_path: Path, *, schema: int = 2) -> dict[str, object]:
     """Lower a HoldFast source file to Stage-0 IR and apply the verified optimization passes."""
     lowered = native_stage0_ir.lower_source_to_stage0_ir(root, source_path, schema=schema)
-    return optimize_stage0_ir(cast("dict[str, object]", lowered["pre_erasure_ir"]))
+    return optimize_stage0_ir(cast("dict[str, object]", lowered["pre_erasure_ir"]), exported=schema == 2)
+
+
+def optimize_synthetic(ir_doc: Mapping[str, object]) -> dict[str, object]:
+    """Check the smaller in-memory evaluator terms used by the differential proofs."""
+    return optimize_stage0_ir(ir_doc, exported=False)
 
 
 def build_synthetic_fixture() -> dict[str, object]:
@@ -612,7 +617,7 @@ def _exercise_opt_negative_controls() -> list[dict[str, object]]:
 
     def _expect_refusal(name: str, before: dict[str, object], after: dict[str, object]) -> None:
         try:
-            verify_optimization_step(before, after)
+            verify_optimization_step(before, after, exported=False)
         except Stage0OptRefusalError as refusal:
             if refusal.control != name:
                 raise AssertionError(f"{name}: got wrong refusal {refusal.control!r}: {refusal.reason}") from refusal
@@ -683,7 +688,7 @@ def _exercise_opt_negative_controls() -> list[dict[str, object]]:
     })
     # Note: _validate_stage0_ir runs before the per-site diff; confirm Stage0IRRefusalError or Stage0OptRefusalError!
     try:
-        verify_optimization_step(before_cap, after_cap)
+        verify_optimization_step(before_cap, after_cap, exported=False)
     except (Stage0OptRefusalError, native_stage0_ir.Stage0IRRefusalError) as refusal:
         results.append({
             "name": "unsound_cap_bounds_drop_refused",
@@ -710,7 +715,7 @@ def _exercise_opt_negative_controls() -> list[dict[str, object]]:
         "loans_restored": False,
     })
     try:
-        verify_optimization_step(before_loan, after_loan)
+        verify_optimization_step(before_loan, after_loan, exported=False)
     except (Stage0OptRefusalError, native_stage0_ir.Stage0IRRefusalError) as refusal:
         results.append({
             "name": "unsound_loan_restore_drop_refused",
@@ -726,7 +731,7 @@ def _exercise_opt_negative_controls() -> list[dict[str, object]]:
 
 def qualify_native_stage0_opt(root: Path, *, replay_rocq: bool = True) -> dict[str, object]:
     """Qualify NativeStage0Opt passes with zero-axiom Rocq/rocqchk replay and client controls."""
-    projection, replay_refs, differential = native_stage0_opt_replay.generate(optimize_stage0_ir)
+    projection, replay_refs, differential = native_stage0_opt_replay.generate(optimize_synthetic)
     first_slice_report, packet_units, packet = native_stage0_opt_replay.project_client(
         root, _FIRST_SLICE_PATH, optimize_stage0_ir,
     )
@@ -788,7 +793,7 @@ def qualify_native_stage0_opt(root: Path, *, replay_rocq: bool = True) -> dict[s
             raise ValueError(f"rocqchk reported axioms in NativeStage0Opt: {axioms}")
         rocq_verified = True
 
-    synthetic_report = optimize_stage0_ir(build_synthetic_fixture())
+    synthetic_report = optimize_synthetic(build_synthetic_fixture())
     negative_controls = _exercise_opt_negative_controls()
 
     def _summary(report: Mapping[str, object]) -> dict[str, object]:
