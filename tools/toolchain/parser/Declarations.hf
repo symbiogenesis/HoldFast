@@ -338,8 +338,25 @@ private usize Offset(in Span<byte> tape, usize i)
            usize.From(Read(in tape, i.WrappingAdd(2usize))).ShiftLeft(16usize);
 }
 
-private Token Advance(in Span<byte> src, in Span<byte> tape, Token t)
-    ~> reads(src, tape), calls(Offset, Classify)
+// The [scanner](Pure.hf#Interior) emits each template both as a single
+// token and in source order with separate tokens inside the holes.
+private byte Classified(in Span<byte> src, byte code, usize start, usize stop, bool expand)
+    ~> reads(src), calls(Classify)
+    requires src.CanRead
+{
+    if (expand) {
+        if (code == 10u8) { return Bracket; }
+        if (code == 11u8) { return EndBracket; }
+        if (code == 12u8) { return Brace; }
+        if (code == 13u8 || code == 15u8) { return EndBrace; }
+        if (code == 14u8) { return Classify(in src, start, stop); }
+    }
+    if (code >= 32u8) { return Classify(in src, start, stop); }
+    return Noise;
+}
+
+private Token TokenAfter(in Span<byte> src, in Span<byte> tape, Token t, bool expand)
+    ~> reads(src, tape), calls(Offset, Classified, Read)
     requires src.CanRead && tape.CanRead
 {
     if (t.Tag == Error || t.Tag == Limit || t.Tag == Eof) { return t; }
@@ -355,13 +372,22 @@ private Token Advance(in Span<byte> src, in Span<byte> tape, Token t)
         i = i.WrappingAdd(7usize);
         if (code == Accepted) {
             next = Token(Eof, start, stop, i, t.Last);
-        } else if (code >= 32u8) {
-            next = Token(Classify(in src, start, stop), start, stop, i, t.Last);
+        } else if (expand && code == 32u8 && Read(in src, start) == 36u8 && stop > start.WrappingAdd(1usize)) {
+            next = Token(EndBracket, stop.WrappingSub(1usize), stop, i, t.Last);
+        } else {
+            next = Token(Classified(in src, code, start, stop, expand), start, stop, i, t.Last);
         }
         remaining = remaining - 7usize;
     }
     if (next.Tag == Noise) { return Token(Error, src.Length, src.Length, i, t.Last); }
     return next;
+}
+
+private Token Advance(in Span<byte> src, in Span<byte> tape, Token t)
+    ~> reads(src, tape), calls(TokenAfter)
+    requires src.CanRead && tape.CanRead
+{
+    return TokenAfter(in src, in tape, t, false);
 }
 
 private bool Live(byte tag)
@@ -1318,6 +1344,7 @@ private byte Symbol(in Span<byte> src, Token t)
 {
     let tag = t.Tag;
     if (tag == Eof) { return Eof; }
+    if (tag == EndBracket) { return EndBracket; }
     // Of the type modifiers only 'in' can separate an iteration binder
     // from its collection. Its spelling is the only two-byte modifier.
     if (tag == TypeMode && t.Last == t.First.WrappingAdd(2usize)) { return 172u8; }
@@ -1336,7 +1363,7 @@ private byte Symbol(in Span<byte> src, Token t)
 }
 
 public usize Symbols(in Span<byte> src, in Span<byte> tape, ref Span<byte> dst)
-    ~> reads(src, tape), writes(dst), calls(Advance, Live, Put, Symbol)
+    ~> reads(src, tape), writes(dst), calls(TokenAfter, Live, Put, Symbol)
     requires src.CanRead && tape.CanRead && dst.CanRead && dst.CanWrite
 {
     if (src.Length > 65536usize || !src.Disjoint(dst) || !tape.Disjoint(dst)) { return 0usize; }
@@ -1347,7 +1374,7 @@ public usize Symbols(in Span<byte> src, in Span<byte> tape, ref Span<byte> dst)
         invariant dst.CanRead && dst.CanWrite
         decreases fuel
     {
-        t = Advance(in src, in tape, t);
+        t = TokenAfter(in src, in tape, t, true);
         let code = Symbol(in src, t);
         written = Put(ref dst, written, code, t.First, t.Last);
         if (written == 0usize) { return 0usize; }

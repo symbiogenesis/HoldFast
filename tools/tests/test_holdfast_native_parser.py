@@ -274,6 +274,24 @@ def _iteration() -> None:
             parse(bad)
 
 
+def _template() -> None:
+    source = b'$"x { F($"a{y}") :D} end"'
+    events = [(10, 0, 2), (12, 4, 5), (14, 6, 7), (14, 7, 8), (10, 8, 10), (12, 11, 12),
+              (14, 12, 13), (13, 13, 14), (11, 14, 15), (14, 15, 16), (15, 17, 20), (11, 24, 25)]
+    rows = native_parser._templates(source, 0, len(source), events)
+    ensure(rows == [
+        {"span": [0, 25], "holes": [{"span": [4, 20], "expression": [6, 16], "specifier": [18, 19],
+                                      "layout": [[6, 7], [7, 8], [8, 15], [15, 16]]}]},
+        {"span": [8, 15], "holes": [{"span": [11, 14], "expression": [12, 13], "specifier": None,
+                                      "layout": [[12, 13]]}]},
+    ], "lost nested hole ownership or format range")
+    for bad in (events[1:], events[:-1], events[:3] + events[4:], events[:4] + events[9:],
+                events[:5] + events[8:], [*events[:10], (13, 17, 20), *events[11:]],
+                [*events[:7], (13, 13, 20), *events[8:]]):
+        with raises(ValueError, msg="accepted lost or misplaced template interior"):
+            native_parser._templates(source, 0, len(source), bad)
+
+
 def _comparison() -> str:
     report = native_parser.qualify(TOOLS.parent)
     ensure(report["accepted"] is True, f"native comparison failed: {report['differences']}")
@@ -324,6 +342,12 @@ def _comparison() -> str:
     ensure(by_name["last-offset"]["matched_pairs"] == 2, "truncated high byte in parenthesis index")
     ensure(by_name["depth"]["matched_pairs"] == 221, "missing nested surface pairs")
     ensure(by_name["holes"]["matched_pairs"] == 5, "lost interpolation hole or leaked into text")
+    holes = by_name["interior-bindings"]
+    ensure((holes["holes"], holes["local_types"], holes["iterations"]) == (2, 2, 1),
+           "lost bindings in a template hole or treated text as code")
+    nested = by_name["nested-templates"]
+    ensure((nested["templates"], nested["holes"], nested["local_types"]) == (3, 3, 1),
+           "nested template or format specifier lost")
     ensure(by_name["imports"]["names"] == [
         ("module", "Test.Main", 7, 27), ("path", "A.B", 36, 39), ("alias", "Local", 43, 48),
         ("path", "X.Y", 57, 60), ("item", "Name", 63, 67), ("item", "Seen", 69, 73),
@@ -346,5 +370,6 @@ def cases() -> list[Case]:
         Case("native type argument nesting and root ownership", _type_sites),
         Case("native local annotation and binding ownership", _locals),
         Case("native iteration modes, annotations, grades and positions", _iteration),
+        Case("native template hole spans, layouts and ownership", _template),
         Case("native parser migration corpus and bounded parenthesis indices", _comparison, lane="toolchain"),
     ]

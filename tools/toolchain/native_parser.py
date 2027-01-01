@@ -72,6 +72,7 @@ class SurfaceIndex:
     names: list[_Name]
     declarations: list[dict[str, object]]
     types: list[dict[str, object]]
+    templates: list[dict[str, object]]
 
 
 def _join_paths(parts: list[_Name]) -> list[_Name]:
@@ -579,6 +580,66 @@ def _project(source: bytes, events: bytes, exit_code: int) -> dict[str, parser.J
     raise ValueError("native parse ended without a verdict")
 
 
+@dataclass(slots=True)
+class _Template:
+    start: int
+    holes: list[_Node]
+    opening: int | None
+    tokens: list[list[int]]
+
+
+_TEMPLATE_TEXT = re.compile(rb'(?:[^{}"\\\r\n]|\\[^\r\n]|\{\{|\}\})*')
+_FORMAT = re.compile(rb""":[^ \t\r\n"'(){}\[\]:]+}""")
+
+
+def _templates(source: bytes, first: int, end: int, events: list[tuple[int, int, int]]) -> list[_Node]:
+    """Check the nested interior stream against one original template token."""
+    rows: list[_Node] = []
+    stack: list[_Template] = []
+    cursor = first
+    for code, lo, hi in events:
+        if not cursor <= lo < hi <= end:
+            raise ValueError("out-of-order template event")
+        text = source[lo:hi]
+        text.decode()
+        if not stack:
+            if code != 10 or lo != first:
+                raise ValueError("unowned template event")
+        elif stack[-1].opening is None:
+            if code not in (11, 12) or not _TEMPLATE_TEXT.fullmatch(source[cursor:lo]):
+                raise ValueError("unmatched template text")
+        elif code not in (10, 13, 14, 15) or source[cursor:lo].strip(b" \t"):
+            raise ValueError("missing template token")
+        cursor = hi
+        if code == 10 and text == b'$"':
+            if len(stack) > ast.MAX_SYNTAX_DEPTH:
+                raise ValueError("excessive template depth")
+            stack.append(_Template(lo, [], None, []))
+        elif code == 11 and text == b'"':
+            closed = stack.pop()
+            rows.append({"span": [closed.start, hi], "holes": closed.holes})
+            if stack:
+                stack[-1].tokens.append([closed.start, hi])
+        elif code == 12 and text == b"{":
+            stack[-1].opening = lo
+        elif code == 14 and text.strip(b" \t"):
+            stack[-1].tokens.append([lo, hi])
+        elif (code == 13 and text == b"}") or (code == 15 and _FORMAT.fullmatch(text)):
+            frame = stack[-1]
+            terms = [(a, b) for a, b in frame.tokens if not source[a:b].startswith((b"//", b"/*"))]
+            if not terms:
+                _refuse(source, "syntax", lo)
+            frame.holes.append({"span": [frame.opening, hi], "expression": [terms[0][0], terms[-1][1]],
+                                "specifier": [lo + 1, hi - 1] if code == 15 else None, "layout": frame.tokens})
+            frame.opening = None
+            frame.tokens = []
+        else:
+            raise ValueError("invalid template spelling")
+    if cursor != end or stack or not rows:
+        raise ValueError("unfinished template")
+    return sorted(rows, key=lambda row: cast("list[int]", row["span"]))
+
+
 @dataclass(frozen=True, slots=True)
 class Build:
     executable: Path
@@ -616,23 +677,38 @@ class Build:
         roles = {1: "ordinary", 3: "arrow", 4: "probe"}
         pairs: dict[int, tuple[int, str]] = {}
         layout: list[list[int]] = []
+        expanded: list[list[int]] = []
+        templates: list[_Node] = []
+        interior: list[tuple[int, int, int]] = []
         names: list[_Name] = []
         cursor = 0
         events = _events(result.stdout)
         for code, start, stop, _, last in events:
             if (code == _ACCEPT and not last
-                    and start == stop == len(source) and not source[cursor:].strip(b" \t\r\n")):
+                    and start == stop == len(source) and not interior and not source[cursor:].strip(b" \t\r\n")):
                 declarations = _outline(source, layout, events, bool(result.returncode), typed=True)
-                types = _types(source, layout, declarations, events, bool(result.returncode))
-                return SurfaceIndex(pairs, layout, _join_paths(names), declarations, types)
+                types = _types(source, expanded, declarations, events, bool(result.returncode))
+                return SurfaceIndex(pairs, layout, _join_paths(names), declarations, types, templates)
             if (code in _FAILURES and result.returncode and last
                     and start == stop and 0 <= start <= len(source)):
                 _refuse(source, _FAILURES[code], start)
+            if 10 <= code <= 15:
+                interior.append((code, start, stop))
+                continue
             if code == _SHIFT or code in _HEADER:
                 if not cursor <= start < stop <= len(source) or source[cursor:start].strip(b" \t\r\n"):
                     raise ValueError(f"invalid surface token range [{start}, {stop}) after byte {cursor}")
                 text = source[start:stop].decode("utf-8")
                 layout.append([start, stop])
+                if text.startswith('$"'):
+                    interior.append((11, stop - 1, stop))
+                    templates.extend(_templates(source, start, stop, interior))
+                    expanded.extend([a, b] for _, a, b in interior)
+                    interior.clear()
+                elif interior:
+                    raise ValueError("template attached to another token")
+                else:
+                    expanded.append([start, stop])
                 cursor = stop
                 if code in _HEADER:
                     role = _HEADER[code]
@@ -652,6 +728,7 @@ class Build:
         return {
             "schema": 1, "scope": "holdfast-surface-index-host-c11", "source_sha256": sha256_bytes(source),
             "native": self.provenance, "layout": scan.layout, "declarations": scan.declarations, "types": scan.types,
+            "templates": scan.templates,
             "names": [{"role": role, "text": text, "span": [start, stop]} for role, text, start, stop in scan.names],
             "pairs": [{"follower": role, "span": [start, stop]} for start, (stop, role) in sorted(scan.pairs.items())],
         }
@@ -897,6 +974,13 @@ def _lookahead_cases() -> Iterator[tuple[str, bytes, str]]:
         "quoted": b'Call((n) => { let raw = """ )=> /* ( """; let marker = ")\\"("; '
                   b"let ch = ')'; return n; });",
         "holes": b'Call((x), $"test {{(}} {F((x) => x)}");',
+        "interior-bindings": (
+            b'$"{{let Nat fake = 2}} { /* first */ let Box<T> box = New(x) in box.Value /* last */ :X2} '
+            b'{Map((x) => { var Nat n = x; foreach (in Nat y, let i in ys) { n = n + y; } return n; })}" ;'
+        ),
+        "nested-templates": (b'$"before {Join($"nested {let Nat inner = 4 in (inner):D}", '
+                             b'"{quoted}", /*(*/ $"{{}}") :D-2} after {42:let}";'),
+        "empty-template": b'$"plain {{ and }} \\" only";',
         "bases": b"Call(0byte, 0xA_f, 0b10_01u8, 0B1, 0X1, 37_000u32);",
         "exact-digits": b"0x" + b"F_" * 255 + b"F;",
         "holes-and-comment": b'Call($"before {F((x), /* ) */ 2):X} after", 1);',
@@ -908,6 +992,12 @@ def _lookahead_cases() -> Iterator[tuple[str, bytes, str]]:
         yield name, prefix + body, "accepted"
     for name, body in (
         ("mismatched", b"Call((x)] => x);"),
+        ("empty-hole", b'$"{}";'),
+        ("trivia-hole", b'$"{ /* none */ }";'),
+        ("empty-specifier", b'$"{x:}";'),
+        ("space-in-specifier", b'$"{x:D 2}";'),
+        ("colon-in-specifier", b'$"{x:D:X}";'),
+        ("bad-hole-type", b'$"{let Box<> x = 0 in x}";'),
         ("unfinished", b"Call((x) => x"),
         ("unfinished-comment", b"Call((x) /* unfinished"),
         ("invalid-binary", b"0b102;"),
@@ -928,11 +1018,11 @@ def _lookahead_cases() -> Iterator[tuple[str, bytes, str]]:
     yield "digit-limit", prefix + b"Call(0b" + b"1_" * 256 + b"0);", "limit"
 
 
-def _reference_pairs(source: bytes, tree: dict[str, parser.Json]) -> dict[int, tuple[int, str]]:
+def _reference_pairs(source: bytes, layout: Sequence[Sequence[int]]) -> dict[int, tuple[int, str]]:
     """Pair concrete Menhir tokens independently of the byte-state machine."""
     opened: list[int] = []
     pairs: dict[int, tuple[int, str]] = {}
-    for start, stop in cast("Sequence[Sequence[int]]", tree["layout"]):
+    for start, stop in layout:
         text = source[start:stop]
         if text == b"(":
             opened.append(start)
@@ -947,6 +1037,44 @@ def _reference_pairs(source: bytes, tree: dict[str, parser.Json]) -> dict[int, t
     if opened:
         raise ValueError("Menhir layout omitted closing tokens")
     return pairs
+
+
+def _reference_templates(baseline: parser.Build, source: bytes, tree: dict[str, parser.Json]) -> list[_Node]:
+    """Recover each hole's tokenization with Menhir using its independently located expression."""
+    templates: list[_Node] = []
+    prefix = b"module Replay; Nat Value() => "
+    for node in nodes(tree["ast"]):
+        if node["kind"] != "interpolated_string":
+            continue
+        start, end = cast("Sequence[int]", node["span"])
+        cursor = start + 2
+        holes: list[_Node] = []
+        for expression in cast("Sequence[_Node]", node["holes"]):
+            lo, hi = cast("list[int]", expression["span"])
+            tokens: list[list[int]] = []
+            while cursor < lo and (source[cursor] != 123 or source.startswith(b"{{", cursor)):
+                cursor += 2 if source[cursor] == 92 or source.startswith(b"{{", cursor) else 1
+            opening = cursor
+            if ast.trivia_end(source, opening + 1, block_comments=True,
+                              comment=lambda a, b, spans=tokens: spans.append([a, b])) != lo:
+                raise ValueError("missing opening brace before interpolation expression")
+            replay = parser.parse_source(baseline, prefix + source[lo:hi] + b";", surface=True, layout=True)
+            delta = lo - len(prefix)
+            tokens.extend([a + delta, b + delta] for a, b in cast("Sequence[Sequence[int]]", replay["layout"])
+                          if a >= len(prefix) and b + delta <= hi)
+            cursor = ast.trivia_end(source, hi, block_comments=True,
+                                    comment=lambda a, b, spans=tokens: spans.append([a, b]))
+            specifier = None
+            if source.startswith(b":", cursor):
+                finish = source.index(b"}", cursor, end)
+                specifier = [cursor + 1, finish]
+                cursor = finish
+            if not source.startswith(b"}", cursor):
+                raise ValueError("missing closing brace after interpolation expression")
+            cursor += 1
+            holes.append({"span": [opening, cursor], "expression": [lo, hi], "specifier": specifier, "layout": tokens})
+        templates.append({"span": [start, end], "holes": holes})
+    return sorted(templates, key=lambda row: cast("list[int]", row["span"]))
 
 
 def _reference_names(tree: dict[str, parser.Json]) -> list[_Name]:
@@ -1047,8 +1175,6 @@ def _reference_types(source: bytes, tree: dict[str, parser.Json]) -> list[_Node]
                 locals_in(item)
         elif isinstance(value, dict):
             kind = value.get("kind")
-            if kind == "interpolated_string":
-                return
             if kind in ("foreach", "foreach_collection"):
                 start, _ = cast("list[int]", value["span"])
                 paren = ast.trivia_end(source, start + len(b"foreach"), block_comments=True)
@@ -1057,9 +1183,8 @@ def _reference_types(source: bytes, tree: dict[str, parser.Json]) -> list[_Node]
                 children: list[_Node] = [{"kind": role, "span": [mode, mode + len(_ITERATION_MODES[role])]}]
                 if value.get("type") is not None:
                     children.append(value["type"])
-                for key in ("name", "grade", "index"):
-                    if key in value:
-                        children.append({"kind": "iteration_" + key, "span": value[key]["span"]})
+                children.extend({"kind": "iteration_" + key, "span": value[key]["span"]}
+                                for key in ("name", "grade", "index") if key in value)
                 end = cast("list[int]", children[-1]["span"])[1]
                 roots.append({"kind": "iteration_binding", "span": [start, end], "arguments": children})
             if kind in _LOCAL_KEYWORDS and value.get("type") is not None:
@@ -1121,7 +1246,7 @@ def _check_lookahead(root: Path, baseline: parser.Build, candidates: list[Build]
         names: list[_Name] = []
         declarations: list[_Node] = []
         types: list[_Node] = []
-        templates: list[tuple[int, int]] = []
+        templates: list[_Node] = []
         try:
             tree = parser.parse_source(baseline, source, surface=True, layout=True)
         except toolchain.HoldFastError as error:
@@ -1133,22 +1258,11 @@ def _check_lookahead(root: Path, baseline: parser.Build, candidates: list[Build]
             declarations = _reference_declarations(tree)
             types = _reference_types(source, tree)
             kinds.update(str(row["kind"]) for row in declarations)
-            locations = _reference_pairs(source, tree)
-            # A template occupies a single token. Its expression children
-            # retain their original byte coordinates in the full syntax tree.
-            for node in nodes(tree["ast"]):
-                role = node["kind"]
-                first, stop = cast("Sequence[int]", node["span"])
-                if role == "interpolated_string":
-                    templates.append((first, stop))
-                elif role == "group" and first not in locations:
-                    locations[first] = stop, "ordinary"
-                elif role == "lambda" and source.startswith(b"(x)", first):
-                    locations[first] = first + 3, "arrow"
-            if name == "holes":
-                opening = source.index(b"F((x)") + 1
-                locations[opening] = source.index(b")}", opening) + 1, "ordinary"
-                templates.clear()
+            locations = _reference_pairs(source, layout)
+            templates = _reference_templates(baseline, source, tree)
+            for template in templates:
+                for hole in cast("list[_Node]", template["holes"]):
+                    locations.update(_reference_pairs(source, cast("list[list[int]]", hole["layout"])))
         if reference[0] != expected:
             raise ValueError(f"surface fixture expectation changed at {name}")
         observations: list[str] = []
@@ -1156,6 +1270,8 @@ def _check_lookahead(root: Path, baseline: parser.Build, candidates: list[Build]
             try:
                 scan = candidate.surface(source)
                 pairs, spans = scan.pairs, scan.layout
+                if scan.templates != templates:
+                    raise ValueError(f"template at {name}: {scan.templates}, expected {templates}")
                 if scan.declarations != declarations:
                     diff = next((i for i, (a, b) in enumerate(zip(scan.declarations, declarations, strict=False))
                                  if a != b), min(len(scan.declarations), len(declarations)))
@@ -1181,7 +1297,7 @@ def _check_lookahead(root: Path, baseline: parser.Build, candidates: list[Build]
                 raise ValueError(f"surface token {first} at {name}: {spans[first:first+2]}, expected {layout[first:first+2]}")
             if any(pairs.get(first) != pair for first, pair in locations.items()):
                 raise ValueError(f"missing or changed surface pairs at {name}: {locations.items() - pairs.items()}")
-            if any(not any(lo < first < hi for lo, hi in templates) for first in pairs.keys() - locations.keys()):
+            if pairs.keys() - locations.keys():
                 raise ValueError(f"spurious parenthesis pair in {name}")
             observations.append(json_digest(pairs))
         if len(set(observations)) != 1:
@@ -1191,6 +1307,8 @@ def _check_lookahead(root: Path, baseline: parser.Build, candidates: list[Build]
                      "names": names, "declarations_sha256": json_digest(declarations),
                      "declarations": len(declarations),
                      "type_nodes": len(types), "types_sha256": json_digest(types),
+                     "templates": len(templates), "templates_sha256": json_digest(templates),
+                     "holes": sum(len(cast("list[_Node]", template["holes"])) for template in templates),
                      "type_roots": sum(node["parent"] is None for node in types),
                      "local_types": sum(str(node["kind"]) in _LOCAL_KEYWORDS for node in types),
                      "iterations": sum(node["kind"] == "iteration_binding" for node in types),
