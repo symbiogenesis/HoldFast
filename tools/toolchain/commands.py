@@ -4,6 +4,8 @@
 from dataclasses import dataclass, field
 from typing import Literal
 
+type Environment = Literal["runtime", "inspection", "site", "dev"]
+
 
 @dataclass(frozen=True)
 class Command:
@@ -14,7 +16,7 @@ class Command:
     description: str
     default_lane: str = "host"
     host_first_args: frozenset[str] = field(default_factory=frozenset)
-    environment: Literal["stdlib", "runtime", "dev"] = "dev"
+    environment: Literal["stdlib"] | Environment = "dev"
     guest_flags: frozenset[str] = field(default_factory=frozenset)
     guest_subcommands: frozenset[str] = field(default_factory=frozenset)
 
@@ -75,11 +77,11 @@ COMMANDS: tuple[Command, ...] = (
             "generate and qualify syntax-only Tree-sitter and TextMate editor assets", environment="runtime",
             default_lane="guest", host_first_args=frozenset({"check", "generate", "--help", "-h"})),
     Command("holdfast-playground", "toolchain.cli.holdfast_playground",
-            "serve the unified HoldFast browser editor with dependent mathematics", default_lane="guest", environment="runtime"),
+            "serve the unified HoldFast browser editor with dependent mathematics", default_lane="guest", environment="site"),
     Command("holdfast-site", "toolchain.cli.holdfast_site",
-            "build the static Playground and Markdown documentation for GitHub Pages", environment="runtime"),
+            "build the static Playground and Markdown documentation for GitHub Pages", environment="site"),
     Command("holdfast-parser", "toolchain.cli.holdfast_parser",
-            "parse HoldFast, elaborate dependent mathematics and replay proofs", default_lane="guest", environment="runtime"),
+            "parse HoldFast, elaborate dependent mathematics and replay proofs", default_lane="guest", environment="inspection"),
 )
 
 BY_NAME: dict[str, Command] = {command.name: command for command in COMMANDS}

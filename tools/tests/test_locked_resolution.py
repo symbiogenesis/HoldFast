@@ -74,8 +74,11 @@ def _exact_checker_pins() -> None:
 def _command_environments() -> None:
     for name in ("worktree", "fanout"):
         ensure(commands.BY_NAME[name].environment == "stdlib", f"{name} must run before sync")
-    for name in ("holdfast", "holdfast-parser", "holdfast-lsp", "holdfast-site"):
-        ensure(commands.BY_NAME[name].environment == "runtime", f"{name} still installs development checkers")
+    for name in ("holdfast", "holdfast-lsp", "arena-lifetimes", "arena-placement"):
+        ensure(commands.BY_NAME[name].environment == "runtime", f"{name} installs extra packages")
+    for name in ("holdfast-site", "holdfast-playground"):
+        ensure(commands.BY_NAME[name].environment == "site", f"{name} needs the site renderer")
+    ensure(commands.BY_NAME["holdfast-parser"].environment == "inspection", "missing inspection tools")
     for name in ("gate", "prepare", "test", "validate"):
         ensure(commands.BY_NAME[name].environment == "dev", f"{name} lost its development checkers")
     root = corpus.find_root()
@@ -151,10 +154,11 @@ def _guest_native_cache_and_warm_bootstrap() -> None:
             expected = hashlib.sha256(framed).digest()
             ensure(primary.name == expected.hex(), "guest venv key lost the full framed SHA-256")
             token = toolenv.environment_token(repo, "linux")
+            environments: tuple[commands.Environment, ...] = ("dev", "runtime", "inspection", "site")
             for platform in ("linux", "win32"):
-                ensure(toolenv.environment_dir(repo, platform, runtime=True) != toolenv.environment_dir(repo, platform)
-                       and toolenv.environment_token(repo, platform, runtime=True) != toolenv.environment_token(repo, platform),
-                       f"{platform} runtime and development environments overlap")
+                for lookup in (toolenv.environment_dir, toolenv.environment_token):
+                    ensure(len({lookup(repo, platform, environment=e) for e in environments}) == len(environments),
+                           f"{platform} environments share a directory or readiness token")
             ensure(token == hashlib.sha256(expected + str(primary).encode()).hexdigest(),
                    "guest token did not bind the selected environment and complete lock digest")
             with (patch.object(toolenv.pyversion, "require_supported"),
@@ -186,11 +190,11 @@ def _guest_native_cache_and_warm_bootstrap() -> None:
 
         venv = repo / "out" / f"venv-{sys.platform}"
         py_exe = toolenv._venv_python(venv)
-        py_exe.parent.mkdir(parents=True)
-        py_exe.write_bytes(b"")
         runtime = toolenv._venv_python(venv.with_name(venv.name + "-runtime"))
-        runtime.parent.mkdir(parents=True)
-        runtime.write_bytes(b"")
+        for environment in environments:
+            executable = toolenv._venv_python(toolenv.environment_dir(repo, sys.platform, environment=environment))
+            executable.parent.mkdir(parents=True)
+            executable.touch()
         with (patch.object(toolenv.sys, "platform", "linux"),
               patch.object(toolenv.env, "filesystem", side_effect=fake_fs)):
             with toolenv._sync_project_dir(repo, venv) as staged:
@@ -241,13 +245,19 @@ def _guest_native_cache_and_warm_bootstrap() -> None:
             ensure(toolenv.bootstrap(repo, ["gate"]) == 0, "online fallback bootstrap failed")
             ensure(len(sync_calls) == 4 and "--offline" in sync_calls[2] and "--offline" not in sync_calls[3],
                    f"offline sync failure did not fall back to online sync: {sync_calls!r}")
-            ensure(toolenv.bootstrap(repo, ["holdfast"], runtime=True) == 0, "runtime bootstrap failed")
-            ensure(len(sync_calls) == 6 and all("--no-default-groups" in cmd for cmd in sync_calls[4:])
+            ensure(toolenv.bootstrap(repo, ["holdfast"], environment="runtime") == 0, "runtime bootstrap failed")
+            ensure(len(sync_calls) == 6 and all("--no-default-groups" in cmd and "--group" not in cmd for cmd in sync_calls[4:])
                    and dispatch_calls[-1][0] == runtime, "runtime sync lost its group selection on fallback")
+            for group in ("inspection", "site"):
+                ensure(toolenv.bootstrap(repo, [], environment=group) == 0, f"{group} bootstrap failed")
+                expected_args = ["--no-default-groups", "--group", group]
+                ensure(sync_calls[-2][-4:] == [*expected_args, "--offline"] and sync_calls[-1][-3:] == expected_args
+                       and dispatch_calls[-1][0] == toolenv._venv_python(venv.with_name(f"{venv.name}-{group}")),
+                       f"{group} sync lost its group selection on fallback")
             ensure(toolenv.bootstrap(repo, ["arg"], probe="pass") == 0, "locked probe failed to dispatch")
-            ensure(dispatch_calls[-1][:3] == (runtime, "-c", ["pass", "arg"]) and len(sync_calls) == 6,
+            ensure(dispatch_calls[-1][:3] == (runtime, "-c", ["pass", "arg"]) and len(sync_calls) == 10,
                    "locked probe did not reuse the runtime interpreter")
-            ensure(toolenv.bootstrap(repo, ["gate"]) == 0 and len(sync_calls) == 6
+            ensure(toolenv.bootstrap(repo, ["gate"]) == 0 and len(sync_calls) == 10
                    and dispatch_calls[-1][0] == py_exe, "runtime sync displaced the development environment")
 
 

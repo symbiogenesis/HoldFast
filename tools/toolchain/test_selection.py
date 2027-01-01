@@ -4,7 +4,6 @@
 import json
 import os
 import re
-import stat
 import sys
 from collections.abc import Collection, Iterable
 from dataclasses import dataclass
@@ -111,19 +110,12 @@ def observe(root: Path) -> Inputs | None:
         return None
 
 
-def _is_regular_file(path: Path) -> bool:
-    try:
-        return stat.S_ISREG(os.lstat(path).st_mode)
-    except OSError:
-        return False
-
-
 def _regular_tracked_set(root: Path, names: Iterable[str], tracked: frozenset[str]) -> set[str]:
     candidates = [name for name in dict.fromkeys(names) if name in tracked]
     parents = hashing.probe_many(
         ((root / name).parent for name in candidates), lambda path: path.is_dir() and path.resolve() == path)
     checking = (name for name in candidates if parents[(root / name).parent])
-    files = hashing.probe_many(checking, lambda name: _is_regular_file(root / name))
+    files = hashing.probe_many(checking, lambda name: (root / name).is_file(follow_symlinks=False))
     return {name for name, ok in files.items() if ok}
 
 

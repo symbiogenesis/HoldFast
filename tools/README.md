@@ -2301,7 +2301,8 @@ Primary and linked cross-OS checkouts with matching tool manifests and locks
 share environments under `venvs/`. The [bootstrap](toolchain/toolenv.py)
 names each with the full SHA-256 of `pyproject.toml` followed by `uv.lock`,
 each preceded by its eight-byte big-endian length. The runtime environment
-adds a `-runtime` suffix. The bootstrap binds that digest and
+adds a `-runtime` suffix. The [specialized environments](#dependency-and-version-policy)
+use `-site` and `-inspection`. The bootstrap binds that digest and
 the environment path into the readiness token. Sync uses a native staging
 copy and goes online only when a locked wheel is missing. Host probes for the checked
 parser inspect the guest runtime cache directly.
@@ -2356,9 +2357,14 @@ is kept in the model source, set `VOS_MODEL` to that source directory.
 ## Dependency and version policy
 
 The [runner](run.py) provisions [commands](toolchain/commands.py) from one
-lock. Compiler, language server, site, playground and ArenaPlan commands use
-a separate environment without development groups. This keeps `ruff`, `ty`
-and `rumdl` available to development checks during a runtime sync. Both
+[lock](uv.lock). The compiler, language server and ArenaPlan commands use
+only `filelock` and `jsonschema-rs`. The site and Playground add the
+[`site` group](../THIRD-PARTY.md#documentation-highlighting) for Markdown
+and syntax highlighting. The parser adds the
+[`inspection` group](../THIRD-PARTY.md#model-and-compiler-inspection)
+for model checking, native binaries and generated C.
+Each environment syncs separately. Development checks keep both groups
+and the pinned `ruff`, `ty` and `rumdl` checkers. Both
 `worktree` and `fanout` use the pinned Python standard library and Git to load
 [GitFanout](fanout.md#shared-gitfanout-manager) before any uv sync. Repair and
 candidate validation provision the locked tools in their own processes.
