@@ -242,15 +242,12 @@ Proof.
     try apply vec_zero_length;
     try apply vec_single_length;
     try (rewrite vec_scale_length; assumption);
-    try assumption.
+    try assumption;
+    try solve [rewrite vec_add_length; [exact IHCTypeDemand1 |];
+        cbn in IHCTypeDemand2; destruct b; cbn in *; lia];
+    try solve [rewrite vec_add_length; congruence].
   - rewrite vec_add_length; [exact IHCTypeDemand |].
     eapply eq_trans; [exact IHCTypeDemand | symmetry; eapply cidx_demand_length; eassumption].
-  - rewrite vec_add_length; [exact IHCTypeDemand1 |].
-    cbn in IHCTypeDemand2. destruct b; cbn in *; lia.
-  - rewrite vec_add_length; [exact IHCTypeDemand1 |].
-    cbn in IHCTypeDemand2. destruct b; cbn in *; lia.
-  - rewrite vec_add_length; congruence.
-  - rewrite vec_add_length; congruence.
   - rewrite vec_add_length; [eapply cidx_demand_length; eassumption |].
     eapply eq_trans; [eapply cidx_demand_length; eassumption | symmetry; exact IHCTypeDemand].
 Qed.
@@ -395,15 +392,13 @@ Lemma ren_cty_ext : forall (D : JoinDomain) (rho1 rho2 : nat -> nat) (T : cty D)
   ren_cty rho1 T = ren_cty rho2 T.
 Proof.
   intros D rho1 rho2 T. revert rho1 rho2.
-  induction T using cty_ind_nested; intros rho1 rho2 Hext; cbn; try reflexivity.
+  induction T using cty_ind_nested; intros rho1 rho2 Hext; cbn; try reflexivity;
+    try solve [f_equal; [apply IHT1; exact Hext | apply IHT2; intros [| y]; cbn; auto]].
   - rewrite (IHT _ _ Hext), (ren_cidx_ext D _ _ len Hext). reflexivity.
   - rewrite Hext; reflexivity.
   - rewrite (IHT _ _ Hext); reflexivity.
   - rewrite Hext; reflexivity.
-  - f_equal; [apply IHT1; exact Hext | apply IHT2; intros [| y]; cbn; auto].
-  - f_equal; [apply IHT1; exact Hext | apply IHT2; intros [| y]; cbn; auto].
   - f_equal; apply IHT; exact Hext.
-  - f_equal; [apply IHT1 | apply IHT2]; exact Hext.
   - f_equal. induction fields as [| [[fn fg] ft] rest IHf]; cbn; [reflexivity |].
     inversion H; subst; cbn in H2.
     rewrite (H2 _ _ Hext), (IHf H3). reflexivity.
@@ -427,10 +422,9 @@ Lemma ren_cty_comp : forall (D : JoinDomain) (rho1 rho2 : nat -> nat) (T : cty D
 Proof.
   intros D rho1 rho2 T. revert rho1 rho2.
   induction T using cty_ind_nested; intros rho1 rho2; cbn; try reflexivity.
-  - rewrite IHT, ren_cidx_comp. reflexivity.
-  - rewrite IHT; reflexivity.
-  - f_equal; [apply IHT1 | rewrite IHT2; apply ren_cty_ext; intros [| y]; cbn; reflexivity].
-  - f_equal; [apply IHT1 | rewrite IHT2; apply ren_cty_ext; intros [| y]; cbn; reflexivity].
+  { rewrite IHT, ren_cidx_comp. reflexivity. }
+  { rewrite IHT; reflexivity. }
+  1-2: f_equal; [apply IHT1 | rewrite IHT2; apply ren_cty_ext; intros [| y]; cbn; reflexivity].
   - f_equal; apply IHT.
   - f_equal; [apply IHT1 | apply IHT2].
   - f_equal. induction fields as [| [[fn fg] ft] rest IHf]; cbn; [reflexivity |].
@@ -451,11 +445,9 @@ Lemma ren_cty_id : forall (D : JoinDomain) (T : cty D),
   ren_cty (fun x => x) T = T.
 Proof.
   intros D T. induction T using cty_ind_nested; cbn; try reflexivity.
-  - rewrite IHT. f_equal. apply ren_cidx_id.
-  - rewrite IHT; reflexivity.
-  - rewrite IHT1. f_equal.
-    rewrite (ren_cty_ext D _ (fun x => x)); [exact IHT2 | intros [| y]; reflexivity].
-  - rewrite IHT1. f_equal.
+  { rewrite IHT. f_equal. apply ren_cidx_id. }
+  { rewrite IHT; reflexivity. }
+  1-2: rewrite IHT1; f_equal;
     rewrite (ren_cty_ext D _ (fun x => x)); [exact IHT2 | intros [| y]; reflexivity].
   - rewrite IHT; reflexivity.
   - rewrite IHT1, IHT2; reflexivity.
@@ -577,12 +569,9 @@ Lemma ren_cidx_ext_except : forall (D : JoinDomain) (i : cidx D) k (f g : nat ->
 Proof.
   intros D i. induction i; intros k f g Huse Hext; cbn in *; try reflexivity;
     try (apply orb_false_iff in Huse as [H1 H2];
-         rewrite (IHi1 k f g H1 Hext), (IHi2 k f g H2 Hext); reflexivity).
-  - f_equal; apply Hext; apply Nat.eqb_neq; exact Huse.
+         rewrite (IHi1 k f g H1 Hext), (IHi2 k f g H2 Hext); reflexivity);
+    try solve [f_equal; apply Hext; apply Nat.eqb_neq; exact Huse].
   - f_equal; apply IHi with (k := k); assumption.
-  - f_equal; apply Hext; apply Nat.eqb_neq; exact Huse.
-  - f_equal; apply Hext; apply Nat.eqb_neq; exact Huse.
-  - f_equal; apply Hext; apply Nat.eqb_neq; exact Huse.
   - apply orb_false_iff in Huse as [H12 H3]. apply orb_false_iff in H12 as [H1 H2].
     f_equal; [apply Hext; apply Nat.eqb_neq; exact H1 | |].
     + apply IHi1 with (k := S k); [exact H2 | intros [| x'] Hne; cbn; [reflexivity | f_equal; apply Hext; lia]].
@@ -595,16 +584,13 @@ Lemma ren_cty_ext_except : forall (D : JoinDomain) (T : cty D) k (f g : nat -> n
   ren_cty f T = ren_cty g T.
 Proof.
   intros D T. induction T using cty_ind_nested; intros k f g Huse Hext; cbn in *; try reflexivity.
-  - apply orb_false_iff in Huse as [HT Hl].
-    f_equal; [apply IHT with (k := k); assumption | apply ren_cidx_ext_except with (k := k); assumption].
-  - f_equal; apply Hext; apply Nat.eqb_neq; exact Huse.
-  - f_equal; apply IHT with (k := k); assumption.
-  - f_equal; apply Hext; apply Nat.eqb_neq; exact Huse.
-  - apply orb_false_iff in Huse as [H1 H2].
-    f_equal; [apply IHT1 with (k := k); assumption |].
-    apply IHT2 with (k := S k); [exact H2 | intros [| x'] Hne; cbn; [reflexivity | f_equal; apply Hext; lia]].
-  - apply orb_false_iff in Huse as [H1 H2].
-    f_equal; [apply IHT1 with (k := k); assumption |].
+  { apply orb_false_iff in Huse as [HT Hl].
+    f_equal; [apply IHT with (k := k); assumption | apply ren_cidx_ext_except with (k := k); assumption]. }
+  { f_equal; apply Hext; apply Nat.eqb_neq; exact Huse. }
+  { f_equal; apply IHT with (k := k); assumption. }
+  { f_equal; apply Hext; apply Nat.eqb_neq; exact Huse. }
+  1-2: apply orb_false_iff in Huse as [H1 H2];
+    f_equal; [apply IHT1 with (k := k); assumption |];
     apply IHT2 with (k := S k); [exact H2 | intros [| x'] Hne; cbn; [reflexivity | f_equal; apply Hext; lia]].
   - f_equal; apply IHT with (k := k); assumption.
   - apply orb_false_iff in Huse as [H1 H2].
@@ -623,12 +609,9 @@ Lemma cidx_uses_var_ren_ne : forall (D : JoinDomain) (i : cidx D) k (r : nat -> 
   cidx_uses_var k (ren_cidx r i) = false.
 Proof.
   intros D i. induction i; intros k rn Huse Hne; cbn in *; try reflexivity;
-    try (apply orb_false_iff in Huse as [H1 H2]; rewrite (IHi1 k rn H1 Hne), (IHi2 k rn H2 Hne); reflexivity).
-  - apply Nat.eqb_neq. apply Hne. apply Nat.eqb_neq; exact Huse.
+    try (apply orb_false_iff in Huse as [H1 H2]; rewrite (IHi1 k rn H1 Hne), (IHi2 k rn H2 Hne); reflexivity);
+    try solve [apply Nat.eqb_neq; apply Hne; apply Nat.eqb_neq; exact Huse].
   - apply IHi; assumption.
-  - apply Nat.eqb_neq. apply Hne. apply Nat.eqb_neq; exact Huse.
-  - apply Nat.eqb_neq. apply Hne. apply Nat.eqb_neq; exact Huse.
-  - apply Nat.eqb_neq. apply Hne. apply Nat.eqb_neq; exact Huse.
   - apply orb_false_iff in Huse as [H12 H3]. apply orb_false_iff in H12 as [H1 H2].
     assert (Hs : forall x, x <> S k -> ren_shift rn x <> S k)
       by (intros [| x'] Hx; cbn; [lia | pose proof (Hne x' ltac:(lia)); lia]).
@@ -642,19 +625,15 @@ Lemma cty_uses_var_ren_ne : forall (D : JoinDomain) (T : cty D) k (r : nat -> na
   cty_uses_var k (ren_cty r T) = false.
 Proof.
   intros D T. induction T using cty_ind_nested; intros k rn Huse Hne; cbn in *; try reflexivity.
-  - apply orb_false_iff in Huse as [HT Hl].
-    rewrite (IHT k rn HT Hne), (cidx_uses_var_ren_ne D len k rn Hl Hne). reflexivity.
-  - apply Nat.eqb_neq. apply Hne. apply Nat.eqb_neq; exact Huse.
-  - apply IHT; assumption.
-  - apply Nat.eqb_neq. apply Hne. apply Nat.eqb_neq; exact Huse.
-  - apply orb_false_iff in Huse as [H1 H2].
+  { apply orb_false_iff in Huse as [HT Hl].
+    rewrite (IHT k rn HT Hne), (cidx_uses_var_ren_ne D len k rn Hl Hne). reflexivity. }
+  { apply Nat.eqb_neq. apply Hne. apply Nat.eqb_neq; exact Huse. }
+  { apply IHT; assumption. }
+  { apply Nat.eqb_neq. apply Hne. apply Nat.eqb_neq; exact Huse. }
+  1-2: apply orb_false_iff in Huse as [H1 H2];
     assert (Hs : forall x, x <> S k -> ren_shift rn x <> S k)
-      by (intros [| x'] Hx; cbn; [lia | pose proof (Hne x' ltac:(lia)); lia]).
-    rewrite (IHT1 k rn H1 Hne), (IHT2 (S k) (ren_shift rn) H2 Hs). reflexivity.
-  - apply orb_false_iff in Huse as [H1 H2].
-    assert (Hs : forall x, x <> S k -> ren_shift rn x <> S k)
-      by (intros [| x'] Hx; cbn; [lia | pose proof (Hne x' ltac:(lia)); lia]).
-    rewrite (IHT1 k rn H1 Hne), (IHT2 (S k) (ren_shift rn) H2 Hs). reflexivity.
+      by (intros [| x'] Hx; cbn; [lia | pose proof (Hne x' ltac:(lia)); lia]);
+    rewrite (IHT1 k rn H1 Hne), (IHT2 (S k) (ren_shift rn) H2 Hs); reflexivity.
   - apply IHT; assumption.
   - apply orb_false_iff in Huse as [H1 H2]. rewrite (IHT1 k rn H1 Hne), (IHT2 k rn H2 Hne). reflexivity.
   - induction fields as [| [[fn fg] ft] rest IHf]; cbn in *; [reflexivity |].
@@ -673,11 +652,10 @@ Proof.
   intros D i. induction i; intros k r1 r2 Hext Huse; cbn in *; try reflexivity;
     try (apply orb_false_iff in Huse as [H1 H2];
          rewrite (IHi1 k r1 r2 Hext H1), (IHi2 k r1 r2 Hext H2); reflexivity).
-  - f_equal; apply (proj2 (Hext x (proj1 (Nat.eqb_neq _ _) Huse))).
-  - f_equal; apply IHi; assumption.
-  - f_equal; apply (proj2 (Hext b (proj1 (Nat.eqb_neq _ _) Huse))).
-  - f_equal; apply (proj2 (Hext p (proj1 (Nat.eqb_neq _ _) Huse))).
-  - f_equal; apply (proj2 (Hext p (proj1 (Nat.eqb_neq _ _) Huse))).
+  { f_equal; apply (proj2 (Hext x (proj1 (Nat.eqb_neq _ _) Huse))). }
+  { f_equal; apply IHi; assumption. }
+  { f_equal; apply (proj2 (Hext b (proj1 (Nat.eqb_neq _ _) Huse))). }
+  1-2: f_equal; apply (proj2 (Hext p (proj1 (Nat.eqb_neq _ _) Huse))).
   - apply orb_false_iff in Huse as [H12 H3]. apply orb_false_iff in H12 as [H1 H2].
     assert (Hs : forall x, x <> S k ->
                    ren_shift r2 x <> S k /\ ren_shift r1 (unshift_var (S k) x) = unshift_var (S k) (ren_shift r2 x)).
@@ -944,37 +922,31 @@ Proof.
             flags_allow (ren_cty (plus (S k)) (cannotation e)) idx tvar tunbox unbox fst snd scase ->
             (fix go_is (ls0 : list (cidx D)) : bool :=
                match ls0 with [] => false | hd :: rest => cidx_uses_kinds idx unbox fst snd scase k hd || go_is rest end) ls = false);
-    intros k env_e idx0 tvar0 tunbox0 unbox0 fst0 snd0 scase0 Hl Hf; cbn; try reflexivity.
-  - rewrite (IHCTypeDemand _ _ _ _ _ _ _ _ _ Hl Hf).
+    intros k env_e idx0 tvar0 tunbox0 unbox0 fst0 snd0 scase0 Hl Hf; cbn; try reflexivity;
+    try solve [apply (IHCTypeDemand _ _ _ _ _ _ _ _ _ Hl Hf)].
+  { rewrite (IHCTypeDemand _ _ _ _ _ _ _ _ _ Hl Hf).
     match goal with
     | Hc : CIdxDemand _ _ _ |- _ =>
         rewrite (cidx_demand_uses_kinds D _ _ _ Hc k env_e idx0 tvar0 tunbox0 unbox0 fst0 snd0 scase0 Hl Hf)
-    end. reflexivity.
-  - destruct (Nat.eq_dec x k) as [-> | Hne]; [| destruct tvar0; [reflexivity | apply Nat.eqb_neq; exact Hne]].
+    end. reflexivity. }
+  { destruct (Nat.eq_dec x k) as [-> | Hne]; [| destruct tvar0; [reflexivity | apply Nat.eqb_neq; exact Hne]].
     match goal with
     | Hlk : clookup _ k = Some _, Ha : cty_alpha_eq (cannotation _) (CUniv _) |- _ =>
         rewrite Hlk in Hl; inversion Hl; subst;
         unfold flags_allow in Hf; rewrite erase_hints_ren in Hf;
         unfold cty_alpha_eq in Ha; cbn in Ha; rewrite Ha in Hf; cbn in Hf; rewrite Hf; reflexivity
-    end.
-  - apply (IHCTypeDemand _ _ _ _ _ _ _ _ _ Hl Hf).
-  - destruct (Nat.eq_dec b k) as [-> | Hne]; [| destruct tunbox0; [reflexivity | apply Nat.eqb_neq; exact Hne]].
+    end. }
+  { destruct (Nat.eq_dec b k) as [-> | Hne]; [| destruct tunbox0; [reflexivity | apply Nat.eqb_neq; exact Hne]].
     match goal with
     | Hlk : clookup _ k = Some _, Ha : cty_alpha_eq (cannotation _) (CBox _ (CUniv _)) |- _ =>
         rewrite Hlk in Hl; inversion Hl; subst;
         unfold flags_allow in Hf; rewrite erase_hints_ren in Hf;
         unfold cty_alpha_eq in Ha; cbn in Ha; rewrite Ha in Hf; cbn in Hf; rewrite Hf; reflexivity
-    end.
-  - rewrite (IHCTypeDemand1 _ _ _ _ _ _ _ _ _ Hl Hf).
-    pose proof (flags_allow_ren_plus D (cannotation env_e) (S k) (S (S k)) idx0 tvar0 tunbox0 unbox0 fst0 snd0 scase0 Hf) as Hf'.
-    rewrite (IHCTypeDemand2 (S k) env_e _ _ _ _ _ _ _ Hl Hf'). reflexivity.
-  - rewrite (IHCTypeDemand1 _ _ _ _ _ _ _ _ _ Hl Hf).
-    pose proof (flags_allow_ren_plus D (cannotation env_e) (S k) (S (S k)) idx0 tvar0 tunbox0 unbox0 fst0 snd0 scase0 Hf) as Hf'.
-    rewrite (IHCTypeDemand2 (S k) env_e _ _ _ _ _ _ _ Hl Hf'). reflexivity.
-  - apply (IHCTypeDemand _ _ _ _ _ _ _ _ _ Hl Hf).
+    end. }
+  1-2: rewrite (IHCTypeDemand1 _ _ _ _ _ _ _ _ _ Hl Hf);
+    pose proof (flags_allow_ren_plus D (cannotation env_e) (S k) (S (S k)) idx0 tvar0 tunbox0 unbox0 fst0 snd0 scase0 Hf) as Hf';
+    rewrite (IHCTypeDemand2 (S k) env_e _ _ _ _ _ _ _ Hl Hf'); reflexivity.
   - rewrite (IHCTypeDemand1 _ _ _ _ _ _ _ _ _ Hl Hf), (IHCTypeDemand2 _ _ _ _ _ _ _ _ _ Hl Hf). reflexivity.
-  - apply (IHCTypeDemand _ _ _ _ _ _ _ _ _ Hl Hf).
-  - apply (IHCTypeDemand _ _ _ _ _ _ _ _ _ Hl Hf).
   - rewrite (IHCTypeDemand _ _ _ _ _ _ _ _ _ Hl Hf), (IHCTypeDemand0 _ _ _ _ _ _ _ _ _ Hl Hf). reflexivity.
   - match goal with
     | Hc : CIdxDemand _ _ _ |- _ =>
@@ -1017,7 +989,8 @@ Lemma ren_subst_cidx_gen : forall (D : JoinDomain) (i val : cidx D) k r1 r2,
 Proof.
   intros D i. induction i; intros val k r1 r2 Huse Hlt Heqk Hgt; cbn in *; try reflexivity;
     try (apply orb_false_iff in Huse as [Hu1 Hu2];
-         rewrite (IHi1 _ _ _ _ Hu1 Hlt Heqk Hgt), (IHi2 _ _ _ _ Hu2 Hlt Heqk Hgt); reflexivity).
+         rewrite (IHi1 _ _ _ _ Hu1 Hlt Heqk Hgt), (IHi2 _ _ _ _ Hu2 Hlt Heqk Hgt); reflexivity);
+    try solve [f_equal; solve_disallowed_idx p k r1 r2 Hlt Heqk Hgt Huse].
   - destruct (Nat.eq_dec x k) as [-> | Hne].
     + rewrite Nat.eqb_refl, Heqk, Nat.eqb_refl. reflexivity.
     + destruct (le_lt_dec k x).
@@ -1025,8 +998,6 @@ Proof.
       * destruct (Hlt x ltac:(lia)) as [Hr1 Hr2lt]. rw_nat_bool. cbn. f_equal. exact Hr1.
   - rewrite (IHi _ _ _ _ Huse Hlt Heqk Hgt). reflexivity.
   - f_equal; solve_disallowed_idx b k r1 r2 Hlt Heqk Hgt Huse.
-  - f_equal; solve_disallowed_idx p k r1 r2 Hlt Heqk Hgt Huse.
-  - f_equal; solve_disallowed_idx p k r1 r2 Hlt Heqk Hgt Huse.
   - apply orb_false_iff in Huse as [H12 Hu3]. apply orb_false_iff in H12 as [Hu1 Hu2].
     f_equal.
     + solve_disallowed_idx s k r1 r2 Hlt Heqk Hgt Hu1.
@@ -1106,11 +1077,10 @@ Proof.
   intros D i. induction i; intros k r1 r2 Huse Hlt Heqk Hgt; cbn in *; try reflexivity;
     try (apply orb_false_iff in Huse as [Hu1 Hu2];
          rewrite (IHi1 _ _ _ Hu1 Hlt Heqk Hgt), (IHi2 _ _ _ Hu2 Hlt Heqk Hgt); reflexivity).
-  - f_equal; solve_disallowed_idx x k r1 r2 Hlt Heqk Hgt Huse.
-  - f_equal; apply IHi; assumption.
-  - f_equal; solve_disallowed_idx b k r1 r2 Hlt Heqk Hgt Huse.
-  - f_equal; solve_disallowed_idx p k r1 r2 Hlt Heqk Hgt Huse.
-  - f_equal; solve_disallowed_idx p k r1 r2 Hlt Heqk Hgt Huse.
+  { f_equal; solve_disallowed_idx x k r1 r2 Hlt Heqk Hgt Huse. }
+  { f_equal; apply IHi; assumption. }
+  { f_equal; solve_disallowed_idx b k r1 r2 Hlt Heqk Hgt Huse. }
+  1-2: f_equal; solve_disallowed_idx p k r1 r2 Hlt Heqk Hgt Huse.
   - apply orb_false_iff in Huse as [H12 Hu3]. apply orb_false_iff in H12 as [Hu1 Hu2].
     f_equal.
     + solve_disallowed_idx s k r1 r2 Hlt Heqk Hgt Hu1.
@@ -1231,18 +1201,15 @@ Proof.
     (forall x, x > k -> rn x > k) ->
     ren_cty rn (spec_box_body_cty q k T) = spec_box_body_cty q k (ren_cty rn T)).
   { induction T using cty_ind_nested; intros k rn Hlt Heqk Hgt; cbn; try reflexivity.
-    - rewrite (IHT _ _ Hlt Heqk Hgt), (Hcidx _ _ _ Hlt Heqk Hgt). reflexivity.
-    - f_equal; apply IHT; assumption.
-    - destruct (Nat.eq_dec b k) as [-> | Hne].
+    { rewrite (IHT _ _ Hlt Heqk Hgt), (Hcidx _ _ _ Hlt Heqk Hgt). reflexivity. }
+    { f_equal; apply IHT; assumption. }
+    { destruct (Nat.eq_dec b k) as [-> | Hne].
       + rewrite Nat.eqb_refl, Heqk, Nat.eqb_refl; cbn; rewrite Heqk; reflexivity.
       + assert (H1 : (b =? k) = false) by (apply Nat.eqb_neq; exact Hne).
         assert (H2 : (rn b =? k) = false).
         { apply Nat.eqb_neq. destruct (le_lt_dec k b); [pose proof (Hgt b ltac:(lia)); lia | destruct (Hlt b l); lia]. }
-        rewrite H1, H2; reflexivity.
-    - f_equal; [apply IHT1; assumption |].
-      apply IHT2; [intros [| x'] Hx'; [cbn; split; lia | destruct (Hlt x' ltac:(lia)); cbn; split; lia] | cbn; congruence |
-                   intros [| x'] Hx'; [lia | pose proof (Hgt x' ltac:(lia)); cbn; lia]].
-    - f_equal; [apply IHT1; assumption |].
+        rewrite H1, H2; reflexivity. }
+    1-2: f_equal; [apply IHT1; assumption |];
       apply IHT2; [intros [| x'] Hx'; [cbn; split; lia | destruct (Hlt x' ltac:(lia)); cbn; split; lia] | cbn; congruence |
                    intros [| x'] Hx'; [lia | pose proof (Hgt x' ltac:(lia)); cbn; lia]].
     - f_equal; apply IHT; assumption.
@@ -1284,7 +1251,8 @@ Proof.
         (forall x, x > k -> r2 x > k /\ r1 (x - 1) = r2 x - 1) ->
         ren_cidx r1 (subst_box_nat_cidx k qg i0 j) = subst_box_nat_cidx k qg (ren_cidx r1 i0) (ren_cidx r2 j)).
       { induction j; intros k r1 r2 qg i0 Hu Hlt Heqk Hgt; cbn in *; try reflexivity;
-          try (apply orb_false_iff in Hu as [Hu1 Hu2]; rewrite (IHj1 k r1 r2 qg i0 Hu1 Hlt Heqk Hgt), (IHj2 k r1 r2 qg i0 Hu2 Hlt Heqk Hgt); reflexivity).
+          try (apply orb_false_iff in Hu as [Hu1 Hu2]; rewrite (IHj1 k r1 r2 qg i0 Hu1 Hlt Heqk Hgt), (IHj2 k r1 r2 qg i0 Hu2 Hlt Heqk Hgt); reflexivity);
+          try solve [f_equal; solve_disallowed_idx p k r1 r2 Hlt Heqk Hgt Hu].
         - f_equal; solve_disallowed_idx x k r1 r2 Hlt Heqk Hgt Hu.
         - f_equal; apply IHj; assumption.
         - destruct (Nat.eq_dec b k) as [-> | Hne].
@@ -1292,8 +1260,6 @@ Proof.
           + destruct (le_lt_dec k b).
             * destruct (Hgt b ltac:(lia)) as [Hr2 Hr1]. rw_nat_bool. cbn; f_equal; exact Hr1.
             * destruct (Hlt b ltac:(lia)) as [Hr1 Hr2]. rw_nat_bool. cbn; f_equal; exact Hr1.
-        - f_equal; solve_disallowed_idx p k r1 r2 Hlt Heqk Hgt Hu.
-        - f_equal; solve_disallowed_idx p k r1 r2 Hlt Heqk Hgt Hu.
         - apply orb_false_iff in Hu as [H12 Hu3]; apply orb_false_iff in H12 as [Hu1 Hu2].
           f_equal; [solve_disallowed_idx s k r1 r2 Hlt Heqk Hgt Hu1 | |].
           + rewrite (IHj1 (S k) (ren_shift r1) (ren_shift r2) qg (lift_cidx 0 1 i0)); [rewrite ren_lift0_cidx; reflexivity | exact Hu2 | | cbn; congruence |];
@@ -1310,19 +1276,13 @@ Proof.
         (forall x, x > k -> r2 x > k /\ r1 (x - 1) = r2 x - 1) ->
         ren_cty r1 (subst_box_nat_cty k qg i0 T) = subst_box_nat_cty k qg (ren_cidx r1 i0) (ren_cty r2 T)).
       { induction T using cty_ind_nested; intros k r1 r2 qg i0 Hu Hlt Heqk Hgt; cbn in *; try reflexivity.
-        - apply orb_false_iff in Hu as [Hu1 Hu2].
-          rewrite (IHT _ _ _ _ _ Hu1 Hlt Heqk Hgt), (Hcidx _ _ _ _ _ _ Hu2 Hlt Heqk Hgt). reflexivity.
-        - f_equal; solve_disallowed_idx x k r1 r2 Hlt Heqk Hgt Hu.
-        - f_equal; apply IHT; assumption.
-        - f_equal; solve_disallowed_idx b k r1 r2 Hlt Heqk Hgt Hu.
-        - apply orb_false_iff in Hu as [Hu1 Hu2].
-          f_equal; [apply IHT1; assumption |].
-          rewrite (IHT2 (S k) (ren_shift r1) (ren_shift r2) qg (lift_cidx 0 1 i0)); [rewrite ren_lift0_cidx; reflexivity | exact Hu2 | | cbn; congruence |];
-            [intros [| x'] Hx'; [cbn; split; lia | destruct (Hlt x' ltac:(lia)); cbn; split; lia]
-            |intros [| x'] Hx'; [lia | destruct (Hgt x' ltac:(lia)) as [Hr2 Hr1]; cbn; split; try lia;
-              replace (x' - 0) with (S (x' - 1)) by lia; replace (r2 x' - 0) with (S (r2 x' - 1)) by lia; cbn; f_equal; exact Hr1]].
-        - apply orb_false_iff in Hu as [Hu1 Hu2].
-          f_equal; [apply IHT1; assumption |].
+        { apply orb_false_iff in Hu as [Hu1 Hu2].
+          rewrite (IHT _ _ _ _ _ Hu1 Hlt Heqk Hgt), (Hcidx _ _ _ _ _ _ Hu2 Hlt Heqk Hgt). reflexivity. }
+        { f_equal; solve_disallowed_idx x k r1 r2 Hlt Heqk Hgt Hu. }
+        { f_equal; apply IHT; assumption. }
+        { f_equal; solve_disallowed_idx b k r1 r2 Hlt Heqk Hgt Hu. }
+        1-2: apply orb_false_iff in Hu as [Hu1 Hu2];
+          f_equal; [apply IHT1; assumption |];
           rewrite (IHT2 (S k) (ren_shift r1) (ren_shift r2) qg (lift_cidx 0 1 i0)); [rewrite ren_lift0_cidx; reflexivity | exact Hu2 | | cbn; congruence |];
             [intros [| x'] Hx'; [cbn; split; lia | destruct (Hlt x' ltac:(lia)); cbn; split; lia]
             |intros [| x'] Hx'; [lia | destruct (Hgt x' ltac:(lia)) as [Hr2 Hr1]; cbn; split; try lia;
@@ -1343,23 +1303,17 @@ Proof.
         (forall x, x > k -> r2 x > k /\ r1 (x - 1) = r2 x - 1) ->
         ren_cty r1 (subst_box_ty_cty k qg U0 T0) = subst_box_ty_cty k qg (ren_cty r1 U0) (ren_cty r2 T0)).
       { induction T0 using cty_ind_nested; intros k r1 r2 qg U0 Hu Hlt Heqk Hgt; cbn in *; try reflexivity.
-        - apply orb_false_iff in Hu as [Hu1 Hu2].
-          rewrite (IHT0 _ _ _ _ _ Hu1 Hlt Heqk Hgt), (ren_subst_tvar_in_cidx_gen D len k r1 r2 Hu2 Hlt Heqk Hgt). reflexivity.
-        - f_equal; solve_disallowed_idx x k r1 r2 Hlt Heqk Hgt Hu.
-        - f_equal; apply IHT0; assumption.
-        - destruct (Nat.eq_dec b k) as [-> | Hne].
+        { apply orb_false_iff in Hu as [Hu1 Hu2].
+          rewrite (IHT0 _ _ _ _ _ Hu1 Hlt Heqk Hgt), (ren_subst_tvar_in_cidx_gen D len k r1 r2 Hu2 Hlt Heqk Hgt). reflexivity. }
+        { f_equal; solve_disallowed_idx x k r1 r2 Hlt Heqk Hgt Hu. }
+        { f_equal; apply IHT0; assumption. }
+        { destruct (Nat.eq_dec b k) as [-> | Hne].
           + rewrite Nat.eqb_refl, Heqk, Nat.eqb_refl. cbn. reflexivity.
           + destruct (le_lt_dec k b).
             * destruct (Hgt b ltac:(lia)) as [Hr2 Hr1]. rw_nat_bool. cbn; f_equal; exact Hr1.
-            * destruct (Hlt b ltac:(lia)) as [Hr1 Hr2]. rw_nat_bool. cbn; f_equal; exact Hr1.
-        - apply orb_false_iff in Hu as [Hu1 Hu2].
-          f_equal; [apply IHT0_1; assumption |].
-          rewrite (IHT0_2 (S k) (ren_shift r1) (ren_shift r2) qg (lift_cty 0 1 U0)); [rewrite ren_lift0_cty; reflexivity | exact Hu2 | | cbn; congruence |];
-            [intros [| x'] Hx'; [cbn; split; lia | destruct (Hlt x' ltac:(lia)); cbn; split; lia]
-            |intros [| x'] Hx'; [lia | destruct (Hgt x' ltac:(lia)) as [Hr2 Hr1]; cbn; split; try lia;
-              replace (x' - 0) with (S (x' - 1)) by lia; replace (r2 x' - 0) with (S (r2 x' - 1)) by lia; cbn; f_equal; exact Hr1]].
-        - apply orb_false_iff in Hu as [Hu1 Hu2].
-          f_equal; [apply IHT0_1; assumption |].
+            * destruct (Hlt b ltac:(lia)) as [Hr1 Hr2]. rw_nat_bool. cbn; f_equal; exact Hr1. }
+        1-2: apply orb_false_iff in Hu as [Hu1 Hu2];
+          f_equal; [apply IHT0_1; assumption |];
           rewrite (IHT0_2 (S k) (ren_shift r1) (ren_shift r2) qg (lift_cty 0 1 U0)); [rewrite ren_lift0_cty; reflexivity | exact Hu2 | | cbn; congruence |];
             [intros [| x'] Hx'; [cbn; split; lia | destruct (Hlt x' ltac:(lia)); cbn; split; lia]
             |intros [| x'] Hx'; [lia | destruct (Hgt x' ltac:(lia)) as [Hr2 Hr1]; cbn; split; try lia;
@@ -1424,21 +1378,17 @@ Proof.
     (forall x, x > k -> r1 (S x) = S (r2 x) /\ r2 x > k) ->
     ren_cty r1 (spec_pair_body_cty k T) = spec_pair_body_cty k (ren_cty r2 T)).
   { induction T using cty_ind_nested; intros k r1 r2 Hlt Hk1 Hsk Hk2 Hgt; cbn; try reflexivity.
-    - rewrite (IHT _ _ _ Hlt Hk1 Hsk Hk2 Hgt), (Hcidx _ _ _ _ Hlt Hk1 Hsk Hk2 Hgt). reflexivity.
-    - f_equal. destruct (le_lt_dec k x).
+    { rewrite (IHT _ _ _ Hlt Hk1 Hsk Hk2 Hgt), (Hcidx _ _ _ _ Hlt Hk1 Hsk Hk2 Hgt). reflexivity. }
+    { f_equal. destruct (le_lt_dec k x).
       + destruct (Nat.eq_dec x k) as [-> | Hne]; [rewrite Hk2, !Nat.ltb_irrefl; exact Hsk |].
         destruct (Hgt x ltac:(lia)) as [Hr1 Hr2]. rw_nat_bool. exact Hr1.
-      + destruct (Hlt x l) as [Hr1 Hr2]. rw_nat_bool. exact Hr1.
-    - f_equal; apply IHT; assumption.
-    - f_equal. destruct (le_lt_dec k b).
+      + destruct (Hlt x l) as [Hr1 Hr2]. rw_nat_bool. exact Hr1. }
+    { f_equal; apply IHT; assumption. }
+    { f_equal. destruct (le_lt_dec k b).
       + destruct (Nat.eq_dec b k) as [-> | Hne]; [rewrite Hk2, !Nat.ltb_irrefl; exact Hsk |].
         destruct (Hgt b ltac:(lia)) as [Hr1 Hr2]. rw_nat_bool. exact Hr1.
-      + destruct (Hlt b l) as [Hr1 Hr2]. rw_nat_bool. exact Hr1.
-    - f_equal; [apply IHT1; assumption |].
-      apply IHT2; [intros [| x'] Hx'; [cbn; split; lia | destruct (Hlt x' ltac:(lia)); cbn; split; lia] |
-                   cbn; congruence | cbn; congruence | cbn; congruence |
-                   intros [| x'] Hx'; [lia | destruct (Hgt x' ltac:(lia)); cbn; split; lia]].
-    - f_equal; [apply IHT1; assumption |].
+      + destruct (Hlt b l) as [Hr1 Hr2]. rw_nat_bool. exact Hr1. }
+    1-2: f_equal; [apply IHT1; assumption |];
       apply IHT2; [intros [| x'] Hx'; [cbn; split; lia | destruct (Hlt x' ltac:(lia)); cbn; split; lia] |
                    cbn; congruence | cbn; congruence | cbn; congruence |
                    intros [| x'] Hx'; [lia | destruct (Hgt x' ltac:(lia)); cbn; split; lia]].
@@ -1681,12 +1631,9 @@ Proof.
     (forall x, x <= k -> rn x = x) -> (forall x, x > k -> rn x > k) ->
     ren_cty rn (spec_sum_branch_cty is_left k T) = spec_sum_branch_cty is_left k (ren_cty rn T)).
   { induction T using cty_ind_nested; intros k rn Hle Hgt; cbn; try reflexivity.
-    - rewrite (IHT _ _ Hle Hgt), (Hcidx _ _ _ Hle Hgt). reflexivity.
-    - f_equal; apply IHT; assumption.
-    - f_equal; [apply IHT1; assumption |].
-      apply IHT2; [intros [| x'] Hx'; cbn; [reflexivity | rewrite (Hle x' ltac:(lia)); reflexivity] |
-                   intros [| x'] Hx'; [lia | cbn; pose proof (Hgt x' ltac:(lia)); lia]].
-    - f_equal; [apply IHT1; assumption |].
+    { rewrite (IHT _ _ Hle Hgt), (Hcidx _ _ _ Hle Hgt). reflexivity. }
+    { f_equal; apply IHT; assumption. }
+    1-2: f_equal; [apply IHT1; assumption |];
       apply IHT2; [intros [| x'] Hx'; cbn; [reflexivity | rewrite (Hle x' ltac:(lia)); reflexivity] |
                    intros [| x'] Hx'; [lia | cbn; pose proof (Hgt x' ltac:(lia)); lia]].
     - f_equal; apply IHT; assumption.
@@ -1732,10 +1679,9 @@ Lemma cidx_uses_kinds_lift_shift_gen : forall (D : JoinDomain) (v : cidx D) c d,
 Proof.
   intros D v. induction v; intros c d Hcd Hv; cbn in *; try reflexivity;
     try (apply orb_false_iff in Hv as [Hv1 Hv2]; rewrite (IHv1 c d Hcd Hv1), (IHv2 c d Hcd Hv2); reflexivity).
-  - apply IHv; assumption.
-  - unfold ren_lift; destruct (Nat.ltb_spec b c); rw_nat_bool; reflexivity.
-  - unfold ren_lift; destruct (Nat.ltb_spec p c); rw_nat_bool; reflexivity.
-  - unfold ren_lift; destruct (Nat.ltb_spec p c); rw_nat_bool; reflexivity.
+  { apply IHv; assumption. }
+  { unfold ren_lift; destruct (Nat.ltb_spec b c); rw_nat_bool; reflexivity. }
+  1-2: unfold ren_lift; destruct (Nat.ltb_spec p c); rw_nat_bool; reflexivity.
   - apply orb_false_iff in Hv as [H12 Hv3]; apply orb_false_iff in H12 as [Hv1 Hv2].
     assert (Hs0 : (ren_lift c 1 s =? S d) = false) by (unfold ren_lift; destruct (Nat.ltb_spec s c); rw_nat_bool; reflexivity).
     rewrite Hs0.
@@ -1762,17 +1708,14 @@ Proof.
   intros D i. induction i; intros val c Hc Hsc Hval; cbn in *; try reflexivity;
     try (apply orb_false_iff in Hc as [Hc1 Hc2]; apply orb_false_iff in Hsc as [Hsc1 Hsc2];
          rewrite (IHi1 val c Hc1 Hsc1 Hval), (IHi2 val c Hc2 Hsc2 Hval); reflexivity).
-  - destruct (x =? c); [exact Hval | destruct (x <? c); cbn; reflexivity].
-  - apply IHi; assumption.
-  - destruct (b <? c) eqn:Elt; [cbn; exact Hc |].
+  { destruct (x =? c); [exact Hval | destruct (x <? c); cbn; reflexivity]. }
+  { apply IHi; assumption. }
+  { destruct (b <? c) eqn:Elt; [cbn; exact Hc |].
     destruct (Nat.eq_dec b c) as [-> | Hne]; [exfalso; rewrite Nat.eqb_refl in Hc; discriminate |].
-    rewrite (proj2 (Nat.eqb_neq _ _) Hne). cbn. apply Nat.eqb_neq. apply Nat.eqb_neq in Hsc. apply Nat.ltb_ge in Elt. lia.
-  - destruct (p <? c) eqn:Elt; [cbn; exact Hc |].
-    destruct (Nat.eq_dec p c) as [-> | Hne]; [exfalso; rewrite Nat.eqb_refl in Hc; discriminate |].
-    rewrite (proj2 (Nat.eqb_neq _ _) Hne). cbn. apply Nat.eqb_neq. apply Nat.eqb_neq in Hsc. apply Nat.ltb_ge in Elt. lia.
-  - destruct (p <? c) eqn:Elt; [cbn; exact Hc |].
-    destruct (Nat.eq_dec p c) as [-> | Hne]; [exfalso; rewrite Nat.eqb_refl in Hc; discriminate |].
-    rewrite (proj2 (Nat.eqb_neq _ _) Hne). cbn. apply Nat.eqb_neq. apply Nat.eqb_neq in Hsc. apply Nat.ltb_ge in Elt. lia.
+    rewrite (proj2 (Nat.eqb_neq _ _) Hne). cbn. apply Nat.eqb_neq. apply Nat.eqb_neq in Hsc. apply Nat.ltb_ge in Elt. lia. }
+  1-2: destruct (p <? c) eqn:Elt; [cbn; exact Hc |];
+    destruct (Nat.eq_dec p c) as [-> | Hne]; [exfalso; rewrite Nat.eqb_refl in Hc; discriminate |];
+    rewrite (proj2 (Nat.eqb_neq _ _) Hne); cbn; apply Nat.eqb_neq; apply Nat.eqb_neq in Hsc; apply Nat.ltb_ge in Elt; lia.
   - apply orb_false_iff in Hc as [H12 Hc3]; apply orb_false_iff in H12 as [Hc1 Hc2].
     apply orb_false_iff in Hsc as [H34 Hsc3]; apply orb_false_iff in H34 as [Hsc1 Hsc2].
     assert (Hs : (if false then false
@@ -1880,22 +1823,17 @@ Proof.
   intros D is_left i. induction i; intros k mask val Hlen Hok Hval c Hc; cbn in *; try reflexivity;
     try (apply andb_true_iff in Hok as [Ho1 Ho2];
          rewrite (IHi1 k mask val Hlen Ho1 Hval c Hc), (IHi2 k mask val Hlen Ho2 Hval c Hc); reflexivity).
-  - apply IHi with (k := k) (mask := mask); assumption.
-  - apply andb_true_iff in Hok as [Hne Hnth].
+  { apply IHi with (k := k) (mask := mask); assumption. }
+  { apply andb_true_iff in Hok as [Hne Hnth].
     assert (Hck : c < k) by (rewrite <- Hlen; destruct (le_lt_dec (length mask) c); [rewrite nth_overflow in Hc; [discriminate | exact l] | exact l]).
     destruct (b <? k) eqn:Elt; [cbn; apply Nat.eqb_neq; intro Heq; subst; rewrite Hc in Hnth; discriminate |].
     destruct (b =? k) eqn:Eb; [discriminate |].
-    cbn. apply Nat.eqb_neq. apply Nat.ltb_ge in Elt. apply Nat.eqb_neq in Eb. lia.
-  - apply andb_true_iff in Hok as [Hne Hnth].
-    assert (Hck : c < k) by (rewrite <- Hlen; destruct (le_lt_dec (length mask) c); [rewrite nth_overflow in Hc; [discriminate | exact l] | exact l]).
-    destruct (p <? k) eqn:Elt; [cbn; apply Nat.eqb_neq; intro Heq; subst; rewrite Hc in Hnth; discriminate |].
-    destruct (p =? k) eqn:Eb; [discriminate |].
-    cbn. apply Nat.eqb_neq. apply Nat.ltb_ge in Elt. apply Nat.eqb_neq in Eb. lia.
-  - apply andb_true_iff in Hok as [Hne Hnth].
-    assert (Hck : c < k) by (rewrite <- Hlen; destruct (le_lt_dec (length mask) c); [rewrite nth_overflow in Hc; [discriminate | exact l] | exact l]).
-    destruct (p <? k) eqn:Elt; [cbn; apply Nat.eqb_neq; intro Heq; subst; rewrite Hc in Hnth; discriminate |].
-    destruct (p =? k) eqn:Eb; [discriminate |].
-    cbn. apply Nat.eqb_neq. apply Nat.ltb_ge in Elt. apply Nat.eqb_neq in Eb. lia.
+    cbn. apply Nat.eqb_neq. apply Nat.ltb_ge in Elt. apply Nat.eqb_neq in Eb. lia. }
+  1-2: apply andb_true_iff in Hok as [Hne Hnth];
+    assert (Hck : c < k) by (rewrite <- Hlen; destruct (le_lt_dec (length mask) c); [rewrite nth_overflow in Hc; [discriminate | exact l] | exact l]);
+    destruct (p <? k) eqn:Elt; [cbn; apply Nat.eqb_neq; intro Heq; subst; rewrite Hc in Hnth; discriminate |];
+    destruct (p =? k) eqn:Eb; [discriminate |];
+    cbn; apply Nat.eqb_neq; apply Nat.ltb_ge in Elt; apply Nat.eqb_neq in Eb; lia.
   - assert (Hck : c < k) by (rewrite <- Hlen; destruct (le_lt_dec (length mask) c); [rewrite nth_overflow in Hc; [discriminate | exact l] | exact l]).
     assert (Hval' : forall c', nth c' (true :: mask) false = true ->
       cidx_uses_kinds true false false false false c' (lift_cidx 0 1 val) = false).
@@ -2190,7 +2128,10 @@ Proof.
     (P1 := fun env ls dl _ => forall is_left k mask, sum_mask_env is_left env k mask ->
              (fix go_is (ls0 : list (cidx D)) : bool :=
                 match ls0 with [] => true | hd :: rest => cidx_sum_ok is_left k mask hd && go_is rest end) ls = true);
-    intros is_left k mask Henv; cbn; try reflexivity.
+    intros is_left k mask Henv; cbn; try reflexivity;
+    try solve [rewrite (IHCTypeDemand1 is_left k mask Henv),
+                (IHCTypeDemand2 is_left (S k) (false :: mask) (sum_mask_env_cons_false _ _ _ _ _ _ Henv)); reflexivity];
+    try solve [apply (IHCTypeDemand is_left k mask Henv)].
   - rewrite (IHCTypeDemand is_left k mask Henv).
     match goal with
     | Hc : CIdxDemand _ _ _ |- _ => rewrite (cidx_demand_sum_ok D _ _ _ Hc is_left k mask Henv)
@@ -2202,7 +2143,6 @@ Proof.
         assert (Hnth : nth x mask false = false) by (destruct (nth x mask false) eqn:Eb; [destruct (Hmask x Eb) as [ec [Hlkc Hnatc]]; rewrite Hlkx in Hlkc; inversion Hlkc; subst; unfold cty_alpha_eq in Ha, Hnatc; rewrite Ha in Hnatc; discriminate | reflexivity]);
         rewrite (proj2 (Nat.eqb_neq _ _) Hne), Hnth; reflexivity
     end.
-  - apply (IHCTypeDemand is_left k mask Henv).
   - destruct Henv as [_ [[ek [A [B [Hlk [Hsum _]]]]] Hmask]].
     match goal with
     | Hlkb : clookup _ b = Some _, Ha : cty_alpha_eq (cannotation _) (CBox _ (CUniv _)) |- _ =>
@@ -2210,14 +2150,7 @@ Proof.
         assert (Hnth : nth b mask false = false) by (destruct (nth b mask false) eqn:Eb; [destruct (Hmask b Eb) as [ec [Hlkc Hnatc]]; rewrite Hlkb in Hlkc; inversion Hlkc; subst; unfold cty_alpha_eq in Ha, Hnatc; rewrite Ha in Hnatc; discriminate | reflexivity]);
         rewrite (proj2 (Nat.eqb_neq _ _) Hne), Hnth; reflexivity
     end.
-  - rewrite (IHCTypeDemand1 is_left k mask Henv),
-            (IHCTypeDemand2 is_left (S k) (false :: mask) (sum_mask_env_cons_false _ _ _ _ _ _ Henv)). reflexivity.
-  - rewrite (IHCTypeDemand1 is_left k mask Henv),
-            (IHCTypeDemand2 is_left (S k) (false :: mask) (sum_mask_env_cons_false _ _ _ _ _ _ Henv)). reflexivity.
-  - apply (IHCTypeDemand is_left k mask Henv).
   - rewrite (IHCTypeDemand1 is_left k mask Henv), (IHCTypeDemand2 is_left k mask Henv). reflexivity.
-  - apply (IHCTypeDemand is_left k mask Henv).
-  - apply (IHCTypeDemand is_left k mask Henv).
   - rewrite (IHCTypeDemand is_left k mask Henv), (IHCTypeDemand0 is_left k mask Henv). reflexivity.
   - match goal with
     | Hc : CIdxDemand _ _ _ |- _ => rewrite (cidx_demand_sum_ok D _ _ _ Hc is_left k mask Henv)
@@ -2236,12 +2169,10 @@ Proof.
   { induction i; intros k mask Hfa Hu; cbn in *; try reflexivity;
       try (apply orb_false_iff in Hu as [Hu1 Hu2]; rewrite (IHi1 k mask Hfa Hu1), (IHi2 k mask Hfa Hu2); reflexivity);
       try (apply IHi; assumption).
-    - rewrite Hu; reflexivity.
-    - assert (Hnth : nth b mask false = false) by (destruct (le_lt_dec (length mask) b); [apply nth_overflow; lia | rewrite Forall_forall in Hfa; symmetry; apply Hfa, nth_In; exact l]).
-      rewrite Hu, Hnth; reflexivity.
-    - assert (Hnth : nth p mask false = false) by (destruct (le_lt_dec (length mask) p); [apply nth_overflow; lia | rewrite Forall_forall in Hfa; symmetry; apply Hfa, nth_In; exact l]).
-      rewrite Hu, Hnth; reflexivity.
-    - assert (Hnth : nth p mask false = false) by (destruct (le_lt_dec (length mask) p); [apply nth_overflow; lia | rewrite Forall_forall in Hfa; symmetry; apply Hfa, nth_In; exact l]).
+    { rewrite Hu; reflexivity. }
+    { assert (Hnth : nth b mask false = false) by (destruct (le_lt_dec (length mask) b); [apply nth_overflow; lia | rewrite Forall_forall in Hfa; symmetry; apply Hfa, nth_In; exact l]).
+      rewrite Hu, Hnth; reflexivity. }
+    1-2: assert (Hnth : nth p mask false = false) by (destruct (le_lt_dec (length mask) p); [apply nth_overflow; lia | rewrite Forall_forall in Hfa; symmetry; apply Hfa, nth_In; exact l]);
       rewrite Hu, Hnth; reflexivity.
     - apply orb_false_iff in Hu as [H12 Hu3]; apply orb_false_iff in H12 as [Hu1 Hu2].
       rewrite Hu1.
@@ -2250,7 +2181,9 @@ Proof.
       rewrite (IHi1 (S k) (false :: mask) (Forall_cons _ eq_refl Hfa) Hu2),
               (IHi2 (S k) (false :: mask) (Forall_cons _ eq_refl Hfa) Hu3). reflexivity. }
   induction T using cty_ind_nested; intros k mask Hfa Hu; cbn in *; try reflexivity;
-    try (apply orb_false_iff in Hu as [Hu1 Hu2]; rewrite (IHT1 k mask Hfa Hu1), (IHT2 k mask Hfa Hu2); reflexivity).
+    try (apply orb_false_iff in Hu as [Hu1 Hu2]; rewrite (IHT1 k mask Hfa Hu1), (IHT2 k mask Hfa Hu2); reflexivity);
+    try solve [apply orb_false_iff in Hu as [Hu1 Hu2];
+        rewrite (IHT1 k mask Hfa Hu1), (IHT2 (S k) (false :: mask) (Forall_cons _ eq_refl Hfa) Hu2); reflexivity].
   - apply orb_false_iff in Hu as [Hu1 Hu2].
     rewrite (IHT k mask Hfa Hu1), (Hcidx len k mask Hfa Hu2). reflexivity.
   - assert (Hnth : nth x mask false = false) by (destruct (le_lt_dec (length mask) x); [apply nth_overflow; lia | rewrite Forall_forall in Hfa; symmetry; apply Hfa, nth_In; exact l]).
@@ -2258,10 +2191,6 @@ Proof.
   - apply IHT; assumption.
   - assert (Hnth : nth b mask false = false) by (destruct (le_lt_dec (length mask) b); [apply nth_overflow; lia | rewrite Forall_forall in Hfa; symmetry; apply Hfa, nth_In; exact l]).
     rewrite Hu, Hnth; reflexivity.
-  - apply orb_false_iff in Hu as [Hu1 Hu2].
-    rewrite (IHT1 k mask Hfa Hu1), (IHT2 (S k) (false :: mask) (Forall_cons _ eq_refl Hfa) Hu2). reflexivity.
-  - apply orb_false_iff in Hu as [Hu1 Hu2].
-    rewrite (IHT1 k mask Hfa Hu1), (IHT2 (S k) (false :: mask) (Forall_cons _ eq_refl Hfa) Hu2). reflexivity.
   - apply IHT; assumption.
   - induction fields as [| [[fn fg] ft] rest IHf]; cbn in *; [reflexivity |].
     inversion H; subst; cbn in H2. apply orb_false_iff in Hu as [Hu1 Hu2].
@@ -2291,12 +2220,8 @@ Lemma ren_spec_sum_subj : forall (D : JoinDomain) (scrut : cterm D) (mot : cty D
 Proof.
   intros D scrut mot rho Huse.
   destruct scrut; cbn in *; try (apply ren_unshift_cty; exact Huse).
-  - apply ren_subst_var_in_cty.
-  - destruct scrut; cbn in *; try (apply ren_unshift_cty; exact Huse);
-      (eapply ren_subst_sum_cty_gen with (mask := []);
-        [reflexivity | exact Huse | intros c Hc; destruct c; discriminate | intros; lia | reflexivity |
-         intros [| x'] Hx'; [lia | cbn; split; [lia | rewrite !Nat.sub_0_r; reflexivity]]]).
-  - destruct scrut; cbn in *; try (apply ren_unshift_cty; exact Huse);
+  { apply ren_subst_var_in_cty. }
+  1-2: destruct scrut; cbn in *; try (apply ren_unshift_cty; exact Huse);
       (eapply ren_subst_sum_cty_gen with (mask := []);
         [reflexivity | exact Huse | intros c Hc; destruct c; discriminate | intros; lia | reflexivity |
          intros [| x'] Hx'; [lia | cbn; split; [lia | rewrite !Nat.sub_0_r; reflexivity]]]).
@@ -2324,9 +2249,8 @@ Proof.
   { induction i; intros k Hu; cbn in *; try reflexivity;
       try (apply orb_false_iff in Hu as [Hu1 Hu2]; rewrite (IHi1 k Hu1), (IHi2 k Hu2); reflexivity);
       try (apply IHi; exact Hu).
-    - unfold ren_lift; destruct (Nat.ltb_spec b (S k)); apply Nat.eqb_neq; apply Nat.eqb_neq in Hu; lia.
-    - unfold ren_lift; destruct (Nat.ltb_spec p (S k)); apply Nat.eqb_neq; apply Nat.eqb_neq in Hu; lia.
-    - unfold ren_lift; destruct (Nat.ltb_spec p (S k)); apply Nat.eqb_neq; apply Nat.eqb_neq in Hu; lia.
+    { unfold ren_lift; destruct (Nat.ltb_spec b (S k)); apply Nat.eqb_neq; apply Nat.eqb_neq in Hu; lia. }
+    1-2: unfold ren_lift; destruct (Nat.ltb_spec p (S k)); apply Nat.eqb_neq; apply Nat.eqb_neq in Hu; lia.
     - apply orb_false_iff in Hu as [H12 Hu3]; apply orb_false_iff in H12 as [Hu1 Hu2].
       assert (Hs : (ren_lift (S k) 2 s =? k) = false) by (unfold ren_lift; destruct (Nat.ltb_spec s (S k)); apply Nat.eqb_neq; apply Nat.eqb_neq in Hu1; lia).
       rewrite Hs.
@@ -2337,21 +2261,16 @@ Proof.
       rewrite (IHi1 (S k) Hu2), (IHi2 (S k) Hu3). reflexivity. }
   induction T using cty_ind_nested; intros k Hu; cbn in *; try reflexivity;
     try (apply orb_false_iff in Hu as [Hu1 Hu2]; rewrite (IHT1 k Hu1), (IHT2 k Hu2); reflexivity).
-  - apply orb_false_iff in Hu as [Hu1 Hu2].
-    rewrite (IHT k Hu1), (Hcidx len k Hu2). reflexivity.
-  - unfold ren_lift; destruct (Nat.ltb_spec x (S k)); apply Nat.eqb_neq; apply Nat.eqb_neq in Hu; lia.
-  - apply IHT; exact Hu.
-  - unfold ren_lift; destruct (Nat.ltb_spec b (S k)); apply Nat.eqb_neq; apply Nat.eqb_neq in Hu; lia.
-  - apply orb_false_iff in Hu as [Hu1 Hu2].
-    rewrite (IHT1 k Hu1).
+  { apply orb_false_iff in Hu as [Hu1 Hu2].
+    rewrite (IHT k Hu1), (Hcidx len k Hu2). reflexivity. }
+  { unfold ren_lift; destruct (Nat.ltb_spec x (S k)); apply Nat.eqb_neq; apply Nat.eqb_neq in Hu; lia. }
+  { apply IHT; exact Hu. }
+  { unfold ren_lift; destruct (Nat.ltb_spec b (S k)); apply Nat.eqb_neq; apply Nat.eqb_neq in Hu; lia. }
+  1-2: apply orb_false_iff in Hu as [Hu1 Hu2];
+    rewrite (IHT1 k Hu1);
     replace (ren_cty (ren_shift (ren_lift (S k) 2)) T2) with (ren_cty (ren_lift (S (S k)) 2) T2)
-      by (symmetry; apply ren_cty_ext; apply ren_shift_lift_2).
-    rewrite (IHT2 (S k) Hu2). reflexivity.
-  - apply orb_false_iff in Hu as [Hu1 Hu2].
-    rewrite (IHT1 k Hu1).
-    replace (ren_cty (ren_shift (ren_lift (S k) 2)) T2) with (ren_cty (ren_lift (S (S k)) 2) T2)
-      by (symmetry; apply ren_cty_ext; apply ren_shift_lift_2).
-    rewrite (IHT2 (S k) Hu2). reflexivity.
+      by (symmetry; apply ren_cty_ext; apply ren_shift_lift_2);
+    rewrite (IHT2 (S k) Hu2); reflexivity.
   - apply IHT; exact Hu.
   - induction fields as [| [[fn fg] ft] rest IHf]; cbn in *; [reflexivity |].
     inversion H; subst; cbn in H2. apply orb_false_iff in Hu as [Hu1 Hu2].
@@ -2632,9 +2551,9 @@ Proof.
     (P := fun env1 T d _ => forall env2 rho Tvec, RenTypeEnv env1 env2 rho Tvec -> CTypeDemand env2 (ren_cty rho T) (Tvec d))
     (P0 := fun env1 fs df _ => forall env2 rho Tvec, RenTypeEnv env1 env2 rho Tvec -> CRecordFieldDemand env2 (map (fun '(fn, fg, ft) => (fn, fg, ren_cty rho ft)) fs) (Tvec df))
     (P1 := fun env1 ls dl _ => forall env2 rho Tvec, RenTypeEnv env1 env2 rho Tvec -> CIdxListDemand env2 (map (ren_cidx rho) ls) (Tvec dl));
-    intros env2 rho Tvec RTE; cbn.
-  - rewrite (rs_zero D _ _ _ _ (rte_spec _ _ _ _ RTE)). constructor.
-  - rewrite (rs_zero D _ _ _ _ (rte_spec _ _ _ _ RTE)). constructor.
+    intros env2 rho Tvec RTE; cbn;
+    try solve [rewrite (rs_zero D _ _ _ _ (rte_spec _ _ _ _ RTE)); constructor];
+    try solve [constructor; apply IHCTypeDemand; exact RTE].
   - match goal with
     | H1 : CTypeDemand _ ?elem ?de, H2 : CIdxDemand _ ?len ?dl |- _ =>
         pose proof (ctype_demand_length D _ _ _ H1) as Hde;
@@ -2642,7 +2561,6 @@ Proof.
         rewrite (rs_add D _ _ _ _ (rte_spec _ _ _ _ RTE) de dl Hde Hdl);
         constructor; [apply IHCTypeDemand; exact RTE | eapply ren_cidx_demand; eassumption]
     end.
-  - rewrite (rs_zero D _ _ _ _ (rte_spec _ _ _ _ RTE)). constructor.
   - match goal with
     | Hlk : clookup _ ?x = Some ?e, Ha : cty_alpha_eq (cannotation ?e) (CUniv ?lvl) |- _ =>
         destruct (rte_lookup _ _ _ _ RTE x e Hlk) as [e' [Hl' Heq]];
@@ -2693,7 +2611,6 @@ Proof.
             apply (IHCTypeDemand2 _ (ren_shift rho) (Tvec_cons Tvec)); apply RenTypeEnv_cons; exact RTE
           | cbn in *; exact Hal ]
     end.
-  - constructor; apply IHCTypeDemand; exact RTE.
   - match goal with
     | H1 : CTypeDemand _ ?l ?dl, H2 : CTypeDemand _ ?r ?dr |- _ =>
         pose proof (ctype_demand_length D _ _ _ H1) as Hdl;
@@ -2701,9 +2618,6 @@ Proof.
         rewrite (rs_add D _ _ _ _ (rte_spec _ _ _ _ RTE) dl dr Hdl Hdr);
         constructor; [apply IHCTypeDemand1 | apply IHCTypeDemand2]; exact RTE
     end.
-  - constructor; apply IHCTypeDemand; exact RTE.
-  - constructor; apply IHCTypeDemand; exact RTE.
-  - rewrite (rs_zero D _ _ _ _ (rte_spec _ _ _ _ RTE)). constructor.
   - match goal with
     | H1 : CTypeDemand _ _ ?dt, Hr : CRecordFieldDemand ?E _ ?drest |- _ =>
         pose proof (ctype_demand_length D _ _ _ H1) as Hdt;
@@ -2711,7 +2625,6 @@ Proof.
         rewrite (rs_add D _ _ _ _ (rte_spec _ _ _ _ RTE) dt drest Hdt Hdr)
     end.
     constructor; [apply IHCTypeDemand | apply IHCTypeDemand0]; exact RTE.
-  - rewrite (rs_zero D _ _ _ _ (rte_spec _ _ _ _ RTE)). constructor.
   - match goal with
     | H1 : CIdxDemand _ _ ?di, Hr : CIdxListDemand ?E _ ?drest |- _ =>
         pose proof (cidx_demand_length D _ _ _ H1) as Hdi;
@@ -2731,8 +2644,8 @@ Proof.
   induction H using CUniverseLevel_ind_mut with
     (P := fun env1 T lvl _ => forall env2 rho Tvec, RenTypeEnv env1 env2 rho Tvec -> CUniverseLevel env2 (ren_cty rho T) lvl)
     (P0 := fun env1 fs lvl _ => forall env2 rho Tvec, RenTypeEnv env1 env2 rho Tvec -> CRecordFieldLevel env2 (map (fun '(fn, fg, ft) => (fn, fg, ren_cty rho ft)) fs) lvl);
-    intros env2 rho Tvec RTE; cbn; try constructor.
-  - eapply IHCUniverseLevel; exact RTE.
+    intros env2 rho Tvec RTE; cbn; try constructor;
+    try solve [eapply IHCUniverseLevel; exact RTE].
   - match goal with
     | Hlk : clookup _ ?x = Some ?e, Ha : cty_alpha_eq (cannotation ?e) (CUniv ?lvl) |- _ =>
         destruct (rte_lookup _ _ _ _ RTE x e Hlk) as [e' [Hl' Heq]];
@@ -2741,7 +2654,6 @@ Proof.
         apply (ren_cty_eq_CUniv D (plus (S (rho x)))) in Hun;
         eapply CLevelTVar; [exact Hl' | exact Hun]
     end.
-  - eapply IHCUniverseLevel; exact RTE.
   - match goal with
     | Hlk : clookup _ ?b = Some ?e, Ha : cty_alpha_eq (cannotation ?e) (CBox ?q (CUniv ?lvl)) |- _ =>
         destruct (rte_lookup _ _ _ _ RTE b e Hlk) as [e' [Hl' Heq]];
@@ -2756,28 +2668,15 @@ Proof.
   - eapply IHCUniverseLevel1; exact RTE.
   - apply (IHCUniverseLevel2 _ (ren_shift rho) (Tvec_cons Tvec)).
     apply RenTypeEnv_cons; exact RTE.
-  - eapply IHCUniverseLevel; exact RTE.
   - eapply IHCUniverseLevel1; exact RTE.
   - eapply IHCUniverseLevel2; exact RTE.
-  - eapply IHCUniverseLevel; exact RTE.
-  - eapply IHCUniverseLevel; exact RTE.
   - eapply IHCUniverseLevel0; exact RTE.
 Qed.
 
 Lemma cidx_eqb_ren : forall (D : JoinDomain) rho (a b : cidx D),
   cidx_eqb a b = true -> cidx_eqb (ren_cidx rho a) (ren_cidx rho b) = true.
 Proof.
-  intros D rho a. revert rho.
-  induction a; intros rho b0 H; destruct b0; cbn in *; try discriminate; try reflexivity.
-  - apply Nat.eqb_eq in H. subst. apply Nat.eqb_refl.
-  - exact H.
-  - apply andb_true_iff in H as [H1 H2]. rewrite (IHa1 _ _ H1), (IHa2 _ _ H2). reflexivity.
-  - apply andb_true_iff in H as [H1 H2]. rewrite H1, (IHa _ _ H2). reflexivity.
-  - apply Nat.eqb_eq in H. subst. apply Nat.eqb_refl.
-  - apply Nat.eqb_eq in H. subst. apply Nat.eqb_refl.
-  - apply Nat.eqb_eq in H. subst. apply Nat.eqb_refl.
-  - apply andb_true_iff in H as [H1 H2]. apply andb_true_iff in H1 as [Hs Hl].
-    apply Nat.eqb_eq in Hs. rewrite Hs, Nat.eqb_refl, (IHa1 _ _ Hl), (IHa2 _ _ H2). reflexivity.
+  intros D rho a b H. apply cidx_eqb_sound in H as ->. apply cidx_eqb_refl.
 Qed.
 
 Lemma ren_subty : forall (D : JoinDomain) (env1 env2 : cenv D) rho Tvec A B,
@@ -4166,8 +4065,7 @@ Lemma strengthen_weaken_ctype_demand : forall (D : JoinDomain) (T : cty D) (b : 
   CTypeDemand (env_a ++ env_b) T (vec_remove (length env_a) d).
 Proof.
   intros D T. induction T using cty_ind_nested; intros bnd env_a env_b d Htd; cbn in Htd.
-  - inversion Htd; subst. rewrite weaken_cenv_length, <- length_app, vec_remove_zero; [constructor | (try rewrite length_app in *); lia].
-  - inversion Htd; subst. rewrite weaken_cenv_length, <- length_app, vec_remove_zero; [constructor | (try rewrite length_app in *); lia].
+  1-2: inversion Htd; subst; rewrite weaken_cenv_length, <- length_app, vec_remove_zero; [constructor | (try rewrite length_app in *); lia].
   - inversion Htd; subst.
     match goal with
     | H1 : CTypeDemand _ _ de, H2 : CIdxDemand _ _ dl |- _ =>
@@ -4576,8 +4474,7 @@ Proof.
              exists dl', CIdxListDemand (weaken_cenv b0 env_a env_b0) (map (ren_cidx (weaken_rho (length env_a))) ls) dl' /\
                          vec_allows dl' (vec_insert_zero (length env_a) dl));
     intros b0 env_a env_b0 Henv1; subst env; cbn.
-  - eexists; split; [constructor | rewrite weaken_cenv_length, length_app, vec_insert_zero_zero; [apply vec_allows_refl | lia]].
-  - eexists; split; [constructor | rewrite weaken_cenv_length, length_app, vec_insert_zero_zero; [apply vec_allows_refl | lia]].
+  1-2: eexists; split; [constructor | rewrite weaken_cenv_length, length_app, vec_insert_zero_zero; [apply vec_allows_refl | lia]].
   - destruct (IHCTypeDemand b0 env_a env_b0 eq_refl) as [de' [Hde' Hale]].
     match goal with
     | Htd : CTypeDemand _ _ _, Hidx : CIdxDemand _ _ _ |- _ =>
@@ -4737,15 +4634,10 @@ Proof.
     + constructor.
       * apply swap_RenSpec; cbn; lia.
       * intros [| [| x']] e Hl; cbn in Hl.
-        -- inversion Hl; subst; cbn.
-           eexists; split; [reflexivity |].
-           cbn [cannotation].
-           rewrite lift_as_weaken_rho, !ren_cty_comp.
-           apply ren_cty_ext; intros [| y]; unfold swap_rho, weaken_rho; cbn; reflexivity.
-        -- inversion Hl; subst; cbn.
-           eexists; split; [reflexivity |].
-           cbn [cannotation].
-           rewrite lift_as_weaken_rho, !ren_cty_comp.
+        1-2: inversion Hl; subst; cbn;
+           eexists; split; [reflexivity |];
+           cbn [cannotation];
+           rewrite lift_as_weaken_rho, !ren_cty_comp;
            apply ren_cty_ext; intros [| y]; unfold swap_rho, weaken_rho; cbn; reflexivity.
         -- exists e; split; [exact Hl |].
            rewrite ren_cty_comp. apply ren_cty_ext; intro y; unfold swap_rho; cbn; reflexivity.
