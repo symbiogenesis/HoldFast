@@ -12,7 +12,8 @@ enum { STACK = MAX_BYTES + 1, OUTPUT = STACK + MAX_STACK + 2, PAIR_BYTES = 3 * 2
 enum { LIMIT = 7, ACCEPT = 35 };
 enum { SYMBOLS = OUTPUT + MAX_OUTPUT + 2, SYMBOL_BYTES = 7 * (MAX_BYTES + 1) };
 
-static unsigned char backing[SYMBOLS + SYMBOL_BYTES + 1];
+enum { TABLE = SYMBOLS + SYMBOL_BYTES + 2 };
+static unsigned char backing[TABLE + SYMBOL_BYTES + 1];
 
 unsigned long holdfast_outline(unsigned char *, struct holdfast_span_byte *,
                                struct holdfast_span_byte *, struct holdfast_span_byte *,
@@ -20,7 +21,10 @@ unsigned long holdfast_outline(unsigned char *, struct holdfast_span_byte *,
 unsigned long holdfast_symbols(unsigned char *, struct holdfast_span_byte *,
                                struct holdfast_span_byte *, struct holdfast_span_byte *);
 unsigned long holdfast_expressions(unsigned char *, struct holdfast_span_byte *,
+                                   struct holdfast_span_byte *,
                                    struct holdfast_span_byte *, struct holdfast_span_byte *);
+unsigned char holdfast_applications(unsigned char *, struct holdfast_span_byte *,
+                                    struct holdfast_span_byte *, struct holdfast_span_byte *);
 unsigned long holdfast_types(unsigned char *, struct holdfast_span_byte *,
                              struct holdfast_span_byte *, struct holdfast_span_byte *,
                              struct holdfast_span_byte *);
@@ -73,8 +77,22 @@ int main(int argc, char **argv)
                 backing[SYMBOLS - 1] != 255 || backing[SYMBOLS + SYMBOL_BYTES] != 255) return 2;
             size_t start = offset + n;
             struct holdfast_span_byte words = {SYMBOLS, SYMBOLS, count, 1, 1, 0};
+            struct holdfast_span_byte table = {TABLE, TABLE, count, 1, 1, 1};
+            backing[TABLE - 1] = backing[TABLE + count] = 255;
+            unsigned char decision = holdfast_applications(backing, &words, &stack, &table);
+            if (backing[STACK - 1] != 255 || backing[STACK + capacity] != 255 ||
+                backing[TABLE - 1] != 255 || backing[TABLE + count] != 255) return 2;
+            if (decision == LIMIT) {
+                if (output - result.Written < 7) return 3;
+                memcpy(backing + start, backing + TABLE, 7);
+                result.Written += 7;
+                result.Verdict = LIMIT;
+                goto publish;
+            }
+            if (decision != ACCEPT) return 2;
+            struct holdfast_span_byte applications = {TABLE, TABLE, count, 1, 1, 0};
             struct holdfast_span_byte expressions = {start, start, output - result.Written, 1, 1, 1};
-            size_t k = holdfast_expressions(backing, &words, &stack, &expressions);
+            size_t k = holdfast_expressions(backing, &words, &applications, &stack, &expressions);
             if (backing[STACK - 1] != 255 || backing[STACK + capacity] != 255 ||
                 backing[OUTPUT - 1] != 255 || backing[OUTPUT + output] != 255 ||
                 k > output - result.Written || k % 7) return 2;

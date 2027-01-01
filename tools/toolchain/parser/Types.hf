@@ -45,6 +45,9 @@ private const byte InWord = 172u8;
 private const byte Disjunction = 182u8;
 private const byte Implies = 184u8;
 private const byte OutWord = 186u8;
+private const byte LessEqual = 187u8;
+private const byte NotEqual = 189u8;
+private const byte AsOrIs = 190u8;
 
 // Each push opens one node. Each pop emits its final kind and complete
 // byte range. Even an unnamed parameter and its equal-span type have
@@ -316,7 +319,7 @@ private Action Head(in Span<byte> tape, usize pos, byte rule, byte tag, byte sec
 
 private bool Operator(byte tag)
 {
-    return tag == Symbolic || (tag >= Disjunction && tag <= Implies) ||
+    return tag == Symbolic || (tag >= LessEqual && tag <= NotEqual) || (tag >= Disjunction && tag <= Implies) ||
            tag == 33u8 || tag == 37u8 || tag == 38u8 ||
            tag == 42u8 || tag == 43u8 || tag == 45u8 || tag == 47u8 ||
            tag == Less || tag == Greater || tag == 94u8 || tag == 124u8 || tag == 126u8;
@@ -742,6 +745,124 @@ private State Advance(in Span<byte> tape, ref Span<byte> stack, State s, Event s
         return Seek(s, site, token);
     }
     return Apply(in tape, ref stack, s, site);
+}
+
+// [Generic application followers](../../../docs/language/surface-grammar.md#bindings-match-arms-and-generic-calls).
+// A bare '>' is deliberately absent. Nested type arguments use Arguments
+// directly, without testing followers inside the outer type.
+private bool Follower(byte tag)
+{
+    return tag == Paren || tag == EndParen || tag == EndBracket || tag == EndBrace ||
+           tag == Colon || tag == 59u8 || tag == Comma || tag == Dot || tag == 63u8 ||
+           tag == Symbolic || tag == 124u8 || tag == 181u8 || tag == 94u8 ||
+           tag == Disjunction || tag == 183u8 || tag == 38u8 || tag == Bracket ||
+           tag == 4u8 || tag == Effects || tag == Less || (tag >= LessEqual && tag <= AsOrIs);
+}
+
+private State StartArgument(in Span<byte> tape, usize pos)
+    ~> reads(tape), calls(Offset)
+    requires tape.CanRead
+{
+    return State(Frame(Argument, Offset(in tape, pos.WrappingAdd(1usize))), 0usize,
+                 pos, pos, Event(0u8, 0usize, 0usize));
+}
+
+private record Probe(State Active, Event Decision, usize Spent);
+private record Window(usize Begin, usize Start, usize Budget);
+
+private Probe Probing(State s)
+{
+    return Probe(s, Event(0u8, 0usize, 0usize), 0usize);
+}
+
+// The table shares the token tape's stride. At an argument's first token,
+// cache its outer production and source span. No argument starts with '<',
+// so its slot cannot overwrite a decision. The expression pass only follows
+// these entries after a full list and follower have committed the opening.
+private Probe ProbeStep(in Span<byte> tape, ref Span<byte> table, State s, Window w)
+    ~> reads(tape), writes(table), calls(StartArgument, Probing, Fetch, Put, Read, Follower)
+    requires tape.CanRead && table.CanRead && table.CanWrite
+{
+    let limit = Event(Limit, w.Start, w.Start);
+    let no = Event(0u8, 0usize, 0usize);
+    let spent = s.Pos.WrappingSub(w.Begin).WrappingAdd(7usize);
+    if (s.Output.Code == Limit || spent > w.Budget) { return Probe(s, limit, spent); }
+    if (s.Output.Code == Syntax) { return Probe(s, no, spent); }
+    if (s.Current.Rule != 0u8) { return Probing(s); }
+    if (Put(ref table, s.Cursor, s.Output) > table.Length) { return Probe(s, limit, spent); }
+    let comma = Read(in tape, s.Pos) == Comma;
+    let tail = if (comma) s.Pos.WrappingAdd(7usize) else s.Pos;
+    let closing = Fetch(in tape, tail);
+    if (closing.Code == Greater) {
+        let total = tail.WrappingSub(w.Begin).WrappingAdd(14usize);
+        if (total > w.Budget) { return Probe(s, limit, total); }
+        if (Follower(Read(in tape, tail.WrappingAdd(7usize)))) {
+            return Probe(s, Event(1u8, w.Start, closing.Last), total);
+        }
+        return Probe(s, no, total);
+    }
+    if (!comma) { return Probe(s, no, spent); }
+    return Probing(StartArgument(in tape, tail));
+}
+
+private Probe Application(in Span<byte> tape, ref Span<byte> stack, ref Span<byte> table, usize pos, usize budget)
+    ~> reads(tape), writes(stack, table), calls(StartArgument, Probing, Fetch, Apply, ProbeStep)
+    requires tape.CanRead && stack.CanRead && stack.CanWrite && table.CanRead && table.CanWrite
+{
+    let opening = Fetch(in tape, pos);
+    let w = Window(pos.WrappingAdd(7usize), opening.First, budget);
+    var p = Probing(StartArgument(in tape, w.Begin));
+    var fuel = budget.WrappingMul(3usize);
+    while (fuel > 0usize && p.Spent == 0usize)
+        invariant stack.CanRead && stack.CanWrite && table.CanRead && table.CanWrite
+        decreases fuel
+    {
+        // Like an annotation in a body, an argument can finish before
+        // the end of its containing site. Its own separator decides.
+        let s = Apply(in tape, ref stack, p.Active, Event(114u8, 0usize, 65536usize));
+        p = ProbeStep(in tape, ref table, s, w);
+        fuel = fuel - 1usize;
+    }
+    if (p.Spent == 0usize) { return Probe(p.Active, Event(Limit, w.Start, w.Start), budget); }
+    return p;
+}
+
+private usize Decide(in Span<byte> tape, ref Span<byte> stack, ref Span<byte> table, usize pos, usize budget)
+    ~> reads(tape), writes(stack, table), calls(Read, Application, Put)
+    requires tape.CanRead && stack.CanRead && stack.CanWrite && table.CanRead && table.CanWrite
+{
+    if (Read(in tape, pos) != Less) { return budget; }
+    let probe = Application(in tape, ref stack, ref table, pos, budget);
+    if (probe.Decision.Code == Limit || probe.Spent > budget) {
+        if (Put(ref table, 0usize, probe.Decision) != 7usize) { return 1400002usize; }
+        return 1400001usize;
+    }
+    if (Put(ref table, pos, probe.Decision) > table.Length) { return 1400002usize; }
+    return budget - probe.Spent;
+}
+
+// Charge argument ranges, separators and followers in seven-byte units
+// against one 200,000-token allowance, including failed probes.
+public byte Applications(in Span<byte> tape, ref Span<byte> stack, ref Span<byte> table)
+    ~> reads(tape), writes(stack, table), calls(Decide)
+    requires tape.CanRead && stack.CanRead && stack.CanWrite && table.CanRead && table.CanWrite
+{
+    if (tape.Length > 458759usize || tape.Length > table.Length || !tape.Disjoint(stack) ||
+        !tape.Disjoint(table) || !stack.Disjoint(table)) { return 0u8; }
+    var budget = 1400000usize;
+    var pos = 0usize;
+    var left = tape.Length;
+    while (left >= 7usize && budget <= 1400000usize)
+        invariant stack.CanRead && stack.CanWrite && table.CanRead && table.CanWrite
+        decreases left
+    {
+        left = left - 7usize;
+        budget = Decide(in tape, ref stack, ref table, pos, budget);
+        pos = pos.WrappingAdd(7usize);
+    }
+    if (budget == 1400001usize) { return Limit; }
+    if (budget > 1400000usize) { return 0u8; }
+    return Accepted;
 }
 
 private record Receipt(usize Written, bool Done);

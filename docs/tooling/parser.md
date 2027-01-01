@@ -221,19 +221,37 @@ argument.
 
 The parser uses the [operator table](../language/reference.md#expressions-and-operators)
 for prefix operations, arithmetic, bitwise operations, ranges, pipelines,
-single comparisons, logical connectives and right-associative implication.
-It also recognizes literals, names, holes, groups, unit, member and
-index projections, propagation and calls with optional labels. An
-operand outside this fragment gets `"unsupported"` in place of the tree.
-This includes comparison chains and an operand containing `<` followed
-anywhere by `>`, which can require the
-[generic application probe](../language/surface-grammar.md#bindings-match-arms-and-generic-calls).
-No partial tree survives. The parser still checks nested controls.
+comparisons, logical connectives and right-associative implication.
+A [chain](../../tools/toolchain/parser/Expressions.hf#Extend) has one child
+per operand and an ordered list of operator spans. Equality preserves the
+direction of the chain. A direction change or `!=` in a chain fails at
+the first operand. A single comparison remains binary.
+
+For `Outer(F < A, B > 7)`, the [probe](../../tools/toolchain/parser/Types.hf#Application)
+reads two possible type arguments but rejects `7` as a
+[follower](../language/surface-grammar.md#bindings-match-arms-and-generic-calls).
+The call has two comparison arguments. Replacing `7` with `&value` gives
+the call one argument, a bitwise expression whose left child is `F<A, B>`.
+The type parser saves each argument's outer category and source range
+in a separate table. The [postfix parser](../../tools/toolchain/parser/Expressions.hf#Specialize)
+uses those entries only after a complete list and an allowed follower.
+Each `generic_application` has the callee followed by its `generic_argument`
+children. The table uses seven bytes per token. Probes share a budget
+of 200,000 tokens over the file, counting failed attempts, nested
+argument ranges, separators and followers.
+
+The parser also recognizes literals, names, holes, groups, tuples, unit,
+operator values, member and index projections, propagation, calls with
+optional labels, `out let` and `out var` arguments, conditional expressions
+and expression lambdas with unannotated parameters. An operand outside
+this fragment gets `"unsupported"` in place of the tree. For example,
+the index still checks the return inside a block lambda even though
+the enclosing call has no tree. No partial tree survives.
 At 256 consecutive prefix operators the stack is full. A 257th
 operator reports a limit at that operator. The
 [reader](../../tools/toolchain/native_parser.py#_expression)
-checks child order and source tokens, including the boundaries of
-calls, labels, members and indices.
+checks child order, source tokens, list separators, chain directions,
+application followers and the boundaries of calls, labels, members and indices.
 
 The parser reads [classified tokens](../../tools/toolchain/parser/Declarations.hf#Symbols)
 without trivia. It saves up to 256 continuations in three-byte slots,

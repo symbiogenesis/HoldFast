@@ -6,3 +6,9 @@ unsigned long holdfast_types(unsigned char *data, struct holdfast_span_byte *sym
 {
     return Types(data, symbols, declarations, stack, dst);
 }
+
+unsigned char holdfast_applications(unsigned char *data, struct holdfast_span_byte *symbols,
+                                    struct holdfast_span_byte *stack, struct holdfast_span_byte *table)
+{
+    return Applications(data, symbols, stack, table);
+}

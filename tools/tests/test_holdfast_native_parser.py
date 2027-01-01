@@ -369,6 +369,46 @@ def _expression() -> None:
             parse(events.replace(old, new))
 
 
+def _angles() -> None:
+    source = b"return F<T,2>(x)<y<z;"
+    layout = [[0, 6], *[[i, i + 1] for i in range(7, len(source))]]
+    events = b"""176 0 21
+50 7 8
+91 9 10
+106 11 12
+73 7 13
+50 14 15
+66 14 15
+67 7 16
+50 17 18
+50 19 20
+69 7 20
+70 0 21
+35 21 21
+35 21 21
+"""
+
+    def parse(text: bytes, data: bytes) -> list[dict[str, object]]:
+        [control] = native_parser._controls(text, layout, {}, native_parser._events(_transcript(data)), False)
+        return cast("list[dict[str, object]]", control["expression"])
+
+    tree = parse(source, events)
+    ensure([tree[i]["category"] for i in (1, 2)] == ["type", "nat"]
+           and tree[3] == {"kind": "generic_application", "span": [7, 13], "children": [0, 1, 2]}
+           and tree[-1] == {"kind": "comparison_chain", "span": [7, 20], "children": [6, 7, 8],
+                            "operators": [[16, 17], [18, 19]]}, "changed application or comparison operand identity")
+    for old, new in (
+        (b"91 9 10", b"106 9 10"), (b"91 9 10", b"50 9 10"), (b"91 9 10\n", b""),
+        (b"106 11 12", b"106 11 13"), (b"73 7 13", b"73 7 12"), (b"73 7 13", b"67 7 13"),
+        (b"69 7 20", b"58 7 20"), (b"50 17 18\n", b""), (b"69 7 20", b"69 7 18"),
+    ):
+        with raises(ValueError, msg="accepted a malformed argument list or chain"):
+            parse(source, events.replace(old, new))
+    for text in (source.replace(b",", b"+"), source.replace(b"<z", b">z"), source.replace(b">(", b">7")):
+        with raises(ValueError, msg="ignored the application separator, comparison direction or follower"):
+            parse(text, events)
+
+
 def _shared_ref() -> None:
     source = b"return shared /* view */ ref x;"
     layout = [[0, 6], [7, 13], [14, 24], [25, 28], [29, 30], [30, 31]]
@@ -403,7 +443,18 @@ def _comparison() -> str:
     by_name = {row["name"]: row for row in pairs}
     ensure(by_name["control-shared-ref"]["expression_nodes"] == 5, "shared name or loan operator lost")
     ensure(by_name["control-depth"]["expression_nodes"] == 201, "lost deep prefix operators")
-    ensure(by_name["control-unsupported"]["unsupported_expressions"] == 3, "misread a generic or wider operand")
+    ensure(by_name["control-unsupported"]["unsupported_expressions"] == 3, "misread a wider operand")
+    ensure(by_name["control-chain-generic"]["expressions"] == 3
+           and by_name["control-chain-generic"]["applications"] == 1
+           and by_name["control-chains"]["chains"] == 3, "lost a callback, chain or ambiguous bitwise application")
+    ensure(by_name["control-angles"]["applications"] == 13, "wrong comparison versus application disambiguation")
+    ensure(len(cast("list[str]", by_name["control-type-arguments"]["generic_arguments"])) == 13,
+           "lost a generic argument kind")
+    ensure({"lambda", "lambda_parameter", "tuple", "if_expression", "operator", "out_variable"}
+           <= set(cast("list[str]", by_name["control-functions"]["expression_kinds"])),
+           "lost nested parameter, tuple or conditional roles")
+    ensure(cast("dict[str, int]", report["application_budget"])["budget"] == 200_000,
+           "changed aggregate application budget")
     ensure(by_name["control-postfix"]["expressions"] == 3 and by_name["control-precedence"]["expressions"] == 4,
            "lost postfix or infix expressions")
     families = by_name["declaration-families"]
@@ -480,6 +531,7 @@ def cases() -> list[Case]:
         Case("native template hole spans, layouts and ownership", _template),
         Case("native control keywords and nested exit boundaries", _control),
         Case("native expression reductions, argument ownership and exact operator sites", _expression),
+        Case("native generic argument categories, followers and comparison chains", _angles),
         Case("native shared loan prefix and contextual name", _shared_ref),
         Case("native parser migration corpus and bounded parenthesis indices", _comparison, lane="toolchain"),
     ]

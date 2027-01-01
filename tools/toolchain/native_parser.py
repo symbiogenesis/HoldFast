@@ -318,10 +318,17 @@ _CONTROL = dict(enumerate(("if", "while", "match", "return", "break", "continue"
 _KEYWORDS = {kind.encode() for kind in _CONTROL.values() if kind != "return_clause"}
 _EXPR = dict(enumerate(("name", "bool", "nat", "string", "character", "hole", "pipe_placeholder", "unary",
                         "binary", "pipe", "range", "member", "propagate"), 50))
-_EXPR.update(enumerate(("group", "index", "argument", "call", "unit"), 64))
+_EXPR.update(enumerate(("group", "index", "argument", "call", "unit", "comparison_chain"), 64))
+_EXPR.update(enumerate(("tuple", "generic_application", "if_expression", "lambda",
+                        "lambda_parameter", "operator", "out_variable"), 72))
 _ATOMS = frozenset({"name", "bool", "nat", "string", "character", "hole", "pipe_placeholder", "unit"})
 _INFIX = frozenset(b"==> <==> || && == != < <= > >= | ^ & + - * / %".split())
 _PREFIX = frozenset(b"! - ~ * & move in ref out await spawn commit".split())
+_SYMBOLIC = _INFIX | {b"!", b"~"}
+_GENERIC_FOLLOWERS = frozenset(b"( ) ] } : ; , . ? == != | |> ^ && || & [ => ~> < <= >= is as".split())
+_ARGUMENT_KINDS = {code + 80: _TYPE_KINDS[code] for code in (11, 12, 13, 16, 17, 18, 23, 24, 25, 26, 27, 28, 29)}
+_SPECIAL_LEAVES = frozenset({"lambda_parameter", "out_variable", "operator", "generic_argument"})
+_ATTACHED = {"call": "argument", "generic_application": "generic_argument", "lambda": "lambda_parameter"}
 
 
 def _leaf(kind: str, word: bytes) -> bool:
@@ -339,6 +346,35 @@ def _leaf(kind: str, word: bytes) -> bool:
     return len(word) > 1 and word.startswith(quote) and word.endswith(quote)
 
 
+def _generic_site(kind: str, parts: list[bytes]) -> bool:
+    """Check the outer argument category without interpreting a computed type or grouped value."""
+    first = parts[0]
+    if kind in _ATOMS:
+        return len(parts) == 1 and _leaf(kind, first)
+    if kind == "lifetime":
+        return len(parts) == 1 and first.startswith(b"'") and _leaf("name", first[1:])
+    if kind == "operator":
+        return len(parts) == 3 and first == b"(" and parts[1] in _SYMBOLIC and parts[2] == b")"
+    if kind == "group":
+        return (len(parts) >= 3 and first == b"(" and parts[-1] == b")"
+                and not (len(parts) == 3 and parts[1] in _SYMBOLIC))
+    if kind == "computed_type":
+        return len(parts) >= 4 and parts[:2] == [b"type", b"["] and parts[-1] == b"]"
+    if kind == "type_argument":
+        return len(parts) >= 2 and first == b"type" and parts[1] != b"["
+    if kind == "function_type":
+        return first in {b"Fn", b"FnMut", b"FnOnce"} and b"->" in parts
+    if kind == "modified_type":
+        return len(parts) > 1 and (first in _PREFIX | {b"ghost", b"tracked", b"scoped", b"owned"}
+                                   or parts[:2] == [b"shared", b"ref"])
+    if kind != "type" or not _leaf("name", first):
+        return False
+    i = 1
+    while i + 1 < len(parts) and parts[i] == b"." and _leaf("name", parts[i + 1]):
+        i += 2
+    return i == len(parts) or (i + 2 < len(parts) and parts[i] == b"<" and parts[-1] == b">")
+
+
 def _expression(words: list[bytes], tokens: list[tuple[int, int]], starts: dict[int, int], ends: dict[int, int],
                 events: Iterator[tuple[int, int, int, list[int], bool]], control: list[int],
                 left: int, right: int) -> list[_Node] | str:
@@ -347,12 +383,43 @@ def _expression(words: list[bytes], tokens: list[tuple[int, int]], starts: dict[
     stack: list[int] = []
     bounds: list[tuple[int, int]] = []
 
+    def separated(i: int, j: int, children: list[int]) -> bool:
+        for index, child in enumerate(children):
+            a, b = bounds[child]
+            if (index and (i >= j or words[i] != b",")) or a != i + int(bool(index)) or b > j:
+                return False
+            i = b
+        return i == j or (bool(children) and i + 1 == j and words[i] == b",")
+
     def gaps(kind: str, i: int, j: int, children: list[int]) -> tuple[bool, int | None]:
         if kind == "unit":
             return words[i:j] == [b"(", b")"], None
         if kind in _ATOMS:
             return i + 1 == j and _leaf(kind, words[i]), None
+        if kind == "operator":
+            return _generic_site(kind, words[i:j]), i + 1
+        if kind == "out_variable":
+            return (i + 3 == j and words[i] == b"out" and words[i + 1] in {b"var", b"let"}
+                    and _leaf("name", words[i + 2])), i + 2
+        if kind == "lambda_parameter":
+            return i + 1 == j and _leaf("name", words[i]), i
         a, b = bounds[children[0]]
+        if kind == "lambda":
+            body, end = bounds[children[-1]]
+            if end != j or body <= i or words[body - 1] != b"=>":
+                return False, None
+            if i == a and len(children) == 2:
+                return b + 1 == body, None
+            return (body >= i + 3 and words[i] == b"(" and words[body - 2] == b")"
+                    and separated(i + 1, body - 2, children[:-1])), None
+        if kind == "tuple":
+            return (len(children) >= 2 and words[i] == b"(" and words[j - 1] == b")"
+                    and separated(i + 1, j - 1, children)), None
+        if kind == "if_expression":
+            c, d = bounds[children[1]]
+            e, f = bounds[children[2]]
+            return (i + 2 == a and words[i:a] == [b"if", b"("] and c == b + 1 and words[b] == b")"
+                    and e == d + 1 and words[d] == b"else" and f == j), None
         if kind == "group":
             return (i + 1, j - 1) == (a, b) and words[i] == b"(" and words[b] == b")", None
         if kind == "unary":
@@ -367,18 +434,24 @@ def _expression(words: list[bytes], tokens: list[tuple[int, int]], starts: dict[
             return b + 2 == j and words[b] == b"." and _leaf("name", words[b + 1]), b + 1
         if kind == "propagate":
             return b + 1 == j and words[b] == b"?", None
+        if kind == "comparison_chain":
+            direction = b""
+            for child in children[1:]:
+                c, d = bounds[child]
+                if b >= j or b + 1 != c or words[b] not in {b"<", b"<=", b"==", b">=", b">"}:
+                    return False, None
+                if words[b] != b"==":
+                    if direction and direction != words[b][:1]:
+                        return False, None
+                    direction = words[b][:1]
+                b = d
+            return len(children) >= 3 and b == j, None
         if kind == "call":
-            if words[b] != b"(" or words[j - 1] != b")":
-                return False, None
-            if len(children) == 1:
-                return b + 2 == j, None
-            for index, child in enumerate(children[1:]):
-                if words[b] != (b"," if index else b"(") or bounds[child][0] != b + 1:
-                    return False, None
-                b = bounds[child][1]
-                if b >= j:
-                    return False, None
-            return b + 1 == j or (b + 2 == j and words[b] == b","), None
+            return words[b] == b"(" and words[j - 1] == b")" and separated(b + 1, j - 1, children[1:]), None
+        if kind == "generic_application":
+            return (len(children) >= 2 and words[b] == b"<" and words[j - 1] == b">"
+                    and j < len(words) and words[j] in _GENERIC_FOLLOWERS
+                    and separated(b + 1, j - 1, children[1:])), None
         c, d = bounds[children[1]]
         if kind == "index":
             return (b + 1, j - 1) == (c, d) and words[b] == b"[" and words[d] == b"]", None
@@ -391,31 +464,46 @@ def _expression(words: list[bytes], tokens: list[tuple[int, int]], starts: dict[
         if code == 71 and [start, stop] == control and not rows:
             return "unsupported"
         if code == 70 and [start, stop] == control and len(stack) == 1 and bounds[-1] == (left, right):
-            if rows[-1]["kind"] == "argument":
+            if rows[-1]["kind"] in _ATTACHED.values() or rows[-1]["kind"] == "out_variable":
                 break
             return rows
-        kind = _EXPR.get(code)
+        category = _ARGUMENT_KINDS.get(code)
+        kind = "generic_argument" if category is not None else _EXPR.get(code)
         if kind is None or start not in starts or stop not in ends:
             break
         i, j = starts[start], ends[stop] + 1
         if not left <= i < j <= right:
             break
-        count = 0 if kind in _ATOMS else 2 if kind in {"binary", "range", "pipe", "index"} else 1
-        if kind == "call":
-            while count <= len(stack) and rows[stack[-count]]["kind"] == "argument":
+        count = 0 if kind in _ATOMS | _SPECIAL_LEAVES else 2 if kind in {"binary", "range", "pipe", "index"} else 1
+        if kind == "if_expression":
+            count = 3
+        if kind in {"comparison_chain", "tuple", "lambda", "generic_application", "call"}:
+            count = 0
+            while count < len(stack) and bounds[stack[-1 - count]][0] >= i:
                 count += 1
-        if count > len(stack):
+        if count > len(stack) or (not count and kind not in _ATOMS | _SPECIAL_LEAVES):
             break
         children = stack[len(stack) - count:]
-        if any(rows[child]["kind"] == "argument" for child in (children[:1] if kind == "call" else children)):
+        roles = [rows[child]["kind"] for child in children]
+        if kind in _ATTACHED:
+            args, value = (roles[:-1], roles[-1:]) if kind == "lambda" else (roles[1:], roles[:1])
+            if any(role != _ATTACHED[kind] for role in args):
+                break
+        else:
+            value = roles
+        if any(role in _ATTACHED.values() or (role == "out_variable" and kind != "argument") for role in value):
             break
-        valid, token = gaps(kind, i, j, children)
+        valid, token = (_generic_site(category, words[i:j]), None) if category is not None else gaps(kind, i, j, children)
         if not valid:
             break
         del stack[len(stack) - count:]
         stack.append(len(rows))
         bounds.append((i, j))
         row: _Node = {"kind": kind, "span": [start, stop], "children": children}
+        if category is not None:
+            row["category"] = category
+        if kind == "comparison_chain":
+            row["operators"] = [list(tokens[bounds[child][1]]) for child in children[:-1]]
         if token is not None:
             final = bounds[children[0]][0] - 1 if kind == "unary" else token
             row["token"] = [tokens[token][0], tokens[final][1]]
@@ -476,7 +564,11 @@ def _controls(source: bytes, layout: list[list[int]], pairs: dict[int, tuple[int
         if operand is not None and role != "return_clause":
             row["expression"] = _expression(words, tokens, starts, ends, events, [start, stop], left, right)
         rows.append(row)
-    if next(events, None) != (_ACCEPT, len(source), len(source), [], False):
+    verdict = next(events, None)
+    if (failed and not rows and verdict is not None and verdict[0] == 7 and verdict[-1]
+            and 0 <= verdict[1] == verdict[2] <= len(source)):
+        _refuse(source, "limit", verdict[1])
+    if verdict != (_ACCEPT, len(source), len(source), [], False):
         raise ValueError("missing control index verdict")
     return rows
 
@@ -1050,9 +1142,31 @@ def _lookahead_cases() -> Iterator[tuple[str, bytes, str]]:
         b"return Get()(x).Next[3] |> Collect($, true, 0x10u8, 'c', \"txt\", ()); "
         b"return Pair((a + b) * c, out z, move Box(y),); }"
     ), "accepted"
-    yield "control-unsupported", (
+    yield "control-chain-generic", (
         b"module M; Nat F() { if (0 <= n < size) return Outer(F < A, B > &value); "
         b"return Map(x => x * 2); }"
+    ), "accepted"
+    yield "control-angles", (
+        b"module M; Nat F() { return Outer(F<A, B>(7), Outer(F < A, B > 7), "
+        b"Outer((F < A), B > &value), (f < n) > x, Choose<(a < b)>(value), "
+        b"Library.F<T>(value), factory()<T>(value), Foo<T>.Bar, Apply(Identity<Nat>, value), "
+        b"(F<T>) > x, F<T>>=x, F<T> == x, F<T><U>(7), F<T>[0]?, F<T> |> Use($)); }"
+    ), "accepted"
+    yield "control-type-arguments", (
+        b"module M; T F() { return G /* \xc3\xa9 */ <A.B<X<Y>, Z>, ref<'r> Vec<T, n>, type (X, Y), "
+        b"type[Pick(n)], Fn(T, U) -> V, (x < y), (>=), 'r, 7u8, true, 'c', \"str\", ?n,>(x); }"
+    ), "accepted"
+    yield "control-chains", (
+        b"module M; bool F() { if (0 <= f(x) == n + 1 < y && hi >= mid == v > lo) "
+        b"return a == b == c == d; return (a < b) > c || x != y; }"
+    ), "accepted"
+    yield "control-functions", (
+        b"module M; T F() { return (Map((x, y,) => if (x) y else if (y) x else 0, (a, b)), "
+        b"Use((+) , () => (), (x) => y => x + y), Try(out let n, out var k),); }"
+    ), "accepted"
+    yield "control-unsupported", (
+        b"module M; T F() { return Map((T x) => x, xs); "
+        b"return value with { field = 7 }; return Map(x => { return x; }); }"
     ), "accepted"
     yield "control-depth", b"module M; Nat F() { return " + b"!" * 200 + b"x; }", "accepted"
     yield "nested-control", (
@@ -1131,6 +1245,8 @@ def _lookahead_cases() -> Iterator[tuple[str, bytes, str]]:
         ("empty-match", b"Nat F() { match () {} }"),
         ("missing-infix-operand", b"Nat F() { if (a + ) return 0; }"),
         ("missing-prefix-operand", b"Nat F() { return ! ; }"),
+        ("mixed-chain", b"bool F() { return a < b == c > d; }"),
+        ("unequal-chain", b"bool F() { return a != b <= c; }"),
         ("continue-value", b"Nat F() { continue x; }"),
         ("unterminated-return", b"Nat F() { return (n) }"),
         ("record-no-name", b"record (Nat x);"),
@@ -1441,8 +1557,6 @@ def _reference_types(source: bytes, tree: dict[str, parser.Json]) -> list[_Node]
 def _reference_expression(root: Mapping[str, object]) -> list[_Node] | str:
     """Project the independent Menhir operand tree, retaining order and every operator or label site."""
     rows: list[_Node] = []
-    less: list[int] = []
-    greater: list[int] = []
 
     def visit(node: Mapping[str, object]) -> int:
         kind = str(node["kind"])
@@ -1452,30 +1566,44 @@ def _reference_expression(root: Mapping[str, object]) -> list[_Node] | str:
             parts = [node["start"], node["end"]]
         elif kind == "call":
             parts = [node["callee"], *cast("list[object]", node["arguments"])]
+        elif kind == "comparison_chain":
+            parts = cast("list[object]", node["operands"])
+        elif kind == "tuple":
+            parts = cast("list[object]", node["values"])
+        elif kind == "if_expression":
+            parts = [node["condition"], node["then"], node["else"]]
+        elif kind == "lambda":
+            parts = [*cast("list[object]", node["parameters"]), node["body"]]
+        elif kind == "lambda_parameter" and (node["type"] is not None or node["grade"] is not None):
+            return -1
+        elif kind == "generic_application":
+            parts = [node["value"]]
         elif kind == "index":
             parts = [node["value"], node["index"]]
         elif kind in {"group", "argument", "member", "unary", "propagate"}:
             parts = [node["value"]]
-        elif kind in _ATOMS:
+        elif kind in _ATOMS | _SPECIAL_LEAVES:
             parts = []
         else:
             return -1
         children = [visit(cast("_Node", part)) for part in parts]
         if -1 in children:
             return -1
+        if kind == "generic_application":
+            for arg in cast("list[_Node]", node["arguments"]):
+                children.append(len(rows))
+                rows.append({"kind": "generic_argument", "span": arg["span"], "children": [], "category": arg["kind"]})
         row: _Node = {"kind": kind, "span": node["span"], "children": children}
-        if kind in {"member", "argument", "binary", "unary"}:
-            key = "name" if kind == "member" else "label" if kind == "argument" else "operator"
+        if kind == "comparison_chain":
+            row["operators"] = [op["span"] for op in cast("list[_Node]", node["operators"])]
+        if kind in {"member", "argument", "binary", "unary", "lambda_parameter", "operator", "out_variable"}:
+            key = "operator" if kind in {"binary", "unary"} else "label" if kind == "argument" else "name"
             if (token := cast("_Node | None", node[key])) is not None:
                 row["token"] = token["span"]
-                if token["text"] == "<":
-                    less.append(cast("list[int]", token["span"])[0])
-                if token["text"] == ">":
-                    greater.append(cast("list[int]", token["span"])[0])
         rows.append(row)
         return len(rows) - 1
 
-    if visit(root) < 0 or (less and greater and min(less) < max(greater)):
+    if visit(root) < 0:
         return "unsupported"
     return rows
 
@@ -1589,6 +1717,10 @@ def _check_lookahead(root: Path, baseline: parser.Build, candidates: list[Build]
                      "controls": len(controls), "controls_sha256": json_digest(controls),
                      "expressions": len(expressions), "expression_nodes": sum(map(len, expressions)),
                      "expression_kinds": sorted({str(node["kind"]) for expr in expressions for node in expr}),
+                     "generic_arguments": sorted({str(node["category"]) for expr in expressions for node in expr
+                                                  if node["kind"] == "generic_argument"}),
+                     "applications": sum(node["kind"] == "generic_application" for expr in expressions for node in expr),
+                     "chains": sum(node["kind"] == "comparison_chain" for expr in expressions for node in expr),
                      "unsupported_expressions": sum(control.get("expression") == "unsupported" for control in controls),
                      "control_kinds": sorted({str(control["kind"]) for control in controls}),
                      "holes": sum(len(cast("list[_Node]", template["holes"])) for template in templates),
@@ -1616,6 +1748,9 @@ def _check_lookahead(root: Path, baseline: parser.Build, candidates: list[Build]
     expressions_seen = {kind for row in rows for kind in cast("list[str]", row["expression_kinds"])}
     if missing := set(_EXPR.values()) - expressions_seen:
         raise ValueError(f"missing control expression coverage: {sorted(missing)}")
+    categories = {kind for row in rows for kind in cast("list[str]", row["generic_arguments"])}
+    if missing := set(_ARGUMENT_KINDS.values()) - categories:
+        raise ValueError(f"missing generic argument coverage: {sorted(missing)}")
     return rows
 
 
@@ -1667,6 +1802,36 @@ def _expression_stack(candidates: list[Build]) -> dict[str, object]:
             "refused_sha256": sha256_bytes(overflow)}
 
 
+def _application_budget(candidates: list[Build]) -> dict[str, object]:
+    """Check the aggregate limit independently of the type and expression stacks."""
+    prefix = b"module M; T F() { return G("
+    nested = b"X<" * 200 + b"T" + b">" * 200 + b","
+    full = prefix + nested * 3 + b"); }"
+    overflow = prefix + nested * 4 + b"); }"
+    # Each opening with n levels remaining charges 3n tokens through its follower.
+    charged = 3 * sum(3 * n for n in range(1, 201))
+    offset = len(prefix) + 3 * len(nested) + 1
+    for n in range(200, 0, -1):
+        if charged + 3 * n > 200_000:
+            break
+        charged += 3 * n
+        offset += 2
+    for build in candidates:
+        [control] = build.surface(full).controls
+        tree = cast("list[_Node]", control["expression"])
+        if sum(row["kind"] == "generic_application" for row in tree) != 3:
+            raise ValueError("lost a completed generic application below the probe budget")
+        try:
+            build.surface(overflow)
+        except toolchain.HoldFastError as error:
+            if (error.kind, error.line, error.column) != ("limit", 1, offset + 1):
+                raise ValueError(f"native application probe refused at the wrong token: {error}") from error
+        else:
+            raise ValueError("native application probes used separate budgets")
+    return {"budget": 200_000, "charged": charged, "limit_offset": offset, "accepted_sha256": sha256_bytes(full),
+            "refused_sha256": sha256_bytes(overflow)}
+
+
 def _surface_corpus(root: Path) -> tuple[str, ...]:
     examples = sorted(path.relative_to(root).as_posix() for path in (root / "examples").rglob("*.hf"))
     fixtures = sorted(path.relative_to(root).as_posix() for path in (root / "tools/tests/fixtures").glob("*.hf"))
@@ -1692,10 +1857,12 @@ def qualify(root: Path) -> dict[str, object]:
         pairs = _check_lookahead(root, baseline, native, corpus)
         type_stack = _type_stack(native)
         expression_stack = _expression_stack(native)
+        application_budget = _application_budget(native)
         if corpus != _surface_corpus(root) or inputs != {name: file_sha256(root / name) for name in inputs}:
             raise ValueError("native parser comparison inputs changed")
         return {"schema": 1, "scope": "holdfast-pure-parser-host-c11", "accepted": not differences,
                 "inputs": inputs, "native": [candidate.provenance for candidate in native],
                 "menhir_sha256": file_sha256(baseline.executable), "surface_pairs": pairs,
                 "pending_stack": stack_cases, "type_stack": type_stack, "transcript": output_cases, "cases": len(rows),
-                "expression_stack": expression_stack, "differences": differences, "fixtures": rows}
+                "expression_stack": expression_stack, "application_budget": application_budget,
+                "differences": differences, "fixtures": rows}

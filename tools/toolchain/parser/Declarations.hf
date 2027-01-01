@@ -1345,8 +1345,13 @@ private byte ReservedSymbol(byte a, byte b, usize width)
     if (a == 38u8 && b == 38u8) { return 183u8; }
     if (a == 33u8 || a == 60u8 || a == 61u8 || a == 62u8) {
         if (width > 2usize) { return 184u8; }
+        if (a == 60u8) { return 187u8; }
+        if (a == 62u8) { return 188u8; }
+        if (a == 33u8) { return 189u8; }
         return 168u8;
     }
+    if (width == 2usize && (a == 97u8 || a == 105u8)) { return 190u8; } // as, is
+    if (a == 101u8 && b == 108u8) { return 191u8; } // else
     if ((a == 109u8 && width == 4usize) || (a == 97u8 && b == 119u8) ||
         (a == 115u8 && b == 112u8) || (a == 99u8 && b == 111u8)) {
         return 185u8;
