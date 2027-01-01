@@ -1476,7 +1476,10 @@ Each optimization must hit every declared name at least once. The
 [runner](../../tools/toolchain/sync_lowering.py#verify_lowered_c) rejects
 missing or undeclared names even on exit zero, compares hit counts between
 builds and reports `observation_counts` under each entry of
-`observations.optimizations`. These counts describe the trusted harness
+`observations.optimizations`. Only cases that declare `expected_trace`
+also report [`observation_trace_sha256`](integration-testing.md).
+The [copy-service cases](../../examples/copy_service.cases.toml) require
+counts and leave event order unspecified. These counts describe the trusted harness
 execution. They cannot establish that the harness chose the right conditions
 or that untested inputs meet the contract.
 

@@ -4790,7 +4790,7 @@ static inline void holdfast_expect(const char *label, _Bool condition)
 
 def _observations(
     opt: str, stderr: str, required: tuple[str, ...], expected_trace: tuple[str, ...],
-) -> tuple[dict[str, int], str]:
+) -> tuple[dict[str, int], str | None]:
     prefix = "holdfast-observed:"
     trace = [line.removeprefix(prefix) for line in stderr.split("\n") if line.startswith(prefix)]
     if expected_trace:
@@ -4802,7 +4802,8 @@ def _observations(
     unexpected = sorted(counts.keys() - set(required))
     if missing or unexpected:
         raise ObservationError(f"C11 observations at {opt}: missing {missing}, unexpected {unexpected}")
-    return {name: counts[name] for name in required}, sha256_bytes(canonical_bytes(trace))
+    digest = sha256_bytes(canonical_bytes(trace)) if expected_trace else None
+    return {name: counts[name] for name in required}, digest
 
 
 def verify_lowered_c(
@@ -4854,7 +4855,8 @@ def verify_lowered_c(
                     raise ObservationError(f"C11 observation counts differ between -O0 and -O2: {first_counts} vs {counts}")
                 first_counts = counts
                 opt_results[opt]["observation_counts"] = counts
-                opt_results[opt]["observation_trace_sha256"] = digest
+                if digest is not None:
+                    opt_results[opt]["observation_trace_sha256"] = digest
 
         resolved_ccomp = env.resolve_ccomp(ccomp_path)
         if resolved_ccomp is not None:
