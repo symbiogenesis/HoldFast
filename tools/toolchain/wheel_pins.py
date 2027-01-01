@@ -6,7 +6,6 @@ import re
 import subprocess
 import sys
 import tempfile
-import tomllib
 from pathlib import Path
 from typing import cast
 
@@ -46,11 +45,7 @@ def requirements(inventory: Inventory, versions: dict[str, str]) -> str:
 def install_uv(root: Path) -> None:
     """Install the CI bootstrap tool with pip from a fresh, hash-checked wheel."""
     pyversion.require_supported(root)
-    project = tomllib.loads((root / pyversion.PROJECT).read_text(encoding="utf-8"))
-    release = project["tool"]["uv"]["required-version"]
-    if not re.fullmatch(r"==\d+\.\d+\.\d+", release):
-        raise ValueError("uv needs an exact release pin")
-    text = requirements(read(root), {"uv": release[2:]})
+    text = requirements(read(root), {"uv": pyversion.supported_uv(root)})
     with tempfile.TemporaryDirectory(prefix="holdfast-uv-") as directory:
         path = Path(directory) / "requirements.txt"
         path.write_text(text, encoding="ascii")
