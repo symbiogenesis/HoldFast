@@ -1748,6 +1748,68 @@ async function loadInputs(example) {
   await elementsById.get("examples").dispatchEvent("change");
   await elementsById.get("compile-button").dispatchEvent("click");
 }
+window.confirm = () => true;
+await loadInputs("squares");
+const chips = elementsById.get("expression-suggestions");
+const squareChip = chips.children[1];
+const compileConsoleSource = () => elementsById.get("compile-button").dispatchEvent("click");
+const twiceSource = "module Demo; public Nat Twice(Nat n) => n * 2;";
+mockModel.setValue(twiceSource);
+if (chips.children.length || elementsById.get("example-summary").textContent.includes("Square")) {
+  throw new Error("An edit retained the example's instructions or suggestions");
+}
+await compileConsoleSource();
+await squareChip.dispatchEvent("click");
+if (expressionInput.value !== "Twice(0)" || functions.value !== "Twice" || resultType.value !== "Nat" ||
+    chips.children.length !== 2 || chips.children[1].textContent !== "Twice(0) : Nat") {
+  throw new Error("Replacing the example did not supply the new module's first call");
+}
+await expectCurrentValue("0");
+mockModel.setValue(mod.EXAMPLES.modular.source);
+await compileConsoleSource();
+if (controls.hidden || expressionInput.value || chips.children.length) {
+  throw new Error("The Console guessed a default call for a function that requires a nonzero divisor");
+}
+mockModel.setValue("module Demo; public const Nat Count = 3;");
+await compileConsoleSource();
+if (expressionInput.value || !controls.hidden || chips.children.length) {
+  throw new Error("A module without public functions retained an obsolete default call");
+}
+mockModel.setValue(mod.EXAMPLES.squares.source);
+await compileConsoleSource();
+if (expressionInput.value !== "Square(7)" || chips.children[1]?.textContent !== squareChip.textContent) {
+  throw new Error("Restoring an example did not recover its default call and suggestions");
+}
+mockModel.setValue(mod.EXAMPLES.squares.source.replace("module Playground;", twiceSource));
+await compileConsoleSource();
+if (expressionInput.value !== "Square(7)") throw new Error("An edit replaced a valid default call");
+await loadInputs("iteration");
+mockModel.setValue(mod.EXAMPLES.iteration.source + "\n");
+await compileConsoleSource();
+if (expressionInput.value !== "Find(Samples(), 7)") throw new Error("An edit cleared a valid vector call");
+await loadInputs("division");
+const withFit = mod.EXAMPLES.division.source + "\npublic bool FitsExactly(Nat count, Nat size) => Leftover(count, size) == 0;";
+mockModel.setValue(withFit);
+expressionInput.value = "FitsExactly(15, 5)";
+await expressionInput.dispatchEvent("input");
+await compileConsoleSource();
+if (expressionInput.value !== "FitsExactly(15, 5)" || resultType.value !== "bool") {
+  throw new Error("A direct call typed during checking did not acquire its declared result type");
+}
+await expectCurrentValue("true");
+resultType.value = "Nat";
+await resultType.dispatchEvent("change");
+await compileConsoleSource();
+if (resultType.value !== "Nat") throw new Error("Rechecking source lost the explicit result type");
+expressionInput.value = "FitsExactly(10 + 5, 5)";
+await expressionInput.dispatchEvent("input");
+if (resultType.value !== "bool" || args.children.length) throw new Error("A computed argument lost the call type");
+await expectCurrentValue("true");
+expressionInput.value = "FitsExactly(";
+await expressionInput.dispatchEvent("input");
+mockModel.setValue(twiceSource);
+await compileConsoleSource();
+if (expressionInput.value !== "FitsExactly(") throw new Error("A source check replaced a user's unfinished expression");
 await loadInputs("logic");
 const paused = control("paused");
 if (controls.hidden || functions.value !== "CanProceed" || paused.type !== "checkbox" || paused.checked) {
@@ -1942,6 +2004,7 @@ globalThis.fetch = async (path, options) => {
         branchFacts: ["<=(n, 5)"] } };
   } else {
     data = await mod.browserApi(path, body);
+    if (path === "/api/compile") delete data.consoleFunctions;
   }
   return { ok: true, headers: { get: () => "a".repeat(64) }, json: async () => data };
 };
@@ -1952,11 +2015,17 @@ history.replaceState = (_state, _unused, url) => { cleanedLaunchUrl = url; };
 mod.initPlaygroundUi(async () => window.monaco);
 await new Promise((resolve) => setTimeout(resolve, 80));
 if (mockModel.getValue() !== mod.EXAMPLES.squares.source || elementsById.get("examples").value !== "squares" ||
-    cleanedLaunchUrl !== "/HoldFast/?example=constructor" || !controls.hidden) {
+    cleanedLaunchUrl !== "/HoldFast/?example=constructor") {
   throw new Error("An unknown example must fall back to Squares and preserve the query when clearing the token");
 }
 const compileButton = elementsById.get("compile-button");
 const oldBound = "module Bound; public bool Small(Nat n) => n < 4;";
+mockModel.setValue(oldBound);
+await compileButton.dispatchEvent("click");
+if (controls.hidden || functions.value !== "Small" || expressionInput.value !== "Small(0)" || resultType.value !== "bool") {
+  throw new Error("A native pure source check did not recover the current call and type from the source");
+}
+await expectCurrentValue("true");
 async function pendingCompile() {
   holdNext = true;
   const sent = new Promise((resolve) => { notifySent = resolve; });
@@ -1974,6 +2043,9 @@ await old.finished;
 if (!markers.length || !elementsById.get("download-output").disabled) throw new Error("Late result survived bound edit");
 mockModel.setValue(consumedBound);
 await compileButton.dispatchEvent("click");
+if (!controls.hidden || elementsById.get("gallina-output").textContent !== "current success") {
+  throw new Error("Pure argument controls obscured a native result outside the pure subset");
+}
 const beforePremiseEdit = await pendingCompile();
 mockModel.setValue(changedBound);
 await compileButton.dispatchEvent("click");

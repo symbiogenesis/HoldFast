@@ -7356,6 +7356,7 @@ function consoleFunctions(elaborator) {
     functions.push({
       name: decl.name,
       result: decl.returnType.name,
+      hasPreconditions: decl.contracts.requires.length > 0,
       parameterNames: decl.parameters.map(p => p.name),
       parameterTypes: decl.parameters.map(p => p.type.name),
     });
@@ -7363,17 +7364,18 @@ function consoleFunctions(elaborator) {
   return functions;
 }
 
-function literalConsoleCall(functions, expression) {
+function directConsoleCall(functions, expression) {
   if (!functions.size || utf8Bytes(expression).length > MAX_CONSOLE_EXPRESSION_BYTES) return null;
   try {
     const parser = new PureParser(tokenizePureSource(expression, { allowSemicolon: false }));
     const call = parser.parseExpression();
     if (parser.current.kind !== "eof" || call.kind !== "call") return null;
     const signature = functions.get(call.value);
-    if (!signature || call.children.length !== signature.parameterNames.length ||
-        !call.children.every((arg, i) => arg.kind === signature.parameterTypes[i].toLowerCase())) return null;
+    if (!signature || call.children.length !== signature.parameterNames.length) return null;
     checkPureCallArguments(call, signature);
-    return { call, signature };
+    const literal = call.children.every(arg => arg.kind === "nat" || arg.kind === "bool");
+    if (literal && call.children.some((arg, i) => arg.kind !== signature.parameterTypes[i].toLowerCase())) return null;
+    return { call, signature, literal };
   } catch (error) {
     // The free-form expression may still be incomplete or require the wider parser.
     if (error instanceof HoldFastError || error instanceof RangeError) return null;
@@ -7632,6 +7634,8 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     compilerWatchTimer: null,
     checkedAssertions: null,
     consoleFunctions: new Map(),
+    automaticExpression: initialExample.expression,
+    resultTypeOverride: false,
     lspDocumentOpen: false,
     syncedDocumentVersion: 0,
     connectionReady: null,
@@ -7709,7 +7713,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     tickets.invalidate("analysis");
     state.editorServices = null;
     state.bindingRepair = null;
-    setConsoleFunctions([]);
+    setConsoleFunctions();
     clearAuthoring("Checking whether style tools support the current source…");
     clearInspection("Checking whether symbol inspection supports the current source…");
     updateEditorServiceControls();
@@ -8189,7 +8193,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     state.bindingRepair = state.editorServices === false && !result.ok && result.error?.kind === "syntax"
       ? possibleBindingRepair(captured.text) : null;
     updateEditorServiceControls();
-    setConsoleFunctions(!accessToken && result.ok ? result.consoleFunctions : []);
+    setConsoleFunctions(checkedConsoleFunctions(result, captured.text));
     showCompilerDiagnostics(result, captured);
     if (state.editorServices === false) {
       clearAuthoring(state.bindingRepair !== null
@@ -8586,7 +8590,39 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
-  function setConsoleFunctions(functions) {
+  function checkedConsoleFunctions(result, text) {
+    if (!result.ok) return;
+    if (!accessToken) return result.consoleFunctions;
+    if (!result.editorServices) return;
+    // The native compiler accepted a pure module. Read signatures without evaluating it again.
+    try {
+      return parsePureModule(text).parsed.declarations.filter(decl => decl.kind === "function").map(decl => ({
+        name: decl.name.text,
+        result: decl.result,
+        parameterNames: decl.parameters.map(([name]) => name.text),
+        parameterTypes: decl.parameters.map(([, type]) => type),
+      }));
+    } catch {
+      // Keep the native verdict if the browser cannot supply argument controls.
+      return;
+    }
+  }
+
+  function replacementCall(example, suggestions) {
+    const expression = $("expression").value;
+    if (state.automaticExpression !== expression) return;
+    if (state.text === example.source) return example;
+    const current = directConsoleCall(state.consoleFunctions, expression);
+    if (current?.literal) return;
+    // Some catalog exercises take records or vectors and have no scalar argument controls.
+    if (!accessToken && expression === example.expression && !current &&
+        parseMathSyntax(state.text).module.declarations.some(decl =>
+          decl.body && !state.consoleFunctions.has(decl.name) && expression.startsWith(`${decl.name}(`))) return;
+    return suggestions[0] ?? { expression: "", valueType: "Nat" };
+  }
+
+  function setConsoleFunctions(checkedFunctions) {
+    const functions = checkedFunctions ?? [];
     state.consoleFunctions = new Map(functions.map(fn => [fn.name, fn]));
     const prompt = element("option", "", "Choose…");
     prompt.value = "";
@@ -8597,27 +8633,47 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
       return option;
     }));
     $("console-controls").hidden = !functions.length;
-    renderConsoleArguments();
+    const example = EXAMPLES[state.exampleName];
+    const original = state.text === example.source;
+    const suggestions = original ? example.suggestions
+      : functions.filter(fn => !fn.hasPreconditions).slice(0, 4).map(fn => consoleCall(fn));
+    renderSuggestions(suggestions);
+    $("example-summary").textContent = original ? example.summary : functions.length
+      ? "Choose a function in the Console or enter an expression to run."
+      : "Enter a Nat or bool expression in the Console to run it.";
+    const next = checkedFunctions && replacementCall(example, suggestions);
+    if (next && next.expression !== $("expression").value) {
+      setConsoleExpression(next, { automatic: true });
+      clearEvaluation(next.expression ? "Select Run to try this call." : "Enter an expression to evaluate.");
+    } else {
+      renderConsoleArguments();
+    }
   }
 
-  function setConsoleExpression({ expression, valueType }) {
+  function setConsoleExpression({ expression, valueType }, { automatic = false, override = false } = {}) {
+    state.automaticExpression = automatic ? expression : null;
+    state.resultTypeOverride = override;
     $("expression").value = expression;
     $("value-type").value = valueType;
     renderConsoleArguments();
   }
 
-  function selectConsoleFunction() {
-    const fn = state.consoleFunctions.get($("console-function").value);
-    if (!fn) return;
-    const previous = literalConsoleCall(state.consoleFunctions, $("expression").value);
+  function consoleCall(fn, previous) {
     const values = fn.parameterNames.map((name, i) => {
-      const index = previous?.signature.parameterNames.indexOf(name) ?? -1;
+      const index = previous?.literal ? previous.signature.parameterNames.indexOf(name) : -1;
       if (index >= 0 && previous.signature.parameterTypes[index] === fn.parameterTypes[i]) {
         return previous.call.children[index].value;
       }
       return fn.parameterTypes[i] === "bool" ? false : 0;
     });
-    setConsoleExpression({ expression: `${fn.name}(${values.join(", ")})`, valueType: fn.result });
+    return { expression: `${fn.name}(${values.join(", ")})`, valueType: fn.result };
+  }
+
+  function selectConsoleFunction() {
+    const fn = state.consoleFunctions.get($("console-function").value);
+    if (!fn) return;
+    const previous = directConsoleCall(state.consoleFunctions, $("expression").value);
+    setConsoleExpression(consoleCall(fn, previous));
     clearEvaluation();
   }
 
@@ -8671,10 +8727,14 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
   function renderConsoleArguments() {
     const container = $("console-arguments");
     const expression = $("expression").value;
-    const current = literalConsoleCall(state.consoleFunctions, expression);
+    const current = directConsoleCall(state.consoleFunctions, expression);
     container.replaceChildren();
-    $("console-function").value = current?.signature.name ?? "";
-    if (!current) return;
+    $("console-function").value = current?.literal ? current.signature.name : "";
+    if (current && !state.resultTypeOverride && $("value-type").value !== current.signature.result) {
+      $("value-type").value = current.signature.result;
+      clearEvaluation("Result type updated. Select Run to try the expression.");
+    }
+    if (!current?.literal) return;
     const { call, signature } = current;
     const example = EXAMPLES[state.exampleName];
     const ranges = state.text === example.source ? example.ranges?.[signature.name] : null;
@@ -8683,6 +8743,8 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
       const name = signature.parameterNames[i];
       const field = argumentField(name, arg, ranges?.[name], value => {
         if (!container.contains(field)) return;
+        state.automaticExpression = null;
+        state.resultTypeOverride = false;
         values[i] = value;
         if (values.includes(null)) {
           $("expression").value = "";
@@ -8715,6 +8777,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
       const chip = element("button", "suggestion-chip", `${item.expression} : ${item.valueType}`);
       chip.type = "button";
       chip.addEventListener("click", () => {
+        if (!container.contains(chip)) return;
         setConsoleExpression(item);
         void evaluate();
       });
@@ -8749,7 +8812,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     if (state.text !== example.source) state.checkedAssertions = null;
     state.exampleName = name;
     $("examples").value = name;
-    setConsoleExpression(example);
+    setConsoleExpression(example, { automatic: true });
     updateActiveExampleUi(name);
     renderSuggestions(example.suggestions);
     clearEvaluation();
@@ -9273,12 +9336,15 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
   });
   $("console-function").addEventListener("change", selectConsoleFunction);
   $("expression").addEventListener("input", () => {
+    state.automaticExpression = null;
+    state.resultTypeOverride = false;
     renderConsoleArguments();
     clearEvaluation("Expression changed. Select Run to update the result.");
   });
-  $("value-type").addEventListener("change", () =>
-    clearEvaluation("Result type changed. Select Run to update the result.")
-  );
+  $("value-type").addEventListener("change", () => {
+    state.resultTypeOverride = true;
+    clearEvaluation("Result type changed. Select Run to update the result.");
+  });
   $("evaluate-form").addEventListener("submit", evaluate);
   $("compile-button").addEventListener("click", compile);
   $("format-button").addEventListener("click", format);
