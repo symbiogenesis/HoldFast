@@ -95,6 +95,7 @@ class _Watch:
     profile: dict[str, str]
     files: dict[Path, SourceFile] = field(default_factory=dict)
     locks: dict[tuple[Path, Path], set[Path]] = field(default_factory=dict)
+    settings: dict[str, str] = field(default_factory=dict)
 
     def read(self, path: Path, limit: int = MAX_SOURCE_BYTES) -> SourceFile:
         if path not in self.files:
@@ -260,18 +261,39 @@ def _case_inputs(watch: _Watch, case: Case, component: str) -> dict[str, str]:
         lock = watch.locked(case.workspace, case.production_lock)
         result["production_lock"] = case.production_lock.relative_to(watch.manifest.path.parent).as_posix()
         result["production_lock_sha256"] = sha256_bytes(lock)
-    if case.harness is not None:
-        result["harness"] = case.harness.relative_to(watch.manifest.path.parent).as_posix()
-        result["harness_sha256"] = sha256_bytes(watch.read(case.harness).data)
+    if case.kind == "native":
+        if case.harness is not None:
+            result["harness"] = case.harness.relative_to(watch.manifest.path.parent).as_posix()
+            result["harness_sha256"] = sha256_bytes(watch.read(case.harness).data)
+        if case.providers:
+            result["providers"] = json_digest([
+                (path.relative_to(watch.manifest.path.parent).as_posix(), sha256_bytes(watch.read(path).data))
+                for path in case.providers
+            ])
+        if case.expected_stdout is not None:
+            result["expected_stdout"] = sha256_bytes(case.expected_stdout.encode("utf-8"))
+        result["timeout_seconds"] = str(case.timeout_seconds)
         if case.required_observations:
             result["required_observations"] = json_digest(case.required_observations)
+        if case.expected_trace:
+            result["expected_trace"] = json_digest(case.expected_trace)
         result["endpoint"] = "native-c11-observation"
     elif case.diagnostic is not None:
         result["diagnostic"] = json_digest(asdict(case.diagnostic))
         result["endpoint"] = "source-diagnostic"
     else:
+        if case.required_claims:
+            result["required_claims"] = json_digest([case.required_claims, case.claim_sha256])
         result["endpoint"] = "source-verified" if case.lock is not None else "emitted-gallina"
+    if case.name in watch.settings:
+        result["settings"] = watch.settings[case.name]
     return result
+
+
+def _uses_preprocessor(watch: _Watch, case: Case) -> bool:
+    return case.harness is not None and any(
+        mark in watch.read(path).data for path in (case.harness, *case.providers) for mark in (b"#", b"%:", b"??=")
+    )
 
 
 def _select(watch: _Watch, old: Snapshot | None) -> tuple[Snapshot, dict[str, CheckedCase], list[Object], Object]:
@@ -344,7 +366,7 @@ def _select(watch: _Watch, old: Snapshot | None) -> tuple[Snapshot, dict[str, Ch
             why = f"changed case inputs: {', '.join(fields)}"
         elif case.kind != "reject" and not component["declarations"]:
             why = "no usable declaration graph, recheck whole component"
-        elif case.harness is not None and any(mark in watch.read(case.harness).data for mark in (b"#", b"%:", b"??=")):
+        elif _uses_preprocessor(watch, case):
             why = "untracked preprocessor inputs, rerun native case"
         elif not changed:
             why = "unchanged case inputs, source closure and build profile"

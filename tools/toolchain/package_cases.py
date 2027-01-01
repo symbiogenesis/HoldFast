@@ -9,20 +9,22 @@ import subprocess
 import tomllib
 from collections.abc import Sequence
 from contextlib import nullcontext
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 from typing import cast
 
 from toolchain import (
+    assurance_presets,
     elaborate,
     gallina_module_name,
     packages,
     parser,
     rocq_cache,
     solver_ledger,
+    statement_review,
     sync_lowering,
 )
-from toolchain.ast import IDENTIFIER, MAX_SOURCE_BYTES, DiagnosticRule, HoldFastError
+from toolchain.ast import IDENTIFIER, MAX_SOURCE_BYTES, DiagnosticRule, HoldFastError, SourceSites
 from toolchain.elaborate_holes import FailedClause, clause_observer
 from toolchain.elaborate_types import CheckedElaboration
 from toolchain.hashing import sha256_bytes
@@ -30,16 +32,30 @@ from toolchain.package_navigation import Navigation
 from toolchain.source_file import SourceFile, ensure_unchanged, read_source
 from toolchain.surface_syntax import nodes
 
+ObservationFailure = sync_lowering.ObservationError
+
 
 @dataclass(frozen=True)
 class Diagnostic:
     kind: str
-    line: int
-    column: int
+    line: int | None
+    column: int | None
     message_contains: str | None = field(default=None, repr=False)
     rule: DiagnosticRule | None = None
     module: str | None = None
     clause: str | None = None
+    at: str | None = None
+    related: tuple[str, ...] = ()
+
+    def resolve(self, source: bytes | None) -> Diagnostic:
+        """Locate the start of one exact source fragment, rejecting even overlapping duplicates."""
+        if self.at is None:
+            return self
+        anchor = self.at.encode("utf-8")
+        if source is None or (start := source.find(anchor)) < 0 or start != source.rfind(anchor):
+            raise ValueError(f"expected one occurrence of diagnostic anchor {self.at!r}")
+        site = SourceSites(source).at(start)
+        return replace(self, line=site.line, column=site.column, at=None)
 
     def report(self) -> dict[str, object]:
         result: dict[str, object] = {"kind": self.kind, "line": self.line, "column": self.column}
@@ -49,6 +65,8 @@ class Diagnostic:
             result["module"] = self.module
         if self.clause is not None:
             result["clause"] = self.clause
+        if self.related:
+            result["related"] = list(self.related)
         return result
 
     def matches(self, observed: Diagnostic, message: str) -> bool:
@@ -56,6 +74,12 @@ class Diagnostic:
         return all(facts.get(key) == value for key, value in self.report().items()) and (
             self.message_contains is None or self.message_contains in message
         )
+
+
+@dataclass(frozen=True)
+class Provider:
+    source: Path
+    adapter: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -69,11 +93,27 @@ class Case:
     diagnostic: Diagnostic | None
     production_lock: Path | None = None
     required_observations: tuple[str, ...] = ()
+    expected_trace: tuple[str, ...] = ()
+    units: tuple[Provider, ...] = ()
+    expected_stdout: str | None = None
+    timeout_seconds: int = 60
+    required_claims: tuple[str, ...] = ()
+    claim_sha256: tuple[tuple[str, str], ...] = ()
+
+    @property
+    def providers(self) -> tuple[Path, ...]:
+        return tuple(path for unit in self.units for path in (unit.source, unit.adapter) if path is not None)
 
     def summary(self) -> dict[str, object]:
         result: dict[str, object] = {"name": self.name, "kind": self.kind}
         if self.required_observations:
             result["required_observations"] = list(self.required_observations)
+        if self.expected_trace:
+            result["expected_trace"] = list(self.expected_trace)
+        if self.required_claims:
+            result["required_claims"] = list(self.required_claims)
+        if self.units:
+            result["provider_units"] = len(self.units)
         return result
 
 
@@ -97,13 +137,16 @@ def _path(directory: Path, value: object, label: str) -> Path:
 
 
 def _diagnostic(value: object, name: str, *, locked: bool) -> Diagnostic:
-    optional = {"message_contains", "rule", "module", "clause"}
-    if not isinstance(value, dict) or set(value) - optional != {"kind", "line", "column"}:
-        raise ValueError(f"case {name!r} requires a diagnostic kind and positive line and column")
-    kind, line, column = value["kind"], value["line"], value["column"]
+    optional = {"message_contains", "rule", "module", "clause", "related"}
+    if not isinstance(value, dict) or set(value) - optional not in ({"kind", "line", "column"}, {"kind", "at"}):
+        raise ValueError(f"case {name!r} requires a diagnostic kind with line and column or a source anchor")
+    kind, line, column = value["kind"], value.get("line"), value.get("column")
     message, rule, module = value.get("message_contains"), value.get("rule"), value.get("module")
+    at = value.get("at")
+    if at is not None and (not isinstance(at, str) or not at.strip() or (locked and not module)):
+        raise ValueError(f"case {name!r} requires a nonempty diagnostic anchor and its module when locked")
     if (not isinstance(kind, str) or not re.fullmatch(r"[a-z][a-z0-9_.-]*", kind)
-            or type(line) is not int or line < 1 or type(column) is not int or column < 1
+            or (at is None and (type(line) is not int or line < 1 or type(column) is not int or column < 1))
             or (message is not None and (not isinstance(message, str) or not message.strip()))):
         raise ValueError(f"case {name!r} requires a diagnostic kind and positive line and column")
     if rule is not None and (not isinstance(rule, str) or rule not in DiagnosticRule):
@@ -113,7 +156,12 @@ def _diagnostic(value: object, name: str, *, locked: bool) -> Diagnostic:
     clause = value.get("clause")
     if clause is not None and (not isinstance(clause, str) or not IDENTIFIER.fullmatch(clause)):
         raise ValueError(f"case {name!r} requires a diagnostic clause identifier")
-    return Diagnostic(kind, line, column, message, DiagnosticRule(rule) if rule is not None else None, module, clause)
+    related = value.get("related", [])
+    if ("related" in value and (not isinstance(related, list) or not 1 <= len(related) <= 64
+                                or any(not isinstance(item, str) or not item.strip() for item in related))):
+        raise ValueError(f"case {name!r} requires 1 to 64 nonempty related source fragments")
+    return Diagnostic(kind, line, column, message, DiagnosticRule(rule) if rule is not None else None,
+                      module, clause, at, tuple(related))
 
 
 def _required_observations(value: object, name: str) -> tuple[str, ...]:
@@ -123,6 +171,92 @@ def _required_observations(value: object, name: str) -> tuple[str, ...]:
             or len(set(value)) != len(value)):
         raise ValueError(f"case {name!r} requires 1 to 64 unique observation names of 1 to 64 letters, digits, - or _")
     return tuple(cast("list[str]", value))
+
+
+def _providers(directory: Path, value: object) -> tuple[Provider, ...]:
+    if not isinstance(value, list) or not 1 <= len(value) <= 16:
+        raise ValueError("expected 1 to 16 provider units")
+    units = []
+    for item in value:
+        if isinstance(item, str):
+            unit = Provider(_path(directory, item, "provider"))
+            if unit.source.suffix != ".c":
+                raise ValueError("use a C provider or a HoldFast source with a C adapter")
+        elif isinstance(item, dict) and set(item) == {"source", "adapter"}:
+            source = _path(directory, item["source"], "provider source")
+            adapter = _path(directory, item["adapter"], "provider adapter")
+            if source.suffix != ".hf" or adapter.suffix != ".c":
+                raise ValueError("expected .hf provider source and .c adapter")
+            unit = Provider(source, adapter)
+        else:
+            raise ValueError("expected provider path or source and adapter")
+        units.append(unit)
+    if len(set(units)) != len(units):
+        raise ValueError("duplicate provider unit")
+    return tuple(units)
+
+
+def load_case(directory: Path, row: dict[str, object]) -> Case:
+    """Validate one package case independently of the enclosing manifest version."""
+    name, kind = row.get("name"), row.get("kind")
+    if not isinstance(name, str) or not re.fullmatch(r"[a-zA-Z0-9_-]+", name):
+        raise ValueError(f"invalid package case name {name!r}")
+    if not isinstance(kind, str) or kind not in ("native", "replay", "reject"):
+        raise ValueError(f"unknown package case kind {kind!r} for {name!r}")
+    keys = {"name", "kind"}
+    keys.update({"source"} if "source" in row or kind == "native" else {"workspace", "lock"})
+    if kind == "native":
+        keys.add("harness")
+        keys.update(row.keys() & {"required_observations", "expected_trace", "providers", "expected_stdout",
+                                  "timeout_seconds"})
+    elif kind == "reject":
+        keys.add("diagnostic")
+    else:
+        if "lock" in keys and "production_lock" in row:
+            keys.add("production_lock")
+        if "required_claims" in row:
+            keys.update(row.keys() & {"required_claims", "claim_sha256"})
+    if set(row) != keys:
+        raise ValueError(f"case {name!r} requires fields {', '.join(sorted(keys))}")
+    timeout = row.get("timeout_seconds", 60)
+    expected = row.get("expected_stdout")
+    if type(timeout) is not int or not 1 <= timeout <= 300:
+        raise ValueError(f"case {name!r} requires timeout_seconds from 1 to 300")
+    if expected is not None and not isinstance(expected, str):
+        raise ValueError(f"case {name!r} requires expected_stdout as text")
+    required = _required_observations(row["required_observations"], name) if "required_observations" in row else ()
+    trace = row.get("expected_trace", [])
+    if (not isinstance(trace, list) or len(trace) > 1024 or ("expected_trace" in row and not trace)
+            or any(not isinstance(label, str) for label in trace)):
+        raise ValueError(f"case {name!r} requires 1 to 1024 trace labels")
+    if trace:
+        distinct = _required_observations(list(dict.fromkeys(trace)), name)
+        if required and set(required) != set(distinct):
+            raise ValueError(f"case {name!r} trace must contain exactly the required observation names")
+        required = required or distinct
+    claims = row.get("required_claims", [])
+    if (not isinstance(claims, list) or len(claims) > 64 or ("required_claims" in row and not claims)
+            or any(not isinstance(c, str) or "." not in c or not packages.MODULE.fullmatch(c) for c in claims)
+            or len(set(claims)) != len(claims)):
+        raise ValueError(f"case {name!r} requires 1 to 64 unique module-qualified claims")
+    digests = row.get("claim_sha256", {})
+    if (not isinstance(digests, dict) or ("claim_sha256" in row and not digests)
+            or not digests.keys() <= set(claims)
+            or any(not isinstance(d, str) or not re.fullmatch(r"[0-9a-f]{64}", d) for d in digests.values())):
+        raise ValueError(f"case {name!r} requires SHA-256 digests of declared claims")
+    return Case(
+        name, kind,
+        _path(directory, row["source"], "source") if "source" in row else None,
+        _path(directory, row["harness"], "harness") if kind == "native" else None,
+        _path(directory, row["workspace"], "workspace") if "workspace" in row else None,
+        _path(directory, row["lock"], "lock") if "lock" in row else None,
+        _diagnostic(row["diagnostic"], name, locked="lock" in row) if kind == "reject" else None,
+        production_lock=_path(directory, row["production_lock"], "production_lock") if "production_lock" in row else None,
+        required_observations=required, expected_trace=tuple(trace),
+        units=_providers(directory, row["providers"]) if "providers" in row else (),
+        expected_stdout=expected, timeout_seconds=timeout,
+        required_claims=tuple(claims), claim_sha256=tuple(sorted(digests.items())),
+    )
 
 
 def _load_cases(manifest: SourceFile) -> tuple[Case, ...]:
@@ -136,46 +270,11 @@ def _load_cases(manifest: SourceFile) -> tuple[Case, ...]:
     for row in rows:
         if not isinstance(row, dict):
             raise TypeError("package case must be a TOML table")
-        name, kind = row.get("name"), row.get("kind")
-        if not isinstance(name, str) or not re.fullmatch(r"[a-zA-Z0-9_-]+", name) or name in cases:
-            raise ValueError(f"invalid or duplicate package case name {name!r}")
-        if kind not in ("native", "replay", "reject"):
-            raise ValueError(f"unknown package case kind {kind!r} for {name!r}")
-        keys = {"name", "kind"}
-        keys.update({"source"} if "source" in row or kind == "native" else {"workspace", "lock"})
-        if kind == "native":
-            keys.add("harness")
-            if "required_observations" in row:
-                keys.add("required_observations")
-        if kind == "reject":
-            keys.add("diagnostic")
-        if kind == "replay" and "lock" in keys and "production_lock" in row:
-            keys.add("production_lock")
-        if set(row) != keys:
-            raise ValueError(f"case {name!r} requires fields {', '.join(sorted(keys))}")
-        cases[name] = Case(
-            name, kind,
-            _path(directory, row["source"], "source") if "source" in row else None,
-            _path(directory, row["harness"], "harness") if kind == "native" else None,
-            _path(directory, row["workspace"], "workspace") if "workspace" in row else None,
-            _path(directory, row["lock"], "lock") if "lock" in row else None,
-            _diagnostic(row["diagnostic"], name, locked="lock" in row) if kind == "reject" else None,
-            _path(directory, row["production_lock"], "production_lock") if "production_lock" in row else None,
-            _required_observations(row["required_observations"], name) if "required_observations" in row else (),
-        )
+        case = load_case(directory, row)
+        if case.name in cases:
+            raise ValueError(f"duplicate package case name {case.name!r}")
+        cases[case.name] = case
     return tuple(cases.values())
-
-
-def _native(harness: SourceFile, lowered: sync_lowering.LoweredModule,
-            required_observations: tuple[str, ...]) -> dict[str, object]:
-    return {
-        "endpoint": "native-c11-observation",
-        "harness_sha256": sha256_bytes(harness.data),
-        "lowering_receipt": lowered.receipt,
-        "observations": sync_lowering.verify_lowered_c(
-            lowered, harness.data.decode("utf-8"), required_observations=required_observations,
-        ),
-    }
 
 
 def _exports(gallina: str, module: str) -> list[str]:
@@ -211,32 +310,118 @@ class CheckedCase:
     outputs: dict[str, CheckedElaboration]
     navigation: Navigation
     lowered: sync_lowering.LoweredModule | None = None
+    compiled: parser.Build | None = None
+
+    @classmethod
+    def from_source(cls, compiled: parser.Build, inputs: bytes, *, trace: bool = False) -> CheckedCase:
+        navigation = Navigation()
+        parsed = parser.parse_source(compiled, inputs, surface=True)
+        if trace:
+            checked, _ = elaborate._checked_elaboration(inputs, parsed, navigation=navigation)
+        else:
+            checked = elaborate.elaborate(inputs, parsed)
+        return cls(inputs, {checked.module: inputs}, {checked.module: checked}, navigation, compiled=compiled)
 
     @classmethod
     def check(cls, root: Path, compiled: parser.Build, case: Case, inputs: bytes, *, trace: bool = False) -> CheckedCase:
-        navigation = Navigation()
+        trace = trace or bool(case.required_claims)
         if case.source is not None:
-            parsed = parser.parse_source(compiled, inputs, surface=True)
-            if trace:
-                checked, _ = elaborate._checked_elaboration(inputs, parsed, navigation=navigation)
-            else:
-                checked = elaborate.elaborate(inputs, parsed)
-            return cls(inputs, {checked.module: inputs}, {checked.module: checked}, navigation)
+            return cls.from_source(compiled, inputs, trace=trace)
         if case.workspace is None or case.lock is None:
             raise ValueError("locked package case requires a workspace and lock")
+        navigation = Navigation()
         lock, closure, outputs = packages.checked_modules(
             root, case.workspace, case.lock, linked_proofs=True,
             navigation=navigation if trace or case.production_lock is not None else None, compiled=compiled,
         )
         if lock != inputs:
             raise ValueError("package lock changed during the case")
-        return cls(inputs, closure.sources, outputs, navigation)
+        return cls(inputs, closure.sources, outputs, navigation, compiled=compiled)
 
     def lower(self) -> sync_lowering.LoweredModule:
         if self.lowered is None:
             checked, = self.outputs.values()
             self.lowered = sync_lowering.lower_module(self.inputs, json.loads(checked.syntax), checked=checked)
         return self.lowered
+
+
+def run_native(case: Case, build: CheckedCase) -> dict[str, object]:
+    """Exercise exactly the supplied checked implementation, including a candidate mutant."""
+    if case.harness is None:
+        raise ValueError("native case requires a C11 harness")
+    harness = _read_input(case.harness)
+    snapshots = {path: _read_input(path) for path in case.providers}
+    lowered = build.lower()
+    units = []
+    providers = []
+    for unit in case.units:
+        raw = snapshots[unit.source].data
+        metadata: dict[str, object] = {"source_sha256": sha256_bytes(raw)}
+        if unit.adapter is None:
+            text = raw.decode("utf-8")
+        else:
+            if build.compiled is None:
+                raise ValueError("HoldFast providers require a parser build")
+            adapter = snapshots[unit.adapter].data
+            provider = CheckedCase.from_source(build.compiled, raw)
+            checked, = provider.outputs.values()
+            if solver_ledger.ledger(checked.gallina):
+                raise ValueError(f"{checked.module} has unresolved solver obligations")
+            code = provider.lower()
+            text = code.c_source + "\n" + adapter.decode("utf-8")
+            metadata.update(adapter_sha256=sha256_bytes(adapter), lowering_receipt=code.receipt)
+        metadata["translation_unit_sha256"] = sha256_bytes(text.encode("utf-8"))
+        providers.append(metadata)
+        units.append(text)
+    try:
+        observations = sync_lowering.verify_lowered_c(
+            lowered, harness.data.decode("utf-8"), required_observations=case.required_observations,
+            providers=units, expected_stdout=case.expected_stdout, timeout_seconds=case.timeout_seconds,
+            expected_trace=case.expected_trace,
+        )
+    except sync_lowering.NativeExitError as error:
+        raise ObservationFailure(str(error)) from error
+    finally:
+        for snapshot in (harness, *snapshots.values()):
+            ensure_unchanged(snapshot)
+    result: dict[str, object] = {
+        "endpoint": "native-c11-observation",
+        "source_sha256": sha256_bytes(build.inputs),
+        "harness_sha256": sha256_bytes(harness.data),
+        "lowering_receipt": lowered.receipt,
+        "observations": observations,
+    }
+    if providers:
+        result["providers"] = providers
+    if case.expected_stdout is not None:
+        result["expected_stdout_sha256"] = sha256_bytes(case.expected_stdout.encode("utf-8"))
+    return result
+
+
+def _review_claims(case: Case, build: CheckedCase) -> dict[str, object]:
+    """Require a public checked statement and every corresponding audit target."""
+    if not case.required_claims:
+        return {}
+    expected = dict(case.claim_sha256)
+    digests = {}
+    for claim in case.required_claims:
+        review = statement_review.inspect(build.outputs, build.navigation, claim)
+        if review is None or not any(c["role"] == "ensures" for c in cast("list[dict[str, object]]", review["clauses"])):
+            raise ValueError(f"expected at least one guarantee for {claim}")
+        roots = cast("list[str]", review["roots"])
+        declaration = cast("dict[str, dict[str, str]]", review["declarations"])[roots[0]]
+        module = declaration["module"]
+        output = build.outputs[module]
+        empty = assurance_presets.empty_public_caller_domains(module, module, build.sources[module], output)
+        if claim.removeprefix(module + ".") in empty:
+            raise ValueError(f"empty public caller domain for {claim}")
+        if not set(roots) <= set(solver_ledger.math_exports(output.gallina)):
+            raise ValueError(f"missing audited proof exports for {claim}")
+        digest = review["statement_sha256"]
+        if claim in expected and digest != expected[claim]:
+            raise ValueError(f"statement changed for {claim}: expected {expected[claim]}, observed {digest}")
+        digests[claim] = digest
+    return {"claim_sha256": digests}
 
 
 def _root_modules(raw: bytes) -> set[str]:
@@ -309,13 +494,12 @@ def _run_case(
                 raise ValueError("source changed after selection")
             checked, = build.outputs.values()
             if case.harness is not None:
-                harness = _read_input(case.harness)
-                report = _native(harness, build.lower(), case.required_observations)
-                ensure_unchanged(harness)
+                report = run_native(case, build)
             elif case.diagnostic is None:
                 module = gallina_module_name(checked.module)
-                report = _replay({"PackageCaseSource.v": checked.gallina}, ["PackageCaseSource"],
-                                 _exports(checked.gallina, module), endpoint="emitted-gallina")
+                report = _review_claims(case, build)
+                report.update(_replay({"PackageCaseSource.v": checked.gallina}, ["PackageCaseSource"],
+                                      _exports(checked.gallina, module), endpoint="emitted-gallina"))
             else:
                 report = {}
             ensure_unchanged(source)
@@ -330,6 +514,7 @@ def _run_case(
             outputs = build.outputs
             report = {"lock_sha256": sha256_bytes(locked)}
             if case.diagnostic is None:
+                report.update(_review_claims(case, build))
                 production = None
                 if case.production_lock is not None:
                     production, hashes = _check_production(root, compiled, case.workspace, case.production_lock, build)
@@ -355,11 +540,16 @@ def _run_case(
                     and failure.checker.module_name == error.source_module
                     and failure.checker.protocol.source == error.source_bytes):
                 label = failure.authored_name()
-        observed = Diagnostic(error.kind, error.line, error.column, rule=error.rule, module=error.source_module,
-                              clause=label)
         if case.diagnostic is None:
             raise ValueError(f"{error.line}:{error.column}: {error.kind}: {error.message}") from error
-        expected = case.diagnostic
+        data = source.data if source is not None else error.source_bytes
+        expected = case.diagnostic.resolve(data)
+        related = ()
+        if expected.related and data is not None:
+            detail = error.__cause__ if source is None and isinstance(error.__cause__, HoldFastError) else error
+            related = tuple(data[start:end].decode("utf-8") for start, end in detail.related_spans)
+        observed = Diagnostic(error.kind, error.line, error.column, rule=error.rule, module=error.source_module,
+                              clause=label, related=related)
         if expected.matches(observed, error.message):
             result: dict[str, object] = {
                 "endpoint": "source-diagnostic",
