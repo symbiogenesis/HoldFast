@@ -4294,12 +4294,16 @@ class MathParser {
           this.parseImplication();
           while (this.match("symbol", "|")) this.parseImplication();
         } while (this.match("symbol", ","));
-      } else if (kw.text === "requires") {
-        requires.push({ expr: this.parseExpression(), site: kw.site });
-      } else if (kw.text === "ensures" || kw.text === "restores") {
-        ensures.push({ role: kw.text, expr: this.parseExpression(), site: kw.site });
       } else if (kw.text === "decreases") {
         decreases = this.parseExpression();
+      } else {
+        const start = this.index - 1;
+        const expr = this.parseExpression();
+        const text = this.tokens.slice(start, this.index)
+          .map(token => token.kind === "string" ? JSON.stringify(token.text) : token.text + (token.suffix || ""))
+          .join(" ");
+        const clauses = kw.text === "requires" ? requires : ensures;
+        clauses.push({ role: kw.text, expr, site: kw.site, text });
       }
     }
     return { requires, ensures, decreases };
@@ -6567,7 +6571,21 @@ class MathElaborator {
     return null;
   }
 
-  evalExpr(expr, env) {
+  checkContract(clause, env, message, call = null) {
+    const observed = {};
+    if (this.evalExpr(clause.expr, env, observed) === true) return;
+    const { line, column } = clause.site;
+    const detail = observed.op ? ` (${observed.left} ${observed.op} ${observed.right} is false)` : "";
+    const error = new HoldFastError("type", line, column, `${message}.\n${clause.text}${detail}`);
+    error.clause = clause.role;
+    if (call && clause.expr.left?.kind === "name" && typeof observed.right === "bigint") {
+      error.failedCall = call;
+      error.comparison = { parameter: clause.expr.left.name, op: observed.op, bound: observed.right };
+    }
+    throw error;
+  }
+
+  evalExpr(expr, env, observed = null) {
     if (expr.kind === "binary" && expr.op === "&&") {
       return this.evalCondition(expr, new Map(env));
     }
@@ -6776,6 +6794,9 @@ class MathElaborator {
       }
       const left = this.evalExpr(expr.left, env);
       const right = this.evalExpr(expr.right, env);
+      if (observed && PURE_COMPARISON_OPERATORS.has(op) && ["boolean", "bigint"].includes(typeof left)) {
+        Object.assign(observed, { left, op, right });
+      }
       if (op === "<==>") {
         if (typeof left !== "boolean" || typeof right !== "boolean") {
           throw new HoldFastError("type", expr.site.line, expr.site.column, "operator '<==>' requires bool");
@@ -7131,9 +7152,7 @@ class MathElaborator {
           callEnv.set(param.name, argumentValue);
         }
         for (const precondition of decl.contracts.requires) {
-          if (this.evalExpr(precondition.expr, callEnv) !== true) {
-            throw new HoldFastError("type", precondition.site.line, precondition.site.column, `precondition of '${decl.name}' failed`);
-          }
+          this.checkContract(precondition, callEnv, `precondition of '${decl.name}' failed`, expr);
         }
         if (!decl.body) {
           throw new HoldFastError("unsupported", expr.site.line, expr.site.column, `'${decl.name}' has no body to evaluate`);
@@ -7145,15 +7164,7 @@ class MathElaborator {
           if (containsQuantifier(postcondition.expr)) continue;
           const postconditionEnv = new Map(callEnv);
           postconditionEnv.set("result", returnValue);
-          const ok = this.evalExpr(postcondition.expr, postconditionEnv);
-          if (ok !== true) {
-            throw new HoldFastError(
-              "type",
-              postcondition.site.line,
-              postcondition.site.column,
-              `postcondition 'ensures' of '${decl.name}' failed`
-            );
-          }
+          this.checkContract(postcondition, postconditionEnv, `postcondition '${postcondition.role}' of '${decl.name}' failed`);
         }
         return returnValue;
       }
@@ -7316,9 +7327,7 @@ class MathElaborator {
         if (closed && !containsQuantifier(decl.contracts) && !containsQuantifier(decl.proof)) {
           this.checkProofBlock(decl.proof, env);
           for (const postcondition of decl.contracts.ensures) {
-            if (this.evalExpr(postcondition.expr, env) !== true) {
-              throw new HoldFastError("type", postcondition.site.line, postcondition.site.column, `closed assertion in '${decl.name}' is false`);
-            }
+            this.checkContract(postcondition, env, `closed assertion in '${decl.name}' is false`);
           }
         }
       }
@@ -7427,16 +7436,39 @@ function compileBrowserModule(sourceText, sourceHash) {
   return cachedBrowserCompilation;
 }
 
-function evaluateMathExpression({ elaborator }, expressionText, valueType) {
-  elaborator.steps = 0;
+function checkedContractInput(compiled, call, { parameter, op, bound }, valueType) {
+  if (call.typeArgs.length || call.args.some(arg => arg.mode || !["nat", "bool"].includes(arg.value.kind))) return null;
+  const fn = compiled.result.consoleFunctions.find(item => item.name === call.callee.name);
+  const index = fn?.parameterNames.indexOf(parameter) ?? -1;
+  if (index < 0 || fn.parameterTypes[index] !== "Nat") return null;
+  let replacement = bound;
+  if (op === "<") replacement = bound - 1n;
+  if (op === ">") replacement = bound + 1n;
+  if (op === "!=") replacement = bound === 0n ? 1n : 0n;
+  if (replacement < 0n || replacement > MAX_NAT_VALUE) return null;
+  const values = call.args.map(arg => arg.value.value);
+  values[index] = replacement;
+  const expression = `${fn.name}(${values.join(", ")})`;
+  try {
+    // Replay the entire call on the remaining budget, including every other requirement.
+    evaluateMathExpression(compiled, expression, valueType, false);
+    return { expression, valueType };
+  } catch {
+    return null;
+  }
+}
+
+function evaluateMathExpression(compiled, expressionText, valueType, suggest = true) {
+  const { elaborator } = compiled;
   validateConsoleExpression(expressionText, valueType);
+  let expr;
   try {
     const tokens = tokenizeMathSource(expressionText, { allowSemicolon: false });
     if (tokens.length === 1) {
       throw new HoldFastError("syntax", 1, 1, "expected an expression");
     }
     const parser = new MathParser(tokens);
-    const expr = parser.parseExpression();
+    expr = parser.parseExpression();
     if (parser.current.kind !== "eof") {
       throw new HoldFastError(
         "syntax",
@@ -7460,6 +7492,12 @@ function evaluateMathExpression({ elaborator }, expressionText, valueType) {
       value: typeof value === "boolean" ? (value ? "true" : "false") : value.toString(),
     };
   } catch (err) {
+    if (err instanceof HoldFastError && err.clause) {
+      if (suggest && err.failedCall && err.failedCall === expr) {
+        err.correction = checkedContractInput(compiled, expr, err.comparison, valueType);
+      }
+      throw err;
+    }
     if (err instanceof HoldFastError) {
       throw new HoldFastError(err.kind, err.line, err.column, `expression: ${err.message}`);
     }
@@ -7478,7 +7516,12 @@ function formatErrorPayload(sourceHash, error) {
   return {
     ok: false,
     sourceHash,
-    error: { kind, message, line, column, ...(error?.counterexample && { counterexample: error.counterexample }) },
+    error: {
+      kind, message, line, column,
+      ...(error?.counterexample && { counterexample: error.counterexample }),
+      ...(error?.clause && { clause: error.clause }),
+      ...(error?.correction && { correction: error.correction }),
+    },
   };
 }
 
@@ -7512,6 +7555,7 @@ export async function browserApi(path, body) {
     }
     if (!compiled.result.ok) return { ...compiled.result };
     try {
+      compiled.elaborator.steps = 0;
       const evaluation = evaluateMathExpression(compiled, body.expression, body.valueType);
       return { ok: true, sourceHash, ...evaluation };
     } catch (err) {
@@ -7789,7 +7833,30 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     );
   }
 
+  function showUncheckedProofs(claims) {
+    $("proof-notice").hidden = $("unchecked-proofs").hidden = !claims.length;
+    $("review-proofs").textContent = `View ${claims.length} unchecked proof${claims.length === 1 ? "" : "s"}`;
+    const captured = captureSnapshot();
+    $("proof-sites").replaceChildren(...claims.map(({ name, line, column }) => {
+      const button = element("button", "diagnostic-item advisory-item");
+      button.type = "button";
+      button.append(
+        element("span", "diagnostic-site", `Line ${line}, column ${column}`),
+        element("span", "diagnostic-message", name)
+      );
+      button.addEventListener("click", () => {
+        if (!isCurrentSnapshot(captured)) return;
+        revealSource({
+          start: compilerPositionToLsp(line, column),
+          end: compilerPositionToLsp(line, column + name.length),
+        });
+      });
+      return button;
+    }));
+  }
+
   function clearDiagnostics(message = "Checking the current source…", label = "Checking") {
+    showUncheckedProofs([]);
     $("problem-count").hidden = true;
     $("diagnostic-source").textContent = label;
     $("diagnostics").replaceChildren(element("p", "muted-message", message));
@@ -7800,11 +7867,13 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
 
   function publishDiagnostics(diagnostics, result = null) {
     const preview = result?.sourceStatus === "evaluation-preview";
+    const claims = preview ? result.uncheckedClaims : [];
+    showUncheckedProofs(claims);
     const warningCount = diagnostics.filter((diagnostic) => diagnostic.severity === 2).length;
     const errorCount = diagnostics.length - warningCount;
     $("diagnostic-source").textContent = preview ? "Browser preview" : accessToken ? "Local compiler" : "Browser compiler";
-    $("problem-count").textContent = String(diagnostics.length);
-    $("problem-count").hidden = diagnostics.length === 0;
+    $("problem-count").textContent = String(diagnostics.length + claims.length);
+    $("problem-count").hidden = !diagnostics.length && !claims.length;
     $("problem-count").classList.toggle("has-errors", errorCount > 0);
     if (state.model && monaco) {
       monaco.editor.setModelMarkers(
@@ -7822,7 +7891,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
         }))
       );
     }
-    if (!diagnostics.length) {
+    if (!diagnostics.length && !claims.length) {
       const clean = element(
         "div",
         "diagnostic-clean",
@@ -7832,11 +7901,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
         element(
           "small",
           "",
-          preview
-            ? (result.uncheckedClaims.length
-              ? `Unchecked proof obligations for ${result.uncheckedClaims.map((claim) => claim.name).join(", ")}.`
-              : "Try a sample expression in the Console.")
-            : "Compile to view the generated Gallina."
+          preview ? "Try a sample expression in the Console." : "Compile to view the generated Gallina."
         )
       );
       $("diagnostics").replaceChildren(clean);
@@ -7870,6 +7935,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     const counts = [];
     if (errorCount) counts.push(`${errorCount} error${errorCount === 1 ? "" : "s"}`);
     if (warningCount) counts.push(`${warningCount} warning${warningCount === 1 ? "" : "s"}`);
+    if (claims.length) counts.push(`${claims.length} unchecked proof${claims.length === 1 ? "" : "s"}`);
     setActivity(counts.join(", "));
   }
 
@@ -9170,6 +9236,31 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     }
   }
 
+  function contractActions(error, stillCurrent) {
+    const actions = element("div", "contract-actions");
+    const jump = element("button", "text-button", `Show ${error.clause} on line ${error.line}`);
+    jump.type = "button";
+    jump.addEventListener("click", () => {
+      if (!stillCurrent()) return;
+      revealSource({
+        start: compilerPositionToLsp(error.line, error.column),
+        end: compilerPositionToLsp(error.line, error.column + error.clause.length),
+      });
+    });
+    actions.append(jump);
+    if (error.correction) {
+      const repair = element("button", "text-button", `Run ${error.correction.expression}`);
+      repair.type = "button";
+      repair.addEventListener("click", () => {
+        if (!stillCurrent()) return;
+        setConsoleExpression(error.correction);
+        return evaluate();
+      });
+      actions.append(repair);
+    }
+    return actions;
+  }
+
   async function evaluate(event) {
     event?.preventDefault();
     const captured = captureSnapshot();
@@ -9207,6 +9298,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
       card.append(element("p", "result-expression", `\u203a ${expression}`));
       card.append(element("p", "result-value", result.ok ? result.value : errorText(result.error)));
       if (result.ok) card.append(element("div", "result-type", `: ${result.valueType}`));
+      else if (result.error?.clause) card.append(contractActions(result.error, stillCurrent));
       $("console-result").replaceChildren(card);
       setActivity(result.ok ? "Compile-time value ready" : "Compiler refused the expression");
     } catch (error) {
@@ -9280,6 +9372,10 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     clearEvaluation("Result type changed. Select Run to update the result.")
   );
   $("evaluate-form").addEventListener("submit", evaluate);
+  $("review-proofs").addEventListener("click", () => {
+    selectTab("problems");
+    $("problems-tab").focus();
+  });
   $("compile-button").addEventListener("click", compile);
   $("format-button").addEventListener("click", format);
   $("reconnect-button").addEventListener("click", connect);
