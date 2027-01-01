@@ -420,6 +420,18 @@ location is initialized on both paths. The proof assumes a valid mapping
 from the span cursor to store locations and representable address arithmetic.
 It covers the operation model before compilation to target instructions.
 
+Run `python tools/run.py holdfast-parser check-lending-loops` to compare
+the [generated Gallina and core results](../../tools/rocq/lending_loop_replay.v#executions)
+with the C model and [recorded C calls](../../tools/toolchain/lending_loop_trace.c#trial).
+For lengths zero through four the replay enumerates every zero mask,
+valid start and accept flag. It checks the returned descriptor, selected
+byte, output index, owner and frame. The instrumented builds also report
+the ordered reads and ordered writes separately. These probes observe
+span helper calls and assignments to the output, before optimization.
+The [controls](../../tools/tests/test_holdfast_lending_loop_lowering.py#_trace_controls)
+change the cursor, repeat a read whose result is discarded and remove
+an expected output site. `--no-rocq` omits the kernel comparison.
+
 A lending range with explicit branches checks the current index against the
 range bounds. On `break`, it checks the invariants at that index. On a
 continuation, it checks them at the next index and proves that any declared
