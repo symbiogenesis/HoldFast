@@ -32,6 +32,37 @@ def _decisions() -> None:
     ensure(longest.ticks == max(row.ticks for row in runs) == 34, "wrong pending and cleanup costs")
 
 
+def _drain() -> None:
+    runs = handler_request_native.trials()
+    controls = {0, 2, 5, 7, 8, 9}
+    pending = {16 + 2 * site + bit for site in controls for bit in (0, 1)}
+    worst = latched = 0
+    exits: set[int] = set()
+    for mask, run in enumerate(runs):
+        unseen = sum(1 << site for site in controls)
+        prior = 0
+        for cut, step in enumerate(run.steps):
+            if step[0] not in pending:
+                continue
+            stopped = runs[mask | unseen]
+            before = run.steps[cut - 1][1] if cut else 0
+            ensure(stopped.steps[:cut] == run.steps[:cut], "delivery changed the completed prefix")
+            suffix = stopped.steps[cut:]
+            replies = [row[0] for row in suffix if row[0] in pending]
+            ensure(replies in ([17, 31], [21, 31], [27, 31], [33, 31], [31], [35]), "unbounded drain")
+            ensure(11 not in [row[0] for row in suffix], "drain committed new work")
+            ensure(stopped.steps[-1][6] == step[6], "drain lost publication")
+            if len(replies) == 2:
+                ensure(stopped.status in (1, 4), "accepted cancellation changed exit")
+            exits.add(stopped.status)
+            worst = max(worst, stopped.ticks - before)
+            if cut:
+                latched = max(latched, stopped.ticks - prior)
+            prior = before
+            unseen &= ~(1 << ((step[0] - 16) // 2))
+    ensure((worst, latched, exits) == (13, 27, {0, 1, 2, 4}), "changed cancellation bounds or outcomes")
+
+
 def _replay() -> None:
     source = _FIXTURE.read_bytes()
     with parser.cached_build(TOOLS.parent) as compiled:
@@ -60,7 +91,8 @@ def _replay() -> None:
         ensure((dispatch["mixed_batches"], dispatch["held_cuts"]) == (65536, [254, 255, 256]),
                "missing paired campaign through rollover and quarantine")
         ensure(dispatch["drain"] == {"paired_cuts": 98304, "turns": 2, "slot_ticks": 13,
-                                     "gap": 3, "readout": 3, "pair_ticks": 44},
+                                     "gap": 3, "readout": 3, "pair_ticks": 44, "batches": 65536,
+                                     "latched_ticks": 78, "held_cuts": [254, 255, 256]},
                "missing boundary cancellation or paired collection charges")
         manifest = cast("dict[str, object]", dispatch["manifest"])
         ensure((manifest["slot_bytes"], manifest["service_bytes"], manifest["table_bytes"]) == (56, 116, 2322),
@@ -68,7 +100,7 @@ def _replay() -> None:
         units = cast("dict[str, str]", report["units"])
         ensure({"handler_visitor.v", "handler_cadence.v", "handler_lease.v", "handler_budget.v",
                 "handler_dispatch.v", "handler_restart.v", "handler_service.v",
-                "handler_batch.v", "handler_campaign.v", "handler_drain.v"} <= units.keys(),
+                "handler_batch.v", "handler_campaign.v", "handler_drain.v", "handler_turnover.v"} <= units.keys(),
                "missing runtime units")
         audited = cast("list[str]", report["theorems"])
         ensure({"HandlerWitness.machine", "HandlerWitness.schedule", "HandlerWitness.lease",
@@ -82,10 +114,11 @@ def _replay() -> None:
                 "HandlerBatch.encoded_restart", "HandlerBatch.increment_bound", "HandlerCampaign.advance",
                 "HandlerCampaign.execute_pair", "HandlerWitness.paired_campaign", "HandlerDrain.certificate",
                 "HandlerDrain.boundaries", "HandlerDrain.gate", "HandlerDrain.drain",
-                "HandlerDrain.tight", "HandlerWitness.drain_pair"} <= set(audited),
+                "HandlerDrain.tight", "HandlerWitness.drain_pair", "HandlerTurnover.charged",
+                "HandlerTurnover.latched", "HandlerTurnover.peak", "HandlerWitness.cancel_campaign"} <= set(audited),
                "missing runtime audit")
         faults = cast("list[dict[str, object]]", native["fault_controls"])
-        ensure([f["exit_code"] for f in faults] == [*range(11, 27), *range(31, 54)],
+        ensure([f["exit_code"] for f in faults] == [*range(11, 27), *range(31, 57)],
                "wrong native refusal")
         boundary = source.replace(b"17", b"0").replace(b"25", b"255")
         ensure(handler_request.project(compiled, boundary)[:2] == (0, 255), "wrong byte inputs")
@@ -119,6 +152,7 @@ def _altered_image() -> None:
 def cases() -> list[Case]:
     return [
         Case("all request decisions preserve simultaneous outcomes and cleanup duties", _decisions),
+        Case("a latched cancellation drains in two more rotations without changing publication", _drain),
         Case("ordered child collection, frame layouts and every native request cut", _replay, lane="toolchain"),
         Case("Rocq rejects a changed pending-only displacement", _altered_image, lane="toolchain"),
     ]

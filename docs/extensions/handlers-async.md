@@ -704,6 +704,27 @@ checks all six boundaries of all 16,384 ordered path pairs. These bounds
 begin when the serialized owner starts the drain. They assume the declared
 operation costs and exclude the delivery delay to that boundary.
 
+If the owner latches cancellation during a rotation and delivers it at
+the next boundary, the [elapsed bound](../../tools/rocq/handler_turnover.v#latched)
+includes that entire rotation. Both seats together add up to 28 units of
+work and two gaps. With both prices at three, the bound is 78 units from
+the start of the interrupted rotation through collection. Two pending
+children [attain it](../../tools/rocq/handler_turnover.v#peak). A commit
+in that rotation remains effective.
+
+The [campaign](../../tools/rocq/handler_turnover.v#campaign) allows a different
+number of ordinary rotations for each pair before cancellation. For
+`r` ordinary rotations, charge the two exit costs, `2*r + 4` gaps, two
+issues, two readouts and any attempted restart. The exit costs already
+include the drain. Successful pairs have consecutive identities. If a
+suffix remains unserved, both restart and admission refuse at its start.
+The [C11 campaign](../../tools/toolchain/handler_dispatch_oracle.c#hf_cancel_campaign)
+cycles through zero to five ordinary rotations over 65,536 pairs.
+Additional runs force cleanup failure at pair 254 or 255 and a withheld
+release after commit at pair 256, counting from zero and exercising
+each slot. Separate stale-key probes check that neither seat changes
+before a valid drain. Their cost lies outside the campaign bounds.
+
 <a id="qualification"></a>
 
 ## First async service qualification

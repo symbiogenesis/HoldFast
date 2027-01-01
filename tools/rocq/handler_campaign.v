@@ -45,13 +45,17 @@ Definition blocked code x y s :=
   (start code x y s = (s,BusyPair) /\ restart s = (s,Occupied)) \/
   (start code x y s = (s,SpentPair) /\ restart s = (s,OutOfEpochs)).
 
-Lemma advance code x y e :
-  era e <= 255 -> number e <= 255 ->
-  blocked code x y (after e) \/
-  exists k n, k <= 255 /\ n <= 255 /\ after e = idle k n /\ k*256 + n = S (identity e).
+Definition turnover k n u z ls rs :=
+  let s := bank k (released n u ls) (released n z rs) in
+  if n =? 255 then fst (restart s) else s.
+
+Lemma advance_taken code x y k n u z ls rs :
+  k <= 255 -> n <= 255 ->
+  blocked code x y (turnover k n u z ls rs) \/
+  exists q m, q <= 255 /\ m <= 255 /\ turnover k n u z ls rs = idle q m /\
+    q*256 + m = S (k*256+n).
 Proof.
-  destruct e as [j k n u z ls rs]. cbv [after taken era number identity v w l r].
-  intros K N. unfold released.
+  intros K N. cbv [turnover released].
   destruct (status u =? 4), (status z =? 4);
     try solve [left; left; destruct (n =? 255); split; reflexivity].
   destruct (n =? 255) eqn:M.
@@ -64,6 +68,12 @@ Proof.
   - apply Nat.eqb_neq in M. right. exists k,(S n). split; [lia|]. split; [lia|].
     split; [reflexivity|lia].
 Qed.
+
+Lemma advance code x y e :
+  era e <= 255 -> number e <= 255 ->
+  blocked code x y (after e) \/
+  exists k n, k <= 255 /\ n <= 255 /\ after e = idle k n /\ k*256 + n = S (identity e).
+Proof. apply (advance_taken code x y (era e) (number e) (v e) (w e) (rows (l e)) (rows (r e))). Qed.
 
 Lemma execute_pair code x y e : finished_pair code x y e ->
   run code x y (idle (era e) (number e)) (commands e) = after e.

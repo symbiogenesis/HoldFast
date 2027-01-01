@@ -26,7 +26,7 @@ Fixpoint certify code fuel addr :=
   match fuel, site code addr with
   | S k, Some q =>
       scan code 9 addr (fun j z w es =>
-        implb (hd 0 es =? code_bit q true) (contract code q j z w es) &&
+        (w <=? 14) && implb (hd 0 es =? code_bit q true) (contract code q j z w es) &&
         match z with Some _ => true | None => certify code k j end)
   | _,_ => false
   end.
@@ -42,17 +42,18 @@ Lemma next_turn code x y i n o r :
   exists q u es,
     site code (pc r) = Some q /\
     burst code x y (bits i n o) 9 r = Some (u,es) /\
-    ready_at code u /\ ticks r <= ticks u /\
+    ready_at code u /\ ticks r <= ticks u /\ ticks u - ticks r <= 14 /\
     (sent i n o = true ->
      contract code q (pc u) (outcome u) (ticks u - ticks r) es = true).
 Proof.
   intros [D|[[|k] H]] F; [congruence|discriminate|].
   cbn [certify] in H. destruct (site code (pc r)) as [q|] eqn:S; [|discriminate].
   destruct (sound code x y (bits i n o) 9 r _ H) as [u [es [B [Post [T _]]]]].
-  apply andb_true_iff in Post as [Charge Next].
+  apply andb_true_iff in Post as [Plan Next].
+  apply andb_true_iff in Plan as [W Charge]. apply Nat.leb_le in W.
   exists q,u,es. split; [reflexivity|]. split; [exact B|]. split.
   - unfold outcome in Next. destruct (done u) eqn:E; [now left|right; now exists k].
-  - split; [exact T|]. intro C. pose proof (head code x y i n o q r 9 u es S B) as Event.
+  - split; [exact T|]. split; [exact W|]. intro C. pose proof (head code x y i n o q r 9 u es S B) as Event.
     change (hd 0 es = code_bit q (sent i n o)) in Event.
     now rewrite Event,C,Nat.eqb_refl in Charge.
 Qed.
@@ -201,7 +202,7 @@ Lemma select_turn code x y i n a r :
 Proof.
   intros R D.
   destruct (next_turn code x y i n (delivered i n a) r R D)
-    as [q [u [es [S [B [U [T P]]]]]]].
+    as (q & u & es & S & B & U & T & _ & P).
   specialize (P (current i n a)). unfold contract in P.
   apply andb_true_iff in P as [A H]. apply negb_true_iff in A.
   exists q,u,es. split; [exact S|]. split; [exact B|]. split; [exact U|].
