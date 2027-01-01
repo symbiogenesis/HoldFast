@@ -49,7 +49,7 @@ def _stage_reader(reader: Path, directory: Path) -> Path:
     return executable
 
 
-def _read(executable: Path, bundle: Path, expected_paths: set[str]) -> dict[str, _Document]:
+def _read(executable: Path, bundle: Path) -> dict[str, _Document]:
     result = subprocess.run(
         [executable, "print", "--json", "index.scip"], cwd=bundle, timeout=15,
         stdin=subprocess.DEVNULL, capture_output=True, check=False,
@@ -58,7 +58,7 @@ def _read(executable: Path, bundle: Path, expected_paths: set[str]) -> dict[str,
         raise ValueError("independent SCIP reader refused the index or exceeded its output bound")
     docs = cast("list[_Document]", json.loads(result.stdout)["documents"])
     by_path = {doc["relative_path"]: doc for doc in docs}
-    if len(by_path) != len(docs) or set(by_path) != expected_paths:
+    if len(by_path) != len(docs) or by_path.keys() != {WEIGHTS, SCALE, GENERATED, "__generated__/Scale.Calibration.v"}:
         raise ValueError("independent SCIP reader found a different set of documents")
     global_symbols = {info["symbol"] for doc in docs for info in doc["symbols"] if not info["symbol"].startswith("local ")}
     for doc in docs:
@@ -102,8 +102,8 @@ def _navigate(documents: dict[str, _Document], workspace: Path, bundle: Path, ma
     if weights["position_encoding"] != 1 or scale["position_encoding"] != 1:
         raise ValueError("SCIP reader expected UTF-8 source columns")
     make_symbol = _at(weights, _site(provider, "Weight |(Nat", make), DEFINITION)
-    make_use = _at(scale, _site(client, "Measure(|(units:", make), 0)
-    method = _at(weights, _site(provider, "Nat |(T value)", "Measure"), DEFINITION)
+    make_use = _at(scale, _site(client, "Measure.|(units:", make), 0)
+    method = _at(weights, _site(provider, "Nat |(This value)", "Measure"), DEFINITION)
     concrete = _at(weights, _site(provider, "Nat |(Weight value)", "Measure"), DEFINITION)
     method_use = _at(scale, _site(client, "Weight.|(", "Measure"), 0)
     if make_symbol != make_use or method_use != method or method not in _related(weights, concrete, "is_implementation"):
@@ -146,17 +146,26 @@ def _expect_stale(root: Path, workspace: Path, lock: Path, bundle: Path) -> None
 def _qualify_absence(root: Path, executable: Path, workspace: Path, directory: Path) -> dict[str, int]:
     source = (b"module Weights.Measure;\npublic definition Nat Unused(Nat x) => x;\n"
               b"public definition Nat Used(Nat x) => x;\npublic definition Nat Client() => Used(2);\n")
+    client = (b"module Scale.Calibration;\nimport Weights.Measure as P;\n"
+              b"public definition Nat Client() => P.Client();\n")
     (workspace / WEIGHTS).write_bytes(source)
+    (workspace / SCALE).write_bytes(client)
     lock = directory / "scalar.lock"
     bundle = directory / "scalar-index"
-    packages.lock_package(root, workspace, "weights", "v1", lock)
+    packages.lock_package(root, workspace, "scale", "v1", lock)
     scip.export(root, workspace, lock, bundle)
     scip.check(root, workspace, lock, bundle, require_complete=True)
-    doc = _read(executable, bundle, {WEIGHTS, GENERATED})[WEIGHTS]
+    documents = _read(executable, bundle)
+    weights, scale = documents[WEIGHTS], documents[SCALE]
+    imported = _at(weights, _site(source, "Nat |()", "Client"), DEFINITION)
+    local = _at(scale, _site(client, "Nat |()", "Client"), DEFINITION)
+    if imported == local or _at(scale, _site(client, "P.|()", "Client"), 0) != imported:
+        raise ValueError("offline aliased call did not resolve to the imported definition")
     counts = {}
     for name in ("Unused", "Used"):
-        symbol = _at(doc, _site(source, "Nat |(Nat x)", name), DEFINITION)
-        counts[name] = sum(o["symbol"] == symbol and not o.get("symbol_roles", 0) & DEFINITION for o in doc["occurrences"])
+        symbol = _at(weights, _site(source, "Nat |(Nat x)", name), DEFINITION)
+        counts[name] = sum(o["symbol"] == symbol and not o.get("symbol_roles", 0) & DEFINITION
+                           for doc in (weights, scale) for o in doc["occurrences"])
     if counts != {"Unused": 0, "Used": 1}:
         raise ValueError(f"offline reference counts disagree in the complete scalar package: {counts}")
     return counts
@@ -180,8 +189,7 @@ def qualify(root: Path, reader: Path) -> dict[str, object]:
         packages.lock_package(root, workspace, "scale", "v1", lock)
         scip.export(root, workspace, lock, bundle)
         scip.check(root, workspace, lock, bundle)
-        paths = {WEIGHTS, SCALE, GENERATED, "__generated__/Scale.Calibration.v"}
-        before = _navigate(_read(executable, bundle, paths), workspace, bundle, "Make")
+        before = _navigate(_read(executable, bundle), workspace, bundle, "Make")
         try:
             scip.check(root, workspace, lock, bundle, require_complete=True)
         except ValueError as error:
@@ -193,14 +201,14 @@ def qualify(root: Path, reader: Path) -> dict[str, object]:
         provider.unlink()
         _expect_stale(root, workspace, lock, bundle)
         provider.write_bytes(previous.replace(b" Make(", b" Create("))
-        client.write_bytes(client.read_bytes().replace(b"(Make(", b"(Create("))
+        client.write_bytes(client.read_bytes().replace(b"Measure.Make(", b"Measure.Create("))
         _expect_stale(root, workspace, lock, bundle)
         packages.lock_package(root, workspace, "scale", "v1", lock)
         _expect_stale(root, workspace, lock, bundle)
         renamed = directory / "renamed"
         scip.export(root, workspace, lock, renamed)
         scip.check(root, workspace, lock, renamed)
-        documents = _read(executable, renamed, paths)
+        documents = _read(executable, renamed)
         after = _navigate(documents, workspace, renamed, "Create")
         if any(entry["symbol"] == before["imported_function"]
                for doc in documents.values() for entry in doc["occurrences"]):
