@@ -2,13 +2,12 @@
 """Independent controls for [the HoldFast parser seed](../../docs/tooling/parser.md)."""
 
 import subprocess
-import tempfile
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import cast
 from unittest.mock import patch
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import HoldFastError, native_parser
 from toolchain.hashing import sha256_bytes
 
@@ -92,8 +91,8 @@ def _refusals() -> None:
         native_parser._project(source, _transcript(b"5 12 12\n"), 1)
     error = caught.exception
     ensure((error.kind, error.line, error.column) == ("unsupported", 2, 3), "byte and column mismatch")
-    with tempfile.TemporaryDirectory() as temp:
-        path = Path(temp) / "parser"
+    with temporary_directory() as temp:
+        path = temp / "parser"
         path.write_bytes(b"changed")
         candidate = native_parser.Build(path, sha256_bytes(b"original"), {})
         with patch.object(native_parser.subprocess, "run") as run:

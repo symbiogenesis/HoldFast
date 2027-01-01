@@ -6,13 +6,11 @@ import copy
 import hashlib
 import io
 import json
-import tempfile
-from pathlib import Path
 from typing import cast
 from unittest.mock import patch
 
 import toolchain as holdfast
-from tests.harness import Case, ensure, raises
+from tests.harness import Case, ensure, raises, temporary_directory
 from toolchain import HoldFastError, ast, authoring_preview, inspection, parse_module
 from toolchain.cli import holdfast as cli
 
@@ -125,8 +123,8 @@ def _stale_and_tampered() -> None:
 
 
 def _cli_publication() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-boolean-preview-") as directory:
-        path = Path(directory) / "source.hf"
+    with temporary_directory(prefix="holdfast-boolean-preview-") as directory:
+        path = directory / "source.hf"
         source = b"module M;public bool Check(bool flag)=>flag == false;"
         path.write_bytes(source)
         before = path.stat()

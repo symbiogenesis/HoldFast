@@ -9,7 +9,6 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 from collections.abc import Callable, Generator, Iterable, Iterator
 from contextlib import ExitStack, contextmanager, redirect_stderr, redirect_stdout
 from io import StringIO
@@ -17,7 +16,7 @@ from pathlib import Path
 from typing import cast
 from unittest.mock import patch
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import env, packet_bundle, solver_ledger
 from toolchain import first_slice as slice_harness
 from toolchain.ast import HoldFastError
@@ -441,8 +440,7 @@ def _source_inventory() -> None:
                 "tools/rocq/packet_source_correspondence.v",
                 "tools/toolchain/source.py", "tools/opam/rocq.lock", "tools/uv.lock"}
     ensure(expected <= inputs.keys(), "receipt omitted a source, data or dependency input")
-    with tempfile.TemporaryDirectory(prefix="holdfast-slice-inputs-") as temporary:
-        root = Path(temporary)
+    with temporary_directory(prefix="holdfast-slice-inputs-") as root:
         for name in inputs:
             path = root / name
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -491,8 +489,7 @@ def _publication_freshness() -> None:
                      "source_output", "gallina_output", "lowered_c_output", "object_output",
                      "layout_snapshot", "layout_output", "classifier_snapshot", "classifier_output",
                      "deleted_object", "metadata", "new_probe_log"):
-        with tempfile.TemporaryDirectory(prefix="holdfast-slice-publication-") as temporary, ExitStack() as stack:
-            root = Path(temporary)
+        with temporary_directory(prefix="holdfast-slice-publication-") as root, ExitStack() as stack:
             latest = root / "qualification.json"
             latest.write_text('{"status":"passed","stale":true}', encoding="utf-8")
             parser_receipt: dict[str, object] = {"toolchain": {"menhir": "locked"}}
@@ -576,8 +573,7 @@ def _publication_freshness() -> None:
 
 @patch("toolchain.env.typed_ccomp_flag", new=lambda: "-ftest-typed")
 def _binding_checks() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-slice-bindings-") as temporary, ExitStack() as stack:
-        root = Path(temporary)
+    with temporary_directory(prefix="holdfast-slice-bindings-") as root, ExitStack() as stack:
         outputs = root / "slice-fixture"
         outputs.mkdir()
         artifact = outputs / "FirstSlice.vo"
@@ -853,8 +849,7 @@ def _retained_coverage() -> None:
         "tampered-statements-digest",
         "unsafe-rocqchk-context",
     )
-    with tempfile.TemporaryDirectory(prefix="holdfast-slice-proof-coverage-") as temporary:
-        root = Path(temporary)
+    with temporary_directory(prefix="holdfast-slice-proof-coverage-") as root:
         outputs = root / "slice-fixture"
         outputs.mkdir()
         for mutation, report, edit in _proof_variants(root, outputs, mutations):
@@ -899,8 +894,7 @@ def _packet_proof_coverage() -> None:
 def _check_packet_proof_controls(unit: str, module: str, theorems: tuple[str, ...]) -> None:
     mutations = ("source", "object", "query", "theorem-coverage", "statement-digest", "audit-axiom",
                  "audit-statement", "audit-module", "kernel-axiom", "kernel-command", "missing-pass")
-    with tempfile.TemporaryDirectory(prefix="holdfast-slice-packet-proof-") as temporary:
-        root = Path(temporary)
+    with temporary_directory(prefix="holdfast-slice-packet-proof-") as root:
         outputs = root / "slice-fixture"
         outputs.mkdir()
         for mutation, report, edit in _proof_variants(root, outputs, mutations):
@@ -946,8 +940,7 @@ def _check_packet_proof_controls(unit: str, module: str, theorems: tuple[str, ..
 
 def _process_streams() -> None:
     warning = b"[WARNING] Running as root is not recommended\n"
-    with tempfile.TemporaryDirectory(prefix="holdfast-slice-streams-") as temporary:
-        root = Path(temporary)
+    with temporary_directory(prefix="holdfast-slice-streams-") as root:
         outputs = root / "slice-fixture"
         outputs.mkdir()
         for trusted in (False, True):
@@ -1019,8 +1012,7 @@ def _corruption_control_subjects() -> None:
     mutations = ("none", "missing-source", "unrelated-source", "uncorrupted-source", "signal",
                  "accepted", "empty-diagnostic", "unrelated-file", "unrelated-line",
                  "syntax-error", "duplicate-error", "extra-unrelated-error")
-    with tempfile.TemporaryDirectory(prefix="holdfast-slice-corruption-subjects-") as temporary:
-        root = Path(temporary)
+    with temporary_directory(prefix="holdfast-slice-corruption-subjects-") as root:
         outputs = root / "slice-fixture"
         outputs.mkdir()
         for mutation, report, edit in _proof_variants(root, outputs, mutations):
@@ -1072,8 +1064,7 @@ def _control_coverage() -> None:
                  "unparsed", "syntax-refusal", "wrong-reason", "bad-line", "bad-column", "wrong-line",
                  "wrong-column", "missing-control-source", "changed-control-source", "out-of-range-line",
                  "out-of-range-column")
-    with tempfile.TemporaryDirectory(prefix="holdfast-slice-control-coverage-") as temporary:
-        root = Path(temporary)
+    with temporary_directory(prefix="holdfast-slice-control-coverage-") as root:
         outputs = root / "slice-fixture"
         outputs.mkdir()
         clean_report: dict[str, object] = {}
@@ -1159,8 +1150,7 @@ def _live_control_location() -> None:
     line, source_line = next((i, text) for i, text in enumerate(control.source.splitlines(), 1) if call in text)
     column = source_line.index(call) + 1
     for reported_line, reported_column in ((line, column), (line - 1, column), (line, column + 1)):
-        with tempfile.TemporaryDirectory(prefix="holdfast-live-control-location-") as temporary:
-            directory = Path(temporary)
+        with temporary_directory(prefix="holdfast-live-control-location-") as directory:
             compiled = slice_harness.holdfast_parser.Build(directory, directory / "parser", {})
             refusal = HoldFastError(control.expected_kind, reported_line, reported_column, control.expected_substring)
             with patch.object(slice_harness, "NEGATIVE_CONTROLS", (control,)), \
@@ -1177,8 +1167,8 @@ def _live_control_location() -> None:
 
 
 def _execution_coverage() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-slice-execution-coverage-") as temporary:
-        directory = Path(temporary) / "slice-fixture"
+    with temporary_directory(prefix="holdfast-slice-execution-coverage-") as temporary:
+        directory = temporary / "slice-fixture"
         directory.mkdir()
         mutations = ("none", "missing-run", "unknown-run", "missing-process", "command", "image-command",
                      "profile-command", "missing-log", "log-alias", "log-hash", "signal", "boolean-returncode",
@@ -1256,8 +1246,7 @@ def _scalar_cold_branch_coverage() -> None:
         "passing-command": "simulator process subject changed",
         "trace-changed": "changed the passing Sail trace",
     }
-    with tempfile.TemporaryDirectory(prefix="holdfast-slice-cold-branch-") as temporary:
-        directory = Path(temporary)
+    with temporary_directory(prefix="holdfast-slice-cold-branch-") as directory:
         for mutation, report, edit in _execution_variants(directory, refusals):
             row = cast("dict[str, object]", report["scalar_cold_branch"])
             process = cast("dict[str, object]", row["process"])
@@ -1285,9 +1274,9 @@ def _scalar_cold_branch_coverage() -> None:
 
 @patch("toolchain.env.typed_ccomp_flag", new=lambda: "-ftest-typed")
 def _compiler_coverage() -> None:
-    with (tempfile.TemporaryDirectory(prefix="holdfast-slice-compiler-coverage-") as temporary,
+    with (temporary_directory(prefix="holdfast-slice-compiler-coverage-") as temporary,
           patch.object(slice_harness.packet_entry, "observe", return_value=ENTRY_OBSERVATION)):
-        directory = Path(temporary) / "slice-fixture"
+        directory = temporary / "slice-fixture"
         directory.mkdir()
         mutations = ("none", "availability", "compiler-path", "compiler-hash", "clight-path", "clight-hash",
                      "assembly-hash", "assembly-lines", "interp-code", "boolean-code", "sail-verdict",
@@ -1336,9 +1325,9 @@ def _compiler_process_coverage() -> None:
                  "interpreter-verdict", "interpreter-stderr", "interpreter-duplicate", "target-verdict",
                  "target-trace", "target-empty", "summary-trace", "summary-count", "summary-roundtrip",
                  "interpreter-status")
-    with (tempfile.TemporaryDirectory(prefix="holdfast-slice-compiler-processes-") as temporary,
+    with (temporary_directory(prefix="holdfast-slice-compiler-processes-") as temporary,
           patch.object(slice_harness.packet_entry, "observe", return_value=ENTRY_OBSERVATION)):
-        directory = Path(temporary) / "slice-fixture"
+        directory = temporary / "slice-fixture"
         directory.mkdir()
         for mutation, report, edit in _execution_variants(directory, mutations, available=True):
             compiler = cast("dict[str, object]", report["compcert_sail"])
@@ -1430,9 +1419,9 @@ def _simulator_transcript_integrity() -> None:
                  "wrong-memory-width", "zero-memory-width", "odd-memory-value", "duplicate-order",
                  "decreasing-order", "memory-without-instruction", "trap-loop", "terminal-before-trace",
                  "trace-after-terminal", *retired_mutations)
-    with (tempfile.TemporaryDirectory(prefix="holdfast-slice-simulator-integrity-") as temporary,
+    with (temporary_directory(prefix="holdfast-slice-simulator-integrity-") as temporary,
           patch.object(slice_harness.packet_entry, "observe", return_value=ENTRY_OBSERVATION)):
-        directory = Path(temporary) / "slice-fixture"
+        directory = temporary / "slice-fixture"
         directory.mkdir()
         for subject in ("pass", "bounds-trap", "compiler", "compiler-control"):
             fixture = _execution_fixture(directory, available=subject.startswith("compiler"))
@@ -1534,8 +1523,7 @@ def _simulator_transcript_integrity() -> None:
 
 
 def _compiler_observations() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-slice-compiler-observations-") as temporary:
-        directory = Path(temporary)
+    with temporary_directory(prefix="holdfast-slice-compiler-observations-") as directory:
         stdout, stderr = "compiler output \u03bb\n", "diagnostic \U0001f680\n" * 100
 
         def run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
@@ -1591,8 +1579,7 @@ def _compiler_observations() -> None:
 
 
 def _compiler_cache_controls() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-ccomp-cache-") as temporary:
-        root = Path(temporary)
+    with temporary_directory(prefix="holdfast-ccomp-cache-") as root:
         cache_dir = root / "ccomp-cache"
         calls_log = root / "calls.log"
         shim = root / "fake_ccomp.py"
@@ -1646,8 +1633,7 @@ def _compiler_cache_controls() -> None:
 
 
 def _simulator_observation() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-slice-simulator-observation-") as temporary:
-        directory = Path(temporary)
+    with temporary_directory(prefix="holdfast-slice-simulator-observation-") as directory:
         elf, profile = directory / "control.elf", directory / "profile.json"
         stdout, stderr = "I 1 0000000080000000 00000013\nSUCCESS\n", "diagnostic λ\n"
         observations: list[dict[str, object]] = []
@@ -1673,8 +1659,7 @@ def _simulator_observation() -> None:
 
 
 def _output_bounds() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-slice-output-bounds-") as temporary:
-        root = Path(temporary)
+    with temporary_directory(prefix="holdfast-slice-output-bounds-") as root:
         output = root / "slice-fixture"
         output.mkdir()
         artifact = output / "FirstSlice.vo"
@@ -1693,8 +1678,7 @@ def _output_bounds() -> None:
 
 
 def _freehold_target_settings() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-target-") as temporary:
-        root = Path(temporary)
+    with temporary_directory(prefix="holdfast-target-") as root:
         path = root / "tools" / "holdfast-target.json"
         path.parent.mkdir()
         settings = b'{"model_tree":"sim","profile_config":"config/test.json","typed_ccomp_flag":"-ftest-typed"}'
@@ -1714,8 +1698,7 @@ def _freehold_target_settings() -> None:
 
 
 def _explicit_compiler_path() -> None:
-    with tempfile.TemporaryDirectory() as temporary:
-        directory = Path(temporary)
+    with temporary_directory() as directory:
         missing = directory / "ccomp"
         fallback = directory / "fallback"
         with patch.object(env, "DEFAULT_CCOMP_CANDIDATES", (missing, fallback)):
@@ -1734,8 +1717,7 @@ def _explicit_compiler_path() -> None:
 
 @patch("toolchain.env.typed_ccomp_flag", new=lambda: "-ftest-typed")
 def _portable_packet_bundle() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-slice-bundle-") as temporary, ExitStack() as stack:
-        workspace = Path(temporary)
+    with temporary_directory(prefix="holdfast-slice-bundle-") as workspace, ExitStack() as stack:
         producer_root = workspace / "producer"
         consumer_root = workspace / "consumer"
         outputs = producer_root / "slice-fixture"
@@ -1926,8 +1908,7 @@ def _cli_dispatch() -> None:
         code = cli.main(["first-slice-bindings", "retained.json"])
     ensure(code == 1 and not out.getvalue() and "changed output" in err.getvalue(),
            "binding CLI published a stale verdict")
-    with tempfile.TemporaryDirectory(prefix="holdfast-slice-cli-") as temporary:
-        temp_dir = Path(temporary)
+    with temporary_directory(prefix="holdfast-slice-cli-") as temp_dir:
         bundle_dest = temp_dir / "exported"
         receipt_path = temp_dir / "retained.json"
         receipt_path.write_text("{}", encoding="utf-8")

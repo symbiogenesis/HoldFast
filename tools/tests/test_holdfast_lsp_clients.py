@@ -6,15 +6,13 @@ import hashlib
 import io
 import json
 import tarfile
-import tempfile
 import zipfile
 from collections.abc import Callable
 from contextlib import redirect_stderr, redirect_stdout
-from pathlib import Path
 from typing import cast
 from unittest.mock import patch
 
-from tests.harness import Case, ensure
+from tests.harness import Case, ensure, temporary_directory
 from toolchain import lsp_clients, lspdev
 from toolchain.cli import holdfast_lsp
 from toolchain.lsp import serve
@@ -88,8 +86,8 @@ def _archive_and_license_authentication() -> None:
             "LICENSE.txt": _sha256(lic_bytes),
         },
     )
-    with tempfile.TemporaryDirectory(prefix="holdfast-lsp-archive-") as td:
-        dest = Path(td) / "zip-out"
+    with temporary_directory(prefix="holdfast-lsp-archive-") as td:
+        dest = td / "zip-out"
         digests = lsp_clients.extract_verified_archive(
             zip_data,
             pin,
@@ -117,7 +115,7 @@ def _archive_and_license_authentication() -> None:
             required_sha256=pin.required_sha256,
         )
         _refuses(
-            lambda: lsp_clients.extract_verified_archive(zip_data, bad_archive_pin, Path(td) / "bad1"),
+            lambda: lsp_clients.extract_verified_archive(zip_data, bad_archive_pin, td / "bad1"),
             "tampered archive digest",
         )
 
@@ -130,7 +128,7 @@ def _archive_and_license_authentication() -> None:
             required_sha256={"bin/tool.exe": "f" * 64, "LICENSE.txt": _sha256(lic_bytes)},
         )
         _refuses(
-            lambda: lsp_clients.extract_verified_archive(zip_data, bad_member_pin, Path(td) / "bad2"),
+            lambda: lsp_clients.extract_verified_archive(zip_data, bad_member_pin, td / "bad2"),
             "tampered member digest",
         )
 
@@ -146,12 +144,12 @@ def _archive_and_license_authentication() -> None:
             )
             _refuses(
                 lambda u=unsafe_tar, p=unsafe_pin: lsp_clients.extract_verified_archive(
-                    u, p, Path(td) / "unsafe"
+                    u, p, td / "unsafe"
                 ),
                 f"unsafe tar member {unsafe_name!r}",
             )
 
-        cache_dir = Path(td) / "cache"
+        cache_dir = td / "cache"
         _refuses(
             lambda: lsp_clients._download_bytes("http://example.com/x", _sha256(lic_bytes), cache_dir, "x"),
             "non-HTTPS download URL",
@@ -204,8 +202,8 @@ def _wire_transcript_recording_and_cli() -> None:
         f"unexpected frame direction sequence: {directions}",
     )
 
-    with tempfile.TemporaryDirectory(prefix="holdfast-lsp-cli-") as td:
-        transcript_path = Path(td) / "session-transcript.json"
+    with temporary_directory(prefix="holdfast-lsp-cli-") as td:
+        transcript_path = td / "session-transcript.json"
         with (
             patch("sys.stdin", new=io.TextIOWrapper(io.BytesIO(wire_in))),
             patch("sys.stdout", new=io.TextIOWrapper(io.BytesIO())),
@@ -219,15 +217,15 @@ def _wire_transcript_recording_and_cli() -> None:
         )
 
         with redirect_stderr(io.StringIO()):
-            _refuses(lambda: holdfast_lsp.main(["--output", str(Path(td) / "out.json")]), "--output alone")
+            _refuses(lambda: holdfast_lsp.main(["--output", str(td / "out.json")]), "--output alone")
             _refuses(
                 lambda: holdfast_lsp.main(
-                    ["--qualify-clients", "--transcript", str(Path(td) / "tr.json")]
+                    ["--qualify-clients", "--transcript", str(td / "tr.json")]
                 ),
                 "--qualify-clients with --transcript",
             )
 
-        report_path = Path(td) / "qualification.json"
+        report_path = td / "qualification.json"
         fake_report = {"schema": 1, "status": "passed"}
         with patch("toolchain.lsp_clients.qualify_clients", return_value=fake_report):
             rc = holdfast_lsp.main(["--qualify-clients", "--output", str(report_path)])
@@ -930,8 +928,8 @@ def _protocol_probe() -> None:
     for changed in ([], probes[:2], [*probes, {**probes[0], "failed": 2}]):
         cell["capabilities"] = changed
         _refuses(lambda: lspdev._checked_result(payload), "incomplete probe with successful exit status")
-    with tempfile.TemporaryDirectory() as temp:
-        binary = Path(temp) / "lspdev"
+    with temporary_directory() as temp:
+        binary = temp / "lspdev"
         binary.write_bytes(b"wrong release")
         _refuses(lambda: lspdev.check(binary), "unverified protocol probe")
 

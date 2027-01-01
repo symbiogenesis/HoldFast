@@ -4,10 +4,8 @@
 import contextlib
 import io
 import json
-from pathlib import Path
-from tempfile import TemporaryDirectory
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from tests.test_holdfast_package_evidence import _format_and_lock
 from tests.test_holdfast_packages import _write
 from toolchain import packages
@@ -16,8 +14,7 @@ from toolchain.hashing import sha256_bytes
 
 
 def _observe_locked_exits() -> None:
-    with TemporaryDirectory() as tmp:
-        workspace = Path(tmp)
+    with temporary_directory() as workspace:
         provider = _write(workspace, "borrow-provider", "v1", {}, "ConditionalViewReturn")
         fixture = TOOLS / "tests" / "fixtures" / "conditional-view-return.hf"
         file = provider / "module.hf"

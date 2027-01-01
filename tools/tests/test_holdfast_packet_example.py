@@ -3,10 +3,8 @@
 
 import re
 import sys
-import tempfile
-from pathlib import Path
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import HoldFastError
 from toolchain.cli.holdfast_parser import (
     _compile_bridge,
@@ -45,8 +43,8 @@ def _walkthrough_edits() -> None:
         (clear, clear.replace("0, 8,", "0, 9,"), "Span.Fill subrange"),
         (view, write_view, "write permission (Span.CanWrite)"),
     )
-    with tempfile.TemporaryDirectory() as directory:
-        path = Path(directory) / "packet.hf"
+    with temporary_directory() as directory:
+        path = directory / "packet.hf"
         for before, after, diagnostic in edits:
             ensure(validator.count(before) == 1, f"walkthrough edit became ambiguous: {before}")
             path.write_text(validator.replace(before, after), encoding="utf-8")
@@ -63,8 +61,8 @@ def cases() -> list[Case]:
 
 
 def _bridge_retry() -> None:
-    with tempfile.TemporaryDirectory() as temporary:
-        destination = Path(temporary) / "packet build"
+    with temporary_directory() as temporary:
+        destination = temporary / "packet build"
         try:
             with _packet_directory(destination) as output:
                 (output / "packet.c").write_bytes(b"failed input")

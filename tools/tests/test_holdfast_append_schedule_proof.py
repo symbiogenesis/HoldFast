@@ -3,11 +3,9 @@
 
 from contextlib import ExitStack
 from dataclasses import replace
-from pathlib import Path
-from tempfile import TemporaryDirectory
 
 from tests.fixtures.append_stores import Request, Response
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from tests.test_holdfast_append_scheduler import Cluster
 from toolchain import rocq_cache, solver_ledger
 
@@ -43,8 +41,8 @@ def _record() -> str:
     requests = Request("A", "alpha\0"), Request("B", "beta", version=2)
     actions: list[str] = []
     snapshots: list[str] = []
-    with TemporaryDirectory() as folder, ExitStack() as stack:
-        service = Cluster(Path(folder), stack)
+    with temporary_directory() as folder, ExitStack() as stack:
+        service = Cluster(folder, stack)
         for request in requests:
             ensure(service.offer(request) == Response("submitted"), "admission failed")
 

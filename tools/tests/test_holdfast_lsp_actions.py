@@ -3,13 +3,12 @@
 
 import subprocess
 import sys
-import tempfile
 from io import BytesIO
 from pathlib import Path
 from typing import cast
 from unittest.mock import patch
 
-from tests.harness import Case, ensure
+from tests.harness import Case, ensure, temporary_directory
 from tests.test_holdfast_lsp_projection import _error_code, _notice, _request
 from toolchain import authoring_preview, lsp_action_clients, lsp_actions, trace_runtime, translate
 from toolchain.lsp import Server
@@ -150,8 +149,8 @@ def _interpreter_mismatch() -> None:
     server.handle(_initialize())
     server.handle(_notice("initialized"))
     server.handle(_open())
-    with tempfile.TemporaryDirectory() as directory:
-        library = Path(directory) / "alternate-interpreter"
+    with temporary_directory() as directory:
+        library = directory / "alternate-interpreter"
         library.write_bytes(b"same version label and compiler checkout, different interpreter")
         # The isolated worker still observes its installed interpreter.
         with patch.object(trace_runtime, "configured_shared_library", return_value=library):

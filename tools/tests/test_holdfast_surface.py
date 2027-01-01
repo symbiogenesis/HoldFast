@@ -4,14 +4,13 @@
 import hashlib
 import json
 import subprocess
-import tempfile
 from contextlib import nullcontext, redirect_stderr, redirect_stdout
 from functools import partial
 from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
-from tests.harness import Case, ensure, raises
+from tests.harness import Case, ensure, raises, temporary_directory
 from toolchain import parser, surface
 from toolchain.cli import holdfast_parser as cli
 
@@ -28,8 +27,8 @@ def _entry_protocol() -> None:
     source = b"module M;"
     tree: dict[str, parser.Json] = {"kind": "surface_file", "span": [0, 9],
                                    "name": {"text": "M", "span": [7, 8]}, "declarations": []}
-    with tempfile.TemporaryDirectory(prefix="holdfast-surface-") as temporary:
-        compiled = _build(Path(temporary))
+    with temporary_directory(prefix="holdfast-surface-") as temporary:
+        compiled = _build(temporary)
         response = subprocess.CompletedProcess([], 0, json.dumps({"schema": 2, "ast": tree}).encode(), b"")
         with patch.object(parser.subprocess, "run", return_value=response) as run:
             result = parser.parse_source(compiled, source, surface=True)
@@ -48,8 +47,7 @@ def _entry_protocol() -> None:
 
 
 def _entry_cli() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-surface-") as temporary:
-        directory = Path(temporary)
+    with temporary_directory(prefix="holdfast-surface-") as directory:
         source = directory / "surface.hf"
         source.write_bytes(b"module M;")
         compiled = _build(directory)
@@ -70,8 +68,7 @@ def _entry_cli() -> None:
 
 
 def _failed_surface_qualification() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-surface-") as temporary:
-        root = Path(temporary)
+    with temporary_directory(prefix="holdfast-surface-") as root:
         for path in (*parser.SURFACE_ORACLE_INPUTS, *parser.QUALIFICATION_EXAMPLES):
             fixture = root / path
             fixture.parent.mkdir(parents=True, exist_ok=True)

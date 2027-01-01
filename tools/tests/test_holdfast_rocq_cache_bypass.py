@@ -4,12 +4,11 @@
 import io
 import os
 import subprocess
-import tempfile
 from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
-from tests.harness import Case, ensure, raises
+from tests.harness import Case, ensure, raises, temporary_directory
 from toolchain import proof_harness, rocq_cache
 from toolchain.cli import holdfast, holdfast_parser, validate
 
@@ -24,8 +23,8 @@ def _env_and_context_bypass() -> None:
         ensure(rocq_cache.rocqchk_cache_root() is None, "rocqchk_cache_root must be None when bypassed")
         ensure(rocq_cache.compile_cache_root() is None, "compile_cache_root must be None when bypassed")
         ensure(rocq_cache.graded_replay_cache_root() is None, "graded_replay_cache_root must be None when bypassed")
-        with tempfile.TemporaryDirectory(prefix="holdfast-bypass-prelude-") as tmp:
-            rewritten, used = rocq_cache.use_cached_prelude(sample_gallina, Path(tmp))
+        with temporary_directory(prefix="holdfast-bypass-prelude-") as tmp:
+            rewritten, used = rocq_cache.use_cached_prelude(sample_gallina, tmp)
             ensure(rewritten == sample_gallina and not used, "use_cached_prelude must bypass cache")
 
     env_without = {k: v for k, v in os.environ.items() if k != rocq_cache.NO_CACHE_ENV}
@@ -43,8 +42,7 @@ def _env_and_context_bypass() -> None:
 
 
 def _explicit_cache_dir_bypassed() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-bypass-dir-") as tmp:
-        root = Path(tmp)
+    with temporary_directory(prefix="holdfast-bypass-dir-") as root:
         work = root / "work"
         work.mkdir()
         cache_dir = root / "explicit-cache"
@@ -147,7 +145,7 @@ def _law_measurement() -> None:
 
 
 def _validate_and_cli_flags() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-bypass-validate-") as tmp:
+    with temporary_directory(prefix="holdfast-bypass-validate-") as tmp:
         seen_envs: list[dict[str, str] | None] = []
 
         def fake_run(command: tuple[str, ...], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
@@ -156,7 +154,7 @@ def _validate_and_cli_flags() -> None:
             return subprocess.CompletedProcess(command, 0)
 
         with patch.object(validate.subprocess, "run", side_effect=fake_run), redirect_stdout(io.StringIO()):
-            code = validate.run(Path(tmp), (validate.ValidationStep("step", ("ok",), 5),), "test", no_cache=True)
+            code = validate.run(tmp, (validate.ValidationStep("step", ("ok",), 5),), "test", no_cache=True)
         seen_env = seen_envs[0] if len(seen_envs) == 1 else None
         ensure(code == 0 and seen_env is not None, "validate.run failed")
         if seen_env is None:
@@ -205,8 +203,7 @@ def _guest_env_forwarding() -> None:
 
 
 def _proof_harness_reports_bypass() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-bypass-harness-") as tmp:
-        root = Path(tmp)
+    with temporary_directory(prefix="holdfast-bypass-harness-") as root:
         with rocq_cache.bypass_cache():
             rep_bypassed = proof_harness.query_rocq_cache(root)
         ensure(rep_bypassed.get("cache_bypassed") is True, f"expected cache_bypassed=True: {rep_bypassed!r}")

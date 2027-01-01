@@ -5,14 +5,13 @@ from __future__ import annotations
 
 import json
 import sys
-import tempfile
 import types
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
-from tests.harness import TOOLS, Case, ensure
+from tests.harness import TOOLS, Case, ensure, temporary_directory
 from toolchain import runtime_ownership, runtime_primitives
 from toolchain.cli import holdfast_parser as cli
 
@@ -55,8 +54,7 @@ def _help_and_dispatch_controls() -> None:
         for token in expected_tokens:
             ensure(token in out, f"{subcommand} --help missing {token!r}: {out}")
 
-    with tempfile.TemporaryDirectory(prefix="holdfast-sync-cli-dispatch-") as temporary:
-        temp_dir = Path(temporary)
+    with temporary_directory(prefix="holdfast-sync-cli-dispatch-") as temp_dir:
         prim_out = temp_dir / "primitives.json"
         own_out = temp_dir / "ownership.json"
         sync_src = temp_dir / "smoke.hf"
@@ -160,8 +158,7 @@ def _help_and_dispatch_controls() -> None:
 
 
 def _check_primitives_cli_end_to_end() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-primitives-cli-") as temporary:
-        temp_dir = Path(temporary)
+    with temporary_directory(prefix="holdfast-primitives-cli-") as temp_dir:
         no_rocq_out = temp_dir / "primitives-no-rocq.json"
         code, out, err = _invoke(["check-primitives", "--no-rocq", "--output", str(no_rocq_out)])
         ensure(code == 0 and not err, f"check-primitives --no-rocq failed ({code}): {err}")
@@ -184,8 +181,7 @@ def _check_primitives_cli_end_to_end() -> None:
 
 
 def _check_ownership_cli_end_to_end() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-ownership-cli-") as temporary:
-        temp_dir = Path(temporary)
+    with temporary_directory(prefix="holdfast-ownership-cli-") as temp_dir:
         no_rocq_out = temp_dir / "ownership-no-rocq.json"
         code, out, err = _invoke(["check-ownership", "--no-rocq", "--output", str(no_rocq_out)])
         ensure(code == 0 and not err, f"check-ownership --no-rocq failed ({code}): {err}")
@@ -210,8 +206,7 @@ def _check_ownership_cli_end_to_end() -> None:
 
 
 def _lower_sync_cli_end_to_end() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-lower-sync-cli-") as temporary:
-        temp_dir = Path(temporary)
+    with temporary_directory(prefix="holdfast-lower-sync-cli-") as temp_dir:
         source = temp_dir / "sync_smoke.hf"
         out_c = temp_dir / "sync_smoke.c"
         out_receipt = temp_dir / "sync_smoke_receipt.json"

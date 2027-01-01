@@ -1,10 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Scoped existential proofs and a locked client of the divisibility laws."""
 
-from pathlib import Path
-from tempfile import TemporaryDirectory
-
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import assurance_presets, elaborate, elaboration_check, packages, parser
 from toolchain.ast import HoldFastError
 
@@ -48,8 +45,8 @@ proof {
 
 
 def _witnesses() -> None:
-    with TemporaryDirectory() as directory:
-        path = Path(directory) / "witnesses.hf"
+    with temporary_directory() as directory:
+        path = directory / "witnesses.hf"
         path.write_bytes(SOURCE)
         receipt = elaboration_check.check_arithmetic(ROOT, path)
         ensure(receipt["status"] == "kernel-checked", "witness scopes failed kernel replay")
@@ -84,8 +81,8 @@ def _refusals() -> None:
 
 
 def _replay_packages() -> None:
-    with TemporaryDirectory() as directory:
-        lock = Path(directory) / "packing.lock"
+    with temporary_directory() as directory:
+        lock = directory / "packing.lock"
         packages.lock_package(ROOT, WORKSPACE, "packing", "v1", lock)
         _, _, modules = packages.checked_modules(ROOT, WORKSPACE, lock, linked_proofs=True)
         client = modules["Packing.Batches"]

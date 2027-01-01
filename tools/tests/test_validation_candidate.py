@@ -4,18 +4,16 @@
 import json
 import subprocess
 import sys
-import tempfile
 from contextlib import redirect_stdout
 from io import StringIO
-from pathlib import Path
 
-from tests.harness import Case, ensure, raises
+from tests.harness import Case, ensure, raises, temporary_directory
 from toolchain.cli import validate
 
 
 def _linked_checkout() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-landing-") as temporary:
-        root = Path(temporary) / "primary"
+    with temporary_directory(prefix="holdfast-landing-") as temporary:
+        root = temporary / "primary"
         root.mkdir()
         worktree = root.parent / "integration"
         (root / "subject").write_bytes(b"original\n")

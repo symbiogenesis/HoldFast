@@ -8,7 +8,7 @@ from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import assurance_presets, packages, parser, rocq_cache, solver_ledger, sync_lowering
 from toolchain.ast import HoldFastError
 from toolchain.lookup_feedback import other_network
@@ -82,8 +82,8 @@ def _refusals() -> None:
 
 
 def _standalone() -> None:
-    with TemporaryDirectory() as directory:
-        lock = Path(directory) / "settings.lock"
+    with temporary_directory() as directory:
+        lock = directory / "settings.lock"
         packages.lock_package(_ROOT, _WORKSPACE, "settings", "v1", lock)
         _, _, modules = packages.checked_modules(_ROOT, _WORKSPACE, lock)
         source = modules["Settings.Lookup"].gallina

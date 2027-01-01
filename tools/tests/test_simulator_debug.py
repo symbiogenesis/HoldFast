@@ -1,11 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Host controls for exact Sail stop records, input identity and divergent replay."""
 
-import tempfile
-from pathlib import Path
 from unittest.mock import patch
 
-from tests.harness import Case, ensure, raises
+from tests.harness import Case, ensure, raises, temporary_directory
 from toolchain import asm
 from toolchain import simulator_debug as debug
 
@@ -36,8 +34,7 @@ def _records() -> None:
 def _divergence() -> None:
     pc = 0x8000_0000
     prefix = [debug.Retirement(pc, ("X 4 1 C800000000000000",)), debug.Retirement(pc + 4, ())]
-    with tempfile.TemporaryDirectory() as temporary:
-        directory = Path(temporary)
+    with temporary_directory() as directory:
         simulator, profile = directory / "simulator", directory / "profile"
         simulator.write_bytes(b"test executable identity")
         profile.write_bytes(b"test configuration")

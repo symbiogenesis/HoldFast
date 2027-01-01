@@ -6,11 +6,9 @@ from __future__ import annotations
 import contextlib
 import io
 import json
-import tempfile
 from dataclasses import replace
-from pathlib import Path
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import (
     elaborate,
     parser,
@@ -356,8 +354,8 @@ def _spec_json_roundtrip() -> None:
     specs = {spec.name: spec for spec in checker.builtin_qualification_specs()}
     original = specs["OwnedCopySurvivesOverwrite"]
 
-    with tempfile.TemporaryDirectory(prefix="holdfast-pool-spec-") as tmp:
-        spec_path = Path(tmp) / "owned_copy.json"
+    with temporary_directory(prefix="holdfast-pool-spec-") as tmp:
+        spec_path = tmp / "owned_copy.json"
         spec_path.write_text(json.dumps(spec_to_dict(original), indent=2), encoding="utf-8")
         loaded = checker.load_spec(spec_path)
         ensure(loaded == original, "JSON roundtrip must preserve PoolTraceSpec exactly")

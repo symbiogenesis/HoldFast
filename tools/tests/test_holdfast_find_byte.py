@@ -2,12 +2,10 @@
 """Independent access and dispatch controls for the bounded search leaf."""
 
 import platform
-import tempfile
 from dataclasses import replace
-from pathlib import Path
 from typing import cast
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import find_byte as search
 from toolchain import find_byte_image as machine
 from toolchain import parser
@@ -87,8 +85,8 @@ def _replay() -> None:
 
 def _maps() -> None:
     sources = {name: (TOOLS / "toolchain" / name).read_bytes() for name in search._FILES}
-    with tempfile.TemporaryDirectory(prefix="search-controls-") as tmp:
-        image = search._build(Path(tmp) / "leaf", sources)
+    with temporary_directory(prefix="search-controls-") as tmp:
+        image = search._build(tmp / "leaf", sources)
     assembly = sources["find_byte.S"]
     region = machine.locate(image, assembly)
     ensure(machine.driver(image) == machine.DRIVER, "wrong device functions")

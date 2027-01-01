@@ -3,10 +3,8 @@
 
 import re
 import shutil
-from pathlib import Path
-from tempfile import TemporaryDirectory
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from tests.test_holdfast_packages import _write
 from toolchain import (
     assurance_presets,
@@ -24,8 +22,8 @@ WORKSPACE = ROOT / "examples/math-packages"
 
 
 def _locked() -> None:
-    with TemporaryDirectory() as directory:
-        lock = Path(directory) / "encoding.lock"
+    with temporary_directory() as directory:
+        lock = directory / "encoding.lock"
         packages.lock_package(ROOT, WORKSPACE, "encoding", "v1", lock)
         _, closure, modules = packages.checked_modules(ROOT, WORKSPACE, lock, build_findings={})
         _native(closure, modules)
@@ -109,11 +107,11 @@ def _native(closure: packages.Closure, modules: dict[str, CheckedElaboration]) -
 
 
 def _refusals() -> None:
-    with TemporaryDirectory() as directory:
-        workspace = Path(directory) / "packages"
+    with temporary_directory() as directory:
+        workspace = directory / "packages"
         for name in ("helpers", "encoding"):
             shutil.copytree(WORKSPACE / name, workspace / name)
-        lock = Path(directory) / "encoding.lock"
+        lock = directory / "encoding.lock"
         packages.lock_package(ROOT, workspace, "encoding", "v1", lock)
         text = workspace / "helpers/v1/Text.hf"
         provider = text.read_bytes()
@@ -183,8 +181,7 @@ def _refusals() -> None:
 
 
 def _transfers() -> None:
-    with TemporaryDirectory() as directory:
-        workspace = Path(directory)
+    with temporary_directory() as workspace:
         provider = _write(workspace, "provider", "v1", {}, "Provider") / "module.hf"
         client = _write(workspace, "client", "v1", {"provider": "v1"}, "Client") / "module.hf"
         lock = workspace / "client.lock"

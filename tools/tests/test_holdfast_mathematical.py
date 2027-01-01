@@ -5,13 +5,11 @@ import copy
 import hashlib
 import json
 import subprocess
-import tempfile
 from collections.abc import Callable
-from pathlib import Path
 from typing import cast
 from unittest.mock import patch
 
-from tests.harness import Case, ensure
+from tests.harness import Case, ensure, temporary_directory
 from tests.test_holdfast_elaborate import (
     Form,
     Node,
@@ -243,8 +241,8 @@ def _native_adapter() -> None:
     source, syntax = fixture.response()
     expression, probe, probe_syntax = _probe(_call("At", _call("Samples"),
                                                 _call("FZero", generics=(_natural(1),))))
-    with tempfile.TemporaryDirectory(prefix="holdfast-mathematical-") as temporary:
-        parser = Path(temporary) / "holdfast-parser"
+    with temporary_directory(prefix="holdfast-mathematical-") as temporary:
+        parser = temporary / "holdfast-parser"
         parser.write_bytes(b"independent fake parser bytes")
         inputs: list[bytes] = []
 

@@ -3,11 +3,9 @@
 
 from __future__ import annotations
 
-import tempfile
-from pathlib import Path
 from typing import cast
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import (
     HoldFastError,
     elaborate,
@@ -197,8 +195,8 @@ def _certificate_controls() -> None:
     src = graded_lowering_erasure.EXACT_ERASURE_SOURCE
     domain = graded_source.GradeDomain.EXACT
     decl = "BuildAndEraseExtent"
-    with parser.cached_build(ROOT) as compiled, tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp) / "Client.hf"
+    with parser.cached_build(ROOT) as compiled, temporary_directory() as tmp:
+        path = tmp / "Client.hf"
         path.write_bytes(src)
         report = graded_source.check(ROOT, path, decl, domain=domain)
         checked = elaborate.elaborate(src, parser.parse_source(compiled, src, surface=True))

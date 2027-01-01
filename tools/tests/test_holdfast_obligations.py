@@ -4,13 +4,11 @@
 from __future__ import annotations
 
 import json
-import tempfile
 from contextlib import redirect_stdout
 from io import StringIO
-from pathlib import Path
 from typing import cast
 
-from tests.harness import Case, ensure
+from tests.harness import Case, ensure, temporary_directory
 from toolchain import obligations
 from toolchain.cli import holdfast_parser as cli
 
@@ -138,8 +136,7 @@ public Nat ContractedFn(Nat x) requires x > 0 ensures result >= 1 => x;
 private record One(Nat Value) { public Nat Read() ensures result == Value => Value; }
 public record Two(Nat Value) { public Nat Read() => Value; }
 """
-    with tempfile.TemporaryDirectory() as tmp:
-        work = Path(tmp)
+    with temporary_directory() as work:
         hf_path = work / "demo.hf"
         hf_path.write_bytes(src_bytes)
         baseline_path = work / "baseline.json"

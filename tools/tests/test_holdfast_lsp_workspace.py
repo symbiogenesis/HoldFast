@@ -5,11 +5,10 @@ import hashlib
 import subprocess
 from io import BytesIO
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import cast
 from unittest.mock import patch
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from tests.lsp_wire import frame, read_replies, server_command
 from tests.test_holdfast_lsp_projection import _notice, _request
 from toolchain import elaborate, lsp_workspace, lsp_workspace_clients, packages, parser
@@ -109,8 +108,7 @@ def _location(path: Path, line: int, start: int, spelling: str = "Count") -> dic
 
 
 def _locked_workspace() -> None:
-    with TemporaryDirectory(prefix="holdfast-workspace-") as tmp:
-        workspace = Path(tmp)
+    with temporary_directory(prefix="holdfast-workspace-") as workspace:
         provider = _module(workspace, "measure", "Measure.Core", _PROVIDER)
         other = _module(workspace, "other", "Other.Core", _OTHER)
         client = _module(workspace, "scale", "Scale.App", _CLIENT, 'measure = "v1"\nother = "v1"\n')
@@ -205,8 +203,7 @@ def _locked_workspace() -> None:
 
 
 def _scalar_discovery() -> None:
-    with TemporaryDirectory(prefix="holdfast-discovery-") as tmp:
-        workspace = Path(tmp)
+    with temporary_directory(prefix="holdfast-discovery-") as workspace:
         provider_text = "module Measure.Core;\npublic definition Nat Count(Nat base, Nat step) => base + step;\n"
         provider = _module(workspace, "measure", "Measure.Core", provider_text)
         line = "public definition Nat Total(Nat n) => /* 🚀 */ M.Count /* ( */ (Count(n) /* , */, Zero());"
@@ -250,8 +247,7 @@ def _scalar_discovery() -> None:
 
 
 def _recover_imported_call() -> None:
-    with TemporaryDirectory(prefix="holdfast-call-completion-") as tmp:
-        workspace = Path(tmp)
+    with temporary_directory(prefix="holdfast-call-completion-") as workspace:
         provider = _module(workspace, "measure", "Measure.Core", _PROVIDER)
         _module(workspace, "other", "Other.Core", _OTHER)
         client = _module(workspace, "scale", "Scale.App", _CLIENT, 'measure = "v1"\nother = "v1"\n')
@@ -292,8 +288,7 @@ def _recover_imported_call() -> None:
 
 
 def _recover_argument() -> None:
-    with TemporaryDirectory(prefix="holdfast-call-fix-") as tmp:
-        workspace = Path(tmp)
+    with temporary_directory(prefix="holdfast-call-fix-") as workspace:
         provider = _module(workspace, "measure", "Measure.Core", _PROVIDER)
         source = ("module Scale.App;\r\nimport Measure.Core as M;\r\n"
                   "public definition Nat Total(Nat limit) => /* 🚀 */ M.Count(M.Count(limit) + 1);\r\n")
@@ -335,8 +330,7 @@ def _recover_argument() -> None:
 
 
 def _recover_call_delimiters() -> None:
-    with TemporaryDirectory(prefix="holdfast-delimiter-fix-") as tmp:
-        workspace = Path(tmp)
+    with temporary_directory(prefix="holdfast-delimiter-fix-") as workspace:
         provider_source = _PROVIDER.replace("(Nat n) => n + 1", "(Nat n, Nat step) => n + step")
         provider = _module(workspace, "measure", "Measure.Core", provider_source)
         source = ("module Scale.App;\r\nimport Measure.Core as M;\r\n"
@@ -388,8 +382,7 @@ def _recover_call_delimiters() -> None:
 
 
 def _recover_call_tail() -> None:
-    with TemporaryDirectory(prefix="holdfast-call-tail-") as tmp:
-        workspace = Path(tmp)
+    with temporary_directory(prefix="holdfast-call-tail-") as workspace:
         provider = _PROVIDER.replace("(Nat n) => n + 1", "(Nat n, Nat step) => n + step")
         _module(workspace, "measure", "Measure.Core", provider)
         line = "public definition Nat Pick(Nat x, Nat y) => /* 🚀 */ M.Count(Local(x), /* , */ 3);"
@@ -535,8 +528,7 @@ def _provider_isolation() -> None:
 
 
 def _argument_replay() -> None:
-    with TemporaryDirectory(prefix="holdfast-argument-replay-") as tmp:
-        workspace = Path(tmp)
+    with temporary_directory(prefix="holdfast-argument-replay-") as workspace:
         provider = _module(workspace, "measure", "Measure.Core", _PROVIDER)
         names = [f"arg{i}n" for i in range(7)]
         params = ", ".join(f"Nat {name}" for name in names)
@@ -572,8 +564,7 @@ def _argument_replay() -> None:
 
 
 def _complete_parameter_argument() -> None:
-    with TemporaryDirectory(prefix="holdfast-parameter-") as tmp:
-        workspace = Path(tmp)
+    with temporary_directory(prefix="holdfast-parameter-") as workspace:
         provider = _module(workspace, "measure", "Measure.Core", _PROVIDER)
         line = "    /* 🚀 */ Local(M.Count(1)) + Local(limit);"
         source = ("module Scale.App;\r\nimport Measure.Core as M;\r\n"
@@ -655,8 +646,7 @@ def _rename(identity: int, path: Path, line: int, column: int, name: str) -> dic
 
 
 def _workspace_rename() -> None:
-    with TemporaryDirectory(prefix="holdfast-workspace-edit-") as tmp:
-        workspace = Path(tmp)
+    with temporary_directory(prefix="holdfast-workspace-edit-") as workspace:
         provider = _module(workspace, "measure", "Measure.Core", _PROVIDER)
         other = _module(workspace, "other", "Other.Core", _OTHER)
         client = _module(workspace, "scale", "Scale.App", _CLIENT, 'measure = "v1"\nother = "v1"\n')
@@ -779,8 +769,7 @@ def _snapshot_isolation() -> None:
 
 
 def _navigation_reuse() -> None:
-    with TemporaryDirectory(prefix="holdfast-navigation-") as tmp:
-        workspace = Path(tmp)
+    with temporary_directory(prefix="holdfast-navigation-") as workspace:
         provider = _module(workspace, "measure", "Measure.Core", _PROVIDER)
         source = "module Scale.App; import Measure.Core as M; public definition Nat Total(Nat n) => M.Count(n);"
         client = _module(workspace, "scale", "Scale.App", source, 'measure = "v1"\n')
@@ -851,8 +840,7 @@ def _navigation_reuse() -> None:
 
 
 def _signature_search() -> None:
-    with TemporaryDirectory(prefix="holdfast-workspace-filters-") as tmp:
-        workspace = Path(tmp)
+    with temporary_directory(prefix="holdfast-workspace-filters-") as workspace:
         packages_root = TOOLS.parent / "examples/math-packages"
         source = (packages_root / "sequences/v1/Search.hf").read_text(encoding="utf-8")
         search = _module(workspace, "sequences", "Sequences.Search", source)
@@ -890,8 +878,7 @@ def _signature_search() -> None:
 
 
 def _workspace_symbol_budget() -> None:
-    with TemporaryDirectory(prefix="holdfast-workspace-symbols-") as tmp:
-        workspace = Path(tmp)
+    with temporary_directory(prefix="holdfast-workspace-symbols-") as workspace:
         source = "module Many.Items;\n" + "".join(
             f"public definition Nat Item{index:03d}(Nat n) => n;\n" for index in range(256)
         ) + "public definition Nat Last(Nat n) => n;\n"
@@ -911,8 +898,8 @@ def _workspace_symbol_budget() -> None:
 
 def _qualification_transcript() -> None:
     trial = lsp_workspace_clients
-    with TemporaryDirectory(prefix="holdfast-definition-transcript-") as tmp:
-        workspace = Path(tmp).resolve()
+    with temporary_directory(prefix="holdfast-definition-transcript-") as tmp:
+        workspace = tmp.resolve()
         client = workspace / "client" / "v1" / "editor.hf"
         provider = workspace / "provider" / "v1" / "editor.hf"
         for path, source in ((client, trial.DISK), (provider, trial.PROVIDER)):

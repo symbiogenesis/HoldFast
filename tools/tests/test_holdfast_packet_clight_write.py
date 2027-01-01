@@ -1,12 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """Check the [successful header copy](../toolchain/PacketClightWrite.v) against the internal Q39 observation."""
 
-import tempfile
 from pathlib import Path
 from typing import cast
 from unittest.mock import patch
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import packet_clight_representation, packet_clight_write
 
 type Record = dict[str, object]
@@ -43,8 +42,7 @@ def _manifest() -> Record:
 
 def _observations() -> None:
     raw = ("\n".join(packet_clight_write.NODES) + "\n").encode("ascii")
-    with tempfile.TemporaryDirectory() as temp:
-        work = Path(temp)
+    with temporary_directory() as work:
         path = work / "observed/packet-write.txt"
         path.parent.mkdir()
         path.write_bytes(raw)

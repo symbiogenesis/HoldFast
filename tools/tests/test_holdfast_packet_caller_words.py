@@ -1,10 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Check the caller's effects independently of the memory-free guard."""
 
-import tempfile
-from pathlib import Path
-
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from tests.test_holdfast_packet_flow import _images, _mutate
 from tests.test_holdfast_packet_history import _traces
 from tests.test_holdfast_packet_protected import FRAME
@@ -65,8 +62,7 @@ def _kernel() -> None:
     traces = _linked_traces()
     generated, _ = packet_history.render(traces)
     reviewed, _ = packet_history._review(traces)
-    with tempfile.TemporaryDirectory(prefix="packet-caller-proof-") as work:
-        path = Path(work)
+    with temporary_directory(prefix="packet-caller-proof-") as path:
         units = packet_history._proof_units(TOOLS.parent, generated, reviewed)
         flow = packet_flow._units(TOOLS.parent, packet_flow.render(_images())[0])
         reports = _cases(traces)
@@ -134,11 +130,11 @@ def _controls() -> None:
             f"Example {name} : check ({packet_flow._layout(changed)}) = {expected}.",
             "Proof. vm_compute. reflexivity. Qed.",
         ))
-    with tempfile.TemporaryDirectory(prefix="packet-caller-controls-") as work:
+    with temporary_directory(prefix="packet-caller-controls-") as work:
         units = packet_flow._units(TOOLS.parent, b"")[:-1]
         units.append(("packet_caller_words.v", (TOOLS / "rocq/packet_caller_words.v").read_bytes()))
         units.append(("CallerControls.v", "\n".join(lines).encode()))
-        rocq_cache.materialize_units(Path(work), units)
+        rocq_cache.materialize_units(work, units)
 
 
 def cases() -> list[Case]:

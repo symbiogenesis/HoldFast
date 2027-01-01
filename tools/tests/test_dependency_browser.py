@@ -7,12 +7,11 @@ import io
 import json
 import subprocess
 import tarfile
-import tempfile
 from pathlib import Path
 from threading import Barrier
 from unittest.mock import patch
 
-from tests.harness import Case, ensure, raises
+from tests.harness import Case, ensure, raises, temporary_directory
 from toolchain import dependency_browser, site_monaco
 
 INDEPENDENT_CASES = True
@@ -32,8 +31,8 @@ def _checked_archive() -> None:
     integrity = "sha512-" + base64.b64encode(hashlib.sha512(body).digest()).decode("ascii")
     url = "https://registry.npmjs.org/dompurify/-/dompurify-3.5.0.tgz"
     release = dependency_browser._Release("dompurify", "3.5.0", {"dist": {"tarball": url, "integrity": integrity}})
-    with tempfile.TemporaryDirectory() as temporary:
-        target = Path(temporary) / "archive.tgz"
+    with temporary_directory() as temporary:
+        target = temporary / "archive.tgz"
         with patch.object(dependency_browser, "get_bytes", return_value=body) as get:
             ensure(release.archive(target, expected_sha256=digest) == digest and target.read_bytes() == body,
                    "archive was not written with its verified SHA-256")
@@ -50,8 +49,7 @@ def _octicon_upgrade() -> None:
     latest = "999.0.0"
     revision = "a" * 40
     package = dependency_browser._OCTICONS
-    with tempfile.TemporaryDirectory() as temporary:
-        root = Path(temporary)
+    with temporary_directory() as root:
         for name in ("docs/github.svg", "LICENSES/MIT.txt", "THIRD-PARTY.md"):
             target = root / name
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -88,8 +86,8 @@ def _octicon_upgrade() -> None:
 def _sanitizer_prelude() -> None:
     prefix = b"/*! license */\nfunction helper() {}\nconst entries = Object.entries"
     export = b"\nexport { purify_default as default };"
-    with tempfile.TemporaryDirectory() as temporary:
-        archive = Path(temporary) / "dompurify.tgz"
+    with temporary_directory() as temporary:
+        archive = temporary / "dompurify.tgz"
         for tail in (b";", b", objectKeys = Object.keys;"):
             _archive(archive, {"package/dist/purify.es.mjs": prefix + tail + export})
             ensure(dependency_browser._sanitizer_prelude(archive) == b"function helper() {}",
@@ -103,8 +101,7 @@ def _sanitizer_prelude() -> None:
 def _browser_sanitizer() -> None:
     renderer = b"authoritative editor sanitizer"
     source_map = b"\n//# sourceMappingURL=ignored.map"
-    with tempfile.TemporaryDirectory() as temporary:
-        root = Path(temporary)
+    with temporary_directory() as root:
         monaco, esbuild, replacement = (root / name for name in ("monaco.tgz", "esbuild.tgz", "dompurify.tgz"))
         _archive(monaco, {
             site_monaco._EDITOR_ENTRY: site_monaco._EDITOR_CONTRIBUTIONS.encode(),
@@ -136,10 +133,9 @@ def _rejected_bundle_input() -> None:
             raise ValueError("wrong sanitizer archive")
         path.write_bytes(b"fixture")
 
-    with (tempfile.TemporaryDirectory() as temporary,
+    with (temporary_directory() as root,
           patch.object(site_monaco, "_download", download),
           patch.object(site_monaco, "_build") as build):
-        root = Path(temporary)
         with raises(ValueError) as rejected:
             site_monaco.prepare(root)
         ensure(str(rejected.exception) == "wrong sanitizer archive", "lost a parallel download failure")
@@ -151,8 +147,7 @@ def _verified_esbuild_cache() -> None:
     package = "win32-arm64"
     body = b"pinned build tool archive"
     digest = hashlib.sha256(body).hexdigest()
-    with tempfile.TemporaryDirectory() as temporary, patch.dict(site_monaco._ESBUILD_SHA256, {package: digest}):
-        root = Path(temporary)
+    with temporary_directory() as root, patch.dict(site_monaco._ESBUILD_SHA256, {package: digest}):
         with patch.object(site_monaco.urllib.request, "urlopen", return_value=io.BytesIO(body)) as download:
             archive = site_monaco._esbuild_archive(root, root, package)
             ensure(archive.read_bytes() == body, "the pinned esbuild download did not reach the build")
@@ -254,8 +249,7 @@ def _ambient_browser_version() -> None:
 
 
 def _pinned_syntax_tool() -> None:
-    with tempfile.TemporaryDirectory() as temporary:
-        root = Path(temporary)
+    with temporary_directory() as root:
         cached, path_tool = root / "node", root / "different-node"
         cached.write_bytes(b"pinned tool")
         path_tool.write_bytes(b"different tool")

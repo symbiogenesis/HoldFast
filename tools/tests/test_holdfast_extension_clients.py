@@ -4,14 +4,12 @@
 from __future__ import annotations
 
 import json
-import tempfile
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
-from pathlib import Path
 from typing import cast
 from unittest.mock import patch
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import env, extension_clients, handler_laws, rocq_cache, solver_ledger
 from toolchain.cli import holdfast_parser
 from toolchain.hashing import sha256_bytes
@@ -437,8 +435,8 @@ def _scoped_cell_command() -> None:
 
     # A zero reader capacity still allows a writer. The denied callback's
     # false observation must never execute, even after the write.
-    with tempfile.TemporaryDirectory(prefix="holdfast-byte-cell-") as directory:
-        path = Path(directory) / "Zero.hf"
+    with temporary_directory(prefix="holdfast-byte-cell-") as directory:
+        path = directory / "Zero.hf"
         path.write_bytes(b"""module Zero;
 public Unit Exercise() {
     var store = BorrowCell.New(0u8);

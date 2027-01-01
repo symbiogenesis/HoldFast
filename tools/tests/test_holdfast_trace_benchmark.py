@@ -4,15 +4,13 @@
 import copy
 import hashlib
 import json
-import tempfile
 from collections.abc import Callable
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
-from pathlib import Path
 from typing import cast
 from unittest.mock import patch
 
-from tests.harness import Case, ensure, raises
+from tests.harness import Case, ensure, raises, temporary_directory
 from toolchain import HoldFastError, Translation, compiler_trace
 from toolchain import trace_benchmark as benchmark
 from toolchain.cli import holdfast as cli
@@ -152,8 +150,8 @@ def _limits_and_failures() -> None:
 
 def _command_publication() -> None:
     report = _fixture()
-    with tempfile.TemporaryDirectory(prefix="holdfast-trace-benchmark-") as directory:
-        source, output = Path(directory) / "source.hf", Path(directory) / "comparison.json"
+    with temporary_directory(prefix="holdfast-trace-benchmark-") as directory:
+        source, output = directory / "source.hf", directory / "comparison.json"
         source.write_bytes(SOURCE)
         def run(*args: str) -> int:
             with redirect_stdout(StringIO()), redirect_stderr(StringIO()):

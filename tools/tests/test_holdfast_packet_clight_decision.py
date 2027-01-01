@@ -1,13 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 """Controls for the [validator's checksum decision](../toolchain/packet_clight_decision.py)."""
 
-import tempfile
 from copy import deepcopy
 from pathlib import Path
 from typing import cast
 from unittest.mock import patch
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import packet_clight, packet_clight_decision, packet_clight_representation
 from toolchain.hashing import sha256_bytes
 
@@ -30,8 +29,7 @@ def _manifest() -> Record:
 
 def _observations() -> None:
     raw = ("\n".join(packet_clight_decision.NODES) + "\n").encode("ascii")
-    with tempfile.TemporaryDirectory() as temp:
-        work = Path(temp)
+    with temporary_directory() as work:
         path = work / "observed/packet-decision.txt"
         path.parent.mkdir()
         path.write_bytes(raw)
@@ -66,9 +64,8 @@ def _binding() -> None:
         cast("list[Record]", changed["operations"])[index].update(fields)
         with raises(ValueError, msg="changed validator move"):
             packet_clight_decision.observed_equality(nodes, changed)
-    with tempfile.TemporaryDirectory() as temp, patch.object(packet_clight_representation, "_unit",
-                                                             return_value={}) as replay:
-        work = Path(temp)
+    with temporary_directory() as work, patch.object(packet_clight_representation, "_unit",
+                                                     return_value={}) as replay:
         for lines, sha in ((nodes, "0" * 64), (nodes[1:], _DIGEST)):
             with raises(ValueError, msg="unbound decision"):
                 packet_clight_representation._decision(work, b"proof", {"nodes": lines, "nodes_sha256": sha}, manifest)
@@ -115,10 +112,10 @@ def _controls() -> None:
         seen.append(((work / command[-1]).read_bytes(), refusal))
         return ""
 
-    with (tempfile.TemporaryDirectory() as temp,
+    with (temporary_directory() as temp,
           patch.object(packet_clight_representation.proofenv, "rocq_command", return_value=["rocq", "compile"]),
           patch.object(packet_clight, "_run", side_effect=run)):
-        packet_clight_representation._unit(Path(temp), "Control.v", b"ne 8", {},
+        packet_clight_representation._unit(temp, "Control.v", b"ne 8", {},
                                            ("ne", "eq", "comparison"), ("8", "7", "scrub"))
         ensure(seen == [(b"ne 8", None), (b"eq 8", "comparison"), (b"ne 7", "scrub")],
                "each refusal must start from the original proof")
@@ -130,10 +127,9 @@ def _batched_audit() -> None:
     first = f"HoldFastAudit identity\n{closed}identity\n     : True\n"
     second = f"HoldFastAudit platform\n{pointer}platform\n     : Archi.ptr64 = true\n"
     expected: dict[str, tuple[str, ...]] = {"identity": (), "platform": packet_clight_representation._POINTER}
-    with (tempfile.TemporaryDirectory() as temp,
+    with (temporary_directory() as work,
           patch.object(packet_clight_representation.proofenv, "rocq_command", return_value=["rocq", "compile"]),
           patch.object(packet_clight, "_run") as run):
-        work = Path(temp)
 
         def check(output: str) -> Record:
             run.side_effect = ["", "", output]

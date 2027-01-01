@@ -4,11 +4,9 @@
 from __future__ import annotations
 
 import subprocess
-import tempfile
-from pathlib import Path
 from typing import cast
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import (
     env,
     meta_construction,
@@ -54,8 +52,7 @@ def _rocq_meta_hygiene_proofs() -> None:
     ensure(not solver_ledger.ledger(rocq_source), "meta_hygiene.v must declare zero axioms")
 
     compiler = [*proofenv.rocq_command(), "-q"]
-    with tempfile.TemporaryDirectory(prefix="holdfast-meta-hygiene-") as tmp:
-        directory = Path(tmp)
+    with temporary_directory(prefix="holdfast-meta-hygiene-") as directory:
         rocq_cache.materialize_units(
             directory,
             [("meta_hygiene.v", rocq_source.encode("utf-8"))],
@@ -482,8 +479,7 @@ private union HiddenPacket
            "derived HoldFast codec left solver-trusted obligations")
 
     compiler = [*proofenv.rocq_command(), "-q"]
-    with tempfile.TemporaryDirectory(prefix="holdfast-derived-codec-") as tmp:
-        directory = Path(tmp)
+    with temporary_directory(prefix="holdfast-derived-codec-") as directory:
         unit_text, used_prelude = rocq_cache.use_cached_prelude(
             derivation.elaboration.gallina, directory, compiler=compiler
         )

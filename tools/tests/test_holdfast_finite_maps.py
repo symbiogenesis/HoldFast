@@ -7,11 +7,9 @@ import subprocess
 from contextlib import redirect_stdout
 from dataclasses import replace
 from io import StringIO
-from pathlib import Path
-from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import (
     assurance_presets,
     map_binding,
@@ -32,8 +30,8 @@ WORKSPACE = ROOT / "examples" / "math-packages"
 
 
 def _replay() -> None:
-    with TemporaryDirectory() as directory:
-        lock = Path(directory) / "roster.lock"
+    with temporary_directory() as directory:
+        lock = directory / "roster.lock"
         packages.lock_package(ROOT, WORKSPACE, "roster", "v1", lock)
         _, _, modules = packages.checked_modules(ROOT, WORKSPACE, lock, linked_proofs=True)
         client = modules["Roster.Shifts"]
@@ -65,8 +63,8 @@ def _replay() -> None:
 
 
 def _translation() -> None:
-    with TemporaryDirectory() as directory:
-        lock = Path(directory) / "roster.lock"
+    with temporary_directory() as directory:
+        lock = directory / "roster.lock"
         packages.lock_package(ROOT, WORKSPACE, "roster", "v1", lock)
         _, closure, linked = packages.checked_modules(ROOT, WORKSPACE, lock, linked_proofs=True)
         units = map_replay.emit(linked)
@@ -130,11 +128,11 @@ def _translation() -> None:
 
 
 def _mutation_failures() -> None:
-    with (TemporaryDirectory() as directory, patch.object(proofenv, "rocq_command", return_value=["rocq"]),
+    with (temporary_directory() as directory, patch.object(proofenv, "rocq_command", return_value=["rocq"]),
           patch.object(minicic_checker, "check_gallina_package") as independent,
           patch.object(rocq_cache, "compile_minicic_unit") as compile_unit):
         def check() -> None:
-            map_replay._require_refusal(Path(directory), {"Roster": b""}, "Roster", "type mismatch", "bad binder")
+            map_replay._require_refusal(directory, {"Roster": b""}, "Roster", "type mismatch", "bad binder")
 
         refused = minicic_checker.MiniCicVerdict("rejected", (), (), "", "Roster: type mismatch")
         for bad in (replace(refused, status="accepted"), replace(refused, status="exhausted"),
@@ -152,7 +150,7 @@ def _mutation_failures() -> None:
             ["rocq"], 1, stderr='File "./Roster.v", line 3, characters 8-11: Error: bad binder',
         )
         with raises(ValueError):
-            map_replay._require_refusal(Path(directory), {"Roster": b""}, "Roster", "type mismatch", "bad binder", line=8)
+            map_replay._require_refusal(directory, {"Roster": b""}, "Roster", "type mismatch", "bad binder", line=8)
         compile_unit.side_effect = subprocess.TimeoutExpired(["rocq"], 180)
         with raises(ValueError) as timeout:
             check()
@@ -182,8 +180,8 @@ def _measurement_controls() -> None:
 
 
 def _dual_replay() -> None:
-    with TemporaryDirectory() as temp:
-        output = Path(temp) / "retained"
+    with temporary_directory() as temp:
+        output = temp / "retained"
         with (patch.object(rocq_cache, "compile_minicic_unit", wraps=rocq_cache.compile_minicic_unit) as compile_unit,
               patch.object(rocq_cache, "check_kernel", wraps=rocq_cache.check_kernel) as rocqchk):
             report = map_replay.qualify(ROOT, output, measure=True)
@@ -208,7 +206,7 @@ def _dual_replay() -> None:
                            for name in ("minicic_checker.py", "minicic_arithmetic.py")}
         ensure(saved["minicic_sha256"] == minicic_checker.package_digest(tuple(checker_sources), checker_sources),
                "checker identity omitted a reduction implementation")
-        receipt = Path(temp) / "receipt.json"
+        receipt = temp / "receipt.json"
         for version, count in (("v1", 22), ("v2", 27)):
             row = saved["versions"][version]
             base = output / version
@@ -397,11 +395,11 @@ def _dual_replay() -> None:
 
 
 def _refusals() -> None:
-    with TemporaryDirectory() as directory:
-        workspace = shutil.copytree(WORKSPACE, Path(directory) / "packages")
+    with temporary_directory() as directory:
+        workspace = shutil.copytree(WORKSPACE, directory / "packages")
         provider = workspace / "finite-maps/v1/Maps.hf"
         client = workspace / "roster/v1/Shifts.hf"
-        lock = Path(directory) / "roster.lock"
+        lock = directory / "roster.lock"
         packages.lock_package(ROOT, workspace, "roster", "v1", lock)
         original = provider.read_text(encoding="utf-8")
         provider.write_text(original.replace("key < limit", "key <= limit", 1), encoding="utf-8")

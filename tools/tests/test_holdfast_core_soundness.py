@@ -4,12 +4,10 @@
 from __future__ import annotations
 
 import json
-import tempfile
 from dataclasses import replace
-from pathlib import Path
 from unittest.mock import patch
 
-from tests.harness import TOOLS, Case, ensure
+from tests.harness import TOOLS, Case, ensure, temporary_directory
 from toolchain import rocq_cache, solver_ledger
 from toolchain.core_soundness import (
     CoreProgram,
@@ -568,8 +566,8 @@ def _spec_json_roundtrip() -> None:
             },
         ],
     }
-    with tempfile.TemporaryDirectory(prefix="holdfast-core-spec-") as tmp:
-        spec_path = Path(tmp) / "core_spec.json"
+    with temporary_directory(prefix="holdfast-core-spec-") as tmp:
+        spec_path = tmp / "core_spec.json"
         spec_path.write_text(json.dumps(spec_payload), encoding="utf-8")
         loaded = load_spec(spec_path)
         result = run_spec(loaded)

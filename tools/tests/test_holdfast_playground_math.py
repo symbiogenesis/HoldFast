@@ -8,7 +8,6 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 import threading
 from functools import cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -16,7 +15,7 @@ from pathlib import Path
 from typing import cast, override
 from unittest.mock import patch
 
-from tests.harness import Case, ensure, raises
+from tests.harness import Case, ensure, raises, temporary_directory
 from tests.test_holdfast_inline_witnesses import _replay_witnesses
 from tests.test_holdfast_playground import _http, _native_running, _post, _running
 from toolchain import (
@@ -2054,12 +2053,12 @@ def _worker_results(browser: Path, docs: Path) -> tuple[str, str]:
             self.end_headers()
             self.wfile.write(body)
 
-    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server, tempfile.TemporaryDirectory() as temp:
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server, temporary_directory() as temp:
         thread = threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True)
         thread.start()
         try:
             result = trace_browser.dump_dom(
-                browser, Path(temp) / "profile", f"http://127.0.0.1:{server.server_port}/",
+                browser, temp / "profile", f"http://127.0.0.1:{server.server_port}/",
                 extra_args=("--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",),
             )
         finally:

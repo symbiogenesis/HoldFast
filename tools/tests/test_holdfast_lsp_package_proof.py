@@ -4,11 +4,10 @@
 import re
 from collections.abc import Mapping, Set
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import cast
 from unittest.mock import patch
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from tests.test_holdfast_lsp_projection import _notice, _request
 from tests.test_holdfast_lsp_workspace import (
     _at,
@@ -61,8 +60,7 @@ def _changed_during_attempt() -> None:
 
 
 def _locked_goals() -> None:
-    with TemporaryDirectory(prefix="holdfast-proof-editor-") as tmp:
-        workspace = Path(tmp)
+    with temporary_directory(prefix="holdfast-proof-editor-") as workspace:
         client, _ = trial.setup(workspace)
         provider = workspace / "provider" / "v1" / "editor.hf"
         lock = workspace / "lock.json"
@@ -133,8 +131,7 @@ def _locked_goals() -> None:
 
 
 def _proof_replay() -> None:
-    with TemporaryDirectory(prefix="holdfast-proof-replay-") as tmp:
-        workspace = Path(tmp)
+    with temporary_directory(prefix="holdfast-proof-replay-") as workspace:
         extra = [f"FourExtra{i}" for i in range(4)]
         provider = trial.PROVIDER + "".join(
             f"public lemma {name}(Nat n) requires n == 4 ensures n < 5 proof {{}}\n" for name in extra
@@ -169,8 +166,7 @@ def _proof_replay() -> None:
 
 
 def _proof_alternatives() -> None:
-    with TemporaryDirectory(prefix="holdfast-proof-choice-") as tmp:
-        workspace = Path(tmp)
+    with temporary_directory(prefix="holdfast-proof-choice-") as workspace:
         client, _ = trial.setup(workspace)
         provider = workspace / "provider" / "v1" / "editor.hf"
         lock = workspace / "lock.json"
@@ -240,16 +236,15 @@ def _proof_edits(workspace: Path) -> tuple[Path, str, list[dict[str, object]]]:
 
 
 def _local_proof_alternatives() -> None:
-    with TemporaryDirectory(prefix="holdfast-local-proof-") as tmp:
-        _, _, edits = _proof_edits(Path(tmp))
+    with temporary_directory(prefix="holdfast-local-proof-") as tmp:
+        _, _, edits = _proof_edits(tmp)
         ensure([item["newText"] for item in edits]
                == ["KeepImported(/* 🚀 */ x)", "KeepLocal(/* 🚀 */ x)"],
                f"proof selected a later declaration, lost a visible alias or changed an argument: {edits}")
 
 
 def _kernel_replay() -> None:
-    with TemporaryDirectory(prefix="holdfast-applied-proof-") as tmp:
-        workspace = Path(tmp)
+    with temporary_directory(prefix="holdfast-applied-proof-") as workspace:
         client, proposed, edits = _proof_edits(workspace)
         lock = workspace / "lock.json"
         batch = rocq_cache.BatchChecker(prefix="holdfast-editor-proof-")
@@ -281,8 +276,8 @@ def _slice_calculation() -> None:
     prefix, _ = proposed.split("?bound", 1)
     line = prefix.count("\n")
     column = _column(proposed.splitlines()[line], "?bound")
-    with TemporaryDirectory(prefix="holdfast-calc-") as tmp:
-        lock = Path(tmp) / "slices.lock"
+    with temporary_directory(prefix="holdfast-calc-") as tmp:
+        lock = tmp / "slices.lock"
         packages.lock_package(TOOLS.parent, workspace, "slices", "v1", lock)
         replies = _session(workspace, lock, [
             _open(client, proposed),

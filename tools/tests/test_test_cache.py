@@ -11,7 +11,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-from tests.harness import TOOLS, Case, ensure
+from tests.harness import TOOLS, Case, ensure, temporary_directory
 from toolchain import env, hashing, test_cache, test_selection
 from toolchain.cli import test as runner
 
@@ -70,8 +70,7 @@ def _persistent_digest_cache_and_observer() -> None:
     saved_env = os.environ.get(hashing.DIGEST_CACHE_ENV)
     observed: list[Path] = []
     try:
-        with tempfile.TemporaryDirectory(prefix="holdfast-digest-cache-") as tmp:
-            tmp_dir = Path(tmp)
+        with temporary_directory(prefix="holdfast-digest-cache-") as tmp_dir:
             cache_file = tmp_dir / "digests-v1.json"
             subject = tmp_dir / "subject.txt"
             subject.write_bytes(b"alpha\n")
@@ -138,8 +137,8 @@ def _persistent_digest_cache_and_observer() -> None:
 
 
 def _provenance_tracking_and_refusals() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-prov-") as tmp:
-        repo = Path(tmp).resolve()
+    with temporary_directory(prefix="holdfast-prov-") as tmp:
+        repo = tmp.resolve()
         (repo / "fixtures").mkdir()
         (repo / "scanned").mkdir()
         (repo / "out" / "logs").mkdir(parents=True)
@@ -227,9 +226,9 @@ def _provenance_tracking_and_refusals() -> None:
 
         with (
             test_cache.record_module_provenance(repo) as temp_py_repo_cwd,
-            tempfile.TemporaryDirectory(prefix="holdfast-temp-py-") as py_tmp,
+            temporary_directory(prefix="holdfast-temp-py-") as py_tmp,
         ):
-            temp_script = Path(py_tmp) / "helper.py"
+            temp_script = py_tmp / "helper.py"
             temp_script.write_text("pass\n", encoding="utf-8")
             subprocess.run([sys.executable, str(temp_script)], cwd=repo, check=True)
         ensure(
@@ -253,8 +252,7 @@ def _provenance_tracking_and_refusals() -> None:
 
 
 def _batched_dependency_probes() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-dependencies-") as tmp:
-        root = Path(tmp)
+    with temporary_directory(prefix="holdfast-dependencies-") as root:
         stable, flaky, missing = (root / name for name in ("stable", "flaky", "missing"))
         stable.write_bytes(b"stable")
         flaky.write_bytes(b"flaky")
@@ -286,8 +284,8 @@ def _batched_dependency_probes() -> None:
 
 
 def _subprocess_classifier_and_rocq_sources() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-cls-") as tmp:
-        tmp_dir = Path(tmp).resolve()
+    with temporary_directory(prefix="holdfast-cls-") as tmp:
+        tmp_dir = tmp.resolve()
         repo = tmp_dir / "repo"
         tools_dir = tmp_dir / "tools-bin"
         ext_work = tmp_dir / "work"
@@ -562,8 +560,8 @@ def _invalidation_across_all_dependency_surfaces() -> None:
         "README.md": "readme\n",
     }
     saved_cwd = Path.cwd()
-    with tempfile.TemporaryDirectory(prefix="holdfast-cache-inv-") as tmp:
-        tmp_dir = Path(tmp).resolve()
+    with temporary_directory(prefix="holdfast-cache-inv-") as tmp:
+        tmp_dir = tmp.resolve()
         repo = tmp_dir / "repo"
         repo.mkdir()
         cache_dir = tmp_dir / "verdict-cache"
@@ -721,8 +719,8 @@ def _runner_cache_lifecycle() -> None:
         "tools/tests/test_beta.py": "# beta\n",
     }
     saved_cwd = Path.cwd()
-    with tempfile.TemporaryDirectory(prefix="holdfast-runner-cache-") as tmp:
-        tmp_dir = Path(tmp).resolve()
+    with temporary_directory(prefix="holdfast-runner-cache-") as tmp:
+        tmp_dir = tmp.resolve()
         repo = tmp_dir / "repo"
         repo.mkdir()
         cache_dir = tmp_dir / "verdict-cache"

@@ -3,11 +3,9 @@
 
 import hashlib
 import json
-import tempfile
-from pathlib import Path
 
 from tests.graded_certificate import verify_source_certificate
-from tests.harness import TOOLS, Case, ensure
+from tests.harness import TOOLS, Case, ensure, temporary_directory
 from tests.test_holdfast_graded_client import _fmt, _parser_command
 from tests.test_holdfast_packages import _write
 from toolchain.graded_demand_graph import transitive_demand
@@ -35,8 +33,7 @@ def _source_diamond() -> None:
         "source @ NatExact(2), Nat alternate @ NatExact(0)",
         "source @ NatExact(1), Nat alternate @ NatExact(1)",
     )
-    with tempfile.TemporaryDirectory(prefix="holdfast-grade-diamond-") as temporary:
-        workspace = Path(temporary)
+    with temporary_directory(prefix="holdfast-grade-diamond-") as workspace:
         provider = _write(workspace, "library", "v1", {}, "GradedCaptureDiamond") / "module.hf"
         client = _write(workspace, "main", "v1", {"library": "v1"}, "CaptureClient") / "module.hf"
         lock = workspace / "holdfast.lock.json"
@@ -106,8 +103,7 @@ def _bounded_capture() -> None:
     prefix, _ = original.split(" in let Fn(Nat input @ NatExact(2)) -> Nat both")
     source = prefix.replace("NatExact", "NatBound").replace("source @ NatBound(2)", "source @ NatBound(3)")
     source = source.replace("right @ NatBound(1)", "right @ NatBound(2)") + " in left(1);\n"
-    with tempfile.TemporaryDirectory(prefix="holdfast-bounded-capture-") as temporary:
-        workspace = Path(temporary)
+    with temporary_directory(prefix="holdfast-bounded-capture-") as workspace:
         path = workspace / "bounded.hf"
         path.write_text(source, encoding="utf-8")
         command = ["check-grades", str(path), "Evaluate", "--domain", "NatBound"]

@@ -2,13 +2,12 @@
 """Independent native loader and packet runtime inventory controls."""
 
 import struct
-import tempfile
 from collections.abc import Callable
 from functools import partial
 from pathlib import Path
 from unittest.mock import patch
 
-from tests.harness import Case, ensure
+from tests.harness import Case, ensure, temporary_directory
 from toolchain import native_runtime, packet_runtime, trace_runtime
 
 INDEPENDENT_CASES = True
@@ -36,8 +35,8 @@ def _elf_fixture(interpreter: bytes) -> bytes:
 
 
 def _elf_contract() -> None:
-    with tempfile.TemporaryDirectory() as temporary:
-        target = Path(temporary) / "binary"
+    with temporary_directory() as temporary:
+        target = temporary / "binary"
         target.write_bytes(_elf_fixture(b"/loader\0"))
         ensure(native_runtime.read_elf_loader_info(target) == (True, Path("/loader")), "wrong interpreter selection")
         for invalid in (_elf_fixture(b"relative\0"), _elf_fixture(b"/missing-nul"), b"\x7fELF"):
@@ -50,8 +49,7 @@ def _elf_contract() -> None:
 
 
 def _transitive_bindings() -> None:
-    with tempfile.TemporaryDirectory() as temporary:
-        directory = Path(temporary)
+    with temporary_directory() as directory:
         worker, loader, library = (directory / name for name in ("worker", "loader", "dependency"))
         for path in (worker, loader, library):
             path.write_bytes(path.name.encode())

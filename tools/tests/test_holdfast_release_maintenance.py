@@ -18,7 +18,7 @@ from tempfile import TemporaryDirectory
 from typing import cast
 from unittest.mock import patch
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import maintenance_rehearsal, offline_reference, packages, parser, release_closure
 from toolchain.ast import HoldFastError
 from toolchain.hashing import file_sha256, sha256_bytes
@@ -102,8 +102,8 @@ def _starter_imports() -> None:
 
 
 def _release_closure_qualification() -> None:
-    with TemporaryDirectory(prefix="holdfast-q25bc-out-") as tmp_dir:
-        out_dir = Path(tmp_dir) / "bundle"
+    with temporary_directory(prefix="holdfast-q25bc-out-") as tmp_dir:
+        out_dir = tmp_dir / "bundle"
         with patch.object(release_closure, "build_release_closure", wraps=release_closure.build_release_closure) as build:
             report = release_closure.qualify_release_closure(ROOT, output_dir=out_dir, replay_rocq=True)
         ensure(build.call_count == 2, "publishing the cold bundle rebuilt its proofs")
@@ -193,8 +193,7 @@ def _release_closure_qualification() -> None:
 
 
 def _release_closure_verifier_refusals() -> None:
-    with TemporaryDirectory(prefix="holdfast-q25bc-neg-") as tmp_dir:
-        tmp = Path(tmp_dir)
+    with temporary_directory(prefix="holdfast-q25bc-neg-") as tmp:
         clean = tmp / "clean"
         artifacts = clean / "artifacts"
         workspace = artifacts / release_closure.PACKAGE_WORKSPACE
@@ -350,9 +349,9 @@ def _release_closure_verifier_refusals() -> None:
 
 
 def _release_package_effect_bounds() -> None:
-    with TemporaryDirectory(prefix="holdfast-release-package-effects-") as directory:
-        producer = Path(directory) / "producer"
-        bundle = Path(directory) / "bundle"
+    with temporary_directory(prefix="holdfast-release-package-effects-") as directory:
+        producer = directory / "producer"
+        bundle = directory / "bundle"
         inputs = {path for paths in release_closure._collect_closure_paths(ROOT).values() for path in paths}
         inputs.update(parser.INPUT_PATHS)
         inputs.update(f"tools/{name}" for name in packages.PRODUCER_INPUTS)
@@ -372,7 +371,7 @@ def _release_package_effect_bounds() -> None:
         unbounded = source.read_bytes().replace(exported, exported.replace(b" ~> none", b""))
         source.write_bytes(unbounded)
         with raises(HoldFastError) as missing:
-            release_closure.build_release_closure(producer, Path(directory) / "refused", replay_rocq=False)
+            release_closure.build_release_closure(producer, directory / "refused", replay_rocq=False)
         message = "requires an explicit effects clause on public callable 'Sample'"
         ensure(message in missing.exception.message, str(missing.exception))
 
@@ -452,8 +451,8 @@ def _maintenance_cycle_rehearsal() -> None:
 
 
 def _publication_rollback() -> None:
-    with TemporaryDirectory() as temp:
-        bundle, output = Path(temp) / "verified", Path(temp) / "output"
+    with temporary_directory() as temp:
+        bundle, output = temp / "verified", temp / "output"
         for directory, contents in ((bundle, "new"), (output, "old")):
             (directory / "artifacts").mkdir(parents=True)
             (directory / "artifacts/program").write_text(contents, encoding="utf-8")

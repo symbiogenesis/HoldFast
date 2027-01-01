@@ -4,12 +4,11 @@
 import contextlib
 import io
 import json
-import tempfile
 from pathlib import Path
 from typing import cast
 from unittest.mock import patch
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import proof_harness, proof_session
 from toolchain.cli import holdfast_parser
 from toolchain.hashing import file_sha256, sha256_bytes
@@ -124,8 +123,7 @@ def _obligations_cache_and_premises() -> None:
     live_cache = proof_harness.query_rocq_cache(_ROOT)
     ensure(live_cache["read_only"] is True and live_cache["verification_bypassed"] is False, f"bad cache metadata: {live_cache!r}")
 
-    with tempfile.TemporaryDirectory(prefix="holdfast-cache-query-") as tmp:
-        cdir = Path(tmp)
+    with temporary_directory(prefix="holdfast-cache-query-") as cdir:
         unit_src = b"Definition dummy : nat := 0.\n"
         vo_bytes = b"synthetic-vo"
         vo_sha = sha256_bytes(vo_bytes)
@@ -155,8 +153,7 @@ def _obligations_cache_and_premises() -> None:
 
 
 def _premise_ranking() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-premises-") as tmp:
-        root = Path(tmp)
+    with temporary_directory(prefix="holdfast-premises-") as root:
         paths = [root / f"part{i:02}.v" for i in range(40)]
         for path in paths:
             path.write_text("Lemma other : False.\nLemma weaker : target.\n", encoding="utf-8")

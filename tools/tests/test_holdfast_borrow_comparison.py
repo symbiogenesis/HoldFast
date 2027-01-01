@@ -5,10 +5,8 @@ import os
 import re
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
-from tempfile import TemporaryDirectory
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import ante_borrow_compare, parser, proofenv, rocq_cache, solver_ledger
 from toolchain.ast import HoldFastError
 from toolchain.cli import holdfast_borrow_compare
@@ -63,8 +61,7 @@ Qed.
     exports = [*solver_ledger.math_exports(gallina), "nested_clear_preserves_peer_and_frame"]
     audit = "".join(f"Print Assumptions {name}.\n" for name in exports)
     compiler = [*proofenv.rocq_command(), "-q"]
-    with TemporaryDirectory(prefix="holdfast-nested-rows-") as tmp:
-        directory = Path(tmp)
+    with temporary_directory(prefix="holdfast-nested-rows-") as directory:
         unit = directory / "NestedRows.v"
         unit_text, _ = rocq_cache.use_cached_prelude(gallina + proof + audit, directory, compiler=compiler)
         unit.write_text(unit_text, encoding="utf-8")
@@ -294,8 +291,7 @@ Definition direct_slots_ref : holdfast_Slots byte 4 -> _ -> _ -> byte := {read_s
     ]
     audit = "".join(f"Print Assumptions {name}.\n" for name in exports)
     compiler = [*proofenv.rocq_command(), "-q"]
-    with TemporaryDirectory(prefix="holdfast-direct-borrows-") as tmp:
-        directory = Path(tmp)
+    with temporary_directory(prefix="holdfast-direct-borrows-") as directory:
         unit = directory / "DirectBorrows.v"
         unit_text, _ = rocq_cache.use_cached_prelude(gallina + proof + audit, directory, compiler=compiler)
         unit.write_text(unit_text, encoding="utf-8")
@@ -539,8 +535,7 @@ def _comparison_fixture_contracts() -> None:
 
     compiler = _pinned_rustc_available()
     if compiler is not None:
-        with TemporaryDirectory(prefix="holdfast-new-rust-trials-") as tmp:
-            work = Path(tmp)
+        with temporary_directory(prefix="holdfast-new-rust-trials-") as work:
             for name in expected_fixture_cfgs:
                 (work / name).write_bytes((fixtures / name).read_bytes())
             selected_trials = [

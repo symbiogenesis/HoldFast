@@ -4,11 +4,9 @@
 import json
 from collections.abc import Mapping
 from dataclasses import replace
-from pathlib import Path
-from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import minicic_checker as mc
 from toolchain import rocq4all as trial
 from toolchain.hashing import sha256_bytes
@@ -66,8 +64,7 @@ def _readback() -> None:
         trial._evaluate(job, b'{"id":1,"id":1,"result":{}}')
     with raises(ValueError):
         trial._evaluate(replace(job, expected="type-error"), canonical_bytes({"id": 1, "result": row}))
-    with TemporaryDirectory() as temp:
-        path = Path(temp)
+    with temporary_directory() as path:
         (path / "checker.wasm").write_bytes(b"unrecognized binary")
         with raises(ValueError):
             trial._stage(path, path)
@@ -84,8 +81,8 @@ def _readback() -> None:
 
 
 def _node_identity() -> None:
-    with TemporaryDirectory() as temp:
-        node = Path(temp).resolve() / "node"
+    with temporary_directory() as temp:
+        node = temp.resolve() / "node"
         node.write_bytes(b"trial executable")
         digest = sha256_bytes(node.read_bytes())
         with patch.object(trial.subprocess, "check_output", return_value="v99.0.1\n") as version:

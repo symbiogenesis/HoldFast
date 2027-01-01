@@ -1,17 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
 """Reject changed LLVM observations even when the aggregate decision count agrees."""
 
-import tempfile
 from pathlib import Path
 from unittest.mock import patch
 
-from tests.harness import Case, ensure, raises
+from tests.harness import Case, ensure, raises, temporary_directory
 from toolchain import remarks_reader
 
 
 def _reader_boundary() -> None:
-    with tempfile.TemporaryDirectory() as temporary:
-        path = Path(temporary) / "llvm-remarkutil"
+    with temporary_directory() as temporary:
+        path = temporary / "llvm-remarkutil"
         path.write_bytes(b"unqualified executable")
         with patch.object(remarks_reader.subprocess, "run", side_effect=AssertionError("reader executed before pin check")), raises(ValueError):
             remarks_reader.qualify(path)

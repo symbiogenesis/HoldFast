@@ -2,13 +2,12 @@
 """Independent translation oracles and rejection/publication cases for pure HoldFast."""
 
 import hashlib
-import tempfile
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import MAX_SOURCE_BYTES, HoldFastError, translate
 from toolchain.cli import holdfast as cli
 
@@ -276,8 +275,7 @@ def _invoke(arguments: list[str]) -> tuple[int, str, str]:
 
 
 def _cli_publication() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-") as directory:
-        root = Path(directory)
+    with temporary_directory(prefix="holdfast-") as root:
         source, output = root / "input.hf", root / "output.v"
         source.write_bytes(_ORACLE)
         code, out, err = _invoke(["check", str(source)])
@@ -369,8 +367,8 @@ public bool Flag() => true != false;
     checked = check_source(source)
     generated = emit(checked)
     ensure(generated == emit(checked) and generated.endswith("\n"), "host output changed on replay")
-    with tempfile.TemporaryDirectory() as tmp:
-        module = Path(tmp) / "generated.py"
+    with temporary_directory() as tmp:
+        module = tmp / "generated.py"
         module.write_bytes(generated.encode())
         namespace = run_path(str(module))
     ensure(namespace["Flag"]() is True, "boolean literal changed")

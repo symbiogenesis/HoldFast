@@ -4,11 +4,10 @@
 import os
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 from tests.fanout_fixture import committed_sandbox
-from tests.harness import TOOLS, Case, ensure
+from tests.harness import TOOLS, Case, ensure, temporary_directory
 from tests.test_worktree import FILES, _commit, _git, _refused
 from toolchain.cli.worktree import worktree
 
@@ -58,8 +57,8 @@ def _git_dir_override() -> None:
 
 
 def _junction() -> None:
-    with committed_sandbox(FILES) as (root, base), tempfile.TemporaryDirectory(prefix="holdfast-outside-") as td:
-        outside = Path(td).resolve()
+    with committed_sandbox(FILES) as (root, base), temporary_directory(prefix="holdfast-outside-") as td:
+        outside = td.resolve()
         link = root / ".worktrees"
         done = subprocess.run(
             ["cmd", "/c", "mklink", "/J", str(link), str(outside)],

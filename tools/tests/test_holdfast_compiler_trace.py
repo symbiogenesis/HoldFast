@@ -5,15 +5,13 @@ import copy
 import hashlib
 import json
 import subprocess
-import tempfile
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
-from pathlib import Path
 from typing import cast
 from unittest.mock import patch
 
 import toolchain as holdfast
-from tests.harness import Case, ensure, raises
+from tests.harness import Case, ensure, raises, temporary_directory
 from toolchain import compiler_trace as trace
 from toolchain import parser as holdfast_parser
 from toolchain import parser_checked
@@ -233,8 +231,8 @@ def _bounded_decoder() -> None:
 
 
 def _producer_file_freshness() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-trace-producer-") as directory:
-        module = Path(directory) / "tools" / "toolchain" / "compiler_trace.py"
+    with temporary_directory(prefix="holdfast-trace-producer-") as directory:
+        module = directory / "tools" / "toolchain" / "compiler_trace.py"
         module.parent.mkdir(parents=True)
         module.write_text("first implementation", encoding="utf-8")
         parser = module.parent / "parser" / "parser.mly"
@@ -269,9 +267,9 @@ def _producer_file_freshness() -> None:
 
 
 def _runtime_executable_identity() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-trace-runtime-") as directory, \
+    with temporary_directory(prefix="holdfast-trace-runtime-") as directory, \
             patch.object(trace.trace_runtime, "identity", return_value="c" * 64):
-        executable = Path(directory) / "python"
+        executable = directory / "python"
         executable.write_bytes(b"first interpreter")
         with patch.object(trace.sys, "executable", str(executable)):
             first = trace._python_identity()
@@ -280,10 +278,10 @@ def _runtime_executable_identity() -> None:
             second = trace._python_identity()
             with patch.object(trace.trace_runtime, "identity", return_value="d" * 64):
                 ensure(trace._python_identity() != second, "same-executable runtime files omitted")
-        parser = Path(directory) / "holdfast-checked-parser"
+        parser = directory / "holdfast-checked-parser"
         parser.write_bytes(b"native parser")
         digest = hashlib.sha256(parser.read_bytes()).hexdigest()
-        compiled = holdfast_parser.Build(Path(directory), parser, {"generated_sha256": {"holdfast-parser": digest}})
+        compiled = holdfast_parser.Build(directory, parser, {"generated_sha256": {"holdfast-parser": digest}})
         with patch.object(parser_checked, "ensure_checked_build", return_value=compiled), \
                 patch.object(trace, "_parser_images_identity", return_value="e" * 64):
             native = trace._native_runtime_identity(123)
@@ -297,8 +295,8 @@ def _runtime_executable_identity() -> None:
             result = subprocess.CompletedProcess(["wsl"], 0, json.dumps(native).encode(), b"")
             with patch.object(trace.subprocess, "run", return_value=result) as launch:
                 expected = {**native, "transport_images_sha256": trace.trace_runtime.file_identity({"wsl": executable})}
-                ensure(trace._runtime_identity(Path(directory)) == expected, "guest runtime identity differs")
-                ensure(launch.call_args.kwargs["cwd"] == Path(directory), "guest identity uses another checkout")
+                ensure(trace._runtime_identity(directory) == expected, "guest runtime identity differs")
+                ensure(launch.call_args.kwargs["cwd"] == directory, "guest identity uses another checkout")
                 command = launch.call_args.args[0]
                 ensure(command[6:9] == ["python3", "-B", "-c"] and "toolenv.bootstrap" in command[9],
                        "guest identity bypassed the checkout's locked WSL environment")
@@ -312,7 +310,7 @@ def _runtime_executable_identity() -> None:
                     patch.object(trace.subprocess, "run", return_value=subprocess.CompletedProcess(["wsl"], 0, raw, b"")),
                     raises(ValueError, msg="malformed guest identity accepted"),
                 ):
-                    trace._runtime_identity(Path(directory))
+                    trace._runtime_identity(directory)
 
 
 def _compiler_and_command() -> None:
@@ -326,8 +324,8 @@ def _compiler_and_command() -> None:
     ensure([event["args"] for event in recorder.events if event["name"] == "declaration"]
            == [{"name": "Twice", "kind": "function", "line": 1, "column": 26}],
            "compiler did not record its actual declaration site")
-    with tempfile.TemporaryDirectory(prefix="holdfast-trace-") as directory:
-        source, output = Path(directory) / "source.hf", Path(directory) / "trace.json"
+    with temporary_directory(prefix="holdfast-trace-") as directory:
+        source, output = directory / "source.hf", directory / "trace.json"
         source.write_bytes(SOURCE)
         def run(*args: str) -> int:
             with redirect_stdout(StringIO()), redirect_stderr(StringIO()):

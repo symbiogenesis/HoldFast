@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Check the [operation inventory](../toolchain/packet_clight_coverage.py) across all execution fragments."""
 
-import tempfile
 from copy import deepcopy
 from pathlib import Path
 from typing import cast
@@ -18,7 +17,7 @@ import tests.test_holdfast_packet_clight_publish as publish
 import tests.test_holdfast_packet_clight_reject as reject
 import tests.test_holdfast_packet_clight_write as write
 import toolchain.packet_clight_representation as representation
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import (
     packet_clight,
     packet_clight_caller,
@@ -75,8 +74,7 @@ def _fixture() -> tuple[Record, Record, dict[str, Record]]:
             observation: Record = {"nodes": list(nodes), "nodes_sha256": sha256_bytes(("\n".join(nodes) + "\n").encode())}
             internal[group] = observation
             reports[group] = run(Path(), b"proof", observation, manifest)
-        with tempfile.TemporaryDirectory() as temp:
-            work = Path(temp)
+        with temporary_directory() as work:
             (work / "observed").mkdir()
             (work / "observed/packet-publish.txt").write_bytes(("\n".join(publish.NODES) + "\n").encode("ascii"))
             published = packet_clight_publish.qualify(work, b"proof", manifest)
@@ -219,8 +217,7 @@ def _instance() -> None:
     raw = "".join(f"builtin - {row['token']} {row['clight_signature']}\n" for row in reversed(rows)).encode()
     source = (TOOLS / "toolchain/PacketClightInstance.v").read_bytes()
     model = (TOOLS / "toolchain/PacketClightOperations.v").read_bytes()
-    with tempfile.TemporaryDirectory() as temp, patch.object(packet_clight_program, "_PROGRAM", sha256_bytes(raw)):
-        work = Path(temp)
+    with temporary_directory() as work, patch.object(packet_clight_program, "_PROGRAM", sha256_bytes(raw)):
         (work / "observed").mkdir()
         (work / "observed/packet-program.txt").write_bytes(raw)
         instance = packet_clight_instance.prepare(work, source, model, manifest)

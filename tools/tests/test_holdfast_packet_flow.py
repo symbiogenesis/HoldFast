@@ -1,11 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Controls for the [linked packet guard](../rocq/packet_guard_words.v)."""
 
-import tempfile
 from dataclasses import replace
-from pathlib import Path
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from tests.test_holdfast_packet_history import _LABELS, _history
 from tests.test_holdfast_packet_protected import FRAME, RAW, _retired
 from toolchain import (
@@ -115,8 +113,7 @@ def _peak() -> None:
 def _kernel() -> None:
     images = _images()
     images["full"] = _sample(images["full"])
-    with tempfile.TemporaryDirectory(prefix="holdfast-flow-") as work:
-        directory = Path(work)
+    with temporary_directory(prefix="holdfast-flow-") as directory:
         proof = packet_flow.replay(TOOLS.parent, directory, images)
         ensure(proof["axioms"] == [] and proof["frame_bound_bytes"] == 560, "guard or frame audit drift")
         text, refs = packet_flow.render(images)
@@ -279,8 +276,8 @@ def _controls() -> None:
             f"Example {name}_refused : linked ({packet_flow._layout(changed)}) <> {packet_flow._vector(changed.words)}.",
             "Proof. vm_compute. discriminate. Qed.",
         ))
-    with tempfile.TemporaryDirectory(prefix="holdfast-flow-controls-") as work:
-        rocq_cache.materialize_units(Path(work), packet_flow._units(TOOLS.parent, "\n".join(lines).encode()))
+    with temporary_directory(prefix="holdfast-flow-controls-") as work:
+        rocq_cache.materialize_units(work, packet_flow._units(TOOLS.parent, "\n".join(lines).encode()))
 
 
 def cases() -> list[Case]:

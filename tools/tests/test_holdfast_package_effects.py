@@ -3,11 +3,9 @@
 
 import json
 import re
-from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import cast
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from tests.test_holdfast_packages import _write
 from toolchain import (
     elaborate,
@@ -90,8 +88,7 @@ Example span_preserved input : {module}.{span_post} input = input := eq_refl.
 
 
 def _locked_refactor() -> None:
-    with TemporaryDirectory() as temporary:
-        workspace = Path(temporary)
+    with temporary_directory() as workspace:
         provider = _write(workspace, "transfer", "v1", {}, "Transfer.API")
         consumer = _write(workspace, "client", "v1", {"transfer": "v1"}, "Client")
         manifest = provider / packages.MANIFEST
@@ -167,8 +164,7 @@ public u32 Observe(ref u32 input) ~> reads(input) => Local.Inspect(ref input);
 
 
 def _locked_named_effects() -> None:
-    with TemporaryDirectory() as temporary:
-        workspace = Path(temporary)
+    with temporary_directory() as workspace:
         provider = _write(workspace, "transfer", "v1", {}, "Transfer.API")
         consumer = _write(workspace, "client", "v1", {"transfer": "v1"}, "Client")
         manifest = provider / packages.MANIFEST
@@ -320,8 +316,7 @@ public byte Use(ref Counter counter, in byte delta, Fn(byte input) -> byte actio
     ~> writes(counter), reads(delta), calls(action)
     => Forward(ref counter, in delta, action);
 """
-    with TemporaryDirectory() as temporary:
-        workspace = Path(temporary)
+    with temporary_directory() as workspace:
         package = _write(workspace, "app", "v1", {}, "MethodInference")
         module = package / "module.hf"
         lock = workspace / "lock.json"
@@ -359,8 +354,7 @@ public byte Use(ref Counter counter, in byte delta, Fn(byte input) -> byte actio
 
 
 def _locked_record_receiver_read() -> None:
-    with TemporaryDirectory() as temporary:
-        workspace = Path(temporary)
+    with temporary_directory() as workspace:
         provider = _write(workspace, "provider", "v1", {}, "Provider") / "module.hf"
         client = _write(workspace, "client", "v1", {"provider": "v1"}, "Client") / "module.hf"
         source = """module Provider;
@@ -459,8 +453,7 @@ public u32 Run(in P.Device device) ~> R.IO => device.Get();
 public byte Inspect(in P.Gauge gauge) ~> reads(gauge) => gauge.Peek();
 public Unit Store(ref P.Counter counter, byte value) ~> writes(counter) => counter.Set(value);
 """
-    with TemporaryDirectory() as temporary:
-        workspace = Path(temporary)
+    with temporary_directory() as workspace:
         raw = _write(workspace, "raw", "v1", {}, "Raw") / "module.hf"
         raw.write_text("module Raw; public u32 Tick() ~> none => 1u32; public effect IO = calls(Tick);",
                        encoding="utf-8")

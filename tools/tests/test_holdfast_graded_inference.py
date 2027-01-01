@@ -3,12 +3,11 @@
 
 import hashlib
 import json
-import tempfile
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-from tests.harness import Case, ensure, raises
+from tests.harness import Case, ensure, raises, temporary_directory
 from tests.test_holdfast_graded import _source_command
 from toolchain import graded_inference as gi
 from toolchain import graded_source
@@ -472,8 +471,8 @@ def _source_replacements() -> None:
 definition Nat InferOffset(Nat x @ _, Nat marker @ NatBound(0)) =>
     let y @ _ = x in y + y + x;
 """.replace("\n", "\r\n").encode()
-    with tempfile.TemporaryDirectory(prefix="holdfast-grade-replacements-") as temporary:
-        path = Path(temporary) / "GradeOffset.hf"
+    with temporary_directory(prefix="holdfast-grade-replacements-") as temporary:
+        path = temporary / "GradeOffset.hf"
         path.write_bytes(source)
         options = ("--domain", "NatBound")
         with patch.object(graded_source, "_replay_check", wraps=graded_source._replay_check) as replay:

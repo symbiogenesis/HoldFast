@@ -4,14 +4,13 @@
 from __future__ import annotations
 
 import io
-import tempfile
 from contextlib import redirect_stdout
 from hashlib import sha256
 from pathlib import Path
 from typing import cast
 from unittest.mock import patch
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from tests.test_holdfast_packet_protected import BOUND_CHECK, GUARD, REFUSAL, SYMBOLS, _trace
 from toolchain import (
     commit_trace,
@@ -98,8 +97,7 @@ def _entry_bridge_proof_audit_case() -> None:
     }, f"abstract guard-to-layout inventory changed: {offline!r}")
     replayed = packet_entry_audit.entry_bridge_proof_audit(ROOT, replay_rocq=True)
     ensure(replayed == {**offline, "rocq_verified": True}, f"bridge replay mismatch: {replayed!r}")
-    with tempfile.TemporaryDirectory(prefix="holdfast-entry-bridge-test-") as tmp:
-        root = Path(tmp)
+    with temporary_directory(prefix="holdfast-entry-bridge-test-") as root:
         proof_dir = root / "tools" / "rocq"
         proof_dir.mkdir(parents=True)
         for name in expected_units:
@@ -121,8 +119,7 @@ def _adversarial_guard_matrix_and_elf_case() -> None:
     ensure(names == EXPECTED_CASE_NAMES, f"unexpected 10-case matrix names: {names!r}")
     raw_stream = packet_entry_audit.raw_stub_assembly(export_raw_entry=False)
 
-    with tempfile.TemporaryDirectory(prefix="holdfast-entry-matrix-") as tmp:
-        workdir = Path(tmp)
+    with temporary_directory(prefix="holdfast-entry-matrix-") as workdir:
         for case in packet_entry_audit.ADVERSARIAL_CASES:
             stream = packet_entry_audit.build_case_assembly(case.name, export_guard=True) + raw_stream
             labels: dict[str, tuple[str, int]] = {}
@@ -186,8 +183,7 @@ def _raw_entry_export_refusal_case() -> None:
         packet_entry_audit.build_case_assembly("short", export_guard=True)
         + packet_entry_audit.raw_stub_assembly(export_raw_entry=True)
     )
-    with tempfile.TemporaryDirectory(prefix="holdfast-raw-excl-") as tmp:
-        workdir = Path(tmp)
+    with temporary_directory(prefix="holdfast-raw-excl-") as workdir:
         good_elf = packet_entry_audit.assemble_protected_elf(good_stream, "good", workdir / "good.elf")
         symtab = packet_entry_audit.audit_raw_entry_exclusion(good_elf)
         ensure(symtab["guard_bind"] == "STB_GLOBAL" and symtab["raw_bind"] == "STB_LOCAL", f"bad symtab: {symtab!r}")
@@ -247,10 +243,10 @@ def _cold_branch_scalar_profile_case() -> None:
         packet_entry_audit.build_case_assembly("short", export_guard=True)
         + packet_entry_audit.raw_stub_assembly(export_raw_entry=False)
     )
-    with tempfile.TemporaryDirectory(prefix="holdfast-cold-branch-") as tmp:
+    with temporary_directory(prefix="holdfast-cold-branch-") as tmp:
         labels: dict[str, tuple[str, int]] = {}
         elf_bytes = packet_entry_audit.assemble_protected_elf(
-            stream, "short_cold", Path(tmp) / "short_cold.elf", labels=labels,
+            stream, "short_cold", tmp / "short_cold.elf", labels=labels,
         )
         packet_entry_audit.check_scalar_profile(elf_bytes)
         mutated, refuse_pc = packet_entry_audit.patch_cold_branch_word(

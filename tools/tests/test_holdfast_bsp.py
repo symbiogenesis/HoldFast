@@ -6,10 +6,9 @@ import json
 import shutil
 import threading
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from tests.harness import Case, ensure, raises
+from tests.harness import Case, ensure, raises, temporary_directory
 from toolchain import bsp, packages
 
 
@@ -27,10 +26,10 @@ def _graph(directory: Path) -> bsp.BuildGraph:
 
 
 def _targets_and_changes() -> None:
-    with TemporaryDirectory() as temporary, patch.object(bsp.parser, "cached_build"), patch.object(
+    with temporary_directory() as temporary, patch.object(bsp.parser, "cached_build"), patch.object(
         packages, "_producer", return_value={},
     ):
-        graph = _graph(Path(temporary))
+        graph = _graph(temporary)
         # Compare against the independently authored scale/weights manifests.
         targets = graph.targets()["targets"]
         if not isinstance(targets, list) or len(targets) != 3:
@@ -51,8 +50,8 @@ def _targets_and_changes() -> None:
 
 
 def _publication() -> None:
-    with TemporaryDirectory() as temporary:
-        graph = _graph(Path(temporary))
+    with temporary_directory() as temporary:
+        graph = _graph(temporary)
         config = graph.configurations[1]
         closure = packages.resolve(graph.workspace, "weights", "v1", {})
         source = closure.sources["Weights.Measure"]
@@ -62,7 +61,7 @@ def _publication() -> None:
                    "source_sha256": hashlib.sha256(source).hexdigest(), "gallina_sha256": digest}
         batch: bsp.Object = {"status": "elaborated", "lock_sha256": config.lock_digest,
                              "build_order": ["Weights.Measure"], "modules": {"Weights.Measure": receipt}}
-        staging = Path(temporary) / "staging"
+        staging = temporary / "staging"
         staging.mkdir()
         path = staging / "bundle.json"
         bundle = {"schema": 1, "lock_sha256": config.lock_digest, "modules": {"Weights.Measure": gold}}
@@ -81,8 +80,8 @@ def _publication() -> None:
 
 
 def _cancel_and_join() -> None:
-    with TemporaryDirectory() as temporary:
-        graph = _graph(Path(temporary))
+    with temporary_directory() as temporary:
+        graph = _graph(temporary)
         target = {"uri": graph.configurations[0].target_uri("scale")}
         replies: list[bsp.Object] = []
         server = bsp.BuildServer(graph, replies.append)
@@ -109,8 +108,8 @@ def _cancel_and_join() -> None:
 
 
 def _malformed_lock() -> None:
-    with TemporaryDirectory() as temporary:
-        graph = _graph(Path(temporary))
+    with temporary_directory() as temporary:
+        graph = _graph(temporary)
         del graph.configurations[0].lock["packages"]
         replies: list[bsp.Object] = []
         server = bsp.BuildServer(graph, replies.append)

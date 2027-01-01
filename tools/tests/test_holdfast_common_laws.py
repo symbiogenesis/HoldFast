@@ -2,10 +2,8 @@
 """Check imported range and comparison laws against a separate slice client."""
 
 import shutil
-from pathlib import Path
-from tempfile import TemporaryDirectory
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import assurance_presets, packages
 from toolchain.ast import HoldFastError
 
@@ -14,8 +12,8 @@ WORKSPACE = ROOT / "examples/math-packages"
 
 
 def _linked_laws() -> None:
-    with TemporaryDirectory() as directory:
-        lock = Path(directory) / "slices.lock"
+    with temporary_directory() as directory:
+        lock = directory / "slices.lock"
         packages.lock_package(ROOT, WORKSPACE, "slices", "v1", lock)
         _, _, modules = packages.checked_modules(ROOT, WORKSPACE, lock, linked_proofs=True)
         client = modules["Client.Slices"]
@@ -37,11 +35,11 @@ def _linked_laws() -> None:
 
 
 def _refusals() -> None:
-    with TemporaryDirectory() as directory:
-        workspace = Path(directory) / "packages"
+    with temporary_directory() as directory:
+        workspace = directory / "packages"
         for name in ("common", "slices"):
             shutil.copytree(WORKSPACE / name, workspace / name)
-        lock = Path(directory) / "slices.lock"
+        lock = directory / "slices.lock"
         provider = workspace / "common/v1/Common.hf"
         client = workspace / "slices/v1/Slices.hf"
         laws = provider.read_bytes()

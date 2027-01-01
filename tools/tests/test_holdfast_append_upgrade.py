@@ -7,12 +7,11 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from threading import Barrier
 from typing import cast
 
 from tests.fixtures import append_upgrade
-from tests.harness import TOOLS, Case, ensure
+from tests.harness import TOOLS, Case, ensure, temporary_directory
 from toolchain import model_check, model_refinement, parser
 from toolchain.jsonutil import canonical_bytes
 from toolchain.parser import Json
@@ -65,8 +64,8 @@ def _snapshot(path: Path) -> dict[str, int | bool]:
 
 
 def _observe(actions: tuple[str, ...], limit: int, *, duplicate: bool = False) -> bytes:
-    with TemporaryDirectory() as folder:
-        path = Path(folder) / "service.db"
+    with temporary_directory() as folder:
+        path = folder / "service.db"
         append_upgrade.provision(path)
         state = _snapshot(path)
         lines = [canonical_bytes({"action": None, "state": state})]
@@ -111,9 +110,9 @@ def _edges() -> str:
 
 
 def _races() -> None:
-    with TemporaryDirectory() as folder, ThreadPoolExecutor(max_workers=2) as pool:
+    with temporary_directory() as folder, ThreadPoolExecutor(max_workers=2) as pool:
         for i in range(8):
-            path = Path(folder) / f"race{i}.db"
+            path = folder / f"race{i}.db"
             append_upgrade.provision(path)
             gate = Barrier(2, timeout=10)
 
@@ -146,8 +145,8 @@ def _races() -> None:
 
 def _deliver(actions: tuple[str, ...], limit: int) -> bytes:
     """Two envelope IDs share a single durable key. Each handler gets a fresh connection."""
-    with TemporaryDirectory() as folder:
-        path = Path(folder) / "remote.db"
+    with temporary_directory() as folder:
+        path = folder / "remote.db"
         append_upgrade.provision(path)
         inbox = ["original"]
         sent, connection = 1, "open"
@@ -222,8 +221,8 @@ def _transport() -> str:
 
 def _restart() -> None:
     # The committing process exits without relaying either acknowledgement.
-    with TemporaryDirectory() as folder:
-        path = Path(folder) / "events.db"
+    with temporary_directory() as folder:
+        path = folder / "events.db"
         append_upgrade.provision(path)
         worker = """
 import sys

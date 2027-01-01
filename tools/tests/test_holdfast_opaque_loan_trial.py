@@ -4,12 +4,10 @@
 from __future__ import annotations
 
 import json
-import tempfile
 from dataclasses import replace
-from pathlib import Path
 from typing import cast
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import loan_disclosure, loan_pair_routes, opaque_loan_trial, parser
 from toolchain.hashing import file_sha256
 
@@ -22,8 +20,7 @@ def _pure_comparisons_and_disclosure() -> None:
     audit = opaque_loan_trial._trial_proofs(ROOT, replay_rocq=False)
     ensure(audit["source_sha256"] == file_sha256(ROOT / trial), "trial digest omitted")
     ensure(audit["dependencies"] == {interface.as_posix(): file_sha256(ROOT / interface)}, "budget proof omitted")
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
+    with temporary_directory() as root:
         (root / trial).parent.mkdir(parents=True)
         (root / trial).write_bytes((ROOT / trial).read_bytes())
         (root / interface).write_bytes(b"Axiom untrusted : False.\n")
@@ -162,8 +159,8 @@ def _check_scenarios(scenarios: dict[str, dict[str, object]]) -> None:
 
 
 def _projection_refusals() -> None:
-    with tempfile.TemporaryDirectory() as tmp, parser.cached_build(ROOT) as compiled:
-        _, _, outputs = opaque_loan_trial._paired_packages(ROOT, compiled, Path(tmp), changed=False)
+    with temporary_directory() as tmp, parser.cached_build(ROOT) as compiled:
+        _, _, outputs = opaque_loan_trial._paired_packages(ROOT, compiled, tmp, changed=False)
         base = loan_pair_routes.project(outputs)
         # Same union of origins and same tag, but a different field assignment.
         first, *rest = base["Choose"]
@@ -252,8 +249,8 @@ def _package_and_rocq_replay() -> None:
         f"expected non-empty sufficiency boundaries: {bounds}",
     )
 
-    with tempfile.TemporaryDirectory(prefix="holdfast-q25fg-cli-") as tmp:
-        out_path = Path(tmp) / "q25fg_report.json"
+    with temporary_directory(prefix="holdfast-q25fg-cli-") as tmp:
+        out_path = tmp / "q25fg_report.json"
         rc = opaque_loan_trial.main(["--no-rocq", "--output", str(out_path)])
         ensure(rc == 0 and out_path.is_file(), f"CLI exited with {rc}")
         parsed = json.loads(out_path.read_text(encoding="utf-8"))

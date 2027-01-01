@@ -2,13 +2,11 @@
 """Check [contract soundness and completeness](../rocq/source_contracts.v) and the replay boundary."""
 
 import json
-import tempfile
 from contextlib import redirect_stdout
 from io import StringIO
-from pathlib import Path
 from unittest.mock import patch
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import rocq_cache, source_theory
 from toolchain.cli import holdfast_parser
 from toolchain.hashing import file_sha256
@@ -41,8 +39,8 @@ def _review() -> None:
                 "FiniteReview.completeness", "FiniteReview.supplied", "FiniteReview.histories",
                 "FiniteReview.missing_error"} <= set(subjects["statements"]),
            "incomplete contract audit")
-    with tempfile.TemporaryDirectory() as temp:
-        path = Path(temp) / "earlier.json"
+    with temporary_directory() as temp:
+        path = temp / "earlier.json"
         path.write_text(out.getvalue(), encoding="utf-8")
         with patch.object(rocq_cache, "verify_gallina_units", return_value=(["foreign"], 0, 0)) as replay:
             with raises(ValueError) as unexpected:
@@ -58,8 +56,7 @@ def _review() -> None:
 
 
 def _refusals() -> None:
-    with tempfile.TemporaryDirectory() as temp:
-        root = Path(temp)
+    with temporary_directory() as root:
         folder = root / "tools/rocq"
         folder.mkdir(parents=True)
         for unit in source_theory._groups("contracts")["contracts"][0]:

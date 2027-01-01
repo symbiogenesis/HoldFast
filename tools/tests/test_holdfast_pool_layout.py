@@ -3,11 +3,9 @@
 
 import subprocess
 from dataclasses import replace
-from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import cast
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from tests.test_holdfast_pool_quiescence import _nested_and_cross_pool_traces, _restore_traces
 from tests.test_holdfast_pool_quiescence import _traces as _quiescence_traces
 from toolchain.bounded_pool import BoundedPoolChecker, PoolOpSpec, PoolTraceSpec, PoolVerdict
@@ -130,9 +128,9 @@ def _replay() -> None:
         expected.extend(((name, layout), (name, "ErrManifestViolation")))
 
     source = _FIXTURE.read_text(encoding="utf-8") + "\nint main(void) {\n" + "".join(cases_c) + "return 0;\n}\n"
-    with TemporaryDirectory() as directory:
-        src = Path(directory) / "pools.c"
-        exe = Path(directory) / "pools"
+    with temporary_directory() as directory:
+        src = directory / "pools.c"
+        exe = directory / "pools"
 
         def compare(program: str, optimization: str) -> None:
             src.write_text(program, encoding="utf-8")

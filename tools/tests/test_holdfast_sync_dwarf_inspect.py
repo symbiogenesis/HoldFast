@@ -8,7 +8,6 @@ import json
 import shutil
 import struct
 import subprocess
-import tempfile
 from collections.abc import Callable
 from contextlib import redirect_stdout
 from io import StringIO
@@ -20,7 +19,7 @@ from cheriasm import image
 from tests.dwarf_fixture import rebind_manifest_sidecar as _rebind_manifest_sidecar
 from tests.dwarf_fixture import refusal as _refusal
 from tests.dwarf_fixture import rewrite_elf_section as _rewrite_elf_section
-from tests.harness import TOOLS, Case, ensure
+from tests.harness import TOOLS, Case, ensure, temporary_directory
 from toolchain import (
     dwarf_debug,
     elaborate,
@@ -96,9 +95,7 @@ def _lower_bytes(source: bytes) -> sync_lowering.LoweredModule:
 
 def _sync_dwarf_first_slice_and_multifeature() -> None:
     readelf = _readelf()
-    with tempfile.TemporaryDirectory() as tmp:
-        tmp_dir = Path(tmp)
-
+    with temporary_directory() as tmp_dir:
         # 1. examples/first_slice.hf
         fs_out = tmp_dir / "first_slice"
         fs_bundle = sync_dwarf.emit_sync_debug_bundle(ROOT, ROOT / first_slice.EXAMPLE, fs_out)
@@ -214,8 +211,7 @@ def _indexed_lowering() -> None:
 
 def _sync_dwarf_refusal_controls() -> None:
     readelf = _readelf()
-    with tempfile.TemporaryDirectory() as tmp:
-        tmp_dir = Path(tmp)
+    with temporary_directory() as tmp_dir:
         src_path = tmp_dir / "refusal_fixture.hf"
         src_path.write_bytes(MULTI_FEATURE_PROOF_SOURCE)
 
@@ -307,10 +303,10 @@ def _sync_dwarf_refusal_controls() -> None:
 
 
 def _replay_sync_dwarf() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
-        source = Path(tmp) / "sample.hf"
+    with temporary_directory() as tmp:
+        source = tmp / "sample.hf"
         source.write_bytes(MULTI_FEATURE_PROOF_SOURCE)
-        directory = Path(tmp) / "debug"
+        directory = tmp / "debug"
         with patch.object(sync_lowering, "lower_module", wraps=sync_lowering.lower_module) as lower:
             bundle = sync_dwarf.emit_sync_debug_bundle(ROOT, source, directory)
             ensure(lower.call_count == 1, "emission repeated checked lowering")
@@ -402,9 +398,7 @@ def _replay_sync_dwarf() -> None:
 
 
 def _lowering_inspection_queries_and_refusals() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
-        tmp_dir = Path(tmp)
-
+    with temporary_directory() as tmp_dir:
         # 1. Exercise examples/first_slice.hf through export + all 5 query ops.
         fs_path = ROOT / first_slice.EXAMPLE
         fs_source = fs_path.read_bytes()
@@ -605,8 +599,7 @@ def _invoke_lowering_cli(*arguments: str) -> tuple[int, dict[str, object]]:
 
 
 def _retained_lowering_inspection_cli() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
-        directory = Path(tmp)
+    with temporary_directory() as directory:
         source = directory / "keep.hf"
         commented_assertion = "    /* café */ assert exact_sum == a + b;".encode()
         source_bytes = MULTI_FEATURE_PROOF_SOURCE.replace(
@@ -716,8 +709,7 @@ def _retained_operation_origins() -> None:
     operation = b"checked_total.WrappingAdd(exact_sum)"
     start = authored.index(operation)
     span = [start, start + len(operation)]
-    with tempfile.TemporaryDirectory() as tmp:
-        directory = Path(tmp)
+    with temporary_directory() as directory:
         source = directory / "operations.hf"
         c_source = directory / "operations.c"
         snapshot = directory / "operations.json"
@@ -779,8 +771,7 @@ def _retained_inline_erasure() -> None:
     assertion = b"assert exact_sum == a + b;"
     start = authored.index(assertion)
     span = [start, start + len(assertion)]
-    with tempfile.TemporaryDirectory() as tmp:
-        directory = Path(tmp)
+    with temporary_directory() as directory:
         source = directory / "proofs.hf"
         c_source = directory / "proofs.c"
         snapshot_path = directory / "proofs.json"
@@ -874,8 +865,7 @@ public u32 ExecAdd(u32 a, u32 b)
     return a.WrappingAdd(b);
 }
 """
-    with tempfile.TemporaryDirectory() as tmp:
-        directory = Path(tmp)
+    with temporary_directory() as directory:
         source = directory / "toplevel_erasure.hf"
         c_source = directory / "toplevel_erasure.c"
         snapshot_path = directory / "toplevel_erasure.json"
@@ -1048,8 +1038,7 @@ def _retained_source_offset_query() -> None:
     source_line = authored.count(b"\r\n", 0, statement_start) + 1
     crlf_interior = authored.index(b"\r\n", assertion_start) + 1
 
-    with tempfile.TemporaryDirectory() as tmp:
-        directory = Path(tmp)
+    with temporary_directory() as directory:
         source = directory / "offset.hf"
         c_path = directory / "offset.c"
         snapshot_path = directory / "offset.json"
@@ -1136,8 +1125,7 @@ def _retained_source_offset_query() -> None:
 
 def _retained_lowering_call_queries() -> None:
     invoke = _invoke_lowering_cli
-    with tempfile.TemporaryDirectory() as tmp:
-        directory = Path(tmp)
+    with temporary_directory() as directory:
         fixtures = (
             (ROOT / first_slice.EXAMPLE, "resolved-calls", "PrepareAndValidatePacket", "CopyPacketToDst"),
             (
@@ -1277,8 +1265,7 @@ def _retained_lowering_call_queries() -> None:
 
 def _retained_lowering_distinct_calls() -> None:
     invoke = _invoke_lowering_cli
-    with tempfile.TemporaryDirectory() as tmp:
-        directory = Path(tmp)
+    with temporary_directory() as directory:
         source = directory / "distinct-calls.hf"
         source.write_bytes(b"""module DistinctCalls;
 
@@ -1358,8 +1345,7 @@ public byte CallBoth(ref Buffer buf) {
 def _retained_c_signatures() -> None:
     source = ROOT / first_slice.EXAMPLE
     name = "PrepareAndValidatePacket"
-    with tempfile.TemporaryDirectory() as tmp:
-        directory = Path(tmp)
+    with temporary_directory() as directory:
         c_path = directory / "packet.c"
         snapshot_path = directory / "packet.json"
         status, _ = _invoke_lowering_cli("lower-sync", str(source), "--output", str(c_path))
@@ -1454,8 +1440,7 @@ public u32 Select(bool clear, u32 value)
 
 public u32 Increment(u32 value) => value.WrappingAdd(1u32);
 """
-    with tempfile.TemporaryDirectory() as tmp:
-        directory = Path(tmp)
+    with temporary_directory() as directory:
         source = directory / "lookup.hf"
         c_path = directory / "lookup.c"
         snapshot_path = directory / "lookup.json"

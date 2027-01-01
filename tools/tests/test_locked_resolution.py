@@ -6,11 +6,10 @@ import os
 import shutil
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 from unittest.mock import call, patch
 
-from tests.harness import Case, ensure
+from tests.harness import Case, ensure, temporary_directory
 from toolchain import commands, corpus, pyversion, toolenv
 
 INDEPENDENT_CASES = True
@@ -20,8 +19,7 @@ def _locked_resolution() -> None:
     uv = shutil.which("uv")
     ensure(uv is not None, "the public tool bootstrap requires uv")
     version = pyversion.supported_version(corpus.find_root())
-    with tempfile.TemporaryDirectory(prefix="holdfast-locked-resolution-") as directory:
-        root = Path(directory)
+    with temporary_directory(prefix="holdfast-locked-resolution-") as root:
         project = root / "pyproject.toml"
         declaration = ('[project]\nname = "holdfast-lock-fixture"\nversion = "0"\n'
                        f'requires-python = "=={version}"\n'
@@ -55,8 +53,7 @@ def _exact_checker_pins() -> None:
     live_pins = toolenv.checker_pins(repo_root)
     ensure(set(live_pins) == toolenv.REQUIRED_DEV_PINS,
            f"live checker pins must match REQUIRED_DEV_PINS: {live_pins!r}")
-    with tempfile.TemporaryDirectory(prefix="holdfast-checker-pins-") as directory:
-        root = Path(directory)
+    with temporary_directory(prefix="holdfast-checker-pins-") as root:
         (root / "tools").mkdir()
         path = root / toolenv.PROJECT
         for dependencies in ('["ty>=1", "ruff==2"]',
@@ -122,8 +119,7 @@ def _startup_imports() -> None:
 
 
 def _guest_native_cache_and_warm_bootstrap() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-guest-env-") as directory:
-        base = Path(directory)
+    with temporary_directory(prefix="holdfast-guest-env-") as base:
         repo = base / "mnt-repo"
         (repo / "tools").mkdir(parents=True)
         project = b'[project]\nname = "fixture"\n'

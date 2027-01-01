@@ -4,11 +4,9 @@
 import os
 import subprocess
 import sys
-from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import cast
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from tests.test_holdfast_graded_client import _parser_command
 from toolchain import lookup_feedback as trial
 from toolchain import packages
@@ -80,8 +78,7 @@ def _comparison() -> None:
 
 
 def _stable_loop_proofs() -> None:
-    with TemporaryDirectory() as directory:
-        folder = Path(directory)
+    with temporary_directory() as folder:
         trial._stage(TOOLS.parent, folder)
         workspace, lock = folder / "math-packages", folder / trial.LOCK
         packages.lock_package(TOOLS.parent, workspace, "settings", "v1", lock)
@@ -100,8 +97,7 @@ def _stable_loop_proofs() -> None:
 
 
 def _explain() -> None:
-    with TemporaryDirectory() as directory:
-        folder = Path(directory)
+    with temporary_directory() as folder:
         trial._stage(TOOLS.parent, folder)
         workspace = folder / "math-packages"
         edits = trial._edits(workspace)

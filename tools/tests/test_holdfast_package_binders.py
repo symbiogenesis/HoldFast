@@ -4,10 +4,9 @@
 import json
 import re
 import subprocess
-import tempfile
 from pathlib import Path
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from tests.test_holdfast_elaborate import (
     _binary,
     _boolean,
@@ -84,8 +83,7 @@ def _kernel_consumer(gallina: str, name: str, expected: str, *, batch: rocq_cach
             batch.register("HoldFastPrelude")
         batch.register(stem)
         return
-    with tempfile.TemporaryDirectory() as tmp:
-        directory = Path(tmp)
+    with temporary_directory() as directory:
         unit_text, used_prelude = rocq_cache.use_cached_prelude(
             gallina + f"Example read_inputs : {module}.{operation} tt = {expected} := eq_refl.\n",
             directory,
@@ -104,8 +102,7 @@ def _native_replay() -> None:
 
 
 def _locked_static_text() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
-        workspace = Path(tmp)
+    with temporary_directory() as workspace:
         table = _write(workspace, "tables", "v1", {}, "Tables")
         client = _write(workspace, "consumer", "v1", {"tables": "v1"}, "Consumer")
         provider = table / "module.hf"
@@ -153,8 +150,7 @@ def _locked_static_text() -> None:
 
 
 def _locked_inferred_contract() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
-        workspace = Path(tmp)
+    with temporary_directory() as workspace:
         provider = _write(workspace, "readings", "v1", {}, "Readings")
         client = _write(workspace, "consumer", "v1", {"readings": "v1"}, "Consumer")
         (provider / "module.hf").write_text("""module Readings;

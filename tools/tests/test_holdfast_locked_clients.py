@@ -6,13 +6,12 @@ import json
 import re
 import shutil
 import subprocess
-import tempfile
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
-from tests.harness import TOOLS, Case, ensure
+from tests.harness import TOOLS, Case, ensure, temporary_directory
 from toolchain import (
     graded_combinators,
     graded_inference,
@@ -102,8 +101,7 @@ def _upgrade(workspace: Path, old: str, new: str, source: str) -> None:
 
 
 def _client_upgrade() -> None:
-    with tempfile.TemporaryDirectory() as temporary:
-        directory = Path(temporary)
+    with temporary_directory() as directory:
         workspace = _workspace(directory)
         bundle = directory / "bundle.json"
         lock = _lock(workspace)
@@ -151,8 +149,8 @@ def _client_upgrade() -> None:
 
 
 def _closure_coherence() -> None:
-    with tempfile.TemporaryDirectory() as temporary:
-        workspace = _workspace(Path(temporary))
+    with temporary_directory() as temporary:
+        workspace = _workspace(temporary)
         provider = workspace / "weights" / "v1"
         manifest = provider / "holdfast-package.toml"
         manifest.write_text(manifest.read_text().replace("[dependencies]", """
@@ -205,8 +203,7 @@ public impl Nat : Measure.IMeasured { public definition Nat Measure(Nat value) =
 
 
 def _namespace_edition() -> None:
-    with tempfile.TemporaryDirectory() as temporary:
-        directory = Path(temporary)
+    with temporary_directory() as directory:
         workspace = _workspace(directory)
         app = workspace / "scale" / "v1"
         client = app / "Calibration.hf"
@@ -224,8 +221,7 @@ def _namespace_edition() -> None:
 
 
 def _opaque_provider_upgrade() -> None:
-    with tempfile.TemporaryDirectory() as temporary:
-        directory = Path(temporary)
+    with temporary_directory() as directory:
         workspace = _workspace(directory)
         provider = workspace / "weights" / "v1" / "Measure.hf"
         source = provider.read_text() + """
@@ -264,8 +260,7 @@ private definition Nat Chosen() => Limit(4).Available;""")
 
 
 def _composed_preconditions() -> None:
-    with tempfile.TemporaryDirectory() as temporary:
-        directory = Path(temporary)
+    with temporary_directory() as directory:
         workspace = _workspace(directory)
         provider = workspace / "weights" / "v1" / "Measure.hf"
         source = provider.read_text() + """
@@ -331,8 +326,7 @@ def _calibration_synthesis_trial() -> None:
     # Freeze the authored readings and one zero-point revision independently of the search.
     revisions = ((2, 9), (3, 10))
 
-    with tempfile.TemporaryDirectory(prefix="holdfast-calibration-synthesis-") as temporary:
-        directory = Path(temporary)
+    with temporary_directory(prefix="holdfast-calibration-synthesis-") as directory:
         workspace = _workspace(directory)
         provider = workspace / "weights/v1/Measure.hf"
         client = workspace / "scale/v1/Calibration.hf"
@@ -425,8 +419,7 @@ def _telemetry_combinator_trial() -> None:
     manual, client = source.split("public definition Box<Nat, 2> RouteCounter", maxsplit=1)
     client = "public definition Box<Nat, 2> RouteCounter" + client
 
-    with tempfile.TemporaryDirectory(prefix="holdfast-telemetry-combinator-") as temporary:
-        directory = Path(temporary)
+    with temporary_directory(prefix="holdfast-telemetry-combinator-") as directory:
         workspace = directory / "workspace"
         package = workspace / "telemetry/v1"
         package.mkdir(parents=True)

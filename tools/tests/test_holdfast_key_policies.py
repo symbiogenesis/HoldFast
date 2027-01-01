@@ -2,10 +2,8 @@
 """Exercise explicit [key policies](../../examples/math-packages/key-policies/v1/Keys.hf) across a package lock."""
 
 import shutil
-from pathlib import Path
-from tempfile import TemporaryDirectory
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import assurance_presets, packages
 from toolchain.ast import HoldFastError
 
@@ -14,8 +12,7 @@ WORKSPACE = ROOT / "examples/math-packages"
 
 
 def _policy_client() -> None:
-    with TemporaryDirectory() as directory:
-        workspace = Path(directory)
+    with temporary_directory() as workspace:
         for name in ("key-policies", "key-client"):
             shutil.copytree(WORKSPACE / name, workspace / name)
         lock = workspace / "tags.lock"

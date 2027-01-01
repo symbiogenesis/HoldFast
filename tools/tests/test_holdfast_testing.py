@@ -8,7 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from tests.harness import TOOLS, Case, ensure
+from tests.harness import TOOLS, Case, ensure, temporary_directory
 from toolchain import parser, testing
 from toolchain.cli import holdfast, holdfast_test
 from toolchain.commands import BY_NAME
@@ -110,8 +110,8 @@ def _dispatch() -> None:
 
 
 def _counterexample() -> None:
-    with TemporaryDirectory() as tmp:
-        source = Path(tmp) / "Dispatch.hf"
+    with temporary_directory() as tmp:
+        source = tmp / "Dispatch.hf"
         broken = DISPATCH.read_bytes().replace(b"return ready;", b"return !ready;")
         source.write_bytes(broken)
         report = json.loads(_invoke("test", str(source), "--format", "json", status=1))

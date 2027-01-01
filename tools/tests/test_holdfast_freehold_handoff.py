@@ -9,7 +9,6 @@ import json
 import os
 import shutil
 import subprocess
-import tempfile
 from collections.abc import Callable, Generator
 from contextlib import ExitStack, contextmanager, nullcontext
 from functools import partial
@@ -18,7 +17,7 @@ from types import SimpleNamespace
 from typing import cast
 from unittest.mock import patch
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from tests.test_holdfast_packet_protected import _trace
 from toolchain import (
     commit_trace,
@@ -189,8 +188,8 @@ def _unchanged_sources(root: Path) -> Generator[None]:
 
 
 def _manifest_generation_and_roundtrip() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-q25ar-roundtrip-") as temporary:
-        out_path = Path(temporary) / "nested" / "freehold-handoff.json"
+    with temporary_directory(prefix="holdfast-q25ar-roundtrip-") as temporary:
+        out_path = temporary / "nested" / "freehold-handoff.json"
         manifest = handoff.build_handoff(ROOT, output_path=out_path)
         ensure(out_path.is_file(), "atomic export did not publish handoff manifest")
         disk_manifest = json.loads(out_path.read_text(encoding="utf-8"))
@@ -294,8 +293,7 @@ def _pin_sources(root: Path, object_format: str, *paths: str) -> None:
 
 
 def _check_source_closure_format(object_format: str) -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-q25ar-pinned-closure-") as temporary:
-        root = Path(temporary)
+    with temporary_directory(prefix="holdfast-q25ar-pinned-closure-") as root:
         source = root / "source file.txt"
         later_source = root / "z second.txt"
         output = root / "handoff.json"
@@ -377,8 +375,8 @@ def _source_closure_requires_committed_bytes() -> None:
 
 
 def _producer_census_requires_committed_modules() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-q25ar-producer-closure-") as temporary:
-        root = Path(temporary).resolve()
+    with temporary_directory(prefix="holdfast-q25ar-producer-closure-") as temporary:
+        root = temporary.resolve()
         output = root / "handoff.json"
         frontend = "tools/toolchain/frontend_correspondence.py"
         unpinned_primary = "tools/toolchain/core_soundness.py"
@@ -431,8 +429,7 @@ def _producer_census_requires_committed_modules() -> None:
 
 
 def _optional_target_tool_bindings() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-q25ar-tools-") as temporary:
-        tmp = Path(temporary)
+    with temporary_directory(prefix="holdfast-q25ar-tools-") as tmp:
         fake_ccomp = tmp / "ccomp"
         fake_sim = tmp / "sail_riscv_sim"
         fake_profile = tmp / "profile.json"
@@ -490,8 +487,8 @@ def _optional_target_tool_bindings() -> None:
 
 @patch("toolchain.env.typed_ccomp_flag", new=lambda: "-ftest-typed")
 def _packet_receipt_bindings() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-q25ar-packet-") as temporary:
-        root = Path(temporary).resolve()
+    with temporary_directory(prefix="holdfast-q25ar-packet-") as temporary:
+        root = temporary.resolve()
         receipt = root / "qualification.json"
         receipt.write_bytes(b"packet qualification")
         receipt_digest = hashlib.sha256(receipt.read_bytes()).hexdigest()
@@ -820,8 +817,7 @@ def _protected_replay_refusals(
 
 
 def _adversarial_refusals() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-q25ar-refusals-") as temporary, ExitStack() as refusals:
-        tmp = Path(temporary)
+    with temporary_directory(prefix="holdfast-q25ar-refusals-") as tmp, ExitStack() as refusals:
         manifest_path = tmp / "handoff.json"
         base = handoff.build_handoff(ROOT, output_path=manifest_path)
         refusals.enter_context(_unchanged_sources(ROOT))
@@ -976,8 +972,7 @@ def _adversarial_refusals() -> None:
 
 
 def _packet_core_coverage_binding() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-q25ar-core-") as temporary:
-        root = Path(temporary)
+    with temporary_directory(prefix="holdfast-q25ar-core-") as root:
         output = root / "handoff.json"
         relative = "tools/toolchain/core_soundness.py"
         module = root / relative
@@ -1026,8 +1021,8 @@ def _packet_core_coverage_binding() -> None:
 
 
 def _copy_service_coverage_binding() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-q25ar-copy-laws-") as temporary:
-        root = Path(temporary).resolve()
+    with temporary_directory(prefix="holdfast-q25ar-copy-laws-") as temporary:
+        root = temporary.resolve()
         output = root / "handoff.json"
         module = "tools/toolchain/copy_service_trial.py"
         example = copy_service_trial.COPY_SERVICE_EXAMPLE.as_posix()
@@ -1119,8 +1114,8 @@ def _copy_service_coverage_binding() -> None:
 
 
 def _entry_bridge_coverage_binding() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-q25ar-entry-") as temporary:
-        root = Path(temporary).resolve()
+    with temporary_directory(prefix="holdfast-q25ar-entry-") as temporary:
+        root = temporary.resolve()
         output = root / "handoff.json"
         module = "tools/toolchain/packet_entry_audit.py"
         proof_units = (
@@ -1220,8 +1215,8 @@ def _entry_bridge_coverage_binding() -> None:
 
 
 def _entry_target_tools() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-q25ar-entry-tools-") as temporary:
-        root = Path(temporary).resolve()
+    with temporary_directory(prefix="holdfast-q25ar-entry-tools-") as temporary:
+        root = temporary.resolve()
         module = "tools/toolchain/packet_entry_audit.py"
         (root / module).parent.mkdir(parents=True)
         (root / module).write_text("# packet entry fixture\n", encoding="utf-8")
@@ -1311,8 +1306,8 @@ def _entry_target_tools() -> None:
 
 
 def _frontend_coverage_binding() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-q25ar-frontend-") as temporary:
-        root = Path(temporary).resolve()
+    with temporary_directory(prefix="holdfast-q25ar-frontend-") as temporary:
+        root = temporary.resolve()
         output = root / "handoff.json"
         frontend = "tools/toolchain/frontend_correspondence.py"
         source_core = "tools/toolchain/packet_source_core.py"
@@ -1911,8 +1906,8 @@ def _check_frontend_receipt_attachment(
 
 
 def _packet_foundation_coverage_binding() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-q25ar-foundation-") as temporary:
-        root = Path(temporary).resolve()
+    with temporary_directory(prefix="holdfast-q25ar-foundation-") as temporary:
+        root = temporary.resolve()
         output = root / "handoff.json"
         relative = "tools/toolchain/first_slice.py"
         module = root / relative
@@ -2003,8 +1998,8 @@ def _opaque_loan_replay_modes() -> None:
 
 
 def _live_checks_handoff() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-q25ar-live-") as temporary:
-        out_path = Path(temporary) / "freehold-handoff-live.json"
+    with temporary_directory(prefix="holdfast-q25ar-live-") as temporary:
+        out_path = temporary / "freehold-handoff-live.json"
         manifest = handoff.build_handoff(
             ROOT,
             output_path=out_path,
@@ -2112,8 +2107,8 @@ def _live_frontend_refusal() -> None:
 
 @patch("toolchain.env.typed_ccomp_flag", new=lambda: "-ftest-typed")
 def _portable_handoff_bundle() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-q25ar-bundle-") as temporary:
-        workspace = Path(temporary).resolve()
+    with temporary_directory(prefix="holdfast-q25ar-bundle-") as temporary:
+        workspace = temporary.resolve()
         producer = workspace / "producer"
         consumer = workspace / "consumer"
         producer.mkdir()

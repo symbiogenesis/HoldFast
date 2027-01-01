@@ -4,14 +4,12 @@
 import copy
 import hashlib
 import json
-import tempfile
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
-from pathlib import Path
 from typing import cast
 from unittest.mock import patch
 
-from tests.harness import Case, ensure, raises
+from tests.harness import Case, ensure, raises, temporary_directory
 from toolchain import concrete, inspect_source, inspection
 from toolchain.cli import holdfast as cli
 from toolchain.inspection_facts import InspectionError, validate_inspection
@@ -263,8 +261,8 @@ def _binding_invalidation() -> None:
 
 
 def _interpreter_binding() -> None:
-    with tempfile.TemporaryDirectory() as temporary:
-        executable, library = (Path(temporary) / name for name in ("python", "libpython"))
+    with temporary_directory() as temporary:
+        executable, library = (temporary / name for name in ("python", "libpython"))
         executable.write_bytes(b"python image")
         library.write_bytes(b"shared interpreter")
         with (patch.object(inspection.sys, "executable", str(executable)),
@@ -344,8 +342,8 @@ def _export_bound() -> None:
 
 
 def _cli_source_preservation() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-inspection-") as directory:
-        path = Path(directory) / "source.hf"
+    with temporary_directory(prefix="holdfast-inspection-") as directory:
+        path = directory / "source.hf"
         path.write_bytes(SOURCE)
         before = path.stat()
         with redirect_stdout(output := StringIO()), redirect_stderr(errors := StringIO()):
@@ -353,7 +351,7 @@ def _cli_source_preservation() -> None:
         ensure(code == 0 and not errors.getvalue(), "inspection CLI failed")
         value = json.loads(output.getvalue())
         validate(inspection.SCHEMA_PATH, value)
-        query = Path(directory) / "query.json"
+        query = directory / "query.json"
         query.write_text(json.dumps({"schema": 7, "snapshot": value["snapshot"], "operation": "symbols"}),
                          encoding="utf-8")
         with redirect_stdout(output := StringIO()), redirect_stderr(errors := StringIO()):

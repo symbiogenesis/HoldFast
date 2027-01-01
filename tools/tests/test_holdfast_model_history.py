@@ -5,14 +5,12 @@ import json
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from itertools import count, permutations, product
-from pathlib import Path
-from tempfile import TemporaryDirectory
 from threading import Event
 from typing import cast
 from unittest.mock import patch
 
 from tests.fixtures.hosted_recovery import Committed, Indeterminate, Interruption, open_provider
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from tests.test_holdfast_elaborate import _binary, _boolean, _natural, _variable
 from tests.test_holdfast_hosted_recovery import _effects
 from tests.test_holdfast_model_check import _invoke, _swap
@@ -109,9 +107,9 @@ def _controls() -> None:
 
 def _sqlite() -> None:
     model = TOOLS / "tests/fixtures/append_history.hf"
-    with TemporaryDirectory() as temporary:
-        db = Path(temporary) / "events.db"
-        path = Path(temporary) / "calls.json"
+    with temporary_directory() as temporary:
+        db = temporary / "events.db"
+        path = temporary / "calls.json"
         ticks = count()
         started, resume = Event(), Event()
         with open_provider(db) as initial:

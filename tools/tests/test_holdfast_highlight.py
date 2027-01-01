@@ -4,12 +4,11 @@
 import json
 import shutil
 import subprocess
-import tempfile
 from collections.abc import Callable
 from pathlib import Path
 from unittest.mock import patch
 
-from tests.harness import Case, ensure, raises
+from tests.harness import Case, ensure, raises, temporary_directory
 from toolchain import highlight, javascript, node_runtime
 from toolchain import highlight_qualification as qualification
 
@@ -33,8 +32,7 @@ def _generated() -> None:
 
 
 def _higher_order_rules() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-higher-order-") as temporary:
-        root = Path(temporary)
+    with temporary_directory(prefix="holdfast-higher-order-") as root:
         directory = root / "tools/toolchain/parser"
         directory.mkdir(parents=True)
         shutil.copyfile(ROOT / "tools/toolchain/parser/lexer.mll", directory / "lexer.mll")
@@ -60,8 +58,7 @@ pair(opening): opening RPAREN { () }
 
 
 def _owner_drift() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-highlight-test-") as temporary:
-        root = Path(temporary)
+    with temporary_directory(prefix="holdfast-highlight-test-") as root:
         shutil.copytree(ROOT / "tools/editor", root / "tools/editor", ignore=shutil.ignore_patterns("parser.c", "tree_sitter"))
         shutil.copytree(ROOT / "tools/toolchain/parser", root / "tools/toolchain/parser")
         lexer = root / "tools/toolchain/parser/lexer.mll"
@@ -74,8 +71,7 @@ def _owner_drift() -> None:
 
 
 def _output_refusals() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-highlight-output-") as temporary:
-        root = Path(temporary)
+    with temporary_directory(prefix="holdfast-highlight-output-") as root:
         (root / "out").mkdir()
         consumer = root / "out/consumer"
         textmate, oniguruma = root / "out/textmate", root / "out/oniguruma"
@@ -91,8 +87,7 @@ def _output_refusals() -> None:
 
 
 def _stale_publication() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-highlight-stale-") as temporary:
-        root = Path(temporary)
+    with temporary_directory(prefix="holdfast-highlight-stale-") as root:
         source, engine, node = root / "source", root / "engine", root / "node"
         for path in (source, engine, node):
             path.write_text("initial", encoding="utf-8")
@@ -109,8 +104,7 @@ def _stale_publication() -> None:
 
 
 def _node_admission() -> None:
-    with tempfile.TemporaryDirectory() as temporary:
-        root = Path(temporary)
+    with temporary_directory() as root:
         engine, node = root / "tree-sitter", root / "node"
         engine.write_bytes(b"engine")
         node.write_bytes(node_runtime.VERSION.encode())
@@ -124,8 +118,7 @@ def _node_admission() -> None:
 
 
 def _package_corruption() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-highlight-pin-") as temporary:
-        root = Path(temporary)
+    with temporary_directory(prefix="holdfast-highlight-pin-") as root:
         (root / "package.json").write_text(json.dumps({"version": "9.2.0"}), encoding="utf-8")
         (root / "engine.js").write_text("changed", encoding="utf-8")
         _reject(lambda: qualification._verify_package(root, {"engine.js": "0" * 64}, "9.2.0"))
@@ -147,9 +140,8 @@ def _html_and_coordinates() -> None:
 def _javascript_dsl() -> None:
     grammar = (ROOT / highlight.ASSETS / "tree-sitter/grammar.js").read_text(encoding="utf-8")
     executable = javascript.executable(ROOT)
-    with (tempfile.TemporaryDirectory(prefix="holdfast-grammar-lint-") as temporary,
+    with (temporary_directory(prefix="holdfast-grammar-lint-") as root,
           patch.object(javascript, "executable", return_value=executable)):
-        root = Path(temporary)
         shutil.copyfile(ROOT / ".oxlintrc.json", root / ".oxlintrc.json")
         path = "tools/editor/tree-sitter/grammar.js"
         source = root / path

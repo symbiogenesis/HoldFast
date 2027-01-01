@@ -3,13 +3,12 @@
 
 import hashlib
 import json
-import tempfile
 from collections.abc import Callable
 from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import patch
 
-from tests.harness import Case, ensure
+from tests.harness import Case, ensure, temporary_directory
 from tests.test_holdfast_elaborate import _binary, _Fixture, _group, _int_lit, _type, _variable
 from tests.test_holdfast_elaboration_cli import _invoke
 from toolchain import HoldFastError, elaboration_check, mathematical_preview, parser
@@ -74,10 +73,10 @@ def _host_preview() -> None:
                      "stale or changed")
         producer.side_effect = [{"version": "old"}, {"version": "new"}]
         _refuses(lambda: mathematical_preview.preview(compiled, source, line, column), "producer changed")
-    with (tempfile.TemporaryDirectory() as tmp,
+    with (temporary_directory() as tmp,
           patch.object(parser, "parse_source", side_effect=lambda _build, data, **_kwargs: trees[data]),
           patch.object(mathematical_preview, "compiler_dependency_hashes", return_value={})):
-        runtime = Path(tmp) / "library.so"
+        runtime = tmp / "library.so"
         def build() -> parser.Build:
             digest = hashlib.sha256(runtime.read_bytes()).hexdigest()
             return parser.Build(ROOT, compiled.executable, {"runtime_sha256": digest})
@@ -88,9 +87,9 @@ def _host_preview() -> None:
             runtime.write_bytes(b"second runtime")
             _refuses(lambda: mathematical_preview.validate(retained, original_build, source), "runtime changed")
             _refuses(lambda: mathematical_preview.validate(retained, build(), source), "stale or changed")
-    with (tempfile.TemporaryDirectory() as tmp,
+    with (temporary_directory() as tmp,
           patch.object(parser, "cached_build", return_value=nullcontext(compiled))):
-        path = Path(tmp) / "preview.hf"
+        path = tmp / "preview.hf"
         path.write_bytes(source)
         with patch.object(parser, "read_source", side_effect=[source, expected]), patch.object(
                 mathematical_preview, "preview", return_value=preview):
@@ -100,8 +99,8 @@ def _host_preview() -> None:
 
 
 def _native_edits() -> None:
-    with parser.cached_build(ROOT) as compiled, tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp) / "input.hf"
+    with parser.cached_build(ROOT) as compiled, temporary_directory() as tmp:
+        path = tmp / "input.hf"
         path.write_bytes(SOURCE)
         modified = path.stat().st_mtime_ns
         for operand, operator in ((LEFT, b"&"), (b"flags | mask", b"|"), (b"flags ^ 0u8", b"^")):
@@ -133,8 +132,8 @@ def _kernel_replay() -> None:
         for token in (b"&", b"|", b"^"):
             edit = mathematical_preview.preview(compiled, candidate, *_site(candidate, token))
             candidate = mathematical_preview.validate(edit, compiled, candidate)
-    with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp) / "bits.hf"
+    with temporary_directory() as tmp:
+        path = tmp / "bits.hf"
         for source in (SOURCE, candidate):
             path.write_bytes(source)
             result = elaboration_check.check_arithmetic(ROOT, path)
@@ -157,8 +156,8 @@ proof { assert x == x by Same( x ); } // retained
 
 def _shorten_proof() -> None:
     source = SHORT
-    with tempfile.TemporaryDirectory() as tmp, parser.cached_build(ROOT) as compiled:
-        path = Path(tmp) / "short.hf"
+    with temporary_directory() as tmp, parser.cached_build(ROOT) as compiled:
+        path = tmp / "short.hf"
         path.write_bytes(source)
         stamp = path.stat().st_mtime_ns
         for name, before, after in (
@@ -201,8 +200,8 @@ def _short_proof_replay() -> None:
         for name in ("Same", "Forward"):
             edit = mathematical_preview.shorten_proof(compiled, candidate, name)
             candidate = mathematical_preview.validate(edit, compiled, candidate)
-    with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp) / "short.hf"
+    with temporary_directory() as tmp:
+        path = tmp / "short.hf"
         path.write_bytes(SHORT)
         original = elaboration_check.check_arithmetic(ROOT, path)
         path.write_bytes(candidate)

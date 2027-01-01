@@ -1,10 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Replay the [interrupted register bank](../rocq/packet_registers.v)."""
 
-import tempfile
-from pathlib import Path
-
-from tests.harness import TOOLS, Case
+from tests.harness import TOOLS, Case, temporary_directory
 from toolchain import dialect, packet_flow, packet_history, rocq_cache
 
 
@@ -138,8 +135,8 @@ def _kernel() -> None:
         "packet_guard_execution.v", "packet_sentry.v", "packet_sentry_switch.v",
     ))
     units.append(("RegisterControls.v", _blocks()))
-    with tempfile.TemporaryDirectory(prefix="packet-registers-") as work:
-        rocq_cache.materialize_units(Path(work), units)
+    with temporary_directory(prefix="packet-registers-") as work:
+        rocq_cache.materialize_units(work, units)
 
 
 def cases() -> list[Case]:

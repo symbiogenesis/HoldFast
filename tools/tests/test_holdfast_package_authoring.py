@@ -6,9 +6,8 @@ import shlex
 import subprocess
 import sys
 from pathlib import Path, PurePosixPath
-from tempfile import TemporaryDirectory
 
-from tests.harness import TOOLS, Case, ensure
+from tests.harness import TOOLS, Case, ensure, temporary_directory
 from toolchain import corpus
 
 ROOT = TOOLS.parent
@@ -61,8 +60,8 @@ def _editor(source: bytes) -> tuple[int, bytes, str]:
 
 
 def _authoring_defaults() -> None:
-    with TemporaryDirectory(prefix="holdfast trail '") as temporary:
-        workspace = Path(temporary).resolve()
+    with temporary_directory(prefix="holdfast trail '") as temporary:
+        workspace = temporary.resolve()
         guest_workspace = _guest_workspace(workspace)
         base = workspace / "trail" / "v1"
         base.mkdir(parents=True)

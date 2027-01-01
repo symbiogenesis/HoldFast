@@ -2,15 +2,13 @@
 """Exercise [indexed branch replay](../../docs/tooling/elaboration-prototype.md#checking-indexed-branches)."""
 
 import json
-import tempfile
 from contextlib import redirect_stdout
 from dataclasses import replace
 from io import StringIO
-from pathlib import Path
 from typing import cast
 from unittest.mock import patch
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import elaborate, parser, rocq_cache, source_typing_replay
 from toolchain.ast import HoldFastError
 from toolchain.cli import holdfast_parser
@@ -60,8 +58,8 @@ def _fixture() -> None:
         joined, = [row for row in casts if row["export"].endswith("_" + name)]
         ensure(joined["length"] == 2 and len(set(joined["evidence"])) == 2 and "Add" in joined["reification"],
                "missing nested equality")
-    with tempfile.TemporaryDirectory() as tmp, parser.cached_build(ROOT) as compiled:
-        previous = Path(tmp) / "earlier.json"
+    with temporary_directory() as tmp, parser.cached_build(ROOT) as compiled:
+        previous = tmp / "earlier.json"
         previous.write_text(out.getvalue(), encoding="utf-8")
         with patch.object(rocq_cache, "verify_gallina_units", return_value=(["unexpected"], 0, 0)) as audit:
             with raises(ValueError) as trust:

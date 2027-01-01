@@ -8,11 +8,10 @@ import subprocess
 from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import cast
 from unittest.mock import patch
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import offline_reference as reference
 from toolchain import package_cases, packages
 from toolchain.ast import HoldFastError
@@ -111,8 +110,7 @@ def _search(bundle: Path, page: str, ids: list[str]) -> None:
 
 
 def _build() -> None:
-    with TemporaryDirectory() as directory:
-        parent = Path(directory)
+    with temporary_directory() as parent:
         output = parent / "guide"
         with redirect_stdout(report := StringIO()):
             ensure(holdfast_parser.main(["build-reference", str(output)]) == 0, "reference build failed")
@@ -139,8 +137,7 @@ def _build() -> None:
 
 
 def _reference() -> None:
-    with TemporaryDirectory() as directory:
-        bundle = Path(directory)
+    with temporary_directory() as bundle:
         workspace = bundle / reference.WORKSPACE
         shutil.copytree(ROOT / reference.WORKSPACE, workspace)
         lock = bundle / reference.LOCK
@@ -210,8 +207,7 @@ def _reference() -> None:
 
 
 def _starter() -> None:
-    with TemporaryDirectory() as directory:
-        base = Path(directory)
+    with temporary_directory() as base:
         workspace = base / "math-packages"
         for name in ("common", "sequences", "settings"):
             shutil.copytree(ROOT / reference.WORKSPACE / name, workspace / name)
@@ -241,8 +237,8 @@ def _starter() -> None:
         ensure(error.kind == "name" and "Settings.Lookup" in error.message and "Search.LowerBound" in error.message
                and caller[error.line - 1][error.column - 1:].startswith("LowerBound"),
                str(broken.exception))
-        with TemporaryDirectory() as recovered:
-            fresh = Path(recovered) / "lesson"
+        with temporary_directory() as recovered:
+            fresh = recovered / "lesson"
             shutil.copytree(base, fresh)
             (fresh / provider.relative_to(base)).write_bytes(original)
             rerun = package_cases.run_manifest(ROOT, fresh / manifest.name)

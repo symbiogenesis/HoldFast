@@ -4,13 +4,12 @@
 import hashlib
 import json
 import re
-import tempfile
 import tomllib
 from pathlib import Path
 from typing import Literal, cast
 
 from tests.graded_certificate import verify_source_certificate
-from tests.harness import TOOLS, Case, ensure
+from tests.harness import TOOLS, Case, ensure, temporary_directory
 from tests.test_holdfast_graded_client import _fmt, _parser_command
 from tests.test_holdfast_packages import _write
 from toolchain import proofenv, rocq_cache
@@ -265,10 +264,10 @@ def _print_preview_grading() -> None:
     domains: tuple[Domain, ...] = ("NatExact", "NatBound")
     ensure(list(domains) == config["domains"], "trial changed the frozen grade domains")
     ensure(config["locked_prover"] == proofenv.ROCQ_VERSION, "trial changed the frozen prover")
-    with tempfile.TemporaryDirectory(prefix="holdfast-print-preview-") as temporary:
+    with temporary_directory(prefix="holdfast-print-preview-") as temporary:
         for domain in (None, *domains):
             label = domain or "Fixed"
-            metrics[label] = _compare_domain(Path(temporary) / label, layout, preview, edits, domain)
+            metrics[label] = _compare_domain(temporary / label, layout, preview, edits, domain)
     for domain in domains:
         observed = metrics[domain]
         ensure(observed["annotations"] <= metrics["Fixed"]["annotations"] + thresholds["additional_annotations"],

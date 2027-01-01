@@ -10,7 +10,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from tests.harness import Case, ensure, raises
+from tests.harness import Case, ensure, raises, temporary_directory
 from toolchain import arena_consumer, arena_lifetimes
 from toolchain import arena_placement as ap
 
@@ -166,8 +166,8 @@ def _expanded() -> None:
         with raises(ValueError):
             ap.check(engine, _instance(a, {**b, **bad}, pools=pools), separate)
 
-    with TemporaryDirectory() as tmp, patch("sys.stderr", new=StringIO()) as err:
-        spec, candidate, header = (Path(tmp) / name for name in ("input.json", "rows.json", "plan.h"))
+    with temporary_directory() as tmp, patch("sys.stderr", new=StringIO()) as err:
+        spec, candidate, header = (tmp / name for name in ("input.json", "rows.json", "plan.h"))
         spec.write_text(json.dumps(conflict), encoding="utf-8")
         candidate.write_text(json.dumps(separate), encoding="utf-8")
         args = [str(spec), str(candidate)]
@@ -232,8 +232,7 @@ int main(void) {
 def _consumer() -> None:
     instance = _instance(_buffer("b0", 4, 0, 5, alignment=4), _buffer("b1", 3, 2, 4),
                          _buffer("b2", 4, 5, 6, alignment=4))
-    with TemporaryDirectory() as tmp, patch("sys.stdout", new=StringIO()) as out, patch("sys.stderr", new=StringIO()):
-        directory = Path(tmp)
+    with temporary_directory() as directory, patch("sys.stdout", new=StringIO()) as out, patch("sys.stderr", new=StringIO()):
         spec, header = directory / "input.json", directory / "plan.h"
         placement = ap.ROOT / "examples/arena_placement.json"
         args = [str(spec), str(placement), "--emit-header", str(header)]

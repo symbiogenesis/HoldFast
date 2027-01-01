@@ -3,13 +3,12 @@
 
 import stat
 import subprocess
-import tempfile
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from functools import cache
 from pathlib import Path
 
-from tests.harness import ensure
+from tests.harness import ensure, temporary_directory
 from toolchain import proofenv
 from toolchain.cli import fanout
 from toolchain.cli.worktree import worktree
@@ -73,8 +72,8 @@ def _materialize_tree(root: Path, skeleton: Skeleton) -> None:
 @cache
 def git_skeleton() -> Skeleton:
     """Capture a fresh `git init` directory template once per worker process."""
-    with tempfile.TemporaryDirectory(prefix="holdfast-test-init-") as td:
-        admin = Path(td).resolve() / ".git"
+    with temporary_directory(prefix="holdfast-test-init-") as td:
+        admin = td.resolve() / ".git"
         _raw_git(admin.parent, "init", "-q")
         if not (admin / "HEAD").is_file():
             raise RuntimeError(f"git init wrote no repository at {admin}")
@@ -84,8 +83,8 @@ def git_skeleton() -> Skeleton:
 @contextmanager
 def sandbox_tree(files: dict[str, str]) -> Generator[Path]:
     """Create a temporary Git-tracked repository containing `files`."""
-    with tempfile.TemporaryDirectory(prefix="holdfast-test-") as td:
-        root = Path(td).resolve()
+    with temporary_directory(prefix="holdfast-test-") as td:
+        root = td.resolve()
         for rel, text in files.items():
             path = root / rel
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -126,8 +125,8 @@ def committed_repo_skeleton(
     with_worker: bool = False,
 ) -> tuple[Skeleton, str]:
     """Capture a committed Git repository (and optional relative worker worktree) once per worker."""
-    with tempfile.TemporaryDirectory(prefix="holdfast-test-committed-") as td:
-        root = Path(td).resolve()
+    with temporary_directory(prefix="holdfast-test-committed-") as td:
+        root = td.resolve()
         for rel, text in files:
             path = root / rel
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -178,8 +177,8 @@ def committed_sandbox(
         configured=configured,
         with_worker=with_worker,
     )
-    with tempfile.TemporaryDirectory(prefix="holdfast-test-") as td:
-        root = Path(td).resolve()
+    with temporary_directory(prefix="holdfast-test-") as td:
+        root = td.resolve()
         _materialize_tree(root, skeleton)
         yield root, base
 

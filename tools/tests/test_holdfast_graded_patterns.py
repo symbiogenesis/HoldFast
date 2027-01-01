@@ -1,12 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """Compare checked demand for closed patterns with their explicit graded forms."""
 
-import tempfile
-from pathlib import Path
 from typing import cast
 
 from tests.graded_certificate import verify_source_certificate
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from tests.test_holdfast_graded import _elaborate_command
 from toolchain import elaborate, graded_source, rocq_cache, solver_ledger
 from toolchain.ast import HoldFastError
@@ -31,8 +29,7 @@ def _replay() -> None:
         b"Busy or Ready => match (flag is not false) { true or false => n + n }",
         b"Busy => " + branch + b", Ready => " + branch,
     ).replace(b"status is not Ready", b"!(status is Ready)")
-    with tempfile.TemporaryDirectory(prefix="holdfast-graded-patterns-") as temporary:
-        directory = Path(temporary)
+    with temporary_directory(prefix="holdfast-graded-patterns-") as directory:
         path = directory / "Patterns.hf"
         certificates: dict[str, str] = {}
         for source in (_SOURCE, explicit):
@@ -74,8 +71,8 @@ def _replay() -> None:
 
 def _source_arity() -> None:
     choice = "union Choice { First(Nat a); Second(Nat k); }\n"
-    with tempfile.TemporaryDirectory(prefix="holdfast-graded-arity-") as temporary:
-        path = Path(temporary) / "Arity.hf"
+    with temporary_directory(prefix="holdfast-graded-arity-") as temporary:
+        path = temporary / "Arity.hf"
         for source, reason in (
             (choice.replace("Nat a", "Nat a, Nat b") +
              "definition Choice F(Nat x @ NatExact(0, 0)) => First(1, x);", "one payload"),

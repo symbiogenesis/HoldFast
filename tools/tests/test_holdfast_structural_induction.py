@@ -4,10 +4,9 @@
 import re
 import shutil
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 from tests import graded_replay
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import assurance_presets, elaborate, packages, parser, solver_ledger
 from toolchain.ast import HoldFastError
 
@@ -19,8 +18,8 @@ def _inventory(
     package: str, names: dict[str, set[str]], aliases_unit: str, inventory: str,
     bridge: str, module_name: str, theorem_refs: tuple[str, ...], *, workspace: Path = WORKSPACE,
 ) -> graded_replay.Subject:
-    with TemporaryDirectory() as directory:
-        lock = Path(directory) / f"{package}.lock"
+    with temporary_directory() as directory:
+        lock = directory / f"{package}.lock"
         packages.lock_package(ROOT, workspace, package, "v1", lock)
         _, _, modules = packages.checked_modules(ROOT, workspace, lock, linked_proofs=True)
     units = [(name, source.encode()) for name, source in packages.proof_sources(modules).items()]
@@ -58,8 +57,8 @@ def _digest_claims(workspace: Path) -> None:
 
 def _digest() -> None:
     _digest_claims(WORKSPACE)
-    with TemporaryDirectory() as directory:
-        workspace = Path(directory) / "packages"
+    with temporary_directory() as directory:
+        workspace = directory / "packages"
         for name in ("chunks", "digest"):
             shutil.copytree(WORKSPACE / name, workspace / name)
         client = workspace / "digest/v1/Digest.hf"
@@ -135,8 +134,8 @@ def _demand_claims(workspace: Path) -> graded_replay.Subject:
 
 
 def _demands() -> None:
-    with TemporaryDirectory() as directory:
-        workspace = Path(directory) / "packages"
+    with temporary_directory() as directory:
+        workspace = directory / "packages"
         for name in ("chunks", "demands", "contexts", "indices", "usage", "type-usage", "bindings"):
             shutil.copytree(WORKSPACE / name, workspace / name)
         client = workspace / "type-usage/v1/Types.hf"
@@ -194,8 +193,8 @@ def _composed() -> None:
 
 
 def _renaming() -> None:
-    with TemporaryDirectory() as directory:
-        workspace = Path(directory) / "packages"
+    with temporary_directory() as directory:
+        workspace = directory / "packages"
         for name in ("chunks", "demands", "contexts", "renaming", "substitution", "weakening", "evaluation"):
             shutil.copytree(WORKSPACE / name, workspace / name)
         source = workspace / "substitution/v1/Substitution.hf"
@@ -243,11 +242,11 @@ def _replay_edits(workspace: Path, lock: Path) -> None:
 
 
 def _edits() -> None:
-    with TemporaryDirectory() as directory:
-        workspace = Path(directory) / "packages"
+    with temporary_directory() as directory:
+        workspace = directory / "packages"
         for name in ("chunks", "edits", "finite-maps"):
             shutil.copytree(WORKSPACE / name, workspace / name)
-        lock = Path(directory) / "edits.lock"
+        lock = directory / "edits.lock"
         _replay_edits(workspace, lock)
         manifest = workspace / "edits/v1/holdfast-package.toml"
         manifest.write_bytes(manifest.read_bytes().replace(b'finite-maps = "v1"', b'finite-maps = "v2"'))

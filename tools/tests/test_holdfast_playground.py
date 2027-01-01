@@ -4,7 +4,6 @@
 import hashlib
 import json
 import socket
-import tempfile
 import threading
 import time
 from collections.abc import Callable, Generator
@@ -15,7 +14,7 @@ from typing import cast
 from unittest.mock import patch
 
 import toolchain as holdfast
-from tests.harness import Case, ensure, raises
+from tests.harness import Case, ensure, raises, temporary_directory
 from toolchain import parser, playground
 from toolchain.facts import MAX_SYMBOLS
 from toolchain.playground_worker import handle_compiler_request
@@ -100,8 +99,7 @@ def _static_refusals() -> None:
 
 @contextmanager
 def _running(prepared: Path | None = None) -> Generator[playground.PlaygroundServer]:
-    with tempfile.TemporaryDirectory(prefix="holdfast-http-") as temporary, ExitStack() as stack:
-        fixture = Path(temporary)
+    with temporary_directory(prefix="holdfast-http-") as fixture, ExitStack() as stack:
         if prepared is None:
             prepared = fixture / "holdfast-parser"
             prepared.write_bytes(b"test parser identity")

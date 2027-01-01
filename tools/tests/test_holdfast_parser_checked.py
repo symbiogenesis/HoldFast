@@ -7,12 +7,11 @@ import json
 import subprocess
 import sys
 import tarfile
-import tempfile
 from pathlib import Path
 from unittest.mock import patch
 
 import toolchain as holdfast
-from tests.harness import Case, ensure, raises
+from tests.harness import Case, ensure, raises, temporary_directory
 from toolchain import menhir_fork
 from toolchain import parser as holdfast_parser
 from toolchain import parser_checked as checked
@@ -80,8 +79,8 @@ def _support_stage() -> None:
                 if path.startswith("coq-menhirlib/src/")}
     expected["LICENSE.generator"] = files["LICENSE"]
     expected["LICENSE.support"] = files["coq-menhirlib/LICENSE"]
-    with tempfile.TemporaryDirectory(prefix="holdfast-support-stage-") as temporary:
-        stage = Path(temporary) / "stage"
+    with temporary_directory(prefix="holdfast-support-stage-") as temporary:
+        stage = temporary / "stage"
         checked._stage(files, stage)
         ensure({path.name: path.read_bytes() for path in stage.iterdir()} == expected,
                "support staging changed authenticated source or omitted license notices")
@@ -121,8 +120,7 @@ def _checked_grammar_sources_and_assumptions() -> None:
 
 
 def _process_controls() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-support-") as temporary:
-        directory = Path(temporary)
+    with temporary_directory(prefix="holdfast-support-") as directory:
         for code, output, expected in ((1, b"require_unreleased was not found", True),
                                        (0, b"require_unreleased", False),
                                        (1, b"unrelated error", False),
@@ -150,8 +148,7 @@ def _process_controls() -> None:
 
 
 def _refused_qualification() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-support-") as temporary:
-        directory = Path(temporary)
+    with temporary_directory(prefix="holdfast-support-") as directory:
         latest = directory / "qualification.json"
         latest.write_text('{"status":"passed","old":true}', encoding="utf-8")
         with patch.object(checked, "_work_root", return_value=directory), \
@@ -167,8 +164,7 @@ def _refused_qualification() -> None:
 
 
 def _toolchain_controls() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-support-") as temporary:
-        directory = Path(temporary)
+    with temporary_directory(prefix="holdfast-support-") as directory:
         locks = directory / "tools/opam"
         locks.mkdir(parents=True)
         menhir_lock = locks / "menhir.lock"
@@ -227,8 +223,7 @@ def _toolchain_controls() -> None:
 
 
 def _changed_observations() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-support-observations-") as temporary:
-        root = Path(temporary)
+    with temporary_directory(prefix="holdfast-support-observations-") as root:
         candidate, repeat = root / "candidate", root / "repeat"
         candidate.mkdir()
         repeat.mkdir()
@@ -293,8 +288,7 @@ def _host_replacement_and_retirement() -> None:
     ensure(holdfast.translate_ast(source, envelope) == holdfast.translate(source),
            "translate and translate_ast diverged under the checked parser")
     root = Path(__file__).resolve().parents[2]
-    with tempfile.TemporaryDirectory(prefix="holdfast-checked-runtime-") as temporary:
-        runtime_dir = Path(temporary)
+    with temporary_directory(prefix="holdfast-checked-runtime-") as runtime_dir:
         wanted = checked._runtime_inputs(root)
         entry_dir = checked._runtime_entry(runtime_dir, wanted)
         exe = entry_dir / "holdfast-checked-parser"
@@ -316,8 +310,7 @@ def _host_replacement_and_retirement() -> None:
 
 
 def _runtime_variants() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-runtime-variants-") as temporary:
-        base = Path(temporary)
+    with temporary_directory(prefix="holdfast-runtime-variants-") as base:
         cache = base / "runtime"
         cache.mkdir()
         grammar_a, grammar_b = base / "a", base / "b"
@@ -349,8 +342,7 @@ def _runtime_variants() -> None:
 
 def _checked_worker_restart() -> None:
     source = b"module M; public Nat F() => 1;"
-    with tempfile.TemporaryDirectory(prefix="holdfast-checked-restart-") as temporary:
-        cache = Path(temporary)
+    with temporary_directory(prefix="holdfast-checked-restart-") as cache:
         wanted = {"grammar": "test"}
         directory = checked._runtime_entry(cache, wanted)
         exe = directory / "holdfast-checked-parser"

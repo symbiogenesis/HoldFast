@@ -3,10 +3,8 @@
 
 import re
 import subprocess
-import tempfile
-from pathlib import Path
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import elaborate, first_slice, parser, proofenv, rocq_cache, solver_ledger
 from toolchain.ast import HoldFastError
 
@@ -80,8 +78,7 @@ Example bad_flags_before_length :
   := {symbol("ObserveHeader")} dst pkt eq_refl eq_refl eq_refl.
 """
     compiler = [*proofenv.rocq_command(), "-q"]
-    with tempfile.TemporaryDirectory() as temporary:
-        directory = Path(temporary)
+    with temporary_directory() as directory:
         unit_text, used_prelude = rocq_cache.use_cached_prelude(gallina + fixture, directory, compiler=compiler)
         (directory / "Consumer.v").write_text(unit_text, encoding="utf-8")
         output = subprocess.run([*compiler, "Consumer.v"], cwd=directory, capture_output=True, timeout=180, check=False)
@@ -120,8 +117,7 @@ def _classifier_correspondence() -> None:
     checksum_proof = shifted.index("Proof. reflexivity. Qed.", shifted.index("Lemma checksum_helper_matches_prefix"))
     checksum_line = shifted.count("\n", 0, checksum_proof) + 1
     compiler = [*proofenv.rocq_command(), "-q", "-R", ".", "HoldFastFirstSlice"]
-    with tempfile.TemporaryDirectory() as temporary:
-        directory = Path(temporary)
+    with temporary_directory() as directory:
         for name, body in (("FirstSlice.v", gallina), (unit, consumer.encode("utf-8"))):
             result = rocq_cache.compile_cached_unit(directory, name, body, compiler=compiler)
             ensure(result.returncode == 0, f"Rocq refused {name}: {result.stderr[-1800:]}")

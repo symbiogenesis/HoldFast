@@ -1,12 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """Bind the [published payload view](../toolchain/PacketClightPublish.v) to Q39's slice and return."""
 
-import tempfile
-from pathlib import Path
 from typing import cast
 from unittest.mock import patch
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import packet_clight, packet_clight_publish, packet_clight_representation
 
 type Record = dict[str, object]
@@ -125,8 +123,7 @@ _RAW = ("\n".join(NODES) + "\n").encode("ascii")
 
 
 def _observations() -> None:
-    with tempfile.TemporaryDirectory() as temp:
-        work = Path(temp)
+    with temporary_directory() as work:
         path = work / "observed/packet-publish.txt"
         path.parent.mkdir()
         proof = (TOOLS / "toolchain/PacketClightPublish.v").read_bytes()

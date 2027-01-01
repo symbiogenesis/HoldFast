@@ -4,12 +4,10 @@
 import hashlib
 import io
 import json
-import tempfile
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 from unittest.mock import Mock, patch
 
-from tests.harness import Case, ensure, raises
+from tests.harness import Case, ensure, raises, temporary_directory
 from toolchain import hashing
 
 INDEPENDENT_CASES = True
@@ -95,8 +93,8 @@ def _short_and_bounded_reads() -> None:
 def _persistent_digest_widths() -> None:
     key = ["file", 1, 2, 3, 4, 5]
     digest = hashlib.sha256(b"abc").hexdigest()
-    with tempfile.TemporaryDirectory(prefix="holdfast-digest-widths-") as td:
-        cache = Path(td) / "cache.json"
+    with temporary_directory(prefix="holdfast-digest-widths-") as td:
+        cache = td / "cache.json"
         cache.write_text(json.dumps({
             "format": hashing._PERSISTENT_FORMAT,
             "files": [[key, digest[:16]], [key, "g" * 64]],
@@ -113,8 +111,8 @@ def _persistent_digest_widths() -> None:
 def _file_and_git_digests() -> None:
     small = b"holdfast-small-payload\n\x00"
     large = bytes(range(256)) * 6000  # > 1 MiB multi-chunk path
-    with tempfile.TemporaryDirectory(prefix="holdfast-hashing-") as td:
-        root = Path(td).resolve()
+    with temporary_directory(prefix="holdfast-hashing-") as td:
+        root = td.resolve()
         samples = (
             ("empty.bin", b""), ("small.bin", small),
             ("last-small.bin", large[:hashing._SMALL_FILE_BYTES]),

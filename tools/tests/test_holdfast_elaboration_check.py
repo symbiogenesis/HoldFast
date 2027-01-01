@@ -4,12 +4,11 @@
 import ast
 import json
 import subprocess
-import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from tests.harness import Case, ensure, raises
+from tests.harness import Case, ensure, raises, temporary_directory
 from toolchain import (
     HoldFastError,
 )
@@ -67,8 +66,7 @@ def _qualification_input_closure() -> None:
 
 
 def _process_controls() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-replay-") as temporary:
-        directory = Path(temporary)
+    with temporary_directory(prefix="holdfast-replay-") as directory:
         steps: list[dict[str, object]] = []
         log = directory / "command.log"
         done = subprocess.CompletedProcess(["rocq"], 1, b"partial", b"refused")
@@ -95,8 +93,7 @@ def _process_controls() -> None:
 
 
 def _semantic_controls() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-replay-") as temporary:
-        directory = Path(temporary)
+    with temporary_directory(prefix="holdfast-replay-") as directory:
         compiled = replay.holdfast_parser.Build(directory, directory / "parser", {})
         fixture = replay.Fixture("wrong-index", b"module M;", "type")
         with patch.object(replay.holdfast_parser, "parse_source", side_effect=HoldFastError(
@@ -120,8 +117,7 @@ def _semantic_controls() -> None:
 
 
 def _refused_attempts() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-replay-") as temporary:
-        directory = Path(temporary)
+    with temporary_directory(prefix="holdfast-replay-") as directory:
         latest = directory / "qualification.json"
         latest.write_text('{"status":"passed","stale":true}', encoding="utf-8")
         with patch.object(replay, "_work_root", return_value=directory), \
@@ -139,8 +135,7 @@ def _refused_attempts() -> None:
 
 
 def _freshness_controls() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-replay-") as temporary:
-        directory = Path(temporary)
+    with temporary_directory(prefix="holdfast-replay-") as directory:
         for name in (*replay.holdfast_parser.GENERATED, "holdfast-parser"):
             (directory / name).write_bytes(name.encode())
         outputs = {name: replay._sha256((directory / name).read_bytes())
@@ -179,8 +174,7 @@ _CLEAN_ROCQCHK_SUMMARY = (
 
 def _changed_input_completion() -> None:
     """A late edit refuses final publication even after successful kernel commands."""
-    with tempfile.TemporaryDirectory(prefix="holdfast-replay-") as temporary:
-        directory = Path(temporary)
+    with temporary_directory(prefix="holdfast-replay-") as directory:
         compiled = replay.holdfast_parser.Build(directory, directory / "parser", {"toolchain": {}})
         example = replay.Fixture("example", b"module M;")
         row: dict[str, object] = {"category": "accepted", "library": "HoldFastElaboration.Case000"}
@@ -205,8 +199,7 @@ def _changed_input_completion() -> None:
 
 
 def _native_output_placement() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-replay-") as temporary:
-        directory = Path(temporary)
+    with temporary_directory(prefix="holdfast-replay-") as directory:
         for kind in ("", *replay.env.CROSS_OS_FILESYSTEMS, *replay.env.VOLATILE_FILESYSTEMS):
             with patch.object(replay.env, "lane_of", return_value="fixture"), \
                     patch.object(replay.env, "lane_root", return_value=directory), \
@@ -221,8 +214,7 @@ def _pure_routing_and_observations() -> None:
     translated = replay.holdfast.translate(source)
     fixture = replay.Fixture("pure-routing", source, pure=True,
                              observations=(("f_F 2", "2"), ("c_C", "2")))
-    with tempfile.TemporaryDirectory(prefix="holdfast-replay-") as temporary:
-        directory = Path(temporary)
+    with temporary_directory(prefix="holdfast-replay-") as directory:
         compiled = replay.holdfast_parser.Build(directory, directory / "parser", {})
         commands: list[list[str]] = []
 
@@ -279,8 +271,7 @@ def _pure_routing_and_observations() -> None:
 
 def _pure_semantic_negatives_and_inventory() -> None:
     fixture = replay.Fixture("pure-negative", b"module M; public bool F() => !1;", "type", pure=True)
-    with tempfile.TemporaryDirectory(prefix="holdfast-replay-") as temporary:
-        directory = Path(temporary)
+    with temporary_directory(prefix="holdfast-replay-") as directory:
         compiled = replay.holdfast_parser.Build(directory, directory / "parser", {})
         with patch.object(replay.holdfast_parser, "parse_source", return_value={}), \
                 patch.object(replay.holdfast, "translate_ast", side_effect=HoldFastError("type", 1, 35, "requires bool")), \

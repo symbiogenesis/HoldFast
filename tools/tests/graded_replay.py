@@ -4,9 +4,8 @@
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
-from tests.harness import ensure, raises
+from tests.harness import ensure, raises, temporary_directory
 from toolchain import rocq_cache, solver_ledger
 
 
@@ -119,8 +118,7 @@ def replay(*subjects: Subject) -> None:
             refs.append(f"{subject.aliases}.{ref}" if ref.startswith("hf") else f"{subject.bridge}.{ref}")
     units["Replay.v"], names = _replay(units["graded_core_closure.v"].decode(), replacements)
     refs.extend(f"Replay.Replayed.{name}" for name in names)
-    with TemporaryDirectory() as tmp:
-        directory = Path(tmp)
+    with temporary_directory() as directory:
         rocq_cache.materialize_units(directory, list(units.items()), use_default_cache=False)
         audit = _compile(directory, "Audit", "Require Replay.\n" + "\n".join(
             f"Print Assumptions {ref}." for ref in refs

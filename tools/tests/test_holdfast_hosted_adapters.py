@@ -2,10 +2,8 @@
 """Exercise generated hosted adapters with checked sources and independent rejection cases."""
 
 import subprocess
-from pathlib import Path
-from tempfile import TemporaryDirectory
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import check_source, hosted, hosted_scan, rocq_cache, solver_ledger, sync_lowering
 
 
@@ -140,8 +138,7 @@ public bool Down(Nat p, Nat maximum, Nat limit, Nat q) =>
 
 
 def _native() -> None:
-    with TemporaryDirectory() as temp:
-        directory = Path(temp)
+    with temporary_directory() as directory:
         source = directory / "Entry.hf"
         source.write_bytes(b"""module Entry;
 public u32 Pick(u32 a, u32 b) => a;

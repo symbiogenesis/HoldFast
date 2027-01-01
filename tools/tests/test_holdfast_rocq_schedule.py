@@ -2,14 +2,13 @@
 """Exercise the [Rocq support scheduler](../toolchain/rocq_cache.py#_schedule_units)."""
 
 import subprocess
-import tempfile
 import threading
 from collections.abc import Callable, Mapping
 from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import patch
 
-from tests.harness import Case, ensure, raises
+from tests.harness import Case, ensure, raises, temporary_directory
 from tests.test_holdfast_rocq_schedule_trial import _static
 from toolchain import rocq_cache
 
@@ -63,10 +62,9 @@ def _failure_order() -> None:
             (directory / Path(name).with_suffix(".vo")).write_bytes(b"ok")
             return subprocess.CompletedProcess(["rocq"], 0, "", "")
 
-        with (tempfile.TemporaryDirectory(prefix="holdfast-rocq-order-") as tmp,
+        with (temporary_directory(prefix="holdfast-rocq-order-") as root,
               patch.object(rocq_cache, "inner_worker_budget", return_value=workers),
               patch.object(rocq_cache, "_schedule_units", _static if static else rocq_cache._schedule_units)):
-            root = Path(tmp)
             (root / "Base.vo").write_bytes(b"previous")
             with raises(RuntimeError, msg="lost the first compile error") as failure:
                 rocq_cache.materialize_units(root, units, compiler=["rocq", "c"], cache_dir=root / "cache",
@@ -87,9 +85,8 @@ def _publication() -> None:
     units = [("A.v", b"Require Import Prior."), ("B.v", b"Require Import A.")]
 
     def check(fault: str, *, serial: bool = False) -> None:
-        with (tempfile.TemporaryDirectory(prefix="holdfast-rocq-publication-") as tmp,
+        with (temporary_directory(prefix="holdfast-rocq-publication-") as root,
               rocq_cache.bypass_cache() if serial else nullcontext()):
-            root = Path(tmp)
             external = root / "Prior.vo"
             external.write_bytes(b"initial")
             (root / "B.vo").write_bytes(b"old")
@@ -144,9 +141,7 @@ def _warm_join() -> None:
         (stage / Path(name).with_suffix(".vo")).write_bytes((stage / src).read_bytes())
         return subprocess.CompletedProcess(compiler, 0, "", "")
 
-    with tempfile.TemporaryDirectory(prefix="holdfast-rocq-warm-") as tmp:
-        root = Path(tmp)
-
+    with temporary_directory(prefix="holdfast-rocq-warm-") as root:
         def build(step: str, external: bytes) -> None:
             dest = root / step
             dest.mkdir()
@@ -169,8 +164,8 @@ def _kernel_join() -> None:
         ("Second.v", b"Definition two := 2.\n"),
         ("Total.v", b"Require Import First Second.\nTheorem sum_ok : one + two = 3. Proof. reflexivity. Qed.\n"),
     ]
-    with (tempfile.TemporaryDirectory(prefix="holdfast-rocq-diamond-") as tmp,
-          patch.object(rocq_cache, "support_cache_root", return_value=Path(tmp))):
+    with (temporary_directory(prefix="holdfast-rocq-diamond-") as tmp,
+          patch.object(rocq_cache, "support_cache_root", return_value=tmp)):
         for workers in (2, 1):
             with patch.object(rocq_cache, "inner_worker_budget", return_value=workers):
                 axioms, _, _ = rocq_cache.verify_gallina_units(

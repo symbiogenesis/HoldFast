@@ -5,14 +5,12 @@ from __future__ import annotations
 
 import copy
 import re
-import tempfile
 from collections.abc import Mapping
 from dataclasses import replace
-from pathlib import Path
 from typing import cast
 from unittest.mock import patch
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import (
     HoldFastError,
     first_slice,
@@ -772,8 +770,7 @@ def _predicate_source_replay() -> None:
         (3, b"expectedChecksum", b"expectedChecksum pkt", 0, False),
         (3, b"expectedChecksum", b"expectedChecksum || pkt", len(b" || pkt"), False),
     )
-    with tempfile.TemporaryDirectory() as tmp:
-        directory = Path(tmp)
+    with temporary_directory() as directory:
         rocq_cache.materialize_units(directory, [
             ("packet_span_layout.v", packet_source_core.PACKET_SPAN_LAYOUT_V.read_bytes()),
             ("packet_authored_core.v", packet_source_core.PACKET_AUTHORED_CORE_V.read_bytes()),
@@ -811,8 +808,7 @@ def _guard_input_source_replay() -> None:
         ("payloadLen", b"rawLen", b"magic", 0, False),
         ("payloadLen", b"usize.From(rawLen)", b"usize.From(rawLen) + 1", len(b" + 1"), False),
     )
-    with tempfile.TemporaryDirectory() as tmp:
-        directory = Path(tmp)
+    with temporary_directory() as directory:
         rocq_cache.materialize_units(directory, [
             ("packet_span_layout.v", packet_source_core.PACKET_SPAN_LAYOUT_V.read_bytes()),
             ("packet_authored_core.v", packet_source_core.PACKET_AUTHORED_CORE_V.read_bytes()),
@@ -862,8 +858,7 @@ def _destination_write_source_replay() -> None:
         (4, b"=", b"+=", False),
         (4, b";", b"", False),
     )
-    with tempfile.TemporaryDirectory() as tmp:
-        directory = Path(tmp)
+    with temporary_directory() as directory:
         rocq_cache.materialize_units(directory, [
             ("packet_span_layout.v", packet_source_core.PACKET_SPAN_LAYOUT_V.read_bytes()),
             ("packet_authored_core.v", packet_source_core.PACKET_AUTHORED_CORE_V.read_bytes()),
@@ -920,8 +915,7 @@ def _return_source_replay() -> None:
         (3, b";", b"; return Err(ChecksumRejected);", False),
         (3, b";", b"", False),
     )
-    with tempfile.TemporaryDirectory() as tmp:
-        directory = Path(tmp)
+    with temporary_directory() as directory:
         rocq_cache.materialize_units(directory, [
             ("packet_span_layout.v", packet_source_core.PACKET_SPAN_LAYOUT_V.read_bytes()),
             ("packet_authored_core.v", packet_source_core.PACKET_AUTHORED_CORE_V.read_bytes()),
@@ -988,8 +982,7 @@ def _helper_source_replay() -> None:
         ("helper_call_statements", copy, b"ref dst, in pkt", b"in dst, ref pkt", False),
         ("helper_call_statements", copy, b"payloadLen)", b"rawLen)", False),
     )
-    with tempfile.TemporaryDirectory() as tmp:
-        directory = Path(tmp)
+    with temporary_directory() as directory:
         rocq_cache.materialize_units(directory, [
             ("packet_span_layout.v", packet_source_core.PACKET_SPAN_LAYOUT_V.read_bytes()),
             ("packet_authored_core.v", packet_source_core.PACKET_AUTHORED_CORE_V.read_bytes()),
@@ -1032,8 +1025,7 @@ def _validator_body_source_replay() -> None:
     prelude = ("From Stdlib Require Import Strings.String Lists.List NArith.NArith.\n"
                "Require Import packet_authored_core.\nImport ListNotations PacketAuthoredCore.\n")
 
-    with tempfile.TemporaryDirectory() as tmp:
-        directory = Path(tmp)
+    with temporary_directory() as directory:
         rocq_cache.materialize_units(directory, [
             ("packet_span_layout.v", packet_source_core.PACKET_SPAN_LAYOUT_V.read_bytes()),
             ("packet_authored_core.v", packet_source_core.PACKET_AUTHORED_CORE_V.read_bytes()),
@@ -1072,8 +1064,7 @@ def _declaration_source_replay() -> None:
     entry = "PrepareAndValidatePacket"
     prelude = ("From Stdlib Require Import Lists.List NArith.NArith.\n"
                "Require Import packet_authored_core.\nImport ListNotations PacketAuthoredCore.\n")
-    with tempfile.TemporaryDirectory() as tmp:
-        directory = Path(tmp)
+    with temporary_directory() as directory:
         rocq_cache.materialize_units(directory, [
             ("packet_span_layout.v", packet_source_core.PACKET_SPAN_LAYOUT_V.read_bytes()),
             ("packet_authored_core.v", packet_source_core.PACKET_AUTHORED_CORE_V.read_bytes()),
@@ -1124,8 +1115,7 @@ def _contract_source_replay() -> None:
     entry, checksum, copy = "PrepareAndValidatePacket", "ComputePacketChecksum", "CopyPacketToDst"
     prelude = ("From Stdlib Require Import Lists.List NArith.NArith.\n"
                "Require Import packet_authored_core.\nImport ListNotations PacketAuthoredCore.\n")
-    with tempfile.TemporaryDirectory() as tmp:
-        directory = Path(tmp)
+    with temporary_directory() as directory:
         rocq_cache.materialize_units(directory, [
             ("packet_span_layout.v", packet_source_core.PACKET_SPAN_LAYOUT_V.read_bytes()),
             ("packet_authored_core.v", packet_source_core.PACKET_AUTHORED_CORE_V.read_bytes()),
@@ -1285,8 +1275,7 @@ def _packet_file_source_replay() -> None:
         goals.append(f"Goal {check} (firstn (N.to_nat {offset}%N) packet_source ++ "
                       f"{replacement[0]} :: skipn (N.to_nat {offset + 1}%N) packet_source) = false.\n"
                       "Proof. vm_compute. reflexivity. Qed.")
-    with tempfile.TemporaryDirectory() as tmp:
-        directory = Path(tmp)
+    with temporary_directory() as directory:
         rocq_cache.materialize_units(directory, [
             ("FirstSlice.v", first_slice.packet_gallina(ROOT)),
             *((name, (TOOLS / "rocq" / name).read_bytes()) for name in (
@@ -1303,8 +1292,7 @@ def _contract_interpretation_refusals() -> None:
     proof = (TOOLS / "rocq" / unit).read_text(encoding="utf-8")
     start = proof.count("\n", 0, proof.index("Theorem elaborated_guarantees")) + 1
     end = proof.count("\n", 0, proof.index("Qed.", proof.index("Theorem elaborated_guarantees"))) + 1
-    with tempfile.TemporaryDirectory() as tmp:
-        directory = Path(tmp)
+    with temporary_directory() as directory:
         rocq_cache.materialize_units(directory, [
             ("FirstSlice.v", first_slice.packet_gallina(ROOT)),
             *((name, (TOOLS / "rocq" / name).read_bytes()) for name in (
@@ -1335,8 +1323,7 @@ def _elaborated_execution_refusals() -> None:
         ("if bad_header p pkt then Some (inl (holdfast_d2_ValidationError_BadMagicOrFlags tt), dst)",
          "if bad_header p pkt then Some (inl (holdfast_d3_ValidationError_LengthOutOfBounds tt), dst)"),
     )
-    with tempfile.TemporaryDirectory() as tmp:
-        directory = Path(tmp)
+    with temporary_directory() as directory:
         rocq_cache.materialize_units(directory, [
             ("FirstSlice.v", first_slice.packet_gallina(ROOT)),
             *((name, (TOOLS / "rocq" / name).read_bytes()) for name in

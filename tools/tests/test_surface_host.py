@@ -1,12 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """Exercise the [hosted surface emitter](../toolchain/surface_host.py) with parsed modules."""
 
-from pathlib import Path
 from runpy import run_path
-from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import parser, surface_host
 
 
@@ -56,8 +54,8 @@ public Unit Fill(Buffer output, Bytes data)
     generated = surface_host.emit(parsed)
     ensure(generated == surface_host.emit(parsed), "host output changed on replay")
     ensure(generated.startswith("def Adjust") and generated.endswith("\n"), "unexpected module wrapper")
-    with TemporaryDirectory() as tmp:
-        path = Path(tmp) / "bindings.py"
+    with temporary_directory() as tmp:
+        path = tmp / "bindings.py"
         path.write_bytes(generated.encode())
         host = SimpleNamespace(format=lambda label: f"got {label}")
         namespace = run_path(str(path), init_globals={"Host": host})

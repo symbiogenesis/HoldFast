@@ -1,10 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Polymorphic simulation across a locked module boundary."""
 
-from pathlib import Path
-from tempfile import TemporaryDirectory
-
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import assurance_presets, elaborate, packages, parser
 from toolchain.ast import HoldFastError
 from toolchain.elaborate import _Elaborator, _SurfaceSyntaxDecoder
@@ -63,8 +60,8 @@ def _clients() -> None:
 
 
 def _locked() -> None:
-    with TemporaryDirectory() as directory:
-        lock = Path(directory) / "cursor.lock"
+    with temporary_directory() as directory:
+        lock = directory / "cursor.lock"
         packages.lock_package(ROOT, WORKSPACE, "cursor", "v1", lock)
         report = assurance_presets.evaluate_package_assurance(
             ROOT, WORKSPACE, lock, assurance_presets.parse_policy({"preset": "safe"}),

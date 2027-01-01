@@ -4,11 +4,9 @@
 import hashlib
 import json
 import re
-import tempfile
-from pathlib import Path
 
 from tests.graded_certificate import verify_source_certificate
-from tests.harness import TOOLS, Case, ensure
+from tests.harness import TOOLS, Case, ensure, temporary_directory
 from tests.test_holdfast_graded_client import _parser_command
 from toolchain import rocq_cache
 
@@ -78,8 +76,7 @@ Print Assumptions holdfast_erased_VisitGradedPair_correspondence.
 """
     rocq_cache.replay_gallina(graded_name, graded_gallina, graded_proof, expected_reports=2, audit_module=graded_name)
 
-    with tempfile.TemporaryDirectory(prefix="holdfast-graded-batch-") as temporary:
-        directory = Path(temporary)
+    with temporary_directory(prefix="holdfast-graded-batch-") as directory:
         verify_source_certificate(directory, report["kernel_sha256"], report["gallina"], "source_check_core_sound")
         invalid = directory / graded.name
         original = graded.read_text(encoding="utf-8")

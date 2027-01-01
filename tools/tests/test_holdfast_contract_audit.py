@@ -6,11 +6,10 @@ from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import replace
 from io import StringIO
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import cast
 from unittest.mock import patch
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import contract_audit, elaborate, obligations, parser, rocq_cache
 from toolchain.cli import holdfast
 from toolchain.commands import BY_NAME
@@ -54,8 +53,8 @@ def _dispatch_and_ledger() -> None:
     ledger = obligations.build_ledger("Audit", receipts=[("retained", {
         "items": [{"id": "Audit::Law", "tier": "proven"}],
     })])
-    with TemporaryDirectory() as directory:
-        path = Path(directory) / "retained.json"
+    with temporary_directory() as directory:
+        path = directory / "retained.json"
         path.write_text(json.dumps(ledger), encoding="utf-8")
         ensure(contract_audit._read_ratchet(read_source(path)) == ledger, "failed to load obligations baseline")
         for invalid in [
@@ -73,8 +72,7 @@ def _read_only_repair() -> None:
                 .replace(b"return n;", b"let copy = n; return copy;")
                 .replace(b"assert n == n;", b"assert n == n; assert n == n;")
                 + b"public lemma Added(Nat x) ensures x == x proof { assert x == x; }\n")
-    with TemporaryDirectory() as directory:
-        root = Path(directory)
+    with temporary_directory() as root:
         old, new, retained = root / "old.hf", root / "new.hf", root / "audit.json"
         old.write_bytes(_ORIGINAL)
         code, out, err = _invoke(old)
@@ -103,8 +101,8 @@ def _read_only_repair() -> None:
 
 
 def _frozen_contracts() -> None:
-    with TemporaryDirectory() as directory:
-        old, new = Path(directory) / "old.hf", Path(directory) / "new.hf"
+    with temporary_directory() as directory:
+        old, new = directory / "old.hf", directory / "new.hf"
         for original, before, after, target in [
             (_ORIGINAL, b"n >= 1", b"n >= 2", "Identity"),
             (_ORIGINAL, b"result == n", b"result >= 0", "Identity"),
@@ -135,8 +133,8 @@ private lemma Equal(Nat n) ensures n == n proof { assert n == n; }
 """
     edited = original.replace(b"=> n;", b"{ let copy = n; return copy; }")
     lemma = original.replace(b"assert n == n;", b"assert n == n; assert n == n;")
-    with TemporaryDirectory() as directory:
-        old, new = Path(directory) / "old.hf", Path(directory) / "new.hf"
+    with temporary_directory() as directory:
+        old, new = directory / "old.hf", directory / "new.hf"
         old.write_bytes(original)
         for candidate in (edited, lemma):
             new.write_bytes(candidate)
@@ -155,8 +153,8 @@ private lemma Equal(Nat n) ensures n == n proof { assert n == n; }
 def _trust_boundary() -> None:
     closed = b"module A; public Nat Id(Nat n) ensures result == n => n;"
     private = b"private Nat Impossible(Nat n) requires n < 4 requires n >= 4 => n;"
-    with TemporaryDirectory() as directory:
-        path = Path(directory) / "demo.hf"
+    with temporary_directory() as directory:
+        path = directory / "demo.hf"
         _refuse(path, closed.replace(b"=> n;", b"=> ?missing;"), "?missing")
         _refuse(path, closed + private.replace(b"private", b"public"), "HOLDFAST116")
         _refuse(path, b"module A; public u32 Sum(u32 a, u32 b) requires a <= 10u32 requires b <= 10u32 "
@@ -187,8 +185,8 @@ private definition Nat Via(Nat n) => Helper(n);
 private lemma Fact(Nat n) ensures n == n proof {}
 public theorem Agree(Nat n) ensures Via(n) == Via(n) proof {}
 """
-    with TemporaryDirectory() as directory:
-        path = Path(directory) / "review.hf"
+    with temporary_directory() as directory:
+        path = directory / "review.hf"
 
         def review(data: bytes) -> dict[str, object]:
             path.write_bytes(data)

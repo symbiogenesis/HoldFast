@@ -8,11 +8,10 @@ from copy import deepcopy
 from dataclasses import replace
 from io import StringIO
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import cast
 from unittest.mock import patch
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import packet_costs
 from toolchain.cli import holdfast_parser
 from toolchain.hashing import sha256_bytes
@@ -139,8 +138,8 @@ def _profile() -> None:
     program = packet_costs.prepare(ROOT, source)
     mapping = packet_costs.mappings(program)
     trials = packet_costs.observe(program)
-    with TemporaryDirectory() as temporary:
-        _ratchet(program, trials, Path(temporary))
+    with temporary_directory() as temporary:
+        _ratchet(program, trials, temporary)
     report = packet_costs.explain(program, mapping, trials)
     ensure(report.pop("evidence_sha256") == json_digest(report), "cost evidence identity mismatch")
     ensure(_row(report["binding"])["source_sha256"] == sha256_bytes(source)

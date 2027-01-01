@@ -6,13 +6,12 @@ import os
 import shutil
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 from unittest.mock import patch
 
 import gitfanout_bootstrap as bootstrap
 from tests.fanout_fixture import commit, committed_sandbox, git, refuses
-from tests.harness import TOOLS, Case, ensure
+from tests.harness import TOOLS, Case, ensure, temporary_directory
 from toolchain import git_source
 from toolchain.checks import gitfanout_findings
 from toolchain.fanout_api import manager
@@ -49,8 +48,7 @@ def _worktree_imports() -> None:
 
 
 def _git_floor() -> None:
-    with tempfile.TemporaryDirectory() as folder:
-        root = Path(folder)
+    with temporary_directory() as root:
         (root / "tools").mkdir()
         shutil.copyfile(TOOLS / "gitfanout-pin.json", root / "tools" / "gitfanout-pin.json")
         with patch.object(git_source, "repository", side_effect=AssertionError("premature source lookup")):
@@ -65,11 +63,11 @@ def _git_floor() -> None:
 
 
 def _exact_clone() -> None:
-    with committed_sandbox({"subject": "fixture"}, configured=True) as (repo, _), tempfile.TemporaryDirectory() as tmp:
+    with committed_sandbox({"subject": "fixture"}, configured=True) as (repo, _), temporary_directory() as tmp:
         revision = commit(repo, "pin")
         git(repo, "tag", "unwanted")
         commit(repo, "later")
-        source = git_source.repository(repo.as_uri(), revision, Path(tmp))
+        source = git_source.repository(repo.as_uri(), revision, tmp)
         ensure(git(source, "rev-parse", "HEAD") == revision, "clone followed the current branch")
         ensure(git(source, "rev-parse", "--is-bare-repository") == "true", "clone made a checkout")
         ensure(git(source, "rev-list", "--count", "HEAD") == "1", "clone retained history")
@@ -90,8 +88,8 @@ def _provision() -> None:
         "src/gitfanout/__init__.py": "",
         "src/gitfanout/bootstrap.py": code.decode(),
     }
-    with committed_sandbox(tracked) as (repo, revision), tempfile.TemporaryDirectory() as folder:
-        root = Path(folder).resolve() / "consumer"
+    with committed_sandbox(tracked) as (repo, revision), temporary_directory() as folder:
+        root = folder.resolve() / "consumer"
         pin = root / "tools" / "gitfanout-pin.json"
         pin.parent.mkdir(parents=True)
         data = {

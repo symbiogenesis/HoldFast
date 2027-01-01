@@ -4,12 +4,10 @@
 from __future__ import annotations
 
 import json
-import tempfile
 from contextlib import redirect_stdout
 from io import StringIO
-from pathlib import Path
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import guard_mutation
 from toolchain.cli import holdfast_parser as cli
 
@@ -25,8 +23,8 @@ def _python_suite_kills_all() -> None:
 
 
 def _survived_and_stillborn_controls() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
-        catalog = Path(tmp) / "custom_catalog.toml"
+    with temporary_directory() as tmp:
+        catalog = tmp / "custom_catalog.toml"
         catalog.write_text("""# SPDX-License-Identifier: Apache-2.0
 [[guard]]
 id = "survived_probe"

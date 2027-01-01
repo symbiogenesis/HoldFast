@@ -1,13 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 """CLI controls for read-only checks and explicit estimate-summary repair."""
 
-import tempfile
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
-from tests.harness import Case, ensure
+from tests.harness import Case, ensure, temporary_directory
 from toolchain import estimates
 from toolchain.cli import check, prepare
 from toolchain.report import Reporter
@@ -34,8 +33,7 @@ def _write_inputs(root: Path) -> Path:
 def _default_is_read_only() -> None:
     reporter = Reporter()
     reporter.report("fixture", "finding(s):", ["summary is stale"])
-    with tempfile.TemporaryDirectory(prefix="holdfast-check-cli-") as td:
-        root = Path(td)
+    with temporary_directory(prefix="holdfast-check-cli-") as root:
         plan = _write_inputs(root)
         output = StringIO()
         with patch.object(check.corpus, "find_root", return_value=root), \
@@ -55,8 +53,7 @@ def _default_is_read_only() -> None:
 def _fix_then_check() -> None:
     reporter = Reporter()
     reporter.report("fixture", "finding(s):", ["unrelated hygiene failure"])
-    with tempfile.TemporaryDirectory(prefix="holdfast-check-cli-") as td:
-        root = Path(td)
+    with temporary_directory(prefix="holdfast-check-cli-") as root:
         plan = _write_inputs(root)
 
         def checked(repaired_root: Path) -> Reporter:
@@ -81,8 +78,7 @@ def _fix_then_check() -> None:
 
 
 def _prepare_summary() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-prepare-plan-") as td:
-        root = Path(td)
+    with temporary_directory(prefix="holdfast-prepare-plan-") as root:
         plan = _write_inputs(root)
         with (patch.object(prepare.corpus, "find_root", return_value=root),
               patch.object(check.checks, "run") as run,
@@ -97,8 +93,7 @@ def _prepare_summary() -> None:
 
 
 def _malformed_fix_preserves_input() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-check-cli-") as td:
-        root = Path(td)
+    with temporary_directory(prefix="holdfast-check-cli-") as root:
         plan = _write_inputs(root)
         output, errors = StringIO(), StringIO()
         with patch.object(check.corpus, "find_root", return_value=root), \
@@ -115,8 +110,7 @@ def _malformed_fix_preserves_input() -> None:
 
 
 def _unknown_arguments_are_rejected() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-check-cli-") as td:
-        root = Path(td)
+    with temporary_directory(prefix="holdfast-check-cli-") as root:
         plan = root / "PLAN.md"
         plan.write_bytes(_ORIGINAL.encode("utf-8"))
         for args in (["--unknown"], ["--fix", "--unknown"]):

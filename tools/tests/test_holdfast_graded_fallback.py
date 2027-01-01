@@ -4,11 +4,9 @@
 import hashlib
 import json
 import re
-import tempfile
-from pathlib import Path
 
 from tests.graded_certificate import verify_source_certificate
-from tests.harness import TOOLS, Case, ensure
+from tests.harness import TOOLS, Case, ensure, temporary_directory
 from tests.test_holdfast_graded_client import _parser_command
 from toolchain import rocq_cache
 
@@ -35,8 +33,7 @@ Theorem {proof_name} : forall (empty : bool) (fallback value : nat),
   {baseline} empty fallback value.
 Proof. destruct empty; reflexivity. Qed.
 """
-    with tempfile.TemporaryDirectory(prefix="holdfast-fallback-") as temporary:
-        directory = Path(temporary)
+    with temporary_directory(prefix="holdfast-fallback-") as directory:
         verify_source_certificate(directory, report["kernel_sha256"], report["gallina"], "source_check_core_sound")
         rocq_cache.replay_gallina(
             "GradedFallbackClient",

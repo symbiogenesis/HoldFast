@@ -6,7 +6,7 @@ import tempfile
 from pathlib import Path
 from unittest.mock import patch
 
-from tests.harness import Case, ensure, raises
+from tests.harness import Case, ensure, raises, temporary_directory
 from toolchain import packet_clight_observer as observer
 from toolchain.hashing import sha256_bytes
 from toolchain.jsonutil import json_digest
@@ -22,8 +22,7 @@ _PILOT = b"let observe (_ : Clight.program) = ()\n"
 
 
 def _private_sources() -> None:
-    with tempfile.TemporaryDirectory() as temp:
-        root = Path(temp)
+    with temporary_directory() as root:
         work = root / "private"
         work.mkdir()
         inputs = {"lib/Expr.ml": b"implementation", "lib/Expr.mli": b"interface",
@@ -57,8 +56,7 @@ def _private_sources() -> None:
 
 
 def _reject_unreviewed_tools() -> None:
-    with tempfile.TemporaryDirectory() as temp, patch.object(observer.subprocess, "run") as launch:
-        root = Path(temp)
+    with temporary_directory() as root, patch.object(observer.subprocess, "run") as launch:
         work = root / "private"
         work.mkdir()
         (root / "ccomp").write_bytes(b"other compiler")

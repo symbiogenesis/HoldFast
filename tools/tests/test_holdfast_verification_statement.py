@@ -4,14 +4,13 @@
 from __future__ import annotations
 
 import json
-import tempfile
 from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
 from typing import cast
 from unittest.mock import patch
 
-from tests.harness import Case, ensure, raises
+from tests.harness import Case, ensure, raises, temporary_directory
 from toolchain import kernel_verdict, minicic_checker
 from toolchain import verification_statement as vs
 from toolchain.cli import holdfast_parser as cli
@@ -20,8 +19,7 @@ from toolchain.jsonutil import json_digest
 
 
 def _provenance_tags_and_digest_binding() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
-        work = Path(tmp)
+    with temporary_directory() as work:
         spec_bytes = json.dumps({"module": "Demo", "spec_closure_sha256": "abc123"}).encode("utf-8")
         spec_path = work / "spec.json"
         spec_path.write_bytes(spec_bytes)
@@ -69,8 +67,7 @@ def _provenance_tags_and_digest_binding() -> None:
 
 
 def _tainted_passive_and_diff_regressions() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
-        work = Path(tmp)
+    with temporary_directory() as work:
         clean_receipt = work / "clean.json"
         clean_receipt.write_text(
             json.dumps({
@@ -153,10 +150,10 @@ def _replay(source: Path, sidecar: Path, *, success: bool) -> dict[str, object]:
 
 
 def _replay_statement_round_trip() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
-        source = Path(tmp) / "Demo.v"
-        sidecar = Path(tmp) / "dual.json"
-        receipt = Path(tmp) / "receipt.json"
+    with temporary_directory() as tmp:
+        source = tmp / "Demo.v"
+        sidecar = tmp / "dual.json"
+        receipt = tmp / "receipt.json"
         source.write_bytes(b"Definition value : Type := Prop.\r\n")
         with patch.object(kernel_verdict, "_replay_rocq", return_value={"rocq": "1" * 64, "rocqchk": "2" * 64}):
             raw = _replay(source, sidecar, success=True)
@@ -206,8 +203,8 @@ def _replay_statement_round_trip() -> None:
 
 
 def _invalid_summaries() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
-        receipt = Path(tmp) / "receipt.json"
+    with temporary_directory() as tmp:
+        receipt = tmp / "receipt.json"
         receipt.write_text("{}", encoding="utf-8")
         valid = vs.render_statement(receipt)
         with raises(ValueError, msg="stale statement digest accepted"):

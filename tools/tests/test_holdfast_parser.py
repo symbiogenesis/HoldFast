@@ -4,13 +4,12 @@
 import hashlib
 import json
 import subprocess
-import tempfile
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import MAX_SOURCE_BYTES, HoldFastError, parser, surface
 from toolchain.cli import holdfast_parser as cli
 from toolchain.surface_syntax import nodes
@@ -37,8 +36,8 @@ def _expect_failure(compiled: parser.Build, response: subprocess.CompletedProces
 
 
 def _protocol() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-parser-") as temporary:
-        compiled = _build(Path(temporary))
+    with temporary_directory(prefix="holdfast-parser-") as temporary:
+        compiled = _build(temporary)
         ast = {"kind": "file", "span": [0, 9], "name": {"text": "M", "span": [7, 8]}, "declarations": []}
         source = b"module M;\r\n// exact bytes"
         with patch.object(parser.subprocess, "run", return_value=_response({"schema": 1, "ast": ast})) as process:
@@ -73,8 +72,7 @@ def _protocol() -> None:
 
 
 def _bounds() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-parser-") as temporary:
-        directory = Path(temporary)
+    with temporary_directory(prefix="holdfast-parser-") as directory:
         compiled = _build(directory)
         source = directory / "source.hf"
         source.write_bytes(b" " * (MAX_SOURCE_BYTES + 1))
@@ -96,8 +94,8 @@ def _bounds() -> None:
 
 
 def _strict_response_json() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-parser-") as temporary:
-        compiled = _build(Path(temporary))
+    with temporary_directory(prefix="holdfast-parser-") as temporary:
+        compiled = _build(temporary)
         ast = {"kind": "file", "span": [0, 9], "name": {"text": "M", "span": [7, 8]},
                "declarations": []}
         valid = json.dumps({"schema": 1, "ast": ast}).encode()
@@ -134,8 +132,8 @@ def _strict_response_json() -> None:
 
 
 def _located_tree_bounds() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-parser-") as temporary:
-        compiled = _build(Path(temporary))
+    with temporary_directory(prefix="holdfast-parser-") as temporary:
+        compiled = _build(temporary)
         source = b"module M; // caf\xc3\xa9"
         for child, message in (({"kind": "child", "span": [7, 8]}, None),
                                ({"kind": "child", "span": [10, 11]}, "parent"),
@@ -203,8 +201,7 @@ def _versions() -> None:
 
 
 def _failed_build() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-parser-") as temporary:
-        root = Path(temporary)
+    with temporary_directory(prefix="holdfast-parser-") as root:
         for name in parser.INPUT_PATHS:
             path = root / name
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -219,8 +216,8 @@ def _failed_build() -> None:
 
 
 def _cli() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-parser-") as temporary:
-        source = Path(temporary) / "source.hf"
+    with temporary_directory(prefix="holdfast-parser-") as temporary:
+        source = temporary / "source.hf"
         source.write_bytes(b"module M;")
         with redirect_stdout(out := StringIO()), redirect_stderr(err := StringIO()), \
                 patch.object(cli.holdfast_parser, "cached_build", side_effect=RuntimeError("no locked toolchain")):
@@ -274,8 +271,7 @@ def _rocq_options() -> None:
 
 
 def _qualification_freshness() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-parser-") as temporary:
-        root = Path(temporary)
+    with temporary_directory(prefix="holdfast-parser-") as root:
         output = root / "build"
         output.mkdir()
         example = root / "examples/pure.hf"
@@ -362,8 +358,8 @@ def _qualification_freshness() -> None:
 
 
 def _constant_callable_oracle_required() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-parser-") as temporary:
-        compiled = _build(Path(temporary))
+    with temporary_directory(prefix="holdfast-parser-") as temporary:
+        compiled = _build(temporary)
         with patch.object(parser, "_concise_fixture", return_value="concise"), \
                 patch.object(parser, "_constant_callable_fixture", side_effect=ValueError("constant role changed")) as oracle:
             with raises(ValueError, msg="constant callable syntax oracle was bypassed") as raised:
@@ -373,8 +369,8 @@ def _constant_callable_oracle_required() -> None:
 
 
 def _extended_expression_oracle_required() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-parser-") as temporary:
-        compiled = _build(Path(temporary))
+    with temporary_directory(prefix="holdfast-parser-") as temporary:
+        compiled = _build(temporary)
         with patch.object(parser, "_concise_fixture", return_value="concise"), \
                 patch.object(parser, "_constant_callable_fixture", return_value="constants"), \
                 patch.object(parser, "_typed_local_fixture", return_value="locals"), \
@@ -399,8 +395,8 @@ def _batch_reply_boundaries() -> None:
 
 
 def _batch_worker_identity() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-worker-") as temporary:
-        compiled = _build(Path(temporary))
+    with temporary_directory(prefix="holdfast-worker-") as temporary:
+        compiled = _build(temporary)
         compiled.receipt["runtime_sha256"] = "original"
 
         def request(build: parser.Build) -> None:
@@ -449,8 +445,7 @@ def _batch_worker_parity() -> None:
                "the native compiler identity is missing or still binds a bytecode interpreter")
         ensure(parser.runtime_digest(compiled) == compiled.receipt["runtime_sha256"],
                "the parser did not bind the native runtime")
-        with tempfile.TemporaryDirectory(prefix="holdfast-runtime-") as temporary:
-            output = Path(temporary)
+        with temporary_directory(prefix="holdfast-runtime-") as output:
             launcher = output / "parser"
             launcher.write_bytes(b"#!/usr/bin/sh\nr='ocamlrun-a104'\n")
             variant = parser.Build(output, launcher, compiled.receipt)

@@ -4,14 +4,12 @@
 from __future__ import annotations
 
 import json
-import tempfile
 from contextlib import redirect_stdout
 from dataclasses import replace
 from io import StringIO
-from pathlib import Path
 from typing import cast
 
-from tests.harness import TOOLS, Case, ensure
+from tests.harness import TOOLS, Case, ensure, temporary_directory
 from toolchain import rocq_cache, solver_ledger
 from toolchain.core_repair_trial import (
     FixtureSpec,
@@ -172,8 +170,7 @@ def _three_scenario_repair_trial_measurements() -> None:
 
 
 def _spec_json_roundtrip() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-q25av-spec-") as tmp:
-        tmp_dir = Path(tmp)
+    with temporary_directory(prefix="holdfast-q25av-spec-") as tmp_dir:
         case_spec_path = tmp_dir / "case_spec.json"
         case_spec_path.write_text(
             json.dumps({

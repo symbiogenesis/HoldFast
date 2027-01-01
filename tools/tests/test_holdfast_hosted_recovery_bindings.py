@@ -6,12 +6,11 @@ import subprocess
 import sys
 from dataclasses import replace
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from tests.fixtures import append_bindings as host
 from tests.fixtures import append_trial as trial
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from tests.test_holdfast_hosted_recovery import _RESTART
 from toolchain import packages
 from toolchain import static_services as services
@@ -36,8 +35,8 @@ def _observations(provider: services.Provider, result: host.Observation, databas
 
 def _host_sqlite() -> None:
     for provider in (services.SQLITE, services.LOST_REPLY):
-        with TemporaryDirectory() as tmp:
-            database = Path(tmp) / "events.db"
+        with temporary_directory() as tmp:
+            database = tmp / "events.db"
             program = host.compose([provider])
             result = host.execute(provider, program.commands, database)
             _observations(provider, result, database)
@@ -47,8 +46,7 @@ def _locked_providers() -> None:
     locks: set[str] = set()
     callers: set[str] = set()
     for provider in (services.MEMORY, services.SQLITE, services.LOST_REPLY):
-        with TemporaryDirectory() as tmp:
-            workspace = Path(tmp)
+        with temporary_directory() as workspace:
             locked = services.lock(host.ROOT, workspace, host.compose([provider]))
             database = None if provider == services.MEMORY else workspace / "events.db"
             replay = host.replay(workspace, locked, provider, database)
@@ -84,9 +82,9 @@ def _provider_refusals() -> None:
 
 def _source_changes() -> None:
     original = host.compose([services.MEMORY])
-    with TemporaryDirectory() as tmp, patch.object(host, "FIXTURES", Path(tmp)):
+    with temporary_directory() as tmp, patch.object(host, "FIXTURES", tmp):
         for source in (original.types, original.caller, original.host):
-            (Path(tmp) / source.name).write_bytes(source.read_bytes())
+            (tmp / source.name).write_bytes(source.read_bytes())
         baseline = host.compose([services.MEMORY])
         ensure(baseline.inputs == original.inputs, "moving unchanged sources changed their identity")
         for source in (baseline.types, baseline.caller, baseline.host):
@@ -109,8 +107,7 @@ def _memory_only() -> None:
 
 
 def _stale_lock_and_helpers() -> None:
-    with TemporaryDirectory() as tmp:
-        workspace = Path(tmp)
+    with temporary_directory() as workspace:
         memory = host.compose([services.MEMORY])
         locked = services.lock(host.ROOT, workspace, memory)
         with raises(ValueError) as rejected:
@@ -153,8 +150,7 @@ def _stale_lock_and_helpers() -> None:
 
 
 def _schedule_mismatch() -> None:
-    with TemporaryDirectory() as tmp:
-        workspace = Path(tmp)
+    with temporary_directory() as workspace:
         memory = host.compose([services.MEMORY])
         wrong = replace(memory, commands=(*memory.commands[:-1], (services.MEMORY.append, 1)))
         locked = services.lock(host.ROOT, workspace, wrong)
@@ -172,8 +168,7 @@ def _schedule_mismatch() -> None:
 
 
 def _missing_authority() -> None:
-    with TemporaryDirectory() as tmp:
-        workspace = Path(tmp)
+    with temporary_directory() as workspace:
         provider = services.LOST_REPLY
         locked = services.lock(host.ROOT, workspace, host.compose([provider]))
         database = workspace / "events.db"

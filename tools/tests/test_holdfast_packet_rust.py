@@ -2,11 +2,10 @@
 """Host-independent controls for the [Rust trial](../../docs/language/systems-profile.md#rust-caller-trial)."""
 
 import subprocess
-import tempfile
 from pathlib import Path
 from unittest.mock import patch
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import first_slice, packet_rust
 from toolchain.hashing import file_sha256
 
@@ -15,8 +14,7 @@ ROOT = TOOLS.parent
 
 def _reject_changed_source_or_object() -> None:
     ensure(file_sha256(ROOT / first_slice.EXAMPLE) == packet_rust._PACKET_SOURCE_SHA256, "packet source pin drifted")
-    with tempfile.TemporaryDirectory() as directory:
-        work = Path(directory)
+    with temporary_directory() as work:
         source = work / first_slice.EXAMPLE
         source.parent.mkdir(parents=True)
         source.write_bytes((ROOT / first_slice.EXAMPLE).read_bytes() + b"\n")

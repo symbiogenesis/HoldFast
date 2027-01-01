@@ -1,13 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """Controls for the [checksum loop](../toolchain/packet_clight_loop.py)."""
 
-import tempfile
 from copy import deepcopy
-from pathlib import Path
 from typing import cast
 from unittest.mock import patch
 
-from tests.harness import Case, ensure, raises
+from tests.harness import Case, ensure, raises, temporary_directory
 from tests.test_holdfast_packet_clight_caller import _fixture
 from toolchain import packet_clight, packet_clight_loop, packet_clight_representation
 from toolchain.hashing import sha256_bytes
@@ -17,8 +15,7 @@ type Record = dict[str, object]
 
 def _observations() -> None:
     raw = ("\n".join(packet_clight_loop.NODES) + "\n").encode("ascii")
-    with tempfile.TemporaryDirectory() as temp:
-        work = Path(temp)
+    with temporary_directory() as work:
         path = work / "observed/packet-loop.txt"
         path.parent.mkdir()
         path.write_bytes(raw)
@@ -56,9 +53,8 @@ def _binding() -> None:
         with raises(ValueError, msg="changed typed checksum move"):
             packet_clight_loop.observed_moves(changed)
     digest = sha256_bytes(("\n".join(nodes) + "\n").encode("ascii"))
-    with tempfile.TemporaryDirectory() as temp, patch.object(packet_clight_representation, "_unit",
-                                                             return_value={}) as replay:
-        work = Path(temp)
+    with temporary_directory() as work, patch.object(packet_clight_representation, "_unit",
+                                                     return_value={}) as replay:
         for lines, sha in ((nodes, "0" * 64), (nodes[:-1], digest)):
             with raises(ValueError, msg="unbound checksum loop"):
                 packet_clight_representation._loop(work, b"proof", {"nodes": lines, "nodes_sha256": sha}, manifest)
@@ -79,8 +75,7 @@ def _recursive_check() -> None:
     modules = ["PacketClight", "PacketClightMemory", "PacketClightRead", "PacketClightLink", "PacketClightCaller"]
     reports: dict[str, Record] = {name: {} for name in modules}
     whole: Record = {}
-    with tempfile.TemporaryDirectory() as temp, patch.object(packet_clight, "_context", return_value=["a"]) as audit:
-        work = Path(temp)
+    with temporary_directory() as work, patch.object(packet_clight, "_context", return_value=["a"]) as audit:
         packet_clight_representation._audit(work, reports, whole)
         roots = [*modules, "PacketClightLoop"]
         audit.assert_called_once_with(work, roots)

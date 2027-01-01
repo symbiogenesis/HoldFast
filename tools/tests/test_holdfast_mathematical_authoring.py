@@ -4,12 +4,11 @@
 import hashlib
 import json
 import stat
-import tempfile
 from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import patch
 
-from tests.harness import Case, ensure, raises
+from tests.harness import Case, ensure, raises, temporary_directory
 from tests.test_holdfast_elaboration_cli import _invoke
 from toolchain import (
     elaboration_check,
@@ -59,9 +58,9 @@ def _protocol() -> None:
 
 
 def _edit_race() -> None:
-    with tempfile.TemporaryDirectory() as temp:
-        path = Path(temp) / "source.hf"
-        retained = Path(temp) / "result.v"
+    with temporary_directory() as temp:
+        path = temp / "source.hf"
+        retained = temp / "result.v"
         retained.write_bytes(b"previous")
         def concurrent_edit(*_args: object, **_options: object) -> tuple[bytes, Compilation, Compilation]:
             path.write_bytes(b"edited during compilation")
@@ -78,9 +77,9 @@ def _edit_race() -> None:
 
 
 def _native() -> None:
-    with tempfile.TemporaryDirectory() as temp, parser.cached_build(ROOT) as compiled:
-        path = Path(temp) / "layout.hf"
-        output = Path(temp) / "layout.v"
+    with temporary_directory() as temp, parser.cached_build(ROOT) as compiled:
+        path = temp / "layout.hf"
+        output = temp / "layout.v"
         path.write_bytes(SOURCE)
         output.write_bytes(b"previous")
         first = path.stat()
@@ -272,8 +271,8 @@ public Unit KeepReadAccess(ref Span<byte> pkt)
     return ();
 }
 """
-    with tempfile.TemporaryDirectory() as temp:
-        path = Path(temp) / "contracts.hf"
+    with temporary_directory() as temp:
+        path = temp / "contracts.hf"
         path.write_bytes(source)
         before = path.stat().st_mtime_ns
         command = ["lint", str(path), "--allow", "HOLDFAST103"]
@@ -293,8 +292,8 @@ public Unit KeepReadAccess(ref Span<byte> pkt)
 
 
 def _proofs() -> None:
-    with tempfile.TemporaryDirectory() as temp:
-        path = Path(temp) / "layout.hf"
+    with temporary_directory() as temp:
+        path = temp / "layout.hf"
         for snapshot in (SOURCE, CANONICAL):
             path.write_bytes(snapshot)
             receipt = elaboration_check.check_arithmetic(ROOT, path)
@@ -346,8 +345,8 @@ def _concise_editor_formatting() -> None:
                 "definition-block", "short-proof", "calculation-step", "explicit-witness", "nested-record-update",
                 "scoped-disposal"}
     ensure(expected <= {case["name"] for case in repairs}, "concise edit and repair coverage is incomplete")
-    with tempfile.TemporaryDirectory() as temp:
-        path = Path(temp) / "edit.hf"
+    with temporary_directory() as temp:
+        path = temp / "edit.hf"
         for case in repairs:
             source = case["source"].encode()
             broken = source.replace(case["needle"].encode(), case["replacement"].encode(), 1)

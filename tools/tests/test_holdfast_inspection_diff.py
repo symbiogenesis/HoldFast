@@ -2,13 +2,12 @@
 """Exercise the checked pure comparison through its CLI entry point."""
 
 import json
-import tempfile
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
-from tests.harness import Case, ensure
+from tests.harness import Case, ensure, temporary_directory
 from toolchain.cli import holdfast
 from toolchain.inspection import Snapshot, inspect
 from toolchain.schema import validate
@@ -32,8 +31,8 @@ def _comparison() -> None:
                    "public const Nat New = 3;\r\n"
                    "public Nat Pick(Nat renamed) => renamed + New + New;\r\n"
                    "public Nat Local(Nat Limit) => Pick(Limit);\r\n").encode()
-    with tempfile.TemporaryDirectory(prefix="holdfast-inspection-diff-") as directory:
-        base, head = Path(directory) / "base.hf", Path(directory) / "head.hf"
+    with temporary_directory(prefix="holdfast-inspection-diff-") as directory:
+        base, head = directory / "base.hf", directory / "head.hf"
         base.write_bytes(BASE)
         head.write_bytes(head_source)
         code, output, errors = _run(base, head)
@@ -63,8 +62,8 @@ def _comparison() -> None:
 
 
 def _no_change_and_refusals() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-inspection-diff-") as directory:
-        base, head = Path(directory) / "base.hf", Path(directory) / "head.hf"
+    with temporary_directory(prefix="holdfast-inspection-diff-") as directory:
+        base, head = directory / "base.hf", directory / "head.hf"
         base.write_bytes(BASE)
         head.write_bytes(b"// shifted\r\n" + BASE.replace(b"\n", b"\r\n"))
         code, output, errors = _run(base, head)
@@ -80,8 +79,8 @@ def _no_change_and_refusals() -> None:
 
 
 def _stale_source() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-inspection-diff-") as directory:
-        base, head = Path(directory) / "base.hf", Path(directory) / "head.hf"
+    with temporary_directory(prefix="holdfast-inspection-diff-") as directory:
+        base, head = directory / "base.hf", directory / "head.hf"
         base.write_bytes(BASE)
         head.write_bytes(BASE)
 

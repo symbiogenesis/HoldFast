@@ -3,11 +3,9 @@
 
 import json
 import re
-import tempfile
 from functools import partial
-from pathlib import Path
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from tests.test_holdfast_elaboration_cli import _invoke
 from tests.test_holdfast_packages import _write
 from toolchain import (
@@ -308,8 +306,7 @@ public effect PrintEff = calls(RawPrint) canceled by calls(SafeLog);
 
 
 def _package_policy_and_replay(*, batch: rocq_cache.BatchChecker | None = None) -> None:
-    with tempfile.TemporaryDirectory() as temporary:
-        workspace = Path(temporary)
+    with temporary_directory() as workspace:
         raw_dir = _write(workspace, "rawio", "v1", {}, "Raw.Policy")
         app_dir = _write(workspace, "app", "v1", {"rawio": "v1"}, "App.Main")
         (raw_dir / "module.hf").write_text("""module Raw.Policy;
@@ -465,8 +462,8 @@ public Nat Check(Nat value)
     ~> calls(SafeLog)
     => value;
 """
-    with tempfile.TemporaryDirectory() as temporary:
-        old, new = Path(temporary) / "old.hf", Path(temporary) / "new.hf"
+    with temporary_directory() as temporary:
+        old, new = temporary / "old.hf", temporary / "new.hf"
         old.write_bytes(old_src)
         new.write_bytes(new_src)
         code, out, err = _invoke(["diff-contract", str(old), str(new)])

@@ -6,11 +6,9 @@ import os
 import shutil
 import subprocess
 import sys
-import tempfile
-from pathlib import Path
 from unittest.mock import patch
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import checks, cheriasm_pin, release_closure
 
 _PROBE = r"""
@@ -27,8 +25,7 @@ if refusals or not elf.startswith(b"\x7fELF"):
 
 
 def _bootstrap() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-cheriasm-git-") as folder:
-        root = Path(folder)
+    with temporary_directory(prefix="holdfast-cheriasm-git-") as root:
         source = root / "upstream"
         tools = root / "consumer/tools"
         (tools / "cheriasm/__pycache__").mkdir(parents=True)
@@ -61,8 +58,7 @@ def _bootstrap() -> None:
 
 
 def _starter() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-cheriasm-") as folder:
-        root = Path(folder)
+    with temporary_directory(prefix="holdfast-cheriasm-") as root:
         starter = frozenset(release_closure._starter_paths(TOOLS.parent))
         for name in starter:
             target = root / name

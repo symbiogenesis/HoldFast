@@ -4,11 +4,10 @@
 import json
 import os
 import shutil
-import tempfile
 from pathlib import Path
 from unittest.mock import patch
 
-from tests.harness import Case, ensure
+from tests.harness import Case, ensure, temporary_directory
 from toolchain import checks, corpus, javascript, licensing, markdown, markguard_pin
 from toolchain.cli import prepare
 
@@ -21,8 +20,8 @@ def _rumdl_settings_policy() -> None:
     ensure(markdown.settings_findings(committed) == [],
            "the committed tools/rumdl.toml must pass its schema and disabled-rule policy")
     valid_text = committed.read_text(encoding="utf-8")
-    with tempfile.TemporaryDirectory(prefix="holdfast-rumdl-cfg-") as td:
-        cfg = Path(td) / "rumdl.toml"
+    with temporary_directory(prefix="holdfast-rumdl-cfg-") as td:
+        cfg = td / "rumdl.toml"
         for mutated in (
             valid_text.replace('"MD013"', '"MD013", "MD001"'),
             valid_text.replace("editorconfig = true", "editorconfig = false"),
@@ -82,9 +81,8 @@ def _markdown_suppression_and_batch_controls() -> None:
 
 def _markguard_source() -> None:
     revision = "a" * 40
-    with tempfile.TemporaryDirectory(prefix="holdfast-source-") as temp, \
+    with temporary_directory(prefix="holdfast-source-") as scratch, \
             patch.dict(os.environ), patch("subprocess.run") as run:
-        scratch = Path(temp)
         run.return_value.stdout = b"commit"
         os.environ.pop("MARKGUARD_REPO", None)
         os.environ.pop("MARKGUARD_OFFLINE", None)
@@ -119,9 +117,8 @@ def _external_markguard() -> None:
 
     ensure(Path(markguard.__file__).resolve().parent == (package / "markguard").resolve(),
            "licensing must load the verified external package")
-    with tempfile.TemporaryDirectory(prefix="holdfast-markguard-") as temp, \
+    with temporary_directory(prefix="holdfast-markguard-") as root, \
             patch.dict(os.environ, {"MARKGUARD_OFFLINE": "1"}):
-        root = Path(temp)
         pin = root / manifest
         pin.parent.mkdir()
         shutil.copyfile(repo / manifest, pin)
@@ -143,8 +140,7 @@ def _spdx_marks_controls() -> None:
         (corpus.find_root() / "COPYRIGHT.md").read_text(encoding="utf-8"),
         "COPYRIGHT.md",
     )
-    with tempfile.TemporaryDirectory(prefix="holdfast-marks-") as td:
-        root = Path(td)
+    with temporary_directory(prefix="holdfast-marks-") as root:
         shutil.copyfile(corpus.find_root() / "licensing.toml", root / "licensing.toml")
         (root / "ok.py").write_text(f"# {tag}\nx = 1\n", encoding="utf-8")
         (root / "script.py").write_text(f"#!/usr/bin/env python3\n# {tag}\n", encoding="utf-8")
@@ -196,8 +192,7 @@ def _license_policy_controls() -> None:
     repo = corpus.find_root()
     license_names = ["LICENSES/Apache-2.0.txt", "LICENSES/CC-BY-4.0.txt", "LICENSES/MIT.txt"]
     files = ["REUSE.toml", "licensing.toml", "docs/index.html", "docs/github.svg", *license_names]
-    with tempfile.TemporaryDirectory(prefix="holdfast-licensing-") as td:
-        root = Path(td)
+    with temporary_directory(prefix="holdfast-licensing-") as root:
         for name in files:
             target = root / name
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -263,8 +258,7 @@ def _license_policy_controls() -> None:
 
 def _editorconfig_and_glyph_controls() -> None:
     tag = "SPDX-License-" + "Identifier: Apache-2.0"
-    with tempfile.TemporaryDirectory(prefix="holdfast-ec-") as td:
-        root = Path(td)
+    with temporary_directory(prefix="holdfast-ec-") as root:
         (root / ".editorconfig").write_text(
             f"# {tag}\nroot = true\n\n[*]\nend_of_line = lf\n",
             encoding="utf-8",
@@ -305,8 +299,7 @@ def _editorconfig_and_glyph_controls() -> None:
 
 def _source_reference_controls() -> None:
     doc = corpus.from_text("# Guide\n\n## Section One\n\nText.\n", "docs/guide.md")
-    with tempfile.TemporaryDirectory(prefix="holdfast-refs-") as td:
-        root = Path(td)
+    with temporary_directory(prefix="holdfast-refs-") as root:
         (root / "docs").mkdir()
         (root / "tools").mkdir()
         (root / "docs" / "guide.md").write_text(doc.raw, encoding="utf-8", newline="\n")
@@ -376,8 +369,7 @@ def _javascript_and_playground_controls() -> None:
     repo_root = corpus.find_root()
     executable = javascript.executable(repo_root)
 
-    with tempfile.TemporaryDirectory(prefix="holdfast-js-check-") as td:
-        root = Path(td)
+    with temporary_directory(prefix="holdfast-js-check-") as root:
         shutil.copyfile(repo_root / ".oxlintrc.json", root / ".oxlintrc.json")
         app = "docs/app.mjs"
         node = "tools/editor/textmate/qualify.mjs"
@@ -489,8 +481,7 @@ def _javascript_and_playground_controls() -> None:
 def _rocq_kernel_profile_controls() -> None:
     repo_root = corpus.find_root()
     lock_text = (repo_root / "tools/opam/rocq.lock").read_text(encoding="utf-8")
-    with tempfile.TemporaryDirectory(prefix="holdfast-rocq-profile-") as td:
-        root = Path(td)
+    with temporary_directory(prefix="holdfast-rocq-profile-") as root:
         (root / "tools/opam").mkdir(parents=True)
         (root / "tools/rocq").mkdir(parents=True)
         (root / "tools/opam/rocq.lock").write_text(lock_text, encoding="utf-8", newline="\n")

@@ -2,11 +2,10 @@
 """Behavioral tests for the HoldFast solver-trust ledger and its assumption audit."""
 
 import subprocess
-import tempfile
 from pathlib import Path
 from unittest.mock import patch
 
-from tests.harness import Case, ensure, raises
+from tests.harness import Case, ensure, raises, temporary_directory
 from toolchain import proofenv, rocq_cache, solver_ledger
 
 INDEPENDENT_CASES = True
@@ -195,11 +194,11 @@ def _prover_flag_guard() -> None:
     ):
         with raises(ValueError, msg=f"prohibited split prover flag accepted: {split_bad!r}"):
             solver_ledger.check_prover_flags(split_bad)
-    with tempfile.TemporaryDirectory(prefix="holdfast-flag-guard-") as tmp, raises(
+    with temporary_directory(prefix="holdfast-flag-guard-") as tmp, raises(
         ValueError, msg="rocq_cache accepted -allow-rewrite-rules"
     ):
         rocq_cache.materialize_units(
-            Path(tmp),
+            tmp,
             [("Unit.v", b"Definition x := 0.\n")],
             compiler=["rocq", "c", "-allow-rewrite-rules"],
             use_default_cache=False,
@@ -334,8 +333,7 @@ def _rocqchk_isolation_and_context_refusal() -> None:
     )
     ensure(scrubbed == {"PATH": "/usr/bin", "HOME": "/home/u"},
            f"ambient prover variables survived scrubbing: {scrubbed!r}")
-    with tempfile.TemporaryDirectory(prefix="holdfast-chk-iso-") as tmp:
-        src = Path(tmp)
+    with temporary_directory(prefix="holdfast-chk-iso-") as src:
         (src / "Unit.vo").write_bytes(b"vo")
         bad_summary = (
             "\nCONTEXT SUMMARY\n===============\n"

@@ -3,11 +3,9 @@
 
 import os
 import subprocess
-import tempfile
-from pathlib import Path
 from unittest.mock import patch
 
-from tests.harness import Case, ensure, raises
+from tests.harness import Case, ensure, raises, temporary_directory
 from toolchain import pyversion
 from toolchain.cli import typecheck
 from toolchain.report import Reporter
@@ -16,8 +14,7 @@ INDEPENDENT_CASES = True
 
 
 def _supported_version() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-pyversion-") as name:
-        root = Path(name)
+    with temporary_directory(prefix="holdfast-pyversion-") as root:
         path = root / pyversion.PROJECT
         path.parent.mkdir()
         for version, minor in (("3.12.0", "3.12"), ("3.14.10", "3.14"), ("3.99.7", "3.99")):
@@ -30,8 +27,7 @@ def _supported_version() -> None:
 
 
 def _invalid_owner_refuses() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-pyversion-") as name:
-        root = Path(name)
+    with temporary_directory(prefix="holdfast-pyversion-") as root:
         path = root / pyversion.PROJECT
         path.parent.mkdir()
         for text in (None, "[broken\n", "", '[project]\nname = "tools"\n',
@@ -47,8 +43,7 @@ def _invalid_owner_refuses() -> None:
 
 
 def _runtime_follows_manifest() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-pyversion-") as name:
-        root = Path(name)
+    with temporary_directory(prefix="holdfast-pyversion-") as root:
         path = root / pyversion.PROJECT
         path.parent.mkdir()
         for required in ("3.14.7", "3.15.3"):
@@ -79,8 +74,7 @@ def _editor_targets_follow_metadata() -> None:
         executable = typecheck._require_pinned_tool(report, tool, pin)
         if executable is None:
             raise AssertionError(f"the pinned checkers must be installed: {report.lines!r}")
-        with tempfile.TemporaryDirectory(prefix="holdfast-editor-python-") as name:
-            root = Path(name)
+        with temporary_directory(prefix="holdfast-editor-python-") as root:
             project = root / pyversion.PROJECT
             project.parent.mkdir()
             (project.parent / "probe.py").write_text(source, encoding="utf-8", newline="")

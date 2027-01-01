@@ -2,11 +2,9 @@
 """Check unsaved imported calls against a locked workspace."""
 
 import shutil
-from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import cast
 
-from tests.harness import TOOLS, Case, ensure
+from tests.harness import TOOLS, Case, ensure, temporary_directory
 from toolchain import lookup_feedback as lesson
 from toolchain import lsp_workspace, packages
 from toolchain.source import SourceSnapshot
@@ -15,8 +13,8 @@ ROOT = TOOLS.parent
 
 
 def _diagnostics() -> None:
-    with TemporaryDirectory() as directory:
-        root = Path(directory).resolve()
+    with temporary_directory() as directory:
+        root = directory.resolve()
         lesson._stage(ROOT, root)
         workspace, lock = root / "math-packages", root / lesson.LOCK
         packages.lock_package(ROOT, workspace, "settings", "v1", lock)

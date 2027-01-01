@@ -6,13 +6,12 @@ import io
 import json
 import os
 import sys
-import tempfile
 from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
 from unittest.mock import patch
 
-from tests.harness import Case, ensure
+from tests.harness import Case, ensure, temporary_directory
 from toolchain import hashing
 from toolchain import trace_runtime as runtime
 
@@ -20,8 +19,7 @@ INDEPENDENT_CASES = True
 
 
 def _installation_inventory() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-runtime-inventory-") as temporary:
-        base = Path(temporary)
+    with temporary_directory(prefix="holdfast-runtime-inventory-") as base:
         standard, extensions = base / "stdlib", base / "extensions"
         contents = {
             "stdlib/json/__init__.py": b"source",
@@ -87,8 +85,8 @@ def _refuses(action: Callable[[], object]) -> None:
 
 
 def _directory_aliases() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-runtime-alias-") as temporary:
-        root = Path(temporary) / "installation"
+    with temporary_directory(prefix="holdfast-runtime-alias-") as temporary:
+        root = temporary / "installation"
         root.mkdir()
         source = root / "source.py"
         source.write_bytes(b"source")
@@ -97,7 +95,7 @@ def _directory_aliases() -> None:
         for skip_packages in (True, False):
             ensure(set(runtime._tree_files(root, skip_packages=skip_packages)) == {source, link},
                    "runtime inventory omitted a linked file")
-        outside = Path(temporary) / "outside"
+        outside = temporary / "outside"
         outside.mkdir()
         alias = root / "site-packages"
         alias.touch()
@@ -110,8 +108,7 @@ def _directory_aliases() -> None:
 
 
 def _windows_inventory() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-runtime-windows-") as temporary:
-        base = Path(temporary)
+    with temporary_directory(prefix="holdfast-runtime-windows-") as base:
         for name in ("Lib/json.py", "DLLs/_json.pyd", "python314.dll", "vcruntime140.dll", "python314.zip"):
             path = base / name
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -131,8 +128,7 @@ def _windows_inventory() -> None:
 
 
 def _linux_soname() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-runtime-soname-") as temporary:
-        root = Path(temporary)
+    with temporary_directory(prefix="holdfast-runtime-soname-") as root:
         shared = root / "libpython3.14.so.1.0"
         shared.write_bytes(b"installed runtime")
         variables = {"INSTSONAME": shared.name, "LDLIBRARY": "libpython3.14.so", "LIBDIR": str(root)}
@@ -148,8 +144,7 @@ def _linux_soname() -> None:
 
 
 def _execution_closure() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-runtime-closure-") as temporary:
-        root = Path(temporary)
+    with temporary_directory(prefix="holdfast-runtime-closure-") as root:
         packages = root / "site-packages"
         packages.mkdir()
         native = root / "native"
@@ -181,8 +176,7 @@ def _process_images() -> None:
     actual = set(runtime.process_images(os.getpid()).values())
     ensure(any(path.is_file() and "python" in path.name.lower() for path in actual)
            and len(actual) > 1, "actual process image or transitive system libraries missing")
-    with tempfile.TemporaryDirectory(prefix="holdfast-runtime-map-") as temporary:
-        root = Path(temporary)
+    with temporary_directory(prefix="holdfast-runtime-map-") as root:
         library = root / "library with spaces.so"
         library.write_bytes(b"mapped")
         info = library.stat()
@@ -199,8 +193,8 @@ def _process_images() -> None:
 
 
 def _unavailable_inputs() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-runtime-missing-") as temporary:
-        missing = Path(temporary) / "missing.py"
+    with temporary_directory(prefix="holdfast-runtime-missing-") as temporary:
+        missing = temporary / "missing.py"
         with patch.object(runtime, "installation_files", return_value={"missing": missing}), \
                 patch.object(runtime, "execution_files", return_value={}):
             _refuses(runtime.identity)
@@ -216,8 +210,8 @@ def _bounded_read_and_stat_memo_freshness() -> None:
     ensure(len(oversized) == 101 and oversized == payload + b"e",
            "read_bounded did not stop cleanly at limit + 1")
 
-    with tempfile.TemporaryDirectory(prefix="holdfast-hashing-freshness-") as temporary:
-        target = Path(temporary) / "sample.bin"
+    with temporary_directory(prefix="holdfast-hashing-freshness-") as temporary:
+        target = temporary / "sample.bin"
         target.write_bytes(b"aaaa")
         first = hashing.file_sha256(target)
         # Immediate same-size write within the racily-clean guard must not hit cache.
@@ -249,7 +243,7 @@ def _bounded_read_and_stat_memo_freshness() -> None:
         ensure(hashing.file_git_and_sha256(target, "sha256")[1] == hashlib.sha256(b"dddd").hexdigest(),
                "rewritten file retained stale cached git+sha256 digest")
 
-        other = Path(temporary) / "sub" / "other.py"
+        other = temporary / "sub" / "other.py"
         other.parent.mkdir()
         other.write_bytes(b"print('ok')\n")
         many_git = hashing.file_git_and_sha256_many([target, other, target], "sha256")
@@ -260,7 +254,7 @@ def _bounded_read_and_stat_memo_freshness() -> None:
             "file_git_and_sha256_many disagreed with file_git_and_sha256",
         )
         tc_hashes = hashing.toolchain_source_hashes(
-            Path(temporary), Path(temporary) / "missing_tc", optional_files=(other,),
+            temporary, temporary / "missing_tc", optional_files=(other,),
         )
         ensure(tc_hashes == {"sub/other.py": hashlib.sha256(b"print('ok')\n").hexdigest()},
                f"toolchain_source_hashes unexpected keys: {tc_hashes!r}")

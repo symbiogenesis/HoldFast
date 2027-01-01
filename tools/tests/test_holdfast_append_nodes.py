@@ -6,12 +6,11 @@ import time
 from contextlib import closing
 from dataclasses import asdict, replace
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import cast
 
 from tests.fixtures.append_nodes import Service, outcome
 from tests.fixtures.append_stores import Request, Response, provision
-from tests.harness import TOOLS, Case, ensure
+from tests.harness import TOOLS, Case, ensure, temporary_directory
 from toolchain import model_check, parser
 from toolchain.jsonutil import canonical_bytes
 from toolchain.parser import Json
@@ -41,7 +40,7 @@ def _queue(root: Path) -> list[tuple[object, ...]]:
 
 
 def _rolling() -> str:
-    with TemporaryDirectory() as folder, closing(Service(Path(folder))) as service:
+    with temporary_directory() as folder, closing(Service(folder)) as service:
         root = service.root
         provision(root)
         # A partition between coordinator and worker retains two different keys.
@@ -93,7 +92,7 @@ def _rolling() -> str:
 
 
 def _cuts() -> None:
-    with TemporaryDirectory() as folder, closing(Service(Path(folder))) as service:
+    with temporary_directory() as folder, closing(Service(folder)) as service:
         for i, hop in enumerate(("Submit", "Dispatch", "Receipt", "Reply")):
             root = service.root
             provision(root)
@@ -197,7 +196,7 @@ def _edges() -> str:
         else:
             ensure(proof["status"] == "counterexample" and model_check.trace_bytes(*model, proof) is not None,
                    "expected starvation without both fairness assumptions")
-    with TemporaryDirectory() as folder, closing(Service(Path(folder))) as service:
+    with temporary_directory() as folder, closing(Service(folder)) as service:
         verdict = model_check.check(*model, observer=lambda ops, limit: _observe(service, ops, limit),
                                     replay_rocq=True)
         ensure(verdict["status"] == "edges-checked" and verdict["states"] == 38

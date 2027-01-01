@@ -3,10 +3,8 @@
 
 import re
 import shutil
-from pathlib import Path
-from tempfile import TemporaryDirectory
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import packages, rocq_cache, solver_ledger
 from toolchain.ast import HoldFastError
 
@@ -15,8 +13,8 @@ WORKSPACE = ROOT / "examples/math-packages"
 
 
 def _bounds() -> None:
-    with TemporaryDirectory() as directory:
-        lock = Path(directory) / "helpers.lock"
+    with temporary_directory() as directory:
+        lock = directory / "helpers.lock"
         packages.lock_package(ROOT, WORKSPACE, "helpers", "v1", lock)
         _, _, modules = packages.checked_modules(ROOT, WORKSPACE, lock)
     gallina = modules["Math.Bounds"].gallina
@@ -126,8 +124,7 @@ Qed.
 
 
 def _refusals() -> None:
-    with TemporaryDirectory() as directory:
-        workspace = Path(directory)
+    with temporary_directory() as workspace:
         shutil.copytree(WORKSPACE / "helpers", workspace / "helpers")
         lock = workspace / "helpers.lock"
         path = workspace / "helpers/v1/Bounds.hf"

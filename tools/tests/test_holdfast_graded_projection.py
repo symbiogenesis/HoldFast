@@ -2,10 +2,9 @@
 """Ensure surface projections preserve the graded core's field and domain checks."""
 
 import json
-import tempfile
 from pathlib import Path
 
-from tests.harness import Case, ensure
+from tests.harness import Case, ensure, temporary_directory
 from tests.test_holdfast_graded import _elaborate_command, _source_command
 from tests.test_holdfast_graded_client import _fmt, _parser_command
 from tests.test_holdfast_packages import _write
@@ -27,8 +26,8 @@ definition Nat Get(Tagged item @ NatExact(1)) => item.Kept;
 record Packet<T>(T First @ NatBound(2), Nat Second @ NatBound(1));
 definition Nat Read(Nat x @ NatBound(2), Nat y @ NatBound(1)) => Packet<Nat>(x, y).First;
 """
-    with tempfile.TemporaryDirectory(prefix="holdfast-graded-projections-") as temporary:
-        path = Path(temporary) / "Project.hf"
+    with temporary_directory(prefix="holdfast-graded-projections-") as temporary:
+        path = temporary / "Project.hf"
         for candidate, domain, expected in ((source, "NatExact", [0, 1]), (bounded, "NatBound", [2, 1])):
             path.write_text(candidate, encoding="utf-8")
             status, output, error = _elaborate_command(path)
@@ -73,8 +72,7 @@ definition Nat Read(Pair item) => item.First;
 
 
 def _locked_record_projection() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-graded-record-imports-") as temporary:
-        workspace = Path(temporary)
+    with temporary_directory(prefix="holdfast-graded-record-imports-") as workspace:
         lib = _write(workspace, "library", "v1", {}, "Provider") / "module.hf"
         client = _write(workspace, "main", "v1", {"library": "v1"}, "Client") / "module.hf"
         lock = workspace / "holdfast.lock.json"
@@ -107,8 +105,8 @@ definition Nat Read<grade q : NatBound>(Nat n @ q) => 0;
 record Packed<grade q : NatBound>(Nat Value @ q);
 definition Nat Read(Packed<2> item @ NatBound(1)) => item.Value;
 """
-    with tempfile.TemporaryDirectory(prefix="holdfast-grade-parameters-") as temporary:
-        path = Path(temporary) / "Grades.hf"
+    with temporary_directory(prefix="holdfast-grade-parameters-") as temporary:
+        path = temporary / "Grades.hf"
         for source in (generic, record):
             path.write_text(source, encoding="utf-8")
             for status, output, error in (_source_command(path, "Read", "--domain", "NatBound"), _elaborate_command(path)):
@@ -130,8 +128,8 @@ record Box<T, grade q : NatExact>(T Value @ q);
     index = """definition Vec<Nat, (Box<Nat, 1>(n).Value)> Read(
     Nat n @ NatExact(0), Vec<Nat, (Box<Nat, 1>(n).Value)> data @ NatExact(1)) => data;
 """
-    with tempfile.TemporaryDirectory(prefix="holdfast-graded-box-arity-") as temporary:
-        path = Path(temporary) / "Arity.hf"
+    with temporary_directory(prefix="holdfast-graded-box-arity-") as temporary:
+        path = temporary / "Arity.hf"
         for body in (value, index):
             path.write_text(header + body, encoding="utf-8")
             for status, output, error in (_source_command(path, "Read"), _elaborate_command(path)):

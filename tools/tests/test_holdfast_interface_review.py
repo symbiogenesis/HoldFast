@@ -4,9 +4,8 @@
 import json
 import shutil
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
-from tests.harness import TOOLS, Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from tests.test_holdfast_freehold_inputs import _packet, _registers, _ring
 from toolchain import assurance_presets, interface_review, packages
 from toolchain.hashing import sha256_bytes
@@ -36,8 +35,7 @@ dependencies = {}
 
 
 def _origins() -> None:
-    with TemporaryDirectory() as directory:
-        workspace = Path(directory)
+    with temporary_directory() as workspace:
         provider = _export(workspace)
         registers = provider / "device-registers.json"
         raw = registers.read_bytes().replace(b"{", '{"note":"µ \\"status\\" 🧭",'.encode(), 1)
@@ -61,8 +59,7 @@ def _origins() -> None:
 
 
 def _review() -> None:
-    with TemporaryDirectory() as directory:
-        workspace = Path(directory)
+    with temporary_directory() as workspace:
         provider = _export(workspace)
         lock = workspace / "package.lock"
         packages.lock_package(ROOT, workspace, "freehold", "v1", lock)
@@ -88,8 +85,7 @@ def _review() -> None:
 
 
 def _caller() -> None:
-    with TemporaryDirectory() as directory:
-        workspace = Path(directory)
+    with temporary_directory() as workspace:
         _export(workspace)
         shutil.copytree(ROOT / "examples/interface-packages/review", workspace / "review")
         lock = workspace / "review.lock"
