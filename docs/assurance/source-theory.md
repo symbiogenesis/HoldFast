@@ -110,9 +110,23 @@ continue close the batch during propagation. The fifth exit transfers a
 fresh shared child. The caller can [read through the child](../../tools/rocq/source_safety_ranges_review.v#reuse)
 and must close it before writing. The [five traces](../../tools/rocq/source_safety_ranges_review.v#exits)
 include overlapping readers, an exclusive tail and an unrelated returned
-loan. Cleanup requires distinct owner keys. These ranges use natural
-location numbers. Mapping source spans to cells, access through an
-exclusive child and target memory laws remain separate obligations.
+loan. Cleanup requires distinct owner keys.
+
+The [exclusive access rule](../../tools/rocq/source_safety_exclusive_review.v#decision)
+accepts exactly an initialized cell and its live local exclusive loan
+in a valid resource state. The handle names the location, loan and duty.
+[Writing through the child](../../tools/rocq/source_safety_exclusive_review.v#writeback)
+preserves every other location and leaves the loan table unchanged.
+The parent can neither read nor write that cell. The
+[mixed batch](../../tools/rocq/source_safety_exclusive_review.v#controls)
+checks both exclusive cells, a neighbouring handle, swapped duties,
+shared readers, absent initialization and use after restoration.
+
+These operations extend the store model for a
+[carried field](../../tools/rocq/lending_loop_cursor.v#carried). They use
+natural location numbers and assume the caller supplies the right handle.
+General command typing, source place resolution, handle freshness across
+reuse of an identifier and duty, and target memory laws remain separate.
 
 ## Contract rules
 

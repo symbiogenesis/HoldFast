@@ -59,8 +59,15 @@ def _qualify_end_to_end_case() -> None:
         report.get("resource_theorems") == [
             "LendingResources.correspondence", "LendingResources.resume", "LendingResources.budget",
             "LendingResources.Trial.inhabited", "LendingResources.Trial.handoff_and_controls",
+            "LendingCursor.carried",
         ],
         "missing filter execution, caller restoration or budget audit",
+    )
+    replay = cast("dict[str, list[str]]", report["safety_replay"])
+    ensure(
+        {"ExclusiveReview.decision", "ExclusiveReview.writeback", "ExclusiveReview.controls"}
+        <= set(replay["audited"]),
+        "missing exclusive access review",
     )
 
     theorems = report.get("theorems")

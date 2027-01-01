@@ -597,6 +597,15 @@ outside the loop requires a represented loan route across the back edge. The
 frontend reports that case at the rebinding assignment.
 [Carried loan replay](../../tools/tests/test_holdfast_loan_returns.py#_carried_loop_loan)
 
+The [finite store replay](../../tools/rocq/lending_loop_cursor.v#carried)
+places the leaf, sibling and enclosing flag at consecutive addresses.
+The loop acquires the exclusive field once. Each iteration uses the
+[child access rule](../assurance/source-theory.md#mixed-ranges-across-opaque-calls)
+to increment the leaf modulo 256. On early return, exhaustion or an
+empty loop, closing the child restores the entry resource table. The
+old handle then fails and the owner can write again. The check compares
+the result and fields with the C operation model at every step count.
+
 For loop restructuring comparisons, keep the original loop and move one use past the write for the conflicting case (freezing place, last use, and expected restoration per path). Recent 2025–2026 analyses and proof-engineering comparators include:
 
 - MoveLight regex path summaries ([OOPSLA 2026](https://2026.splashcon.org/details/oopsla-2026/147/Tracking-Borrows-with-Regular-Expressions) · [Lean artifact](https://zenodo.org/records/21850968)) summarize structural projections across borrows. Retain explicit control-flow liveness and checked index and range arithmetic.

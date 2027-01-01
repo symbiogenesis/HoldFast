@@ -15,8 +15,7 @@ Definition initialized d p :=
   mkDelta (set_init p Init (d_init d)) (d_owners d) (d_loans d) (d_duties d).
 
 Section Filter.
-Variable sig : Sigma.
-Variables out id token : nat.
+Context (sig : Sigma) (out id token : nat).
 
 Definition finish_cmd index selected :=
   CSeq (CWrite out (VNat index))

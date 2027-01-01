@@ -15,23 +15,18 @@ from toolchain import (
     elaborate,
     env,
     parser,
-    rocq_cache,
     solver_ledger,
+    source_theory,
     sync_lowering,
 )
 from toolchain.hashing import sha256_bytes
 
 TOOLS_DIR: Final = Path(__file__).resolve().parents[1]
 LENDING_LOOP_LOWERING_V: Final = TOOLS_DIR / "rocq" / "lending_loop_lowering.v"
-RESOURCE_UNITS: Final = (
-    "sync_core", "source_safety_resources", "source_safety", "source_safety_steps",
-    "source_safety_calls", "source_safety_execution", "source_safety_chain",
-    "source_safety_ranges", "source_safety_protected", "source_safety_range_call",
-    "lending_loop_resources",
-)
 RESOURCE_THEOREMS: Final = (
     "LendingResources.correspondence", "LendingResources.resume", "LendingResources.budget",
     "LendingResources.Trial.inhabited", "LendingResources.Trial.handoff_and_controls",
+    "LendingCursor.carried",
 )
 
 LENDING_LOOP_LOWERING_THEOREMS: Final[tuple[str, ...]] = (
@@ -674,31 +669,23 @@ def qualify_lending_loop_lowering(
     lowered = sync_lowering.lower_module(QUALIFICATION_SOURCE, parsed, checked=checked)
     receipt_summary = _verify_lowering_receipts(lowered)
     observations, trace = _filter_rows(lowered.c_source)
-    axioms: list[str] = []
-    rocq_verified = False
+    replay = None
     if replay_rocq:
-        reported_axioms, _, _ = rocq_cache.verify_gallina_units(
-            [
-                ("lending_loop_lowering.v", rocq_text.encode("utf-8")),
-                *((f"{unit}.v", (TOOLS_DIR / "rocq" / f"{unit}.v").read_bytes()) for unit in RESOURCE_UNITS),
+        base = TOOLS_DIR / "rocq"
+        replay = source_theory.replay_units(
+            root, "safety", [
+                ("lending_loop_lowering.v", rocq_text.encode()),
+                ("lending_loop_resources.v", (base / "lending_loop_resources.v").read_bytes()),
+                ("lending_loop_cursor.v", (base / "lending_loop_cursor.v").read_bytes()),
                 ("LendingTrial.v", checked.gallina.encode()),
                 ("LendingRows.v", observations),
-                ("lending_loop_replay.v", (TOOLS_DIR / "rocq" / "lending_loop_replay.v").read_bytes()),
-            ],
-            audit_imports=("lending_loop_lowering", "lending_loop_resources", "lending_loop_replay"),
-            theorem_refs=[
+                ("lending_loop_replay.v", (base / "lending_loop_replay.v").read_bytes()),
+            ], [
                 *(f"LendingLoopLowering.{name}" for name in LENDING_LOOP_LOWERING_THEOREMS),
                 *RESOURCE_THEOREMS,
                 "LendingReplay.executions",
-            ],
-            module_name="LendingLoopLowering",
-            audit_filename="AuditLendingLoopLowering.v",
-            prefix="holdfast-lending-loop-lowering-",
+            ], {"accepted": True}, None,
         )
-        axioms = list(reported_axioms)
-        if axioms:
-            raise ValueError(f"rocqchk reported axioms in LendingLoopLowering: {axioms}")
-        rocq_verified = True
 
     expected_stdout = _expected_oracle_stdout()
     exec_report = sync_lowering.verify_lowered_c(
@@ -720,14 +707,15 @@ def qualify_lending_loop_lowering(
         "item": "Q25fa",
         "accepted": True,
         "module": lowered.module_name,
-        "rocq_verified": rocq_verified,
-        "axioms": axioms,
+        "rocq_verified": replay is not None,
+        "axioms": [],
+        "safety_replay": replay,
         "theorems": list(LENDING_LOOP_LOWERING_THEOREMS),
-        "resource_theorems": list(RESOURCE_THEOREMS) if rocq_verified else [],
+        "resource_theorems": list(RESOURCE_THEOREMS) if replay else [],
         "filter_trace": {
             **trace,
             "gallina_sha256": sha256_bytes(checked.gallina.encode()),
-            "kernel_theorem": "LendingReplay.executions" if rocq_verified else None,
+            "kernel_theorem": "LendingReplay.executions" if replay else None,
         },
         "receipt_summary": receipt_summary,
         "execution": exec_report,
