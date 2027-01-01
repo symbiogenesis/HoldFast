@@ -4,8 +4,7 @@
 from pathlib import Path
 from typing import Final
 
-from toolchain import packet_bundle, packet_clight_binding, packet_clight_caller
-from toolchain.hashing import read_bounded, sha256_bytes
+from toolchain import packet_clight_binding, packet_clight_caller
 
 type Record = dict[str, object]
 
@@ -39,37 +38,24 @@ NODES: Final = (
     *_read_nodes(3, "flags#84"),
     "before payloadLen#74:u64",
 )
-_EXPECTED: Final = ("\n".join(NODES) + "\n").encode("ascii")
-
-
-def _check(raw: bytes) -> None:
-    if raw != _EXPECTED:
-        raise ValueError("internal validator header reads differ from the checked statements")
+_MUTATIONS: Final = (
+    ("sequence_tree", b"seq\nseq\nseq\nseq\n", b"seq\nseq\nseq\n"),
+    ("wrong_packet", b"pkt#64", b"dst#61"),
+    ("read_target", b"holdfast_span_read#50", b"holdfast_span_read#51"),
+    ("length_index", b" 1:u64\n", b" 0:u64\n"),
+    ("checksum_index", b" 2:u64\n", b" 3:u64\n"),
+    ("result_move", b"94_40 $125#125", b"94_40 $124#124"),
+    ("flags_destination", b"set flags#84", b"set rawLen#78"),
+    ("widening", b"before payloadLen#74", b"before rawLen#78"),
+)
 
 
 def observe(work: Path) -> Record:
-    with packet_bundle.subject(work / "observed", "packet-header.txt").open("rb") as stream:
-        raw = read_bounded(stream, len(_EXPECTED))
-    _check(raw)
-    refused = []
-    for label, old, new in (
-        ("sequence_tree", b"seq\nseq\nseq\nseq\n", b"seq\nseq\nseq\n"),
-        ("wrong_packet", b"pkt#64", b"dst#61"),
-        ("read_target", b"holdfast_span_read#50", b"holdfast_span_read#51"),
-        ("length_index", b" 1:u64\n", b" 0:u64\n"),
-        ("checksum_index", b" 2:u64\n", b" 3:u64\n"),
-        ("result_move", b"94_40 $125#125", b"94_40 $124#124"),
-        ("flags_destination", b"set flags#84", b"set rawLen#78"),
-        ("widening", b"before payloadLen#74", b"before rawLen#78"),
-    ):
-        try:
-            _check(raw.replace(old, new, 1))
-        except ValueError:
-            refused.append(label)
-        else:
-            raise ValueError(f"validator header control passed unexpectedly: {label}")
-    return {"nodes": raw.decode("ascii").splitlines(), "nodes_sha256": sha256_bytes(raw),
-            "refused_observations": refused}
+    return packet_clight_binding.observe_statements(
+        work, "packet-header.txt", NODES, _MUTATIONS,
+        mismatch="internal validator header reads differ from the checked statements",
+        subject="validator header",
+    )
 
 
 def observed_equality(nodes: list[str], manifest: Record) -> tuple[list[Record], str]:

@@ -5,12 +5,10 @@ from pathlib import Path
 from typing import Final
 
 from toolchain import (
-    packet_bundle,
     packet_clight_binding,
     packet_clight_caller,
     packet_clight_guards,
 )
-from toolchain.hashing import read_bounded, sha256_bytes
 
 type Record = dict[str, object]
 _FIELDS: Final = (1, 4, 8, 11, 14, 17, 20, 23, 26, 29)
@@ -61,36 +59,23 @@ NODES: Final = (
     "if le:i32(__vos_typed_60_10_result#285:u64,__vos_typed_60_13_result#288:u64)",
     *_gap(14, "a#58", "b#59"), "skip", *_gap(23, "b#59", "a#58"),
 )
-_EXPECTED: Final = ("\n".join(NODES) + "\n").encode("ascii")
-
-
-def _check(raw: bytes) -> None:
-    if raw != _EXPECTED:
-        raise ValueError("internal disjointness helper differs from the checked statements")
+_MUTATIONS: Final = (
+    ("empty", b"if eq:i32", b"if le:i32"),
+    ("length", b" 16:i64", b" 8:i64"),
+    ("base", b" 8:i64", b" 0:i64"),
+    ("order", b"if le:i32", b"if lt:i32"),
+    ("touching", b"return le:i32", b"return lt:i32"),
+    ("forward_gap", b"sub:u64", b"add:u64"),
+    ("reverse_gap", b"sub:u64(__vos_typed_60_28", b"sub:u64(__vos_typed_60_31"),
+)
 
 
 def observe(work: Path) -> Record:
-    with packet_bundle.subject(work / "observed", "packet-disjoint.txt").open("rb") as stream:
-        raw = read_bounded(stream, len(_EXPECTED))
-    _check(raw)
-    refused = []
-    for label, old, new in (
-        ("empty", b"if eq:i32", b"if le:i32"),
-        ("length", b" 16:i64", b" 8:i64"),
-        ("base", b" 8:i64", b" 0:i64"),
-        ("order", b"if le:i32", b"if lt:i32"),
-        ("touching", b"return le:i32", b"return lt:i32"),
-        ("forward_gap", b"sub:u64", b"add:u64"),
-        ("reverse_gap", b"sub:u64(__vos_typed_60_28", b"sub:u64(__vos_typed_60_31"),
-    ):
-        try:
-            _check(raw.replace(old, new, 1))
-        except ValueError:
-            refused.append(label)
-        else:
-            raise ValueError(f"disjointness control passed unexpectedly: {label}")
-    return {"nodes": raw.decode("ascii").splitlines(), "nodes_sha256": sha256_bytes(raw),
-            "refused_observations": refused}
+    return packet_clight_binding.observe_statements(
+        work, "packet-disjoint.txt", NODES, _MUTATIONS,
+        mismatch="internal disjointness helper differs from the checked statements",
+        subject="disjointness",
+    )
 
 
 def observed_equality(nodes: list[str], manifest: Record) -> tuple[list[Record], str]:

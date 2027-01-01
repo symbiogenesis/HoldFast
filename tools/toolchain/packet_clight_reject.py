@@ -4,8 +4,7 @@
 from pathlib import Path
 from typing import Final
 
-from toolchain import packet_bundle, packet_clight_binding, packet_clight_dump
-from toolchain.hashing import read_bounded, sha256_bytes
+from toolchain import packet_clight_binding, packet_clight_dump
 from toolchain.jsonutil import canonical_bytes
 
 type Record = dict[str, object]
@@ -79,42 +78,29 @@ def _nodes() -> tuple[str, ...]:
 
 
 NODES: Final = _nodes()
-_EXPECTED: Final = ("\n".join(NODES) + "\n").encode("ascii")
-
-
-def _check(raw: bytes) -> None:
-    if raw != _EXPECTED:
-        raise ValueError("internal validator rejection or invalidation differs from the checked statements")
+_MUTATIONS: Final = (
+    ("parameter_order", b"dst#61:*struct#1 pkt#64", b"pkt#64:*struct#1 dst#61"),
+    ("input_descriptor", b"s#48:*struct#1\nbuiltin 258", b"out#44:*struct#1\nbuiltin 258"),
+    ("retained_tag", b"#271:*i32 0:i32", b"#271:*i32 1:i32"),
+    ("readable", b"#273:*i32 0:i32", b"#273:*i32 1:i32"),
+    ("writable", b"#275:*i32 0:i32", b"#275:*i32 1:i32"),
+    ("framing_status", b"#384:*i32 0:i32", b"#384:*i32 1:i32"),
+    ("header_code", b"#416:*i32 2:i32", b"#416:*i32 3:i32"),
+    ("length_code", b"#445:*i32 3:i32", b"#445:*i32 2:i32"),
+    ("checksum_code", b"#464:*i32 4:i32", b"#464:*i32 1:i32"),
+    ("copied_count", b" 0:u64\n", b" 1:u64\n"),
+    ("view_offset", b"#469:*struct#8 8:i64", b"#469:*struct#8 0:i64"),
+    ("call_target", b"call holdfast_span_invalidate#57", b"call holdfast_span_invalidate#56"),
+    ("fallthrough", b"return\n", b"skip\n"),
+)
 
 
 def observe(work: Path) -> Record:
-    with packet_bundle.subject(work / "observed", "packet-reject.txt").open("rb") as stream:
-        raw = read_bounded(stream, len(_EXPECTED))
-    _check(raw)
-    refused = []
-    for label, old, new in (
-        ("parameter_order", b"dst#61:*struct#1 pkt#64", b"pkt#64:*struct#1 dst#61"),
-        ("input_descriptor", b"s#48:*struct#1\nbuiltin 258", b"out#44:*struct#1\nbuiltin 258"),
-        ("retained_tag", b"#271:*i32 0:i32", b"#271:*i32 1:i32"),
-        ("readable", b"#273:*i32 0:i32", b"#273:*i32 1:i32"),
-        ("writable", b"#275:*i32 0:i32", b"#275:*i32 1:i32"),
-        ("framing_status", b"#384:*i32 0:i32", b"#384:*i32 1:i32"),
-        ("header_code", b"#416:*i32 2:i32", b"#416:*i32 3:i32"),
-        ("length_code", b"#445:*i32 3:i32", b"#445:*i32 2:i32"),
-        ("checksum_code", b"#464:*i32 4:i32", b"#464:*i32 1:i32"),
-        ("copied_count", b" 0:u64\n", b" 1:u64\n"),
-        ("view_offset", b"#469:*struct#8 8:i64", b"#469:*struct#8 0:i64"),
-        ("call_target", b"call holdfast_span_invalidate#57", b"call holdfast_span_invalidate#56"),
-        ("fallthrough", b"return\n", b"skip\n"),
-    ):
-        try:
-            _check(raw.replace(old, new, 1))
-        except ValueError:
-            refused.append(label)
-        else:
-            raise ValueError(f"packet rejection control passed unexpectedly: {label}")
-    return {"nodes": raw.decode("ascii").splitlines(), "nodes_sha256": sha256_bytes(raw),
-            "refused_observations": refused}
+    return packet_clight_binding.observe_statements(
+        work, "packet-reject.txt", NODES, _MUTATIONS,
+        mismatch="internal validator rejection or invalidation differs from the checked statements",
+        subject="packet rejection",
+    )
 
 
 def _operation(manifest: Record, token: str) -> Record:

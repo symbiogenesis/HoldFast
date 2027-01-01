@@ -9,9 +9,8 @@ from __future__ import annotations
 
 import hashlib
 import heapq
-import re
 import tempfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -226,10 +225,6 @@ def _poly_mul(lhs: Poly, rhs: Poly) -> Poly:
     return _poly_clean(out)
 
 
-def _poly_vars(poly: Poly) -> set[int | str]:
-    return {v for mono in poly for v in mono}
-
-
 def _constant_value(poly: Poly) -> int | None:
     if not poly:
         return 0
@@ -248,10 +243,6 @@ def _linear_components(poly: Poly) -> tuple[int, dict[int | str, int]] | None:
             return None
         coeffs[mono[0]] = coeff
     return const, coeffs
-
-
-def _poly_eq(lhs: Poly, rhs: Poly) -> bool:
-    return lhs == rhs
 
 
 def _coefficientwise_le(lhs: Poly, rhs: Poly) -> bool:
@@ -296,21 +287,15 @@ def _expr_to_poly(expr: GradeExpr, domain: InferenceDomain) -> Poly | None:
         return _poly_lit(val)
     if isinstance(expr, GradeVar):
         return _poly_var(expr.var_id)
-    if isinstance(expr, GradeAdd):
-        lhs_poly = _expr_to_poly(expr.lhs, domain)
-        rhs_poly = _expr_to_poly(expr.rhs, domain)
-        if lhs_poly is None or rhs_poly is None:
-            return None
-        polynomial_sum = _poly_add(lhs_poly, rhs_poly)
-        return _presence_poly(polynomial_sum) if domain == InferenceDomain.PRESENCE else polynomial_sum
-    if isinstance(expr, GradeMul):
-        lhs_poly = _expr_to_poly(expr.lhs, domain)
-        rhs_poly = _expr_to_poly(expr.rhs, domain)
-        if lhs_poly is None or rhs_poly is None:
-            return None
-        product = _poly_mul(lhs_poly, rhs_poly)
-        return _presence_poly(product) if domain == InferenceDomain.PRESENCE else product
-    return None
+    if isinstance(expr, GradeJoin):
+        return None
+    lhs_poly = _expr_to_poly(expr.lhs, domain)
+    rhs_poly = _expr_to_poly(expr.rhs, domain)
+    if lhs_poly is None or rhs_poly is None:
+        return None
+    combine = _poly_add if isinstance(expr, GradeAdd) else _poly_mul
+    result = combine(lhs_poly, rhs_poly)
+    return _presence_poly(result) if domain == InferenceDomain.PRESENCE else result
 
 
 def _presence_poly(poly: Poly) -> Poly:
@@ -348,9 +333,7 @@ def _eval_concrete(expr: GradeExpr, env: Mapping[int | str, int], domain: Infere
 
 
 def _allows_concrete(domain: InferenceDomain, op: ConstraintOp, lhs: int, rhs: int) -> bool:
-    if domain == InferenceDomain.NAT_EXACT:
-        return lhs == rhs
-    if domain == InferenceDomain.LINEAR:
+    if domain_is_exact(domain):
         return lhs == rhs
     if domain == InferenceDomain.NAT_BOUND:
         return lhs == rhs if op == "eq" else lhs <= rhs
@@ -370,22 +353,6 @@ def _simplify_joins(
     """Simplify GradeJoin nodes when branches agree or order is decidable."""
     if isinstance(expr, (GradeLit, GradeVar)):
         return expr, None
-    if isinstance(expr, GradeAdd):
-        lhs, lhs_error = _simplify_joins(expr.lhs, domain)
-        if lhs_error is not None:
-            return expr, lhs_error
-        rhs, rhs_error = _simplify_joins(expr.rhs, domain)
-        if rhs_error is not None:
-            return expr, rhs_error
-        return GradeAdd(lhs, rhs), None
-    if isinstance(expr, GradeMul):
-        lhs, lhs_error = _simplify_joins(expr.lhs, domain)
-        if lhs_error is not None:
-            return expr, lhs_error
-        rhs, rhs_error = _simplify_joins(expr.rhs, domain)
-        if rhs_error is not None:
-            return expr, rhs_error
-        return GradeMul(lhs, rhs), None
 
     lhs, lhs_error = _simplify_joins(expr.lhs, domain)
     if lhs_error is not None:
@@ -393,6 +360,11 @@ def _simplify_joins(
     rhs, rhs_error = _simplify_joins(expr.rhs, domain)
     if rhs_error is not None:
         return expr, rhs_error
+    if isinstance(expr, GradeAdd):
+        return GradeAdd(lhs, rhs), None
+    if isinstance(expr, GradeMul):
+        return GradeMul(lhs, rhs), None
+
     lhs_poly = _expr_to_poly(lhs, domain)
     rhs_poly = _expr_to_poly(rhs, domain)
     if lhs_poly is not None and rhs_poly is not None:
@@ -406,7 +378,7 @@ def _simplify_joins(
             if domain == InferenceDomain.PRESENCE:
                 return GradeLit(1 if (lhs_const > 0 or rhs_const > 0) else 0), None
             return GradeLit(max(lhs_const, rhs_const)), None
-        if _poly_eq(lhs_poly, rhs_poly):
+        if lhs_poly == rhs_poly:
             return lhs, None
         if not domain_is_exact(domain):
             if _coefficientwise_le(lhs_poly, rhs_poly):
@@ -474,6 +446,21 @@ def _effective_op(op: ConstraintOp, domain: InferenceDomain) -> ConstraintOp:
     return "eq" if domain_is_exact(domain) else op
 
 
+type _Coefficients = dict[int | str, int]
+
+
+def _cancel_terms(lhs: _Coefficients, rhs: _Coefficients) -> tuple[_Coefficients, _Coefficients]:
+    left: _Coefficients = {}
+    right: _Coefficients = {}
+    for var in set(lhs) | set(rhs):
+        difference = lhs.get(var, 0) - rhs.get(var, 0)
+        if difference > 0:
+            left[var] = difference
+        elif difference < 0:
+            right[var] = -difference
+    return left, right
+
+
 def _resolve_linear_equality(
     lhs_poly: Poly,
     rhs_poly: Poly,
@@ -486,76 +473,48 @@ def _resolve_linear_equality(
         return False, {}, None, None
     lhs_const, lhs_coeffs = lhs_linear
     rhs_const, rhs_coeffs = rhs_linear
-    # Cancel common terms on both sides.
     common_const = min(lhs_const, rhs_const)
     lhs_offset = lhs_const - common_const
     rhs_offset = rhs_const - common_const
-    lhs_terms: dict[int | str, int] = {}
-    rhs_terms: dict[int | str, int] = {}
-    for v in set(lhs_coeffs) | set(rhs_coeffs):
-        lhs_coeff = lhs_coeffs.get(v, 0)
-        rhs_coeff = rhs_coeffs.get(v, 0)
-        if lhs_coeff > rhs_coeff:
-            lhs_terms[v] = lhs_coeff - rhs_coeff
-        elif rhs_coeff > lhs_coeff:
-            rhs_terms[v] = rhs_coeff - lhs_coeff
+    lhs_terms, rhs_terms = _cancel_terms(lhs_coeffs, rhs_coeffs)
 
     if not lhs_terms and not rhs_terms:
         if lhs_offset != rhs_offset:
             return False, {}, None, f"unsatisfiable equality {lhs_const} == {rhs_const}"
         return True, {}, None, None
 
-    # All variables on one side equal a constant on the other side.
-    if lhs_terms and not rhs_terms:
-        if lhs_offset > rhs_offset:
-            return False, {}, None, f"unsatisfiable equality: left side >= {lhs_offset} > {rhs_offset}"
-        target = rhs_offset - lhs_offset
-        if target == 0:
-            # Sum of positive-coefficient naturals == 0 -> all 0.
-            return True, dict.fromkeys(lhs_terms, 0), None, None
-        if len(lhs_terms) == 1:
-            (v, coeff) = next(iter(lhs_terms.items()))
-            if target % coeff != 0:
-                return False, {}, None, f"unsatisfiable divisibility: {coeff} * {v} == {target}"
-            val = target // coeff
-            if domain == InferenceDomain.AFFINE and val > 1:
-                return False, {}, None, f"affine variable {v!r} cannot take value {val} > 1"
-            return True, {v: val}, None, None
-        return False, {}, None, None
+    # For a constant target, solve the same equation in either orientation.
+    if not lhs_terms or not rhs_terms:
+        if lhs_terms:
+            terms, offset, target, side = lhs_terms, lhs_offset, rhs_offset, "left"
+        else:
+            terms, offset, target, side = rhs_terms, rhs_offset, lhs_offset, "right"
+        if offset > target:
+            return False, {}, None, f"unsatisfiable equality: {side} side >= {offset} > {target}"
+        if offset == target:
+            return True, dict.fromkeys(terms, 0), None, None
+        if len(terms) != 1:
+            return False, {}, None, None
+        (v, coeff), = terms.items()
+        target -= offset
+        val, remainder = divmod(target, coeff)
+        if remainder:
+            return False, {}, None, f"unsatisfiable divisibility: {coeff} * {v} == {target}"
+        if domain == InferenceDomain.AFFINE and val > 1:
+            return False, {}, None, f"affine variable {v!r} cannot take value {val} > 1"
+        return True, {v: val}, None, None
 
-    if rhs_terms and not lhs_terms:
-        if rhs_offset > lhs_offset:
-            return False, {}, None, f"unsatisfiable equality: right side >= {rhs_offset} > {lhs_offset}"
-        target = lhs_offset - rhs_offset
-        if target == 0:
-            return True, dict.fromkeys(rhs_terms, 0), None, None
-        if len(rhs_terms) == 1:
-            (v, coeff) = next(iter(rhs_terms.items()))
-            if target % coeff != 0:
-                return False, {}, None, f"unsatisfiable divisibility: {coeff} * {v} == {target}"
-            val = target // coeff
-            if domain == InferenceDomain.AFFINE and val > 1:
-                return False, {}, None, f"affine variable {v!r} cannot take value {val} > 1"
-            return True, {v: val}, None, None
-        return False, {}, None, None
-
-    # Variable isolation: 1*x == expr (with x not in expr).
-    if lhs_offset == 0 and len(lhs_terms) == 1:
-        (v, coeff) = next(iter(lhs_terms.items()))
-        if coeff == 1 and v not in rhs_terms:
-            isolated_rhs: Poly = {
-                **({(): rhs_offset} if rhs_offset > 0 else {}),
-                **{(k,): c for k, c in rhs_terms.items()},
-            }
-            return True, {}, (v, _poly_to_expr(isolated_rhs)), None
-    if rhs_offset == 0 and len(rhs_terms) == 1:
-        (v, coeff) = next(iter(rhs_terms.items()))
-        if coeff == 1 and v not in lhs_terms:
-            isolated_lhs: Poly = {
-                **({(): lhs_offset} if lhs_offset > 0 else {}),
-                **{(k,): c for k, c in lhs_terms.items()},
-            }
-            return True, {}, (v, _poly_to_expr(isolated_lhs)), None
+    # Isolate a single variable, preferring the left when both sides qualify.
+    for terms, offset, other, constant in (
+        (lhs_terms, lhs_offset, rhs_terms, rhs_offset),
+        (rhs_terms, rhs_offset, lhs_terms, lhs_offset),
+    ):
+        if offset == 0 and len(terms) == 1:
+            (v, coeff), = terms.items()
+            if coeff == 1 and v not in other:
+                isolated = _poly_lit(constant)
+                isolated.update({(k,): c for k, c in other.items()})
+                return True, {}, (v, _poly_to_expr(isolated)), None
 
     return False, {}, None, None
 
@@ -578,54 +537,22 @@ def _propagate_presence(
             if not _allows_concrete(InferenceDomain.PRESENCE, item.op, lhs_const, rhs_const):
                 return remaining, assignments, f"unsatisfiable Presence constraint {lhs_const} {item.op} {rhs_const}"
             continue
-        if _poly_eq(lhs_poly, rhs_poly) or (item.op == "le" and _coefficientwise_le(lhs_poly, rhs_poly)):
+        if lhs_poly == rhs_poly or (item.op == "le" and _coefficientwise_le(lhs_poly, rhs_poly)):
             continue
-        if item.op == "le":
-            # lhs <= 0 -> every monomial of lhs must be 0; single-var monomials force var=0.
-            if rhs_const == 0:
-                forced = False
-                for mono in lhs_poly:
-                    if len(mono) == 1:
-                        assignments[mono[0]] = 0
-                        forced = True
-                if forced:
-                    continue
-            # For a single Presence monomial, 1 <= v1 * ... * vk forces each vi = 1.
-            if lhs_const == 1 and len(rhs_poly) == 1:
-                mono = next(iter(rhs_poly))
-                if mono:
-                    for v in mono:
-                        assignments[v] = 1
-                    continue
-        else:
-            if rhs_const == 0:
-                forced = False
-                for mono in lhs_poly:
-                    if len(mono) == 1:
-                        assignments[mono[0]] = 0
-                        forced = True
-                if forced:
-                    continue
-            if lhs_const == 0:
-                forced = False
-                for mono in rhs_poly:
-                    if len(mono) == 1:
-                        assignments[mono[0]] = 0
-                        forced = True
-                if forced:
-                    continue
-            if rhs_const == 1 and len(lhs_poly) == 1:
-                mono = next(iter(lhs_poly))
-                if mono:
-                    for v in mono:
-                        assignments[v] = 1
-                    continue
-            if lhs_const == 1 and len(rhs_poly) == 1:
-                mono = next(iter(rhs_poly))
-                if mono:
-                    for v in mono:
-                        assignments[v] = 1
-                    continue
+        # A zero upper bound forces every single-variable monomial to zero.
+        # An equality also allows the reversed orientation.
+        if rhs_const == 0 or (item.op == "eq" and lhs_const == 0):
+            poly = lhs_poly if rhs_const == 0 else rhs_poly
+            forced = {mono[0]: 0 for mono in poly if len(mono) == 1}
+            if forced:
+                assignments.update(forced)
+                continue
+        # A single product bounded below by one needs every factor present.
+        if lhs_const == 1 or (item.op == "eq" and rhs_const == 1):
+            poly = rhs_poly if lhs_const == 1 else lhs_poly
+            if len(poly) == 1:
+                assignments.update(dict.fromkeys(next(iter(poly)), 1))
+                continue
         remaining.append(item)
     return remaining, assignments, None
 
@@ -666,14 +593,7 @@ def _solve_bounded_inequalities(
         rhs_const, rhs_coeffs = rhs_linear
         common_const = min(lhs_const, rhs_const)
         lhs_offset, rhs_offset = lhs_const - common_const, rhs_const - common_const
-        lhs_terms: dict[int | str, int] = {}
-        rhs_terms: dict[int | str, int] = {}
-        for v in set(lhs_coeffs) | set(rhs_coeffs):
-            lhs_coeff, rhs_coeff = lhs_coeffs.get(v, 0), rhs_coeffs.get(v, 0)
-            if lhs_coeff > rhs_coeff:
-                lhs_terms[v] = lhs_coeff - rhs_coeff
-            elif rhs_coeff > lhs_coeff:
-                rhs_terms[v] = rhs_coeff - lhs_coeff
+        lhs_terms, rhs_terms = _cancel_terms(lhs_coeffs, rhs_coeffs)
 
         if not lhs_terms and not rhs_terms:
             if lhs_offset > rhs_offset:
@@ -869,39 +789,17 @@ def _classify_residual(
 ) -> ResidualGoal:
     lhs_poly = _expr_to_poly(item.lhs, domain)
     rhs_poly = _expr_to_poly(item.rhs, domain)
-    remaining_variables = sorted(expr_vars(item.lhs) | expr_vars(item.rhs), key=_var_sort_key)
-    span = item.original.origin_span
+    variables = tuple(sorted(expr_vars(item.lhs) | expr_vars(item.rhs), key=_var_sort_key))
+    kind: ResidualKind
     if lhs_poly is None or rhs_poly is None:
-        return ResidualGoal(
-            item.original,
-            "ambiguous",
-            f"unresolved branch join in {domain.value}",
-            tuple(remaining_variables),
-            span,
-        )
-    if _linear_components(lhs_poly) is None or _linear_components(rhs_poly) is None:
-        return ResidualGoal(
-            item.original,
-            "non_linear",
-            f"unresolved non-linear grade constraint in {domain.value}",
-            tuple(remaining_variables),
-            span,
-        )
-    if len(remaining_variables) > 1:
-        return ResidualGoal(
-            item.original,
-            "ambiguous",
-            f"ambiguous multi-variable grade constraint in {domain.value}",
-            tuple(remaining_variables),
-            span,
-        )
-    return ResidualGoal(
-        item.original,
-        "underconstrained",
-        f"underconstrained grade constraint in {domain.value}",
-        tuple(remaining_variables),
-        span,
-    )
+        kind, detail = "ambiguous", "unresolved branch join"
+    elif _linear_components(lhs_poly) is None or _linear_components(rhs_poly) is None:
+        kind, detail = "non_linear", "unresolved non-linear grade constraint"
+    elif len(variables) > 1:
+        kind, detail = "ambiguous", "ambiguous multi-variable grade constraint"
+    else:
+        kind, detail = "underconstrained", "underconstrained grade constraint"
+    return ResidualGoal(item.original, kind, f"{detail} in {domain.value}", variables, item.original.origin_span)
 
 
 def _var_index_map(
@@ -1012,7 +910,7 @@ def _emit_certificate(
             can_generalize
             and lhs_poly is not None
             and rhs_poly is not None
-            and _poly_eq(lhs_poly, rhs_poly)
+            and lhs_poly == rhs_poly
         )
         universal_le = (
             can_generalize
@@ -1199,16 +1097,25 @@ def solve_constraints(
     resolved_domain = coerce_domain(domain)
     constraint_tuple = tuple(constraints)
 
+    concrete: dict[int | str, int] = {}
+    steps = 0
+
+    def unfinished(
+        status: Literal["residual", "inconsistent", "budget_exhausted"],
+        residuals: tuple[ResidualGoal, ...],
+    ) -> InferenceResult:
+        return InferenceResult(status, resolved_domain, dict(concrete), residuals, None, steps)
+
+    def inconsistent(
+        message: str, variables: Iterable[int | str] = (), constraint: GradeConstraint | None = None,
+    ) -> InferenceResult:
+        span = constraint.origin_span if constraint is not None else _DEFAULT_SPAN
+        goal = ResidualGoal(constraint, "inconsistent", message, tuple(sorted(variables, key=_var_sort_key)), span)
+        return unfinished("inconsistent", (goal,))
+
     domain_err = _constraint_domain_check(constraint_tuple, metas, resolved_domain)
     if domain_err is not None:
-        return InferenceResult(
-            status="inconsistent",
-            domain=resolved_domain,
-            assignments={},
-            residuals=(domain_err,),
-            certificate=None,
-            steps_used=0,
-        )
+        return unfinished("inconsistent", (domain_err,))
 
     constrained_ids: set[int | str] = set()
     for c in constraint_tuple:
@@ -1218,9 +1125,7 @@ def solve_constraints(
         _ActiveConstraint(c, c.lhs, _effective_op(c.op, resolved_domain), c.rhs)
         for c in constraint_tuple
     ]
-    concrete: dict[int | str, int] = {}
     symbolic: dict[int | str, GradeExpr] = {}
-    steps = 0
 
     def _apply_substitutions(expr: GradeExpr) -> GradeExpr:
         if isinstance(expr, GradeLit):
@@ -1235,9 +1140,7 @@ def solve_constraints(
         next_active: list[_ActiveConstraint] = []
 
         for idx, item in enumerate(active):
-            steps += 1
-            if steps > max_steps:
-                remaining_items = active[idx:]
+            if steps >= max_steps:
                 residuals = tuple(
                     ResidualGoal(
                         rem.original,
@@ -1246,36 +1149,18 @@ def solve_constraints(
                         tuple(sorted(expr_vars(rem.lhs) | expr_vars(rem.rhs), key=_var_sort_key)),
                         rem.original.origin_span,
                     )
-                    for rem in remaining_items
+                    for rem in active[idx:]
                 )
-                return InferenceResult(
-                    status="budget_exhausted",
-                    domain=resolved_domain,
-                    assignments=dict(concrete),
-                    residuals=residuals,
-                    certificate=None,
-                    steps_used=steps - 1,
-                )
+                return unfinished("budget_exhausted", residuals)
+            steps += 1
             lhs = _apply_substitutions(item.lhs)
             rhs = _apply_substitutions(item.rhs)
             lhs, lhs_join_error = _simplify_joins(lhs, resolved_domain)
             rhs, rhs_join_error = _simplify_joins(rhs, resolved_domain)
             if lhs_join_error is not None or rhs_join_error is not None:
-                return InferenceResult(
-                    status="inconsistent",
-                    domain=resolved_domain,
-                    assignments=dict(concrete),
-                    residuals=(
-                        ResidualGoal(
-                            item.original,
-                            "inconsistent",
-                            lhs_join_error or rhs_join_error or "inconsistent branch join",
-                            tuple(sorted(expr_vars(lhs) | expr_vars(rhs), key=_var_sort_key)),
-                            item.original.origin_span,
-                        ),
-                    ),
-                    certificate=None,
-                    steps_used=steps,
+                return inconsistent(
+                    lhs_join_error or rhs_join_error or "inconsistent branch join",
+                    expr_vars(lhs) | expr_vars(rhs), item.original,
                 )
             # Split GradeJoin(a, b) <= rhs into (a <= rhs) and (b <= rhs) for bounded domains.
             if (
@@ -1296,21 +1181,9 @@ def solve_constraints(
             rhs_value = _eval_concrete(rhs, concrete, resolved_domain)
             if lhs_value is not None and rhs_value is not None:
                 if not _allows_concrete(resolved_domain, item.op, lhs_value, rhs_value):
-                    return InferenceResult(
-                        status="inconsistent",
-                        domain=resolved_domain,
-                        assignments=dict(concrete),
-                        residuals=(
-                            ResidualGoal(
-                                item.original,
-                                "inconsistent",
-                                f"constraint {lhs_value} {item.op} {rhs_value} fails in {resolved_domain.value}",
-                                tuple(sorted(expr_vars(lhs) | expr_vars(rhs), key=_var_sort_key)),
-                                item.original.origin_span,
-                            ),
-                        ),
-                        certificate=None,
-                        steps_used=steps,
+                    return inconsistent(
+                        f"constraint {lhs_value} {item.op} {rhs_value} fails in {resolved_domain.value}",
+                        expr_vars(lhs) | expr_vars(rhs), item.original,
                     )
                 progress = True
                 continue
@@ -1318,7 +1191,7 @@ def solve_constraints(
             lhs_poly = _expr_to_poly(lhs, resolved_domain)
             rhs_poly = _expr_to_poly(rhs, resolved_domain)
             if lhs_poly is not None and rhs_poly is not None:
-                if (item.op == "eq" and _poly_eq(lhs_poly, rhs_poly)) or (
+                if (item.op == "eq" and lhs_poly == rhs_poly) or (
                     item.op == "le"
                     and not domain_is_exact(resolved_domain)
                     and _coefficientwise_le(lhs_poly, rhs_poly)
@@ -1331,40 +1204,13 @@ def solve_constraints(
                         lhs_poly, rhs_poly, resolved_domain,
                     )
                     if err is not None:
-                        return InferenceResult(
-                            status="inconsistent",
-                            domain=resolved_domain,
-                            assignments=dict(concrete),
-                            residuals=(
-                                ResidualGoal(
-                                    item.original,
-                                    "inconsistent",
-                                    err,
-                                    tuple(sorted(expr_vars(lhs) | expr_vars(rhs), key=_var_sort_key)),
-                                    item.original.origin_span,
-                                ),
-                            ),
-                            certificate=None,
-                            steps_used=steps,
-                        )
+                        return inconsistent(err, expr_vars(lhs) | expr_vars(rhs), item.original)
                     if resolved:
                         for v, val in new_assignments.items():
                             if v in concrete and concrete[v] != val:
-                                return InferenceResult(
-                                    status="inconsistent",
-                                    domain=resolved_domain,
-                                    assignments=dict(concrete),
-                                    residuals=(
-                                        ResidualGoal(
-                                            item.original,
-                                            "inconsistent",
-                                            f"conflicting values for {v!r}: {concrete[v]} vs {val}",
-                                            (v,),
-                                            item.original.origin_span,
-                                        ),
-                                    ),
-                                    certificate=None,
-                                    steps_used=steps,
+                                return inconsistent(
+                                    f"conflicting values for {v!r}: {concrete[v]} vs {val}",
+                                    (v,), item.original,
                                 )
                             concrete[v] = val
                         if substitution is not None:
@@ -1386,40 +1232,16 @@ def solve_constraints(
                         rhs_const, rhs_coeffs = rhs_linear
                         if lhs_coeffs and not rhs_coeffs:
                             if lhs_const > rhs_const:
-                                return InferenceResult(
-                                    status="inconsistent",
-                                    domain=resolved_domain,
-                                    assignments=dict(concrete),
-                                    residuals=(
-                                        ResidualGoal(
-                                            item.original,
-                                            "inconsistent",
-                                            f"unsatisfiable inequality: left side >= {lhs_const} > {rhs_const}",
-                                            tuple(sorted(lhs_coeffs, key=_var_sort_key)),
-                                            item.original.origin_span,
-                                        ),
-                                    ),
-                                    certificate=None,
-                                    steps_used=steps,
+                                return inconsistent(
+                                    f"unsatisfiable inequality: left side >= {lhs_const} > {rhs_const}",
+                                    lhs_coeffs, item.original,
                                 )
                             if lhs_const == rhs_const:
                                 for v in lhs_coeffs:
                                     if v in concrete and concrete[v] != 0:
-                                        return InferenceResult(
-                                            status="inconsistent",
-                                            domain=resolved_domain,
-                                            assignments=dict(concrete),
-                                            residuals=(
-                                                ResidualGoal(
-                                                    item.original,
-                                                    "inconsistent",
-                                                    f"conflicting values for {v!r}: {concrete[v]} vs 0",
-                                                    (v,),
-                                                    item.original.origin_span,
-                                                ),
-                                            ),
-                                            certificate=None,
-                                            steps_used=steps,
+                                        return inconsistent(
+                                            f"conflicting values for {v!r}: {concrete[v]} vs 0",
+                                            (v,), item.original,
                                         )
                                     concrete[v] = 0
                                 progress = True
@@ -1430,34 +1252,10 @@ def solve_constraints(
         if resolved_domain == InferenceDomain.PRESENCE and next_active:
             next_active, presence_assignments, presence_error = _propagate_presence(next_active)
             if presence_error is not None:
-                return InferenceResult(
-                    status="inconsistent",
-                    domain=resolved_domain,
-                    assignments=dict(concrete),
-                    residuals=(
-                        ResidualGoal(None, "inconsistent", presence_error, (), ()),
-                    ),
-                    certificate=None,
-                    steps_used=steps,
-                )
+                return inconsistent(presence_error)
             for v, val in presence_assignments.items():
                 if v in concrete and concrete[v] != val:
-                    return InferenceResult(
-                        status="inconsistent",
-                        domain=resolved_domain,
-                        assignments=dict(concrete),
-                        residuals=(
-                            ResidualGoal(
-                                None,
-                                "inconsistent",
-                                f"conflicting Presence values for {v!r}: {concrete[v]} vs {val}",
-                                (v,),
-                                (),
-                            ),
-                        ),
-                        certificate=None,
-                        steps_used=steps,
-                    )
+                    return inconsistent(f"conflicting Presence values for {v!r}: {concrete[v]} vs {val}", (v,))
                 if v not in concrete:
                     concrete[v] = val
                     progress = True
@@ -1467,21 +1265,9 @@ def solve_constraints(
             rhs_value = _eval_concrete(symbolic[symbolic_id], concrete, resolved_domain)
             if rhs_value is not None:
                 if resolved_domain == InferenceDomain.AFFINE and rhs_value > 1:
-                    return InferenceResult(
-                        status="inconsistent",
-                        domain=resolved_domain,
-                        assignments=dict(concrete),
-                        residuals=(
-                            ResidualGoal(
-                                None,
-                                "inconsistent",
-                                f"affine variable {symbolic_id!r} resolved to {rhs_value} > 1",
-                                (symbolic_id,),
-                                (),
-                            ),
-                        ),
-                        certificate=None,
-                        steps_used=steps,
+                    return inconsistent(
+                        f"affine variable {symbolic_id!r} resolved to {rhs_value} > 1",
+                        (symbolic_id,),
                     )
                 concrete[symbolic_id] = rhs_value
                 del symbolic[symbolic_id]
@@ -1529,28 +1315,15 @@ def solve_constraints(
                 active, resolved_domain, all_meta_ids, concrete, steps, max_steps
             )
             if bound_err is not None:
-                return InferenceResult(
-                    status=bound_err.kind if bound_err.kind in {"inconsistent", "budget_exhausted"} else "residual",
-                    domain=resolved_domain,
-                    assignments=dict(concrete),
-                    residuals=(bound_err,),
-                    certificate=None,
-                    steps_used=steps,
-                )
+                status = bound_err.kind if bound_err.kind in {"inconsistent", "budget_exhausted"} else "residual"
+                return unfinished(status, (bound_err,))
             if solved_bounds is not None:
                 concrete = solved_bounds
                 active = []
 
     if active:
         residuals = tuple(_classify_residual(item, resolved_domain) for item in active)
-        return InferenceResult(
-            status="residual",
-            domain=resolved_domain,
-            assignments=dict(concrete),
-            residuals=residuals,
-            certificate=None,
-            steps_used=steps,
-        )
+        return unfinished("residual", residuals)
 
     # Check if declared metas remain completely unconstrained by any constraint.
     unconstrained = [
@@ -1568,34 +1341,15 @@ def solve_constraints(
             )
             for m in unconstrained
         )
-        return InferenceResult(
-            status="residual",
-            domain=resolved_domain,
-            assignments=dict(concrete),
-            residuals=residuals,
-            certificate=None,
-            steps_used=steps,
-        )
+        return unfinished("residual", residuals)
 
     # Final check on symbolic substitutions whose RHS still contains unsolved metavariables.
     if symbolic:
         unresolved_vars = tuple(sorted(symbolic, key=_var_sort_key))
-        return InferenceResult(
-            status="residual",
-            domain=resolved_domain,
-            assignments=dict(concrete),
-            residuals=(
-                ResidualGoal(
-                    None,
-                    "underconstrained",
-                    f"underconstrained metavariables: {unresolved_vars}",
-                    unresolved_vars,
-                    (),
-                ),
-            ),
-            certificate=None,
-            steps_used=steps,
+        goal = ResidualGoal(
+            None, "underconstrained", f"underconstrained metavariables: {unresolved_vars}", unresolved_vars,
         )
+        return unfinished("residual", (goal,))
 
     # Assign 0 to bounded metas with universally satisfied constraints, e.g. 0 <= m.
     if not domain_is_exact(resolved_domain):
@@ -1611,21 +1365,9 @@ def solve_constraints(
         if lhs_value is not None and rhs_value is not None and not _allows_concrete(
             resolved_domain, effective_op, lhs_value, rhs_value,
         ):
-            return InferenceResult(
-                status="inconsistent",
-                domain=resolved_domain,
-                assignments=dict(concrete),
-                residuals=(
-                    ResidualGoal(
-                        c,
-                        "inconsistent",
-                        f"final verification failed: {lhs_value} {effective_op} {rhs_value} in {resolved_domain.value}",
-                        tuple(sorted(expr_vars(c.lhs) | expr_vars(c.rhs), key=_var_sort_key)),
-                        c.origin_span,
-                    ),
-                ),
-                certificate=None,
-                steps_used=steps,
+            return inconsistent(
+                f"final verification failed: {lhs_value} {effective_op} {rhs_value} in {resolved_domain.value}",
+                expr_vars(c.lhs) | expr_vars(c.rhs), c,
             )
 
     certificate = _emit_certificate(resolved_domain, constraint_tuple, concrete)
@@ -1645,6 +1387,3 @@ def solve_constraints(
 def parse_rocq_assumptions_count(gallina: str) -> int:
     """Count declared axioms in emitted Gallina using :mod:`toolchain.solver_ledger`."""
     return len(solver_ledger.ledger(gallina))
-
-
-_SANITY_IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")

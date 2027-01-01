@@ -4,8 +4,7 @@
 from pathlib import Path
 from typing import Final
 
-from toolchain import packet_bundle, packet_clight_binding, packet_clight_caller
-from toolchain.hashing import read_bounded, sha256_bytes
+from toolchain import packet_clight_binding, packet_clight_caller
 
 type Record = dict[str, object]
 
@@ -133,48 +132,35 @@ NODES: Final = (
     "skip",
     "decision",
 )
-_EXPECTED: Final = ("\n".join(NODES) + "\n").encode("ascii")
 _TYPES: Final = {
     "i32": "type_int32s", "u32": "(Tint I32 Unsigned noattr)", "bool": "type_bool",
     **packet_clight_binding._TYPES,
 }
-
-
-def _check(raw: bytes) -> None:
-    if raw != _EXPECTED:
-        raise ValueError("internal validator guards differ from the checked statements")
+_MUTATIONS: Final = (
+    ("destination_minimum", b"372:u64,8:u64", b"372:u64,7:u64"),
+    ("packet_minimum", b"377:u64,4:u64", b"377:u64,3:u64"),
+    ("disjoint_target", b"holdfast_span_disjoint#60", b"holdfast_span_disjoint#61"),
+    ("disjoint_result", b"not:i32(__vos_typed_94_13", b"cast:i32(__vos_typed_94_13"),
+    ("framing_exit", b"reject 382", b"reject 412"),
+    ("magic", b"86:u32", b"85:u32"),
+    ("flags", b"flags#84", b"magic#82"),
+    ("boolean_cast", b"cast:bool", b"cast:i32"),
+    ("header_exit", b"reject 412", b"reject 441"),
+    ("limit", b"425:u64,4:u64", b"425:u64,5:u64"),
+    ("short_circuit", b"if not:i32", b"if cast:i32"),
+    ("length_offset", b"16:i64", b"8:i64"),
+    ("descriptor", b"dst#61", b"pkt#64"),
+    ("comparison", b"gt:i32(__vos_typed_94_77", b"lt:i32(__vos_typed_94_77"),
+    ("length_exit", b"reject 441\nskip", b"skip\nreject 441"),
+)
 
 
 def observe(work: Path) -> Record:
-    with packet_bundle.subject(work / "observed", "packet-guards.txt").open("rb") as stream:
-        raw = read_bounded(stream, len(_EXPECTED))
-    _check(raw)
-    refused = []
-    for label, old, new in (
-        ("destination_minimum", b"372:u64,8:u64", b"372:u64,7:u64"),
-        ("packet_minimum", b"377:u64,4:u64", b"377:u64,3:u64"),
-        ("disjoint_target", b"holdfast_span_disjoint#60", b"holdfast_span_disjoint#61"),
-        ("disjoint_result", b"not:i32(__vos_typed_94_13", b"cast:i32(__vos_typed_94_13"),
-        ("framing_exit", b"reject 382", b"reject 412"),
-        ("magic", b"86:u32", b"85:u32"),
-        ("flags", b"flags#84", b"magic#82"),
-        ("boolean_cast", b"cast:bool", b"cast:i32"),
-        ("header_exit", b"reject 412", b"reject 441"),
-        ("limit", b"425:u64,4:u64", b"425:u64,5:u64"),
-        ("short_circuit", b"if not:i32", b"if cast:i32"),
-        ("length_offset", b"16:i64", b"8:i64"),
-        ("descriptor", b"dst#61", b"pkt#64"),
-        ("comparison", b"gt:i32(__vos_typed_94_77", b"lt:i32(__vos_typed_94_77"),
-        ("length_exit", b"reject 441\nskip", b"skip\nreject 441"),
-    ):
-        try:
-            _check(raw.replace(old, new, 1))
-        except ValueError:
-            refused.append(label)
-        else:
-            raise ValueError(f"validator guard control passed unexpectedly: {label}")
-    return {"nodes": raw.decode("ascii").splitlines(), "nodes_sha256": sha256_bytes(raw),
-            "refused_observations": refused}
+    return packet_clight_binding.observe_statements(
+        work, "packet-guards.txt", NODES, _MUTATIONS,
+        mismatch="internal validator guards differ from the checked statements",
+        subject="validator guard",
+    )
 
 
 def _expression(token: str) -> str:

@@ -6,13 +6,11 @@ from pathlib import Path
 from typing import Final
 
 from toolchain import (
-    packet_bundle,
     packet_clight_binding,
     packet_clight_caller,
     packet_clight_dump,
     packet_clight_guards,
 )
-from toolchain.hashing import read_bounded, sha256_bytes
 from toolchain.jsonutil import canonical_bytes
 
 type Record = dict[str, object]
@@ -66,40 +64,27 @@ NODES: Final = (
     "__vos_typed_94_31_result#396:*struct#1 0:u64 8:u64 cast:u8(0:u32)",
     "header",
 )
-_EXPECTED: Final = ("\n".join(NODES) + "\n").encode("ascii")
-
-
-def _check(raw: bytes) -> None:
-    if raw != _EXPECTED:
-        raise ValueError("internal packet fill call or loop differs from the checked statements")
+_MUTATIONS: Final = (
+    ("guard", b"skip\nbreak", b"break\nskip"),
+    ("cursor", b" 0:i64\n", b" 8:i64\n"),
+    ("stride", b"1:i64)", b"2:i64)"),
+    ("store_address", b"void(*u8,u8) __vos_typed_55_9", b"void(*u8,u8) __vos_typed_55_3"),
+    ("increment", b"1:i32)", b"2:i32)"),
+    ("wrong_destination", b"dst#61", b"pkt#64"),
+    ("call_target", b"call holdfast_span_fill#55", b"call holdfast_span_fill#56"),
+    ("starting_offset", b" 0:u64 8:u64", b" 1:u64 8:u64"),
+    ("short_fill", b" 8:u64", b" 7:u64"),
+    ("fill_value", b"0:u32", b"1:u32"),
+    ("adjacency", b"header\n", b"skip\nheader\n"),
+)
 
 
 def observe(work: Path) -> Record:
-    with packet_bundle.subject(work / "observed", "packet-fill.txt").open("rb") as stream:
-        raw = read_bounded(stream, len(_EXPECTED))
-    _check(raw)
-    refused = []
-    for label, old, new in (
-        ("guard", b"skip\nbreak", b"break\nskip"),
-        ("cursor", b" 0:i64\n", b" 8:i64\n"),
-        ("stride", b"1:i64)", b"2:i64)"),
-        ("store_address", b"void(*u8,u8) __vos_typed_55_9", b"void(*u8,u8) __vos_typed_55_3"),
-        ("increment", b"1:i32)", b"2:i32)"),
-        ("wrong_destination", b"dst#61", b"pkt#64"),
-        ("call_target", b"call holdfast_span_fill#55", b"call holdfast_span_fill#56"),
-        ("starting_offset", b" 0:u64 8:u64", b" 1:u64 8:u64"),
-        ("short_fill", b" 8:u64", b" 7:u64"),
-        ("fill_value", b"0:u32", b"1:u32"),
-        ("adjacency", b"header\n", b"skip\nheader\n"),
-    ):
-        try:
-            _check(raw.replace(old, new, 1))
-        except ValueError:
-            refused.append(label)
-        else:
-            raise ValueError(f"packet fill control passed unexpectedly: {label}")
-    return {"nodes": raw.decode("ascii").splitlines(), "nodes_sha256": sha256_bytes(raw),
-            "refused_observations": refused}
+    return packet_clight_binding.observe_statements(
+        work, "packet-fill.txt", NODES, _MUTATIONS,
+        mismatch="internal packet fill call or loop differs from the checked statements",
+        subject="packet fill",
+    )
 
 
 def byte_store(manifest: Record, owner: int, index: int) -> Record:

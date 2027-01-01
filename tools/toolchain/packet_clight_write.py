@@ -4,8 +4,7 @@
 from pathlib import Path
 from typing import Final
 
-from toolchain import packet_bundle, packet_clight_binding, packet_clight_caller, packet_clight_fill
-from toolchain.hashing import read_bounded, sha256_bytes
+from toolchain import packet_clight_binding, packet_clight_caller, packet_clight_fill
 
 type Record = dict[str, object]
 
@@ -47,38 +46,25 @@ def _nodes() -> tuple[str, ...]:
 
 
 NODES: Final = _nodes()
-_EXPECTED: Final = ("\n".join(NODES) + "\n").encode("ascii")
-
-
-def _check(raw: bytes) -> None:
-    if raw != _EXPECTED:
-        raise ValueError("internal packet writer or accepted header differs from the checked statements")
+_MUTATIONS: Final = (
+    ("cursor", b" 0:i64\n", b" 8:i64\n"),
+    ("stride", b"1:i64)", b"2:i64)"),
+    ("store_address", b"void(*u8,u8) __vos_typed_52_6", b"void(*u8,u8) __vos_typed_52_1"),
+    ("wrong_destination", b"dst#61", b"pkt#64"),
+    ("call_target", b"call holdfast_span_write#52", b"call holdfast_span_write#53"),
+    ("duplicated_index", b" 2:u64 ", b" 3:u64 "),
+    ("computed_checksum", b"expectedChecksum#83", b"actualChecksum#85"),
+    ("missing_call", b"call holdfast_span_write#52", b"skip"),
+    ("adjacency", b"accepted\n", b"accepted\nskip\n"),
+)
 
 
 def observe(work: Path) -> Record:
-    with packet_bundle.subject(work / "observed", "packet-write.txt").open("rb") as stream:
-        raw = read_bounded(stream, len(_EXPECTED))
-    _check(raw)
-    refused = []
-    for label, old, new in (
-        ("cursor", b" 0:i64\n", b" 8:i64\n"),
-        ("stride", b"1:i64)", b"2:i64)"),
-        ("store_address", b"void(*u8,u8) __vos_typed_52_6", b"void(*u8,u8) __vos_typed_52_1"),
-        ("wrong_destination", b"dst#61", b"pkt#64"),
-        ("call_target", b"call holdfast_span_write#52", b"call holdfast_span_write#53"),
-        ("duplicated_index", b" 2:u64 ", b" 3:u64 "),
-        ("computed_checksum", b"expectedChecksum#83", b"actualChecksum#85"),
-        ("missing_call", b"call holdfast_span_write#52", b"skip"),
-        ("adjacency", b"accepted\n", b"accepted\nskip\n"),
-    ):
-        try:
-            _check(raw.replace(old, new, 1))
-        except ValueError:
-            refused.append(label)
-        else:
-            raise ValueError(f"packet writer control passed unexpectedly: {label}")
-    return {"nodes": raw.decode("ascii").splitlines(), "nodes_sha256": sha256_bytes(raw),
-            "refused_observations": refused}
+    return packet_clight_binding.observe_statements(
+        work, "packet-write.txt", NODES, _MUTATIONS,
+        mismatch="internal packet writer or accepted header differs from the checked statements",
+        subject="packet writer",
+    )
 
 
 def observed_equality(nodes: list[str], manifest: Record) -> tuple[list[Record], str]:

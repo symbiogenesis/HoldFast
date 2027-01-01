@@ -4,8 +4,7 @@
 from pathlib import Path
 from typing import Final
 
-from toolchain import packet_bundle, packet_clight_binding, packet_clight_caller
-from toolchain.hashing import read_bounded, sha256_bytes
+from toolchain import packet_clight_binding, packet_clight_caller
 
 type Record = dict[str, object]
 
@@ -54,36 +53,23 @@ NODES: Final = (
     "move 368 __vos_typed_81_12 acc#79:u8",
     "return __vos_typed_81_12_result#368:u8",
 )
-_EXPECTED: Final = ("\n".join(NODES) + "\n").encode("ascii")
-
-
-def _check(raw: bytes) -> None:
-    if raw != _EXPECTED:
-        raise ValueError("internal checksum loop differs from the checked statement tree")
+_MUTATIONS: Final = (
+    ("seed", b"90:u32", b"91:u32"),
+    ("loop_bound", b"4:u64)", b"5:u64)"),
+    ("exit", b"skip\nbreak", b"break\nskip"),
+    ("selected_byte", b"holdfast_eval_0#80", b"acc#79"),
+    ("xor", b"xor:u32", b"add:u32"),
+    ("increment", b"1:i32", b"2:i32"),
+    ("result", b"return __vos_typed_81_12_result#368", b"return __vos_typed_81_10_result#366"),
+)
 
 
 def observe(work: Path) -> Record:
-    with packet_bundle.subject(work / "observed", "packet-loop.txt").open("rb") as stream:
-        raw = read_bounded(stream, len(_EXPECTED))
-    _check(raw)
-    refused = []
-    for label, old, new in (
-        ("seed", b"90:u32", b"91:u32"),
-        ("loop_bound", b"4:u64)", b"5:u64)"),
-        ("exit", b"skip\nbreak", b"break\nskip"),
-        ("selected_byte", b"holdfast_eval_0#80", b"acc#79"),
-        ("xor", b"xor:u32", b"add:u32"),
-        ("increment", b"1:i32", b"2:i32"),
-        ("result", b"return __vos_typed_81_12_result#368", b"return __vos_typed_81_10_result#366"),
-    ):
-        try:
-            _check(raw.replace(old, new, 1))
-        except ValueError:
-            refused.append(label)
-        else:
-            raise ValueError(f"checksum loop control passed unexpectedly: {label}")
-    return {"nodes": raw.decode("ascii").splitlines(), "nodes_sha256": sha256_bytes(raw),
-            "refused_observations": refused}
+    return packet_clight_binding.observe_statements(
+        work, "packet-loop.txt", NODES, _MUTATIONS,
+        mismatch="internal checksum loop differs from the checked statement tree",
+        subject="checksum loop",
+    )
 
 
 def _expression(token: str) -> str:

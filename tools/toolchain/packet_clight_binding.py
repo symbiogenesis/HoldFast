@@ -1,8 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Translate the [checked reader nodes](packet_clight_reader.py) into a Clight equality in Rocq."""
+"""Check packet observations and translate [reader nodes](packet_clight_reader.py) into a Clight equality in Rocq."""
 
 import re
+from pathlib import Path
 from typing import Final
+
+from toolchain import packet_bundle
+from toolchain.hashing import read_bounded, sha256_bytes
 
 _TYPES: Final = {
     "i32": "type_int32s",
@@ -17,6 +21,35 @@ _TYPES: Final = {
     "struct#1": "(Tstruct 1%positive noattr)",
     "*struct#1": "(Tpointer (Tstruct 1%positive noattr) noattr)",
 }
+
+
+def observe_statements(
+    work: Path, filename: str, nodes: tuple[str, ...], mutations: tuple[tuple[str, bytes, bytes], ...],
+    *, mismatch: str, subject: str,
+) -> dict[str, object]:
+    """Match a complete statement tree, then check that each changed observation fails."""
+    expected = ("\n".join(nodes) + "\n").encode("ascii")
+
+    def check(data: bytes) -> None:
+        if data != expected:
+            raise ValueError(mismatch)
+
+    with packet_bundle.subject(work / "observed", filename).open("rb") as stream:
+        raw = read_bounded(stream, len(expected))
+    check(raw)
+    refused = []
+    for label, old, new in mutations:
+        try:
+            check(raw.replace(old, new, 1))
+        except ValueError:
+            refused.append(label)
+        else:
+            raise ValueError(f"{subject} control passed unexpectedly: {label}")
+    return {
+        "nodes": raw.decode("ascii").splitlines(),
+        "nodes_sha256": sha256_bytes(raw),
+        "refused_observations": refused,
+    }
 
 
 def _variable(token: str) -> tuple[str, str]:
