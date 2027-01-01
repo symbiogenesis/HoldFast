@@ -5,11 +5,12 @@ import hashlib
 import json
 from io import BytesIO
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import toolchain as pure
 from tests.harness import Case, ensure, raises
 from toolchain import ast, compiler_worker, facts
+from toolchain._isolated_worker import read_exact
 from toolchain.pure_session import PureSession
 
 _SOURCE = b"""module Session;
@@ -48,6 +49,16 @@ def _batch(requests: list[tuple[bytes, list[str]]]) -> tuple[list[str], list[obj
         results.append(result if args else result["diagnostic"])
     ensure(not output.read(), "unexpected worker reply")
     return visited, results
+
+
+def _payload_boundaries() -> None:
+    stream = Mock()
+    stream.read.side_effect = [b"ab", b"c", b"de", b"f", b"", b"gh"]
+    ensure(read_exact(stream, 0) == b"", "empty payload consumed a read")
+    ensure(read_exact(stream, 3) == b"abc", "fragmented payload lost bytes")
+    ensure(read_exact(stream, 2) == b"de", "adjacent payload lost bytes")
+    ensure(read_exact(stream, 2) is None, "accepted a truncated payload")
+    ensure(read_exact(stream, 1) is None, "accepted a read past the payload boundary")
 
 
 def _diagnostic_work() -> None:
@@ -139,7 +150,8 @@ def _resolver_budget_after_edit() -> None:
 
 
 def cases() -> list[Case]:
-    return [Case("diagnostics-recheck-changed-declarations", _diagnostic_work),
+    return [Case("fragmented-worker-payload-boundaries", _payload_boundaries),
+            Case("diagnostics-recheck-changed-declarations", _diagnostic_work),
             Case("static-body-and-value-dependencies", _static_reads),
             Case("reordered-declarations-still-require-earlier-bindings", _source_order),
             Case("resolver-reuses-decisions-and-rebinds-source", _resolver_work),
