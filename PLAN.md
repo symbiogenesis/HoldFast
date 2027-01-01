@@ -59,8 +59,10 @@ law blocks the dependent claim even when the conditional proof passes.
 
    For the next full replay, use [the pin's last complete packet revision](tools/README.md#freehold-packet-pilot-replay)
    as `--base` for `prepare-freehold --with-replays`. Keep the original
-   guest runs and the SHA-256 of `replays.json`. For reused reports,
-   include the corresponding [supplemental inventories](tools/README.md#freehold-supplemental-reports).
+   guest runs and the SHA-256 of `replays.json`. For
+   [supplemental reports](tools/README.md#freehold-supplemental-reports),
+   select `--with-clight`, `--with-native` or both. Check the selected
+   inventories in `bundle.json` against the same revision and pilot inputs.
    Before advancing the pin, FreeHold independently checks the changed
    producer inputs and licenses, assembler pin and linked instructions,
    Clight proofs and all ten protected histories. Check both Stage 0

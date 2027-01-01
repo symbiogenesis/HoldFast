@@ -1988,6 +1988,12 @@ three-case handoff retains its original scope.
 changed paths by content and refuse substituted reports, receipts,
 revisions and proof inputs without publishing partial evidence.
 
+The [optional replay bundle](../../tools/README.md#freehold-supplemental-reports)
+adds either or both supplemental inventories without extending the review
+or replay schemas. The [bundle controls](../../tools/tests/test_holdfast_freehold_pilot.py#_supplements)
+check FreeHold's revision-prefixed digests and reject mixed compiler inputs,
+mismatched native exports and changed frame proofs before publication.
+
 The [expression replay](../../tools/README.md#packet-clight-additions)
 verifies the first-slice receipt and recompiles the regenerated packet C.
 The [Clight reader](../../tools/toolchain/packet_clight_dump.py) reconstructs

@@ -3,6 +3,7 @@
 
 import json
 from pathlib import Path
+from typing import cast
 from unittest.mock import patch
 
 from tests.fanout_fixture import commit, committed_sandbox, git
@@ -12,8 +13,12 @@ from toolchain import (
     first_slice,
     freehold_handoff,
     freehold_pilot,
+    native_packet_replay,
+    native_payload_replay,
+    native_service_replay,
     native_slot_replay,
     native_stage0_ir,
+    native_stage0_opt,
     packet_clight,
     packet_clight_representation,
     packet_protected,
@@ -51,7 +56,7 @@ def _publish() -> None:
             module = {"schema": 2, "scope": "holdfast-native-stage0-ir-v2",
                       "source_path": source, "source_sha256": closure[source]}
             return {
-                **module, "pre_erasure_ir": module.copy(), "erased_ir": module,
+                **module, "pre_erasure_ir": {**module, "proof": True}, "erased_ir": module,
                 "proof_erasure": {"byte_identical": True, "erased_ir_sha256": json_digest(module)},
             }
 
@@ -196,8 +201,15 @@ def _replays(root: Path, compiler: Path, revision: str, decision: dict[str, obje
         ensure(path == original, "history verification moved away from the simulator outputs")
         return {"report_sha256": file_sha256(path), **verification}
 
+    supplemental = {kind: {**decision, "scope": f"holdfast-packet-clight-{kind}"}
+                    for kind in ("caller", "loop", "read", "representation")}
+
     def clight(_root: Path, path: Path, _compiler: Path, **modes: bool) -> dict[str, object]:
         ensure(path.parts[-3:] == ("review", "handoff", "packet"), "Clight skipped the prepared receipt")
+        if modes.keys() == {"caller", "loop", "read"}:
+            selected = [name for name, enabled in modes.items() if enabled]
+            ensure(len(selected) <= 1, "multiple supplemental proof modes")
+            return supplemental[selected[0] if selected else "representation"]
         ensure(modes in ({"decision": True}, {"instantiate": True}), "wrong Clight replay")
         return header if "instantiate" in modes else decision
 
@@ -232,6 +244,121 @@ def _replays(root: Path, compiler: Path, revision: str, decision: dict[str, obje
                and (output / "protected-history.json").read_bytes() == original.read_bytes()
                and json.loads((output / "packet-header.json").read_bytes()) == header
                and result["production_admission"] is False, "prepared reports or review identities changed")
+        ensure(not (output / "bundle.json").exists(), "legacy replay unexpectedly wrote a bundle")
+        _supplements(root, revision, compiler, pilot, result, decision, supplemental)
+
+
+def _supplements(root: Path, revision: str, compiler: Path, pilot: Path, replays: dict[str, object],
+                 decision: dict[str, object], clight: dict[str, dict[str, object]]) -> None:
+    common = {"schema": 1, "accepted": True, "rocq_verified": True, "axioms": []}
+    clients, optimized = {}, {}
+    ir = {**common, "scope": "holdfast-native-stage0-ir-v1", "clients": clients, "production_admission": False,
+          "theorems": list(native_stage0_ir.NATIVE_STAGE0_IR_THEOREMS)}
+    opt = {**common, "scope": "holdfast-native-stage0-opt-v1", "clients": optimized,
+           "theorems": list(native_stage0_opt.NATIVE_STAGE0_OPT_THEOREMS),
+           "translation_validation": {"rocq_verified": True, "production_admission": False}}
+    reports: dict[str, dict[str, object]] = {}
+    frames = {}
+    for kind, name, export, theorems in (
+        ("packet", "first_slice", "packet-ir.json", native_packet_replay.THEOREMS),
+        ("service", "copy_service", "copy-ir.json", native_service_replay.THEOREMS),
+    ):
+        client = json.loads((pilot / export).read_bytes())
+        clients[name] = {key: client[key] for key in ("source_path", "source_sha256")}
+        annotated, erased = json_digest(client["pre_erasure_ir"]), json_digest(client["erased_ir"])
+        optimized[name] = {"input_ir_sha256": annotated, "optimized_ir_sha256": erased, "idempotent": True}
+        proof = name.encode("ascii")
+        frames[kind] = {"annotated_sha256": annotated, "proof_sha256": sha256_bytes(proof)}
+        reports[kind] = {
+            "scope": f"stage0-schema2-{kind}-replay", "accepted": True, "production_admission": False,
+            "source_sha256": client["source_sha256"], "erased_ir_sha256": erased,
+            "frames": frames[kind], "axioms": [], "theorems": list(theorems),
+        }
+    payload = {**reports["service"], "scope": "stage0-schema2-payload-replay",
+               "theorems": list(native_payload_replay.THEOREMS)}
+    additions = {**decision, "scope": "holdfast-packet-clight-additions"}
+    inventories = {
+        "clight": ("packet-caller.json", "packet-clight.json", "packet-loop.json", "packet-read.json",
+                   "packet-representation.json"),
+        "native": ("copy-ir.json", "copy_service-frames.v", "first_slice-frames.v", "native-opt.json",
+                   "native-packet.json", "native-payload.json", "native-service.json", "native-stage0-ir.json",
+                   "packet-ir.json"),
+    }
+
+    def prepare(directory: Path, *groups: str, replay: bool = True) -> dict[str, object]:
+        return freehold_pilot.prepare(root, directory, compiler, base=revision, with_replays=replay,
+                                     with_clight="clight" in groups, with_native="native" in groups)
+
+    with (
+        patch.object(packet_clight, "qualify", return_value=additions) as add,
+        patch.object(native_stage0_ir, "qualify_native_stage0_ir", return_value=ir) as stage0,
+        patch.object(native_stage0_opt, "qualify_native_stage0_opt", return_value=opt) as optimizer,
+        patch.object(native_packet_replay, "qualify_with_frames", return_value=(b"first_slice", reports["packet"])),
+        patch.object(native_service_replay, "qualify_with_frames", return_value=(b"copy_service", reports["service"])),
+        patch.object(native_payload_replay, "qualify", return_value=payload) as check_payload,
+    ):
+        for selection in (("clight",), ("native",), ("clight", "native")):
+            directory = root / "-".join(selection)
+            with raises(ValueError, msg="supplement accepted without prepared replays"):
+                prepare(directory, *selection, replay=False)
+            index = prepare(directory, *selection)
+            ensure(json.loads((directory / "bundle.json").read_bytes()) == index
+                   and index["scope"] == "holdfast-freehold-replay-bundle" and index["schema"] == 1
+                   and index["base_revision"] == index["git_revision"] == revision
+                   and index["prepared_replays_sha256"] == file_sha256(directory / "replays.json")
+                   and all(index[key] == decision[key] for key in ("ccomp_sha256", "source_closure_sha256", "receipt_sha256"))
+                   and all(index[key] is False for key in ("production_admission", "artifact_accepted",
+                                                            "full_machine_refinement_closed")), "wrong bundle identity")
+            ensure(json.loads((directory / "replays.json").read_bytes()) == {
+                **replays, "prepared_pilot": str(directory / "review"),
+            }, "bundle changed the existing replay index")
+            sections = cast("dict[str, object]", index["sections"])
+            ensure(sections.keys() == set(selection), "unexpected supplemental group")
+            for group, names in inventories.items():
+                if group not in selection:
+                    ensure(all(not (directory / name).exists() for name in names), "unrequested evidence emitted")
+                    continue
+                files = {name: file_sha256(directory / name) for name in names}
+                # FreeHold hashes these records in this order, independently of JSON key order.
+                rows = [revision, *(f"{files[name]}  {name}" for name in names), ""]
+                ensure(sections[group] == {"files_sha256": files,
+                                           "inventory_sha256": sha256_bytes("\n".join(rows).encode("ascii"))},
+                       f"{group} inventory incompatible with FreeHold")
+            if "native" in selection:
+                for export in ("copy-ir.json", "packet-ir.json"):
+                    ensure((directory / export).read_bytes() == (pilot / export).read_bytes(), "export bytes changed")
+                ensure((directory / "first_slice-frames.v").read_bytes() == b"first_slice"
+                       and (directory / "copy_service-frames.v").read_bytes() == b"copy_service", "mixed proofs")
+        ensure(add.call_count == stage0.call_count == optimizer.call_count == check_payload.call_count == 2,
+               "ran unrequested replays")
+        stage0.assert_called_with(root, replay_rocq=True)
+        optimizer.assert_called_with(root, replay_rocq=True)
+
+        failed = root / "failed"
+        for target, key, bad in (
+            (additions, "receipt_sha256", "different"), (clight["read"], "ccomp_sha256", "wrong"),
+            (clight["loop"], "producer_revision", "other"), (clight["caller"], "proof_replayed", 1),
+            (clight["representation"], "scope", "wrong"), (ir, "rocq_verified", False),
+            (clients["copy_service"], "source_sha256", "other"), (opt, "accepted", 1),
+            (optimized["first_slice"], "input_ir_sha256", "other"), (reports["service"], "axioms", ["unexpected"]),
+            (frames["packet"], "proof_sha256", "other"), (frames["service"], "annotated_sha256", "other"),
+            (payload, "erased_ir_sha256", "other"), (reports["packet"], "production_admission", True),
+        ):
+            with patch.dict(target, {key: bad}), raises(ValueError, msg=f"bundle accepted changed {key}"):
+                prepare(failed, *inventories)
+            ensure(not failed.exists(), f"published partial bundle on changed {key}")
+
+        def tamper(_root: Path) -> dict[str, object]:
+            stage = add.call_args.args[1].parents[2]
+            (stage / subject).write_bytes(b"changed")
+            return payload
+
+        check_payload.side_effect = tamper
+        for subject in ("packet-read.json", "copy-ir.json", "first_slice-frames.v", "protected-history.json",
+                        "packet-header.json", "review/packet-ir.json", str(root / "history/report.json")):
+            with raises(ValueError, msg=f"bundle accepted modified {subject}"):
+                prepare(failed, *inventories)
+            ensure(not failed.exists(), "modified evidence published")
 
 
 def cases() -> list[Case]:

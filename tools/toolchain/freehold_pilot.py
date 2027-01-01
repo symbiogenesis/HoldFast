@@ -92,13 +92,17 @@ def _histories(root: Path, compiler: Path, protected: Report, closure_sha: str) 
     return path, digest
 
 
-def _check_instance(header: Report, decision: Report) -> None:
-    """Bind the specialized dispatcher to the decision's receipt, dump and compiler."""
+def _check_clight(report: Report, decision: Report, kind: str) -> None:
+    """All packet proofs must use the decision's exact receipt, dump and compiler."""
     shared = ("schema", "producer_revision", "source_closure_sha256", "receipt_sha256", "ccomp_sha256",
               "clight_sha256", "assembly_sha256", "source_package", "compiler_replayed", "proof_replayed",
               "production_admission", "full_machine_refinement_closed", "missing_deployed_evidence")
-    _check_fields(header, "Clight instance", scope="holdfast-packet-clight-instance",
+    _check_fields(report, f"Clight {kind}", scope=f"holdfast-packet-clight-{kind}",
                   **{key: decision[key] for key in shared})
+
+
+def _check_instance(header: Report, decision: Report) -> None:
+    _check_clight(header, decision, "instance")
     model = header.get("operation_model")
     if (not isinstance(model, dict) or not isinstance(instructions := model.get("instructions"), dict)
             or len(instructions) != 314 or not isinstance(rows := model.get("rows_sha256"), str)):
@@ -107,8 +111,93 @@ def _check_instance(header: Report, decision: Report) -> None:
                   instructions_sha256=json_digest(instructions), rows_sha256=rows)
 
 
-def prepare(root: Path, output: Path, ccomp: Path, *, base: str | None = None, with_replays: bool = False) -> Report:
-    """Publish only after fresh execution, transport verification and both proof replays."""
+def _clight_reports(root: Path, stage: Path, compiler: Path, decision: Report) -> dict[str, str]:
+    packet = stage / "review/handoff/packet"
+    files = {}
+    for kind in ("caller", "clight", "loop", "read", "representation"):
+        if kind == "clight":
+            report = packet_clight.qualify(root, packet, compiler)
+        else:
+            report = packet_clight_representation.qualify(root, packet, compiler, read=kind == "read",
+                                                          caller=kind == "caller", loop=kind == "loop")
+        _check_clight(report, decision, "additions" if kind == "clight" else kind)
+        path = stage / f"packet-{kind}.json"
+        write_report(path, report)
+        files[path.name] = file_sha256(path)
+    return files
+
+
+def _client(report: Report, name: str) -> object:
+    clients = report.get("clients")
+    if not isinstance(clients, dict) or clients.keys() != {"first_slice", "copy_service"}:
+        raise ValueError("pilot native replay requires both clients")
+    return clients[name]
+
+
+def _native_replays(root: Path, stage: Path, pilot: dict[str, str]) -> dict[str, str]:
+    """Join each producer's proof inputs to the exact schema 2 exports in the pilot."""
+    from toolchain import (
+        native_packet_replay,
+        native_payload_replay,
+        native_service_replay,
+        native_stage0_opt,
+    )
+
+    ir = native_stage0_ir.qualify_native_stage0_ir(root, replay_rocq=True)
+    _check_fields(ir, "native IR", schema=1, scope="holdfast-native-stage0-ir-v1", accepted=True,
+                  rocq_verified=True, axioms=[], production_admission=False,
+                  theorems=list(native_stage0_ir.NATIVE_STAGE0_IR_THEOREMS))
+    opt = native_stage0_opt.qualify_native_stage0_opt(root, replay_rocq=True)
+    _check_fields(opt, "native optimizer", schema=1, scope="holdfast-native-stage0-opt-v1", accepted=True,
+                  rocq_verified=True, axioms=[], theorems=list(native_stage0_opt.NATIVE_STAGE0_OPT_THEOREMS))
+    _check_fields(opt.get("translation_validation"), "native translation", rocq_verified=True, production_admission=False)
+    reports = {"stage0-ir": ir, "opt": opt}
+    files = {}
+    for name, kind, export, producer in (
+        ("first_slice", "packet", "packet-ir.json", native_packet_replay),
+        ("copy_service", "service", "copy-ir.json", native_service_replay),
+    ):
+        raw, client = packet_bundle.read_report(packet_bundle.subject(stage / "review", export),
+                                                first_slice.RECEIPT_BYTES, pilot[export])
+        (stage / export).write_bytes(raw)
+        files[export] = pilot[export]
+        source = client["source_sha256"]
+        annotated, erased = json_digest(client["pre_erasure_ir"]), json_digest(client["erased_ir"])
+        _check_fields(_client(ir, name), name, source_path=client["source_path"], source_sha256=source)
+        _check_fields(_client(opt, name), name, input_ir_sha256=annotated, optimized_ir_sha256=erased, idempotent=True)
+        frames, report = producer.qualify_with_frames(root)
+        _check_fields(report, kind, scope=f"stage0-schema2-{kind}-replay", accepted=True, production_admission=False,
+                      source_sha256=source, erased_ir_sha256=erased, axioms=[], theorems=list(producer.THEOREMS))
+        digest = sha256_bytes(frames)
+        _check_fields(report.get("frames"), name, annotated_sha256=annotated, proof_sha256=digest)
+        proof = stage / f"{name}-frames.v"
+        proof.write_bytes(frames)
+        files[proof.name] = digest
+        reports[kind] = report
+        if kind == "service":
+            payload = native_payload_replay.qualify(root)
+            _check_fields(payload, "payload", scope="stage0-schema2-payload-replay", accepted=True,
+                          source_sha256=source, erased_ir_sha256=erased, production_admission=False,
+                          axioms=[], theorems=list(native_payload_replay.THEOREMS))
+            reports["payload"] = payload
+    for kind, report in reports.items():
+        path = stage / f"native-{kind}.json"
+        write_report(path, report)
+        files[path.name] = file_sha256(path)
+    return files
+
+
+def _section(revision: str, files: dict[str, str]) -> Report:
+    """Match FreeHold's revision line and sorted sha256sum records, including the final LF."""
+    inventory = revision + "\n" + "".join(f"{files[name]}  {name}\n" for name in sorted(files))
+    return {"files_sha256": files, "inventory_sha256": sha256_bytes(inventory.encode("ascii"))}
+
+
+def prepare(root: Path, output: Path, ccomp: Path, *, base: str | None = None, with_replays: bool = False,
+            with_clight: bool = False, with_native: bool = False) -> Report:
+    """Publish the pilot and all requested replay groups in a single directory rename."""
+    if (with_clight or with_native) and not with_replays:
+        raise ValueError("--with-clight and --with-native require --with-replays")
     if with_replays and base is None:
         raise ValueError("--with-replays requires --base for FreeHold's source comparison")
     compiler = ccomp.resolve(strict=True)
@@ -150,6 +239,8 @@ def prepare(root: Path, output: Path, ccomp: Path, *, base: str | None = None, w
             live = producer.get("live_check") if isinstance(producer, dict) else None
             _check_fields(live, item, ran=True, accepted=item != "Q25ba")
         packet_dir = bundle / "packet"
+        prepared: dict[str, str] = {}
+        originals: dict[Path, object] = {}
         if with_replays:
             # Each Clight replay builds its own compiler and kernel context.
             with ThreadPoolExecutor(max_workers=2) as pool:
@@ -159,6 +250,9 @@ def prepare(root: Path, output: Path, ccomp: Path, *, base: str | None = None, w
                 decision, header = comparison.result(), instance.result()
             _check_instance(header, decision)
             write_report(stage / "packet-header.json", header)
+            prepared["packet-header.json"] = file_sha256(stage / "packet-header.json")
+            prepared["protected-history.json"] = history_sha
+            originals[history] = history_sha
             raw, _ = packet_bundle.read_report(history, first_slice.RECEIPT_BYTES, history_sha)
             (stage / "protected-history.json").write_bytes(raw)
         else:
@@ -170,11 +264,27 @@ def prepare(root: Path, output: Path, ccomp: Path, *, base: str | None = None, w
                       compiler_replayed=True, proof_replayed=True, production_admission=False,
                       full_machine_refinement_closed=False,
                       missing_deployed_evidence=first_slice._unqualified_deployed_claims())
+        groups = {}
+        if with_clight:
+            groups["clight"] = _clight_reports(root, stage, compiler, decision)
+        if with_native:
+            groups["native"] = _native_replays(root, stage, files)
+        if groups:
+            if (file_sha256(compiler) != packet_clight._CCOMP or corpus.git_revision(root) != revision
+                    or corpus.committed_source_closure(root, revision) != closure):
+                raise ValueError("pilot compiler or source changed during supplemental replay")
+            for group in groups.values():
+                prepared.update(group)
         protected_entry = cast("Report", verified["protected_entry"])
-        if with_replays and (file_sha256(receipt) != replay["receipt_sha256"]
-                             or file_sha256(entry) != protected_entry["report_sha256"]):
+        if with_replays:
+            originals[receipt] = replay["receipt_sha256"]
+            originals[entry] = protected_entry["report_sha256"]
+        if any(file_sha256(path) != digest for path, digest in originals.items()):
             raise ValueError("pilot original run changed before publication")
         # Recheck the staged bytes after the long compiler and proof replays.
+        for name, digest in prepared.items():
+            if file_sha256(packet_bundle.subject(stage, name)) != digest:
+                raise ValueError(f"prepared evidence changed before publication: {name}")
         for name, digest in {
             **files, "handoff/packet/qualification.json": replay["receipt_sha256"],
             "handoff/protected/report.json": protected_entry["report_sha256"],
@@ -199,11 +309,24 @@ def prepare(root: Path, output: Path, ccomp: Path, *, base: str | None = None, w
                 "schema": 1, "scope": "holdfast-freehold-prepared-replays", "git_revision": revision,
                 "base_revision": base, "prepared_pilot": str(output.absolute() / "review"),
                 "review_sha256": file_sha256(pending / "review.json"),
-                "prepared_header_sha256": file_sha256(stage / "packet-header.json"),
-                "prepared_history_sha256": file_sha256(stage / "protected-history.json"),
+                "prepared_header_sha256": prepared["packet-header.json"],
+                "prepared_history_sha256": prepared["protected-history.json"],
                 "deployed_claims": verified["deployed_claims"], "production_admission": False,
                 "artifact_accepted": False, "full_machine_refinement_closed": False,
             }
             write_report(stage / "replays.json", replays)
+            if groups:
+                index: Report = {
+                    "schema": 1, "scope": "holdfast-freehold-replay-bundle",
+                    "git_revision": revision, "base_revision": base, "source_closure_sha256": closure_sha,
+                    "ccomp_sha256": decision["ccomp_sha256"], "receipt_sha256": review["receipt_sha256"],
+                    "manifest_sha256": review["manifest_sha256"],
+                    "prepared_replays_sha256": file_sha256(stage / "replays.json"),
+                    "sections": {key: _section(revision, group) for key, group in groups.items()},
+                    "deployed_claims": verified["deployed_claims"], "production_admission": False,
+                    "artifact_accepted": False, "full_machine_refinement_closed": False,
+                }
+                write_report(stage / "bundle.json", index)
+                return index
             return replays
     return review
