@@ -213,7 +213,8 @@ Each nonempty operand except a handler binder has an `expression` field.
 The [expression parser](../../tools/toolchain/parser/Expressions.hf#ExprStep)
 emits a tree in postorder. Its last node is the root and `children`
 gives zero-based indices into the same array. A `token` locates a unary
-or binary operator, member name or argument label. For example, in
+or binary operator, member name or argument label. For `shared ref`
+the range includes both words and any intervening trivia. In
 `return f(x + y * z);` the product precedes the sum, which precedes
 the argument and the call. The call's children are the callee and the
 argument.

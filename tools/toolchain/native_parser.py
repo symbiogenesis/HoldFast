@@ -356,7 +356,7 @@ def _expression(words: list[bytes], tokens: list[tuple[int, int]], starts: dict[
         if kind == "group":
             return (i + 1, j - 1) == (a, b) and words[i] == b"(" and words[b] == b")", None
         if kind == "unary":
-            return (i + 1, j) == (a, b) and words[i] in _PREFIX, i
+            return j == b and ((a == i + 1 and words[i] in _PREFIX) or words[i:a] == [b"shared", b"ref"]), i
         if kind == "argument":
             if i == a:
                 return j == b, None
@@ -417,7 +417,8 @@ def _expression(words: list[bytes], tokens: list[tuple[int, int]], starts: dict[
         bounds.append((i, j))
         row: _Node = {"kind": kind, "span": [start, stop], "children": children}
         if token is not None:
-            row["token"] = list(tokens[token])
+            final = bounds[children[0]][0] - 1 if kind == "unary" else token
+            row["token"] = [tokens[token][0], tokens[final][1]]
         rows.append(row)
     raise ValueError(f"invalid expression reduction, token gap or control boundary at {control}")
 
@@ -1036,6 +1037,9 @@ def _output_cases(baseline: parser.Build, candidates: list[Build]) -> dict[str, 
 
 
 def _lookahead_cases() -> Iterator[tuple[str, bytes, str]]:
+    yield "control-shared-ref", (
+        b"module M; T F() { return shared /* view */ ref xs[0]; } T G() { return shared; }"
+    ), "accepted"
     yield "control-precedence", (
         b"module M; bool F() { while (a || b && c != d | e ^ f & g + h * i) { break; } "
         b"if (!ok && ~n - 1 - k / 2 % 3 <= -limit) return false; "

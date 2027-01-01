@@ -370,6 +370,21 @@ def _expression() -> None:
             parse(events.replace(old, new))
 
 
+def _shared_ref() -> None:
+    source = b"return shared /* view */ ref x;"
+    layout = [[0, 6], [7, 13], [14, 24], [25, 28], [29, 30], [30, 31]]
+    events = b"176 0 31\n50 29 30\n57 7 30\n70 0 31\n35 31 31\n35 31 31\n"
+
+    def parse(text: bytes) -> list[dict[str, object]]:
+        [control] = native_parser._controls(text, layout, {}, native_parser._events(_transcript(events)), False)
+        return cast("list[dict[str, object]]", control["expression"])
+
+    ensure(parse(source)[1] == {"kind": "unary", "span": [7, 30], "token": [7, 28], "children": [0]},
+           "the loan prefix lost its second word or the intervening comment")
+    with raises(ValueError, msg="treated shared out as one loan prefix"):
+        parse(source.replace(b"ref", b"out"))
+
+
 def _comparison() -> str:
     report = native_parser.qualify(TOOLS.parent)
     ensure(report["accepted"] is True, f"native comparison failed: {report['differences']}")
@@ -387,6 +402,7 @@ def _comparison() -> str:
     ensure(transcript["required_bytes"] == 197 and transcript["limit_bytes"] == (0, 6, 14, 15, 196),
            "changed transcript boundary")
     by_name = {row["name"]: row for row in pairs}
+    ensure(by_name["control-shared-ref"]["expression_nodes"] == 5, "shared name or loan operator lost")
     ensure(by_name["control-depth"]["expression_nodes"] == 201, "lost deep prefix operators")
     ensure(by_name["control-unsupported"]["unsupported_expressions"] == 3, "misread a generic or wider operand")
     ensure(by_name["control-postfix"]["expressions"] == 3 and by_name["control-precedence"]["expressions"] == 4,
@@ -465,5 +481,6 @@ def cases() -> list[Case]:
         Case("native template hole spans, layouts and ownership", _template),
         Case("native control keywords and nested exit boundaries", _control),
         Case("native expression reductions, argument ownership and exact operator sites", _expression),
+        Case("native shared loan prefix and contextual name", _shared_ref),
         Case("native parser migration corpus and bounded parenthesis indices", _comparison, lane="toolchain"),
     ]

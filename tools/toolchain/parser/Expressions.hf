@@ -323,6 +323,11 @@ private Expr Operand(Expr s, Event token, Event second)
     ~> calls(Atom, Unary, PushExpr, StopExpr)
 {
     let next = s.Pos.WrappingAdd(7usize);
+    // The [lexer](lexer.mll#followed_by_ref) keeps 'shared' as a
+    // name everywhere except the two-word loan prefix.
+    if (token.Code == Shared && second.Code == RefWord) {
+        return PushExpr(s, UnaryLevel, token.First, next.WrappingAdd(7usize));
+    }
     let atom = Atom(token.Code);
     if (atom != 0u8) {
         return Expr(HaveValue, next, token.First, s.Depth, Event(atom, token.First, token.Last), Frame(0u8, 0usize));
