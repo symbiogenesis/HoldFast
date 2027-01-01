@@ -504,6 +504,7 @@ def _pages_workflow() -> None:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       -
         uses: $/.github/actions/setup-toolchain
       -
@@ -515,7 +516,7 @@ def _pages_workflow() -> None:
         with:
           name: ${{ env.PAGES_ARTIFACT }}
           path: out/site""",
-           "Pages must disable checkout credential persistence and upload the verified, minified build")
+           "Pages needs full source history, no stored credentials and a verified, minified build")
     ensure(deploy == """    needs: build
     environment:
       name: github-pages

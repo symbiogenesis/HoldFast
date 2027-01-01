@@ -1,3 +1,5 @@
+<!-- description: Use HoldFast byte vectors, ring queues, maps and sets in caller-supplied storage. Check capacity limits and replay the collection contracts with Rocq. -->
+
 # Bounded byte collections
 
 Use [Collections.Bytes](../../examples/math-packages/collections/v1/Bytes.hf)

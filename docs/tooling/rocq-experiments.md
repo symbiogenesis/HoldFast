@@ -1,3 +1,5 @@
+<!-- description: Try reading packet bytes, recovering from a failed proof step and substituting under a binder in an isolated Rocq environment for HoldFast. -->
+
 # Isolated Rocq experiments
 
 Use the [interactive proof harness](agent-proof-playbook.md#retrying-a-rocq-proof)

@@ -10,7 +10,7 @@ from pathlib import Path
 
 lazy from toolchain import playground_browser, site_monaco
 lazy from toolchain.corpus import find_root
-lazy from toolchain.site import build_site, write_site
+lazy from toolchain.site import build_site, source_modified_dates, write_site
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -37,7 +37,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.smoke_browser is not None:
             print(json.dumps(playground_browser.smoke(root, args.smoke_browser, args.browser_sha256), sort_keys=True))
             return 0
-        files = build_site(root, require_monaco=args.require_monaco, minify=args.minify)
+        files = build_site(root, require_monaco=args.require_monaco, minify=args.minify,
+                           modified=source_modified_dates(root))
         write_site(files, args.output)
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError, tarfile.TarError) as error:
         print(f"HoldFast site build failed: {error}", file=sys.stderr)

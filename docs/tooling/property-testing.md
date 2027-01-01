@@ -1,3 +1,5 @@
+<!-- description: Write unit tests and property tests in HoldFast. Choose input bounds, shrink a failing case and replay the counterexample from the command line. -->
+
 # Unit examples and property tests
 
 The [dispatch example](../../examples/testing/Dispatch.hf) sends a batch only

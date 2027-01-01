@@ -1,3 +1,5 @@
+<!-- description: Check buffer offsets and memory pools against HoldFast lifetime constraints, then generate a freestanding C11 header for the device. -->
+
 # Check a placement and consume it on a device
 
 Give the [placement command](../../tools/toolchain/arena_placement.py)

@@ -1,3 +1,5 @@
+<!-- description: Trace an AArch64 driver as it submits and cancels a transfer during a byte search. See when HoldFast allows the caller to reuse the buffer. -->
+
 # Replaying a device grant beside byte search
 
 Run `python3 tools/run.py holdfast-parser check-find-byte` on AArch64 Linux
