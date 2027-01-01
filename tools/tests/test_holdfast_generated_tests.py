@@ -276,6 +276,16 @@ def _seeded_faults_shrinking_and_mutation_vocabulary() -> None:
     )
 
 
+def _campaign_cli_options() -> None:
+    root = Path(__file__).resolve().parents[2]
+    with patch.object(generated_tests, "qualify_isolated_campaign", return_value={}) as run, redirect_stdout(StringIO()):
+        ensure(holdfast_cli.main(["generated-tests"]) == 0, "default campaign dispatch failed")
+        run.assert_called_once_with(root)
+        ensure(holdfast_cli.main(["generated-tests", "--seed", "0", "--timeout", "8"]) == 0,
+               "partial campaign options failed")
+        run.assert_called_with(root, seed=0, timeout_seconds=8)
+
+
 def _isolated_hypothesis_cli_qualification() -> None:
     with redirect_stdout(out := StringIO()), redirect_stderr(err := StringIO()):
         code = holdfast_cli.main([
@@ -381,6 +391,7 @@ def cases() -> list[Case]:
         Case("independent-overlay-and-supported-request-model", _overlay_and_supported_requests_without_subprocess),
         Case("independent-pure-formatting-template-oracle", _pure_formatting_template_oracle),
         Case("seeded-fault-controls-shrinking-and-mutation-vocabulary", _seeded_faults_shrinking_and_mutation_vocabulary),
+        Case("generated tests inherit defaults and retain explicit options", _campaign_cli_options),
         Case("isolated-hypothesis-cli-qualification", _isolated_hypothesis_cli_qualification),
         Case("isolated-compiler-runtime-uses-locked-disposable-closure", _isolated_compiler_runtime_closure),
     ]

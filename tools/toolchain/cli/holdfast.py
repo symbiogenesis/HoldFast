@@ -10,34 +10,15 @@ from typing import cast
 from toolchain import (
     CheckedSource,
     HoldFastError,
-    authoring_preview,
     check_source,
     compiler_trace,
-    inspection_diff,
-    inspection_reader,
-    packet_trace_reader,
-    remarks,
-    sarif,
-    sarif_reader,
     trace_benchmark,
-    trace_browser,
-    trace_html,
-    trace_viewer,
     translate,
 )
 from toolchain.atomic import write_report
 from toolchain.authoring import LINT_CODES, Finding, format_checked, lint_source
 from toolchain.cli import report_findings
-from toolchain.generated_tests import (
-    DEFAULT_MAX_EXAMPLES,
-    DEFAULT_SEED,
-    DEFAULT_STEP_COUNT,
-    DEFAULT_TIMEOUT_SECONDS,
-    qualify_isolated_campaign,
-)
 from toolchain.hashing import read_bounded
-from toolchain.inspection import MAX_EXPORT_BYTES, current_binding, inspect
-from toolchain.inspection import producer_identity as inspection_producer_identity
 from toolchain.protocol_json import decode_message
 from toolchain.source_file import (
     SourceFile,
@@ -47,6 +28,21 @@ from toolchain.source_file import (
     publish_compilation,
     read_source,
 )
+lazy from toolchain import (
+    authoring_preview,
+    generated_tests,
+    inspection_diff,
+    inspection_reader,
+    packet_trace_reader,
+    remarks,
+    sarif,
+    sarif_reader,
+    trace_browser,
+    trace_html,
+    trace_viewer,
+)
+lazy from toolchain.inspection import MAX_EXPORT_BYTES, current_binding, inspect
+lazy from toolchain.inspection import producer_identity as inspection_producer_identity
 
 
 def _inspection_unchanged(source: SourceFile, binding: dict[str, object]) -> None:
@@ -438,12 +434,13 @@ def main(argv: list[str] | None = None) -> int:
         viewer_validation.add_argument("--trace-processor", type=Path, required=True)
     generated = commands.add_parser(
         "generated-tests",
+        argument_default=argparse.SUPPRESS,
         help="run the generated development tests in an isolated Hypothesis environment",
     )
-    generated.add_argument("--seed", type=int, default=DEFAULT_SEED)
-    generated.add_argument("--max-examples", type=int, default=DEFAULT_MAX_EXAMPLES)
-    generated.add_argument("--step-count", type=int, default=DEFAULT_STEP_COUNT)
-    generated.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT_SECONDS)
+    generated.add_argument("--seed", type=int)
+    generated.add_argument("--max-examples", type=int)
+    generated.add_argument("--step-count", type=int)
+    generated.add_argument("--timeout", type=int, dest="timeout_seconds", metavar="TIMEOUT")
     inspection = commands.add_parser("inspect", help="export versioned pure compiler facts")
     inspection.add_argument("source", type=Path)
     inspection.add_argument("--query", type=Path,
@@ -495,14 +492,9 @@ def main(argv: list[str] | None = None) -> int:
         return _trace_viewer(args)
     if args.command == "generated-tests":
         root = Path(__file__).resolve().parents[3]
+        options = {name: value for name, value in vars(args).items() if name != "command"}
         try:
-            report = qualify_isolated_campaign(
-                root,
-                seed=args.seed,
-                max_examples=args.max_examples,
-                step_count=args.step_count,
-                timeout_seconds=args.timeout,
-            )
+            report = generated_tests.qualify_isolated_campaign(root, **options)
         except Exception as error:
             print(f"generated-tests:1:1: campaign: {error}", file=sys.stderr)
             return 1
