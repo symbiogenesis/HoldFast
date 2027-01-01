@@ -207,8 +207,8 @@ private byte Words3(u64 packed, usize width, u64 prefix)
     if (packed == 0x6e74657270726574u64 && width == 9usize && prefix == 0x69u64) { return DomainWord; } // interpret
     if (packed == 0x6c617773u64) { return DomainWord; } // laws
     if (packed == 0x6c6574u64) { return LetWord; } // let
-    if (packed == 0x72657475726eu64) { return Reserved; } // return
-    if (packed == 0x6966u64) { return Reserved; } // if
+    if (packed == 0x72657475726eu64) { return 176u8; } // return
+    if (packed == 0x6966u64) { return 173u8; } // if
     if (packed == 0x656c7365u64) { return Reserved; } // else
     if (packed == 0x74727565u64) { return Boolean; } // true
     if (packed == 0x66616c7365u64) { return Boolean; } // false
@@ -239,10 +239,10 @@ private byte Words4(u64 packed, usize width)
     if (packed == 0x63616e63656c6564u64 && width == 8usize) { return Reserved; } // canceled
     if (packed == 0x766172u64) { return VarWord; } // var
     if (packed == 0x666f7265616368u64) { return ForeachWord; } // foreach
-    if (packed == 0x7768696c65u64) { return Reserved; } // while
+    if (packed == 0x7768696c65u64) { return 174u8; } // while
     if (packed == 0x63617365u64) { return Reserved; } // case
-    if (packed == 0x627265616bu64) { return Reserved; } // break
-    if (packed == 0x636f6e74696e7565u64 && width == 8usize) { return Reserved; } // continue
+    if (packed == 0x627265616bu64) { return 177u8; } // break
+    if (packed == 0x636f6e74696e7565u64 && width == 8usize) { return 178u8; } // continue
     if (packed == 0x617373657274u64) { return Reserved; } // assert
     if (packed == 0x6973u64) { return Reserved; } // is
     if (packed == 0x6e6f74u64) { return Reserved; } // not
@@ -1348,6 +1348,8 @@ private byte Symbol(in Span<byte> src, Token t)
     // Of the type modifiers only 'in' can separate an iteration binder
     // from its collection. Its spelling is the only two-byte modifier.
     if (tag == TypeMode && t.Last == t.First.WrappingAdd(2usize)) { return 172u8; }
+    // The clause scanner also groups handle and rehandle under MatchWord.
+    if (tag == MatchWord && t.Last == t.First.WrappingAdd(5usize)) { return 175u8; }
     if (tag == AlwaysWord) { return Id; }
     if (tag != Id && tag != SharedWord && IsName(tag)) { return 163u8; }
     let a = Read(in src, t.First);

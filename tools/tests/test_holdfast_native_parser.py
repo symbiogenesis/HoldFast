@@ -292,6 +292,37 @@ def _template() -> None:
             native_parser._templates(source, 0, len(source), bad)
 
 
+def _control() -> None:
+    source = b"if(a) return F(x=>{return x;}); break;"
+    layout = [[0, 2], [2, 3], [3, 4], [4, 5], [6, 12], [13, 14], [14, 15], [15, 16], [16, 18],
+              [18, 19], [19, 25], [26, 27], [27, 28], [28, 29], [29, 30], [30, 31], [32, 37], [37, 38]]
+    pairs = {2: (5, "probe"), 14: (30, "ordinary")}
+    events = b"""173 0 5
+176 6 31
+176 19 28
+177 32 38
+35 38 38
+"""
+
+    def parse(data: bytes) -> list[dict[str, object]]:
+        return native_parser._controls(source, layout, pairs, native_parser._events(_transcript(data)), False)
+
+    ensure(parse(events) == [
+        {"kind": "if", "span": [0, 5], "operand": [3, 4]},
+        {"kind": "return", "span": [6, 31], "operand": [13, 30]},
+        {"kind": "return", "span": [19, 28], "operand": [26, 27]},
+        {"kind": "break", "span": [32, 38], "operand": None},
+    ], "missing nested or empty control operand")
+    for bad in (events.replace(b"173 0 5", b"173 0 30"), events.replace(b"176 6 31", b"176 6 28"),
+                events.replace(b"176 6 31", b"176 6 38"), events.replace(b"176 19 28\n", b""),
+                events.replace(b"177 32 38", b"178 32 38")):
+        with raises(ValueError, msg="accepted an omitted or overlapping control boundary"):
+            parse(bad)
+    forged = native_parser._events(_transcript(b"179 0 8\n35 12 12\n"))
+    with raises(ValueError, msg="accepted a returned lambda as a handler clause"):
+        native_parser._controls(b"return x=>x;", [[0, 6], [7, 8], [8, 10], [10, 11], [11, 12]], {}, forged, False)
+
+
 def _comparison() -> str:
     report = native_parser.qualify(TOOLS.parent)
     ensure(report["accepted"] is True, f"native comparison failed: {report['differences']}")
@@ -310,6 +341,13 @@ def _comparison() -> str:
            "changed transcript boundary")
     by_name = {row["name"]: row for row in pairs}
     families = by_name["declaration-families"]
+    control = by_name["nested-control"]
+    ensure(control["controls"] == 10 and control["control_kinds"] == [
+        "break", "continue", "if", "match", "return", "while",
+    ], "lost a nested statement or expression control")
+    ensure(by_name["return-kinds"]["control_kinds"] == ["return", "return_clause"]
+           and by_name["return-kinds"]["controls"] == 3,
+           "handler return binder conflated with statement return")
     ensure(by_name["local-types"]["local_types"] == 6, "typed local lost or inferred pattern counted as a type")
     loops = by_name["iteration-binders"]
     ensure((loops["iterations"], loops["iteration_grades"], loops["iteration_indices"], loops["local_types"])
@@ -371,5 +409,6 @@ def cases() -> list[Case]:
         Case("native local annotation and binding ownership", _locals),
         Case("native iteration modes, annotations, grades and positions", _iteration),
         Case("native template hole spans, layouts and ownership", _template),
+        Case("native control keywords and nested exit boundaries", _control),
         Case("native parser migration corpus and bounded parenthesis indices", _comparison, lane="toolchain"),
     ]

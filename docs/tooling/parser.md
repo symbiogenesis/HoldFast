@@ -199,6 +199,16 @@ The [expanded stream](../../tools/toolchain/parser/Declarations.hf#TokenAfter)
 lets the body pass find annotated bindings and loops in the holes
 without interpreting literal text or format codes as program tokens.
 
+In `controls`, the [control pass](../../tools/toolchain/parser/Types.hf#Control)
+reports the keyword through the closing parenthesis of each `if`,
+`while` and `match` header or the semicolon of each `return`, `break`
+and `continue` statement. The `operand` is the inner expression or
+`null` on a bare exit. A handler's `return_clause` ends at its binder,
+which is also its operand. A returned lambda instead includes the
+terminating semicolon. Entries follow keyword order, including nested
+control inside a condition, scrutinee or return value. These ranges
+do not distinguish conditional expressions from statements.
+
 The parser reads [classified tokens](../../tools/toolchain/parser/Declarations.hf#Symbols)
 without trivia. It saves up to 256 continuations in three-byte slots,
 each holding a rule and the opening source offset. Overflow reports a
@@ -215,8 +225,9 @@ name resolution, types and effects separately.
 
 `check-native-parser` compares these [names](../../tools/toolchain/native_parser.py#_reference_names),
 token and comment ranges, [parenthesis pairs](#parentheses-in-surface-expressions),
-the first nontrivia follower, the [declaration projection](../../tools/toolchain/native_parser.py#_reference_declarations)
-and [nested types](../../tools/toolchain/native_parser.py#_reference_types)
+the first nontrivia follower, the [declaration projection](../../tools/toolchain/native_parser.py#_reference_declarations),
+[nested types](../../tools/toolchain/native_parser.py#_reference_types)
+and [control operands](../../tools/toolchain/native_parser.py#_reference_controls)
 against Menhir on the examples, [fixtures](../../tools/tests/fixtures/)
 and all three parser sources. Run
 `python tools/run.py holdfast audit tools/toolchain/parser/Declarations.hf`

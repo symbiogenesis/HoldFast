@@ -73,6 +73,7 @@ class SurfaceIndex:
     declarations: list[dict[str, object]]
     types: list[dict[str, object]]
     templates: list[dict[str, object]]
+    controls: list[dict[str, object]]
 
 
 def _join_paths(parts: list[_Name]) -> list[_Name]:
@@ -309,6 +310,62 @@ def _type_shape(kind: str, children: list[str]) -> bool:
             children = children[1:]
         return len(children) == 1 and children[0] in _TYPE_ROOTS
     return not children
+
+
+_CONTROL = dict(enumerate(("if", "while", "match", "return", "break", "continue", "return_clause"), 173))
+_KEYWORDS = {kind.encode() for kind in _CONTROL.values() if kind != "return_clause"}
+
+
+def _exit_end(words: list[bytes], first: int) -> int:
+    depth = 0
+    for i in range(first, len(words)):
+        part = words[i]
+        if part in (b"(", b"[", b"{"):
+            depth += 1
+        elif part in (b")", b"]", b"}") or (part.startswith(b":") and part.endswith(b"}")):
+            depth -= 1
+        if depth < 0 or (part == b";" and not depth):
+            return i
+    raise ValueError("unterminated exit or handler clause")
+
+
+def _controls(source: bytes, layout: list[list[int]], pairs: dict[int, tuple[int, str]],
+              events: Iterator[tuple[int, int, int, list[int], bool]], failed: bool) -> list[_Node]:
+    """Bind every control to its keyword and its own terminator in the expanded stream."""
+    tokens = [(a, b) for a, b in layout if not source[a:b].startswith((b"//", b"/*"))]
+    words = [source[a:b] for a, b in tokens]
+    ends = {b: i for i, (_, b) in enumerate(tokens)}
+    rows: list[_Node] = []
+    for i, word in enumerate(words):
+        if word not in _KEYWORDS:
+            continue
+        event = next(events, None)
+        if event is None:
+            raise ValueError("missing control event")
+        code, start, stop, _, last = event
+        if code in _FAILURES and last and failed and not rows and 0 <= start == stop <= len(source):
+            _refuse(source, _FAILURES[code], start)
+        role = _CONTROL.get(code)
+        if (role is None or start != tokens[i][0] or stop not in ends or start >= stop or last
+                or word != (b"return" if role == "return_clause" else role.encode())):
+            raise ValueError("mismatched control keyword")
+        left, right = i + 1, ends[stop]
+        if role in ("if", "while", "match"):
+            if (left + 1 >= right or words[left] != b"(" or words[right] != b")"
+                    or pairs.get(tokens[left][0], (0, ""))[0] != stop):
+                raise ValueError("misplaced control parentheses")
+            left += 1
+        elif role == "return_clause":
+            if (left != right or not ast.IDENTIFIER.fullmatch(words[left].decode("ascii"))
+                    or words[right + 1:right + 2] != [b"=>"] or words[_exit_end(words, left)] != b"}"):
+                raise ValueError("misplaced return clause binder")
+            right += 1
+        elif (left > right or words[right] != b";" or (role == "continue" and left != right)
+              or _exit_end(words, left) != right):
+            raise ValueError("misplaced exit terminator")
+        operand = [tokens[left][0], tokens[right - 1][1]] if left < right else None
+        rows.append({"kind": role, "span": [start, stop], "operand": operand})
+    return rows
 
 
 def _types(source: bytes, layout: list[list[int]], declarations: list[_Node],
@@ -687,8 +744,9 @@ class Build:
             if (code == _ACCEPT and not last
                     and start == stop == len(source) and not interior and not source[cursor:].strip(b" \t\r\n")):
                 declarations = _outline(source, layout, events, bool(result.returncode), typed=True)
+                controls = _controls(source, expanded, pairs, events, bool(result.returncode))
                 types = _types(source, expanded, declarations, events, bool(result.returncode))
-                return SurfaceIndex(pairs, layout, _join_paths(names), declarations, types, templates)
+                return SurfaceIndex(pairs, layout, _join_paths(names), declarations, types, templates, controls)
             if (code in _FAILURES and result.returncode and last
                     and start == stop and 0 <= start <= len(source)):
                 _refuse(source, _FAILURES[code], start)
@@ -728,7 +786,7 @@ class Build:
         return {
             "schema": 1, "scope": "holdfast-surface-index-host-c11", "source_sha256": sha256_bytes(source),
             "native": self.provenance, "layout": scan.layout, "declarations": scan.declarations, "types": scan.types,
-            "templates": scan.templates,
+            "templates": scan.templates, "controls": scan.controls,
             "names": [{"role": role, "text": text, "span": [start, stop]} for role, text, start, stop in scan.names],
             "pairs": [{"follower": role, "span": [start, stop]} for start, (stop, role) in sorted(scan.pairs.items())],
         }
@@ -867,6 +925,14 @@ def _output_cases(baseline: parser.Build, candidates: list[Build]) -> dict[str, 
 
 
 def _lookahead_cases() -> Iterator[tuple[str, bytes, str]]:
+    yield "nested-control", (
+        b"module M; Nat F() { while /* guard */ (Keep((x))) { if (n == 0) break; else continue; } "
+        b"return if (x) Map((n) => { if (n) return n; return 0; }) else match (v) { Yes => 1, No => 2 }; }"
+    ), "accepted"
+    yield "return-kinds", (
+        b"module M; Nat F() { let n = handle (Get()) { return value => value }; "
+        b"return value => { return value + n; }; }"
+    ), "accepted"
     yield "iteration-binders", (
         b"module M; Nat F() { foreach /* mode */ (let x in (0..n)) { "
         b"foreach (in Box<Vec<T, n>> y @ Count(n, x), let i in items) { "
@@ -930,6 +996,11 @@ def _lookahead_cases() -> Iterator[tuple[str, bytes, str]]:
         ("missing-iteration-index", b"Nat F() { foreach (let x, let in xs) {} }"),
         ("bad-iteration-separator", b"Nat F() { foreach (let T x out xs) {} }"),
         ("missing-collection", b"Nat F() { foreach (let x in ) {} }"),
+        ("empty-while", b"Nat F() { while () {} }"),
+        ("empty-if", b"Nat F() { if () return; }"),
+        ("empty-match", b"Nat F() { match () {} }"),
+        ("continue-value", b"Nat F() { continue x; }"),
+        ("unterminated-return", b"Nat F() { return (n) }"),
         ("record-no-name", b"record (Nat x);"),
         ("record-no-body", b"record T;"),
         ("constructor-no-fields", b"union Choice { Missing(); }"),
@@ -1235,6 +1306,25 @@ def _reference_types(source: bytes, tree: dict[str, parser.Json]) -> list[_Node]
     return rows
 
 
+def _reference_controls(source: bytes, tree: dict[str, parser.Json]) -> list[_Node]:
+    rows: list[_Node] = []
+    for node in nodes(tree["ast"]):
+        role = str(node["kind"]).removesuffix("_expression")
+        if role == "value_break":
+            role = "break"
+        if role not in _CONTROL.values():
+            continue
+        start, stop = cast("Sequence[int]", node["span"])
+        key = "condition" if role in ("if", "while") else "name" if role == "return_clause" else "value"
+        operand = cast("dict[str, parser.Json]", node[key])["span"] if node.get(key) is not None else None
+        if role in ("if", "while", "match"):
+            stop = ast.trivia_end(source, cast("Sequence[int]", operand)[1], block_comments=True) + 1
+        elif role == "return_clause":
+            stop = cast("Sequence[int]", operand)[1]
+        rows.append({"kind": role, "span": [start, stop], "operand": operand})
+    return sorted(rows, key=lambda row: cast("list[int]", row["span"]))
+
+
 def _check_lookahead(root: Path, baseline: parser.Build, candidates: list[Build],
                      corpus: tuple[str, ...]) -> list[dict[str, object]]:
     rows: list[dict[str, object]] = []
@@ -1247,6 +1337,7 @@ def _check_lookahead(root: Path, baseline: parser.Build, candidates: list[Build]
         declarations: list[_Node] = []
         types: list[_Node] = []
         templates: list[_Node] = []
+        controls: list[_Node] = []
         try:
             tree = parser.parse_source(baseline, source, surface=True, layout=True)
         except toolchain.HoldFastError as error:
@@ -1260,6 +1351,7 @@ def _check_lookahead(root: Path, baseline: parser.Build, candidates: list[Build]
             kinds.update(str(row["kind"]) for row in declarations)
             locations = _reference_pairs(source, layout)
             templates = _reference_templates(baseline, source, tree)
+            controls = _reference_controls(source, tree)
             for template in templates:
                 for hole in cast("list[_Node]", template["holes"]):
                     locations.update(_reference_pairs(source, cast("list[list[int]]", hole["layout"])))
@@ -1272,6 +1364,11 @@ def _check_lookahead(root: Path, baseline: parser.Build, candidates: list[Build]
                 pairs, spans = scan.pairs, scan.layout
                 if scan.templates != templates:
                     raise ValueError(f"template at {name}: {scan.templates}, expected {templates}")
+                if scan.controls != controls:
+                    diff = next((i for i, (a, b) in enumerate(zip(scan.controls, controls, strict=False)) if a != b),
+                                min(len(scan.controls), len(controls)))
+                    raise ValueError(f"control {diff} at {name}: {scan.controls[diff:diff+1]}, "
+                                     f"expected {controls[diff:diff+1]}")
                 if scan.declarations != declarations:
                     diff = next((i for i, (a, b) in enumerate(zip(scan.declarations, declarations, strict=False))
                                  if a != b), min(len(scan.declarations), len(declarations)))
@@ -1308,6 +1405,8 @@ def _check_lookahead(root: Path, baseline: parser.Build, candidates: list[Build]
                      "declarations": len(declarations),
                      "type_nodes": len(types), "types_sha256": json_digest(types),
                      "templates": len(templates), "templates_sha256": json_digest(templates),
+                     "controls": len(controls), "controls_sha256": json_digest(controls),
+                     "control_kinds": sorted({str(control["kind"]) for control in controls}),
                      "holes": sum(len(cast("list[_Node]", template["holes"])) for template in templates),
                      "type_roots": sum(node["parent"] is None for node in types),
                      "local_types": sum(str(node["kind"]) in _LOCAL_KEYWORDS for node in types),
