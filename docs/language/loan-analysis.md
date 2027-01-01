@@ -400,6 +400,26 @@ returns in a `while` loop.
 [Parameter modes](reference.md#loans-and-parameter-modes) ·
 [Initialization replay](../../tools/tests/test_holdfast_loan_returns.py#_returning_loop_out_initialization)
 
+For the [filter with a starting index](../../tools/toolchain/lending_loop_lowering.py#QUALIFICATION_SOURCE),
+the [core execution proof](../../tools/rocq/lending_loop_resources.v#correspondence)
+starts from a finite store, initialized owned bytes, a separate writable
+output location and a fresh loan identifier and duty. Other nonlocal loans
+may remain in the caller's frame. At every length and valid start, core
+reads and writes agree with the [C operation model](../../tools/rocq/lending_loop_lowering.v#c_lending_filter).
+Each skipped zero is read and overwritten once. The filter reads the first
+nonzero byte once, leaves it unchanged and writes its index to the output.
+At exhaustion it writes the length. The [visit budget](../../tools/rocq/lending_loop_resources.v#budget)
+is the skipped count plus one, including the last guard on exhaustion.
+
+On a hit the caller can read the selected byte through the returned view.
+The [caller proof](../../tools/rocq/lending_loop_resources.v#resume) rules
+out an owner write while the view is live. Closing it restores the caller's
+loan table and duties, permits a write and invalidates the old view.
+The error exits return the caller's resources immediately. The output
+location is initialized on both paths. The proof assumes a valid mapping
+from the span cursor to store locations and representable address arithmetic.
+It covers the operation model before compilation to target instructions.
+
 A lending range with explicit branches checks the current index against the
 range bounds. On `break`, it checks the invariants at that index. On a
 continuation, it checks them at the next index and proves that any declared

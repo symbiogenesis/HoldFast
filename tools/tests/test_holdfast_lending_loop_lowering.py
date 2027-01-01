@@ -55,6 +55,13 @@ def _qualify_end_to_end_case() -> None:
     ensure(report.get("accepted") is True, f"expected accepted=True: {report!r}")
     ensure(report.get("rocq_verified") is True, "expected rocq_verified=True")
     ensure(report.get("axioms") == [], f"unexpected axioms: {report.get('axioms')!r}")
+    ensure(
+        report.get("resource_theorems") == [
+            "LendingResources.correspondence", "LendingResources.resume", "LendingResources.budget",
+            "LendingResources.Trial.inhabited", "LendingResources.Trial.handoff_and_controls",
+        ],
+        "missing filter execution, caller restoration or budget audit",
+    )
 
     theorems = report.get("theorems")
     ensure(

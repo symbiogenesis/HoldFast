@@ -22,6 +22,16 @@ from toolchain import (
 
 TOOLS_DIR: Final = Path(__file__).resolve().parents[1]
 LENDING_LOOP_LOWERING_V: Final = TOOLS_DIR / "rocq" / "lending_loop_lowering.v"
+RESOURCE_UNITS: Final = (
+    "sync_core", "source_safety_resources", "source_safety", "source_safety_steps",
+    "source_safety_calls", "source_safety_execution", "source_safety_chain",
+    "source_safety_ranges", "source_safety_protected", "source_safety_range_call",
+    "lending_loop_resources",
+)
+RESOURCE_THEOREMS: Final = (
+    "LendingResources.correspondence", "LendingResources.resume", "LendingResources.budget",
+    "LendingResources.Trial.inhabited", "LendingResources.Trial.handoff_and_controls",
+)
 
 LENDING_LOOP_LOWERING_THEOREMS: Final[tuple[str, ...]] = (
     "lending_filter_hit_exit_preserves_writeback_frame_and_restores",
@@ -601,9 +611,15 @@ def qualify_lending_loop_lowering(
     rocq_verified = False
     if replay_rocq:
         reported_axioms, _, _ = rocq_cache.verify_gallina_units(
-            [("lending_loop_lowering.v", rocq_text.encode("utf-8"))],
-            audit_imports=("lending_loop_lowering",),
-            theorem_refs=[f"LendingLoopLowering.{name}" for name in LENDING_LOOP_LOWERING_THEOREMS],
+            [
+                ("lending_loop_lowering.v", rocq_text.encode("utf-8")),
+                *((f"{unit}.v", (TOOLS_DIR / "rocq" / f"{unit}.v").read_bytes()) for unit in RESOURCE_UNITS),
+            ],
+            audit_imports=("lending_loop_lowering", "lending_loop_resources"),
+            theorem_refs=[
+                *(f"LendingLoopLowering.{name}" for name in LENDING_LOOP_LOWERING_THEOREMS),
+                *RESOURCE_THEOREMS,
+            ],
             module_name="LendingLoopLowering",
             audit_filename="AuditLendingLoopLowering.v",
             prefix="holdfast-lending-loop-lowering-",
@@ -647,6 +663,7 @@ def qualify_lending_loop_lowering(
         "rocq_verified": rocq_verified,
         "axioms": axioms,
         "theorems": list(LENDING_LOOP_LOWERING_THEOREMS),
+        "resource_theorems": list(RESOURCE_THEOREMS) if rocq_verified else [],
         "receipt_summary": receipt_summary,
         "execution": exec_report,
         "negative_source_controls": negative_controls,
