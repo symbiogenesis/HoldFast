@@ -152,8 +152,8 @@ def _publish() -> None:
             for subject in (compiler, root / copy):
                 original = subject.read_bytes()
 
-                def change_input(*_args: object, **_kwargs: object) -> dict[str, object]:
-                    subject.write_bytes(b"changed")
+                def change_input(*_args: object, path: Path = subject, **_kwargs: object) -> dict[str, object]:
+                    path.write_bytes(b"changed")
                     return decision
 
                 with patch.object(packet_clight_representation, "qualify", side_effect=change_input), raises(

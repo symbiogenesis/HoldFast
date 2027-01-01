@@ -96,7 +96,8 @@ def _starter_imports() -> None:
         probe = ("import sys; sys.path.insert(0, 'tools'); "
                  "from toolchain.cli import holdfast_parser, holdfast_lsp; "
                  "from toolchain import package_cases, package_selection")
-        result = subprocess.run([sys.executable, "-I", "-B", "-c", probe], cwd=temp, capture_output=True, timeout=30)
+        result = subprocess.run([sys.executable, "-I", "-B", "-c", probe], cwd=temp,
+                                check=False, capture_output=True, timeout=30)
         ensure(result.returncode == 0, result.stderr.decode(errors="replace"))
 
 
