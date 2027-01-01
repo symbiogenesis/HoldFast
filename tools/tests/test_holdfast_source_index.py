@@ -59,6 +59,12 @@ def _refusals() -> None:
     with raises(ValueError):
         index.utf16_position_to_byte(0, 3)
     ensure(snapshot.lsp_position_to_byte(0, 3) == 4, "LSP did not clamp to the boundary before CRLF")
+    with raises(ValueError):
+        index.byte_offset(2, 5)
+    with raises(ValueError):
+        index.utf16_position_to_byte(1, 4)
+    ensure(index.byte_offset(2, 4) == index.utf16_position_to_byte(1, 4, clamp=True) == 9,
+           "ASCII columns after a supplementary character and CRLF lost the exact line end")
 
 
 def cases() -> list[Case]:
