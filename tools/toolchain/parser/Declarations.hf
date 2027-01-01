@@ -209,14 +209,14 @@ private byte Words3(u64 packed, usize width, u64 prefix)
     if (packed == 0x6c6574u64) { return LetWord; } // let
     if (packed == 0x72657475726eu64) { return 176u8; } // return
     if (packed == 0x6966u64) { return 173u8; } // if
-    if (packed == 0x656c7365u64) { return Reserved; } // else
+    if (packed == 0x656c7365u64) { return 191u8; } // else
     if (packed == 0x74727565u64) { return Boolean; } // true
     if (packed == 0x66616c7365u64) { return Boolean; } // false
     if (packed == 0x737472756374u64) { return Reserved; } // struct
-    if (packed == 0x7573696e67u64) { return Reserved; } // using
+    if (packed == 0x7573696e67u64) { return 194u8; } // using
     if (packed == 0x7472616974u64) { return Reserved; } // trait
-    if (packed == 0x6173u64) { return Reserved; } // as
-    if (packed == 0x6d6f7665u64) { return Reserved; } // move
+    if (packed == 0x6173u64) { return 190u8; } // as
+    if (packed == 0x6d6f7665u64) { return 185u8; } // move
     if (packed == 0x6e756c6cu64) { return Reserved; } // null
     if (packed == 0x766f6964u64) { return Reserved; } // void
     if (packed == 0x65666665637473u64) { return Reserved; } // effects
@@ -225,17 +225,17 @@ private byte Words3(u64 packed, usize width, u64 prefix)
     if (packed == 0x7368616c6c6f77u64) { return Reserved; } // shallow
     if (packed == 0x726573756d65u64) { return Reserved; } // resume
     if (packed == 0x646973706f7365u64) { return Reserved; } // dispose
-    if (packed == 0x6177616974u64) { return Reserved; } // await
-    if (packed == 0x73636f7065u64) { return Reserved; } // scope
-    if (packed == 0x6f70656eu64) { return Reserved; } // open
+    if (packed == 0x6177616974u64) { return 185u8; } // await
+    if (packed == 0x73636f7065u64) { return 193u8; } // scope
+    if (packed == 0x6f70656eu64) { return 195u8; } // open
     return Id;
 }
 
 private byte Words4(u64 packed, usize width)
 {
     if (packed == 0x6c69667473u64) { return Reserved; } // lifts
-    if (packed == 0x737061776eu64) { return Reserved; } // spawn
-    if (packed == 0x636f6d6d6974u64) { return Reserved; } // commit
+    if (packed == 0x737061776eu64) { return 185u8; } // spawn
+    if (packed == 0x636f6d6d6974u64) { return 185u8; } // commit
     if (packed == 0x63616e63656c6564u64 && width == 8usize) { return Reserved; } // canceled
     if (packed == 0x766172u64) { return VarWord; } // var
     if (packed == 0x666f7265616368u64) { return ForeachWord; } // foreach
@@ -243,8 +243,8 @@ private byte Words4(u64 packed, usize width)
     if (packed == 0x63617365u64) { return Reserved; } // case
     if (packed == 0x627265616bu64) { return 177u8; } // break
     if (packed == 0x636f6e74696e7565u64 && width == 8usize) { return 178u8; } // continue
-    if (packed == 0x617373657274u64) { return Reserved; } // assert
-    if (packed == 0x6973u64) { return Reserved; } // is
+    if (packed == 0x617373657274u64) { return 192u8; } // assert
+    if (packed == 0x6973u64) { return 190u8; } // is
     if (packed == 0x6e6f74u64) { return Reserved; } // not
     if (packed == 0x6f72u64) { return Reserved; } // or
     return Id;
@@ -610,8 +610,16 @@ private Cursor Failure(Cursor position)
     return Cursor(Fail(position.Here), position.Written);
 }
 
+private bool GradeGroup(in Span<byte> tape, Token here)
+    ~> reads(tape), calls(Opens, Read)
+    requires tape.CanRead
+{
+    if (here.Tag == Less) { return Read(in tape, here.First.WrappingMul(7usize)) == 1u8; }
+    return Opens(here.Tag);
+}
+
 private Token GradeEnd(in Span<byte> src, in Span<byte> tape, Token t)
-    ~> reads(src, tape), calls(Advance, Group, Opens, Live, Fail)
+    ~> reads(src, tape), calls(Advance, Group, GradeGroup, Live, Fail)
     requires src.CanRead && tape.CanRead
 {
     var here = Advance(in src, in tape, t);
@@ -620,7 +628,7 @@ private Token GradeEnd(in Span<byte> src, in Span<byte> tape, Token t)
     while (fuel > 0usize && Live(here.Tag) && here.Tag != Comma && here.Tag != EndParen)
         decreases fuel
     {
-        here = if (Opens(here.Tag)) Group(in src, in tape, here) else Advance(in src, in tape, here);
+        here = if (GradeGroup(in tape, here)) Group(in src, in tape, here) else Advance(in src, in tape, here);
         fuel = fuel - 1usize;
     }
     return here;
@@ -1244,7 +1252,10 @@ private Cursor Start(in Span<byte> src, in Span<byte> tape)
     ~> reads(src, tape), calls(Advance, Expect, Path, Empty)
     requires src.CanRead && tape.CanRead
 {
-    let first = Advance(in src, in tape, Token(Noise, 0usize, 0usize, 0usize, 0usize));
+    // [The driver](pure_driver.c) prefixes the unexpanded tape with the
+    // [application table](Types.hf#Applications) and one guard byte.
+    let start = src.Length.WrappingAdd(1usize).WrappingMul(7usize).WrappingAdd(1usize);
+    let first = Advance(in src, in tape, Token(Noise, 0usize, 0usize, start, 0usize));
     let name = Expect(in src, in tape, first, ModuleWord);
     let last = Path(in src, in tape, name);
     return Cursor(Expect(in src, in tape, last, Semi), Empty());
@@ -1345,12 +1356,12 @@ private byte ReservedSymbol(byte a, byte b, usize width)
     if (a == 38u8 && b == 38u8) { return 183u8; }
     if (a == 33u8 || a == 60u8 || a == 61u8 || a == 62u8) {
         if (width > 2usize) { return 184u8; }
+        if (a == 60u8) { return 187u8; }
+        if (a == 62u8) { return 188u8; }
+        if (a == 33u8) { return 189u8; }
         return 168u8;
     }
-    if ((a == 109u8 && width == 4usize) || (a == 97u8 && b == 119u8) ||
-        (a == 115u8 && b == 112u8) || (a == 99u8 && b == 111u8)) {
-        return 185u8;
-    }
+    if (b == Assign && width == 2usize) { return 196u8; } // compound assignment
     return Reserved;
 }
 

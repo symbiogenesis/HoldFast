@@ -118,6 +118,7 @@ def _index() -> None:
 35 21 21
 35 21 21
 35 21 21
+35 21 21
 """
     build = native_parser.Build(Path("parser"), "unexecuted", {"flags": ["-O2"]})
 
@@ -369,6 +370,76 @@ def _expression() -> None:
             parse(events.replace(old, new))
 
 
+def _statements() -> None:
+    source = b"{if(a)if(b)return;else break;}"
+    layout = [[0, 1], [1, 3], [3, 4], [4, 5], [5, 6], [6, 8], [8, 9], [9, 10],
+              [10, 11], [11, 17], [17, 18], [18, 22], [23, 28], [28, 29], [29, 30]]
+    pairs = {3: (6, "probe"), 8: (11, "probe")}
+    events = b"""128 11 18
+129 23 29
+111 6 29
+111 1 29
+110 0 30
+35 30 30
+35 30 30
+"""
+
+    def parse(data: bytes) -> list[dict[str, object]]:
+        return native_parser._statements(source, layout, [{"cancel": [0, 30]}], pairs,
+                                         native_parser._events(_transcript(data)), False)
+
+    tree = parse(events)
+    ensure([row["children"] for row in tree] == [[], [], [0, 1], [2], [3]],
+           "misplaced else branch or cancellation block")
+    for old, new in (
+        (b"129 23 29\n111 6 29", b"111 6 18\n129 23 29"), (b"110 0 30\n", b""),
+        (b"128 11 18", b"128 11 29"), (b"111 6 29\n", b""), (b"111 6 29", b"113 6 29"),
+        (b"129 23 29", b"129 18 29"), (b"111 1 29", b"111 1 18"),
+    ):
+        with raises(ValueError, msg="accepted a detached, reparented or missing statement"):
+            parse(events.replace(old, new))
+
+
+def _angles() -> None:
+    source = b"return F<T,2>(x)<y<z;"
+    layout = [[0, 6], *[[i, i + 1] for i in range(7, len(source))]]
+    events = b"""176 0 21
+50 7 8
+91 9 10
+106 11 12
+73 7 13
+50 14 15
+66 14 15
+67 7 16
+50 17 18
+50 19 20
+69 7 20
+70 0 21
+35 21 21
+35 21 21
+"""
+
+    def parse(text: bytes, data: bytes) -> list[dict[str, object]]:
+        [control] = native_parser._controls(text, layout, {}, native_parser._events(_transcript(data)), False)
+        return cast("list[dict[str, object]]", control["expression"])
+
+    tree = parse(source, events)
+    ensure([tree[i]["category"] for i in (1, 2)] == ["type", "nat"]
+           and tree[3] == {"kind": "generic_application", "span": [7, 13], "children": [0, 1, 2]}
+           and tree[-1] == {"kind": "comparison_chain", "span": [7, 20], "children": [6, 7, 8],
+                            "operators": [[16, 17], [18, 19]]}, "changed application or comparison operand identity")
+    for old, new in (
+        (b"91 9 10", b"106 9 10"), (b"91 9 10", b"50 9 10"), (b"91 9 10\n", b""),
+        (b"106 11 12", b"106 11 13"), (b"73 7 13", b"73 7 12"), (b"73 7 13", b"67 7 13"),
+        (b"69 7 20", b"58 7 20"), (b"50 17 18\n", b""), (b"69 7 20", b"69 7 18"),
+    ):
+        with raises(ValueError, msg="accepted a malformed argument list or chain"):
+            parse(source, events.replace(old, new))
+    for text in (source.replace(b",", b"+"), source.replace(b"<z", b">z"), source.replace(b">(", b">7")):
+        with raises(ValueError, msg="ignored the application separator, comparison direction or follower"):
+            parse(text, events)
+
+
 def _shared_ref() -> None:
     source = b"return shared /* view */ ref x;"
     layout = [[0, 6], [7, 13], [14, 24], [25, 28], [29, 30], [30, 31]]
@@ -401,9 +472,29 @@ def _comparison() -> str:
     ensure(transcript["required_bytes"] == 197 and transcript["limit_bytes"] == (0, 6, 14, 15, 196),
            "changed transcript boundary")
     by_name = {row["name"]: row for row in pairs}
+    grade = by_name["grade-angles"]
+    ensure((grade["parameters"], grade["graded_parameters"], grade["iteration_grades"],
+            grade["iteration_indices"], grade["applications"]) == (3, 2, 2, 1, 1),
+           "generic grade commas or in modifiers escaped into enclosing binder lists")
+    ensure({"let_else", "var_else", "proof", "calc", "scope", "using", "using_block", "assert",
+            "open_invariant", "effects_block"} <= set(cast("list[str]", by_name["statement-resources"]["statement_kinds"])),
+           "lost a guard, resource or proof statement")
+    ensure(by_name["statement-branches"]["statements"] == 13, "lost a conditional arm")
+    ensure(cast("dict[str, int]", report["statement_stack"])["capacity"] == 256, "statement stack limit changed")
     ensure(by_name["control-shared-ref"]["expression_nodes"] == 5, "shared name or loan operator lost")
     ensure(by_name["control-depth"]["expression_nodes"] == 201, "lost deep prefix operators")
-    ensure(by_name["control-unsupported"]["unsupported_expressions"] == 3, "misread a generic or wider operand")
+    ensure(by_name["control-unsupported"]["unsupported_expressions"] == 3, "misread a wider operand")
+    ensure(by_name["control-chain-generic"]["expressions"] == 3
+           and by_name["control-chain-generic"]["applications"] == 1
+           and by_name["control-chains"]["chains"] == 3, "lost a callback, chain or ambiguous bitwise application")
+    ensure(by_name["control-angles"]["applications"] == 13, "wrong comparison versus application disambiguation")
+    ensure(len(cast("list[str]", by_name["control-type-arguments"]["generic_arguments"])) == 13,
+           "lost a generic argument kind")
+    ensure({"lambda", "lambda_parameter", "tuple", "if_expression", "operator", "out_variable"}
+           <= set(cast("list[str]", by_name["control-functions"]["expression_kinds"])),
+           "lost nested parameter, tuple or conditional roles")
+    ensure(cast("dict[str, int]", report["application_budget"])["budget"] == 200_000,
+           "changed aggregate application budget")
     ensure(by_name["control-postfix"]["expressions"] == 3 and by_name["control-precedence"]["expressions"] == 4,
            "lost postfix or infix expressions")
     families = by_name["declaration-families"]
@@ -480,6 +571,8 @@ def cases() -> list[Case]:
         Case("native template hole spans, layouts and ownership", _template),
         Case("native control keywords and nested exit boundaries", _control),
         Case("native expression reductions, argument ownership and exact operator sites", _expression),
+        Case("native generic argument categories, followers and comparison chains", _angles),
+        Case("native statement ownership, dangling else and cancellation", _statements),
         Case("native shared loan prefix and contextual name", _shared_ref),
         Case("native parser migration corpus and bounded parenthesis indices", _comparison, lane="toolchain"),
     ]

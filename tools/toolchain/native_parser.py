@@ -76,6 +76,7 @@ class SurfaceIndex:
     types: list[dict[str, object]]
     templates: list[dict[str, object]]
     controls: list[dict[str, object]]
+    statements: list[dict[str, object]]
 
 
 def _join_paths(parts: list[_Name]) -> list[_Name]:
@@ -318,10 +319,17 @@ _CONTROL = dict(enumerate(("if", "while", "match", "return", "break", "continue"
 _KEYWORDS = {kind.encode() for kind in _CONTROL.values() if kind != "return_clause"}
 _EXPR = dict(enumerate(("name", "bool", "nat", "string", "character", "hole", "pipe_placeholder", "unary",
                         "binary", "pipe", "range", "member", "propagate"), 50))
-_EXPR.update(enumerate(("group", "index", "argument", "call", "unit"), 64))
+_EXPR.update(enumerate(("group", "index", "argument", "call", "unit", "comparison_chain"), 64))
+_EXPR.update(enumerate(("tuple", "generic_application", "if_expression", "lambda",
+                        "lambda_parameter", "operator", "out_variable"), 72))
 _ATOMS = frozenset({"name", "bool", "nat", "string", "character", "hole", "pipe_placeholder", "unit"})
 _INFIX = frozenset(b"==> <==> || && == != < <= > >= | ^ & + - * / %".split())
 _PREFIX = frozenset(b"! - ~ * & move in ref out await spawn commit".split())
+_SYMBOLIC = _INFIX | {b"!", b"~"}
+_GENERIC_FOLLOWERS = frozenset(b"( ) ] } : ; , . ? == != | |> ^ && || & [ => ~> < <= >= is as".split())
+_ARGUMENT_KINDS = {code + 80: _TYPE_KINDS[code] for code in (11, 12, 13, 16, 17, 18, 23, 24, 25, 26, 27, 28, 29)}
+_SPECIAL_LEAVES = frozenset({"lambda_parameter", "out_variable", "operator", "generic_argument"})
+_ATTACHED = {"call": "argument", "generic_application": "generic_argument", "lambda": "lambda_parameter"}
 
 
 def _leaf(kind: str, word: bytes) -> bool:
@@ -339,6 +347,35 @@ def _leaf(kind: str, word: bytes) -> bool:
     return len(word) > 1 and word.startswith(quote) and word.endswith(quote)
 
 
+def _generic_site(kind: str, parts: list[bytes]) -> bool:
+    """Check the outer argument category without interpreting a computed type or grouped value."""
+    first = parts[0]
+    if kind in _ATOMS:
+        return len(parts) == 1 and _leaf(kind, first)
+    if kind == "lifetime":
+        return len(parts) == 1 and first.startswith(b"'") and _leaf("name", first[1:])
+    if kind == "operator":
+        return len(parts) == 3 and first == b"(" and parts[1] in _SYMBOLIC and parts[2] == b")"
+    if kind == "group":
+        return (len(parts) >= 3 and first == b"(" and parts[-1] == b")"
+                and not (len(parts) == 3 and parts[1] in _SYMBOLIC))
+    if kind == "computed_type":
+        return len(parts) >= 4 and parts[:2] == [b"type", b"["] and parts[-1] == b"]"
+    if kind == "type_argument":
+        return len(parts) >= 2 and first == b"type" and parts[1] != b"["
+    if kind == "function_type":
+        return first in {b"Fn", b"FnMut", b"FnOnce"} and b"->" in parts
+    if kind == "modified_type":
+        return len(parts) > 1 and (first in _PREFIX | {b"ghost", b"tracked", b"scoped", b"owned"}
+                                   or parts[:2] == [b"shared", b"ref"])
+    if kind != "type" or not _leaf("name", first):
+        return False
+    i = 1
+    while i + 1 < len(parts) and parts[i] == b"." and _leaf("name", parts[i + 1]):
+        i += 2
+    return i == len(parts) or (i + 2 < len(parts) and parts[i] == b"<" and parts[-1] == b">")
+
+
 def _expression(words: list[bytes], tokens: list[tuple[int, int]], starts: dict[int, int], ends: dict[int, int],
                 events: Iterator[tuple[int, int, int, list[int], bool]], control: list[int],
                 left: int, right: int) -> list[_Node] | str:
@@ -347,12 +384,43 @@ def _expression(words: list[bytes], tokens: list[tuple[int, int]], starts: dict[
     stack: list[int] = []
     bounds: list[tuple[int, int]] = []
 
+    def separated(i: int, j: int, children: list[int]) -> bool:
+        for index, child in enumerate(children):
+            a, b = bounds[child]
+            if (index and (i >= j or words[i] != b",")) or a != i + int(bool(index)) or b > j:
+                return False
+            i = b
+        return i == j or (bool(children) and i + 1 == j and words[i] == b",")
+
     def gaps(kind: str, i: int, j: int, children: list[int]) -> tuple[bool, int | None]:
         if kind == "unit":
             return words[i:j] == [b"(", b")"], None
         if kind in _ATOMS:
             return i + 1 == j and _leaf(kind, words[i]), None
+        if kind == "operator":
+            return _generic_site(kind, words[i:j]), i + 1
+        if kind == "out_variable":
+            return (i + 3 == j and words[i] == b"out" and words[i + 1] in {b"var", b"let"}
+                    and _leaf("name", words[i + 2])), i + 2
+        if kind == "lambda_parameter":
+            return i + 1 == j and _leaf("name", words[i]), i
         a, b = bounds[children[0]]
+        if kind == "lambda":
+            body, end = bounds[children[-1]]
+            if end != j or body <= i or words[body - 1] != b"=>":
+                return False, None
+            if i == a and len(children) == 2:
+                return b + 1 == body, None
+            return (body >= i + 3 and words[i] == b"(" and words[body - 2] == b")"
+                    and separated(i + 1, body - 2, children[:-1])), None
+        if kind == "tuple":
+            return (len(children) >= 2 and words[i] == b"(" and words[j - 1] == b")"
+                    and separated(i + 1, j - 1, children)), None
+        if kind == "if_expression":
+            c, d = bounds[children[1]]
+            e, f = bounds[children[2]]
+            return (i + 2 == a and words[i:a] == [b"if", b"("] and c == b + 1 and words[b] == b")"
+                    and e == d + 1 and words[d] == b"else" and f == j), None
         if kind == "group":
             return (i + 1, j - 1) == (a, b) and words[i] == b"(" and words[b] == b")", None
         if kind == "unary":
@@ -367,18 +435,24 @@ def _expression(words: list[bytes], tokens: list[tuple[int, int]], starts: dict[
             return b + 2 == j and words[b] == b"." and _leaf("name", words[b + 1]), b + 1
         if kind == "propagate":
             return b + 1 == j and words[b] == b"?", None
+        if kind == "comparison_chain":
+            direction = b""
+            for child in children[1:]:
+                c, d = bounds[child]
+                if b >= j or b + 1 != c or words[b] not in {b"<", b"<=", b"==", b">=", b">"}:
+                    return False, None
+                if words[b] != b"==":
+                    if direction and direction != words[b][:1]:
+                        return False, None
+                    direction = words[b][:1]
+                b = d
+            return len(children) >= 3 and b == j, None
         if kind == "call":
-            if words[b] != b"(" or words[j - 1] != b")":
-                return False, None
-            if len(children) == 1:
-                return b + 2 == j, None
-            for index, child in enumerate(children[1:]):
-                if words[b] != (b"," if index else b"(") or bounds[child][0] != b + 1:
-                    return False, None
-                b = bounds[child][1]
-                if b >= j:
-                    return False, None
-            return b + 1 == j or (b + 2 == j and words[b] == b","), None
+            return words[b] == b"(" and words[j - 1] == b")" and separated(b + 1, j - 1, children[1:]), None
+        if kind == "generic_application":
+            return (len(children) >= 2 and words[b] == b"<" and words[j - 1] == b">"
+                    and j < len(words) and words[j] in _GENERIC_FOLLOWERS
+                    and separated(b + 1, j - 1, children[1:])), None
         c, d = bounds[children[1]]
         if kind == "index":
             return (b + 1, j - 1) == (c, d) and words[b] == b"[" and words[d] == b"]", None
@@ -391,31 +465,46 @@ def _expression(words: list[bytes], tokens: list[tuple[int, int]], starts: dict[
         if code == 71 and [start, stop] == control and not rows:
             return "unsupported"
         if code == 70 and [start, stop] == control and len(stack) == 1 and bounds[-1] == (left, right):
-            if rows[-1]["kind"] == "argument":
+            if rows[-1]["kind"] in _ATTACHED.values() or rows[-1]["kind"] == "out_variable":
                 break
             return rows
-        kind = _EXPR.get(code)
+        category = _ARGUMENT_KINDS.get(code)
+        kind = "generic_argument" if category is not None else _EXPR.get(code)
         if kind is None or start not in starts or stop not in ends:
             break
         i, j = starts[start], ends[stop] + 1
         if not left <= i < j <= right:
             break
-        count = 0 if kind in _ATOMS else 2 if kind in {"binary", "range", "pipe", "index"} else 1
-        if kind == "call":
-            while count <= len(stack) and rows[stack[-count]]["kind"] == "argument":
+        count = 0 if kind in _ATOMS | _SPECIAL_LEAVES else 2 if kind in {"binary", "range", "pipe", "index"} else 1
+        if kind == "if_expression":
+            count = 3
+        if kind in {"comparison_chain", "tuple", "lambda", "generic_application", "call"}:
+            count = 0
+            while count < len(stack) and bounds[stack[-1 - count]][0] >= i:
                 count += 1
-        if count > len(stack):
+        if count > len(stack) or (not count and kind not in _ATOMS | _SPECIAL_LEAVES):
             break
         children = stack[len(stack) - count:]
-        if any(rows[child]["kind"] == "argument" for child in (children[:1] if kind == "call" else children)):
+        roles = [rows[child]["kind"] for child in children]
+        if kind in _ATTACHED:
+            args, value = (roles[:-1], roles[-1:]) if kind == "lambda" else (roles[1:], roles[:1])
+            if any(role != _ATTACHED[kind] for role in args):
+                break
+        else:
+            value = roles
+        if any(role in _ATTACHED.values() or (role == "out_variable" and kind != "argument") for role in value):
             break
-        valid, token = gaps(kind, i, j, children)
+        valid, token = (_generic_site(category, words[i:j]), None) if category is not None else gaps(kind, i, j, children)
         if not valid:
             break
         del stack[len(stack) - count:]
         stack.append(len(rows))
         bounds.append((i, j))
         row: _Node = {"kind": kind, "span": [start, stop], "children": children}
+        if category is not None:
+            row["category"] = category
+        if kind == "comparison_chain":
+            row["operators"] = [list(tokens[bounds[child][1]]) for child in children[:-1]]
         if token is not None:
             final = bounds[children[0]][0] - 1 if kind == "unary" else token
             row["token"] = [tokens[token][0], tokens[final][1]]
@@ -479,6 +568,100 @@ def _controls(source: bytes, layout: list[list[int]], pairs: dict[int, tuple[int
     if next(events, None) != (_ACCEPT, len(source), len(source), [], False):
         raise ValueError("missing control index verdict")
     return rows
+
+
+_STATEMENTS = dict(enumerate((
+    "while", "foreach", "match", "case", "proof", "scope", "using_block", "open_invariant", "effects_block",
+    "assert", "let_else", "var_else", "let", "var", "constant_local", "return", "break", "continue", "using",
+    "assignment", "expression_statement", "calc", "next",
+), 113))
+_STATEMENTS.update({110: "block", 111: "if"})
+_BLOCK_OWNERS = {"while", "foreach", "proof", "scope", "using_block", "open_invariant", "effects_block",
+                 "let_else", "var_else"}
+_STATEMENT_HEADS = {"constant_local": b"const", "using_block": b"using", "open_invariant": b"open",
+                    "effects_block": b"effect", "let_else": b"let", "var_else": b"var"}
+
+
+def _statements(source: bytes, layout: list[list[int]], declarations: list[_Node], pairs: dict[int, tuple[int, str]],
+                events: Iterator[tuple[int, int, int, list[int], bool]], failed: bool) -> list[_Node]:
+    """Bind [postorder statements](parser/Expressions.hf#Statements) to block roots and check branch ownership."""
+    tokens = [(a, b) for a, b in layout if not source[a:b].startswith((b"//", b"/*"))]
+    words = [source[a:b] for a, b in tokens]
+    starts = {a: i for i, (a, _) in enumerate(tokens)}
+    ends = {b: i + 1 for i, (_, b) in enumerate(tokens)}
+    expected = [span for decl in declarations for key in ("body", "cancel") if key in decl
+                and source[(span := cast("list[int]", decl[key]))[0]:span[0] + 1] == b"{"]
+    rows: list[_Node] = []
+    bounds: list[tuple[int, int]] = []
+    stack: list[int] = []
+    dangling: list[bool] = []
+
+    def check(kind: str, i: int, j: int, children: list[int]) -> bool:
+        if kind != "match" and any(rows[k]["kind"] == "case" for k in children):
+            return False
+        if (kind not in {"case", "assignment", "expression_statement", "block"}
+                and words[i] != _STATEMENT_HEADS.get(kind, kind.encode())):
+            return False
+        if kind in {"block", "match"}:
+            if words[j - 1] != b"}":
+                return False
+            cursor = i + 1
+            if kind == "match":
+                if any(rows[k]["kind"] != "case" for k in children):
+                    return False
+                cursor = bounds[children[0]][0] if children else j - 1
+            if cursor <= i or words[cursor - 1] != b"{":
+                return False
+            for k in children:
+                a, b = bounds[k]
+                if a != cursor or b >= j:
+                    return False
+                cursor = b + int(kind == "match" and words[b] == b",")
+            return cursor == j - 1
+        if kind == "if":
+            if len(children) not in (1, 2) or i + 1 >= j or words[i + 1] != b"(":
+                return False
+            a, b = bounds[children[0]]
+            if a <= i + 2 or pairs.get(tokens[i + 1][0], (0, ""))[0] != tokens[a - 1][1]:
+                return False
+            if len(children) == 1:
+                return b == j
+            return not dangling[children[0]] and b < j and words[b] == b"else" and bounds[children[1]] == (b + 1, j)
+        if kind == "case":
+            return (len(children) == 1 and bounds[children[0]][1] == j and bounds[children[0]][0] > i
+                    and words[bounds[children[0]][0] - 1] == b"=>")
+        if kind in _BLOCK_OWNERS or (kind == "assert" and children):
+            if len(children) != 1 or rows[children[0]]["kind"] != "block":
+                return False
+            a, b = bounds[children[0]]
+            return b == j and a > i and (kind not in {"let_else", "var_else", "assert"}
+                                         or words[a - 1] == (b"by" if kind == "assert" else b"else"))
+        if kind == "calc":
+            return not children and i + 2 < j and words[i + 1] == b"{" and words[j - 1] == b"}"
+        return not children and words[j - 1] == b";" and _exit_end(words, i) == j - 1
+
+    for code, start, stop, _, last in events:
+        if code in _FAILURES and last and failed and not rows and 0 <= start == stop <= len(source):
+            _refuse(source, _FAILURES[code], start)
+        if code == _ACCEPT and not last and start == stop == len(source):
+            if [rows[k]["span"] for k in stack] != expected or any(rows[k]["kind"] != "block" for k in stack):
+                raise ValueError("statement roots disagree with declaration bodies")
+            return rows
+        kind = _STATEMENTS.get(code)
+        if last or kind is None or start not in starts or stop not in ends or start >= stop:
+            break
+        i, j = starts[start], ends[stop]
+        children: list[int] = []
+        while stack and bounds[stack[-1]][0] >= i:
+            children.append(stack.pop())
+        children.reverse()
+        if (stack and bounds[stack[-1]][1] > i) or not check(kind, i, j, children):
+            raise ValueError(f"misplaced {kind} statement at bytes {start}..{stop}")
+        dangling.append(kind == "if" and (len(children) == 1 or dangling[children[1]]))
+        stack.append(len(rows))
+        bounds.append((i, j))
+        rows.append({"kind": kind, "span": [start, stop], "children": children})
+    raise ValueError("invalid statement event or missing verdict")
 
 
 def _types(source: bytes, layout: list[list[int]], declarations: list[_Node],
@@ -858,8 +1041,9 @@ class Build:
                     and start == stop == len(source) and not interior and not source[cursor:].strip(b" \t\r\n")):
                 declarations = _outline(source, layout, events, bool(result.returncode), typed=True)
                 controls = _controls(source, expanded, pairs, events, bool(result.returncode))
+                statements = _statements(source, expanded, declarations, pairs, events, bool(result.returncode))
                 types = _types(source, expanded, declarations, events, bool(result.returncode))
-                return SurfaceIndex(pairs, layout, _join_paths(names), declarations, types, templates, controls)
+                return SurfaceIndex(pairs, layout, _join_paths(names), declarations, types, templates, controls, statements)
             if (code in _FAILURES and result.returncode and last
                     and start == stop and 0 <= start <= len(source)):
                 _refuse(source, _FAILURES[code], start)
@@ -900,6 +1084,7 @@ class Build:
             "schema": 1, "scope": "holdfast-surface-index-host-c11", "source_sha256": sha256_bytes(source),
             "native": self.provenance, "layout": scan.layout, "declarations": scan.declarations, "types": scan.types,
             "templates": scan.templates, "controls": scan.controls,
+            "statements": scan.statements,
             "names": [{"role": role, "text": text, "span": [start, stop]} for role, text, start, stop in scan.names],
             "pairs": [{"follower": role, "span": [start, stop]} for start, (stop, role) in sorted(scan.pairs.items())],
         }
@@ -1037,6 +1222,30 @@ def _output_cases(baseline: parser.Build, candidates: list[Build]) -> dict[str, 
 
 
 def _lookahead_cases() -> Iterator[tuple[str, bytes, str]]:
+    yield "grade-angles", (
+        b"module M; T F(T x @ Count /* \xc3\xa9 */ <Box<X, Y>, (a < b),>(n), T y @ a < b, "
+        b"Fn(T arg @ Count<X, Y>(n), U) -> V callback) { "
+        b"foreach (in T v @ Use<in X, Y>(x), let k in xs) {} "
+        b"foreach (let v @ Bound<T, U>(x) < n in items) {} "
+        b"return Wrap<Fn(T t @ Count<X, Y>(n)) -> T, U>(callback); }"
+    ), "accepted"
+    yield "statement-resources", (
+        b"module M; Nat F() { using let file = Acquire(); using (let owner = Get()) { "
+        b"scope (ref owner) { effect (Read(owner)) { Check(); } } } "
+        b"open (ref item) lifts Valid { item.value = 1; } "
+        b"let Some(x) = maybe else { return 0; } var Some(y) = other else { return x; } "
+        b"proof { assert x == x by { assert true; } calc { x; == x; } } return y; } "
+        b"on cancel { Close(); }"
+    ), "accepted"
+    yield "statement-branches", (
+        b"module M; Nat F(bool a, bool b) { if (a) if (b) return 1; else return 2; "
+        b"if (a) { if (b) return 3; } else if (b) return 4; else return 5; return 6; }"
+    ), "accepted"
+    yield "statement-cases", (
+        b"module M; Nat F() { match (x) { Some(a) when a > 0 => if (ok) return a; else break;, "
+        b"None => { while (Ready()) { match (x) { A => continue; B => break; } } }, } "
+        b"var x = 1; x += f((n) => { return n; }); x = match (v) { A => 0, B => 1 }; return x; }"
+    ), "accepted"
     yield "control-shared-ref", (
         b"module M; T F() { return shared /* view */ ref xs[0]; } T G() { return shared; }"
     ), "accepted"
@@ -1050,9 +1259,31 @@ def _lookahead_cases() -> Iterator[tuple[str, bytes, str]]:
         b"return Get()(x).Next[3] |> Collect($, true, 0x10u8, 'c', \"txt\", ()); "
         b"return Pair((a + b) * c, out z, move Box(y),); }"
     ), "accepted"
-    yield "control-unsupported", (
+    yield "control-chain-generic", (
         b"module M; Nat F() { if (0 <= n < size) return Outer(F < A, B > &value); "
         b"return Map(x => x * 2); }"
+    ), "accepted"
+    yield "control-angles", (
+        b"module M; Nat F() { return Outer(F<A, B>(7), Outer(F < A, B > 7), "
+        b"Outer((F < A), B > &value), (f < n) > x, Choose<(a < b)>(value), "
+        b"Library.F<T>(value), factory()<T>(value), Foo<T>.Bar, Apply(Identity<Nat>, value), "
+        b"(F<T>) > x, F<T>>=x, F<T> == x, F<T><U>(7), F<T>[0]?, F<T> |> Use($)); }"
+    ), "accepted"
+    yield "control-type-arguments", (
+        b"module M; T F() { return G /* \xc3\xa9 */ <A.B<X<Y>, Z>, ref<'r> Vec<T, n>, type (X, Y), "
+        b"type[Pick(n)], Fn(T, U) -> V, (x < y), (>=), 'r, 7u8, true, 'c', \"str\", ?n,>(x); }"
+    ), "accepted"
+    yield "control-chains", (
+        b"module M; bool F() { if (0 <= f(x) == n + 1 < y && hi >= mid == v > lo) "
+        b"return a == b == c == d; return (a < b) > c || x != y; }"
+    ), "accepted"
+    yield "control-functions", (
+        b"module M; T F() { return (Map((x, y,) => if (x) y else if (y) x else 0, (a, b)), "
+        b"Use((+) , () => (), (x) => y => x + y), Try(out let n, out var k),); }"
+    ), "accepted"
+    yield "control-unsupported", (
+        b"module M; T F() { return Map((T x) => x, xs); "
+        b"return value with { field = 7 }; return Map(x => { return x; }); }"
     ), "accepted"
     yield "control-depth", b"module M; Nat F() { return " + b"!" * 200 + b"x; }", "accepted"
     yield "nested-control", (
@@ -1131,6 +1362,8 @@ def _lookahead_cases() -> Iterator[tuple[str, bytes, str]]:
         ("empty-match", b"Nat F() { match () {} }"),
         ("missing-infix-operand", b"Nat F() { if (a + ) return 0; }"),
         ("missing-prefix-operand", b"Nat F() { return ! ; }"),
+        ("mixed-chain", b"bool F() { return a < b == c > d; }"),
+        ("unequal-chain", b"bool F() { return a != b <= c; }"),
         ("continue-value", b"Nat F() { continue x; }"),
         ("unterminated-return", b"Nat F() { return (n) }"),
         ("record-no-name", b"record (Nat x);"),
@@ -1441,8 +1674,6 @@ def _reference_types(source: bytes, tree: dict[str, parser.Json]) -> list[_Node]
 def _reference_expression(root: Mapping[str, object]) -> list[_Node] | str:
     """Project the independent Menhir operand tree, retaining order and every operator or label site."""
     rows: list[_Node] = []
-    less: list[int] = []
-    greater: list[int] = []
 
     def visit(node: Mapping[str, object]) -> int:
         kind = str(node["kind"])
@@ -1452,30 +1683,44 @@ def _reference_expression(root: Mapping[str, object]) -> list[_Node] | str:
             parts = [node["start"], node["end"]]
         elif kind == "call":
             parts = [node["callee"], *cast("list[object]", node["arguments"])]
+        elif kind == "comparison_chain":
+            parts = cast("list[object]", node["operands"])
+        elif kind == "tuple":
+            parts = cast("list[object]", node["values"])
+        elif kind == "if_expression":
+            parts = [node["condition"], node["then"], node["else"]]
+        elif kind == "lambda":
+            parts = [*cast("list[object]", node["parameters"]), node["body"]]
+        elif kind == "lambda_parameter" and (node["type"] is not None or node["grade"] is not None):
+            return -1
+        elif kind == "generic_application":
+            parts = [node["value"]]
         elif kind == "index":
             parts = [node["value"], node["index"]]
         elif kind in {"group", "argument", "member", "unary", "propagate"}:
             parts = [node["value"]]
-        elif kind in _ATOMS:
+        elif kind in _ATOMS | _SPECIAL_LEAVES:
             parts = []
         else:
             return -1
         children = [visit(cast("_Node", part)) for part in parts]
         if -1 in children:
             return -1
+        if kind == "generic_application":
+            for arg in cast("list[_Node]", node["arguments"]):
+                children.append(len(rows))
+                rows.append({"kind": "generic_argument", "span": arg["span"], "children": [], "category": arg["kind"]})
         row: _Node = {"kind": kind, "span": node["span"], "children": children}
-        if kind in {"member", "argument", "binary", "unary"}:
-            key = "name" if kind == "member" else "label" if kind == "argument" else "operator"
+        if kind == "comparison_chain":
+            row["operators"] = [op["span"] for op in cast("list[_Node]", node["operators"])]
+        if kind in {"member", "argument", "binary", "unary", "lambda_parameter", "operator", "out_variable"}:
+            key = "operator" if kind in {"binary", "unary"} else "label" if kind == "argument" else "name"
             if (token := cast("_Node | None", node[key])) is not None:
                 row["token"] = token["span"]
-                if token["text"] == "<":
-                    less.append(cast("list[int]", token["span"])[0])
-                if token["text"] == ">":
-                    greater.append(cast("list[int]", token["span"])[0])
         rows.append(row)
         return len(rows) - 1
 
-    if visit(root) < 0 or (less and greater and min(less) < max(greater)):
+    if visit(root) < 0:
         return "unsupported"
     return rows
 
@@ -1505,6 +1750,36 @@ def _reference_controls(source: bytes, tree: dict[str, parser.Json]) -> list[_No
     return sorted(rows, key=lambda row: cast("list[int]", row["span"]))
 
 
+def _reference_statements(tree: dict[str, parser.Json], declarations: list[_Node]) -> list[_Node]:
+    """Retain direct statement children of each declaration block, leaving expression interiors to their pass."""
+    rows: list[_Node] = []
+    blocks = {tuple(cast("Sequence[int]", node["span"])): node
+              for node in nodes(tree["ast"]) if node["kind"] == "block"}
+
+    def visit(node: Mapping[str, object]) -> int:
+        kind = str(node["kind"])
+        kind = {"let_pattern": "let", "var_pattern": "var", "value_break": "break",
+                "foreach_collection": "foreach"}.get(kind, kind)
+        parts: list[_Node] = []
+        if kind in {"block", "case", "match"}:
+            parts = cast("list[_Node]", node["cases" if kind == "match" else "statements"])
+        elif kind == "if":
+            parts = [cast("_Node", node[key]) for key in ("then", "else") if node[key] is not None]
+        elif kind in _BLOCK_OWNERS:
+            parts = [cast("_Node", node["else" if kind in {"let_else", "var_else"} else "body"])]
+        elif kind == "assert" and isinstance(node["by"], dict) and node["by"]["kind"] == "block":
+            parts = [node["by"]]
+        children = [visit(child) for child in parts]
+        rows.append({"kind": kind, "span": node["span"], "children": children})
+        return len(rows) - 1
+
+    for decl in declarations:
+        for field in ("body", "cancel"):
+            if field in decl and (span := tuple(cast("list[int]", decl[field]))) in blocks:
+                visit(blocks[span])
+    return rows
+
+
 def _check_lookahead(root: Path, baseline: parser.Build, candidates: list[Build],
                      corpus: tuple[str, ...]) -> list[dict[str, object]]:
     rows: list[dict[str, object]] = []
@@ -1518,6 +1793,7 @@ def _check_lookahead(root: Path, baseline: parser.Build, candidates: list[Build]
         types: list[_Node] = []
         templates: list[_Node] = []
         controls: list[_Node] = []
+        statements: list[_Node] = []
         try:
             tree = parser.parse_source(baseline, source, surface=True, layout=True)
         except toolchain.HoldFastError as error:
@@ -1532,6 +1808,7 @@ def _check_lookahead(root: Path, baseline: parser.Build, candidates: list[Build]
             locations = _reference_pairs(source, layout)
             templates = _reference_templates(baseline, source, tree)
             controls = _reference_controls(source, tree)
+            statements = _reference_statements(tree, declarations)
             for template in templates:
                 for hole in cast("list[_Node]", template["holes"]):
                     locations.update(_reference_pairs(source, cast("list[list[int]]", hole["layout"])))
@@ -1542,6 +1819,11 @@ def _check_lookahead(root: Path, baseline: parser.Build, candidates: list[Build]
             try:
                 scan = candidate.surface(source)
                 pairs, spans = scan.pairs, scan.layout
+                if scan.statements != statements:
+                    diff = next((i for i, (a, b) in enumerate(zip(scan.statements, statements, strict=False)) if a != b),
+                                min(len(scan.statements), len(statements)))
+                    raise ValueError(f"statement {diff} at {name}: {scan.statements[diff:diff+1]}, "
+                                     f"expected {statements[diff:diff+1]}")
                 if scan.templates != templates:
                     raise ValueError(f"template at {name}: {scan.templates}, expected {templates}")
                 if scan.controls != controls:
@@ -1587,8 +1869,14 @@ def _check_lookahead(root: Path, baseline: parser.Build, candidates: list[Build]
                      "type_nodes": len(types), "types_sha256": json_digest(types),
                      "templates": len(templates), "templates_sha256": json_digest(templates),
                      "controls": len(controls), "controls_sha256": json_digest(controls),
+                     "statements": len(statements), "statements_sha256": json_digest(statements),
+                     "statement_kinds": sorted({str(node["kind"]) for node in statements}),
                      "expressions": len(expressions), "expression_nodes": sum(map(len, expressions)),
                      "expression_kinds": sorted({str(node["kind"]) for expr in expressions for node in expr}),
+                     "generic_arguments": sorted({str(node["category"]) for expr in expressions for node in expr
+                                                  if node["kind"] == "generic_argument"}),
+                     "applications": sum(node["kind"] == "generic_application" for expr in expressions for node in expr),
+                     "chains": sum(node["kind"] == "comparison_chain" for expr in expressions for node in expr),
                      "unsupported_expressions": sum(control.get("expression") == "unsupported" for control in controls),
                      "control_kinds": sorted({str(control["kind"]) for control in controls}),
                      "holes": sum(len(cast("list[_Node]", template["holes"])) for template in templates),
@@ -1616,6 +1904,12 @@ def _check_lookahead(root: Path, baseline: parser.Build, candidates: list[Build]
     expressions_seen = {kind for row in rows for kind in cast("list[str]", row["expression_kinds"])}
     if missing := set(_EXPR.values()) - expressions_seen:
         raise ValueError(f"missing control expression coverage: {sorted(missing)}")
+    categories = {kind for row in rows for kind in cast("list[str]", row["generic_arguments"])}
+    if missing := set(_ARGUMENT_KINDS.values()) - categories:
+        raise ValueError(f"missing generic argument coverage: {sorted(missing)}")
+    statements_seen = {kind for row in rows for kind in cast("list[str]", row["statement_kinds"])}
+    if missing := set(_STATEMENTS.values()) - statements_seen:
+        raise ValueError(f"missing statement coverage: {sorted(missing)}")
     return rows
 
 
@@ -1667,6 +1961,62 @@ def _expression_stack(candidates: list[Build]) -> dict[str, object]:
             "refused_sha256": sha256_bytes(overflow)}
 
 
+def _statement_stack(candidates: list[Build]) -> dict[str, object]:
+    """Each unbraced conditional needs a continuation even with only two live delimiter pairs."""
+    capacity = ast.MAX_SYNTAX_DEPTH
+    prefix = b"module M; T F() { "
+    full = prefix + b"if(x)" * (capacity - 1) + b"return x; }"
+    overflow = prefix + b"if(x)" * capacity + b"return x; }"
+    offset = len(prefix) + 5 * (capacity - 1)
+    for build in candidates:
+        statements = build.surface(full).statements
+        if (len(statements) != capacity + 1 or statements[0]["kind"] != "return"
+                or statements[-1]["kind"] != "block"
+                or any(row["kind"] != "if" or row["children"] != [i]
+                       for i, row in enumerate(statements[1:-1]))):
+            raise ValueError("lost an unmatched if at statement stack capacity")
+        try:
+            build.surface(overflow)
+        except toolchain.HoldFastError as error:
+            if (error.kind, error.line, error.column) != ("limit", 1, offset + 1):
+                raise ValueError("native statement stack reported the wrong limit") from error
+        else:
+            raise ValueError("native statement stack accepted overflow")
+    return {"capacity": capacity, "limit_offset": offset, "accepted_sha256": sha256_bytes(full),
+            "refused_sha256": sha256_bytes(overflow)}
+
+
+def _application_budget(candidates: list[Build]) -> dict[str, object]:
+    """Check the aggregate limit independently of the type and expression stacks."""
+    prefix = b"module M; T F() { return G("
+    nested = b"X<" * 200 + b"T" + b">" * 200 + b","
+    full = prefix + nested * 3 + b"); }"
+    overflow = prefix + nested * 4 + b"); }"
+    # Each opening with n levels remaining charges 3n tokens through its follower.
+    charged = 3 * sum(3 * n for n in range(1, 201))
+    # Right-to-left decisions let callable argument grades see their own inner applications.
+    offset = len(prefix) + 399
+    for n in range(1, 201):
+        if charged + 3 * n > 200_000:
+            break
+        charged += 3 * n
+        offset -= 2
+    for build in candidates:
+        [control] = build.surface(full).controls
+        tree = cast("list[_Node]", control["expression"])
+        if sum(row["kind"] == "generic_application" for row in tree) != 3:
+            raise ValueError("lost a completed generic application below the probe budget")
+        try:
+            build.surface(overflow)
+        except toolchain.HoldFastError as error:
+            if (error.kind, error.line, error.column) != ("limit", 1, offset + 1):
+                raise ValueError(f"native application probe refused at the wrong token: {error}") from error
+        else:
+            raise ValueError("native application probes used separate budgets")
+    return {"budget": 200_000, "charged": charged, "limit_offset": offset, "accepted_sha256": sha256_bytes(full),
+            "refused_sha256": sha256_bytes(overflow)}
+
+
 def _surface_corpus(root: Path) -> tuple[str, ...]:
     examples = sorted(path.relative_to(root).as_posix() for path in (root / "examples").rglob("*.hf"))
     fixtures = sorted(path.relative_to(root).as_posix() for path in (root / "tools/tests/fixtures").glob("*.hf"))
@@ -1692,10 +2042,14 @@ def qualify(root: Path) -> dict[str, object]:
         pairs = _check_lookahead(root, baseline, native, corpus)
         type_stack = _type_stack(native)
         expression_stack = _expression_stack(native)
+        application_budget = _application_budget(native)
+        statement_stack = _statement_stack(native)
         if corpus != _surface_corpus(root) or inputs != {name: file_sha256(root / name) for name in inputs}:
             raise ValueError("native parser comparison inputs changed")
         return {"schema": 1, "scope": "holdfast-pure-parser-host-c11", "accepted": not differences,
                 "inputs": inputs, "native": [candidate.provenance for candidate in native],
                 "menhir_sha256": file_sha256(baseline.executable), "surface_pairs": pairs,
                 "pending_stack": stack_cases, "type_stack": type_stack, "transcript": output_cases, "cases": len(rows),
-                "expression_stack": expression_stack, "differences": differences, "fixtures": rows}
+                "expression_stack": expression_stack, "application_budget": application_budget,
+                "statement_stack": statement_stack,
+                "differences": differences, "fixtures": rows}
