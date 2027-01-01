@@ -62,6 +62,7 @@ _SAFETY: Group = (
 )
 _LOANS: Group = (
     ("loan_semantics", "loan_saturation", "loan_soundness", "loan_saturation_audit", "loan_saturation_exit",
+     "loan_region_review",
      "release_effects", "helper_saturation", "graded_pure", "graded_reconstruction",
      "graded_domains", "graded_modal", "graded_modal_reconstruction", "graded_core",
      "graded_core_meta_base", "graded_core_source", "graded_core_reconstruction", "graded_core_review"),
@@ -71,6 +72,10 @@ _LOANS: Group = (
             "all_paths", "certificate_exact", "scoped_exact",
         )),
         "LoanExitAudit.correspondence", "LoanExitAudit.validation", "LoanExitAudit.decision",
+        "RegionClosure.check", "Region.live_iff", "Region.subset_iff", "Region.forward_iff",
+        "Region.active_iff", "Region.validation", "RegionDiagnostics.solution_iff",
+        "RegionDiagnostics.outlives_iff", "RegionDiagnostics.escape_iff", "RegionDiagnostics.validation",
+        "RegionQueries.queries",
         "HelperAudit.terminates", "HelperAudit.exact", "HelperAudit.least", "HelperAudit.restored",
         "HelperAudit.decision", "HelperAudit.controls",
         "GradeAudit.telescope", "GradeAudit.reconstruction", "GradeAudit.exact", "GradeAudit.bounded",
@@ -144,7 +149,7 @@ def _groups(section: str | None) -> dict[str, Group]:
 _REVIEW = {
     "contracts": "d5c659cc0bc15133a9cd5b881c35a340d8266cfb09c618546a5fccf366a0cac5",
     "safety": "92908229d46d2b7e7af2b830ce493299cd61a8b4ea4cb08450cdcf70ff6185be",
-    "loans": "69b17a8f2835812a7d095513cf728866cff795df285d42677b8c33aa738f5a5b",
+    "loans": "b6e3ac6e24847b0229846af3a741aa940234ac22c2fa84ef701a6692acb31e07",
     "arithmetic": "be934922116938456d3e0017efed8c0f62d6856d10c5c604f55038dbdf3cf43e",
     "machines": "c6c7c6e589b58fd175b9857e737bb9b1cdff8aeef48290fa8a66b05b40125d87",
     "typing": "a5563fcb74cadd6df27c4a497a75a3c0d259bda58eac48c1c56369a0c622e68b",

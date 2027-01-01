@@ -230,9 +230,37 @@ checks the least relation and uses node consistency to cover executed
 paths. A closed table with unsupported cyclic facts fails. The
 [split graph](../../tools/rocq/loan_saturation_exit.v#correspondence)
 distinguishes predecessor exit kills from successor entry. Infeasible
-paths can contribute facts. The
-[region replay](../../tools/toolchain/loan_saturation.py#verify_region_loans)
-is opt-in. [Helper effects](../../tools/rocq/helper_saturation.v#controls)
+paths can contribute facts.
+
+The [region replay](../../tools/toolchain/loan_saturation.py#verify_region_loans)
+checks the solver's answers against the original uses, declarations, scope
+boundaries, subset constraints, issues, kills and invalidations. The
+[backward pass](../../tools/rocq/loan_region_review.v#live_iff) keeps demand
+within a local definition and blocks propagation to its predecessors unless
+that definition also uses the origin. The
+[forward subset pass](../../tools/rocq/loan_region_review.v#subset_iff)
+composes constraints at each point and transfers a pair only if both ends
+are live at the successor. An explicit self edge survives. Transitivity
+alone cannot add a self edge.
+
+[Replay](../../tools/rocq/loan_region_review.v#check) starts with no derived
+rows. Each step adds a new fact. The bound counts reported rows and the
+possible local demands hidden at definition points. Rocq proves that this
+bound suffices for every correct table. A shorter claim cannot justify
+itself by omitting a row or supplying an unsupported cycle. The
+[combined check](../../tools/rocq/loan_region_review.v#validation) compares
+those answers, the forward loan table, live loans and invalidation conflicts
+in both directions. For [higher-ranked escapes](../../tools/rocq/loan_region_review.v#escape_iff)
+and [undeclared outlives requirements](../../tools/rocq/loan_region_review.v#outlives_iff),
+the checker propagates universal origins over the checked graph and compares
+parameter reachability with the declarations alone. Replay checks the
+diagnostic point and endpoints. The [outlives query](../../tools/rocq/loan_region_review.v#queries)
+then checks `can_outlive` on every ordered pair of declared origins at
+each graph point, including refusals. It leaves the intermediate explanation,
+source locations and [graph construction](../language/loan-analysis.md#input-and-composition)
+outside these proofs.
+
+[Helper effects](../../tools/rocq/helper_saturation.v#controls)
 follow callback forwarding, substitutions and recursive edges. Restoring a
 written value still counts as a write. [Pure demand reconstruction](../../tools/rocq/graded_reconstruction.v#bounded)
 distinguishes computational uses from later type dependencies for exact
