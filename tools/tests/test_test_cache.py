@@ -17,6 +17,22 @@ from toolchain.cli import test as runner
 
 INDEPENDENT_CASES = True
 _LANES = frozenset({"any", "host" if sys.platform == "win32" else "guest"})
+_EMPTY_PROVENANCE = test_cache.ModuleProvenance(
+    runtime_imports=frozenset(),
+    repo_files=frozenset(),
+    repo_dirs=frozenset(),
+    external_files=frozenset(),
+    tool_executables=frozenset(),
+    uses_rocq_lib=False,
+    uses_parser_sources=False,
+    uses_parser_checked=False,
+    uses_docs_web=False,
+    uses_editor_assets=False,
+    uses_rustc=False,
+    uses_git_index=False,
+    uses_repo_git_head=False,
+    uncacheable_reasons=(),
+)
 
 
 def _git(cwd: Path, *args: str) -> None:
@@ -301,6 +317,7 @@ def _subprocess_classifier_and_rocq_sources() -> None:
             cwd_path: Path,
             *,
             temp_prefixes: tuple[Path, ...] = (),
+            expected_files: set[str] | None = None,
         ) -> tuple[set[str], set[str], dict[str, bool], set[str]]:
             runtime_imports: set[str] = set()
             repo_files: set[str] = set()
@@ -331,6 +348,8 @@ def _subprocess_classifier_and_rocq_sources() -> None:
                 uncacheable=uncacheable,
                 flags=flags,
             )
+            if expected_files is not None:
+                ensure(repo_files == expected_files, f"unexpected files for {argv!r}: {repo_files}")
             return runtime_imports, tool_executables, flags, uncacheable
 
         git_bin = tools_dir / "git"
@@ -370,9 +389,11 @@ def _subprocess_classifier_and_rocq_sources() -> None:
         flags, _ = git_in_fixture("-C", "../repo", "rev-parse", "HEAD")
         ensure(flags["uses_repo_git_head"], "relative -C lost the checkout HEAD dependency")
 
-        for tool_name, flag_key in (
-            ("ocamlc.opt", "uses_parser_sources"),
-            ("oxlint-aarch64-pc-windows-msvc", None),
+        for tool_name, category, flag_key in (
+            ("ocamlc.opt", "parser", "uses_parser_sources"),
+            ("oxlint-aarch64-pc-windows-msvc", "linter", None),
+            ("rustc", "rust", "uses_rustc"),
+            ("z3", "smt", None),
         ):
             tool_bin = tools_dir / tool_name
             tool_bin.write_text("", encoding="utf-8")
@@ -380,6 +401,9 @@ def _subprocess_classifier_and_rocq_sources() -> None:
             ensure(not reasons and str(tool_bin) in tools_seen, f"{tool_name} rejected: {reasons!r}")
             if flag_key is not None:
                 ensure(flags[flag_key], f"{tool_name} did not set {flag_key}")
+            args = (str(tool_bin), "--verbose", "../repo/tools/run.py", str(repo / "tools"), "external")
+            _, _, _, reasons = classify(tool_bin, args, ext_work, expected_files={"tools/run.py"})
+            ensure(reasons == {f"{category}-dir:tools"}, f"lost directory refusal for {tool_name}")
 
         loader = tools_dir / "ld-linux-aarch64.so.1"
         loader.write_bytes(b"loader")
@@ -440,23 +464,7 @@ def _subprocess_classifier_and_rocq_sources() -> None:
             ctx = test_cache.capture_context(test_selection.observe(repo), _LANES, slow=False, require_toolchain=False)
             if ctx is None:
                 raise AssertionError("failed to capture rocq-sources fixture context")
-            rocq_prov = test_cache.ModuleProvenance(
-                runtime_imports=frozenset(),
-                repo_files=frozenset(),
-                repo_dirs=frozenset(),
-                external_files=frozenset(),
-                tool_executables=frozenset(),
-                uses_rocq_lib=False,
-                uses_parser_sources=False,
-                uses_parser_checked=False,
-                uses_docs_web=False,
-                uses_editor_assets=False,
-                uses_rustc=False,
-                uses_git_index=False,
-                uses_repo_git_head=False,
-                uncacheable_reasons=(),
-                uses_rocq_sources=True,
-            )
+            rocq_prov = replace(_EMPTY_PROVENANCE, uses_rocq_sources=True)
             test_cache.store_many(cache_dir, ctx, {"test_rocq_user": (1, 0, 0, 0.5, rocq_prov)})
             ensure(
                 "test_rocq_user" in test_cache.lookup_many(cache_dir, ctx, ["test_rocq_user"]),
@@ -529,7 +537,7 @@ def _invalidation_across_all_dependency_surfaces() -> None:
         "tools/tests/harness.py": "# harness\n",
         "tools/toolchain/__init__.py": "",
         "tools/toolchain/helper_top.py": (
-            "from toolchain.nested.child import VALUE\nfrom toolchain.fanout_api import manager\nfrom cheriasm import asm\n"
+            "lazy from toolchain.nested.child import VALUE\nfrom toolchain.fanout_api import manager\nfrom cheriasm import asm\n"
             "from toolchain import markguard_pin\n"
         ),
         "tools/toolchain/fanout_api.py": "import gitfanout_bootstrap\nfrom gitfanout import manager\n",
@@ -570,38 +578,20 @@ def _invalidation_across_all_dependency_surfaces() -> None:
             if ctx is None:
                 raise AssertionError("failed to capture clean fixture context")
 
-            sample_prov = test_cache.ModuleProvenance(
+            sample_prov = replace(
+                _EMPTY_PROVENANCE,
                 runtime_imports=frozenset({"toolchain.helper_lazy"}),
                 repo_files=frozenset({"fixtures/data.txt"}),
                 repo_dirs=frozenset({"scanned"}),
                 external_files=frozenset({str(ext_file)}),
-                tool_executables=frozenset(),
-                uses_rocq_lib=False,
-                uses_parser_sources=False,
-                uses_parser_checked=False,
-                uses_docs_web=False,
-                uses_editor_assets=False,
-                uses_rustc=False,
-                uses_git_index=False,
-                uses_repo_git_head=False,
-                uncacheable_reasons=(),
             )
-            git_prov = test_cache.ModuleProvenance(
-                runtime_imports=frozenset(),
-                repo_files=frozenset(),
-                repo_dirs=frozenset(),
-                external_files=frozenset(),
-                tool_executables=frozenset(),
-                uses_rocq_lib=False,
-                uses_parser_sources=False,
-                uses_parser_checked=False,
-                uses_docs_web=False,
-                uses_editor_assets=False,
-                uses_rustc=False,
-                uses_git_index=False,
-                uses_repo_git_head=True,
-                uncacheable_reasons=(),
-            )
+            git_prov = replace(_EMPTY_PROVENANCE, uses_repo_git_head=True)
+            merged = test_cache.merge_provenance([
+                replace(sample_prov, uncacheable_reasons=("write",)),
+                replace(git_prov, uncacheable_reasons=("write", "network")),
+            ])
+            ensure(merged == replace(sample_prov, uses_repo_git_head=True, uncacheable_reasons=("network", "write")),
+                   "merging test slices lost dependencies or duplicated refusal reasons")
             test_cache.store_many(
                 cache_dir,
                 ctx,
@@ -632,7 +622,7 @@ def _invalidation_across_all_dependency_surfaces() -> None:
                  files["tools/tests/test_sample.py"]),
                 ("top-level import", repo / "tools/toolchain/helper_top.py", "VALUE = 99\n",
                  files["tools/toolchain/helper_top.py"]),
-                ("transitive import", repo / "tools/toolchain/nested/child.py", "VALUE = 99\n",
+                ("transitive lazy import", repo / "tools/toolchain/nested/child.py", "VALUE = 99\n",
                  files["tools/toolchain/nested/child.py"]),
                 ("package initializer", repo / "tools/toolchain/nested/__init__.py", "# changed\n",
                  files["tools/toolchain/nested/__init__.py"]),

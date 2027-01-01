@@ -208,53 +208,22 @@ _ORIG_IMPORT_MODULE = importlib.import_module
 
 def merge_provenance(parts: Sequence[ModuleProvenance]) -> ModuleProvenance:
     """Combine provenance from fanned-out slices of one test module."""
-    runtime_imports: set[str] = set()
-    repo_files: set[str] = set()
-    repo_dirs: set[str] = set()
-    external_files: set[str] = set()
-    tool_executables: set[str] = set()
-    uncacheable: set[str] = set()
-    uses_rocq_lib = False
-    uses_rocq_sources = False
-    uses_parser_sources = False
-    uses_parser_checked = False
-    uses_docs_web = False
-    uses_editor_assets = False
-    uses_rustc = False
-    uses_git_index = False
-    uses_repo_git_head = False
-    for part in parts:
-        runtime_imports.update(part.runtime_imports)
-        repo_files.update(part.repo_files)
-        repo_dirs.update(part.repo_dirs)
-        external_files.update(part.external_files)
-        tool_executables.update(part.tool_executables)
-        uncacheable.update(part.uncacheable_reasons)
-        uses_rocq_lib = uses_rocq_lib or part.uses_rocq_lib
-        uses_rocq_sources = uses_rocq_sources or part.uses_rocq_sources
-        uses_parser_sources = uses_parser_sources or part.uses_parser_sources
-        uses_parser_checked = uses_parser_checked or part.uses_parser_checked
-        uses_docs_web = uses_docs_web or part.uses_docs_web
-        uses_editor_assets = uses_editor_assets or part.uses_editor_assets
-        uses_rustc = uses_rustc or part.uses_rustc
-        uses_git_index = uses_git_index or part.uses_git_index
-        uses_repo_git_head = uses_repo_git_head or part.uses_repo_git_head
     return ModuleProvenance(
-        runtime_imports=frozenset(runtime_imports),
-        repo_files=frozenset(repo_files),
-        repo_dirs=frozenset(repo_dirs),
-        external_files=frozenset(external_files),
-        tool_executables=frozenset(tool_executables),
-        uses_rocq_lib=uses_rocq_lib,
-        uses_parser_sources=uses_parser_sources,
-        uses_parser_checked=uses_parser_checked,
-        uses_docs_web=uses_docs_web,
-        uses_editor_assets=uses_editor_assets,
-        uses_rustc=uses_rustc,
-        uses_git_index=uses_git_index,
-        uses_repo_git_head=uses_repo_git_head,
-        uncacheable_reasons=tuple(sorted(uncacheable)),
-        uses_rocq_sources=uses_rocq_sources,
+        runtime_imports=frozenset({*part.runtime_imports for part in parts}),
+        repo_files=frozenset({*part.repo_files for part in parts}),
+        repo_dirs=frozenset({*part.repo_dirs for part in parts}),
+        external_files=frozenset({*part.external_files for part in parts}),
+        tool_executables=frozenset({*part.tool_executables for part in parts}),
+        uses_rocq_lib=any(part.uses_rocq_lib for part in parts),
+        uses_rocq_sources=any(part.uses_rocq_sources for part in parts),
+        uses_parser_sources=any(part.uses_parser_sources for part in parts),
+        uses_parser_checked=any(part.uses_parser_checked for part in parts),
+        uses_docs_web=any(part.uses_docs_web for part in parts),
+        uses_editor_assets=any(part.uses_editor_assets for part in parts),
+        uses_rustc=any(part.uses_rustc for part in parts),
+        uses_git_index=any(part.uses_git_index for part in parts),
+        uses_repo_git_head=any(part.uses_repo_git_head for part in parts),
+        uncacheable_reasons=tuple(sorted({*part.uncacheable_reasons for part in parts})),
     )
 
 
@@ -471,16 +440,6 @@ def _ensure_hooks_installed() -> None:
         builtins.__dict__["__import__"] = _wrapped_builtin_import
         importlib.__dict__["import_module"] = _wrapped_import_module
         _HOOK_STATE.installed = True
-
-
-def _clear_parser_cli_lazy_attrs() -> None:
-    mod = sys.modules.get("toolchain.cli.holdfast_parser")
-    if mod is None:
-        return
-    lazy_map = getattr(mod, "_LAZY_MODULES", None)
-    if isinstance(lazy_map, Mapping):
-        for attr in lazy_map:
-            mod.__dict__.pop(attr, None)
 
 
 def _split_windows_cmdline(cmdline: str) -> list[str]:
@@ -815,7 +774,20 @@ def _classify_subprocess(
     cwd = (_resolve_candidate(cwd_raw, start_cwd) if cwd_raw is not None else start_cwd) or start_cwd
 
     def in_repo(path: Path) -> bool:
-        return path == repo_root or path.is_relative_to(repo_root)
+        return path.is_relative_to(repo_root)
+
+    def bind_file_arguments(tool: str) -> None:
+        for token in argv[1:]:
+            if token.startswith("-"):
+                continue
+            path = _resolve_candidate(token, cwd)
+            if path is None or not in_repo(path):
+                continue
+            rel = path.relative_to(repo_root).as_posix()
+            if path.is_file():
+                repo_files.add(rel)
+            else:
+                uncacheable.add(f"{tool}-dir:{rel}")
 
     exe_path = _resolve_executable(exe, argv, cwd)
     raw_exe = exe or (argv[0] if argv else "")
@@ -828,15 +800,7 @@ def _classify_subprocess(
         if in_repo(cwd):
             uncacheable.add("temp-exe-in-repo")
             return
-        for tok in argv[1:]:
-            if tok.startswith("-"):
-                continue
-            cand = _resolve_candidate(tok, cwd)
-            if cand is not None and in_repo(cand):
-                if cand.is_file():
-                    repo_files.add(cand.relative_to(repo_root).as_posix())
-                else:
-                    uncacheable.add(f"temp-exe-dir:{cand.relative_to(repo_root).as_posix()}")
+        bind_file_arguments("temp-exe")
         return
     if exe_path is None:
         uncacheable.add(f"unresolved-subprocess:{raw_exe or '?'}")
@@ -900,15 +864,7 @@ def _classify_subprocess(
     if base in _PARSER_TOOLS:
         tool_executables.add(str(exe_path))
         flags["uses_parser_sources"] = True
-        for tok in argv[1:]:
-            if tok.startswith("-"):
-                continue
-            cand = _resolve_candidate(tok, cwd)
-            if cand is not None and in_repo(cand):
-                if cand.is_file():
-                    repo_files.add(cand.relative_to(repo_root).as_posix())
-                else:
-                    uncacheable.add(f"parser-dir:{cand.relative_to(repo_root).as_posix()}")
+        bind_file_arguments("parser")
         return
 
     if base in _C_TOOLS or base.startswith(("riscv64-", "aarch64-")):
@@ -930,15 +886,7 @@ def _classify_subprocess(
 
     if base in _SMT_TOOLS:
         tool_executables.add(str(exe_path))
-        for tok in argv[1:]:
-            if tok.startswith("-"):
-                continue
-            cand = _resolve_candidate(tok, cwd)
-            if cand is not None and in_repo(cand):
-                if cand.is_file():
-                    repo_files.add(cand.relative_to(repo_root).as_posix())
-                else:
-                    uncacheable.add(f"smt-dir:{cand.relative_to(repo_root).as_posix()}")
+        bind_file_arguments("smt")
         return
 
     if base == "node":
@@ -965,15 +913,7 @@ def _classify_subprocess(
         if in_repo(cwd):
             uncacheable.add("rust-in-repo")
             return
-        for tok in argv[1:]:
-            if tok.startswith("-"):
-                continue
-            cand = _resolve_candidate(tok, cwd)
-            if cand is not None and in_repo(cand):
-                if cand.is_file():
-                    repo_files.add(cand.relative_to(repo_root).as_posix())
-                else:
-                    uncacheable.add(f"rust-dir:{cand.relative_to(repo_root).as_posix()}")
+        bind_file_arguments("rust")
         return
 
     if base in _LINTER_TOOLS or base.startswith("oxlint-"):
@@ -981,15 +921,7 @@ def _classify_subprocess(
         if in_repo(cwd):
             uncacheable.add(f"linter-in-repo:{base}")
             return
-        for tok in argv[1:]:
-            if tok.startswith("-"):
-                continue
-            cand = _resolve_candidate(tok, cwd)
-            if cand is not None and in_repo(cand):
-                if cand.is_file():
-                    repo_files.add(cand.relative_to(repo_root).as_posix())
-                else:
-                    uncacheable.add(f"linter-dir:{cand.relative_to(repo_root).as_posix()}")
+        bind_file_arguments("linter")
         return
 
     current_py = _tool_basename(Path(sys.executable))
@@ -1049,7 +981,6 @@ def _classify_subprocess(
 def record_module_provenance(repo_root: Path) -> Generator[ProvenanceHolder]:
     """Capture runtime reads, imports, and subprocesses for one test module execution."""
     _ensure_hooks_installed()
-    _clear_parser_cli_lazy_attrs()
     resolved_root = repo_root.resolve()
     start_cwd = Path.cwd().resolve()
     holder = ProvenanceHolder()
@@ -1572,7 +1503,7 @@ def store_many(
         return {}
 
     seeds_by_test = {name: [f"tests.{name}", *item[4].runtime_imports] for name, item in cacheable.items()}
-    all_seeds = {seed for seeds in seeds_by_test.values() for seed in seeds}
+    all_seeds = {*seeds for seeds in seeds_by_test.values()}
     mod_to_path, adj = _toplevel_import_graph(ctx.root, ctx.tracked_files | ctx.assembler_files, all_seeds)
     expanded_python: dict[str, list[str]] = {}
     expanded_repo_files: dict[str, set[str]] = {}
