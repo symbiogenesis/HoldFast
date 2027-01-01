@@ -29,13 +29,19 @@ def _transcripts() -> None:
     with tempfile.TemporaryDirectory(prefix="packet-statements-") as work:
         units, refs = packet_execution.units(TOOLS.parent, Path(work), records, visits)
         proof = (Path(work) / packet_execution.GENERATED).read_bytes()
-        ensure(units[-1] == (packet_execution.GENERATED, proof), "retained execution proof changed")
+        stored = (Path(work) / packet_execution.STORED).read_bytes()
+        ensure(units[-2:] == [(packet_execution.GENERATED, proof), (packet_execution.STORED, stored)],
+               "retained execution proof changed")
+        ensure("PacketStorageCall.before_metadata" in refs and "packet_storage_call.v" in dict(units),
+               "missing stored argument proof")
         ensure("PacketStorage.instruction" in refs and "packet_storage.v" in dict(units),
                "missing packed register and tag reconstruction proof")
         ensure("PacketStorageReplay.agreement" in refs and "packet_storage_replay.v" in dict(units),
                "missing instruction refusal or finite prefix agreement")
     for name in records:
         key = name.replace("-", "_")
+        ensure(f"StoredPacket.entry_{key}" in refs and f"boundary_{key}".encode() in stored,
+               f"missing stored entry evidence for {name}")
         ensure(f"ExecutedPacket.guard_{key}" in refs and f"ExecutedPacket.sentry_{key}" in refs
                and f"ExecutedPacket.metadata_{key}" in refs and f"ExecutedPacket.callbacks_{key}" in refs
                and f"ExecutedPacket.resumed_metadata_{key}" in refs
@@ -416,6 +422,23 @@ def _startup(image: packet_flow.Projection) -> list[str]:
         "Definition truncated_mem := match C.run bad with Some (_,m) => m | _ => [] end.",
         "Example untrusted : U.refused bad truncated_log (from_image bad) truncated_mem.",
         "Proof. apply U.refusal; vm_compute; reflexivity. Qed.",
+        "Require Import packet_storage_call.",
+        "Example denied_words : PacketStorageCall.denied bad truncated_log (from_image bad) truncated_mem.",
+        "Proof. exact (PacketStorageCall.refusal _ _ _ _ untrusted). Qed.",
+        "Module EntryWords.",
+        "Import PacketStorage PacketStorageReplay.",
+        "Definition initial := reset Encoded.regs [] (fun _ => true).",
+        "Definition delivered i := match evaluate i true with",
+        "  | Some p => snd (replay (F.linked i) (length (PacketExecution.prefix p ++ PacketExecution.checks p)) initial)",
+        "  | None => initial end.",
+        "Example raw_registers : address (delivered good) = F.raw good /\\",
+        "  PacketStorageCall.arguments (delivered good) (from_image good).",
+        "Proof. vm_compute. repeat split. Qed.",
+        "Definition fields i := U.R.prepare (from_image good) (bytes (delivered i)).",
+        "Example missing_word : fields good <> None /\\ fields lost_field = None /\\",
+        "  PacketStorageCall.arguments (delivered lost_field) (from_image good).",
+        "Proof. vm_compute. repeat split; discriminate. Qed.",
+        "End EntryWords.",
     ]
 
 
@@ -646,7 +669,8 @@ def _kernel() -> None:
             "packet_session.v", "packet_guard_execution.v", "packet_sentry.v",
             "packet_caller_switch.v", "packet_registers.v", "packet_scrub.v", "packet_callback.v",
             "packet_callback_privacy.v", "packet_callback_context.v", "packet_interruption.v",
-            "packet_sentry_switch.v", "packet_startup.v", "packet_roundtrip.v", "packet_abi.v", "packet_handoff.v",
+            "packet_sentry_switch.v", "packet_startup.v", "packet_roundtrip.v", "packet_storage_call.v",
+            "packet_abi.v", "packet_handoff.v",
             "packet_restart.v", "packet_callback_order.v", "packet_schedule.v", "packet_progress.v",
             "packet_transport.v", "packet_control.v", "packet_resumed_control.v",
             "packet_physical_stack.v", "packet_verdict.v",
