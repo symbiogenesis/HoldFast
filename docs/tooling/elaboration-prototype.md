@@ -526,6 +526,21 @@ and unsupported constructs yield located refusals.
   When used with a byte vector, the caller proves `ValidUtf8(bytes.Model)`.
   Interpolation holes evaluate once from left to right under the builder loan
   before the capacity check. Exhaustion sets `Fits` false and preserves prior bytes.
+  In C11, a chain such as `TextBuilder<6>.Empty().Write($"é").Write($"={n}")`
+  uses one private builder. A value expression starting with a named receiver
+  copies it before evaluating the holes. A `ref` write uses the destination
+  directly. Each chunk checks its size and UTF-8 before copying. For multiple
+  chunks, the compiler can also [bound the total](../../tools/rocq/runtime_primitives.v#tb_write_bounded_equivalent)
+  for UTF-8 literals, decimal bytes and Booleans. If the bound fits, it writes
+  in one pass. Otherwise the same built-in encoders run first with a byte
+  budget and no destination, then write the saved values only if every chunk
+  fits. With two bytes free, `=7` succeeds even though `=255` needs four.
+  This removes the 256-byte scratch buffer. A failed call leaves even
+  the unused backing bytes intact.
+  Rocq checks [equivalence to a staged append](../../tools/rocq/runtime_primitives.v#tb_write_preflight_equivalent)
+  for a fixed sequence of chunks. The
+  [C11 checks](../../tools/tests/test_holdfast_sync_lowering.py#_text_builder_preflight)
+  exercise the generated code and its handling of failed writes.
   [Bytes and text](../language/first-release.md#bytes-and-text)
 - Typed required-static constants use earlier constants and pure calls on
   static arguments or parameters. Their dependencies must qualify before

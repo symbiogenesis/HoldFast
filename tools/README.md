@@ -221,6 +221,7 @@ The [command registry](toolchain/commands.py) selects the environment for each i
 | `python tools/run.py holdfast-parser check-native-ir --packet [--frames-output FILE]` | guest | Replay the [Stage 0 packet validator](#stage-0-client-exports) and optionally save the exact Rocq frame proof input. Use `--service` in place of `--packet` for the copy service. |
 | `python tools/run.py holdfast-parser emit-native-ir SOURCE` | guest | Export [Stage 0 schema 2](#stage-0-client-exports) with constants and executable match arms for consumer review |
 | `python tools/run.py holdfast-parser optimize-native-ir SOURCE` | guest | Apply verified `NativeStage0Opt` passes to a Stage-0 schema 2 IR export |
+| `python tools/run.py holdfast validate-ir --stage STAGE FILE [--source SOURCE] [--input EXPORT]` | host / guest | Check a [retained Stage 0 module or report](../docs/extensions/unified-source-contract.md#stage-0-offline-validation) offline at `pre-erasure`, `erased` or `optimized`. Supply the original export with `--input` to replay optimization. |
 | `python tools/run.py holdfast-parser check-native-opt [--no-rocq]` | guest | Check [Stage 0 translations](../docs/extensions/unified-source-contract.md#stage-0-optimizer-replay) on generated pairs and both clients, including the packet and slot proofs |
 | `python tools/run.py holdfast-parser emit-web SOURCE FUNCTION --output MODULE.mjs [--node PATH]` | guest | Export one [Boolean function](../docs/tooling/pure-prototype.md#boolean-web-output) after exhaustive Node execution and kernel replay |
 | `python tools/run.py holdfast-parser qualify-web [--node PATH]` | guest | Check four independent Boolean web-client tables and two corrupted output modules |
@@ -2175,6 +2176,7 @@ client with a path relative to the repository root.
 ```sh
 python3 tools/run.py holdfast-parser emit-native-ir examples/first_slice.hf > /path/to/evidence/packet-ir.json
 python3 tools/run.py holdfast-parser emit-native-ir examples/copy_service.hf > /path/to/evidence/copy-ir.json
+python3 tools/run.py holdfast validate-ir --stage erased /path/to/evidence/packet-ir.json --source examples/first_slice.hf
 ```
 
 The [exporter](toolchain/native_stage0_ir.py) emits

@@ -535,6 +535,10 @@ carry no completed hours.
 | Q25yp | X | 14 | 7–21 | n/a | n/a |
 | Q25yq | X | 14 | 7–21 | n/a | n/a |
 | Q25yr | X | 10 | 5–15 | n/a | n/a |
+| Q25ys | I | 12 | 6–18 | n/a | n/a |
+| Q25yt | I | 8 | 4–12 | n/a | n/a |
+| Q25yu | I | 10 | 5–15 | n/a | n/a |
+| Q25yv | I | 10 | 5–15 | n/a | n/a |
 
 <a id="q19-qualify-existing-proof-tooling-and-one-reusable-component"></a>
 
@@ -13342,3 +13346,55 @@ correct supply. Strong fairness of supply and weak fairness of service
 suffice. Forgetting an unresolved commit and undoing a queue rotation
 each produce a mismatch.
 [Remaining Q25ib obligations](../../PLAN.md#q25ib)
+
+<a id="q25ys-share-checked-bindings-across-constructor-alternatives"></a>
+
+## Q25ys · Share checked bindings across constructor alternatives
+
+The [retry example](../../examples/grouped_matchers.hf) passes its executable
+test and proof audit. The [matcher checks](../../tools/tests/test_holdfast_grouped_matchers.py)
+compare compact and explicit alternatives in generated C, check one
+evaluation of the subject and exercise reordered bindings. Controls cover
+dependent payload types, loan modes, a missing constructor, repeated cases
+and a changed constructor order in the syntax tree.
+[Pattern rules](../language/surface-grammar.md#concise-syntax-refinements) ·
+[Frontend qualification](../../PLAN.md#q25at)
+
+<a id="q25yt-trace-a-rejected-use-to-the-write-that-invalidated-a-fact"></a>
+
+## Q25yt · Trace a rejected use to the write that invalidated a fact
+
+The [diagnostic checks](../../tools/tests/test_holdfast_fact_loss.py)
+follow a shortened span, a changed index and a lost nonzero guard through
+their source locations. The editor and the JSON and SARIF reports identify
+the earlier fact, the write and the rejected use. A bound that already
+failed before the write keeps the original error without that explanation.
+[Fact invalidation](../language/loan-analysis.md#when-a-write-invalidates-a-fact) ·
+[Analysis qualification](../../PLAN.md#q25tc)
+
+<a id="q25yu-remove-the-scratch-builder-from-interpolated-writes"></a>
+
+## Q25yu · Remove the scratch builder from interpolated writes
+
+Rocq checked [exact preflight](../../tools/rocq/runtime_primitives.v#tb_write_preflight_equivalent)
+and [bounded direct append](../../tools/rocq/runtime_primitives.v#tb_write_bounded_equivalent)
+against staged append without axioms. The [C11 control](../../tools/tests/test_holdfast_sync_lowering.py#_text_builder_preflight)
+compares all backing bytes across 256 byte values, seven starting lengths
+and both prior fit states at two optimization levels. It detects writing
+during preflight and reducing the four-byte bound for `={value}` to three.
+The proofs concern the encoded chunks. The C11 tests check operand order,
+private result reuse and preservation of named receivers.
+[Lowering qualification](../../PLAN.md#q25az)
+
+<a id="q25yv-check-retained-stage-0-ir-at-each-compiler-phase"></a>
+
+## Q25yv · Check retained Stage 0 IR at each compiler phase
+
+The [offline reader](../../tools/toolchain/native_stage0_reader.py) checks
+schema 2 modules and complete reports before erasure, after erasure and
+after optimization. The [phase controls](../../tools/tests/test_holdfast_native_stage0_validation.py)
+reject a surviving proof node at its site, a reducible optimizer output
+and replay against changed input. The packet and copy service exports
+pass the structural checks. Kernel replay remains a separate check.
+[Offline checks](../extensions/unified-source-contract.md#stage-0-offline-validation) ·
+[Native interpretation](../../PLAN.md#q25dd)

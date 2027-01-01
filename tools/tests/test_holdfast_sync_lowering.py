@@ -425,6 +425,88 @@ int main(void) {
     ensure(result["stdout"] == expected, f"TextBuilder mismatch: {result['stdout']!r}")
 
 
+def _text_builder_preflight() -> None:
+    source = """module DirectAppend;
+public TextBuilder<6> Fresh(byte value) =>
+    TextBuilder<6>.Empty().Write($"é").Write($"={value}");
+public Unit Append(ref TextBuilder<6> tb, byte value) {
+    tb.Write($"={value}");
+    return ();
+}
+public Unit Scalar(ref TextBuilder<6> tb, char value)
+    requires value <= 'Z'
+{
+    tb.Write($"!{value}?");
+    return ();
+}
+""".encode()
+    parsed, checked = _parse_and_elaborate(source)
+    lowered = sync_lowering.lower_module(source, parsed, checked=checked)
+    ensure(lowered.c_source.count("struct holdfast_text_builder hf_tmp_") == 1,
+           "the fresh chain should need one private result and neither ref write should allocate a builder")
+    operations = cast("list[dict[str, object]]", lowered.receipt["operation_receipts"])
+    writes = [op for op in operations if op["holdfast_op"] == "TextBuilder.Write"]
+    ensure(len(writes) == 4 and all(
+        op["c_symbol"] == "holdfast_sync_tb_begin"
+        and op["rocq_theorem"] == "RuntimePrimitives.tb_write_preflight_equivalent" for op in writes
+    ), "direct writes lost the source operation or the checked preflight law")
+    bounded = [op for op in operations if op["holdfast_op"] == "TextBuilder.WriteBound"]
+    ensure(sorted(str(op["declaration"]) for op in bounded) == ["Append", "Fresh"] and all(
+        op["rocq_theorem"] == "RuntimePrimitives.tb_write_bounded_equivalent" for op in bounded
+    ), "only complete templates with proven bounds can bypass exact measurement")
+    driver = r"""
+#include <stdio.h>
+#include <string.h>
+int main(void) {
+    struct holdfast_text_builder tb;
+    Fresh(&tb, 255U);
+    if (!tb.fits || tb.capacity != 6 || tb.written != 6 || memcmp(tb.bytes, "\xc3\xa9=255", 6)) return 1;
+    for (unsigned int n = 0; n <= 255; ++n) {
+        char suffix[5];
+        unsigned long length = (unsigned long)snprintf(suffix, sizeof suffix, "=%u", n);
+        for (unsigned long start = 0; start <= 6; ++start) {
+            for (int prior = 0; prior <= 1; ++prior) {
+                holdfast_sync_tb_init(&tb, 6);
+                memset(tb.bytes, 'A', sizeof tb.bytes);
+                tb.written = start;
+                tb.fits = prior;
+                struct holdfast_text_builder want = tb;
+                want.fits = prior && start + length <= 6;
+                if (want.fits) {
+                    memcpy(want.bytes + start, suffix, length);
+                    want.written += length;
+                }
+                Append(&tb, (unsigned char)n);
+                if (tb.fits != want.fits || tb.written != want.written || tb.capacity != 6 ||
+                    memcmp(tb.bytes, want.bytes, sizeof tb.bytes)) return 2;
+            }
+        }
+    }
+    holdfast_sync_tb_init(&tb, 6);
+    Scalar(&tb, 'Z');
+    if (!tb.fits || tb.written != 3 || memcmp(tb.bytes, "!Z?", 3)) return 3;
+    /* Negative controls for malformed scalars at the C boundary. */
+    const unsigned int invalid[] = {0xD800U, 0x110000U, 0x200000U};
+    for (unsigned int i = 0; i < 3; ++i) {
+        holdfast_sync_tb_init(&tb, 6);
+        struct holdfast_text_builder before = tb;
+        Scalar(&tb, invalid[i]);
+        if (tb.fits || tb.written || memcmp(tb.bytes, before.bytes, sizeof tb.bytes)) return 4;
+    }
+    return 0;
+}
+"""
+    sync_lowering.verify_lowered_c(lowered, driver)
+    for marker, fault in (
+        ("cursor->next = write ?", "cursor->next = (write || !write) ?"),
+        ("holdfast_tb_has_room((tb), 4UL)", "holdfast_tb_has_room((tb), 3UL)"),
+    ):
+        ensure(lowered.c_source.count(marker) == 1, f"could not isolate preflight guard {marker}")
+        faulty = replace(lowered, c_source=lowered.c_source.replace(marker, fault))
+        with raises(sync_lowering.NativeExitError, msg=f"oracle missed {fault}"):
+            sync_lowering.verify_lowered_c(faulty, driver)
+
+
 def _text_builder_capacity() -> None:
     source = f"""module BuilderCapacity;
 TextBuilder<2> Append(TextBuilder<2> b) => b.Write($"xyz");
@@ -1731,6 +1813,7 @@ def cases() -> list[Case]:
         Case("C name resolution preserves local shadowing of constants and constructors", _shadowed_names, lane="toolchain"),
         Case("Q25az proof erasure byte-identity and erased_proof source_map", _proof_erasure_byte_identity_case, lane="toolchain"),
         Case("lowered text interpolation preserves the backing on exhaustion", _text_builder_interpolation_rollback, lane="toolchain"),
+        Case("direct text writes preflight all chunks and reuse private builders", _text_builder_preflight, lane="toolchain"),
         Case("TextBuilder preserves checked inline capacity and refuses larger builders", _text_builder_capacity, lane="toolchain"),
         Case("lowered text interpolation evaluates holes on capacity refusal", _text_builder_interpolation_hole_effects, lane="toolchain"),
         Case("checked and lowered symbolic byte decimals agree on digits and capacity", _text_builder_decimal_bytes, lane="toolchain"),
