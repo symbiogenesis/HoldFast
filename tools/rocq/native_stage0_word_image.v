@@ -1,6 +1,6 @@
 (* SPDX-License-Identifier: Apache-2.0 *)
 (* Run all four [byte publications](native_stage0_word_call.v#publish_byte)
-   in one sparse image, starting at the relocated function entry. *)
+   after checking the loan bytes at the relocated function entry. *)
 From Stdlib Require Import Lists.List NArith.NArith Arith.PeanoNat Bool.Bool Lia.
 Require Import native_stage0_ir native_stage0_trace native_stage0_guard native_stage0_bank
   native_stage0_machine native_stage0_window native_stage0_return native_stage0_overflow
@@ -14,7 +14,14 @@ Module StageWordImage.
 Import StageActivation StageLink StageWord StageWordCall.
 
 Definition entry := StageRelocations.entry 9.
-Definition jump := 0x1740006f.
+Definition approved := entry + 36.
+Definition denied := entry + 40.
+Definition point := 0x229183db.
+Definition probe (j : nat) := 0x3c283 + N.of_nat j * 2^20.
+Definition refuse (j : nat) :=
+  match j with O => 0x2029063 | 1%nat => 0x29c63 | 2%nat => 0x29863 | _ => 0x29463 end.
+Definition failure := 0x100f13.
+Definition jump := 0x1500006f.
 Definition skip := 0x2800006f.
 Definition scrub := 0x393.
 Definition zero := 0xf13.
@@ -28,7 +35,11 @@ Definition part j : list Call.fragment :=
   [(i - before j, prepare j); (i, Call.left (arg j)); (i + 35,[branch j]);
    (i + 36,Call.right (dst j)); (i + 91,publish j);
    (i + 94,if (j <? 3)%nat then [skip] else [scrub;zero;ret])].
-Definition parts := (81920,L.routine) :: (90112,[jump]) :: flat_map part (List.seq 0 4).
+Definition checks :=
+  (90112,[point]) ::
+  flat_map (fun j => [(90113+2*N.of_nat j,[probe j]); (90114+2*N.of_nat j,[refuse j])]) (List.seq 0 4).
+Definition parts := (81920,L.routine) ::
+  (checks ++ (90121,[jump]) :: (90122,[scrub;failure;ret]) :: flat_map part (List.seq 0 4)).
 Definition text := Call.pack 0 parts.
 
 Lemma present i words : In (i,words) parts -> located text (Call.address i) words.
@@ -50,7 +61,7 @@ Theorem installed j : (j < 4)%nat ->
 Proof.
   intro bound.
   assert (piece : forall i code, In (i,code) (part j) -> located text (Call.address i) code).
-  { intros i code hit. apply present. right. right. apply in_flat_map.
+  { intros i code hit. apply present. right. apply in_or_app. right. right. right. apply in_flat_map.
     exists j. split; [apply in_seq; lia|exact hit]. }
   set (i := Call.offset j).
   assert (at_site : Call.address (i+35) = site j) by
@@ -203,14 +214,14 @@ Proof.
 Qed.
 
 Theorem execute s f tail :
-  live z s -> D.represented 31 (cold z) f s -> P.pc s = entry -> stack z = parent z :: tail ->
+  live z s -> D.represented 31 (cold z) f s -> P.pc s = approved -> stack z = parent z :: tail ->
   exists t log, P.Steps text s log t /\ length log = 405%nat /\ P.pc t = parent z /\
     P.returns t = tail /\ A.cursors (cold z) (pos z) t /\ P.bank t 7 = C.Scalar 0 /\
     P.bank t 30 = C.Scalar 0 /\ published s t.
 Proof.
   intros active data pc callers.
   assert (found : P.fetch text (P.pc s) = Some jump).
-  { rewrite pc. apply single. exact (present 90112 [jump] (or_intror (or_introl eq_refl))). }
+  { rewrite pc. apply single. apply (present 90121 [jump]). right. apply in_or_app. right. now left. }
   assert (here : F.jump_pc (P.pc s) jump = start_pc 0) by (now rewrite pc).
   destruct (hop _ _ _ _ active data found (or_introl eq_refl) here) as [entered [init loaded]].
   destruct (next _ _ 0 init loaded ltac:(lia) eq_refl) as [a [fa [la [ran0 [n0 [p0 [a0 [d0 c0]]]]]]]].
@@ -229,11 +240,11 @@ Proof.
       split; [exact result|]. exact (effects _ _ _ _ _ c0 c1 c2 c3).
 Qed.
 
-Theorem correspondence env policy st base len offset s f tail :
+Theorem correspondence env policy st origin base len offset s f tail :
   env 4%nat = ([],L.body,6%nat) ->
-  lo z = N.of_nat base -> hi z = N.of_nat (base+len) -> off z = N.of_nat offset ->
+  lo z = origin + N.of_nat base -> hi z = origin + N.of_nat (base+len) -> off z = N.of_nat offset ->
   StageGuard.clean policy (events (base+offset) (x z)) = true ->
-  live z s -> D.represented 31 (cold z) f s -> P.pc s = entry -> stack z = parent z :: tail ->
+  live z s -> D.represented 31 (cold z) f s -> P.pc s = approved -> stack z = parent z :: tail ->
   exists final t log,
     StageGuard.run policy 24 env caller (NativeSlots.word_entry st base len offset (x z) true true) [] =
       Some (ResOk final,events (base+offset) (x z)) /\
@@ -242,7 +253,7 @@ Theorem correspondence env policy st base len offset s f tail :
     P.Steps text s log t /\ length log = 405%nat /\ P.pc t = parent z /\ P.returns t = tail /\
     A.cursors (cold z) (pos z) t /\ P.bank t 7 = C.Scalar 0 /\
     P.bank t 30 = H.physical (st_regs final 22%nat) /\ published s t /\
-    forall j, (j < 4)%nat -> P.B.last_write (P.memory t) (N.of_nat (base+offset+j)) =
+    forall j, (j < 4)%nat -> P.B.last_write (P.memory t) (origin + N.of_nat (base+offset+j)) =
       Some (st_mem final (base+offset+j)%nat).
 Proof.
   intros calls lo' hi' off' permitted active data pc stack'.
@@ -258,7 +269,7 @@ Proof.
     split; [exact back|]. split; [exact popped|]. split; [exact ptr|]. split; [exact clean|].
     split; [rewrite result; exact ret_value|]. split; [exact writes|]. intros j bound.
     rewrite memory,StageWord.stored by assumption.
-    replace (N.of_nat (base+offset+j)) with (address z + N.of_nat j) by (unfold address; lia).
+    replace (origin + N.of_nat (base+offset+j)) with (address z + N.of_nat j) by (unfold address; lia).
     exact (proj1 (proj1 writes j bound)).
 Qed.
 

@@ -1082,26 +1082,46 @@ any byte, the guarded evaluator publishes no result. The replay checks
 the complete optimized term and every assembled fragment, including the
 entry jump, jumps between slots and return.
 
-The [instruction proof](../../tools/rocq/native_stage0_word_image.v#correspondence)
-starts at `WriteU32` with a represented 31-register caller, a matching
+The [entry proof](../../tools/rocq/native_stage0_word_guard.v#correspondence)
+starts at the relocated `WriteU32` with a represented 31-register caller, a matching
 return link and space for the caller's overflow, saves and control slots.
 The input is a 32-bit value and a writable span with at least four bytes
 at the requested offset. This development placement uses a representable
-span in the modeled stack below the overflow area. The caller must authorize
-all four writes. Each [shift and call](../../tools/rocq/native_stage0_word_call.v#linked)
+span in the modeled stack below the overflow area. In c3 the caller
+provides a read-only capability to a second span below the data, with
+one loan byte per data byte. Both spans use the same offset.
+The [projection](../../tools/rocq/native_stage0_word_guard.v#projection)
+relates these bytes to the arena's indexed loans at any represented origin.
+[Overlapping loans](../../tools/rocq/native_stage0_word_guard.v#conflicts)
+block a write until the last covering slot retires.
+
+The [entry instructions](../../tools/rocq/native_stage0_word_guard.v#inspect)
+read those flags in order and branch on the first nonzero byte. A refusal
+returns 1 in register 30, clears c7 and preserves the complete memory and
+tag histories. No caller save or destination store has run. A conflict
+at offsets zero through three costs 6, 8, 10 or 12 instructions respectively.
+These counts reveal the first conflict.
+
+After four clear flags, the [writer body](../../tools/rocq/native_stage0_word_image.v#correspondence)
+runs with the same registers for its data arguments.
+Each [shift and call](../../tools/rocq/native_stage0_word_call.v#linked)
 uses the selected argument and result slots. The
 [store](../../tools/rocq/native_stage0_word_call.v#publish_byte) reloads the
 result, advances the buffer capability by the offset and writes one byte.
 
-One 405-instruction trace reaches the parent's continuation, restores both
-stack cursors and clears the temporary capability in c7. The four bytes
+The nine entry instructions and 405 body instructions reach the parent's
+continuation, restore both stack cursors, clear c7 and return zero.
+The four bytes
 agree with the little-endian source result and each affected granule loses
 its tag. Below the overflow area, all other bytes and all untouched granule
 tags survive. The [controls](../../tools/rocq/native_stage0_word_image.v#controls)
 exercise a short extent, missing write permission, changed shift and
-displacement, a refused source write and a wrong jump. This execution proof
-covers authorized calls. Enforcing the policy at target entry and connecting
-the development placement to installed memory remain separate obligations.
+displacement, a refused source write and a wrong jump. The
+[loan controls](../../tools/rocq/native_stage0_word_guard.v#controls)
+also check short, missing and malformed shadow bytes. The proof assumes
+an authentic loan table and stable backing throughout the call. Installed
+authority, protection against direct entry past the checks and enforcement
+in the other client bodies remain separate obligations.
 
 The packet report also includes a separate
 [two-level example](../../tools/rocq/native_stage0_dispatch.v#control)

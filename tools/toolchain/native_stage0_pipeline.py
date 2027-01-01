@@ -27,7 +27,7 @@ PASSES = (
     "native_stage0_link", "native_stage0_link_words", "native_stage0_dispatch", "native_stage0_relocations",
     "native_stage0_branches", "native_stage0_cursors", "native_stage0_invoke", "native_stage0_envelope",
     "native_stage0_representation", "native_stage0_low_byte", "native_stage0_low_call",
-    "native_stage0_word", "native_stage0_word_call", "native_stage0_word_image",
+    "native_stage0_word", "native_stage0_word_call", "native_stage0_word_image", "native_stage0_word_guard",
 )
 THEOREMS = (
     "StagePass.guarded", "StagePass.budget",
@@ -99,6 +99,10 @@ THEOREMS = (
     "StageWordCall.publish_byte", "StageWordImage.installed", "StageWordImage.one", "StageWordImage.next",
     "StageWordImage.leave", "StageWordImage.effects", "StageWordImage.execute", "StageWordImage.correspondence",
     "StageWordImage.controls", "slots_effects.writer",
+    "StageWordGuard.installed", "StageWordGuard.load", "StageWordGuard.decide", "StageWordGuard.earliest",
+    "StageWordGuard.policy", "StageWordGuard.inspect", "StageWordGuard.reject", "StageWordGuard.count",
+    "StageWordGuard.preserved", "StageWordGuard.correspondence", "StageWordGuard.shadow_byte",
+    "StageWordGuard.projection", "StageWordGuard.conflicts", "StageWordGuard.controls",
     "packet_effects.represented_3", "packet_effects.represented_9", "slots_effects.represented_0",
     "StagePath.work", "StagePath.transfers", "StagePath.exact", "StagePath.storage", "StagePath.layout",
     "StagePath.root", "StageUnwind.propagation", "StageUnwind.refund", "StageUnwind.bound", "StageRoute.discount",
@@ -435,9 +439,20 @@ def _writer(relocations: Node, parts: list[_Segment]) -> list[str]:
     """Assemble the surrounding caller words at the same sites as the individual call proofs."""
     leaf, *blocks = parts
     entry = relocations["entries"]["WriteU32"]
-    image: list[_Segment] = [leaf, {
-        "address": entry, "words": [dialect.encode("cjal", [0, blocks[0]["address"]], entry)],
-    }]
+    # Read the four loan bytes in order. No prologue or data store may run before the last check.
+    image: list[_Segment] = [leaf, {"address": entry, "words": [dialect.encode("cincoffset", [7, 3, 9], entry)]}]
+    denied = entry + 40
+    for j in range(4):
+        pc = entry + 4 + 8 * j
+        image.extend((
+            {"address": pc, "words": [dialect.encode("lbu", [5, j, 7], pc)]},
+            {"address": pc + 4, "words": [dialect.encode("bne", [5, 0, denied], pc + 4)]},
+        ))
+    image.extend((
+        {"address": entry + 36, "words": [dialect.encode("cjal", [0, blocks[0]["address"]], entry + 36)]},
+        {"address": denied, "words": [dialect.encode("addi", [7, 0, 0], denied),
+                                      dialect.encode("addi", [30, 0, 1], denied + 4), relocations["return_word"]]},
+    ))
     for j, block in enumerate(blocks):
         pc = block["address"]
         words = block["words"]
