@@ -116,6 +116,7 @@ FRONTEND_SOURCES = (
     "elaborate_patterns.py", "elaborate_proofs.py", "elaborate_quantifiers.py", "elaborate_ranges.py", "elaborate_search.py",
     "elaborate_holes.py", "elaborate_existentials.py", "elaborate_statements.py", "elaborate_strings.py", "elaborate_solver.py",
     "elaborate_intrinsics.py", "elaborate_borrows.py", "elaborate_declarations.py", "elaborate_graded.py",
+    "elaborate_refinements.py",
     "elaborate_contract_lints.py", "elaborate_descriptor_lints.py", "elaborate_flow_lints.py",
     "elaborate_lints.py", "elaborate_resource_lints.py", "graded_domains.py", "graded_ir.py", "graded_lowerer.py",
     "graded_replay.py", "graded_source.py", "graded_inference.py", "graded_combinators.py",
@@ -2814,7 +2815,11 @@ class _Elaborator(
                         ))
                         if self._imported_postcondition(claim, evidence) is not None:
                             self.active_facts.append(_apps(_constant("int_eq_usize"), after, before))
-                self._record_call_update(t_node, _Binding(upd_term, t_dom), writes=writes, index=indices.get(idx))
+                update = _Binding(upd_term, t_dom)
+                if writes and t_node["kind"] == "name":
+                    target_name = self.name(t_node["name"])
+                    update = update.written(source_call or arguments[idx], "Call writes", environment.get(target_name))
+                self._record_call_update(t_node, update, writes=writes, index=indices.get(idx))
         if (
             callee_head.kind == "const"
             and isinstance(callee_head.value, str)

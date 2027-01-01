@@ -115,6 +115,20 @@ class DiagnosticRule(StrEnum):
     FNONCE_REUSE = "resource.fnonce-reuse"
 
 
+@dataclass(frozen=True)
+class FactLoss:
+    """Diagnostic evidence for one rejected use of an earlier value."""
+
+    established: tuple[int, int]
+    invalidated: tuple[int, int]
+    use: tuple[int, int]
+    fact: str
+    change: str
+
+    def locations(self) -> tuple[tuple[tuple[int, int], str], ...]:
+        return ((self.established, self.fact), (self.invalidated, self.change))
+
+
 class HoldFastError(Exception):
     """One bounded diagnostic; callers supply the source file's display name."""
 
@@ -133,6 +147,20 @@ class HoldFastError(Exception):
         self.unknown_obligation = False
         self.budget_exhausted = kind == "limit"
         self.related_spans: tuple[tuple[int, int], ...] = ()
+        self.fact_loss: FactLoss | None = None
+
+    def explain_fact_loss(self, evidence: FactLoss, sites: SourceSites) -> None:
+        """Attach only complete, distinct sites in the checked source."""
+        spans = evidence.established, evidence.invalidated, evidence.use
+        if len(set(spans)) < 3 or any(not 0 <= start < end <= len(sites.source) for start, end in spans):
+            return
+        self.fact_loss = evidence
+        self.source_bytes = sites.source
+        self.related_spans = spans
+        for (start, _), description in evidence.locations():
+            site = sites.at(start)
+            self.message += f". {description} at line {site.line}, column {site.column}"
+        self.args = (self.message,)
 
 
 @dataclass(frozen=True)

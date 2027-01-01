@@ -79,6 +79,7 @@ MAX_LOAN_OBLIGATION_BYTES = 65_536
 
 _LOAN_CONFLICT_KEYWORDS: tuple[str, ...] = (
     "loan",
+    "stale-refinement",
     "borrow",
     "suspended",
     "restored",
@@ -540,6 +541,8 @@ def _analyze_loan_diagnostic(
     callable_node: Node | None,
     primary_span: tuple[int, int],
 ) -> tuple[tuple[tuple[int, int], ...], tuple[str, ...]]:
+    if error.fact_loss is not None:
+        return error.related_spans, ()
     conflict_spans: list[tuple[int, int]] = []
     if primary_span != (0, 0):
         conflict_spans.append(primary_span)
@@ -611,6 +614,8 @@ def extract_loan_conflict(
 ) -> dict[str, object] | None:
     """Return bounded ``conflictSpans`` and ``exitObligations`` for a loan/cleanup refusal."""
     if not is_loan_or_resource_error(error):
+        return None
+    if error.source_bytes is not None and error.source_bytes != source:
         return None
     offset = _line_col_to_offset(source, error.line, error.column)
     callable_node = _find_enclosing_callable(parsed, offset)
@@ -1015,7 +1020,7 @@ class DiagnosticSession:
             trace=err.refuted_values or (),
             generation=gen,
             binding_sha256=closure,
-            conflict_spans=(),
+            conflict_spans=err.related_spans,
             hit_limit=err.message if is_limit else None,
         )
 
@@ -1077,11 +1082,11 @@ class DiagnosticSession:
             return self._snapshot()
 
         if error.kind == "type" and not origin.trace and is_loan_or_resource_error(origin):
-            op_span = (origin.source_span if origin.rule in _RESOURCE_RULES else None) or _find_operation_span(
+            op_span = (origin.source_span if origin.rule in _RESOURCE_RULES or origin.fact_loss else None) or _find_operation_span(
                 parsed_main, offset, error.message,
             )
             conflict_spans, obligations = _analyze_loan_diagnostic(
-                parsed_main, self.source, error, callable_node, op_span
+                parsed_main, self.source, origin, callable_node, op_span
             )
             ctx_facts = _extract_callable_context(callable_node, offset, self.source)
             src_op = _node_text(self.source, op_span)
@@ -1121,11 +1126,11 @@ class DiagnosticSession:
             proposition=error.message,
             local_facts=_extract_callable_context(callable_node, offset, self.source),
             reason=reason,
-            trace=origin.trace,
+            trace=origin.trace or tuple(_node_text(self.source, site) for site in origin.related_spans),
             status="unresolved" if origin.unknown_obligation else "refused",
             generation=gen,
             binding_sha256=closure,
-            conflict_spans=(),
+            conflict_spans=origin.related_spans,
             hit_limit=None,
         )
         self._goals = [goal]
