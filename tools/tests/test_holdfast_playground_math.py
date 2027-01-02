@@ -709,6 +709,27 @@ for (const source of [
     throw new Error(`Browser changed tuple arity or grouping: ${JSON.stringify(result)}`);
   }
 }
+for (const [expression, expected] of [
+  ["() == ()", "true"],
+  ["Parts() == (10, (), (20, 12))", "true"],
+  ["Parts() != (10, (), (20, 12))", "false"],
+  ["Some(Parts()) == Some((10, (), (20, 13)))", "false"],
+]) {
+  const result = await mod.browserApi("/api/evaluate", { source: tupleSource, expression, valueType: "bool" });
+  if (!result.ok || result.value !== expected) {
+    throw new Error(`Browser structural comparison failed for ${expression}: ${JSON.stringify(result)}`);
+  }
+}
+const repeatedPairs = [
+  "module Pairs; public bool Equal() {",
+  "let a0 = (); let b0 = ();",
+  ...Array.from({ length: 14 }, (_, i) => `let a${i + 1} = (a${i}, a${i}); let b${i + 1} = (b${i}, b${i});`),
+  "return a14 == b14; }",
+].join("\n");
+const pairLimit = await mod.browserApi("/api/compile", { source: repeatedPairs });
+if (pairLimit.ok || pairLimit.error?.kind !== "limit") {
+  throw new Error("Browser structural comparison ignored the evaluation budget");
+}
 const nestedTuple = [
   "module Tuples;",
   "public Nat Total() {",
@@ -966,6 +987,20 @@ for (const [template, expected] of [
   }
 }
 
+const writeSource = [
+  "module Formatting; public bool Check() {",
+  "    var TextBuilder<4> original = TextBuilder.Empty();",
+  '    let copy = original.Write($"xyz");',
+  '    if (true) { original.Write($"é"); }',
+  '    let overflow = original.Write($"xyz");',
+  "    return original.Fits && original.Written == 2 && copy.Written == 3 && !overflow.Fits && overflow.Written == 2;",
+  "}",
+].join("\n");
+const writes = await mod.browserApi("/api/evaluate", { source: writeSource, expression: "Check()", valueType: "bool" });
+if (!writes.ok || writes.value !== "true") {
+  throw new Error(`Browser confused a builder value with an in-place write: ${JSON.stringify(writes)}`);
+}
+
 const unchecked = await mod.browserApi("/api/compile", {
   source: "module Claims; public lemma EveryNatIsZero(Nat n) ensures n == 0 proof { assert n == 0; }",
 });
@@ -1038,6 +1073,28 @@ for (const expression of [
   if (quantified.ok || quantified.error?.kind !== "unsupported") {
     throw new Error(`Expected proof-checking refusal for ${expression}: ${JSON.stringify(quantified)}`);
   }
+}
+for (const [expression, expected] of [
+  ["Some(2) is Some(x) ==> x == 2", "true"],
+  ["None is Some(x) ==> 1 / x == 2", "true"],
+  ["(Some(2) is Some(x) && Some(3) is Some(y)) ==> x == y", "false"],
+  ["true || (Some(2) is Some(x) ==> x == 2)", "true"],
+]) {
+  const result = await mod.browserApi("/api/evaluate", { source: ordinarySource, expression, valueType: "bool" });
+  if (!result.ok || result.value !== expected) {
+    throw new Error(`Browser implication lost a pattern binding in ${expression}: ${JSON.stringify(result)}`);
+  }
+}
+for (const expression of ["(Some(2) is Some(x) ==> x == 2) && x == 2", "None is Some(x) ==> missing == 2"]) {
+  const result = await mod.browserApi("/api/evaluate", { source: ordinarySource, expression, valueType: "bool" });
+  if (result.ok || result.error?.kind !== "name") {
+    throw new Error(`Browser implication accepted an out-of-scope name in ${expression}`);
+  }
+}
+const implication = "module Guarded; public bool F(Option<Nat> item) => item is Some(x) ==> x == 2;";
+const consequent = implication.lastIndexOf("x");
+if (!mod.projectGrammarSemanticTokens(implication).tokens.some(t => t.character === consequent && t.type === "variable")) {
+  throw new Error("Browser failed to highlight the variable in an implication consequent");
 }
 const guardedClaim = [
   "module GuardedClaim;",
@@ -1164,10 +1221,42 @@ for (const [loop, value] of [
   ["foreach (let n, let i in VCons(1, VCons(4, VCons(5, VNil<Nat>())))) { total += i * n; }", "14"],
   ["foreach (let n, let i in VNil<Nat>()) { total += i * n; }", "0"],
   ["foreach (let i in 2..5) { total += i; }", "9"],
+  ["while (total < 3) decreases 3 - total { total += 1; }", "3"],
 ]) {
   const source = `module Weight; public Nat Sum() { var total = 0; ${loop} return total; }`;
   const result = await mod.browserApi("/api/evaluate", { source, expression: "Sum()", valueType: "Nat" });
   if (!result.ok || result.value !== value) throw new Error(`Loop result changed: ${JSON.stringify(result)}`);
+}
+for (const guard of ["0", "1"]) {
+  const source = `module Guard; public Nat F() { while (${guard}) decreases 1 { return 1; } return 0; }`;
+  const result = await mod.browserApi("/api/compile", { source });
+  if (result.ok || result.error?.kind !== "type" || !result.error.message.includes("while condition must be bool")) {
+    throw new Error(`Browser accepted a numeric while condition: ${JSON.stringify(result)}`);
+  }
+}
+for (const statement of [
+  "let x = 2; x = 4;",
+  "const Nat x = 2; x += 1;",
+  "let (x, y) = (1, 2); x = y;",
+  "item = 4;",
+  'let TextBuilder<4> x = TextBuilder.Empty(); x.Write($"ab");',
+]) {
+  const source = `module Bindings; public Nat F(Nat item) { var total = 0; ${statement} return total; }`;
+  const result = await mod.browserApi("/api/compile", { source });
+  if (result.ok || result.error?.kind !== "type" || !result.error.message.includes("immutable binding")) {
+    throw new Error(`Browser accepted a write to an immutable binding in ${statement}: ${JSON.stringify(result)}`);
+  }
+}
+for (const mode of ["ref", "out"]) {
+  const source = [
+    "module Writes;",
+    `public Unit Put(${mode} Nat n) ensures n == 7 { n = 7; return (); }`,
+    `public Nat Run() { var x = 2; Put(${mode} x); return x; }`,
+  ].join("\n");
+  const result = await mod.browserApi("/api/evaluate", { source, expression: "Run()", valueType: "Nat" });
+  if (result.ok || result.error?.kind !== "unsupported" || !result.error.message.includes("native compiler")) {
+    throw new Error(`Browser silently copied a ${mode} argument: ${JSON.stringify(result)}`);
+  }
 }
 for (const [update, kind] of [["total -= 1", "type"], ["total += total", "limit"]]) {
   const source = `module Limit; public Nat Sum() { var total = 1; foreach (let i in 0..900) { ${update}; } return total; }`;

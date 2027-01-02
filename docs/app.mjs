@@ -5401,8 +5401,10 @@ export function projectGrammarSemanticTokens(sourceText) {
       return;
     }
     if (expr.kind === "binary") {
-      if (expr.op === "&&") {
-        walkCondition(expr, typeParams, valueParams, new Map(locals));
+      if (expr.op === "&&" || expr.op === "==>") {
+        const rightLocals = new Map(locals);
+        walkCondition(expr.left, typeParams, valueParams, rightLocals);
+        walkExpr(expr.right, typeParams, valueParams, rightLocals);
         return;
       }
       walkExpr(expr.left, typeParams, valueParams, locals);
@@ -6046,14 +6048,16 @@ export function highlightHoldFastCodeHtml(sourceText) {
   return renderedLines.join("\n");
 }
 
-function valuesEqual(a, b) {
+function valuesEqual(a, b, step) {
+  step();
   if (a === b) return true;
   if (typeof a !== typeof b || a === null || b === null) return false;
   if (typeof a === "object") {
     if (a.__kind !== b.__kind) return false;
-    if (a.__kind === "vec") {
-      if (a.length !== b.length || a.items.length !== b.items.length) return false;
-      return a.items.every((item, idx) => valuesEqual(item, b.items[idx]));
+    if (a.__kind === "unit") return true;
+    if (a.__kind === "tuple" || a.__kind === "vec") {
+      if (a.__kind === "vec" && a.length !== b.length) return false;
+      return a.items.length === b.items.length && a.items.every((item, idx) => valuesEqual(item, b.items[idx], step));
     }
     if (a.__kind === "fin") {
       return a.index === b.index && a.bound === b.bound;
@@ -6063,11 +6067,11 @@ function valuesEqual(a, b) {
       const keysA = Object.keys(a.fields);
       const keysB = Object.keys(b.fields);
       if (keysA.length !== keysB.length) return false;
-      return keysA.every((k) => valuesEqual(a.fields[k], b.fields[k]));
+      return keysA.every((k) => valuesEqual(a.fields[k], b.fields[k], step));
     }
     if (a.__kind === "ctor") {
       if (a.name !== b.name || a.args.length !== b.args.length) return false;
-      return a.args.every((arg, idx) => valuesEqual(arg, b.args[idx]));
+      return a.args.every((arg, idx) => valuesEqual(arg, b.args[idx], step));
     }
   }
   return false;
@@ -6175,6 +6179,19 @@ function checkScalarValue(type, value, site, binding) {
 function readLocal(env, name) {
   const local = env.get(name);
   return local?.__kind === "binding" ? local.value : local;
+}
+
+function writableLocal(env, { name, site }) {
+  if (!env.has(name)) throw new HoldFastError("name", site.line, site.column, `unknown variable '${name}'`);
+  const binding = env.get(name);
+  if (binding?.__kind !== "binding") {
+    throw new HoldFastError("type", site.line, site.column, `cannot assign to immutable binding '${name}'; declare it with 'var' or 'ref'`);
+  }
+  return binding;
+}
+
+function writableLoan({ mode }) {
+  return mode === "ref" || mode === "out";
 }
 
 class MathElaborator {
@@ -6371,7 +6388,7 @@ class MathElaborator {
         }
         if (stmt.name !== "_") {
           // A nested block copies the scope but shares the storage of an outer var.
-          localEnv.set(stmt.name, stmt.role === "var" ? { __kind: "binding", mutable: true, value: bindingValue } : bindingValue);
+          localEnv.set(stmt.name, stmt.role === "var" ? { __kind: "binding", value: bindingValue } : bindingValue);
         }
         continue;
       }
@@ -6417,9 +6434,6 @@ class MathElaborator {
             for (const [bindingName, bindingValue] of patternMatch.bindings.entries()) armEnv.set(bindingName, bindingValue);
             const blockResult = this.evalBlock(arm.body, armEnv);
             if (blockResult.returned) return blockResult;
-            for (const [bindingName, bindingValue] of armEnv.entries()) {
-              if (localEnv.has(bindingName) && !patternMatch.bindings.has(bindingName)) localEnv.set(bindingName, bindingValue);
-            }
             break;
           }
         }
@@ -6455,8 +6469,8 @@ class MathElaborator {
         for (let cur = low; cur < high; cur += 1n) {
           this.step(stmt.site);
           const value = vector ? vector.items[Number(cur)] : cur;
-          loopEnv.set(stmt.binder.text, { __kind: "binding", mutable: false, value });
-          if (stmt.index) loopEnv.set(stmt.index.text, { __kind: "binding", mutable: false, value: cur });
+          loopEnv.set(stmt.binder.text, value);
+          if (stmt.index) loopEnv.set(stmt.index.text, cur);
           const blockResult = this.evalBlock(stmt.body, loopEnv);
           if (blockResult.returned) return blockResult;
         }
@@ -6465,8 +6479,7 @@ class MathElaborator {
       if (stmt.kind === "while_stmt") {
         while (true) {
           this.step(stmt.site);
-          const condition = this.evalExpr(stmt.condition, localEnv);
-          if (!condition) break;
+          if (!this.evalCondition(stmt.condition, new Map(localEnv), "while condition must be bool")) break;
           const blockResult = this.evalBlock(stmt.body, localEnv);
           if (blockResult.returned) return blockResult;
         }
@@ -6482,23 +6495,18 @@ class MathElaborator {
           throw new HoldFastError("unsupported", stmt.site.line, stmt.site.column,
             "field and indexed assignments require the native compiler");
         }
-        const name = stmt.target.name;
-        if (!localEnv.has(name)) {
-          throw new HoldFastError("name", stmt.site.line, stmt.site.column, `unknown variable '${name}'`);
-        }
-        const binding = localEnv.get(name);
-        if (binding?.__kind === "binding" && !binding.mutable) {
-          throw new HoldFastError("type", stmt.site.line, stmt.site.column, `immutable binding '${name}'`);
-        }
-        const value = this.evalExpr(stmt.op === "=" ? stmt.value : {
+        const binding = writableLocal(localEnv, stmt.target);
+        binding.value = this.evalExpr(stmt.op === "=" ? stmt.value : {
           kind: "binary", op: stmt.op[0], left: stmt.target, right: stmt.value, site: stmt.site,
         }, localEnv);
-        if (binding?.__kind === "binding") binding.value = value;
-        else localEnv.set(name, value);
         continue;
       }
       if (stmt.kind === "expr_stmt") {
-        this.evalExpr(stmt.expr, localEnv);
+        const value = this.evalExpr(stmt.expr, localEnv);
+        const callee = stmt.expr.callee;
+        if (value?.__kind === "builder" && callee?.member === "Write" && callee.object.kind === "name") {
+          writableLocal(localEnv, callee.object).value = value;
+        }
       }
     }
     return { returned: false, value: { __kind: "unit" } };
@@ -6535,7 +6543,8 @@ class MathElaborator {
     }
     if (expr.kind === "binary") {
       const left = this.scalarType(expr.left, env);
-      const right = this.scalarType(expr.right, expr.op === "&&" ? guardScope(expr.left, env) : env);
+      const scoped = expr.op === "&&" || expr.op === "==>";
+      const right = this.scalarType(expr.right, scoped ? guardScope(expr.left, env) : env);
       if (expr.op === "==" || expr.op === "!=") {
         if (left && right && left !== right) {
           throw new HoldFastError("type", expr.site.line, expr.site.column, `operator '${expr.op}' requires operands of matching types`);
@@ -6791,12 +6800,21 @@ class MathElaborator {
     }
     if (expr.kind === "binary") {
       const op = expr.op;
-      if (op === "||" || op === "==>") {
+      if (op === "==>") {
+        const consequent = new Map(env);
+        const typeError = "operator '==>' requires bool";
+        if (!this.evalCondition(expr.left, consequent, typeError)) {
+          this.checkSkippedBoolean(expr.right, guardScope(expr.left, env), op);
+          return true;
+        }
+        return this.evalCondition(expr.right, consequent, typeError);
+      }
+      if (op === "||") {
         const left = this.evalExpr(expr.left, env);
         if (typeof left !== "boolean") {
           throw new HoldFastError("type", expr.site.line, expr.site.column, `operator '${op}' requires bool`);
         }
-        if ((op === "||" && left) || (op === "==>" && !left)) {
+        if (left) {
           this.checkSkippedBoolean(expr.right, env, op);
           return true;
         }
@@ -6826,7 +6844,7 @@ class MathElaborator {
             `operator '${op}' requires operands of matching types`
           );
         }
-        const eq = valuesEqual(left, right);
+        const eq = valuesEqual(left, right, () => this.step(expr.site));
         return op === "==" ? eq : !eq;
       }
       if (typeof left !== "bigint" || typeof right !== "bigint") {
@@ -6940,16 +6958,12 @@ class MathElaborator {
         const capacity = builder.capacity ?? 36n;
         const totalWritten = builder.written + addedBytes;
         const fits = builder.ok && totalWritten <= capacity;
-        const updatedBuilder = {
+        return {
           __kind: "builder",
           capacity,
           written: fits ? totalWritten : builder.written,
           ok: fits,
         };
-        if (expr.callee.object.kind === "name" && env.has(expr.callee.object.name)) {
-          env.set(expr.callee.object.name, updatedBuilder);
-        }
-        return updatedBuilder;
       }
     }
 
@@ -7119,6 +7133,10 @@ class MathElaborator {
         for (let i = 0; i < decl.parameters.length; i += 1) {
           const param = decl.parameters[i];
           const arg = expr.args[i];
+          if (writableLoan(param) || writableLoan(arg)) {
+            throw new HoldFastError("unsupported", arg.site.line, arg.site.column,
+              "calls with ref or out arguments require the native compiler");
+          }
           if (arg.label !== null) {
             seenNamed = true;
             if (arg.label !== param.name) {
@@ -7330,7 +7348,8 @@ class MathElaborator {
             if (generic.mode !== "type") env.set(generic.name, 2n);
           }
           for (const param of decl.parameters) {
-            env.set(param.name, this.sampleValueForType(param.type, env));
+            const value = this.sampleValueForType(param.type, env);
+            env.set(param.name, writableLoan(param) ? { __kind: "binding", value } : value);
           }
           if (decl.body && !decl.contracts.requires.length) {
             const blockResult = this.evalBlock(decl.body, env);
