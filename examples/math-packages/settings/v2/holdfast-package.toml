@@ -9,4 +9,4 @@ inputs = []
 "Settings.Lookup" = "Lookup.hf"
 
 [dependencies]
-sequences = "v1"
+byte-sequences = "v1"

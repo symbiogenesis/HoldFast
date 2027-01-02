@@ -38,8 +38,8 @@ from toolchain.jsonutil import json_digest
 
 type Object = dict[str, object]
 CALLER = "examples/math-packages/settings/Lookup.hf"
-SORT = "stdlib/sequences/PairedSort.hf"
-SEARCH = "stdlib/sequences/Search.hf"
+SORT = "stdlib/sequences/byte-sequences/PairedSort.hf"
+SEARCH = "stdlib/sequences/byte-sequences/Search.hf"
 NATIVE = "duplicate-and-miss"
 PROOF = "lookup-proof"
 CASES = (NATIVE, PROOF)
@@ -85,6 +85,7 @@ def _stage(root: Path, folder: Path) -> None:
     for name in starter.LESSON_FILES:
         if name != LOCK:
             shutil.copyfile(root / name, folder / name)
+    starter.create_workspace_roots(folder)
 
 
 def _usage() -> tuple[float, int, int]:

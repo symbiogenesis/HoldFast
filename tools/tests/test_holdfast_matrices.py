@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Replay [matrix contractions](../../stdlib/matrices/Matrices.hf) with an independent graph client."""
+"""Replay [matrix contractions](../../stdlib/math/matrices/Matrices.hf) with an independent graph client."""
 
 import shutil
 
@@ -23,7 +23,7 @@ def _paths() -> None:
         checked = {(claim.module, claim.declaration) for claim in report.claims
                    if claim.establishing_outcome == "kernel-proof"}
         for module, laws in (
-            ("Math.Matrices", ("Involution", "Compose", "Fuse", "Dual", "EmptyAxis", "StepCount")),
+            ("Math.Matrices", ("TransposeTwice", "SelectComposition", "ContractMappedInputs", "TransposeContract", "ContractEmptyAxis", "FoldStepCount")),
             ("Graph.Connections", ("Counts", "Transfers", "Ordered")),
         ):
             missing = {law for law in laws if (module, law) not in checked}
@@ -32,7 +32,7 @@ def _paths() -> None:
 
 def _refusals() -> None:
     with temporary_directory() as workspace:
-        shutil.copytree(ROOT / "stdlib/matrices", workspace / "matrices")
+        shutil.copytree(ROOT / "stdlib/math/matrices", workspace / "matrices")
         shutil.copytree(ROOT / "examples/math-packages/connections", workspace / "connections")
         lock = workspace / "connections.lock"
         provider = workspace / "matrices/Matrices.hf"

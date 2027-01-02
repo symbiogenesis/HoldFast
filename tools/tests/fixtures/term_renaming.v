@@ -75,7 +75,7 @@ Qed.
 Definition from_ren_term_ext : ltac:(let t := type of ren_term_ext in exact t).
 Proof.
   intros f g t H. apply injective.
-  pose proof (hfPointwise Ty f g (encode t) H) as law.
+  pose proof (hfRenameExtensional Ty f g (encode t) H) as law.
   rewrite !renaming in law. exact law.
 Qed.
 
@@ -100,7 +100,7 @@ Proof.
   rewrite IH. unfold insert_ren. now destruct (Nat.ltb i k).
 Qed.
 
-Lemma under k i : hfUp (hfShift k) i = up_ren (insert_ren k) i.
+Lemma under k i : hfLiftRenaming (hfShift k) i = up_ren (insert_ren k) i.
 Proof.
   destruct i. reflexivity.
   change (S (hfShift k i) = S (insert_ren k i)). now rewrite shift.
@@ -115,7 +115,7 @@ Lemma locate k x :
   hfLocate k x = if Nat.eqb x k then hfHere tt else hfKeep (if Nat.ltb k x then pred x else x).
 Proof.
   revert x. induction k as [|k IH]; intros [|x]; try reflexivity.
-  change (hfAcross (hfLocate k x) =
+  change (hfLiftReference (hfLocate k x) =
           if Nat.eqb x k then hfHere tt else hfKeep (if Nat.ltb k x then x else S x)).
   rewrite IH. destruct (Nat.eqb x k). reflexivity.
   destruct x. reflexivity. now destruct (Nat.ltb k (S x)).
@@ -165,7 +165,7 @@ Qed.
 (* Transport the new law through both operations at the original Term type. *)
 Theorem cancel k s t : subst_term k s (ren_term (insert_ren k) t) = t.
 Proof.
-  apply injective. pose proof (hfCancel Ty k (encode s) (encode t)) as law.
+  apply injective. pose proof (hfSubstituteAfterShift Ty k (encode s) (encode t)) as law.
   rewrite renaming, substitution in law.
   change (encode (subst_term k s (ren_term (hfShift k) t)) = encode t) in law.
   rewrite (from_ren_term_ext _ _ t (shift k)) in law.

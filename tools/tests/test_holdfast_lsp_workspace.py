@@ -842,12 +842,12 @@ def _navigation_reuse() -> None:
 def _signature_search() -> None:
     with temporary_directory(prefix="holdfast-workspace-filters-") as workspace:
         packages_root = TOOLS.parent / "stdlib"
-        source = (packages_root / "sequences/Search.hf").read_text(encoding="utf-8")
-        search = _module(workspace, "sequences", "Sequences.Search", source)
-        _module(workspace, "helpers", "Math.Values",
-                (packages_root / "helpers/Values.hf").read_text(encoding="utf-8"))
+        source = (packages_root / "sequences/byte-sequences/Search.hf").read_text(encoding="utf-8")
+        search = _module(workspace, "byte-sequences", "Sequences.Search", source)
+        _module(workspace, "values", "Core.Values",
+                (packages_root / "core/values/Values.hf").read_text(encoding="utf-8"))
         _module(workspace, "client", "Search.Client", "module Search.Client;\npublic definition Nat Zero() => 0;\n",
-                'sequences = "v1"\nhelpers = "v1"\n')
+                'byte-sequences = "v1"\nvalues = "v1"\n')
         lock = workspace / "lock.json"
         packages.lock_package(TOOLS.parent, workspace, "client", "v1", lock)
         lookup = 'module:Sequences.Search sig:"(in Span<byte>, byte) -> usize" effect:reads'
@@ -855,7 +855,7 @@ def _signature_search() -> None:
         generic = 'sig:"(Option<?x>,Fn(?x)->?y)->Option<?y>"'
         replies = _session(workspace, lock, [
             _symbols(2, ordered), _symbols(3, ordered + ' ensures:"result<=keys.Length"'),
-            _symbols(4, "package:sequences@v1 kind:function mode:in type:Span<byte> returns:usize effect:reads(keys)"),
+            _symbols(4, "package:byte-sequences@v1 kind:function mode:in type:Span<byte> returns:usize effect:reads(keys)"),
             _symbols(5, generic), _symbols(6, generic.replace("?y", "?x")), _symbols(7, ordered + " requires:for"),
             _symbols(8, lookup.replace("in Span", "ref Span")), _symbols(9, "returns:Usize"),
             _symbols(10, "unknown:predicate"), _symbols(11, 'sig:"(Nat'), _symbols(12, "mode:"),

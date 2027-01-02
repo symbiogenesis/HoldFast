@@ -192,14 +192,14 @@ def _forks() -> None:
                    "fork allowed an implicit self-justification")
             ensure({**response, **results[1]} == probe(source, source.index(b"?step"), "n", executable),
                    "failed recursive call contaminated a sibling")
-        induction = (_ROOT / "stdlib/arithmetic/Induction.hf").read_bytes().replace(b"by Triangle(k)", b"by ?step")
+        induction = (_ROOT / "stdlib/math/arithmetic/TriangularNumbers.hf").read_bytes().replace(b"by SumToClosedForm(k)", b"by ?step")
         offset = induction.index(b"?step")
         snapshot = capture_goal(induction, offset, executable)
-        response = probe_candidates(snapshot, ["Triangle(n)", "Triangle(k)", "Triangle"])
+        response = probe_candidates(snapshot, ["SumToClosedForm(n)", "SumToClosedForm(k)", "SumToClosedForm"])
         release_goal(snapshot)
         results = cast("list[Node]", response.pop("results"))
         ensure([row["fits"] for row in results] == [False, True, False]
-               and {**response, **results[1]} == probe(induction, offset, "Triangle(k)", executable),
+               and {**response, **results[1]} == probe(induction, offset, "SumToClosedForm(k)", executable),
                "proof fork lost a valid decrease or accepted an invalid one")
 
 

@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: Apache-2.0
+module Tensor.IndexUsage;
+
+import Math.Chains;
+
+import Graded.Demands;
+
+import Tensor.Indices;
+
+/// Count the references to each of the first n slots.
+public definition Chains.Chain<Nat> Count(Nat width, Indices.Index term)
+    decreases term
+=> match (term)
+{
+    Indices.Slot(i) => Demands.Basis(width, i), Indices.Literal(_) => Demands.Zeros(width), {Indices.Plus, Indices.Times}(x, y) => Demands.Sum(Count(width, x), Count(width, y)),
+};
+
+/// Reference counting produces exactly n entries.
+public theorem CountSize(Nat width, Indices.Index term)
+    decreases term
+    ensures Demands.Size(Count(width, term)) == width
+proof
+{
+    match (term)
+    {
+        Indices.Slot(i) => assert Demands.Size(Demands.Basis(width, i)) == width by Demands.BasisSize(width, i);
+        Indices.Literal(_) => assert Demands.Size(Demands.Zeros(width)) == width by Demands.ZerosSize(width);
+        Indices.Plus(x, y) =>
+        {
+            assert Demands.Size(Count(width, x)) == width by CountSize(width, x);
+            assert Demands.Size(Count(width, y)) == width by CountSize(width, y);
+            assert Demands.Size(Demands.Sum(Count(width, x), Count(width, y))) == Demands.Size(Count(width, x)) by Demands.SumSize(Count(width, x), Count(width, y));
+        }
+        Indices.Times(x, y) =>
+        {
+            assert Demands.Size(Count(width, x)) == width by CountSize(width, x);
+            assert Demands.Size(Count(width, y)) == width by CountSize(width, y);
+            assert Demands.Size(Demands.Sum(Count(width, x), Count(width, y))) == Demands.Size(Count(width, x)) by Demands.SumSize(Count(width, x), Count(width, y));
+        }
+    }
+}
+
+/// Replace every reference to the slot with the given index tree.
+public definition Indices.Index Substitute(Nat slot, Indices.Index value, Indices.Index term)
+    decreases term
+=> match (term)
+{
+    Indices.Slot(i) => if (i == slot) value
+    else Indices.Slot(i), Indices.Literal(x) => Indices.Literal(x), Indices.Plus(x, y) => Indices.Plus(Substitute(slot, value, x), Substitute(slot, value, y)), Indices.Times(x, y) => Indices.Times(Substitute(slot, value, x), Substitute(slot, value, y)),
+};
+
+/// Neither summand uses a slot that has total demand zero.
+public lemma UnusedParts(Chains.Chain<Nat> left, Chains.Chain<Nat> right, Nat slot)
+    requires Demands.Size(left) == Demands.Size(right)
+    requires Demands.Coordinate(Demands.Sum(left, right), slot) == 0
+    ensures Demands.Coordinate(left, slot) + Demands.Coordinate(right, slot) == 0
+proof
+{
+    assert Demands.Coordinate(Demands.Sum(left, right), slot) == Demands.Coordinate(left, slot) + Demands.Coordinate(right, slot) by Demands.SumAt(left, right, slot);
+    assert Demands.Coordinate(left, slot) + Demands.Coordinate(right, slot) == 0;
+}
+
+/// An unused tracked slot can be substituted without traversing the tree.
+public theorem SkipUnused(Nat width, Nat slot, Indices.Index term, Indices.Index value)
+    requires slot < width
+    requires Demands.Coordinate(Count(width, term), slot) == 0
+    decreases term
+    ensures Substitute(slot, value, term) == term
+proof
+{
+    match (term)
+    {
+        Indices.Slot(i) =>
+        {
+            assert Demands.Coordinate(Demands.Basis(width, i), slot) == 0;
+            assert Demands.Coordinate(Demands.Basis(width, slot), slot) == 1 by Demands.BasisAt(width, slot);
+            assert (if (i == slot) value
+            else Indices.Slot(i)) == Indices.Slot(i);
+        }
+        Indices.Literal(x) => assert Indices.Literal(x) == Indices.Literal(x);
+        Indices.Plus(x, y) =>
+        {
+            assert Demands.Size(Count(width, x)) == width by CountSize(width, x);
+            assert Demands.Size(Count(width, y)) == width by CountSize(width, y);
+            assert Demands.Coordinate(Count(width, x), slot) + Demands.Coordinate(Count(width, y), slot) == 0 by UnusedParts(Count(width, x), Count(width, y), slot);
+            assert Demands.Coordinate(Count(width, x), slot) == 0;
+            assert Demands.Coordinate(Count(width, y), slot) == 0;
+            assert Substitute(slot, value, x) == x by SkipUnused(width, slot, x, value);
+            assert Substitute(slot, value, y) == y by SkipUnused(width, slot, y, value);
+        }
+        Indices.Times(x, y) =>
+        {
+            assert Demands.Size(Count(width, x)) == width by CountSize(width, x);
+            assert Demands.Size(Count(width, y)) == width by CountSize(width, y);
+            assert Demands.Coordinate(Count(width, x), slot) + Demands.Coordinate(Count(width, y), slot) == 0 by UnusedParts(Count(width, x), Count(width, y), slot);
+            assert Demands.Coordinate(Count(width, x), slot) == 0;
+            assert Demands.Coordinate(Count(width, y), slot) == 0;
+            assert Substitute(slot, value, x) == x by SkipUnused(width, slot, x, value);
+            assert Substitute(slot, value, y) == y by SkipUnused(width, slot, y, value);
+        }
+    }
+}

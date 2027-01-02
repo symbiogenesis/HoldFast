@@ -9,7 +9,7 @@ from toolchain import parser, sync_lowering
 
 def _native() -> None:
     root = TOOLS.parent
-    source = (root / "stdlib/collections/PriorityQueue.hf").read_bytes()
+    source = (root / "stdlib/collections/bounded-collections/PriorityQueue.hf").read_bytes()
     with parser.cached_build(root) as compiled:
         unit = sync_lowering.lower_module(source, parser.parse_source(compiled, source, surface=True))
     code = "extern void abort(void);\nstatic unsigned long reads, writes;\n" + unit.c_source

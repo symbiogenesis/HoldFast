@@ -10,4 +10,6 @@ inputs = []
 "Client.Frames" = "Frames.hf"
 
 [dependencies]
-helpers = "v1"
+text = "v1"
+uint16-codec = "v1"
+values = "v1"

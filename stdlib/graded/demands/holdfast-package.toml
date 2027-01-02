@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+name = "demands"
+revision = "v1"
+edition = "math-2"
+target = "rocq-gallina"
+inputs = []
+
+[modules]
+"Graded.Demands" = "Demands.hf"
+
+[dependencies]
+chains = "v1"

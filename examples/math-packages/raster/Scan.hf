@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 module Raster.Scan;
 
-import Math.Walk;
+import Math.GridTraversal;
 
 /// A clipped first row never exceeds the budget for a full rectangular scan.
 public theorem Fits(Fn(Nat, Nat) -> Nat pixels, Nat width, Nat height, Nat clipped)
@@ -12,6 +12,6 @@ public theorem Fits(Fn(Nat, Nat) -> Nat pixels, Nat width, Nat height, Nat clipp
     ensures pixels(height, clipped) <= Succ(height) * width
 proof
 {
-    assert pixels(height, clipped) == height * width + clipped by Walk.Count(pixels, width, height, clipped);
+    assert pixels(height, clipped) == height * width + clipped by GridTraversal.CellCount(pixels, width, height, clipped);
     assert pixels(height, clipped) <= Succ(height) * width;
 }

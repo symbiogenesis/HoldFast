@@ -1040,7 +1040,7 @@ It elaborates to `proof { assert P; }` and reports failure at the
 `ensures` clause. Comments inside the braces leave that meaning intact.
 Ending the declaration with `;` supplies no proof. This shorthand applies
 only to the declaration body. An empty `by {}` supplies no evidence.
-[Number theory theorems](../../stdlib/arithmetic/NumberTheory.hf)
+[Number theory theorems](../../stdlib/math/arithmetic/NumberTheory.hf)
 
 Use `proof by` to supply a justification directly.
 

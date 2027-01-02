@@ -1,34 +1,34 @@
 // SPDX-License-Identifier: Apache-2.0
 module Tensor.Bindings;
 
-import Math.Chunks;
+import Math.Chains;
 
-import Math.Contexts;
+import Graded.Contexts;
 
-import Math.Demands;
+import Graded.Demands;
 
-import Math.Indices;
+import Tensor.Indices;
 
 import Tensor.Types;
 
 import Tensor.Typing;
 
-import Tensor.Usage;
+import Tensor.IndexUsage;
 
 /// Introduce a fresh variable for the length, leaving the element type independent.
-public definition Chunks.Chain<Nat> WithLength(Nat n, Types.Shape item) => Demands.Sum(Contexts.Insert(0, Types.Demand(n, item)), Demands.Basis(Succ(n), 0));
+public definition Chains.Chain<Nat> WithLength(Nat n, Types.Shape item) => Demands.Sum(Contexts.Insert(0, Types.Demand(n, item)), Demands.Basis(Succ(n), 0));
 
 /// Eliminating the length binder gives the same demand as a direct vector type.
 public theorem BindLength(Nat n, Types.Shape item, Indices.Index length)
-    ensures Contexts.Splice(0, Usage.Count(n, length), WithLength(n, item)) == Types.Demand(n, Types.Vector(item, length))
+    ensures Contexts.Splice(0, IndexUsage.Count(n, length), WithLength(n, item)) == Types.Demand(n, Types.Vector(item, length))
 proof
 {
     let u = Types.Demand(n, item);
-    let s = Usage.Count(n, length);
+    let s = IndexUsage.Count(n, length);
     let body = Contexts.Insert(0, u);
     let slot = Demands.Basis(Succ(n), 0);
     assert Demands.Size(u) == n by Types.DemandSize(n, item);
-    assert Demands.Size(s) == n by Usage.CountSize(n, length);
+    assert Demands.Size(s) == n by IndexUsage.CountSize(n, length);
     assert Contexts.Splice(0, s, body) == u by Contexts.NoCharge(u, s);
     assert Contexts.Splice(0, s, slot) == s by Contexts.SpliceHere(0, n, s);
     calc
@@ -42,10 +42,10 @@ proof
 
 /// Repeating the binding q times gives the scaled direct demand.
 public theorem RepeatLength(Nat n, Nat q, Types.Shape item, Indices.Index length)
-    ensures Contexts.Splice(0, Usage.Count(n, length), Demands.Scale(q, WithLength(n, item))) == Demands.Scale(q, Types.Demand(n, Types.Vector(item, length)))
+    ensures Contexts.Splice(0, IndexUsage.Count(n, length), Demands.Scale(q, WithLength(n, item))) == Demands.Scale(q, Types.Demand(n, Types.Vector(item, length)))
 proof
 {
-    let s = Usage.Count(n, length);
+    let s = IndexUsage.Count(n, length);
     let body = WithLength(n, item);
     calc
     {
@@ -58,16 +58,16 @@ proof
 /// In an empty index context no type contributes a demand entry.
 public theorem NoSlots(Types.Shape shape)
     decreases shape
-    ensures Types.Demand(0, shape) == Chunks.Empty<Nat>()
+    ensures Types.Demand(0, shape) == Chains.Empty<Nat>()
 proof
 {
     match (shape)
     {
-        Types.Natural => assert Demands.Zeros(0) == Chunks.Empty<Nat>();
-        Types.Boolean => assert Demands.Zeros(0) == Chunks.Empty<Nat>();
-        Types.Vector(item, length) => assert Types.Demand(0, item) == Chunks.Empty<Nat>() by NoSlots(item);
-        Types.Boxed(q, item) => assert Types.Demand(0, item) == Chunks.Empty<Nat>() by NoSlots(item);
-        Types.Arrow(q, input, output) => assert Types.Demand(0, input) == Chunks.Empty<Nat>() by NoSlots(input);
+        Types.Natural => assert Demands.Zeros(0) == Chains.Empty<Nat>();
+        Types.Boolean => assert Demands.Zeros(0) == Chains.Empty<Nat>();
+        Types.Vector(item, length) => assert Types.Demand(0, item) == Chains.Empty<Nat>() by NoSlots(item);
+        Types.Boxed(q, item) => assert Types.Demand(0, item) == Chains.Empty<Nat>() by NoSlots(item);
+        Types.Arrow(q, input, output) => assert Types.Demand(0, input) == Chains.Empty<Nat>() by NoSlots(input);
     }
 }
 

@@ -318,7 +318,7 @@ in WSL, run `python3 tools/run.py test --only holdfast_proof_suggestions --requi
 The host replaces the first justification in [`SliceIndex`](../../examples/math-packages/slices/Slices.hf)
 with a named hole in memory. It projects the public theorem and lemma
 headers of direct module imports from the checked parse. The tool receives
-the goal, context and these laws. It proposes `Common.OffsetBound` without
+the goal, context and these laws. It proposes `Ranges.OffsetBound` without
 seeing the previous application or any provider body.
 
 Bind the request and reply to the schema, producer, [base lock](elaboration-prototype.md#locked-mathematical-packages),
@@ -381,8 +381,8 @@ python tools/run.py holdfast-parser lock-package . bookings v1 --output bookings
 python tools/run.py holdfast-parser analyze-package-facts . bookings.lock Booking.Slots Fits --human
 ```
 
-`Fits` calls [`Math.Common.Length`](../../stdlib/common/Common.hf)
-directly and reaches `Math.Common.Contains` through the private helper
+`Fits` calls [`Core.Ranges.Length`](../../stdlib/core/ranges/Ranges.hf)
+directly and reaches `Core.Ranges.Contains` through the private helper
 `OpenAt`. Each arrow shows the half-open UTF-8 byte span of the reference
 in the selected module. The tree shares common prefixes and gives one
 shortest path to each import. It omits branches that support no import.

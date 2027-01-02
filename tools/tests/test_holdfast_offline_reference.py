@@ -33,9 +33,9 @@ def _search(bundle: Path, page: str, ids: list[str]) -> None:
            index.read_text(encoding="ascii").replace("<", r"\u003c") in page, "browser and CLI indexes differ")
     lower = next(row for row in data["declarations"] if row["id"] == "Sequences.Search.LowerBound")
     provider = bundle / lower["path"]
-    ensure(lower["path"] == "stdlib/sequences/Search.hf" and 'href="../stdlib/sequences/Search.hf"' in page
+    ensure(lower["path"] == "stdlib/sequences/byte-sequences/Search.hf" and 'href="../stdlib/sequences/byte-sequences/Search.hf"' in page
            and 'href="../examples/math-packages/settings/Lookup.hf"' in page, "incorrect library or example link")
-    ensure(lower["instance"] == json.loads(lock.read_bytes())["packages"]["sequences"]["instance"]
+    ensure(lower["instance"] == json.loads(lock.read_bytes())["packages"]["byte-sequences"]["instance"]
            and lower["source_sha256"] == file_sha256(provider)
            and provider.read_bytes()[slice(*lower["span"])].startswith(b"public usize LowerBound("),
            "wrong provider or declaration location")
@@ -85,26 +85,26 @@ def _search(bundle: Path, page: str, ids: list[str]) -> None:
            "sortedness must distinguish linear search from the two binary searches")
     ensure(query(ordered + ' ensures:"result<=keys.Length"') == both[1:]
            and query(ordered + " ensures:LowerBound") == both[:1], "postconditions mixed or matched a body")
-    ensure(query("package:sequences@v1 mode:in type:Span<byte> returns:usize effect:reads(keys) requires:forall")
+    ensure(query("package:byte-sequences@v1 mode:in type:Span<byte> returns:usize effect:reads(keys) requires:forall")
            == both, "wrong library filter")
-    for wrong in ("package:sequences@v2", "mode:ref", "effect:writes", "effect:read", "type:u8",
+    for wrong in ("package:byte-sequences@v2", "mode:ref", "effect:writes", "effect:read", "type:u8",
                   "ensures:CanRead", "requires:result", "requires:for", "kind:lemma"):
         ensure(not query(ordered + " " + wrong), f"incorrect {wrong} match")
     ensure(not query(lookup.replace("in Span", "ref Span")), "wrong loan mode in signature")
     generic = 'sig:"(Option<?x>,Fn(?x)->?y)->Option<?y>"'
-    ensure(query(generic) == ["Math.Values.MapOption"] and not query(generic.replace("?y", "?x")),
+    ensure(query(generic) == ["Core.Values.MapOption"] and not query(generic.replace("?y", "?x")),
            "inconsistent generic variable matching")
-    ensure(query('sig:"(Option<Result<?v,?e>>)->Result<Option<?v>,?e>"') == ["Math.Values.Transpose"],
+    ensure(query('sig:"(Option<Result<?v,?e>>)->Result<Option<?v>,?e>"') == ["Core.Values.Transpose"],
            "nested optional results lost their generic signature")
-    ensure(query('sig:"(Option<?x>,Fn(?x)->Option<?y>)->Option<?y>"') == ["Math.Values.BindOption"],
+    ensure(query('sig:"(Option<?x>,Fn(?x)->Option<?y>)->Option<?y>"') == ["Core.Values.BindOption"],
            "optional chaining lost its generic signature")
-    ensure(query('sig:"(Nat,NonZero)->Nat"') == ["Math.Bounds.DivCeil", "Math.Bounds.Divide"],
+    ensure(query('sig:"(Nat,NonZero)->Nat"') == ["Core.Bounds.DivCeil", "Core.Bounds.Divide"],
            "checked division signatures missing from the library")
-    ensure(query('sig:"(Nat,NonZero)->(Nat,Nat)"') == ["Math.Bounds.DivRem"],
+    ensure(query('sig:"(Nat,NonZero)->(Nat,Nat)"') == ["Core.Bounds.DivRem"],
            "missing checked quotient and remainder pair")
     ensure(query("package:finite-maps@v1 ReadOutside") == ["Math.Maps.ReadOutside"],
            "the reference lost the roster's map revision")
-    ensure(query('package:word-search@v1 sig:"(in Span<i64>, i64) -> usize"') == ["LowerBound.LowerBoundI64"],
+    ensure(query('package:word-search@v1 sig:"(in Span<i64>, i64) -> usize"') == ["Sequences.WordSearch.LowerBoundI64"],
            "missing signed lower bound search")
     ensure(query("sliceindex") == ["Client.Slices.SliceIndex", "Sequences.Order.SliceIndex"],
            "text search collapsed qualified declarations")
@@ -128,7 +128,7 @@ def _build() -> None:
                and Path(result["page"]) == output / reference.PAGE
                and Path(result["search"]) == output / reference.SEARCH, "incorrect publication report")
         for path in (*reference.FILES, "examples/lookup.md", "examples/lookup.c", "lookup.cases.toml",
-                     "stdlib/finite-maps/Maps.hf", "stdlib/finite-maps/v2/Maps.hf"):
+                     "stdlib/math/finite-maps/Maps.hf", "stdlib/math/finite-maps/v2/Maps.hf"):
             ensure((output / path).is_file(), f"missing reference file: {path}")
         ensure(not (output / "examples/math-packages/bindings").exists(), "copied unrelated package")
         ensure((output / packages.WORKSPACE_MANIFEST).read_bytes() == (ROOT / packages.WORKSPACE_MANIFEST).read_bytes(),
@@ -156,34 +156,34 @@ def _reference() -> None:
         lock = bundle / reference.LOCK
         catalog = bundle / "examples/math-packages/guide/catalog.toml"
         original = catalog.read_bytes()
-        provider = bundle / "stdlib/sequences/Order.hf"
+        provider = bundle / "stdlib/sequences/byte-sequences/Order.hf"
         provider.write_bytes(provider.read_bytes().replace(
             b"Slice a sequence", b"</script><script>bad()</script> Slice a sequence",
         ))
         reference.publish(ROOT, bundle, replay_rocq=False)
         page = (bundle / reference.PAGE).read_text(encoding="utf-8")
         ids = re.findall(r'<article id="([^"]+)">', page)
-        ensure(len(ids) == len(set(ids)) and {"Math.Common.Length", "Client.Slices.SliceIndex",
+        ensure(len(ids) == len(set(ids)) and {"Core.Ranges.Length", "Client.Slices.SliceIndex",
                "Sequences.Order.SliceIndex", "Guide.Buffer.Fill", "Settings.Lookup.Locate"} <= set(ids),
                "missing or ambiguous offline entries")
-        ensure("PairedSort.SwapPairs" not in ids and "Math.Common.Cancel" not in ids, "private declarations indexed")
+        ensure("Sequences.PairedSort.SwapPairs" not in ids and "Core.Ranges.CancelCommonStart" not in ids, "private declarations indexed")
         for operation, related in (
-            ("Arithmetic.Offset", ("Arithmetic.RecoverCoordinates", "NumberTheory.WrapGrid")),
-            ("Induction.SumTo", ("Induction.Triangle", "Induction.SplitTriangle")),
-            ("Sequences.Cuts.EqualRange", ("Sequences.Search.LowerBound", "Sequences.Cuts.CountEqual")),
-            ("Collections.Rank.Select", ("Collections.Rank.Prefix", "Client.Quantiles.UpperMedian")),
-            ("Math.Wire32.ReadLittleEndian32", ("Collections.HashMap.Lookup", "Collections.Rank.Prefix")),
-            ("Math.Wire32.WriteLittleEndian32", ("Collections.HashMap.Put", "Collections.Rank.Add")),
-            ("Math.Chunks.Length", ("Math.Chunks.AppendLength", "Math.Queues.Length", "Math.Demands.Size")),
-            ("Math.Queues.EnqueueAll", ("Math.Queues.AppendBatch", "Math.Queues.BatchLength")),
-            ("Math.Values.FirstSome", ("Math.Values.FirstSomeChain", "Math.Tries.Prefer")),
+            ("Math.Arithmetic.Offset", ("Math.Arithmetic.RecoverCoordinates", "Math.NumberTheory.WrapGrid")),
+            ("Math.TriangularNumbers.SumTo", ("Math.TriangularNumbers.SumToClosedForm", "Math.TriangularNumbers.SumToAddition")),
+            ("Sequences.SortedRanges.EqualRange", ("Sequences.Search.LowerBound", "Sequences.SortedRanges.CountEqual")),
+            ("Collections.FenwickTree.SelectByRank", ("Collections.FenwickTree.PrefixSum", "Client.Quantiles.UpperMedian")),
+            ("Core.UInt32Codec.ReadLittleEndian32", ("Collections.HashMap.Lookup", "Collections.FenwickTree.PrefixSum")),
+            ("Core.UInt32Codec.WriteLittleEndian32", ("Collections.HashMap.Put", "Collections.FenwickTree.Add")),
+            ("Math.Chains.Length", ("Math.Chains.AppendLength", "Math.Queues.ChainLength", "Graded.Demands.Size")),
+            ("Math.Queues.EnqueueAll", ("Math.Queues.EnqueueAllContents", "Math.Queues.EnqueueAllLength")),
+            ("Core.Values.FirstSome", ("Core.Values.FirstSomeAssociative", "Math.Tries.Prefer")),
             ("Math.Queues.Work", ("Math.Queues.LinearWork", "Tasks.Worklist.ForkWork")),
-            ("Math.Tries.Longest", ("Math.Tries.LongestCorrect", "Routing.Table.Forward")),
-            ("Math.Matrices.Contract", ("Math.Matrices.Fuse", "Graph.Connections.Via")),
-            ("Tensor.Conversion.SameNormalForm", ("Tensor.Conversion.Check", "Tensor.Equivalence.Compare")),
-            ("Tensor.Equivalence.Compare", ("Tensor.Equivalence.Sound", "Tensor.Conversion.Check")),
+            ("Math.Tries.LongestPrefix", ("Math.Tries.LongestPrefixCorrect", "Routing.Table.Forward")),
+            ("Math.Matrices.Contract", ("Math.Matrices.ContractMappedInputs", "Graph.Connections.Via")),
+            ("Tensor.Conversion.SameNormalForm", ("Tensor.Conversion.SameNormalFormSound", "Tensor.Equivalence.Compare")),
+            ("Tensor.Equivalence.Compare", ("Tensor.Equivalence.Sound", "Tensor.Conversion.SameNormalFormSound")),
             ("Tensor.Typing.CheckRows", ("Tensor.Typing.PreserveRows", "Tensor.Types.Demand")),
-            ("Graded.Substitution.Substitute", ("Graded.Substitution.Cancel", "Graded.Renaming.Rename")),
+            ("Graded.Substitution.Substitute", ("Graded.Substitution.SubstituteAfterShift", "Graded.Renaming.Rename")),
             ("Graded.Evaluation.PureFinished", ("Graded.Evaluation.Visit", "Graded.Erasure.Pure")),
         ):
             article = page.partition(f'<article id="{operation}">')[2].partition("</article>")[0]
@@ -192,13 +192,13 @@ def _reference() -> None:
         ensure("src.Disjoint(dst)" in move and 'href="#Collections.Bytes.Dequeue"' in move
                and "Collections.Bytes.CopyFifoRun" not in ids, "incorrect FIFO relocation contract or links")
         ensure(set(re.findall(r'href="#([^"]+)"', page)) == set(ids), "a link or index entry is missing")
-        fold = page.partition('<article id="Math.Chunks.Fold">')[2].partition("</article>")[0]
+        fold = page.partition('<article id="Math.Chains.Fold">')[2].partition("</article>")[0]
         ensure(all(f'href="#{name}"' in fold for name in (
-            "Math.Chunks.Resume", "Math.Chunks.Partition", "Stream.Digest.Update",
+            "Math.Chains.FoldAppend", "Math.Chains.FoldFlatten", "Stream.Digest.Update",
         )), "fold lost its laws or importing checksum example")
-        reverse = page.partition('<article id="Math.Selection.ReversePair">')[2].partition("</article>")[0]
+        reverse = page.partition('<article id="Sequences.Selection.ReversePair">')[2].partition("</article>")[0]
         ensure(all(f'href="#{name}"' in reverse for name in (
-            "Math.Selection.Gather", "Math.Selection.ReverseTwice", "Math.Wire.TranscodeInto",
+            "Sequences.Selection.Gather", "Sequences.Selection.ReverseTwice", "Core.UInt16Codec.Transcode16Into",
         )), "byte reversal lost its selection, round-trip proof or wire example")
         ensure('href="http' not in page and "<script>bad()" not in page and "&lt;script&gt;bad()" in page,
                "attached documentation must remain local plain text")
@@ -222,10 +222,11 @@ def _reference() -> None:
         with raises(ValueError) as stale:
             reference.render(ROOT, bundle, replay_rocq=False)
         ensure("stale package lock" in str(stale.exception), str(stale.exception))
+        contains_law = b'"Core.Ranges.Contains" = ["Core.Ranges.InRange"]'
         for old, new, message in (
             (b'"Length", "IntersectsAt"', b'"IntersectsAt"', "export mismatch"),
-            (b'["Math.Common.InRange"]', b'["Math.Common.Gone"]', "stale laws link"),
-            (b'["Math.Common.InRange"]', b'["Math.Common.Min"]', "stale laws link"),
+            (contains_law, contains_law.replace(b"InRange", b"Gone"), "stale laws link"),
+            (contains_law, contains_law.replace(b"InRange", b"Min"), "stale laws link"),
             (b'kind = "type"', b'kind = "name"', "wrong example refusal"),
             (b'at = "Search.LowerBound', b'at = "LowerBound', "wrong example refusal"),
             (b'provider = "Sequences.Search.LowerBound"', b'provider = "Sequences.Search.BinarySearch"',
@@ -233,7 +234,7 @@ def _reference() -> None:
             (b'requirement = "requires (forall (usize i, usize j) when i <= j < keys.Length => keys[i] <= keys[j])"',
              b'requirement = "requires keys.CanRead"', "wrong example refusal"),
             (b"[guides.proofs]", b"[guides.more]", "incomplete quick guide"),
-            (b'example = "Math.Common.InRange"', b'example = "Gone"', "invalid quick guide"),
+            (b'example = "Core.Ranges.InRange"', b'example = "Gone"', "invalid quick guide"),
             (b"Use a lemma", b"x" * 100, "display limits"),
         ):
             ensure(original.count(old) == 1, f"ambiguous catalog mutation {old!r}")

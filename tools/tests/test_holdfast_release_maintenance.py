@@ -252,7 +252,7 @@ def _release_closure_verifier_refusals() -> None:
         manifest = json.loads(clean_manifest)
         page = clean / "artifacts" / offline_reference.PAGE
         original = page.read_bytes()
-        page.write_bytes(original.replace(b"Math.Common.OffsetBound", b"Math.Common.Missing"))
+        page.write_bytes(original.replace(b"Core.Ranges.OffsetBound", b"Core.Ranges.Missing"))
         manifest["artifact_sha256"][offline_reference.PAGE] = file_sha256(page)
         del manifest["closure_sha256"]
         manifest["closure_sha256"] = sha256_bytes(canonical_bytes(manifest))

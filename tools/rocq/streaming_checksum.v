@@ -2,7 +2,7 @@
 
 From Stdlib Require Import Lists.List NArith.NArith Arith.PeanoNat Lia.
 
-(* Rolling byte state from [the checksum library](../../stdlib/checksum/StreamingChecksum.hf). *)
+(* Rolling byte state from [the checksum library](../../stdlib/sequences/checksum/StreamingChecksum.hf). *)
 Module StreamingChecksumModel.
 
 Definition step (state octet : N) : N := ((state * 31) mod 256 + octet) mod 256.
@@ -40,7 +40,7 @@ Proof.
 Qed.
 
 (* A pair acts on the byte arriving from the left. Each component of a
-   [chunk summary](../../stdlib/checksum/StreamingChecksum.hf) fits in one byte. *)
+   [chunk summary](../../stdlib/sequences/checksum/StreamingChecksum.hf) fits in one byte. *)
 Local Open Scope N_scope.
 
 Definition summary := (N * N)%type.

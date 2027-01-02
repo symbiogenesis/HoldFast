@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+name = "sorted-ranges"
+revision = "v1"
+edition = "math-2"
+target = "rocq-gallina"
+inputs = ["SortedRanges.v"]
+
+[modules]
+"Sequences.SortedRanges" = "SortedRanges.hf"
+
+[dependencies]
+byte-sequences = "v1"

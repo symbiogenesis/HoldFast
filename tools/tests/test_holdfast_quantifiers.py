@@ -162,7 +162,7 @@ def _dispatch() -> None:
         ensure(checked == {("Math.Dispatch", "Budget"), ("Math.Dispatch", "Transfer"),
                            ("Schedule.Pair", "PairBudget")}, str(checked))
 
-    source = (root / "stdlib/dispatch/Dispatch.hf").read_bytes()
+    source = (root / "stdlib/math/dispatch/Dispatch.hf").read_bytes()
     with parser.cached_build(root) as compiled:
         for old, new in (
             (b"limit(round, worker)", b"limit(round + 1, worker)"),

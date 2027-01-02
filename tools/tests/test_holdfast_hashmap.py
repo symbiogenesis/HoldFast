@@ -9,7 +9,7 @@ from tests.span_imports import lower_pair
 from toolchain import parser, sync_lowering
 
 _ROOT = TOOLS.parent
-_COLLECTIONS = _ROOT / "stdlib/collections"
+_COLLECTIONS = _ROOT / "stdlib/collections/bounded-collections"
 _DRIVER = TOOLS / "tests/fixtures/hashmap.c"
 
 
@@ -20,7 +20,7 @@ def _bytes() -> sync_lowering.LoweredModule:
 
 
 def _hashmap() -> sync_lowering.LoweredModule:
-    unit, _ = lower_pair("collections", "Collections.HashMap", "Math.Wire32",
+    unit, _ = lower_pair("bounded-collections", "Collections.HashMap", "Core.UInt32Codec",
                          {"ReadLittleEndian32": 1, "WriteLittleEndian32": 1})
     return unit
 

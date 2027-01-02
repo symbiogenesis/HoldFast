@@ -11,4 +11,4 @@ inputs = []
 "Containers.Routes" = "Routes.hf"
 
 [dependencies]
-collections = "v1"
+bounded-collections = "v1"

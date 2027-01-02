@@ -6083,7 +6083,7 @@ and the full backing buffer in both cases. External [Q25ba](../../PLAN.md#q25ba)
 
 ## Q25ay · Qualify represented sequence and ownership libraries
 
-The [streaming checksum module](../../stdlib/checksum/StreamingChecksum.hf) replays
+The [streaming checksum module](../../stdlib/sequences/checksum/StreamingChecksum.hf) replays
 its generated Gallina and four separate model laws with zero kernel assumptions.
 Changing the inline proof preserves the emitted C bytes. C11 at `-O0` and
 `-O2` matches the independent checksum oracle on 65,536 partitions per build,
@@ -7269,7 +7269,7 @@ compare checked terms with explicit assignments, check that an index call
 occurs once and exercise all 65,536 byte and mask pairs at `-O0` and `-O2`.
 The [proof controls](../../tools/tests/test_holdfast_proof_syntax.py) compare
 empty declaration proofs with explicit assertions and reject false or
-unresolved goals. All seven [number theory theorems](../../stdlib/arithmetic/NumberTheory.hf)
+unresolved goals. All seven [number theory theorems](../../stdlib/math/arithmetic/NumberTheory.hf)
 replay without axioms or holes. [Tuple pattern checks](../../tools/tests/test_holdfast_mathematical_authoring.py)
 require the final comma across lines and reject it on one line, including
 in nested patterns. Trailing commas preserve tuple arity,
@@ -7522,7 +7522,7 @@ passed in WSL, including the 18 reconstruction theorems with zero axioms.
 Landed on 2026-12-12. This part of Q25hp carries 12 h (7–17), actual n/a.
 
 The [surface checker](../../tools/toolchain/lower_bound.py) matches both
-[searches](../../stdlib/word-search/LowerBound.hf), including the sortedness premise,
+[searches](../../stdlib/sequences/word-search/WordSearch.hf), including the sortedness premise,
 half-open partitions, progress measure and updates. The
 [Rocq model](../../tools/rocq/lower_bound.v) proves range splitting, point
 extension, frame preservation, monotonicity, safe midpoint arithmetic and
@@ -7648,7 +7648,7 @@ The [fold proof](../../tools/rocq/lower_bound_words.v#fold_agrees) identifies
 each result with the represented and integer searches using at most 64
 comparisons in those models. The generated fold has a different fuel bound.
 
-Both [functions](../../stdlib/word-search/LowerBound.hf) required zero source edits.
+Both [functions](../../stdlib/sequences/word-search/WordSearch.hf) required zero source edits.
 Each has five public clauses to four proof annotations (three invariants
 and one measure), one `in`, one `reads` and one read permission. No mode
 repair, proof argument or explicit proof step was needed. The first
@@ -7710,9 +7710,9 @@ updates. Seven public lemmas and theorems have kernel proofs. The audit
 reports no assumptions. Changing the range endpoint, a boundary value,
 a read index, a guard or a locked dependency causes refusal.
 
-The [arithmetic audit](../../stdlib/arithmetic/Arithmetic.hf) established nine
+The [arithmetic audit](../../stdlib/math/arithmetic/Arithmetic.hf) established nine
 declarations with no solver assumptions. The equality proof for opposite
-bounds now lives in [Math.Common.Antisymmetric](../../stdlib/common/Common.hf).
+bounds now lives in [Math.Common.Antisymmetric](../../stdlib/core/ranges/Ranges.hf).
 The [replay test](../../tools/tests/test_holdfast_proof_certificates.py#_natural_arithmetic)
 checks the grid bound and both recovered coordinates against independently
 stated propositions. Rocq rejects a zero substituted for a symbolic factor.
@@ -7726,9 +7726,9 @@ checks this library and its changed representation in that fragment.
 
 ## Q25db · Qualify complete proof authorship for the frozen proof inventory
 
-Partial evidence on 2026-12-14. Rocq checked [triangular sums](../../stdlib/arithmetic/Induction.hf)
+Partial evidence on 2026-12-14. Rocq checked [triangular sums](../../stdlib/math/arithmetic/TriangularNumbers.hf)
 by induction on a natural measure, [price bounds](../../examples/quantifiers.hf)
-by specializing universal premises and [remainder identities](../../stdlib/arithmetic/NumberTheory.hf)
+by specializing universal premises and [remainder identities](../../stdlib/math/arithmetic/NumberTheory.hf)
 by congruence and polynomial division. The audits reported no added axioms.
 The [divisibility and packing replay](../../tools/tests/test_holdfast_divisibility.py)
 checks six public claims across two locked packages with no assumptions.
@@ -7744,7 +7744,7 @@ return a witness from executable code.
 ## Q25hj · Package common values, arithmetic, bytes and text helpers
 
 Rocq checked 14 public
-[range and order laws](../../stdlib/common/Common.hf)
+[range and order laws](../../stdlib/core/ranges/Ranges.hf)
 and four [importing proofs](../../examples/math-packages/slices/Slices.hf)
 without added assumptions. The [controls](../../tools/tests/test_holdfast_common_laws.py)
 reject a stale lock, an inclusive upper bound, a broken maximum, an invalid
@@ -7774,7 +7774,7 @@ matches and the domains of inferred binders imported from another module.
 The [settings cases](../../examples/math-packages/settings/lookup.toml)
 froze the sort, cut and first-value observations in `94370d7d`. The
 [locked caller](../../examples/math-packages/settings/Lookup.hf)
-uses the opaque [byte search](../../stdlib/sequences/Search.hf)
+uses the opaque [byte search](../../stdlib/sequences/byte-sequences/Search.hf)
 partition for a first hit, a gap and a miss at the end. Removing the
 strict prefix loses the first-hit proof. Linked and standalone kernel
 replay checked the caller without added assumptions. Swapping the order
@@ -8902,7 +8902,7 @@ The [row walk](../../examples/row_walk.hf) resets a cell counter each
 time it opens a row. The [induction rule](../tooling/elaboration-prototype.md#induction)
 checks two to four ordered natural measures with nested structural
 inductions. It leaves later measures unconstrained after a strict decrease.
-The [walk library](../../stdlib/walk/Walk.hf) exports
+The [walk library](../../stdlib/math/grid-traversal/GridTraversal.hf) exports
 the count law to a [raster client](../../examples/math-packages/raster/Scan.hf).
 The [checks](../../tools/tests/test_holdfast_induction.py) replay the locked
 packages and challenge stalled, growing and reversed measures, the reset
@@ -8914,7 +8914,7 @@ for executable definitions is unchanged.
 
 ## Q25kr · Reconstruct quantified proofs from shared arguments and guarded rules
 
-The [dispatch library](../../stdlib/dispatch/Dispatch.hf)
+The [dispatch library](../../stdlib/math/dispatch/Dispatch.hf)
 derives a budget from work and limit calls that share a round. The
 [schedule client](../../examples/math-packages/schedule/Pair.hf) applies
 the result twice. [Instance search](../tooling/elaboration-prototype.md#using-universal-premises)
@@ -8929,7 +8929,7 @@ This part of [Q25db](../../PLAN.md#q25db) covers 32 h.
 
 ## Q25ks · Specialize an imported simulation theorem across two representations
 
-The [simulation theorem](../../stdlib/simulation/Simulation.hf)
+The [simulation theorem](../../stdlib/math/simulation/Simulation.hf)
 preserves a relation between two state types after any equal number of
 steps. A [locked client](../../examples/math-packages/cursor/Offset.hf)
 instantiates it at a natural address and a cursor record. Qualified calls
@@ -9058,7 +9058,7 @@ Python implementation and resident executable open.
 
 The [indexed lending checks](../../tools/tests/test_holdfast_indexed_iteration.py)
 cover the current position, early return, element writeback, loop exits
-and refusal of conflicting accesses. The [first-match client](../../stdlib/sequences/Search.hf)
+and refusal of conflicting accesses. The [first-match client](../../stdlib/sequences/byte-sequences/Search.hf)
 uses a shared element loan and its index. [Loan escape diagnostics](../../tools/tests/test_holdfast_elaborate.py)
 locate the borrow and return.
 
@@ -9255,7 +9255,7 @@ assumptions. The v1 package keeps its original HoldFast contracts.
 
 ## Q25ma · Compose stable sorting and lookup through public contracts
 
-In settings v2, [`Sort`](../../stdlib/sequences/PairedSort.hf)
+In settings v2, [`Sort`](../../stdlib/sequences/byte-sequences/PairedSort.hf)
 and [`Prepare`](../../examples/math-packages/settings/v2/Lookup.hf) each
 publish five laws covering acceptance, unchanged bytes on refusal, stability
 and order. A [shared proof](../../tools/toolchain/paired_network.v) relates
@@ -9923,7 +9923,7 @@ changes the import set. Moving a reference within the source preserves it.
 
 ## Gathering vector elements
 
-The [selection package](../../stdlib/selection/Selection.hf)
+The [selection package](../../stdlib/sequences/selection/Selection.hf)
 uses bounded indices to reorder or repeat values. The
 [Rocq checks](../../tools/tests/test_holdfast_gather.py) cover the value at
 each output position and the two-byte round trip. The
@@ -10026,7 +10026,7 @@ and the wider handler and cell laws.
 
 ## Q25nr · Replay zero-demand erasure and slot masks through a locked importer
 
-The [HoldFast definitions](../../stdlib/erasure/Erasure.hf)
+The [HoldFast definitions](../../stdlib/graded/erasure/Erasure.hf)
 cover purity, slot use and erasure for all 14 constructors. The
 [importer](../../examples/math-packages/weakening/Weakening.hf)
 distinguishes discarded values from captures under two binders.
@@ -10117,7 +10117,7 @@ Five faults distinguish missing checks and copying beyond the new payload.
 
 ## Q25ny · Replay graded evaluation and pure value progress through a locked importer
 
-The [HoldFast evaluator](../../stdlib/graded-eval/Evaluation.hf)
+The [HoldFast evaluator](../../stdlib/graded/graded-evaluation/Evaluation.hf)
 covers all 14 constructors for arbitrary environments and fuel. Its
 [importer](../../examples/math-packages/evaluation/Observations.hf)
 checks pure value progress, divergence and vector outcomes. The
@@ -10130,7 +10130,7 @@ typed simulation and the adapters for the executable witnesses.
 
 ## Q25nz · Check typing demand widths and conversion refusal through a locked importer
 
-The [typing package](../../stdlib/typing/Typing.hf)
+The [typing package](../../stdlib/tensor/typing/Typing.hf)
 and [locked importer](../../examples/math-packages/bindings/Bindings.hf)
 add four inventory statements. The [projection](../../tools/tests/fixtures/demand_vectors.v#projection)
 and [row check](../../tools/tests/fixtures/demand_vectors.v#check_rows)
@@ -11405,7 +11405,7 @@ does not establish behavioral equivalence.
 The [bounds replay](../../tools/tests/test_holdfast_bounds.py) checks
 absence at and beyond the end, preservation of every successful position,
 agreement with two vector reads and division by the original positive input.
-The [library](../../stdlib/helpers/Bounds.hf) rejects
+The [library](../../stdlib/core/bounds/Bounds.hf) rejects
 mismatched vector bounds and requires a checked divisor.
 
 ## Generic verdict transfers and executable error mapping
@@ -11665,7 +11665,7 @@ on `LowerBound` all failed.
 ## Return the quotient and remainder of checked natural division
 
 The [bounds tests](../../tools/tests/test_holdfast_bounds.py) replayed
-the [DivRem laws](../../stdlib/helpers/Bounds.hf) in
+the [DivRem laws](../../stdlib/core/bounds/Bounds.hf) in
 Rocq for every successful divisor conversion. Both components agreed with
 natural division and remainder. Swapping the expected components and
 passing a raw divisor each failed.
@@ -13591,7 +13591,7 @@ counts against the independent parse. [Native parsing](../../PLAN.md#q25de)
 
 ## Bounded hash map for 32-bit keys
 
-The [collections package](../../stdlib/collections/HashMap.hf)
+The [collections package](../../stdlib/collections/bounded-collections/HashMap.hf)
 supports lookup, insertion, replacement, removal and clearing in caller-owned
 storage. The [locked replay](../../tools/tests/test_holdfast_bounded_collections.py#_client)
 checks the source contracts and the importing route lookup. These include
@@ -13648,7 +13648,7 @@ The [library checks](../../tools/tests/test_holdfast_stdlib.py) build
 each [library revision](../../stdlib/README.md#mathematical-models-and-proofs)
 without the example tree and compare module identities with the offline
 reference. Rocq replayed the [guide](../../examples/math-packages/guide/holdfast-package.toml)
-with the importing clients and the [signed and unsigned searches](../../stdlib/word-search/LowerBound.hf).
+with the importing clients and the [signed and unsigned searches](../../stdlib/sequences/word-search/WordSearch.hf).
 The [map replay](../tooling/map-replay.md) checks the same roster against
 both library revisions. The [search checks](../../tools/tests/test_holdfast_lower_bound.py)
 retain the overflow, off-by-one and stalled-loop controls.
@@ -13664,23 +13664,23 @@ The [graded replay](../../tools/tests/test_holdfast_structural_induction.py)
 checks the [library modules](../../stdlib/README.md#graded-terms-and-tensor-shapes)
 and their importing examples against the original Rocq statements.
 
-Both settings revisions use [one paired sort](../../stdlib/sequences/PairedSort.hf).
+Both settings revisions use [one paired sort](../../stdlib/sequences/byte-sequences/PairedSort.hf).
 The [independent caller](../../tools/tests/test_holdfast_stable_lookup.py)
 checks two comparison orders and rejects either missing success guarantee.
-Keeping [word searches](../../stdlib/word-search/holdfast-package.toml)
+Keeping [word searches](../../stdlib/sequences/word-search/holdfast-package.toml)
 separate lets the [client isolation test](../../tools/tests/test_holdfast_package_cases.py#_client_isolation)
 compare emitted C for every executable module in the byte library.
 
 ## Duplicate search, frequency indexes and persistent collections
 
 The [equal-range checks](../../tools/tests/test_holdfast_cuts.py)
-replay the [partition and iteration proofs](../../stdlib/cuts/Cuts.v)
+replay the [partition and iteration proofs](../../stdlib/sequences/sorted-ranges/SortedRanges.v)
 and compare native results with a scan for every byte query. The
 [Fenwick checks](../../tools/tests/test_holdfast_rank.py) replay the
 declared source contracts through the [median caller](../../examples/math-packages/quantiles/Quantiles.hf).
 The [native oracle](../../tools/tests/fixtures/rank.c) checks the indexed
 counts, order statistics, restoration and access bounds against a flat
-histogram. [Representation and proof scope](../../stdlib/rank/README.md#check-the-contracts)
+histogram. [Representation and proof scope](../../stdlib/collections/fenwick-tree/README.md#check-the-contracts)
 
 Rocq checked the [queue's order and work laws](../../tools/tests/test_holdfast_queues.py)
 and the [worklist](../../examples/math-packages/worklist/Worklist.hf)

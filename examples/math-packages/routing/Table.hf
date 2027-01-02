@@ -3,16 +3,16 @@ module Routing.Table;
 
 import Math.Tries
 {
-    Trie, Empty, Path, High, Low, Stop, Bits, Update, Same, Lookup, ReadOther, ReadUpdate, Longest, ExactWins
+    Trie, Empty, Path, High, Low, Stop, Bits, Update, Same, Lookup, ReadOther, ReadUpdate, LongestPrefix, ExactWins
 };
 
-import Math.Values
+import Core.Values
 {
     Option, Some, None
 };
 
 /// A small switch accepts exactly four destination bits. Port zero is a real port.
-public definition Option<Nat> Forward(Trie<Nat> table, Vec<bool, 4> address) => Longest(table, Bits(address), None<Nat>);
+public definition Option<Nat> Forward(Trie<Nat> table, Vec<bool, 4> address) => LongestPrefix(table, Bits(address), None<Nat>);
 
 /// A specific destination always overrides the default and any shorter routes.
 public theorem Override(Trie<Nat> table, Vec<bool, 4> address, Nat port)
@@ -22,7 +22,7 @@ proof
     let key = Bits(address);
     let next = Update(table, key, Some(port));
     assert Lookup(next, key) == Some(port) by ReadUpdate(table, key, Some(port));
-    assert Longest(next, key, None<Nat>) == Some(port) by ExactWins(next, key, port, None<Nat>);
+    assert LongestPrefix(next, key, None<Nat>) == Some(port) by ExactWins(next, key, port, None<Nat>);
 }
 
 /// Install an exception and then remove the default. An unrelated exact binding survives both writes.

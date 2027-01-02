@@ -8,7 +8,7 @@ from toolchain import parser, sync_lowering
 
 
 def _native() -> None:
-    directory = TOOLS.parent / "stdlib/collections"
+    directory = TOOLS.parent / "stdlib/collections/bounded-collections"
     source = (directory / "Deque.hf").read_bytes()
     ring = (directory / "Bytes.hf").read_bytes()
     with parser.cached_build(TOOLS.parent) as compiled:

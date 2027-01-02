@@ -210,7 +210,7 @@ The `verified_fragment.ordered_workers` record identifies the producer,
 generated witness and three [ordered worker checks](../extensions/proof-automation-kernel-diversity.md#ordered-worker-results).
 They exercise successful publication and failure in the first or last range.
 
-The [second provider](../../stdlib/finite-maps/v2/Maps.hf)
+The [second provider](../../stdlib/math/finite-maps/v2/Maps.hf)
 uses a private shifted lookup. Shifting the public lookup directly would
 make a caller-supplied identity function return 1 for key 0. The wrapper
 keeps that public behavior and proves the sentinel, successor and logical

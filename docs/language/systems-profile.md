@@ -154,7 +154,7 @@ implementation. [Vector preservation cases](../extensions/unified-source-contrac
 Run `python tools/run.py holdfast-parser check-find-byte` on Windows with
 an AArch64 Linux guest, or use `python3` on AArch64 Linux. The
 [driver](../../tools/toolchain/find_byte.py#qualify) checks the surface tree
-of [Find](../../stdlib/sequences/Search.hf) and
+of [Find](../../stdlib/sequences/byte-sequences/Search.hf) and
 builds the [AAPCS64 leaf](../../tools/toolchain/find_byte.S) twice. Both
 linked executables must have identical bytes. Each call supplies a readable
 immutable span in ordinary memory, a byte, a requested route and a feature

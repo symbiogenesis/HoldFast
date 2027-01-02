@@ -4,7 +4,7 @@ From Stdlib Require Import ZArith NArith Lia Lists.List.
 Require Import bounded_bytes bounded_words bounded_fifo runtime_ownership.
 Import HoldFast_Collections_Bytes BoundedFifo RuntimeOwnership ListNotations.
 
-(* Relate the [collection provider](../../stdlib/collections/Bytes.hf)
+(* Relate the [collection provider](../../stdlib/collections/bounded-collections/Bytes.hf)
    to [slot ownership](runtime_ownership.v). All bytes in the span are
    initialized. The collection's logical length can be strictly smaller. *)
 Module CollectionSlots.

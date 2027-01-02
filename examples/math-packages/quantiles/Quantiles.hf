@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 module Client.Quantiles;
 
-import Collections.Rank;
+import Collections.FenwickTree;
 
 /// Locate the upper median bin. An empty histogram leaves the output unchanged.
 public bool UpperMedian(in Span<byte> histogram, ref usize bin)
@@ -10,6 +10,6 @@ public bool UpperMedian(in Span<byte> histogram, ref usize bin)
     ensures result ==> bin < histogram.Length / 4usize
     ensures !result ==> bin == old(bin)
 {
-    let total = Rank.Prefix(in histogram, histogram.Length / 4usize);
-    return Rank.Select(in histogram, total / 2u32, ref bin);
+    let total = FenwickTree.PrefixSum(in histogram, histogram.Length / 4usize);
+    return FenwickTree.SelectByRank(in histogram, total / 2u32, ref bin);
 }

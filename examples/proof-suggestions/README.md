@@ -21,7 +21,7 @@ checks up to eight distinct applications in a single
 [proof probe](../../docs/tooling/agent-proof-playbook.md#checking-which-premises-a-candidate-needs)
 using established premises. A lemma requiring an extra fact such as
 `offset == 0` can fail while the next one succeeds. Look for
-`Try Common.OffsetBound(start, limit, offset)`.
+`Try Ranges.OffsetBound(start, limit, offset)`.
 
 Omit `--human` for the ordered `attempts`, including missing premises when
 available. The first fitting expression appears in `candidate`. A null
@@ -63,9 +63,9 @@ of the previous justification and all provider bodies.
 In [`SliceIndex`](../math-packages/slices/Slices.hf), the missing step
 is `start + offset < limit`. The probe displays it as
 `Eq(bool, <(+(start, offset), limit), true)`. The conclusion of
-[`OffsetBound`](../../stdlib/common/Common.hf) matches. The script
+[`OffsetBound`](../../stdlib/core/ranges/Ranges.hf) matches. The script
 uses the lemma's parameter order to suggest
-`Common.OffsetBound(start, limit, offset)`.
+`Ranges.OffsetBound(start, limit, offset)`.
 
 By default the script returns the first matching application of at most 4,096 UTF-8
 bytes. Each parameter must be a plain `Nat` and must occur

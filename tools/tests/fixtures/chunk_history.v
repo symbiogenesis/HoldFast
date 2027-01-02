@@ -72,13 +72,13 @@ Qed.
 Definition from_resume : ltac:(let t := type of update_app in exact t).
 Proof.
   intros s l r. apply N2Nat.inj. rewrite <- !update_spec, <- append_spec.
-  exact (hfResume nat nat hfStep (N.to_nat s) (chain l) (chain r)).
+  exact (hfFoldAppend nat nat hfStep (N.to_nat s) (chain l) (chain r)).
 Qed.
 
 Definition from_partition : ltac:(let t := type of update_partition in exact t).
 Proof.
   intros ls s. apply N2Nat.inj. rewrite <- chunks_spec, <- update_spec, <- flatten_spec.
-  exact (hfPartition nat nat hfStep (N.to_nat s) (batches ls)).
+  exact (hfFoldFlatten nat nat hfStep (N.to_nat s) (batches ls)).
 Qed.
 
 Definition from_history : ltac:(let t := type of update_preserves_history in exact t).

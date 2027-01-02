@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: Apache-2.0
+module Collections.KeyPolicies;
+
+/// Pick one canonical key for equality and bucket selection.
+public record KeyPolicy<T>(Fn(T) -> Nat Canonical);
+
+/// Preserve the exact numeric key.
+public definition KeyPolicy<Nat> Exact() => KeyPolicy<Nat>(key => key);
+
+/// Treat only the ASCII capitals A through Z as their lowercase equivalents.
+public definition KeyPolicy<Nat> AsciiCaseInsensitive() => KeyPolicy<Nat>(key => if (65 <= key <= 90) key + 32
+else key);
+
+/// Project a key through the caller's selected policy.
+public definition Nat CanonicalKey<T>(KeyPolicy<T> policy, T key) => let project = policy.Canonical in project(key);
+
+/// Two keys are equivalent exactly when their codes agree.
+public definition bool Equal<T>(KeyPolicy<T> policy, T left, T right) => CanonicalKey(policy, left) == CanonicalKey(policy, right);
+
+/// Compute a bucket in a nonempty table. Collisions still need an equality check.
+public definition Nat Bucket<T>(KeyPolicy<T> policy, T key, Nat capacity)
+    requires capacity > 0
+=> CanonicalKey(policy, key) % capacity;
+
+private lemma EqualRemainders(Nat left, Nat right, Nat capacity)
+    requires capacity > 0
+    requires left == right
+    ensures left % capacity == right % capacity
+proof
+{
+    assert left % capacity == right % capacity;
+}
+
+/// Equivalent keys always select the same bucket under this policy.
+public lemma SameBucket<T>(KeyPolicy<T> policy, T left, T right, Nat capacity)
+    requires capacity > 0
+    requires CanonicalKey(policy, left) == CanonicalKey(policy, right)
+    ensures Bucket(policy, left, capacity) == Bucket(policy, right, capacity)
+proof by EqualRemainders(CanonicalKey(policy, left), CanonicalKey(policy, right), capacity);
+
+/// The projected index is safe even for a one-bucket table.
+public lemma BucketInBounds<T>(KeyPolicy<T> policy, T key, Nat capacity)
+    requires capacity > 0
+    ensures Bucket(policy, key, capacity) < capacity
+proof
+{
+    assert CanonicalKey(policy, key) % capacity < capacity;
+}

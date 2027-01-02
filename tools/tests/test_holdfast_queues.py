@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Check the [persistent queue](../../stdlib/queues/Queues.hf) and an importing worklist."""
+"""Check the [persistent queue](../../stdlib/math/queues/Queues.hf) and an importing worklist."""
 
 from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import assurance_presets, elaborate, packages, parser
@@ -22,9 +22,9 @@ def _replay() -> None:
     checked = {(claim.module, claim.declaration) for claim in report.claims
                if claim.establishing_outcome == "kernel-proof"}
     expected = {
-        ("Math.Chunks", "AppendLength"), ("Math.Chunks", "Associate"), ("Math.Chunks", "EmptySuffix"),
-        ("Math.Queues", "AppendEntry"), ("Math.Queues", "AppendBatch"), ("Math.Queues", "BatchLength"),
-        ("Math.Queues", "RemoveFirst"), ("Math.Queues", "Balance"), ("Math.Queues", "Account"),
+        ("Math.Chains", "AppendLength"), ("Math.Chains", "AppendAssociative"), ("Math.Chains", "AppendEmpty"),
+        ("Math.Queues", "EnqueueContents"), ("Math.Queues", "EnqueueAllContents"), ("Math.Queues", "EnqueueAllLength"),
+        ("Math.Queues", "DequeueContents"), ("Math.Queues", "StepBalance"), ("Math.Queues", "WorkBalance"),
         ("Math.Queues", "LinearWork"), ("Math.Queues", "WorkLimit"),
         ("Tasks.Worklist", "ClaimOrder"), ("Tasks.Worklist", "ResumeBudget"),
         ("Tasks.Worklist", "NoTasks"), ("Tasks.Worklist", "RetryOrder"),
@@ -34,18 +34,18 @@ def _replay() -> None:
 
 
 def _refusals() -> None:
-    chunks = (ROOT / "stdlib/chunks/Chunks.hf").read_bytes()
-    queues = (ROOT / "stdlib/queues/Queues.hf").read_bytes()
+    chunks = (ROOT / "stdlib/math/chains/Chains.hf").read_bytes()
+    queues = (ROOT / "stdlib/math/queues/Queues.hf").read_bytes()
     caller = (ROOT / "examples/math-packages/worklist/Worklist.hf").read_bytes()
     with parser.cached_build(ROOT) as compiled:
         for sources, old, new, reason in (
-            ((chunks, queues), b"Chunks.Length(items)", b"0", "justification"),
-            ((chunks, queues), b"Chunks.Link<T>(item, rear)", b"rear", "equal"),
-            ((chunks, queues), b"TakeReady<T>(ReverseOnto<T>(rear, Chunks.Empty<T>()))",
+            ((chunks, queues), b"Chains.Length(items)", b"0", "justification"),
+            ((chunks, queues), b"Chains.Link<T>(item, rear)", b"rear", "equal"),
+            ((chunks, queues), b"TakeReady<T>(ReverseOnto<T>(rear, Chains.Empty<T>()))",
              b"TakeReady<T>(rear)", "equal"),
-            ((chunks, queues), b"Taken<T>(x, Stacks<T>(xs, rear))", b"Taken<T>(x, Stacks<T>(xs, Chunks.Empty<T>()))",
+            ((chunks, queues), b"Taken<T>(x, Stacks<T>(xs, rear))", b"Taken<T>(x, Stacks<T>(xs, Chains.Empty<T>()))",
              "equal"),
-            ((chunks, queues), b"Succ(Length<T>(rear)), Chunks.Link", b"1, Chunks.Link", "equal"),
+            ((chunks, queues), b"Succ(ChainLength<T>(rear)), Chains.Link", b"1, Chains.Link", "equal"),
             ((chunks, queues), b"Offer(_) => 2, Poll => 1", b"Offer(_) => 1, Poll => 1", "equal"),
             ((chunks, queues, caller), b"ensures Queues.Dequeue<Nat>(Retry()) == Queues.Taken<Nat>(8,",
              b"ensures Queues.Dequeue<Nat>(Retry()) == Queues.Taken<Nat>(7,", "equal"),

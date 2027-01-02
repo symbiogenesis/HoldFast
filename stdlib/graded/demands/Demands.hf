@@ -1,0 +1,272 @@
+// SPDX-License-Identifier: Apache-2.0
+module Graded.Demands;
+
+import Math.Chains;
+
+/// Count the coordinates in a vector.
+public definition Nat Size(Chains.Chain<Nat> demands) => Chains.Length(demands);
+
+/// Create a zero vector of the requested width.
+public definition Chains.Chain<Nat> Zeros(Nat width)
+    decreases width
+=> match (width)
+{
+    0 => Chains.Empty<Nat>(), Succ(m) => Chains.Link<Nat>(0, Zeros(m)),
+};
+
+/// Place a unit demand at the given index if it lies within the vector.
+public definition Chains.Chain<Nat> Basis(Nat width, Nat index)
+    decreases width
+=> match (width)
+{
+    0 => Chains.Empty<Nat>(), Succ(m) => match (index)
+    {
+        0 => Chains.Link<Nat>(1, Zeros(m)), Succ(j) => Chains.Link<Nat>(0, Basis(m, j)),
+    },
+};
+
+/// Multiply every demand by the same factor.
+public definition Chains.Chain<Nat> Scale(Nat factor, Chains.Chain<Nat> demands)
+    decreases demands
+=> match (demands)
+{
+    Chains.Empty => Chains.Empty<Nat>(), Chains.Link(x, xs) => Chains.Link<Nat>(factor * x, Scale(factor, xs)),
+};
+
+/// Zip both vectors, truncating at the shorter one.
+public definition Chains.Chain<Nat> Sum(Chains.Chain<Nat> left, Chains.Chain<Nat> right)
+    decreases left
+=> match (left)
+{
+    Chains.Empty => Chains.Empty<Nat>(), Chains.Link(x, xs) => match (right)
+    {
+        Chains.Empty => Chains.Empty<Nat>(), Chains.Link(y, ys) => Chains.Link<Nat>(x + y, Sum(xs, ys)),
+    },
+};
+
+/// The zero vector has the requested width.
+public theorem ZerosSize(Nat width)
+    ensures Size(Zeros(width)) == width
+proof
+{
+    match (width)
+    {
+        0 => assert 0 == 0;
+        Succ(m) => assert Size(Zeros(m)) == m by ZerosSize(m);
+    }
+}
+
+/// The basis vector keeps its width even for an out-of-range index.
+public theorem BasisSize(Nat width, Nat index)
+    ensures Size(Basis(width, index)) == width
+proof
+{
+    match (width)
+    {
+        0 => assert 0 == 0;
+        Succ(m) => match (index)
+        {
+            0 => assert Size(Zeros(m)) == m by ZerosSize(m);
+            Succ(j) => assert Size(Basis(m, j)) == m by BasisSize(m, j);
+        }
+    }
+}
+
+/// Scaling preserves the number of coordinates.
+public theorem ScaleSize(Nat factor, Chains.Chain<Nat> demands)
+    decreases demands
+    ensures Size(Scale(factor, demands)) == Size(demands)
+proof
+{
+    match (demands)
+    {
+        Chains.Empty => assert 0 == 0;
+        Chains.Link(x, xs) => assert Size(Scale(factor, xs)) == Size(xs) by ScaleSize(factor, xs);
+    }
+}
+
+/// Adding vectors of equal width preserves that width.
+public theorem SumSize(Chains.Chain<Nat> left, Chains.Chain<Nat> right)
+    requires Size(left) == Size(right)
+    decreases left
+    ensures Size(Sum(left, right)) == Size(left)
+proof
+{
+    match (left)
+    {
+        Chains.Empty => assert 0 == 0;
+        Chains.Link(x, xs) => match (right)
+        {
+            Chains.Empty => assert 0 == Succ(Size(xs));
+            Chains.Link(y, ys) =>
+            {
+                assert Size(xs) == Size(ys);
+                assert Size(Sum(xs, ys)) == Size(xs) by SumSize(xs, ys);
+            }
+        }
+    }
+}
+
+/// A zero vector is a left identity at matching width.
+public theorem ZeroLeft(Chains.Chain<Nat> demands)
+    decreases demands
+    ensures Sum(Zeros(Size(demands)), demands) == demands
+proof
+{
+    match (demands)
+    {
+        Chains.Empty => assert Chains.Empty<Nat>() == Chains.Empty<Nat>();
+        Chains.Link(x, xs) =>
+        {
+            assert Sum(Zeros(Size(xs)), xs) == xs by ZeroLeft(xs);
+        }
+    }
+}
+
+/// A zero vector is a right identity at matching width.
+public theorem ZeroRight(Chains.Chain<Nat> demands)
+    decreases demands
+    ensures Sum(demands, Zeros(Size(demands))) == demands
+proof
+{
+    match (demands)
+    {
+        Chains.Empty => assert Chains.Empty<Nat>() == Chains.Empty<Nat>();
+        Chains.Link(x, xs) =>
+        {
+            assert x + 0 == x;
+            assert Sum(xs, Zeros(Size(xs))) == xs by ZeroRight(xs);
+        }
+    }
+}
+
+/// Erasing every use gives zero demand.
+public theorem ScaleZero(Chains.Chain<Nat> demands)
+    decreases demands
+    ensures Scale(0, demands) == Zeros(Size(demands))
+proof
+{
+    match (demands)
+    {
+        Chains.Empty => assert Chains.Empty<Nat>() == Chains.Empty<Nat>();
+        Chains.Link(x, xs) =>
+        {
+            assert 0 * x == 0;
+            assert Scale(0, xs) == Zeros(Size(xs)) by ScaleZero(xs);
+        }
+    }
+}
+
+/// Scaling by one leaves all uses unchanged.
+public theorem ScaleOne(Chains.Chain<Nat> demands)
+    decreases demands
+    ensures Scale(1, demands) == demands
+proof
+{
+    match (demands)
+    {
+        Chains.Empty => assert Chains.Empty<Nat>() == Chains.Empty<Nat>();
+        Chains.Link(x, xs) =>
+        {
+            assert 1 * x == x;
+            assert Scale(1, xs) == xs by ScaleOne(xs);
+        }
+    }
+}
+
+/// Compose two scaling factors.
+public theorem ScaleProduct(Nat outerFactor, Nat innerFactor, Chains.Chain<Nat> demands)
+    decreases demands
+    ensures Scale(outerFactor, Scale(innerFactor, demands)) == Scale(outerFactor * innerFactor, demands)
+proof
+{
+    match (demands)
+    {
+        Chains.Empty => assert Chains.Empty<Nat>() == Chains.Empty<Nat>();
+        Chains.Link(x, xs) =>
+        {
+            assert outerFactor * (innerFactor * x) == (outerFactor * innerFactor) * x;
+            assert Scale(outerFactor, Scale(innerFactor, xs)) == Scale(outerFactor * innerFactor, xs) by ScaleProduct(outerFactor, innerFactor, xs);
+        }
+    }
+}
+
+/// Scaling distributes over addition, including truncated sums.
+public theorem ScaleSum(Nat factor, Chains.Chain<Nat> left, Chains.Chain<Nat> right)
+    decreases left
+    ensures Scale(factor, Sum(left, right)) == Sum(Scale(factor, left), Scale(factor, right))
+proof
+{
+    match (left)
+    {
+        Chains.Empty => assert Chains.Empty<Nat>() == Chains.Empty<Nat>();
+        Chains.Link(x, xs) => match (right)
+        {
+            Chains.Empty => assert Chains.Empty<Nat>() == Chains.Empty<Nat>();
+            Chains.Link(y, ys) =>
+            {
+                assert factor * (x + y) == factor * x + factor * y;
+                assert Scale(factor, Sum(xs, ys)) == Sum(Scale(factor, xs), Scale(factor, ys)) by ScaleSum(factor, xs, ys);
+            }
+        }
+    }
+}
+
+/// A missing coordinate has demand zero.
+public definition Nat Coordinate(Chains.Chain<Nat> demands, Nat index)
+    decreases demands
+=> match (demands)
+{
+    Chains.Empty => 0, Chains.Link(x, xs) => match (index)
+    {
+        0 => x, Succ(j) => Coordinate(xs, j),
+    },
+};
+
+/// An in-bounds index has one use in its basis vector.
+public theorem BasisAt(Nat width, Nat index)
+    requires index < width
+    decreases width
+    ensures Coordinate(Basis(width, index), index) == 1
+proof
+{
+    match (width)
+    {
+        0 => assert 0 == 1;
+        Succ(m) => match (index)
+        {
+            0 => assert 1 == 1;
+            Succ(j) => assert Coordinate(Basis(m, j), j) == 1 by BasisAt(m, j);
+        }
+    }
+}
+
+/// Reading an equal-width sum adds the two demands at that coordinate.
+public theorem SumAt(Chains.Chain<Nat> left, Chains.Chain<Nat> right, Nat index)
+    requires Size(left) == Size(right)
+    decreases left
+    ensures Coordinate(Sum(left, right), index) == Coordinate(left, index) + Coordinate(right, index)
+proof
+{
+    match (left)
+    {
+        Chains.Empty => match (right)
+        {
+            Chains.Empty => assert 0 == 0;
+            Chains.Link(y, ys) => assert 0 == 0 + Coordinate(right, index);
+        }
+        Chains.Link(x, xs) => match (right)
+        {
+            Chains.Empty => assert 0 == Coordinate(left, index) + 0;
+            Chains.Link(y, ys) =>
+            {
+                assert Size(xs) == Size(ys);
+                match (index)
+                {
+                    0 => assert x + y == x + y;
+                    Succ(j) => assert Coordinate(Sum(xs, ys), j) == Coordinate(xs, j) + Coordinate(ys, j) by SumAt(xs, ys, j);
+                }
+            }
+        }
+    }
+}

@@ -675,7 +675,7 @@ for order, count and refusal at capacity. Keep the explicit Rocq relation
 as the comparison baseline. Each layout still needs its own slot ownership,
 loan, wraparound, cost and lowering proofs.
 
-Keep the [lower bound searches](stdlib/word-search/LowerBound.hf) and their overflow,
+Keep the [lower bound searches](stdlib/sequences/word-search/WordSearch.hf) and their overflow,
 off-by-one and stalled loop variants as controls for the
 [range lemmas](docs/assurance/completion-log.md#q25hp-qualify-sequential-contract-well-formedness-and-bounded-range-quantifier-lemmas),
 [diagnostics](docs/assurance/completion-log.md#q25hq-qualify-clause-attributed-refuted-vs-unproved-diagnostics)

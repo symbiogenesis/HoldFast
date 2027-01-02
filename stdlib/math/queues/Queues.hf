@@ -1,0 +1,377 @@
+// SPDX-License-Identifier: Apache-2.0
+module Math.Queues;
+
+import Math.Chains;
+
+/// Front holds the oldest entries first. Rear holds the newest first.
+public inductive Queue<T>
+{
+    Stacks(Chains.Chain<T> front, Chains.Chain<T> rear);
+}
+
+/// A successful removal returns both the oldest entry and a new queue.
+public inductive Removal<T>
+{
+    Vacant;
+    Taken(T item, Queue<T> rest);
+}
+
+/// Start with no entries in either stack.
+public definition Queue<T> New<T>() => Stacks<T>(Chains.Empty<T>(), Chains.Empty<T>());
+
+/// Push one entry without traversing either stack.
+public definition Queue<T> Enqueue<T>(Queue<T> queue, T item) => match (queue)
+{
+    Stacks(front, rear) => Stacks<T>(front, Chains.Link<T>(item, rear)),
+};
+
+private definition Chains.Chain<T> ReverseOnto<T>(Chains.Chain<T> rear, Chains.Chain<T> accumulator) => Chains.Fold<Chains.Chain<T>, T>((xs, x) => Chains.Link<T>(x, xs), accumulator, rear);
+
+private definition Removal<T> TakeReady<T>(Chains.Chain<T> ready) => match (ready)
+{
+    Chains.Empty => Vacant<T>(), Chains.Link(x, xs) => Taken<T>(x, Stacks<T>(xs, Chains.Empty<T>())),
+};
+
+/// Pop the front stack, reversing the rear only when the front runs out.
+public definition Removal<T> Dequeue<T>(Queue<T> queue) => match (queue)
+{
+    Stacks(front, rear) => match (front)
+    {
+        Chains.Empty => TakeReady<T>(ReverseOnto<T>(rear, Chains.Empty<T>())), Chains.Link(x, xs) => Taken<T>(x, Stacks<T>(xs, rear)),
+    },
+};
+
+/// The full sequence in removal order.
+public definition Chains.Chain<T> Contents<T>(Queue<T> queue) => match (queue)
+{
+    Stacks(front, rear) => Chains.Append<T>(front, ReverseOnto<T>(rear, Chains.Empty<T>())),
+};
+
+/// Count links in a chain.
+public definition Nat ChainLength<T>(Chains.Chain<T> items) => Chains.Length(items);
+
+/// Reconstruct the sequence observed by a caller from one removal.
+public definition Chains.Chain<T> Restore<T>(Removal<T> outcome) => match (outcome)
+{
+    Vacant => Chains.Empty<T>(), Taken(x, rest) => Chains.Link<T>(x, Contents<T>(rest)),
+};
+
+private theorem ReverseSuffix<T>(Chains.Chain<T> rear, Chains.Chain<T> accumulator, Chains.Chain<T> suffix)
+    decreases rear
+    ensures ReverseOnto<T>(rear, Chains.Append<T>(accumulator, suffix)) == Chains.Append<T>(ReverseOnto<T>(rear, accumulator), suffix)
+proof
+{
+    match (rear)
+    {
+        Chains.Empty => assert Chains.Append<T>(accumulator, suffix) == Chains.Append<T>(accumulator, suffix);
+        Chains.Link(y, ys) =>
+        {
+            assert ReverseOnto<T>(ys, Chains.Append<T>(Chains.Link<T>(y, accumulator), suffix)) == Chains.Append<T>(ReverseOnto<T>(ys, Chains.Link<T>(y, accumulator)), suffix) by ReverseSuffix<T>(ys, Chains.Link<T>(y, accumulator), suffix);
+        }
+    }
+}
+
+/// Every enqueue extends the removal order by exactly its argument.
+public theorem EnqueueContents<T>(Queue<T> queue, T item)
+    ensures Contents<T>(Enqueue<T>(queue, item)) == Chains.Append<T>(Contents<T>(queue), Chains.Link<T>(item, Chains.Empty<T>()))
+proof
+{
+    match (queue)
+    {
+        Stacks(front, rear) =>
+        {
+            let suffix = Chains.Link<T>(item, Chains.Empty<T>());
+            let ready = ReverseOnto<T>(rear, Chains.Empty<T>());
+            assert ReverseOnto<T>(rear, suffix) == Chains.Append<T>(ready, suffix) by ReverseSuffix<T>(rear, Chains.Empty<T>(), suffix);
+            assert Chains.Append(front, Chains.Append(ready, suffix)) == Chains.Append(Chains.Append(front, ready), suffix) by Chains.AppendAssociative(front, ready, suffix);
+        }
+    }
+}
+
+private lemma RestoreReady<T>(Chains.Chain<T> ready)
+    ensures Restore<T>(TakeReady<T>(ready)) == ready
+proof
+{
+    match (ready)
+    {
+        Chains.Empty => assert Chains.Empty<T>() == Chains.Empty<T>();
+        Chains.Link(_, xs) => assert Chains.Append(xs, Chains.Empty<T>()) == xs by Chains.AppendEmpty(xs);
+    }
+}
+
+/// An empty result witnesses an empty queue. A success splits off its first entry.
+public theorem DequeueContents<T>(Queue<T> queue)
+    ensures Restore<T>(Dequeue<T>(queue)) == Contents<T>(queue)
+proof
+{
+    match (queue)
+    {
+        Stacks(front, rear) => match (front)
+        {
+            Chains.Empty =>
+            {
+                let ready = ReverseOnto<T>(rear, Chains.Empty<T>());
+                assert Restore<T>(TakeReady<T>(ready)) == ready by RestoreReady<T>(ready);
+            }
+            Chains.Link(x, xs) =>
+            {
+                let tail = Stacks<T>(xs, rear);
+                assert Restore<T>(Taken<T>(x, tail)) == Chains.Link<T>(x, Contents<T>(tail));
+            }
+        }
+    }
+}
+
+/// Enqueue an entire chain in traversal order, with one push per entry.
+public definition Queue<T> EnqueueAll<T>(Queue<T> queue, Chains.Chain<T> items) => Chains.Fold<Queue<T>, T>((state, x) => Enqueue<T>(state, x), queue, items);
+
+/// The existing entries precede every entry of the new batch.
+public theorem EnqueueAllContents<T>(Queue<T> queue, Chains.Chain<T> items)
+    decreases items
+    ensures Contents<T>(EnqueueAll<T>(queue, items)) == Chains.Append<T>(Contents<T>(queue), items)
+proof
+{
+    match (items)
+    {
+        Chains.Empty => assert Chains.Append(Contents(queue), Chains.Empty<T>()) == Contents(queue) by Chains.AppendEmpty(Contents(queue));
+        Chains.Link(x, xs) =>
+        {
+            let updated = Enqueue<T>(queue, x);
+            let prior = Contents<T>(queue);
+            let entry = Chains.Link<T>(x, Chains.Empty<T>());
+            assert Contents<T>(updated) == Chains.Append<T>(prior, entry) by EnqueueContents<T>(queue, x);
+            calc
+            {
+                Contents<T>(EnqueueAll<T>(updated, xs));
+                == Chains.Append<T>(Contents<T>(updated), xs) by EnqueueAllContents<T>(updated, xs);
+                == Chains.Append<T>(Chains.Append<T>(prior, entry), xs);
+                == Chains.Append(prior, Chains.Append(entry, xs)) by Chains.AppendAssociative(prior, entry, xs);
+            }
+        }
+    }
+}
+
+/// Each item in the batch increases the queue length by one, including duplicates.
+public theorem EnqueueAllLength<T>(Queue<T> queue, Chains.Chain<T> items)
+    ensures ChainLength(Contents(EnqueueAll(queue, items))) == ChainLength(Contents(queue)) + ChainLength(items)
+proof
+{
+    calc
+    {
+        ChainLength(Contents(EnqueueAll(queue, items)));
+        == ChainLength(Chains.Append(Contents(queue), items)) by EnqueueAllContents(queue, items);
+        == ChainLength(Contents(queue)) + ChainLength(items) by Chains.AppendLength(Contents(queue), items);
+    }
+}
+
+/// One operation in a linear history. A poll on an empty queue leaves it empty.
+public inductive Command<T>
+{
+    Offer(T item);
+    Poll;
+}
+
+/// Continue after a dequeue whether or not an element was present.
+public definition Queue<T> Remainder<T>(Removal<T> outcome) => match (outcome)
+{
+    Vacant => New<T>(), Taken(_, rest) => rest,
+};
+
+/// The state after a single operation.
+public definition Queue<T> Step<T>(Queue<T> queue, Command<T> command) => match (command)
+{
+    Offer(x) => Enqueue<T>(queue, x), Poll => Remainder<T>(Dequeue<T>(queue)),
+};
+
+/// Follow the latest queue version through all commands in order.
+public definition Queue<T> Run<T>(Queue<T> queue, Chains.Chain<Command<T>> commands) => Chains.Fold<Queue<T>, Command<T>>((state, command) => Step<T>(state, command), queue, commands);
+
+/// Every rear entry still needs to move to the front once along this history.
+public definition Nat Potential<T>(Queue<T> queue) => match (queue)
+{
+    Stacks(_, rear) => ChainLength<T>(rear),
+};
+
+/// Count one operation plus one unit for each link visited during a reversal.
+public definition Nat Cost<T>(Queue<T> queue, Command<T> command) => match (command)
+{
+    Offer(_) => 1, Poll => match (queue)
+    {
+        Stacks(front, rear) => match (front)
+        {
+            Chains.Empty => Succ(ChainLength<T>(rear)), Chains.Link(_, _) => 1,
+        },
+    },
+};
+
+/// An offer pays for a push and a later transfer. A poll pays for itself.
+public definition Nat Charge<T>(Command<T> command) => match (command)
+{
+    Offer(_) => 2, Poll => 1,
+};
+
+private lemma TransferPaid<T>(Chains.Chain<T> ready)
+    ensures Potential<T>(Remainder<T>(TakeReady<T>(ready))) == 0
+proof
+{
+    match (ready)
+    {
+        Chains.Empty => assert 0 == 0;
+        Chains.Link(_, _) => assert 0 == 0;
+    }
+}
+
+/// Each operation conserves the sum of work and unspent credits.
+public theorem StepBalance<T>(Queue<T> queue, Command<T> command)
+    ensures Cost<T>(queue, command) + Potential<T>(Step<T>(queue, command)) == Charge<T>(command) + Potential<T>(queue)
+proof
+{
+    match (command)
+    {
+        Offer(x) => match (queue)
+        {
+            Stacks(front, rear) => assert 1 + Succ(ChainLength<T>(rear)) == 2 + ChainLength<T>(rear);
+        }
+        Poll => match (queue)
+        {
+            Stacks(front, rear) => match (front)
+            {
+                Chains.Empty =>
+                {
+                    let ready = ReverseOnto<T>(rear, Chains.Empty<T>());
+                    assert Potential<T>(Remainder<T>(TakeReady<T>(ready))) == 0 by TransferPaid<T>(ready);
+                    assert Succ(ChainLength<T>(rear)) + 0 == 1 + ChainLength<T>(rear);
+                }
+                Chains.Link(x, xs) => assert 1 + ChainLength<T>(rear) == 1 + ChainLength<T>(rear);
+            }
+        }
+    }
+}
+
+/// Accumulate the costs of the operations actually taken.
+public definition Nat Work<T>(Queue<T> queue, Chains.Chain<Command<T>> commands)
+    decreases commands
+=> match (commands)
+{
+    Chains.Empty => 0, Chains.Link(command, rest) => Cost<T>(queue, command) + Work<T>(Step<T>(queue, command), rest),
+};
+
+/// Budget for a history independent of the queue on which it runs.
+public definition Nat Budget<T>(Chains.Chain<Command<T>> commands)
+    decreases commands
+=> match (commands)
+{
+    Chains.Empty => 0, Chains.Link(command, rest) => Charge<T>(command) + Budget<T>(rest),
+};
+
+/// Follow one history from any initial state and account for every remaining credit.
+public theorem WorkBalance<T>(Queue<T> queue, Chains.Chain<Command<T>> commands)
+    decreases commands
+    ensures Work<T>(queue, commands) + Potential<T>(Run<T>(queue, commands)) == Budget<T>(commands) + Potential<T>(queue)
+proof
+{
+    match (commands)
+    {
+        Chains.Empty => assert 0 + Potential<T>(queue) == 0 + Potential<T>(queue);
+        Chains.Link(command, rest) =>
+        {
+            let next = Step<T>(queue, command);
+            assert Cost<T>(queue, command) + Potential<T>(next) == Charge<T>(command) + Potential<T>(queue) by StepBalance<T>(queue, command);
+            assert Work<T>(next, rest) + Potential<T>(Run<T>(next, rest)) == Budget<T>(rest) + Potential<T>(next) by WorkBalance<T>(next, rest);
+            calc
+            {
+                Cost<T>(queue, command) + Work<T>(next, rest) + Potential<T>(Run<T>(next, rest));
+                == Cost<T>(queue, command) + (Work<T>(next, rest) + Potential<T>(Run<T>(next, rest)));
+                == Cost<T>(queue, command) + (Budget<T>(rest) + Potential<T>(next));
+                == Cost<T>(queue, command) + Potential<T>(next) + Budget<T>(rest);
+                == Charge<T>(command) + Potential<T>(queue) + Budget<T>(rest);
+                == Charge<T>(command) + Budget<T>(rest) + Potential<T>(queue);
+            }
+        }
+    }
+}
+
+private lemma ChargeLimit<T>(Command<T> command)
+    ensures Charge<T>(command) <= 2
+proof
+{
+    match (command)
+    {
+        Offer(_) => assert 2 <= 2;
+        Poll => assert 1 <= 2;
+    }
+}
+
+private lemma AddLimit(Nat a, Nat b, Nat n)
+    requires a <= 2
+    requires b <= n
+    ensures a + b <= 2 + n
+proof
+{
+    calc
+    {
+        a + b;
+        <= 2 + b;
+        <= 2 + n;
+    }
+}
+
+private theorem BudgetLimit<T>(Chains.Chain<Command<T>> commands)
+    decreases commands
+    ensures Budget<T>(commands) <= ChainLength<Command<T>>(commands) * 2
+proof
+{
+    match (commands)
+    {
+        Chains.Empty => assert 0 <= 0;
+        Chains.Link(command, rest) =>
+        {
+            assert Charge<T>(command) <= 2 by ChargeLimit<T>(command);
+            assert Budget<T>(rest) <= ChainLength<Command<T>>(rest) * 2 by BudgetLimit<T>(rest);
+            calc
+            {
+                Budget<T>(Chains.Link<Command<T>>(command, rest));
+                == Charge<T>(command) + Budget<T>(rest);
+                <= 2 + ChainLength<Command<T>>(rest) * 2 by AddLimit(Charge<T>(command), Budget<T>(rest), ChainLength<Command<T>>(rest) * 2);
+                == Succ(ChainLength<Command<T>>(rest)) * 2;
+                == ChainLength<Command<T>>(Chains.Link<Command<T>>(command, rest)) * 2;
+            }
+        }
+    }
+}
+
+private lemma IncludeReserve(Nat used, Nat saved)
+    ensures used <= used + saved
+proof
+{
+    assert used <= used + saved;
+}
+
+/// A resumed history must also allow for the starting queue's unspent credits.
+public theorem WorkLimit<T>(Queue<T> queue, Chains.Chain<Command<T>> commands)
+    ensures Work<T>(queue, commands) <= Budget<T>(commands) + Potential<T>(queue)
+proof
+{
+    calc
+    {
+        Work<T>(queue, commands);
+        <= Work<T>(queue, commands) + Potential<T>(Run<T>(queue, commands)) by IncludeReserve(Work<T>(queue, commands), Potential<T>(Run<T>(queue, commands)));
+        == Budget<T>(commands) + Potential<T>(queue) by WorkBalance<T>(queue, commands);
+    }
+}
+
+/// Starting from an empty queue, n operations cost at most 2n units.
+public theorem LinearWork<T>(Chains.Chain<Command<T>> commands)
+    ensures Work<T>(New<T>(), commands) <= ChainLength<Command<T>>(commands) * 2
+proof
+{
+    let empty = New<T>();
+    calc
+    {
+        Work<T>(empty, commands);
+        <= Budget<T>(commands) + Potential<T>(empty) by WorkLimit<T>(empty, commands);
+        == Budget<T>(commands) + 0;
+        == Budget<T>(commands);
+        <= ChainLength<Command<T>>(commands) * 2 by BudgetLimit<T>(commands);
+    }
+}

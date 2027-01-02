@@ -406,8 +406,8 @@ Qed.
 Definition from_nat_list_eqb_eq : ltac:(let t := type of nat_list_eqb_eq in exact t).
 Proof.
   intros u v. rewrite <- equal_rows. split.
-  - intro H. now apply injective, hfEqualSound.
-  - intros ->. apply hfEqualRefl.
+  - intro H. now apply injective, hfEqualRowsSound.
+  - intros ->. apply hfEqualRowsReflexive.
 Qed.
 
 Lemma check_rows ic u u' v v' a b :

@@ -105,7 +105,7 @@ python tools/run.py holdfast emit examples/constants.hf
 Look for `c_StaticResult` in the output. The compiler squares `Gain` (4)
 at compile time, so the result is 16.
 
-The [arithmetic module](stdlib/arithmetic/Arithmetic.hf) proves that a cell at
+The [arithmetic module](stdlib/math/arithmetic/Arithmetic.hf) proves that a cell at
 `row * width + column` fits in a grid whenever both coordinates are in
 bounds. It also proves that dividing the offset by the width recovers
 the row and taking the remainder recovers the column. Use
@@ -114,17 +114,17 @@ all valid inputs. For a machine-readable report, use
 [`audit`](docs/tooling/authoring-tools.md#compiler-commands-and-publication).
 
 ```text
-python tools/run.py holdfast verify stdlib/arithmetic/Arithmetic.hf
+python tools/run.py holdfast verify stdlib/math/arithmetic/Arithmetic.hf
 ```
 
 Pass any of these files to `holdfast verify` to check another proof.
 
 | To prove | Source |
 | --- | --- |
-| Splitting a triangular sum at any point gives two smaller sums and a rectangle | [Induction on the sum of two arguments](stdlib/arithmetic/Induction.hf) |
+| Splitting a triangular sum at any point gives two smaller sums and a rectangle | [Induction on the sum of two arguments](stdlib/math/arithmetic/TriangularNumbers.hf) |
 | Counting a partial row and all remaining full rows agrees with multiplication and addition | [Induction on two counters](examples/row_walk.hf) |
 | Two items cost at most twice the price limit, given a bound on every valid item | [Guarded universal claims](examples/quantifiers.hf) |
-| Reducing a rolling checksum at each step preserves the final remainder | [Modular arithmetic](stdlib/arithmetic/NumberTheory.hf) |
+| Reducing a rolling checksum at each step preserves the final remainder | [Modular arithmetic](stdlib/math/arithmetic/NumberTheory.hf) |
 
 For an example of reusing a proof across packages, see how the
 [packing client](docs/tooling/elaboration-prototype.md#divisibility-and-packing)
@@ -141,16 +141,16 @@ before starting the Playground.
 
 The [standard library](stdlib/README.md) includes ranges, checked arithmetic,
 byte order, UTF-8 slices and bounded collections. Use
-[equal ranges](stdlib/cuts/README.md) to find every occurrence of a sorted
-byte or a [Fenwick tree](stdlib/rank/README.md) to maintain a histogram
+[equal ranges](stdlib/sequences/sorted-ranges/README.md) to find every occurrence of a sorted
+byte or a [Fenwick tree](stdlib/collections/fenwick-tree/README.md) to maintain a histogram
 and select its median in caller-supplied storage.
 
 The [mathematical packages](stdlib/README.md#mathematical-models-and-proofs)
-let you prove [FIFO order and work bounds](stdlib/queues/README.md),
-[longest-prefix routing](stdlib/tries/README.md) and
-[matrix transformations](stdlib/matrices/README.md).
+let you prove [FIFO order and work bounds](stdlib/math/queues/README.md),
+[longest-prefix routing](stdlib/math/tries/README.md) and
+[matrix transformations](stdlib/math/matrices/README.md).
 Packages use explicit imports. For example, the [encoding client](examples/math-packages/encoding/Encoding.hf)
-uses `Math.Values` to chain two checked additions and preserve the first error.
+uses `Core.Values` to chain two checked additions and preserve the first error.
 
 From the repository root, lock that client with its library dependencies
 and check their proofs together.
@@ -210,7 +210,7 @@ To explore the library from a checkout with the native tools installed,
 run `python tools/run.py holdfast-parser build-reference out/library`.
 Open `out/library/reference/index.html` for [quick guides](docs/tooling/authoring-tools.md#quick-guides)
 on ownership, contracts, proofs, errors and traps. Choose **Try a signature**.
-Remove `requires:forall` to see why the [linear search](stdlib/sequences/Search.hf)
+Remove `requires:forall` to see why the [linear search](stdlib/sequences/byte-sequences/Search.hf)
 can also take unsorted input. Add `--replay-rocq` when building the
 reference to check the proofs.
 

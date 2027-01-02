@@ -93,11 +93,11 @@ public declarations with at least one `ensures` clause.
 [[case]]
 name = "inverse"
 kind = "proof"
-source = "stdlib/arithmetic/Arithmetic.hf"
-required_claims = ["Arithmetic.Offset", "Arithmetic.RecoverOffset"]
+source = "stdlib/math/arithmetic/Arithmetic.hf"
+required_claims = ["Math.Arithmetic.Offset", "Math.Arithmetic.RecoverOffset"]
 ```
 
-This checks the [arithmetic module](../../stdlib/arithmetic/Arithmetic.hf).
+This checks the [arithmetic module](../../stdlib/math/arithmetic/Arithmetic.hf).
 A locked package can use `workspace` and `lock` in place of `source`.
 Add [production_lock](tooling-protocols.md#locked-client-isolation) to
 compare the production package with its projection from the client build.
@@ -113,7 +113,7 @@ a required claim. Only the claims you pin require matching digests.
 
 ```toml
 [case.claim_sha256]
-"Arithmetic.Offset" = "<64 lowercase hexadecimal digits>"
+"Math.Arithmetic.Offset" = "<64 lowercase hexadecimal digits>"
 ```
 
 The digest covers the displayed statement graph including transparent

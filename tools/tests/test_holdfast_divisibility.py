@@ -87,8 +87,8 @@ def _replay_packages() -> None:
         client = modules["Packing.Batches"]
         ensure(client.proof_unit is not None and client.proof_unit.dependencies == ("Math.Divisibility",),
                "the client lost its imported proof unit")
-        ensure(client.gallina.count("@Corelib.Init.Logic.ex_ind") == 3 and "_Division" in client.gallina
-               and "_Add" in client.gallina, "missing imported theorem or existential elimination")
+        ensure(client.gallina.count("@Corelib.Init.Logic.ex_ind") == 3 and "_EuclideanDivision" in client.gallina
+               and "_DividesSum" in client.gallina, "missing imported theorem or existential elimination")
         report = assurance_presets.evaluate_package_assurance(
             ROOT, ROOT, lock, assurance_presets.parse_policy({"preset": "safe"}),
             replay=True, use_replay_cache=False,
@@ -96,7 +96,7 @@ def _replay_packages() -> None:
         ensure(report.status == "accepted" and report.coverage["kernel_checked"] is True
                and not report.coverage["assumptions"], f"linked proof replay failed: {report.violations}")
         checked = {claim.declaration for claim in report.claims if claim.establishing_outcome == "kernel-proof"}
-        expected = {"Reflexive", "Add", "Transitive", "Division", "ExtraBoxes", "DoubleOrder"}
+        expected = {"Reflexive", "DividesSum", "Transitive", "EuclideanDivision", "ExtraBoxes", "DoubleOrder"}
         ensure(expected <= checked, f"missing kernel proofs: {sorted(expected - checked)}")
 
 

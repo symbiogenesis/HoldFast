@@ -1,0 +1,121 @@
+// SPDX-License-Identifier: Apache-2.0
+module Graded.Substitution;
+
+import Graded.Renaming;
+
+import Graded.Contexts;
+
+/// A reference either uses the removed slot or still has an index.
+public inductive Reference
+{
+    Here;
+    Keep(Nat index);
+}
+
+/// An extra local binder affects only the surviving indices.
+public definition Reference LiftReference(Reference reference) => match (reference)
+{
+    Here => Here(), Keep(index) => Keep(Succ(index)),
+};
+
+/// Remove the selected slot, decrementing every outer index.
+public definition Reference Locate(Nat slot, Nat index)
+    decreases slot
+=> match (slot)
+{
+    0 => match (index)
+    {
+        0 => Here(), Succ(x) => Keep(x),
+    }, Succ(m) => match (index)
+    {
+        0 => Keep(0), Succ(x) => LiftReference(Locate(m, x)),
+    },
+};
+
+/// Newly inserted slots cannot be referenced by a weakened term.
+public lemma LocateShift(Nat slot, Nat index)
+    decreases slot
+    ensures Locate(slot, Contexts.Shift(slot, index)) == Keep(index)
+proof
+{
+    match (slot)
+    {
+        0 => assert Locate(0, Succ(index)) == Keep(index);
+        Succ(m) => match (index)
+        {
+            0 => assert Locate(Succ(m), 0) == Keep(0);
+            Succ(x) => assert Locate(m, Contexts.Shift(m, x)) == Keep(x) by LocateShift(m, x);
+        }
+    }
+}
+
+/// Lift the replacement past one local binder.
+public definition Renaming.Term<T> Lift<T>(Renaming.Term<T> value) => Renaming.Rename<T>(j => Succ(j), value);
+
+/// Replace a reference to the removed slot.
+public definition Renaming.Term<T> Resolve<T>(Renaming.Term<T> value, Reference reference) => match (reference)
+{
+    Here => value, Keep(index) => Renaming.Var<T>(index),
+};
+
+/// Substitute without capturing free variables, including under recursive functions.
+public definition Renaming.Term<T> Substitute<T>(Nat slot, Renaming.Term<T> value, Renaming.Term<T> term)
+    decreases term
+=> match (term)
+{
+    Renaming.Var(variable) => Resolve<T>(value, Locate(slot, variable)), Renaming.Number(amount) => Renaming.Number<T>(amount), Renaming.Truth(flag) => Renaming.Truth<T>(flag), Renaming.Add(x, y) => Renaming.Add<T>(Substitute<T>(slot, value, x), Substitute<T>(slot, value, y)), Renaming.Branch(test, x, y) => Renaming.Branch<T>(Substitute<T>(slot, value, test), Substitute<T>(slot, value, x), Substitute<T>(slot, value, y)), Renaming.Nil(element) => Renaming.Nil<T>(element), Renaming.Cons(x, y) => Renaming.Cons<T>(Substitute<T>(slot, value, x), Substitute<T>(slot, value, y)), Renaming.Head(x) => Renaming.Head<T>(Substitute<T>(slot, value, x)), Renaming.Lambda(q, parameter, body) => Renaming.Lambda<T>(q, parameter, Substitute<T>(Succ(slot), Lift<T>(value), body)), Renaming.Apply(x, y) => Renaming.Apply<T>(Substitute<T>(slot, value, x), Substitute<T>(slot, value, y)), Renaming.Wrap(q, x) => Renaming.Wrap<T>(q, Substitute<T>(slot, value, x)), Renaming.Open(q, x, body) => Renaming.Open<T>(q, Substitute<T>(slot, value, x), Substitute<T>(Succ(slot), Lift<T>(value), body)), Renaming.Bind(q, x, body) => Renaming.Bind<T>(q, Substitute<T>(slot, value, x), Substitute<T>(Succ(slot), Lift<T>(value), body)), Renaming.Fix(q, parameter, resultType, body) => Renaming.Fix<T>(q, parameter, resultType, Substitute<T>(Succ(Succ(slot)), Lift<T>(Lift<T>(value)), body)),
+};
+
+/// Substitution for a fresh inserted slot recovers the original term for every replacement.
+public theorem SubstituteAfterShift<T>(Nat slot, Renaming.Term<T> value, Renaming.Term<T> term)
+    decreases term
+    ensures Substitute<T>(slot, value, Renaming.Rename<T>(index => Contexts.Shift(slot, index), term)) == term
+proof
+{
+    match (term)
+    {
+        Renaming.Var(variable) => assert Locate(slot, Contexts.Shift(slot, variable)) == Keep(variable) by LocateShift(slot, variable);
+        Renaming.Number(amount) => assert amount == amount;
+        Renaming.Truth(flag) => assert flag == flag;
+        Renaming.Add(x, y) =>
+        {
+            assert Substitute<T>(slot, value, Renaming.Rename<T>(index => Contexts.Shift(slot, index), x)) == x by SubstituteAfterShift<T>(slot, value, x);
+            assert Substitute<T>(slot, value, Renaming.Rename<T>(index => Contexts.Shift(slot, index), y)) == y by SubstituteAfterShift<T>(slot, value, y);
+        }
+        Renaming.Branch(test, x, y) =>
+        {
+            calc
+            {
+                Renaming.Branch<T>(Substitute<T>(slot, value, Renaming.Rename<T>(index => Contexts.Shift(slot, index), test)), Substitute<T>(slot, value, Renaming.Rename<T>(index => Contexts.Shift(slot, index), x)), Substitute<T>(slot, value, Renaming.Rename<T>(index => Contexts.Shift(slot, index), y)));
+                == Renaming.Branch<T>(test, Substitute<T>(slot, value, Renaming.Rename<T>(index => Contexts.Shift(slot, index), x)), Substitute<T>(slot, value, Renaming.Rename<T>(index => Contexts.Shift(slot, index), y))) by SubstituteAfterShift<T>(slot, value, test);
+                == Renaming.Branch<T>(test, x, Substitute<T>(slot, value, Renaming.Rename<T>(index => Contexts.Shift(slot, index), y))) by SubstituteAfterShift<T>(slot, value, x);
+                == Renaming.Branch<T>(test, x, y) by SubstituteAfterShift<T>(slot, value, y);
+            }
+        }
+        Renaming.Nil(element) => assert element == element;
+        Renaming.Cons(x, y) =>
+        {
+            assert Substitute<T>(slot, value, Renaming.Rename<T>(index => Contexts.Shift(slot, index), x)) == x by SubstituteAfterShift<T>(slot, value, x);
+            assert Substitute<T>(slot, value, Renaming.Rename<T>(index => Contexts.Shift(slot, index), y)) == y by SubstituteAfterShift<T>(slot, value, y);
+        }
+        Renaming.Head(x) => assert Substitute<T>(slot, value, Renaming.Rename<T>(index => Contexts.Shift(slot, index), x)) == x by SubstituteAfterShift<T>(slot, value, x);
+        Renaming.Lambda(q, parameter, body) => assert Substitute<T>(Succ(slot), Lift<T>(value), Renaming.Rename<T>(index => Contexts.Shift(Succ(slot), index), body)) == body by SubstituteAfterShift<T>(Succ(slot), Lift<T>(value), body);
+        Renaming.Apply(x, y) =>
+        {
+            assert Substitute<T>(slot, value, Renaming.Rename<T>(index => Contexts.Shift(slot, index), x)) == x by SubstituteAfterShift<T>(slot, value, x);
+            assert Substitute<T>(slot, value, Renaming.Rename<T>(index => Contexts.Shift(slot, index), y)) == y by SubstituteAfterShift<T>(slot, value, y);
+        }
+        Renaming.Wrap(q, x) => assert Substitute<T>(slot, value, Renaming.Rename<T>(index => Contexts.Shift(slot, index), x)) == x by SubstituteAfterShift<T>(slot, value, x);
+        Renaming.Open(q, x, body) =>
+        {
+            assert Substitute<T>(slot, value, Renaming.Rename<T>(index => Contexts.Shift(slot, index), x)) == x by SubstituteAfterShift<T>(slot, value, x);
+            assert Substitute<T>(Succ(slot), Lift<T>(value), Renaming.Rename<T>(index => Contexts.Shift(Succ(slot), index), body)) == body by SubstituteAfterShift<T>(Succ(slot), Lift<T>(value), body);
+        }
+        Renaming.Bind(q, x, body) =>
+        {
+            assert Substitute<T>(slot, value, Renaming.Rename<T>(index => Contexts.Shift(slot, index), x)) == x by SubstituteAfterShift<T>(slot, value, x);
+            assert Substitute<T>(Succ(slot), Lift<T>(value), Renaming.Rename<T>(index => Contexts.Shift(Succ(slot), index), body)) == body by SubstituteAfterShift<T>(Succ(slot), Lift<T>(value), body);
+        }
+        Renaming.Fix(q, parameter, resultType, body) => assert Substitute<T>(Succ(Succ(slot)), Lift<T>(Lift<T>(value)), Renaming.Rename<T>(index => Contexts.Shift(Succ(Succ(slot)), index), body)) == body by SubstituteAfterShift<T>(Succ(Succ(slot)), Lift<T>(Lift<T>(value)), body);
+    }
+}

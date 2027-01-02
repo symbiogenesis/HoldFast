@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Project the two [lower bound searches](../../stdlib/word-search/LowerBound.hf) at the surface AST boundary.
+"""Project the two [lower bound searches](../../stdlib/sequences/word-search/WordSearch.hf) at the surface AST boundary.
 
 The projection accepts the reviewed algorithm and its three single-edit controls.
 Counterexamples exercise individual loop obligations. They carry no proof authority.
@@ -16,7 +16,7 @@ from toolchain.elaborate_types import _INT_SPECS
 from toolchain.hashing import sha256_bytes
 from toolchain.surface_syntax import nodes, strip_spans
 
-SOURCE = "stdlib/word-search/LowerBound.hf"
+SOURCE = "stdlib/sequences/word-search/WordSearch.hf"
 MUTATIONS = {
     "overflow": (b"lo + (hi - lo) / 2usize", b"(lo + hi) / 2usize"),
     "off-by-one": (b"hi = mid;", b"hi = mid - 1usize;"),
@@ -103,7 +103,7 @@ def _clause(role: str, value: Node) -> Node:
 
 
 def _at(index: Node) -> Node:
-    return {"kind": "index", "value": _name("a"), "index": index}
+    return {"kind": "index", "value": _name("keys"), "index": index}
 
 
 def _block(*statements: Node) -> Node:
@@ -122,12 +122,12 @@ def _declaration(name: str, element: str, midpoint: str, advance: str, retreat: 
     """Construct the complete span-free syntax specified by one model instance."""
     lo, hi, mid = _name("lo"), _name("hi"), _name("mid")
     i, j, key, result = _name("i"), _name("j"), _name("key"), _name("result")
-    length: Node = {"kind": "member", "value": _name("a"), "name": {"text": "Length"}}
-    readable: Node = {"kind": "member", "value": _name("a"), "name": {"text": "CanRead"}}
+    length: Node = {"kind": "member", "value": _name("keys"), "name": {"text": "Length"}}
+    readable: Node = {"kind": "member", "value": _name("keys"), "name": {"text": "CanRead"}}
     borrow: Node = {"kind": "modified_type", "modifier": "in", "lifetime": None,
                     "type": _type("Span", _type(element))}
     reads: Node = {"kind": "effects", "values": [{"kind": "call", "callee": _name("reads"),
-                    "arguments": [{"kind": "argument", "label": None, "value": _name("a")}]}]}
+                    "arguments": [{"kind": "argument", "label": None, "value": _name("keys")}]}]}
 
     def partition(role: str, left: Node, right: Node) -> list[Node]:
         return [
@@ -152,7 +152,7 @@ def _declaration(name: str, element: str, midpoint: str, advance: str, retreat: 
     }
     return {
         "kind": "function", "name": {"text": name}, "modifiers": ["public"], "generics": [],
-        "parameters": [_parameter("a", borrow), _parameter("key", _type(element))],
+        "parameters": [_parameter("keys", borrow), _parameter("key", _type(element))],
         "result": _type("usize"), "cancel": None,
         "contracts": [reads, _clause("requires", readable),
                       _clause("requires", _forall(("i", "j"), _bounds(i, j, length), _binary(_at(i), "<=", _at(j)))),
@@ -173,7 +173,7 @@ def project_parsed(source: bytes, parsed: dict[str, parser.Json]) -> tuple[Algor
         raise ValueError("stale search projection")
     ast = cast("Node", parsed["ast"])
     declarations = cast("list[parser.Json]", ast["declarations"])
-    module: Node = {"kind": "surface_file", "name": {"text": "LowerBound"}, "declarations": []}
+    module: Node = {"kind": "surface_file", "name": {"text": "Sequences.WordSearch"}, "declarations": []}
     if strip_spans({**ast, "declarations": []}) != module or len(declarations) != len(_FUNCTIONS):
         raise ValueError("expected the two standalone LowerBound declarations")
     sites = SourceSites(source)
@@ -274,11 +274,11 @@ def _step(algorithm: Algorithm, model: Model) -> tuple[int, int] | Diagnostic:
         raise ValueError("model violates the interval bound before the selected obligation")
     if new_lo and read(new_lo - 1) >= key:
         raise ValueError("model violates the left partition")
-    observed = {"mid": mid, "a[mid]": read(mid), "next_lo": new_lo, "next_hi": new_hi}
+    observed = {"mid": mid, "keys[mid]": read(mid), "next_lo": new_lo, "next_hi": new_hi}
     if new_hi < length and read(new_hi) < key:
-        observed.update({"i": new_hi, "a[i]": read(new_hi)})
+        observed.update({"i": new_hi, "keys[i]": read(new_hi)})
         return Diagnostic(algorithm.name, algorithm.source_sha256, "loop-invariant-maintenance",
-                          "forall i, next_hi <= i < a.Length -> key <= a[i]", algorithm.right_invariant,
+                          "forall i, next_hi <= i < keys.Length -> key <= keys[i]", algorithm.right_invariant,
                           operation, model, observed)
     if new_hi - new_lo >= hi - lo:
         observed.update({"measure": hi - lo, "next_measure": new_hi - new_lo})

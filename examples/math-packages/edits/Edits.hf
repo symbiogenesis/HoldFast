@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 module Roster.Edits;
 
-import Math.Chunks;
+import Math.Chains;
 
 import Math.Maps;
 
@@ -12,26 +12,26 @@ public record Edit(Nat Start, Nat Limit, Nat Value);
 public definition Maps.Map<Nat> Write(Maps.Map<Nat> roster, Edit change) => Maps.Fill(roster, change.Start, change.Limit, change.Value);
 
 /// Apply an arbitrary number of assignments from left to right.
-public definition Maps.Map<Nat> Apply(Maps.Map<Nat> roster, Chunks.Chain<Edit> changes) => Chunks.Fold<Maps.Map<Nat>, Edit>(Write, roster, changes);
+public definition Maps.Map<Nat> Apply(Maps.Map<Nat> roster, Chains.Chain<Edit> changes) => Chains.Fold<Maps.Map<Nat>, Edit>(Write, roster, changes);
 
 /// Require the selected hour to be outside every range.
-public definition bool Untouched(Chunks.Chain<Edit> changes, Nat hour)
+public definition bool Untouched(Chains.Chain<Edit> changes, Nat hour)
     decreases changes
 => match (changes)
 {
-    Chunks.Empty => true, Chunks.Link(change, rest) => !(change.Start <= hour && hour < change.Limit) && Untouched(rest, hour),
+    Chains.Empty => true, Chains.Link(change, rest) => !(change.Start <= hour && hour < change.Limit) && Untouched(rest, hour),
 };
 
 /// Every edit preserves the domain, so the whole sequence does too.
-public theorem KeepSize(Maps.Map<Nat> roster, Chunks.Chain<Edit> changes)
+public theorem KeepSize(Maps.Map<Nat> roster, Chains.Chain<Edit> changes)
     decreases changes
     ensures Apply(roster, changes).Size == roster.Size
 proof
 {
     match (changes)
     {
-        Chunks.Empty => assert roster.Size == roster.Size;
-        Chunks.Link(change, rest) =>
+        Chains.Empty => assert roster.Size == roster.Size;
+        Chains.Link(change, rest) =>
         {
             assert Apply(Write(roster, change), rest).Size == roster.Size by KeepSize(Write(roster, change), rest);
         }
@@ -39,12 +39,12 @@ proof
 }
 
 /// Read the new assignment at an hour in the original domain.
-public definition Nat ReadAfter(Maps.Map<Nat> roster, Chunks.Chain<Edit> changes, Nat hour)
+public definition Nat ReadAfter(Maps.Map<Nat> roster, Chains.Chain<Edit> changes, Nat hour)
     requires hour < roster.Size
 => let entry = Apply(roster, changes).Entry in entry(hour);
 
 /// Preserve an unrelated hour across an arbitrary sequence of assignments.
-public theorem Frame(Maps.Map<Nat> roster, Chunks.Chain<Edit> changes, Nat hour)
+public theorem Frame(Maps.Map<Nat> roster, Chains.Chain<Edit> changes, Nat hour)
     requires hour < roster.Size
     requires Untouched(changes, hour)
     decreases changes
@@ -53,8 +53,8 @@ proof
 {
     match (changes)
     {
-        Chunks.Empty => assert ReadAfter(roster, changes, hour) == Maps.Read(roster, hour);
-        Chunks.Link(change, rest) =>
+        Chains.Empty => assert ReadAfter(roster, changes, hour) == Maps.Read(roster, hour);
+        Chains.Link(change, rest) =>
         {
             assert !(change.Start <= hour && hour < change.Limit);
             assert Untouched(rest, hour);
@@ -70,5 +70,5 @@ proof
 
 /// The last assignment wins in an overlap, including its lower boundary.
 public theorem Overlap()
-    ensures ReadAfter(Maps.Repeat(24, 0), Chunks.Link(Edit(5, 9, 1), Chunks.Link(Edit(7, 12, 2), Chunks.Empty<Edit>())), 7) == 2
+    ensures ReadAfter(Maps.Repeat(24, 0), Chains.Link(Edit(5, 9, 1), Chains.Link(Edit(7, 12, 2), Chains.Empty<Edit>())), 7) == 2
 proof {}

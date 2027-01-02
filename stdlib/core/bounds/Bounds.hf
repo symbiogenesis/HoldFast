@@ -1,0 +1,136 @@
+// SPDX-License-Identifier: Apache-2.0
+// [Checked positions and divisors](../../../docs/tooling/elaboration-prototype.md#gathering-vector-elements)
+module Core.Bounds;
+
+import Core.Values
+{
+    Option, None, Some, MapOption
+};
+
+/// Check a position once and reuse it with any vector of the same length.
+public definition Option<Fin<length>> TryIndex(Nat length, Nat position)
+    decreases length
+=> match (length) as size: Option<Fin<size>>
+{
+    0 => None<Fin<0>>, Succ(k) => match (position)
+    {
+        0 => Some(FZero<k>()), Succ(j) => MapOption(TryIndex(k, j), index => FSucc(index)),
+    },
+};
+
+/// Entries in two columns at a shared position.
+public record ColumnPair<A, B>(A First, B Second);
+
+/// Use one checked position to read two columns of equal length.
+public definition Option<ColumnPair<A, B>> ReadPair<A, B, ghost Nat length>(Vec<A, length> left, Vec<B, length> right, Nat position) => MapOption(TryIndex(length, position), index => ColumnPair(At(left, index), At(right, index)));
+
+/// A positive natural is the successor of its stored predecessor.
+public record NonZero(Nat Predecessor);
+
+/// Reject zero. Every successful result represents the original divisor.
+public definition Option<NonZero> TryNonZero(Nat value) => match (value)
+{
+    0 => None<NonZero>, Succ(k) => Some(NonZero(k)),
+};
+
+/// Divide by a previously checked divisor.
+public definition Nat Divide(Nat dividend, NonZero divisor) => dividend / Succ(divisor.Predecessor);
+
+/// Return the quotient and remainder, in that order, using one checked divisor.
+public definition (Nat, Nat) DivRem(Nat dividend, NonZero divisor) => (Divide(dividend, divisor), dividend % Succ(divisor.Predecessor));
+
+/// Full groups and a strictly smaller leftover account for every entry.
+public lemma DivRemBounds(Nat dividend, NonZero divisor)
+    ensures DivRem(dividend, divisor).Item1 == Divide(dividend, divisor)
+    ensures dividend == DivRem(dividend, divisor).Item1 * Succ(divisor.Predecessor) + DivRem(dividend, divisor).Item2
+    ensures DivRem(dividend, divisor).Item2 < Succ(divisor.Predecessor)
+proof
+{
+    assert DivRem(dividend, divisor).Item1 == Divide(dividend, divisor);
+    let denominator = Succ(divisor.Predecessor);
+    assert dividend == (dividend / denominator) * denominator + dividend % denominator;
+    assert dividend % denominator < denominator;
+}
+
+/// Empty, exact and partial groups and division by one.
+public lemma DivRemCases()
+    ensures DivRem(0, NonZero(4)) == (0, 0)
+    ensures DivRem(15, NonZero(4)) == (3, 0)
+    ensures DivRem(17, NonZero(4)) == (3, 2)
+    ensures DivRem(17, NonZero(0)) == (17, 0)
+proof
+{
+    assert DivRem(0, NonZero(4)) == (0, 0);
+    assert DivRem(15, NonZero(4)) == (3, 0);
+    assert DivRem(17, NonZero(4)) == (3, 2);
+    assert DivRem(17, NonZero(0)) == (17, 0);
+}
+
+/// Count groups of the given size, including a final partial group.
+public definition Nat DivCeil(Nat dividend, NonZero divisor) => match (dividend)
+{
+    0 => 0, Succ(k) => Succ(Divide(k, divisor)),
+};
+
+private lemma LastGroupCoversRemainder(Nat lastIndex, Nat divisor)
+    requires divisor != 0
+    ensures Succ(lastIndex) <= Succ(lastIndex / divisor) * divisor
+proof
+{
+    assert lastIndex == (lastIndex / divisor) * divisor + lastIndex % divisor;
+    assert lastIndex % divisor < divisor;
+    assert Succ(lastIndex) <= Succ(lastIndex / divisor) * divisor;
+}
+
+/// The groups cover all entries. Removing the last group leaves an entry uncovered.
+public lemma DivCeilBounds(Nat lastIndex, Nat divisorPredecessor)
+    ensures DivCeil(0, NonZero(divisorPredecessor)) == 0
+    ensures lastIndex / Succ(divisorPredecessor) * Succ(divisorPredecessor) < Succ(lastIndex)
+    ensures DivCeil(Succ(lastIndex), NonZero(divisorPredecessor)) == Succ(lastIndex / Succ(divisorPredecessor))
+    ensures Succ(lastIndex) <= DivCeil(Succ(lastIndex), NonZero(divisorPredecessor)) * Succ(divisorPredecessor)
+proof
+{
+    assert DivCeil(0, NonZero(divisorPredecessor)) == 0;
+    assert lastIndex == (lastIndex / Succ(divisorPredecessor)) * Succ(divisorPredecessor) + lastIndex % Succ(divisorPredecessor);
+    assert lastIndex / Succ(divisorPredecessor) * Succ(divisorPredecessor) < Succ(lastIndex);
+    assert DivCeil(Succ(lastIndex), NonZero(divisorPredecessor)) == Succ(lastIndex / Succ(divisorPredecessor));
+    assert Succ(lastIndex) <= DivCeil(Succ(lastIndex), NonZero(divisorPredecessor)) * Succ(divisorPredecessor) by LastGroupCoversRemainder(lastIndex, Succ(divisorPredecessor));
+}
+
+/// Empty, exact and partial groups and the smallest divisor.
+public lemma DivCeilCases()
+    ensures DivCeil(0, NonZero(4)) == 0
+    ensures DivCeil(15, NonZero(4)) == 3
+    ensures DivCeil(17, NonZero(4)) == 4
+    ensures DivCeil(17, NonZero(0)) == 17
+proof
+{
+    assert DivCeil(0, NonZero(4)) == 0;
+    assert DivCeil(15, NonZero(4)) == 3;
+    assert DivCeil(17, NonZero(4)) == 4;
+    assert DivCeil(17, NonZero(0)) == 17;
+}
+
+/// Division by the checked successor agrees with division by the original input.
+public lemma NonZeroRoundTrip(Nat dividend, Nat predecessor)
+    ensures TryNonZero(Succ(predecessor)) == Some(NonZero(predecessor))
+    ensures TryNonZero(0) == (None<NonZero>)
+    ensures Divide(dividend, NonZero(predecessor)) == dividend / Succ(predecessor)
+proof
+{
+    assert TryNonZero(Succ(predecessor)) == Some(NonZero(predecessor));
+    assert TryNonZero(0) == (None<NonZero>);
+    assert Divide(dividend, NonZero(predecessor)) == dividend / Succ(predecessor);
+}
+
+/// A one-element table admits position zero and rejects the end sentinel.
+public lemma IndexBoundaries<A, B>(A first, B second)
+    ensures TryIndex(0, 0) == (None<Fin<0>>)
+    ensures ReadPair(VCons(first, VNil<A>()), VCons(second, VNil<B>()), 0) == Some(ColumnPair(first, second))
+    ensures TryIndex(1, 1) == (None<Fin<1>>)
+proof
+{
+    assert TryIndex(0, 0) == (None<Fin<0>>);
+    assert ReadPair(VCons(first, VNil<A>()), VCons(second, VNil<B>()), 0) == Some(ColumnPair(first, second));
+    assert TryIndex(1, 1) == (None<Fin<1>>);
+}

@@ -25,5 +25,5 @@ proof
 {
     assert Represents(base + offset, Cursor(base, offset));
     assert forall (Nat x, Cursor p) when x == p.Base + p.Offset => x + 1 == p.Base + (p.Offset + 1);
-    assert Simulation.Run<Nat>(Advance, base + offset, count) == Address(Simulation.Run<Cursor>(Bump, Cursor(base, offset), count)) by Simulation.Preserve<Nat, Cursor>(Advance, Bump, Represents, base + offset, Cursor(base, offset), count);
+    assert Simulation.Run<Nat>(Advance, base + offset, count) == Address(Simulation.Run<Cursor>(Bump, Cursor(base, offset), count)) by Simulation.RunPreservesRelation<Nat, Cursor>(Advance, Bump, Represents, base + offset, Cursor(base, offset), count);
 }

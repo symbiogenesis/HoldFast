@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Check the [binary prefix map](../../stdlib/tries/Tries.hf) and its fixed-width routing client."""
+"""Check the [binary prefix map](../../stdlib/math/tries/Tries.hf) and its fixed-width routing client."""
 
 import shutil
+from pathlib import Path
 
 from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import assurance_presets, packages
@@ -15,7 +16,7 @@ def _routing() -> None:
         lock = directory / "routing.lock"
         packages.lock_package(ROOT, ROOT, "routing", "v1", lock)
         _, _, modules = packages.checked_modules(ROOT, ROOT, lock, linked_proofs=True)
-        ensure(modules["Math.Tries"].gallina.count("_FirstSomeChain") == 2,
+        ensure(modules["Math.Tries"].gallina.count("_FirstSomeAssociative") == 2,
                "both branches of longest-prefix lookup must apply the shared fallback law")
         report = assurance_presets.evaluate_package_assurance(
             ROOT, ROOT, lock, assurance_presets.parse_policy({"preset": "safe"}),
@@ -26,9 +27,9 @@ def _routing() -> None:
         checked = {(claim.module, claim.declaration) for claim in report.claims
                    if claim.establishing_outcome == "kernel-proof"}
         for module, laws in (
-            ("Math.Values", ("FirstSomePresent", "FirstSomeMissing", "FirstSomeChain")),
-            ("Math.Tries", ("Rebase", "ReadUpdate", "ReadOther", "ExactWins", "LongestCorrect", "RemoveSingleton",
-                            "SameRefl", "SameSound")),
+            ("Core.Values", ("FirstSomeWhenPresent", "FirstSomeWhenAbsent", "FirstSomeAssociative")),
+            ("Math.Tries", ("Rebase", "ReadUpdate", "ReadOther", "ExactWins", "LongestPrefixCorrect", "RemoveSingleton",
+                            "SameReflexive", "SameSound")),
             ("Routing.Table", ("Override", "Unrelated", "Withdrawal")),
         ):
             missing = {law for law in laws if (module, law) not in checked}
@@ -37,15 +38,15 @@ def _routing() -> None:
 
 def _refusals() -> None:
     with temporary_directory() as workspace:
-        for name in ("helpers", "tries"):
-            shutil.copytree(ROOT / "stdlib" / name, workspace / name)
+        for package in (Path("core/values"), Path("math/tries")):
+            shutil.copytree(ROOT / "stdlib" / package, workspace / package.name)
         shutil.copytree(ROOT / "examples/math-packages/routing", workspace / "routing")
         lock = workspace / "routing.lock"
         provider = workspace / "tries/Tries.hf"
         client = workspace / "routing/Table.hf"
         for path, old, new, module in (
-            (workspace / "helpers/Values.hf", b"None => fallback, Some(value) => item,",
-             b"None => fallback, Some(value) => fallback,", "Math.Values"),
+            (workspace / "values/Values.hf", b"None => fallback, Some(value) => item,",
+             b"None => fallback, Some(value) => fallback,", "Core.Values"),
             (provider, b"Low(q) => Same(k, q), _ => false", b"Low(q) => Same(k, q), _ => true", "Math.Tries"),
             (provider, b"Update<T>(parts.LowChild, k, item)", b"Update<T>(parts.HighChild, k, item)", "Math.Tries"),
             (provider, b"Prefer(parts.Item, fallback)", b"Prefer(fallback, parts.Item)", "Math.Tries"),

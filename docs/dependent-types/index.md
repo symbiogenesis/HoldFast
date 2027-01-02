@@ -55,7 +55,7 @@ In **Console**, enter an expression, set **Result type** to `Nat`, and select
 ## Check a position once
 
 Suppose a file gives you a position as a number (`Nat`). To read one of
-three elements, use `TryIndex` from the local [Bounds library](../../stdlib/helpers/Bounds.hf).
+three elements, use `TryIndex` from the local [Bounds library](../../stdlib/core/bounds/Bounds.hf).
 `TryIndex(3, 1)` returns a valid index wrapped in `Some`.
 `TryIndex(3, 3)` returns `None` because position 3 is past the end.
 
@@ -79,7 +79,7 @@ A `Fin<3>` could only report a valid position.
 
 Suppose you want the last sample, then the first, then the last again.
 For the samples above, selecting positions `[2, 0, 2]` gives `[30, 10, 30]`.
-The [Gather function](../../stdlib/selection/Selection.hf)
+The [Gather function](../../stdlib/sequences/selection/Selection.hf)
 takes a `Vec<T, n>` of values and a `Vec<Fin<n>, m>` of positions.
 Each position is valid for the input, and the result has type `Vec<T, m>`.
 You can repeat a position because the function returns values without
@@ -91,7 +91,7 @@ To check that doing it twice restores the original pair, run the
 from a local checkout.
 
 ```console
-python tools/run.py holdfast audit stdlib/selection/Selection.hf --show ReverseTwice
+python tools/run.py holdfast audit stdlib/sequences/selection/Selection.hf --show ReverseTwice
 ```
 
 Use `python3` on Linux or in WSL.

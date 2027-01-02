@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+name = "bounds"
+revision = "v1"
+edition = "math-2"
+target = "rocq-gallina"
+inputs = []
+
+[modules]
+"Core.Bounds" = "Bounds.hf"
+
+[dependencies]
+values = "v1"

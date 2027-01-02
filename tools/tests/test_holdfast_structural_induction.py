@@ -56,14 +56,14 @@ def _inventory(
 
 
 _CHUNK_EXPORTS = {
-    "Chain", "Empty", "Link", "Length", "Append", "AppendLength", "EmptySuffix", "Associate",
-    "Fold", "Flatten", "Resume", "Partition",
+    "Chain", "Empty", "Link", "Length", "Append", "AppendLength", "AppendEmpty", "AppendAssociative",
+    "Fold", "Flatten", "FoldAppend", "FoldFlatten",
 }
 
 
 def _digest_claims(workspace: Path) -> None:
     _inventory("digest", {
-        "Math.Chunks": _CHUNK_EXPORTS,
+        "Math.Chains": _CHUNK_EXPORTS,
         "Stream.Digest": {"Step", "Update", "EmptyUpdate", "PreserveHistory", "OrderedSample"},
     }, "HoldFastDigestSubject", "streaming_checksum", "chunk_history", "ChunkHistory",
         ("ChunkHistory.from_empty", "ChunkHistory.from_resume", "ChunkHistory.from_partition",
@@ -88,35 +88,35 @@ def _digest() -> None:
 def _conversion() -> graded_replay.Subject:
     return _inventory("shape-conversion", {
         **_TYPE_EXPORTS,
-        "Math.Indices": {"Index", "Slot", "Literal", "Plus", "Times", "Eval", "Add", "Multiply", "Normalize",
+        "Tensor.Indices": {"Index", "Slot", "Literal", "Plus", "Times", "Eval", "Add", "Multiply", "Normalize",
                          "AddSound", "MultiplySound", "NormalizeSound", "Same", "SameSound"},
-        "Tensor.Conversion": {"Convert", "SameNormalForm", "Check", "OneRow"},
+        "Tensor.Conversion": {"EqualNormalFormsPreserveValue", "SameNormalForm", "SameNormalFormSound", "SingleRowSize"},
         "Tensor.Equivalence": {"Meaning", "Compare", "Sound", "Reflexive", "Symmetric", "Transitive"},
         "Tensor.Rows": {"TwoCells"},
     }, "HoldFastIndexSubject", "graded_core_closure", "index_conversion", "IndexConversion",
         ("IndexConversion.normalizer", "IndexConversion.conversion", "IndexConversion.comparator",
          "IndexConversion.checked_conversion", "IndexConversion.checked_shapes", "IndexConversion.reflexive_shapes",
          "IndexConversion.symmetric_shapes", "IndexConversion.transitive_shapes", "IndexConversion.equivalent_shapes",
-         "IndexConversion.vector_arithmetic", "hfOneRow", "hfTwoCells"))
+         "IndexConversion.vector_arithmetic", "hfSingleRowSize", "hfTwoCells"))
 
 
 _CHAIN_EXPORTS = {
-    "Math.Chunks": _CHUNK_EXPORTS,
-    "Math.Demands": {"Size", "Zeros", "Basis", "Scale", "Sum", "Coordinate", "ZerosSize", "BasisSize",
+    "Math.Chains": _CHUNK_EXPORTS,
+    "Graded.Demands": {"Size", "Zeros", "Basis", "Scale", "Sum", "Coordinate", "ZerosSize", "BasisSize",
                      "ScaleSize", "SumSize", "ZeroLeft", "ZeroRight", "ScaleZero", "ScaleOne",
                      "ScaleProduct", "ScaleSum", "BasisAt", "SumAt"},
 }
 
 _TYPE_EXPORTS = {
     **_CHAIN_EXPORTS,
-    "Tensor.Usage": {"Count", "CountSize", "Substitute", "UnusedParts", "SkipUnused"},
+    "Tensor.IndexUsage": {"Count", "CountSize", "Substitute", "UnusedParts", "SkipUnused"},
     "Tensor.Types": {"Shape", "Natural", "Boolean", "Vector", "Boxed", "Arrow",
                      "Demand", "Replace", "DemandSize", "SkipType", "TypeOnly"},
 }
 
 _CONTEXT_EXPORTS = {
     **_CHAIN_EXPORTS,
-    "Math.Contexts": {"Insert", "Shift", "InsertZeros", "InsertBasis", "InsertSum", "InsertScale",
+    "Graded.Contexts": {"Insert", "Shift", "InsertZeros", "InsertBasis", "InsertSum", "InsertScale",
                       "Splice", "NoCharge", "SpliceZeros", "SpliceHere", "SpliceBefore", "SpliceAfter",
                       "SpliceScale", "SumCharge", "EmptyRight", "SpliceSum"},
 }
@@ -126,10 +126,10 @@ def _demand_claims(workspace: Path) -> graded_replay.Subject:
     return _inventory("bindings", {
         **_CONTEXT_EXPORTS,
         "Tensor.Typing": {"Cost", "Free", "Read", "Both", "Repeat", "Abstract", "Outer", "Compute",
-                          "Shorter", "OuterWidth", "Width", "ConsDemand", "EqualRows", "EqualSound",
-                          "EqualRefl", "CheckRows", "PreserveRows"},
+                          "Shorter", "OuterWidth", "Width", "ConsDemand", "EqualRows", "EqualRowsSound",
+                          "EqualRowsReflexive", "CheckRows", "PreserveRows"},
         "Tensor.Bindings": {"WithLength", "BindLength", "RepeatLength", "NoSlots", "CapturedTwice", "TwoCellsDemand"},
-        "Math.Indices": {"Index", "Slot", "Literal", "Plus", "Times", "Eval", "Add", "Multiply", "Normalize",
+        "Tensor.Indices": {"Index", "Slot", "Literal", "Plus", "Times", "Eval", "Add", "Multiply", "Normalize",
                          "AddSound", "MultiplySound", "NormalizeSound", "Same", "SameSound"},
         **_TYPE_EXPORTS,
     }, "HoldFastDemandSubject", "graded_core_closure", "demand_vectors", "DemandVectors", (
@@ -147,6 +147,13 @@ def _demand_claims(workspace: Path) -> graded_replay.Subject:
     ), workspace=workspace)
 
 
+def _mutate(source: Path, old: bytes, new: bytes) -> None:
+    original = source.read_bytes()
+    mutated = original.replace(old, new)
+    ensure(mutated != original, f"missing mutation in {source.name}: {old!r}")
+    source.write_bytes(mutated)
+
+
 def _demands() -> None:
     with temporary_directory() as directory:
         workspace = directory / "packages"
@@ -154,16 +161,16 @@ def _demands() -> None:
         client = workspace / "type-usage/Types.hf"
         # Silently keeping the result of an arrow satisfies the omission
         # theorem and the parameter example but changes substitution.
-        client.write_bytes(client.read_bytes().replace(b"Replace(k, value, output)),", b"output),"))
+        _mutate(client, b"Replace(slot, value, output)),", b"output),")
         with raises(RuntimeError) as mismatch:
             _demand_claims(workspace).verify()
         message = str(mismatch.exception)
         ensure("demand_vectors.v" in message and "convertible" in message, message)
-        shutil.copyfile(LIBRARY / "type-usage/Types.hf", client)
+        shutil.copyfile(LIBRARY / "tensor/type-usage/Types.hf", client)
         # The row law alone does not prove that an unrelated shape conversion
         # failed. Compare the complete decision with the original checker.
         checker = workspace / "typing/Typing.hf"
-        checker.write_bytes(checker.read_bytes().replace(b"&& compatible &&", b"&& true &&"))
+        _mutate(checker, b"&& compatible &&", b"&& true &&")
         with raises(RuntimeError) as mismatch:
             _demand_claims(workspace).verify()
         message = str(mismatch.exception)
@@ -174,10 +181,10 @@ def _term_claims(workspace: Path) -> graded_replay.Subject:
     return _inventory("evaluation", {
         **_CONTEXT_EXPORTS,
         "Graded.Renaming": {"Term", "Var", "Number", "Truth", "Add", "Branch", "Nil", "Cons", "Head",
-                            "Lambda", "Apply", "Wrap", "Open", "Bind", "Fix", "Up", "ShiftUnder", "Rename",
-                            "LiftIdentity", "Identity", "LiftCompose", "Compose", "Pointwise"},
-        "Graded.Substitution": {"Reference", "Here", "Keep", "Across", "Locate", "LocateShift",
-                                "Lift", "Resolve", "Substitute", "Cancel"},
+                            "Lambda", "Apply", "Wrap", "Open", "Bind", "Fix", "LiftRenaming", "ShiftUnder", "Rename",
+                            "LiftIdentity", "Identity", "LiftCompose", "Compose", "RenameExtensional"},
+        "Graded.Substitution": {"Reference", "Here", "Keep", "LiftReference", "Locate", "LocateShift",
+                                "Lift", "Resolve", "Substitute", "SubstituteAfterShift"},
         "Graded.Erasure": {"Pure", "Unused", "Code", "Skip", "Slot", "Literal", "Flag", "Plus", "Choose",
                            "EmptyVector", "Cell", "First", "Closure", "Call", "Local", "RecursiveClosure",
                            "Erase", "EraseUnused", "Extend", "Initial", "EmptyMask", "KeepSlot", "DropSlot"},
@@ -212,27 +219,25 @@ def _renaming() -> None:
         source = workspace / "substitution/Substitution.hf"
         # Skipping the lift under one binder still cancels a fresh slot,
         # independently of the replacement, but would capture its variables.
-        source.write_bytes(source.read_bytes().replace(b"Succ(k), Lift<T>(value),", b"Succ(k), value,"))
+        _mutate(source, b"Succ(slot), Lift<T>(value),", b"Succ(slot), value,")
         with raises(RuntimeError) as mismatch:
             _term_claims(workspace).verify()
         message = str(mismatch.exception)
         ensure("term_renaming.v" in message and "convertible" in message, message)
-        shutil.copyfile(LIBRARY / "substitution/Substitution.hf", source)
+        shutil.copyfile(LIBRARY / "graded/substitution/Substitution.hf", source)
         # The drop theorem and both clients still pass when the guard ignores
         # positive grades. The comparison must reject that larger rewrite.
         erasure = workspace / "erasure/Erasure.hf"
-        erasure.write_bytes(erasure.read_bytes().replace(b"q == 0 && Pure", b"true && Pure"))
+        _mutate(erasure, b"q == 0 && Pure", b"true && Pure")
         with raises(RuntimeError) as mismatch:
             _term_claims(workspace).verify()
         message = str(mismatch.exception)
         ensure("term_renaming.v" in message and "convertible" in message, message)
-        shutil.copyfile(LIBRARY / "erasure/Erasure.hf", erasure)
+        shutil.copyfile(LIBRARY / "graded/erasure/Erasure.hf", erasure)
         # The examples never open a box. Dropping the captured environment
         # there must still fail the comparison over arbitrary terms.
-        evaluator = workspace / "graded-eval/Evaluation.hf"
-        evaluator.write_bytes(evaluator.read_bytes().replace(
-            b"Done(Packed(x)) => next(Push<T>(x, env)", b"Done(Packed(x)) => next(Push<T>(x, End<T>())",
-        ))
+        evaluator = workspace / "graded-evaluation/Evaluation.hf"
+        _mutate(evaluator, b"Done(Packed(x)) => next(Push<T>(x, env)", b"Done(Packed(x)) => next(Push<T>(x, End<T>())")
         with raises(RuntimeError) as mismatch:
             _term_claims(workspace).verify()
         message = str(mismatch.exception)
@@ -249,7 +254,7 @@ def _replay_edits(workspace: Path, lock: Path) -> None:
            and not report.coverage["assumptions"], f"edit replay failed: {report.violations}")
     checked = {(claim.module, claim.declaration) for claim in report.claims
                if claim.establishing_outcome == "kernel-proof"}
-    ensure({("Math.Chunks", "Resume"), ("Math.Chunks", "Partition"), ("Math.Maps", "ReadOutside"),
+    ensure({("Math.Chains", "FoldAppend"), ("Math.Chains", "FoldFlatten"), ("Math.Maps", "ReadOutside"),
             ("Roster.Edits", "KeepSize"), ("Roster.Edits", "Frame"), ("Roster.Edits", "Overlap")} <= checked, str(checked))
 
 
@@ -268,31 +273,31 @@ def _edits() -> None:
 
 
 def _mutations() -> None:
-    chunks = (LIBRARY / "chunks/Chunks.hf").read_bytes()
+    chunks = (LIBRARY / "math/chains/Chains.hf").read_bytes()
     edits = (EXAMPLES / "edits/Edits.hf").read_bytes()
-    maps = (LIBRARY / "finite-maps/Maps.hf").read_bytes()
-    indices = (LIBRARY / "indices/Indices.hf").read_bytes()
+    maps = (LIBRARY / "math/finite-maps/Maps.hf").read_bytes()
+    indices = (LIBRARY / "tensor/indices/Indices.hf").read_bytes()
     digest = (EXAMPLES / "digest/Digest.hf").read_bytes()
-    conversion = (LIBRARY / "conversion/Conversion.hf").read_bytes()
-    demands = (LIBRARY / "demands/Demands.hf").read_bytes()
-    usage = (LIBRARY / "usage/Usage.hf").read_bytes()
-    types = (LIBRARY / "type-usage/Types.hf").read_bytes()
+    conversion = (LIBRARY / "tensor/conversion/Conversion.hf").read_bytes()
+    demands = (LIBRARY / "graded/demands/Demands.hf").read_bytes()
+    usage = (LIBRARY / "tensor/index-usage/IndexUsage.hf").read_bytes()
+    types = (LIBRARY / "tensor/type-usage/Types.hf").read_bytes()
     indexed = (chunks, demands, indices, usage)
-    equivalence = (LIBRARY / "shape-equivalence/Equivalence.hf").read_bytes()
+    equivalence = (LIBRARY / "tensor/shape-equivalence/Equivalence.hf").read_bytes()
     rows = (EXAMPLES / "shape-conversion/Rows.hf").read_bytes()
     shapes = (*indexed, types, conversion, equivalence)
-    contexts = (LIBRARY / "contexts/Contexts.hf").read_bytes()
-    typing = (LIBRARY / "typing/Typing.hf").read_bytes()
+    contexts = (LIBRARY / "graded/contexts/Contexts.hf").read_bytes()
+    typing = (LIBRARY / "tensor/typing/Typing.hf").read_bytes()
     bindings = (EXAMPLES / "bindings/Bindings.hf").read_bytes()
     rules = (*indexed, contexts, types, typing)
     vectors = (chunks, demands, contexts)
-    renaming = (LIBRARY / "renaming/Renaming.hf").read_bytes()
-    substitution = (LIBRARY / "substitution/Substitution.hf").read_bytes()
+    renaming = (LIBRARY / "graded/renaming/Renaming.hf").read_bytes()
+    substitution = (LIBRARY / "graded/substitution/Substitution.hf").read_bytes()
     terms = (*vectors, renaming, substitution)
-    erasure = (LIBRARY / "erasure/Erasure.hf").read_bytes()
+    erasure = (LIBRARY / "graded/erasure/Erasure.hf").read_bytes()
     client = (*terms, erasure)
     weakening = (EXAMPLES / "weakening/Weakening.hf").read_bytes()
-    evaluation = (LIBRARY / "graded-eval/Evaluation.hf").read_bytes()
+    evaluation = (LIBRARY / "graded/graded-evaluation/Evaluation.hf").read_bytes()
     observations = (EXAMPLES / "evaluation/Observations.hf").read_bytes()
     evaluator = (*client, evaluation)
     with parser.cached_build(ROOT) as compiled:
@@ -318,35 +323,35 @@ def _mutations() -> None:
             ((indices,), b"Literal(x * y)", b"Literal(x + y)", "equal"),
             ((indices,), b"Same(x, a) && Same(y, b)", b"Same(x, a)", "established"),
             ((indices, conversion), b"Indices.Literal(1)", b"Indices.Literal(2)", "established"),
-            ((chunks, demands), b"requires Size(u) == Size(v)", b"", "established"),
-            ((chunks, demands), b"Chunks.Length(u)", b"0", "equal"),
-            ((chunks, demands), b"requires i < n", b"requires i <= n", "established"),
-            (indexed, b"Demands.Zeros(n)", b"Demands.Zeros(0)", "does not establish"),
-            (indexed, b"requires k < n", b"requires k <= n", "establish"),
-            (indexed, b"requires Demands.Coordinate(Count(n, term), k) == 0", b"", "established"),
-            (indexed, b"if (i == k) value", b"if (i != k) value", "established"),
-            ((*indexed, types), b"requires k < n", b"requires k <= n", "establish"),
-            ((*indexed, types), b"requires Demands.Coordinate(Demand(n, shape), k) == 0", b"", "establish"),
+            ((chunks, demands), b"requires Size(left) == Size(right)", b"", "established"),
+            ((chunks, demands), b"Chains.Length(demands)", b"0", "equal"),
+            ((chunks, demands), b"requires index < width", b"requires index <= width", "established"),
+            (indexed, b"Demands.Zeros(width)", b"Demands.Zeros(0)", "does not establish"),
+            (indexed, b"requires slot < width", b"requires slot <= width", "establish"),
+            (indexed, b"requires Demands.Coordinate(Count(width, term), slot) == 0", b"", "established"),
+            (indexed, b"if (i == slot) value", b"if (i != slot) value", "established"),
+            ((*indexed, types), b"requires slot < width", b"requires slot <= width", "establish"),
+            ((*indexed, types), b"requires Demands.Coordinate(Demand(width, shape), slot) == 0", b"", "establish"),
             ((*indexed, types), b"Indices.Slot(1)", b"Indices.Slot(0)", "equal"),
             (shapes, b"&& Conversion.SameNormalForm(n, m)", b"&& Conversion.SameNormalForm(n, n)", "establish"),
             (shapes, b"q == r && Compare", b"q <= r && Compare", "establish"),
             (shapes, b"Compare(x, a) && Compare(y, b)", b"Compare(x, a)", "establish"),
             ((*shapes, rows), b"Indices.Literal(2)", b"Indices.Literal(3)", "establish"),
-            (vectors, b"0 => Succ(i)", b"0 => i", "equal"),
-            (vectors, b"requires Demands.Size(u) == Demands.Size(v)", b"", "establish"),
-            (vectors, b"requires i < k", b"requires i <= k", "establish"),
-            (vectors, b"requires k < Succ(i)", b"requires k <= Succ(i)", "establish"),
-            (vectors, b"Demands.Scale(a, s)),", b"Demands.Scale(a + 1, s)),", "equal"),
+            (vectors, b"0 => Succ(index)", b"0 => index", "equal"),
+            (vectors, b"requires Demands.Size(left) == Demands.Size(right)", b"", "establish"),
+            (vectors, b"requires index < slot", b"requires index <= slot", "establish"),
+            (vectors, b"requires slot < Succ(index)", b"requires slot <= Succ(index)", "establish"),
+            (vectors, b"Demands.Scale(leftUses, replacement)),", b"Demands.Scale(leftUses + 1, replacement)),", "assert justification does not establish"),
             (rules, b"Outer(Compute(Succ(width), x)),", b"Outer(Compute(width, x)),", "establish"),
             (rules, b"a == b && EqualRows(xs, ys)", b"EqualRows(xs, ys)", "establish"),
-            (rules, b"EqualRows(v, nextV) && compatible", b"compatible", "establish"),
+            (rules, b"EqualRows(typeRow, nextTypeRow) && compatible", b"compatible", "establish"),
             ((*rules, bindings), b"Contexts.Insert(0, Types.Demand", b"Contexts.Insert(1, Types.Demand", "equal"),
             ((*rules, bindings), b"NoSlots(input)", b"NoSlots(shape)", "structurally smaller"),
-            ((*vectors, renaming), b"LiftIdentity(Up(f))", b"LiftIdentity(f)", "justification"),
-            ((*vectors, renaming), b"LiftCompose(Up(f), Up(g), Up(h))", b"LiftCompose(f, g, h)", "justification"),
-            ((*vectors, renaming), b"Rename<T>(Up(Up(r)), body)", b"Rename<T>(Up(Up(r)), term)", "structurally smaller"),
+            ((*vectors, renaming), b"LiftIdentity(LiftRenaming(f))", b"LiftIdentity(f)", "justification"),
+            ((*vectors, renaming), b"LiftCompose(LiftRenaming(f), LiftRenaming(g), LiftRenaming(h))", b"LiftCompose(f, g, h)", "justification"),
+            ((*vectors, renaming), b"Rename<T>(LiftRenaming(LiftRenaming(renameIndex)), body)", b"Rename<T>(LiftRenaming(LiftRenaming(renameIndex)), term)", "structurally smaller"),
             (terms, b"Succ(x) => Keep(x)", b"Succ(x) => Keep(Succ(x))", "establish"),
-            (terms, b"Cancel<T>(k, value, test)", b"Cancel<T>(k, value, term)", "structurally smaller"),
+            (terms, b"SubstituteAfterShift<T>(slot, value, test)", b"SubstituteAfterShift<T>(slot, value, term)", "structurally smaller"),
             (client, b"requires Unused<T>(0, body)", b"requires Unused<T>(1, body)", "establish"),
             ((*client, weakening), b"Recursive(4)", b"Recursive(3)", "establish"),
             ((*client, weakening), b"Recursive(5)", b"Recursive(4)", "equal"),
@@ -356,7 +361,7 @@ def _mutations() -> None:
             ((*evaluator, observations), b"Exhaust<T>(k);", b"Exhaust<T>(fuel);", "strictly decreases"),
             ((*evaluator, observations), b"(saved + argument)", b"(argument + argument)", "equal"),
             ((*evaluator, observations), b"Scalar<T>(first)", b"Scalar<T>(second)", "equal"),
-            ((chunks, maps, edits), b"Chunks.Link(change, rest)", b"Link(change, rest)", "unknown constructor"),
+            ((chunks, maps, edits), b"Chains.Link(change, rest)", b"Link(change, rest)", "unknown constructor"),
             ((chunks, maps, edits), b" && Untouched(rest, hour)", b"", "established"),
             ((chunks, maps, edits), b"change.Start <= hour", b"change.Start < hour", "does not establish"),
         ):

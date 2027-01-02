@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Replay the encoding client and its locked helper modules."""
+"""Replay the encoding client and its locked core modules."""
 
 import re
 import shutil
@@ -52,12 +52,12 @@ Print Assumptions short_write.
         ensure(report.status == "accepted" and report.coverage["kernel_checked"] is True
                and not report.coverage["assumptions"], f"invalid assurance: {report.violations}")
         proved = {claim.declaration for claim in report.claims if claim.establishing_outcome == "kernel-proof"}
-        required = {"ConversionCases", "CapacityCases", "TextCases", "Missing", "PreserveError",
-                    "BindNone", "BindSome", "BindOk", "BindErr", "FieldCases", "PacketLengthCases",
+        required = {"ConversionCases", "CapacityCases", "TextCases", "MapOptionNone", "MapResultErr",
+                    "BindOptionNone", "BindOptionSome", "BindResultOk", "BindResultErr", "FieldCases", "PacketLengthCases",
                     "OptionOrSome", "OptionOrNone", "ResultOrOk", "ResultOrErr",
-                    "TransposeNone", "TransposeSome", "TransposeError", "LookupCases",
-                    "PreserveSuccess", "TransformError", "FrameCases", "CheckFrameSize",
-                    "TryByte", "AddBytes", "WriteBigEndian", "WriteLittleEndian", "TranscodeInto", "SwapEndian16", "Append"}
+                    "TransposeNone", "TransposeSomeOk", "TransposeSomeErr", "LookupCases",
+                    "MapErrorOk", "MapErrorErr", "FrameCases", "CheckFrameSize",
+                    "TryByte", "AddBytes", "WriteBigEndian16", "WriteLittleEndian16", "Transcode16Into", "SwapEndian16", "AppendDecimalField"}
         ensure(required <= proved, f"missing kernel proofs: {sorted(required - proved)}")
 
 
@@ -69,16 +69,16 @@ def _native(closure: packages.Closure, modules: dict[str, CheckedElaboration]) -
         "TryByte": ("u8.TryFrom(u16)",),
         "AddBytes": ("u8.CheckedAdd",),
         "CheckFrameSize": ("u8.TryFrom(u16)", "u8.CheckedAdd"),
-        "Append": ("TextBuilder.Write", "IFormat<u8>"),
-        "ByteOrZero": ("u8.TryFrom(u16)",),
-        "ReadLittleEndian": ("u16.WrappingShiftLeft",),
-        "ReadBigEndian": ("u16.WrappingShiftLeft",),
-        "WriteLittleEndian": ("u16.CheckedShiftRight",),
-        "WriteBigEndian": ("u16.CheckedShiftRight",),
+        "AppendDecimalField": ("TextBuilder.Write", "IFormat<u8>"),
+        "ByteOrZero16": ("u8.TryFrom(u16)",),
+        "ReadLittleEndian16": ("u16.WrappingShiftLeft",),
+        "ReadBigEndian16": ("u16.WrappingShiftLeft",),
+        "WriteLittleEndian16": ("u16.CheckedShiftRight",),
+        "WriteBigEndian16": ("u16.CheckedShiftRight",),
     }
     units = []
     with parser.cached_build(ROOT) as compiled:
-        for name in ("Math.Values", "Math.Text", "Math.Wire", "Client.Frames"):
+        for name in ("Core.Values", "Core.Text", "Core.UInt16Codec", "Client.Frames"):
             source = closure.sources[name]
             parsed = parser.parse_source(compiled, source, surface=True)
             units.append(sync_lowering.lower_module(source, parsed, checked=modules[name]))
@@ -96,7 +96,7 @@ def _native(closure: packages.Closure, modules: dict[str, CheckedElaboration]) -
             ensure(any(row["holdfast_op"] == law.holdfast_op and row["rocq_theorem"] == law.rocq_theorem
                        for row in related), f"missing {declaration} receipt for {key}")
     for prefix, op in (("Read", "holdfast_span_read"), ("Write", "holdfast_span_write")):
-        for declaration in [name for name in expected if name.startswith(prefix)] + ["TranscodeInto", "SwapEndian16"]:
+        for declaration in [name for name in expected if name.startswith(prefix)] + ["Transcode16Into", "SwapEndian16"]:
             ensure(sum(row["declaration"] == declaration and row["c_symbol"] == op
                        and row["rocq_theorem"] == "PacketSpanLayout.represented_backing_byte"
                        for row in operations) == 2, f"missing {op} sites in {declaration}")
@@ -110,11 +110,12 @@ def _native(closure: packages.Closure, modules: dict[str, CheckedElaboration]) -
 def _refusals() -> None:
     with temporary_directory() as directory:
         workspace = directory / "packages"
-        shutil.copytree(ROOT / "stdlib/helpers", workspace / "helpers")
+        for package in ("values", "text", "uint16-codec"):
+            shutil.copytree(ROOT / "stdlib/core" / package, workspace / package)
         shutil.copytree(ROOT / "examples/math-packages/encoding", workspace / "encoding")
         lock = directory / "encoding.lock"
         packages.lock_package(ROOT, workspace, "encoding", "v1", lock)
-        text = workspace / "helpers/Text.hf"
+        text = workspace / "text/Text.hf"
         provider = text.read_bytes()
         text.write_bytes(provider.replace(b"else if (!ValidUtf8(bytes.Take(start))) Err(SplitScalar)", b""))
         with raises(ValueError) as stale:
@@ -130,7 +131,7 @@ def _refusals() -> None:
 
         refuse("Client.Encoding")
         text.write_bytes(provider)
-        values = workspace / "helpers/Values.hf"
+        values = workspace / "values/Values.hf"
         original = values.read_bytes()
         for old, new in (
             (b"MapResult(entry, value => Some(value))",
@@ -141,7 +142,7 @@ def _refusals() -> None:
         ):
             ensure(old in original, f"missing values mutation: {old!r}")
             values.write_bytes(original.replace(old, new))
-            refuse("Math.Values")
+            refuse("Core.Values")
         values.write_bytes(original)
         lookup = workspace / "encoding/Encoding.hf"
         client = lookup.read_bytes()
@@ -150,14 +151,14 @@ def _refusals() -> None:
         lookup.write_bytes(wrong)
         refuse("Client.Encoding")
         lookup.write_bytes(client)
-        wire = workspace / "helpers/Wire.hf"
+        wire = workspace / "uint16-codec/UInt16Codec.hf"
         source = wire.read_bytes()
         wire.write_bytes(source.replace(b"    return false;", b"    return true;", 1))
-        refuse("Math.Wire")
+        refuse("Core.UInt16Codec")
         wire.write_bytes(source.replace(b"dst[0usize] = src[1usize];", b"dst[0usize] = src[0usize];"))
-        refuse("Math.Wire")
+        refuse("Core.UInt16Codec")
         wire.write_bytes(source.replace(b"buffer[1usize] = first;", b"buffer[1usize] = second;"))
-        refuse("Math.Wire")
+        refuse("Core.UInt16Codec")
         wire.write_bytes(source)
         frames = workspace / "encoding/Frames.hf"
         checked = frames.read_bytes()
@@ -180,7 +181,7 @@ def _refusals() -> None:
         caller = client.read_bytes()
         for old, new in (
             (b"buffer.Slice(3usize, available)", b"buffer.Slice(1usize, available)"),
-            (b"Lookup(words, i)", b"Lookup(words, 0)"),
+            (b"LookupU16(words, i)", b"LookupU16(words, 0)"),
             (b"u8.CheckedAdd(size, trailer)", b"u8.CheckedAdd(size, 0u8)"),
             (b"256u16", b"255u16"),
             (b"TextBuilder<5>", b"TextBuilder<6>"),

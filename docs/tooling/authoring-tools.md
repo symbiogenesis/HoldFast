@@ -123,8 +123,8 @@ includes the installer and publishes the reference under `artifacts/reference`.
   `ensures` clause and expand the implementation to see the imported search.
 - Choose **Decode bytes** to read a two-byte field. The linked
   `Client.Encoding.Transcode` example writes the opposite byte order and
-  returns the untouched byte past the destination. From `Math.Wire.TranscodeInto`,
-  follow `Math.Selection.ReversePair` to see the same byte order on a pure
+  returns the untouched byte past the destination. From `Core.UInt16Codec.Transcode16Into`,
+  follow `Sequences.Selection.ReversePair` to see the same byte order on a pure
   vector. `ReverseTwice` proves that two swaps restore the original pair.
 - Choose **Find a proof** to see why an in-range offset stays within a
   slice. Search for `SliceIndex` to compare the model and the caller.
@@ -149,7 +149,7 @@ inventory in both directions. Law links must point to a public lemma or
 theorem. They express editorial relationships. Only the checked statements
 supply proof evidence. The refusal example removes sortedness from
 `Settings.Lookup.Locate`. The checker must identify the edited call and
-the exact [sortedness requirement](../../stdlib/sequences/Search.hf)
+the exact [sortedness requirement](../../stdlib/sequences/byte-sequences/Search.hf)
 of `Sequences.Search.LowerBound` in the locked provider.
 
 The bundle verifier regenerates the page from the locked sources and
@@ -190,7 +190,7 @@ or paste the following query into **Search the library**.
 module:Sequences.Search sig:"(in Span<byte>, byte) -> usize" effect:reads requires:forall
 ```
 
-Compare the two results in the [search module](../../stdlib/sequences/Search.hf).
+Compare the two results in the [search module](../../stdlib/sequences/byte-sequences/Search.hf).
 Looking for 6 in the sorted bytes 3, 8, 8 gives an insertion point of 1 with
 `LowerBound`. The same lookup with `BinarySearch` returns the length, 3, to
 signal a miss. Append `ensures:"result <= keys.Length"` to find the explicit
@@ -203,9 +203,9 @@ Use double quotes around values with spaces.
 
 | Filter | Match |
 | --- | --- |
-| `module:Sequences.Search`, `package:sequences@v1`, `kind:lemma` | Exact module, package with optional revision, or declaration kind |
+| `module:Sequences.Search`, `package:byte-sequences@v1`, `kind:lemma` | Exact module, package with optional revision, or declaration kind |
 | `mode:in`, `type:Span<byte>`, `returns:usize` | A parameter modifier, a parameter type without its modifiers or the result type, or just the result type |
-| `sig:"(Option<?x>, Fn(?x) -> ?y) -> Option<?y>"` | Ordered parameter types with modes and result. Each distinct placeholder names a different declared type parameter. This query finds [MapOption](../../stdlib/helpers/Values.hf). |
+| `sig:"(Option<?x>, Fn(?x) -> ?y) -> Option<?y>"` | Ordered parameter types with modes and result. Each distinct placeholder names a different declared type parameter. This query finds [MapOption](../../stdlib/core/values/Values.hf). |
 | `effect:reads`, `effect:reads(keys)` | An individual declared effect by name or full spelling |
 | `requires:forall`, `ensures:"result <="`, `restores:owner` | Consecutive tokens in one clause of that kind |
 
@@ -397,10 +397,10 @@ To remove a repeated postcondition from a standalone lemma or theorem,
 ask for a preview by name.
 
 ```console
-python tools/run.py holdfast-parser shorten-proof stdlib/arithmetic/Arithmetic.hf AreaBound
+python tools/run.py holdfast-parser shorten-proof stdlib/math/arithmetic/Arithmetic.hf AreaBound
 ```
 
-In [AreaBound](../../stdlib/arithmetic/Arithmetic.hf), the sole assertion repeats
+In [AreaBound](../../stdlib/math/arithmetic/Arithmetic.hf), the sole assertion repeats
 `rows * columns <= maxRows * maxColumns`. The command offers `proof {}`.
 If the assertion ends in `by e;`, it offers `proof by e;` with the same
 expression. Both [concise forms](../language/surface-grammar.md#concise-syntax-refinements)

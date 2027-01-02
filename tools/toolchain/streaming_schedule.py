@@ -17,8 +17,8 @@ from toolchain import elaborate, host_link, parser, rocq_cache, solver_ledger, s
 from toolchain.hashing import sha256_bytes
 
 # Freeze all four helper bodies and their contracts for this development workload.
-SOURCE = "stdlib/checksum/StreamingChecksum.hf"
-_SUBJECT = "6f2155319925386938389b659b8bfd49ab4a1bc6f1c701ae1049032abaff3d59"
+SOURCE = "stdlib/sequences/checksum/StreamingChecksum.hf"
+_SUBJECT = "a6a2591ae5fbaf6c0fa086d97171c628f3959c2a399bb072ff21c72094b43114"
 _COMMON_FLAGS = ("-pthread", "-Wall", "-Wextra", "-Werror")
 _FLAGS = ("-std=c11", *_COMMON_FLAGS)
 _PEER_FLAGS = ("-std=c++17", *_COMMON_FLAGS)
@@ -104,7 +104,7 @@ def proof(root: Path, plans: list[Schedule], gallina: str) -> dict[str, object]:
     refs.extend(f"StreamingColumns.{law}" for law in (
         "columns", "period", "collapse", "loop", "equivalent", "retained", "all_workers", "short_tail",
     ))
-    refs.extend(f"HoldFast_StreamingChecksum.holdfast_{lemma}" for lemma in (
+    refs.extend(f"HoldFast_Sequences_StreamingChecksum.holdfast_{lemma}" for lemma in (
         "d1_Update", "d2_Summarize", "d2_Summarize_post_weight", "d4_Advance_ensures_0",
         "d6_Compose_post_weight", "d6_Compose_ensures_0", "d6_Compose_ensures_1",
     ))

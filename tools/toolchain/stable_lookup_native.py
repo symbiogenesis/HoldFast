@@ -19,9 +19,9 @@ from toolchain.surface_syntax import nodes, scoped_using_projection
 
 FROZEN = "examples/math-packages/settings/lookup.toml"
 EXPECTED = "17 frozen, 87040 accepted, 32768 refused\n"
-_ORDER = ("Sequences.Search", "PairedSort", "Settings.Lookup", "Client.Resolve")
+_ORDER = ("Sequences.Search", "Sequences.PairedSort", "Settings.Lookup", "Client.Resolve")
 _EDGES = {
-    ("Settings.Lookup", "PairedSort", "Sort"),
+    ("Settings.Lookup", "Sequences.PairedSort", "Sort"),
     ("Settings.Lookup", "Sequences.Search", "LowerBound"),
     ("Client.Resolve", "Settings.Lookup", "Prepare"),
     ("Client.Resolve", "Settings.Lookup", "Locate"),

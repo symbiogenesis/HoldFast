@@ -9,4 +9,4 @@ inputs = []
 "Client.Slices" = "Slices.hf"
 
 [dependencies]
-common = "v1"
+ranges = "v1"
