@@ -24,6 +24,14 @@ const MATH_SINGLE_SYMBOLS = new Set([
   ...HOLDFAST_GRAMMAR.delimiters,
 ]);
 
+function stringToken(text, site) {
+  const bytes = utf8Bytes(text);
+  if (bytes.length > 256) {
+    throw new HoldFastError("limit", site.line, site.column, "string literal exceeds 256 UTF-8 bytes");
+  }
+  return { kind: "string", text, bytes: Object.freeze(Array.from(bytes, BigInt)), site };
+}
+
 function parseRawStringLiteral(sourceText, startIndex, startLine, startColumn) {
   let quoteCount = 0;
   while (sourceText[startIndex + quoteCount] === '"') {
@@ -79,19 +87,10 @@ function parseRawStringLiteral(sourceText, startIndex, startLine, startColumn) {
         }
         return cl.slice(indentPrefix.length);
       });
-      const textValue = dedented.join("\n");
-      if (utf8Bytes(textValue).length > 256) {
-        throw new HoldFastError(
-          "limit",
-          startLine,
-          startColumn,
-          "string literal exceeds 256 UTF-8 bytes"
-        );
-      }
       const endIdx = lineStart + indentPrefix.length + quoteCount;
       const endCol = Array.from(indentPrefix).length + quoteCount + 1;
       return {
-        value: textValue,
+        value: dedented.join("\n"),
         endIndex: endIdx,
         endLine: currentLine,
         endCol,
@@ -192,7 +191,7 @@ export function tokenizeMathSource(sourceText, { allowSemicolon = true, hole = n
     if (sourceText.startsWith('"""', index)) {
       const startSite = { line, column };
       const rawRes = parseRawStringLiteral(sourceText, index, line, column);
-      tokens.push({ kind: "string", text: rawRes.value, site: startSite });
+      tokens.push(stringToken(rawRes.value, startSite));
       index = rawRes.endIndex;
       line = rawRes.endLine;
       column = rawRes.endCol;
@@ -225,15 +224,7 @@ export function tokenizeMathSource(sourceText, { allowSemicolon = true, hole = n
       }
       index += 1;
       column += 1;
-      if (utf8Bytes(stringValue).length > 256) {
-        throw new HoldFastError(
-          "limit",
-          startSite.line,
-          startSite.column,
-          "string literal exceeds 256 UTF-8 bytes"
-        );
-      }
-      tokens.push({ kind: "string", text: stringValue, site: startSite });
+      tokens.push(stringToken(stringValue, startSite));
       continue;
     }
     let matchedMulti = null;
@@ -1520,7 +1511,7 @@ export class MathParser {
     }
     if (tok.kind === "string") {
       this.advance();
-      return { kind: "string", value: tok.text, site: tok.site };
+      return { kind: "bytes", items: tok.bytes, site: tok.site };
     }
     if (tok.kind === "format") {
       this.advance();

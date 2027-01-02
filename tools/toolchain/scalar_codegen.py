@@ -90,7 +90,10 @@ def render() -> str:
     lines.append("const operators = new Map([")
     lines.extend(f"  [{json.dumps(op)}, Object.freeze({json.dumps(rule._asdict())})],"
                  for op, rule in scalar.OPERATORS.items())
-    lines.extend(("]);", "export const scalarOperator = op => operators.get(op);"))
+    lines.extend(("]);", "export function scalarOperator(op, arity) {",
+                  "  const rule = operators.get(op);",
+                  "  return rule?.arity === arity ? rule : undefined;",
+                  "}"))
     tree = ast.parse(Path(scalar.__file__).read_text(encoding="utf-8"))
     for node in tree.body:
         if not isinstance(node, ast.FunctionDef):

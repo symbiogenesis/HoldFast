@@ -14,23 +14,26 @@ export const PREMISES = Object.freeze({"-": "Nat subtraction requires proof that
 export const KEYWORDS = Object.freeze(["Nat", "bool", "const", "else", "false", "if", "let", "module", "public", "return", "true"]);
 export const UNSUPPORTED = Object.freeze(["Bool", "async", "await", "borrow", "cancel", "captures", "commit", "dispose", "effect", "effects", "ensures", "fn", "foreach", "ghost", "grade", "handle", "handler", "in", "move", "mut", "on", "out", "owned", "proof", "ref", "region", "requires", "restores", "resume", "scope", "spawn", "tracked", "union", "unsafe", "var", "view"]);
 const operators = new Map([
-  ["+", Object.freeze({"operand": "Nat", "result": "Nat", "gallina": "add"})],
-  ["-", Object.freeze({"operand": "Nat", "result": "Nat", "gallina": "sub"})],
-  ["*", Object.freeze({"operand": "Nat", "result": "Nat", "gallina": "mul"})],
-  ["/", Object.freeze({"operand": "Nat", "result": "Nat", "gallina": "div"})],
-  ["%", Object.freeze({"operand": "Nat", "result": "Nat", "gallina": "modulo"})],
-  ["Nat.SaturatingSub", Object.freeze({"operand": "Nat", "result": "Nat", "gallina": "sub"})],
-  ["<", Object.freeze({"operand": "Nat", "result": "bool", "gallina": "ltb"})],
-  ["<=", Object.freeze({"operand": "Nat", "result": "bool", "gallina": "leb"})],
-  [">", Object.freeze({"operand": "Nat", "result": "bool", "gallina": "ltb"})],
-  [">=", Object.freeze({"operand": "Nat", "result": "bool", "gallina": "leb"})],
-  ["==", Object.freeze({"operand": "same", "result": "bool", "gallina": "eqb"})],
-  ["!=", Object.freeze({"operand": "same", "result": "bool", "gallina": "eqb"})],
-  ["!", Object.freeze({"operand": "bool", "result": "bool", "gallina": ""})],
-  ["&&", Object.freeze({"operand": "bool", "result": "bool", "gallina": ""})],
-  ["||", Object.freeze({"operand": "bool", "result": "bool", "gallina": ""})],
+  ["+", Object.freeze({"operand": "Nat", "result": "Nat", "gallina": "add", "arity": 2})],
+  ["-", Object.freeze({"operand": "Nat", "result": "Nat", "gallina": "sub", "arity": 2})],
+  ["*", Object.freeze({"operand": "Nat", "result": "Nat", "gallina": "mul", "arity": 2})],
+  ["/", Object.freeze({"operand": "Nat", "result": "Nat", "gallina": "div", "arity": 2})],
+  ["%", Object.freeze({"operand": "Nat", "result": "Nat", "gallina": "modulo", "arity": 2})],
+  ["Nat.SaturatingSub", Object.freeze({"operand": "Nat", "result": "Nat", "gallina": "sub", "arity": 2})],
+  ["<", Object.freeze({"operand": "Nat", "result": "bool", "gallina": "ltb", "arity": 2})],
+  ["<=", Object.freeze({"operand": "Nat", "result": "bool", "gallina": "leb", "arity": 2})],
+  [">", Object.freeze({"operand": "Nat", "result": "bool", "gallina": "ltb", "arity": 2})],
+  [">=", Object.freeze({"operand": "Nat", "result": "bool", "gallina": "leb", "arity": 2})],
+  ["==", Object.freeze({"operand": "same", "result": "bool", "gallina": "eqb", "arity": 2})],
+  ["!=", Object.freeze({"operand": "same", "result": "bool", "gallina": "eqb", "arity": 2})],
+  ["!", Object.freeze({"operand": "bool", "result": "bool", "gallina": "", "arity": 1})],
+  ["&&", Object.freeze({"operand": "bool", "result": "bool", "gallina": "", "arity": 2})],
+  ["||", Object.freeze({"operand": "bool", "result": "bool", "gallina": "", "arity": 2})],
 ]);
-export const scalarOperator = op => operators.get(op);
+export function scalarOperator(op, arity) {
+  const rule = operators.get(op);
+  return rule?.arity === arity ? rule : undefined;
+}
 
 export function operand_error(op, expected, left, right) {
   if ((op === "!")) {

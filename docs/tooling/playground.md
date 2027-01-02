@@ -177,7 +177,10 @@ report, including `HoldFast programming language`, `HoldFast tutorial`,
 declaration order and translates them to Gallina. A pure type, name or
 required-static error stops compilation. The Console evaluates pure
 expressions against the same checked declarations. Wider syntax and
-unresolved mathematical builtins use the mathematical preview.
+unresolved mathematical builtins use the mathematical preview. If a
+module declares its own `Succ`, calling it before that declaration is a
+name error. The editor can highlight an unfinished block while you type.
+Compile and Run require its closing brace.
 Both paths use the [shared scalar rules](tooling-protocols.md#portable-scalar-rules).
 
 The [preview checker](../compiler/math-check.mjs) visits both branches,
@@ -187,6 +190,15 @@ example, a numeric return in a Boolean function is an error even if it
 appears only when the argument equals 37. The checker leaves unknown types
 and symbolic indices to the native elaborator. It cannot establish general
 arithmetic preconditions, exhaustive nested patterns or proof validity.
+
+Properties use the names in scope at their declaration. A record property
+also sees its receiver and fields. A caller's local variables cannot change
+the result. A constant in a vector length constrains the argument. The
+preview can infer a missing length only for a declared `Nat` index parameter.
+
+The preview treats [UTF-8 literals](elaboration-prototype.md#values-and-control-flow)
+as vectors of bytes. For example, `"é".Count` is `2` and
+`At("é", FZero<1>())` returns the first byte, `195`.
 
 The [evaluator](../compiler/math-eval.mjs) follows a concrete path when you
 run a call. Compilation can also reduce closed definitions and assertions

@@ -13713,3 +13713,14 @@ recordings and edge coverage with no reported assumptions. The observer
 replayed two [arena faults](../../tools/toolchain/arena_systems_trial.py)
 that allowed an early reset or cleared a new grant on a stale completion.
 The [device binding](../../PLAN.md#q25bs) remains open.
+
+## Preserve checked meanings in the Playground
+
+The [conformance suite](../../tools/tests/test_holdfast_browser_conformance.py)
+compares pure specialization with native emission at the expression depth
+limit and checks the arithmetic facts available to callers. The mathematical
+controls cover lexical property lookup, declarations that share builtin
+names, fixed and inferred vector lengths, UTF-8 bytes and unary operators.
+The [editor checks](../../tools/tests/test_holdfast_math_static.py)
+remove and restore a closing brace while checking highlighting and
+refusal to evaluate the incomplete buffer.

@@ -1,9 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 import * as scalar from "./scalar.mjs";
 import { HoldFastError, MAX_NAT_VALUE, natArithmeticError, boundedNatural, isPascalCase, utf8Bytes } from "./source.mjs";
-import { INTEGER_FORMATS, MathChecker, checkGenericArity, indexExpression, vectorLengthMember, writableLoan } from "./math-check.mjs";
+import {
+  INTEGER_FORMATS, MathChecker, checkGenericArity, indexExpression, unaryOperator, vectorLengthMember, writableLoan,
+} from "./math-check.mjs";
 import { PURE_COMPARISON_OPERATORS } from "./pure-parser.mjs";
 import { tokenizeMathSource, MathParser, parseMathSyntax } from "./math-parser.mjs";
+
+function vector(items) {
+  return { __kind: "vec", items, length: BigInt(items.length) };
+}
 
 function valuesEqual(a, b, step) {
   step();
@@ -388,7 +394,7 @@ class MathElaborator {
     }
     if (expr.kind === "nat") return boundedNatural(expr.value, expr.site);
     if (expr.kind === "bool") return expr.value;
-    if (expr.kind === "string") return expr.value;
+    if (expr.kind === "bytes") return vector(expr.items);
     if (expr.kind === "unit") return { __kind: "unit" };
     if (expr.kind === "format_string") {
       throw new HoldFastError(
@@ -503,9 +509,7 @@ class MathElaborator {
     }
     if (expr.kind === "member") {
       const receiver = this.evalExpr(expr.object, env);
-      if (vectorLengthMember(expr.member) && (typeof receiver === "string" || receiver?.__kind === "vec")) {
-        return typeof receiver === "string" ? BigInt(utf8Bytes(receiver).length) : receiver.length;
-      }
+      if (receiver?.__kind === "vec" && vectorLengthMember(expr.member)) return receiver.length;
       if (receiver && receiver.__kind === "builder") {
         if (expr.member === "Written") return receiver.written;
         if (expr.member === "Fits") return Boolean(receiver.ok && receiver.written <= receiver.capacity);
@@ -559,19 +563,12 @@ class MathElaborator {
       return this.evalExpr(expr.operand, env);
     }
     if (expr.kind === "unary") {
+      unaryOperator(expr);
       const operand = this.evalExpr(expr.operand, env);
-      if (expr.op === "!") {
-        if (typeof operand !== "boolean") {
-          throw new HoldFastError("type", expr.site.line, expr.site.column, "operator '!' requires bool");
-        }
-        return !operand;
+      if (typeof operand !== "boolean") {
+        throw new HoldFastError("type", expr.site.line, expr.site.column, "operator '!' requires bool");
       }
-      if (expr.op === "-") {
-        if (typeof operand !== "bigint") {
-          throw new HoldFastError("type", expr.site.line, expr.site.column, "operator '-' requires integer");
-        }
-        return -operand;
-      }
+      return scalar.logical(expr.op, operand, null);
     }
     if (expr.kind === "binary") {
       const op = expr.op;
@@ -623,7 +620,7 @@ class MathElaborator {
       if (typeof left !== "bigint" || typeof right !== "bigint") {
         throw new HoldFastError("type", expr.site.line, expr.site.column, `operator '${op}' requires Nat`);
       }
-      const rule = scalar.scalarOperator(op);
+      const rule = scalar.scalarOperator(op, 2);
       if (rule?.result === "bool") return scalar.comparison(op, left, right);
       if (rule?.result === "Nat") {
         const result = scalar.arithmetic(op, left, right);
@@ -718,7 +715,6 @@ class MathElaborator {
             } else if (seg.spec) {
               throw new HoldFastError("type", seg.expr.site.line, seg.expr.site.column, `unsupported format specifier '${seg.spec}'`);
             } else if (typeof holeVal === "boolean") byteCount = holeVal ? 4n : 5n;
-            else if (typeof holeVal === "string") byteCount = BigInt(utf8Bytes(holeVal).length);
             else if (holeVal?.__kind === "vec") byteCount = holeVal.length;
             else throw new HoldFastError("type", seg.expr.site.line, seg.expr.site.column, "unsupported format hole type");
             addedBytes += byteCount;
@@ -783,7 +779,7 @@ class MathElaborator {
         if (expr.args.length !== 0) {
           throw new HoldFastError("type", expr.site.line, expr.site.column, "VNil takes 0 value arguments");
         }
-        return { __kind: "vec", items: [], length: 0n };
+        return vector([]);
       }
       if (name === "VCons" || name === "Prepend") {
         if (expr.args.length !== 2) {
@@ -794,7 +790,7 @@ class MathElaborator {
         if (!tail || tail.__kind !== "vec") {
           throw new HoldFastError("type", expr.site.line, expr.site.column, `${name} second argument must be a Vec`);
         }
-        return { __kind: "vec", items: [head, ...tail.items], length: tail.length + 1n };
+        return vector([head, ...tail.items]);
       }
       if (name === "FZero") {
         if (expr.typeArgs.length !== 1 || expr.args.length !== 0) {
@@ -936,19 +932,6 @@ class MathElaborator {
     if (!returnType || returnType.kind !== "named_type") return;
     checkScalarValue(returnType, returnValue, decl.site, `return value of '${decl.name}'`);
     if (returnType.name === "Vec" && returnType.args.length === 2) {
-      if (typeof returnValue === "string") {
-        const utf8Length = BigInt(utf8Bytes(returnValue).length);
-        const expectedLength = this.evalTypeIndex(returnType.args[1], env);
-        if (expectedLength !== null && utf8Length !== expectedLength) {
-          throw new HoldFastError(
-            "type",
-            decl.site.line,
-            decl.site.column,
-            `Vec length mismatch in '${decl.name}': expected ${expectedLength}, got ${utf8Length}`
-          );
-        }
-        return;
-      }
       if (!returnValue || returnValue.__kind !== "vec") {
         throw new HoldFastError("type", decl.site.line, decl.site.column, `expected Vec return value in '${decl.name}'`);
       }

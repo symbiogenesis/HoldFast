@@ -110,6 +110,13 @@ at instantiation, only the reachable branch needs its local constants
 evaluated. Logical templates can retain symbolic static expressions.
 This prototype makes no claim about erasure on a target.
 
+The [scalar checker](tooling-protocols.md#portable-scalar-rules) keeps
+known values and bounds when specialization returns an expression directly.
+For example, if `Id(const Nat n)` returns `n`, the checker can establish
+that `x + Id(1)` is a safe divisor. A retained `let` or conditional closes
+the scope of facts from its body. The expression depth limit applies
+after specialization too, including bindings for runtime arguments.
+
 The return type is checked before Gallina emission. This complete example
 reaches a type error at the Boolean result.
 

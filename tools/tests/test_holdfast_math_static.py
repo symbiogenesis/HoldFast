@@ -18,6 +18,24 @@ async function check(source, kind, marker) {
   parity.push(reply.error);
 }
 
+// Highlighting an edit can retain the declaration, but no partial body may run.
+const unfinished = "module Edit; public Nat F() { return 7;";
+const hasFunction = () => mod.projectGrammarSemanticTokens(unfinished).tokens.some(
+  t => t.type === "function" && t.character === unfinished.indexOf("F()")
+);
+if (!hasFunction()) throw new Error("Missing function highlighting while editing a block");
+await check(unfinished, "syntax", "");
+for (const [source, expected] of [[unfinished, "syntax"], [unfinished + " }", "7"], [unfinished, "syntax"]]) {
+  const reply = await mod.browserApi("/api/evaluate", {source, expression: "F()", valueType: "Nat"});
+  if ((reply.ok ? reply.value : reply.error?.kind) !== expected || (!reply.ok && "value" in reply)) {
+    throw new Error(`Stale or incomplete compilation after an edit: ${JSON.stringify(reply)}`);
+  }
+}
+if (!hasFunction()) throw new Error("Failed compilation discarded partial highlighting");
+await check("module Edit; public interface I { ( ] }", "syntax", "]");
+await check('module Edit; public interface I { "}"', "syntax", "");
+await check("module Edit; public Nat F() { open (ref x] lifts I { return 1; } }", "syntax", "]");
+
 // The old preview skipped declarations with requirements and followed a single path otherwise.
 for (const [declaration, kind, marker] of [
   ["Nat F(Nat n) requires n > 1 => absent;", "name", "absent"],
@@ -82,6 +100,9 @@ for (const [expression, expected] of [
   parity.push(reply);
 }
 await check(vectors.replace("Succ(0)", "Succ(1)"), "type", "One()");
+await check("module V; public definition Nat Size(Vec<Nat, Succ(0)> xs) => xs.Count; " +
+            "public Nat Succ(Nat n) => n + 2;", "name", "Succ(0)");
+await check("module V; public definition Nat Size(Vec<Nat, (-1)> xs) => xs.Count;", "type", "-1");
 await check("module V; public definition Nat Len(Vec<Nat, 1> v) => v.Length;", "name", "Length");
 await check("module V; public definition Nat Len(Vec<bool, 1> v) => v.ByteLength;", "name", "ByteLength");
 
