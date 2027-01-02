@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Rehearse the [installed lookup lesson](../../examples/lookup.md) against a cold bundle."""
+"""Rehearse the [installed lookup lesson](../../examples/lookup/README.md) against a cold bundle."""
 
 import io
 import json
@@ -12,7 +12,8 @@ from pathlib import Path
 from time import perf_counter_ns
 from typing import cast
 
-from toolchain import lookup_feedback as lesson
+import starter
+from toolchain import lookup_lesson as lesson
 from toolchain.hashing import file_sha256, sha256_bytes
 from toolchain.protocol_json import decode_message, encode_message, read_frame
 
@@ -20,7 +21,6 @@ type Object = dict[str, object]
 _TOOLS = "tools/starter.py"
 _WORKSPACE = "lesson"
 _LOCK = f"lesson/{lesson.LOCK}"
-_TEST = f"lesson/{lesson.MANIFEST}"
 _EDIT = "lesson/edited.lock.json"
 
 
@@ -29,7 +29,7 @@ class _Run:
     directory: Path
     steps: list[Object] = field(default_factory=list)
 
-    def invoke(self, *args: str, wire: bytes = b"", refusal: tuple[str, ...] = ()) -> bytes:
+    def invoke(self, *args: str, wire: bytes = b"", refusal: tuple[str, ...] | None = None) -> bytes:
         command = [sys.executable, "-I", "-B", _TOOLS, *args]
         start = perf_counter_ns()
         process = subprocess.run(command, input=wire, capture_output=True, cwd=self.directory, check=False,
@@ -40,9 +40,26 @@ class _Run:
         self.steps.append({"args": list(args), "elapsed_ns": perf_counter_ns() - start,
                            "exit": process.returncode, "stdout_sha256": sha256_bytes(process.stdout),
                            "stderr_sha256": sha256_bytes(process.stderr)})
-        if process.returncode != int(bool(refusal)) or any(note not in stderr for note in refusal):
-            raise ValueError(f"installed command {args} exited {process.returncode}: {stderr[-2048:]}")
+        if process.returncode != int(refusal is not None) or any(note not in stderr for note in refusal or ()):
+            detail = stderr or process.stdout.decode("utf-8", errors="replace")
+            raise ValueError(f"installed command {args} exited {process.returncode}: {detail[-2048:]}")
         return process.stdout
+
+    def suite(self, command: str, *filters: str, workspace: str = _WORKSPACE, stale: bool = False) -> list[Object]:
+        report = json.loads(self.invoke("holdfast", command, workspace, *filters, "--format", "json",
+                                        refusal=() if stale else None))
+        rows = lesson.cases(report)
+        if (report["schema"] != "holdfast-tests/1" or report["listed"]
+                or report["target_sha256"] != file_sha256(self.directory / starter.TEMPLATE)):
+            raise ValueError("expected execution of the installed lookup suite")
+        if stale:
+            row, = rows
+            if (row["name"] != lesson.PROOF or row["status"] != "failed"
+                    or "stale package lock" not in str(row.get("detail"))):
+                raise ValueError(f"wrong refusal for the changed provider: {row}")
+        elif any(row["status"] != "passed" for row in rows):
+            raise ValueError(f"incomplete installed lookup run: {rows}")
+        return rows
 
     def explain(self, *notes: str) -> None:
         self.invoke("lock-package", _WORKSPACE, "settings", "v1", "--output", _EDIT)
@@ -115,41 +132,44 @@ def rehearse(bundle: Path, manifest_digest: str) -> Object:
         run.invoke("verify")
         run.invoke("new", "lesson")
         build = json.loads(run.invoke("build-package", _WORKSPACE, _LOCK))
-        baseline = json.loads(run.invoke("test-package", _TEST))
-        native, proof = baseline["cases"]
-        if (native["name"] != lesson.NATIVE or native["endpoint"] != "native-c11-observation"
-                or native["observations"]["stdout"] != lesson.EXPECTED_STDOUT
-                or set(native["observations"]["optimizations"]) != {"-O0", "-O2"}
-                or proof["name"] != lesson.PROOF or proof["endpoint"] != "source-verified"
-                or proof["kernel_assumptions"] != [] or proof["checked_claims"] <= 0
+        baseline = run.suite("test")
+        native, proof = baseline
+        observations = cast("Object", native["observations"])
+        if (native["name"] != lesson.NATIVE or native["kind"] != "integration"
+                or native["endpoint"] != "native-c11-observation" or observations["stdout"] != lesson.EXPECTED_STDOUT
+                or set(cast("Object", observations["optimizations"])) != {"-O0", "-O2"}
+                or proof["name"] != lesson.PROOF or proof["kind"] != "proof" or proof["endpoint"] != "source-verified"
+                or proof["kernel_assumptions"] != [] or cast("int", proof["checked_claims"]) <= 0
                 or proof["lock_sha256"] != build["lock_sha256"] or build["status"] != "elaborated"
                 or proof["lock_sha256"] != file_sha256(install / _LOCK)):
             raise ValueError("installed lookup cases did not establish the expected results")
         workspace = install / _WORKSPACE
         caller, provider = workspace / lesson.CALLER, workspace / lesson.SEARCH
         original, search = caller.read_bytes(), provider.read_bytes()
-        edits = lesson._edits(workspace)
+        edits = lesson.edits(workspace)
         editor = run.editor(caller, provider, edits[lesson.CALLER])
         caller.write_bytes(edits[lesson.CALLER])
         run.explain("Settings.Lookup:71:12", "Unproved precondition", "Sequences.Search:9:5")
         caller.write_bytes(original)
-        selected = json.loads(run.invoke("test-package", _TEST, "--case", lesson.PROOF))
-        if selected["cases"] != [proof]:
+        if run.suite("verify") != [proof]:
             raise ValueError("repaired proof differs from the installed baseline")
         provider.write_bytes(edits[lesson.SEARCH])
+        edited, = run.suite("test", "--integration")
+        if (edited["name"] != lesson.NATIVE or edited["source_sha256"] != file_sha256(provider)
+                or edited["harness_sha256"] != native["harness_sha256"] or edited["observations"] != observations):
+            raise ValueError("the native search changed after removing the guarantee")
         run.explain("Settings.Lookup:29:5", "Unproved postcondition")
         provider.write_bytes(search.replace(b"LowerBound", b"NewCut"))
-        run.invoke("test-package", _TEST, "--case", lesson.PROOF, refusal=("stale package lock",))
+        run.suite("verify", stale=True)
         run.explain("Settings.Lookup", "Search.LowerBound")
         run.invoke("new", "recovered")
         recovered = json.loads(run.invoke("build-package", "recovered", f"recovered/{lesson.LOCK}"))
-        replay = json.loads(run.invoke("test-package", f"recovered/{lesson.MANIFEST}"))
-        if recovered != build or replay != baseline:
+        if recovered != build or run.suite("test", workspace="recovered") != baseline:
             raise ValueError("offline recovery changed the installed build, native test or proof")
         packets = run.packets()
         run.invoke("verify")
         return {"scope": "automated-installed-lookup", "manifest_sha256": manifest_digest,
                 "steps": run.steps, "editor": editor, "checked_claims": proof["checked_claims"],
                 "kernel_assumptions": proof["kernel_assumptions"], "recovered": True,
-                "native": native["observations"], "lock_sha256": proof["lock_sha256"],
+                "native": observations, "lock_sha256": proof["lock_sha256"],
                 "packets": packets, "participant_trial": "pending"}

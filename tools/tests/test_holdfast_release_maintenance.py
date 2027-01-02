@@ -94,8 +94,9 @@ def _starter_imports() -> None:
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / relative, target)
         probe = ("import sys; sys.path.insert(0, 'tools'); "
-                 "from toolchain.cli import holdfast_parser, holdfast_lsp; "
-                 "from toolchain import package_cases, package_selection")
+                 "from toolchain.cli import holdfast, holdfast_lsp, holdfast_parser, holdfast_test; "
+                 "from toolchain import contract_audit, package_cases, package_selection, "
+                 "suite_mutation, suite_properties, testing")
         result = subprocess.run([sys.executable, "-I", "-B", "-c", probe], cwd=temp,
                                 check=False, capture_output=True, timeout=30)
         ensure(result.returncode == 0, result.stderr.decode(errors="replace"))
@@ -119,6 +120,13 @@ def _release_closure_qualification() -> None:
                and installed["participant_trial"] == "pending"
                and _as_dict(installed["editor"], "editor")["cleared_on_repair"] is True,
                "the published installation lacks an independent replay of the lookup exercise")
+        steps = cast("list[dict[str, object]]", installed["steps"])
+        checks = [(args[1:-2], step["exit"]) for step in steps
+                  if (args := cast("list[str]", step["args"]))[0] == "holdfast"]
+        ensure(checks == [
+            (["test", "lesson"], 0), (["verify", "lesson"], 0), (["test", "lesson", "--integration"], 0),
+            (["verify", "lesson"], 1), (["test", "recovered"], 0),
+        ], f"unexpected installed tests, repaired proof, native edit, stale lock or recovery: {checks}")
         ensure(
             report["exact_image_admitted"] == "pending-external-freehold",
             f"exact_image_admitted boundary violated: {report}",
