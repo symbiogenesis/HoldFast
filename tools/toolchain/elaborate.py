@@ -109,7 +109,7 @@ from toolchain.package_navigation import Navigation, Site
 from toolchain.surface_syntax import scoped_using_projection
 
 FRONTEND_SOURCES = (
-    "__init__.py", "ast.py", "authoring.py", "compiler_trace.py", "concrete.py", "documentation.py", "facts.py", "remarks.py",
+    "__init__.py", "scalar.py", "ast.py", "authoring.py", "compiler_trace.py", "concrete.py", "documentation.py", "facts.py", "remarks.py",
     "hashing.py", "jsonutil.py", "loans.py", "loan_saturation.py", "regions.py", "source.py", "surface_syntax.py",
     "trace_runtime.py", "elaborate.py",
     "elaborate_types.py", "elaborate_protocol.py", "elaborate_whnf.py", "elaboration_trace.py", "borrow_origins.py",

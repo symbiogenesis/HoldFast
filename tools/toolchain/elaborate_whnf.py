@@ -1,10 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Weak-head normal form reduction and carrier evaluation for HoldFast elaboration."""
 
-from collections.abc import Callable
-from operator import add, eq, ge, gt, le, lt, mul, ne
 from typing import TYPE_CHECKING, cast
 
+from toolchain import scalar
 from toolchain.elaborate_protocol import _OPERATORS
 from toolchain.elaborate_types import (
     _BOOL,
@@ -38,25 +37,24 @@ _WHNF_TERMINAL_KINDS = frozenset({
     "sum", "inl", "inr", "fix", "raw",
 })
 _WHNF_BINARY_OPERATORS = _OPERATORS | {"eq_nat", "eq_bool", "ne_nat", "ne_bool"}
-_GROUND_OPERATIONS: dict[str | int, tuple[str, Callable[[int, int], int]]] = {
-    "+": ("nat", add),
-    "*": ("nat", mul),
-    "-": ("nat", lambda a, b: max(0, a - b)),
-    "/": ("nat", lambda a, b: a // b if b else 0),
-    "%": ("nat", lambda a, b: a % b if b else a),
-    "<=": ("bool", le),
-    "<": ("bool", lt),
-    ">=": ("bool", ge),
-    ">": ("bool", gt),
-    "eq_nat": ("bool", eq),
-    "eq_bool": ("bool", eq),
-    "ne_nat": ("bool", ne),
-    "ne_bool": ("bool", ne),
-    "&&": ("bool", lambda a, b: bool(a and b)),
-    "||": ("bool", lambda a, b: bool(a or b)),
-    "==>": ("bool", lambda a, b: bool(not a or b)),
-    "<==>": ("bool", eq),
-}
+_GROUND_COMPARISONS = {"eq_nat": "==", "eq_bool": "==", "ne_nat": "!=", "ne_bool": "!=", "<==>": "=="}
+_GROUND_OPERATIONS = {"==>", "&&", "||", "+", "-", "*", "/", "%", "<", "<=", ">", ">=", *_GROUND_COMPARISONS}
+
+
+def _ground_operation(name: str, a: int, b: int) -> tuple[str, int]:
+    if name == "==>":
+        return "bool", int(not a or b)
+    if name in {"&&", "||"}:
+        return "bool", int(scalar.logical(name, bool(a), bool(b)) is True)
+    op = _GROUND_COMPARISONS.get(name, name)
+    if scalar.OPERATORS[op].result == "bool":
+        return "bool", int(scalar.comparison(op, a, b))
+    value = scalar.arithmetic(op, a, b)
+    # Reduction models total Gallina operations. Source checking separately
+    # requires subtraction bounds and nonzero divisors before emitting a term.
+    if value is None:
+        return "nat", a if op == "%" else 0
+    return "nat", value
 
 
 class _WhnfMixin:
@@ -556,15 +554,14 @@ class _WhnfMixin:
                 return _term("bool", value=1 - cast("int", value.value))
         if len(arguments) == 2 and name in _WHNF_BINARY_OPERATORS:
             left, right = (self.whnf(value) for value in arguments)
-            if left.kind == right.kind and left.kind in {"nat", "bool"} and (entry := _GROUND_OPERATIONS.get(name)):
+            if left.kind == right.kind and left.kind in {"nat", "bool"} and name in _GROUND_OPERATIONS:
                 a, b = cast("int", left.value), cast("int", right.value)
-                kind, operation = entry
                 self.tick(True)
                 limit = self.natural_limit()
                 if ((name == "+" and a > limit - b)
                         or (name == "*" and a != 0 and b > limit // a)):
                     raise self.fail("limit", "computed natural exceeds elaborator evaluation limit")
-                value = int(operation(a, b))
+                kind, value = _ground_operation(name, a, b)
                 if value > limit:
                     raise self.fail("limit", "computed natural exceeds elaborator evaluation limit")
                 return _term(kind, value=value)

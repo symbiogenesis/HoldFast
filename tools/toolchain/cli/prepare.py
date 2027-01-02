@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Prepare explicitly selected files with the locked formatters, without builds."""
+"""Refresh generated files or format explicitly selected files with locked tools."""
 
 import argparse
 import subprocess
@@ -82,6 +82,13 @@ def markdown_prepare(root: Path, names: list[str], *, check: bool) -> int:
 def run(args: argparse.Namespace) -> int:
     try:
         root = corpus.find_root()
+        if args.command == "scalar":
+            from toolchain import scalar_codegen
+
+            if not scalar_codegen.prepare(root, check=args.check):
+                print(f"Stale {scalar_codegen.OUTPUT}. Run python tools/run.py prepare scalar")
+                return 1
+            return 0
         if args.command == "plan":
             if estimates.refresh_summary(root):
                 print("Updated PLAN.md's generated estimate summary.")
@@ -93,7 +100,8 @@ def run(args: argparse.Namespace) -> int:
         return 1
 
 
-TABLE: Table = {"plan": (run, "refresh only the generated estimate summary in PLAN.md"),
+TABLE: Table = {"scalar": (run, "generate the browser scalar rules"),
+                "plan": (run, "refresh only the generated estimate summary in PLAN.md"),
                 "python": (run, "locked Ruff import ordering on selected Python files"),
                 "markdown": (run, "locked rumdl formatting on selected Markdown files")}
 
@@ -101,7 +109,8 @@ TABLE: Table = {"plan": (run, "refresh only the generated estimate summary in PL
 def flags(name: str, parser: argparse.ArgumentParser) -> None:
     if name == "plan":
         return
-    parser.add_argument("--path", action="append", required=True, help="selected file; repeatable")
+    if name != "scalar":
+        parser.add_argument("--path", action="append", required=True, help="selected file; repeatable")
     parser.add_argument("--check", action="store_true", help="report findings without rewriting")
 
 

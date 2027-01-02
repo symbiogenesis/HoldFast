@@ -13,6 +13,7 @@ from importlib import import_module
 from typing import TYPE_CHECKING, Literal, cast
 
 from toolchain import ast as syntax
+from toolchain import scalar
 from toolchain.ast import (
     MAX_BLOCK_DEPTH,
     MAX_EXPRESSION_DEPTH,
@@ -46,19 +47,6 @@ __all__ = [
     "translate_ast",
 ]
 
-_TYPES: dict[ValueType, str] = {
-    "Nat": "Corelib.Init.Datatypes.nat",
-    "bool": "Corelib.Init.Datatypes.bool",
-}
-_TRUE = "Corelib.Init.Datatypes.true"
-_FALSE = "Corelib.Init.Datatypes.false"
-_SATURATING_SUB = "Nat.SaturatingSub"
-_NAT_ARITHMETIC = {"+": "add", "-": "sub", "*": "mul", "/": "div", "%": "modulo",
-                   _SATURATING_SUB: "sub"}
-_NAT_PREMISES = {"-": "Nat subtraction requires proof that the left operand is at least the right operand. "
-                       "Use Nat.SaturatingSub to clamp at zero",
-                 "/": "Nat division requires proof of a nonzero divisor",
-                 "%": "Nat remainder requires proof of a nonzero divisor"}
 MAX_STATIC_WORK = 20_000
 MAX_STATIC_DEPTH = 128
 MAX_STATIC_NAT = 10 ** MAX_LITERAL_DIGITS - 1
@@ -68,7 +56,7 @@ type _Dependency = tuple[Literal["binding", "body"], str]
 
 
 def _nat_term(value: int) -> str:
-    return f"({value} : {_TYPES['Nat']})"
+    return f"({value} : {scalar.TYPES['Nat']})"
 
 
 @dataclass(frozen=True)
@@ -203,34 +191,11 @@ def _tokens(source: bytes) -> list[_Token]:
 def _nat_error(operator: str, site: syntax.Site) -> HoldFastError:
     rule = (syntax.DiagnosticRule.NAT_SUBTRACTION_BOUND if operator == "-"
             else syntax.DiagnosticRule.NONZERO_DIVISOR)
-    return HoldFastError("type", site.line, site.column, _NAT_PREMISES[operator], rule=rule)
+    return HoldFastError("type", site.line, site.column, scalar.PREMISES[operator], rule=rule)
 
 
 def _error(kind: str, message: str, site: syntax.Site) -> HoldFastError:
     return HoldFastError(kind, site.line, site.column, message)
-
-
-def _comparison_premises(op: str, left: str, right: str) -> tuple[_Premises, _Premises]:
-    if op in {">", ">="}:
-        op, left, right = ("<" if op == ">" else "<="), right, left
-    if op in {"==", "!="}:
-        left, right = sorted((left, right))
-        return frozenset({(op, left, right)}), frozenset({("!=" if op == "==" else "==", left, right)})
-    return frozenset({(op, left, right)}), frozenset({("<=" if op == "<" else "<", right, left)})
-
-
-def _evaluate_nat_binary(op: str, left: int, right: int) -> int | None:
-    if op == "+":
-        return left + right
-    if op == "*":
-        return left * right
-    if op == _SATURATING_SUB:
-        return max(0, left - right)
-    if op == "-":
-        return left - right if left >= right else None
-    if not right:
-        return None
-    return left // right if op == "/" else left % right
 
 
 class _Elaborator:
@@ -342,9 +307,9 @@ class _Elaborator:
         signature = _Signature(name.text, tuple(parameter_facts), function.result, identity,
                                function.const_parameters, function.is_const)
         self.functions[name.text] = signature, function
-        binders = "".join(f" (v_{parameter.text} : {_TYPES[value_type]})"
+        binders = "".join(f" (v_{parameter.text} : {scalar.TYPES[value_type]})"
                           for parameter, value_type in function.parameters)
-        return f"Definition f_{name.text}{binders} : {_TYPES[function.result]} :=\n  {body.gallina}."
+        return f"Definition f_{name.text}{binders} : {scalar.TYPES[function.result]} :=\n  {body.gallina}."
 
     def _static_tick(self, site: syntax.Site, depth: int = 0) -> None:
         self.static_work -= 1
@@ -353,7 +318,7 @@ class _Elaborator:
 
     def _literal(self, value: _StaticValue) -> str:
         if value.value_type == "bool":
-            return _TRUE if value.value else _FALSE
+            return scalar.TRUE if value.value else scalar.FALSE
         return _nat_term(int(value.value))
 
     def _require_static(self, expression: syntax.Expression, environment: dict[str, _Local]) -> None:
@@ -416,7 +381,7 @@ class _Elaborator:
         self.constants[name.text] = local
         if local.static is None:
             raise RuntimeError("constant declaration lost its static value")
-        return f"Definition c_{name.text} : {_TYPES[local.value_type]} :=\n  {self._literal(local.static)}."
+        return f"Definition c_{name.text} : {scalar.TYPES[local.value_type]} :=\n  {self._literal(local.static)}."
 
     def _evaluate(self, expression: syntax.Expression,
                   environment: Mapping[str, _Local | _StaticValue], depth: int = 0) -> _StaticValue:
@@ -447,7 +412,7 @@ class _Elaborator:
                 return _StaticValue("bool", True)
             return self._evaluate(expression.children[1], environment, depth + 1)
         depth += 1
-        if kind == "call" and name != _SATURATING_SUB:
+        if kind == "call" and name != scalar.SATURATING_SUB:
             function = self._function_body(name)
             inputs = {parameter.text: self._evaluate(child, environment, depth)
                       for (parameter, _), child in zip(function.parameters, expression.children, strict=True)}
@@ -455,22 +420,12 @@ class _Elaborator:
         left, right = expression.children
         first = self._evaluate(left, environment, depth).value
         second = self._evaluate(right, environment, depth).value
-        if name == "==":
-            return _StaticValue("bool", first == second)
-        if name == "!=":
-            return _StaticValue("bool", first != second)
-        if name == "<=":
-            return _StaticValue("bool", first <= second)
-        if name == "<":
-            return _StaticValue("bool", first < second)
-        if name == ">=":
-            return _StaticValue("bool", first >= second)
-        if name == ">":
-            return _StaticValue("bool", first > second)
+        if scalar.OPERATORS[name].result == "bool":
+            return _StaticValue("bool", scalar.comparison(name, first, second))
         if ((name == "+" and first > MAX_STATIC_NAT - second)
                 or (name == "*" and first != 0 and second > MAX_STATIC_NAT // first)):
             raise _error("limit", f"constant result exceeds {MAX_LITERAL_DIGITS} decimal digits", expression.site)
-        result = _evaluate_nat_binary(name, first, second)
+        result = scalar.arithmetic(name, first, second)
         if result is None:
             raise _nat_error(name, expression.site)
         return _StaticValue("Nat", result)
@@ -588,7 +543,7 @@ class _Elaborator:
             literal = int(cast("str", value).replace("_", ""))
             return _CheckedExpression("Nat", _nat_term(literal), known_nat=literal, nat_lower_bound=literal)
         if kind == "bool":
-            return _CheckedExpression("bool", _TRUE if value else _FALSE, known_bool=bool(value))
+            return _CheckedExpression("bool", scalar.TRUE if value else scalar.FALSE, known_bool=bool(value))
         if kind == "group":
             return self._expression(expression.children[0], environment, premises)
         name = cast("str", value)
@@ -628,7 +583,7 @@ class _Elaborator:
                 raise _error("limit", "pure translation exceeds its output byte budget", site)
             collected.append(argument)
         arguments = tuple(collected)
-        if kind == "call" and name == _SATURATING_SUB:
+        if kind == "call" and name == scalar.SATURATING_SUB:
             if len(arguments) != 2:
                 raise _error("type", f"'{name}' expects 2 arguments, got {len(arguments)}", site)
             if any(label is not None for label in expression.labels):
@@ -647,14 +602,11 @@ class _Elaborator:
             labeled = False
             for index, (argument, (parameter, expected, symbol), label) in enumerate(
                     zip(arguments, signature.parameters, expression.labels, strict=True), start=1):
-                if label is None:
-                    if labeled:
-                        raise _error("name", "positional arguments cannot follow a named argument", expression.children[index - 1].site)
-                else:
+                message = scalar.label_error(labeled, None if label is None else label.text, parameter, index, name)
+                if message is not None:
+                    raise _error("name", message, label.site if label else expression.children[index - 1].site)
+                if label is not None:
                     labeled = True
-                    if label.text != parameter:
-                        raise _error("name", f"argument {index} to '{name}' must name parameter '{parameter}', "
-                                     f"got '{label.text}'", label.site)
                     self._reference(symbol, label.site)
                 if argument.value_type != expected:
                     raise _error("type", f"argument {index} to '{name}' must be {expected}, "
@@ -690,70 +642,36 @@ class _Elaborator:
             if arguments:
                 term = "(" + term + " " + " ".join(argument.gallina for argument in arguments) + ")"
             return self._bounded_expression(signature.result, term, arguments, site)
-        if kind == "unary":
-            operand, = arguments
-            if operand.value_type != "bool":
-                raise _error("type", "'!' operand must be bool", site)
-            checked = self._bounded_expression(
-                "bool", f"(if {operand.gallina} then {_FALSE} else {_TRUE})", arguments, site,
-            )
-            return replace(checked, known_bool=None if operand.known_bool is None else not operand.known_bool,
-                           when_true=operand.when_false, when_false=operand.when_true)
-        left, right = arguments
-        if name in {"&&", "||"}:
-            if left.value_type != "bool" or right.value_type != "bool":
-                raise _error("type", f"'{name}' operands must be bool", site)
-            term = (f"(if {left.gallina} then {right.gallina} else {_FALSE})" if name == "&&"
-                    else f"(if {left.gallina} then {_TRUE} else {right.gallina})")
-            checked = self._bounded_expression("bool", term, arguments, site)
-            operand_values = left.known_bool, right.known_bool
-            if name == "&&":
-                known_bool = False if False in operand_values else True if operand_values == (True, True) else None
-                return replace(checked, known_bool=known_bool, when_true=left.when_true | right.when_true)
-            known_bool = True if True in operand_values else False if operand_values == (False, False) else None
-            return replace(checked, known_bool=known_bool, when_false=left.when_false | right.when_false)
-        if name in _NAT_ARITHMETIC:
-            if left.value_type != "Nat" or right.value_type != "Nat":
-                raise _error("type", f"'{name}' operands must be Nat", site)
+        rule = scalar.OPERATORS[name]
+        left = arguments[0]
+        right = arguments[-1]
+        message = scalar.operand_error(name, rule.operand, left.value_type, right.value_type)
+        if message is not None:
+            raise _error("type", message, site)
+        if rule.result == "Nat":
             return self._check_nat_binary(name, expression, environment, premises, left, right)
-        if left.value_type != right.value_type:
-            raise _error("type", f"'{name}' operands must have the same type", site)
-        if name in {"<", "<=", ">", ">="}:
-            if left.value_type != "Nat":
-                raise _error("type", f"'{name}' operands must be Nat", site)
-            operation = "ltb" if name in {"<", ">"} else "leb"
-            if name in {">", ">="}:
-                term = (f"(let holdfast_cmp_left := {left.gallina} in "
-                        f"let holdfast_cmp_right := {right.gallina} in "
-                        f"Corelib.Init.Nat.{operation} holdfast_cmp_right holdfast_cmp_left)")
-            else:
-                term = f"(Corelib.Init.Nat.{operation} {left.gallina} {right.gallina})"
-        elif left.value_type == "Nat":
-            term = f"(Corelib.Init.Nat.eqb {left.gallina} {right.gallina})"
-        else:
-            # User locals start with v_; these fresh binders evaluate operands once.
-            term = (f"(let holdfast_eq_left := {left.gallina} in "
-                    f"let holdfast_eq_right := {right.gallina} in "
-                    "if holdfast_eq_left then holdfast_eq_right else "
-                    f"(if holdfast_eq_right then {_FALSE} else {_TRUE}))")
-        if name == "!=":
-            term = f"(if {term} then {_FALSE} else {_TRUE})"
-        checked = self._bounded_expression("bool", term, arguments, site)
+        term = scalar.emit(name, rule.gallina, left.value_type, left.gallina, right.gallina)
+        checked = self._bounded_expression(rule.result, term, arguments, site)
+        if rule.operand == "bool":
+            known_bool = scalar.logical(name, left.known_bool, right.known_bool)
+            if name == "!":
+                return replace(checked, known_bool=known_bool, when_true=left.when_false, when_false=left.when_true)
+            if name == "&&":
+                return replace(checked, known_bool=known_bool, when_true=left.when_true | right.when_true)
+            return replace(checked, known_bool=known_bool, when_false=left.when_false | right.when_false)
         if left.value_type == "Nat":
-            when_true, when_false = _comparison_premises(name, left.proof_term, right.proof_term)
+            when_true = frozenset({scalar.premise(name, left.proof_term, right.proof_term)})
+            when_false = frozenset({scalar.premise(scalar.inverse(name), left.proof_term, right.proof_term)})
             lhs, rhs = left.known_nat, right.known_nat
             if self.specialization_depth:
                 if lhs is None:
                     lhs = self._try_guard_nat(expression.children[0], environment)
                 if rhs is None and lhs is not None:
                     rhs = self._try_guard_nat(expression.children[1], environment)
-            known_bool = None if lhs is None or rhs is None else {
-                "<": lhs < rhs, "<=": lhs <= rhs, ">": lhs > rhs, ">=": lhs >= rhs,
-                "==": lhs == rhs, "!=": lhs != rhs,
-            }[name]
+            known_bool = None if lhs is None or rhs is None else scalar.comparison(name, lhs, rhs)
             return replace(checked, known_bool=known_bool, when_true=when_true, when_false=when_false)
         if left.known_bool is not None and right.known_bool is not None:
-            return replace(checked, known_bool=(left.known_bool == right.known_bool) == (name == "=="))
+            return replace(checked, known_bool=scalar.comparison(name, left.known_bool, right.known_bool))
         return checked
 
     def _try_guard_nat(self, expression: syntax.Expression, environment: dict[str, _Local]) -> int | None:
@@ -776,41 +694,22 @@ class _Elaborator:
         self, op: str, expression: syntax.Expression, environment: dict[str, _Local],
         premises: _Premises, left: _CheckedExpression, right: _CheckedExpression,
     ) -> _CheckedExpression:
-        if op == "-":
-            lhs, rhs = left.proof_term, right.proof_term
-            proven = (lhs == rhs or (right.known_nat is not None and left.nat_lower_bound >= right.known_nat)
-                      or ("<=", rhs, lhs) in premises or ("<", rhs, lhs) in premises
-                      or ("==", min(lhs, rhs), max(lhs, rhs)) in premises)
-            if not proven:
-                bound = self._static_value(expression.children[1], environment)
-                if bound is not None:
-                    proven = left.nat_lower_bound >= bound.value
-                    if not proven:
-                        actual = self._static_value(expression.children[0], environment)
-                        proven = actual is not None and actual.value >= bound.value
-            if not proven:
-                raise _nat_error(op, expression.site)
-        elif op in {"/", "%"}:
-            zero, one, divisor = _nat_term(0), _nat_term(1), right.proof_term
-            proven = (right.nat_lower_bound > 0 or ("<", zero, divisor) in premises
-                      or ("<=", one, divisor) in premises
-                      or ("==", min(one, divisor), max(one, divisor)) in premises
-                      or ("!=", min(zero, divisor), max(zero, divisor)) in premises)
-            if not proven:
-                bound = self._static_value(expression.children[1], environment)
-                if bound is None or bound.value == 0:
-                    raise _nat_error(op, expression.site)
-        known_nat = (_evaluate_nat_binary(op, left.known_nat, right.known_nat)
+        def closed(index: int) -> int | None:
+            value = self._static_value(expression.children[index], environment)
+            return None if value is None else value.value
+
+        if op in scalar.PREMISES and not scalar.justified(
+            op, left.proof_term, right.proof_term, left.nat_lower_bound, right.nat_lower_bound,
+            right.known_nat, _nat_term(0), _nat_term(1), lambda relation, a, b: scalar.premise(relation, a, b) in premises,
+            lambda: closed(0), lambda: closed(1),
+        ):
+            raise _nat_error(op, expression.site)
+        known_nat = (scalar.arithmetic(op, left.known_nat, right.known_nat)
                      if left.known_nat is not None and right.known_nat is not None else None)
         if known_nat is not None and known_nat > MAX_STATIC_NAT:
             known_nat = None
-        nat_lower_bound = known_nat or 0
-        if op == "+":
-            nat_lower_bound = min(MAX_STATIC_NAT, left.nat_lower_bound + right.nat_lower_bound)
-        elif op == "*":
-            nat_lower_bound = min(MAX_STATIC_NAT, left.nat_lower_bound * right.nat_lower_bound)
-        operation = _NAT_ARITHMETIC[op]
-        term = f"(Corelib.Init.Nat.{operation} {left.gallina} {right.gallina})"
+        nat_lower_bound = scalar.lower_bound(op, left.nat_lower_bound, right.nat_lower_bound, known_nat, MAX_STATIC_NAT)
+        term = scalar.emit(op, scalar.OPERATORS[op].gallina, "Nat", left.gallina, right.gallina)
         checked = self._bounded_expression("Nat", term, (left, right), expression.site)
         return replace(checked, known_nat=known_nat, nat_lower_bound=nat_lower_bound)
 

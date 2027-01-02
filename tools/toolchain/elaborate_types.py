@@ -8,6 +8,7 @@ from dataclasses import dataclass, field, replace
 from functools import cache
 from typing import Literal, cast, override
 
+from toolchain import scalar
 from toolchain.ast import MAX_LITERAL_DIGITS
 from toolchain.borrow_origins import ReturnOrigins
 
@@ -735,10 +736,9 @@ _GALLINA = {
     "search_bytes": "HoldFastSearch.bytes",
     "search_prefix": "HoldFastSearch.prefix",
     "search_suffix": "HoldFastSearch.suffix",
-    "+": "Corelib.Init.Nat.add", "*": "Corelib.Init.Nat.mul", "-": "Corelib.Init.Nat.sub",
-    "Nat.SaturatingSub": "Corelib.Init.Nat.sub",
-    "/": "Corelib.Init.Nat.div", "%": "Corelib.Init.Nat.modulo",
-    "<=": "Corelib.Init.Nat.leb", "<": "Corelib.Init.Nat.ltb", ">=": "holdfast_ge", ">": "holdfast_gt",
+    **{op: f"Corelib.Init.Nat.{rule.gallina}" for op, rule in scalar.OPERATORS.items()
+       if rule.result == "Nat" or op in {"<", "<="}},
+    ">=": "holdfast_ge", ">": "holdfast_gt",
     "eq_nat": "Corelib.Init.Nat.eqb", "ne_nat": "holdfast_ne_nat",
     "eq_bool": "holdfast_eq_bool", "ne_bool": "holdfast_ne_bool",
     "&&": "holdfast_and", "||": "holdfast_or", "!": "holdfast_not", "==>": "holdfast_implies", "<==>": "holdfast_eq_bool",
