@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: Apache-2.0
+module Collections.PriorityQueue;
+
+private usize MinimumIndex(in Span<byte> priorities, usize count)
+    requires priorities.CanRead && 0usize < count && count <= priorities.Length
+    ensures result < count
+{
+    var best = 0usize;
+    var minimum = priorities[0usize];
+    foreach (let i in 1usize .. count)
+    {
+        let candidate = priorities[i];
+        if (candidate < minimum)
+        {
+            minimum = candidate;
+            best = i;
+        }
+    }
+    // Only live indices can win. Make the bound explicit after the scan.
+    return if (best < count) best
+    else 0usize;
+}
+
+/// Append a priority and payload in constant time. A full queue stays unchanged.
+public bool Enqueue(ref Span<byte> priorities, ref Span<byte> values, ref usize count, byte priority, byte value)
+    ~> writes(priorities, values, count)
+    requires priorities.CanRead && priorities.CanWrite && values.CanRead && values.CanWrite
+    requires priorities.Disjoint(values) && count <= priorities.Length && priorities.Length == values.Length
+    ensures result == (old(count) < priorities.Length)
+    ensures count == (if (old(count) < old(priorities).Length) old(count) + 1usize
+else old(count))
+    ensures priorities == (if (old(count) < old(priorities).Length) old(priorities).Write(old(count), priority)
+else old(priorities))
+    ensures values == (if (old(count) < old(priorities).Length) old(values).Write(old(count), value)
+else old(values))
+{
+    if (count < priorities.Length)
+    {
+        priorities[count] = priority;
+        values[count] = value;
+        count = count + 1usize;
+        return true;
+    }
+    return false;
+}
+
+/// Scan for the lowest priority byte and copy its pair. Empty leaves both outputs unchanged.
+public bool PeekMin(in Span<byte> priorities, in Span<byte> values, usize count, ref byte priority, ref byte value)
+    ~> reads(priorities, values), writes(priority, value)
+    requires priorities.CanRead && values.CanRead && count <= priorities.Length && priorities.Length == values.Length
+    ensures result == (0usize < count)
+    ensures result ==> (let pos = MinimumIndex(in priorities, count) in priority == priorities[pos] && value == values[pos])
+    ensures !result ==> priority == old(priority) && value == old(value)
+{
+    if (0usize < count)
+    {
+        let pos = MinimumIndex(in priorities, count);
+        priority = priorities[pos];
+        value = values[pos];
+        return true;
+    }
+    return false;
+}
+
+/// Remove the first minimum in slot order in one scan. Filling the gap with the last pair may reorder ties.
+public bool DequeueMin(ref Span<byte> priorities, ref Span<byte> values, ref usize count, ref byte priority, ref byte value)
+    ~> writes(priorities, values, count, priority, value)
+    requires priorities.CanRead && priorities.CanWrite && values.CanRead && values.CanWrite
+    requires priorities.Disjoint(values) && count <= priorities.Length && priorities.Length == values.Length
+    ensures result == (0usize < old(count))
+    ensures result ==> count == old(count) - 1usize
+    ensures result ==> (let pos = MinimumIndex(in old(priorities), old(count)) in priority == old(priorities)[pos] && value == old(values)[pos])
+    ensures priorities == (if (0usize < old(count)) old(priorities).Write(MinimumIndex(in old(priorities), old(count)), old(priorities)[old(count) - 1usize])
+else old(priorities))
+    ensures values == (if (0usize < old(count)) old(values).Write(MinimumIndex(in old(priorities), old(count)), old(values)[old(count) - 1usize])
+else old(values))
+    ensures !result ==> count == old(count) && priority == old(priority) && value == old(value)
+{
+    if (0usize < count)
+    {
+        let pos = MinimumIndex(in priorities, count);
+        priority = priorities[pos];
+        value = values[pos];
+        count = count - 1usize;
+        let lastPriority = priorities[count];
+        let lastValue = values[count];
+        priorities[pos] = lastPriority;
+        values[pos] = lastValue;
+        return true;
+    }
+    return false;
+}
