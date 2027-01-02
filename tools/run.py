@@ -30,7 +30,7 @@ if __name__ == "__main__":
         raise SystemExit(str(error)) from error
 
 from toolchain import cheriasm_pin, corpus, toolenv
-from toolchain.commands import BY_NAME, COMMANDS, WSL_RUNNER, Command
+from toolchain.commands import BY_NAME, COMMANDS, WSL_RUNNER, Command, forward_cache_setting
 
 type CommandHandler = Callable[[list[str]], int]
 
@@ -55,25 +55,12 @@ def _usage() -> str:
     return "\n".join(lines)
 
 
-def _guest_env() -> dict[str, str] | None:
-    """Propagate clean-room cache bypass settings across the Windows-to-WSL boundary."""
-    if not os.environ.get("HOLDFAST_NO_CACHE", ""):
-        return None
-    env = dict(os.environ)
-    forwarded_variables = [entry for entry in env.get("WSLENV", "").split(":") if entry]
-    if not any(entry.split("/", 1)[0] == "HOLDFAST_NO_CACHE" for entry in forwarded_variables):
-        forwarded_variables.append("HOLDFAST_NO_CACHE")
-    env["WSLENV"] = ":".join(forwarded_variables)
-    return env
-
-
 def _run_in_wsl(root: Path, command: Command, argv: list[str]) -> int:
     """Re-launch a guest command through WSL, from the repository root."""
     print(f"== {command.name} runs in WSL; re-launching there", file=sys.stderr, flush=True)
-    guest_env = _guest_env()
     try:
         return subprocess.run([*WSL_RUNNER, command.name, *argv],
-                              cwd=root, env=guest_env, check=False).returncode
+                              cwd=root, check=False).returncode
     except OSError as err:
         retry = shlex.join(["python3", "tools/run.py", command.name, *argv])
         print(f"the guest lane could not be reached: {err}\n"
@@ -96,6 +83,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"no such command: {command_name}\n\n{_usage()}", file=sys.stderr)
         return 2
 
+    # Host commands such as fanout can also launch guest checks.
+    if sys.platform == "win32":
+        forward_cache_setting(os.environ)
     root = corpus.find_root()
     if command.environment != "stdlib":
         try:

@@ -178,6 +178,11 @@ Gallina. For supported mathematical examples it evaluates expressions and
 shows the locations of unchecked proof obligations. Evaluating a closed
 assertion can expose a false result.
 
+Browser mode can update a local `var`. It cannot write back to a caller's
+storage, so it refuses to evaluate calls that use
+[`ref` or `out`](../language/reference.md#loans-and-parameter-modes).
+Use **Local compiler** to check those calls.
+
 When the Console lists unchecked proofs, follow the count to **Problems**.
 The claims appear alongside any warnings. Select one to visit its declaration.
 For example, [grid offsets](../index.html?example=grid#playground) returns

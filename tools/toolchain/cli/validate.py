@@ -14,7 +14,7 @@ from pathlib import Path
 
 from toolchain import corpus, env, hashing, playground_browser, proofenv
 from toolchain.atomic import publish_report
-from toolchain.commands import BY_NAME
+from toolchain.commands import BY_NAME, NO_CACHE_ENV, WSL_PYTHON, WSL_RUNNER, forward_cache_setting
 
 _MAX_DEFAULT_JOBS = 8 if sys.platform == "win32" else 12
 DEFAULT_JOBS = min(_MAX_DEFAULT_JOBS, max(1, os.process_cpu_count() or 8))
@@ -59,7 +59,7 @@ def plan(platform: str, jobs: int | None, *, full: bool = False, static: bool = 
     if platform not in {"win32", "linux"} or (jobs is not None and jobs < 1) or (full and static):
         raise ValueError("validation requires Windows/Linux, positive jobs and one profile")
     local = (sys.executable, "tools/run.py")
-    guest = ("wsl", "-u", "root", "-e", "python3", "-B", "tools/run.py") if platform == "win32" else local
+    guest = WSL_RUNNER if platform == "win32" else local
     if static:
         return (ValidationStep("gate", (*local, "gate", "--portable"), 900),)
     # Let the Windows runner choose its own limit from the checkout probe.
@@ -71,7 +71,7 @@ def plan(platform: str, jobs: int | None, *, full: bool = False, static: bool = 
     probe = ("import sys; sys.path.insert(0, 'tools'); "
              "from toolchain.cli.validate import require_toolchains; "
              "raise SystemExit(require_toolchains())")
-    preflight = (("wsl", "-u", "root", "-e", "python3", "-B", "-c", probe)
+    preflight = ((*WSL_PYTHON, "-c", probe)
                  if platform == "win32" else (sys.executable, "-c", probe))
     tests = (*local, "test", "--slow", "--no-cache", *local_jobs)
     if platform == "linux":
@@ -132,23 +132,13 @@ def run(root: Path, steps: tuple[ValidationStep, ...], profile: str, *, candidat
         log_root = worktree.primary(root)
     logs = log_root / "out" / "validation"
     logs.mkdir(parents=True, exist_ok=True)
-    digest_cache = (
-        hashing.persistent_cache_path(log_root)
-        if hashing.DIGEST_CACHE_ENV not in os.environ
-        else None
-    )
-    step_env: dict[str, str] | None = None
-    if digest_cache is not None or no_cache:
-        step_env = dict(os.environ)
-        if digest_cache is not None:
-            step_env[hashing.DIGEST_CACHE_ENV] = str(digest_cache)
-        if no_cache:
-            step_env["HOLDFAST_NO_CACHE"] = "1"
-            if sys.platform == "win32":
-                existing = [entry for entry in step_env.get("WSLENV", "").split(":") if entry]
-                if not any(entry.split("/", 1)[0] == "HOLDFAST_NO_CACHE" for entry in existing):
-                    existing.append("HOLDFAST_NO_CACHE")
-                step_env["WSLENV"] = ":".join(existing)
+    step_env = dict(os.environ)
+    if hashing.DIGEST_CACHE_ENV not in step_env and (digest_cache := hashing.persistent_cache_path(log_root)) is not None:
+        step_env[hashing.DIGEST_CACHE_ENV] = str(digest_cache)
+    if no_cache:
+        step_env[NO_CACHE_ENV] = "1"
+    if sys.platform == "win32":
+        forward_cache_setting(step_env)
     if candidate:
         hashing.flush_persistent_cache()
     prefix = f"{revision[:12]}-{sys.platform}-{profile}" if revision is not None else profile
@@ -162,15 +152,9 @@ def run(root: Path, steps: tuple[ValidationStep, ...], profile: str, *, candidat
         start_time = time.monotonic()
         with log_path.open("wb") as stream:
             try:
-                result = (
-                    subprocess.run(step.command, cwd=root, stdin=subprocess.DEVNULL,
-                                   stdout=stream, stderr=subprocess.STDOUT,
-                                   timeout=step.timeout_seconds, check=False)
-                    if step_env is None
-                    else subprocess.run(step.command, cwd=root, env=step_env,
-                                        stdin=subprocess.DEVNULL, stdout=stream,
-                                        stderr=subprocess.STDOUT, timeout=step.timeout_seconds, check=False)
-                )
+                result = subprocess.run(step.command, cwd=root, env=step_env, stdin=subprocess.DEVNULL,
+                                        stdout=stream, stderr=subprocess.STDOUT,
+                                        timeout=step.timeout_seconds, check=False)
             except subprocess.TimeoutExpired:
                 error = f"exceeded {step.timeout_seconds} seconds"
             except OSError as failure:
@@ -208,7 +192,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--qualify", action="append", default=[], metavar="COMMAND",
                         help="append a quoted tools/run.py command for the guarantee being changed (repeatable)")
     parser.add_argument("--no-cache", action="store_true",
-                        help="run behavioral tests fresh without reusing cached passing verdicts")
+                        help="run behavioral tests fresh and bypass persistent Rocq caches")
     parser.add_argument("--jobs", type=int,
                         help="override the automatic behavioral-test worker count; steps run sequentially")
     args = parser.parse_args(argv)

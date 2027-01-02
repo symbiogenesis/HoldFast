@@ -427,6 +427,18 @@ def _focused_scheduling() -> None:
                f"fresh focused execution ignored local module costs: {calls}")
 
 
+def _unusable_timing_hints() -> None:
+    with temporary_directory(prefix="holdfast-runner-hints-") as root:
+        path = root / "hints.json"
+        for invalid in ("1e308", "9" * 400, "9" * 5000, "-1", "true", "NaN"):
+            path.write_text('{"format":"holdfast-test-timings-v1","modules":{"ok":2,"bad":' + invalid + '}}',
+                            encoding="utf-8")
+            ensure(runner._load_timing_hints(path) == {"ok": 2.0},
+                   "invalid hint must not break scheduling or discard valid module timings")
+        path.write_text("[" * 5000 + "]" * 5000, encoding="utf-8")
+        ensure(runner._load_timing_hints(path) == {}, "unreadable timing history affected test execution")
+
+
 def _timing_guided_lpt_and_worker_env() -> None:
     scheduled: list[str] = []
     seen_env: list[str | None] = []
@@ -487,6 +499,7 @@ def cases() -> list[Case]:
             Case("only editor modules run in the slow Git pool and all results retain discovery order",
                  _editor_pool_isolation),
             Case("focused batches start cold replays early and prefer measured costs", _focused_scheduling),
+            Case("unusable timing hints do not interrupt test scheduling", _unusable_timing_hints),
             Case("timing-guided LPT and worker budget env stay consistent across runs",
                  _timing_guided_lpt_and_worker_env),
             Case("affected-test capture binds working-tree inputs, runtime, lane, and profile", _affected_input_capture),

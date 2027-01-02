@@ -11,6 +11,7 @@ from typing import override
 from toolchain import corpus, fanout_retire
 from toolchain.cli import validate as candidate
 from toolchain.cli.worktree import worktree
+from toolchain.commands import WSL_RUNNER
 from toolchain.fanout_api import manager as shared
 from toolchain.fanout_api import retire
 
@@ -34,17 +35,7 @@ def _validation_commands(root: Path, state: Batch) -> list[tuple[str, list[str]]
         host_cmd.extend(["--qualify", command])
     commands: list[tuple[str, list[str]]] = [("candidate validation", host_cmd)]
     if state["guest_validate"] and state["profile"] != "full" and sys.platform == "win32":
-        guest_cmd = [
-            "wsl",
-            "-u",
-            "root",
-            "-e",
-            "python3",
-            "-B",
-            "tools/run.py",
-            "validate",
-            "--candidate",
-        ]
+        guest_cmd = [*WSL_RUNNER, "validate", "--candidate"]
         if state["jobs"] is not None:
             guest_cmd.extend(["--jobs", str(state["jobs"])])
         commands.append(("guest candidate validation", guest_cmd))

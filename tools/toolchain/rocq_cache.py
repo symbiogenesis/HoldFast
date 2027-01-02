@@ -19,6 +19,7 @@ from pathlib import Path
 from filelock import FileLock
 
 from toolchain import elaborate_types, proofenv, solver_ledger
+from toolchain.commands import NO_CACHE_ENV
 from toolchain.hashing import file_sha256, file_sha256_many, inner_worker_budget, sha256_bytes
 
 type CompileFn = Callable[[list[str], Path, str], subprocess.CompletedProcess[str]]
@@ -47,15 +48,14 @@ _ROCQLIB_ANCHOR_VOS: tuple[str, ...] = (
     "rocq-stdlib/rocq.d/micromega/Lia.vo",
 )
 
-NO_CACHE_ENV = "HOLDFAST_NO_CACHE"
 _NO_CACHE_LOCK = threading.Lock()
-_NO_CACHE_DEPTH = [0]
+_NO_CACHE_STACK: list[str | None] = []
 
 
 def cache_disabled() -> bool:
     """Return True when persistent Rocq caches are bypassed for clean-room replay."""
     with _NO_CACHE_LOCK:
-        if _NO_CACHE_DEPTH[0] > 0:
+        if _NO_CACHE_STACK:
             return True
     return os.environ.get(NO_CACHE_ENV, "").strip().lower() in {"1", "true", "yes", "on"}
 
@@ -64,15 +64,15 @@ def cache_disabled() -> bool:
 def bypass_cache() -> Generator[None]:
     """Force clean-room Rocq compilation and kernel replay without cache reads or writes."""
     with _NO_CACHE_LOCK:
-        _NO_CACHE_DEPTH[0] += 1
-        previous = os.environ.get(NO_CACHE_ENV)
+        # Save the initial value until the last caller exits, even if callers overlap across threads.
+        _NO_CACHE_STACK.append(os.environ.get(NO_CACHE_ENV))
         os.environ[NO_CACHE_ENV] = "1"
     try:
         yield
     finally:
         with _NO_CACHE_LOCK:
-            _NO_CACHE_DEPTH[0] -= 1
-            if _NO_CACHE_DEPTH[0] == 0:
+            previous = _NO_CACHE_STACK.pop()
+            if not _NO_CACHE_STACK:
                 if previous is None:
                     os.environ.pop(NO_CACHE_ENV, None)
                 else:

@@ -12,6 +12,7 @@ from unittest.mock import patch
 from tests.harness import Case, ensure, raises, temporary_directory
 from toolchain import env, proofenv
 from toolchain.cli import validate
+from toolchain.commands import WSL_PYTHON, WSL_RUNNER
 
 
 def _profiles() -> None:
@@ -46,9 +47,9 @@ def _profiles() -> None:
             ensure(automatic[4].command[-2:] == ("--jobs", str(validate.DEFAULT_JOBS))
                    and all(step.command[-2:] == ("--jobs", "4") for step in tests),
                    "host scheduling changed the guest budget or ignored explicit jobs")
-            ensure(full[0].command[:6] == ("wsl", "-u", "root", "-e", "python3", "-B")
-                   and all(step.command[:6] == ("wsl", "-u", "root", "-e", "python3", "-B") for step in full[-3:]),
-                   "Windows native qualification did not use the existing local WSL lane")
+            ensure(full[0].command[:-2] == WSL_PYTHON and full[0].command[-2] == "-c"
+                   and all(step.command[:len(WSL_RUNNER)] == WSL_RUNNER for step in full[4:]),
+                   "Windows validation must use the same WSL user and opam root as doctor")
 
 
 def _prerequisites() -> None:
