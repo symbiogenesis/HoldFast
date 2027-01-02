@@ -32,7 +32,7 @@ class Checker:
     """Elaborate once. Each call uses the checked body and its own evaluation budget."""
 
     def __init__(self, root: Path = ROOT) -> None:
-        self.source = (root / "examples/arena_placement.hf").read_bytes()
+        self.source = (root / "stdlib/core/arena-placement/ArenaPlacement.hf").read_bytes()
         self.module = pure.parse_module(self.source)
         self.engine = pure._Elaborator()
         self.gallina = pure._translate(self.source, self.module, elaborator=self.engine).gallina

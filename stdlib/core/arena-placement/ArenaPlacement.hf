@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// [Checked placement and exclusive byte access](../docs/assurance/arena-placement.md).
+// [Checked placement and exclusive byte access](../../../docs/assurance/arena-placement.md).
 module ArenaPlacement;
 
 /// Each extent must have a live interval and fit the selected pool.
