@@ -50,6 +50,7 @@ INDEPENDENT = "INDEPENDENT_CASES"
 _DECLARED = re.compile(rf"(?m)^{INDEPENDENT} = True$")
 _TIMINGS_FORMAT = "holdfast-test-timings-v1"
 _SLOW_GIT_SECONDS = 0.1
+type ModuleFilter = str | tuple[str, ...] | None
 
 
 class ModuleReport(Reporter):
@@ -80,14 +81,21 @@ def _lanes() -> frozenset[Lane]:
     return frozenset(lanes)
 
 
-def _module_names(only: str | None) -> list[str]:
-    """Every test module under `tools/tests/`, sorted so the report order is fixed."""
-    if only is not None and not only.strip():
-        raise ValueError("--only requires a nonempty module-name substring")
+def _module_names(only: ModuleFilter) -> list[str]:
+    """Select a sorted union. Every requested substring must match a discovered module."""
     names = sorted(path.stem for path in TESTS.glob("test_*.py"))
-    if only is not None:
-        names = [name for name in names if only in name]
-    return names
+    if only is None:
+        return names
+    filters = (only,) if isinstance(only, str) else only
+    if not filters or any(not part.strip() for part in filters):
+        raise ValueError("--only requires a nonempty module-name substring")
+    selected: set[str] = set()
+    for part in dict.fromkeys(filters):
+        matches = {name for name in names if part in name}
+        if not matches:
+            raise ValueError(f"nothing under tools/tests/ matches test_*.py and --only {part!r}")
+        selected.update(matches)
+    return sorted(selected)
 
 
 def _load(name: str, split: bool | None = None) -> list[Case] | str:
@@ -411,7 +419,7 @@ def _merge_reports(name: str, parts: list[ModuleReport]) -> ModuleReport:
     return merged
 
 
-def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
+def run(only: ModuleFilter = None, slow: bool = False, jobs: int | None = None,
         shard: Shard | None = None, record: Path | None = None,
         require_toolchain: bool = False, *, baseline_root: Path | None = None,
         affected: bool = False, preview: bool = False, use_cache: bool = False, canary: bool = False,
@@ -432,7 +440,11 @@ def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
     reporter = Reporter()
     reporter.line("=== tests ===")
 
-    names = _module_names(only)
+    try:
+        names = _module_names(only)
+    except ValueError as err:
+        reporter.report("tests", "invalid selection:", [str(err)])
+        return reporter
     probe_start = time.monotonic()
     primary_root = _primary_checkout(baseline_root) if names else None
     worker_budget = _worker_budget(jobs, time.monotonic() - probe_start if primary_root is not None else 0.0)
@@ -472,9 +484,7 @@ def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
     cache_ctx: test_cache.ContextSnapshot | None = None
     cached_hits: dict[str, test_cache.CachedVerdict] = {}
     if not names:
-        reporter.report("tests", "empty suite:",
-                        ["nothing under tools/tests/ matches test_*.py"
-                         + (f" and --only '{only}'" if bool(only) else "")])
+        reporter.report("tests", "empty suite:", ["nothing under tools/tests/ matches test_*.py"])
     else:
         # Probe runnable lanes once before spawning workers.
         lanes = _lanes()
@@ -720,8 +730,8 @@ def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(suggest_on_error=True, description="Run the tools' own behavioral tests.")
     selection = parser.add_mutually_exclusive_group()
-    selection.add_argument("--only", metavar="SUBSTRING",
-                        help="run only the modules whose name carries this")
+    selection.add_argument("--only", action="append", metavar="SUBSTRING",
+                           help="run modules matching any supplied substring once, fresh (repeatable)")
     selection.add_argument("--shard", type=sharding.parse, metavar="INDEX/TOTAL",
                            help="run a disjoint partition of the discovered modules, and "
                                 "this shard's share of the cases of each module declaring "
@@ -743,12 +753,12 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.jobs is not None and args.jobs < 1:
         parser.error("--jobs must be positive")
-    if args.only is not None and not args.only.strip():
+    if args.only is not None and any(not part.strip() for part in args.only):
         parser.error("--only requires a nonempty module-name substring")
     if args.preview and not (args.affected or args.canary):
         parser.error("--list requires --affected or --canary")
 
-    report = run(only=args.only, slow=args.slow, jobs=args.jobs, shard=args.shard,
+    report = run(only=None if args.only is None else tuple(args.only), slow=args.slow, jobs=args.jobs, shard=args.shard,
                  record=None if args.preview else timings.take_output_path(), require_toolchain=args.require_toolchain,
                  baseline_root=corpus.find_root() if args.only is None and args.shard is None else None,
                  affected=args.affected, preview=args.preview, canary=args.canary,

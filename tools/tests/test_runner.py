@@ -107,6 +107,34 @@ def _aggregate_coverage() -> None:
                "timings must preserve module ordering and the same coverage as the report")
 
 
+def _focused_union() -> None:
+    calls: list[str] = []
+    with temporary_directory(prefix="holdfast-runner-filters-") as root:
+        record = root / "timings.json"
+        for name in ("test_a", "test_ab", "test_b", "test_unused"):
+            (root / f"{name}.py").touch()
+        with (patch.object(runner, "TESTS", root),
+              patch.object(runner, "_lanes", return_value=_LANES) as lanes,
+              patch.object(runner.timings, "take_output_path", return_value=record),
+              patch.object(runner, "_load", side_effect=lambda name, *_a: [Case(name, lambda: calls.append(name))]),
+              patch.object(runner, "ProcessPoolExecutor") as pool,
+              patch.object(test_cache, "lookup_many") as cache,
+              patch.object(test_selection, "save") as save):
+            pool.return_value.__enter__.return_value.map.side_effect = map
+            status = runner.main(["--only", "b", "--only", "test_a", "--only", "b"])
+            expected = ["test_a", "test_ab", "test_b"]
+            ensure(status == 0 and sorted(calls) == expected and pool.call_count == lanes.call_count == 1,
+                   f"focused filters must schedule one fresh union in one pool: {calls}")
+            units = json.loads(record.read_text(encoding="utf-8"))
+            ensure([unit["name"] for unit in units] == expected and all(unit["cases"] == 1 for unit in units),
+                   f"filtered timings must retain each module once in discovery order: {units}")
+            ensure(not cache.called and not save.called, "focused runs consulted the cache or published a baseline")
+            pool.reset_mock()
+            for filters in (("test_a", "missing"), ("test_a", " "), ()):
+                report = runner.run(only=filters)
+                ensure(report.findings and not pool.called, f"runner accepted an incomplete selection: {filters}")
+
+
 def _required_toolchain_lane() -> None:
     with patch.object(runner, "_module_names", return_value=["fixture"]), \
             patch.object(runner, "_lanes", return_value=_LANES), \
@@ -399,6 +427,7 @@ def cases() -> list[Case]:
             Case("runner retains skipped coverage alongside failures", _failure_coverage),
             Case("runner checks shared proofs once for the selected cases", _final_checks),
             Case("runner aggregates coverage in reports and timings", _aggregate_coverage),
+            Case("repeated filters require every match and schedule a single fresh union", _focused_union),
             Case("runner schedules LPT slices and merges independent fan-out", _lpt_and_fanout_merging),
             Case("runner fans out local BatchChecker modules while preserving shared final_check",
                  _fanout_batch_and_final_check_controls),
