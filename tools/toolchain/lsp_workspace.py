@@ -306,8 +306,7 @@ def _build_snapshot(batch: _PackageRequest, inspection: packages.Inspection | No
         package = packages._object(raw, "package")
         for module in packages.module_names(package):
             owners[module] = f"{name}@{package['revision']}"
-        for module, filename in packages._object(package["modules"], "modules").items():
-            paths[module] = batch.workspace / name / str(package["revision"]) / str(filename)
+        paths.update(packages._authoring_paths(batch.workspace, closure.lock, name))
     digests = {module: output.source_sha256 for module, output in outputs.items()}
     for module, mapped in closure.mappings.items():
         names = {decl.name for site, decl in nav.declarations.items() if site.module == module}

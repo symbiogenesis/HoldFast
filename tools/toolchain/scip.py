@@ -83,7 +83,7 @@ def _documents(closure: packages.Closure, outputs: dict[str, CheckedElaboration]
         package = packages._object(raw, "package")
         authored = packages._object(package["modules"], "modules")
         for module in sorted(packages.module_names(package)):
-            path = (f"{name}/{package['revision']}/{authored[module]}" if module in authored
+            path = (f"{packages.package_path(closure.lock, name)}/{authored[module]}" if module in authored
                     else f"__generated__/{module}.hf")
             docs[module] = _Document(path, "HoldFast", closure.sources[module])
             generated[module] = _Document(f"__generated__/{module}.v", "Coq", outputs[module].gallina.encode("utf-8"))

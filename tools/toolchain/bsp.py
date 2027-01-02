@@ -88,7 +88,7 @@ class BuildGraph:
         for config in self.configurations:
             for name, value in _object(config.lock["packages"]).items():
                 row = _object(value)
-                directory = self.workspace / name / str(row["revision"])
+                directory = packages.package_directory(self.workspace, config.lock, name)
                 targets.append({
                     "id": {"uri": config.target_uri(name)}, "displayName": f"{name}@{row['revision']}",
                     "baseDirectory": directory.as_uri(), "tags": ["library"], "languageIds": ["holdfast"],
@@ -123,7 +123,7 @@ class BuildGraph:
         items: list[Object] = []
         for config, name in selected:
             row = _object(_object(config.lock["packages"])[name])
-            base = self.workspace / name / str(row["revision"])
+            base = packages.package_directory(self.workspace, config.lock, name)
             files: list[Object] = []
             generated = self.generated_digests.get(config.lock_digest, {})
             inputs = dict(_object(row["modules"]))

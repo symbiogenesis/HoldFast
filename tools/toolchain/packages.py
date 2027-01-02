@@ -36,6 +36,7 @@ type Object = dict[str, object]
 type SyntaxCache = dict[str, tuple[parser.Build, bytes, Mapping[str, object]]]
 
 MANIFEST = "holdfast-package.toml"
+WORKSPACE_MANIFEST = "holdfast-workspace.toml"
 NAME = re.compile(r"[a-z][a-z0-9-]{0,63}")
 REVISION = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 MODULE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*")
@@ -91,6 +92,48 @@ def _path(base: Path, name: object) -> Path:
     if location.resolve() != location:
         raise ValueError(f"package path follows a filesystem alias: {name}")
     return location
+
+
+def workspace_roots(workspace: Path, manifest: bytes) -> tuple[Path, ...]:
+    """Read the explicit roots for a [package workspace](../../docs/tooling/elaboration-prototype.md#locked-mathematical-packages)."""
+    if len(manifest) > MAX_SOURCE_BYTES:
+        raise ValueError("workspace manifest exceeds the byte limit")
+    doc = tomllib.loads(manifest.decode("utf-8"))
+    roots = doc.get("roots")
+    if doc.keys() != {"roots"} or not isinstance(roots, list) or not 1 <= len(roots) <= MAX_PACKAGES:
+        raise ValueError(f"workspace requires a list of 1 to {MAX_PACKAGES} roots")
+    base = workspace.resolve(strict=True)
+    paths = tuple(_path(base, root) for root in roots)
+    if len(set(paths)) != len(paths):
+        raise ValueError("duplicate package workspace root")
+    for path in paths:
+        if not path.is_dir():
+            raise ValueError(f"incomplete build: missing workspace directory {path}")
+    return paths
+
+
+def package_path(lock: Mapping[str, object], name: str) -> str:
+    """Return a checked package's workspace-relative POSIX path for portable references."""
+    row = _object(_object(lock["packages"], "packages")[name], "package")
+    suffix = f"{name}/{row['revision']}"
+    if "workspace" not in lock:
+        return suffix
+    workspace = _object(lock["workspace"], "workspace")
+    locations = _object(workspace["locations"], "package locations")
+    return f"{locations[name]}/{suffix}"
+
+
+def package_directory(workspace: Path, lock: Mapping[str, object], name: str) -> Path:
+    return _path(workspace.resolve(strict=True), package_path(lock, name))
+
+
+def _package_root(roots: tuple[Path, ...], name: str) -> Path:
+    matches = [root for root in roots if _path(root, name).is_dir()]
+    if not matches:
+        raise ValueError(f"incomplete build: missing package {name} in declared roots")
+    if len(matches) != 1:
+        raise ValueError(f"ambiguous package {name} in multiple workspace roots")
+    return matches[0]
 
 
 def _producer(root: Path, compiled: parser.Build) -> Object:
@@ -195,6 +238,26 @@ def resolve(workspace: Path, root_name: str, root_revision: str, producer: Objec
     if locked is not None and _encode(locked.get("producer")) != _encode(producer):
         raise ValueError("stale package lock: compiler or parser changed")
 
+    roots: tuple[Path, ...] = ()
+    locations: dict[str, str] = {}
+    pinned_locations: Object | None = None
+    config = _path(workspace, WORKSPACE_MANIFEST)
+    config_digest = None
+    configured = config.exists(follow_symlinks=False)
+    if locked is not None and configured != ("workspace" in locked):
+        raise ValueError("stale package lock: workspace manifest added or removed")
+    if configured:
+        raw_config = _read(config, MAX_SOURCE_BYTES)
+        config_digest = _sha(raw_config)
+        if locked is not None:
+            layout = _object(locked["workspace"], "workspace")
+            if layout.get("manifest_sha256") != config_digest:
+                raise ValueError("stale package lock: workspace manifest changed")
+            pinned_locations = _object(layout.get("locations"), "package locations")
+        roots = workspace_roots(workspace, raw_config)
+        files.add(config)
+        total_bytes += len(raw_config)
+
     def visit(name: str, revision: str, required_by: str) -> None:
         nonlocal total_bytes
         _token(name, NAME, "name")
@@ -209,7 +272,13 @@ def resolve(workspace: Path, root_name: str, root_revision: str, producer: Objec
         selected[name] = (revision, required_by)
         if len(selected) > MAX_PACKAGES:
             raise ValueError("package closure exceeds the package limit")
-        base = _path(workspace, f"{name}/{revision}")
+        directory = workspace
+        if roots:
+            directory = _package_root(roots, name)
+            locations[name] = directory.relative_to(workspace).as_posix()
+            if pinned_locations is not None and pinned_locations.get(name) != locations[name]:
+                raise ValueError(f"stale package lock: location for {name} changed")
+        base = _path(directory, f"{name}/{revision}")
         path = _path(base, MANIFEST)
         row = _object(pinned.get(name), f"locked package {name}") if locked is not None else {}
         raw = _read(path, MAX_SOURCE_BYTES)
@@ -305,6 +374,8 @@ def resolve(workspace: Path, root_name: str, root_revision: str, producer: Objec
 
     visit(root_name, root_revision, "workspace root")
     lock: Object = {"schema": 1, "root": [root_name, root_revision], "packages": packages, "producer": producer}
+    if config_digest is not None:
+        lock["workspace"] = {"manifest_sha256": config_digest, "locations": locations}
     if locked is not None and _encode(locked) != _encode(lock):
         raise ValueError("stale or malformed package lock inventory")
     if len(_encode(lock)) + 1 > MAX_INPUT_BYTES:
@@ -353,9 +424,9 @@ def recheck_locked_inputs(
     return closure.files
 
 
-def _authoring_paths(workspace: Path, lock: Object, name: str, revision: str) -> dict[str, Path]:
+def _authoring_paths(workspace: Path, lock: Object, name: str) -> dict[str, Path]:
     row = _object(_object(lock["packages"], "packages")[name], "root package")
-    base = workspace.resolve(strict=True) / name / revision
+    base = package_directory(workspace, lock, name)
     return {module: _path(base, rel) for module, rel in _object(row["modules"], "root modules").items()}
 
 
@@ -436,7 +507,7 @@ def checked_modules(
     with (parser.cached_build(root) if compiled is None else nullcontext(compiled)) as active_parser:
         if closure is None:
             closure = resolve(workspace, name, revision, _producer(root, active_parser), locked=lock)
-        authoring_paths = _authoring_paths(workspace, closure.lock, name, revision) if build_findings is not None else {}
+        authoring_paths = _authoring_paths(workspace, closure.lock, name) if build_findings is not None else {}
         if inspection is not None:
             if inspection.module is None:
                 root_package = _object(_object(closure.lock["packages"], "packages")[name], "root package")
