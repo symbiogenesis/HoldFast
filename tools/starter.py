@@ -18,7 +18,7 @@ RECEIPT = "manifest.json"
 COMMANDS = ("build-package", "test-package", "lock-package", "packet-example", "lsp")
 LESSON_FILES = ("holdfast-workspace.toml", "lookup.cases.toml", "examples/lookup.md", "examples/lookup.c",
                 "examples/settings.lock.json")
-LESSON_PACKAGES = ("stdlib/common", "stdlib/sequences", "examples/math-packages/settings")
+LESSON_PACKAGES = ("stdlib/core/ranges", "stdlib/sequences/byte-sequences", "examples/math-packages/settings")
 
 
 def _unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -26,6 +26,12 @@ def _unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
     if len(data) != len(pairs):
         raise ValueError("duplicate entry in release manifest")
     return data
+
+
+def _check_relative_path(name: str) -> None:
+    if ("\\" in name or ":" in name or any(part in ("", ".", "..") for part in name.split("/"))
+            or Path(name).anchor):
+        raise ValueError(f"invalid release path: {name}")
 
 
 def _inventory(raw: bytes, expected: str) -> dict[str, str]:
@@ -45,9 +51,7 @@ def _inventory(raw: bytes, expected: str) -> dict[str, str]:
     if not required.issubset(files):
         raise ValueError("incomplete starter inventory")
     for name in files:
-        if ("\\" in name or ":" in name or any(part in ("", ".", "..") for part in name.split("/"))
-                or Path(name).anchor):
-            raise ValueError(f"invalid release path: {name}")
+        _check_relative_path(name)
     return files
 
 
@@ -78,6 +82,14 @@ def _publish(source: Path, destination: Path, files: dict[str, str], *, receipt:
             with (staged / RECEIPT).open("xb") as output:
                 output.write(receipt)
             (staged / "manifest.sha256").write_text(hashlib.sha256(receipt).hexdigest(), encoding="ascii")
+        else:
+            # The lesson lock binds the original workspace manifest, including roots with no lesson packages.
+            roots = tomllib.loads((staged / "holdfast-workspace.toml").read_text(encoding="utf-8")).get("roots")
+            if not isinstance(roots, list) or not roots or not all(isinstance(root, str) for root in roots):
+                raise ValueError("invalid lesson workspace roots")
+            for root in roots:
+                _check_relative_path(root)
+                (staged / root).mkdir(parents=True, exist_ok=True)
         staged.rename(destination)
 
 
