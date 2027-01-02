@@ -17,9 +17,8 @@ type Object = dict[str, object]
 def _overlays(workspace: Path, lock: Path, raw: bytes, closure: packages.Closure,
               request: Object) -> tuple[dict[str, Path], dict[str, SourceSnapshot]]:
     paths: dict[str, Path] = {}
-    for name, row in packages._object(closure.lock["packages"], "packages").items():
-        revision = str(packages._object(row, "package")["revision"])
-        paths.update(packages._authoring_paths(workspace, closure.lock, name, revision))
+    for name in packages._object(closure.lock["packages"], "packages"):
+        paths.update(packages._authoring_paths(workspace, closure.lock, name))
     modules = {path: module for module, path in paths.items()}
     documents: dict[str, SourceSnapshot] = {}
     sources = cast("dict[str, str]", request["sources"])

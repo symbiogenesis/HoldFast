@@ -705,13 +705,11 @@ def _load_package_metadata(
     pkg_assumptions: dict[str, tuple[_DeclaredAssumption, ...]] = {}
     errors: list[str] = []
     raw_packages = cast("Mapping[str, Mapping[str, object]]", lock["packages"])
-    resolved_ws = workspace.resolve(strict=True)
     for pkg_name, entry in sorted(raw_packages.items()):
-        revision = str(entry["revision"])
         files_map = cast("Mapping[str, str]", entry["files"])
         declared_list: list[_DeclaredAssumption] = []
         names: set[str] = set()
-        base = resolved_ws / pkg_name / revision
+        base = packages.package_directory(workspace, lock, pkg_name)
         for rel_path in sorted(files_map):
             if rel_path not in _ASSUMPTION_INPUT_NAMES:
                 continue

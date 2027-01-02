@@ -64,6 +64,83 @@ def _locked_inputs() -> None:
         _refuses(workspace, "incomplete build: missing file", lock=lock)
 
 
+def _configured_workspace() -> None:
+    with temporary_directory() as directory:
+        workspace = directory.resolve()
+        lib = _write(workspace / "stdlib", "lib", "v1", {}, "Lib")
+        main = _write(workspace / "examples/apps", "main", "v1", {"lib": "v1"}, "Main")
+        producer: packages.Object = {"frontend": "fixed"}
+        flat = packages.resolve(workspace / "stdlib", "lib", "v1", producer)
+        ensure("workspace" not in flat.lock and packages.package_path(flat.lock, "lib") == "lib/v1",
+               "flat workspace format changed")
+        config = workspace / packages.WORKSPACE_MANIFEST
+        original = b'roots = ["stdlib", "examples/apps"]\n'
+        config.write_bytes(original)
+        graph = packages.resolve(workspace, "main", "v1", producer)
+        ensure(graph.scopes["Lib"] == flat.scopes["Lib"] and graph.scopes["Main"].modules == {"Main", "Lib"},
+               "workspace layout changed package identity or visibility")
+        ensure(graph.lock["workspace"] == {"manifest_sha256": hashlib.sha256(original).hexdigest(),
+                                           "locations": {"main": "examples/apps", "lib": "stdlib"}},
+               "workspace paths and manifest not bound by the lock")
+        ensure(packages.package_directory(workspace, graph.lock, "lib") == lib
+               and packages._authoring_paths(workspace, graph.lock, "main") == {"Main": main / "module.hf"},
+               "locked package source paths lost their roots")
+        with raises(ValueError, msg="publication overwrote the workspace manifest"):
+            packages._publish(config, graph.lock, graph.files)
+        with temporary_directory() as relocated:
+            shutil.copytree(workspace, relocated / "copy")
+            packages.resolve(relocated / "copy", "main", "v1", producer, locked=graph.lock)
+        config.write_bytes(original + b"\n")
+        _refuses(workspace, "workspace manifest changed", lock=graph.lock)
+        config.unlink()
+        _refuses(workspace, "workspace manifest added or removed", lock=graph.lock)
+        config.write_bytes(original)
+        replacement = workspace / "examples/apps/lib"
+        lib.parent.rename(replacement)
+        _refuses(workspace, "location for lib changed", lock=graph.lock)
+        _write(workspace / "stdlib", "lib", "v2", {}, "Lib")
+        _refuses(workspace, "ambiguous package lib", lock=graph.lock)
+        _refuses(workspace, "ambiguous package lib")
+
+
+def _workspace_boundaries() -> None:
+    with temporary_directory() as workspace:
+        _write(workspace, "main", "v1", {}, "Main")
+        plain = packages.resolve(workspace, "main", "v1", {"frontend": "fixed"})
+        (workspace / "declared").mkdir()
+        manifest = workspace / packages.WORKSPACE_MANIFEST
+        manifest.write_bytes(b'roots = ["declared"]')
+        _refuses(workspace, "workspace manifest added or removed", lock=plain.lock)
+        _refuses(workspace, "missing package main")
+        for invalid in ('"/outside"', '"../outside"', '"C:/outside"', '"."', '""', '"declared//sub"', "1"):
+            manifest.write_text(f"roots = [{invalid}]", encoding="utf-8")
+            _refuses(workspace, "invalid package-relative path")
+        for bad in ('roots = "declared"', "roots = []", 'roots = ["declared"]\nsearch = true',
+                    "roots = " + json.dumps(["declared"] * (packages.MAX_PACKAGES + 1))):
+            manifest.write_text(bad, encoding="utf-8")
+            _refuses(workspace, "workspace requires a list")
+        manifest.write_bytes(b'roots = ["declared", "declared"]')
+        _refuses(workspace, "duplicate package workspace root")
+        manifest.write_bytes(b'roots = ["declared", "missing"]')
+        _refuses(workspace, "missing workspace directory")
+
+
+def _workspace_aliases() -> None:
+    with temporary_directory() as directory:
+        workspace = directory / "workspace"
+        workspace.mkdir()
+        _write(directory / "outside", "main", "v1", {}, "Main")
+        config = workspace / packages.WORKSPACE_MANIFEST
+        config.write_bytes(b'roots = ["declared"]')
+        (workspace / "declared").symlink_to(directory / "outside", target_is_directory=True)
+        _refuses(workspace, "filesystem alias")
+        (workspace / "declared").unlink()
+        (workspace / "declared").mkdir()
+        config.rename(directory / "redirected")
+        config.symlink_to(directory / "redirected")
+        _refuses(workspace, "filesystem alias")
+
+
 def _diamond_and_cycle() -> None:
     with temporary_directory() as workspace:
         _write(workspace, "main", "v1", {"left": "v1", "right": "v1"}, "Main")
@@ -161,6 +238,9 @@ def _package_editions() -> None:
 
 def cases() -> list[Case]:
     return [Case("bound-relocatable-closure-and-file-invalidation", _locked_inputs),
+            Case("workspace-roots-bind-paths-without-changing-package-identity", _configured_workspace),
+            Case("workspace-roots-require-explicit-contained-directories", _workspace_boundaries),
+            Case("workspace-roots-refuse-aliased-inputs", _workspace_aliases, lane="guest"),
             Case("edition-selected-per-package-and-bound-in-lock", _package_editions),
             Case("package-diamonds-and-cycle-paths", _diamond_and_cycle),
             Case("distinct-module-owners-and-explicit-build-files", _declared_files_and_module_owners),

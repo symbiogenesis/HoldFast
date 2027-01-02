@@ -1400,14 +1400,12 @@ def _locked_dependencies(
 
 def _module_source_uri(workspace: Path, closure: packages.Closure, module_name: str) -> str:
     pkgs = cast("Mapping[str, object]", closure.lock["packages"])
-    resolved_ws = workspace.resolve(strict=True)
     for pkg_name, pkg_raw in pkgs.items():
         pkg_obj = cast("Mapping[str, object]", pkg_raw)
-        revision = str(pkg_obj["revision"])
         modules = cast("Mapping[str, object]", pkg_obj["modules"])
         if module_name in modules:
             rel = str(modules[module_name])
-            return (resolved_ws / pkg_name / revision / rel).as_uri()
+            return (packages.package_directory(workspace, closure.lock, pkg_name) / rel).as_uri()
     return f"holdfast-module://{module_name}"
 
 
