@@ -709,6 +709,27 @@ for (const source of [
     throw new Error(`Browser changed tuple arity or grouping: ${JSON.stringify(result)}`);
   }
 }
+for (const [expression, expected] of [
+  ["() == ()", "true"],
+  ["Parts() == (10, (), (20, 12))", "true"],
+  ["Parts() != (10, (), (20, 12))", "false"],
+  ["Some(Parts()) == Some((10, (), (20, 13)))", "false"],
+]) {
+  const result = await mod.browserApi("/api/evaluate", { source: tupleSource, expression, valueType: "bool" });
+  if (!result.ok || result.value !== expected) {
+    throw new Error(`Browser structural comparison failed for ${expression}: ${JSON.stringify(result)}`);
+  }
+}
+const repeatedPairs = [
+  "module Pairs; public bool Equal() {",
+  "let a0 = (); let b0 = ();",
+  ...Array.from({ length: 14 }, (_, i) => `let a${i + 1} = (a${i}, a${i}); let b${i + 1} = (b${i}, b${i});`),
+  "return a14 == b14; }",
+].join("\n");
+const pairLimit = await mod.browserApi("/api/compile", { source: repeatedPairs });
+if (pairLimit.ok || pairLimit.error?.kind !== "limit") {
+  throw new Error("Browser structural comparison ignored the evaluation budget");
+}
 const nestedTuple = [
   "module Tuples;",
   "public Nat Total() {",

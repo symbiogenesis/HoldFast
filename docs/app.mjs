@@ -6048,14 +6048,16 @@ export function highlightHoldFastCodeHtml(sourceText) {
   return renderedLines.join("\n");
 }
 
-function valuesEqual(a, b) {
+function valuesEqual(a, b, step) {
+  step();
   if (a === b) return true;
   if (typeof a !== typeof b || a === null || b === null) return false;
   if (typeof a === "object") {
     if (a.__kind !== b.__kind) return false;
-    if (a.__kind === "vec") {
-      if (a.length !== b.length || a.items.length !== b.items.length) return false;
-      return a.items.every((item, idx) => valuesEqual(item, b.items[idx]));
+    if (a.__kind === "unit") return true;
+    if (a.__kind === "tuple" || a.__kind === "vec") {
+      if (a.__kind === "vec" && a.length !== b.length) return false;
+      return a.items.length === b.items.length && a.items.every((item, idx) => valuesEqual(item, b.items[idx], step));
     }
     if (a.__kind === "fin") {
       return a.index === b.index && a.bound === b.bound;
@@ -6065,11 +6067,11 @@ function valuesEqual(a, b) {
       const keysA = Object.keys(a.fields);
       const keysB = Object.keys(b.fields);
       if (keysA.length !== keysB.length) return false;
-      return keysA.every((k) => valuesEqual(a.fields[k], b.fields[k]));
+      return keysA.every((k) => valuesEqual(a.fields[k], b.fields[k], step));
     }
     if (a.__kind === "ctor") {
       if (a.name !== b.name || a.args.length !== b.args.length) return false;
-      return a.args.every((arg, idx) => valuesEqual(arg, b.args[idx]));
+      return a.args.every((arg, idx) => valuesEqual(arg, b.args[idx], step));
     }
   }
   return false;
@@ -6838,7 +6840,7 @@ class MathElaborator {
             `operator '${op}' requires operands of matching types`
           );
         }
-        const eq = valuesEqual(left, right);
+        const eq = valuesEqual(left, right, () => this.step(expr.site));
         return op === "==" ? eq : !eq;
       }
       if (typeof left !== "bigint" || typeof right !== "bigint") {
