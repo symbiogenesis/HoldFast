@@ -1438,7 +1438,7 @@ checkout. Keep locks outside the export.
 
 ```console
 python tools/run.py holdfast-parser lock-package out/interfaces freehold v1 --output out/interfaces.lock
-python tools/run.py holdfast-parser check-freehold-interfaces out/interfaces out/interfaces.lock
+python tools/run.py holdfast-parser check-freehold-interfaces out/interfaces out/interfaces.lock > out/interfaces-report.json
 ```
 
 The [comparison](../../tools/toolchain/interface_review.py) replays four
@@ -1456,14 +1456,28 @@ in `utf8_byte_links`. For example, changing the capacity to 128 and locking
 again leaves the old mask in range. The comparison refuses the mismatch
 and shows that the old implementation returns zero at index 64.
 
-To try an ordinary client, copy [review/](../../examples/interface-packages/review/)
-beside `freehold/` in the same workspace. The [client](../../examples/interface-packages/review/Interfaces.hf)
-proves a slot decomposition and checks register directions and a short descriptor.
+The [review client](../../examples/interface-packages/review/Interfaces.hf)
+proves a slot decomposition and checks register directions and a short
+descriptor. Choose one [package layout](#locked-mathematical-packages)
+before locking the client.
+
+- For ordinary use, copy [review/](../../examples/interface-packages/review/)
+  beside `freehold/` in the same workspace.
+- For FreeHold's [linked comparison](https://github.com/symbiogenesis/FreeHold/blob/4714dcaa137787d5a457d05fac6c497ea07da776/tools/vos/holdfast_interface_review.py#L581),
+  copy the two files from that directory into `out/interfaces/review/v1/`.
+  The reader reconstructs the versioned lock. A manifest directly under
+  `review/` adds `direct: true` and changes the package instance.
 
 ```console
 python tools/run.py holdfast-parser lock-package out/interfaces review v1 --output out/review.lock
-python tools/run.py holdfast-parser check-assurance out/interfaces out/review.lock --preset safe --replay-rocq
+python tools/run.py holdfast-parser check-assurance out/interfaces out/review.lock --preset safe --replay-rocq > out/review-assurance.json
+python tools/run.py holdfast-parser build-package out/interfaces out/review.lock --linked-proofs --output out/review-bundle.json > out/review-build.json
 ```
+
+For the linked comparison, copy both locks, the three JSON reports,
+`review-bundle.json` and the exact [copy source](../../examples/copy_service.hf)
+to FreeHold's `out/`. Run [`holdfast-interfaces compare`](https://github.com/symbiogenesis/FreeHold/blob/4714dcaa137787d5a457d05fac6c497ea07da776/tools/README.md#offline-holdfast-interface-export)
+against the original export with all seven files.
 
 FreeHold checks its declarations against their owners at export. HoldFast
 checks the selected projections against the retained bytes. The proof
