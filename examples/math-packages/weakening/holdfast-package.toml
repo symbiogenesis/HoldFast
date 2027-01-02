@@ -6,9 +6,9 @@ target = "rocq-gallina"
 inputs = []
 
 [modules]
-"Graded.Erasure" = "Erasure.hf"
 "Graded.Weakening" = "Weakening.hf"
 
 [dependencies]
+erasure = "v1"
 renaming = "v1"
 substitution = "v1"

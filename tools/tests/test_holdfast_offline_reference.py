@@ -173,6 +173,10 @@ def _reference() -> None:
             ("Math.Queues.Work", ("Math.Queues.LinearWork", "Tasks.Worklist.ForkWork")),
             ("Math.Tries.Longest", ("Math.Tries.LongestCorrect", "Routing.Table.Forward")),
             ("Math.Matrices.Contract", ("Math.Matrices.Fuse", "Graph.Connections.Via")),
+            ("Tensor.Equivalence.Compare", ("Tensor.Equivalence.Sound", "Tensor.Conversion.Check")),
+            ("Tensor.Typing.CheckRows", ("Tensor.Typing.PreserveRows", "Tensor.Types.Demand")),
+            ("Graded.Substitution.Substitute", ("Graded.Substitution.Cancel", "Graded.Renaming.Rename")),
+            ("Graded.Evaluation.PureFinished", ("Graded.Evaluation.Visit", "Graded.Erasure.Pure")),
         ):
             article = page.partition(f'<article id="{operation}">')[2].partition("</article>")[0]
             ensure(all(f'href="#{name}"' in article for name in related), f"missing links for {operation}")

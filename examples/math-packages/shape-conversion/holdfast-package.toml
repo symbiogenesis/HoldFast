@@ -6,10 +6,9 @@ target = "rocq-gallina"
 inputs = []
 
 [modules]
-"Tensor.Equivalence" = "Conversion.hf"
 "Tensor.Rows" = "Rows.hf"
 
 [dependencies]
-conversion = "v1"
 indices = "v1"
+shape-equivalence = "v1"
 type-usage = "v1"

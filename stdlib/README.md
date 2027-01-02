@@ -14,6 +14,7 @@ describes the full release requirements.
 | [selection](selection/holdfast-package.toml) | [Math.Selection](selection/Selection.hf) gathers vector elements by checked indices and proves that reversing a pair twice restores it. |
 | [sequences](sequences/holdfast-package.toml) | [Sequences.Order](sequences/Order.hf) models slices. [Sequences.Search](sequences/Search.hf) scans bytes and searches sorted byte spans. [PairedSort](sequences/PairedSort.hf) sorts up to three key and payload pairs and guarantees that equal keys retain their payload order. |
 | [word-search](word-search/holdfast-package.toml) | [LowerBound](word-search/LowerBound.hf) finds the first position whose value is at least the key in sorted `i64` and `usize` spans. The [proofs](../tools/rocq/lower_bound_words.v) cover both word types. |
+| [checksum](checksum/holdfast-package.toml) | [StreamingChecksum](checksum/StreamingChecksum.hf) updates a rolling byte checksum and combines summaries of adjacent chunks in order. |
 | [collections](collections/holdfast-package.toml) | [Collections.Bytes](collections/Bytes.hf) implements bounded vectors, FIFO queues, maps, sets and counting. [Collections.Deque](collections/Deque.hf) extends the FIFO with operations at both ends. [Collections.PriorityQueue](collections/PriorityQueue.hf) pairs byte priorities with byte payloads. [Collections.HashMap](collections/HashMap.hf) stores 32-bit keys and values. |
 | [cuts](cuts/holdfast-package.toml) | [Sequences.Cuts](cuts/README.md) finds both ends of a run of equal bytes and counts matches with at most two binary searches. |
 | [rank](rank/holdfast-package.toml) | [Collections.Rank](rank/README.md) builds a Fenwick tree in place, updates counts, queries ranges and selects an observation by rank. The [median client](../examples/math-packages/quantiles/Quantiles.hf) uses four bytes of storage per bin. |
@@ -36,16 +37,35 @@ keep their previous assignments.
 | [tries](tries/holdfast-package.toml) | [Math.Tries](tries/README.md) supports exact and longest-prefix lookup. Changing a binding preserves every other exact binding, including descendants. | [Withdraw a route](../examples/math-packages/routing/Table.hf) |
 | [finite-maps](finite-maps/holdfast-package.toml) | [Math.Maps](finite-maps/Maps.hf) reads and updates values over a fixed range of natural keys. A range update preserves the size and all entries outside the range. | [Apply a sequence of edits](../examples/math-packages/edits/Edits.hf) |
 | [chunks](chunks/holdfast-package.toml) | [Math.Chunks](chunks/Chunks.hf) joins and folds chains. A fold can resume after any prefix and ignore chunk boundaries. | [Continue a checksum](../examples/math-packages/digest/Digest.hf) |
+| [arithmetic](arithmetic/holdfast-package.toml) | [Arithmetic](arithmetic/Arithmetic.hf) checks grid bounds and recovers coordinates. [Induction](arithmetic/Induction.hf) defines triangular sums and proves how to split them. | [Wrap a grid index or reduce a checksum](arithmetic/NumberTheory.hf) |
 | [divisibility](divisibility/holdfast-package.toml) | [Math.Divisibility](divisibility/Divisibility.hf) proves that divisibility is transitive and that a common divisor divides the sum. It also supplies a quotient and remainder for a positive divisor. | [Pack an extended order](../examples/math-packages/packing/Batches.hf) |
 | [walk](walk/holdfast-package.toml) | [Math.Walk](walk/Walk.hf) derives a traversal count from the row and column steps. | [Bound a clipped scan](../examples/math-packages/raster/Scan.hf) |
 | [dispatch](dispatch/holdfast-package.toml) | [Math.Dispatch](dispatch/Dispatch.hf) proves work bounds under reservation and transfer rules. | [Budget two jobs](../examples/math-packages/schedule/Pair.hf) |
 | [simulation](simulation/holdfast-package.toml) | [Math.Simulation](simulation/Simulation.hf) proves that two transitions preserve a relation over any finite number of steps. | [Compare cursor representations](../examples/math-packages/cursor/Offset.hf) |
-| [indices](indices/holdfast-package.toml) | [Math.Indices](indices/Indices.hf) simplifies natural-number expressions and proves that evaluation gives the same result. | [Compare tensor dimensions](../examples/math-packages/conversion/Conversion.hf) |
-| [demands](demands/holdfast-package.toml) | [Math.Demands](demands/Demands.hf) builds, adds and scales vectors of use counts. | [Count references to slots](../examples/math-packages/usage/Usage.hf) |
+| [indices](indices/holdfast-package.toml) | [Math.Indices](indices/Indices.hf) simplifies natural-number expressions and proves that evaluation gives the same result. | [Compare tensor dimensions](conversion/Conversion.hf) |
+| [demands](demands/holdfast-package.toml) | [Math.Demands](demands/Demands.hf) builds, adds and scales vectors of use counts. | [Count references to slots](usage/Usage.hf) |
 | [contexts](contexts/holdfast-package.toml) | [Math.Contexts](contexts/Contexts.hf) inserts an unused slot or replaces a slot with the demands of a substitution. | [Track uses under binders](../examples/math-packages/bindings/Bindings.hf) |
 
 The offline reference indexes `finite-maps` v1. Its [upgrade review](../docs/language/first-release.md#offline-upgrade-reviews)
 also checks the roster against the [v2 implementation](finite-maps/v2/Maps.hf).
+
+### Graded terms and tensor shapes
+
+The [structural induction proofs](../docs/tooling/elaboration-prototype.md#structural-induction)
+relate these modules to the graded calculus. Try [comparing two vector lengths](../examples/math-packages/shape-conversion/Rows.hf)
+or [checking which variables a closure captures](../examples/math-packages/weakening/Weakening.hf).
+
+| Package | Modules and laws |
+| --- | --- |
+| [conversion](conversion/holdfast-package.toml) | [Tensor.Conversion](conversion/Conversion.hf) proves that dimensions with matching normal forms evaluate to the same length. |
+| [usage](usage/holdfast-package.toml) | [Tensor.Usage](usage/Usage.hf) counts references in dimension expressions and proves when a substitution can be skipped. |
+| [type-usage](type-usage/holdfast-package.toml) | [Tensor.Types](type-usage/Types.hf) extends reference counts and substitution to vectors, boxes and function types. |
+| [shape-equivalence](shape-equivalence/holdfast-package.toml) | [Tensor.Equivalence](shape-equivalence/Equivalence.hf) compares shapes and proves that a match preserves every interpreted dimension. |
+| [typing](typing/holdfast-package.toml) | [Tensor.Typing](typing/Typing.hf) computes variable use counts and checks that type conversion preserves both demand rows. |
+| [renaming](renaming/holdfast-package.toml) | [Graded.Renaming](renaming/Renaming.hf) renames free variables under binders and proves identity and composition. |
+| [substitution](substitution/holdfast-package.toml) | [Graded.Substitution](substitution/Substitution.hf) substitutes without capturing free variables and proves that removing a fresh slot undoes weakening. |
+| [erasure](erasure/holdfast-package.toml) | [Graded.Erasure](erasure/Erasure.hf) removes annotations and boxes and checks when a pure value can be discarded. |
+| [graded-eval](graded-eval/holdfast-package.toml) | [Graded.Evaluation](graded-eval/Evaluation.hf) distinguishes values, faults and exhausted fuel. The [evaluation examples](../examples/math-packages/evaluation/Observations.hf) exercise all three outcomes. |
 
 ## Import a package
 

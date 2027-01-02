@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+name = "shape-equivalence"
+revision = "v1"
+edition = "math-2"
+target = "rocq-gallina"
+inputs = []
+
+[modules]
+"Tensor.Equivalence" = "Equivalence.hf"
+
+[dependencies]
+conversion = "v1"
+indices = "v1"
+type-usage = "v1"

@@ -83,6 +83,25 @@
     "Index", "Eval", "Add", "Multiply", "Normalize", "AddSound", "MultiplySound", "NormalizeSound", "Same", "SameSound",
 ]
 "Tensor.Conversion" = ["Convert", "Check", "OneRow"]
+"Tensor.Usage" = ["Count", "CountSize", "Substitute", "UnusedParts", "SkipUnused"]
+"Tensor.Types" = ["Shape", "Demand", "Replace", "DemandSize", "SkipType", "TypeOnly"]
+"Tensor.Equivalence" = ["Meaning", "Compare", "Sound", "Reflexive", "Symmetric", "Transitive"]
+"Tensor.Typing" = [
+    "Cost", "Outer", "Compute", "Shorter", "OuterWidth", "Width", "ConsDemand", "EqualRows", "EqualSound",
+    "EqualRefl", "CheckRows", "PreserveRows",
+]
+"Graded.Renaming" = [
+    "Term", "Up", "ShiftUnder", "Rename", "LiftIdentity", "Identity", "LiftCompose", "Compose", "Pointwise",
+]
+"Graded.Substitution" = ["Reference", "Across", "Locate", "LocateShift", "Lift", "Resolve", "Substitute", "Cancel"]
+"Graded.Erasure" = [
+    "Pure", "Unused", "Code", "Erase", "EraseUnused", "Extend", "Initial", "EmptyMask", "KeepSlot", "DropSlot",
+]
+"Graded.Evaluation" = [
+    "Value", "Outcome", "Lookup", "PlusValues", "Select", "Prepend", "Project", "Pack", "Invoke", "Unpack",
+    "LocalValue", "Visit", "Run", "Finished", "PrependFinished", "PackFinished", "PureFinished", "Formed",
+    "Produced", "CellProgress", "BoxProgress", "Progress",
+]
 "Math.Demands" = [
     "Size", "Zeros", "Basis", "Scale", "Sum", "ZerosSize", "BasisSize", "ScaleSize", "SumSize", "ZeroLeft", "ZeroRight",
     "ScaleZero", "ScaleOne", "ScaleProduct", "ScaleSum", "Coordinate", "BasisAt", "SumAt",
@@ -127,6 +146,26 @@
 "Math.Indices.Multiply" = ["Math.Indices.MultiplySound"]
 "Math.Indices.Normalize" = ["Math.Indices.NormalizeSound"]
 "Math.Indices.Same" = ["Math.Indices.SameSound"]
+"Tensor.Usage.Count" = ["Tensor.Usage.CountSize", "Tensor.Usage.UnusedParts"]
+"Tensor.Usage.Substitute" = ["Tensor.Usage.SkipUnused"]
+"Tensor.Types.Demand" = ["Tensor.Types.DemandSize", "Tensor.Types.TypeOnly", "Tensor.Typing.ConsDemand"]
+"Tensor.Types.Replace" = ["Tensor.Types.SkipType"]
+"Tensor.Equivalence.Compare" = ["Tensor.Equivalence.Sound"]
+"Tensor.Equivalence.Meaning" = ["Tensor.Equivalence.Reflexive", "Tensor.Equivalence.Symmetric", "Tensor.Equivalence.Transitive"]
+"Tensor.Typing.Outer" = ["Tensor.Typing.OuterWidth"]
+"Tensor.Typing.Compute" = ["Tensor.Typing.Width"]
+"Tensor.Typing.EqualRows" = ["Tensor.Typing.EqualSound", "Tensor.Typing.EqualRefl"]
+"Tensor.Typing.CheckRows" = ["Tensor.Typing.PreserveRows"]
+"Graded.Renaming.Up" = ["Graded.Renaming.ShiftUnder", "Graded.Renaming.LiftIdentity", "Graded.Renaming.LiftCompose"]
+"Graded.Renaming.Rename" = ["Graded.Renaming.Identity", "Graded.Renaming.Compose", "Graded.Renaming.Pointwise"]
+"Graded.Substitution.Locate" = ["Graded.Substitution.LocateShift"]
+"Graded.Substitution.Substitute" = ["Graded.Substitution.Cancel"]
+"Graded.Erasure.Erase" = ["Graded.Erasure.EraseUnused"]
+"Graded.Erasure.Initial" = ["Graded.Erasure.EmptyMask"]
+"Graded.Erasure.Extend" = ["Graded.Erasure.KeepSlot", "Graded.Erasure.DropSlot"]
+"Graded.Evaluation.Prepend" = ["Graded.Evaluation.PrependFinished", "Graded.Evaluation.CellProgress"]
+"Graded.Evaluation.Pack" = ["Graded.Evaluation.PackFinished", "Graded.Evaluation.BoxProgress"]
+"Graded.Evaluation.Visit" = ["Graded.Evaluation.PureFinished", "Graded.Evaluation.Progress"]
 "Math.Demands.Zeros" = ["Math.Demands.ZerosSize", "Math.Demands.ZeroLeft", "Math.Demands.ZeroRight"]
 "Math.Demands.Basis" = ["Math.Demands.BasisSize", "Math.Demands.BasisAt"]
 "Math.Demands.Scale" = ["Math.Demands.ScaleSize", "Math.Demands.ScaleZero", "Math.Demands.ScaleOne", "Math.Demands.ScaleProduct", "Math.Demands.ScaleSum"]
@@ -206,6 +245,26 @@
 "Math.Indices.Index" = ["Math.Indices.Eval", "Math.Indices.Same", "Math.Indices.Normalize"]
 "Math.Indices.Normalize" = ["Math.Indices.Add", "Math.Indices.Multiply", "Tensor.Conversion.Convert"]
 "Tensor.Conversion.Check" = ["Math.Indices.SameSound", "Tensor.Conversion.Convert", "Tensor.Conversion.OneRow"]
+"Tensor.Usage.Count" = ["Math.Indices.Index", "Math.Demands.Basis", "Tensor.Usage.Substitute", "Tensor.Types.Demand"]
+"Tensor.Types.Shape" = ["Tensor.Types.Demand", "Tensor.Types.Replace", "Tensor.Equivalence.Meaning"]
+"Tensor.Types.SkipType" = ["Tensor.Usage.SkipUnused"]
+"Tensor.Equivalence.Compare" = ["Tensor.Conversion.Check", "Tensor.Equivalence.Meaning", "Tensor.Typing.CheckRows"]
+"Tensor.Typing.Compute" = ["Tensor.Typing.Cost", "Tensor.Typing.Outer", "Tensor.Typing.Shorter", "Tensor.Typing.CheckRows"]
+"Tensor.Typing.CheckRows" = ["Tensor.Typing.EqualRows", "Tensor.Types.Demand"]
+"Graded.Renaming.Term" = ["Graded.Renaming.Rename", "Graded.Substitution.Substitute", "Graded.Erasure.Erase", "Graded.Evaluation.Run"]
+"Graded.Renaming.Up" = ["Math.Contexts.Shift", "Graded.Renaming.Rename"]
+"Graded.Substitution.Locate" = ["Graded.Substitution.Reference", "Graded.Substitution.Across", "Graded.Substitution.Resolve"]
+"Graded.Substitution.Substitute" = ["Graded.Substitution.Locate", "Graded.Substitution.Lift", "Graded.Renaming.Rename"]
+"Graded.Erasure.Erase" = ["Graded.Erasure.Code", "Graded.Erasure.Pure", "Graded.Erasure.Unused"]
+"Graded.Erasure.Unused" = ["Graded.Erasure.Initial", "Graded.Erasure.Extend"]
+"Graded.Evaluation.Run" = ["Graded.Evaluation.Value", "Graded.Evaluation.Outcome", "Graded.Evaluation.Visit"]
+"Graded.Evaluation.Visit" = [
+    "Graded.Evaluation.Lookup", "Graded.Evaluation.PlusValues", "Graded.Evaluation.Select", "Graded.Evaluation.Prepend",
+    "Graded.Evaluation.Project", "Graded.Evaluation.Pack", "Graded.Evaluation.Invoke", "Graded.Evaluation.Unpack",
+    "Graded.Evaluation.LocalValue",
+]
+"Graded.Evaluation.PureFinished" = ["Graded.Erasure.Pure", "Graded.Evaluation.Finished"]
+"Graded.Evaluation.Progress" = ["Graded.Evaluation.Formed", "Graded.Evaluation.Produced"]
 "Math.Demands.Coordinate" = ["Math.Demands.BasisAt", "Math.Demands.SumAt"]
 "Math.Demands.Size" = ["Math.Demands.ZerosSize", "Math.Demands.BasisSize", "Math.Demands.SumSize", "Math.Demands.ScaleSize"]
 "Math.Contexts.Insert" = ["Math.Contexts.Shift", "Math.Contexts.Splice", "Math.Demands.Basis"]

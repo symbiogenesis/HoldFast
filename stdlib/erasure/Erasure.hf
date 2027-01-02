@@ -19,6 +19,7 @@ public definition bool Unused<T>(Nat k, Renaming.Term<T> term)
     Renaming.Var(i) => k != i, Renaming.Number(n) => true, Renaming.Truth(b) => true, Renaming.Add(x, y) => Unused<T>(k, x) && Unused<T>(k, y), Renaming.Branch(test, x, y) => Unused<T>(k, test) && Unused<T>(k, x) && Unused<T>(k, y), Renaming.Nil(element) => true, Renaming.Cons(x, y) => Unused<T>(k, x) && Unused<T>(k, y), Renaming.Head(x) => Unused<T>(k, x), Renaming.Lambda(q, parameter, body) => Unused<T>(Succ(k), body), Renaming.Apply(x, y) => Unused<T>(k, x) && Unused<T>(k, y), Renaming.Wrap(q, x) => Unused<T>(k, x), Renaming.Open(q, x, body) => Unused<T>(k, x) && Unused<T>(Succ(k), body), Renaming.Bind(q, x, body) => Unused<T>(k, x) && Unused<T>(Succ(k), body), Renaming.Fix(q, parameter, output, body) => Unused<T>(Succ(Succ(k)), body),
 };
 
+/// Terms after removing type annotations, grades and boxes. Skip stands in for a discarded value.
 public inductive Code
 {
     Skip;
