@@ -6,6 +6,7 @@ path = [
     ".github/**",
     "docs/*.html",
     "docs/*.mjs",
+    "docs/compiler/*.mjs",
     "docs/*.css",
     "docs/holdfast-icon.svg",
     "docs/playground-preview.png",
