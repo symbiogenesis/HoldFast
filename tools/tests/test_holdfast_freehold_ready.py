@@ -131,6 +131,20 @@ def _bundle() -> None:
             ready._bundle(root, "new", "base", index)
 
 
+def _reader_status() -> None:
+    with (temporary_directory() as root, patch.object(ready.subprocess, "run") as git,
+          patch.object(ready.packet_protected, "_tools") as tools):
+        git.return_value.stdout = b"?? new-evidence\0"
+        with raises(ValueError):
+            ready._inputs(root, root, root / "compiler")
+        command = git.call_args.args[0]
+        ensure("--no-optional-locks" in command and "--ignore-submodules=none" in command
+               and "--untracked-files=normal" in command and git.call_args.kwargs["check"]
+               and git.call_args.kwargs["timeout"] > ready.corpus.GIT_TIMEOUT,
+               "mounted FreeHold review omitted changes or used the short listing budget")
+        tools.assert_not_called()
+
+
 def _failure_record() -> None:
     with temporary_directory() as temp:
         reader = temp / "FreeHold"
@@ -170,5 +184,6 @@ def cases() -> list[Case]:
         Case("FreeHold binds the full replay before a reused pin", _packet_base),
         Case("FreeHold checks the Q35 reader, candidate, controls and cases", _q35),
         Case("FreeHold retains all ten history rechecks for the combined bundle", _bundle),
+        Case("FreeHold rejects a dirty reader before launching the compiler", _reader_status),
         Case("FreeHold guest failure preserves prior results and never publishes a pin", _failure_record),
     ]

@@ -114,7 +114,15 @@ def _tests(root: Path, jobs: int | None, output: Path) -> dict[str, int]:
 
 
 def _inputs(root: Path, freehold: Path, compiler: Path) -> Report:
-    if corpus._git(freehold, "status", "--porcelain", "-z", "--ignore-submodules=none"):
+    # The separate FreeHold evidence tree can take over a minute to scan on
+    # a Windows mount. Avoid rewriting its index from the guest.
+    status = subprocess.run(
+        [proofenv.git_executable(), "--no-optional-locks", "status", "--porcelain", "-z",
+         "--untracked-files=normal", "--ignore-submodules=none"],
+        cwd=freehold, env=corpus.git_environment(freehold), check=True, timeout=300,
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+    )
+    if status.stdout:
         raise ValueError("use a clean FreeHold reader checkout")
     tools = packet_protected._tools(compiler)
     if tools["ccomp"]["sha256"] != packet_clight._CCOMP:
@@ -347,7 +355,7 @@ def main(argv: list[str] | None = None) -> int:
                     json.dump(counts, stream, sort_keys=True, indent=2)
                     stream.write("\n")
             return 0
-        for variable in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"):
+        for variable in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "VOS_GIT_DIR"):
             os.environ.pop(variable, None)
         os.environ.update(HOLDFAST_TARGET=str(args.freehold.resolve() / "tools/holdfast-target.json"),
                           VOS_MODEL=str(args.freehold.resolve() / "model"),
