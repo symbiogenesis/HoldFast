@@ -1,9 +1,10 @@
-<!-- description: Use HoldFast byte vectors, ring queues, maps and sets in caller-supplied storage. Check capacity limits and replay the collection contracts with Rocq. -->
+<!-- description: Use HoldFast byte collections and a 32-bit hash map in caller-supplied storage. Check capacity limits and replay the collection contracts with Rocq. -->
 
 # Bounded byte collections
 
 Use [Collections.Bytes](../../examples/math-packages/collections/v1/Bytes.hf)
 to keep a vector, ring FIFO, map or set in caller-supplied storage.
+For 32-bit keys and values, use the [hash map](#hash-map-for-32-bit-keys).
 The [importing client](../../examples/math-packages/containers/v1/Client.hf)
 logs a byte, schedules and dispatches bytes, and reads and saves settings.
 To check its contracts against the locked provider, run these commands from
@@ -39,6 +40,57 @@ retain old bytes. A shared element loan still in use blocks removal.
 Copy the value first if you need to use it after removal.
 [Public library contract](../language/first-release.md#public-standard-library) ·
 [Relocation rules](../language/first-release.md#relocation-and-storage-reuse)
+
+## Hash map for 32-bit keys
+
+Import [`Collections.HashMap`](../../examples/math-packages/collections/v1/HashMap.hf)
+from `collections` revision `v1`. Give it two disjoint, initialized
+`Span<byte>` buffers. For capacity `c`, supply `c` bytes of `tags`, at least
+`8c` bytes of `entries` and a `usize` count. For example, 256 slots take
+256 tag bytes and 2,048 entry bytes. Use the same buffers and count
+throughout. Start with `var count = 0usize;` and call
+`HashMap.Clear(ref tags, ref count)` before the first
+insertion. It zeroes the tags and count, leaving the entry bytes alone.
+
+| Call | On success | On failure |
+| --- | --- | --- |
+| `HashMap.Put(ref tags, ref entries, ref count, key, value, ref prior)` | A new key increases the count and leaves `prior` alone. Replacement writes the previous value to `prior`, even in a full table. | A new key in a full table returns `false` without changing anything. |
+| `HashMap.Lookup(in tags, in entries, key, ref value)` | Copies the stored value and returns `true`. | A miss returns `false` and leaves `value` alone. |
+| `HashMap.Remove(ref tags, ref entries, ref count, key, ref prior)` | Copies the removed value to `prior`, decreases the count and repairs the probe sequence. | A miss returns `false` without changing anything. |
+
+All `u32` keys and values work, including zero. The
+[route lookup](../../examples/math-packages/containers/v1/Client.hf#ReadRoute)
+passes the default gateway as the output so that a miss keeps the default.
+With zero slots, all three calls return `false`. Only the map operations
+should change the buffers and count. Removed and cleared entries can
+retain their previous bytes.
+
+For short probes, choose a power of two with room to spare. At half load,
+the 256-slot example holds 128 bindings. A multiply and two XOR shifts mix
+the key. A power of two uses a mask to select the starting slot. Other
+nonzero capacities use one remainder per bucket calculation. Linear
+probing wraps at the end. A zero tag stops the search. A live tag holds
+seven hash bits and a set high bit. Only a matching tag triggers a full
+key comparison. Each entry stores the little-endian key followed by its
+little-endian value.
+
+Lookup and insertion inspect at most `c` slots. Deletion can examine
+another `c - 1` slots after a hit. It moves an entry back only when its
+probe path crosses the gap, then clears the final gap. This keeps displaced
+keys reachable without accumulating deleted markers. All operations use
+constant scratch space. The deterministic hash is for trusted inputs.
+Keys chosen to collide can force linear work.
+
+Run `python3 tools/run.py test --only holdfast_hashmap --require-toolchain`
+in Linux or WSL. The [native tests](../../tools/tests/test_holdfast_hashmap.py)
+check generated C11 against an independent dictionary and measure optimized
+lookups. The [comparison](../../tools/tests/fixtures/hashmap.c) uses the
+same shuffled byte-sized queries and equal numbers of hits and misses
+for both maps. A linear scan can be faster for a handful of byte keys.
+The larger run keeps 32,768 bindings in 65,536 slots and measures
+lookups and remove-and-insert pairs on shuffled 32-bit keys. Each timing
+is the median of seven batches of 131,072 operations after a warm-up.
+The tests check results and access bounds independently of elapsed time.
 
 ## Counting by key
 
@@ -167,7 +219,7 @@ afterward. Reusing the vacated storage requires fresh initialization.
 
 ## Cost and replay
 
-At capacity `c`, the caller supplies `c` bytes for the vector, ring or set,
+For `Collections.Bytes` at capacity `c`, the caller supplies `c` bytes for the vector, ring or set,
 and `2c` bytes for the map, plus the descriptors and scalar state above.
 Apart from relocation, vector and FIFO operations make at most one byte access. A map or set
 operation compares at most `count` keys. Beyond the scan, map removal

@@ -13586,3 +13586,25 @@ A comparison still exposes the following binder separator. The
 [comparison fixture](../../tools/tests/test_holdfast_native_parser.py#_comparison)
 checks parameter and iteration grades, position binding and application
 counts against the independent parse. [Native parsing](../../PLAN.md#q25de)
+
+## Bounded hash map for 32-bit keys
+
+The [collections package](../../examples/math-packages/collections/v1/HashMap.hf)
+supports lookup, insertion, replacement, removal and clearing in caller-owned
+storage. The [locked replay](../../tools/tests/test_holdfast_bounded_collections.py#_client)
+checks the source contracts and the importing route lookup. These include
+lookup and removal results relative to the probe, count on removal and
+preservation on refusal. The [native histories](../../tools/tests/fixtures/hashmap.c)
+compare the generated operations with independent bindings across 27 capacities
+through 512, including matching fingerprints, wraparound and removal from
+a full table. The [cost checks](../tooling/bounded-collections.md#hash-map-for-32-bit-keys)
+cover this initialized byte layout. The general [collection laws](../../PLAN.md#q25hk)
+also require ownership and lowering evidence.
+
+On a local WSL run with GCC 15.2 at `-O2`, median lookup time at half
+capacity and 50% hits was 6.23 ns for 128 bindings, versus 8.36 ns for
+the byte scan. With eight bindings the scan took 4.51 ns and the hash
+map took 5.95 ns. At 32,768 bindings with full-width keys, the hash map
+took 7.49 ns per lookup and 28.71 ns per removal and fresh insertion.
+These [measurements](../../tools/tests/test_holdfast_hashmap.py#_benchmark)
+describe this host and workload.
