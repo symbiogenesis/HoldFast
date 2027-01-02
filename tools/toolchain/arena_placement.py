@@ -12,7 +12,7 @@ from typing import cast
 
 import toolchain as pure
 from toolchain import arena_consumer, rocq_cache, solver_ledger
-from toolchain.ast import HoldFastError
+from toolchain.ast import HoldFastError, Module, Name, trivia_end
 from toolchain.hashing import read_bounded, sha256_bytes
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -28,12 +28,25 @@ THEOREMS = ("extent_spec", "reservation_spec", "available_spec", "alias_spec", "
             "claim_spec", "current_spec", "address_spec", "release_and_reuse")
 
 
+def _checker_module(source: bytes) -> Module:
+    """Parse the library predicates with the [single-name grammar](../../docs/tooling/pure-prototype.md#source-fragment)."""
+    start = trivia_end(source, 0)
+    name = "Core.ArenaPlacement"
+    header = f"module {name};".encode()
+    if not source.startswith(header, start):
+        raise ValueError(f"expected the {name} module declaration")
+    # Keep byte positions and all declarations intact. Restore the qualified name before translation.
+    local = source[:start] + header.replace(b".", b"_") + source[start + len(header):]
+    parsed = pure.parse_module(local)
+    return Module(Name(name, parsed.name.site), parsed.declarations)
+
+
 class Checker:
     """Elaborate once. Each call uses the checked body and its own evaluation budget."""
 
     def __init__(self, root: Path = ROOT) -> None:
         self.source = (root / "stdlib/core/arena-placement/ArenaPlacement.hf").read_bytes()
-        self.module = pure.parse_module(self.source)
+        self.module = _checker_module(self.source)
         self.engine = pure._Elaborator()
         self.gallina = pure._translate(self.source, self.module, elaborator=self.engine).gallina
         self.proofs = (root / "tools/rocq/arena_placement.v").read_bytes()

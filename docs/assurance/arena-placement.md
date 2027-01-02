@@ -117,7 +117,12 @@ The caller must ensure device quiescence before reuse.
 
 The [Rocq proofs](../../tools/rocq/arena_placement.v) import the actual
 Gallina output of the [pure compiler](../tooling/pure-prototype.md).
-The command requires kernel replay and an empty assumptions audit.
+Its grammar accepts a single identifier for the module name. The
+[placement tool](../../tools/toolchain/arena_placement.py#_checker_module)
+checks the `module Core.ArenaPlacement;` header and substitutes an underscore
+for its dot during parsing. It restores the qualified name before emitting
+Gallina. The function bodies, source positions and original file digest
+stay intact. The command requires kernel replay and an empty assumptions audit.
 The theorems characterize extent, alias and pool decisions, validate
 reservation bounds and establish that accepted slots exclude reserved
 bytes. The interval theorem relates a nested check over both lifetime

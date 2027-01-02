@@ -2,7 +2,7 @@
 (* Import the actual translation of [the checker](../../stdlib/core/arena-placement/ArenaPlacement.hf). *)
 From Stdlib Require Import Bool.Bool Arith.PeanoNat Lists.List Lia.
 Require Import ArenaSource.
-Import HoldFast_ArenaPlacement.
+Import HoldFast_Core_ArenaPlacement.
 
 Module ArenaProof.
 

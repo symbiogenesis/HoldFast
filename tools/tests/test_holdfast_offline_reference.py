@@ -175,7 +175,8 @@ def _reference() -> None:
                "missing or ambiguous offline entries")
         ensure("Sequences.PairedSort.SwapPairs" not in ids and "Core.Ranges.CancelCommonStart" not in ids, "private declarations indexed")
         for operation, related in (
-            ("ArenaPlacement.Address", ("ArenaPlacement.Extent", "ArenaPlacement.Claim", "ArenaPlacement.Current")),
+            ("Core.ArenaPlacement.Address", ("Core.ArenaPlacement.Extent", "Core.ArenaPlacement.Claim",
+                                             "Core.ArenaPlacement.Current")),
             ("Math.Arithmetic.Offset", ("Math.Arithmetic.RecoverCoordinates", "Math.NumberTheory.WrapGrid")),
             ("Math.TriangularNumbers.SumTo", ("Math.TriangularNumbers.SumToClosedForm", "Math.TriangularNumbers.SumToAddition")),
             ("Core.Ranges.InRange", ("Core.Ranges.Contains", "Core.Ranges.InIntersection")),

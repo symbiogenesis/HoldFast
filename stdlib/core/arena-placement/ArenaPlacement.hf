@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // [Checked placement and exclusive byte access](../../../docs/assurance/arena-placement.md).
-module ArenaPlacement;
+module Core.ArenaPlacement;
 
 /// Each extent must have a live interval and fit the selected pool.
 public bool Extent(Nat capacity, Nat offset, Nat size, Nat alignment, Nat start, Nat limit)

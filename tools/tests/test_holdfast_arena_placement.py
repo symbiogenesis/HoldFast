@@ -13,10 +13,15 @@ from unittest.mock import patch
 from tests.harness import Case, ensure, raises, temporary_directory
 from toolchain import arena_consumer, arena_lifetimes
 from toolchain import arena_placement as ap
+from toolchain.hashing import sha256_bytes
 
 
 def _proofs() -> None:
     engine = ap.Checker()
+    ensure(engine.module.name.text == "Core.ArenaPlacement" and sha256_bytes(engine.source) in engine.gallina,
+           "placement proofs lost the library module or original source digest")
+    with raises(ValueError):
+        ap._checker_module(b"// module Core.ArenaPlacement;\n" + engine.source.replace(b"module Core.", b"module Other."))
     engine.replay()
     # Each weaker bound must invalidate the actual translation's proof.
     original = engine.gallina

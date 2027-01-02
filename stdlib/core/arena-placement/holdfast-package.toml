@@ -6,6 +6,6 @@ target = "rocq-gallina"
 inputs = []
 
 [modules]
-"ArenaPlacement" = "ArenaPlacement.hf"
+"Core.ArenaPlacement" = "ArenaPlacement.hf"
 
 [dependencies]
