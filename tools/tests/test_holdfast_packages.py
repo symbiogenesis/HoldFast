@@ -134,6 +134,25 @@ def _direct_manifests() -> None:
                and relocated.scopes == graph.scopes, "moving identical sources changed package identity")
 
 
+def _configured_selections() -> None:
+    with temporary_directory() as workspace:
+        core = workspace / "stdlib/core"
+        clients = workspace / "examples/apps"
+        (workspace / packages.WORKSPACE_MANIFEST).write_bytes(b'roots = ["examples/apps", "stdlib/core"]')
+        _write(workspace, "unlisted", "v1", {}, "Unlisted", direct=True)
+        _write(core, "lib", "v1", {}, "Lib", direct=True)
+        _write(core, "lib", "v2", {}, "NewLib")
+        _write(clients, "main", "v1", {"lib": "v2"}, "Main")
+        ensure(packages.package_selections(workspace) == [("lib", "v1"), ("lib", "v2"), ("main", "v1")],
+               "workspace enumeration missed a declared revision or searched outside the declared roots")
+        _write(clients, "lib", "v3", {}, "ThirdLib")
+        with raises(ValueError, msg="enumerated a package split across roots"):
+            packages.package_selections(workspace)
+        _write(clients, "lib", "v1", {}, "DuplicateLib")
+        with raises(ValueError, msg="enumerated the same revision in different roots"):
+            packages.package_selections(workspace)
+
+
 def _workspace_boundaries() -> None:
     with temporary_directory() as workspace:
         _write(workspace, "main", "v1", {}, "Main")
@@ -271,6 +290,7 @@ def cases() -> list[Case]:
     return [Case("bound-relocatable-closure-and-file-invalidation", _locked_inputs),
             Case("workspace-roots-bind-paths-without-changing-package-identity", _configured_workspace),
             Case("direct manifests coexist with distinct pinned revisions", _direct_manifests),
+            Case("enumerate exact revisions across declared package roots", _configured_selections),
             Case("workspace-roots-require-explicit-contained-directories", _workspace_boundaries),
             Case("workspace-roots-refuse-aliased-inputs", _workspace_aliases, lane="guest"),
             Case("edition-selected-per-package-and-bound-in-lock", _package_editions),

@@ -140,16 +140,24 @@ def manifest_location(path: Path, manifest: Mapping[str, object]) -> tuple[Path,
 
 
 def package_selections(workspace: Path) -> list[tuple[str, str]]:
-    """Enumerate the exact manifest selections in one package root."""
-    root = workspace.resolve(strict=True)
+    """Enumerate direct and revision-specific packages in the workspace's declared roots."""
+    workspace = workspace.resolve(strict=True)
+    config = _path(workspace, WORKSPACE_MANIFEST)
+    roots = (workspace,)
+    if config.exists(follow_symlinks=False):
+        roots = workspace_roots(workspace, _read(config, MAX_SOURCE_BYTES))
     selections: set[tuple[str, str]] = set()
-    for pattern in (f"*/{MANIFEST}", f"*/*/{MANIFEST}"):
-        for path in root.glob(pattern):
-            raw = _read(_path(root, path.relative_to(root).as_posix()), MAX_SOURCE_BYTES)
-            folder, name, revision = manifest_location(path, tomllib.loads(raw.decode("utf-8")))
-            if folder != root or (name, revision) in selections:
-                raise ValueError(f"invalid or duplicate package location for {name}@{revision}: {path}")
-            selections.add((name, revision))
+    for root in roots:
+        for pattern in (f"*/{MANIFEST}", f"*/*/{MANIFEST}"):
+            for path in root.glob(pattern):
+                raw = _read(_path(root, path.relative_to(root).as_posix()), MAX_SOURCE_BYTES)
+                folder, name, revision = manifest_location(path, tomllib.loads(raw.decode("utf-8")))
+                if folder != root or (name, revision) in selections:
+                    raise ValueError(f"invalid or duplicate package location for {name}@{revision}: {path}")
+                selections.add((name, revision))
+    if len(roots) > 1:
+        for name in sorted({name for name, _ in selections}):
+            _package_root(roots, name)
     return sorted(selections)
 
 
