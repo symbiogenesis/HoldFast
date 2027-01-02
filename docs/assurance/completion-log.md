@@ -13671,3 +13671,24 @@ updates, pruning and longest-prefix selection through the
 The [matrix checks](../../tools/tests/test_holdfast_matrices.py) replay
 typed contractions, fusion and the [two-hop count](../../examples/math-packages/connections/Connections.hf),
 and reject mismatched dimensions and a skipped reduction step.
+
+## Benchmark controls and arena observations
+
+The [checksum trial](../language/first-release.md#checking-a-generated-schedule)
+ran on AArch64 WSL with GCC 15.2 and Clang 21.1. At both `-O0` and `-O2`
+each compiler pair produced the same observations across 94,208 checked
+prefixes, including 2,048 runs of the C++ loop. The [controls](../../tools/tests/test_holdfast_streaming_schedule.py)
+reject mismatched targets, reordered samples and an incorrect result
+on a nonzero seed. The [word counter](../../tools/tests/test_holdfast_word_count_spans.py)
+detected changed span permissions and bounds after a batch. The
+[trace budget](../../tools/tests/test_holdfast_trace_benchmark.py) rejects
+zero durations and impossible bookkeeping times. A [replay limit](../../tools/tests/test_holdfast_model_replay.py)
+leaves the measured reachability time unchanged.
+
+The [arena observer](../tooling/model-checking.md#checking-every-edge)
+recorded 45 actions across 14 reachable edges of the two-grant model.
+The `-O0` and `-O2` builds agreed. Rocq checked the decoded `-O2`
+recordings and edge coverage with no reported assumptions. The observer
+replayed two [arena faults](../../tools/toolchain/arena_systems_trial.py)
+that allowed an early reset or cleared a new grant on a stale completion.
+The [device binding](../../PLAN.md#q25bs) remains open.
