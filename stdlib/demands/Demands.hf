@@ -4,12 +4,7 @@ module Math.Demands;
 import Math.Chunks;
 
 /// Count the coordinates in a vector.
-public definition Nat Size(Chunks.Chain<Nat> u)
-    decreases u
-=> match (u)
-{
-    Chunks.Empty => 0, Chunks.Link(_, xs) => Succ(Size(xs)),
-};
+public definition Nat Size(Chunks.Chain<Nat> u) => Chunks.Length(u);
 
 /// A vector of n zeroes.
 public definition Chunks.Chain<Nat> Zeros(Nat n)

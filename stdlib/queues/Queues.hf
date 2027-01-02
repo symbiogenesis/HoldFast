@@ -47,6 +47,9 @@ public definition Chunks.Chain<T> Contents<T>(Queue<T> q) => match (q)
     Stacks(front, rear) => Chunks.Append<T>(front, ReverseOnto<T>(rear, Chunks.Empty<T>())),
 };
 
+/// Count links in a chain.
+public definition Nat Length<T>(Chunks.Chain<T> items) => Chunks.Length(items);
+
 /// Reconstruct the sequence observed by a caller from one removal.
 public definition Chunks.Chain<T> Restore<T>(Removal<T> outcome) => match (outcome)
 {
@@ -68,21 +71,6 @@ proof
     }
 }
 
-private theorem Associate<T>(Chunks.Chain<T> left, Chunks.Chain<T> middle, Chunks.Chain<T> right)
-    decreases left
-    ensures Chunks.Append<T>(left, Chunks.Append<T>(middle, right)) == Chunks.Append<T>(Chunks.Append<T>(left, middle), right)
-proof
-{
-    match (left)
-    {
-        Chunks.Empty => assert Chunks.Append<T>(middle, right) == Chunks.Append<T>(middle, right);
-        Chunks.Link(x, xs) =>
-        {
-            assert Chunks.Append<T>(xs, Chunks.Append<T>(middle, right)) == Chunks.Append<T>(Chunks.Append<T>(xs, middle), right) by Associate<T>(xs, middle, right);
-        }
-    }
-}
-
 /// Every enqueue extends the removal order by exactly its argument.
 public theorem AppendEntry<T>(Queue<T> q, T item)
     ensures Contents<T>(Enqueue<T>(q, item)) == Chunks.Append<T>(Contents<T>(q), Chunks.Link<T>(item, Chunks.Empty<T>()))
@@ -95,20 +83,8 @@ proof
             let suffix = Chunks.Link<T>(item, Chunks.Empty<T>());
             let ready = ReverseOnto<T>(rear, Chunks.Empty<T>());
             assert ReverseOnto<T>(rear, suffix) == Chunks.Append<T>(ready, suffix) by ReverseSuffix<T>(rear, Chunks.Empty<T>(), suffix);
-            assert Chunks.Append<T>(front, Chunks.Append<T>(ready, suffix)) == Chunks.Append<T>(Chunks.Append<T>(front, ready), suffix) by Associate<T>(front, ready, suffix);
+            assert Chunks.Append(front, Chunks.Append(ready, suffix)) == Chunks.Append(Chunks.Append(front, ready), suffix) by Chunks.Associate(front, ready, suffix);
         }
-    }
-}
-
-private theorem EmptySuffix<T>(Chunks.Chain<T> items)
-    decreases items
-    ensures Chunks.Append<T>(items, Chunks.Empty<T>()) == items
-proof
-{
-    match (items)
-    {
-        Chunks.Empty => assert Chunks.Empty<T>() == Chunks.Empty<T>();
-        Chunks.Link(x, xs) => assert Chunks.Append<T>(xs, Chunks.Empty<T>()) == xs by EmptySuffix<T>(xs);
     }
 }
 
@@ -119,7 +95,7 @@ proof
     match (ready)
     {
         Chunks.Empty => assert Chunks.Empty<T>() == Chunks.Empty<T>();
-        Chunks.Link(x, xs) => assert Chunks.Append<T>(xs, Chunks.Empty<T>()) == xs by EmptySuffix<T>(xs);
+        Chunks.Link(_, xs) => assert Chunks.Append(xs, Chunks.Empty<T>()) == xs by Chunks.EmptySuffix(xs);
     }
 }
 
@@ -157,7 +133,7 @@ proof
 {
     match (items)
     {
-        Chunks.Empty => assert Chunks.Append<T>(Contents<T>(q), Chunks.Empty<T>()) == Contents<T>(q) by EmptySuffix<T>(Contents<T>(q));
+        Chunks.Empty => assert Chunks.Append(Contents(q), Chunks.Empty<T>()) == Contents(q) by Chunks.EmptySuffix(Contents(q));
         Chunks.Link(x, xs) =>
         {
             let updated = Enqueue<T>(q, x);
@@ -169,9 +145,22 @@ proof
                 Contents<T>(EnqueueAll<T>(updated, xs));
                 == Chunks.Append<T>(Contents<T>(updated), xs) by AppendBatch<T>(updated, xs);
                 == Chunks.Append<T>(Chunks.Append<T>(prior, entry), xs);
-                == Chunks.Append<T>(prior, Chunks.Append<T>(entry, xs)) by Associate<T>(prior, entry, xs);
+                == Chunks.Append(prior, Chunks.Append(entry, xs)) by Chunks.Associate(prior, entry, xs);
             }
         }
+    }
+}
+
+/// Each item in the batch increases the queue length by one, including duplicates.
+public theorem BatchLength<T>(Queue<T> q, Chunks.Chain<T> items)
+    ensures Length(Contents(EnqueueAll(q, items))) == Length(Contents(q)) + Length(items)
+proof
+{
+    calc
+    {
+        Length(Contents(EnqueueAll(q, items)));
+        == Length(Chunks.Append(Contents(q), items)) by AppendBatch(q, items);
+        == Length(Contents(q)) + Length(items) by Chunks.AppendLength(Contents(q), items);
     }
 }
 
@@ -196,14 +185,6 @@ public definition Queue<T> Step<T>(Queue<T> q, Command<T> cmd) => match (cmd)
 
 /// Follow the latest queue version through all commands in order.
 public definition Queue<T> Run<T>(Queue<T> q, Chunks.Chain<Command<T>> commands) => Chunks.Fold<Queue<T>, Command<T>>((state, cmd) => Step<T>(state, cmd), q, commands);
-
-/// Count links in a chain.
-public definition Nat Length<T>(Chunks.Chain<T> items)
-    decreases items
-=> match (items)
-{
-    Chunks.Empty => 0, Chunks.Link(_, xs) => Succ(Length<T>(xs)),
-};
 
 /// Every rear entry still needs to move to the front once along this history.
 public definition Nat Potential<T>(Queue<T> q) => match (q)
