@@ -801,7 +801,7 @@ Proof.
   rewrite Hready in Heq. split; [exact Heq | now apply Hsuccess].
 Qed.
 
-(* WordCount model matching examples/word_count.hf *)
+(* Model of the [bounded word counter](../../examples/systems/WordCount.hf). *)
 Record WCEntry : Type := mkWCEntry {
   wc_offset : N;
   wc_length : N;

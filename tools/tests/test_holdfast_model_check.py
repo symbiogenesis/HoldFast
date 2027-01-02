@@ -412,7 +412,7 @@ def _query_command() -> None:
 
 
 def _arena_queries() -> None:
-    example = TOOLS.parent / "examples" / "arena_lifecycle.hf"
+    example = TOOLS.parent / "examples/model-checking/ArenaLifecycle.hf"
     options = ("--reach", "resetRefused=true", "--reach", "staleCompletion=true",
                "--deadlock-free", "staleCompletion=false")
     code, out, errors = _invoke(example, "ArenaLifecycle", *options)
@@ -443,7 +443,7 @@ def _arena_queries() -> None:
 
 
 def _native_command() -> None:
-    example = TOOLS.parent / "examples" / "arena_lifecycle.hf"
+    example = TOOLS.parent / "examples/model-checking/ArenaLifecycle.hf"
     code, output, diagnostics = _invoke(example, "ArenaLifecycle")
     ensure(code == 0 and not diagnostics, f"arena example did not close: {diagnostics}")
     result = json.loads(output)
@@ -506,7 +506,7 @@ machine Counter
 
 
 def _event_history() -> None:
-    source = (TOOLS.parent / "examples/copy_history.hf").read_bytes()
+    source = (TOOLS.parent / "examples/model-checking/CopyHistory.hf").read_bytes()
     machine = "CopyHistory"
     with parser.cached_build(TOOLS.parent) as compiled:
         parsed = parser.parse_source(compiled, source, surface=True)
@@ -738,7 +738,7 @@ def _progress_command() -> None:
 
 
 def _copy_progress() -> None:
-    path = TOOLS.parent / "examples/copy_history.hf"
+    path = TOOLS.parent / "examples/model-checking/CopyHistory.hf"
     request = ("--leads-to", "published=1", "firstOutcomes=1")
     code, out, errors = _invoke(path, "CopyHistory", *request)
     ensure(code == 1 and not errors, f"copy starvation not reported: {out} {errors}")

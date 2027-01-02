@@ -14,7 +14,7 @@ from toolchain.cli import holdfast, holdfast_test
 from toolchain.commands import BY_NAME
 
 ROOT = TOOLS.parent
-DISPATCH = ROOT / "examples/testing/Dispatch.hf"
+DISPATCH = ROOT / "examples/testing/dispatch/Dispatch.hf"
 MANIFEST = ROOT / "holdfast.tests.toml"
 
 

@@ -2488,7 +2488,7 @@ def _native_pending_assertion() -> None:
 
 
 def _native_assertion_comparison() -> None:
-    source = (Path(__file__).resolve().parents[2] / "examples" / "proof_repair.hf").read_text(encoding="utf-8")
+    source = (Path(__file__).resolve().parents[2] / "examples/proofs/ProofRepair.hf").read_text(encoding="utf-8")
     edited = source.replace("if (enabled && Flip(Flip(flag)) == flag)", "if (enabled)")
     repaired = edited.replace("assert Flip(Flip(flag)) == flag;", "assert Flip(Flip(flag)) == flag by DoubleNegation(flag);")
     with _native_running() as server:

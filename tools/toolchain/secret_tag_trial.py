@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Compare [tag verification](../../examples/tag_verify.hf) and buffer clearing
+"""Compare [tag verification](../../examples/systems/TagVerify.hf) and buffer clearing
 in the [Rocq model](../rocq/secret_tag_verify.v), C11 and CompCert under the
 [secret-processing contract](../../docs/language/systems-profile.md#secret-processing-client).
 """
@@ -26,7 +26,7 @@ from toolchain import (
 )
 from toolchain.hashing import file_sha256, sha256_bytes
 
-TAG_VERIFY_EXAMPLE: Final = Path("examples/tag_verify.hf")
+TAG_VERIFY_EXAMPLE: Final = Path("examples/systems/TagVerify.hf")
 SECRET_TAG_VERIFY_V: Final = Path("tools/rocq/secret_tag_verify.v")
 
 SECRET_TAG_THEOREMS: Final[tuple[str, ...]] = (
@@ -774,7 +774,7 @@ def qualify_secret_tag(
         parsed = parser.parse_source(compiled, hf_bytes, surface=True)
     checked = elaborate.elaborate(hf_bytes, parsed)
     if ledger := solver_ledger.ledger(checked.gallina):
-        raise ValueError(f"examples/tag_verify.hf relies on solver axioms: {ledger}")
+        raise ValueError(f"examples/systems/TagVerify.hf relies on solver axioms: {ledger}")
 
     source_replay_axioms: list[str] = []
     if replay_rocq:
@@ -790,7 +790,7 @@ def qualify_secret_tag(
         )
         source_replay_axioms = list(rep_ax)
         if source_replay_axioms:
-            raise ValueError(f"rocqchk reported axioms in examples/tag_verify.hf: {source_replay_axioms}")
+            raise ValueError(f"rocqchk reported axioms in examples/systems/TagVerify.hf: {source_replay_axioms}")
 
     lowered = sync_lowering.lower_module(hf_bytes, parsed, checked=checked)
     ct_loop_audit = _audit_ct_lowering(lowered)

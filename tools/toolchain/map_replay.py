@@ -409,7 +409,7 @@ def qualify(root: Path, output: Path | None = None, *, measure: bool = False) ->
     with TemporaryDirectory() as temp:
         workspace = Path(temp) / "packages"
         shutil.copytree(root / "stdlib/math/finite-maps", workspace / "finite-maps")
-        shutil.copytree(root / "examples/math-packages/roster", workspace / "roster")
+        shutil.copytree(root / "examples/library-clients/roster", workspace / "roster")
         retained = Path(temp) / "proofs"
         previous: dict[str, bytes] = {}
         reports: dict[str, object] = {}

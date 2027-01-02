@@ -67,7 +67,7 @@ def _decisions() -> None:
         (_instance(first, {**alias, "alias_offset": 5}), _rows(a=0, c=5), False),
         (_instance(first, {**next_slot, "fixed_offset": 6}), _rows(a=0, b=5), False),
     )
-    shared = json.loads((ap.ROOT / "examples/arena_placement_expanded.json").read_bytes())
+    shared = json.loads((ap.ROOT / "tools/tests/fixtures/arena-placement-cases.json").read_bytes())
     expanded = [(group["instance"], rows, decision == "accepted")
                 for group in shared for decision in ("accepted", "rejected")
                 for rows in group[decision].values()]
@@ -90,7 +90,7 @@ def _planner() -> None:
     with TemporaryDirectory() as tmp:
         path = Path(tmp) / "placement.json"
         checkout = os.environ.get("HOLDFAST_ARENAPLAN", "")
-        args = [str(ap.ROOT / "examples/arena_lifetimes.hf"), "--plan", checkout or tmp, str(path)]
+        args = [str(ap.ROOT / "examples/memory/ArenaLifetimes.hf"), "--plan", checkout or tmp, str(path)]
         for result in (None, (0,), (0, 0, 0), (1, 4, 0)):
             out = StringIO()
             with (patch.object(arena_lifetimes, "_place", return_value=result),
@@ -234,7 +234,7 @@ def _consumer() -> None:
                          _buffer("b2", 4, 5, 6, alignment=4))
     with temporary_directory() as directory, patch("sys.stdout", new=StringIO()) as out, patch("sys.stderr", new=StringIO()):
         spec, header = directory / "input.json", directory / "plan.h"
-        placement = ap.ROOT / "examples/arena_placement.json"
+        placement = ap.ROOT / "examples/memory/arena-placement.json"
         args = [str(spec), str(placement), "--emit-header", str(header)]
         spec.write_text('{"name":"bad","name":"bad"}', encoding="utf-8")
         ensure(ap.main(args) == 1 and not header.exists(), "duplicate JSON keys accepted")

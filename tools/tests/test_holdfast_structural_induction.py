@@ -13,7 +13,7 @@ from toolchain.ast import HoldFastError
 
 ROOT = TOOLS.parent
 LIBRARY = ROOT / "stdlib"
-EXAMPLES = ROOT / "examples/math-packages"
+EXAMPLES = ROOT / "examples/library-clients"
 
 
 def _stage(workspace: Path, client: str) -> None:

@@ -30,6 +30,7 @@ from toolchain import (
     licensing,
     markdown,
     markguard_pin,
+    parser,
     solver_ledger,
 )
 from toolchain.ast import DiagnosticRule
@@ -57,15 +58,7 @@ _SOURCE_REF_SUFFIXES = (
     ".yml",
     ".yaml",
 )
-_PURE_EXAMPLES = frozenset({
-    "examples/pure.hf",
-    "examples/constants.hf",
-    "examples/expressions.hf",
-})
-_FORMATTED_EXAMPLES = frozenset({
-    "examples/pure.hf",
-    "examples/constants.hf",
-})
+_FORMATTED_EXAMPLES = (parser.FUNCTIONS_EXAMPLE, parser.CONSTANTS_EXAMPLE)
 
 _MOJIBAKE_TOKENS = (
     "\u00e2\u20ac\u201d",
@@ -300,7 +293,7 @@ def holdfast_example_findings(
     """Check tracked pure HoldFast example files for translation and canonical layout."""
     findings: list[str] = []
     for rel in tracked:
-        if rel not in _PURE_EXAMPLES:
+        if rel not in parser.PURE_EXAMPLES:
             continue
         try:
             raw = raw_cache[rel] if raw_cache is not None and rel in raw_cache else (root / rel).read_bytes()

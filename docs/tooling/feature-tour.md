@@ -58,7 +58,7 @@ To limit how often a pure definition uses an input, try the
 
 ## Find a broken event order
 
-The [CopyHistory machine](../../examples/copy_history.hf) models two
+The [CopyHistory machine](../../examples/model-checking/CopyHistory.hf) models two
 requests. Each `Stage` initializes one request. Each `Publish` makes one
 visible. This rule must hold after every event.
 
@@ -67,7 +67,7 @@ always PublishedDataReady: published <= initialized
 ```
 
 ```console
-python tools/run.py holdfast-parser model-check examples/copy_history.hf CopyHistory
+python tools/run.py holdfast-parser model-check examples/model-checking/CopyHistory.hf CopyHistory
 ```
 
 The checker reports `safe` after exploring 49 states and 86 transitions.
@@ -125,7 +125,7 @@ you edit a guard,
 
 ## Prove a count by induction
 
-The [row walk](../../examples/row_walk.hf) counts a partial row followed
+The [row walk](../../examples/proofs/RowWalk.hf) counts a partial row followed
 by full rows. With width 5, the pair `(rows, cells)` goes from `(2, 1)`
 to `(2, 0)` to `(1, 5)`. The last step resets the cell count. Can the
 proof still call itself?
@@ -137,7 +137,7 @@ public theorem Remaining(Nat rows, Nat cells, Nat width)
 ```
 
 ```console
-python tools/run.py holdfast audit examples/row_walk.hf --show Remaining
+python tools/run.py holdfast audit examples/proofs/RowWalk.hf --show Remaining
 ```
 
 Look for `RowWalk.Remaining` and an empty list of assumptions in
@@ -149,7 +149,7 @@ in `decreases` and the proof fails at the reset.
 
 [Math.GridTraversal](../../stdlib/math/grid-traversal/GridTraversal.hf) proves the count
 for any function with the same starting value, reset and single-cell steps.
-[Raster.Scan](../../examples/math-packages/raster/Scan.hf) imports that
+[Raster.Scan](../../examples/library-clients/raster/Scan.hf) imports that
 theorem to bound a scan whose first row may be shorter than the rest.
 
 ```hf

@@ -11,7 +11,7 @@ from toolchain.jsonutil import canonical_bytes
 
 
 def _observed_grants() -> None:
-    source = (TOOLS.parent / "examples/arena_lifecycle.hf").read_bytes()
+    source = (TOOLS.parent / "examples/model-checking/ArenaLifecycle.hf").read_bytes()
     with parser.cached_build(TOOLS.parent) as compiled:
         tree = parser.parse_source(compiled, source, surface=True)
     machine = "ArenaLifecycle"

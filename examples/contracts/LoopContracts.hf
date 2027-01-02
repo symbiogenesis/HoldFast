@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-module FiniteContract;
+module LoopContracts;
 
 public bool Relay(bool actual, bool expected)
     requires actual == expected

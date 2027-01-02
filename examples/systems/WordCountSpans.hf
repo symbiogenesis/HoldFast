@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Represented byte storage for the [bounded word counter](word_count.hf).
+// Represented byte storage for the [bounded word counter](WordCount.hf).
 module Examples.WordCountSpans;
 
 public record Entry(usize Offset, usize Length, usize Count);

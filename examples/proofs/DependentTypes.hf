@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Indexed types, resource contracts, and explicit proofs.
-// See the [mathematical elaborator](../docs/tooling/elaboration-prototype.md).
-module Dependent;
+// See the [mathematical elaborator](../../docs/tooling/elaboration-prototype.md).
+module DependentTypes;
 
 public definition TValue Identity<TValue>(TValue value) => value;
 

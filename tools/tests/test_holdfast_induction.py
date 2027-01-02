@@ -155,7 +155,7 @@ def _order() -> None:
 
 
 def _row_walk() -> None:
-    source = (TOOLS.parent / "examples/row_walk.hf").read_bytes()
+    source = (TOOLS.parent / "examples/proofs/RowWalk.hf").read_bytes()
     with parser.cached_build(TOOLS.parent) as compiled:
         def check(program: bytes) -> str:
             return elaborate.elaborate(program, parser.parse_source(compiled, program, surface=True)).gallina
@@ -207,7 +207,7 @@ def _raster() -> None:
                    if claim.establishing_outcome == "kernel-proof"}
         ensure(checked == {("Math.GridTraversal", "CellCount"), ("Raster.Scan", "Fits")}, str(checked))
     provider = (root / "stdlib/math/grid-traversal/GridTraversal.hf").read_bytes()
-    client = (root / "examples/math-packages/raster/Scan.hf").read_bytes()
+    client = (root / "examples/library-clients/raster/Scan.hf").read_bytes()
     with parser.cached_build(root) as compiled:
         def parse(program: bytes) -> object:
             return parser.parse_source(compiled, program, surface=True)

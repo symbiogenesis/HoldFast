@@ -65,7 +65,7 @@ def _tag_verify_hf_elaborate_lower_and_rocqchk() -> None:
     with parser.cached_build(ROOT) as compiled:
         parsed = parser.parse_source(compiled, hf_bytes, surface=True)
     checked = elaborate.elaborate(hf_bytes, parsed)
-    ensure(not solver_ledger.ledger(checked.gallina), "examples/tag_verify.hf must have zero solver axioms")
+    ensure(not solver_ledger.ledger(checked.gallina), "examples/systems/TagVerify.hf must have zero solver axioms")
 
     rocq_mod = gallina_module_name(checked.module)
     exports = solver_ledger.math_exports(checked.gallina)
@@ -77,7 +77,7 @@ def _tag_verify_hf_elaborate_lower_and_rocqchk() -> None:
         audit_filename="AuditTagVerify.v",
         prefix="holdfast-tag-verify-test-",
     )
-    ensure(not axioms, f"rocqchk reported axioms on examples/tag_verify.hf: {axioms}")
+    ensure(not axioms, f"rocqchk reported axioms on examples/systems/TagVerify.hf: {axioms}")
 
     lowered = sync_lowering.lower_module(hf_bytes, parsed, checked=checked)
     audit = secret_tag_trial._audit_ct_lowering(lowered)
@@ -195,7 +195,7 @@ def cases() -> list[Case]:
             _host_assets_profiles_and_ifc_policy,
         ),
         Case(
-            "Q25ek examples/tag_verify.hf elaboration, zero-axiom rocqchk, and CT C11 lowering",
+            "Q25ek examples/systems/TagVerify.hf elaboration, zero-axiom rocqchk, and CT C11 lowering",
             _tag_verify_hf_elaborate_lower_and_rocqchk,
             lane="toolchain",
         ),

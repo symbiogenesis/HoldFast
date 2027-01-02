@@ -480,7 +480,7 @@ For example, from a checkout with an `out` directory, run the following commands
 ```console
 python tools/run.py holdfast-parser lock-package stdlib finite-maps v1 --output out/maps-v1.lock
 python tools/run.py holdfast-parser lock-package stdlib finite-maps v2 --output out/maps-v2.lock
-python tools/run.py holdfast-parser compare-package-evidence stdlib out/maps-v1.lock stdlib out/maps-v2.lock --client-source examples/math-packages/roster/Shifts.hf --publish-upgrade out/maps-review
+python tools/run.py holdfast-parser compare-package-evidence stdlib out/maps-v1.lock stdlib out/maps-v2.lock --client-source examples/library-clients/roster/Shifts.hf --publish-upgrade out/maps-review
 ```
 
 The last command writes a new directory. Use `--verify-upgrade out/maps-review`
@@ -510,7 +510,7 @@ callbacks with their dependency paths and package instances. Recheck the
 after relocking. An unchanged logical premise can require a new grant when
 the owning package instance changes.
 
-The example above returns nonzero. The [roster caller](../../examples/math-packages/roster/Shifts.hf)
+The example above returns nonzero. The [roster caller](../../examples/library-clients/roster/Shifts.hf)
 replays with both versions, but the public transparent definitions of
 `Fill`, `Repeat` and `Set` change. The offline bundle includes this example
 under `artifacts/reference/finite-maps/`. A diagnostic bundle labels skipped
@@ -591,7 +591,7 @@ the guarantees of [`Sort`](#bounded-paired-sort) for both outcomes.
 
 Both settings versions import [`Sort`](../../stdlib/sequences/byte-sequences/PairedSort.hf).
 On success it guarantees both key order and stability. The
-[v1 wrapper](../../examples/math-packages/settings/Lookup.hf) exports only
+[v1 wrapper](../../examples/library-clients/settings/Lookup.hf) exports only
 the length test through `Prepare`. The
 [provider proof](../../tools/tests/fixtures/settings_provider.v)
 connects both generated comparison networks to the stable pair model.
@@ -602,13 +602,13 @@ cut. The [replay](../../tools/tests/test_holdfast_settings_contract.py)
 checks both locks with the same caller. In v1 the caller needs additional
 Rocq theorems to establish the guarantees of `Prepare`.
 
-In [settings v2](../../examples/math-packages/settings/v2/Lookup.hf),
+In [settings v2](../../examples/library-clients/settings/v2/Lookup.hf),
 `Prepare` forwards the full contract of `Sort`. For readable byte spans,
 `Span.StablePairs(old(keys), old(values), keys, values)` states that all
 four lengths agree and that filtering the paired rows by any key gives
 the same sequence before and after the call. This predicate is erased.
 Key order is a separate quantified guarantee. The
-[importing caller](../../examples/math-packages/settings-caller/Resolve.hf)
+[importing caller](../../examples/library-clients/settings-caller/Resolve.hf)
 uses the success guard to discharge the order premise and returns the
 cut, reserving four for refusal. The [caller proof](../../tools/tests/fixtures/settings_caller_v2.v)
 justifies reading a hit's payload at that cut.
@@ -811,7 +811,7 @@ fails the pair-preservation control.
 
 #### Settings lookup
 
-The [settings package](../../examples/math-packages/settings/Lookup.hf)
+The [settings package](../../examples/library-clients/settings/Lookup.hf)
 imports the sort and [byte searches](../../stdlib/sequences/byte-sequences/Search.hf).
 For rows `(8, 21), (3, 5), (8, 34)`, sorting puts key 3 first. Looking up 8
 selects index 1 and value 21. Looking up 4 gives the same insertion point
@@ -992,7 +992,7 @@ using the actual target layout.
 
 ### Typed links in a bounded pool
 
-The [node client](../../examples/pool_links.hf) stores a `Link<Node>` as a
+The [node client](../../examples/memory/PoolLinks.hf) stores a `Link<Node>` as a
 weak edge. It can name a node without extending its lifetime. Traversal
 requires the caller's actual slots. `Follow` checks both endpoints for a
 live allocation with the expected pool, index and generation before

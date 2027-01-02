@@ -3,7 +3,7 @@
 From Stdlib Require Import Arith.PeanoNat Lia Lists.List.
 Import ListNotations.
 
-(* The two runs used by [MoveJobs](../../examples/fifo_jobs.hf). The
+(* The two runs used by [MoveJobs](../../examples/memory/FifoJobs.hf). The
    logical index uses unbounded addition, the schedule uses subtraction. *)
 Module OwnedFifo.
 Definition runs c h n := seq h (Nat.min n (c - h)) ++ seq 0 (n - (c - h)).

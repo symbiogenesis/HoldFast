@@ -21,11 +21,11 @@ check by the question you want to answer.
 
 Suppose a device still holds a grant when the arena refuses a reset.
 Can a completion for that grant arrive after reissue? Check that both
-events can happen in one history of [ArenaLifecycle](../../examples/arena_lifecycle.hf)
+events can happen in one history of [ArenaLifecycle](../../examples/model-checking/ArenaLifecycle.hf)
 and that execution can continue until the late completion arrives.
 
 ```text
-python tools/run.py holdfast-parser model-check examples/arena_lifecycle.hf ArenaLifecycle --reach resetRefused=true --reach staleCompletion=true --deadlock-free staleCompletion=false
+python tools/run.py holdfast-parser model-check examples/model-checking/ArenaLifecycle.hf ArenaLifecycle --reach resetRefused=true --reach staleCompletion=true --deadlock-free staleCompletion=false
 ```
 
 The `reach` result gives the shortest path to the one state with both flags
@@ -83,8 +83,8 @@ The adjacent `changes` array lists only the fields that changed, with
 ## Profiling reachability
 
 ```text
-python tools/run.py holdfast-parser model-check examples/arena_lifecycle.hf ArenaLifecycle --profile-frontier
-python tools/run.py holdfast-parser model-check examples/copy_history.hf CopyHistory --profile-frontier
+python tools/run.py holdfast-parser model-check examples/model-checking/ArenaLifecycle.hf ArenaLifecycle --profile-frontier
+python tools/run.py holdfast-parser model-check examples/model-checking/CopyHistory.hf CopyHistory --profile-frontier
 ```
 
 The [checker](../../tools/toolchain/model_check.py#check) stores states in
@@ -137,7 +137,7 @@ of completing that layer and checks the exact cutoff in discovery order.
 
 ## Checking every event
 
-The [copy history example](../../examples/copy_history.hf) tracks two requests.
+The [copy history example](../../examples/model-checking/CopyHistory.hf) tracks two requests.
 Each action records one event. Counters summarize earlier events so a finite
 state can express properties of the whole prefix. Publication requires initialized
 data, delivery follows request order, each request has at most one terminal
@@ -165,8 +165,8 @@ it on the same machine. For example, these commands find a late completion
 and replay the events that led to it.
 
 ```console
-python tools/run.py holdfast-parser model-check examples/arena_lifecycle.hf ArenaLifecycle --reach staleCompletion=true --save-trace late.json
-python tools/run.py holdfast-parser model-check examples/arena_lifecycle.hf ArenaLifecycle --trace late.json
+python tools/run.py holdfast-parser model-check examples/model-checking/ArenaLifecycle.hf ArenaLifecycle --reach staleCompletion=true --save-trace late.json
+python tools/run.py holdfast-parser model-check examples/model-checking/ArenaLifecycle.hf ArenaLifecycle --trace late.json
 ```
 
 The command replays the recording before publishing it atomically.
@@ -267,7 +267,7 @@ gets a single reset check.
 
 Add `--observer-depth 2` to test every adjacent pair of enabled actions from
 each reachable state. For example, after `Submit` in
-[CopyCalls](../../examples/copy_history.hf), `Duplicate`, `WrongGeneration`
+[CopyCalls](../../examples/model-checking/CopyHistory.hf), `Duplicate`, `WrongGeneration`
 and `ShortTake` lead to the same model state. The shortest path to that state
 uses `Duplicate`. The pair check also tests `Take` immediately after each of
 the other refusals, revealing a failure that depends on which call failed.
@@ -332,7 +332,7 @@ times edges. A larger campaign returns `incomplete` with
 uses this check on the durable state of the coordinator and worker.
 
 Run `python3 tools/run.py test --only holdfast_model_check_arena --require-toolchain`
-in Linux or WSL to compare [ArenaLifecycle](../../examples/arena_lifecycle.hf)
+in Linux or WSL to compare [ArenaLifecycle](../../examples/model-checking/ArenaLifecycle.hf)
 with the [C11 arena trial](../language/systems-profile.md#fixed-capacity-arena-trial).
 The [observer](../../tools/tests/fixtures/arena_lifecycle.c) starts with one
 eight-byte grant and no ordinary allocations. It reads the live grant and
@@ -364,12 +364,12 @@ the short-buffer case misses.
 
 Use `--leads-to TRIGGER GOAL` to ask whether the goal holds at or after
 every reachable occurrence of the trigger. For example, can readers keep
-the first published request in [CopyHistory](../../examples/copy_history.hf)
+the first published request in [CopyHistory](../../examples/model-checking/CopyHistory.hf)
 waiting forever?
 
 ```text
-python tools/run.py holdfast-parser model-check examples/copy_history.hf CopyHistory --leads-to published=1 firstOutcomes=1
-python tools/run.py holdfast-parser model-check examples/copy_history.hf CopyHistory --leads-to published=1 firstOutcomes=1 --weak-fair Deliver
+python tools/run.py holdfast-parser model-check examples/model-checking/CopyHistory.hf CopyHistory --leads-to published=1 firstOutcomes=1
+python tools/run.py holdfast-parser model-check examples/model-checking/CopyHistory.hf CopyHistory --leads-to published=1 firstOutcomes=1 --weak-fair Deliver
 ```
 
 The first run returns a counterexample. Alternating `Borrow` and `Release`
@@ -436,7 +436,7 @@ Add `--replay-rocq` to a `--leads-to` query. For example, check why weak
 fairness for `Deliver` suffices for the first request.
 
 ```text
-python tools/run.py holdfast-parser model-check examples/copy_history.hf CopyHistory --leads-to published=1 firstOutcomes=1 --weak-fair Deliver --replay-rocq
+python tools/run.py holdfast-parser model-check examples/model-checking/CopyHistory.hf CopyHistory --leads-to published=1 firstOutcomes=1 --weak-fair Deliver --replay-rocq
 ```
 
 The [translator](../../tools/toolchain/model_replay.py#emit) takes the typed
@@ -473,13 +473,13 @@ translation into Rocq remain outside the proof, as does the deployed scheduler.
 
 ## Comparing two machines
 
-The [retry example](../../examples/retry_refinement.hf) has two views of a
+The [retry example](../../examples/model-checking/RetryRefinement.hf) has two views of a
 request. A caller sees an effect followed by a reply. The implementation
 counts writes and can retry and restart in either order before the reply.
 Check that every visible execution still fits the caller's model.
 
 ```text
-python tools/run.py holdfast-parser model-refine examples/retry_refinement.hf DurableRequest examples/retry_refinement.hf Request --field committed=stored --field answered=received --action Commit=Apply --action Deliver=Reply --action Observe=Poll --stutter Retry --stutter Restart --preserve-progress --weak-fair Deliver --strong-fair Commit --replay-rocq
+python tools/run.py holdfast-parser model-refine examples/model-checking/RetryRefinement.hf DurableRequest examples/model-checking/RetryRefinement.hf Request --field committed=stored --field answered=received --action Commit=Apply --action Deliver=Reply --action Observe=Poll --stutter Retry --stutter Restart --preserve-progress --weak-fair Deliver --strong-fair Commit --replay-rocq
 ```
 
 Give the concrete file and machine first, then the abstract file and machine.
@@ -518,7 +518,7 @@ the concrete response from the abstract result and the transfer theorem.
 To examine the abstract property on its own, run the following command.
 
 ```text
-python tools/run.py holdfast-parser model-check examples/retry_refinement.hf Request --leads-to committed=true answered=true --weak-fair Reply --strong-fair Apply --replay-rocq
+python tools/run.py holdfast-parser model-check examples/model-checking/RetryRefinement.hf Request --leads-to committed=true answered=true --weak-fair Reply --strong-fair Apply --replay-rocq
 ```
 
 An abstract counterexample can use a choice unavailable in the concrete

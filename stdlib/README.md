@@ -37,7 +37,7 @@ after importing it, as in `FenwickTree.PrefixSum(in tree, limit)`.
 | Package | Modules and operations |
 | --- | --- |
 | [bounded-collections](collections/bounded-collections/holdfast-package.toml) | [Collections.Bytes](collections/bounded-collections/Bytes.hf) implements bounded vectors, FIFO queues, maps, sets and counting. [Collections.Deque](collections/bounded-collections/Deque.hf) extends the FIFO with operations at both ends. [Collections.PriorityQueue](collections/bounded-collections/PriorityQueue.hf) pairs byte priorities with byte payloads. [Collections.HashMap](collections/bounded-collections/HashMap.hf) stores 32-bit keys and values. |
-| [fenwick-tree](collections/fenwick-tree/holdfast-package.toml) | [Collections.FenwickTree](collections/fenwick-tree/README.md) builds a Fenwick tree in place, updates counts, queries ranges and selects an observation by rank. The [median client](../examples/math-packages/quantiles/Quantiles.hf) uses four bytes of storage per bin. |
+| [fenwick-tree](collections/fenwick-tree/holdfast-package.toml) | [Collections.FenwickTree](collections/fenwick-tree/README.md) builds a Fenwick tree in place, updates counts, queries ranges and selects an observation by rank. The [median client](../examples/library-clients/quantiles/Quantiles.hf) uses four bytes of storage per bin. |
 | [key-policies](collections/key-policies/holdfast-package.toml) | [Collections.KeyPolicies](collections/key-policies/KeyPolicies.hf) derives equality and bucket selection from the same projection. |
 
 The [hash map](collections/bounded-collections/HashMap.hf) and [Fenwick tree](collections/fenwick-tree/FenwickTree.hf)
@@ -62,22 +62,22 @@ requirements, examples and how each operation handles an empty or full buffer.
 
 These packages let clients reuse a definition or apply a theorem across a
 [package boundary](../docs/tooling/elaboration-prototype.md#locked-mathematical-packages).
-For example, the [shift roster](../examples/math-packages/roster/Shifts.hf)
+For example, the [shift roster](../examples/library-clients/roster/Shifts.hf)
 uses `Math.Maps.ReadOutside` twice to prove that hours outside two shifts
 keep their previous assignments.
 
 | Package | What it provides | Example |
 | --- | --- | --- |
-| [matrices](math/matrices/holdfast-package.toml) | [Math.Matrices](math/matrices/README.md) checks the shared dimension of a contraction and proves that transpose and conversion can move through the reduction. | [Count two-hop paths](../examples/math-packages/connections/Connections.hf) |
-| [queues](math/queues/holdfast-package.toml) | [Math.Queues](math/queues/README.md) proves FIFO order, batch insertion and an amortized work bound along one sequence of versions. | [Schedule tasks and retries](../examples/math-packages/worklist/Worklist.hf) |
-| [tries](math/tries/holdfast-package.toml) | [Math.Tries](math/tries/README.md) supports exact and longest-prefix lookup. Changing a binding preserves every other exact binding, including descendants. | [Withdraw a route](../examples/math-packages/routing/Table.hf) |
-| [finite-maps](math/finite-maps/holdfast-package.toml) | [Math.Maps](math/finite-maps/Maps.hf) reads and updates values over a fixed range of natural keys. A range update preserves the size and all entries outside the range. | [Apply a sequence of edits](../examples/math-packages/edits/Edits.hf) |
-| [chains](math/chains/holdfast-package.toml) | [Math.Chains](math/chains/Chains.hf) counts, joins and folds chains. The queue and demand-vector packages share its length function. A fold can resume after any prefix. | [Continue a checksum](../examples/math-packages/digest/Digest.hf) |
+| [matrices](math/matrices/holdfast-package.toml) | [Math.Matrices](math/matrices/README.md) checks the shared dimension of a contraction and proves that transpose and conversion can move through the reduction. | [Count two-hop paths](../examples/library-clients/connections/Connections.hf) |
+| [queues](math/queues/holdfast-package.toml) | [Math.Queues](math/queues/README.md) proves FIFO order, batch insertion and an amortized work bound along one sequence of versions. | [Schedule tasks and retries](../examples/library-clients/worklist/Worklist.hf) |
+| [tries](math/tries/holdfast-package.toml) | [Math.Tries](math/tries/README.md) supports exact and longest-prefix lookup. Changing a binding preserves every other exact binding, including descendants. | [Withdraw a route](../examples/library-clients/routing/Table.hf) |
+| [finite-maps](math/finite-maps/holdfast-package.toml) | [Math.Maps](math/finite-maps/Maps.hf) reads and updates values over a fixed range of natural keys. A range update preserves the size and all entries outside the range. | [Apply a sequence of edits](../examples/library-clients/edits/Edits.hf) |
+| [chains](math/chains/holdfast-package.toml) | [Math.Chains](math/chains/Chains.hf) counts, joins and folds chains. The queue and demand-vector packages share its length function. A fold can resume after any prefix. | [Continue a checksum](../examples/library-clients/digest/Digest.hf) |
 | [arithmetic](math/arithmetic/holdfast-package.toml) | [Math.Arithmetic](math/arithmetic/Arithmetic.hf) checks grid bounds and recovers coordinates. [Math.TriangularNumbers](math/arithmetic/TriangularNumbers.hf) defines triangular sums and proves how to split them. | Wrap a grid index or reduce a checksum with [Math.NumberTheory](math/arithmetic/NumberTheory.hf) |
-| [divisibility](math/divisibility/holdfast-package.toml) | [Math.Divisibility](math/divisibility/Divisibility.hf) proves that divisibility is transitive and that a common divisor divides the sum. It also supplies a quotient and remainder for a positive divisor. | [Pack an extended order](../examples/math-packages/packing/Batches.hf) |
-| [grid-traversal](math/grid-traversal/holdfast-package.toml) | [Math.GridTraversal](math/grid-traversal/GridTraversal.hf) derives a traversal count from the row and column steps. | [Bound a clipped scan](../examples/math-packages/raster/Scan.hf) |
-| [dispatch](math/dispatch/holdfast-package.toml) | [Math.Dispatch](math/dispatch/Dispatch.hf) proves work bounds under reservation and transfer rules. | [Budget two jobs](../examples/math-packages/schedule/Pair.hf) |
-| [simulation](math/simulation/holdfast-package.toml) | [Math.Simulation](math/simulation/Simulation.hf) proves that two transitions preserve a relation over any finite number of steps. | [Compare cursor representations](../examples/math-packages/cursor/Offset.hf) |
+| [divisibility](math/divisibility/holdfast-package.toml) | [Math.Divisibility](math/divisibility/Divisibility.hf) proves that divisibility is transitive and that a common divisor divides the sum. It also supplies a quotient and remainder for a positive divisor. | [Pack an extended order](../examples/library-clients/packing/Batches.hf) |
+| [grid-traversal](math/grid-traversal/holdfast-package.toml) | [Math.GridTraversal](math/grid-traversal/GridTraversal.hf) derives a traversal count from the row and column steps. | [Bound a clipped scan](../examples/library-clients/raster/Scan.hf) |
+| [dispatch](math/dispatch/holdfast-package.toml) | [Math.Dispatch](math/dispatch/Dispatch.hf) proves work bounds under reservation and transfer rules. | [Budget two jobs](../examples/library-clients/schedule/Pair.hf) |
+| [simulation](math/simulation/holdfast-package.toml) | [Math.Simulation](math/simulation/Simulation.hf) proves that two transitions preserve a relation over any finite number of steps. | [Compare cursor representations](../examples/library-clients/cursor/Offset.hf) |
 
 The offline reference indexes `finite-maps` v1. Its [upgrade review](../docs/language/first-release.md#offline-upgrade-reviews)
 also checks the roster against the [v2 implementation](math/finite-maps/v2/Maps.hf).
@@ -85,8 +85,8 @@ also checks the roster against the [v2 implementation](math/finite-maps/v2/Maps.
 ## Graded terms and tensor shapes
 
 The [structural induction proofs](../docs/tooling/elaboration-prototype.md#structural-induction)
-relate these modules to the graded calculus. Try [comparing two vector lengths](../examples/math-packages/shape-conversion/Rows.hf)
-or [checking which variables a closure captures](../examples/math-packages/weakening/Weakening.hf).
+relate these modules to the graded calculus. Try [comparing two vector lengths](../examples/library-clients/shape-conversion/Rows.hf)
+or [checking which variables a closure captures](../examples/library-clients/weakening/Weakening.hf).
 
 ### Tensor shapes
 
@@ -108,11 +108,11 @@ or [checking which variables a closure captures](../examples/math-packages/weake
 | [renaming](graded/renaming/holdfast-package.toml) | [Graded.Renaming](graded/renaming/Renaming.hf) renames free variables under binders and proves identity and composition. |
 | [substitution](graded/substitution/holdfast-package.toml) | [Graded.Substitution](graded/substitution/Substitution.hf) substitutes without capturing free variables and proves that removing a fresh slot undoes weakening. |
 | [erasure](graded/erasure/holdfast-package.toml) | [Graded.Erasure](graded/erasure/Erasure.hf) removes annotations and boxes and checks when a pure value can be discarded. |
-| [graded-evaluation](graded/graded-evaluation/holdfast-package.toml) | [Graded.Evaluation](graded/graded-evaluation/Evaluation.hf) distinguishes values, faults and exhausted fuel. The [evaluation examples](../examples/math-packages/evaluation/Observations.hf) exercise all three outcomes. |
+| [graded-evaluation](graded/graded-evaluation/holdfast-package.toml) | [Graded.Evaluation](graded/graded-evaluation/Evaluation.hf) distinguishes values, faults and exhausted fuel. The [evaluation examples](../examples/library-clients/evaluation/Observations.hf) exercise all three outcomes. |
 
 ## Import a package
 
-The [encoding example](../examples/math-packages/encoding/holdfast-package.toml)
+The [encoding example](../examples/library-clients/encoding/holdfast-package.toml)
 declares the dependency for optional values alongside its text and codec dependencies.
 
 ```toml
@@ -120,7 +120,7 @@ declares the dependency for optional values alongside its text and codec depende
 values = "v1"
 ```
 
-In [Client.Encoding](../examples/math-packages/encoding/Encoding.hf),
+In [Client.Encoding](../examples/library-clients/encoding/Encoding.hf),
 an optional index selects a word. If either the index or the word is
 missing, the caller gets the fallback. A stored zero stays zero.
 
@@ -144,7 +144,7 @@ python tools/run.py holdfast-parser check-assurance . encoding.lock --preset saf
 ```
 
 The [checkout workspace](../holdfast-workspace.toml) lists the six library
-directories and `examples/math-packages`. Regenerate the lock after moving
+directories and `examples/library-clients`. Regenerate the lock after moving
 a package, changing an import or editing a dependency. To check a library
 package alone, use the [standalone workspace](holdfast-workspace.toml).
 

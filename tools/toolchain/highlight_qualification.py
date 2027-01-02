@@ -178,6 +178,11 @@ def _check_canonical_syntax(compiled: canonical.Build, source: str, expected_err
         raise ValueError("negative highlighting fixture is accepted by the canonical syntax owner")
 
 
+def _example_sources(root: Path) -> dict[str, Path]:
+    examples = root / "examples"
+    return {path.relative_to(examples).as_posix(): path for path in sorted(examples.rglob("*.hf"))}
+
+
 def qualify(root: Path, engine: Path, textmate: Path, oniguruma: Path, node: Path) -> dict[str, object]:
     """Exercise shipped grammars, query rendering, recovery, and fresh/incremental agreement."""
     root, engine, textmate, oniguruma, node = (p.resolve() for p in (root, engine, textmate, oniguruma, node))
@@ -200,7 +205,8 @@ def qualify(root: Path, engine: Path, textmate: Path, oniguruma: Path, node: Pat
     inputs += [root / "tools/toolchain" / name for name in (
         "hashing.py", "highlight.py", "highlight_qualification.py", "node_runtime.py", "parser_checked.py")]
     inputs += [root / path for path in canonical.SURFACE_ORACLE_INPUTS]
-    inputs += sorted((root / "examples").glob("*.hf"))
+    examples = _example_sources(root)
+    inputs.extend(examples.values())
     bindings = {p.relative_to(root).as_posix(): digest(p) for p in inputs}
     fixtures = _fixtures(root)
     syntax: list[dict[str, object]] = []
@@ -223,13 +229,13 @@ def qualify(root: Path, engine: Path, textmate: Path, oniguruma: Path, node: Pat
                        str(grammar / "src/scanner.c")], grammar)
         config = stage / "config.json"
         config.write_text(json.dumps({"parser-directories": [str(stage)]}), encoding="utf-8")
-        for path in sorted((root / "examples").glob("*.hf")):
+        for name, path in examples.items():
             source = path.read_text(encoding="utf-8")
             _check_canonical_syntax(compiled, source, False)
             result = _tree_sitter_parse(engine, grammar, path)
             if _has_recovery_markers(result):
-                raise ValueError(f"authored corpus recovered instead of parsing: {path.name}")
-            syntax.append({"name": path.name, "canonical": "parsed", "tree_sitter": "parsed"})
+                raise ValueError(f"authored corpus recovered instead of parsing: {name}")
+            syntax.append({"name": name, "canonical": "parsed", "tree_sitter": "parsed"})
         for fixture in surface.POSITIVE:
             _check_canonical_syntax(compiled, fixture.source, False)
             path = stage / "shared.hf"

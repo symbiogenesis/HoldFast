@@ -5,7 +5,7 @@ schema = 1
 name = "copy-service-observations"
 kind = "native"
 source = "copy_service.hf"
-harness = "copy_service_cases/observations.c"
+harness = "testing/copy-service/observations.c"
 required_observations = [
     "wire-wrap", "payload-limits", "view-bounds", "zero-generation-refused",
     "submitted", "busy-renewal-refused",
@@ -22,5 +22,5 @@ source = "copy_service.hf"
 [[case]]
 name = "overlapping-spans"
 kind = "reject"
-source = "copy_service_cases/overlapping.hf"
+source = "testing/copy-service/Overlapping.hf"
 diagnostic = { kind = "type", line = 15, column = 26, rule = "loan.span-argument-disjointness" }

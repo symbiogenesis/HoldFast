@@ -36,7 +36,7 @@ vim.lsp.enable('holdfast')
 ```
 
 Before connecting, use the Python release pinned in the [tool manifest](../../tools/pyproject.toml) and run
-`python tools/run.py holdfast check examples/pure.hf` from the repository root.
+`python tools/run.py holdfast check examples/basics/PureFunctions.hf` from the repository root.
 This prepares the locked Python environment and exercises the checked parser
 that the editor needs. [Native tooling setup](../../tools/README.md#native-tooling) ·
 [Checked parser support](parser.md#rocq-support-prerequisite)
@@ -499,7 +499,7 @@ The [locked package](elaboration-prototype.md#locked-mathematical-packages)
 supplies the declarations, import aliases and public contracts. The worker
 checks the rest of the buffer and all other open modules against the lock.
 
-For example, start the server on the [slices package](../../examples/math-packages/slices/Slices.hf)
+For example, start the server on the [slices package](../../examples/library-clients/slices/Slices.hf)
 in the native guest.
 
 ```console
@@ -628,7 +628,8 @@ python3 tools/run.py holdfast-lsp --check-protocol out/lspdev --output out/proto
 ```
 
 The [probe](../../tools/toolchain/lspdev.py) verifies the executable digest
-and stages private copies of the arithmetic and constants examples with the
+and stages private copies of [Constants](../../examples/basics/Constants.hf)
+and [Expressions](../../examples/basics/Expressions.hf) with the
 `.holdfast` suffix so the client sends the correct language ID. It runs
 lspdev's Neovim profile against the stdio server with LSP 3.17 and UTF-16.
 Violations, suppressed findings and failed or skipped capabilities fail the

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Compare the [represented word counter](../../examples/word_count_spans.hf) with an ordered dictionary."""
+"""Compare the [represented word counter](../../examples/systems/WordCountSpans.hf) with an ordered dictionary."""
 
 from collections.abc import Iterator
 from dataclasses import replace
@@ -21,7 +21,7 @@ from toolchain.ast import HoldFastError
 
 INDEPENDENT_CASES = True
 _ROOT = TOOLS.parent
-_SOURCE = _ROOT / "examples/word_count_spans.hf"
+_SOURCE = _ROOT / "examples/systems/WordCountSpans.hf"
 _WORDS = (b"", b"a", b"b", b"c", b"ab", b"red", b"rex", b"blue", "é".encode(), b"\0")
 
 
@@ -29,7 +29,7 @@ def _verify_counter_proofs() -> None:
     units: list[tuple[str, bytes]] = []
     refs: list[str] = []
     with parser.cached_build(_ROOT) as compiled:
-        for path, name in ((_SOURCE.with_name("word_count.hf"), "Examples.WordCount"),
+        for path, name in ((_SOURCE.with_name("WordCount.hf"), "Examples.WordCount"),
                            (_SOURCE, "Examples.WordCountSpans")):
             source = path.read_bytes()
             checked = elaborate.elaborate(source, parser.parse_source(compiled, source, surface=True))

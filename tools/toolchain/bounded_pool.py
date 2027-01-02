@@ -41,7 +41,7 @@ LINK_THEOREMS = (
 def verify_links() -> tuple[str, ...]:
     """Audit typed weak links against the same [pool](../rocq/bounded_pool.v) as trace replay."""
     units = [(path.name, path.read_bytes()) for path in (BOUNDED_POOL_V, LINKS_V, LIFETIME_V)]
-    source = (TOOLS_DIR.parent / "examples/pool_links.hf").read_bytes()
+    source = (TOOLS_DIR.parent / "examples/memory/PoolLinks.hf").read_bytes()
     with parser.cached_build(TOOLS_DIR.parent) as compiled:
         checked = elaborate.elaborate(source, parser.parse_source(compiled, source, surface=True))
     words = ("Require Import PoolSource.\nImport HoldFast_Examples_PoolLinks.\n"

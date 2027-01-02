@@ -108,7 +108,7 @@ public u32 SumInitializedBounds()
 ```
 
 `out var` creates each local variable at the call. With 10 as the starting
-value, [`InitBounds`](../../examples/dependent.hf) sets `low` to 11 and
+value, [`InitBounds`](../../examples/proofs/DependentTypes.hf) sets `low` to 11 and
 `high` to 12, so their sum is 23. Remove `high = low + 1;` and the
 compiler rejects the return because `high` still has no value.
 

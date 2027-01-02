@@ -447,7 +447,7 @@ after each step. It exercises every enabled edge of the
 [upgrade model](../../tools/tests/fixtures/append_upgrade.hf), races a
 worker against the migration and injects a duplicate effect. The
 [refinement check](../tooling/model-checking.md#comparing-two-machines)
-transfers the eventual reply from the [request model](../../examples/retry_refinement.hf)
+transfers the eventual reply from the [request model](../../examples/model-checking/RetryRefinement.hf)
 under weak fairness for resolution and strong fairness for execution.
 The model assumes the evidence for reconciliation is available.
 

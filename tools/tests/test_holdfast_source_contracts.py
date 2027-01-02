@@ -12,7 +12,7 @@ from toolchain import elaborate, parser, rocq_cache, source_contracts, source_th
 from toolchain.cli import holdfast_parser
 
 ROOT = TOOLS.parent
-EXAMPLE = ROOT / "examples/finite_contract.hf"
+EXAMPLE = ROOT / "examples/contracts/LoopContracts.hf"
 _BRANCH = b"""module Decide;
 public bool Select(bool x, bool y)
     ensures result == x

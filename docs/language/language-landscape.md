@@ -82,7 +82,7 @@ asks what a Rust user must trust to consume a HoldFast component.
 ## Nimony
 
 [Nimony](https://nimony.org/) groups variant tags that share a payload
-pattern. In the [retry example](../../examples/grouped_matchers.hf),
+pattern. In the [retry example](../../examples/basics/GroupedMatchers.hf),
 `{Throttled, Unavailable}(seconds)` binds the delay once in the source.
 HoldFast [checks each constructor](surface-grammar.md#concise-syntax-refinements)
 and requires the bindings to agree before the arm can use `seconds`.

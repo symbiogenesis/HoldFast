@@ -70,7 +70,7 @@ def _fixture_baseline() -> None:
     for path in (*holdfast_parser.SURFACE_ORACLE_INPUTS, *holdfast_parser.QUALIFICATION_EXAMPLES):
         ensure(inputs.get(path) == hashlib.sha256((root / path).read_bytes()).hexdigest(),
                f"migration omitted fixture input {path}")
-    example = (root / "examples/pure.hf").read_bytes()
+    example = (root / "examples/basics/PureFunctions.hf").read_bytes()
     cases = migration.fixtures(example)
     ensure(len({case.name for case in cases}) == len(cases), "duplicate migration identity")
     ensure(any(case.name == "group-boundary" for case in cases), "known limit difference omitted")

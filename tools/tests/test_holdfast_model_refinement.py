@@ -157,7 +157,7 @@ def _limits() -> None:
 
 
 def _replay() -> None:
-    path = str(TOOLS.parent / "examples/retry_refinement.hf")
+    path = str(TOOLS.parent / "examples/model-checking/RetryRefinement.hf")
     args = ["model-refine", path, "DurableRequest", path, "Request", "--field", "committed=stored",
             "--field", "answered=received", "--action", "Commit=Apply", "--action", "Deliver=Reply",
             "--action", "Observe=Poll", "--stutter", "Retry", "--stutter", "Restart", "--preserve-progress",

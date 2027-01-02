@@ -9,6 +9,7 @@ import tempfile
 from pathlib import Path
 from typing import cast
 
+from toolchain import parser
 from toolchain.hashing import read_bounded, sha256_bytes
 
 VERSION = "0.2.1"
@@ -18,7 +19,7 @@ _EXECUTABLES = {
     ("linux", "aarch64"): "050cd6e2f02d544cdd1a433040b54bb73112337a27df2e93402e808c915e3da9",
     ("linux", "x86_64"): "81dca27961d787ebb6f104e21fb19b670106cb6b16048659a4ddc994d1dd7970",
 }
-_EXAMPLES = ("arithmetic", "constants")
+_EXAMPLES = (Path(parser.CONSTANTS_EXAMPLE), Path(parser.EXPRESSIONS_EXAMPLE))
 
 
 def _checked_result(payload: object) -> dict[str, object]:
@@ -28,7 +29,7 @@ def _checked_result(payload: object) -> dict[str, object]:
             or not isinstance(cell := cells[0], dict) or cell.get("spec") != "3.17"
             or cell.get("clientProfile") != "neovim" or cell.get("positionEncoding") != "utf-16"
             or not isinstance(files := cell.get("files"), list) or not all(isinstance(f, str) for f in files)
-            or sorted(Path(f).name for f in files) != [f"{name}.holdfast" for name in _EXAMPLES]
+            or sorted(Path(f).name for f in files) != [f"{path.stem}.holdfast" for path in _EXAMPLES]
             or not isinstance(report := cell.get("report"), dict) or report.get("suppressed") != 0
             or report.get("violations") != [] or not isinstance(capabilities := cell.get("capabilities"), list)):
         raise ValueError("lspdev did not return a clean LSP 3.17 report for both examples")
@@ -60,8 +61,8 @@ def check(executable: Path) -> dict[str, object]:
         workspace = stage / "examples"
         workspace.mkdir()
         # lspdev uses the file extension as the languageId.
-        for name in _EXAMPLES:
-            (workspace / f"{name}.holdfast").write_bytes((root / f"examples/{name}.hf").read_bytes())
+        for path in _EXAMPLES:
+            (workspace / f"{path.stem}.holdfast").write_bytes((root / path).read_bytes())
         command = [str(tool), "check", "--spec", "3.17", "--client", "neovim", "--no-commands",
                    "--workspace", "examples", "--format", "json", "--", sys.executable,
                    str(root / "tools/run.py"), "holdfast-lsp"]

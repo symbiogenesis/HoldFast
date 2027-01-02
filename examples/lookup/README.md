@@ -37,7 +37,7 @@ the list length on a miss. `LowerBound` always returns the insertion point.
 | 8 | 1 | 1 | Index 1 holds the first 8. |
 | 6 | 3 | 1 | Insert 6 between 3 and 8. |
 
-Open the [calling package](../math-packages/settings/Lookup.hf)
+Open the [calling package](../library-clients/settings/Lookup.hf)
 and look at the last guarantee of `FirstMatch`. Every key before the
 result must be strictly smaller. The [workspace](../../holdfast-workspace.toml)
 connects this example to the [standard library search operations](../../stdlib/sequences/byte-sequences/Search.hf).
@@ -102,7 +102,7 @@ input and output.
 python3 -I tools/starter.py lsp lesson lesson/examples/settings.lock.json
 ```
 
-In `lesson/examples/math-packages/settings/Lookup.hf`, find `Locate` and remove
+In `lesson/examples/library-clients/settings/Lookup.hf`, find `Locate` and remove
 only this line from that function.
 
 ```hf

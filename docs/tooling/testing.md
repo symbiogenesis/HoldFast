@@ -25,8 +25,8 @@ checks detect the change.
 | `unready` | The compiled sender waits when online with an unready queue. |
 | `truth-table` | The compiled decision matches `online && ready` for all four Boolean pairs. |
 | `transport` | A separately linked provider observes no delivery offline, none while waiting, then exactly one delivery. |
-| `offline-law` | The checked postcondition of [Send](../../examples/testing/Dispatch.hf) rules out sending offline. |
-| `overlapping-loans` | The checker rejects the [overlapping slices](../../examples/copy_service_cases/overlapping.hf) at the expected argument for the expected reason. |
+| `offline-law` | The checked postcondition of [Send](../../examples/testing/dispatch/Dispatch.hf) rules out sending offline. |
+| `overlapping-loans` | The checker rejects the [overlapping slices](../../examples/testing/copy-service/Overlapping.hf) at the expected argument for the expected reason. |
 
 Changing the offline result to `true` breaks the postcondition. Returning
 `true` whenever online still satisfies it. The `unready` example detects
@@ -44,9 +44,9 @@ Name it `Test` followed by a description, take no arguments and return
 Run the file directly.
 
 ```console
-python tools/run.py holdfast test examples/testing/Dispatch.hf --list
-python tools/run.py holdfast test examples/testing/Dispatch.hf --property
-python tools/run.py holdfast test examples/testing/Dispatch.hf --case PropertySend --replay '[true,false]'
+python tools/run.py holdfast test examples/testing/dispatch/Dispatch.hf --list
+python tools/run.py holdfast test examples/testing/dispatch/Dispatch.hf --property
+python tools/run.py holdfast test examples/testing/dispatch/Dispatch.hf --case PropertySend --replay '[true,false]'
 ```
 
 The parser discovers top-level public executable functions with those
@@ -174,7 +174,7 @@ The report lists the status of each declaration, including functions
 without contracts.
 
 ```console
-python tools/run.py holdfast verify examples/testing/Dispatch.hf
+python tools/run.py holdfast verify examples/testing/dispatch/Dispatch.hf
 python tools/run.py holdfast verify examples/copy_service.cases.toml --format json
 ```
 

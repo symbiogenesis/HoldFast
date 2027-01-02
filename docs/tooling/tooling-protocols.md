@@ -315,7 +315,7 @@ The [standalone example](../../examples/proof-suggestions/README.md) uses
 the public inspection schema and a [locked proof probe](agent-proof-playbook.md#trying-a-proof-expression).
 To repeat the [trial](../../tools/tests/test_holdfast_proof_suggestions.py)
 in WSL, run `python3 tools/run.py test --only holdfast_proof_suggestions --require-toolchain`.
-The host replaces the first justification in [`SliceIndex`](../../examples/math-packages/slices/Slices.hf)
+The host replaces the first justification in [`SliceIndex`](../../examples/library-clients/slices/Slices.hf)
 with a named hole in memory. It projects the public theorem and lemma
 headers of direct module imports from the checked parse. The tool receives
 the goal, context and these laws. It proposes `Ranges.OffsetBound` without
@@ -373,7 +373,7 @@ Run the command with `--against WORKSPACE LOCK` to compare two locked revisions
 of the same entry.
 
 Add `--human` to see how each import is reached. For example, lock the
-[booking client](../../examples/math-packages/bookings/Slots.hf)
+[booking client](../../examples/library-clients/bookings/Slots.hf)
 and inspect its `Fits` definition.
 
 ```console
@@ -1448,7 +1448,7 @@ manifest directory. `native` elaborates and lowers `source`, compiles its C11
 location. Supply `line` and `column` or a unique source fragment in `at`.
 Add `rule` to match a stable checker rule at that
 site without depending on diagnostic wording. Add `clause = "Space"` for a
-[named contract](../../examples/named_contracts.hf) to distinguish two
+[named contract](../../examples/contracts/NamedContracts.hf) to distinguish two
 failed requirements at the same call. The runner takes the label from the
 clause that raised the reported error. For an imported requirement it uses
 the resolved provider's declaration. An unnamed or ambiguous origin cannot
@@ -1463,7 +1463,7 @@ evidence endpoint and the requested rule, clause and module when matched.
 ### Required native observations
 
 Add a `required_observations` array to a `native` case to require specific
-checks on every run. For example, the [copy harness](../../examples/copy_service_cases/observations.c)
+checks on every run. For example, the [copy harness](../../examples/testing/copy-service/observations.c)
 checks a refusal before retrying with a larger buffer. Deleting the refusal
 call would still let the retry succeed. Its missing label fails the case.
 The harness also checks that a busy ring refuses a nonzero generation
@@ -1528,7 +1528,7 @@ ends at emitted C. For an intentional code change, use the
 | `resource.fnonce-reuse` | A call invokes an already consumed `FnOnce` callback. |
 
 For a conflicting byte-span call, the diagnostic identifies both argument
-sites, modes and names. The [overlapping slices](../../examples/copy_service_cases/overlapping.hf)
+sites, modes and names. The [overlapping slices](../../examples/testing/copy-service/Overlapping.hf)
 use `arena[0..2)` and `arena[1..3)`, so they share byte 1. Offsets include
 enclosing slices. A symbolic extent is marked unknown and does not establish
 an actual overlap.
@@ -1565,8 +1565,8 @@ to certify equivalence.
 #### Replaying the dispatch trial
 
 The [trial](../../tools/toolchain/package_mutation.py) checks one
-[dispatch policy](../../examples/mutation/dispatch/Policy.hf) against
-[an importing client](../../examples/mutation/dispatch/Checks.hf).
+[dispatch policy](../../examples/testing/mutation/dispatch/Policy.hf) against
+[an importing client](../../examples/testing/mutation/dispatch/Checks.hf).
 Run it from the repository root with the [native tools](../../tools/README.md#native-tooling).
 The second command rechecks a retained equivalence claim.
 
@@ -1634,7 +1634,7 @@ by the unchanged inputs it relies on.
 | Published contract, effect or resource bound | Recheck dependent callers, proof obligations and cases, even when executable bodies are unchanged. |
 | Proof body | Recheck the proof and its dependents. Skip native execution only after confirming unchanged erased code and build inputs. |
 | [Statically selected provider](../language/application-profile.md#static-service-providers) | Recheck the binding and provider conformance, then rerun affected proofs and cases through the new provider even if its public type matches. |
-| Harness, fixture, required observations or expected diagnostic | Select every case consuming that input. A change only to [`observations.c`](../../examples/copy_service_cases/observations.c) selects `copy-service-observations` alone in the copy-service manifest. |
+| Harness, fixture, required observations or expected diagnostic | Select every case consuming that input. A change only to [`observations.c`](../../examples/testing/copy-service/observations.c) selects `copy-service-observations` alone in the copy-service manifest. |
 | Documentation | Rebuild affected documentation and check its examples. Refresh source identities and locations for edits inside source files. |
 
 The unit of rechecking is one standalone source or an entire locked closure.

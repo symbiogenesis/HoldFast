@@ -15,7 +15,7 @@ _NAT = "Corelib.Init.Datatypes.nat"
 _BOOL = "Corelib.Init.Datatypes.bool"
 _TRUE = "Corelib.Init.Datatypes.true"
 _FALSE = "Corelib.Init.Datatypes.false"
-_ORACLE = b"""module Oracle;
+_ORACLE = b"""module PureFunctions;
 public Nat Cube(Nat x) { return x * x * x; }
 public const Nat Base = 2;
 public bool Choose(bool flag, Nat x) {
@@ -56,12 +56,14 @@ def _refuses(source: bytes | str, kind: str, fragment: str = "") -> HoldFastErro
 
 
 def _oracle() -> None:
-    # Cube is left associated; Choose has separate branch locals and a nested exit.
-    expected = (_header(_ORACLE) + "Module HoldFast_Oracle.\n\n"
-                f"Definition f_Cube (v_x : {_NAT}) : {_NAT} :=\n"
-                "  (Corelib.Init.Nat.mul (Corelib.Init.Nat.mul v_x v_x) v_x).\n\n"
-                f"Definition c_Base : {_NAT} :=\n  {_nat(2)}.\n\n"
-                f"Definition f_Choose (v_flag : {_BOOL}) (v_x : {_NAT}) : {_BOOL} :=\n"
+    # Both programs cube by left-associated multiplication and use the same base.
+    prefix = ("Module HoldFast_PureFunctions.\n\n"
+              f"Definition f_Cube (v_x : {_NAT}) : {_NAT} :=\n"
+              "  (Corelib.Init.Nat.mul (Corelib.Init.Nat.mul v_x v_x) v_x).\n\n"
+              f"Definition c_Base : {_NAT} :=\n  {_nat(2)}.\n\n"
+              f"Definition f_Choose (v_flag : {_BOOL}) (v_x : {_NAT}) : {_BOOL} :=\n")
+    # The fixture also exercises Boolean equality, separate branch locals and a nested exit.
+    expected = (_header(_ORACLE) + prefix +
                 f"  (let v_y := (f_Cube (Corelib.Init.Nat.add v_x {_nat(1)})) in "
                 f"(if (let holdfast_eq_left := v_flag in let holdfast_eq_right := {_TRUE} in "
                 f"if holdfast_eq_left then holdfast_eq_right else "
@@ -69,16 +71,18 @@ def _oracle() -> None:
                 f"then (let v_limit := {_nat(9)} in (Corelib.Init.Nat.leb v_y v_limit)) "
                 f"else (let v_limit := {_nat(0)} in "
                 f"(if (Corelib.Init.Nat.eqb v_y v_limit) then {_TRUE} else {_FALSE})))).\n\n"
-                "End HoldFast_Oracle.\n")
+                "End HoldFast_PureFunctions.\n")
     translation = translate(_ORACLE)
-    ensure(translation.module == "Oracle", "module identity lost")
+    ensure(translation.module == "PureFunctions", "module identity lost")
     ensure(translation.gallina == expected,
            f"translation differs from independently selected terms:\n{translation.gallina}")
     ensure(translate(_ORACLE).gallina == expected, "translation is nondeterministic")
-    example = (TOOLS.parent / "examples/pure.hf").read_bytes()
-    emitted = translate(example).gallina
-    ensure(emitted[len(_header(example)):] == expected[len(_header(_ORACLE)):],
-           "authored example diverges from independent oracle")
+    example = (TOOLS.parent / "examples/basics/PureFunctions.hf").read_bytes()
+    guarded = (_header(example) + prefix +
+               f"  (let v_limit := {_nat(9)} in (if v_flag then (Corelib.Init.Nat.leb "
+               f"(f_Cube (Corelib.Init.Nat.add v_x {_nat(1)})) v_limit) else {_FALSE})).\n\n"
+               "End HoldFast_PureFunctions.\n")
+    ensure(translate(example).gallina == guarded, "authored example diverges from independent oracle")
 
 
 def _precedence_and_literals() -> None:

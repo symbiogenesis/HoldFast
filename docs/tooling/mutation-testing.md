@@ -11,7 +11,7 @@ with the [native tools](../../tools/README.md#native-tooling) installed.
 python tools/run.py holdfast test --mutation
 ```
 
-[Send](../../examples/testing/Dispatch.hf) promises that sending implies
+[Send](../../examples/testing/dispatch/Dispatch.hf) promises that sending implies
 the connection is online. The first edit sends when offline. The checker
 rejects it at the postcondition. The second edit sends whenever online,
 even with an empty queue. The postcondition still holds. The `unready`
@@ -26,7 +26,7 @@ tries two edits independently against the original source.
 [[case]]
 name = "change-dispatch"
 kind = "mutation"
-source = "examples/testing/Dispatch.hf"
+source = "examples/testing/dispatch/Dispatch.hf"
 function = "Send"
 tests = ["unready", "truth-table", "transport"]
 edits = [

@@ -203,11 +203,11 @@ outcome must clear the loan before propagation.
 
 ### Replay a finite contract
 
-Run the [two-function example](../../examples/finite_contract.hf) on Windows
+Run the [two-function example](../../examples/contracts/LoopContracts.hf) on Windows
 with the command below. Use `python3` on Linux or in WSL.
 
 ```text
-python tools/run.py holdfast-parser check-finite-contract examples/finite_contract.hf
+python tools/run.py holdfast-parser check-finite-contract examples/contracts/LoopContracts.hf
 ```
 
 `Sweep` calls `Relay` inside two countdown loops. Its caller must supply
@@ -325,7 +325,7 @@ source on the projected walk suffices.
 Run the following on Windows. Use `python3` in WSL or Linux.
 
 ```text
-python tools/run.py holdfast-parser check-refinement examples/refinement.hf
+python tools/run.py holdfast-parser check-refinement examples/contracts/IntegerRefinement.hf
 ```
 
 [Replay](../../tools/toolchain/source_refinement.py#replay) selects the

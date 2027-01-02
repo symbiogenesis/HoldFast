@@ -39,13 +39,13 @@ from toolchain.hashing import sha256_bytes as _sha256
 
 TIMEOUT = 120
 EXAMPLES = {
-    "authored-example": "examples/dependent.hf",
-    "borrowed-word-count": "examples/word_count.hf",
+    "authored-example": "examples/proofs/DependentTypes.hf",
+    "borrowed-word-count": "examples/systems/WordCount.hf",
     "grid-arithmetic": "stdlib/math/arithmetic/Arithmetic.hf",
     "modular-arithmetic": "stdlib/math/arithmetic/NumberTheory.hf",
-    "quantified-prices": "examples/quantifiers.hf",
+    "quantified-prices": "examples/proofs/Quantifiers.hf",
     "measured-induction": "stdlib/math/arithmetic/TriangularNumbers.hf",
-    "lexicographic-induction": "examples/row_walk.hf",
+    "lexicographic-induction": "examples/proofs/RowWalk.hf",
     "divisibility": "stdlib/math/divisibility/Divisibility.hf",
 }
 

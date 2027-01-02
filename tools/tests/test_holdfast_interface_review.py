@@ -87,7 +87,7 @@ def _review() -> None:
 def _caller() -> None:
     with temporary_directory() as workspace:
         _export(workspace)
-        shutil.copytree(ROOT / "examples/interface-packages/review", workspace / "review")
+        shutil.copytree(ROOT / "examples/interfaces/review", workspace / "review")
         lock = workspace / "review.lock"
         packages.lock_package(ROOT, workspace, "review", "v1", lock)
         packages.build_package(ROOT, workspace, lock, None)

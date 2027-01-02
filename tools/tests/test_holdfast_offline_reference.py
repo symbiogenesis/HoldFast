@@ -35,7 +35,7 @@ def _search(bundle: Path, page: str, ids: list[str]) -> None:
     lower = next(row for row in data["declarations"] if row["id"] == "Sequences.Search.LowerBound")
     provider = bundle / lower["path"]
     ensure(lower["path"] == "stdlib/sequences/byte-sequences/Search.hf" and 'href="../stdlib/sequences/byte-sequences/Search.hf"' in page
-           and 'href="../examples/math-packages/settings/Lookup.hf"' in page, "incorrect library or example link")
+           and 'href="../examples/library-clients/settings/Lookup.hf"' in page, "incorrect library or example link")
     ensure(lower["instance"] == json.loads(lock.read_bytes())["packages"]["byte-sequences"]["instance"]
            and lower["source_sha256"] == file_sha256(provider)
            and provider.read_bytes()[slice(*lower["span"])].startswith(b"public usize LowerBound("),
@@ -131,7 +131,7 @@ def _build() -> None:
         for path in (*reference.FILES, starter.GUIDE, "examples/lookup/lookup.c", "holdfast.tests.toml",
                      "stdlib/math/finite-maps/Maps.hf", "stdlib/math/finite-maps/v2/Maps.hf"):
             ensure((output / path).is_file(), f"missing reference file: {path}")
-        ensure(not (output / "examples/math-packages/bindings").exists(), "copied unrelated package")
+        ensure(not (output / "examples/library-clients/bindings").exists(), "copied unrelated package")
         ensure((output / packages.WORKSPACE_MANIFEST).read_bytes() == (ROOT / packages.WORKSPACE_MANIFEST).read_bytes(),
                "missing or altered package roots")
         page = (output / reference.PAGE).read_text(encoding="utf-8")
@@ -157,11 +157,11 @@ def _build() -> None:
 
 def _reference() -> None:
     with temporary_directory() as bundle:
-        for directory in ("stdlib", "examples/math-packages"):
+        for directory in ("stdlib", "examples/library-clients"):
             shutil.copytree(ROOT / directory, bundle / directory)
         shutil.copyfile(ROOT / packages.WORKSPACE_MANIFEST, bundle / packages.WORKSPACE_MANIFEST)
         lock = bundle / reference.LOCK
-        catalog = bundle / "examples/math-packages/guide/catalog.toml"
+        catalog = bundle / "examples/library-clients/guide/catalog.toml"
         original = catalog.read_bytes()
         provider = bundle / "stdlib/sequences/byte-sequences/Order.hf"
         provider.write_bytes(provider.read_bytes().replace(

@@ -1255,7 +1255,7 @@ def _q25cb_package_scale_study() -> None:
                 (root / "examples" / name).read_bytes(),
                 hf_parser.parse_source(compiled, (root / "examples" / name).read_bytes(), surface=True),
             )
-            for name in ("first_slice.hf", "word_count.hf")
+            for name in ("first_slice.hf", "systems/WordCount.hf")
         }
 
     scopes = {

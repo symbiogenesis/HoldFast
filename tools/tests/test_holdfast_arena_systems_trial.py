@@ -67,7 +67,7 @@ def _rocq_arena_proofs_case() -> None:
 
 def _arena_lifecycle_model_check_case() -> None:
     report = arena_systems_trial._run_model_check(ROOT)
-    source = (ROOT / "examples" / "arena_lifecycle.hf").read_bytes()
+    source = (ROOT / "examples/model-checking/ArenaLifecycle.hf").read_bytes()
     expected_sha = sha256_bytes(source)
     ensure(report["machine"] == "ArenaLifecycle", f"unexpected machine: {report!r}")
     ensure(report["verdict"] == "safe", f"ArenaLifecycle model check failed: {report!r}")
@@ -88,10 +88,10 @@ def _arena_lifecycle_model_check_case() -> None:
 
 
 def _arena_lifecycle_query_refusals() -> None:
-    source = (ROOT / "examples" / "arena_lifecycle.hf").read_bytes()
+    source = (ROOT / "examples/model-checking/ArenaLifecycle.hf").read_bytes()
     with temporary_directory() as tmp, parser.cached_build(ROOT) as compiled:
-        path = tmp / "examples" / "arena_lifecycle.hf"
-        path.parent.mkdir()
+        path = tmp / "examples/model-checking/ArenaLifecycle.hf"
+        path.parent.mkdir(parents=True)
         for status, change in (
             ("unreachable-state", source.replace(b"next deviceGrant = false;",
                                                 b"next deviceGrant = false; next resetRefused = false;")),

@@ -138,7 +138,7 @@ The [key library](../../stdlib/collections/key-policies/KeyPolicies.hf)
 uses an ordinary `KeyPolicy<T>` record today. A pure projection from `T` to
 `Nat` supplies both equality and the code reduced modulo the table size.
 `SameBucket` and `BucketInBounds` cover any projection and positive capacity.
-The [locked tag client](../../examples/math-packages/key-client/Tags.hf)
+The [locked tag client](../../examples/library-clients/key-client/Tags.hf)
 passes `KeyPolicies.Exact()` or `KeyPolicies.AsciiCaseInsensitive()` explicitly. The latter equates
 ASCII capitals with their lowercase forms. In a 16-bucket table, A and Q
 collide under exact comparison. The client compares their codes and
@@ -169,7 +169,7 @@ Use `inspect-fields` to walk a record in declaration order. For example,
 this prints the offset, length and count fields of the word counter.
 
 ```console
-python tools/run.py holdfast-parser inspect-fields examples/word_count_spans.hf Examples.WordCountSpans.Entry --requester-module Client.Audit
+python tools/run.py holdfast-parser inspect-fields examples/systems/WordCountSpans.hf Examples.WordCountSpans.Entry --requester-module Client.Audit
 ```
 
 For a union, supply `--variant NAME`. A nullary case gives an empty list.

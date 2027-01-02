@@ -642,7 +642,7 @@ proof
 
 The first step proves `index < length`. The second proves
 `length <= capacity`. Only the conclusion `index < capacity` enters
-the surrounding proof. The [slice example](../../examples/math-packages/slices/Slices.hf)
+the surrounding proof. The [slice example](../../examples/library-clients/slices/Slices.hf)
 uses this pattern with an imported lemma. To test both bounds as a
 [Boolean expression](#expressions-and-operators), write `index < length <= capacity`.
 
@@ -689,7 +689,7 @@ Moving a value alone does not examine its verdict.
 Use [`MapError`](../../stdlib/core/values/Values.hf) to
 change the error type before propagation. The success branch preserves
 the value and skips the conversion. The failure branch applies the
-specified conversion once. The [frame-size client](../../examples/math-packages/encoding/Frames.hf)
+specified conversion once. The [frame-size client](../../examples/library-clients/encoding/Frames.hf)
 maps a length conversion and a size overflow to separate cases. Its
 mathematical and executable functions both use `MapError`. The
 [executable fragment](../tooling/elaboration-prototype.md#encoding-a-field)

@@ -4,21 +4,21 @@ schema = 2
 [[case]]
 name = "unready"
 kind = "unit"
-source = "examples/testing/Dispatch.hf"
+source = "examples/testing/dispatch/Dispatch.hf"
 function = "TestWaitForQueue"
 
 [[case]]
 name = "truth-table"
 kind = "property"
-source = "examples/testing/Dispatch.hf"
+source = "examples/testing/dispatch/Dispatch.hf"
 function = "PropertySend"
 
 [[case]]
 name = "transport"
 kind = "integration"
-source = "examples/testing/Dispatch.hf"
-harness = "examples/testing/client.c"
-providers = ["examples/testing/transport.c"]
+source = "examples/testing/dispatch/Dispatch.hf"
+harness = "examples/testing/dispatch/client.c"
+providers = ["examples/testing/dispatch/transport.c"]
 expected_trace = ["offline", "waiting", "delivered-once"]
 expected_stdout = ""
 timeout_seconds = 10
@@ -26,19 +26,19 @@ timeout_seconds = 10
 [[case]]
 name = "offline-law"
 kind = "proof"
-source = "examples/testing/Dispatch.hf"
+source = "examples/testing/dispatch/Dispatch.hf"
 required_claims = ["Dispatch.Send"]
 
 [[case]]
 name = "overlapping-loans"
 kind = "reject"
-source = "examples/copy_service_cases/overlapping.hf"
+source = "examples/testing/copy-service/Overlapping.hf"
 diagnostic = { kind = "type", at = "in src, ref dst", rule = "loan.span-argument-disjointness", related = ["in src", "ref dst"] }
 
 [[case]]
 name = "change-dispatch"
 kind = "mutation"
-source = "examples/testing/Dispatch.hf"
+source = "examples/testing/dispatch/Dispatch.hf"
 function = "Send"
 tests = ["unready", "truth-table", "transport"]
 edits = [{ before = "false", after = "true" }, { before = "ready", after = "true" }]

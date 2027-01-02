@@ -413,7 +413,7 @@ updates compute the same value. For example,
 [`Append`](../../stdlib/collections/bounded-collections/Bytes.hf) promises
 the state of a single write at the old count when space remains. A full
 buffer keeps its contents and count. The importing
-[`Record`](../../examples/math-packages/containers/Client.hf) proves
+[`Record`](../../examples/library-clients/containers/Client.hf) proves
 both outcomes from the public guarantees alone.
 
 The check validates [recorded import reads](tooling-protocols.md#rechecking-after-an-edit)
@@ -717,7 +717,7 @@ sum by one, even if `right` is larger than `left`. Using just
 `decreases left` would fail in that case.
 
 When a step can reset another counter, use a tuple of two to four natural
-measures. The [row walk](../../examples/row_walk.hf) proves that a partial
+measures. The [row walk](../../examples/proofs/RowWalk.hf) proves that a partial
 row followed by `rows` full rows has `rows * width + cells` cells left.
 With `decreases (rows, cells)`, a step can consume one cell while keeping
 `rows` fixed. At zero cells it can open a full row and reset `cells` to
@@ -734,7 +734,7 @@ parameters. Definitions and functions retain their structural recursion check.
 
 The [grid traversal library](../../stdlib/math/grid-traversal/GridTraversal.hf) derives
 the count for any function satisfying the empty, reset and single-cell
-equations. The [raster client](../../examples/math-packages/raster/Scan.hf)
+equations. The [raster client](../../examples/library-clients/raster/Scan.hf)
 uses that theorem to bound a clipped scan. Run the [package checks](#locked-mathematical-packages)
 with `raster v1` or run `python3 tools/run.py test --only holdfast_induction --require-toolchain`
 in Linux or WSL to replay both packages and the
@@ -764,7 +764,7 @@ and their importing examples replay existing Rocq statements.
 
 - [Math.Chains](../../stdlib/math/chains/Chains.hf) proves
   that a left fold can resume after any prefix. A second induction removes
-  chunk boundaries, including empty chunks. [Stream.Digest](../../examples/math-packages/digest/Digest.hf)
+  chunk boundaries, including empty chunks. [Stream.Digest](../../examples/library-clients/digest/Digest.hf)
   uses both results to continue the rolling checksum from a saved history.
   The [comparison](../../tools/tests/fixtures/chunk_history.v) relates chains of natural
   numbers to lists of binary naturals and checks the [four streaming laws](../../tools/rocq/streaming_checksum.v).
@@ -783,7 +783,7 @@ and their importing examples replay existing Rocq statements.
   checks both directions between this pointwise equality and the graded
   core's [conversion relation](../../tools/rocq/graded_core_closure.v#ty_conv).
   It recovers soundness of the Boolean test and all three equivalence
-  laws. [Tensor.Rows](../../examples/math-packages/shape-conversion/Rows.hf)
+  laws. [Tensor.Rows](../../examples/library-clients/shape-conversion/Rows.hf)
   applies the test to convert a vector of length `1 + 1` to length `2`.
 - [Graded.Demands](../../stdlib/graded/demands/Demands.hf)
   builds vectors on imported chains. Addition truncates at the shorter
@@ -809,7 +809,7 @@ and their importing examples replay existing Rocq statements.
   fixed and the last becomes `4 + 3 * 2`. The [comparison](../../tools/tests/fixtures/demand_vectors.v#splice)
   recovers all four [insertion laws](../../tools/rocq/graded_core_closure.v#insert_at_unit)
   and six [substitution laws](../../tools/rocq/graded_core_closure.v#subst_demand_zero).
-  [Tensor.Bindings](../../examples/math-packages/bindings/Bindings.hf)
+  [Tensor.Bindings](../../examples/library-clients/bindings/Bindings.hf)
   uses the laws to introduce a length binder, then eliminate it. The
   resulting demand agrees with the original vector type for any length
   expression and any number of repetitions. A separate induction proves
@@ -824,7 +824,7 @@ and their importing examples replay existing Rocq statements.
   A [conversion check](../../tools/tests/fixtures/demand_vectors.v#check_rows)
   compares every entry and both row lengths. A shape match still requires
   unchanged term and type demand and agreement with the target type.
-  The [importer](../../examples/math-packages/bindings/Bindings.hf)
+  The [importer](../../examples/library-clients/bindings/Bindings.hf)
   exercises a recursive closure and two successive vector constructors.
 - [Graded.Renaming](../../stdlib/graded/renaming/Renaming.hf)
   handles all fourteen term constructors with a parameter for annotations.
@@ -833,7 +833,7 @@ and their importing examples replay existing Rocq statements.
   slots, so its body requires two lifts. The [comparison](../../tools/tests/fixtures/term_renaming.v)
   instantiates annotations with the inventory's own types, checks renaming
   under every constructor and recovers [pointwise equality, identity, composition and lifted insertion](../../tools/rocq/graded_core_closure.v#ren_term_ext).
-  [Graded.Weakening](../../examples/math-packages/weakening/Weakening.hf)
+  [Graded.Weakening](../../examples/library-clients/weakening/Weakening.hf)
   uses composition to combine two weakenings into one traversal. Its
   recursive function example shifts a captured variable from slot two
   to four and leaves both local variables unchanged.
@@ -847,7 +847,7 @@ and their importing examples replay existing Rocq statements.
 - [Graded.Erasure](../../stdlib/graded/erasure/Erasure.hf)
   erases annotations and boxes. A zero-grade binding with a pure value
   and an unused slot keeps its evaluation step and substitutes a unit
-  placeholder for the value. The [client](../../examples/math-packages/weakening/Weakening.hf)
+  placeholder for the value. The [client](../../examples/library-clients/weakening/Weakening.hf)
   checks both outcomes when a recursive closure introduces two local slots.
   The [comparison](../../tools/tests/fixtures/term_renaming.v#erasure)
   checks purity, slot use and [erasure](../../tools/rocq/graded_core_closure.v#erase)
@@ -867,7 +867,7 @@ and their importing examples replay existing Rocq statements.
   can still cause a fault. Typing ensures that every pure tail is a
   vector, so [pure value progress](../../tools/tests/fixtures/term_renaming.v#pure_progress)
   supplies the result of the discarded argument in the accounting proof.
-  The [importer](../../examples/math-packages/evaluation/Observations.hf)
+  The [importer](../../examples/library-clients/evaluation/Observations.hf)
   checks a captured variable, two vector faults, successful projection and
   a recursive call that exhausts every finite fuel bound. The adapter
   supplies the typing derivations for the projection and recursion examples.
@@ -913,7 +913,7 @@ In the [price list example](../index.html?example=quantifiers#playground),
 run `PairCost(3, 3)` and `PairCost(3, 4)`. The first pair costs 10.
 The second costs 11 because item 4 falls outside the guarantee.
 
-In [PairBudget](../../examples/quantifiers.hf), a price table satisfies
+In [PairBudget](../../examples/proofs/Quantifiers.hf), a price table satisfies
 `forall (Nat i) when i < size => price(i) <= limit`. To check
 `price(first) + price(second) <= 2 * limit`, the elaborator finds the two
 calls to `price`, proves both indices are in range and instantiates the
@@ -925,7 +925,7 @@ tries single applications first. Several applications can also determine
 the arguments together. For example, in [Dispatch](../../stdlib/math/dispatch/Dispatch.hf),
 `work(round, job)` and `limit(round, worker)` supply three arguments.
 Both calls must give the same round. A reservation implies eligibility,
-which supplies the guard of the work bound. The [schedule client](../../examples/math-packages/schedule/Pair.hf)
+which supplies the guard of the work bound. The [schedule client](../../examples/library-clients/schedule/Pair.hf)
 applies the resulting theorem to two jobs sharing one setup charge.
 
 Each instance checks argument types in order, including indices that depend
@@ -1302,8 +1302,8 @@ The batch builder composes `math-2` packages for the
 `<name>/`. It declares the revision, modules, dependencies and inputs.
 Paths are relative to the manifest. To keep an additional revision beside
 the first, give it its own manifest under `<name>/<revision>/`, as in
-[settings](../../examples/math-packages/settings/holdfast-package.toml)
-and [settings v2](../../examples/math-packages/settings/v2/holdfast-package.toml).
+[settings](../../examples/library-clients/settings/holdfast-package.toml)
+and [settings v2](../../examples/library-clients/settings/v2/holdfast-package.toml).
 Each requested revision must match exactly one manifest for that name.
 A lock binds the selected directories and manifests,
 the exact files and revisions, the parser and elaborator, and the
@@ -1325,7 +1325,7 @@ imports a library module.
 ```toml
 roots = [
     "stdlib/core", "stdlib/collections", "stdlib/sequences",
-    "stdlib/math", "stdlib/tensor", "stdlib/graded", "examples/math-packages",
+    "stdlib/math", "stdlib/tensor", "stdlib/graded", "examples/library-clients",
 ]
 ```
 
@@ -1379,7 +1379,7 @@ transitions and a relation between states of different types. If the
 initial states are related and each pair of steps preserves that relation,
 the states are related after any equal number of steps.
 
-The [cursor client](../../examples/math-packages/cursor/Offset.hf) calls
+The [cursor client](../../examples/library-clients/cursor/Offset.hf) calls
 `Simulation.RunPreservesRelation<Nat, Cursor>` to compare an absolute address with a
 base and offset. Advancing the absolute address and increasing only the
 offset give the same address after every finite scan. These are natural
@@ -1456,12 +1456,12 @@ in `utf8_byte_links`. For example, changing the capacity to 128 and locking
 again leaves the old mask in range. The comparison refuses the mismatch
 and shows that the old implementation returns zero at index 64.
 
-The [review client](../../examples/interface-packages/review/Interfaces.hf)
+The [review client](../../examples/interfaces/review/Interfaces.hf)
 proves a slot decomposition and checks register directions and a short
 descriptor. Choose one [package layout](#locked-mathematical-packages)
 before locking the client.
 
-- For ordinary use, copy [review/](../../examples/interface-packages/review/)
+- For ordinary use, copy [review/](../../examples/interfaces/review/)
   beside `freehold/` in the same workspace.
 - For FreeHold's [linked comparison](https://github.com/symbiogenesis/FreeHold/blob/4714dcaa137787d5a457d05fac6c497ea07da776/tools/vos/holdfast_interface_review.py#L581),
   copy the two files from that directory into `out/interfaces/review/v1/`.
@@ -1496,7 +1496,7 @@ their witnesses. Neither proof needs to divide by a possibly zero factor.
 
 For a positive divisor, `EuclideanDivision` supplies both a quotient and a
 remainder with `proof by witness((dividend / divisor, dividend % divisor));`. The
-[packing client](../../examples/math-packages/packing/Batches.hf)
+[packing client](../../examples/library-clients/packing/Batches.hf)
 uses `let (q, r, _) = Divisibility.EuclideanDivision(items, size);`. This gives
 the client `r < size` and `items == size * q + r`. With `extra` more
 full boxes the new witnesses are `q + extra` and `r`. For 17 items in
@@ -1520,7 +1520,7 @@ a map by its size and a lookup function. `Read` and `Set` require
 from `start` up to but excluding `limit` within the existing domain. An
 empty or reversed range changes no entries.
 
-[Roster.Shifts](../../examples/math-packages/roster/Shifts.hf) imports the
+[Roster.Shifts](../../examples/library-clients/roster/Shifts.hf) imports the
 library and assigns two four-hour shifts with a one-hour break. At a start
 time of 8, the assignments cover hours 8 through 11 and 13 through 16.
 `OtherShiftsUnchanged` proves the general claim for every valid hour outside
@@ -1540,7 +1540,7 @@ The [two-kernel replay](map-replay.md) also checks the unchanged client
 against a provider with a shifted lookup and compares it with a handwritten
 Rocq client.
 
-[Roster.Edits](../../examples/math-packages/edits/Edits.hf) applies
+[Roster.Edits](../../examples/library-clients/edits/Edits.hf) applies
 any finite chain of half-open range updates in order. `KeepSize` preserves
 the domain. For any hour in the original domain, `Frame` uses
 `Maps.ReadOutside` at each step to show that `ReadAfter` returns the prior
@@ -1623,8 +1623,8 @@ Start with the [frame size example](../index.html?example=frames#playground)
 to compare the two errors using natural numbers. The native client below
 checks conversions and additions on fixed-width integers.
 
-Lock the [encoding client](../../examples/math-packages/encoding/Encoding.hf)
-to select its [core dependencies](../../examples/math-packages/encoding/holdfast-package.toml),
+Lock the [encoding client](../../examples/library-clients/encoding/Encoding.hf)
+to select its [core dependencies](../../examples/library-clients/encoding/holdfast-package.toml),
 then replay its proofs.
 
 ```console
@@ -1659,7 +1659,7 @@ or `MapError` to change the error type. In `FrameSize`, the expression
 the failure before propagation. `MapErrorOk` proves the success
 payload passes through unchanged. `MapErrorErr` proves the failure
 contains the result of applying the conversion to the original error.
-The [executable client](../../examples/math-packages/encoding/Frames.hf)
+The [executable client](../../examples/library-clients/encoding/Frames.hf)
 uses the same calls and proves `CheckFrameSize` agrees with `FrameSize`
 for every input. The [verdict checker](../language/reference.md#errors-and-failure)
 recognizes the two branches of the elaborated polymorphic definition.
@@ -1695,7 +1695,7 @@ against [independent expected results](../../tools/tests/fixtures/encoding.c).
 
 ### Settings table
 
-Run the [settings caller](../../examples/math-packages/settings/Lookup.hf)
+Run the [settings caller](../../examples/library-clients/settings/Lookup.hf)
 against the locked [sequence library](../../stdlib/sequences/byte-sequences/holdfast-package.toml).
 
 ```console
@@ -1713,15 +1713,15 @@ Removing the strict prefix leaves the caller unable to prove the first hit.
 
 Both settings revisions import [`Sequences.PairedSort.Sort`](../../stdlib/sequences/byte-sequences/PairedSort.hf).
 It preserves both spans on refusal. On success the keys are sorted and
-equal keys keep their original payload order. The [version 1 wrapper](../../examples/math-packages/settings/Lookup.hf)
+equal keys keep their original payload order. The [version 1 wrapper](../../examples/library-clients/settings/Lookup.hf)
 exports only the length test through `Prepare`, so a caller of `Locate`
 must supply the order proof separately. Version 2 exposes the
 [success guarantees](../language/first-release.md#composing-sort-and-lookup)
 through `Prepare`. The [native checks](../language/first-release.md#settings-lookup)
 exercise both comparison orders.
 
-Run the [independent caller](../../examples/math-packages/settings-caller/Resolve.hf)
-against [version 2](../../examples/math-packages/settings/v2/Lookup.hf) with
+Run the [independent caller](../../examples/library-clients/settings-caller/Resolve.hf)
+against [version 2](../../examples/library-clients/settings/v2/Lookup.hf) with
 both private comparison networks.
 
 ```console
@@ -1761,7 +1761,7 @@ calls. Each provider's `runtime` block records those sites, C and receipt
 digests and host C11 executions at both optimization levels. The
 [driver](../../tools/tests/fixtures/settings_backing.c) ranks rows by key
 and original index. It first checks the prepared rows, cut and first
-payload against the 17 [frozen queries](../../examples/math-packages/settings/lookup.toml).
+payload against the 17 [frozen queries](../../examples/library-clients/settings/lookup.toml).
 The report includes the digest of these cases. It then checks all byte
 queries over tables of up to three rows drawn from keys 0, 3, 8 and 255.
 It also checks every refused length pair from zero through five. Both
@@ -1824,7 +1824,7 @@ incorrect provider pin and a provider that supplies the wrong claim.
 Run these commands from the repository root. On Linux use `python3`.
 
 ```console
-python tools/run.py holdfast-parser elaborate examples/dependent.hf
+python tools/run.py holdfast-parser elaborate examples/proofs/DependentTypes.hf
 python tools/run.py holdfast-parser elaborate-qualify
 ```
 
@@ -1833,11 +1833,11 @@ returns higher-order functions, and uses `Fin` to check vector lookup.
 Its proof blocks use `assert`, `calc` and `by`. It also shows how to pass
 an equality proposition with `type[Eq<T>(left, right)]`.
 The first command prints Gallina. The second runs the kernel replay suite.
-[Dependent example](../../examples/dependent.hf)
+[Dependent example](../../examples/proofs/DependentTypes.hf)
 
 The bounded word counter borrows a validated UTF-8 input for each lookup.
 With three bytes of key storage, `red`, `red`, `blue`
 records two occurrences of `red` and returns `KeyBytesFull`
 for `blue`, leaving existing keys and counts intact. Other replay
 cases cover input reuse, two-slot exhaustion and a two-byte UTF-8 key.
-[Word counter](../../examples/word_count.hf) · [Represented storage](../language/first-release.md)
+[Word counter](../../examples/systems/WordCount.hf) · [Represented storage](../language/first-release.md)

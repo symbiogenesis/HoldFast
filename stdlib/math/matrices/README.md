@@ -15,7 +15,7 @@ exchanges the two types. `Select` can repeat or reorder positions and
 ## Count connections
 
 Suppose each source can reach some of three hubs, and each hub serves
-some destinations. The [connections client](../../../examples/math-packages/connections/Connections.hf)
+some destinations. The [connections client](../../../examples/library-clients/connections/Connections.hf)
 represents the edges with two Boolean matrices.
 
 | Source | Hubs it can reach | Paths to destination 0 | Paths to destination 1 |

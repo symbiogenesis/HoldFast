@@ -293,11 +293,11 @@ def compare(compiled: holdfast_parser.Build, cases: tuple[Fixture, ...]) -> dict
 
 def authored_cases(root: Path) -> tuple[Fixture, ...]:
     return (
-        *fixtures(holdfast_parser.read_source(root / "examples/pure.hf")),
+        *fixtures(holdfast_parser.read_source(root / holdfast_parser.FUNCTIONS_EXAMPLE)),
         Fixture("authored-compositional-constants",
-                holdfast_parser.read_source(root / "examples/constants.hf"), "accepted"),
+                holdfast_parser.read_source(root / holdfast_parser.CONSTANTS_EXAMPLE), "accepted"),
         Fixture("authored-extended-expressions",
-                holdfast_parser.read_source(root / "examples/expressions.hf"), "accepted"),
+                holdfast_parser.read_source(root / holdfast_parser.EXPRESSIONS_EXAMPLE), "accepted"),
     )
 
 

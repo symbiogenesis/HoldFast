@@ -149,7 +149,7 @@ commands use the original locked inputs without locating a Git checkout. The
 [editor check](lsp-prototype.md#diagnosing-a-failed-call-across-packages)
 links a failed call to its provider.
 
-The [catalog](../../examples/math-packages/guide/catalog.toml) belongs
+The [catalog](../../examples/library-clients/guide/catalog.toml) belongs
 to the same lock as its providers and importing examples. The
 [generator](../../tools/toolchain/offline_reference.py) takes names and
 spans from the checked public interface, displays the authored clauses
@@ -184,7 +184,7 @@ node search.mjs --guide ownership
 ```
 
 Choose `ownership`, `contracts`, `proofs`, `errors` or `traps`. The generator
-reads the lesson from the locked [catalog](../../examples/math-packages/guide/catalog.toml)
+reads the lesson from the locked [catalog](../../examples/library-clients/guide/catalog.toml)
 and takes the entire declaration from the checked source span. It rejects a
 missing topic, a stale example or a guide over 24 lines of 96 characters.
 The CLI verifies the same index and lock as search. The replay status refers
@@ -289,7 +289,7 @@ interface change, review the [directional comparison](../language/first-release.
 ### Reviewing a checked statement
 
 ```text
-python tools/run.py holdfast audit examples/named_contracts.hf --show Reserve
+python tools/run.py holdfast audit examples/contracts/NamedContracts.hf --show Reserve
 python tools/run.py holdfast-parser check-assurance WORKSPACE LOCK --replay-rocq --show MODULE.NAME
 ```
 
@@ -297,7 +297,7 @@ Select a public callable or theorem by name. The first command adds
 `statement_review` to a successful audit. The second adds it under
 `coverage` in the [locked inventory](../extensions/assurance-profiles.md#evidence-beside-the-declaration).
 Cold verification with `--verify-report` reconstructs the selected review.
-In the [reservation example](../../examples/named_contracts.hf), find
+In the [reservation example](../../examples/contracts/NamedContracts.hf), find
 `Space` among the preconditions and follow `AddsOne` and `Fits` to their
 respective proof obligations. Select `ReservationFits` to inspect the theorem
 and the definition of `Next` that gives its guarantee meaning.

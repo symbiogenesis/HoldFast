@@ -24,7 +24,7 @@ INDEPENDENT_CASES = True
 _ROOT = TOOLS.parent
 _PROVIDER = Path("bounded-collections/Bytes.hf")
 _CLIENT = Path("containers/Client.hf")
-_SLOTS = _ROOT / "examples/collection_slots.hf"
+_SLOTS = _ROOT / "examples/memory/CollectionSlots.hf"
 _OPERATIONS = {"VectorAt", "Append", "Pop", "Enqueue", "Front", "Dequeue", "MoveFifo", "Position",
                "Lookup", "Put", "Remove", "Contains", "Insert", "Erase", "Increment"}
 
@@ -58,7 +58,7 @@ def _refusals() -> None:
         lock = directory / "containers.lock"
         shutil.copytree(_ROOT / "stdlib/collections/bounded-collections", workspace / "bounded-collections")
         shutil.copytree(_ROOT / "stdlib/core/uint32-codec", workspace / "uint32-codec")
-        shutil.copytree(_ROOT / "examples/math-packages/containers", workspace / "containers")
+        shutil.copytree(_ROOT / "examples/library-clients/containers", workspace / "containers")
         provider, client = workspace / _PROVIDER, workspace / _CLIENT
         accepted = provider.read_bytes()
         customer = client.read_bytes()

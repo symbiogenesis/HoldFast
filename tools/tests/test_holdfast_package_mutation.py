@@ -13,7 +13,7 @@ from toolchain.cli import holdfast_parser
 from toolchain.hashing import sha256_bytes
 
 ROOT = TOOLS.parent
-PACKAGE = Path("examples/mutation/dispatch")
+PACKAGE = Path("examples/testing/mutation/dispatch")
 
 
 def _freeze() -> None:

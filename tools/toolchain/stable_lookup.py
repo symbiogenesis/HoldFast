@@ -74,7 +74,7 @@ def qualify(root: Path) -> dict[str, object]:
         for package in (Path("core/ranges"), Path("sequences/byte-sequences")):
             shutil.copytree(root / "stdlib" / package, workspace / package.name)
         for client in ("settings/v2", "settings-caller"):
-            shutil.copytree(root / "examples/math-packages" / client, workspace / client)
+            shutil.copytree(root / "examples/library-clients" / client, workspace / client)
         lock = Path(directory) / "client.lock"
         sort = workspace / "byte-sequences/PairedSort.hf"
         fixed = (workspace / "settings-caller/Resolve.hf").read_bytes()

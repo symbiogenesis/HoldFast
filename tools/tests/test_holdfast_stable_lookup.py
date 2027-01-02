@@ -21,7 +21,7 @@ _CLIENT = Path("settings-caller/Resolve.hf")
 
 def _client(directory: str) -> Path:
     workspace = _workspace(directory)
-    shutil.copytree(TOOLS.parent / "examples/math-packages/settings-caller", workspace / "settings-caller")
+    shutil.copytree(TOOLS.parent / "examples/library-clients/settings-caller", workspace / "settings-caller")
     return workspace
 
 

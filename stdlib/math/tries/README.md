@@ -9,7 +9,7 @@ order, with `false` taking the low branch. The empty path names the root.
 
 ## Forward a message
 
-The [routing client](../../../examples/math-packages/routing/Table.hf)
+The [routing client](../../../examples/library-clients/routing/Table.hf)
 accepts four-bit addresses. Suppose the root routes to port 7 and the
 prefix `1` routes to port 0. Query address `1010` with no external fallback.
 

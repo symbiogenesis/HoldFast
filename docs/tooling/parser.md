@@ -57,7 +57,7 @@ error when delimiters or limits fail.
 
 ## HoldFast-authored parser experiment
 
-Run `python tools/run.py holdfast-parser parse-native examples/constants.hf`
+Run `python tools/run.py holdfast-parser parse-native examples/basics/Constants.hf`
 to inspect a schema-1 tree from the experimental
 [pure parser](../../tools/toolchain/parser/Pure.hf). Its scanner reads
 original bytes and recognizes a keyword only if the entire identifier matches.

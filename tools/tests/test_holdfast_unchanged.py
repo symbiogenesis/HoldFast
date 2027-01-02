@@ -99,7 +99,7 @@ public Nat Context(Nat x) ensures (unchanged(x)) => x;
 """
         elaborate.elaborate(contextual, parser.parse_source(compiled, contextual, surface=True))
         # Existing authored patterns use unchanged as an ordinary binder.
-        word_count = (ROOT / "examples" / "word_count.hf").read_bytes()
+        word_count = (ROOT / "examples/systems/WordCount.hf").read_bytes()
         elaborate.elaborate(word_count, parser.parse_source(compiled, word_count, surface=True))
 
 

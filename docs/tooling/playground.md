@@ -266,7 +266,7 @@ renders as text. Compile and evaluate survive Monaco failure.
 ### Repair an inline assertion
 
 In the local Playground, replace the editor contents with the
-[proof repair example](../../examples/proof_repair.hf) and select **Compile**.
+[proof repair example](../../examples/proofs/ProofRepair.hf) and select **Compile**.
 Once the check succeeds, replace `enabled && Flip(Flip(flag)) == flag` with
 `enabled` in the guard of `EnabledFlag`. Leave the assertion as written.
 Compile again and read the assertion's current context in **Problems**. The

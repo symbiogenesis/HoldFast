@@ -21,7 +21,7 @@ type Object = dict[str, object]
 def _prepare(directory: Path) -> Path:
     examples = ROOT / "examples"
     shutil.copyfile(examples / trial.SOURCE, directory / trial.SOURCE)
-    shutil.copytree(examples / "copy_service_cases", directory / "copy_service_cases")
+    shutil.copytree(examples / "testing/copy-service", directory / "testing/copy-service")
     workspace = directory / "workspace"
     shutil.copytree(examples / "packages", workspace)
     packages.lock_package(ROOT, workspace, "scale", "v1", directory / "scale.lock")

@@ -4,14 +4,14 @@
 import tempfile
 from pathlib import Path
 
-from toolchain import translate, web_output
+from toolchain import parser, translate, web_output
 
 
 def qualify(root: Path, *, node: Path | None = None) -> dict[str, object]:
     with tempfile.TemporaryDirectory(prefix="holdfast-web-client-") as tmp:
         directory = Path(tmp)
         output = directory / "client.mjs"
-        client = web_output.publish(root / "examples/expressions.hf", "Changed", output, node=node)
+        client = web_output.publish(root / parser.EXPRESSIONS_EXAMPLE, "Changed", output, node=node)
         if client["boolean_results"] != [False, True, True, False]:
             raise ValueError("playground Changed disagrees with its four independently expected rows")
         source = directory / "controls.hf"

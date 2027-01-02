@@ -190,8 +190,8 @@ def _console_cli() -> None:
             status = cli.main(list(arguments))
         return status, out.getvalue(), err.getvalue()
 
-    examples = TOOLS.parent / "examples"
-    path = str(examples / "expressions.hf")
+    example = TOOLS.parent / "examples/basics/Expressions.hf"
+    path = str(example)
     for expression, expected in (("Groups(17, 5)", "3"), ("Leftover(17, 5)", "2"), ("Groups(1, 0)", "0"),
                                  ("Allowed(5, false)", "true"), ("Groups(17, 5) == 2", "false")):
         ensure(invoke("eval", path, expression) == (0, expected + "\n", ""), f"wrong value for {expression}")
@@ -207,7 +207,7 @@ def _console_cli() -> None:
         status, out, err = invoke("check", str(source))
         ensure(status == 1 and not out and ":2:8: unsupported: 'lemma' introduces a mathematical declaration" in err
                and f"holdfast verify '{source.as_posix()}'" in err, err)
-        bad = (examples / "expressions.hf").read_bytes().replace(b"if (size != 0)", b"if (count != 0)", 1)
+        bad = example.read_bytes().replace(b"if (size != 0)", b"if (count != 0)", 1)
         source.write_bytes(bad)
         status, out, err = invoke("eval", str(source), "Groups(1, 0)")
         ensure(status == 1 and not out and err.startswith(str(source)) and "nonzero divisor" in err
