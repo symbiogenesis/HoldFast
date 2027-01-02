@@ -478,9 +478,9 @@ To review two package versions, lock both with the same compiler and select a
 For example, from a checkout with an `out` directory, run the following commands.
 
 ```console
-python tools/run.py holdfast-parser lock-package examples/math-packages finite-maps v1 --output out/maps-v1.lock
-python tools/run.py holdfast-parser lock-package examples/math-packages finite-maps v2 --output out/maps-v2.lock
-python tools/run.py holdfast-parser compare-package-evidence examples/math-packages out/maps-v1.lock examples/math-packages out/maps-v2.lock --client-source examples/math-packages/roster/Shifts.hf --publish-upgrade out/maps-review
+python tools/run.py holdfast-parser lock-package stdlib finite-maps v1 --output out/maps-v1.lock
+python tools/run.py holdfast-parser lock-package stdlib finite-maps v2 --output out/maps-v2.lock
+python tools/run.py holdfast-parser compare-package-evidence stdlib out/maps-v1.lock stdlib out/maps-v2.lock --client-source examples/math-packages/roster/Shifts.hf --publish-upgrade out/maps-review
 ```
 
 The last command writes a new directory. Use `--verify-upgrade out/maps-review`

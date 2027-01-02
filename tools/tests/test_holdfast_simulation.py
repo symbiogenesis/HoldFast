@@ -8,7 +8,6 @@ from toolchain.elaborate import _Elaborator, _SurfaceSyntaxDecoder
 from toolchain.elaborate_types import _BOOL, _NAT, _PROP, _SORT, _app, _apps, _constant, _term
 
 ROOT = TOOLS.parent
-WORKSPACE = ROOT / "examples/math-packages"
 
 
 def _domains() -> None:
@@ -30,8 +29,8 @@ def _domains() -> None:
 
 
 def _clients() -> None:
-    library = (WORKSPACE / "simulation/Simulation.hf").read_bytes()
-    cursor = (WORKSPACE / "cursor/Offset.hf").read_bytes()
+    library = (ROOT / "stdlib/simulation/Simulation.hf").read_bytes()
+    cursor = (ROOT / "examples/math-packages/cursor/Offset.hf").read_bytes()
     with parser.cached_build(ROOT) as compiled:
         def check(provider: bytes, client: bytes) -> None:
             elaborate.elaborate_package([(data, parser.parse_source(compiled, data, surface=True))
@@ -62,9 +61,9 @@ def _clients() -> None:
 def _locked() -> None:
     with temporary_directory() as directory:
         lock = directory / "cursor.lock"
-        packages.lock_package(ROOT, WORKSPACE, "cursor", "v1", lock)
+        packages.lock_package(ROOT, ROOT, "cursor", "v1", lock)
         report = assurance_presets.evaluate_package_assurance(
-            ROOT, WORKSPACE, lock, assurance_presets.parse_policy({"preset": "safe"}),
+            ROOT, ROOT, lock, assurance_presets.parse_policy({"preset": "safe"}),
             replay=True, use_replay_cache=False,
         )
         ensure(report.status == "accepted" and report.coverage["kernel_checked"] is True

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 module LowerBound;
 
+/// Return the first index with a value at least equal to the key, or the length of the sorted signed span.
 public usize LowerBoundI64(in Span<i64> a, i64 key)
     ~> reads(a)
     requires a.CanRead
@@ -30,6 +31,7 @@ public usize LowerBoundI64(in Span<i64> a, i64 key)
     return lo;
 }
 
+/// Return the first index with a value at least equal to the key, or the length of the sorted unsigned span.
 public usize LowerBoundUsize(in Span<usize> a, usize key)
     ~> reads(a)
     requires a.CanRead

@@ -4,6 +4,7 @@
 import re
 import shutil
 from pathlib import Path
+from typing import cast
 
 from tests import graded_replay
 from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
@@ -11,12 +12,20 @@ from toolchain import assurance_presets, elaborate, packages, parser, solver_led
 from toolchain.ast import HoldFastError
 
 ROOT = TOOLS.parent
-WORKSPACE = ROOT / "examples/math-packages"
+LIBRARY = ROOT / "stdlib"
+EXAMPLES = ROOT / "examples/math-packages"
+
+
+def _stage(workspace: Path, client: str) -> None:
+    """Copy the client's packages, including alternate revisions for upgrade tests."""
+    lock = packages.resolve(ROOT, client, "v1", {}).lock
+    for name in cast("dict[str, object]", lock["packages"]):
+        shutil.copytree(packages.package_directory(ROOT, lock, name), workspace / name)
 
 
 def _inventory(
     package: str, names: dict[str, set[str]], aliases_unit: str, inventory: str,
-    bridge: str, module_name: str, theorem_refs: tuple[str, ...], *, workspace: Path = WORKSPACE,
+    bridge: str, module_name: str, theorem_refs: tuple[str, ...], *, workspace: Path = ROOT,
 ) -> graded_replay.Subject:
     with temporary_directory() as directory:
         lock = directory / f"{package}.lock"
@@ -56,11 +65,10 @@ def _digest_claims(workspace: Path) -> None:
 
 
 def _digest() -> None:
-    _digest_claims(WORKSPACE)
+    _digest_claims(ROOT)
     with temporary_directory() as directory:
         workspace = directory / "packages"
-        for name in ("chunks", "digest"):
-            shutil.copytree(WORKSPACE / name, workspace / name)
+        _stage(workspace, "digest")
         client = workspace / "digest/Digest.hf"
         # The new digest still has a valid history law and a correct sample.
         # The comparison with the inventory's step must fail.
@@ -136,8 +144,7 @@ def _demand_claims(workspace: Path) -> graded_replay.Subject:
 def _demands() -> None:
     with temporary_directory() as directory:
         workspace = directory / "packages"
-        for name in ("chunks", "demands", "contexts", "indices", "usage", "type-usage", "bindings"):
-            shutil.copytree(WORKSPACE / name, workspace / name)
+        _stage(workspace, "bindings")
         client = workspace / "type-usage/Types.hf"
         # Silently keeping the result of an arrow satisfies the omission
         # theorem and the parameter example but changes substitution.
@@ -146,7 +153,7 @@ def _demands() -> None:
             _demand_claims(workspace).verify()
         message = str(mismatch.exception)
         ensure("demand_vectors.v" in message and "convertible" in message, message)
-        shutil.copyfile(WORKSPACE / "type-usage/Types.hf", client)
+        shutil.copyfile(EXAMPLES / "type-usage/Types.hf", client)
         # The row law alone does not prove that an unrelated shape conversion
         # failed. Compare the complete decision with the original checker.
         checker = workspace / "bindings/Typing.hf"
@@ -189,14 +196,13 @@ def _term_claims(workspace: Path) -> graded_replay.Subject:
 
 
 def _composed() -> None:
-    graded_replay.replay(_conversion(), _demand_claims(WORKSPACE), _term_claims(WORKSPACE))
+    graded_replay.replay(_conversion(), _demand_claims(ROOT), _term_claims(ROOT))
 
 
 def _renaming() -> None:
     with temporary_directory() as directory:
         workspace = directory / "packages"
-        for name in ("chunks", "demands", "contexts", "renaming", "substitution", "weakening", "evaluation"):
-            shutil.copytree(WORKSPACE / name, workspace / name)
+        _stage(workspace, "evaluation")
         source = workspace / "substitution/Substitution.hf"
         # Skipping the lift under one binder still cancels a fresh slot,
         # independently of the replacement, but would capture its variables.
@@ -205,7 +211,7 @@ def _renaming() -> None:
             _term_claims(workspace).verify()
         message = str(mismatch.exception)
         ensure("term_renaming.v" in message and "convertible" in message, message)
-        shutil.copyfile(WORKSPACE / "substitution/Substitution.hf", source)
+        shutil.copyfile(EXAMPLES / "substitution/Substitution.hf", source)
         # The drop theorem and both clients still pass when the guard ignores
         # positive grades. The comparison must reject that larger rewrite.
         erasure = workspace / "weakening/Erasure.hf"
@@ -214,7 +220,7 @@ def _renaming() -> None:
             _term_claims(workspace).verify()
         message = str(mismatch.exception)
         ensure("term_renaming.v" in message and "convertible" in message, message)
-        shutil.copyfile(WORKSPACE / "weakening/Erasure.hf", erasure)
+        shutil.copyfile(EXAMPLES / "weakening/Erasure.hf", erasure)
         # The examples never open a box. Dropping the captured environment
         # there must still fail the comparison over arbitrary terms.
         evaluator = workspace / "evaluation/Evaluation.hf"
@@ -244,8 +250,7 @@ def _replay_edits(workspace: Path, lock: Path) -> None:
 def _edits() -> None:
     with temporary_directory() as directory:
         workspace = directory / "packages"
-        for name in ("chunks", "edits", "finite-maps"):
-            shutil.copytree(WORKSPACE / name, workspace / name)
+        _stage(workspace, "edits")
         lock = directory / "edits.lock"
         _replay_edits(workspace, lock)
         manifest = workspace / "edits/holdfast-package.toml"
@@ -257,32 +262,32 @@ def _edits() -> None:
 
 
 def _mutations() -> None:
-    chunks = (WORKSPACE / "chunks/Chunks.hf").read_bytes()
-    edits = (WORKSPACE / "edits/Edits.hf").read_bytes()
-    maps = (WORKSPACE / "finite-maps/Maps.hf").read_bytes()
-    indices = (WORKSPACE / "indices/Indices.hf").read_bytes()
-    digest = (WORKSPACE / "digest/Digest.hf").read_bytes()
-    conversion = (WORKSPACE / "conversion/Conversion.hf").read_bytes()
-    demands = (WORKSPACE / "demands/Demands.hf").read_bytes()
-    usage = (WORKSPACE / "usage/Usage.hf").read_bytes()
-    types = (WORKSPACE / "type-usage/Types.hf").read_bytes()
+    chunks = (LIBRARY / "chunks/Chunks.hf").read_bytes()
+    edits = (EXAMPLES / "edits/Edits.hf").read_bytes()
+    maps = (LIBRARY / "finite-maps/Maps.hf").read_bytes()
+    indices = (LIBRARY / "indices/Indices.hf").read_bytes()
+    digest = (EXAMPLES / "digest/Digest.hf").read_bytes()
+    conversion = (EXAMPLES / "conversion/Conversion.hf").read_bytes()
+    demands = (LIBRARY / "demands/Demands.hf").read_bytes()
+    usage = (EXAMPLES / "usage/Usage.hf").read_bytes()
+    types = (EXAMPLES / "type-usage/Types.hf").read_bytes()
     indexed = (chunks, demands, indices, usage)
-    equivalence = (WORKSPACE / "shape-conversion/Conversion.hf").read_bytes()
-    rows = (WORKSPACE / "shape-conversion/Rows.hf").read_bytes()
+    equivalence = (EXAMPLES / "shape-conversion/Conversion.hf").read_bytes()
+    rows = (EXAMPLES / "shape-conversion/Rows.hf").read_bytes()
     shapes = (*indexed, types, conversion, equivalence)
-    contexts = (WORKSPACE / "contexts/Contexts.hf").read_bytes()
-    typing = (WORKSPACE / "bindings/Typing.hf").read_bytes()
-    bindings = (WORKSPACE / "bindings/Bindings.hf").read_bytes()
+    contexts = (LIBRARY / "contexts/Contexts.hf").read_bytes()
+    typing = (EXAMPLES / "bindings/Typing.hf").read_bytes()
+    bindings = (EXAMPLES / "bindings/Bindings.hf").read_bytes()
     rules = (*indexed, contexts, types, typing)
     vectors = (chunks, demands, contexts)
-    renaming = (WORKSPACE / "renaming/Renaming.hf").read_bytes()
-    substitution = (WORKSPACE / "substitution/Substitution.hf").read_bytes()
+    renaming = (EXAMPLES / "renaming/Renaming.hf").read_bytes()
+    substitution = (EXAMPLES / "substitution/Substitution.hf").read_bytes()
     terms = (*vectors, renaming, substitution)
-    erasure = (WORKSPACE / "weakening/Erasure.hf").read_bytes()
+    erasure = (EXAMPLES / "weakening/Erasure.hf").read_bytes()
     client = (*terms, erasure)
-    weakening = (WORKSPACE / "weakening/Weakening.hf").read_bytes()
-    evaluation = (WORKSPACE / "evaluation/Evaluation.hf").read_bytes()
-    observations = (WORKSPACE / "evaluation/Observations.hf").read_bytes()
+    weakening = (EXAMPLES / "weakening/Weakening.hf").read_bytes()
+    evaluation = (EXAMPLES / "evaluation/Evaluation.hf").read_bytes()
+    observations = (EXAMPLES / "evaluation/Observations.hf").read_bytes()
     evaluator = (*client, evaluation)
     with parser.cached_build(ROOT) as compiled:
         def check(*sources: bytes) -> None:

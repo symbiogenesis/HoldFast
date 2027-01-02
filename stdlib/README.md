@@ -12,11 +12,34 @@ describes the full release requirements.
 | [helpers](helpers/holdfast-package.toml) | [Math.Values](helpers/Values.hf) transforms and chains optional values and results. [Math.Bounds](helpers/Bounds.hf) checks vector indices and divisors. [Math.Wire](helpers/Wire.hf) reads, writes and swaps 16-bit words. [Math.Text](helpers/Text.hf) checks UTF-8 slices and appends a decimal byte to a bounded builder. |
 | [key-policies](key-policies/holdfast-package.toml) | [Math.Keys](key-policies/Keys.hf) derives equality and bucket selection from the same projection. |
 | [selection](selection/holdfast-package.toml) | [Math.Selection](selection/Selection.hf) gathers vector elements by checked indices and proves that reversing a pair twice restores it. |
-| [sequences](sequences/holdfast-package.toml) | [Sequences.Order](sequences/Order.hf) models slices. [Sequences.Search](sequences/Search.hf) scans bytes and searches sorted spans. [PairedSort](sequences/PairedSort.hf) stably sorts up to three key and payload pairs. |
+| [sequences](sequences/holdfast-package.toml) | [Sequences.Order](sequences/Order.hf) models slices. [Sequences.Search](sequences/Search.hf) scans bytes and searches sorted byte spans. [LowerBound](sequences/LowerBound.hf) finds the first position whose value is at least the key in sorted `i64` and `usize` spans. [PairedSort](sequences/PairedSort.hf) stably sorts up to three key and payload pairs. |
 | [collections](collections/holdfast-package.toml) | [Collections.Bytes](collections/Bytes.hf) implements bounded vectors, FIFO queues, maps, sets and counting. [Collections.Deque](collections/Deque.hf) extends the FIFO with operations at both ends. [Collections.PriorityQueue](collections/PriorityQueue.hf) pairs byte priorities with byte payloads. [Collections.HashMap](collections/HashMap.hf) stores 32-bit keys and values. |
 
 See [bounded collections](../docs/tooling/bounded-collections.md) for storage
 requirements, examples and how each operation handles an empty or full buffer.
+
+## Mathematical models and proofs
+
+These packages let clients reuse a definition or apply a theorem across a
+[package boundary](../docs/tooling/elaboration-prototype.md#locked-mathematical-packages).
+For example, the [shift roster](../examples/math-packages/roster/Shifts.hf)
+uses `Math.Maps.ReadOutside` twice to prove that hours outside two shifts
+keep their previous assignments.
+
+| Package | What it provides | Example |
+| --- | --- | --- |
+| [finite-maps](finite-maps/holdfast-package.toml) | [Math.Maps](finite-maps/Maps.hf) reads and updates values over a fixed range of natural keys. A range update preserves the size and all entries outside the range. | [Apply a sequence of edits](../examples/math-packages/edits/Edits.hf) |
+| [chunks](chunks/holdfast-package.toml) | [Math.Chunks](chunks/Chunks.hf) joins and folds chains. A fold can resume after any prefix and ignore chunk boundaries. | [Continue a checksum](../examples/math-packages/digest/Digest.hf) |
+| [divisibility](divisibility/holdfast-package.toml) | [Math.Divisibility](divisibility/Divisibility.hf) proves that divisibility is transitive and that a common divisor divides the sum. It also supplies a quotient and remainder for a positive divisor. | [Pack an extended order](../examples/math-packages/packing/Batches.hf) |
+| [walk](walk/holdfast-package.toml) | [Math.Walk](walk/Walk.hf) derives a traversal count from the row and column steps. | [Bound a clipped scan](../examples/math-packages/raster/Scan.hf) |
+| [dispatch](dispatch/holdfast-package.toml) | [Math.Dispatch](dispatch/Dispatch.hf) proves work bounds under reservation and transfer rules. | [Budget two jobs](../examples/math-packages/schedule/Pair.hf) |
+| [simulation](simulation/holdfast-package.toml) | [Math.Simulation](simulation/Simulation.hf) proves that two transitions preserve a relation over any finite number of steps. | [Compare cursor representations](../examples/math-packages/cursor/Offset.hf) |
+| [indices](indices/holdfast-package.toml) | [Math.Indices](indices/Indices.hf) simplifies natural-number expressions and proves that evaluation gives the same result. | [Compare tensor dimensions](../examples/math-packages/conversion/Conversion.hf) |
+| [demands](demands/holdfast-package.toml) | [Math.Demands](demands/Demands.hf) builds, adds and scales vectors of use counts. | [Count references to slots](../examples/math-packages/usage/Usage.hf) |
+| [contexts](contexts/holdfast-package.toml) | [Math.Contexts](contexts/Contexts.hf) inserts an unused slot or replaces a slot with the demands of a substitution. | [Track uses under binders](../examples/math-packages/bindings/Bindings.hf) |
+
+The offline reference indexes `finite-maps` v1. Its [upgrade review](../docs/language/first-release.md#offline-upgrade-reviews)
+also checks the roster against the [v2 implementation](finite-maps/v2/Maps.hf).
 
 ## Import a package
 
@@ -47,8 +70,9 @@ python tools/run.py holdfast-parser check-assurance . encoding.lock --preset saf
 ```
 
 The [checkout workspace](../holdfast-workspace.toml) lists both `stdlib` and
-`examples/math-packages`. To check a library package alone, use `stdlib` as
-the workspace in both commands.
+`examples/math-packages`. Regenerate the lock if a package moves between
+these roots. To check a library package alone, use `stdlib` as the workspace
+in both commands.
 
 ```console
 python tools/run.py holdfast-parser lock-package stdlib helpers v1 --output helpers.lock

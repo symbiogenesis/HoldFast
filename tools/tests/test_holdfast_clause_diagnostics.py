@@ -243,7 +243,7 @@ def _command() -> None:
 
 
 def _wire() -> None:
-    original = (TOOLS.parent / lower_bound.EXAMPLE).read_bytes()
+    original = (TOOLS.parent / lower_bound.SOURCE).read_bytes()
     texts = [original.replace(*lower_bound.MUTATIONS[k]).decode() for k in ("overflow", "stall", "off-by-one")]
     texts.extend((_POST.replace("x <= 4", "x <= 12").replace("result < 4 => x", "result != 9 => x * x"),
                   _POST.replace("result < 4", "result <= 4")))

@@ -732,7 +732,7 @@ The bounds are local to the proof. The exported theorem has its authored
 parameters and premises. This rule applies to proof blocks with immutable
 parameters. Definitions and functions retain their structural recursion check.
 
-The [walk library](../../examples/math-packages/walk/Walk.hf) derives
+The [walk library](../../stdlib/walk/Walk.hf) derives
 the count for any function satisfying the empty, reset and single-cell
 equations. The [raster client](../../examples/math-packages/raster/Scan.hf)
 uses that theorem to bound a clipped scan. Run the [package checks](#locked-mathematical-packages)
@@ -743,7 +743,7 @@ in Linux or WSL to replay both packages and the
 ### Structural induction
 
 Use `decreases left` when every recursive call consumes a child of `left`.
-For example, [Append](../../examples/math-packages/chunks/Chunks.hf)
+For example, [Append](../../stdlib/chunks/Chunks.hf)
 walks a chain of events. Matching `Link(x, xs)` makes `xs` a valid smaller
 argument. Passing `left`, reconstructing `Link(x, xs)` or passing a tail
 from another chain fails the decrease check. A theorem can change other
@@ -761,13 +761,13 @@ parameter. Indexed families retain their [separate rules](#general-modal-domains
 
 Locked examples replay existing Rocq statements.
 
-- [Math.Chunks](../../examples/math-packages/chunks/Chunks.hf) proves
+- [Math.Chunks](../../stdlib/chunks/Chunks.hf) proves
   that a left fold can resume after any prefix. A second induction removes
   chunk boundaries, including empty chunks. [Stream.Digest](../../examples/math-packages/digest/Digest.hf)
   uses both results to continue the rolling checksum from a saved history.
   The [comparison](../../tools/tests/fixtures/chunk_history.v) relates chains of natural
   numbers to lists of binary naturals and checks the [four streaming laws](../../tools/rocq/streaming_checksum.v).
-- [Math.Indices](../../examples/math-packages/indices/Indices.hf) recurses
+- [Math.Indices](../../stdlib/indices/Indices.hf) recurses
   on both children of a sum or product. It proves that simplification
   preserves evaluation and a successful structural comparison proves
   equality. [Tensor.Conversion](../../examples/math-packages/conversion/Conversion.hf)
@@ -784,7 +784,7 @@ Locked examples replay existing Rocq statements.
   It recovers soundness of the Boolean test and all three equivalence
   laws. [Tensor.Rows](../../examples/math-packages/shape-conversion/Rows.hf)
   applies the test to convert a vector of length `1 + 1` to length `2`.
-- [Math.Demands](../../examples/math-packages/demands/Demands.hf)
+- [Math.Demands](../../stdlib/demands/Demands.hf)
   builds vectors on imported chains. Addition truncates at the shorter
   vector, so its coordinate and width laws require equal widths.
   [Tensor.Usage](../../examples/math-packages/usage/Usage.hf) proves
@@ -800,7 +800,7 @@ Locked examples replay existing Rocq statements.
   allows a type dependency. The [comparison](../../tools/tests/fixtures/demand_vectors.v#from_zero_type_use_irrelevance)
   checks both substitution functions, both omission laws and type demand
   width against the [graded core](../../tools/rocq/graded_core_closure.v#zero_type_use_irrelevance).
-- [Math.Contexts](../../examples/math-packages/contexts/Contexts.hf)
+- [Math.Contexts](../../stdlib/contexts/Contexts.hf)
   inserts an unused slot and shifts existing uses. Removing a binder
   adds the replacement's demand to the older slots, multiplied by the
   number of uses. For example, removing the second slot from `[1, 3, 4]`
@@ -921,7 +921,7 @@ premise twice. Arithmetic combines the resulting inequalities. Replacing
 
 The [search](../../tools/toolchain/elaborate_quantifiers.py#universal_instances)
 tries single applications first. Several applications can also determine
-the arguments together. For example, in [Dispatch](../../examples/math-packages/dispatch/Dispatch.hf),
+the arguments together. For example, in [Dispatch](../../stdlib/dispatch/Dispatch.hf),
 `work(round, job)` and `limit(round, worker)` supply three arguments.
 Both calls must give the same round. A reservation implies eligibility,
 which supplies the guard of the work bound. The [schedule client](../../examples/math-packages/schedule/Pair.hf)
@@ -1366,7 +1366,7 @@ still use the original locks, declarations and client evidence.
 
 ### Proving two representations agree
 
-The [simulation library](../../examples/math-packages/simulation/Simulation.hf)
+The [simulation library](../../stdlib/simulation/Simulation.hf)
 defines `Run<T>` by iteration. Its `Preserve<A, B>` theorem takes two
 transitions and a relation between states of different types. If the
 initial states are related and each pair of steps preserves that relation,
@@ -1468,7 +1468,7 @@ retains its separate pin, inputs and acceptance conditions.
 
 ### Divisibility and packing
 
-[Math.Divisibility](../../examples/math-packages/divisibility/Divisibility.hf)
+[Math.Divisibility](../../stdlib/divisibility/Divisibility.hf)
 expresses divisibility by `d` as `exists (Nat k) => n == d * k`.
 The addition and transitivity proofs open two such facts and combine
 their witnesses. Neither proof needs to divide by a possibly zero factor.
@@ -1482,8 +1482,8 @@ full boxes the new witnesses are `q + extra` and `r`. For 17 items in
 boxes of five, adding two full boxes gives five full boxes and two loose items.
 
 ```console
-python tools/run.py holdfast-parser lock-package examples/math-packages packing v1 --output packing.lock
-python tools/run.py holdfast-parser check-assurance examples/math-packages packing.lock --preset safe --replay-rocq
+python tools/run.py holdfast-parser lock-package . packing v1 --output packing.lock
+python tools/run.py holdfast-parser check-assurance . packing.lock --preset safe --replay-rocq
 ```
 
 The [proof checker](../../tools/toolchain/elaborate_existentials.py)
@@ -1493,7 +1493,7 @@ check dependent witness types, guard evidence and proof-local scope.
 
 ### Finite maps
 
-[Math.Maps](../../examples/math-packages/finite-maps/Maps.hf) represents
+[Math.Maps](../../stdlib/finite-maps/Maps.hf) represents
 a map by its size and a lookup function. `Read` and `Set` require
 `key < data.Size`. `Fill(data, start, limit, value)` updates the keys
 from `start` up to but excluding `limit` within the existing domain. An
@@ -1507,8 +1507,8 @@ both shifts. Its [calculation](#calculational-proofs) applies `ReadOutside`
 first to the afternoon fill and then to the morning fill.
 
 ```console
-python tools/run.py holdfast-parser lock-package examples/math-packages roster v1 --output roster.lock
-python tools/run.py holdfast-parser check-assurance examples/math-packages roster.lock --preset safe --replay-rocq
+python tools/run.py holdfast-parser lock-package . roster v1 --output roster.lock
+python tools/run.py holdfast-parser check-assurance . roster.lock --preset safe --replay-rocq
 ```
 
 The [package tests](../../tools/tests/test_holdfast_finite_maps.py) replay
@@ -1685,7 +1685,7 @@ python tools/run.py holdfast-parser check-assurance . settings.lock --preset saf
 The [range library](../../stdlib/common/Common.hf) supplies
 half-open lengths and offset bounds for [generic slices](../../stdlib/sequences/Order.hf).
 For byte spans, the binary search proof uses the descriptor and its byte
-reader in the same partition theorem as the [word searches](../../examples/lower_bound.hf).
+reader in the same partition theorem as the [word searches](../../stdlib/sequences/LowerBound.hf).
 A forwarding function can use a provider's quantified postconditions and
 the restoration laws for both writable spans while the provider stays opaque.
 Removing the strict prefix leaves the caller unable to prove the first hit.

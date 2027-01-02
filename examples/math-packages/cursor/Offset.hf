@@ -3,14 +3,19 @@ module Cursor.Offset;
 
 import Math.Simulation;
 
+/// Track a position relative to a fixed base.
 public record Cursor(Nat Base, Nat Offset);
 
+/// Advance an absolute address by one.
 public definition Nat Advance(Nat address) => address + 1;
 
+/// Advance the offset while keeping the same base.
 public definition Cursor Bump(Cursor cursor) => Cursor(cursor.Base, cursor.Offset + 1);
 
+/// Recover the absolute address of a cursor.
 public definition Nat Address(Cursor cursor) => cursor.Base + cursor.Offset;
 
+/// Both representations refer to the same position.
 public definition Prop Represents(Nat address, Cursor cursor) => Eq<Nat>(address, Address(cursor));
 
 /// Every finite scan observes the same address with either cursor representation.

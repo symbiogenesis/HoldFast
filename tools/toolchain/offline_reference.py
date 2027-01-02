@@ -328,7 +328,7 @@ def build(root: Path, destination: Path, *, replay_rocq: bool) -> dict[str, obje
 
     check_target()
     inputs = {root / name for name in ("examples/lookup.md", "examples/lookup.c", "lookup.cases.toml")}
-    for package, revision in (("guide", "v1"), ("roster", "v1"), ("finite-maps", "v2")):
+    for package, revision in (("guide", "v1"), ("finite-maps", "v2")):
         inputs.update(packages.resolve(root, package, revision, {}).files)
     tracked = corpus.read_index(root).indexed
     sources = {}

@@ -127,6 +127,7 @@ The [command registry](toolchain/commands.py) selects the environment for each i
 | Command | Lane | Purpose |
 | --- | --- | --- |
 | `python tools/run.py test --only holdfast_hosted_recovery` | host / guest | Check [recovery across providers](../docs/language/application-profile.md#testing-recovery-across-providers) in memory and on SQLite. The guest adds locked binding and effect checks. |
+| `python3 tools/run.py test --only holdfast_stdlib --require-toolchain` | guest | Build every [standard library](../stdlib/README.md) revision independently and check that the offline reference uses the same providers |
 | `python3 tools/run.py test --only holdfast_common_laws --require-toolchain` | guest | Replay [half-open ranges and comparison laws](../stdlib/common/Common.hf) and an importing client |
 | `python3 tools/run.py test --only holdfast_key_policies --require-toolchain` | guest | Replay [exact and folded key comparisons](../docs/extensions/metaprogramming.md#named-dictionaries-and-explicit-selection), bucket laws and collision checks |
 | `python tools/run.py holdfast-parser benchmark-word-count [--replay-rocq]` | guest | Measure [bounded word updates](../docs/tooling/elaboration-prototype.md#measuring-bounded-updates), key copies, code, static frame and optional source proof costs |
