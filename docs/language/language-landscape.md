@@ -98,7 +98,7 @@ and requires the bindings to agree before the arm can use `seconds`.
 Valk's [indexed borrows](https://valk-lang.dev/docs/borrows) let one loop
 bind an element and its position. HoldFast's [indexed collection loop](loan-analysis.md#indexed-collection-iteration)
 exposes the index used by the iteration proof. In the
-[search client](../../examples/math-packages/sequences/v1/Search.hf),
+[search client](../../stdlib/sequences/v1/Search.hf),
 `foreach (in item, let i in keys)` returns the first matching position
 without maintaining a separate counter.
 

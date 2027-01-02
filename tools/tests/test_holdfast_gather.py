@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Check [vector selection](../../examples/math-packages/selection/v1/Selection.hf) at arbitrary lengths."""
+"""Check [vector selection](../../stdlib/selection/v1/Selection.hf) at arbitrary lengths."""
 
 import shutil
 
@@ -8,7 +8,7 @@ from tests.test_holdfast_packages import _write
 from toolchain import assurance_presets, elaborate, packages, parser, rocq_cache, solver_ledger
 from toolchain.ast import HoldFastError
 
-SELECTION = TOOLS.parent / "examples/math-packages/selection"
+SELECTION = TOOLS.parent / "stdlib/selection"
 
 
 def _gather() -> None:

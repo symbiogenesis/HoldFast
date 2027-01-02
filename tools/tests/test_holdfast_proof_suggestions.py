@@ -51,8 +51,8 @@ def _agent(workspace: Path, lock: Path, client: Path, args: Record) -> Record:
 def _trial() -> None:
     with temporary_directory() as tmp:
         workspace = tmp / "packages"
-        for name in ("common", "slices"):
-            shutil.copytree(ROOT / "examples/math-packages" / name / "v1", workspace / name / "v1")
+        shutil.copytree(ROOT / "stdlib/common/v1", workspace / "common/v1")
+        shutil.copytree(ROOT / "examples/math-packages/slices/v1", workspace / "slices/v1")
         client = workspace / "slices/v1/Slices.hf"
         provider = workspace / "common/v1/Common.hf"
         lock = tmp / "slices.lock"
@@ -147,8 +147,8 @@ def _trial() -> None:
 def _alternatives() -> None:
     with temporary_directory() as tmp:
         workspace = tmp / "packages"
-        for name in ("common", "slices"):
-            shutil.copytree(ROOT / "examples/math-packages" / name / "v1", workspace / name / "v1")
+        shutil.copytree(ROOT / "stdlib/common/v1", workspace / "common/v1")
+        shutil.copytree(ROOT / "examples/math-packages/slices/v1", workspace / "slices/v1")
         client = workspace / "slices/v1/Slices.hf"
         provider = workspace / "common/v1/Common.hf"
         lock = tmp / "slices.lock"

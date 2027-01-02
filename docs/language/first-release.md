@@ -518,8 +518,9 @@ kernel checks and omits the directional proofs.
 
 ## Public standard library
 
+The [standard library](../../stdlib/README.md) lives in `stdlib/`.
 The [offline reference](../tooling/authoring-tools.md#offline-library-reference)
-indexes the candidate packages and their importing examples, including
+indexes its packages and their importing examples, including
 [bounded byte collections](../tooling/bounded-collections.md).
 It reports the source proof status of the selected lock.
 
@@ -651,7 +652,7 @@ In `foreach (in item, let i in keys)`, the fresh, immutable `i` names `k`
 in the loop contracts and body. It has type `usize` for spans and slots,
 `Nat` for mathematical vectors and sequences. The index grants no access.
 Indexing a second collection still requires permissions and a bounds proof.
-The [first-match scan](../../examples/math-packages/sequences/v1/Search.hf)
+The [first-match scan](../../stdlib/sequences/v1/Search.hf)
 returns `i` on a hit and the original length on exhaustion.
 
 | Control flow | Position and obligation |
@@ -770,7 +771,7 @@ The two builds share a host and workload.
 
 #### Bounded paired sort
 
-The [paired sort](../../examples/math-packages/sequences/v1/PairedSort.hf) uses two disjoint
+The [paired sort](../../stdlib/sequences/v1/PairedSort.hf) uses two disjoint
 byte spans as keys and payloads. It sorts up to three pairs by exchanging the
 two keys and their payloads together. The checked swap specifies all four
 byte updates. Unequal lengths or more than three entries return `false` with
@@ -786,7 +787,7 @@ fails the pair-preservation control.
 #### Settings lookup
 
 The [settings package](../../examples/math-packages/settings/v1/Lookup.hf)
-imports the sort and [byte searches](../../examples/math-packages/sequences/v1/Search.hf).
+imports the sort and [byte searches](../../stdlib/sequences/v1/Search.hf).
 For rows `(8, 21), (3, 5), (8, 34)`, sorting puts key 3 first. Looking up 8
 selects index 1 and value 21. Looking up 4 gives the same insertion point
 but no value. The strict prefix excludes all earlier indices. On a miss
@@ -823,7 +824,7 @@ storage fully initialized. Reads require prior initialization. Use a
 `Result<T, E>` factory when the caller supplies no storage.
 
 For operations on an initialized caller buffer, the `Into` suffix
-identifies the destination-taking form. [`TranscodeInto`](../../examples/math-packages/helpers/v1/Wire.hf)
+identifies the destination-taking form. [`TranscodeInto`](../../stdlib/helpers/v1/Wire.hf)
 takes a readable source and a disjoint `ref` destination. A short span
 leaves the destination unchanged. Success writes precisely two bytes and
 preserves the suffix. The contract specifies these effects independently

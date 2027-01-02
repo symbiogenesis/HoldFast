@@ -67,11 +67,10 @@ def _cli(workspace: Path, lock: Path, *options: str, module: str = MODULE,
 
 
 def _bookings() -> None:
-    workspace = ROOT / "examples/math-packages"
     with temporary_directory(prefix="holdfast-bookings-") as tmp:
         lock = tmp / "bookings.lock"
-        packages.lock_package(ROOT, workspace, "bookings", "v1", lock)
-        status, output, errors = _cli(workspace, lock, "--human", module="Booking.Slots", entry="Fits")
+        packages.lock_package(ROOT, ROOT, "bookings", "v1", lock)
+        status, output, errors = _cli(ROOT, lock, "--human", module="Booking.Slots", entry="Fits")
         ensure(status == 0 and not errors, errors)
         ensure([line.partition("  bytes ")[0] for line in output.splitlines()[-4:]] == [
             "Booking.Slots.Fits", "  -> OpenAt", "    -> Math.Common.Contains (public import)",

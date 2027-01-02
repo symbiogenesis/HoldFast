@@ -33,7 +33,7 @@ def _check_model() -> None:
 
 def _check_native_sort() -> None:
     root = TOOLS.parent
-    source = (root / "examples/math-packages/sequences/v1/PairedSort.hf").read_bytes()
+    source = (root / "stdlib/sequences/v1/PairedSort.hf").read_bytes()
     with parser.cached_build(root) as compiled:
         parsed = parser.parse_source(compiled, source, surface=True)
     checked = elaborate.elaborate(source, parsed)

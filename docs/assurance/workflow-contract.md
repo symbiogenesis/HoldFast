@@ -637,7 +637,7 @@ from the baseline after each edit and require it to stay stale. Explain each
 rerun or skip. Compare selected results with an independent clean run on
 the same inputs. Reject any missed failure or disagreement in source sites,
 goals or outcomes. Restore the original bytes and lock and run both
-[cases](../../examples/lookup.cases.toml) offline. A skipped case earns no verdict.
+[cases](../../lookup.cases.toml) offline. A skipped case earns no verdict.
 
 Follow the [sampling protocol](#measurement-record-and-sampling). For each
 client and failing edit, include lock renewal in the time to the first useful

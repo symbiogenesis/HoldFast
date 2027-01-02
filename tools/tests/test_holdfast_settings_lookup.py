@@ -14,7 +14,6 @@ from toolchain.ast import HoldFastError
 from toolchain.lookup_feedback import other_network
 
 _ROOT = TOOLS.parent
-_WORKSPACE = _ROOT / "examples/math-packages"
 _PROVIDER = Path("sequences/v1")
 _CALLER = Path("settings/v1")
 _SORT = _PROVIDER / "PairedSort.hf"
@@ -24,8 +23,9 @@ INDEPENDENT_CASES = True
 
 def _workspace(directory: str) -> Path:
     workspace = Path(directory) / "packages"
-    for package in ("common", "sequences", "settings"):
-        shutil.copytree(_WORKSPACE / package, workspace / package)
+    for package in ("common", "sequences"):
+        shutil.copytree(_ROOT / "stdlib" / package, workspace / package)
+    shutil.copytree(_ROOT / "examples/math-packages/settings", workspace / "settings")
     return workspace
 
 
@@ -84,8 +84,8 @@ def _refusals() -> None:
 def _standalone() -> None:
     with temporary_directory() as directory:
         lock = directory / "settings.lock"
-        packages.lock_package(_ROOT, _WORKSPACE, "settings", "v1", lock)
-        _, _, modules = packages.checked_modules(_ROOT, _WORKSPACE, lock)
+        packages.lock_package(_ROOT, _ROOT, "settings", "v1", lock)
+        _, _, modules = packages.checked_modules(_ROOT, _ROOT, lock)
         source = modules["Settings.Lookup"].gallina
         module, = re.findall(r"^Module (HoldFastPackage_\w+)\.$", source, re.MULTILINE)
         exports = solver_ledger.math_exports(source)
@@ -105,7 +105,7 @@ def _array(rows: list[list[int]]) -> str:
 
 def _driver() -> str:
     driver = (TOOLS / "tests/fixtures/settings_lookup.c").read_text(encoding="utf-8")
-    cases = tomllib.loads((_WORKSPACE / _CALLER / "lookup.toml").read_text(encoding="utf-8"))
+    cases = tomllib.loads((_ROOT / "examples/math-packages" / _CALLER / "lookup.toml").read_text(encoding="utf-8"))
     calls = []
     for table in cases["table"]:
         rows, ordered = table["rows"], table["ordered"]
@@ -140,8 +140,8 @@ def _native() -> None:
         def lower(source: bytes) -> sync_lowering.LoweredModule:
             return sync_lowering.lower_module(source, parser.parse_source(compiled, source, surface=True))
 
-        search = lower((_WORKSPACE / _SEARCH).read_bytes())
-        sort = (_WORKSPACE / _SORT).read_bytes()
+        search = lower((_ROOT / "stdlib" / _SEARCH).read_bytes())
+        sort = (_ROOT / "stdlib" / _SORT).read_bytes()
         networks = (lower(sort), lower(other_network(sort)))
 
     _check_scratch(search.c_source, {"LowerBound": 5, "BinarySearch": 3, "Find": 3, "Any": 1, "All": 3})

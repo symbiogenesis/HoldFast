@@ -5,7 +5,7 @@ Require Import bounded_bytes proof_transfer_trial.
 Import HoldFast_Collections_Bytes ProofTransferTrial.
 
 (* The symbols below are the post-state functions emitted for
-   [the public byte collections](../../examples/math-packages/collections/v1/Bytes.hf).
+   [the public byte collections](../../stdlib/collections/v1/Bytes.hf).
    The [ring transfer](proof_transfer_trial.v) supplies the list interpretation. *)
 Module BoundedCollections.
 

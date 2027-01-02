@@ -2,7 +2,7 @@
 
 # Bounded byte collections
 
-Use [Collections.Bytes](../../examples/math-packages/collections/v1/Bytes.hf)
+Use [Collections.Bytes](../../stdlib/collections/v1/Bytes.hf)
 to keep a vector, ring FIFO, map or set in caller-supplied storage.
 For 32-bit keys and values, use the [hash map](#hash-map-for-32-bit-keys).
 The [importing client](../../examples/math-packages/containers/v1/Client.hf)
@@ -11,8 +11,8 @@ To check its contracts against the locked provider, run these commands from
 the repository root. Use `python3` on Linux or in WSL.
 
 ```console
-python tools/run.py holdfast-parser lock-package examples/math-packages containers v1 --output containers.lock
-python tools/run.py holdfast-parser check-assurance examples/math-packages containers.lock --preset safe --replay-rocq
+python tools/run.py holdfast-parser lock-package . containers v1 --output containers.lock
+python tools/run.py holdfast-parser check-assurance . containers.lock --preset safe --replay-rocq
 ```
 
 ## Storage and results
@@ -43,7 +43,7 @@ Copy the value first if you need to use it after removal.
 
 ## Hash map for 32-bit keys
 
-Import [`Collections.HashMap`](../../examples/math-packages/collections/v1/HashMap.hf)
+Import [`Collections.HashMap`](../../stdlib/collections/v1/HashMap.hf)
 from `collections` revision `v1`. Give it two disjoint, initialized
 `Span<byte>` buffers. For capacity `c`, supply `c` bytes of `tags`, at least
 `8c` bytes of `entries` and a `usize` count. For example, 256 slots take

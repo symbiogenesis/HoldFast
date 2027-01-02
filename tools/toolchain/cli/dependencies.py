@@ -23,6 +23,7 @@ from toolchain import (
     dependency_ci,
     dependency_native,
     dependency_python,
+    packages,
     playground_browser,
 )
 from toolchain.atomic import publish_report
@@ -35,10 +36,10 @@ _FAILURES = (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.
 _SECTIONS = ("python", "ci", "browser", "native", "inventory")
 _MANIFEST = re.compile(
     r"(?:[^/]+\.opam|[^/]+\.lock|[^/]+\.lockb|(?:requirements|constraints)[^/]*\.txt|"
-    r"(?:pyproject|Cargo|holdfast-package|Pipfile)\.toml|Pipfile|package(?:-lock)?\.json|"
+    r"(?:pyproject|Cargo|holdfast-package|holdfast-workspace|Pipfile)\.toml|Pipfile|package(?:-lock)?\.json|"
     r"pnpm-lock\.yaml|go\.(?:mod|sum)|Gemfile|Dockerfile(?:\.[^/]+)?|pom\.xml|"
     r"build\.gradle(?:\.kts)?|CMakeLists\.txt|vcpkg\.json|conanfile\.(?:txt|py)|\.gitmodules)\Z")
-_OWNED_MANIFESTS = frozenset({"tools/pyproject.toml", "tools/uv.lock"})
+_OWNED_MANIFESTS = frozenset({"tools/pyproject.toml", "tools/uv.lock", packages.WORKSPACE_MANIFEST})
 _PACKET_CARGO = "tools/rust/packet"
 _PACKET_FILES = frozenset(f"{_PACKET_CARGO}/{name}" for name in (
     "Cargo.toml", "Cargo.lock", "client/Cargo.toml", "validator/Cargo.toml"))
@@ -63,18 +64,30 @@ def _names(data: bytes) -> list[str]:
     return [part.decode("utf-8") for part in data.split(b"\0") if part]
 
 
-def _workspace_packages(root: Path, paths: list[str]) -> list[Finding]:
+def _workspace_packages(root: Path, paths: list[str], *, configured: bool = False) -> list[Finding]:
+    roots: set[Path] = set()
+    if configured:
+        workspace = root.resolve(strict=True)
+        manifest = packages._path(workspace, packages.WORKSPACE_MANIFEST)
+        raw = packages._read(manifest, packages.MAX_SOURCE_BYTES)
+        roots = {path.relative_to(workspace) for path in packages.workspace_roots(workspace, raw)}
+    owners: dict[str, Path] = {}
     manifests = [(path, tomllib.loads((root / path).read_text(encoding="utf-8"))) for path in paths]
     revisions: set[tuple[Path, str, str]] = set()
     for path, doc in manifests:
         directory = Path(path).parent
         if directory.name != doc["revision"] or directory.parent.name != doc["name"]:
             raise ValueError(f"{path} must be under its declared package name and revision.")
-        revisions.add((directory.parent.parent, doc["name"], doc["revision"]))
+        folder = directory.parent.parent
+        if folder in roots and owners.setdefault(doc["name"], folder) != folder:
+            raise ValueError(f"Ambiguous workspace package: {doc['name']}")
+        revisions.add((folder, doc["name"], doc["revision"]))
     findings = []
     for path, doc in manifests:
         for name, pin in doc.get("dependencies", {}).items():
-            if (Path(path).parents[2], name, pin) in revisions:
+            folder = Path(path).parents[2]
+            provider = owners.get(name) if folder in roots else folder
+            if provider is not None and (provider, name, pin) in revisions:
                 status, detail = "current", "Repository-local package revision."
             elif (path, name, pin) == ("examples/interface-packages/review/v1/holdfast-package.toml", "freehold", "v1"):
                 status, detail = "manual", "Supply the external FreeHold interface export before locking the review client."
@@ -112,7 +125,7 @@ def _inventory(root: Path, _apply: bool) -> list[Finding]:
     paths = _names(_git(root, "ls-files", "-z"))
     manifests = [path for path in paths if _MANIFEST.fullmatch(Path(path).name)]
     holdfast = [path for path in manifests if Path(path).name == "holdfast-package.toml"]
-    results = _workspace_packages(root, holdfast)
+    results = _workspace_packages(root, holdfast, configured=packages.WORKSPACE_MANIFEST in manifests)
     if _PACKET_FILES.intersection(manifests):
         if not _PACKET_FILES.issubset(manifests):
             raise ValueError("Incomplete packet Cargo workspace inventory.")

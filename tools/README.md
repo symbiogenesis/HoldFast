@@ -127,7 +127,7 @@ The [command registry](toolchain/commands.py) selects the environment for each i
 | Command | Lane | Purpose |
 | --- | --- | --- |
 | `python tools/run.py test --only holdfast_hosted_recovery` | host / guest | Check [recovery across providers](../docs/language/application-profile.md#testing-recovery-across-providers) in memory and on SQLite. The guest adds locked binding and effect checks. |
-| `python3 tools/run.py test --only holdfast_common_laws --require-toolchain` | guest | Replay [half-open ranges and comparison laws](../examples/math-packages/common/v1/Common.hf) and an importing client |
+| `python3 tools/run.py test --only holdfast_common_laws --require-toolchain` | guest | Replay [half-open ranges and comparison laws](../stdlib/common/v1/Common.hf) and an importing client |
 | `python3 tools/run.py test --only holdfast_key_policies --require-toolchain` | guest | Replay [exact and folded key comparisons](../docs/extensions/metaprogramming.md#named-dictionaries-and-explicit-selection), bucket laws and collision checks |
 | `python tools/run.py holdfast-parser benchmark-word-count [--replay-rocq]` | guest | Measure [bounded word updates](../docs/tooling/elaboration-prototype.md#measuring-bounded-updates), key copies, code, static frame and optional source proof costs |
 | `python3 tools/run.py test --only holdfast_encoding --require-toolchain` | guest | Check [optional lookup, conversions, byte order, text and capacity](../examples/math-packages/encoding/v1/Encoding.hf) |
@@ -543,7 +543,8 @@ Open `artifacts/reference/index.html` in the bundle or `reference/index.html` in
 [searchable library and proof reference](../docs/tooling/authoring-tools.md#offline-library-reference).
 From a source checkout, run `python tools/run.py holdfast-parser build-reference out/library`
 and open `out/library/reference/index.html` for a diagnostic copy.
-Its package lock binds the catalog, library sources and importing examples.
+Its package lock binds the [workspace roots](../holdfast-workspace.toml),
+catalog, [standard library](../stdlib/README.md) and importing examples.
 The verifier rebuilds the index and rechecks the documented failure.
 For [signature and contract queries](../docs/tooling/authoring-tools.md#search-by-signature-and-contract)
 in scripts, use Node.js to run `search.mjs` in the same directory.

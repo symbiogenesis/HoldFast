@@ -2018,9 +2018,10 @@ def _application_budget(candidates: list[Build]) -> dict[str, object]:
 
 
 def _surface_corpus(root: Path) -> tuple[str, ...]:
-    examples = sorted(path.relative_to(root).as_posix() for path in (root / "examples").rglob("*.hf"))
+    sources = sorted(path.relative_to(root).as_posix() for folder in ("examples", "stdlib")
+                     for path in (root / folder).rglob("*.hf"))
     fixtures = sorted(path.relative_to(root).as_posix() for path in (root / "tools/tests/fixtures").glob("*.hf"))
-    return _GRAMMAR, _DECLARATIONS, _TYPES, _EXPRESSIONS, *fixtures, *examples
+    return _GRAMMAR, _DECLARATIONS, _TYPES, _EXPRESSIONS, *fixtures, *sources
 
 
 def qualify(root: Path) -> dict[str, object]:

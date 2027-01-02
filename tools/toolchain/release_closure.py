@@ -217,7 +217,10 @@ def _collect_closure_paths(root: Path) -> dict[str, list[str]]:
         return sorted(name for name, present in files.items() if present)
 
     categories = {
-        "language_sources": members((root / "examples").rglob("*")),
+        "language_sources": members((
+            *(root / "examples").rglob("*"), *(root / "stdlib").rglob("*"),
+            root / packages.WORKSPACE_MANIFEST, root / "lookup.cases.toml",
+        )),
         "library_proofs": members((root / "tools" / "rocq").glob("*.v")),
         "conformance_fixtures": sorted(CONFORMANCE_FIXTURES),
         "notices": sorted({*REQUIRED_NOTICES, *ADDITIONAL_DOCS}),

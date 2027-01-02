@@ -29,7 +29,7 @@
     "TryIndex", "Columns", "ReadPair", "NonZero", "TryNonZero", "Divide", "DivRem", "DivCeil",
     "DivRemBounds", "DivRemCases", "CeilBounds", "CeilCases", "RoundTrip", "Boundaries",
 ]
-"Math.Wire" = ["Word", "ReadLittleEndian", "ReadBigEndian", "WriteBigEndian", "WriteLittleEndian", "TranscodeInto"]
+"Math.Wire" = ["Word", "ReadLittleEndian", "ReadBigEndian", "WriteBigEndian", "WriteLittleEndian", "TranscodeInto", "SwapEndian16"]
 "Math.Selection" = ["Gather", "GatherEmpty", "Pair", "GatherPair", "RepeatValue", "ReversePair", "ReverseTwice"]
 "Math.Text" = ["SliceError", "Slice", "Append"]
 "Client.Encoding" = [
@@ -93,6 +93,7 @@
 "Math.Bounds.DivCeil" = ["Math.Bounds.TryNonZero", "Math.Bounds.Divide"]
 "Client.Frames.FrameSize" = ["Client.Frames.CheckFrameSize", "Client.Frames.FrameError"]
 "Client.Encoding.Transcode" = ["Math.Wire.TranscodeInto"]
+"Math.Wire.SwapEndian16" = ["Math.Wire.TranscodeInto", "Math.Selection.ReversePair"]
 "Math.Wire.TranscodeInto" = ["Client.Encoding.Transcode", "Math.Wire.ReadLittleEndian", "Math.Wire.WriteBigEndian"]
 "Math.Selection.ReversePair" = ["Math.Selection.Gather", "Math.Selection.Pair", "Math.Wire.TranscodeInto"]
 "Collections.Bytes.Append" = ["Containers.Client.Record", "Collections.Bytes.Pop", "Collections.Bytes.VectorAt"]

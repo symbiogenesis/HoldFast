@@ -123,7 +123,7 @@ At capacity 196 the caller receives a limit.
 Run the following to inspect a file with a selective import.
 
 ```text
-python tools/run.py holdfast-parser parse-native examples/math-packages/helpers/v1/Bounds.hf --surface-index
+python tools/run.py holdfast-parser parse-native stdlib/helpers/v1/Bounds.hf --surface-index
 ```
 
 The [surface driver](../../tools/toolchain/parser/Pure.hf#Surface)

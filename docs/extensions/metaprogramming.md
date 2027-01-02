@@ -134,7 +134,7 @@ and [independent descriptor review](https://github.com/symbiogenesis/FreeHold/bl
 
 ### Named dictionaries and explicit selection
 
-The [key library](../../examples/math-packages/key-policies/v1/Keys.hf)
+The [key library](../../stdlib/key-policies/v1/Keys.hf)
 uses an ordinary `Policy<T>` record today. A pure projection from `T` to
 `Nat` supplies both equality and the code reduced modulo the table size.
 `SameBucket` and `InBounds` cover any projection and positive capacity.

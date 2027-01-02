@@ -8,21 +8,20 @@ from toolchain import assurance_presets, packages
 from toolchain.ast import HoldFastError
 
 ROOT = TOOLS.parent
-WORKSPACE = ROOT / "examples/math-packages"
 
 
 def _linked_laws() -> None:
     with temporary_directory() as directory:
         lock = directory / "slices.lock"
-        packages.lock_package(ROOT, WORKSPACE, "slices", "v1", lock)
-        _, _, modules = packages.checked_modules(ROOT, WORKSPACE, lock, linked_proofs=True)
+        packages.lock_package(ROOT, ROOT, "slices", "v1", lock)
+        _, _, modules = packages.checked_modules(ROOT, ROOT, lock, linked_proofs=True)
         client = modules["Client.Slices"]
         ensure(client.proof_unit is not None and client.proof_unit.dependencies == ("Math.Common",),
                "the slice client lost its locked provider")
         for name in ("OffsetBound", "Before", "SplitLength", "InIntersection", "EmptyLength"):
             ensure(f"_{name}" in client.gallina, f"the client did not apply {name}")
         report = assurance_presets.evaluate_package_assurance(
-            ROOT, WORKSPACE, lock, assurance_presets.parse_policy({"preset": "safe"}),
+            ROOT, ROOT, lock, assurance_presets.parse_policy({"preset": "safe"}),
             replay=True, use_replay_cache=False,
         )
         ensure(report.status == "accepted" and report.coverage["kernel_checked"] is True
@@ -37,8 +36,8 @@ def _linked_laws() -> None:
 def _refusals() -> None:
     with temporary_directory() as directory:
         workspace = directory / "packages"
-        for name in ("common", "slices"):
-            shutil.copytree(WORKSPACE / name, workspace / name)
+        shutil.copytree(ROOT / "stdlib/common", workspace / "common")
+        shutil.copytree(ROOT / "examples/math-packages/slices", workspace / "slices")
         lock = directory / "slices.lock"
         provider = workspace / "common/v1/Common.hf"
         client = workspace / "slices/v1/Slices.hf"
