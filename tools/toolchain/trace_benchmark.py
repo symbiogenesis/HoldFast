@@ -141,6 +141,11 @@ def validate(document: object, source: bytes, producer: str, *,
                  "incorrect benchmark pair order")
         for name in ("plain_ns", "traced_ns", "recording_overhead_ns"):
             _require(_natural(pair[name]), f"invalid {name}")
+        _require(cast("int", pair["recording_overhead_ns"]) <= cast("int", pair["traced_ns"]),
+                 "recorder bookkeeping exceeds traced duration")
+        if max_overhead_ppm is not None:
+            _require(pair["plain_ns"] != 0 and pair["traced_ns"] != 0,
+                     "overhead qualification requires positive plain and traced durations in every pair")
     _require(json_digest(report["summary"]) == json_digest(_summary(pairs)), "benchmark summary mismatch")
     _require(len(json.dumps(report).encode("utf-8")) <= MAX_REPORT_BYTES,
              "benchmark report exceeds byte limit")
@@ -151,7 +156,6 @@ def validate(document: object, source: bytes, producer: str, *,
                  "overhead qualification requires at least seven measured pairs and one warmup pair")
         plain = sum(cast("int", pair["plain_ns"]) for pair in pairs)
         traced = sum(cast("int", pair["traced_ns"]) for pair in pairs)
-        _require(plain > 0, "overhead qualification requires a positive plain baseline")
         _require((traced - plain) * 1_000_000 <= max_overhead_ppm * plain,
                  f"measured recording overhead exceeds {max_overhead_ppm} ppm budget")
     return report

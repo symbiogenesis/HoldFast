@@ -452,15 +452,22 @@ refuses source aliases. Refused source can publish a diagnostic trace and
 still exits nonzero. `trace-validate` requires a fresh, complete recording.
 [Trace controls](../../tools/tests/test_holdfast_compiler_trace.py)
 
-`trace-benchmark` alternates plain and traced translation in one host
-process after one warmup by default. It takes seven samples by default.
-Use `--warmups` for 0 to 5 warmups and `--samples` for 1 to 31
-samples. The benchmark requires identical Gallina and complete traces. The
-schema-1 report records sample order, elapsed and bookkeeping nanoseconds,
-summary statistics and signed overhead. Bookkeeping excludes identity hashing,
-serialization and publication. `--max-overhead-ppm N` rejects measured total
-overhead above that budget. The published qualification tests the pure and
-expression examples with a 250,000 ppm budget.
+[`trace-benchmark`](../../tools/toolchain/trace_benchmark.py) alternates plain
+and traced translation in one host process. It times translation including
+the wait for the parser. Recorder setup, identity hashing, trace export and
+validation, and report publication run outside the timed interval.
+Both modes must emit identical Gallina and every trace must be complete.
+The schema-1 report records sample order, elapsed and bookkeeping
+nanoseconds, summary statistics and signed overhead. Recorder bookkeeping
+cannot exceed the elapsed time of its own traced run.
+
+By default the benchmark warms up once and measures seven pairs. Use
+`--warmups` for 0 to 5 warmup pairs and `--samples` for 1 to 31 measured
+pairs. To qualify against `--max-overhead-ppm N`, use at least one warmup
+pair and seven measured pairs. Both durations in every measured pair must
+be positive. The budget limits the increase in total elapsed time relative
+to the plain total, in parts per million, before rounding. The published
+qualification tests the pure and expression examples with a 250,000 ppm budget.
 [Benchmark controls](../../tools/tests/test_holdfast_trace_benchmark.py)
 
 `trace-qualify-viewer` checks the provisioned Perfetto executable
