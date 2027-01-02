@@ -587,7 +587,9 @@ and rejects syntax errors. Recorded calls require separate direct call
 expressions in their mapped ranges. A prototype or a field with the same
 name cannot supply a call. The [reader](../../tools/toolchain/lowering_inspection.py)
 checks the function boundaries against the syntax tree before returning a view.
-Snapshot and C inputs each have a 4 MiB cap. Refused queries exit nonzero.
+Snapshot and C inputs each have a 4 MiB cap. A refusal with `--snapshot`
+or `--output` exits nonzero and leaves any existing snapshot intact. A live
+query without either option reports a refusal in the JSON `status` field.
 The exported facts describe the C11/Clight lowering stage and carry the pending
 external producer identities for deployed evidence.
 [Schema](../../tools/toolchain/lowering_inspection.schema.json) ·

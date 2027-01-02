@@ -598,6 +598,26 @@ def _invoke_lowering_cli(*arguments: str) -> tuple[int, dict[str, object]]:
     return status, cast("dict[str, object]", json.loads(stdout.getvalue()))
 
 
+def _retained_copy_service() -> None:
+    source = str(ROOT / "examples/copy_service.hf")
+    with temporary_directory() as directory:
+        c_file = directory / "copy.c"
+        snapshot = directory / "copy.json"
+        status, _ = _invoke_lowering_cli("lower-sync", source, "--output", str(c_file))
+        ensure(status == 0, "copy-service lowering failed")
+        export = ("inspect-lowering", source, "--output", str(snapshot))
+        status, result = _invoke_lowering_cli(*export)
+        ensure(status == 0 and snapshot.is_file(), f"copy-service export failed: {result.get('message')}")
+        original = snapshot.read_bytes()
+        status, checked = _invoke_lowering_cli(
+            "inspect-lowering", source, "--snapshot", str(snapshot), "--c-source", str(c_file),
+        )
+        ensure(status == 0 and checked == result and checked["status"] == "checked", "copy-service replay differs")
+        status, refused = _invoke_lowering_cli(*export, "--query-json", '{"operation":"unknown"}')
+        ensure(status == 1 and refused["status"] == "refused", "refused export reported success")
+        ensure(snapshot.read_bytes() == original, "refused export replaced the checked snapshot")
+
+
 def _retained_lowering_inspection_cli() -> None:
     with temporary_directory() as directory:
         source = directory / "keep.hf"
@@ -1599,6 +1619,7 @@ def cases() -> list[Case]:
             lane="toolchain",
         ),
         Case("lowering-inspection-retained-cli", _retained_lowering_inspection_cli, lane="toolchain"),
+        Case("lowering-inspection-copy-service", _retained_copy_service, lane="toolchain"),
         Case("lowering-inspection-retained-operation-origins", _retained_operation_origins, lane="toolchain"),
         Case("lowering-inspection-retained-inline-erasure", _retained_inline_erasure, lane="toolchain"),
         Case("lowering-inspection-retained-toplevel-erasure", _retained_toplevel_erasure, lane="toolchain"),
