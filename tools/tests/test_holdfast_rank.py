@@ -1,10 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 """Compare generated rank and selection code with a flat frequency table."""
 
+import shutil
 from dataclasses import replace
+from pathlib import Path
 
 from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
-from toolchain import assurance_presets, packages, parser, sync_lowering
+from tests.span_imports import lower_pair
+from toolchain import assurance_presets, packages, sync_lowering
 
 _ROOT = TOOLS.parent
 
@@ -22,27 +25,38 @@ def _client() -> None:
                    if claim.establishing_outcome == "kernel-proof"}
         expected = {("Collections.Rank", name) for name in ("Clear", "Build", "Prefix", "Count", "Add", "Remove", "Select")}
         expected.add(("Client.Quantiles", "UpperMedian"))
+        expected.update(("Math.Wire32", name) for name in ("ReadLittleEndian32", "WriteLittleEndian32"))
         ensure(expected <= covered, f"missing rank proofs: {expected - covered}")
 
 
 def _instrument(unit: sync_lowering.LoweredModule) -> sync_lowering.LoweredModule:
     code = "extern void abort(void);\nstatic unsigned long reads, writes, extent;\n" + unit.c_source
     for site, counter in (("return backing[s->cursor + idx];", "reads"), ("backing[s->cursor + idx] = val;", "writes")):
-        ensure(code.count(site) == 1, f"missing span access: {site}")
+        ensure(code.count(site) == 2, f"missing caller or provider span access: {site}")
         guard = "if (idx >= s->length || !s->cursor || s->cursor > extent || idx > extent - s->cursor) { abort(); }"
         code = code.replace(site, f"{guard} ++{counter}; {site}")
     return replace(unit, c_source=code)
 
 
+def _lower(workspace: Path) -> sync_lowering.LoweredModule:
+    unit, _ = lower_pair("rank", "Collections.Rank", "Math.Wire32",
+                         {"ReadLittleEndian32": 1, "WriteLittleEndian32": 1}, workspace=workspace)
+    return unit
+
+
 def _native() -> None:
-    source = (_ROOT / "stdlib/rank/Rank.hf").read_bytes()
+    library = _ROOT / "stdlib"
     driver = (TOOLS / "tests/fixtures/rank.c").read_text(encoding="utf-8")
-    with parser.cached_build(_ROOT) as compiled:
-        unit = sync_lowering.lower_module(source, parser.parse_source(compiled, source, surface=True))
+    unit = _lower(library)
+    with temporary_directory() as workspace:
+        for package in ("rank", "wire32"):
+            shutil.copytree(library / package, workspace / package)
+        path = workspace / "rank/Rank.hf"
+        source = path.read_bytes()
         site = b"if (block <= remaining)"
         ensure(source.count(site) == 1, "missing rank selection decision")
-        changed = source.replace(site, b"if (block < remaining)")
-        mutant = sync_lowering.lower_module(changed, parser.parse_source(compiled, changed, surface=True))
+        path.write_bytes(source.replace(site, b"if (block < remaining)"))
+        mutant = _lower(workspace)
     sync_lowering.verify_lowered_c(_instrument(unit), driver, expected_stdout="rank histories passed\n")
 
     # A strict comparison loses zero-count blocks exactly at a rank boundary.

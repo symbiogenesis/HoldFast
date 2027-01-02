@@ -1,19 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 """Check the [duplicate range](../../stdlib/cuts/Cuts.hf) as a client of the locked byte search."""
 
-import json
 import re
 from dataclasses import replace
-from typing import cast
 
-from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
-from toolchain import elaborate, packages, parser, rocq_cache, solver_ledger, sync_lowering
+from tests.harness import TOOLS, Case, ensure, raises
+from tests.span_imports import lower_pair
+from toolchain import elaborate, parser, rocq_cache, solver_ledger, sync_lowering
 from toolchain.ast import HoldFastError
-from toolchain.elaborate_types import CheckedElaboration, Node, runtime_site
-from toolchain.package_navigation import Navigation, Site
-from toolchain.parser import Json
-from toolchain.source import SourceIndex
-from toolchain.surface_syntax import nodes, scoped_using_projection
 
 _ROOT = TOOLS.parent
 _LIB = _ROOT / "stdlib"
@@ -33,31 +27,6 @@ def _proofs(gallina: str) -> None:
         aliases.append(f"Local Abbreviation {name} := {symbol}.")
     proof = (_LIB / "cuts/Cuts.v").read_text(encoding="utf-8")
     rocq_cache.replay_gallina("CheckedCuts", gallina, "\n".join([*aliases, proof]), expected_reports=3, audit_module=module)
-
-
-def _lower(sources: dict[str, bytes], modules: dict[str, CheckedElaboration], nav: Navigation) -> sync_lowering.LoweredModule:
-    def emitter(name: str) -> sync_lowering._ModuleLowerer:
-        ast = scoped_using_projection(json.loads(modules[name].syntax)["ast"])
-        return sync_lowering._ModuleLowerer(SourceIndex(sources[name]), ast, modules[name])
-
-    provider = emitter(_SEARCH)
-    search = provider.lower()
-    lower, = [(decl, sig) for decl, sig in provider.functions if sig.name == "LowerBound"]
-    target = Site.at(_SEARCH, cast("Node", lower[0]["name"]))
-    imported = {use for use, dest in nav.references if use.module == _CUTS and dest == target}
-    cuts = emitter(_CUTS)
-    for decl in cast("list[Node]", cuts.ast_root["declarations"]):
-        if decl["kind"] != "function":
-            continue
-        for item in nodes(cast("Json", decl["body"])):
-            if item["kind"] == "call":
-                call: Node = dict(item)
-                callee = cast("Node", call["callee"])
-                if callee["kind"] == "member" and Site.at(_CUTS, cast("Node", callee["name"])) in imported:
-                    cuts.span_imports[runtime_site(call)] = lower
-    ensure(len(cuts.span_imports) == 2, "expected a lower-bound call in each endpoint")
-    unit = cuts.lower()
-    return replace(unit, c_source=search.c_source + "\n" + unit.c_source)
 
 
 _DRIVER = r"""
@@ -109,13 +78,8 @@ int main(void) {
 
 
 def _cuts() -> None:
-    with temporary_directory() as directory:
-        lock = directory / "cuts.lock"
-        packages.lock_package(_ROOT, _LIB, "cuts", "v1", lock)
-        nav = Navigation()
-        _, closure, modules = packages.checked_modules(_ROOT, _LIB, lock, navigation=nav)
-    _proofs(modules[_CUTS].gallina)
-    unit = _lower(closure.sources, modules, nav)
+    unit, gallina = lower_pair("cuts", _CUTS, _SEARCH, {"LowerBound": 2})
+    _proofs(gallina)
     read = "return backing[s->cursor + idx];"
     ensure(unit.c_source.count(read) == 2, "expected a guarded span helper per module")
     code = "extern void abort(void);\nstatic unsigned long reads;\n" + unit.c_source.replace(

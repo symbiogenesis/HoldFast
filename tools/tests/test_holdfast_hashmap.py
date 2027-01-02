@@ -5,6 +5,7 @@ from dataclasses import replace
 from statistics import median
 
 from tests.harness import TOOLS, Case, ensure, temporary_directory
+from tests.span_imports import lower_pair
 from toolchain import parser, sync_lowering
 
 _ROOT = TOOLS.parent
@@ -12,20 +13,26 @@ _COLLECTIONS = _ROOT / "stdlib/collections"
 _DRIVER = TOOLS / "tests/fixtures/hashmap.c"
 
 
-def _lower(name: str) -> sync_lowering.LoweredModule:
-    source = (_COLLECTIONS / name).read_bytes()
+def _bytes() -> sync_lowering.LoweredModule:
+    source = (_COLLECTIONS / "Bytes.hf").read_bytes()
     with parser.cached_build(_ROOT) as compiled:
         return sync_lowering.lower_module(source, parser.parse_source(compiled, source, surface=True))
 
 
+def _hashmap() -> sync_lowering.LoweredModule:
+    unit, _ = lower_pair("collections", "Collections.HashMap", "Math.Wire32",
+                         {"ReadLittleEndian32": 1, "WriteLittleEndian32": 1})
+    return unit
+
+
 def _native() -> None:
-    unit = _lower("HashMap.hf")
+    unit = _hashmap()
     code = "extern void abort(void);\nstatic unsigned long probes, payload_reads, writes;\n" + unit.c_source
     for site, counter in (
         ("return backing[s->cursor + idx];", "if (s->cursor == 1) ++probes; else ++payload_reads;"),
         ("backing[s->cursor + idx] = val;", "++writes;"),
     ):
-        ensure(code.count(site) == 1, f"missing span access: {site}")
+        ensure(code.count(site) == 2, f"missing caller or provider span access: {site}")
         code = code.replace(site, f"if (idx >= s->length) {{ abort(); }} {counter} {site}")
     sync_lowering.verify_lowered_c(
         replace(unit, c_source=code), _DRIVER.read_text(encoding="utf-8"),
@@ -40,9 +47,9 @@ def _benchmark() -> str:
         path = directory / "benchmark.c"
         path.write_text("\n".join((
             "#define _POSIX_C_SOURCE 200809L", "#define BENCHMARK",
-            _lower("HashMap.hf").c_source,
+            _hashmap().c_source,
             *(f"#define {name} Byte{name}" for name in shared),
-            _lower("Bytes.hf").c_source,
+            _bytes().c_source,
             *(f"#undef {name}" for name in shared),
             _DRIVER.read_text(encoding="utf-8"),
         )), encoding="utf-8")
