@@ -3,19 +3,17 @@
 
 import hashlib
 import json
-import os
 import re
 import shutil
 import subprocess
 import sys
-import threading
 from functools import cache
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import cast, override
+from typing import cast
 from unittest.mock import patch
 
-from tests.harness import Case, ensure, raises, temporary_directory
+from tests import playground_runtime
+from tests.harness import Case, ensure, raises
 from tests.test_holdfast_inline_witnesses import _replay_witnesses
 from tests.test_holdfast_playground import _http, _native_running, _post, _running
 from toolchain import (
@@ -27,7 +25,6 @@ from toolchain import (
     parser,
     playground,
     playground_browser,
-    trace_browser,
     translate,
 )
 from toolchain import ast as syntax
@@ -533,25 +530,6 @@ def _pages_workflow() -> None:
           artifact_name: ${{ needs.build.outputs.artifact_name }}""",
            "only the isolated github-pages deployment may write Pages and request OIDC for the build artifact")
 
-
-_NODE_SETUP = r"""
-import fs from "node:fs";
-import path from "node:path";
-import { pathToFileURL } from "node:url";
-
-const playgroundDir = process.argv[2];
-const appPath = path.join(playgroundDir, "app.mjs");
-const htmlPath = path.join(playgroundDir, "index.html");
-const html = fs.readFileSync(htmlPath, "utf8");
-
-const appUrl = pathToFileURL(appPath).href;
-"""
-
-_WORKER_SETUP = r"""
-const html = await (await fetch("/index.html")).text();
-const appUrl = new URL("/app.mjs", import.meta.url).href;
-Object.defineProperty(globalThis, "location", {configurable: true, writable: true, value: null});
-"""
 
 _RUNTIME_SCRIPT = r"""
 const mod = await import(appUrl);
@@ -2299,142 +2277,36 @@ if (markers.length || historyText() || !elementsById.get("download-output").disa
 }
 """
 
-_PROBE_PAGE = b"""<!doctype html><meta charset="utf-8"><pre id="holdfast-browser-observation"></pre>
-<script>
-const worker = new Worker("/worker.mjs", {type: "module"});
-function finish(data) {
-  document.querySelector("pre").textContent = JSON.stringify(data);
-  fetch("/done");
-}
-worker.onmessage = event => finish({version: navigator.userAgent, parity: event.data});
-worker.onerror = event => finish({error: event.message, line: event.lineno});
-</script><img src="/wait">"""
-
-
-def _worker_results(browser: Path, docs: Path) -> tuple[str, str]:
-    """Hold the load event until the module worker finishes its real-time checks."""
-    finished = threading.Event()
-    worker = _WORKER_SETUP + _RUNTIME_SCRIPT + "postMessage(parity);"
-    assets = {
-        "/": ("text/html", _PROBE_PAGE),
-        "/worker.mjs": ("text/javascript", worker.encode()),
-        "/app.mjs": ("text/javascript", (docs / "app.mjs").read_bytes()),
-        "/index.html": ("text/html", (docs / "index.html").read_bytes()),
-    }
-
-    class Handler(BaseHTTPRequestHandler):
-        @override
-        def log_message(self, format: str, *args: object) -> None:
-            """Keep the test fixture quiet."""
-
-        def do_GET(self) -> None:
-            if self.path == "/wait":
-                finished.wait(15)
-            elif self.path == "/done":
-                finished.set()
-            mime, body = assets.get(self.path.partition("?")[0], ("text/plain", b""))
-            self.send_response(200 if body else 204)
-            self.send_header("Content-Type", mime + "; charset=utf-8")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-
-    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server, temporary_directory() as temp:
-        thread = threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True)
-        thread.start()
-        try:
-            result = trace_browser.dump_dom(
-                browser, temp / "profile", f"http://127.0.0.1:{server.server_port}/",
-                extra_args=("--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",),
-            )
-        finally:
-            finished.set()
-            server.shutdown()
-            thread.join()
-    data = trace_browser.read_observation(result.stdout)
-    if not isinstance(data, dict) or "parity" not in data:
-        raise AssertionError(f"Playground worker in {browser} failed: {data}")
-    engine = re.search(r"HeadlessChrome/[\d.]+", data["version"])
-    version = engine[0] if engine else data["version"]
-    return f"{browser.name} ({version})", json.dumps(data["parity"], sort_keys=True)
-
-
-def _node_results(node: str | None, docs: Path) -> tuple[str, str]:
-    if node is not None:
-        host = "host"
-        cmd = [node, "--input-type=module", "-", str(docs)]
-    elif sys.platform == "win32" and shutil.which("wsl.exe") is not None:
-        host = "WSL"
-        drive = docs.drive.rstrip(":").lower()
-        rel = docs.as_posix().split(":/", 1)[1]
-        cmd = ["wsl.exe", "-u", "root", "-e", "node", "--input-type=module", "-", f"/mnt/{drive}/{rel}"]
-    else:
-        raise AssertionError("Playground tests require Node.js or an installed Chromium browser")
-    done = subprocess.run(
-        cmd,
-        cwd=docs,
-        input=_NODE_SETUP + _RUNTIME_SCRIPT + "console.log(JSON.stringify({version: process.version, parity}));",
-        capture_output=True,
-        encoding="utf-8",
-        errors="replace",
-        check=False,
-        timeout=30,
-    )
-    ensure(
-        done.returncode == 0,
-        f"playground app.mjs runtime or UI startup check failed (exit {done.returncode}):\n{done.stderr or done.stdout}",
-    )
-    data = json.loads(done.stdout)
-    return f"{host} Node.js {data['version']}", json.dumps(data["parity"], sort_keys=True)
-
 
 @cache
 def _browser_results() -> tuple[str, str]:
-    return _run_playground(os.environ.get("HOLDFAST_PLAYGROUND_RUNTIME", "auto"))
-
-
-def _run_playground(mode: str) -> tuple[str, str]:
-    docs = Path(__file__).resolve().parents[2] / "docs"
-    if mode not in {"auto", "node", "browser", "both"}:
-        raise ValueError("HOLDFAST_PLAYGROUND_RUNTIME must be auto, node, browser or both")
-    node = shutil.which("node")
-    if mode == "node" or (mode == "auto" and node is not None):
-        return _node_results(node, docs)
-    browser = playground_browser.installed_browser()
-    if browser is None:
-        if mode == "auto":
-            return _node_results(node, docs)
-        raise AssertionError("No installed Chromium browser found for Playground tests")
-    worker, parity = _worker_results(browser, docs)
-    if mode == "both":
-        runtime, expected = _node_results(node, docs)
-        ensure(parity == expected, f"Playground results differ between {worker} and {runtime}")
-        worker += " and " + runtime
-    return worker, parity
+    return playground_runtime.run_playground_script(_RUNTIME_SCRIPT)
 
 
 def _runtime_selection() -> None:
-    module = sys.modules[__name__]
+    def run(mode: str) -> tuple[str, str]:
+        return playground_runtime.run_playground_script("const parity = {};", mode=mode)
+
     with (patch.object(shutil, "which", return_value=None) as which,
           patch.object(playground_browser, "installed_browser", return_value=None) as installed):
         with raises(ValueError):
-            _run_playground("unknown")
+            run("unknown")
         for option in ("auto", "browser", "node", "both"):
             with raises(AssertionError):
-                _run_playground(option)
+                run(option)
         installed.return_value = Path("chrome")
-        with (patch.object(module, "_worker_results", return_value=("browser", "result")) as worker,
-              patch.object(module, "_node_results", return_value=("node", "result"))):
-            ensure(_run_playground("auto") == ("browser", "result"), "available browser was ignored")
+        with (patch.object(playground_runtime, "_worker_results", return_value=("browser", "result")) as worker,
+              patch.object(playground_runtime, "_node_results", return_value=("node", "result"))):
+            ensure(run("auto") == ("browser", "result"), "available browser was ignored")
             which.return_value = "node"
-            ensure(_run_playground("auto") == ("node", "result"), "host Node should run first")
-            ensure(_run_playground("both") == ("browser and node", "result"), "comparison did not run")
+            ensure(run("auto") == ("node", "result"), "host Node should run first")
+            ensure(run("both") == ("browser and node", "result"), "comparison did not run")
             worker.return_value = ("browser", "different")
             with raises(AssertionError):
-                _run_playground("both")
+                run("both")
             worker.side_effect = ValueError("worker error")
             with raises(ValueError):
-                _run_playground("browser")
+                run("browser")
 
 
 def _playground_browser_runtime_and_ui_startup() -> str:
