@@ -145,37 +145,117 @@ def _reader_status() -> None:
         tools.assert_not_called()
 
 
-def _failure_record() -> None:
+def _stage_q35(lane: Path) -> Path:
+    original = lane / "q35"
+    original.mkdir()
+    staging = lane / "q35-staging"
+    copies = staging / "holdfast-q35-abcdef0-20270102"
+    copies.mkdir(parents=True)
+    for name in ("report.json", "emitter-tests.log", "tag-outcomes-tests.log"):
+        (original / name).write_bytes(b"{}")
+        (copies / name).write_bytes(b"{}")
+    write_report(staging / "staging.json", {"schema": "verifiedos-holdfast-pin-staging/1",
+                                            "target_revision": "abcdef0", "previous_revision": "old",
+                                            "bundles": {"q35": {"bundle_name": copies.name}}})
+    return copies
+
+
+def _staging_refusals() -> None:
+    with temporary_directory() as temp:
+        copies = _stage_q35(temp)
+        with raises(ValueError):
+            ready._clean_staging(temp, "abcdef0", "other")
+        extra = copies / "unrelated"
+        extra.touch()
+        with raises(ValueError):
+            ready._clean_staging(temp, "abcdef0", "old")
+        extra.unlink()
+        log = copies / "tag-outcomes-tests.log"
+        log.write_bytes(b"changed")
+        with raises(ValueError):
+            ready._clean_staging(temp, "abcdef0", "old")
+        ensure((copies / "report.json").is_file() and log.read_bytes() == b"changed",
+               "removed staging files before checking the complete inventory")
+        if os.name == "posix":
+            copies.rename(temp / "outside")
+            copies.symlink_to(temp / "q35", target_is_directory=True)
+            with raises(ValueError):
+                ready._clean_staging(temp, "abcdef0", "old")
+            ensure((temp / "q35/report.json").is_file(), "followed a redirected staging directory")
+
+
+def _review(outcome: str) -> None:
     with temporary_directory() as temp:
         reader = temp / "FreeHold"
         (reader / "tools").mkdir(parents=True)
         pin = reader / ready._PIN
         write_report(pin, {"revision": "old"})
-        inputs = {"pin_sha256": file_sha256(pin), "holdfast": "new"}
+        inputs = {"pin_sha256": file_sha256(pin), "holdfast": "abcdef0"}
         commands = []
+        lane = temp.resolve() / "review"
+        staging = lane / "q35-staging"
 
         def run(command: list[str], _cwd: Path, stdout: BinaryIO, _stderr: BinaryIO, _timeout: int) -> int:
             commands.append(command)
             if "status" in command:
-                stdout.write(b'{"target_revision":"new","current_revision":"old","already_current":false}')
-            return int("readiness" in command or "replay" in command)
+                stdout.write(b'{"target_revision":"abcdef0","current_revision":"old","already_current":false}')
+            elif "readiness" in command:
+                stdout.write(b'{"revision":"old"}')
+                return int(outcome in {"q35-failed", "baseline-failed"})
+            elif "replay" in command:
+                _stage_q35(lane)
+                (lane / "source/.git").mkdir(parents=True)
+                (lane / "build").mkdir()
+                return int(outcome == "q35-failed")
+            elif "tests" in command:
+                write_report(lane / "checks/modules.json", {"example": 1})
+            elif "prepare-freehold" in command:
+                (lane / "evidence").mkdir()
+                stdout.write(b"{}")
+            return 0
 
-        lane = temp.resolve() / "review"
+        def bundle(*_args: object) -> Report:
+            ensure((staging / "staging.json").is_file(), "cleaned staging before checking the bundle")
+            if outcome == "bundle-failed":
+                raise ValueError("invalid pilot")
+            if outcome == "cleanup-failed":
+                (staging / "unrelated").touch()
+            return {"bundle_sha256": "digest"}
+
         with (patch.dict(os.environ), patch.object(ready.corpus, "find_root", return_value=temp / "HoldFast"),
               patch.object(ready.env, "resolve_ccomp", return_value=temp / "compiler"),
               patch.object(ready.env, "filesystem", return_value="ext4"), patch.object(ready, "_inputs", return_value=inputs),
               patch.object(ready, "_base", return_value="old"), patch.object(ready.proofenv, "toolchain_findings", return_value=[]),
               patch.object(ready.packet_clight_observer, "_switch", return_value=temp),
+              patch.object(ready.validate, "_candidate_commit", return_value="abcdef0"),
+              patch.object(ready, "_check_q35"), patch.object(ready, "_bundle", side_effect=bundle),
               patch.object(ready, "_execute", side_effect=run)):
             args = ["prepare", "--lane", str(lane), "--freehold", str(reader), "--simulator-build", str(temp)]
-            ensure(ready.main(args) == 1, "accepted failed Q35 run")
+            ensure(ready.main(args) == int(outcome != "prepared"), f"wrong review verdict for {outcome}")
             ensure(ready.main(args) == 1, "overwrote retained review")
         state = ready._read(lane / "coordination.json")
-        ensure(state["status"] == "failed" and state["baseline_passed"] is False and "prepared" not in state,
-               "baseline and producer failures confused")
-        ensure([command[4] for command in commands] == ["check", "status", "readiness", "replay"]
-               and "--acknowledge-license-change" not in commands[-1] and "q35" in commands[-1],
+        expected_commands = ["check", "status", "readiness", "replay"]
+        if outcome != "q35-failed":
+            expected_commands.extend(("tests", "prepare-freehold"))
+        ensure([command[4] for command in commands] == expected_commands
+               and "--acknowledge-license-change" not in commands[3] and "q35" in commands[3],
                "wrong check order or implicit approval")
+        if outcome == "prepared":
+            ensure(state["status"] == "prepared" and state["removed"] == ["q35-staging"] and not staging.exists(),
+                   "successful review retained obsolete staging")
+            ensure(all((lane / name).exists() for name in ("q35/report.json", "q35/emitter-tests.log",
+                       "q35/tag-outcomes-tests.log", "source/.git", "build", "evidence", "checks/pilot.out")),
+                   "cleanup removed review inputs")
+        else:
+            ensure((staging / "staging.json").is_file() and "removed" not in state, "cleaned failed review")
+            expected = "baseline-failed" if outcome == "baseline-failed" else "failed"
+            ensure(state["status"] == expected and state["baseline_passed"] is (outcome in {"bundle-failed", "cleanup-failed"})
+                   and ("prepared" in state) == (outcome == "baseline-failed"), "baseline and producer failures confused")
+
+
+def _failure_record() -> None:
+    for outcome in ("q35-failed", "bundle-failed", "baseline-failed", "cleanup-failed"):
+        _review(outcome)
 
 
 def cases() -> list[Case]:
@@ -186,4 +266,6 @@ def cases() -> list[Case]:
         Case("FreeHold retains all ten history rechecks for the combined bundle", _bundle),
         Case("FreeHold rejects a dirty reader before launching the compiler", _reader_status),
         Case("FreeHold guest failure preserves prior results and never publishes a pin", _failure_record),
+        Case("FreeHold removes only duplicate Q35 staging after successful verification", lambda: _review("prepared")),
+        Case("FreeHold refuses changed or redirected staging before cleanup", _staging_refusals),
     ]
