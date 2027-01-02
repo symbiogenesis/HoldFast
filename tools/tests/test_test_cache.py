@@ -603,7 +603,8 @@ def _invalidation_across_all_dependency_surfaces() -> None:
             ensure(hits["test_sample"].cases == 3 and hits["test_sample"].skipped_slow == 1, "metadata mismatch")
             _check_verdict_binding(cache_dir, ctx, sample_prov)
 
-            with patch.object(env, "DEFAULT_CCOMP_CANDIDATES", (tmp_dir / "absent", ext_file)):
+            with (patch.object(env, "DEFAULT_CCOMP_CANDIDATES", (tmp_dir / "absent", ext_file)),
+                  patch.dict(os.environ, HOLDFAST_CCOMP="")):
                 changed = test_cache.capture_context(test_selection.observe(repo), _LANES, slow=False, require_toolchain=False)
             ensure(changed is not None and changed.context_key != ctx.context_key,
                    "a different fallback compiler reused the verdict context")
