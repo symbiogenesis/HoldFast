@@ -209,9 +209,13 @@ def _copy_atomic_file(src: Path, dst: Path) -> None:
         raise
 
 
-def _copy_artifacts(source_dir: Path, target_dir: Path, name: str) -> None:
+def _artifacts(name: str) -> tuple[str, ...]:
     stem = Path(name).stem
-    for artifact in (name, f"{stem}.vo", f"{stem}.vos", f"{stem}.glob"):
+    return name, f"{stem}.vo", f"{stem}.vos", f"{stem}.glob"
+
+
+def _copy_artifacts(source_dir: Path, target_dir: Path, name: str) -> None:
+    for artifact in _artifacts(name):
         src = source_dir / artifact
         if not src.is_file():
             continue
@@ -279,10 +283,14 @@ def _materialize_unit(
     with FileLock(active_cache / f"{unit_key}.lock", timeout=600):
         if not _cache_hit(entry, unit_key, name, source_hash):
             shutil.rmtree(entry, ignore_errors=True)
-            stage = Path(tempfile.mkdtemp(prefix=f"stage-{unit_key}-", dir=active_cache))
-            try:
+            with tempfile.TemporaryDirectory(prefix=f"stage-{unit_key}-", dir=active_cache) as tmp:
+                stage = Path(tmp)
                 for dep in transitive_deps:
-                    _copy_artifacts(unit_entries[dep], stage, dep)
+                    # The stage is private. Keep writable copies isolated from the shared cache.
+                    for artifact in _artifacts(dep):
+                        src = unit_entries[dep] / artifact
+                        if src.is_file():
+                            shutil.copyfile(src, stage / artifact)
                 for ext_vo, digest in ext_vo_deps:
                     shutil.copyfile(source_directory / ext_vo, stage / ext_vo)
                     _check_prerequisite(stage / ext_vo, digest)
@@ -290,15 +298,18 @@ def _materialize_unit(
                 _compile_unit(active_compiler, stage, name, active_compile)
                 vo_name = f"{Path(name).stem}.vo"
                 vo_digests = {vo_name: file_sha256(stage / vo_name)}
-                (stage / "receipt.json").write_text(
+                # Publish only this unit. Each prerequisite already has its own verified entry.
+                ready = stage / "ready"
+                ready.mkdir()
+                for artifact in _artifacts(name):
+                    if (stage / artifact).is_file():
+                        (stage / artifact).replace(ready / artifact)
+                (ready / "receipt.json").write_text(
                     json.dumps({"key": unit_key, "vo_sha256": vo_digests}, sort_keys=True),
                     encoding="utf-8",
                     newline="\n",
                 )
-                stage.replace(entry)
-            except BaseException:
-                shutil.rmtree(stage, ignore_errors=True)
-                raise
+                ready.replace(entry)
 
 
 def _schedule_units(

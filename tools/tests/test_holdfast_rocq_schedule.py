@@ -139,6 +139,8 @@ def _warm_join() -> None:
         calls.append(name)
         src = "Prior.vo" if name == "Base.v" else "Base.vo"
         (stage / Path(name).with_suffix(".vo")).write_bytes((stage / src).read_bytes())
+        (stage / Path(name).with_suffix(".glob")).write_bytes(b"symbols")
+        (stage / src).write_bytes(b"modified private copy")
         return subprocess.CompletedProcess(compiler, 0, "", "")
 
     with temporary_directory(prefix="holdfast-rocq-warm-") as root:
@@ -150,6 +152,12 @@ def _warm_join() -> None:
                                                   compiler_digest="c" * 64, compile_fn=compile_one)
             ensure(list(hashes) == ["Child.v", "Base.v"] and (dest / "Child.vo").read_bytes() == external,
                    "changed order or stale transitive dependency")
+            ensure((dest / "Base.vo").read_bytes() == external and (dest / "Child.glob").read_bytes() == b"symbols",
+                   "private build changed another unit or dropped compiler artifacts")
+            for receipt in (root / "cache").glob("*/receipt.json"):
+                files = {f.name for f in receipt.parent.iterdir()}
+                ensure(any(files == {"receipt.json", f"{stem}.v", f"{stem}.vo", f"{stem}.glob"}
+                           for stem in ("Child", "Base")), f"cache retained build inputs: {files}")
 
         build("cold", b"before")
         with patch.object(rocq_cache, "_schedule_units", side_effect=AssertionError("scheduled a warm closure")):
