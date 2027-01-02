@@ -4,7 +4,7 @@
 
 Give the [placement command](../../tools/toolchain/arena_placement.py)
 a [lifetime export](arena-lifetimes.md#source-contract) and an array of
-proposed offsets and pools. The [HoldFast checker](../../examples/arena_placement.hf)
+proposed offsets and pools. The [HoldFast checker](../../stdlib/core/arena-placement/ArenaPlacement.hf)
 validates the layout independently of the planner. You can then use the
 generated C11 header on a device without Python or a planner.
 

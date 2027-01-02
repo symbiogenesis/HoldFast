@@ -1,5 +1,5 @@
 (* SPDX-License-Identifier: Apache-2.0 *)
-(* Import the actual translation of [the checker](../../examples/arena_placement.hf). *)
+(* Import the actual translation of [the checker](../../stdlib/core/arena-placement/ArenaPlacement.hf). *)
 From Stdlib Require Import Bool.Bool Arith.PeanoNat Lists.List Lia.
 Require Import ArenaSource.
 Import HoldFast_ArenaPlacement.

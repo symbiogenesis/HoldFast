@@ -27,6 +27,7 @@ after importing it, as in `FenwickTree.PrefixSum(in tree, limit)`.
 | [ranges](core/ranges/holdfast-package.toml) | [Core.Ranges](core/ranges/Ranges.hf) defines half-open ranges, intersections, minimum and maximum. Its laws cover empty ranges, splits, offsets and order. |
 | [values](core/values/holdfast-package.toml) | [Core.Values](core/values/Values.hf) transforms and chains optional values and results. |
 | [bounds](core/bounds/holdfast-package.toml) | [Core.Bounds](core/bounds/Bounds.hf) checks vector indices and divisors. |
+| [arena-placement](core/arena-placement/holdfast-package.toml) | [ArenaPlacement](core/arena-placement/ArenaPlacement.hf) checks buffer placements, exclusive access tickets and byte offsets. Its single-part module name lets the [pure compiler](../docs/tooling/pure-prototype.md#source-fragment) translate the same source for the [placement proofs](../docs/assurance/arena-placement.md#proof-and-checks). |
 | [text](core/text/holdfast-package.toml) | [Core.Text](core/text/Text.hf) checks UTF-8 slices and appends a decimal field to a bounded builder. |
 | [uint16-codec](core/uint16-codec/holdfast-package.toml) | [Core.UInt16Codec](core/uint16-codec/UInt16Codec.hf) reads, writes and swaps 16-bit words. |
 | [uint32-codec](core/uint32-codec/holdfast-package.toml) | [Core.UInt32Codec](core/uint32-codec/UInt32Codec.hf) reads and writes a little-endian `u32` in the first four bytes of a span. The caller proves those bytes are available. |

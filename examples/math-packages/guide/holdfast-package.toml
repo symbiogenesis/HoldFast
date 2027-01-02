@@ -9,6 +9,7 @@ inputs = ["catalog.toml"]
 "Guide.Buffer" = "Buffer.hf"
 
 [dependencies]
+arena-placement = "v1"
 arithmetic = "v1"
 bounds = "v1"
 byte-sequences = "v1"

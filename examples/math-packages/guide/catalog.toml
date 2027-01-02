@@ -45,6 +45,7 @@
     "TryIndex", "ColumnPair", "ReadPair", "NonZero", "TryNonZero", "Divide", "DivRem", "DivCeil",
     "DivRemBounds", "DivRemCases", "DivCeilBounds", "DivCeilCases", "NonZeroRoundTrip", "IndexBoundaries",
 ]
+"ArenaPlacement" = ["Extent", "Reservation", "Available", "Alias", "Pair", "PoolPair", "Claim", "Current", "Address"]
 "Core.UInt16Codec" = ["ReadResult16", "ReadLittleEndian16", "ReadBigEndian16", "WriteBigEndian16", "WriteLittleEndian16", "Transcode16Into", "SwapEndian16"]
 "Core.UInt32Codec" = ["ReadLittleEndian32", "WriteLittleEndian32"]
 "Sequences.Selection" = ["Gather", "GatherEmpty", "Pair", "GatherPair", "RepeatValue", "ReversePair", "ReverseTwice"]
@@ -327,6 +328,10 @@
 "Core.Bounds.DivCeil" = ["Core.Bounds.TryNonZero", "Core.Bounds.Divide"]
 "Client.Frames.FrameSize" = ["Client.Frames.CheckFrameSize", "Client.Frames.FrameError"]
 "Client.Encoding.Transcode" = ["Core.UInt16Codec.Transcode16Into"]
+"ArenaPlacement.Extent" = ["ArenaPlacement.Available", "ArenaPlacement.Alias", "ArenaPlacement.PoolPair", "ArenaPlacement.Address"]
+"ArenaPlacement.Available" = ["ArenaPlacement.Reservation", "Core.Ranges.IntersectionLength"]
+"ArenaPlacement.PoolPair" = ["ArenaPlacement.Pair", "ArenaPlacement.Alias"]
+"ArenaPlacement.Address" = ["ArenaPlacement.Claim", "ArenaPlacement.Current", "Core.Ranges.OffsetBound"]
 "Core.UInt32Codec.ReadLittleEndian32" = ["Core.UInt16Codec.ReadLittleEndian16", "Collections.HashMap.Lookup", "Collections.FenwickTree.PrefixSum"]
 "Core.UInt32Codec.WriteLittleEndian32" = ["Core.UInt16Codec.WriteLittleEndian16", "Collections.HashMap.Put", "Collections.FenwickTree.Add"]
 "Core.UInt16Codec.SwapEndian16" = ["Core.UInt16Codec.Transcode16Into", "Sequences.Selection.ReversePair"]
