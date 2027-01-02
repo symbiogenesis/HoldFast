@@ -261,6 +261,8 @@ The [command registry](toolchain/commands.py) selects the environment for each i
 
 | Command | Lane | Purpose |
 | --- | --- | --- |
+| `python tools/run.py freehold-ready prepare --freehold DIR --lane DIR` | guest | [Coordinate a frozen review](#coordinating-a-holdfast-update-with-freehold) with the existing pin, fresh guest tests, Q35 and the combined bundle |
+| `python tools/run.py freehold-ready tests [--jobs N] [--output FILE]` | guest | Run the [focused guest suite](#coordinating-a-holdfast-update-with-freehold) with per-module coverage checks |
 | `python tools/run.py holdfast-parser prepare-freehold --output DIR --ccomp FILE [--base COMMIT [--with-replays [--with-clight] [--with-native]]]` | guest | Replay the [FreeHold pilot](#freehold-packet-pilot-replay) and optionally bundle [supplemental reports](#freehold-supplemental-reports) for pin review |
 | `python tools/run.py holdfast-parser freehold-handoff [--output FILE] [--verify FILE] [--packet-receipt FILE] [--protected-entry-report FILE] [--ccomp FILE] [--simulator FILE] [--profile FILE] [--live] [--no-rocq]` | guest | Build or verify a [FreeHold readiness handoff](#freehold-packet-pilot-replay) with the tracked source closure, local producer statuses, external blockers and optional packet evidence |
 | `python tools/run.py holdfast-parser packet-example HEX [--source FILE]` | guest | Run the [packet walkthrough](../docs/tooling/packet-walkthrough.md) on up to eight input bytes using a local C11 compiler |
@@ -301,7 +303,8 @@ Pass `--path` once per file to `prepare python` or `prepare markdown`.
 Add `--check` to report differences without rewriting the files.
 
 Use `test --only SUBSTRING` to run matching test modules without reusing
-cached verdicts. Include slow cases with `--slow`. The runner reports
+cached verdicts. Repeat `--only` to run the sorted union in one pool. Each
+filter must match and overlapping modules run once. Include slow cases with `--slow`. The runner reports
 skipped cases separately, including other platforms and missing toolchains.
 Run `python3 tools/run.py test --require-toolchain` inside WSL for guest and
 kernel cases. The flag makes a missing native toolchain an error.
@@ -309,9 +312,9 @@ kernel cases. The flag makes a missing native toolchain an error.
 By default, the [test runner](toolchain/cli/test.py#_worker_budget) uses the
 available CPUs, up to eight workers on Windows or twelve on Linux. If it
 cannot determine the count, it uses one worker. On Windows, unfiltered
-runs cap concurrency at two workers when listing Git worktrees takes at
-least 100 ms. This leaves more time for editor requests. Use `--jobs N`
-to override the limit. Unfiltered runs report module, worker and cache
+runs give timed editor tests a separate first pool of at most two workers
+when listing Git worktrees takes at least 100 ms. Other modules retain the
+ordinary limit. Use `--jobs N` to override both. Unfiltered runs report module, worker and cache
 counts before launching workers.
 
 For repeated checkout and fixture operations, Windows test workers use the
@@ -492,7 +495,8 @@ worker. The estimate affects scheduling alone. For deterministic unit
 failures the reported error is the first in serial dependency order, even
 if another worker fails sooner. An independent unit may populate its cache
 before the failure is reported. Clean-room replay keeps the supplied serial
-order. [Scheduler tests](tests/test_holdfast_rocq_schedule.py) ·
+order. New cache entries retain the unit's own outputs and receipt. Its
+prerequisites have their own verified entries. [Scheduler tests](tests/test_holdfast_rocq_schedule.py) ·
 [Cache trust boundary](../docs/assurance/threat-model.md)
 
 File SHA-256 and Git blob+SHA-256 digests are also cached persistently across
@@ -768,6 +772,55 @@ Agree on who retains each guest directory before cleaning up. Check which
 paths the active receipts and private replay still read. Keep those inputs
 available through later rechecks, including after worktree retirement.
 
+##### Scripted review
+
+From clean HoldFast on Windows, run the [candidate profile](#validation-profiles)
+with the [guest driver](toolchain/cli/freehold_ready.py). Use absolute guest
+paths for the clean FreeHold checkout and a new persistent Linux directory
+outside both repositories. Choose a lane name without spaces or a suffix.
+
+```powershell
+python tools/run.py validate --candidate --qualify "freehold-ready prepare --freehold /path/to/FreeHold --lane /root/build/holdfast-review-01"
+```
+
+The same `--qualify` argument works with [GitFanout](fanout.md#fan-out-usage).
+After Windows validation for the same commit, run the guest command directly
+to avoid repeating the host suite. Keep the Windows `candidate.json` and logs
+with the guest record. The guest command alone supplies no Windows verdict.
+Use `--ccomp FILE` and `--simulator-build DIR` for nonstandard locations.
+The driver sets `HOLDFAST_CCOMP` so guest tests that discover the compiler
+use the selected binary. An explicit `--ccomp` takes precedence. The
+[Q39 switch](#packet-clight-representation) and local Git dependencies
+must be available in the guest. If FreeHold flags a licensing or Menhir
+change, review the diff before passing `--acknowledge-license-change`.
+
+1. The driver binds both clean commits, the pin, the last full packet
+   comparison, the compiler, target, simulator and profile. It runs FreeHold's
+   pin check, status and readiness. An already-current pin stops here. An
+   existing readiness failure stays separate and makes the command fail
+   even if the new candidate produces a complete bundle.
+2. FreeHold's `holdfast-pin replay --only q35` checks the private inputs,
+   controls and focused tests before the long build. It prepares the
+   standalone `source/` checkout and `build/` directory. The Q35 staging
+   directory is for this check only. The integrator still reviews and
+   stages the three scopes together.
+3. The [guest inventory](freehold-tests.json) covers the original 499 cases
+   in 72 modules and the added review controls. The runner includes
+   newly matching modules and slow cases. It requires the toolchain, fresh
+   results, each module's minimum and zero skips. To run just this check,
+   use `python tools/run.py freehold-ready tests`.
+4. The [combined producer](#freehold-supplemental-reports) runs once with
+   both supplemental groups. The driver checks the combined index and
+   [ten retained histories](#protected-packet-histories), then records
+   their digests. It rechecks inputs and logs before reporting success.
+
+Read `coordination.json` in the lane for the input identities, commands,
+times, return codes and output hashes. See `checks/` for each command's
+stdout and stderr. Only `prepared` with matching Windows validation is a
+new candidate for independent review. A failed or interrupted run retains
+its directory. Use a new one for another attempt. The driver never publishes
+a pin, changes the three-case handoff or closes deployment claims.
+
 #### Preparing a new pilot
 
 Use the candidate HoldFast checkout in Linux or WSL with the [native toolchain](#native-tooling)
@@ -896,11 +949,16 @@ sha256sum "$output/bundle.json"
 ```
 
 The producer publishes the directory only after every selected group
-passes. It prints the same index it writes to `bundle.json`. Schema 1
+passes. Up to three independent replays run at once. The producer collects
+their results in fixed order. Each Clight replay retains its private rebuild
+and recursive kernel checks. The producer prints the same index it writes to `bundle.json`. Schema 1
 (`holdfast-freehold-replay-bundle`) binds the base and candidate commits,
 source closure, compiler, packet receipt and handoff manifest. The
 [existing replay index](#freehold-packet-pilot-replay) still binds the
 review, instance and history. Keep the original guest runs.
+The sibling `protected-recheck.json` retains the ten-case verifier result
+and the original report's path and digest. The guest coordination record
+binds this extra file separately from FreeHold's fixed indexes.
 
 **Check the package locks.** Compare `package_frontend.inputs_sha256`
 with FreeHold's [independent input list](https://github.com/symbiogenesis/FreeHold/blob/main/tools/vos/holdfast_copy.py#L147).
@@ -1292,6 +1350,10 @@ and both [execution proofs](#linked-packet-execution), `ExecutedPacket.v`
 and `StoredPacket.v`.
 It repeats the kernel and assumption checks. It never executes a command
 from the report or reruns Sail. Use `--all-exits` for fresh simulations.
+With at least two workers, the assumption audit reads an isolated copy
+while the kernel checks every root. The audit verdict comes first. One
+worker and [clean-room replay](../docs/assurance/threat-model.md#clean-room-replay-commands)
+keep serial order.
 These histories have their own report scope. Use the default three-case
 report with `freehold-handoff`. The [deployed claims](../docs/assurance/compiler-route-contract.md#evidence-for-each-deployed-claim)
 still require the installed caller, machine interpretation and admitted image.
@@ -1765,6 +1827,10 @@ The kernel must separately reject a changed packet offset, reversed limit
 comparison, doubled read stride and substitution of the destination sum's
 temporary identifier in the packet sum. The [dump controls](tests/test_holdfast_packet_clight_dump.py)
 also check the cursor field, pointer arguments and read helper's return.
+One Rocq invocation prints each unit's theorem statements and assumptions
+in order. The audit checks each theorem separately. Independent standalone
+roots can run up to three recursive kernel checks concurrently against
+the finished proof tree.
 
 Each theorem uses five external assumptions. They cover the compiler's
 pointer-width parameter, classical logic, functional extensionality and
