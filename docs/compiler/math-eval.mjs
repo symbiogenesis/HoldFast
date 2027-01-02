@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import * as scalar from "./scalar.mjs";
 import { HoldFastError, MAX_NAT_VALUE, natArithmeticError, boundedNatural, isPascalCase, utf8Bytes } from "./source.mjs";
-import { INTEGER_FORMATS, MathChecker, vectorLengthMember, writableLoan } from "./math-check.mjs";
+import { INTEGER_FORMATS, MathChecker, checkGenericArity, indexExpression, vectorLengthMember, writableLoan } from "./math-check.mjs";
 import { PURE_COMPARISON_OPERATORS } from "./pure-parser.mjs";
 import { tokenizeMathSource, MathParser, parseMathSyntax } from "./math-parser.mjs";
 
@@ -63,7 +63,7 @@ class MathElaborator {
     this.records = this.checker.records;
     this.unionConstructors = this.checker.unionConstructors;
     this.callables = this.checker.callables;
-    this.constants = new Map();
+    this.constants = this.checker.constants;
     this.steps = 0;
   }
 
@@ -82,21 +82,11 @@ class MathElaborator {
   evalTypeIndex(argNode, env) {
     if (!argNode) return null;
     if (argNode.kind === "nat_index") return argNode.value;
-    if (argNode.kind === "named_type") {
-      if (env.has(argNode.name)) {
-        const indexValue = readLocal(env, argNode.name);
-        if (typeof indexValue === "bigint") return indexValue;
-      }
-      if (this.constants.has(argNode.name)) {
-        const indexValue = this.constants.get(argNode.name);
-        if (typeof indexValue === "bigint") return indexValue;
-      }
+    const value = this.evalExpr(indexExpression(argNode), env);
+    if (typeof value !== "bigint" || value < 0n) {
+      throw new HoldFastError("type", argNode.site.line, argNode.site.column, "expected a Nat index");
     }
-    if (argNode.kind === "expr_index") {
-      const indexValue = this.evalExpr(argNode.expr, env);
-      if (typeof indexValue === "bigint") return indexValue;
-    }
-    return null;
+    return value;
   }
 
   matchPattern(pattern, value) {
@@ -412,7 +402,12 @@ class MathElaborator {
       return { __kind: "tuple", items: expr.items.map((it) => this.evalExpr(it, env)) };
     }
     if (expr.kind === "name") {
-      if (env.has(expr.name)) return readLocal(env, expr.name);
+      if (env.has(expr.name)) {
+        const value = readLocal(env, expr.name);
+        if (value === null) throw new HoldFastError("unsupported", expr.site.line, expr.site.column,
+          `inferring '${expr.name}' requires the native compiler`);
+        return value;
+      }
       if (this.constants.has(expr.name)) return this.constants.get(expr.name);
       if (this.callables.has(expr.name)) {
         const decl = this.callables.get(expr.name);
@@ -865,15 +860,11 @@ class MathElaborator {
 
   valueIndices(decl, expr, env) {
     const indices = new Map();
-    const params = expr.typeArgs.length === decl.generics.length
-      ? decl.generics : decl.generics.filter(g => g.valueType);
-    if (expr.typeArgs.length === params.length) {
-      params.forEach((param, i) => {
-        if (!param.valueType) return;
-        const value = this.evalTypeIndex(expr.typeArgs[i], env);
-        if (value !== null) indices.set(param.name, value);
-      });
-    }
+    checkGenericArity(expr, decl.generics);
+    // A null entry reserves an omitted index so it cannot fall through to a module constant.
+    decl.generics.forEach((param, i) => {
+      if (param.valueType?.name === "Nat") indices.set(param.name, this.evalTypeIndex(expr.typeArgs[i], env));
+    });
     return indices;
   }
 
@@ -906,8 +897,7 @@ class MathElaborator {
           throw new HoldFastError("type", arg.site.line, arg.site.column, `expected Vec argument for '${param.name}'`);
         }
         const lengthArgument = param.type.args[1];
-        if (lengthArgument.kind === "named_type" && !callEnv.has(lengthArgument.name) &&
-            decl.generics.some(g => g.name === lengthArgument.name && g.valueType?.name === "Nat")) {
+        if (lengthArgument.kind === "named_type" && callEnv.get(lengthArgument.name) === null) {
           callEnv.set(lengthArgument.name, argumentValue.length);
         } else {
           const expectedLength = this.evalTypeIndex(lengthArgument, callEnv);
