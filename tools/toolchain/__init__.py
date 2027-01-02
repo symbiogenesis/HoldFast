@@ -385,18 +385,21 @@ class _Elaborator:
             pending.extend(current.children)
         return self._evaluate(expression, environment)
 
-    def _initializer(self, declaration: syntax.Constant, environment: dict[str, _Local],
-                     premises: _Premises, *, infer_type: bool = False) -> tuple[_CheckedExpression, _StaticValue | None]:
-        checked = self._expression(declaration.value, environment, premises)
-        if not infer_type and checked.value_type != declaration.value_type:
-            raise _error("type", f"constant '{declaration.name.text}' must be {declaration.value_type}, "
-                         f"got {checked.value_type}", declaration.name.site)
-        self._require_static(declaration.value, environment)
-        return checked, self._static_value(declaration.value, environment)
+    def _initializer(self, expression: syntax.Expression, environment: dict[str, _Local],
+                     premises: _Premises, expected: ValueType | None,
+                     name: syntax.Name | None = None) -> tuple[_CheckedExpression, _StaticValue | None]:
+        checked = self._expression(expression, environment, premises)
+        if expected is not None and checked.value_type != expected:
+            if name is None:
+                raise _error("type", f"expected {expected}, got {checked.value_type}", expression.site)
+            raise _error("type", f"constant '{name.text}' must be {expected}, got {checked.value_type}", name.site)
+        self._require_static(expression, environment)
+        return checked, self._static_value(expression, environment)
 
     def _constant(self, declaration: syntax.Constant, environment: dict[str, _Local],
                   premises: _Premises = frozenset()) -> _Local:
-        checked, value = self._initializer(declaration, environment, premises)
+        checked, value = self._initializer(declaration.value, environment, premises,
+                                           declaration.value_type, declaration.name)
         detail = f"const {declaration.value_type} {declaration.name.text}"
         if value is not None:
             spelling = ("true" if value.value else "false") if value.value_type == "bool" else str(value.value)
@@ -952,11 +955,15 @@ def evaluate(source: bytes, expression: str, value_type: ValueType | None = None
 def _evaluate_probe(elaborator: _Elaborator, expression: str, value_type: ValueType | None) -> StaticEvaluation:
     if value_type is not None and value_type not in {"Nat", "bool"}:
         raise HoldFastError("type", 1, 1, "expression: expected Nat or bool result type")
-    if len(expression.encode("utf-8")) > 4096:
+    try:
+        raw = expression.encode("utf-8")
+    except UnicodeEncodeError as error:
+        raise HoldFastError("encoding", 1, 1, "expression: invalid Unicode text") from error
+    if len(raw) > 4096:
         raise HoldFastError("limit", 1, 1, "expression: exceeds 4096 UTF-8 bytes")
     # The parser requires a type even when only the initializer's inferred type is requested.
-    probe = (f"module Playground;\npublic const {value_type or 'Nat'} __holdfast_console_result =\n"
-             f"{expression}\n;").encode()
+    prefix = f"module Playground;\npublic const {value_type or 'Nat'} __holdfast_console_result =\n".encode()
+    probe = prefix + raw + b"\n;"
     try:
         parsed = parse_module(probe)
     except HoldFastError as error:
@@ -972,7 +979,7 @@ def _evaluate_probe(elaborator: _Elaborator, expression: str, value_type: ValueT
             or parsed.declarations[0].name.text != "__holdfast_console_result"):
         raise HoldFastError("syntax", 1, 1, "expression: expected exactly one constant initializer")
     try:
-        _, result = elaborator._initializer(parsed.declarations[0], {}, frozenset(), infer_type=value_type is None)
+        _, result = elaborator._initializer(parsed.declarations[0].value, {}, frozenset(), value_type)
     except HoldFastError as error:
         # A refusal points to the console invocation even when evaluation reaches earlier function code.
         raise HoldFastError(error.kind, 1, 1,

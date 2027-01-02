@@ -184,6 +184,21 @@ def _constants_and_facts() -> None:
     ensure(bool(facts["symbols"]) and bool(facts["occurrences"]), "operator increment dropped resolved editor facts")
 
 
+def _console_diagnostics() -> None:
+    with raises(holdfast.HoldFastError) as raised:
+        holdfast.evaluate(_BASE, "\ud800")
+    error = raised.exception
+    ensure(error.kind == "encoding" and error.message == "expression: invalid Unicode text",
+           "an invalid expression escaped the compiler's encoding diagnostics")
+    with raises(holdfast.HoldFastError) as raised:
+        holdfast.evaluate(_BASE, "Echo(false)", "Nat")
+    error = raised.exception
+    ensure(error.kind == "type" and error.message == "expression: expected Nat, got bool",
+           "the console's synthetic declaration leaked into the type diagnostic")
+    _refuses("module M; public const Nat __holdfast_console_result = true;", "type",
+             "constant '__holdfast_console_result' must be Nat")
+
+
 def _console_cli() -> None:
     def invoke(*arguments: str) -> tuple[int, str, str]:
         with redirect_stdout(out := StringIO()), redirect_stderr(err := StringIO()):
@@ -195,7 +210,7 @@ def _console_cli() -> None:
     for expression, expected in (("Groups(17, 5)", "3"), ("Leftover(17, 5)", "2"), ("Groups(1, 0)", "0"),
                                  ("Allowed(5, false)", "true"), ("Groups(17, 5) == 2", "false")):
         ensure(invoke("eval", path, expression) == (0, expected + "\n", ""), f"wrong value for {expression}")
-    for expression in ("1; public const Nat Escape = 2", "Missing()", "0" * 4097, "1 +"):
+    for expression in ("1; public const Nat Escape = 2", "Missing()", "0" * 4097, "1 +", "\ud800"):
         status, out, err = invoke("eval", path, expression)
         ensure(status == 1 and not out and err.startswith("<expression>:") and "verify" not in err, err)
     with patch.object(cli, "ensure_unchanged", side_effect=OSError("source changed")):
@@ -216,6 +231,7 @@ def _console_cli() -> None:
 
 def cases() -> list[Case]:
     return [Case("independent-operator-values", _values),
+            Case("console-encoding-and-type-diagnostics", _console_diagnostics),
             Case("console-cli-and-proof-routing", _console_cli),
             Case("independent-operator-terms-and-hygiene", _terms),
             Case("operator-semantic-negative-neighbors", _semantic_refusals),
