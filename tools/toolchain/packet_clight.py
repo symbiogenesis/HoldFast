@@ -527,6 +527,36 @@ def _context(work: Path, modules: list[str]) -> list[str]:
     return solver_ledger.audit_rocqchk_context(context, allowed_axioms=packet_clight_instance.assumptions(_LOADED))
 
 
+def _theorems(work: Path, rocq: list[str], module: str, expected: dict[str, tuple[str, ...]]) -> Record:
+    from toolchain import packet_clight_instance
+
+    # Load the linked compiler context once per unit. Keep a separate assumption
+    # policy and the identical printed statement bytes for each theorem.
+    audits = []
+    if expected:
+        script = f"Require Import {module}.\nSet Printing All.\n" + "".join(
+            f'Goal True. Proof. idtac "HoldFastAudit {theorem}". exact I. Qed.\n'
+            f"Print Assumptions {theorem}.\nCheck @{theorem}.\n" for theorem in expected
+        )
+        (work / "UnitAudit.v").write_bytes(script.encode())
+        prefix, *audits = _run(work, [*rocq, "UnitAudit.v"]).split("HoldFastAudit ")
+        if prefix or len(audits) != len(expected):
+            raise ValueError(f"incomplete {module} assumption audit")
+    assumptions = {}
+    statements = {}
+    for (theorem, axioms), block in zip(expected.items(), audits, strict=True):
+        label, _, audit = block.partition("\n")
+        reading, sep, statement = audit.partition(f"\n{theorem}\n")
+        if label != theorem or not sep or not statement.strip().startswith(":"):
+            raise ValueError(f"missing {module} statement for {theorem}")
+        assumptions[theorem] = solver_ledger.audit_linked([(reading, 1)], packet_clight_instance.assumptions(axioms))
+        statements[theorem] = sha256_bytes(statement.encode())
+    return {
+        "statement_sha256": statements,
+        "theorem_assumptions": assumptions,
+    }
+
+
 def _compile(work: Path, compiler: Path, units: list[tuple[str, bytes]], proof: str) -> Record:
     from toolchain import packet_clight_instance
 
@@ -550,22 +580,12 @@ def _compile(work: Path, compiler: Path, units: list[tuple[str, bytes]], proof: 
     (work / "PacketClight.v").write_bytes(proof.encode())
     _run(work, [*rocq, "-q", *_ROOTS, "PacketClight.v"])
     _check_refusals(work, rocq, proof)
-    assumptions = {}
-    statements = {}
-    for theorem in _THEOREMS:
-        script = f"Require Import PacketClight.\nSet Printing All.\nPrint Assumptions {theorem}.\nCheck @{theorem}.\n"
-        (work / "Audit.v").write_bytes(script.encode())
-        audit = _run(work, [*rocq, "-q", *_ROOTS, "Audit.v"])
-        reading, sep, statement = audit.partition(f"\n{theorem}\n")
-        if not sep or not statement.strip().startswith(":"):
-            raise ValueError(f"missing Clight statement for {theorem}")
-        assumptions[theorem] = solver_ledger.audit_linked([(reading, 1)], _USED)
-        statements[theorem] = sha256_bytes(statement.encode())
+    audit = _theorems(work, [*rocq, "-q", *_ROOTS], "PacketClight", dict.fromkeys(_THEOREMS, _USED))
     return {
         "rocq_version": version.strip(), "rocq_sha256": file_sha256(Path(rocq[0])),
         "rocqchk_sha256": file_sha256(Path(checker[0])),
         "compiler_sources_sha256": sources, "unit_sha256": {**unit_digests, "PacketClight.v": sha256_bytes(proof.encode())},
-        "statement_sha256": statements, "theorem_assumptions": assumptions,
+        **audit,
         "changed_packet_offset_refused": True,
         "reversed_payload_limit_refused": True,
         "changed_read_stride_refused": True,

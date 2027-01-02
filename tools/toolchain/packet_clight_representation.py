@@ -2,7 +2,9 @@
 """Supplement the [packet replay](packet_clight.py) with internal node and CompCert memory checks."""
 
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
+from contextvars import copy_context
 from pathlib import Path
 from typing import Final, cast
 
@@ -18,9 +20,10 @@ from toolchain import (
     packet_clight_sites,
     packet_source_core,
     proofenv,
+    rocq_cache,
     solver_ledger,
 )
-from toolchain.hashing import file_sha256, sha256_bytes
+from toolchain.hashing import file_sha256, inner_worker_budget, sha256_bytes
 from toolchain.jsonutil import json_digest
 
 type Record = dict[str, object]
@@ -61,32 +64,8 @@ def _unit(work: Path, name: str, source: bytes, expected: dict[str, tuple[str, .
             raise ValueError(f"{name} control needs a unique site")
         (work / "ChangedUnit.v").write_bytes(text.replace(original, replacement).encode())
         packet_clight._run(work, [*rocq, "ChangedUnit.v"], refusal=refusal)
-    module = Path(name).stem
-    # Load the linked compiler context once per unit. Keep a separate assumption
-    # policy and the identical printed statement bytes for each theorem.
-    audits = []
-    if expected:
-        script = f"Require Import {module}.\nSet Printing All.\n" + "".join(
-            f'Goal True. Proof. idtac "HoldFastAudit {theorem}". exact I. Qed.\n'
-            f"Print Assumptions {theorem}.\nCheck @{theorem}.\n" for theorem in expected
-        )
-        (work / "UnitAudit.v").write_bytes(script.encode())
-        prefix, *audits = packet_clight._run(work, [*rocq, "UnitAudit.v"]).split("HoldFastAudit ")
-        if prefix or len(audits) != len(expected):
-            raise ValueError(f"incomplete {module} assumption audit")
-    assumptions = {}
-    statements = {}
-    for (theorem, axioms), block in zip(expected.items(), audits, strict=True):
-        label, _, audit = block.partition("\n")
-        reading, sep, statement = audit.partition(f"\n{theorem}\n")
-        if label != theorem or not sep or not statement.strip().startswith(":"):
-            raise ValueError(f"missing {module} statement for {theorem}")
-        assumptions[theorem] = solver_ledger.audit_linked([(reading, 1)], packet_clight_instance.assumptions(axioms))
-        statements[theorem] = sha256_bytes(statement.encode())
-    return {
-        "unit_sha256": {name: sha256_bytes(source)}, "statement_sha256": statements,
-        "theorem_assumptions": assumptions,
-    }
+    audit = packet_clight._theorems(work, rocq, Path(name).stem, expected)
+    return {"unit_sha256": {name: sha256_bytes(source)}, **audit}
 
 
 def _memory(work: Path, source: bytes) -> Record:
@@ -381,8 +360,19 @@ def _audit(work: Path, reports: dict[str, Record], whole: Record | None, decisio
            header: Record | None = None) -> None:
     """Preserve standalone context reports for the earlier consumers."""
     if whole is None:
-        for module, report in reports.items():
-            report["context_axioms"] = packet_clight._context(work, [module])
+        # The finished proof tree is read-only. Keep each root's recursive check
+        # and assumption boundary separate, including shared dependencies.
+        workers = min(len(reports), max(1, inner_worker_budget(9) // 3))
+        if workers < 2 or rocq_cache.cache_disabled():
+            for module, report in reports.items():
+                report["context_axioms"] = packet_clight._context(work, [module])
+            return
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            pending = [pool.submit(copy_context().run, packet_clight._context, work, [module])
+                       for module in reports]
+            results = [item.result() for item in pending]
+        for report, axioms in zip(reports.values(), results, strict=True):
+            report["context_axioms"] = axioms
         return
     roots = [*reports, "PacketClightLoop"]
     if decision is not None:

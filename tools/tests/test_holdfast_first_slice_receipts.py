@@ -1701,7 +1701,8 @@ def _explicit_compiler_path() -> None:
     with temporary_directory() as directory:
         missing = directory / "ccomp"
         fallback = directory / "fallback"
-        with patch.object(env, "DEFAULT_CCOMP_CANDIDATES", (missing, fallback)):
+        with (patch.object(env, "DEFAULT_CCOMP_CANDIDATES", (missing, fallback)),
+              patch.dict(os.environ, HOLDFAST_CCOMP="")):
             ensure(env.resolve_ccomp() is None, "optional compiler discovery changed")
             fallback.touch()
             ensure(env.resolve_ccomp() == fallback.resolve(), "late compiler installation missed")
@@ -1713,6 +1714,12 @@ def _explicit_compiler_path() -> None:
             missing.touch()
             ensure(env.resolve_ccomp() == missing.resolve(), "compiler discovery retained an old fallback")
             ensure(env.resolve_ccomp(fallback) == fallback.resolve(), "explicit compiler must override discovery")
+            with patch.dict(os.environ, HOLDFAST_CCOMP=str(fallback)):
+                ensure(env.resolve_ccomp() == fallback.resolve() and env.resolve_ccomp(missing) == missing.resolve(),
+                       "guest review compiler must override discovery but yield to explicit paths")
+                fallback.unlink()
+                with raises(ValueError):
+                    env.resolve_ccomp()
 
 
 @patch("toolchain.env.typed_ccomp_flag", new=lambda: "-ftest-typed")

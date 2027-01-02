@@ -63,6 +63,8 @@ def freehold_target() -> FreeHoldTarget:
 
 def resolve_ccomp(ccomp_path: Path | None = None) -> Path | None:
     """Require an explicit FreeHold compiler or discover the first installed candidate at replay time."""
+    if ccomp_path is None and (selected := os.environ.get("HOLDFAST_CCOMP", "")):
+        ccomp_path = Path(selected)
     if ccomp_path is not None:
         if not ccomp_path.is_file():
             raise ValueError(f"--ccomp requires the FreeHold typed compiler executable at {ccomp_path}")

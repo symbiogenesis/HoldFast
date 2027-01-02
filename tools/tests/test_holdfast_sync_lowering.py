@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import replace
 from typing import cast
 from unittest.mock import patch
@@ -1626,7 +1627,7 @@ int main(void) {
             and compcert_sail["exit_code"] == 0,
             f"expected compcert_sail.available=True with default ccomp, got {compcert_sail!r}",
         )
-        with patch.object(env, "DEFAULT_CCOMP_CANDIDATES", ()):
+        with patch.object(env, "DEFAULT_CCOMP_CANDIDATES", ()), patch.dict(os.environ, HOLDFAST_CCOMP=""):
             no_ccomp_report = sync_lowering.verify_lowered_c(lowered, driver_c)
         compcert_sail = no_ccomp_report["compcert_sail"]
     ensure(

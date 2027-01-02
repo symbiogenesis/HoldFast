@@ -114,7 +114,9 @@ def _qualification(command: str) -> ValidationStep:
     args = shlex.split(command)
     if not args or args[0] not in BY_NAME or args[0] == "validate":
         raise ValueError("--qualify needs a repository tool command, such as 'holdfast-parser first-slice'")
-    return ValidationStep(f"qualify-{args[0]}", (sys.executable, "tools/run.py", *args), 3600)
+    # A coordinated run includes the guest suite and several separately bounded proof and replay commands.
+    timeout = 14400 if args[:2] == ["freehold-ready", "prepare"] else 3600
+    return ValidationStep(f"qualify-{args[0]}", (sys.executable, "tools/run.py", *args), timeout)
 
 
 def run(root: Path, steps: tuple[ValidationStep, ...], profile: str, *, candidate: bool = False,
