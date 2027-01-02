@@ -5,9 +5,10 @@ from __future__ import annotations
 
 import hashlib
 import re
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, cast, override
 
 from toolchain import graded_source
+from toolchain.elaborate_patterns import _PatternsMixin
 from toolchain.elaborate_types import (
     _BOOL,
     _NAT,
@@ -43,7 +44,7 @@ _GRADE_DOMAIN_PRELUDE = """Record holdfast_GradeDomain : Type := holdfast_mkGrad
 """
 
 
-class _GradedMixin:
+class _GradedMixin(_PatternsMixin):
     """Track grade domains, indexed constructors and type dependencies during elaboration."""
 
     def _init_graded_state(self: _Elaborator) -> None:
@@ -451,6 +452,7 @@ class _GradedMixin:
             return str(node["value"])
         return "<expr>"
 
+    @override
     def _parse_pattern(self: _Elaborator, node: Node, seen: set[str]) -> _Pattern:
         if node["kind"] == "constructor_pattern":
             cname = self.name(node["name"])
@@ -461,8 +463,9 @@ class _GradedMixin:
                     cname, arguments, ctor_info.fields, seen, node,
                 )
                 return _Pattern("inductive", node, value=cname, args=sub_patterns)
-        return super()._parse_pattern(node, seen)  # type: ignore[misc]
+        return super()._parse_pattern(node, seen)
 
+    @override
     def _typecheck_pattern(
         self: _Elaborator,
         pat: _Pattern,
@@ -506,7 +509,7 @@ class _GradedMixin:
                 )
                 subst_map[cast("int", rfield.var.value)] = sub_terms[-1]
             return _apps(_constant(ctor_info.ctor_const), *param_args, *sub_terms)
-        return super()._typecheck_pattern(  # type: ignore[misc]
+        return super()._typecheck_pattern(
             pat,
             expected_type,
             environment,
@@ -517,6 +520,7 @@ class _GradedMixin:
             whole_match_pattern=whole_match_pattern,
         )
 
+    @override
     def match(
         self: _Elaborator,
         node: Node,
@@ -601,7 +605,7 @@ class _GradedMixin:
                 _ = args
                 raw = f"(match {self.render(scrutinee.term)} with {' '.join(branches_str)} end)"
                 return _Binding(_term("raw", value=raw), result_type)
-        return super().match(  # type: ignore[misc]
+        return super().match(
             node,
             environment,
             expected,

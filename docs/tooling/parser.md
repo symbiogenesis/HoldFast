@@ -99,7 +99,7 @@ and requires a positive advance on every step without an output. A successful
 progress check implies the stack height fits and the budget or push count
 decreases as described above. The [publication check](../../tools/toolchain/parser/Pure.hf#Publishable)
 requires a nonzero verdict and a positive byte count within capacity.
-For each mutable span the [loop checker](../../tools/toolchain/elaborate_statements.py#_loop_preserves_span)
+For each mutable span the [loop checker](../../tools/toolchain/elaborate_loops.py#_loop_preserves_span)
 retains the entry descriptor when every branch preserves its fields and
 uses the loop's final store. [Controls](../../tools/tests/test_holdfast_parser_loops.py)
 exercise conditional writes, descriptor changes and an overlapping returned

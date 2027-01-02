@@ -12608,7 +12608,7 @@ shows why a well-typed impossible branch still needs its equality context.
 
 ## Q25wk · Preserve span descriptors across symbolic parser loops
 
-The [loop check](../../tools/toolchain/elaborate_statements.py#_loop_preserves_span)
+The [loop check](../../tools/toolchain/elaborate_loops.py#_loop_preserves_span)
 tracks descriptors through the parser's mutable spans.
 [Regression cases](../../tools/tests/test_holdfast_parser_loops.py)
 distinguish byte changes from replacement of the borrowed span.
