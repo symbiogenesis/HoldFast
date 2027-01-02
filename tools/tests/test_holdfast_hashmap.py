@@ -47,21 +47,25 @@ def _benchmark() -> str:
             _DRIVER.read_text(encoding="utf-8"),
         )), encoding="utf-8")
         output = sync_lowering.run_c11(path, "-O2").stdout
-    samples: dict[int, list[tuple[float, float]]] = {8: [], 128: []}
+    samples: dict[int, list[tuple[float, float]]] = {8: [], 128: [], 32768: []}
     for line in output.splitlines():
-        size, calls, hashed, linear = map(int, line.split())
-        ensure(calls == 131072 and min(hashed, linear) >= 0, f"invalid lookup timings: {line}")
-        samples[size].append((hashed / calls, linear / calls))
+        size, calls, lookup, other = map(int, line.split())
+        ensure(calls == 131072 and min(lookup, other) >= 0, f"invalid map timings: {line}")
+        samples[size].append((lookup / calls, other / calls))
     results = []
     for size, times in samples.items():
-        ensure(len(times) == 7, f"missing lookup samples for {size} entries")
-        hashed_ns, linear_ns = zip(*times, strict=True)
-        results.append(f"{size} entries {median(hashed_ns):.2f}/{median(linear_ns):.2f}")
-    return "C11 -O2 median ns/lookup (HashMap/Bytes, 50% hits), " + ", ".join(results)
+        ensure(len(times) == 7, f"missing map samples for {size} entries")
+        lookup_ns, other_ns = zip(*times, strict=True)
+        if size == 32768:
+            results.append(f"{size} u32 entries {median(lookup_ns):.2f} ns/lookup, "
+                           f"{median(other_ns):.2f} ns/remove+insert pair")
+        else:
+            results.append(f"{size} entries {median(lookup_ns):.2f}/{median(other_ns):.2f} ns/lookup (HashMap/Bytes)")
+    return "C11 -O2 medians (50% lookup hits), " + ", ".join(results)
 
 
 def cases() -> list[Case]:
     return [
         Case("hash map collisions, churn, refusal and span bounds", _native, lane="toolchain"),
-        Case("generated hash and linear map lookup timings", _benchmark, lane="toolchain"),
+        Case("generated map lookup and full-width key churn timings", _benchmark, lane="toolchain"),
     ]
