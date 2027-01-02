@@ -6,7 +6,6 @@ target = "rocq-gallina"
 inputs = []
 
 [modules]
-"LowerBound" = "LowerBound.hf"
 "PairedSort" = "PairedSort.hf"
 "Sequences.Order" = "Order.hf"
 "Sequences.Search" = "Search.hf"

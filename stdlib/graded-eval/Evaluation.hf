@@ -17,6 +17,7 @@ public inductive Value<T>
     Self(Value<T> saved, Renaming.Term<T> body);
 }
 
+/// Evaluation returns a value, exhausts its fuel or encounters a malformed term.
 public inductive Outcome<T>
 {
     Done(Value<T> value);

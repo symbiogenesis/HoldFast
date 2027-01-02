@@ -759,7 +759,8 @@ with unchanged parameters. Nested patterns can expose deeper children.
 The declaration can omit `decreases` if all calls descend on one common
 parameter. Indexed families retain their [separate rules](#general-modal-domains-sums-and-type-grade-replay).
 
-Locked examples replay existing Rocq statements.
+These [library packages](../../stdlib/README.md#mathematical-models-and-proofs)
+and their importing examples replay existing Rocq statements.
 
 - [Math.Chunks](../../stdlib/chunks/Chunks.hf) proves
   that a left fold can resume after any prefix. A second induction removes
@@ -770,11 +771,11 @@ Locked examples replay existing Rocq statements.
 - [Math.Indices](../../stdlib/indices/Indices.hf) recurses
   on both children of a sum or product. It proves that simplification
   preserves evaluation and a successful structural comparison proves
-  equality. [Tensor.Conversion](../../examples/math-packages/conversion/Conversion.hf)
+  equality. [Tensor.Conversion](../../stdlib/conversion/Conversion.hf)
   uses those laws to compare dimension expressions. The [comparison](../../tools/tests/fixtures/index_conversion.v)
   checks evaluation, normalization and the Boolean test against the
   [graded core](../../tools/rocq/graded_core_closure.v#idx_norm_sound).
-- [Tensor.Equivalence](../../examples/math-packages/shape-conversion/Conversion.hf)
+- [Tensor.Equivalence](../../stdlib/shape-equivalence/Equivalence.hf)
   compares graded types. Boxes and arrows must agree on the grade. Vector
   lengths must have matching normal forms. A successful comparison makes
   both types equal after evaluating every length in any common environment.
@@ -787,12 +788,12 @@ Locked examples replay existing Rocq statements.
 - [Math.Demands](../../stdlib/demands/Demands.hf)
   builds vectors on imported chains. Addition truncates at the shorter
   vector, so its coordinate and width laws require equal widths.
-  [Tensor.Usage](../../examples/math-packages/usage/Usage.hf) proves
+  [Tensor.Usage](../../stdlib/usage/Usage.hf) proves
   that counting references in any index expression produces one entry per
   tracked slot. The [comparison](../../tools/tests/fixtures/demand_vectors.v) checks
   twelve [vector laws](../../tools/rocq/graded_core_closure.v#zero_vec_length)
   and the [index demand length](../../tools/rocq/graded_core_closure.v#idx_demand_length).
-- [Tensor.Types](../../examples/math-packages/type-usage/Types.hf)
+- [Tensor.Types](../../stdlib/type-usage/Types.hf)
   counts references in vector lengths, boxes and both sides of a function
   type. If slot `k` is tracked and has zero demand, substituting any index
   tree for `k` preserves the entire type. A missing coordinate also reads
@@ -814,7 +815,7 @@ Locked examples replay existing Rocq statements.
   expression and any number of repetitions. A separate induction proves
   that every type has [empty demand](../../tools/rocq/graded_core_closure.v#ty_demand_0)
   when there are no index slots.
-- [Tensor.Typing](../../examples/math-packages/bindings/Typing.hf)
+- [Tensor.Typing](../../stdlib/typing/Typing.hf)
   reconstructs the computation demand of a typing derivation from reads,
   sums, grade multiplication and binder removal. The [projection](../../tools/tests/fixtures/demand_vectors.v#projection)
   supplies such a tree for every typing rule, including the two nested
@@ -825,7 +826,7 @@ Locked examples replay existing Rocq statements.
   unchanged term and type demand and agreement with the target type.
   The [importer](../../examples/math-packages/bindings/Bindings.hf)
   exercises a recursive closure and two successive vector constructors.
-- [Graded.Renaming](../../examples/math-packages/renaming/Renaming.hf)
+- [Graded.Renaming](../../stdlib/renaming/Renaming.hf)
   handles all fourteen term constructors with a parameter for annotations.
   Lifting a renaming under a binder keeps slot zero fixed. It maps every
   outer slot `Succ(i)` to `Succ(r(i))`. A recursive function binds two
@@ -836,14 +837,14 @@ Locked examples replay existing Rocq statements.
   uses composition to combine two weakenings into one traversal. Its
   recursive function example shifts a captured variable from slot two
   to four and leaves both local variables unchanged.
-- [Graded.Substitution](../../examples/math-packages/substitution/Substitution.hf)
+- [Graded.Substitution](../../stdlib/substitution/Substitution.hf)
   removes a slot, lifting the replacement past each local binder to avoid
   capture. Substituting for a fresh slot after weakening recovers the
   original term for every replacement. The [comparison](../../tools/tests/fixtures/term_renaming.v#cancel)
   checks this law with the graded core's [substitution](../../tools/rocq/graded_core_closure.v#subst_term)
   and renaming functions. The client eliminates two fresh slots and
   exercises capture avoidance under a recursive function.
-- [Graded.Erasure](../../examples/math-packages/weakening/Erasure.hf)
+- [Graded.Erasure](../../stdlib/erasure/Erasure.hf)
   erases annotations and boxes. A zero-grade binding with a pure value
   and an unused slot keeps its evaluation step and substitutes a unit
   placeholder for the value. The [client](../../examples/math-packages/weakening/Weakening.hf)
@@ -856,7 +857,7 @@ Locked examples replay existing Rocq statements.
   and [accounting](../../tools/rocq/graded_core_closure.v#zero_demand_pure_binder_accounting)
   statements. The adapter still uses the Rocq proof of general typed
   simulation.
-- [Graded.Evaluation](../../examples/math-packages/evaluation/Evaluation.hf)
+- [Graded.Evaluation](../../stdlib/graded-eval/Evaluation.hf)
   traverses a term at one fuel level. Entering a function, a recursive
   call, a local binding or an unboxed body consumes a step. The
   [comparison](../../tools/tests/fixtures/term_renaming.v#evaluation)
@@ -871,7 +872,7 @@ Locked examples replay existing Rocq statements.
   a recursive call that exhausts every finite fuel bound. The adapter
   supplies the typing derivations for the projection and recursion examples.
 
-The [index proof](../../examples/math-packages/usage/Usage.hf)
+The [index proof](../../stdlib/usage/Usage.hf)
 uses the fact that a reference to `i` contributes one use at `i`. In
 the equality branch `i == k`, the same coordinate would have to be
 both zero and one. For such branches the [prover](../../tools/toolchain/proof_certificates.py#PropositionalPrechecker)
@@ -1688,19 +1689,19 @@ python tools/run.py holdfast-parser check-assurance . settings.lock --preset saf
 The [range library](../../stdlib/common/Common.hf) supplies
 half-open lengths and offset bounds for [generic slices](../../stdlib/sequences/Order.hf).
 For byte spans, the binary search proof uses the descriptor and its byte
-reader in the same partition theorem as the [word searches](../../stdlib/sequences/LowerBound.hf).
+reader in the same partition theorem as the [word searches](../../stdlib/word-search/LowerBound.hf).
 A forwarding function can use a provider's quantified postconditions and
 the restoration laws for both writable spans while the provider stays opaque.
 Removing the strict prefix leaves the caller unable to prove the first hit.
 
-In version 1, [`Sort`](../../stdlib/sequences/PairedSort.hf)
-specifies the length test and preserves both spans' bytes on refusal.
-`Prepare` exports only the length test. Neither success contract establishes
-sortedness, so a caller of `Locate` must supply that proof separately. The
-[paired sort model](../language/first-release.md#bounded-paired-sort) and
-[C execution](../language/first-release.md#settings-lookup) check ordering
-and whole-row behavior separately. The [release contract](../language/first-release.md#composing-sort-and-lookup)
-requires a caller to derive these facts from the public guarantees.
+Both settings revisions import [`PairedSort.Sort`](../../stdlib/sequences/PairedSort.hf).
+It preserves both spans on refusal. On success the keys are sorted and
+equal keys keep their original payload order. The [version 1 wrapper](../../examples/math-packages/settings/Lookup.hf)
+exports only the length test through `Prepare`, so a caller of `Locate`
+must supply the order proof separately. Version 2 exposes the
+[success guarantees](../language/first-release.md#composing-sort-and-lookup)
+through `Prepare`. The [native checks](../language/first-release.md#settings-lookup)
+exercise both comparison orders.
 
 Run the [independent caller](../../examples/math-packages/settings-caller/Resolve.hf)
 against [version 2](../../examples/math-packages/settings/v2/Lookup.hf) with

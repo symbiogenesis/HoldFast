@@ -104,7 +104,7 @@ def _search(bundle: Path, page: str, ids: list[str]) -> None:
            "missing checked quotient and remainder pair")
     ensure(query("package:finite-maps@v1 ReadOutside") == ["Math.Maps.ReadOutside"],
            "the reference lost the roster's map revision")
-    ensure(query('sig:"(in Span<i64>, i64) -> usize"') == ["LowerBound.LowerBoundI64"],
+    ensure(query('package:word-search@v1 sig:"(in Span<i64>, i64) -> usize"') == ["LowerBound.LowerBoundI64"],
            "missing signed lower bound search")
     ensure(query("sliceindex") == ["Client.Slices.SliceIndex", "Sequences.Order.SliceIndex"],
            "text search collapsed qualified declarations")
@@ -175,6 +175,10 @@ def _reference() -> None:
             ("Math.Queues.Work", ("Math.Queues.LinearWork", "Tasks.Worklist.ForkWork")),
             ("Math.Tries.Longest", ("Math.Tries.LongestCorrect", "Routing.Table.Forward")),
             ("Math.Matrices.Contract", ("Math.Matrices.Fuse", "Graph.Connections.Via")),
+            ("Tensor.Equivalence.Compare", ("Tensor.Equivalence.Sound", "Tensor.Conversion.Check")),
+            ("Tensor.Typing.CheckRows", ("Tensor.Typing.PreserveRows", "Tensor.Types.Demand")),
+            ("Graded.Substitution.Substitute", ("Graded.Substitution.Cancel", "Graded.Renaming.Rename")),
+            ("Graded.Evaluation.PureFinished", ("Graded.Evaluation.Visit", "Graded.Erasure.Pure")),
         ):
             article = page.partition(f'<article id="{operation}">')[2].partition("</article>")[0]
             ensure(all(f'href="#{name}"' in article for name in related), f"missing links for {operation}")

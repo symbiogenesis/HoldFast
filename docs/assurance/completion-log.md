@@ -7522,7 +7522,7 @@ passed in WSL, including the 18 reconstruction theorems with zero axioms.
 Landed on 2026-12-12. This part of Q25hp carries 12 h (7–17), actual n/a.
 
 The [surface checker](../../tools/toolchain/lower_bound.py) matches both
-[searches](../../stdlib/sequences/LowerBound.hf), including the sortedness premise,
+[searches](../../stdlib/word-search/LowerBound.hf), including the sortedness premise,
 half-open partitions, progress measure and updates. The
 [Rocq model](../../tools/rocq/lower_bound.v) proves range splitting, point
 extension, frame preservation, monotonicity, safe midpoint arithmetic and
@@ -7648,7 +7648,7 @@ The [fold proof](../../tools/rocq/lower_bound_words.v#fold_agrees) identifies
 each result with the represented and integer searches using at most 64
 comparisons in those models. The generated fold has a different fuel bound.
 
-Both [functions](../../stdlib/sequences/LowerBound.hf) required zero source edits.
+Both [functions](../../stdlib/word-search/LowerBound.hf) required zero source edits.
 Each has five public clauses to four proof annotations (three invariants
 and one measure), one `in`, one `reads` and one read permission. No mode
 repair, proof argument or explicit proof step was needed. The first
@@ -9255,7 +9255,7 @@ assumptions. The v1 package keeps its original HoldFast contracts.
 
 ## Q25ma · Compose stable sorting and lookup through public contracts
 
-In settings v2, [`Sort`](../../examples/math-packages/settings/v2/PairedSort.hf)
+In settings v2, [`Sort`](../../stdlib/sequences/PairedSort.hf)
 and [`Prepare`](../../examples/math-packages/settings/v2/Lookup.hf) each
 publish five laws covering acceptance, unchanged bytes on refusal, stability
 and order. A [shared proof](../../tools/toolchain/paired_network.v) relates
@@ -10026,7 +10026,7 @@ and the wider handler and cell laws.
 
 ## Q25nr · Replay zero-demand erasure and slot masks through a locked importer
 
-The [HoldFast definitions](../../examples/math-packages/weakening/Erasure.hf)
+The [HoldFast definitions](../../stdlib/erasure/Erasure.hf)
 cover purity, slot use and erasure for all 14 constructors. The
 [importer](../../examples/math-packages/weakening/Weakening.hf)
 distinguishes discarded values from captures under two binders.
@@ -10117,7 +10117,7 @@ Five faults distinguish missing checks and copying beyond the new payload.
 
 ## Q25ny · Replay graded evaluation and pure value progress through a locked importer
 
-The [HoldFast evaluator](../../examples/math-packages/evaluation/Evaluation.hf)
+The [HoldFast evaluator](../../stdlib/graded-eval/Evaluation.hf)
 covers all 14 constructors for arbitrary environments and fuel. Its
 [importer](../../examples/math-packages/evaluation/Observations.hf)
 checks pure value progress, divergence and vector outcomes. The
@@ -10130,7 +10130,7 @@ typed simulation and the adapters for the executable witnesses.
 
 ## Q25nz · Check typing demand widths and conversion refusal through a locked importer
 
-The [typing package](../../examples/math-packages/bindings/Typing.hf)
+The [typing package](../../stdlib/typing/Typing.hf)
 and [locked importer](../../examples/math-packages/bindings/Bindings.hf)
 add four inventory statements. The [projection](../../tools/tests/fixtures/demand_vectors.v#projection)
 and [row check](../../tools/tests/fixtures/demand_vectors.v#check_rows)
@@ -13648,10 +13648,28 @@ The [library checks](../../tools/tests/test_holdfast_stdlib.py) build
 each [library revision](../../stdlib/README.md#mathematical-models-and-proofs)
 without the example tree and compare module identities with the offline
 reference. Rocq replayed the [guide](../../examples/math-packages/guide/holdfast-package.toml)
-with the importing clients and the [signed and unsigned searches](../../stdlib/sequences/LowerBound.hf).
+with the importing clients and the [signed and unsigned searches](../../stdlib/word-search/LowerBound.hf).
 The [map replay](../tooling/map-replay.md) checks the same roster against
 both library revisions. The [search checks](../../tools/tests/test_holdfast_lower_bound.py)
 retain the overflow, off-by-one and stalled-loop controls.
+
+## Shared arithmetic, checksum, graded proofs and paired sort
+
+The [arithmetic checks](../../tools/tests/test_holdfast_proof_certificates.py)
+replay the grid and modular laws. The [order checks](../../tools/tests/test_holdfast_common_laws.py)
+reject a missing premise in the shared antisymmetry proof. The
+[checksum checks](../../tools/tests/test_holdfast_streaming_checksum.py)
+exercise the library implementation across chunk boundaries.
+The [graded replay](../../tools/tests/test_holdfast_structural_induction.py)
+checks the [library modules](../../stdlib/README.md#graded-terms-and-tensor-shapes)
+and their importing examples against the original Rocq statements.
+
+Both settings revisions use [one paired sort](../../stdlib/sequences/PairedSort.hf).
+The [independent caller](../../tools/tests/test_holdfast_stable_lookup.py)
+checks two comparison orders and rejects either missing success guarantee.
+Keeping [word searches](../../stdlib/word-search/holdfast-package.toml)
+separate lets the [client isolation test](../../tools/tests/test_holdfast_package_cases.py#_client_isolation)
+compare emitted C for every executable module in the byte library.
 
 ## Duplicate search, frequency indexes and persistent collections
 

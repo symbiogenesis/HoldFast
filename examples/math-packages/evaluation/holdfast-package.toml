@@ -6,9 +6,10 @@ target = "rocq-gallina"
 inputs = []
 
 [modules]
-"Graded.Evaluation" = "Evaluation.hf"
 "Graded.Observations" = "Observations.hf"
 
 [dependencies]
+erasure = "v1"
+graded-eval = "v1"
 renaming = "v1"
 weakening = "v1"

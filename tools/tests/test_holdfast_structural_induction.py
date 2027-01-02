@@ -153,10 +153,10 @@ def _demands() -> None:
             _demand_claims(workspace).verify()
         message = str(mismatch.exception)
         ensure("demand_vectors.v" in message and "convertible" in message, message)
-        shutil.copyfile(EXAMPLES / "type-usage/Types.hf", client)
+        shutil.copyfile(LIBRARY / "type-usage/Types.hf", client)
         # The row law alone does not prove that an unrelated shape conversion
         # failed. Compare the complete decision with the original checker.
-        checker = workspace / "bindings/Typing.hf"
+        checker = workspace / "typing/Typing.hf"
         checker.write_bytes(checker.read_bytes().replace(b"&& compatible &&", b"&& true &&"))
         with raises(RuntimeError) as mismatch:
             _demand_claims(workspace).verify()
@@ -211,19 +211,19 @@ def _renaming() -> None:
             _term_claims(workspace).verify()
         message = str(mismatch.exception)
         ensure("term_renaming.v" in message and "convertible" in message, message)
-        shutil.copyfile(EXAMPLES / "substitution/Substitution.hf", source)
+        shutil.copyfile(LIBRARY / "substitution/Substitution.hf", source)
         # The drop theorem and both clients still pass when the guard ignores
         # positive grades. The comparison must reject that larger rewrite.
-        erasure = workspace / "weakening/Erasure.hf"
+        erasure = workspace / "erasure/Erasure.hf"
         erasure.write_bytes(erasure.read_bytes().replace(b"q == 0 && Pure", b"true && Pure"))
         with raises(RuntimeError) as mismatch:
             _term_claims(workspace).verify()
         message = str(mismatch.exception)
         ensure("term_renaming.v" in message and "convertible" in message, message)
-        shutil.copyfile(EXAMPLES / "weakening/Erasure.hf", erasure)
+        shutil.copyfile(LIBRARY / "erasure/Erasure.hf", erasure)
         # The examples never open a box. Dropping the captured environment
         # there must still fail the comparison over arbitrary terms.
-        evaluator = workspace / "evaluation/Evaluation.hf"
+        evaluator = workspace / "graded-eval/Evaluation.hf"
         evaluator.write_bytes(evaluator.read_bytes().replace(
             b"Done(Packed(x)) => next(Push<T>(x, env)", b"Done(Packed(x)) => next(Push<T>(x, End<T>())",
         ))
@@ -267,26 +267,26 @@ def _mutations() -> None:
     maps = (LIBRARY / "finite-maps/Maps.hf").read_bytes()
     indices = (LIBRARY / "indices/Indices.hf").read_bytes()
     digest = (EXAMPLES / "digest/Digest.hf").read_bytes()
-    conversion = (EXAMPLES / "conversion/Conversion.hf").read_bytes()
+    conversion = (LIBRARY / "conversion/Conversion.hf").read_bytes()
     demands = (LIBRARY / "demands/Demands.hf").read_bytes()
-    usage = (EXAMPLES / "usage/Usage.hf").read_bytes()
-    types = (EXAMPLES / "type-usage/Types.hf").read_bytes()
+    usage = (LIBRARY / "usage/Usage.hf").read_bytes()
+    types = (LIBRARY / "type-usage/Types.hf").read_bytes()
     indexed = (chunks, demands, indices, usage)
-    equivalence = (EXAMPLES / "shape-conversion/Conversion.hf").read_bytes()
+    equivalence = (LIBRARY / "shape-equivalence/Equivalence.hf").read_bytes()
     rows = (EXAMPLES / "shape-conversion/Rows.hf").read_bytes()
     shapes = (*indexed, types, conversion, equivalence)
     contexts = (LIBRARY / "contexts/Contexts.hf").read_bytes()
-    typing = (EXAMPLES / "bindings/Typing.hf").read_bytes()
+    typing = (LIBRARY / "typing/Typing.hf").read_bytes()
     bindings = (EXAMPLES / "bindings/Bindings.hf").read_bytes()
     rules = (*indexed, contexts, types, typing)
     vectors = (chunks, demands, contexts)
-    renaming = (EXAMPLES / "renaming/Renaming.hf").read_bytes()
-    substitution = (EXAMPLES / "substitution/Substitution.hf").read_bytes()
+    renaming = (LIBRARY / "renaming/Renaming.hf").read_bytes()
+    substitution = (LIBRARY / "substitution/Substitution.hf").read_bytes()
     terms = (*vectors, renaming, substitution)
-    erasure = (EXAMPLES / "weakening/Erasure.hf").read_bytes()
+    erasure = (LIBRARY / "erasure/Erasure.hf").read_bytes()
     client = (*terms, erasure)
     weakening = (EXAMPLES / "weakening/Weakening.hf").read_bytes()
-    evaluation = (EXAMPLES / "evaluation/Evaluation.hf").read_bytes()
+    evaluation = (LIBRARY / "graded-eval/Evaluation.hf").read_bytes()
     observations = (EXAMPLES / "evaluation/Observations.hf").read_bytes()
     evaluator = (*client, evaluation)
     with parser.cached_build(ROOT) as compiled:
