@@ -43,6 +43,7 @@ The [command registry](toolchain/commands.py) selects the environment for each i
 | `python tools/run.py markdown` | host / guest | Validate `tools/rumdl.toml` and check tracked Markdown, including local links and anchors |
 | `python tools/run.py typecheck` | host / guest | Typecheck and lint `tools/` under pinned `ty` (`linux` + `win32`) and `ruff` |
 | `python tools/run.py dependencies` | host / guest | Audit the dependency inventory and optionally apply validated upgrades |
+| `python tools/run.py prepare scalar` | host / guest | Regenerate the [shared browser rules](../docs/tooling/tooling-protocols.md#portable-scalar-rules) from the native source. Use `--check` to detect drift. |
 | `python tools/run.py prepare plan` | host / guest | Refresh the generated estimate table for [fan-out](fanout.md#fan-out-usage) without running the gate |
 | `python tools/run.py prepare python --path FILE` | host / guest | Order imports in the selected Python files under `tools/` with locked `ruff` |
 | `python tools/run.py prepare markdown --path FILE` | host / guest | Format the selected `.md` files with locked `rumdl` |
