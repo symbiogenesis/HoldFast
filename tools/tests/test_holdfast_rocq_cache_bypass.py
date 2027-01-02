@@ -4,7 +4,7 @@
 import io
 import os
 import subprocess
-from contextlib import redirect_stdout
+from contextlib import ExitStack, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -39,6 +39,24 @@ def _env_and_context_bypass() -> None:
             ensure(rocq_cache.cache_disabled(), "exiting inner bypass_cache() must keep outer bypass active")
         ensure(not rocq_cache.cache_disabled(), "exiting outer bypass_cache() must restore default")
         ensure(rocq_cache.NO_CACHE_ENV not in os.environ, "exiting bypass_cache() must clear env var")
+
+
+def _overlapping_bypasses() -> None:
+    # Two callers can leave their scopes in the same order they entered.
+    for original in (None, "off", "yes"):
+        with patch.dict(os.environ):
+            if original is None:
+                os.environ.pop(rocq_cache.NO_CACHE_ENV, None)
+            else:
+                os.environ[rocq_cache.NO_CACHE_ENV] = original
+            with ExitStack() as first, ExitStack() as second:
+                first.enter_context(rocq_cache.bypass_cache())
+                second.enter_context(rocq_cache.bypass_cache())
+                first.close()
+                ensure(rocq_cache.cache_disabled() and os.environ.get(rocq_cache.NO_CACHE_ENV) == "1",
+                       "the remaining caller and its child processes still need cache bypass")
+            ensure(os.environ.get(rocq_cache.NO_CACHE_ENV) == original,
+                   f"overlapping cache bypass did not restore {original!r}")
 
 
 def _explicit_cache_dir_bypassed() -> None:
@@ -216,6 +234,7 @@ def _proof_harness_reports_bypass() -> None:
 def cases() -> list[Case]:
     return [
         Case("HOLDFAST_NO_CACHE and bypass_cache disable all Rocq cache roots", _env_and_context_bypass),
+        Case("overlapping cache bypass scopes restore the original environment", _overlapping_bypasses),
         Case("bypass_cache skips explicit cache_dir on materialize/compile/check_kernel", _explicit_cache_dir_bypassed),
         Case("law replay measures a cold kernel and a primed incremental replay", _law_measurement),
         Case("validate, holdfast-parser, and holdfast audit propagate --no-cache", _validate_and_cli_flags),
