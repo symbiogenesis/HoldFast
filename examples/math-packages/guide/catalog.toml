@@ -36,6 +36,7 @@
 "Math.Values" = [
     "Option", "MapOption", "MapResult", "MapError", "PreserveSuccess", "TransformError", "Missing", "PreserveError",
     "BindOption", "BindNone", "BindSome", "BindResult", "BindOk", "BindErr",
+    "FirstSome", "FirstSomePresent", "FirstSomeMissing", "FirstSomeChain",
     "OptionOr", "OptionOrSome", "OptionOrNone", "ResultOr", "ResultOrOk", "ResultOrErr",
     "Lookup", "Narrow", "Transpose", "TransposeNone",
     "TransposeSome", "TransposeError", "TryByte", "AddBytes",
@@ -45,6 +46,7 @@
     "DivRemBounds", "DivRemCases", "CeilBounds", "CeilCases", "RoundTrip", "Boundaries",
 ]
 "Math.Wire" = ["Word", "ReadLittleEndian", "ReadBigEndian", "WriteBigEndian", "WriteLittleEndian", "TranscodeInto", "SwapEndian16"]
+"Math.Wire32" = ["ReadLittleEndian32", "WriteLittleEndian32"]
 "Math.Selection" = ["Gather", "GatherEmpty", "Pair", "GatherPair", "RepeatValue", "ReversePair", "ReverseTwice"]
 "Math.Text" = ["SliceError", "Slice", "Append"]
 "Client.Encoding" = [
@@ -52,10 +54,12 @@
     "Transcode", "ConversionCases", "TextCases", "CapacityCases",
 ]
 "Client.Frames" = ["FrameError", "FrameSize", "CheckFrameSize", "FrameCases"]
-"Math.Chunks" = ["Chain", "Append", "Fold", "Flatten", "Resume", "Partition"]
+"Math.Chunks" = [
+    "Chain", "Length", "Append", "AppendLength", "EmptySuffix", "Associate", "Fold", "Flatten", "Resume", "Partition",
+]
 "Math.Queues" = [
-    "Queue", "Removal", "New", "Enqueue", "Dequeue", "Contents", "Restore", "AppendEntry", "RemoveFirst",
-    "EnqueueAll", "AppendBatch", "Command", "Remainder", "Step", "Run", "Length", "Potential", "Cost", "Charge",
+    "Queue", "Removal", "New", "Enqueue", "Dequeue", "Contents", "Length", "Restore", "AppendEntry", "RemoveFirst",
+    "EnqueueAll", "AppendBatch", "BatchLength", "Command", "Remainder", "Step", "Run", "Potential", "Cost", "Charge",
     "Balance", "Work", "Budget", "Account", "WorkLimit", "LinearWork",
 ]
 "Tasks.Worklist" = [
@@ -88,7 +92,7 @@
 "Math.Indices" = [
     "Index", "Eval", "Add", "Multiply", "Normalize", "AddSound", "MultiplySound", "NormalizeSound", "Same", "SameSound",
 ]
-"Tensor.Conversion" = ["Convert", "Check", "OneRow"]
+"Tensor.Conversion" = ["Convert", "SameNormalForm", "Check", "OneRow"]
 "Tensor.Usage" = ["Count", "CountSize", "Substitute", "UnusedParts", "SkipUnused"]
 "Tensor.Types" = ["Shape", "Demand", "Replace", "DemandSize", "SkipType", "TypeOnly"]
 "Tensor.Equivalence" = ["Meaning", "Compare", "Sound", "Reflexive", "Symmetric", "Transitive"]
@@ -130,7 +134,7 @@
 ]
 "Induction.SumTo" = ["Induction.Triangle", "Induction.SplitTriangle"]
 "Math.Queues.Enqueue" = ["Math.Queues.AppendEntry"]
-"Math.Queues.EnqueueAll" = ["Math.Queues.AppendBatch", "Tasks.Worklist.ClaimOrder"]
+"Math.Queues.EnqueueAll" = ["Math.Queues.AppendBatch", "Math.Queues.BatchLength", "Tasks.Worklist.ClaimOrder"]
 "Math.Queues.Dequeue" = ["Math.Queues.RemoveFirst", "Tasks.Worklist.NoTasks", "Tasks.Worklist.RetryOrder"]
 "Math.Queues.Cost" = ["Math.Queues.Balance", "Tasks.Worklist.RepeatedTransfer"]
 "Math.Queues.Work" = ["Math.Queues.Account", "Math.Queues.WorkLimit", "Math.Queues.LinearWork", "Tasks.Worklist.ResumeBudget"]
@@ -146,6 +150,8 @@
 "Math.Matrices.Fold" = ["Math.Matrices.StepCount"]
 "Math.Matrices.Contract" = ["Math.Matrices.Fuse", "Math.Matrices.Dual", "Math.Matrices.EmptyAxis", "Graph.Connections.Ordered"]
 "Graph.Connections.Via" = ["Graph.Connections.Counts", "Graph.Connections.Transfers"]
+"Math.Chunks.Length" = ["Math.Chunks.AppendLength", "Math.Queues.BatchLength"]
+"Math.Chunks.Append" = ["Math.Chunks.AppendLength", "Math.Chunks.Associate", "Math.Chunks.EmptySuffix"]
 "Math.Chunks.Fold" = ["Math.Chunks.Resume", "Math.Chunks.Partition"]
 "Stream.Digest.Update" = ["Stream.Digest.EmptyUpdate", "Stream.Digest.PreserveHistory", "Stream.Digest.OrderedSample"]
 "StreamingChecksum.AcceptedBytes" = ["Stream.Digest.PreserveHistory"]
@@ -158,6 +164,7 @@
 "Math.Indices.Multiply" = ["Math.Indices.MultiplySound"]
 "Math.Indices.Normalize" = ["Math.Indices.NormalizeSound"]
 "Math.Indices.Same" = ["Math.Indices.SameSound"]
+"Tensor.Conversion.SameNormalForm" = ["Tensor.Conversion.Check"]
 "Tensor.Usage.Count" = ["Tensor.Usage.CountSize", "Tensor.Usage.UnusedParts"]
 "Tensor.Usage.Substitute" = ["Tensor.Usage.SkipUnused"]
 "Tensor.Types.Demand" = ["Tensor.Types.DemandSize", "Tensor.Types.TypeOnly", "Tensor.Typing.ConsDemand"]
@@ -203,6 +210,7 @@
 "Math.Values.MapError" = ["Math.Values.PreserveSuccess", "Math.Values.TransformError"]
 "Math.Values.BindOption" = ["Math.Values.BindNone", "Math.Values.BindSome"]
 "Math.Values.BindResult" = ["Math.Values.BindOk", "Math.Values.BindErr"]
+"Math.Values.FirstSome" = ["Math.Values.FirstSomePresent", "Math.Values.FirstSomeMissing", "Math.Values.FirstSomeChain"]
 "Math.Values.OptionOr" = ["Math.Values.OptionOrSome", "Math.Values.OptionOrNone"]
 "Math.Values.ResultOr" = ["Math.Values.ResultOrOk", "Math.Values.ResultOrErr"]
 "Math.Values.Transpose" = ["Math.Values.TransposeNone", "Math.Values.TransposeSome", "Math.Values.TransposeError"]
@@ -244,7 +252,9 @@
 "Math.Matrices.Contract" = ["Math.Matrices.Map", "Math.Matrices.Fold", "Math.Matrices.Multiply", "Graph.Connections.Via"]
 "LowerBound.LowerBoundI64" = ["Sequences.Search.LowerBound", "LowerBound.LowerBoundUsize"]
 "LowerBound.LowerBoundUsize" = ["Sequences.Search.LowerBound"]
-"Math.Chunks.Chain" = ["Math.Chunks.Append", "Math.Chunks.Fold", "Math.Chunks.Flatten", "Math.Demands.Size"]
+"Math.Chunks.Chain" = ["Math.Chunks.Append", "Math.Chunks.Fold", "Math.Chunks.Flatten", "Math.Chunks.Length"]
+"Math.Chunks.Length" = ["Math.Demands.Size", "Math.Queues.Length"]
+"Math.Chunks.AppendLength" = ["Math.Queues.BatchLength"]
 "Math.Chunks.Resume" = ["Math.Chunks.Append", "Stream.Digest.PreserveHistory"]
 "Math.Chunks.Partition" = ["Math.Chunks.Flatten", "Stream.Digest.PreserveHistory"]
 "Stream.Digest.Update" = ["Stream.Digest.Step", "Math.Chunks.Fold"]
@@ -263,6 +273,7 @@
 "Cursor.Offset.Agreement" = ["Cursor.Offset.Advance", "Cursor.Offset.Bump"]
 "Math.Indices.Index" = ["Math.Indices.Eval", "Math.Indices.Same", "Math.Indices.Normalize"]
 "Math.Indices.Normalize" = ["Math.Indices.Add", "Math.Indices.Multiply", "Tensor.Conversion.Convert"]
+"Tensor.Conversion.SameNormalForm" = ["Math.Indices.Normalize", "Math.Indices.Same", "Tensor.Equivalence.Compare"]
 "Tensor.Conversion.Check" = ["Math.Indices.SameSound", "Tensor.Conversion.Convert", "Tensor.Conversion.OneRow"]
 "Tensor.Usage.Count" = ["Math.Indices.Index", "Math.Demands.Basis", "Tensor.Usage.Substitute", "Tensor.Types.Demand"]
 "Tensor.Types.Shape" = ["Tensor.Types.Demand", "Tensor.Types.Replace", "Tensor.Equivalence.Meaning"]
@@ -282,6 +293,8 @@
     "Graded.Evaluation.Project", "Graded.Evaluation.Pack", "Graded.Evaluation.Invoke", "Graded.Evaluation.Unpack",
     "Graded.Evaluation.LocalValue",
 ]
+"Graded.Evaluation.Prepend" = ["Graded.Evaluation.Produced"]
+"Graded.Evaluation.Invoke" = ["Graded.Evaluation.LocalValue"]
 "Graded.Evaluation.PureFinished" = ["Graded.Erasure.Pure", "Graded.Evaluation.Finished"]
 "Graded.Evaluation.Progress" = ["Graded.Evaluation.Formed", "Graded.Evaluation.Produced"]
 "Math.Demands.Coordinate" = ["Math.Demands.BasisAt", "Math.Demands.SumAt"]
@@ -290,6 +303,7 @@
 "Math.Contexts.Splice" = ["Math.Demands.Scale", "Math.Demands.Sum"]
 "Math.Keys.Policy" = ["Math.Keys.Exact", "Math.Keys.AsciiFold", "Math.Keys.Code", "Math.Keys.Equal", "Math.Keys.Bucket"]
 "Math.Keys.Equal" = ["Client.Tags.Matches", "Collections.Bytes.Lookup"]
+"Math.Common.InIntersection" = ["Math.Common.InRange"]
 "Math.Common.OffsetBound" = ["Client.Slices.SliceIndex", "Sequences.Order.SliceIndex"]
 "Math.Common.Before" = ["Client.Slices.PrefixMiss"]
 "Sequences.Search.LowerBound" = ["Settings.Lookup.Locate", "Settings.Lookup.FirstMatch", "Settings.Lookup.Gap", "Settings.Lookup.PastEnd", "Sequences.Search.BinarySearch"]
@@ -299,6 +313,9 @@
 "Client.Encoding.TryLookupByte" = ["Client.Encoding.LookupByte", "Math.Values.Transpose"]
 "Client.Encoding.FieldOr" = ["Math.Values.BindOption", "Math.Values.Lookup", "Math.Values.OptionOr"]
 "Client.Encoding.PacketLength" = ["Math.Values.BindResult", "Math.Values.ResultOr", "Math.Values.AddBytes"]
+"Math.Values.FirstSome" = ["Math.Tries.Prefer", "Math.Values.OptionOr"]
+"Math.Values.FirstSomeChain" = ["Math.Tries.LongestCorrect"]
+"Math.Values.Transpose" = ["Math.Values.MapResult"]
 "Math.Values.BindOption" = ["Math.Values.MapOption", "Math.Values.OptionOr"]
 "Math.Values.BindResult" = ["Math.Values.MapResult", "Math.Values.ResultOr"]
 "Math.Values.ResultOr" = ["Client.Encoding.PacketLengthCases"]
@@ -310,8 +327,11 @@
 "Math.Bounds.DivCeil" = ["Math.Bounds.TryNonZero", "Math.Bounds.Divide"]
 "Client.Frames.FrameSize" = ["Client.Frames.CheckFrameSize", "Client.Frames.FrameError"]
 "Client.Encoding.Transcode" = ["Math.Wire.TranscodeInto"]
+"Math.Wire32.ReadLittleEndian32" = ["Math.Wire.ReadLittleEndian", "Collections.HashMap.Lookup", "Collections.Rank.Prefix"]
+"Math.Wire32.WriteLittleEndian32" = ["Math.Wire.WriteLittleEndian", "Collections.HashMap.Put", "Collections.Rank.Add"]
 "Math.Wire.SwapEndian16" = ["Math.Wire.TranscodeInto", "Math.Selection.ReversePair"]
 "Math.Wire.TranscodeInto" = ["Client.Encoding.Transcode", "Math.Wire.ReadLittleEndian", "Math.Wire.WriteBigEndian"]
+"Math.Selection.RepeatValue" = ["Math.Selection.GatherPair"]
 "Math.Selection.ReversePair" = ["Math.Selection.Gather", "Math.Selection.Pair", "Math.Wire.TranscodeInto"]
 "Collections.Bytes.Append" = ["Containers.Client.Record", "Collections.Bytes.Pop", "Collections.Bytes.VectorAt"]
 "Collections.Bytes.Enqueue" = ["Containers.Client.Schedule", "Collections.Bytes.Front", "Collections.Bytes.Dequeue", "Collections.Bytes.MoveFifo"]
