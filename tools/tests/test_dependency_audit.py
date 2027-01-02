@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from tests.harness import Case, ensure, raises, temporary_directory
-from toolchain import dependency_audit, dependency_ci, dependency_python, env
+from toolchain import commands, dependency_audit, dependency_ci, dependency_python, env
 from toolchain.cli import dependencies
 from toolchain.dependency_audit import Finding
 
@@ -130,6 +130,8 @@ def _action_npm_candidate() -> None:
 
 
 def _workspace_inventory() -> None:
+    ensure(commands.BY_NAME["dependencies"].environment == "runtime",
+           "the workspace inventory imports the package checker and its locked runtime dependencies")
     with temporary_directory(prefix="holdfast-package-inventory-") as root:
         paths: list[str] = []
 

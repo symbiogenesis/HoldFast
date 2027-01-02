@@ -57,7 +57,7 @@ COMMANDS: tuple[Command, ...] = (
     Command("prepare", "toolchain.cli.prepare",
             "format selected Python or Markdown files with locked tools, without builds"),
     Command("dependencies", "toolchain.cli.dependencies",
-            "audit repository dependencies and optionally apply validated upgrades", environment="stdlib"),
+            "audit repository dependencies and optionally apply validated upgrades", environment="runtime"),
     Command("test", "toolchain.cli.test",
             "the HoldFast toolchain's behavioral tests"),
     Command("holdfast", "toolchain.cli.holdfast",
