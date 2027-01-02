@@ -65,7 +65,7 @@ ArenaPlan distributes these synthetic inputs under
 [placement checks](docs/assurance/arena-placement.md#proof-and-checks).
 
 The [lifetime exporter](tools/toolchain/arena_lifetimes.py) optionally builds
-the [ArenaPlan binding](https://github.com/symbiogenesis/ArenaPlan/tree/f8c5a7f979dcdf1d7261a6f75799c97b59a02252)
+the [ArenaPlan binding](https://github.com/symbiogenesis/ArenaPlan/tree/f7d821d587427e4bd0c53f4841c228a52183841a)
 from a local clone at the pinned commit under Apache-2.0. HoldFast does
 not redistribute the extension or its sources.
 

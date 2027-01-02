@@ -16,7 +16,7 @@ Run from the HoldFast checkout in Linux or WSL with the
 and the development headers for the pinned Python interpreter. The optional
 `--plan` argument takes a local [ArenaPlan](https://github.com/symbiogenesis/ArenaPlan)
 clone and a new output file. The clone must contain the
-[reviewed commit](https://github.com/symbiogenesis/ArenaPlan/tree/f8c5a7f979dcdf1d7261a6f75799c97b59a02252).
+[reviewed commit](https://github.com/symbiogenesis/ArenaPlan/tree/f7d821d587427e4bd0c53f4841c228a52183841a).
 The exporter builds that commit's CPython extension in a temporary directory
 without changing the checkout. Use a fresh output directory and stop on error.
 
