@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 module StreamingChecksum;
 
+/// Append a borrowed chunk to the model of bytes accepted so far.
 public definition Seq<byte> AcceptedBytes(Seq<byte> accepted, in Span<byte> chunk)
     requires chunk.CanRead
 => accepted.Append(chunk.Model);
 
+/// For each byte in order, multiply the state by 31 and add the byte modulo 256.
 public byte Update(byte state, in Span<byte> chunk)
     ~> reads(chunk)
     requires chunk.CanRead

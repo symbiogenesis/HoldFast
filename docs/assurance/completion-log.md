@@ -6083,7 +6083,7 @@ and the full backing buffer in both cases. External [Q25ba](../../PLAN.md#q25ba)
 
 ## Q25ay · Qualify represented sequence and ownership libraries
 
-The [streaming checksum example](../../examples/streaming_checksum.hf) replays
+The [streaming checksum module](../../stdlib/checksum/StreamingChecksum.hf) replays
 its generated Gallina and four separate model laws with zero kernel assumptions.
 Changing the inline proof preserves the emitted C bytes. C11 at `-O0` and
 `-O2` matches the independent checksum oracle on 65,536 partitions per build,
