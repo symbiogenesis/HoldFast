@@ -140,8 +140,10 @@ before starting the Playground.
 ## Use the standard library
 
 The [standard library](stdlib/README.md) includes ranges, checked arithmetic,
-byte order, UTF-8 slices, search and bounded collections. Its packages use
-explicit imports. For example, the [encoding client](examples/math-packages/encoding/Encoding.hf)
+byte order, UTF-8 slices, search and bounded collections. Its
+[mathematical packages](stdlib/README.md#mathematical-models-and-proofs)
+include finite maps, folds over chunks and proofs about divisibility.
+Packages use explicit imports. For example, the [encoding client](examples/math-packages/encoding/Encoding.hf)
 uses `Math.Values` to chain two checked additions and preserve the first error.
 
 From the repository root, lock that client with its library dependencies

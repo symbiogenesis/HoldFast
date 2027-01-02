@@ -194,12 +194,11 @@ Print Assumptions count_cells.
 
 def _raster() -> None:
     root = TOOLS.parent
-    workspace = root / "examples/math-packages"
     with temporary_directory() as directory:
         lock = directory / "raster.lock"
-        packages.lock_package(root, workspace, "raster", "v1", lock)
+        packages.lock_package(root, root, "raster", "v1", lock)
         report = assurance_presets.evaluate_package_assurance(
-            root, workspace, lock, assurance_presets.parse_policy({"preset": "safe"}),
+            root, root, lock, assurance_presets.parse_policy({"preset": "safe"}),
             replay=True, use_replay_cache=False,
         )
         ensure(report.status == "accepted" and report.coverage["kernel_checked"] is True
@@ -207,8 +206,8 @@ def _raster() -> None:
         checked = {(claim.module, claim.declaration) for claim in report.claims
                    if claim.establishing_outcome == "kernel-proof"}
         ensure(checked == {("Math.Walk", "Count"), ("Raster.Scan", "Fits")}, str(checked))
-    provider = (workspace / "walk/Walk.hf").read_bytes()
-    client = (workspace / "raster/Scan.hf").read_bytes()
+    provider = (root / "stdlib/walk/Walk.hf").read_bytes()
+    client = (root / "examples/math-packages/raster/Scan.hf").read_bytes()
     with parser.cached_build(root) as compiled:
         def parse(program: bytes) -> object:
             return parser.parse_source(compiled, program, surface=True)

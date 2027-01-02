@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Project the two [lower bound searches](../../examples/lower_bound.hf) at the surface AST boundary.
+"""Project the two [lower bound searches](../../stdlib/sequences/LowerBound.hf) at the surface AST boundary.
 
 The projection accepts the reviewed algorithm and its three single-edit controls.
 Counterexamples exercise individual loop obligations. They carry no proof authority.
@@ -16,7 +16,7 @@ from toolchain.elaborate_types import _INT_SPECS
 from toolchain.hashing import sha256_bytes
 from toolchain.surface_syntax import nodes, strip_spans
 
-EXAMPLE = "examples/lower_bound.hf"
+SOURCE = "stdlib/sequences/LowerBound.hf"
 MUTATIONS = {
     "overflow": (b"lo + (hi - lo) / 2usize", b"(lo + hi) / 2usize"),
     "off-by-one": (b"hi = mid;", b"hi = mid - 1usize;"),

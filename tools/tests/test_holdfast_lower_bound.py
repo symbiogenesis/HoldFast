@@ -11,7 +11,7 @@ from toolchain.ast import HoldFastError
 from toolchain.hashing import sha256_bytes
 
 _ROOT = TOOLS.parent
-_SOURCE = _ROOT / lower_bound.EXAMPLE
+_SOURCE = _ROOT / lower_bound.SOURCE
 
 
 def _project_both() -> None:

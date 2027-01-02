@@ -7522,7 +7522,7 @@ passed in WSL, including the 18 reconstruction theorems with zero axioms.
 Landed on 2026-12-12. This part of Q25hp carries 12 h (7–17), actual n/a.
 
 The [surface checker](../../tools/toolchain/lower_bound.py) matches both
-[searches](../../examples/lower_bound.hf), including the sortedness premise,
+[searches](../../stdlib/sequences/LowerBound.hf), including the sortedness premise,
 half-open partitions, progress measure and updates. The
 [Rocq model](../../tools/rocq/lower_bound.v) proves range splitting, point
 extension, frame preservation, monotonicity, safe midpoint arithmetic and
@@ -7648,7 +7648,7 @@ The [fold proof](../../tools/rocq/lower_bound_words.v#fold_agrees) identifies
 each result with the represented and integer searches using at most 64
 comparisons in those models. The generated fold has a different fuel bound.
 
-Both [functions](../../examples/lower_bound.hf) required zero source edits.
+Both [functions](../../stdlib/sequences/LowerBound.hf) required zero source edits.
 Each has five public clauses to four proof annotations (three invariants
 and one measure), one `in`, one `reads` and one read permission. No mode
 repair, proof argument or explicit proof step was needed. The first
@@ -8900,7 +8900,7 @@ The [row walk](../../examples/row_walk.hf) resets a cell counter each
 time it opens a row. The [induction rule](../tooling/elaboration-prototype.md#induction)
 checks two to four ordered natural measures with nested structural
 inductions. It leaves later measures unconstrained after a strict decrease.
-The [walk library](../../examples/math-packages/walk/Walk.hf) exports
+The [walk library](../../stdlib/walk/Walk.hf) exports
 the count law to a [raster client](../../examples/math-packages/raster/Scan.hf).
 The [checks](../../tools/tests/test_holdfast_induction.py) replay the locked
 packages and challenge stalled, growing and reversed measures, the reset
@@ -8912,7 +8912,7 @@ for executable definitions is unchanged.
 
 ## Q25kr · Reconstruct quantified proofs from shared arguments and guarded rules
 
-The [dispatch library](../../examples/math-packages/dispatch/Dispatch.hf)
+The [dispatch library](../../stdlib/dispatch/Dispatch.hf)
 derives a budget from work and limit calls that share a round. The
 [schedule client](../../examples/math-packages/schedule/Pair.hf) applies
 the result twice. [Instance search](../tooling/elaboration-prototype.md#using-universal-premises)
@@ -8927,7 +8927,7 @@ This part of [Q25db](../../PLAN.md#q25db) covers 32 h.
 
 ## Q25ks · Specialize an imported simulation theorem across two representations
 
-The [simulation theorem](../../examples/math-packages/simulation/Simulation.hf)
+The [simulation theorem](../../stdlib/simulation/Simulation.hf)
 preserves a relation between two state types after any equal number of
 steps. A [locked client](../../examples/math-packages/cursor/Offset.hf)
 instantiates it at a natural address and a cursor record. Qualified calls
@@ -13639,3 +13639,14 @@ checks wraparound and preservation on refusal. The [priority queue driver](../..
 checks the minimum and tie order independently of the source contracts,
 which specify the returned pair relative to the selected index.
 [Storage and operations](../tooling/bounded-collections.md#double-ended-queue)
+
+## Reusable mathematical packages and word searches
+
+The [library checks](../../tools/tests/test_holdfast_stdlib.py) build
+each [library revision](../../stdlib/README.md#mathematical-models-and-proofs)
+without the example tree and compare module identities with the offline
+reference. Rocq replayed the [guide](../../examples/math-packages/guide/holdfast-package.toml)
+with the importing clients and the [signed and unsigned searches](../../stdlib/sequences/LowerBound.hf).
+The [map replay](../tooling/map-replay.md) checks the same roster against
+both library revisions. The [search checks](../../tools/tests/test_holdfast_lower_bound.py)
+retain the overflow, off-by-one and stalled-loop controls.

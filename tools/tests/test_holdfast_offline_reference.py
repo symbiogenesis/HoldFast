@@ -102,6 +102,10 @@ def _search(bundle: Path, page: str, ids: list[str]) -> None:
            "checked division signatures missing from the library")
     ensure(query('sig:"(Nat,NonZero)->(Nat,Nat)"') == ["Math.Bounds.DivRem"],
            "missing checked quotient and remainder pair")
+    ensure(query("package:finite-maps@v1 ReadOutside") == ["Math.Maps.ReadOutside"],
+           "the reference lost the roster's map revision")
+    ensure(query('sig:"(in Span<i64>, i64) -> usize"') == ["LowerBound.LowerBoundI64"],
+           "missing signed lower bound search")
     ensure(query("sliceindex") == ["Client.Slices.SliceIndex", "Sequences.Order.SliceIndex"],
            "text search collapsed qualified declarations")
     query('sig:"(byte', error="matching double quotes")
@@ -123,7 +127,8 @@ def _build() -> None:
         ensure(result["kernel_replayed"] is False and result["endpoint"] == "diagnostic-only"
                and Path(result["page"]) == output / reference.PAGE
                and Path(result["search"]) == output / reference.SEARCH, "incorrect publication report")
-        for path in (*reference.FILES, "examples/lookup.md", "examples/lookup.c", "lookup.cases.toml"):
+        for path in (*reference.FILES, "examples/lookup.md", "examples/lookup.c", "lookup.cases.toml",
+                     "stdlib/finite-maps/Maps.hf", "stdlib/finite-maps/v2/Maps.hf"):
             ensure((output / path).is_file(), f"missing reference file: {path}")
         ensure(not (output / "examples/math-packages/bindings").exists(), "copied unrelated package")
         ensure((output / packages.WORKSPACE_MANIFEST).read_bytes() == (ROOT / packages.WORKSPACE_MANIFEST).read_bytes(),
@@ -166,6 +171,10 @@ def _reference() -> None:
         ensure("src.Disjoint(dst)" in move and 'href="#Collections.Bytes.Dequeue"' in move
                and "Collections.Bytes.CopyFifoRun" not in ids, "incorrect FIFO relocation contract or links")
         ensure(set(re.findall(r'href="#([^"]+)"', page)) == set(ids), "a link or index entry is missing")
+        fold = page.partition('<article id="Math.Chunks.Fold">')[2].partition("</article>")[0]
+        ensure(all(f'href="#{name}"' in fold for name in (
+            "Math.Chunks.Resume", "Math.Chunks.Partition", "Stream.Digest.Update",
+        )), "fold lost its laws or importing checksum example")
         reverse = page.partition('<article id="Math.Selection.ReversePair">')[2].partition("</article>")[0]
         ensure(all(f'href="#{name}"' in reverse for name in (
             "Math.Selection.Gather", "Math.Selection.ReverseTwice", "Math.Wire.TranscodeInto",

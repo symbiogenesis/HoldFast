@@ -9,6 +9,7 @@
     "LessThan", "Reflexive", "Transitive", "Total", "Antisymmetric", "Before", "Ordered", "Reversed",
 ]
 "Client.Slices" = ["SliceIndex", "PrefixMiss", "SplitSlice", "WindowEdges"]
+"LowerBound" = ["LowerBoundI64", "LowerBoundUsize"]
 "PairedSort" = ["Sort"]
 "Sequences.Order" = ["BeforeCut", "AfterGap", "Window", "Slice", "SliceLength", "SliceIndex"]
 "Sequences.Search" = ["LowerBound", "BinarySearch", "Find", "Any", "All"]
@@ -43,6 +44,32 @@
     "Transcode", "ConversionCases", "TextCases", "CapacityCases",
 ]
 "Client.Frames" = ["FrameError", "FrameSize", "CheckFrameSize", "FrameCases"]
+"Math.Chunks" = ["Chain", "Append", "Fold", "Flatten", "Resume", "Partition"]
+"Stream.Digest" = ["Step", "Update", "EmptyUpdate", "PreserveHistory", "OrderedSample"]
+"Math.Maps" = [
+    "Map", "Repeat", "Read", "Fill", "Set", "SizePreserved", "ReadInside", "ReadOutside", "ReadSet", "ReadOther",
+]
+"Roster.Shifts" = ["AssignDay", "OtherShiftsUnchanged", "ShiftBoundaries"]
+"Math.Divisibility" = ["Reflexive", "Add", "Transitive", "Division"]
+"Packing.Batches" = ["ExtraBoxes", "DoubleOrder"]
+"Math.Walk" = ["Count"]
+"Raster.Scan" = ["Fits"]
+"Math.Dispatch" = ["Budget", "Transfer"]
+"Schedule.Pair" = ["PairBudget"]
+"Math.Simulation" = ["Run", "Preserve"]
+"Cursor.Offset" = ["Cursor", "Advance", "Bump", "Address", "Represents", "Agreement"]
+"Math.Indices" = [
+    "Index", "Eval", "Add", "Multiply", "Normalize", "AddSound", "MultiplySound", "NormalizeSound", "Same", "SameSound",
+]
+"Tensor.Conversion" = ["Convert", "Check", "OneRow"]
+"Math.Demands" = [
+    "Size", "Zeros", "Basis", "Scale", "Sum", "ZerosSize", "BasisSize", "ScaleSize", "SumSize", "ZeroLeft", "ZeroRight",
+    "ScaleZero", "ScaleOne", "ScaleProduct", "ScaleSum", "Coordinate", "BasisAt", "SumAt",
+]
+"Math.Contexts" = [
+    "Insert", "Shift", "InsertZeros", "InsertBasis", "InsertSum", "InsertScale", "Splice", "NoCharge", "SpliceZeros",
+    "SpliceHere", "SpliceBefore", "SpliceAfter", "SpliceScale", "SumCharge", "EmptyRight", "SpliceSum",
+]
 
 [tasks]
 "Look up a key" = "Sequences.Search.BinarySearch"
@@ -51,6 +78,26 @@
 "Find a proof" = "Math.Common.OffsetBound"
 
 [laws]
+"Math.Chunks.Fold" = ["Math.Chunks.Resume", "Math.Chunks.Partition"]
+"Stream.Digest.Update" = ["Stream.Digest.EmptyUpdate", "Stream.Digest.PreserveHistory", "Stream.Digest.OrderedSample"]
+"Math.Maps.Fill" = ["Math.Maps.SizePreserved", "Math.Maps.ReadInside", "Math.Maps.ReadOutside"]
+"Math.Maps.Set" = ["Math.Maps.ReadSet", "Math.Maps.ReadOther"]
+"Roster.Shifts.AssignDay" = ["Roster.Shifts.OtherShiftsUnchanged", "Roster.Shifts.ShiftBoundaries"]
+"Math.Simulation.Run" = ["Math.Simulation.Preserve"]
+"Cursor.Offset.Represents" = ["Cursor.Offset.Agreement"]
+"Math.Indices.Add" = ["Math.Indices.AddSound"]
+"Math.Indices.Multiply" = ["Math.Indices.MultiplySound"]
+"Math.Indices.Normalize" = ["Math.Indices.NormalizeSound"]
+"Math.Indices.Same" = ["Math.Indices.SameSound"]
+"Math.Demands.Zeros" = ["Math.Demands.ZerosSize", "Math.Demands.ZeroLeft", "Math.Demands.ZeroRight"]
+"Math.Demands.Basis" = ["Math.Demands.BasisSize", "Math.Demands.BasisAt"]
+"Math.Demands.Scale" = ["Math.Demands.ScaleSize", "Math.Demands.ScaleZero", "Math.Demands.ScaleOne", "Math.Demands.ScaleProduct", "Math.Demands.ScaleSum"]
+"Math.Demands.Sum" = ["Math.Demands.SumSize", "Math.Demands.SumAt", "Math.Contexts.EmptyRight"]
+"Math.Contexts.Insert" = ["Math.Contexts.InsertZeros", "Math.Contexts.InsertBasis", "Math.Contexts.InsertSum", "Math.Contexts.InsertScale"]
+"Math.Contexts.Splice" = [
+    "Math.Contexts.SpliceZeros", "Math.Contexts.SpliceHere", "Math.Contexts.SpliceBefore", "Math.Contexts.SpliceAfter",
+    "Math.Contexts.SpliceScale", "Math.Contexts.SpliceSum", "Math.Contexts.NoCharge", "Math.Contexts.SumCharge",
+]
 "Math.Keys.Bucket" = ["Math.Keys.SameBucket", "Math.Keys.InBounds"]
 "Client.Tags.Matches" = ["Client.Tags.NoFalseMiss", "Client.Tags.TagExamples"]
 "Math.Common.Contains" = ["Math.Common.InRange"]
@@ -89,6 +136,29 @@
 "Math.Text.Append" = ["Client.Encoding.CapacityCases"]
 
 [related]
+"LowerBound.LowerBoundI64" = ["Sequences.Search.LowerBound", "LowerBound.LowerBoundUsize"]
+"LowerBound.LowerBoundUsize" = ["Sequences.Search.LowerBound"]
+"Math.Chunks.Chain" = ["Math.Chunks.Append", "Math.Chunks.Fold", "Math.Chunks.Flatten", "Math.Demands.Size"]
+"Math.Chunks.Resume" = ["Math.Chunks.Append", "Stream.Digest.PreserveHistory"]
+"Math.Chunks.Partition" = ["Math.Chunks.Flatten", "Stream.Digest.PreserveHistory"]
+"Stream.Digest.Update" = ["Stream.Digest.Step", "Math.Chunks.Fold"]
+"Math.Maps.Map" = ["Math.Maps.Repeat", "Math.Maps.Read", "Math.Maps.Fill", "Math.Maps.Set"]
+"Math.Maps.Fill" = ["Roster.Shifts.AssignDay"]
+"Math.Maps.ReadOutside" = ["Roster.Shifts.OtherShiftsUnchanged"]
+"Math.Divisibility.Add" = ["Math.Divisibility.Reflexive", "Math.Divisibility.Transitive", "Packing.Batches.DoubleOrder"]
+"Math.Divisibility.Division" = ["Math.Bounds.DivRem", "Packing.Batches.ExtraBoxes"]
+"Math.Walk.Count" = ["Raster.Scan.Fits"]
+"Math.Dispatch.Budget" = ["Math.Dispatch.Transfer", "Schedule.Pair.PairBudget"]
+"Math.Simulation.Preserve" = ["Cursor.Offset.Agreement"]
+"Cursor.Offset.Cursor" = ["Cursor.Offset.Bump", "Cursor.Offset.Address", "Cursor.Offset.Represents"]
+"Cursor.Offset.Agreement" = ["Cursor.Offset.Advance", "Cursor.Offset.Bump"]
+"Math.Indices.Index" = ["Math.Indices.Eval", "Math.Indices.Same", "Math.Indices.Normalize"]
+"Math.Indices.Normalize" = ["Math.Indices.Add", "Math.Indices.Multiply", "Tensor.Conversion.Convert"]
+"Tensor.Conversion.Check" = ["Math.Indices.SameSound", "Tensor.Conversion.Convert", "Tensor.Conversion.OneRow"]
+"Math.Demands.Coordinate" = ["Math.Demands.BasisAt", "Math.Demands.SumAt"]
+"Math.Demands.Size" = ["Math.Demands.ZerosSize", "Math.Demands.BasisSize", "Math.Demands.SumSize", "Math.Demands.ScaleSize"]
+"Math.Contexts.Insert" = ["Math.Contexts.Shift", "Math.Contexts.Splice", "Math.Demands.Basis"]
+"Math.Contexts.Splice" = ["Math.Demands.Scale", "Math.Demands.Sum"]
 "Math.Keys.Policy" = ["Math.Keys.Exact", "Math.Keys.AsciiFold", "Math.Keys.Code", "Math.Keys.Equal", "Math.Keys.Bucket"]
 "Math.Keys.Equal" = ["Client.Tags.Matches", "Collections.Bytes.Lookup"]
 "Math.Common.OffsetBound" = ["Client.Slices.SliceIndex", "Sequences.Order.SliceIndex"]

@@ -318,7 +318,7 @@ produces an axiom-free Rocq term. This rule requires no unrestricted
 SMT quantifier instantiation. Use the [capacity test](first-release.md#qualification)
 to check that sparse ranges stay symbolic.
 
-The [two lower bound searches](../../examples/lower_bound.hf) have a
+The [two lower bound searches](../../stdlib/sequences/LowerBound.hf) have a
 [bounded projection](../../tools/toolchain/lower_bound.py) from the complete
 parsed declarations to an integer-indexed read-only model. The
 [search proof](../../tools/rocq/lower_bound.v) works for every `usize`

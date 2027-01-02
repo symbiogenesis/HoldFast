@@ -408,8 +408,8 @@ def qualify(root: Path, output: Path | None = None, *, measure: bool = False) ->
         raise ValueError("map replay requires a new output directory")
     with TemporaryDirectory() as temp:
         workspace = Path(temp) / "packages"
-        for name in ("finite-maps", "roster"):
-            shutil.copytree(root / "examples/math-packages" / name, workspace / name)
+        shutil.copytree(root / "stdlib/finite-maps", workspace / "finite-maps")
+        shutil.copytree(root / "examples/math-packages/roster", workspace / "roster")
         retained = Path(temp) / "proofs"
         previous: dict[str, bytes] = {}
         reports: dict[str, object] = {}

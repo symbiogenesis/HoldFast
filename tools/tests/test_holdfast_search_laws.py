@@ -45,7 +45,7 @@ def _binding(algorithm: lower_bound.Algorithm, variant: str) -> str:
 
 def _search_laws() -> None:
     source = (TOOLS / "rocq" / "lower_bound.v").read_text(encoding="utf-8")
-    authored = (TOOLS.parent / lower_bound.EXAMPLE).read_bytes()
+    authored = (TOOLS.parent / lower_bound.SOURCE).read_bytes()
     inputs = {"authored": authored, **{name: authored.replace(*change)
                                       for name, change in lower_bound.MUTATIONS.items()}}
     audit = [f"Print Assumptions LowerBound.{name}." for name in _THEOREMS]

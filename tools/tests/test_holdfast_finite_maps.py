@@ -26,14 +26,13 @@ from toolchain.cli import holdfast_parser as cli
 from toolchain.hashing import file_sha256, sha256_bytes
 
 ROOT = TOOLS.parent
-WORKSPACE = ROOT / "examples" / "math-packages"
 
 
 def _replay() -> None:
     with temporary_directory() as directory:
         lock = directory / "roster.lock"
-        packages.lock_package(ROOT, WORKSPACE, "roster", "v1", lock)
-        _, _, modules = packages.checked_modules(ROOT, WORKSPACE, lock, linked_proofs=True)
+        packages.lock_package(ROOT, ROOT, "roster", "v1", lock)
+        _, _, modules = packages.checked_modules(ROOT, ROOT, lock, linked_proofs=True)
         client = modules["Roster.Shifts"]
         ensure(client.proof_unit is not None and client.proof_unit.dependencies == ("Math.Maps",),
                "the roster proof lost its dependency on the finite map library")
@@ -51,7 +50,7 @@ def _replay() -> None:
 
         policy = assurance_presets.parse_policy({"preset": "safe"})
         report = assurance_presets.evaluate_package_assurance(
-            ROOT, WORKSPACE, lock, policy, replay=True, use_replay_cache=False,
+            ROOT, ROOT, lock, policy, replay=True, use_replay_cache=False,
         )
         ensure(report.status == "accepted" and report.coverage["kernel_checked"] is True,
                f"linked proof replay failed: {report.violations}")
@@ -65,8 +64,8 @@ def _replay() -> None:
 def _translation() -> None:
     with temporary_directory() as directory:
         lock = directory / "roster.lock"
-        packages.lock_package(ROOT, WORKSPACE, "roster", "v1", lock)
-        _, closure, linked = packages.checked_modules(ROOT, WORKSPACE, lock, linked_proofs=True)
+        packages.lock_package(ROOT, ROOT, "roster", "v1", lock)
+        _, closure, linked = packages.checked_modules(ROOT, ROOT, lock, linked_proofs=True)
         units = map_replay.emit(linked)
         client = linked["Roster.Shifts"]
 
@@ -396,7 +395,9 @@ def _dual_replay() -> None:
 
 def _refusals() -> None:
     with temporary_directory() as directory:
-        workspace = shutil.copytree(WORKSPACE, directory / "packages")
+        workspace = directory / "packages"
+        shutil.copytree(ROOT / "stdlib/finite-maps", workspace / "finite-maps")
+        shutil.copytree(ROOT / "examples/math-packages/roster", workspace / "roster")
         provider = workspace / "finite-maps/Maps.hf"
         client = workspace / "roster/Shifts.hf"
         lock = directory / "roster.lock"

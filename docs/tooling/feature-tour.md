@@ -147,7 +147,7 @@ in `decreases` and the proof fails at the reset.
 
 ## Reuse a proof across packages
 
-[Math.Walk](../../examples/math-packages/walk/Walk.hf) proves the count
+[Math.Walk](../../stdlib/walk/Walk.hf) proves the count
 for any function with the same starting value, reset and single-cell steps.
 [Raster.Scan](../../examples/math-packages/raster/Scan.hf) imports that
 theorem to bound a scan whose first row may be shorter than the rest.
@@ -160,8 +160,8 @@ assert pixels(height, clipped) <= Succ(height) * width;
 [Lock the inputs and replay both packages](elaboration-prototype.md#locked-mathematical-packages).
 
 ```console
-python tools/run.py holdfast-parser lock-package examples/math-packages raster v1 --output out/raster.lock
-python tools/run.py holdfast-parser check-assurance examples/math-packages out/raster.lock --preset safe --replay-rocq --show Raster.Scan.Fits
+python tools/run.py holdfast-parser lock-package . raster v1 --output out/raster.lock
+python tools/run.py holdfast-parser check-assurance . out/raster.lock --preset safe --replay-rocq --show Raster.Scan.Fits
 ```
 
 The lock lists `walk` and `raster`. The second command reports `accepted`.
