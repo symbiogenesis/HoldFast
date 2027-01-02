@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: Apache-2.0
+module Containers.Routes;
+
+import Collections.HashMap;
+
+/// Resolve a 32-bit destination. Keep the caller's default gateway on a miss.
+public bool ReadRoute(in Span<byte> tags, in Span<byte> entries, u32 destination, ref u32 gateway)
+    ~> reads(tags, entries), writes(gateway)
+    requires tags.CanRead && entries.CanRead && tags.Length <= entries.Length / 8usize
+    ensures !result ==> gateway == old(gateway)
+{
+    return HashMap.Lookup(in tags, in entries, destination, ref gateway);
+}

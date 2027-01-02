@@ -44,6 +44,18 @@ static int exercise(unsigned long cap, unsigned long start) {
     CHECK(!Back(bytes, &items, head, count, &value) && value == 0xc5);
     CHECK(!PopBack(bytes, &items, head, &count, &value) && value == 0xc5);
     CHECK(!reads && !writes && !count && !memcmp(bytes, expected, sizeof bytes));
+
+    /* Use the FIFO operations on the same ring, crossing both ends of storage. */
+    if (cap >= 3) {
+        CHECK(Enqueue(bytes, &items, head, &count, 4));
+        CHECK(Enqueue(bytes, &items, head, &count, 5));
+        CHECK(PushFront(bytes, &items, &head, &count, 3));
+        CHECK(Front(bytes, &items, head, count, &value) && value == 3);
+        CHECK(PopBack(bytes, &items, head, &count, &value) && value == 5);
+        CHECK(Dequeue(bytes, &items, &head, &count, &value) && value == 3);
+        CHECK(head == start && count == 1);
+        CHECK(Back(bytes, &items, head, count, &value) && value == 4);
+    }
     return 0;
 }
 

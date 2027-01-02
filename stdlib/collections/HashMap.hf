@@ -23,8 +23,13 @@ private byte ByteOrZero(u32 word)
 {
     match (u8.TryFrom(word))
     {
-        Ok(value) => { return value; },
-        Err(_) => { return 0u8; }
+        Ok(value) =>
+        {
+            return value;
+        }, Err(_) =>
+        {
+            return 0u8;
+        }
     }
 }
 
@@ -55,7 +60,8 @@ private Unit WriteWord(ref Span<byte> dst, usize offset, u32 word)
 private usize Next(usize pos, usize capacity)
 {
     let next = pos.WrappingAdd(1usize);
-    return if (next == capacity) 0usize else next;
+    return if (next == capacity) 0usize
+    else next;
 }
 
 // A miss returns capacity unless insertion can reuse the first empty slot.
@@ -76,7 +82,8 @@ private usize Probe(in Span<byte> tags, in Span<byte> entries, u32 key, u32 hash
             let tag = tags[pos];
             if (tag == 0u8)
             {
-                return if (inserting) pos else capacity;
+                return if (inserting) pos
+                else capacity;
             }
             if (tag == wanted)
             {
@@ -110,18 +117,13 @@ public Unit Clear(ref Span<byte> tags, ref usize count)
 public bool Lookup(in Span<byte> tags, in Span<byte> entries, u32 key, ref u32 value)
     ~> reads(tags, entries), writes(value)
     requires tags.CanRead && entries.CanRead && tags.Length <= entries.Length / 8usize
-    ensures (let pos = Probe(in tags, in entries, key, Mix(key), false) in
-        let offset = pos.WrappingMul(8usize).WrappingAdd(4usize) in
-        result == (pos < tags.Length
-            && offset <= entries.Length && 4usize <= entries.Length - offset))
-    ensures result ==> (let pos = Probe(in tags, in entries, key, Mix(key), false) in
-        value == ReadWord(in entries, pos.WrappingMul(8usize).WrappingAdd(4usize)))
+    ensures (let pos = Probe(in tags, in entries, key, Mix(key), false) in let offset = pos.WrappingMul(8usize).WrappingAdd(4usize) in result == (pos < tags.Length && offset <= entries.Length && 4usize <= entries.Length - offset))
+    ensures result ==> (let pos = Probe(in tags, in entries, key, Mix(key), false) in value == ReadWord(in entries, pos.WrappingMul(8usize).WrappingAdd(4usize)))
     ensures !result ==> value == old(value)
 {
     let pos = Probe(in tags, in entries, key, Mix(key), false);
     let offset = pos.WrappingMul(8usize).WrappingAdd(4usize);
-    if (pos < tags.Length
-        && offset <= entries.Length && 4usize <= entries.Length - offset)
+    if (pos < tags.Length && offset <= entries.Length && 4usize <= entries.Length - offset)
     {
         value = ReadWord(in entries, offset);
         return true;
@@ -134,12 +136,7 @@ public bool Put(ref Span<byte> tags, ref Span<byte> entries, ref usize count, u3
     ~> writes(tags, entries, count, prior)
     requires tags.CanRead && tags.CanWrite && entries.CanRead && entries.CanWrite
     requires tags.Disjoint(entries) && count <= tags.Length && tags.Length <= entries.Length / 8usize
-    ensures (let pos = Probe(in old(tags), in old(entries), key, Mix(key), true) in
-        let start = pos.WrappingMul(8usize) in
-        let payload = start.WrappingAdd(4usize) in
-        result == (pos < old(tags).Length && payload <= old(entries).Length && 4usize <= old(entries).Length - payload
-            && (128u8 <= old(tags)[pos] || (old(count) < old(tags).Length
-                && start <= old(entries).Length && 4usize <= old(entries).Length - start))))
+    ensures (let pos = Probe(in old(tags), in old(entries), key, Mix(key), true) in let start = pos.WrappingMul(8usize) in let payload = start.WrappingAdd(4usize) in result == (pos < old(tags).Length && payload <= old(entries).Length && 4usize <= old(entries).Length - payload && (128u8 <= old(tags)[pos] || (old(count) < old(tags).Length && start <= old(entries).Length && 4usize <= old(entries).Length - start))))
     ensures !result ==> count == old(count) && prior == old(prior)
     ensures (forall (usize i) when !result && i < tags.Length => tags[i] == old(tags)[i])
     ensures (forall (usize i) when !result && i < entries.Length => entries[i] == old(entries)[i])
@@ -241,21 +238,16 @@ public bool Remove(ref Span<byte> tags, ref Span<byte> entries, ref usize count,
     ~> writes(tags, entries, count, prior)
     requires tags.CanRead && tags.CanWrite && entries.CanRead && entries.CanWrite && tags.Disjoint(entries)
     requires count <= tags.Length && tags.Length <= entries.Length / 8usize
-    ensures (let pos = Probe(in old(tags), in old(entries), key, Mix(key), false) in
-        let offset = pos.WrappingMul(8usize).WrappingAdd(4usize) in
-        result == (0usize < old(count) && pos < old(tags).Length
-            && offset <= old(entries).Length && 4usize <= old(entries).Length - offset))
+    ensures (let pos = Probe(in old(tags), in old(entries), key, Mix(key), false) in let offset = pos.WrappingMul(8usize).WrappingAdd(4usize) in result == (0usize < old(count) && pos < old(tags).Length && offset <= old(entries).Length && 4usize <= old(entries).Length - offset))
     ensures result ==> count == old(count) - 1usize
-    ensures result ==> (let pos = Probe(in old(tags), in old(entries), key, Mix(key), false) in
-        prior == ReadWord(in old(entries), pos.WrappingMul(8usize).WrappingAdd(4usize)))
+    ensures result ==> (let pos = Probe(in old(tags), in old(entries), key, Mix(key), false) in prior == ReadWord(in old(entries), pos.WrappingMul(8usize).WrappingAdd(4usize)))
     ensures !result ==> count == old(count) && prior == old(prior)
     ensures (forall (usize i) when !result && i < tags.Length => tags[i] == old(tags)[i])
     ensures (forall (usize i) when !result && i < entries.Length => entries[i] == old(entries)[i])
 {
     let pos = Probe(in tags, in entries, key, Mix(key), false);
     let offset = pos.WrappingMul(8usize).WrappingAdd(4usize);
-    if (0usize < count && pos < tags.Length
-        && offset <= entries.Length && 4usize <= entries.Length - offset)
+    if (0usize < count && pos < tags.Length && offset <= entries.Length && 4usize <= entries.Length - offset)
     {
         prior = ReadWord(in entries, offset);
         CloseGap(ref tags, ref entries, pos);

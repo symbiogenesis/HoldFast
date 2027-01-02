@@ -33,16 +33,21 @@ def _client() -> None:
     with temporary_directory() as directory:
         lock = directory / "containers.lock"
         packages.lock_package(_ROOT, _ROOT, "containers", "v1", lock)
+        packages.build_package(_ROOT, _ROOT, lock, directory / "containers.json")
         report = assurance_presets.evaluate_package_assurance(
             _ROOT, _ROOT, lock, assurance_presets.parse_policy({"preset": "safe"}), replay=True,
         )
         ensure(report.status == "accepted" and report.coverage["kernel_checked"] is True
                and not report.coverage["assumptions"], f"unaudited collection claims: {report.violations}")
         covered = {(c.module, c.declaration) for c in report.claims if c.establishing_outcome == "kernel-proof"}
-        clients = {"Record", "Schedule", "Dispatch", "Register", "ReadSetting", "SaveSetting", "CountRead", "ReadRoute"}
+        clients = {"Record", "Schedule", "Dispatch", "Register", "ReadSetting", "SaveSetting", "CountRead"}
         for module, names in (("Collections.Bytes", _OPERATIONS - {"Position"}),
+                              ("Collections.Deque", {"PushFront", "Back", "PopBack"}),
                               ("Collections.HashMap", {"Clear", "Lookup", "Put", "Remove"}),
-                              ("Containers.Client", clients)):
+                              ("Collections.PriorityQueue", {"Enqueue", "PeekMin", "DequeueMin"}),
+                              ("Containers.Client", clients),
+                              ("Containers.Jobs", {"RetryFirst", "NextJob"}),
+                              ("Containers.Routes", {"ReadRoute"})):
             missing = {name for name in names if (module, name) not in covered}
             ensure(not missing, f"missing {module} claims: {missing}")
 
@@ -76,7 +81,9 @@ def _refusals() -> None:
                             b"items[count] = value; if (0usize < count) { items[0usize] = value; }"):
             provider.write_bytes(accepted.replace(store, replacement))
             reject("Collections.Bytes")
-        [frame] = [line for line in accepted.splitlines(keepends=True) if b"old(items).Write(old(count), value)" in line]
+        frame = (b"    ensures items == (if (old(count) < old(items).Length) old(items).Write(old(count), value)\n"
+                 b"else old(items))\n")
+        ensure(accepted.count(frame) == 1, "missing append frame")
         provider.write_bytes(accepted.replace(frame, b""))
         reject("Containers.Client")
         for site, bad in ((b"if (current < 255u8)", b"if (current <= 255u8)"),
@@ -94,6 +101,13 @@ def _refusals() -> None:
             ensure(bool(marker) and site in rest.partition(b"{")[0], f"missing precondition: {site}")
             client.write_bytes(prefix + marker + rest.replace(site, b"", 1))
             reject("Containers.Client")
+        client.write_bytes(customer)
+        jobs = client.with_name("Jobs.hf")
+        original = jobs.read_bytes()
+        for clause in (b"    requires head <= items.Length\n", b" && priorities.Length == jobs.Length"):
+            ensure(original.count(clause) == 1, f"missing job precondition: {clause}")
+            jobs.write_bytes(original.replace(clause, b""))
+            reject("Containers.Jobs")
 
 
 def _loan() -> str:

@@ -13,7 +13,10 @@ describes the full release requirements.
 | [key-policies](key-policies/holdfast-package.toml) | [Math.Keys](key-policies/Keys.hf) derives equality and bucket selection from the same projection. |
 | [selection](selection/holdfast-package.toml) | [Math.Selection](selection/Selection.hf) gathers vector elements by checked indices and proves that reversing a pair twice restores it. |
 | [sequences](sequences/holdfast-package.toml) | [Sequences.Order](sequences/Order.hf) models slices. [Sequences.Search](sequences/Search.hf) scans bytes and searches sorted spans. [PairedSort](sequences/PairedSort.hf) stably sorts up to three key and payload pairs. |
-| [collections](collections/holdfast-package.toml) | [Collections.Bytes](collections/Bytes.hf) implements bounded vectors, queues, maps, sets and counting. [Collections.HashMap](collections/HashMap.hf) stores 32-bit keys and values in caller-owned storage. |
+| [collections](collections/holdfast-package.toml) | [Collections.Bytes](collections/Bytes.hf) implements bounded vectors, FIFO queues, maps, sets and counting. [Collections.Deque](collections/Deque.hf) extends the FIFO with operations at both ends. [Collections.PriorityQueue](collections/PriorityQueue.hf) pairs byte priorities with byte payloads. [Collections.HashMap](collections/HashMap.hf) stores 32-bit keys and values. |
+
+See [bounded collections](../docs/tooling/bounded-collections.md) for storage
+requirements, examples and how each operation handles an empty or full buffer.
 
 ## Import a package
 

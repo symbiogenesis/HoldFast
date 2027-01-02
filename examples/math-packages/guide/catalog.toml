@@ -18,8 +18,12 @@
     "VectorAt", "Append", "Pop", "Enqueue", "Front", "Dequeue", "MoveFifo", "Position",
     "Lookup", "Put", "Remove", "Contains", "Insert", "Erase", "CountUpdate", "Increment",
 ]
+"Collections.Deque" = ["PushFront", "Back", "PopBack"]
 "Collections.HashMap" = ["Clear", "Lookup", "Put", "Remove"]
-"Containers.Client" = ["Record", "Schedule", "Dispatch", "ReadSetting", "SaveSetting", "Register", "CountRead", "ReadRoute"]
+"Collections.PriorityQueue" = ["Enqueue", "PeekMin", "DequeueMin"]
+"Containers.Client" = ["Record", "Schedule", "Dispatch", "ReadSetting", "SaveSetting", "Register", "CountRead"]
+"Containers.Jobs" = ["RetryFirst", "NextJob"]
+"Containers.Routes" = ["ReadRoute"]
 "Math.Values" = [
     "Option", "MapOption", "MapResult", "MapError", "PreserveSuccess", "TransformError", "Missing", "PreserveError",
     "BindOption", "BindNone", "BindSome", "BindResult", "BindOk", "BindErr",
@@ -118,8 +122,13 @@
 "Collections.Bytes.Put" = ["Containers.Client.SaveSetting", "Collections.Bytes.Remove", "Collections.Bytes.Position"]
 "Collections.Bytes.Increment" = ["Containers.Client.CountRead", "Collections.Bytes.CountUpdate", "Collections.Bytes.Position"]
 "Collections.Bytes.Insert" = ["Containers.Client.Register", "Collections.Bytes.Erase", "Collections.Bytes.Contains"]
+"Collections.Deque.PushFront" = ["Containers.Jobs.RetryFirst", "Collections.Bytes.Front", "Collections.Bytes.Dequeue", "Collections.Bytes.Enqueue"]
+"Collections.Deque.Back" = ["Collections.Bytes.Front", "Collections.Deque.PopBack"]
+"Collections.Deque.PopBack" = ["Collections.Deque.PushFront", "Collections.Bytes.Enqueue", "Collections.Bytes.Dequeue"]
+"Collections.PriorityQueue.Enqueue" = ["Collections.PriorityQueue.PeekMin", "Collections.PriorityQueue.DequeueMin", "Collections.Bytes.Enqueue"]
+"Collections.PriorityQueue.PeekMin" = ["Containers.Jobs.NextJob", "Collections.PriorityQueue.DequeueMin"]
 "Collections.HashMap.Clear" = ["Collections.HashMap.Put"]
-"Collections.HashMap.Lookup" = ["Containers.Client.ReadRoute", "Collections.HashMap.Put", "Collections.Bytes.Lookup"]
+"Collections.HashMap.Lookup" = ["Containers.Routes.ReadRoute", "Collections.HashMap.Put", "Collections.Bytes.Lookup"]
 "Collections.HashMap.Put" = ["Collections.HashMap.Clear", "Collections.HashMap.Lookup", "Collections.HashMap.Remove"]
 "Collections.HashMap.Remove" = ["Collections.HashMap.Lookup", "Collections.HashMap.Put"]
 

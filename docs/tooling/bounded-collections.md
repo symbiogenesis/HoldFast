@@ -1,9 +1,11 @@
-<!-- description: Use HoldFast byte collections and a 32-bit hash map in caller-supplied storage. Check capacity limits and replay the collection contracts with Rocq. -->
+<!-- description: Use HoldFast vectors, deques, priority queues, sets and maps in caller-supplied storage. Check capacity limits and replay the collection contracts with Rocq. -->
 
 # Bounded byte collections
 
 Use [Collections.Bytes](../../stdlib/collections/Bytes.hf)
 to keep a vector, ring FIFO, map or set in caller-supplied storage.
+Use a [deque](#double-ended-queue) to add or take work at either end,
+or a [priority queue](#priority-queue) to take the lowest numbered priority first.
 For 32-bit keys and values, use the [hash map](#hash-map-for-32-bit-keys).
 The [importing client](../../examples/math-packages/containers/Client.hf)
 logs a byte, schedules and dispatches bytes, and reads and saves settings.
@@ -41,6 +43,51 @@ Copy the value first if you need to use it after removal.
 [Public library contract](../language/first-release.md#public-standard-library) ·
 [Relocation rules](../language/first-release.md#relocation-and-storage-reuse)
 
+## Double-ended queue
+
+Import [Collections.Deque](../../stdlib/collections/Deque.hf) and
+[Collections.Bytes](../../stdlib/collections/Bytes.hf) together. Both use the
+same ring, head and live count. Start with `head` and `count` at zero.
+
+| Operation | Front | Back |
+| --- | --- | --- |
+| Add | `Deque.PushFront(ref items, ref head, ref count, value)` | `Bytes.Enqueue(ref items, head, ref count, value)` |
+| Inspect | `Bytes.Front(in items, head, count, ref value)` | `Deque.Back(in items, head, count, ref value)` |
+| Take | `Bytes.Dequeue(in items, ref head, ref count, ref value)` | `Deque.PopBack(in items, head, ref count, ref value)` |
+
+For example, enqueue jobs 4 and 5 in a three-slot ring. Calling
+[`RetryFirst`](../../examples/math-packages/containers/Jobs.hf#RetryFirst)
+with job 3 wraps the head from slot 0 to slot 2. The order is now 3, 4, 5.
+Popping the back returns 5 and leaves the head at slot 2. Dequeuing the
+front returns 3 and wraps the head to slot 0, where job 4 is waiting.
+
+Each call takes constant time and accesses at most one byte of storage.
+Adding to a full ring or reading or taking from an empty one returns
+`false` without changing any argument. At zero capacity all six calls fail.
+
+## Priority queue
+
+Import [Collections.PriorityQueue](../../stdlib/collections/PriorityQueue.hf).
+Supply two disjoint, initialized spans of equal length and start `count` at
+zero. Slot `i` pairs `priorities[i]` with `jobs[i]`. Both bytes can take
+any value, including zero. Smaller priorities run first.
+
+| Operation | Successful result |
+| --- | --- |
+| `PriorityQueue.Enqueue(ref priorities, ref jobs, ref count, priority, job)` | Appends the pair and increments the count. |
+| `PriorityQueue.PeekMin(in priorities, in jobs, count, ref priority, ref job)` | Copies the minimum pair into the two outputs and leaves the queue intact. |
+| `PriorityQueue.DequeueMin(ref priorities, ref jobs, ref count, ref priority, ref job)` | Copies out the same pair, fills its slot with the last live pair and decrements the count. |
+
+Ties go to the first live slot with the minimum priority. For example,
+enqueue jobs 7, 8 and 9 with priorities 0, 2 and 2. Taking job 7 moves job 9
+to the first slot, so [`NextJob`](../../examples/math-packages/containers/Jobs.hf#NextJob)
+now reports job 9 ahead of job 8. Repeated pairs occupy separate slots.
+
+Capacity `c` takes `2c` backing bytes. Enqueue writes two bytes in constant
+time. Peek and removal each scan the live priorities once and use constant
+scratch space. Enqueue on a full queue and either minimum operation on an
+empty queue return `false` with both spans, the count and all outputs unchanged.
+
 ## Hash map for 32-bit keys
 
 Import [`Collections.HashMap`](../../stdlib/collections/HashMap.hf)
@@ -59,7 +106,7 @@ insertion. It zeroes the tags and count, leaving the entry bytes alone.
 | `HashMap.Remove(ref tags, ref entries, ref count, key, ref prior)` | Copies the removed value to `prior`, decreases the count and repairs the probe sequence. | A miss returns `false` without changing anything. |
 
 All `u32` keys and values work, including zero. The
-[route lookup](../../examples/math-packages/containers/Client.hf#ReadRoute)
+[route lookup](../../examples/math-packages/containers/Routes.hf#ReadRoute)
 passes the default gateway as the output so that a miss keeps the default.
 With zero slots, all three calls return `false`. Only the map operations
 should change the buffers and count. Removed and cleared entries can
@@ -233,7 +280,14 @@ in Linux or WSL.
 
 ```console
 python3 tools/run.py test --only holdfast_bounded_collections --require-toolchain
+python3 tools/run.py test --only holdfast_deque --require-toolchain
+python3 tools/run.py test --only holdfast_priority_queue --require-toolchain
 ```
+
+The [deque checks](../../tools/tests/fixtures/deque.c) exercise every head at
+capacities zero through 256. The [priority queue checks](../../tools/tests/fixtures/priority_queue.c)
+compare the generated C11 with independent counts for each priority and job.
+They check minimum selection, ties, reuse of a freed slot and access bounds.
 
 The [FIFO proof](../../tools/rocq/bounded_fifo.v) reads the generated results
 and post-states at every capacity representable by `usize`. It follows the

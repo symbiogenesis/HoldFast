@@ -22,8 +22,10 @@ public bool Append(ref Span<byte> items, ref usize count, byte value)
     ~> writes(items, count)
     requires items.CanRead && items.CanWrite && count <= items.Length
     ensures result == (old(count) < items.Length)
-    ensures count == (if (old(count) < old(items).Length) old(count) + 1usize else old(count))
-    ensures items == (if (old(count) < old(items).Length) old(items).Write(old(count), value) else old(items))
+    ensures count == (if (old(count) < old(items).Length) old(count) + 1usize
+else old(count))
+    ensures items == (if (old(count) < old(items).Length) old(items).Write(old(count), value)
+else old(items))
     ensures (forall (usize i) when !result && i < items.Length => items[i] == old(items)[i])
 {
     if (count < items.Length)
@@ -278,8 +280,7 @@ private Unit CopyFifoRun(in Span<byte> src, usize start, ref Span<byte> dst, usi
 }
 
 /// Move the live FIFO into an empty disjoint ring in arrival order.
-public bool MoveFifo(ref Span<byte> src, ref usize srcHead, ref usize srcCount,
-    ref Span<byte> dst, ref usize dstHead, ref usize dstCount)
+public bool MoveFifo(ref Span<byte> src, ref usize srcHead, ref usize srcCount, ref Span<byte> dst, ref usize dstHead, ref usize dstCount)
     ~> writes(src, srcHead, srcCount, dst, dstHead, dstCount)
     requires src.CanRead && src.CanWrite && dst.CanRead && dst.CanWrite
     requires src.Disjoint(dst)
@@ -328,18 +329,20 @@ public CountUpdate Increment(ref Span<byte> keys, ref Span<byte> values, ref usi
     ~> writes(keys, values, count)
     requires keys.CanRead && keys.CanWrite && values.CanRead && values.CanWrite
     requires keys.Disjoint(values) && count <= keys.Length && keys.Length == values.Length
-    ensures result == (if (Position(in old(keys), old(count), key) < old(count))
-        (if (old(values)[Position(in old(keys), old(count), key)] < 255u8) Incremented else CountOverflow)
-        else (if (old(count) < old(keys).Length) Added else TableFull))
+    ensures result == (if (Position(in old(keys), old(count), key) < old(count))(if (old(values)[Position(in old(keys), old(count), key)] < 255u8) Incremented
+else CountOverflow)
+else(if (old(count) < old(keys).Length) Added
+else TableFull))
     ensures count == (if (Position(in old(keys), old(count), key) < old(count)) old(count)
-        else (if (old(count) < old(keys).Length) old(count) + 1usize else old(count)))
+else(if (old(count) < old(keys).Length) old(count) + 1usize
+else old(count)))
     ensures keys == (if (Position(in old(keys), old(count), key) < old(count)) old(keys)
-        else (if (old(count) < old(keys).Length) old(keys).Write(old(count), key) else old(keys)))
-    ensures values == (if (Position(in old(keys), old(count), key) < old(count))
-        (if (old(values)[Position(in old(keys), old(count), key)] < 255u8)
-            old(values).Write(Position(in old(keys), old(count), key), old(values)[Position(in old(keys), old(count), key)] + 1u8)
-        else old(values))
-        else (if (old(count) < old(keys).Length) old(values).Write(old(count), 1u8) else old(values)))
+else(if (old(count) < old(keys).Length) old(keys).Write(old(count), key)
+else old(keys)))
+    ensures values == (if (Position(in old(keys), old(count), key) < old(count))(if (old(values)[Position(in old(keys), old(count), key)] < 255u8) old(values).Write(Position(in old(keys), old(count), key), old(values)[Position(in old(keys), old(count), key)] + 1u8)
+else old(values))
+else(if (old(count) < old(keys).Length) old(values).Write(old(count), 1u8)
+else old(values)))
 {
     let pos = Position(in keys, count, key);
     if (pos < count)

@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: Apache-2.0
+module Containers.Jobs;
+
+import Collections.Deque;
+
+import Collections.PriorityQueue;
+
+/// Put a retry ahead of scheduled work. A full ring keeps its original order.
+public bool RetryFirst(ref Span<byte> items, ref usize head, ref usize count, byte value)
+    ~> writes(items, head, count)
+    requires items.CanRead && items.CanWrite && count <= items.Length
+    requires head <= items.Length
+    requires head < items.Length || items.Length == 0usize
+    ensures result == (old(count) < items.Length)
+    ensures count == (if (old(count) < old(items).Length) old(count) + 1usize
+else old(count))
+    ensures !result ==> head == old(head) && count == old(count)
+{
+    return Deque.PushFront(ref items, ref head, ref count, value);
+}
+
+/// Inspect the next job without removing it. Empty preserves the caller's defaults.
+public bool NextJob(in Span<byte> priorities, in Span<byte> jobs, usize count, ref byte priority, ref byte job)
+    ~> reads(priorities, jobs), writes(priority, job)
+    requires priorities.CanRead && jobs.CanRead && count <= priorities.Length && priorities.Length == jobs.Length
+    ensures result == (0usize < count)
+    ensures !result ==> priority == old(priority) && job == old(job)
+{
+    return PriorityQueue.PeekMin(in priorities, in jobs, count, ref priority, ref job);
+}

@@ -15,8 +15,9 @@ public bool PushFront(ref Span<byte> items, ref usize head, ref usize count, byt
     requires head <= items.Length
     requires head < items.Length || items.Length == 0usize
     ensures result == (old(count) < items.Length)
-    ensures result ==> head == PreviousSlot(old(items).Length, old(head))
-    ensures result ==> count == old(count) + 1usize
+    ensures result ==> head == PreviousSlot(items.Length, old(head))
+    ensures count == (if (old(count) < old(items).Length) old(count) + 1usize
+else old(count))
     ensures !result ==> head == old(head) && count == old(count)
     ensures items == (if (old(count) < old(items).Length) old(items).Write(head, value)
 else old(items))

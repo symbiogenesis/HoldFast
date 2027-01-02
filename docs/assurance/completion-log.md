@@ -13620,3 +13620,22 @@ both branches of optional and fallible chaining and fallback, including
 a missing field and overflow at either addition. The [C driver](../../tools/tests/fixtures/encoding.c)
 checks an in-place byte swap and its inverse for every 16-bit word,
 including suffix preservation and refusal on short buffers.
+
+## Direct package manifests
+
+The [package checks](../../tools/tests/test_holdfast_packages.py#_direct_manifests)
+exercise direct manifests alongside alternate revisions. They reject
+duplicate selections and stale locks after a move, and compare nominal
+identities across layouts. The [starter check](../../tools/tests/test_holdfast_starter.py)
+keeps the alternate settings implementation out of the installed lesson.
+
+## Bounded deque and priority queue
+
+The [locked client](../../examples/math-packages/containers/Jobs.hf)
+uses the deque for retries and inspects the next job by priority.
+The [replay](../../tools/tests/test_holdfast_bounded_collections.py#_client)
+checks the provider and client contracts. The [deque driver](../../tools/tests/fixtures/deque.c)
+checks wraparound and preservation on refusal. The [priority queue driver](../../tools/tests/fixtures/priority_queue.c)
+checks the minimum and tie order independently of the source contracts,
+which specify the returned pair relative to the selected index.
+[Storage and operations](../tooling/bounded-collections.md#double-ended-queue)

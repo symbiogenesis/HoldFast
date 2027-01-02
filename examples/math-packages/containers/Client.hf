@@ -2,15 +2,16 @@
 module Containers.Client;
 
 import Collections.Bytes;
-import Collections.HashMap;
 
 /// Append to a log if space remains. Exhaustion preserves the log in constant time.
 public bool Record(ref Span<byte> items, ref usize count, byte value)
     ~> writes(items, count)
     requires items.CanRead && items.CanWrite && count <= items.Length
     ensures result == (old(count) < items.Length)
-    ensures count == (if (old(count) < old(items).Length) old(count) + 1usize else old(count))
-    ensures items == (if (old(count) < old(items).Length) old(items).Write(old(count), value) else old(items))
+    ensures count == (if (old(count) < old(items).Length) old(count) + 1usize
+else old(count))
+    ensures items == (if (old(count) < old(items).Length) old(items).Write(old(count), value)
+else old(items))
 {
     return Bytes.Append(ref items, ref count, value);
 }
@@ -72,18 +73,10 @@ public Bytes.CountUpdate CountRead(ref Span<byte> keys, ref Span<byte> counters,
     ~> writes(keys, counters, count)
     requires keys.CanRead && keys.CanWrite && counters.CanRead && counters.CanWrite
     requires keys.Disjoint(counters) && count <= keys.Length && keys.Length == counters.Length
-    ensures result == (if (Bytes.Position(in old(keys), old(count), key) < old(count))
-        (if (old(counters)[Bytes.Position(in old(keys), old(count), key)] < 255u8) Bytes.Incremented else Bytes.CountOverflow)
-        else (if (old(count) < old(keys).Length) Bytes.Added else Bytes.TableFull))
+    ensures result == (if (Bytes.Position(in old(keys), old(count), key) < old(count))(if (old(counters)[Bytes.Position(in old(keys), old(count), key)] < 255u8) Bytes.Incremented
+else Bytes.CountOverflow)
+else(if (old(count) < old(keys).Length) Bytes.Added
+else Bytes.TableFull))
 {
     return Bytes.Increment(ref keys, ref counters, ref count, key);
-}
-
-/// Resolve a 32-bit destination. Keep the caller's default gateway on a miss.
-public bool ReadRoute(in Span<byte> tags, in Span<byte> entries, u32 destination, ref u32 gateway)
-    ~> reads(tags, entries), writes(gateway)
-    requires tags.CanRead && entries.CanRead && tags.Length <= entries.Length / 8usize
-    ensures !result ==> gateway == old(gateway)
-{
-    return HashMap.Lookup(in tags, in entries, destination, ref gateway);
 }
