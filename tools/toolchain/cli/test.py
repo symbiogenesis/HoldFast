@@ -193,12 +193,9 @@ def _load_timing_hints(path: Path | None) -> dict[str, float]:
     modules = raw.get("modules")
     if not isinstance(modules, dict):
         return {}
-    hints: dict[str, float] = {}
-    for name, seconds in modules.items():
-        # The scheduler rounds each weight to milliseconds. Ignore any hint that would overflow there.
-        if isinstance(name, str) and isinstance(seconds, float) and seconds >= 0 and math.isfinite(seconds * 1000):
-            hints[name] = seconds
-    return hints
+    # The scheduler rounds each weight to milliseconds. Ignore any hint that would overflow there.
+    return {name: seconds for name, seconds in modules.items()
+            if isinstance(name, str) and isinstance(seconds, float) and seconds >= 0 and math.isfinite(seconds * 1000)}
 
 
 def _save_timing_hints(path: Path | None, modules: dict[str, float]) -> None:

@@ -431,7 +431,7 @@ def _unusable_timing_hints() -> None:
     with temporary_directory(prefix="holdfast-runner-hints-") as root:
         path = root / "hints.json"
         for invalid in ("1e308", "9" * 400, "9" * 5000, "-1", "true", "NaN"):
-            path.write_text('{"format":"holdfast-test-timings-v1","modules":{"ok":2,"bad":' + invalid + '}}',
+            path.write_text('{"format":"holdfast-test-timings-v1","modules":{"ok":2,"bad":' + invalid + "}}",
                             encoding="utf-8")
             ensure(runner._load_timing_hints(path) == {"ok": 2.0},
                    "invalid hint must not break scheduling or discard valid module timings")
