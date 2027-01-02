@@ -57,6 +57,7 @@ def _refusals() -> None:
         workspace = directory / "packages"
         lock = directory / "containers.lock"
         shutil.copytree(_ROOT / "stdlib/collections", workspace / "collections")
+        shutil.copytree(_ROOT / "stdlib/wire32", workspace / "wire32")
         shutil.copytree(_ROOT / "examples/math-packages/containers", workspace / "containers")
         provider, client = workspace / _PROVIDER, workspace / _CLIENT
         accepted = provider.read_bytes()
@@ -92,6 +93,22 @@ def _refusals() -> None:
             provider.write_bytes(accepted.replace(site, bad))
             reject("Collections.Bytes")
         provider.write_bytes(accepted)
+        wire = workspace / "wire32/Wire32.hf"
+        codec = wire.read_bytes()
+        for site, bad in ((b"let lo = u32.From(bytes[0usize])", b"let lo = u32.From(bytes[1usize])"),
+                          (b"dst[2usize] = ", b"dst[1usize] = ")):
+            ensure(codec.count(site) == 1, f"missing wire mutation: {site}")
+            wire.write_bytes(codec.replace(site, bad))
+            reject("Math.Wire32")
+        wire.write_bytes(codec)
+        table = workspace / "collections/HashMap.hf"
+        original = table.read_bytes()
+        for span in (b"src", b"dst"):
+            site = span + b".Slice(offset, 4usize)"
+            ensure(original.count(site) == 1, f"missing word slice: {site}")
+            table.write_bytes(original.replace(site, span + b".Slice(offset, 3usize)"))
+            reject("Collections.HashMap")
+        table.write_bytes(original)
         client.write_bytes(customer.replace(b"keys.Disjoint(counters) && ", b""))
         reject("Containers.Client")
         for declaration, site in ((b"SaveSetting", b"keys.Disjoint(values) && "),

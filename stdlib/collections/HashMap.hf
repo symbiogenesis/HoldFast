@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 module Collections.HashMap;
 
+import Math.Wire32;
+
 // Fold high key bits into the product, then fold high product bits into the bucket index.
 private u32 Mix(u32 key)
 {
@@ -19,42 +21,25 @@ private usize Bucket(u32 hash, usize capacity)
     return usize.From(hash) % capacity;
 }
 
-private byte ByteOrZero(u32 word)
+private byte LiveTag(u32 fingerprint) => match (u8.TryFrom(fingerprint))
 {
-    match (u8.TryFrom(word))
-    {
-        Ok(value) =>
-        {
-            return value;
-        }, Err(_) =>
-        {
-            return 0u8;
-        }
-    }
-}
+    Ok(value) => value | 128u8, Err(_) => 128u8,
+};
 
-private byte Fingerprint(u32 hash)
-{
-    return ByteOrZero(hash.ShiftRight(24usize)) | 128u8;
-}
+private byte Fingerprint(u32 hash) => LiveTag(hash.ShiftRight(24usize));
 
 private u32 ReadWord(in Span<byte> src, usize offset)
     requires src.CanRead && offset <= src.Length && 4usize <= src.Length - offset
 {
     let bytes = src.Slice(offset, 4usize);
-    let lo = u32.From(bytes[0usize]) | u32.From(bytes[1usize]).ShiftLeft(8usize);
-    let hi = u32.From(bytes[2usize]).ShiftLeft(16usize) | u32.From(bytes[3usize]).ShiftLeft(24usize);
-    return lo | hi;
+    return Wire32.ReadLittleEndian32(in bytes);
 }
 
 private Unit WriteWord(ref Span<byte> dst, usize offset, u32 word)
     requires dst.CanRead && dst.CanWrite && offset <= dst.Length && 4usize <= dst.Length - offset
 {
     var bytes = dst.Slice(offset, 4usize);
-    bytes[0usize] = ByteOrZero(word & 0xffu32);
-    bytes[1usize] = ByteOrZero(word.ShiftRight(8usize) & 0xffu32);
-    bytes[2usize] = ByteOrZero(word.ShiftRight(16usize) & 0xffu32);
-    bytes[3usize] = ByteOrZero(word.ShiftRight(24usize));
+    return Wire32.WriteLittleEndian32(ref bytes, word);
 }
 
 private usize Next(usize pos, usize capacity)

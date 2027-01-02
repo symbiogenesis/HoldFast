@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 module Collections.Rank;
 
+import Math.Wire32;
+
 // Each Fenwick node stores the sum of a block ending at that node.
 // [Storage invariant and operation bounds](README.md#representation)
 private u32 ReadNode(in Span<byte> tree, usize pos)
@@ -10,25 +12,9 @@ private u32 ReadNode(in Span<byte> tree, usize pos)
     if (offset <= tree.Length && 4usize <= tree.Length - offset)
     {
         let bytes = tree.Slice(offset, 4usize);
-        let lo = u32.From(bytes[0usize]) | u32.From(bytes[1usize]).ShiftLeft(8usize);
-        let hi = u32.From(bytes[2usize]).ShiftLeft(16usize) | u32.From(bytes[3usize]).ShiftLeft(24usize);
-        return lo | hi;
+        return Wire32.ReadLittleEndian32(in bytes);
     }
     return 0u32;
-}
-
-private byte ByteOrZero(u32 word)
-{
-    match (u8.TryFrom(word))
-    {
-        Ok(value) =>
-        {
-            return value;
-        }, Err(_) =>
-        {
-            return 0u8;
-        }
-    }
 }
 
 private Unit WriteNode(ref Span<byte> tree, usize pos, u32 value)
@@ -38,10 +24,7 @@ private Unit WriteNode(ref Span<byte> tree, usize pos, u32 value)
     if (offset <= tree.Length && 4usize <= tree.Length - offset)
     {
         var bytes = tree.Slice(offset, 4usize);
-        bytes[0usize] = ByteOrZero(value & 255u32);
-        bytes[1usize] = ByteOrZero(value.ShiftRight(8usize) & 255u32);
-        bytes[2usize] = ByteOrZero(value.ShiftRight(16usize) & 255u32);
-        bytes[3usize] = ByteOrZero(value.ShiftRight(24usize));
+        return Wire32.WriteLittleEndian32(ref bytes, value);
     }
     return ();
 }

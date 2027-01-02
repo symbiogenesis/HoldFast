@@ -12,3 +12,4 @@ inputs = []
 "Collections.PriorityQueue" = "PriorityQueue.hf"
 
 [dependencies]
+wire32 = "v1"

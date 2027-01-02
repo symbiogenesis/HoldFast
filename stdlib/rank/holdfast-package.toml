@@ -9,3 +9,4 @@ inputs = []
 "Collections.Rank" = "Rank.hf"
 
 [dependencies]
+wire32 = "v1"

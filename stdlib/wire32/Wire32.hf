@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: Apache-2.0
+module Math.Wire32;
+
+/// Decode the first four bytes, least significant byte first. No alignment is needed.
+public u32 ReadLittleEndian32(in Span<byte> bytes)
+    ~> reads(bytes)
+    requires bytes.CanRead && 4usize <= bytes.Length
+    ensures result == ((u32.From(bytes[0usize]) | u32.From(bytes[1usize]).ShiftLeft(8usize)) | (u32.From(bytes[2usize]).ShiftLeft(16usize) | u32.From(bytes[3usize]).ShiftLeft(24usize)))
+{
+    let lo = u32.From(bytes[0usize]) | u32.From(bytes[1usize]).ShiftLeft(8usize);
+    let hi = u32.From(bytes[2usize]).ShiftLeft(16usize) | u32.From(bytes[3usize]).ShiftLeft(24usize);
+    return lo | hi;
+}
+
+private byte ByteOrZero32(u32 word) => match (u8.TryFrom(word))
+{
+    Ok(value) => value, Err(_) => 0u8,
+};
+
+/// Store one word in the first four bytes, leaving the remainder of the span unchanged.
+public Unit WriteLittleEndian32(ref Span<byte> dst, u32 word)
+    ~> writes(dst)
+    requires dst.CanRead && dst.CanWrite && 4usize <= dst.Length
+    ensures dst == old(dst).Write(0usize, ByteOrZero32(word & 0xffu32)).Write(1usize, ByteOrZero32(word.ShiftRight(8usize) & 0xffu32)).Write(2usize, ByteOrZero32(word.ShiftRight(16usize) & 0xffu32)).Write(3usize, ByteOrZero32(word.ShiftRight(24usize)))
+{
+    dst[0usize] = ByteOrZero32(word & 0xffu32);
+    dst[1usize] = ByteOrZero32(word.ShiftRight(8usize) & 0xffu32);
+    dst[2usize] = ByteOrZero32(word.ShiftRight(16usize) & 0xffu32);
+    dst[3usize] = ByteOrZero32(word.ShiftRight(24usize));
+}
