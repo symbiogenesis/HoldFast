@@ -14,6 +14,8 @@ describes the full release requirements.
 | [selection](selection/holdfast-package.toml) | [Math.Selection](selection/Selection.hf) gathers vector elements by checked indices and proves that reversing a pair twice restores it. |
 | [sequences](sequences/holdfast-package.toml) | [Sequences.Order](sequences/Order.hf) models slices. [Sequences.Search](sequences/Search.hf) scans bytes and searches sorted byte spans. [LowerBound](sequences/LowerBound.hf) finds the first position whose value is at least the key in sorted `i64` and `usize` spans. [PairedSort](sequences/PairedSort.hf) stably sorts up to three key and payload pairs. |
 | [collections](collections/holdfast-package.toml) | [Collections.Bytes](collections/Bytes.hf) implements bounded vectors, FIFO queues, maps, sets and counting. [Collections.Deque](collections/Deque.hf) extends the FIFO with operations at both ends. [Collections.PriorityQueue](collections/PriorityQueue.hf) pairs byte priorities with byte payloads. [Collections.HashMap](collections/HashMap.hf) stores 32-bit keys and values. |
+| [cuts](cuts/holdfast-package.toml) | [Sequences.Cuts](cuts/README.md) finds both ends of a run of equal bytes and counts matches with at most two binary searches. |
+| [rank](rank/holdfast-package.toml) | [Collections.Rank](rank/README.md) builds a Fenwick tree in place, updates counts, queries ranges and selects an observation by rank. The [median client](../examples/math-packages/quantiles/Quantiles.hf) uses four bytes of storage per bin. |
 
 See [bounded collections](../docs/tooling/bounded-collections.md) for storage
 requirements, examples and how each operation handles an empty or full buffer.
@@ -28,6 +30,9 @@ keep their previous assignments.
 
 | Package | What it provides | Example |
 | --- | --- | --- |
+| [matrices](matrices/holdfast-package.toml) | [Math.Matrices](matrices/README.md) checks the shared dimension of a contraction and proves that transpose and conversion can move through the reduction. | [Count two-hop paths](../examples/math-packages/connections/Connections.hf) |
+| [queues](queues/holdfast-package.toml) | [Math.Queues](queues/README.md) proves FIFO order, batch insertion and an amortized work bound along one sequence of versions. | [Schedule tasks and retries](../examples/math-packages/worklist/Worklist.hf) |
+| [tries](tries/holdfast-package.toml) | [Math.Tries](tries/README.md) supports exact and longest-prefix lookup. Changing a binding preserves every other exact binding, including descendants. | [Withdraw a route](../examples/math-packages/routing/Table.hf) |
 | [finite-maps](finite-maps/holdfast-package.toml) | [Math.Maps](finite-maps/Maps.hf) reads and updates values over a fixed range of natural keys. A range update preserves the size and all entries outside the range. | [Apply a sequence of edits](../examples/math-packages/edits/Edits.hf) |
 | [chunks](chunks/holdfast-package.toml) | [Math.Chunks](chunks/Chunks.hf) joins and folds chains. A fold can resume after any prefix and ignore chunk boundaries. | [Continue a checksum](../examples/math-packages/digest/Digest.hf) |
 | [divisibility](divisibility/holdfast-package.toml) | [Math.Divisibility](divisibility/Divisibility.hf) proves that divisibility is transitive and that a common divisor divides the sum. It also supplies a quotient and remainder for a positive divisor. | [Pack an extended order](../examples/math-packages/packing/Batches.hf) |

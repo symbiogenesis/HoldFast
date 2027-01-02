@@ -140,9 +140,15 @@ before starting the Playground.
 ## Use the standard library
 
 The [standard library](stdlib/README.md) includes ranges, checked arithmetic,
-byte order, UTF-8 slices, search and bounded collections. Its
-[mathematical packages](stdlib/README.md#mathematical-models-and-proofs)
-include finite maps, folds over chunks and proofs about divisibility.
+byte order, UTF-8 slices and bounded collections. Use
+[equal ranges](stdlib/cuts/README.md) to find every occurrence of a sorted
+byte or a [Fenwick tree](stdlib/rank/README.md) to maintain a histogram
+and select its median in caller-supplied storage.
+
+The [mathematical packages](stdlib/README.md#mathematical-models-and-proofs)
+let you prove [FIFO order and work bounds](stdlib/queues/README.md),
+[longest-prefix routing](stdlib/tries/README.md) and
+[matrix transformations](stdlib/matrices/README.md).
 Packages use explicit imports. For example, the [encoding client](examples/math-packages/encoding/Encoding.hf)
 uses `Math.Values` to chain two checked additions and preserve the first error.
 

@@ -13650,3 +13650,24 @@ with the importing clients and the [signed and unsigned searches](../../stdlib/s
 The [map replay](../tooling/map-replay.md) checks the same roster against
 both library revisions. The [search checks](../../tools/tests/test_holdfast_lower_bound.py)
 retain the overflow, off-by-one and stalled-loop controls.
+
+## Duplicate search, frequency indexes and persistent collections
+
+The [equal-range checks](../../tools/tests/test_holdfast_cuts.py)
+replay the [partition and iteration proofs](../../stdlib/cuts/Cuts.v)
+and compare native results with a scan for every byte query. The
+[Fenwick checks](../../tools/tests/test_holdfast_rank.py) replay the
+declared source contracts through the [median caller](../../examples/math-packages/quantiles/Quantiles.hf).
+The [native oracle](../../tools/tests/fixtures/rank.c) checks the indexed
+counts, order statistics, restoration and access bounds against a flat
+histogram. [Representation and proof scope](../../stdlib/rank/README.md#check-the-contracts)
+
+Rocq checked the [queue's order and work laws](../../tools/tests/test_holdfast_queues.py)
+and the [worklist](../../examples/math-packages/worklist/Worklist.hf)
+where two polls of one snapshot repeat a reversal. The
+[trie checks](../../tools/tests/test_holdfast_tries.py) cover key comparison,
+updates, pruning and longest-prefix selection through the
+[routing client](../../examples/math-packages/routing/Table.hf).
+The [matrix checks](../../tools/tests/test_holdfast_matrices.py) replay
+typed contractions, fusion and the [two-hop count](../../examples/math-packages/connections/Connections.hf),
+and reject mismatched dimensions and a skipped reduction step.
