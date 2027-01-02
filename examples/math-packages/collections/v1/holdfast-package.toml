@@ -7,5 +7,6 @@ inputs = []
 
 [modules]
 "Collections.Bytes" = "Bytes.hf"
+"Collections.HashMap" = "HashMap.hf"
 
 [dependencies]

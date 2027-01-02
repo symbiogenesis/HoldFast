@@ -2,6 +2,7 @@
 module Containers.Client;
 
 import Collections.Bytes;
+import Collections.HashMap;
 
 /// Append to a log if space remains. Exhaustion preserves the log in constant time.
 public bool Record(ref Span<byte> items, ref usize count, byte value)
@@ -76,4 +77,13 @@ public Bytes.CountUpdate CountRead(ref Span<byte> keys, ref Span<byte> counters,
         else (if (old(count) < old(keys).Length) Bytes.Added else Bytes.TableFull))
 {
     return Bytes.Increment(ref keys, ref counters, ref count, key);
+}
+
+/// Resolve a 32-bit destination. Keep the caller's default gateway on a miss.
+public bool ReadRoute(in Span<byte> tags, in Span<byte> entries, u32 destination, ref u32 gateway)
+    ~> reads(tags, entries), writes(gateway)
+    requires tags.CanRead && entries.CanRead && tags.Length <= entries.Length / 8usize
+    ensures !result ==> gateway == old(gateway)
+{
+    return HashMap.Lookup(in tags, in entries, destination, ref gateway);
 }

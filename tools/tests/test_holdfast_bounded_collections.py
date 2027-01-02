@@ -39,11 +39,13 @@ def _client() -> None:
         )
         ensure(report.status == "accepted" and report.coverage["kernel_checked"] is True
                and not report.coverage["assumptions"], f"unaudited collection claims: {report.violations}")
-        covered = {c.declaration for c in report.claims if c.establishing_outcome == "kernel-proof"}
-        expected = (_OPERATIONS - {"Position"}) | {
-            "Record", "Schedule", "Dispatch", "Register", "ReadSetting", "SaveSetting", "CountRead",
-        }
-        ensure(expected <= covered, f"missing claims: {expected - covered}")
+        covered = {(c.module, c.declaration) for c in report.claims if c.establishing_outcome == "kernel-proof"}
+        clients = {"Record", "Schedule", "Dispatch", "Register", "ReadSetting", "SaveSetting", "CountRead", "ReadRoute"}
+        for module, names in (("Collections.Bytes", _OPERATIONS - {"Position"}),
+                              ("Collections.HashMap", {"Clear", "Lookup", "Put", "Remove"}),
+                              ("Containers.Client", clients)):
+            missing = {name for name in names if (module, name) not in covered}
+            ensure(not missing, f"missing {module} claims: {missing}")
 
 
 def _refusals() -> None:

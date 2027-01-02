@@ -18,7 +18,8 @@
     "VectorAt", "Append", "Pop", "Enqueue", "Front", "Dequeue", "MoveFifo", "Position",
     "Lookup", "Put", "Remove", "Contains", "Insert", "Erase", "CountUpdate", "Increment",
 ]
-"Containers.Client" = ["Record", "Schedule", "Dispatch", "ReadSetting", "SaveSetting", "Register", "CountRead"]
+"Collections.HashMap" = ["Clear", "Lookup", "Put", "Remove"]
+"Containers.Client" = ["Record", "Schedule", "Dispatch", "ReadSetting", "SaveSetting", "Register", "CountRead", "ReadRoute"]
 "Math.Values" = [
     "Option", "MapOption", "MapResult", "MapError", "PreserveSuccess", "TransformError",
     "Missing", "PreserveError", "Lookup", "Narrow", "Transpose", "TransposeNone",
@@ -98,10 +99,14 @@
 "Collections.Bytes.Enqueue" = ["Containers.Client.Schedule", "Collections.Bytes.Front", "Collections.Bytes.Dequeue", "Collections.Bytes.MoveFifo"]
 "Collections.Bytes.Dequeue" = ["Containers.Client.Dispatch", "Collections.Bytes.Front", "Collections.Bytes.MoveFifo"]
 "Collections.Bytes.MoveFifo" = ["Collections.Bytes.Enqueue", "Collections.Bytes.Front", "Collections.Bytes.Dequeue"]
-"Collections.Bytes.Lookup" = ["Containers.Client.ReadSetting", "Collections.Bytes.Position"]
+"Collections.Bytes.Lookup" = ["Containers.Client.ReadSetting", "Collections.Bytes.Position", "Collections.HashMap.Lookup"]
 "Collections.Bytes.Put" = ["Containers.Client.SaveSetting", "Collections.Bytes.Remove", "Collections.Bytes.Position"]
 "Collections.Bytes.Increment" = ["Containers.Client.CountRead", "Collections.Bytes.CountUpdate", "Collections.Bytes.Position"]
 "Collections.Bytes.Insert" = ["Containers.Client.Register", "Collections.Bytes.Erase", "Collections.Bytes.Contains"]
+"Collections.HashMap.Clear" = ["Collections.HashMap.Put"]
+"Collections.HashMap.Lookup" = ["Containers.Client.ReadRoute", "Collections.HashMap.Put", "Collections.Bytes.Lookup"]
+"Collections.HashMap.Put" = ["Collections.HashMap.Clear", "Collections.HashMap.Lookup", "Collections.HashMap.Remove"]
+"Collections.HashMap.Remove" = ["Collections.HashMap.Lookup", "Collections.HashMap.Put"]
 
 [refusal]
 example = "Settings.Lookup.Locate"

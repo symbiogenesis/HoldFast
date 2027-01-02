@@ -543,6 +543,8 @@ order. A map and set use their declared key equality for every operation.
 When a lookup uses buckets, equivalent keys must choose the same bucket.
 Always check key equality on a collision. The [key policies](../extensions/metaprogramming.md#named-dictionaries-and-explicit-selection)
 derive both operations from one explicit projection. The
+[bounded hash map](../tooling/bounded-collections.md#hash-map-for-32-bit-keys)
+uses exact `u32` equality and linear probing. The
 [byte histogram](../tooling/bounded-collections.md#counting-by-key)
 uses a single linear scan with exact byte equality. It distinguishes
 insertion, increment, capacity exhaustion and count overflow.
