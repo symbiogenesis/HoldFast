@@ -55,9 +55,15 @@ def _inventory(
     return graded_replay.Subject(units, bridge, aliases_unit, module_name, theorem_refs)
 
 
+_CHUNK_EXPORTS = {
+    "Chain", "Empty", "Link", "Length", "Append", "AppendLength", "EmptySuffix", "Associate",
+    "Fold", "Flatten", "Resume", "Partition",
+}
+
+
 def _digest_claims(workspace: Path) -> None:
     _inventory("digest", {
-        "Math.Chunks": {"Chain", "Empty", "Link", "Append", "Fold", "Flatten", "Resume", "Partition"},
+        "Math.Chunks": _CHUNK_EXPORTS,
         "Stream.Digest": {"Step", "Update", "EmptyUpdate", "PreserveHistory", "OrderedSample"},
     }, "HoldFastDigestSubject", "streaming_checksum", "chunk_history", "ChunkHistory",
         ("ChunkHistory.from_empty", "ChunkHistory.from_resume", "ChunkHistory.from_partition",
@@ -95,7 +101,7 @@ def _conversion() -> graded_replay.Subject:
 
 
 _CHAIN_EXPORTS = {
-    "Math.Chunks": {"Chain", "Empty", "Link", "Append", "Fold", "Flatten", "Resume", "Partition"},
+    "Math.Chunks": _CHUNK_EXPORTS,
     "Math.Demands": {"Size", "Zeros", "Basis", "Scale", "Sum", "Coordinate", "ZerosSize", "BasisSize",
                      "ScaleSize", "SumSize", "ZeroLeft", "ZeroRight", "ScaleZero", "ScaleOne",
                      "ScaleProduct", "ScaleSum", "BasisAt", "SumAt"},
@@ -299,19 +305,21 @@ def _mutations() -> None:
         for sources, old, new, reason in (
             ((chunks,), b"Append<T>(xs, right)", b"Append<T>(left, right)", "structurally smaller"),
             ((chunks,), b"Append<T>(xs, right)", b"Append<T>(right, xs)", "structurally smaller"),
-            ((chunks,), b"xs, right);", b"left, right);", "structurally smaller"),
+            ((chunks,), b"step(state, x), xs, right);", b"step(state, x), left, right);", "structurally smaller"),
             ((chunks,), b"Chain<T> tail", b"Chain<Nat> tail", "directly reuse"),
             ((chunks,), b"Chain<T> tail", b"Fn(Chain<T>) -> T tail", "directly reuse"),
             ((chunks,), b"Empty;", b"Empty : Chain<Nat>;", "uniform parameters"),
             ((chunks,), b"Empty => right,", b"", "non-exhaustive"),
             ((chunks,), b"Empty => right,", b"Empty => right, Empty => right,", "unreachable"),
             ((chunks,), b"Append<T>(chunk, Flatten<T>(rest)),", b"Flatten<T>(rest),", "equal"),
+            ((chunks,), b"Length(left) + Length(right)", b"Length(left) + Length(left)", "equal"),
             ((chunks, digest), b"requires state == Update(seed, history)", b"", "established"),
             ((chunks, digest), b"== 128", b"== 127", "equal"),
             ((indices,), b"Literal(x * y)", b"Literal(x + y)", "equal"),
             ((indices,), b"Same(x, a) && Same(y, b)", b"Same(x, a)", "established"),
             ((indices, conversion), b"Indices.Literal(1)", b"Indices.Literal(2)", "established"),
             ((chunks, demands), b"requires Size(u) == Size(v)", b"", "established"),
+            ((chunks, demands), b"Chunks.Length(u)", b"0", "equal"),
             ((chunks, demands), b"requires i < n", b"requires i <= n", "established"),
             (indexed, b"Demands.Zeros(n)", b"Demands.Zeros(0)", "does not establish"),
             (indexed, b"requires k < n", b"requires k <= n", "establish"),

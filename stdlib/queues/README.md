@@ -19,8 +19,11 @@ Both are [chains](../chunks/Chunks.hf). Enqueue pushes onto the rear.
 When the front is empty, dequeue reverses the rear in a single fold,
 then removes the first entry. Any pair of stacks is valid.
 
+- `Math.Chunks` supplies the length of each stack and the append laws
+  `Associate` and `EmptySuffix` used in the order proofs.
 - `AppendEntry` and `AppendBatch` prove that `Contents` grows at the end,
-  preserving order and duplicates.
+  preserving order and duplicates. `BatchLength` combines `AppendBatch`
+  with `Math.Chunks.AppendLength` to count the resulting entries.
 - `RemoveFirst` proves that joining the removed item to the contents of
   the returned queue recovers the original sequence. For `Vacant` the
   recovered sequence is empty.

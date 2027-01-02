@@ -8,6 +8,14 @@ public inductive Chain<T>
     Link(T head, Chain<T> tail);
 }
 
+/// Count the links in a chain, including repeated entries.
+public definition Nat Length<T>(Chain<T> items)
+    decreases items
+=> match (items)
+{
+    Empty => 0, Link(_, xs) => Succ(Length<T>(xs)),
+};
+
 /// Join two chains in order.
 public definition Chain<T> Append<T>(Chain<T> left, Chain<T> right)
     decreases left
@@ -15,6 +23,45 @@ public definition Chain<T> Append<T>(Chain<T> left, Chain<T> right)
 {
     Empty => right, Link(x, xs) => Link<T>(x, Append<T>(xs, right)),
 };
+
+/// Joining two chains adds their lengths.
+public theorem AppendLength<T>(Chain<T> left, Chain<T> right)
+    decreases left
+    ensures Length(Append(left, right)) == Length(left) + Length(right)
+proof
+{
+    match (left)
+    {
+        Empty => assert Length(right) == 0 + Length(right);
+        Link(_, xs) => assert Length(Append(xs, right)) == Length(xs) + Length(right) by AppendLength(xs, right);
+    }
+}
+
+/// Appending an empty suffix preserves every entry.
+public theorem EmptySuffix<T>(Chain<T> items)
+    decreases items
+    ensures Append(items, Empty<T>()) == items
+proof
+{
+    match (items)
+    {
+        Empty => assert Empty<T>() == Empty<T>();
+        Link(_, xs) => assert Append(xs, Empty<T>()) == xs by EmptySuffix(xs);
+    }
+}
+
+/// Regrouping adjacent chains preserves their order.
+public theorem Associate<T>(Chain<T> left, Chain<T> middle, Chain<T> right)
+    decreases left
+    ensures Append(left, Append(middle, right)) == Append(Append(left, middle), right)
+proof
+{
+    match (left)
+    {
+        Empty => assert Append(middle, right) == Append(middle, right);
+        Link(_, xs) => assert Append(xs, Append(middle, right)) == Append(Append(xs, middle), right) by Associate(xs, middle, right);
+    }
+}
 
 /// Consume the chain from the head, threading the updated state.
 public definition S Fold<S, T>(Fn(S, T) -> S step, S state, Chain<T> events)
