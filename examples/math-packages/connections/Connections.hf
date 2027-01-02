@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: Apache-2.0
+module Graph.Connections;
+
+import Math.Matrices
+{
+    Matrix, Rows, Cell, Map, Multiply, Contract, Fuse
+};
+
+private definition Nat Flag(bool edge) => if (edge) 1
+else 0;
+
+/// Count two-edge paths through k hubs without constructing either numeric adjacency matrix.
+public definition Matrix<R, C, Nat> Via<R, C, ghost Nat k>(Matrix<R, Fin<k>, bool> incoming, Matrix<Fin<k>, C, bool> outgoing) => Contract(incoming, outgoing, 0, (count, a, b) => count + Flag(a) * Flag(b));
+
+/// Fusing the two Boolean conversions preserves every path count.
+public theorem Counts<R, C, ghost Nat k>(Matrix<R, Fin<k>, bool> incoming, Matrix<Fin<k>, C, bool> outgoing, R source, C destination)
+    ensures Cell(Multiply(Map(incoming, Flag), Map(outgoing, Flag)), source, destination) == Cell(Via(incoming, outgoing), source, destination)
+proof
+{
+    assert Cell(Multiply(Map(incoming, Flag), Map(outgoing, Flag)), source, destination) == Cell(Via(incoming, outgoing), source, destination) by Fuse(incoming, outgoing, Flag, Flag, 0, (count, a, b) => count + a * b, source, destination);
+}
+
+private definition Vec<bool, 3> Triple(bool a, bool b, bool c) => VCons(a, VCons(b, VCons(c, VNil<bool>())));
+
+private definition Vec<bool, 2> Pair(bool a, bool b) => VCons(a, VCons(b, VNil<bool>()));
+
+private definition Matrix<Fin<2>, Fin<3>, bool> Sources() => Rows(VCons(Triple(true, false, true), VCons(Triple(false, true, false), VNil<Vec<bool, 3>>())));
+
+private definition Matrix<Fin<3>, Fin<2>, bool> Destinations() => Rows(VCons(Pair(true, true), VCons(Pair(false, true), VCons(Pair(true, false), VNil<Vec<bool, 2>>()))));
+
+/// Two sources and two destinations share three hubs. The second source cannot reach the first destination.
+public lemma Transfers()
+    ensures Cell(Via(Sources(), Destinations()), FZero<1>(), FZero<1>()) == 2
+    ensures Cell(Via(Sources(), Destinations()), FZero<1>(), FSucc(FZero<0>())) == 1
+    ensures Cell(Via(Sources(), Destinations()), FSucc(FZero<0>()), FZero<1>()) == 0
+    ensures Cell(Via(Sources(), Destinations()), FSucc(FZero<0>()), FSucc(FZero<0>())) == 1
+proof
+{
+    let paths = Via(Sources(), Destinations());
+    let first = FZero<1>();
+    let second = FSucc(FZero<0>());
+    assert Cell(paths, first, first) == 2;
+    assert Cell(paths, first, second) == 1;
+    assert Cell(paths, second, first) == 0;
+    assert Cell(paths, second, second) == 1;
+}
+
+/// The hub pairs 11, 01, 10 give distinct base-four digits 3, 1, 2 in that order.
+public lemma Ordered()
+    ensures Cell(Contract(Sources(), Destinations(), 0, (state, a, b) => 4 * state + 2 * Flag(a) + Flag(b)), FZero<1>(), FSucc(FZero<0>())) == 54
+proof {}

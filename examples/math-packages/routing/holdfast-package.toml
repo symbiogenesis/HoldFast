@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+name = "routing"
+revision = "v1"
+edition = "math-2"
+target = "rocq-gallina"
+inputs = []
+
+[modules]
+"Routing.Table" = "Table.hf"
+
+[dependencies]
+helpers = "v1"
+tries = "v1"

@@ -13,6 +13,7 @@
 "PairedSort" = ["Sort"]
 "Sequences.Order" = ["BeforeCut", "AfterGap", "Window", "Slice", "SliceLength", "SliceIndex"]
 "Sequences.Search" = ["LowerBound", "BinarySearch", "Find", "Any", "All"]
+"Sequences.Cuts" = ["Matches", "UpperBound", "EqualRange", "CountEqual"]
 "Settings.Lookup" = ["Prepare", "FirstMatch", "Gap", "PastEnd", "Locate"]
 "Guide.Buffer" = ["Fill"]
 "Collections.Bytes" = [
@@ -22,6 +23,8 @@
 "Collections.Deque" = ["PushFront", "Back", "PopBack"]
 "Collections.HashMap" = ["Clear", "Lookup", "Put", "Remove"]
 "Collections.PriorityQueue" = ["Enqueue", "PeekMin", "DequeueMin"]
+"Collections.Rank" = ["Clear", "Build", "Restore", "Prefix", "Count", "Add", "Remove", "Select"]
+"Client.Quantiles" = ["UpperMedian"]
 "Containers.Client" = ["Record", "Schedule", "Dispatch", "ReadSetting", "SaveSetting", "Register", "CountRead"]
 "Containers.Jobs" = ["RetryFirst", "NextJob"]
 "Containers.Routes" = ["ReadRoute"]
@@ -45,6 +48,24 @@
 ]
 "Client.Frames" = ["FrameError", "FrameSize", "CheckFrameSize", "FrameCases"]
 "Math.Chunks" = ["Chain", "Append", "Fold", "Flatten", "Resume", "Partition"]
+"Math.Queues" = [
+    "Queue", "Removal", "New", "Enqueue", "Dequeue", "Contents", "Restore", "AppendEntry", "RemoveFirst",
+    "EnqueueAll", "AppendBatch", "Command", "Remainder", "Step", "Run", "Length", "Potential", "Cost", "Charge",
+    "Balance", "Work", "Budget", "Account", "WorkLimit", "LinearWork",
+]
+"Tasks.Worklist" = [
+    "Claim", "ClaimOrder", "ResumeBudget", "NoTasks", "Retry", "RetryOrder", "Offers", "ForkWork", "RepeatedTransfer",
+]
+"Math.Tries" = [
+    "Path", "Bits", "Join", "Same", "Trie", "Subtree", "Lookup", "Update", "Prefer", "Longest", "Rebase", "ReadUpdate",
+    "ReadOther", "ExactWins", "Deepest", "LongestCorrect", "RemoveSingleton", "SameRefl", "SameSound",
+]
+"Routing.Table" = ["Forward", "Override", "Unrelated", "Withdrawal"]
+"Math.Matrices" = [
+    "Matrix", "Cell", "Rows", "Transpose", "Select", "Map", "Fold", "Contract", "Multiply",
+    "Involution", "Compose", "Fuse", "Dual", "EmptyAxis", "StepCount",
+]
+"Graph.Connections" = ["Via", "Counts", "Transfers", "Ordered"]
 "Stream.Digest" = ["Step", "Update", "EmptyUpdate", "PreserveHistory", "OrderedSample"]
 "Math.Maps" = [
     "Map", "Repeat", "Read", "Fill", "Set", "SizePreserved", "ReadInside", "ReadOutside", "ReadSet", "ReadOther",
@@ -78,6 +99,23 @@
 "Find a proof" = "Math.Common.OffsetBound"
 
 [laws]
+"Math.Queues.Enqueue" = ["Math.Queues.AppendEntry"]
+"Math.Queues.EnqueueAll" = ["Math.Queues.AppendBatch", "Tasks.Worklist.ClaimOrder"]
+"Math.Queues.Dequeue" = ["Math.Queues.RemoveFirst", "Tasks.Worklist.NoTasks", "Tasks.Worklist.RetryOrder"]
+"Math.Queues.Cost" = ["Math.Queues.Balance", "Tasks.Worklist.RepeatedTransfer"]
+"Math.Queues.Work" = ["Math.Queues.Account", "Math.Queues.WorkLimit", "Math.Queues.LinearWork", "Tasks.Worklist.ResumeBudget"]
+"Tasks.Worklist.Claim" = ["Tasks.Worklist.ClaimOrder"]
+"Tasks.Worklist.ForkWork" = ["Tasks.Worklist.RepeatedTransfer"]
+"Math.Tries.Same" = ["Math.Tries.SameRefl", "Math.Tries.SameSound"]
+"Math.Tries.Subtree" = ["Math.Tries.Rebase"]
+"Math.Tries.Update" = ["Math.Tries.ReadUpdate", "Math.Tries.ReadOther", "Math.Tries.RemoveSingleton", "Routing.Table.Unrelated"]
+"Math.Tries.Longest" = ["Math.Tries.LongestCorrect", "Math.Tries.ExactWins"]
+"Routing.Table.Forward" = ["Routing.Table.Override", "Routing.Table.Withdrawal"]
+"Math.Matrices.Transpose" = ["Math.Matrices.Involution", "Math.Matrices.Dual"]
+"Math.Matrices.Select" = ["Math.Matrices.Compose"]
+"Math.Matrices.Fold" = ["Math.Matrices.StepCount"]
+"Math.Matrices.Contract" = ["Math.Matrices.Fuse", "Math.Matrices.Dual", "Math.Matrices.EmptyAxis", "Graph.Connections.Ordered"]
+"Graph.Connections.Via" = ["Graph.Connections.Counts", "Graph.Connections.Transfers"]
 "Math.Chunks.Fold" = ["Math.Chunks.Resume", "Math.Chunks.Partition"]
 "Stream.Digest.Update" = ["Stream.Digest.EmptyUpdate", "Stream.Digest.PreserveHistory", "Stream.Digest.OrderedSample"]
 "Math.Maps.Fill" = ["Math.Maps.SizePreserved", "Math.Maps.ReadInside", "Math.Maps.ReadOutside"]
@@ -136,6 +174,19 @@
 "Math.Text.Append" = ["Client.Encoding.CapacityCases"]
 
 [related]
+"Sequences.Cuts.EqualRange" = ["Sequences.Search.LowerBound", "Sequences.Cuts.UpperBound", "Sequences.Cuts.Matches", "Sequences.Cuts.CountEqual"]
+"Collections.Rank.Build" = ["Collections.Rank.Clear", "Collections.Rank.Restore", "Collections.Rank.Prefix"]
+"Collections.Rank.Select" = ["Collections.Rank.Prefix", "Collections.Rank.Count", "Client.Quantiles.UpperMedian"]
+"Collections.Rank.Add" = ["Collections.Rank.Clear", "Collections.Rank.Count", "Collections.Rank.Remove"]
+"Math.Queues.Queue" = ["Math.Queues.New", "Math.Queues.Contents", "Math.Queues.Enqueue", "Math.Queues.Dequeue", "Math.Chunks.Chain"]
+"Math.Queues.Dequeue" = ["Math.Queues.Restore", "Math.Queues.Removal", "Math.Queues.Remainder", "Tasks.Worklist.Claim"]
+"Math.Queues.Run" = ["Math.Queues.Step", "Math.Queues.Command", "Math.Queues.Work", "Tasks.Worklist.Offers"]
+"Math.Queues.Work" = ["Math.Queues.Cost", "Math.Queues.Budget", "Math.Queues.Potential", "Tasks.Worklist.ForkWork"]
+"Math.Tries.Path" = ["Math.Tries.Bits", "Math.Tries.Join", "Math.Tries.Same"]
+"Math.Tries.Trie" = ["Math.Tries.Update", "Math.Tries.Lookup", "Math.Tries.Subtree", "Math.Tries.Longest"]
+"Math.Tries.Longest" = ["Math.Tries.Lookup", "Math.Tries.Prefer", "Math.Tries.Deepest", "Routing.Table.Forward"]
+"Math.Matrices.Matrix" = ["Math.Matrices.Rows", "Math.Matrices.Cell", "Math.Matrices.Transpose", "Math.Matrices.Select"]
+"Math.Matrices.Contract" = ["Math.Matrices.Map", "Math.Matrices.Fold", "Math.Matrices.Multiply", "Graph.Connections.Via"]
 "LowerBound.LowerBoundI64" = ["Sequences.Search.LowerBound", "LowerBound.LowerBoundUsize"]
 "LowerBound.LowerBoundUsize" = ["Sequences.Search.LowerBound"]
 "Math.Chunks.Chain" = ["Math.Chunks.Append", "Math.Chunks.Fold", "Math.Chunks.Flatten", "Math.Demands.Size"]

@@ -167,6 +167,15 @@ def _reference() -> None:
                "Sequences.Order.SliceIndex", "Guide.Buffer.Fill", "Settings.Lookup.Locate"} <= set(ids),
                "missing or ambiguous offline entries")
         ensure("PairedSort.SwapPairs" not in ids and "Math.Common.Cancel" not in ids, "private declarations indexed")
+        for operation, related in (
+            ("Sequences.Cuts.EqualRange", ("Sequences.Search.LowerBound", "Sequences.Cuts.CountEqual")),
+            ("Collections.Rank.Select", ("Collections.Rank.Prefix", "Client.Quantiles.UpperMedian")),
+            ("Math.Queues.Work", ("Math.Queues.LinearWork", "Tasks.Worklist.ForkWork")),
+            ("Math.Tries.Longest", ("Math.Tries.LongestCorrect", "Routing.Table.Forward")),
+            ("Math.Matrices.Contract", ("Math.Matrices.Fuse", "Graph.Connections.Via")),
+        ):
+            article = page.partition(f'<article id="{operation}">')[2].partition("</article>")[0]
+            ensure(all(f'href="#{name}"' in article for name in related), f"missing links for {operation}")
         move = page.partition('<article id="Collections.Bytes.MoveFifo">')[2].partition("</article>")[0]
         ensure("src.Disjoint(dst)" in move and 'href="#Collections.Bytes.Dequeue"' in move
                and "Collections.Bytes.CopyFifoRun" not in ids, "incorrect FIFO relocation contract or links")
