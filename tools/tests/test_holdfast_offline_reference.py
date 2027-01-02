@@ -170,6 +170,7 @@ def _reference() -> None:
         for operation, related in (
             ("Arithmetic.Offset", ("Arithmetic.RecoverCoordinates", "NumberTheory.WrapGrid")),
             ("Induction.SumTo", ("Induction.Triangle", "Induction.SplitTriangle")),
+            ("Math.Common.InRange", ("Math.Common.Contains", "Math.Common.InIntersection")),
             ("Sequences.Cuts.EqualRange", ("Sequences.Search.LowerBound", "Sequences.Cuts.CountEqual")),
             ("Collections.Rank.Select", ("Collections.Rank.Prefix", "Client.Quantiles.UpperMedian")),
             ("Math.Wire32.ReadLittleEndian32", ("Collections.HashMap.Lookup", "Collections.Rank.Prefix")),
@@ -222,10 +223,11 @@ def _reference() -> None:
         with raises(ValueError) as stale:
             reference.render(ROOT, bundle, replay_rocq=False)
         ensure("stale package lock" in str(stale.exception), str(stale.exception))
+        contains_law = b'"Math.Common.Contains" = ["Math.Common.InRange"]'
         for old, new, message in (
             (b'"Length", "IntersectsAt"', b'"IntersectsAt"', "export mismatch"),
-            (b'["Math.Common.InRange"]', b'["Math.Common.Gone"]', "stale laws link"),
-            (b'["Math.Common.InRange"]', b'["Math.Common.Min"]', "stale laws link"),
+            (contains_law, contains_law.replace(b"InRange", b"Gone"), "stale laws link"),
+            (contains_law, contains_law.replace(b"InRange", b"Min"), "stale laws link"),
             (b'kind = "type"', b'kind = "name"', "wrong example refusal"),
             (b'at = "Search.LowerBound', b'at = "LowerBound', "wrong example refusal"),
             (b'provider = "Sequences.Search.LowerBound"', b'provider = "Sequences.Search.BinarySearch"',
