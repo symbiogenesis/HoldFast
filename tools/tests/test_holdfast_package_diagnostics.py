@@ -14,9 +14,9 @@ ROOT = TOOLS.parent
 
 def _diagnostics() -> None:
     with temporary_directory() as directory:
-        root = directory.resolve()
-        lesson._stage(ROOT, root)
-        workspace, lock = root / "math-packages", root / lesson.LOCK
+        workspace = directory.resolve()
+        lesson._stage(ROOT, workspace)
+        lock = workspace / lesson.LOCK
         packages.lock_package(ROOT, workspace, "settings", "v1", lock)
         caller, search = workspace / lesson.CALLER, workspace / lesson.SEARCH
         edits = lesson._edits(workspace)

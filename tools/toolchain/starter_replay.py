@@ -18,7 +18,7 @@ from toolchain.protocol_json import decode_message, encode_message, read_frame
 
 type Object = dict[str, object]
 _TOOLS = "tools/starter.py"
-_WORKSPACE = "lesson/math-packages"
+_WORKSPACE = "lesson"
 _LOCK = f"lesson/{lesson.LOCK}"
 _TEST = f"lesson/{lesson.MANIFEST}"
 _EDIT = "lesson/edited.lock.json"
@@ -142,7 +142,7 @@ def rehearse(bundle: Path, manifest_digest: str) -> Object:
         run.invoke("test-package", _TEST, "--case", lesson.PROOF, refusal=("stale package lock",))
         run.explain("Settings.Lookup", "Search.LowerBound")
         run.invoke("new", "recovered")
-        recovered = json.loads(run.invoke("build-package", "recovered/math-packages", f"recovered/{lesson.LOCK}"))
+        recovered = json.loads(run.invoke("build-package", "recovered", f"recovered/{lesson.LOCK}"))
         replay = json.loads(run.invoke("test-package", f"recovered/{lesson.MANIFEST}"))
         if recovered != build or replay != baseline:
             raise ValueError("offline recovery changed the installed build, native test or proof")

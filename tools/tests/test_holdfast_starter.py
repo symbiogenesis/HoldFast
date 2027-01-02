@@ -14,8 +14,9 @@ def _install() -> None:
         source = directory.resolve()
         files = {name: sha256_bytes(name.encode()) for name in (
             starter.LAUNCHER, "tools/run.py", "tools/pyproject.toml", "tools/uv.lock", "reference/index.html",
-            *(f"examples/{name}" for name in starter.LESSON_FILES),
-            *(f"examples/math-packages/{name}/v1/{packages.MANIFEST}" for name in starter.LESSON_PACKAGES),
+            *starter.LESSON_FILES, *(f"{path}/{packages.MANIFEST}" for path in starter.LESSON_PACKAGES),
+            "stdlib/common/v1/Common.hf", "stdlib/sequences/v1/Search.hf", "examples/math-packages/settings/v1/Lookup.hf",
+            "examples/math-packages/settings/v2/Lookup.hf", "stdlib/helpers/v1/Values.hf",
         )}
         for name in files:
             path = source / name
@@ -42,10 +43,22 @@ def _install() -> None:
                "install lost its manifest or picked up unlisted files")
         with raises(ValueError):
             starter._publish(source, destination, verified)
+        lesson = starter._lesson(verified)
+        starter._publish(destination, destination / "working", lesson)
+        paths = {path.relative_to(destination / "working").as_posix()
+                 for path in (destination / "working").rglob("*") if path.is_file()}
+        ensure(paths == {
+            "holdfast-workspace.toml", "lookup.cases.toml", "examples/lookup.md", "examples/lookup.c",
+            "examples/settings.lock.json", "stdlib/common/v1/Common.hf", "stdlib/sequences/v1/Search.hf",
+            "examples/math-packages/settings/v1/Lookup.hf",
+            *(f"{path}/{packages.MANIFEST}" for path in starter.LESSON_PACKAGES),
+        }, f"lesson changed the locked source layout or included unrelated packages: {paths}")
+        with raises(ValueError):
+            starter._lesson({name: digest for name, digest in verified.items() if not name.startswith("stdlib/common/")})
         (destination / "examples/lookup.c").write_bytes(b"modified")
         lesson_dir = destination / "lesson"
         with raises(ValueError) as mismatch:
-            starter._publish(destination / "examples", lesson_dir, starter._lesson(files))
+            starter._publish(destination, lesson_dir, lesson)
         ensure("digest mismatch" in str(mismatch.exception) and not lesson_dir.exists(),
                "an altered template produced a partial project")
 

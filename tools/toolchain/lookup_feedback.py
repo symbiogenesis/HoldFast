@@ -18,6 +18,7 @@ from time import perf_counter_ns
 from typing import cast
 from unittest.mock import patch
 
+import starter
 from toolchain import (
     clause_diagnostics,
     corpus,
@@ -36,13 +37,13 @@ from toolchain.hashing import file_sha256, sha256_bytes
 from toolchain.jsonutil import json_digest
 
 type Object = dict[str, object]
-CALLER = "settings/v1/Lookup.hf"
-SORT = "sequences/v1/PairedSort.hf"
-SEARCH = "sequences/v1/Search.hf"
+CALLER = "examples/math-packages/settings/v1/Lookup.hf"
+SORT = "stdlib/sequences/v1/PairedSort.hf"
+SEARCH = "stdlib/sequences/v1/Search.hf"
 NATIVE = "duplicate-and-miss"
 PROOF = "lookup-proof"
 CASES = (NATIVE, PROOF)
-LOCK = "settings.lock.json"
+LOCK = "examples/settings.lock.json"
 MANIFEST = "lookup.cases.toml"
 EXPECTED_STDOUT = "First 8 at index 1. Missing 6 inserts at index 1. Bytes unchanged.\n"
 
@@ -76,11 +77,11 @@ def _edits(workspace: Path) -> dict[str, bytes]:
 
 
 def _stage(root: Path, folder: Path) -> None:
-    for name in ("common", "sequences", "settings"):
-        source = Path("math-packages") / name / "v1"
-        shutil.copytree(root / "examples" / source, folder / source)
-    for name in (MANIFEST, "lookup.c"):
-        shutil.copyfile(root / "examples" / name, folder / name)
+    for package in starter.LESSON_PACKAGES:
+        shutil.copytree(root / package, folder / package)
+    for name in starter.LESSON_FILES:
+        if name != LOCK:
+            shutil.copyfile(root / name, folder / name)
 
 
 def _usage() -> tuple[float, int, int]:
@@ -219,17 +220,16 @@ def _outcomes(trace: _Trace, lock: bytes, success: bool) -> Object:
 
 
 def _expected(edit: str) -> list[Object]:
-    changed = f"math-packages/{edit}"
-    reason = (f"changed component inputs: {changed}, {LOCK}" if edit == SORT
+    changed = sorted((edit, LOCK))
+    reason = (f"changed component inputs: {', '.join(changed)}" if edit == SORT
               else "no usable declaration graph, recheck whole component")
-    return [{"name": NATIVE, "changes": [changed] if edit == SEARCH else [], "rerun": True,
+    return [{"name": NATIVE, "changes": [edit] if edit == SEARCH else [], "rerun": True,
              "reason": "untracked preprocessor inputs, rerun native case"},
-            {"name": PROOF, "changes": [changed, LOCK], "rerun": True, "reason": reason}]
+            {"name": PROOF, "changes": changed, "rerun": True, "reason": reason}]
 
 
-def _sample(root: Path, folder: Path, baseline: Path, *, mode: str, edit: str = "", change: bytes = b"") -> Object:
-    workspace, lock = folder / "math-packages", folder / LOCK
-    manifest = folder / MANIFEST
+def _sample(root: Path, workspace: Path, baseline: Path, *, mode: str, edit: str = "", change: bytes = b"") -> Object:
+    lock, manifest = workspace / LOCK, workspace / MANIFEST
     trace = _Trace()
     observed: list[FailedClause] = []
     with trace.observe(), clause_observer.set(observed):
@@ -263,7 +263,7 @@ def _sample(root: Path, folder: Path, baseline: Path, *, mode: str, edit: str = 
         spent, rss, child_rss = _usage()
     outcomes = _outcomes(trace, raw, edit in ("", SORT))
     caller = file_sha256(workspace / CALLER)
-    reference = sha256_bytes(change) if edit == CALLER else file_sha256(root / "examples/math-packages" / CALLER)
+    reference = sha256_bytes(change) if edit == CALLER else file_sha256(root / CALLER)
     _require(caller == reference and sum(trace.times.values()) == finish - start, "caller or phase accounting drift")
     return {"mode": mode, "start_utc": utc, "end_utc": datetime.now(UTC).isoformat(), "elapsed_ns": finish - start,
             "cpu_ns": round((spent - cpu) * 1e9), "process_peak_kib": rss, "child_peak_kib": child_rss,
@@ -276,8 +276,9 @@ def _sample(root: Path, folder: Path, baseline: Path, *, mode: str, edit: str = 
 def _late(workspace: Path, lock: bytes, baseline: Object, edit: str, change: bytes) -> Object:
     session = diagnostic_session.DiagnosticSession()
     inputs = {source.relative_to(workspace).as_posix(): source.read_bytes()
-              for package in ("settings", "common", "sequences")
-              for source in (workspace / package / "v1").rglob("*") if source.is_file()}
+              for package in starter.LESSON_PACKAGES
+              for source in (workspace / package).rglob("*") if source.is_file()}
+    inputs[packages.WORKSPACE_MANIFEST] = (workspace / packages.WORKSPACE_MANIFEST).read_bytes()
     session.update_document(inputs[CALLER], dependencies={**inputs, LOCK: lock})
     evidence = cast("Object", cast("Object", baseline["outcomes"])[PROOF])
     _require(evidence["lock_sha256"] == sha256_bytes(lock) and evidence["endpoint"] == "source-verified"
@@ -339,12 +340,12 @@ def _statistics(samples: list[Object], mode: str, *, proof: bool) -> Object:
 
 def run(root: Path, *, smoke: bool = False) -> Object:
     with tempfile.TemporaryDirectory(prefix="holdfast-lookup-") as tmp:
-        folder, clean = Path(tmp) / "selected", Path(tmp) / "clean"
-        workspace, baseline = folder / "math-packages", Path(tmp) / "baseline.json"
-        _stage(root, folder)
-        packages.lock_package(root, workspace, "settings", "v1", folder / LOCK)
-        raw = (folder / LOCK).read_bytes()
-        initial = _sample(root, folder, baseline, mode="baseline")
+        workspace, clean = Path(tmp) / "selected", Path(tmp) / "clean"
+        baseline, lock = Path(tmp) / "baseline.json", workspace / LOCK
+        _stage(root, workspace)
+        packages.lock_package(root, workspace, "settings", "v1", lock)
+        raw = lock.read_bytes()
+        initial = _sample(root, workspace, baseline, mode="baseline")
         edits = _edits(workspace)
         trials: dict[str, Object] = {}
         for path, change in edits.items():
@@ -354,7 +355,7 @@ def run(root: Path, *, smoke: bool = False) -> Object:
             stale = _late(workspace, raw, initial, path, change)
             source.write_bytes(change)
             try:
-                packages.recheck_locked_inputs(root, workspace, folder / LOCK, raw)
+                packages.recheck_locked_inputs(root, workspace, lock, raw)
             except ValueError as error:
                 _require("stale package lock" in str(error), f"wrong original lock refusal: {error}")
                 stale["original_lock_refusal"] = str(error)
@@ -370,13 +371,13 @@ def run(root: Path, *, smoke: bool = False) -> Object:
                         _stage(root, target)
                         (target / LOCK).write_bytes(raw)
                     else:
-                        target = folder
+                        target = workspace
                     sample = _sample(root, target, baseline, mode=mode, edit=path, change=change)
                     if mode == "selected":
                         _require(sample["selection"] == expected, f"unexpected reruns for {path}: {sample['selection']}")
                     pair.append(sample)
                     source.write_bytes(original)
-                    (folder / LOCK).write_bytes(raw)
+                    lock.write_bytes(raw)
                 _compare(path, initial, pair[0], pair[1])
                 if path != SORT or index != 1:
                     samples.extend(pair)

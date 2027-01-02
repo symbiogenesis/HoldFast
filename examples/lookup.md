@@ -16,7 +16,8 @@ on a miss. `LowerBound` always returns the insertion point.
 
 Open the [calling package](math-packages/settings/v1/Lookup.hf)
 and look at the last guarantee of `FirstMatch`. Every key before the
-result must be strictly smaller.
+result must be strictly smaller. The [workspace](../holdfast-workspace.toml)
+connects this example to the [standard library search operations](../stdlib/sequences/v1/Search.hf).
 
 ## Install the starter
 
@@ -52,7 +53,7 @@ repeat `new` with another directory for a fresh copy.
 ## Run both checks
 
 ```console
-python -I tools/starter.py build-package lesson/math-packages lesson/settings.lock.json
+python -I tools/starter.py build-package lesson lesson/examples/settings.lock.json
 python -I tools/starter.py test-package lesson/lookup.cases.toml
 ```
 
@@ -70,10 +71,10 @@ start this language server in the installation directory over standard
 input and output.
 
 ```console
-python3 -I tools/starter.py lsp lesson/math-packages lesson/settings.lock.json
+python3 -I tools/starter.py lsp lesson lesson/examples/settings.lock.json
 ```
 
-In `lesson/math-packages/settings/v1/Lookup.hf`, find `Locate` and remove
+In `lesson/examples/math-packages/settings/v1/Lookup.hf`, find `Locate` and remove
 only this line from that function.
 
 ```hf
@@ -85,8 +86,8 @@ The editor should point to the call in `Locate` and show that
 lock so you can restore the working program. Make a second lock for the edit.
 
 ```console
-python -I tools/starter.py lock-package lesson/math-packages settings v1 --output lesson/edited.lock.json
-python -I tools/starter.py build-package lesson/math-packages lesson/edited.lock.json --explain
+python -I tools/starter.py lock-package lesson settings v1 --output lesson/edited.lock.json
+python -I tools/starter.py build-package lesson lesson/edited.lock.json --explain
 ```
 
 The build should fail. Use the two locations in the explanation to
@@ -100,7 +101,7 @@ inspect the call and the requirement in your editor.
 
 Put the missing line back in `Locate` just below `requires keys.CanRead`.
 Save the file with its original line endings. Run just the repaired proof.
-The test uses the original `settings.lock.json`.
+The test uses the original `lesson/examples/settings.lock.json`.
 
 ```console
 python -I tools/starter.py test-package lesson/lookup.cases.toml --case lookup-proof
@@ -108,8 +109,8 @@ python -I tools/starter.py test-package lesson/lookup.cases.toml --case lookup-p
 
 ## Change a guarantee without changing the code
 
-In `lesson/math-packages/sequences/v1/Search.hf`, remove this guarantee
-from [`LowerBound`](math-packages/sequences/v1/Search.hf).
+In `lesson/stdlib/sequences/v1/Search.hf`, remove this guarantee
+from [`LowerBound`](../stdlib/sequences/v1/Search.hf).
 
 ```hf
     ensures (forall (usize i) when 0usize <= i < result => keys[i] < key)
@@ -137,7 +138,7 @@ Create a fresh working directory with the original lock. Run both checks there.
 
 ```console
 python -I tools/starter.py new recovered
-python -I tools/starter.py build-package recovered/math-packages recovered/settings.lock.json
+python -I tools/starter.py build-package recovered recovered/examples/settings.lock.json
 python -I tools/starter.py test-package recovered/lookup.cases.toml
 ```
 
