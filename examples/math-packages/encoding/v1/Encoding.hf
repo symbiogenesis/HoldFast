@@ -3,7 +3,7 @@ module Client.Encoding;
 
 import Math.Values
 {
-    Narrow, Lookup, Transpose, TryByte, AddBytes, Option, None, Some
+    Narrow, Lookup, Transpose, TryByte, AddBytes, Option, None, Some, BindOption, BindResult, OptionOr, ResultOr
 };
 
 import Math.Wire
@@ -32,6 +32,40 @@ proof
     assert TryLookupByte(Seq.Singleton(255u16), 0) == Ok<Option<u8>, ConversionError>(Some(255u8));
     assert TryLookupByte(Seq.Singleton(256u16), 0) == Err<Option<u8>, ConversionError>(OutOfRange);
     assert TryLookupByte(Seq.Singleton(7u16), 1) == Ok<Option<u8>, ConversionError>(None<u8>);
+}
+
+/// Read the selected word or use the fallback for a missing index or field.
+public definition u16 FieldOr(Seq<u16> words, Option<Nat> index, u16 fallback) => OptionOr(BindOption(index, i => Lookup(words, i)), fallback);
+
+/// Count the header, payload and trailer in a one-byte length field.
+public definition Result<u8, ArithmeticError> PacketLength(u8 header, u8 payload, u8 trailer) => BindResult(u8.CheckedAdd(header, payload), size => u8.CheckedAdd(size, trailer));
+
+/// A stored zero is present. A missing index or word selects the fallback.
+public lemma FieldCases()
+    ensures FieldOr(Seq.Singleton(0u16), Some(0), 7u16) == 0u16
+    ensures FieldOr(Seq.Singleton(0u16), Some(1), 7u16) == 7u16
+    ensures FieldOr(Seq.Singleton(0u16), None<Nat>, 7u16) == 7u16
+proof
+{
+    assert FieldOr(Seq.Singleton(0u16), Some(0), 7u16) == 0u16;
+    assert FieldOr(Seq.Singleton(0u16), Some(1), 7u16) == 7u16;
+    assert FieldOr(Seq.Singleton(0u16), None<Nat>, 7u16) == 7u16;
+}
+
+/// Detect overflow at either step. A caller can explicitly saturate at 255.
+public lemma PacketLengthCases()
+    ensures PacketLength(2u8, 252u8, 1u8) == Ok<u8, ArithmeticError>(255u8)
+    ensures PacketLength(2u8, 254u8, 0u8) == Err<u8, ArithmeticError>(Overflow)
+    ensures PacketLength(2u8, 253u8, 1u8) == Err<u8, ArithmeticError>(Overflow)
+    ensures ResultOr(PacketLength(2u8, 3u8, 1u8), 255u8) == 6u8
+    ensures ResultOr(PacketLength(2u8, 253u8, 1u8), 255u8) == 255u8
+proof
+{
+    assert PacketLength(2u8, 252u8, 1u8) == Ok<u8, ArithmeticError>(255u8);
+    assert PacketLength(2u8, 254u8, 0u8) == Err<u8, ArithmeticError>(Overflow);
+    assert PacketLength(2u8, 253u8, 1u8) == Err<u8, ArithmeticError>(Overflow);
+    assert ResultOr(PacketLength(2u8, 3u8, 1u8), 255u8) == 6u8;
+    assert ResultOr(PacketLength(2u8, 253u8, 1u8), 255u8) == 255u8;
 }
 
 /// Decode a little-endian field, then write network order into a distinct destination.
